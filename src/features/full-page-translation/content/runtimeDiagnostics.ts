@@ -6,7 +6,6 @@
  * 模块边界：仅协调全文翻译会话的只读摘要与进度通知，不执行 DOM 翻译、不触发网络请求，也不持有全局会话单例。
  */
 
-import {browser} from 'wxt/browser';
 import {
     classifyTranslationSkipReason,
     shouldSkipChineseTargetParagraph,

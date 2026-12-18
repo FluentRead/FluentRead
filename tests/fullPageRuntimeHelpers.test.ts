@@ -9,16 +9,8 @@ import {parseHTML} from 'linkedom';
 
 const helperMocks = vi.hoisted(() => ({
     requestConfigPatch: vi.fn(async () => undefined),
-    browserRuntime: {
-        sendMessage: vi.fn(async () => undefined) as ((message: unknown) => Promise<unknown>) | undefined,
-    },
 }));
 
-vi.mock('wxt/browser', () => ({
-    browser: {
-        get runtime() { return helperMocks.browserRuntime; },
-    },
-}));
 vi.mock('@/src/services/config/store', () => ({
     config: {uiLanguage: 'zh-CN', theme: 'auto'},
     requestConfigPatch: helperMocks.requestConfigPatch,
@@ -652,30 +644,38 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(resolveTranslationUnchangedSkipReason('本文完整段落保留原文。', 'zh-Hant')).toBe('same-target');
             expect(resolveTranslationUnchangedSkipReason('This English paragraph should be translated into Chinese.', 'zh-Hans')).toBeNull();
 
-            // 2. persistTargetLanguagePatch：sendMessage 存在与缺失两个分支
+            // 2. persistTargetLanguagePatch：browser 缺失、sendMessage 存在与缺失三个分支
             helperMocks.requestConfigPatch.mockClear();
-            const sendSpy = vi.fn(async () => undefined);
-            helperMocks.browserRuntime.sendMessage = sendSpy;
-            await persistTargetLanguagePatch('zh-Hans');
-            expect(helperMocks.requestConfigPatch).toHaveBeenLastCalledWith({to: 'zh-Hans'}, expect.any(Function));
-
-            helperMocks.browserRuntime.sendMessage = undefined;
+            vi.stubGlobal('browser', undefined);
             await persistTargetLanguagePatch('en');
             expect(helperMocks.requestConfigPatch).toHaveBeenLastCalledWith({to: 'en'}, undefined);
 
-            // 3. openTranslationSettingsPage：缺失、成功、异步拒绝、同步抛错四个分支
+            const sendSpy = vi.fn(async () => undefined);
+            const browserRuntime: {sendMessage?: (message: unknown) => Promise<unknown>} = {sendMessage: sendSpy};
+            vi.stubGlobal('browser', {runtime: browserRuntime});
+            await persistTargetLanguagePatch('zh-Hans');
+            expect(helperMocks.requestConfigPatch).toHaveBeenLastCalledWith({to: 'zh-Hans'}, expect.any(Function));
+
+            browserRuntime.sendMessage = undefined;
+            await persistTargetLanguagePatch('en');
+            expect(helperMocks.requestConfigPatch).toHaveBeenLastCalledWith({to: 'en'}, undefined);
+
+            // 3. openTranslationSettingsPage：browser 缺失、sendMessage 缺失、成功、异步拒绝、同步抛错五个分支
+            vi.stubGlobal('browser', undefined);
             openTranslationSettingsPage();
-            helperMocks.browserRuntime.sendMessage = sendSpy;
+            vi.stubGlobal('browser', {runtime: browserRuntime});
+            openTranslationSettingsPage();
+            browserRuntime.sendMessage = sendSpy;
             openTranslationSettingsPage();
             expect(sendSpy).toHaveBeenCalledWith({type: 'openOptionsPage'});
 
-            helperMocks.browserRuntime.sendMessage = vi.fn(() => Promise.reject(new Error('disconnected')));
+            browserRuntime.sendMessage = vi.fn(() => Promise.reject(new Error('disconnected')));
             openTranslationSettingsPage();
             await Promise.resolve();
 
-            helperMocks.browserRuntime.sendMessage = vi.fn(() => { throw new Error('context invalidated'); });
+            browserRuntime.sendMessage = vi.fn(() => { throw new Error('context invalidated'); });
             expect(() => openTranslationSettingsPage()).not.toThrow();
-            helperMocks.browserRuntime.sendMessage = sendSpy;
+            browserRuntime.sendMessage = sendSpy;
 
             // 4. notifyHoverSameLanguageSkipped：子帧跳过、单次触发默认 onOpenSettings、连续触发自定义 onOpenSettings 与撤销/冷却重置
             const onSwitch = vi.fn();

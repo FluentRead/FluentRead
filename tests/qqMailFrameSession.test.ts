@@ -1,5 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 
+import {MODEL_THINKING_MODES} from '@/src/core/config/modelThinking';
 import {createFrameSessionController, isFrameTranslationState, type FrameTranslationState} from '@/src/features/full-page-translation/content/frameSession';
 
 const config = {service: 'freeTranslation', model: '', thinking: false, sourceLanguage: 'en', targetLanguage: 'zh-CN', useCache: true, enableAIContext: false, enableAIMultiSegment: false, displayMode: 'bilingual' as const, style: 0, profileId: 'default', requestOverridesApplied: true as const};
@@ -24,6 +25,24 @@ describe('QQ mail frame session snapshots', () => {
             expect(isFrameTranslationState(state({translationConfig: {...config, enableNativeBatch}}))).toBe(true);
         }
         expect(isFrameTranslationState(state({translationConfig: {...config, displayMode: 'single', profileId: undefined, requestOverridesApplied: undefined}, fullPageMode: 'viewport'}))).toBe(true);
+    });
+
+    it.each([false, true, ...MODEL_THINKING_MODES])('子页面接受模型思考偏好 %s 并原样启动翻译', async thinking => {
+        const snapshot = state({translationConfig: {...config, thinking}, fullPageMode: 'viewport'});
+        const start = vi.fn();
+        const controller = createFrameSessionController({
+            readState: async () => snapshot, isEnabled: () => true,
+            setAvailable: vi.fn(), start, restore: vi.fn(),
+        });
+        await controller.refresh();
+        expect(start).toHaveBeenCalledExactlyOnceWith(snapshot);
+        controller.dispose();
+    });
+
+    it('拒绝协议参数、未知档位和非偏好值', () => {
+        for (const thinking of ['none', 'false', 'other', 0, null, undefined, {}]) {
+            expect(isFrameTranslationState({...state(), translationConfig: {...config, thinking}})).toBe(false);
+        }
     });
 
     it('validates bounded excluded languages in shared snapshots', () => {

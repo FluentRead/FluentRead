@@ -75,14 +75,14 @@ async function providerComposition() {
     const {createProviderTestRuntimeHandlers} = await import('@/src/app/background/providerRuntime');
     const {createBackgroundMessageRouter} = await import('@/src/services/messaging/backgroundRouter');
     // 通过实际 router 分派，不调用组合根内部闭包或替换两个真实 handler factory。
-    const router = createBackgroundMessageRouter<{sender?: {url?: string}}>(createProviderTestRuntimeHandlers());
+    const router = createBackgroundMessageRouter<{sender?: {id?: string; url?: string}}>(createProviderTestRuntimeHandlers());
     return {source, ready, router, runConnection, resolveProbe, recordMany, captureGeneration, scheduler};
 }
 
 describe('final boundary B provider composition public routing', () => {
     it('waits for config readiness and routes connection tests through the usage-aware provider port', async () => {
         const fixture = await providerComposition();
-        const pending = fixture.router.dispatch({type: 'testTranslationService', service: 'openai'}, {});
+        const pending = fixture.router.dispatch({type: 'testTranslationService', service: 'openai'}, {sender: {id: 'boundary-b', url: 'chrome-extension://boundary-b/options.html'}});
         await Promise.resolve();
         expect(fixture.runConnection).not.toHaveBeenCalled();
         fixture.ready.resolve();

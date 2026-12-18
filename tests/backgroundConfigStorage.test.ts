@@ -1,4 +1,15 @@
 import {describe, expect, it, vi} from 'vitest';
+
+vi.mock('@/src/platform/storage/configStorageRuntime', () => ({
+    configStorage: {
+        writeOwner: false,
+        getItem: async () => null,
+        setItem: async () => undefined,
+        removeItem: async () => undefined,
+        watch: () => () => undefined,
+    },
+}));
+
 import {installConfigStorageBroadcast} from '@/src/app/background/configStorageBroadcast';
 import {createConfigStorageReadHandler, createPopupStartupHandler} from '@/src/app/background/handlers/configStorage';
 import {

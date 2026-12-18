@@ -30,7 +30,7 @@
           data-testid="model-picker-trigger"
           aria-haspopup="dialog"
           :aria-expanded="pickerOpen"
-          :aria-label="`选择模型，当前模型：${selectedModel || '未选择'}`"
+          :aria-label="selectedModel ? t('settingsUx.modelPicker.triggerAria', {model: selectedModel}) : t('settingsUx.modelPicker.triggerAriaEmpty')"
         >
           <span>
             <strong :title="selectedModel || '未选择模型'">{{ selectedModel || '未选择模型' }}</strong>
@@ -132,6 +132,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch, withKeys, withModifiers } from 'vue'
 import {ElPopover} from 'element-plus'
+import {useUiI18n} from '@/src/ui/i18n'
 import {useSettingsActionContext} from '../../model/useSettingsActionContext'
 import {CUSTOM_OPENAI_RESERVED_MODEL_ID} from '@/src/core/config/customOpenAI'
 
@@ -177,6 +178,7 @@ const modelInputId = `model-input-${useId()}`
 const modelErrorId = `model-error-${useId()}`
 const limitDescriptionId = `model-limit-${useId()}`
 
+const {t} = useUiI18n()
 const {active, capture, revision} = useSettingsActionContext(() => props.active !== false, () => [props.context, props.contextKey])
 let focusRevision = 0
 const actions = computed(() => {

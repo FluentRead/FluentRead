@@ -141,3 +141,44 @@ export function getMissingCredentialMessage(
 
     return null;
 }
+
+const SERVICE_CREDENTIAL_FIELDS = [
+    'token',
+    'apiKeys',
+    'secret',
+    'youdaoAppKey',
+    'youdaoAppSecret',
+    'tencentSecretId',
+    'tencentSecretKey',
+] as const;
+
+export function hasServiceCredentialFields(value: unknown): boolean {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+        && SERVICE_CREDENTIAL_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(value, field));
+}
+
+const hasNonEmptyCredentialString = (value: unknown): boolean => typeof value === 'string' && value.trim().length > 0;
+
+/** 根据完整凭据计算已完整配置凭据的服务布尔标记，不含任何密钥原文，供脱敏公开配置安全下发至内容脚本。 */
+export function computeConfiguredCredentialServices(config: CredentialConfig): Record<string, boolean> {
+    const result: Record<string, boolean> = {};
+    const token = config.token;
+    if (token) {
+        for (const [service, value] of Object.entries(token)) {
+            if (!hasNonEmptyCredentialString(value)) continue;
+            if (servicesType.isUseSecret(service)) {
+                if (hasNonEmptyCredentialString(config.secret?.[service])) result[service] = true;
+            } else if (servicesType.isUseToken(service) && service !== services.deeplx) {
+                result[service] = true;
+            }
+        }
+    }
+    if (hasNonEmptyCredentialString(config.youdaoAppKey) && hasNonEmptyCredentialString(config.youdaoAppSecret)) {
+        result[services.youdao] = true;
+    }
+    if (hasNonEmptyCredentialString(config.tencentSecretId) && hasNonEmptyCredentialString(config.tencentSecretKey)) {
+        result[services.tencent] = true;
+        result[services.huanYuanTranslation] = true;
+    }
+    return result;
+}

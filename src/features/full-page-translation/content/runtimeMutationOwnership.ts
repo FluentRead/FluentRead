@@ -92,7 +92,12 @@ export function removeScheduledForStateTarget(
     onProgressChange: (session: FullPageSession) => void,
 ): void {
     const state = getTranslationState(target);
-    const host = state?.syntheticSegment ? target.parentElement : target;
+    const synthetic = state?.syntheticSegment ? state : undefined;
+    const host = synthetic ? (target.parentElement ?? synthetic.syntheticHost) : target;
+    const ownedNodes = synthetic ? new Set<Node>([
+        ...(synthetic.syntheticSourceNodes ?? []),
+        ...(synthetic.sourceTextNodes ?? []),
+    ]) : undefined;
     const candidateElements = new Set<HTMLElement>([target]);
     if (host) candidateElements.add(host);
     for (const element of candidateElements) {
@@ -101,8 +106,9 @@ export function removeScheduledForStateTarget(
         for (const key of Array.from(keys)) {
             const candidate = session.scheduled.get(key);
             if (!candidate) continue;
-            const matches = candidate.element === target || candidate.element === host ||
-                Boolean(candidate.nodes?.some((node) => target.contains(node)));
+            const matches = candidate.element === target
+                || Boolean(ownedNodes?.has(key))
+                || Boolean(candidate.nodes?.some((node) => target.contains(node) || Boolean(ownedNodes?.has(node))));
             if (matches) forgetScheduledCandidate(session, candidate, onProgressChange);
         }
     }

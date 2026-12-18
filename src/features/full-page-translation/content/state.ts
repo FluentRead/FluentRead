@@ -1730,16 +1730,52 @@ function createTranslationLayoutRootObserver(root: TranslationLayoutObserverRoot
         ...(attributeFilter ? {attributeFilter} : {}),
         characterData: true,
     });
-    // 只在有活动译文时响应真实窗口尺寸变化；不轮询、不观察尺寸写入，避免布局反馈循环。
+    // 只在有活动译文时响应真实窗口尺寸变化；合并到 rAF 帧内按共享截断批处理复核，并在全部弱引用失活后自解绑。
     const view = document.defaultView;
-    const handleResize = () => {
+    let resizeFrame: number | undefined;
+    const releaseResizeListener = () => {
+        if (resizeFrame !== undefined) {
+            view!.cancelAnimationFrame(resizeFrame);
+            resizeFrame = undefined;
+        }
+        view?.removeEventListener("resize", handleResize);
+    };
+    const runResizeRefresh = (flushImmediately: boolean) => {
+        const liveOwners: HTMLElement[] = [];
         owners.forEach((ref) => {
             const owner = ref.deref();
-            if (owner) scheduleTranslationLayoutRefresh(owner);
+            if (!owner || !states.has(owner)) {
+                owners.delete(ref);
+                return;
+            }
+            liveOwners.push(owner);
         });
+        if (owners.size === 0) {
+            observer.disconnect();
+            releaseResizeListener();
+            layoutObserversByRoot.delete(root);
+            return;
+        }
+        if (flushImmediately) {
+            liveOwners.forEach((owner) => pendingLayoutRefreshes.add(owner));
+            flushPendingLayoutRefreshes();
+            return;
+        }
+        liveOwners.forEach((owner) => scheduleTranslationLayoutRefresh(owner));
+    };
+    const handleResize = () => {
+        if (typeof view?.requestAnimationFrame === "function" && typeof view.cancelAnimationFrame === "function") {
+            if (resizeFrame !== undefined) return;
+            resizeFrame = view.requestAnimationFrame(() => {
+                resizeFrame = undefined;
+                runResizeRefresh(true);
+            });
+            return;
+        }
+        runResizeRefresh(false);
     };
     view?.addEventListener("resize", handleResize);
-    return {observer, owners, releaseResizeListener: () => view?.removeEventListener("resize", handleResize)};
+    return {observer, owners, releaseResizeListener};
 }
 
 function retainTranslationLayoutRoot(owner: HTMLElement, root: TranslationLayoutObserverRoot): void {
@@ -1851,9 +1887,19 @@ function translationLayoutObserverRoots(
 ): Set<TranslationLayoutObserverRoot> {
     const roots = new Set<TranslationLayoutObserverRoot>();
     for (const element of [owner, ...watchElements]) {
-        const root = element.getRootNode();
-        if (root.nodeType === 9) roots.add(root as Document);
-        else if (root.nodeType === 11 && "host" in root) roots.add(root as ShadowRoot);
+        let current: Node | null = element;
+        while (current) {
+            const root = current.getRootNode();
+            if (root.nodeType === 9) {
+                roots.add(root as Document);
+                break;
+            }
+            if (root.nodeType !== 11 || !("host" in root)) break;
+            const shadowRoot = root as ShadowRoot;
+            if (roots.has(shadowRoot)) break;
+            roots.add(shadowRoot);
+            current = shadowRoot.host;
+        }
     }
     return roots;
 }

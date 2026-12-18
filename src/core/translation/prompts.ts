@@ -8,9 +8,9 @@
 
 import {isAsciiText} from '@/src/shared/text/ascii';
 
-/** 参考材料不能提前关闭外层数据区域或伪造漫画语境标记；只转义保留标签，不改写正文和内层证据格式。 */
+/** 参考材料不能提前关闭外层数据区域或伪造漫画语境/术语表标记；只转义保留标签，不改写正文和内层证据格式。 */
 export function escapePageContextDelimiters(value: string): string {
-    return value.replace(/<\/?(?:webpage_context|manga_context)\b[^<>]*>/giu, tag => `&lt;${tag.slice(1, -1)}&gt;`);
+    return value.replace(/<\/?(?:webpage_context|manga_context|fluentread_glossary)\b[^<>]*>/giu, tag => `&lt;${tag.slice(1, -1)}&gt;`);
 }
 
 /** 构造 AI 智能上下文的一次性网页摘要提示词。 */

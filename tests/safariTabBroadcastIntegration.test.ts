@@ -17,7 +17,7 @@ const ports = vi.hoisted(() => {
             })}};
 });
 vi.mock('webextension-polyfill', () => ({default: ports.browser}));
-vi.mock('@/src/services/config/store', () => ({config: ports.config}));
+vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve()}));
 vi.mock('@/src/platform/storage/configStorageRuntime', () => ({configStorage: ports.storage}));
 vi.mock('@/src/platform/storage/personalCorrectionRepository', () => ({PersonalCorrectionRepository: class {}}));
 vi.mock('@/src/services/personal-corrections/service', () => ({PersonalCorrectionService: class {createProject = ports.createProject;}}));

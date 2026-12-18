@@ -65,6 +65,8 @@
   "settingsUx.searchTarget.requestLimits": "Concurrence, débit, relances et délai",
   "settingsUx.searchTarget.translationCache": "Cache de traduction et limite de taille",
   "settingsUx.searchTarget.edgeAiHub": "IA embarquée et hub de modèles locaux",
-  "settingsUx.searchTarget.cloudSync": "Synchronisation cloud (WebDAV et Google Drive)",
-  "settingsUx.searchTarget.backupHistory": "Sauvegarde locale et historique des réglages"
+  "settingsUx.searchTarget.cloudSync": "Synchronisation cloud (Google Drive, OneDrive, Dropbox, GitHub Gist, navigateur et WebDAV)",
+  "settingsUx.searchTarget.backupHistory": "Sauvegarde locale et historique des réglages",
+  "settingsUx.modelPicker.triggerAria": "Choisir un modèle, actuel : {model}",
+  "settingsUx.modelPicker.triggerAriaEmpty": "Choisir un modèle, actuel : aucun sélectionné"
 }

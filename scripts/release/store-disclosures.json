@@ -38,7 +38,7 @@
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
     "declarativeNetRequestWithHostAccess": {
-      "targets": ["chrome", "edge", "firefox", "thunderbird", "safari"],
+      "targets": ["chrome", "edge", "firefox", "safari"],
       "optional": false,
       "justification": "Adjusts forbidden request headers (such as stripping the extension Origin header on specific free translation APIs or user-defined header rules) strictly for extension-originated requests.",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
@@ -53,7 +53,7 @@
       "targets": ["chrome", "edge", "firefox"],
       "optional": false,
       "justification": "Authenticates optional user-initiated OAuth 2.0 PKCE cloud backup providers (Google Drive, Microsoft OneDrive, and Dropbox) using narrow app-scoped permissions with zero persistent refresh tokens.",
-      "privacySection": "docs/en/guide/privacy.md#google-drive-configuration-sync"
+      "privacySection": "docs/en/guide/privacy.md#cloud-backup-scope-key-encryption-protection-boundaries"
     },
     "offscreen": {
       "targets": ["chrome", "edge"],
@@ -68,15 +68,21 @@
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
     "downloads": {
-      "targets": ["firefox", "thunderbird"],
+      "targets": ["firefox"],
       "optional": true,
       "justification": "Requested only when the user explicitly exports a large material backup in Firefox so temporary OPFS staging files are removed only after confirming download completion.",
-      "privacySection": "docs/en/guide/privacy.md#control-and-remove-other-data"
+      "privacySection": "docs/en/guide/privacy.md#manage-other-data"
     },
     "messagesModify": {
       "targets": ["thunderbird"],
       "optional": false,
       "justification": "Allows FluentRead for Thunderbird to render bilingual translations inside displayed email messages upon user action.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "messagesRead": {
+      "targets": ["thunderbird"],
+      "optional": false,
+      "justification": "Allows FluentRead for Thunderbird to inspect displayed email message metadata and body structure when the user initiates email translation.",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     }
   },
@@ -204,12 +210,7 @@
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     }
   },
-  "firefoxAmoDataCollectionOptional": {
-    "personallyIdentifyingInfo": {
-      "justification": "Requested explicitly at runtime only when a user opts into FluentRead Cloud sync, solely to transmit the user's email address for 6-digit OTP authentication.",
-      "privacySection": "docs/en/guide/privacy.md#fluentread-cloud-sync"
-    }
-  },
+  "firefoxAmoDataCollectionOptional": {},
   "firefoxAmoDocumentedWarnings": [
     {
       "id": "android-min-version",

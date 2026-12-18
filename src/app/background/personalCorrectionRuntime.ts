@@ -6,7 +6,7 @@
  */
 import browser from 'webextension-polyfill';
 import {configStorage} from '@/src/platform/storage/configStorageRuntime';
-import {config} from '@/src/services/config/store';
+import {config, configReady} from '@/src/services/config/store';
 import {PersonalCorrectionRepository} from '@/src/platform/storage/personalCorrectionRepository';
 import {PersonalCorrectionService} from '@/src/services/personal-corrections/service';
 import {PERSONAL_CORRECTIONS_CHANGED, PERSONAL_CORRECTIONS_MESSAGE, type PersonalCorrectionMessage} from '@/src/services/personal-corrections/protocol';
@@ -26,6 +26,7 @@ import type {TabBroadcastRuntime} from './tabBroadcast';
 export interface PersonalCorrectionContext {sender?: {id?: string; url?: string; tab?: {id?: number; incognito?: boolean}}}
 export interface PersonalCorrectionRuntimeDependencies {
     service: PersonalCorrectionService;
+    ready?: Promise<void>;
     extensionId: string;
     isExtensionUrl(url: string): boolean;
     privateContext(): boolean;
@@ -33,7 +34,18 @@ export interface PersonalCorrectionRuntimeDependencies {
     changed(): Promise<void>;
 }
 
+const UNDO_TOKEN_OWNERS_LIMIT = 64;
+
 export function createPersonalCorrectionHandler<TContext extends PersonalCorrectionContext>(dependencies: PersonalCorrectionRuntimeDependencies): BackgroundMessageHandler<TContext, PersonalCorrectionMessage> {
+    const undoTokenOwners = new Map<string, Set<string> | 'extension'>();
+    const rememberUndoToken = (token: string, owners: Set<string> | null) => {
+        if (!token) return;
+        undoTokenOwners.delete(token);
+        undoTokenOwners.set(token, owners ? new Set(owners) : 'extension');
+        if (undoTokenOwners.size > UNDO_TOKEN_OWNERS_LIMIT) {
+            undoTokenOwners.delete(undoTokenOwners.keys().next().value!);
+        }
+    };
     return {
         type: PERSONAL_CORRECTIONS_MESSAGE,
         async handle(message, context) {
@@ -50,10 +62,14 @@ export function createPersonalCorrectionHandler<TContext extends PersonalCorrect
                     if (videoIdentity) ids.add(createVideoMaterialId(videoIdentity));
                     allowedMaterialIds = ids;
                 }
+                if (dependencies.ready) await dependencies.ready;
                 const assertMaterial = (value: unknown) => {
                     const id = correctionMaterialId(value);
                     if (allowedMaterialIds && !allowedMaterialIds.has(id)) throw new PersonalCorrectionError('校订材料与当前页面不一致');
                     return id;
+                };
+                const assertEnabled = () => {
+                    if (!dependencies.enabled()) throw new PersonalCorrectionError('个人校订已关闭，请先在设置中开启');
                 };
                 let data: unknown;
                 let changed = false;
@@ -84,10 +100,24 @@ export function createPersonalCorrectionHandler<TContext extends PersonalCorrect
                         }
                         break;
                     }
-                    case 'list': data = await dependencies.service.list(); break;
+                    case 'list': {
+                        const state = await dependencies.service.list();
+                        if (!allowedMaterialIds) {
+                            data = state;
+                        } else {
+                            const memberships = state.memberships.filter(entry => allowedMaterialIds.has(entry.materialId));
+                            const allowedProjectIds = new Set(memberships.map(entry => entry.projectId));
+                            const entries = state.entries.filter(entry => (
+                                entry.scope.kind === 'material'
+                                    ? allowedMaterialIds.has(entry.scope.id)
+                                    : allowedProjectIds.has(entry.scope.id)
+                            ));
+                            data = {...state, entries, memberships};
+                        }
+                        break;
+                    }
                     case 'save': {
                         const input = validateCorrectionInput(message.input);
-                        const assertEnabled = () => {if (!dependencies.enabled()) throw new PersonalCorrectionError('个人校订已关闭，请先在设置中开启');};
                         assertEnabled();
                         if (input.scope.kind === 'material') assertMaterial(input.scope.id);
                         if (allowedMaterialIds && (input.scope.kind === 'project' || input.id)) {
@@ -109,11 +139,41 @@ export function createPersonalCorrectionHandler<TContext extends PersonalCorrect
                                 }
                             }
                         }
-                        data = await dependencies.service.save(input); changed = true; break;
+                        const saved = await dependencies.service.save(input);
+                        rememberUndoToken(saved.undoToken, allowedMaterialIds);
+                        data = saved; changed = true; break;
                     }
-                    case 'remove': data = await dependencies.service.remove(message.id as string, message.expectedRevision as number); changed = true; break;
-                    case 'undo': data = await dependencies.service.undo(message.token as string); changed = true; break;
-                    case 'createProject': data = await dependencies.service.createProject(message.label as string); changed = true; break;
+                    case 'remove': {
+                        if (allowedMaterialIds) {
+                            const {entries, memberships} = await dependencies.service.list();
+                            const existing = entries.find(record => record.id === message.id);
+                            if (existing) {
+                                if (existing.scope.kind === 'material') assertMaterial(existing.scope.id);
+                                else if (!memberships.some(entry => allowedMaterialIds.has(entry.materialId) && entry.projectId === existing.scope.id)) {
+                                    throw new PersonalCorrectionError('请先明确选择当前材料的校订项目');
+                                }
+                            }
+                        }
+                        const removed = await dependencies.service.remove(message.id as string, message.expectedRevision as number);
+                        rememberUndoToken(removed.undoToken, allowedMaterialIds);
+                        data = removed; changed = true; break;
+                    }
+                    case 'undo': {
+                        const token = typeof message.token === 'string' ? message.token : '';
+                        if (allowedMaterialIds) {
+                            const owner = undoTokenOwners.get(token);
+                            if (!owner || owner === 'extension' || ![...owner].some(id => allowedMaterialIds.has(id))) {
+                                throw new PersonalCorrectionError('无法撤销其他页面的个人校订');
+                            }
+                        }
+                        data = await dependencies.service.undo(message.token as string);
+                        undoTokenOwners.delete(token);
+                        changed = true; break;
+                    }
+                    case 'createProject': {
+                        if (allowedMaterialIds) assertEnabled();
+                        data = await dependencies.service.createProject(message.label as string); changed = true; break;
+                    }
                     case 'selectProject': data = await dependencies.service.selectProject(assertMaterial(message.materialId), message.projectId as string | null); changed = true; break;
                     default: throw new PersonalCorrectionError('个人校订操作无效');
                 }
@@ -136,7 +196,7 @@ export function createPersonalCorrectionRuntimeHandlers<TContext extends Persona
     const service = new PersonalCorrectionService(new PersonalCorrectionRepository(configStorage, () => {
         void notifyChanged().catch(() => undefined);
     }));
-    return [createPersonalCorrectionHandler<TContext>({service, extensionId: browser.runtime.id,
+    return [createPersonalCorrectionHandler<TContext>({service, ready: configReady, extensionId: browser.runtime.id,
         isExtensionUrl: url => url.startsWith(browser.runtime.getURL('/')),
         privateContext: () => Boolean(browser.extension.inIncognitoContext),
         enabled: () => config.on && config.personalCorrectionsEnabled === true,

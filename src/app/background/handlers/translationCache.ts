@@ -12,13 +12,50 @@ export const TRANSLATION_CACHE_CLEARED_MESSAGE = 'translationCacheCleared' as co
 export const GET_TRANSLATION_CACHE_STATS_MESSAGE = 'getTranslationCacheStats' as const;
 const INVALIDATION_GRACE_MS = 1_000;
 
+export interface TranslationCacheContext {
+    sender?: {
+        id?: string;
+        url?: string;
+        tab?: {id?: number};
+    };
+}
+
+export interface TranslationCacheSenderGuards {
+    readonly isStatsSender?: (sender: TranslationCacheContext['sender']) => boolean;
+    readonly isClearSender?: (sender: TranslationCacheContext['sender']) => boolean;
+}
+
+/** 构造生产环境的缓存消息发送者守卫：统计仅限扩展自身页面，清理允许扩展页及同扩展已挂载网页标签（如命令面板）。 */
+export function createTranslationCacheSenderGuards(
+    runtimeId: string,
+    extensionOrigin: string,
+): Required<TranslationCacheSenderGuards> {
+    const isExtensionSender = (sender: TranslationCacheContext['sender']): boolean =>
+        Boolean(sender && sender.id === runtimeId && typeof sender.url === 'string' && sender.url.startsWith(extensionOrigin));
+    return {
+        isStatsSender: isExtensionSender,
+        isClearSender: sender => isExtensionSender(sender) || Boolean(
+            sender
+            && sender.id === runtimeId
+            && typeof sender.url === 'string'
+            && /^(?:https?|file):/iu.test(sender.url)
+            && Number.isInteger(sender.tab?.id)
+            && (sender.tab!.id as number) >= 0,
+        ),
+    };
+}
+
 /** 统计由后台缓存所有者读取，不暴露任何缓存键、译文或用户凭据。 */
 export function createTranslationCacheStatsHandler(
     getStats: () => Promise<TranslationCacheStats>,
-): BackgroundMessageHandler<unknown, {type: typeof GET_TRANSLATION_CACHE_STATS_MESSAGE}> {
+    isStatsSender?: (sender: TranslationCacheContext['sender']) => boolean,
+): BackgroundMessageHandler<TranslationCacheContext | undefined, {type: typeof GET_TRANSLATION_CACHE_STATS_MESSAGE}> {
     return {
         type: GET_TRANSLATION_CACHE_STATS_MESSAGE,
-        async handle() {
+        async handle(_message, context) {
+            if (isStatsSender && !isStatsSender(context?.sender)) {
+                return {success: false, error: '当前上下文无权读取翻译缓存统计'};
+            }
             return {success: true, stats: await getStats()};
         },
     };
@@ -29,17 +66,20 @@ export function createTranslationCacheHandlers(
     clear: () => Promise<void>,
     getStats: () => Promise<TranslationCacheStats>,
     broadcast: () => Promise<void | boolean>,
-): Array<BackgroundMessageHandler<unknown>> {
-    return [createTranslationCacheHandler(clear, broadcast), createTranslationCacheStatsHandler(getStats)];
+    guards?: TranslationCacheSenderGuards,
+): Array<BackgroundMessageHandler<TranslationCacheContext | undefined>> {
+    return [
+        createTranslationCacheHandler(clear, broadcast, guards?.isClearSender),
+        createTranslationCacheStatsHandler(getStats, guards?.isStatsSender),
+    ];
 }
 
 export interface ClearTranslationCacheMessage {
     type: typeof CLEAR_TRANSLATION_CACHE_MESSAGE;
 }
-export interface ClearTranslationCacheResponse {
-    success: true;
-    invalidationPending?: true;
-}
+export type ClearTranslationCacheResponse =
+    | {success: true; invalidationPending?: true}
+    | {success: false; error: string};
 
 export interface TranslationCacheInvalidationBroadcastAdapter {
     broadcastTabMessage?(message: {type: typeof TRANSLATION_CACHE_CLEARED_MESSAGE}): Promise<void>;
@@ -73,10 +113,14 @@ export function createTranslationCacheInvalidationBroadcaster(
 export function createTranslationCacheHandler(
     clearTranslationCache: () => Promise<void>,
     broadcastInvalidation: () => Promise<void | boolean>,
-): BackgroundMessageHandler<unknown, ClearTranslationCacheMessage, ClearTranslationCacheResponse> {
+    isClearSender?: (sender: TranslationCacheContext['sender']) => boolean,
+): BackgroundMessageHandler<TranslationCacheContext | undefined, ClearTranslationCacheMessage, ClearTranslationCacheResponse> {
     return {
         type: CLEAR_TRANSLATION_CACHE_MESSAGE,
-        async handle() {
+        async handle(_message, context) {
+            if (isClearSender && !isClearSender(context?.sender)) {
+                return {success: false, error: '当前上下文无权清理翻译缓存'};
+            }
             // 步骤 1：同时清理持久译文缓存和 broker 的页面摘要缓存。
             await clearTranslationCache();
             // 步骤 2：底层成功后再失效 content 会话缓存，清理失败时保留当前会话。

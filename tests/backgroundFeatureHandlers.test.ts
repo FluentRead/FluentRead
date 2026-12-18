@@ -685,6 +685,22 @@ describe('后台 feature handlers', () => {
             translatedDefinition: '移动',
             translatedExample: '跑回家',
         });
+
+        // Cold-start configReady gate runs before reading default target language.
+        let finishReady!: () => void;
+        let hydratedTarget = 'en';
+        const gatedHandler = createSelectionWordLookupHandler({
+            ready: new Promise<void>(resolve => {finishReady = resolve;}),
+            lookupWord: async () => card,
+            getDefaultTargetLanguage: () => hydratedTarget,
+            translate: async () => ['移动', '跑回家'],
+            warn,
+        });
+        const pendingLookup = gatedHandler.handle({type: SELECTION_WORD_LOOKUP_MESSAGE_TYPE, word: 'run'});
+        hydratedTarget = 'zh-TW';
+        finishReady();
+        const gatedResponse = await pendingLookup;
+        expect(gatedResponse.data?.meanings[0].definitions[0]).toMatchObject({translatedDefinition: '移动'});
     });
 
     it('图片 handlers 完成图片翻译、文字翻译和语言包下载', async () => {

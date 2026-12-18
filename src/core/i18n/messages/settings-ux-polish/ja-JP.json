@@ -65,6 +65,8 @@
   "settingsUx.searchTarget.requestLimits": "同時実行・レート制限・再試行・タイムアウト",
   "settingsUx.searchTarget.translationCache": "翻訳キャッシュと容量上限",
   "settingsUx.searchTarget.edgeAiHub": "エッジ AI とローカルモデルハブ",
-  "settingsUx.searchTarget.cloudSync": "クラウド同期（WebDAV・Google Drive）",
-  "settingsUx.searchTarget.backupHistory": "ローカルバックアップと設定履歴"
+  "settingsUx.searchTarget.cloudSync": "クラウド同期（Google Drive・OneDrive・Dropbox・GitHub Gist・ブラウザ同期・WebDAV）",
+  "settingsUx.searchTarget.backupHistory": "ローカルバックアップと設定履歴",
+  "settingsUx.modelPicker.triggerAria": "モデルを選択、現在：{model}",
+  "settingsUx.modelPicker.triggerAriaEmpty": "モデルを選択、現在：未選択"
 }

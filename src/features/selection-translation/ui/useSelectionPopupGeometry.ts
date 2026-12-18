@@ -155,8 +155,8 @@ export function computeSelectionPopupResizeRect(
     viewport: VisualViewportRect,
     popupScale: number,
 ): {position: PopupPoint; size: PopupDimensions} {
-    const minWidth = Math.min(280 * popupScale, viewport.width - 24);
-    const minHeight = Math.min(140 * popupScale, viewport.height - 24);
+    const minWidth = Math.min(280 * popupScale, Math.max(1, viewport.width - 24));
+    const minHeight = Math.min(140 * popupScale, Math.max(1, viewport.height - 24));
     let {left, top, right, bottom} = rect;
     if (edge.includes('w')) left = Math.max(viewport.left + 12, Math.min(rect.left + dx, right - minWidth));
     if (edge.includes('e')) right = Math.min(viewport.right - 12, Math.max(rect.right + dx, left + minWidth));
@@ -164,7 +164,7 @@ export function computeSelectionPopupResizeRect(
     if (edge.includes('s')) bottom = Math.min(viewport.bottom - 12, Math.max(rect.bottom + dy, top + minHeight));
     return {
         position: {left, top},
-        size: {width: right - left, height: bottom - top},
+        size: {width: Math.max(1, right - left), height: Math.max(1, bottom - top)},
     };
 }
 
@@ -213,18 +213,24 @@ export function computeSelectionTargetMenuStyle(
 ): Record<string, string> {
     const margin = 12;
     const gap = 6 * popupScale;
-    const width = Math.min(236, Math.max(184, (viewport.width - margin * 2) / popupScale));
+    const availableWidth = Math.max(1, (viewport.width - margin * 2) / popupScale);
+    const width = Math.min(236, availableWidth);
     const scaledWidth = width * popupScale;
     const below = Math.max(0, viewport.bottom - triggerRect.bottom - margin - gap);
     const above = Math.max(0, triggerRect.top - viewport.top - margin - gap);
     const estimatedHeight = Math.min(288 * popupScale, measuredHeight || 288 * popupScale);
     const openUpward = below < estimatedHeight && above > below;
-    const maxHeightPx = Math.max(112, Math.min(288, Math.floor(((openUpward ? above : below) || 240) / popupScale)));
+    const availableHeight = openUpward ? above : below;
+    const viewportHeightBudget = Math.max(1, viewport.height - margin * 2);
+    const maxHeightPx = Math.max(
+        1,
+        Math.min(288, Math.floor((availableHeight > 0 ? availableHeight : viewportHeightBudget) / popupScale)),
+    );
     const finalScaledHeight = measuredHeight > 0 ? Math.min(measuredHeight, maxHeightPx * popupScale) : maxHeightPx * popupScale;
     const rawLeft = Math.max(viewport.left + margin, Math.min(triggerRect.left, viewport.right - margin - scaledWidth));
     const rawTop = openUpward
         ? Math.max(viewport.top + margin, triggerRect.top - gap - finalScaledHeight)
-        : Math.min(viewport.bottom - margin - Math.min(finalScaledHeight, 120 * popupScale), triggerRect.bottom + gap);
+        : Math.max(viewport.top + margin, Math.min(viewport.bottom - margin - finalScaledHeight, triggerRect.bottom + gap));
     return {
         left: px(rawLeft),
         top: px(rawTop),

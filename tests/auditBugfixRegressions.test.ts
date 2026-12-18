@@ -6,6 +6,17 @@
  */
 import 'fake-indexeddb/auto';
 import {afterEach, describe, expect, it, vi} from 'vitest';
+
+vi.mock('@/src/platform/storage/configStorageRuntime', () => ({
+    configStorage: {
+        writeOwner: false,
+        getItem: async () => null,
+        setItem: async () => undefined,
+        removeItem: async () => undefined,
+        watch: () => () => undefined,
+    },
+}));
+
 import {parseHTML} from 'linkedom';
 import {createConfigPersistenceHandler} from '@/src/app/background/handlers/configPersistence';
 import {createConfigAuthority} from '@/src/services/config/authority';

@@ -22,8 +22,16 @@ export type ConnectionTestResponse =
     | {success: true; durationMs: number}
     | {success: false; error: string; diagnostic: Diagnostic};
 
+export interface ConnectionTestContext {
+    sender?: {
+        id?: string;
+        url?: string;
+    };
+}
+
 export interface ConnectionTestDependencies {
     readonly ready: Promise<void>;
+    readonly isSettingsSender?: (sender: ConnectionTestContext['sender']) => boolean;
     readonly runConnectionTest: (service: string, keyIndex?: number, keyRevision?: string, freeProviderId?: FreeTranslationProviderId) => Promise<{durationMs: number}>;
     readonly formatError: (service: string, error: unknown) => string;
 }
@@ -36,13 +44,16 @@ function parseService(value: unknown): string {
 /** 创建 provider 连接测试 handler；失败附带可复用安全诊断，error 字段保持字符串兼容。 */
 export function createConnectionTestHandler(
     dependencies: ConnectionTestDependencies,
-): BackgroundMessageHandler<unknown, ConnectionTestMessage, ConnectionTestResponse> {
+): BackgroundMessageHandler<ConnectionTestContext | undefined, ConnectionTestMessage, ConnectionTestResponse> {
     return {
         type: CONNECTION_TEST_MESSAGE_TYPE,
-        async handle(message) {
+        async handle(message, context) {
             let service = '';
             let stage: 'input' | 'configuration' | 'provider' = 'input';
             try {
+                if (dependencies.isSettingsSender && !dependencies.isSettingsSender(context?.sender)) {
+                    throw new Error('连接测试仅可从设置页执行');
+                }
                 // 步骤 1：后台边界先收窄服务 ID，避免非法 payload 进入 provider registry。
                 service = parseService(message.service);
                 if (message.freeProviderId !== undefined && (service !== 'freeTranslation' || !isFreeTranslationProviderId(message.freeProviderId))) {

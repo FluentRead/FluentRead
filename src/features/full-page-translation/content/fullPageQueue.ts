@@ -168,7 +168,8 @@ export function queueFullPageFailedCandidate(state: FullPageFailureQueueState, c
     source: string, queued: () => void, retryIsCurrent: () => boolean,
     translationConfigOverride?: FullPageTranslationConfigSnapshot): boolean {
     const key = getTranslationCandidateKey(candidate);
-    if (!state.active || state.pending.has(key) || state.inFlightCandidates.has(key)) return false;
+    if (!state.active || state.inFlightCandidates.has(key)) return false;
+    const alreadyPending = state.pending.has(key);
     state.scheduled.set(key, candidate);
     let keys = state.candidateOwnerKeys.get(candidate.element);
     if (!keys) {
@@ -180,6 +181,7 @@ export function queueFullPageFailedCandidate(state: FullPageFailureQueueState, c
     const metadata = state.pendingMetadata.get(key)!;
     metadata.retryIsCurrent = retryIsCurrent;
     if (translationConfigOverride) metadata.translationConfigOverride = translationConfigOverride;
+    if (alreadyPending && !translationConfigOverride) return false;
     queued();
     return true;
 }

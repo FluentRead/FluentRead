@@ -42,7 +42,7 @@
 | 视频与会议字幕 + 本地 ASR | 支持 YouTube、X、B 站及在线会议双语字幕；无原生字幕时可调用本地 Whisper 或 Qwen3-ASR 模型离线生成 AI 字幕。 |
 | AI 阅读卡片与学习闭环 | 结合段落语境解释含义、拆解句式并连续追问；内置离线词典、单词本、AnkiConnect 同步与「再次遇见」网页重现复习机制。 |
 | 写作助手与隐私脱敏 | 在网页输入框内直接翻译、润色与改写，并在发送云端翻译前自动识别与脱敏敏感隐私内容。 |
-| 端到端加密云同步与多端生态 | 支持 Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 以及可选开源可自建的 FluentRead 云端到端加密同步；覆盖 Chrome、Edge、Firefox、Safari、油猴脚本，并提供 Obsidian、Zotero、Thunderbird [第三方集成](../integrations/)。 |
+| 端到端加密云同步与多端生态 | 支持 Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器原生同步与 WebDAV 端到端加密同步；覆盖 Chrome、Edge、Firefox、Safari、油猴脚本，并提供 Obsidian、Zotero、Thunderbird [第三方集成](../integrations/)。 |
 
 各功能的使用方法与支持范围见[使用指南](https://read.thinkstu.com/guide/)。AI 讲解需要配置可用的 AI 服务；第三方服务的费用与可用性由服务商决定。
 
@@ -77,7 +77,7 @@
 
 ## 贡献与反馈
 
-欢迎通过 [Issue](https://github.com/FluentRead/FluentRead/issues) 报告问题或提出建议，并通过 Pull Request 改进代码、文档、界面翻译及[网站适配](../docs/contributing/site-adaptation.md)。
+欢迎通过 [Issue](https://github.com/FluentRead/FluentRead/issues) 报告问题或提出建议，并通过 Pull Request 改进代码、文档、界面翻译及[网站适配](../docs/config/site-adaptation.md)。
 
 ## 设计系统
 
@@ -124,7 +124,7 @@
 
 流畅阅读按 [GPL-3.0](../LICENSE) 开源发布，第三方组件的来源与许可见[第三方声明](../public/third-party-notices/)。
 
-流畅阅读坚持本机优先、无需注册账号：设置和学习记录默认保存在本机，云端翻译由所选服务处理，未启用 FluentRead 云时不会向其发起任何网络请求。可选端到端加密云同步支持 Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 与可选开源可自建的 [FluentRead 云](https://github.com/FluentRead/fluentread-cloud)（`PBKDF2-SHA256` + `HKDF` + `AES-256-GCM`）；单词本与 API 密钥默认关闭按需开启，聊天记录、翻译缓存与用量统计不参与同步。完整元信息说明、验证码投递、加密边界与一键删除账号方式见[隐私政策](https://read.thinkstu.com/guide/privacy)。
+流畅阅读坚持本机优先、无需注册账号：设置和学习记录默认保存在本机，云端翻译由所选服务处理。可选端到端加密云同步支持 Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器原生同步与 WebDAV（`PBKDF2-SHA256` + `HKDF` + `AES-256-GCM`）；单词本与 API 密钥默认关闭按需开启，聊天记录、翻译缓存与用量统计不参与同步。完整加密边界、各云盘授权范围与数据移除方式见[隐私政策](https://read.thinkstu.com/guide/privacy)。
 
 ## Star 历史
 

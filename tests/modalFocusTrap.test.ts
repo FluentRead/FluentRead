@@ -345,4 +345,97 @@ describe('useModalFocusTrap', () => {
         app.unmount();
         cleanupApp = undefined;
     });
+
+    it('排除 display:none、visibility:hidden/collapse 及未展开 details 内非 summary 控件，并兼容计算样式与显式可见覆盖', async () => {
+        const env = setupDom(`
+            <html><body>
+                <div id="dialog" role="dialog" aria-modal="true" tabindex="-1">
+                    <button id="inline-none" type="button" style="display: none">Inline none</button>
+                    <div id="hidden-ancestor" style="display: none"><button id="ancestor-none" type="button">Ancestor none</button></div>
+                    <button id="inline-hidden" type="button" style="visibility: hidden">Inline hidden</button>
+                    <div id="collapse-parent" style="visibility: collapse">
+                        <button id="inherited-collapse" type="button">Inherited collapse</button>
+                        <button id="override-visible" type="button" style="visibility: visible">Visible override</button>
+                    </div>
+                    <button id="computed-none" type="button">Computed none</button>
+                    <button id="computed-hidden" type="button">Computed hidden</button>
+                    <button id="computed-collapse" type="button">Computed collapse</button>
+                    <details id="closed-details">
+                        <summary id="closed-summary">Toggle</summary>
+                        <button id="details-hidden-btn" type="button">Details hidden</button>
+                    </details>
+                    <details id="closed-no-summary">
+                        <button id="details-no-summary-btn" type="button">No summary</button>
+                    </details>
+                    <details id="open-details" open>
+                        <summary id="open-summary">Open toggle</summary>
+                        <button id="details-open-btn" type="button">Details open</button>
+                    </details>
+                </div>
+            </body></html>
+        `);
+        const dialog = env.document.getElementById('dialog') as HTMLElement;
+        const overrideVisible = env.document.getElementById('override-visible') as HTMLElement;
+        const computedNone = env.document.getElementById('computed-none') as HTMLElement;
+        const computedHidden = env.document.getElementById('computed-hidden') as HTMLElement;
+        const computedCollapse = env.document.getElementById('computed-collapse') as HTMLElement;
+        const closedSummary = env.document.getElementById('closed-summary') as HTMLElement;
+        const detailsOpenBtn = env.document.getElementById('details-open-btn') as HTMLElement;
+
+        Object.defineProperty(env.window, 'getComputedStyle', {
+            configurable: true,
+            value: (el: Element) => {
+                if (el === computedNone) return {display: 'none', visibility: 'visible'};
+                if (el === computedHidden) return {display: 'block', visibility: 'hidden'};
+                if (el === computedCollapse) return {display: 'block', visibility: 'collapse'};
+                return {display: 'block', visibility: 'visible'};
+            },
+        });
+
+        const open = ref(true);
+        const dialogRef = ref<HTMLElement | null>(dialog);
+        let onKeydown!: (event: KeyboardEvent) => void;
+        const app = mountComposableApp(defineComponent({
+            setup() {
+                const trap = useModalFocusTrap({isOpen: open, dialogRef});
+                onKeydown = trap.onKeydown;
+                return () => h('div');
+            },
+        }));
+        cleanupApp = () => app.unmount();
+        await nextTick();
+        await nextTick();
+
+        // 首个可见聚焦项跳过 inline/ancestor/computed 隐藏节点，命中 visibility:visible 覆盖按钮
+        expect(env.getActive()).toBe(overrideVisible);
+
+        // Shift+Tab 从首位回环至末位可见控件（展开 details 内按钮）
+        const shiftTab = {key: 'Tab', shiftKey: true, preventDefault: vi.fn(), stopPropagation: vi.fn()} as unknown as KeyboardEvent;
+        onKeydown(shiftTab);
+        expect(env.getActive()).toBe(detailsOpenBtn);
+
+        // Tab 从末位回环至首位可见控件
+        const tab = {key: 'Tab', shiftKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn()} as unknown as KeyboardEvent;
+        onKeydown(tab);
+        expect(env.getActive()).toBe(overrideVisible);
+
+        // 闭合 details 的 summary 仍在可聚焦列表中（Tab 不应被阻断）
+        env.setActive(closedSummary);
+        const midTab = {key: 'Tab', shiftKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn()} as unknown as KeyboardEvent;
+        onKeydown(midTab);
+        expect(midTab.preventDefault).not.toHaveBeenCalled();
+
+        // 兼容无 parentElement 的孤立模拟节点（走完 while 循环自然终止）
+        const detachedFocusable = env.document.createElement('button') as HTMLElement;
+        env.patchFocus(detachedFocusable);
+        const syntheticDialog = {
+            querySelectorAll: () => [detachedFocusable],
+            contains: () => true,
+            focus: vi.fn(),
+        } as unknown as HTMLElement;
+        dialogRef.value = syntheticDialog;
+        env.setActive(detachedFocusable);
+        onKeydown({key: 'Tab', shiftKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn()} as unknown as KeyboardEvent);
+        expect(detachedFocusable.focus).toHaveBeenCalled();
+    });
 });

@@ -65,6 +65,8 @@
   "settingsUx.searchTarget.requestLimits": "並發、限流、重試與逾時",
   "settingsUx.searchTarget.translationCache": "翻譯快取與容量上限",
   "settingsUx.searchTarget.edgeAiHub": "端側 AI 與本機模型資源中心",
-  "settingsUx.searchTarget.cloudSync": "雲端同步 WebDAV 與 Google Drive",
-  "settingsUx.searchTarget.backupHistory": "本機匯出備份與設定歷程"
+  "settingsUx.searchTarget.cloudSync": "雲端同步（Google Drive、OneDrive、Dropbox、GitHub Gist、瀏覽器同步與 WebDAV）",
+  "settingsUx.searchTarget.backupHistory": "本機匯出備份與設定歷程",
+  "settingsUx.modelPicker.triggerAria": "選擇模型，目前模型：{model}",
+  "settingsUx.modelPicker.triggerAriaEmpty": "選擇模型，目前模型：未選擇"
 }

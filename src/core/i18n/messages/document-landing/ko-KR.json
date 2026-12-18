@@ -33,5 +33,6 @@
   "document.landing.enterReader": "읽기 시작",
   "document.landing.enterReaderOnly": "번역 없이 읽기",
   "document.landing.reselectFile": "다시 선택",
-  "document.landing.moreSettings": "추가 설정"
+  "document.landing.moreSettings": "추가 설정",
+  "document.landing.removeHistoryAria": "기록에서 삭제: {name}"
 }

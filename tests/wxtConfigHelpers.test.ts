@@ -122,7 +122,6 @@ describe('wxt.config extracted helpers', () => {
         expect(firefox.browser_specific_settings?.gecko?.strict_min_version).toBe('140.0');
         expect(firefox.browser_specific_settings?.gecko?.data_collection_permissions).toEqual({
             required: ['websiteContent', 'authenticationInfo', 'personalCommunications'],
-            optional: ['personallyIdentifyingInfo'],
         });
 
         const safari = manifestHelpers.createSafariManifest({browser: 'safari', manifestVersion: 2}) as {

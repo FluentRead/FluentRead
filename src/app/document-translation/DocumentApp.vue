@@ -273,7 +273,7 @@
                       <small data-i18n-ignore>{{ item.detailLine }}</small>
                     </span>
                   </button>
-                  <button class="history-remove" type="button" :disabled="queueBusy || historyMutationPending" :aria-label="`移除记录 ${item.entry.name}`" title="移除记录" @click="removeHistory(item.entry)">×</button>
+                  <button class="history-remove" type="button" :disabled="queueBusy || historyMutationPending" :aria-label="t('document.landing.removeHistoryAria', {name: item.entry.name})" title="移除记录" @click="removeHistory(item.entry)">×</button>
                 </li>
               </ul>
             </section>

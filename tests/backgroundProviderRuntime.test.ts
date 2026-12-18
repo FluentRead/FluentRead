@@ -69,7 +69,7 @@ describe('background provider runtime', () => {
         mocks.ready = Promise.resolve();
         mocks.config.token.moonshot = 'fixture-key';
         mocks.runConnectionTest.mockReset().mockResolvedValue({durationMs: 25});
-        vi.stubGlobal('browser', {runtime: {getURL: (path: string) => `chrome-extension://provider-fixture${path}`}});
+        vi.stubGlobal('browser', {runtime: {id: 'provider-fixture', getURL: (path: string) => `chrome-extension://provider-fixture${path}`}});
     });
     afterEach(() => vi.unstubAllGlobals());
 
@@ -110,11 +110,12 @@ describe('background provider runtime', () => {
             VISION_PROBE_CANCEL_MESSAGE,
         ]);
         const router = createBackgroundMessageRouter(handlers);
-        const connection = router.dispatch({type: CONNECTION_TEST_MESSAGE_TYPE, service: 'moonshot', keyIndex: 2, keyRevision: 'a'.repeat(64)}, {});
-        const catalog = router.dispatch({type: FETCH_PROVIDER_MODELS_MESSAGE_TYPE, service: 'moonshot', keyIndex: 0}, {});
+        const settingsContext = {sender: {id: 'provider-fixture', url: 'chrome-extension://provider-fixture/options.html?service=moonshot#vision'}};
+        const connection = router.dispatch({type: CONNECTION_TEST_MESSAGE_TYPE, service: 'moonshot', keyIndex: 2, keyRevision: 'a'.repeat(64)}, settingsContext);
+        const catalog = router.dispatch({type: FETCH_PROVIDER_MODELS_MESSAGE_TYPE, service: 'moonshot', keyIndex: 0}, settingsContext);
         const vision = router.dispatch({type: VISION_PROBE_MESSAGE, service: 'moonshot', model: 'kimi-k2.6', requestId: 'runtime-ready',
             identity: createVisionProbeIdentity(mocks.config, 'moonshot', 'kimi-k2.6')},
-        {sender: {url: 'chrome-extension://provider-fixture/options.html?service=moonshot#vision'}});
+        settingsContext);
         for (let i = 0; i < 5; i += 1) await Promise.resolve();
         expect(mocks.runConnectionTest).not.toHaveBeenCalled();
         expect(mocks.fetchProviderModels).not.toHaveBeenCalled();
@@ -172,11 +173,27 @@ describe('background provider runtime', () => {
         expect(mocks.resolveVisionProbe).not.toHaveBeenCalled();
     });
 
+    it.each([
+        undefined,
+        {url: 'https://example.com/options.html'},
+        {id: 'provider-fixture', url: 'chrome-extension://provider-fixture/popup.html'},
+        {id: 'provider-fixture', url: 'chrome-extension://provider-fixture/options.html/extra'},
+        {id: 'foreign-ext', url: 'chrome-extension://provider-fixture/options.html'},
+    ])('rejects non-settings sender %j for connection test and model catalog before running providers', async sender => {
+        const router = createBackgroundMessageRouter(createProviderTestRuntimeHandlers());
+        await expect(router.dispatch({type: CONNECTION_TEST_MESSAGE_TYPE, service: 'moonshot'}, {sender}))
+            .resolves.toMatchObject({handled: true, response: {success: false, diagnostic: {code: 'configuration'}}});
+        await expect(router.dispatch({type: FETCH_PROVIDER_MODELS_MESSAGE_TYPE, service: 'moonshot'}, {sender}))
+            .resolves.toMatchObject({handled: true, response: {success: false, diagnostic: {code: 'configuration'}}});
+        expect(mocks.runConnectionTest).not.toHaveBeenCalled();
+        expect(mocks.fetchProviderModels).not.toHaveBeenCalled();
+    });
+
     it('classifies legacy provider failures through the assembled route without exposing raw formatter output', async () => {
         const failure = new Error('provider unavailable: fixture-private-endpoint');
         mocks.runConnectionTest.mockRejectedValueOnce(failure);
         const router = createBackgroundMessageRouter(createProviderTestRuntimeHandlers());
-        await expect(router.dispatch({type: CONNECTION_TEST_MESSAGE_TYPE, service: 'moonshot'}, {}))
+        await expect(router.dispatch({type: CONNECTION_TEST_MESSAGE_TYPE, service: 'moonshot'}, {sender: {id: 'provider-fixture', url: 'chrome-extension://provider-fixture/options.html'}}))
             .resolves.toEqual({handled: true, response: {success: false, error: '翻译未完成', diagnostic: {
                 code: 'unknown', titleKey: 'diagnostics.unknown.title', detailKey: 'diagnostics.unknown.detail',
                 actions: ['retry', 'services', 'dismiss'],

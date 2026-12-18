@@ -12,6 +12,7 @@ const FOCUSABLE_SELECTOR = [
     'input:not([disabled]):not([type="hidden"])',
     'select:not([disabled])',
     'textarea:not([disabled])',
+    'summary',
     '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
@@ -27,10 +28,41 @@ function readActiveElement(dialog: HTMLElement): Element | null {
     return typeof document !== 'undefined' ? (document.activeElement ?? null) : null;
 }
 
+function isHiddenByStyle(el: HTMLElement, checkVisibility: boolean): boolean {
+    const style = el.style;
+    if (style?.display === 'none') return true;
+    if (checkVisibility && (style?.visibility === 'hidden' || style?.visibility === 'collapse')) return true;
+    const getComputed = el.ownerDocument?.defaultView?.getComputedStyle;
+    if (typeof getComputed === 'function') {
+        const computed = getComputed(el);
+        if (computed.display === 'none') return true;
+        if (checkVisibility && (computed.visibility === 'hidden' || computed.visibility === 'collapse')) return true;
+    }
+    return false;
+}
+
+function isHiddenInClosedDetails(el: HTMLElement, details: HTMLElement): boolean {
+    if (details.tagName !== 'DETAILS' || details.hasAttribute('open')) return false;
+    const summary = Array.from(details.children).find(child => child.tagName === 'SUMMARY');
+    return !summary || !summary.contains(el);
+}
+
+function isFocusableVisible(el: HTMLElement, dialog: HTMLElement): boolean {
+    if (el.hasAttribute('hidden') || el.closest('[hidden], [inert]')) return false;
+    const explicitlyVisible = el.style?.visibility === 'visible';
+    let current: HTMLElement | null = el;
+    while (current) {
+        if (isHiddenByStyle(current, !explicitlyVisible) || isHiddenInClosedDetails(el, current)) return false;
+        if (current === dialog) break;
+        current = current.parentElement;
+    }
+    return true;
+}
+
 function getFocusableElements(dialog: HTMLElement): FocusableElement[] {
     if (typeof dialog.querySelectorAll !== 'function') return [];
     const items = Array.from(dialog.querySelectorAll<FocusableElement>(FOCUSABLE_SELECTOR));
-    return items.filter(el => !el.hasAttribute?.('hidden') && !el.closest?.('[hidden], [inert]'));
+    return items.filter(el => isFocusableVisible(el, dialog));
 }
 
 export function resolveRovingIndex(key: string, currentIndex: number, total: number): number | null {

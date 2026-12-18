@@ -145,7 +145,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
             await browserPort.set(val);
         });
         const backing = new Map<string, unknown>([
-            ['local:config', {...sanitizeConfigCredentials(normalizeConfig({to: 'en', count: 1})), __fluentConfigRevision: 2}],
+            ['local:config', {...sanitizeConfigCredentials(normalizeConfig({to: 'en', count: 1, token: {openai: 'sk-live'}})), __fluentConfigRevision: 2}],
             ['local:credentials', extractConfigCredentials(normalizeConfig({token: {openai: 'sk-live'}}))],
         ]);
         const storage: ConfigStoragePort = {

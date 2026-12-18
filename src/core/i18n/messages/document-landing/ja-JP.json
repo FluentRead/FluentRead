@@ -33,5 +33,6 @@
   "document.landing.enterReader": "リーダーを開く",
   "document.landing.enterReaderOnly": "翻訳せず読む",
   "document.landing.reselectFile": "選び直す",
-  "document.landing.moreSettings": "詳細設定"
+  "document.landing.moreSettings": "詳細設定",
+  "document.landing.removeHistoryAria": "履歴から削除: {name}"
 }

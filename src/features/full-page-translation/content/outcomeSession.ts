@@ -15,6 +15,22 @@ interface OutcomeSession {
     outcomes: ReturnType<typeof createFullPageOutcomeRegistry<HTMLElement>>;
     statefulAncestorsByTarget: WeakMap<HTMLElement, readonly Element[]>;
     modal: Parameters<typeof isWithinTranslationModal>[0] | null;
+    pending?: ReadonlyMap<Node, unknown>;
+    inFlightCandidates?: ReadonlyMap<Node, unknown>;
+    candidateOwnerKeys?: ReadonlyMap<HTMLElement, ReadonlySet<Node>>;
+}
+
+function isTargetQueuedOrInFlight(session: OutcomeSession, node: HTMLElement): boolean {
+    const hasKey = (key: Node): boolean => Boolean(session.pending?.has(key) || session.inFlightCandidates?.has(key));
+    if (hasKey(node)) return true;
+    const state = getTranslationState(node);
+    const owner = state?.syntheticSegment && state.syntheticHost ? state.syntheticHost : node;
+    const keys = session.candidateOwnerKeys?.get(owner);
+    if (!keys) return false;
+    for (const key of keys) {
+        if (hasKey(key)) return true;
+    }
+    return false;
 }
 
 function isRecoverable(session: OutcomeSession, node: HTMLElement): boolean {
@@ -60,7 +76,9 @@ export function bindFullPageOutcomeRecovery(
         const eligible = (node: HTMLElement) => isRecoverable(session, node);
         if (action === 'retry') {
             const retried = session.outcomes.retry(eligible);
-            if (!retried) onRetryBlocked?.();
+            if (!retried && session.outcomes.firstFailure(node => eligible(node) && !isTargetQueuedOrInFlight(session, node))) {
+                onRetryBlocked?.();
+            }
             return retried;
         }
         if (action === 'retry-fallback') {

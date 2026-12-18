@@ -40,9 +40,10 @@ import {
 import {DEFAULT_DISABLED_AI_PLATFORM_SERVICES, normalizeDisabledTranslationServices} from '../serviceAvailability';
 import {normalizeSmartRoutingPreferences} from '../smartRouting';
 import {normalizeTranslationCacheLimits} from '../translationCache';
+import {computeConfiguredCredentialServices, hasServiceCredentialFields} from '../validation';
 import {normalizeAreaVisionPrompt, normalizeModelVisionOverrides} from '../vision';
 import {normalizeWritingPreferences} from '../writing';
-import {hasOwn, isBooleanMapping, normalizeStringMapping, setOwnProperty} from './clone';
+import {hasOwn, isBooleanMapping, isRecord, normalizeStringMapping, setOwnProperty} from './clone';
 import {type Config, systemRoleFactory, userRoleFactory} from './configClass';
 import {DEFAULT_NEW_API_URL} from './interactionDefaults';
 import {migrateModelIdentifiers} from './modelMigration';
@@ -223,6 +224,19 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
     );
     normalized.featureModels = normalizeFeatureModels(source.featureModels, isSupported);
     normalized.discoveredModels = normalizeDiscoveredModels(source.discoveredModels, isSupported);
+    if (hasServiceCredentialFields(source)) {
+        normalized.configuredCredentialServices = computeConfiguredCredentialServices(normalized);
+    } else {
+        const preserved: Record<string, boolean> = {};
+        if (isRecord(source.configuredCredentialServices)) {
+            for (const [service, configured] of Object.entries(source.configuredCredentialServices)) {
+                if ((configured as unknown) === true && isSupported(service)) {
+                    setOwnProperty(preserved, service, true);
+                }
+            }
+        }
+        normalized.configuredCredentialServices = preserved;
+    }
 }
 
 function normalizeModelCatalogAndBilling(

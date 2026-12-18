@@ -109,9 +109,7 @@ export function installBackgroundContextMenus(
     const clicks = createContextMenuClickHandler({ready: async () => {await initialized; await syncQueue;},
         getSettings: () => settings, getPlan: () => plan, tabTranslationStates, readTabTranslationState, update});
 
-    if (!isSupported) {
-        console.log('不支持右键菜单');
-    } else {
+    if (isSupported) {
         initialized = configReady.then(() => {
             settings = readContextMenuSettings();
             const initialSync = sync();

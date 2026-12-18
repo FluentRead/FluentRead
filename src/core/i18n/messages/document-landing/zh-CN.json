@@ -33,5 +33,6 @@
   "document.landing.enterReader": "进入阅读",
   "document.landing.enterReaderOnly": "仅进入阅读",
   "document.landing.reselectFile": "重新选择",
-  "document.landing.moreSettings": "更多设置"
+  "document.landing.moreSettings": "更多设置",
+  "document.landing.removeHistoryAria": "移除记录 {name}"
 }

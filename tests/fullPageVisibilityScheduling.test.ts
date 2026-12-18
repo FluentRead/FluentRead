@@ -389,6 +389,8 @@ import {syncPageTranslationDisplayMode} from '@/src/features/full-page-translati
 import {toggleTranslationSection} from '@/src/features/full-page-translation/content/sectionTranslation';
 import {createBilingualRemountCapitulationRegistry} from '@/src/features/full-page-translation/content/bilingualRemount';
 import {resetFullPageRouteSession, type FullPageRouteLifecycleSession} from '@/src/features/full-page-translation/content/routeLifecycle';
+import {removeScheduledForStateTarget} from '@/src/features/full-page-translation/content/runtimeMutationOwnership';
+import type {FullPageSession} from '@/src/features/full-page-translation/content/fullPageSession';
 import {getFullPageTranslationDiagnostic, getTranslationToolbarStatus, subscribeTranslationToolbarStatus} from '@/src/features/full-page-translation/content/stateNotification';
 import {
     getFullPageTranslationProgress,
@@ -11365,8 +11367,17 @@ describe("悬停重挂请求与 synthetic 提交回归", () => {
             dirtyRoots: new Set([root]),
             dirtyRootsBroadMode: true,
             broadRescanCooldowns: new WeakMap([[root, 1000]]),
+            scheduled: new Map([[root, {element: root}]]),
+            pending: new Map([[root, {element: root}]]),
+            pendingMetadata: new Map([[root, {source: 'Persistent source', queuedAt: 1, sequence: 1}]]),
+            modalDirty: false,
         };
-        const hooks = {observe: vi.fn(), rescan: vi.fn()};
+        const hooks = {
+            observe: vi.fn(),
+            rescan: vi.fn(),
+            unregisterDisconnectedTarget: vi.fn(),
+            publishProgress: vi.fn(),
+        };
         return {root, session, hooks};
     }
 
@@ -11389,6 +11400,12 @@ describe("悬停重挂请求与 synthetic 提交回归", () => {
         expect(session.dirtyRoots.size).toBe(0);
         expect(session.dirtyRootsBroadMode).toBe(false);
         expect(session.broadRescanCooldowns.get(root)).toBeUndefined();
+        expect(session.scheduled.size).toBe(0);
+        expect(session.pending.size).toBe(0);
+        expect(session.pendingMetadata.size).toBe(0);
+        expect(session.modalDirty).toBe(true);
+        expect(hooks.publishProgress).toHaveBeenCalledOnce();
+        expect(hooks.publishProgress).toHaveBeenCalledWith(session);
         expect(hooks.observe).toHaveBeenCalledOnce();
         expect(hooks.observe).toHaveBeenCalledWith(session, root);
         expect(hooks.rescan).toHaveBeenCalledOnce();
@@ -11399,10 +11416,14 @@ describe("悬停重挂请求与 synthetic 提交回归", () => {
     it('路由切换时文档根已失踪仍取消旧请求并清理，不向观察或扫描端口传空节点', () => {
         const {session, hooks} = routeLifecycleFixture();
         const previousSignal = session.requestSignal;
-        resetFullPageRouteSession(session, null, hooks);
+        resetFullPageRouteSession(session, null, {observe: hooks.observe, rescan: hooks.rescan});
         expect(previousSignal.aborted).toBe(true);
         expect(session.activeDiscovery).toBeNull();
         expect(session.dirtyRoots.size).toBe(0);
+        expect(session.scheduled.size).toBe(0);
+        expect(session.pending.size).toBe(0);
+        expect(session.pendingMetadata.size).toBe(0);
+        expect(session.modalDirty).toBe(true);
         expect(hooks.observe).not.toHaveBeenCalled();
         expect(hooks.rescan).not.toHaveBeenCalled();
     });
@@ -12141,6 +12162,136 @@ describe("悬停重挂请求与 synthetic 提交回归", () => {
         expect(runtime.requestOptions[2]?.serviceOverride).toBe('freeTranslation');
         expect(ok.querySelector('.fluent-read-bilingual-content')?.textContent).toBe('译:First healthy paragraph.');
         expect(bad.querySelector('.fluent-read-bilingual-content')?.textContent).toBe('译:Second rate-limited paragraph.');
+    });
+
+    it('removeScheduledForStateTarget 仅删除目标合成段，保留同宿主兄弟合成段并在断连时回退 syntheticHost', () => {
+        document.body.innerHTML = '<div id="host"><span id="seg-a" data-fr-translation-segment="true">Alpha text</span><span id="seg-b" data-fr-translation-segment="true">Beta text</span></div>';
+        const host = document.querySelector<HTMLElement>('#host')!;
+        const segA = document.querySelector<HTMLElement>('#seg-a')!;
+        const segB = document.querySelector<HTMLElement>('#seg-b')!;
+        const textA = segA.firstChild as Text;
+        const textB = segB.firstChild as Text;
+
+        const attemptA = beginTranslation(segA, 'bilingual', 'content', true, 'Alpha text', [textA])!;
+        attemptA.state.syntheticHost = host;
+        attemptA.state.syntheticSourceNodes = [textA];
+        const candA = {element: host, nodes: [textA], kind: 'content' as const, reason: 'seg-a'};
+        const candB = {element: host, nodes: [textB], kind: 'content' as const, reason: 'seg-b'};
+        const onProgress = vi.fn();
+        const session = {
+            scheduled: new Map<Node, unknown>([[textA, candA], [textB, candB]]),
+            pending: new Map<Node, unknown>([[textA, candA], [textB, candB]]),
+            pendingMetadata: new Map<Node, unknown>([[textA, {source: 'Alpha text', queuedAt: 1, sequence: 1}], [textB, {source: 'Beta text', queuedAt: 1, sequence: 2}]]),
+            candidateAnchors: new Map(),
+            observedCandidates: new Map(),
+            candidateOwnerKeys: new Map([[host, new Set<Node>([textA, textB])]]),
+            observer: {unobserve: vi.fn()},
+        } as unknown as FullPageSession;
+
+        // 1. segA 仍连接在 host 内时，仅移除 candA，绝不误删兄弟 candB。
+        removeScheduledForStateTarget(session, segA, onProgress);
+        expect(session.scheduled.has(textA)).toBe(false);
+        expect(session.scheduled.has(textB)).toBe(true);
+        expect(session.pending.has(textB)).toBe(true);
+
+        // 2. segA 已断连（parentElement === null）时，回退 state.syntheticHost 仍能精确定位并移除 candA，同时保留 candB。
+        const candA2 = {element: host, nodes: [textA], kind: 'content' as const, reason: 'seg-a-detached'};
+        session.scheduled.set(textA, candA2);
+        session.pending.set(textA, candA2);
+        session.candidateOwnerKeys.get(host)!.add(textA);
+        segA.remove();
+        expect(segA.parentElement).toBeNull();
+        removeScheduledForStateTarget(session, segA, onProgress);
+        expect(session.scheduled.has(textA)).toBe(false);
+        expect(session.scheduled.has(textB)).toBe(true);
+        expect(onProgress).toHaveBeenCalledTimes(2);
+
+        // 3. 断连且无 syntheticHost/来源节点数组的合成段也能安全清理而不抛出。
+        const orphanSeg = document.createElement('span');
+        orphanSeg.textContent = 'Orphan segment';
+        const orphanAttempt = beginTranslation(orphanSeg, 'bilingual', 'content', true, 'Orphan segment')!;
+        orphanAttempt.state.syntheticHost = undefined;
+        orphanAttempt.state.syntheticSourceNodes = undefined;
+        orphanAttempt.state.sourceTextNodes = undefined;
+        removeScheduledForStateTarget(session, orphanSeg, onProgress);
+        expect(session.scheduled.has(textB)).toBe(true);
+    });
+
+    it('滚动期间 restartStatefulTarget 先 defer 再注销，节点不脱离会话且滚动停止后恢复重译', async () => {
+        runtime.config.display = 1;
+        runtime.config.fullPageTranslationMode = 'all';
+        document.body.innerHTML = '<p id="scroll-p">Initial paragraph text.</p>';
+        const target = document.querySelector<HTMLElement>('#scroll-p')!;
+        setLayoutBox(target, 600, 40);
+        runtime.candidates = [{element: target, kind: 'content', reason: 'scroll-defer'}];
+
+        autoTranslateEnglishPage();
+        await finishScheduledWork();
+        expect(getFullPageTranslationProgress().completed).toBe(1);
+
+        // 进入滚动窗口并触发来源文本变更（进入 restartStatefulTarget -> scrollController.defer）。
+        document.dispatchEvent(new window.Event('scroll'));
+        target.firstChild!.nodeValue = 'Updated paragraph text while scrolling.';
+        TestMutationObserver.instances.forEach((observer) => {
+            observer.emit([{
+                type: 'characterData',
+                target: target.firstChild!,
+                addedNodes: [] as unknown as NodeList,
+                removedNodes: [] as unknown as NodeList,
+                attributeName: null,
+                oldValue: 'Initial paragraph text.',
+            } as unknown as MutationRecord]);
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // 滚动期被 defer 时，target 必须仍保留在会话 outcomes 中（completed === 1，未过早注销）。
+        expect(getFullPageTranslationProgress().completed).toBe(1);
+
+        // 滚动结束后 onIdle 触发重启并重新翻译新文本。
+        vi.advanceTimersByTime(500);
+        await finishScheduledWork();
+        expect(target.querySelector('.fluent-read-bilingual-content')?.textContent).toBe('译:Updated paragraph text while scrolling.');
+    });
+
+    it('SPA 路由切换立即清理断连旧页 outcomes 与未派发队列，且旧页异步结算不触发新页回退重试', async () => {
+        runtime.config.display = 1;
+        runtime.config.fullPageTranslationMode = 'all';
+        document.body.innerHTML = '<main><p id="old-done">Old page translated.</p><p id="old-inflight">Old page inflight.</p></main>';
+        const oldDone = document.querySelector<HTMLElement>('#old-done')!;
+        const oldInflight = document.querySelector<HTMLElement>('#old-inflight')!;
+        setLayoutBox(oldDone, 600, 40);
+        setLayoutBox(oldInflight, 600, 40);
+        runtime.candidates = [
+            {element: oldDone, kind: 'content', reason: 'old-done'},
+            {element: oldInflight, kind: 'content', reason: 'old-inflight'},
+        ];
+        let resolveOldInflight!: (value: string[]) => void;
+        runtime.requests.mockImplementation((origins) => {
+            if (origins.some(text => text.includes('Old page inflight'))) {
+                return new Promise<string[]>(resolve => { resolveOldInflight = resolve; });
+            }
+            return Promise.resolve(origins.map(text => `译:${text}`));
+        });
+
+        autoTranslateEnglishPage();
+        await finishScheduledWork();
+        expect(getFullPageTranslationProgress().completed).toBe(1);
+
+        // 模拟 SPA 卸载旧页 DOM 并切换路由，新页为空。
+        oldDone.remove();
+        runtime.candidates = [];
+        resetFullPageTranslationRouteState();
+        await Promise.resolve();
+        await Promise.resolve();
+        // 断连的旧页 outcomes 必须立即从进度计数清理（不再残留 completed: 1）。
+        expect(getFullPageTranslationProgress().completed).toBe(0);
+
+        // 旧页在途请求在切路由后异步结算时，finalizeFullPageCandidate 复核 renderCommitGeneration 并直接忽略。
+        const requestsBeforeSettle = runtime.requests.mock.calls.length;
+        resolveOldInflight(['译:Old page inflight.']);
+        await finishScheduledWork();
+        expect(runtime.requests).toHaveBeenCalledTimes(requestsBeforeSettle);
     });
 
 });

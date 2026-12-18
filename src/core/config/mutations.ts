@@ -7,7 +7,7 @@
 import {normalizeConfig, type Config} from './model';
 import {dropCredentialsForChangedDestinations} from './credentialBinding';
 import {CONFIG_CREDENTIAL_FIELDS, extractConfigCredentials, mergeConfigCredentials, sanitizeConfigCredentials, type ConfigCredentialField, type ConfigCredentials} from './credentials';
-const CONFIG_PATCH_PROTECTED_FIELDS = new Set<string>(['count', 'videoServiceDefaultMigrated', 'aiPlatformDefaultRemovalMigrated']);
+const CONFIG_PATCH_PROTECTED_FIELDS = new Set<string>(['count', 'videoServiceDefaultMigrated', 'aiPlatformDefaultRemovalMigrated', 'configuredCredentialServices']);
 const CONFIG_CREDENTIAL_FIELD_SET = new Set<string>(CONFIG_CREDENTIAL_FIELDS);
 // 与 credentialBinding.ts 中 tokenCredentialDestination 读取的全部路由字段一致；
 // 补丁不包含任何这些字段时，目标端点不会变化，无需重跑 normalizeConfig 与目的地解绑。

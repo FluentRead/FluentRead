@@ -67,34 +67,38 @@
           <span v-if="!selected(editing.feature)" class="service-choice-check" aria-hidden="true">✓</span>
         </button>
         <template v-for="group in choiceGroups" :key="group.id">
-          <button v-if="group.toggle" type="button" class="service-picker-more" :aria-expanded="moreOpen" :onClick="panelActions.more">
-            <span>{{ t('popup.moreServices') }} <small>{{ moreChoices.length }}</small></span><span class="service-picker-more-arrow" aria-hidden="true">›</span>
-          </button>
           <div v-if="group.items.length" role="group" :aria-label="group.label" class="service-choice-group">
             <span class="service-choice-group-label">{{ group.label }}</span>
             <div class="service-choice-grid" :class="{compact: group.id !== 'search'}">
-            <div v-for="option in group.items" :key="option.value" class="service-choice-cell" :class="{'has-configure': option.needsSetup}">
-              <button type="button" role="option" class="service-choice"
+              <button v-for="option in group.items" :key="option.value" type="button" role="option" class="service-choice"
                 :data-service-choice="option.value" :aria-selected="selected(editing.feature) === option.value"
                 :disabled="option.disabled" :title="option.note ? `${option.label} · ${option.note}` : option.label" :onClick="option.choose">
                 <ServiceIcon :service="option.value" :label="option.label" size="small" />
                 <span class="service-choice-copy"><strong>{{ option.label }}</strong><small v-if="option.note" :class="{'service-choice-setup': option.needsSetup}">{{ option.note }}</small></span>
                 <span v-if="selected(editing.feature) === option.value" class="service-choice-check" aria-hidden="true">✓</span>
               </button>
-              <button
-                v-if="option.needsSetup"
-                type="button"
-                class="service-choice-configure"
-                :data-configure-service="option.value"
-                :aria-label="`${t('popup.services.configureAction')} · ${option.label}`"
-                :title="`${t('popup.services.configureAction')} · ${option.label}`"
-                :onClick="option.configure"
-              >{{ t('popup.services.configureAction') }} ↗</button>
-            </div>
             </div>
           </div>
         </template>
         <p v-if="!filteredChoices.length" class="service-picker-empty" role="status">{{ t('popup.noServiceFound') }}</p>
+      </div>
+      <button v-if="showMoreToggle" type="button" class="service-picker-more" :aria-expanded="moreOpen" :onClick="panelActions.more">
+        <span>{{ t('popup.moreServices') }} <small>{{ moreChoices.length }}</small></span><span class="service-picker-more-arrow" aria-hidden="true">›</span>
+      </button>
+      <div v-if="setupChoiceActions.length" class="service-picker-setup-actions" role="group" :aria-label="t('popup.services.configureAction')">
+        <button
+          v-for="option in setupChoiceActions"
+          :key="option.value"
+          type="button"
+          class="service-choice-configure"
+          :data-configure-service="option.value"
+          :aria-label="`${t('popup.services.configureAction')} · ${option.label}`"
+          :title="`${t('popup.services.configureAction')} · ${option.label}`"
+          :onClick="option.configure"
+        >
+          <span>{{ option.label }}</span>
+          <span class="service-choice-configure-action">{{ t('popup.services.configureAction') }} ↗</span>
+        </button>
       </div>
       <div v-if="editingWarning" class="service-picker-warning-bar">
         <p class="service-picker-warning" role="status">{{ editingWarning }}</p>
@@ -267,13 +271,13 @@ const choiceGroups = computed(() => {
   }, configure: () => {
     if (owned() && query.value === keyword && moreOpen.value === expanded) emit('configureService', option.value);
   }}));
-  if (query.value.trim()) return [{id: 'search', label: t('popup.providers.title'), toggle: false, items: bind(filteredChoices.value)}];
-  const more = moreCategories.map(category => ({id: category.id, label: t(category.label), toggle: false,
+  if (query.value.trim()) return [{id: 'search', label: t('popup.providers.title'), items: bind(filteredChoices.value)}];
+  const more = moreCategories.map(category => ({id: category.id, label: t(category.label),
     items: expanded ? bind(moreChoices.value.filter(option => category.match(option.value))) : []}));
-  // 展开按钮固定渲染在更多区的第一个分组之前，用户收起后各分组为空，只留下按钮。
-  if (moreChoices.value.length) more[0].toggle = true;
-  return [{id: 'common', label: t('popup.commonServices'), toggle: false, items: bind(splitChoices.value.common)}, ...more];
+  return [{id: 'common', label: t('popup.commonServices'), items: bind(splitChoices.value.common)}, ...more];
 });
+const showMoreToggle = computed(() => !query.value.trim() && moreChoices.value.length > 0);
+const setupChoiceActions = computed(() => choiceGroups.value.flatMap(group => group.items.filter(option => option.needsSetup)));
 function resetPicker() {session.value = null;query.value = '';moreOpen.value = false;viewRevision.value += 1;}
 watch(() => [revision.value, session.value && selected(session.value.field.feature), session.value && effective(session.value.field.feature)], () => {
   if (!active.value || (session.value && !ownsSession(session.value))) resetPicker();
@@ -422,9 +426,10 @@ const panelActions = computed(() => {
 .service-picker-search button { flex: none; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .service-picker-list { position: relative; margin-top: 8px; }
 .service-choice-grid.compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-.service-choice-cell { display: flex; flex-direction: column; min-width: 0; border-radius: 9px; }
-.service-choice-cell.has-configure { border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); background: color-mix(in srgb, var(--surface-soft) 45%, transparent); }
-.service-choice-configure { align-self: flex-end; margin: -2px 6px 5px; padding: 1px 6px; border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--line)); border-radius: 5px; background: var(--brand-soft); color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: 1.35; white-space: nowrap; cursor: pointer; }
+.service-picker-setup-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.service-choice-configure { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 8px; border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--line)); border-radius: 6px; background: var(--brand-soft); color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: 1.35; cursor: pointer; }
+.service-choice-configure > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.service-choice-configure-action { flex: none; white-space: nowrap; }
 .service-choice-configure:hover { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 18%, var(--surface)); }
 .service-choice-grid.compact .service-choice { min-width: 0; padding: 6px 4px; gap: 6px; }
 .service-choice-grid.compact .service-choice-copy strong { font-size: 10px; overflow-wrap: anywhere; }

@@ -264,6 +264,17 @@ describe('全文翻译候选队列', () => {
         expect(queueFullPageFailedCandidate(queue, first, 'Retry source', queued, retryIsCurrent)).toBe(true);
         expect(queueFullPageFailedCandidate(queue, first, 'Retry source', queued, retryIsCurrent)).toBe(false);
         expect(queued).toHaveBeenCalledOnce();
+        // 已排队但尚未在途时携带备用服务覆盖，应就地更新 pendingMetadata 而不丢弃 translationConfigOverride。
+        const fallbackOverride = {service: 'freeTranslation'} as never;
+        const retryIsCurrentV2 = () => true;
+        expect(queueFullPageFailedCandidate(queue, first, 'Retry source', queued, retryIsCurrentV2, fallbackOverride)).toBe(true);
+        expect(queue.pendingMetadata.get(element)?.translationConfigOverride).toBe(fallbackOverride);
+        expect(queue.pendingMetadata.get(element)?.retryIsCurrent).toBe(retryIsCurrentV2);
+        expect(queued).toHaveBeenCalledTimes(2);
+        // 再次不带覆盖的普通重试不会丢弃已挂载的备用覆盖，也不重复触发 queued。
+        expect(queueFullPageFailedCandidate(queue, first, 'Retry source', queued, retryIsCurrent)).toBe(false);
+        expect(queue.pendingMetadata.get(element)?.translationConfigOverride).toBe(fallbackOverride);
+        expect(queued).toHaveBeenCalledTimes(2);
         expect(queue.pending.get(element)).toBe(first); expect(queue.scheduled.get(element)).toBe(first);
         expect(queue.candidateOwnerKeys.get(element)?.has(element)).toBe(true);
         expect(queue.pendingMetadata.get(element)?.forceFailedRequest).toBe(true);
@@ -282,7 +293,7 @@ describe('全文翻译候选队列', () => {
         removeFullPagePending(queue, element);
         queue.active = false;
         expect(queueFullPageFailedCandidate(queue, first, 'New source', queued, retryIsCurrent)).toBe(false);
-        expect(queued).toHaveBeenCalledTimes(2);
+        expect(queued).toHaveBeenCalledTimes(3);
     });
     it('创建、更新、移除和清理 pending 元数据时保留来源代次边界', () => {
         const {document} = parseHTML('<html><body></body></html>');

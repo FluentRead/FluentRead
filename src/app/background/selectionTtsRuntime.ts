@@ -7,7 +7,7 @@
 import browser from 'webextension-polyfill';
 import type {BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
-import {config} from '@/src/services/config/store';
+import {config, configReady} from '@/src/services/config/store';
 import {getServiceApiKeys} from '@/src/core/config/apiKeys';
 import {TtsAudioCache} from '@/src/core/tts/audioCache';
 import {TtsCircuitBreaker} from '@/src/core/tts/backoff';
@@ -44,6 +44,7 @@ export function createSelectionTtsRuntimeHandlers(
     const ttsCircuitBreaker = new TtsCircuitBreaker();
     const ttsAudioCache = new TtsAudioCache();
     const selectionTtsSynthesizer = createSelectionTtsSynthesizer({
+        ready: configReady,
         getMode: () => config.selectionTtsMode,
         getLocalVoice: () => config.selectionTtsLocalVoice,
         getOnlineVoices: () => config.selectionTtsVoices,
@@ -70,6 +71,7 @@ export function createSelectionTtsRuntimeHandlers(
     });
 
     return createSelectionTtsBackgroundHandlers({
+        ready: configReady,
         playbackStateSender: {runtimeId: browser.runtime.id, url: browser.runtime.getURL('/offscreen.html')},
         getPreferredVoices: () => config.selectionTtsVoices,
         getMode: () => config.selectionTtsMode,

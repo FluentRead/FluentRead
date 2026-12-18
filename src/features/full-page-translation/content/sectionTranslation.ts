@@ -70,8 +70,21 @@ interface SectionDiscovery {
     truncated: boolean;
 }
 
-/** 已确认无需翻译的候选及当时的原文快照；原文变化后快照不再相等，记忆自动失效。 */
-const settledCandidates = new WeakMap<Node, {text: string; identity: string}>();
+/** 已确认无需翻译的候选及当时的原文快照；原文变化后快照不再相等，随全页恢复或路由切换自动重置。 */
+let settledSession = getHoverTranslationRequestSession();
+let settledGeneration = settledSession.renderCommitGeneration;
+let settledCandidates = new WeakMap<Node, {text: string; identity: string}>();
+
+function currentSettledCandidates(): WeakMap<Node, {text: string; identity: string}> {
+    const session = getHoverTranslationRequestSession();
+    const generation = session.renderCommitGeneration;
+    if (session !== settledSession || generation !== settledGeneration) {
+        settledSession = session;
+        settledGeneration = generation;
+        settledCandidates = new WeakMap();
+    }
+    return settledCandidates;
+}
 
 interface SectionOperation {
     roots: readonly Element[];
@@ -233,7 +246,7 @@ function runSectionWork<T>(work: Generator<void, T>, operation: SectionOperation
 }
 
 function isSettled(candidate: TranslationCandidate, identity: () => string): boolean {
-    const settled = settledCandidates.get(getTranslationCandidateKey(candidate));
+    const settled = currentSettledCandidates().get(getTranslationCandidateKey(candidate));
     return Boolean(settled && settled.text === candidateSnapshot(candidate) && settled.identity === identity());
 }
 
@@ -413,9 +426,11 @@ function translatePendingCandidates(pending: readonly TranslationCandidate[],
                     if (!operation.isCurrent()) { operation.controller.abort(); finish('cancelled'); return; }
                     if (outcome.status === 'committed') tally.translated += 1;
                     else if (outcome.status === 'failed') tally.failed += 1;
-                    else if (outcome.status === 'unchanged' || outcome.status === 'empty') {
+                    else if (outcome.status === 'unchanged') {
                         tally.unchanged += 1;
-                        settledCandidates.set(getTranslationCandidateKey(candidate), {text: source, identity: operation.identity});
+                        currentSettledCandidates().set(getTranslationCandidateKey(candidate), {text: source, identity: operation.identity});
+                    } else if (outcome.status === 'empty') {
+                        tally.unchanged += 1;
                     }
                     if (cursor >= pending.length && inFlight === 0) finish('translated');
                     else schedule();
@@ -462,24 +477,31 @@ export function ensureTranslationSection(selection: Element | readonly Element[]
     return runTranslationSection(selection, overrides, signal, true);
 }
 
+function operationsOverlap(roots: readonly Element[], otherRoots: readonly Element[]): boolean {
+    return roots.some(root => otherRoots.some(other => isWithinSection(root, other) || isWithinSection(other, root)));
+}
+
 async function runTranslationSection(selection: Element | readonly Element[], overrides: PageTranslationConfigOverrides | undefined,
     signal: AbortSignal | undefined, ensureOnly: boolean): Promise<TranslationSectionResult> {
     const roots = sectionRoots(selection);
     if (signal?.aborted || roots.some(root => root.isConnected === false)) return {action: 'cancelled', ...EMPTY_TALLY};
-    if (ensureOnly && [...activeSectionOperations].some(operation => operation.isCurrent() && roots.some(root =>
-        operation.roots.some(other => isWithinSection(root, other) || isWithinSection(other, root))))) {
+    const overlappingOperations = [...activeSectionOperations].filter(operation => operation.isCurrent() && operationsOverlap(roots, operation.roots));
+    if (ensureOnly && overlappingOperations.length > 0) {
         return {action: 'cancelled', ...EMPTY_TALLY};
     }
     const snapshot = captureFullPageTranslationConfig(overrides);
     const identity = getTranslationInvocationIdentity(snapshot);
-    const previousOperations = new Set(roots.map(root => sectionOperations.get(root)));
-    for (const previous of previousOperations) {
-        if (previous?.isCurrent()) {
-            previous.controller.abort();
-            if (sameSelection(roots, previous) && (!overrides || previous.identity === identity)) {
-                return {action: 'restored', ...EMPTY_TALLY, restored: previous.restoredOnCancel + restoreSection(roots)};
-            }
+    let restoreSameSelection = false;
+    let restoredOnCancel = 0;
+    for (const previous of overlappingOperations) {
+        previous.controller.abort();
+        if (sameSelection(roots, previous) && (!overrides || previous.identity === identity)) {
+            restoreSameSelection = true;
+            restoredOnCancel += previous.restoredOnCancel;
         }
+    }
+    if (restoreSameSelection) {
+        return {action: 'restored', ...EMPTY_TALLY, restored: restoredOnCancel + restoreSection(roots)};
     }
     const requestSession = getHoverTranslationRequestSession();
     const generation = requestSession.renderCommitGeneration;

@@ -271,8 +271,15 @@ describe('Popup 服务选择实际缓存模板', () => {
     configureUpdates.mockClear()
 
     await search('openai')
+    const listbox = document.querySelector('[role="listbox"]')!
+    expect(listbox.querySelectorAll('button:not([role="option"])')).toHaveLength(0)
     const choiceConfigure = document.querySelector('.service-choice-configure[data-configure-service="openai"]')!
     expect(choiceConfigure).not.toBeNull()
+    expect(listbox.contains(choiceConfigure)).toBe(false)
+    const navPrevent = vi.fn()
+    eventOf(listbox, 'onKeydown')({key: 'ArrowDown', target: option('openai'), preventDefault: navPrevent})
+    expect(navPrevent).toHaveBeenCalledOnce()
+    expect(focused).toBe(option('openai'))
     const staleChoiceConfigure = eventOf(choiceConfigure)
     staleChoiceConfigure();await settle()
     expect(configureUpdates).toHaveBeenCalledWith('openai')

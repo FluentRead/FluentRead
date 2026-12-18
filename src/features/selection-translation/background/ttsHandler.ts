@@ -142,6 +142,7 @@ export interface SelectionTtsPlaySourceRequest extends SelectionTtsRoute {
 }
 
 export interface SelectionTtsBackgroundDependencies {
+    readonly ready?: Promise<void>;
     /** 生产组合根必须注入；省略时保留既有独立 handler 端口契约。 */
     readonly playbackStateSender?: {readonly runtimeId: string; readonly url: string};
     readonly getPreferredVoices: () => unknown;
@@ -254,6 +255,21 @@ function parsePlaybackRate(value: unknown): number {
 function parsePreviewModeOverride(value: unknown, isExtensionPage: boolean): LocalTtsMode | undefined {
     if (!isExtensionPage || (value !== 'online-only' && value !== 'local-only')) return undefined;
     return value;
+}
+
+function isTrustedExtensionPageSender(
+    context: SelectionTtsContext,
+    tabId: number | null,
+    playbackStateSender: SelectionTtsBackgroundDependencies['playbackStateSender'],
+): boolean {
+    if (!playbackStateSender) return tabId === null;
+    const sender = context.sender;
+    if (!sender || sender.id !== playbackStateSender.runtimeId || typeof sender.url !== 'string') return false;
+    try {
+        return new URL(sender.url).origin === new URL(playbackStateSender.url).origin;
+    } catch {
+        return false;
+    }
 }
 
 type Uint8ArrayWithToBase64 = Uint8Array & {toBase64?: () => string};
@@ -455,7 +471,11 @@ export function createSelectionTtsBackgroundHandlers(
                 const clientRequestId = parseSelectionTtsClientRequestId(message.clientRequestId);
                 const requestedRate = parseOptionalRate(message.rate);
                 const tabId = parseTabId(context);
-                const modeOverride = parsePreviewModeOverride(message.modeOverride, tabId === null);
+                const modeOverride = parsePreviewModeOverride(
+                    message.modeOverride,
+                    isTrustedExtensionPageSender(context, tabId, dependencies.playbackStateSender),
+                );
+                if (dependencies.ready) await dependencies.ready;
 
                 // Content tabs retain one offscreen playback owner. A page
                 // request owns only its URL/UUID synthesis and returns page audio.
@@ -559,9 +579,13 @@ export function createSelectionTtsBackgroundHandlers(
                 let audioBase64: string;
                 let contentType = result.contentType;
                 if (offscreenAudioId) {
-                    const resolved = await readOffscreenLocalTtsHandleBase64(result.audio);
-                    audioBase64 = resolved.audioBase64;
-                    contentType = resolved.contentType;
+                    try {
+                        const resolved = await readOffscreenLocalTtsHandleBase64(result.audio);
+                        audioBase64 = resolved.audioBase64;
+                        contentType = resolved.contentType;
+                    } finally {
+                        void releaseOffscreenLocalTtsHandle(result.audio);
+                    }
                 } else {
                     audioBase64 = await resolveBase64();
                 }
@@ -586,6 +610,7 @@ export function createSelectionTtsBackgroundHandlers(
                 const language = parseLanguage(message.language);
                 const clientRequestId = parseSelectionTtsClientRequestId(message.clientRequestId);
                 const requestedRate = parseOptionalRate(message.rate);
+                if (dependencies.ready) await dependencies.ready;
                 // 仅本地模式作为后台硬隐私边界，阻止来自陈旧标签页配置的 Google 外发请求。
                 if (dependencies.getMode !== undefined && normalizeLocalTtsMode(dependencies.getMode()) === 'local-only') {
                     return {success: false, error: '当前处于仅本地朗读模式'};

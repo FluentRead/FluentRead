@@ -194,6 +194,20 @@ describe('options navigation view-model', () => {
       ])
     }
     expect(filterNavigationItems('Harness')).toEqual([])
+    const customItem = {
+      id: 'settings-custom-unaliased',
+      icon: '•',
+      label: '自定义扩展分区',
+      description: '独立自定义能力',
+      group: '其他',
+      heading: '自定义扩展分区',
+      summary: '用于验证无预设别名分区仍可检索',
+      kicker: '其他',
+      title: '自定义扩展分区',
+      detail: '独立自定义能力',
+      searchDescription: '自定义扩展分区',
+    }
+    expect(filterNavigationItems('自定义扩展分区', [customItem])).toEqual([customItem])
   })
 })
 

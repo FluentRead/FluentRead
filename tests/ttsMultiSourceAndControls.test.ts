@@ -1280,7 +1280,7 @@ describe('Multi-source orchestrator, audio cache, pause/resume/rate controls and
                 tabs: {sendMessage: sendTabMessage},
             },
         }));
-        vi.doMock('@/src/services/config/store', () => ({config: mockConfig}));
+        vi.doMock('@/src/services/config/store', () => ({config: mockConfig, configReady: Promise.resolve()}));
         vi.doMock('@/src/features/selection-translation/services/edgeTts', () => ({synthesizeEdgeTts: edgeMock}));
         vi.doMock('@/src/features/selection-translation/services/youdaoTts', () => ({synthesizeYoudaoTts: youdaoMock}));
         vi.doMock('@/src/features/selection-translation/services/googleTts', () => ({synthesizeGoogleTts: googleMock}));
@@ -1353,5 +1353,63 @@ describe('Multi-source orchestrator, audio cache, pause/resume/rate controls and
             vi.doUnmock('@/src/features/local-tts/background/offscreenAdapter');
             vi.doUnmock('@/src/features/selection-translation/background/offscreenAdapter');
         }
+    });
+
+    it('awaits optional ready gate before reading mode/config and propagates AbortError in local-first and online-first fallbacks', async () => {
+        let resolveReady!: () => void;
+        const ready = new Promise<void>(resolve => {resolveReady = resolve;});
+        const getMode = vi.fn(() => 'online-only');
+        const online = vi.fn(async () => ({audio: new Uint8Array([1]).buffer, contentType: 'audio/mpeg', voice: 'edge-v', source: 'edge' as const}));
+        const synthesizeReady = createSelectionTtsSynthesizer({
+            ready,
+            getMode,
+            getLocalVoice: () => 'auto',
+            getOnlineVoices: () => ['edge-v'],
+            synthesizeOnline: online,
+            synthesizeLocal: vi.fn(async () => ({audio: new Uint8Array([2]).buffer, contentType: 'audio/wav' as const, voice: 'af_maple'})),
+        });
+        const pending = synthesizeReady('hello', 'en-US', ['edge-v']);
+        for (let i = 0; i < 3; i += 1) await Promise.resolve();
+        expect(getMode).not.toHaveBeenCalled();
+        resolveReady();
+        await expect(pending).resolves.toMatchObject({voice: 'edge-v'});
+        expect(getMode).toHaveBeenCalledOnce();
+
+        // Abort during ready rejects without invoking provider.
+        const abortReady = new AbortController();
+        let releaseAbortReady!: () => void;
+        const gated = createSelectionTtsSynthesizer({
+            ready: new Promise<void>(resolve => {releaseAbortReady = resolve;}),
+            getMode: () => 'online-only',
+            getLocalVoice: () => 'auto',
+            getOnlineVoices: () => ['edge-v'],
+            synthesizeOnline: vi.fn(),
+            synthesizeLocal: vi.fn(),
+        });
+        const abortedPromise = gated('hello', 'en-US', [], abortReady.signal);
+        abortReady.abort();
+        releaseAbortReady();
+        await expect(abortedPromise).rejects.toMatchObject({name: 'AbortError'});
+
+        // local-first fallback preserves AbortError from online fallback instead of wrapping.
+        const abortErr = new DOMException('cancelled', 'AbortError');
+        const localFirst = createSelectionTtsSynthesizer({
+            getMode: () => 'local-first',
+            getLocalVoice: () => 'auto',
+            getOnlineVoices: () => ['edge-v'],
+            synthesizeLocal: vi.fn(async () => { throw new Error('local crashed'); }),
+            synthesizeOnline: vi.fn(async () => { throw abortErr; }),
+        });
+        await expect(localFirst('hello', 'en-US', [])).rejects.toBe(abortErr);
+
+        // online-first fallback preserves AbortError from local fallback instead of wrapping.
+        const onlineFirst = createSelectionTtsSynthesizer({
+            getMode: () => 'online-first',
+            getLocalVoice: () => 'auto',
+            getOnlineVoices: () => ['edge-v'],
+            synthesizeOnline: vi.fn(async () => { throw new Error('online crashed'); }),
+            synthesizeLocal: vi.fn(async () => { throw abortErr; }),
+        });
+        await expect(onlineFirst('hello', 'en-US', [])).rejects.toBe(abortErr);
     });
 });

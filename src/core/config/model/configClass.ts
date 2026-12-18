@@ -267,6 +267,7 @@ export class Config {
     secret: IMapping; // 与 token 配对的第二段密钥（阿里云/百度/火山等云服务厂商）
     serviceRegion: IMapping; // 云服务厂商所选地域，决定签名 scope 与请求域名
     requireApiKey: Record<string, boolean>; // 按服务和模型保存 API Key 校验开关
+    configuredCredentialServices: Record<string, boolean>; // 非敏感布尔标记：由后台依据完整凭据计算，供脱敏公开配置判定已配密钥的服务
     minimaxBillingPlan: MiniMaxBillingPlan; // MiniMax 计费方案
     minimaxRegion: MiniMaxRegion; // MiniMax API 区域
     mimoBillingPlan: MiMoBillingPlan; // MiMo 计费方案
@@ -523,6 +524,7 @@ export class Config {
         this.secret = {};
         this.serviceRegion = {};
         this.requireApiKey = {};
+        this.configuredCredentialServices = {};
         this.minimaxBillingPlan = 'payg';
         this.minimaxRegion = 'cn';
         this.mimoBillingPlan = 'payg';

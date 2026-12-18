@@ -21,8 +21,16 @@ export type FetchProviderModelsResponse =
     | {success: true; supported: boolean; models: string[]; durationMs: number}
     | {success: false; supported: true; error: string; diagnostic: Diagnostic};
 
+export interface ModelCatalogContext {
+    sender?: {
+        id?: string;
+        url?: string;
+    };
+}
+
 export interface ModelCatalogDependencies {
     readonly ready: Promise<void>;
+    readonly isSettingsSender?: (sender: ModelCatalogContext['sender']) => boolean;
     readonly fetchModels: (
         service: string,
         keyIndex?: number,
@@ -39,13 +47,16 @@ function parseService(value: unknown): string {
 /** 创建供应商模型目录刷新 handler；失败时返回统一安全诊断，绝不暴露上游原始错误细节。 */
 export function createModelCatalogHandler(
     dependencies: ModelCatalogDependencies,
-): BackgroundMessageHandler<unknown, FetchProviderModelsMessage, FetchProviderModelsResponse> {
+): BackgroundMessageHandler<ModelCatalogContext | undefined, FetchProviderModelsMessage, FetchProviderModelsResponse> {
     return {
         type: FETCH_PROVIDER_MODELS_MESSAGE_TYPE,
-        async handle(message) {
+        async handle(message, context) {
             let service = '';
             let stage: 'input' | 'configuration' | 'provider' = 'input';
             try {
+                if (dependencies.isSettingsSender && !dependencies.isSettingsSender(context?.sender)) {
+                    throw new Error('模型目录查询仅可从设置页执行');
+                }
                 service = parseService(message.service);
                 if (message.keyIndex !== undefined && (
                     typeof message.keyIndex !== 'number' || !Number.isSafeInteger(message.keyIndex) || message.keyIndex < 0

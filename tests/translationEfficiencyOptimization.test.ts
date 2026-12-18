@@ -14,6 +14,16 @@ vi.mock('webextension-polyfill', () => ({
     },
 }));
 
+vi.mock('@/src/platform/storage/configStorageRuntime', () => ({
+    configStorage: {
+        writeOwner: false,
+        getItem: async () => null,
+        setItem: async () => undefined,
+        removeItem: async () => undefined,
+        watch: () => () => undefined,
+    },
+}));
+
 import {
     translationCache,
     translationCacheDb,

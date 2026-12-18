@@ -14,6 +14,7 @@ import {getFreeTranslationWeightSnapshot as readFreeTranslationWeightSnapshot} f
 import {config, configReady} from '@/src/services/config/store';
 import {createConnectionTestHandler} from './handlers/connectionTest';
 import {createModelCatalogHandler} from './handlers/modelCatalog';
+import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import {createVisionProbeHandlers} from './handlers/visionProbe';
 import {modelVisionProbe} from '@/src/app/translation/visionProbeRuntime';
 import {resolveConfiguredModel, servicesType} from '@/src/core/config/catalog';
@@ -22,6 +23,11 @@ import {translationRequestScheduler} from '@/src/app/translation/runtime';
 import {createTranslationProviderConfigSnapshot} from '@/src/services/translation/requestSnapshot';
 import {resolveTranslationRequestModel} from '@/src/services/translation/broker';
 import type {FreeTranslationProviderId} from '@/src/core/config/freeTranslation';
+import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
+
+export interface ProviderTestRuntimeContext {
+    sender?: {id?: string; url?: string};
+}
 
 export {formatConnectionTestError};
 
@@ -30,15 +36,19 @@ export function getFreeTranslationWeightSnapshot() {
     return readFreeTranslationWeightSnapshot(createTranslationProviderConfigSnapshot(config));
 }
 
-export function createProviderTestRuntimeHandlers() {
+export function createProviderTestRuntimeHandlers(): Array<BackgroundMessageHandler<ProviderTestRuntimeContext>> {
+    const isSettingsSender = (sender?: {id?: string; url?: string}) =>
+        isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('/options.html'));
     return [
         createConnectionTestHandler({
             ready: configReady,
+            isSettingsSender,
             runConnectionTest: runTranslationServiceConnectionTestWithUsage,
             formatError: formatConnectionTestError,
         }),
         createModelCatalogHandler({
             ready: configReady,
+            isSettingsSender,
             fetchModels: fetchProviderModelCatalogWithSnapshot,
             formatError: formatConnectionTestError,
         }),

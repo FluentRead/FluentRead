@@ -26,6 +26,7 @@ export function isSensitiveConfigKey(key: string): boolean {
         normalized.startsWith('require_')
         || normalized === 'api_key_recovery_ms'
         || normalized === 'api_key_rotation_enabled'
+        || normalized === 'configured_credential_services'
     ) && (
         normalized === 'key'
         || normalized === 'token'

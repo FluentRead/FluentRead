@@ -201,7 +201,7 @@ type CloudHubProviderId = 'fluentread-cloud' | CloudSyncProviderId;
 
 const props = withDefaults(defineProps<{
   animated?: boolean;
-  /** 控制「FluentRead 云」卡片与面板是否可见；默认跟随 FLUENTREAD_CLOUD_SYNC_ENABLED（默认开启）。 */
+  /** 控制「FluentRead 云」卡片与面板是否可见；默认跟随 FLUENTREAD_CLOUD_SYNC_ENABLED（v0.0.44 默认关闭，可经 VITE_FLUENTREAD_CLOUD_ENABLED=true 开启）。 */
   fluentReadCloudEnabled?: boolean;
 }>(), {
   animated: true,

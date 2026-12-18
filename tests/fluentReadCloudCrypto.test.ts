@@ -115,14 +115,14 @@ describe('fluentread-cloud types & crypto primitives', () => {
         expect(isCloudStepUpPurpose('account_delete')).toBe(true);
         expect(isCloudStepUpPurpose('login')).toBe(false);
 
-        expect(FLUENTREAD_CLOUD_DEFAULT_ENABLED).toBe(true);
-        expect(FLUENTREAD_CLOUD_SYNC_ENABLED).toBe(true);
-        expect(resolveFluentReadCloudEnabled()).toBe(true);
+        expect(FLUENTREAD_CLOUD_DEFAULT_ENABLED).toBe(false);
+        expect(FLUENTREAD_CLOUD_SYNC_ENABLED).toBe(false);
+        expect(resolveFluentReadCloudEnabled()).toBe(false);
         expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: 'true'})).toBe(true);
         expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: ' 1 '})).toBe(true);
         expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: 'false'})).toBe(false);
         expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: '0'})).toBe(false);
-        expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: 'yes'})).toBe(true);
+        expect(resolveFluentReadCloudEnabled({VITE_FLUENTREAD_CLOUD_ENABLED: 'yes'})).toBe(false);
 
         expect(FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL).toBe('https://cloud.thinkstu.com');
         expect(FLUENTREAD_CLOUD_RETIRED_API_URLS).toEqual(['https://cloud.fluentread.app']);

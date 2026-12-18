@@ -37,12 +37,12 @@ const BUILTIN_ZERO_KEY_FALLBACKS: readonly string[] = [
     services.myMemory,
 ];
 
-/** 将诊断码归一化为面向进度面板的简洁失败类别；取消与无正文不视为段落失败。 */
+/** 将诊断码归一化为面向进度面板的简洁失败类别；取消、无正文与同语种跳过不视为段落失败。 */
 export function classifyFullPageFailureReason(
     diagnostic?: Pick<Diagnostic, 'code'>,
 ): FullPageFailureReason | undefined {
     const code = diagnostic?.code;
-    if (!code || code === 'cancelled' || code === 'no-content') return undefined;
+    if (!code || code === 'cancelled' || code === 'no-content' || code === 'same-target-language') return undefined;
     if (code === 'rate-limit') return 'rate-limit';
     if (code === 'timeout') return 'timeout';
     if (code === 'authentication' || code === 'model-configuration' || code === 'configuration') return 'auth';

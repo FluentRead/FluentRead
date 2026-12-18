@@ -21,6 +21,14 @@ export interface FullPageSession extends FullPageRequestSessionState, ModalPrior
     scope: TranslationScope;
     /** 规则/全站自动翻译触发时为 true；手动触发为 false。 */
     automatic: boolean;
+    /** 初次 documentElement 扫描是否已完成，用于判定整页同语种跳过。 */
+    initialRootDiscoveryDone: boolean;
+    /** 本会话因与目标语言一致而被跳过的候选数。 */
+    sameTargetSkippedCount: number;
+    /** 本会话因命中排除语言而被跳过的候选数。 */
+    excludedLanguageSkippedCount: number;
+    /** 本会话是否已弹出过同语种/排除语言跳过提示。 */
+    notifiedSameLanguage: boolean;
     /** 会话启动时冻结所有会改变译文或 DOM 表达的配置，防止设置热更新混入当前页面。 */
     translationConfig: FullPageTranslationConfigSnapshot;
     /** 当前失败波次内已失败过的服务标识集合，用于挑选不同的备用翻译服务。 */
@@ -104,6 +112,10 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
         translationMode: ports.translationMode,
         scope: ports.scope,
         automatic: ports.automatic === true,
+        initialRootDiscoveryDone: false,
+        sameTargetSkippedCount: 0,
+        excludedLanguageSkippedCount: 0,
+        notifiedSameLanguage: false,
         translationConfig: ports.translationConfig,
         failedServices: new Set(),
         progressSessionId: ports.progressSessionId,
@@ -148,6 +160,10 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
         if (disposed) return;
         disposed = true;
         session.active = false;
+        session.initialRootDiscoveryDone = false;
+        session.sameTargetSkippedCount = 0;
+        session.excludedLanguageSkippedCount = 0;
+        session.notifiedSameLanguage = false;
         session.unsubscribeOutcomeChanges();
         session.outcomes.clear();
         session.failedServices.clear();

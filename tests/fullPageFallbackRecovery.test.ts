@@ -77,6 +77,7 @@ describe('全文失败原因归一化与备用服务选择', () => {
         expect(classifyFullPageFailureReason(undefined)).toBeUndefined();
         expect(classifyFullPageFailureReason({code: 'cancelled'})).toBeUndefined();
         expect(classifyFullPageFailureReason({code: 'no-content'})).toBeUndefined();
+        expect(classifyFullPageFailureReason({code: 'same-target-language'})).toBeUndefined();
         expect(classifyFullPageFailureReason({code: 'rate-limit'})).toBe('rate-limit');
         expect(classifyFullPageFailureReason({code: 'timeout'})).toBe('timeout');
         expect(classifyFullPageFailureReason({code: 'authentication'})).toBe('auth');

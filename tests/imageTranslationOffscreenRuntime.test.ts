@@ -2465,4 +2465,61 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
         expect(res.image).toBeTruthy();
         expect(mocks.encode).toHaveBeenLastCalledWith(expect.anything(), undefined);
     });
+    it('同语种原样跳过时透传 unchangedReason 且不擦除重绘原图（单图与漫画空图块）', async () => {
+        sendMessage.mockImplementationOnce((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {success: true, translations: ['Modern Medical Report'], targetLanguage: 'en', unchangedReason: 'same-target-language'}
+            : undefined));
+        await expect(translateImageTextsInExtension(['Modern Medical Report'], 'Page', 'en')).resolves.toEqual({
+            translations: ['Modern Medical Report'],
+            targetLanguage: 'en',
+            unchangedReason: 'same-target-language',
+        });
+
+        sendMessage.mockImplementationOnce((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {success: true, translations: ['Hello'], targetLanguage: 'en', unchangedReason: 'unknown-reason'}
+            : undefined));
+        await expect(translateImageTextsInExtension(['Hello'], 'Page', 'en')).resolves.toEqual({
+            translations: ['Hello'],
+            targetLanguage: 'en',
+        });
+
+        imageOptions.push({width: 240, height: 120});
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Modern Medical Report', bbox: {x0: 10, y0: 10, x1: 220, y1: 36}},
+            {text: 'Artificial intelligence helps doctors detect early symptoms accurately.', bbox: {x0: 10, y0: 44, x1: 230, y1: 90}},
+        ]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {
+                success: true,
+                translations: [
+                    'Modern Medical Report',
+                    'Artificial intelligence helps doctors detect early symptoms accurately.',
+                ],
+                targetLanguage: 'en',
+                unchangedReason: 'same-target-language',
+            }
+            : undefined));
+        const singleRes = await translateImageInOffscreen('same-lang-single', 'en', 'Page', undefined, 'same-single', false, 'paddle');
+        expect(singleRes).toMatchObject({
+            image: '',
+            imageUnchanged: true,
+            unchangedReason: 'same-target-language',
+        });
+        expect(mocks.inpaint).not.toHaveBeenCalled();
+        expect(mocks.draw).not.toHaveBeenCalled();
+        expect(mocks.encode).not.toHaveBeenCalled();
+
+        imageOptions.push({width: 240, height: 120});
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Modern Medical Report', bbox: {x0: 10, y0: 10, x1: 220, y1: 36}, fontSize: 16},
+        ]);
+        const mangaRes = await translateImageInOffscreen('same-lang-manga', 'en', 'Page', undefined, 'same-manga', true, 'paddle');
+        expect(mangaRes).toMatchObject({
+            image: '',
+            mangaPatches: {width: 240, height: 120, patches: []},
+            unchangedReason: 'same-target-language',
+        });
+        expect(mocks.repair).not.toHaveBeenCalled();
+        expect(mocks.mangaDraw).not.toHaveBeenCalled();
+    });
 });

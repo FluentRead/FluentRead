@@ -247,6 +247,7 @@ export function createImageTranslationBackgroundHandlers(
                                         );
                                         return {
                                             ...unchangedResult,
+                                            ...(translated.unchangedReason ? {unchangedReason: translated.unchangedReason} : {}),
                                             lines: recognized.lines.map((line, index) => ({
                                                 ...line,
                                                 sourceText: line.text,

@@ -1679,4 +1679,49 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(document.querySelector('.header-actions .command-palette-entry')).toBeNull()
     expect(state.config.commandPaletteEnabled).toBe(true)
   })
+  it('同语种诊断的 switch-language 动作在推荐语言不同时一键切换目标语言并重译，在推荐语言相同时聚焦目标语言下拉框',async()=>{
+    localized=true
+    config.uiLanguage='zh-CN';config.to='en'
+    let translated=true
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState')return{isTranslated:translated,toolbarStatus:'idle',documentToken:'popup-fixture-document',diagnostic:{code:'same-target-language'}}
+      if(message.type==='contextMenuTranslate'&&message.action==='restore'){translated=false;return{status:'success',isTranslated:false,toolbarStatus:'idle',documentToken:'popup-fixture-document'}}
+      if(message.type==='contextMenuTranslate'&&message.action==='fullPage'){translated=true;return{status:'success',isTranslated:true,toolbarStatus:'translating',documentToken:'popup-fixture-document'}}
+      return{status:'success'}
+    })
+    await mount();await waitForAsyncSelector('[data-diagnostic-details-toggle]')
+    expect(state.pageDiagnostic?.code).toBe('same-target-language')
+    await state.diagnosticAction('switch-language');await drain()
+    expect(state.config.to).toBe('zh-Hans')
+    expect(state.pageDiagnostic).toBeUndefined()
+    expect(send.mock.calls.filter(([,m])=>m.type==='contextMenuTranslate').map(([,m])=>m.action)).toEqual(['restore','fullPage'])
+  })
+  it('英文界面且目标语言已是英语时，switch-language 动作关闭诊断并聚焦目标语言选择器',async()=>{
+    localized=true
+    config.uiLanguage='en-US';config.to='en'
+    send.mockImplementation(async(_id,message)=>message.type==='getFullPageTranslationState'?{isTranslated:true,toolbarStatus:'idle',documentToken:'popup-fixture-document',diagnostic:{code:'same-target-language'}}:{status:'success'})
+    await mount();await waitForAsyncSelector('[data-diagnostic-details-toggle]')
+    const targetEl=document.querySelector<HTMLElement>('[data-testid="popup-target-language"]')
+    expect(targetEl).not.toBeNull()
+    const focusSpy=vi.spyOn(targetEl!,'focus')
+    await state.diagnosticAction('switch-language');await drain()
+    expect(state.config.to).toBe('en')
+    expect(state.pageDiagnostic).toBeUndefined()
+    expect(focusSpy).toHaveBeenCalled()
+  })
+  it('在同语种空跳过会话下手动修改目标语言时，自动清除诊断并还原空会话以便一次点击即翻译',async()=>{
+    localized=true
+    config.uiLanguage='zh-CN';config.to='en'
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState')return{isTranslated:true,toolbarStatus:'idle',documentToken:'popup-fixture-document',diagnostic:{code:'same-target-language'}}
+      if(message.type==='contextMenuTranslate'&&message.action==='restore')return{status:'success',isTranslated:false,toolbarStatus:'idle',documentToken:'popup-fixture-document'}
+      return{status:'success'}
+    })
+    await mount();await waitForAsyncSelector('[data-diagnostic-details-toggle]')
+    expect(state.pageTranslated).toBe(true)
+    state.config.to='zh-Hans';await drain()
+    expect(state.pageDiagnostic).toBeUndefined()
+    expect(send).toHaveBeenCalledWith(7,{type:'contextMenuTranslate',action:'restore'},{frameId:0})
+    expect(state.pageTranslated).toBe(false)
+  })
 })

@@ -33,7 +33,6 @@ import type {
     TranslationCandidate,
     TranslationScope,
 } from "@/src/core/translation/public";
-import {shouldSkipChineseTargetParagraph, shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import { config } from "@/src/services/config/store";
 import type { FullPageTranslationMode } from "@/src/core/config/model";
 import { consumeEagerTranslationBudget } from "@/src/features/full-page-translation/content/eagerTranslation";
@@ -138,7 +137,8 @@ import {createAttributeMutationBatch, createNonlocalAttributeRevalidation} from 
 import {prepareTranslationStyleRoot} from './styleRoots';
 import {createFullPageSessionState, type FullPageSession} from './fullPageSession';
 import {runFullPageFallbackRetry} from './failureRecovery';
-import {createFullPageDiagnosticTracker, scheduleFullPageProgressPublish as publishFullPageProgress} from './runtimeDiagnostics';
+import {createFullPageDiagnosticTracker, dismissHoverSameLanguageNotice, notifyHoverSameLanguageSkipped, persistTargetLanguagePatch, resetSameLanguageNoticeState, resolveTranslationUnchangedSkipReason, scheduleFullPageProgressPublish as publishFullPageProgress, type TranslationUnchangedSkipReason} from './runtimeDiagnostics';
+export type {TranslationUnchangedSkipReason};
 import {addCandidateOwnerKey, candidateLifecycleSource, forgetScheduledCandidate, isOwnTranslationMutation, isUserCancelledCandidate, rememberUserCancelledCandidate, removeCandidateObservation, removeCandidateOwnerKey, removeScheduledForStateTarget as removeScheduledForTarget, resolveFullPageRetryCandidate, resolveStatefulMutationTarget} from './runtimeMutationOwnership';
 import {attachFullPageSessionEvents} from './runtimeSessionEvents';
 
@@ -149,7 +149,7 @@ const translationSourceStability = new TranslationSourceStabilityGate<FullPageSe
 });
 export type TranslationTargetOutcome =
     | {status: "committed" | "failed" | "owned"}
-    | {status: "unchanged"; source: string; attemptNode?: HTMLElement; completion?: AcceptedUnchangedCompletion}
+    | {status: "unchanged"; source: string; attemptNode?: HTMLElement; completion?: AcceptedUnchangedCompletion; skipReason?: TranslationUnchangedSkipReason}
     | {
         status: "stale" | "not-current" | "empty";
         retryRoot?: Node;
@@ -164,20 +164,26 @@ const CANDIDATE_PRUNE_BUDGET_MS = 4;
 const STATEFUL_ATTRIBUTE_DEBOUNCE_MS = 500;
 const FULL_PAGE_LIFECYCLE_RETRY_LIMIT = 2;
 
+function captureHoverTranslationConfig(overrides: PageTranslationConfigOverrides): FullPageTranslationConfigSnapshot {
+    const service = overrides.service?.trim() || config.hoverTranslationService || config.service;
+    const model = overrides.model?.trim()
+        || (!overrides.service?.trim() ? getFeatureModelOverrideById(config, 'hover', service) : '');
+    return captureFullPageTranslationConfig({...overrides, service, ...(model ? {model} : {})});
+}
 const hoverRemountDispatch = createHoverRemountDispatch({
     isAvailable: () => document.visibilityState !== 'hidden' && config.on !== false,
     isFullPageActive: () => fullPageSession?.active === true,
     captureCommitGuard: () => {const session = getHoverTranslationRequestSession(), generation = session.renderCommitGeneration; return () => getHoverTranslationRequestSession() === session && session.renderCommitGeneration === generation;},
     currentScope: () => config.translationScope,
     resolve: (x, y, scope) => getOwnedTranslationCandidateAtPoint(document, x, y) ?? resolveTranslationCandidateAtPoint(x, y, scope),
-    captureConfig: overrides => {
-        const service = overrides.service?.trim() || config.hoverTranslationService || config.service;
-        const model = overrides.model?.trim()
-            || (!overrides.service?.trim() ? getFeatureModelOverrideById(config, 'hover', service) : '');
-        return captureFullPageTranslationConfig({...overrides, service, ...(model ? {model} : {})});
-    },
+    captureConfig: captureHoverTranslationConfig,
     identity: getTranslationInvocationIdentity, checkConfig, noteGesture: beginBilingualArtifactHostWriteGesture,
     translate: (candidate, snapshot, continuous) => translateTarget(candidate, snapshot.displayMode, continuous, undefined, snapshot),
+    onCommitted: dismissHoverSameLanguageNotice,
+    onSameLanguageSkipped: (candidate, snapshot, reason, continuous) => notifyHoverSameLanguageSkipped({
+        reason, targetLanguage: snapshot.targetLanguage, continuous,
+        onSwitchTargetLanguage: async nextTo => {await persistTargetLanguagePatch(nextTo); if (!candidate.element.isConnected || config.on === false) return; const next = captureHoverTranslationConfig({}); void translateTarget(candidate, next.displayMode, false, undefined, next).catch(error => console.warn('[FluentRead] hover translation failed:', error));},
+    }),
     hasState: candidate => {const node = resolveTranslationStateNode(candidate); return Boolean(node && getTranslationState(node));},
     warn: error => console.warn('[FluentRead] hover translation failed:', error),
 });
@@ -195,7 +201,9 @@ const pendingScopeChecks = createScopeRevalidationRegistry<FullPageSession, HTML
             restart: target => {reads.invalidate();restartStatefulTarget(session, target);}}));
     }),
 }));
-const diagnosticTracker = createFullPageDiagnosticTracker();
+const diagnosticTracker = createFullPageDiagnosticTracker({
+    onSwitchTargetLanguage: async (session, nextTo) => {await persistTargetLanguagePatch(nextTo); if (fullPageSession !== session || !session.active || config.on === false) return; const {translationMode, scope} = session; restoreOriginalContent(); autoTranslateEnglishPage({fullPageMode: translationMode, scope});},
+});
 const isCurrentFullPageSession = (session: FullPageSession): boolean => fullPageSession === session;
 let hoverBilingualRemountCapitulations = createBilingualRemountCapitulationRegistry();
 setBilingualLifecycleExternalManager(() => fullPageSession?.active === true);
@@ -405,7 +413,7 @@ async function renderTranslation(
                     return {status: "committed"};
                 }
                 if (commitStatus === "stale") return staleOutcome();
-                if (commitStatus === "unchanged") return {status: "unchanged", source: state.sourceText, attemptNode: node};
+                if (commitStatus === "unchanged") return {status: "unchanged", source: state.sourceText, attemptNode: node, skipReason: resolveTranslationUnchangedSkipReason(state.sourceText, snapshot.targetLanguage, snapshot.excludedLanguages) ?? 'provider-unchanged'};
                 return {status: "empty", retryRoot: node.isConnected ? node : undefined, attemptNode: node};
             }
             if (prepared.kind === 'discard-empty') {
@@ -414,7 +422,7 @@ async function renderTranslation(
             }
             if (prepared.kind === 'discard-unchanged') {
                 const discarded = withFullPageViewportAnchor(() => discardTranslation(node, state), [node]);
-                return {status: "unchanged", source: state.sourceText, attemptNode: node, completion: discarded ? prepared.completion : undefined};
+                return {status: "unchanged", source: state.sourceText, attemptNode: node, completion: discarded ? prepared.completion : undefined, skipReason: resolveTranslationUnchangedSkipReason(state.sourceText, snapshot.targetLanguage, snapshot.excludedLanguages) ?? 'provider-unchanged'};
             }
             if (!markTranslationComplete(node, state, generation, false)) return staleOutcome();
             const previousSourceHTML = state.sourceHTML;
@@ -652,7 +660,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
         if (!normalizeComparableText(extracted)) return {kind: 'empty' as const};
         // 安静窗口由自动全文 owner 负责重新派发；手动悬浮没有该队列，不能静默吞掉已明确请求的新来源。
         if (owner?.active && translationSourceStability.blocks(candidate, extracted, owner)) {
-            return {kind: 'unchanged' as const, source: extracted};
+            return {kind: 'unchanged' as const, source: extracted, skipReason: 'stability' as const};
         }
         if (slide && displayMode === 'bilingual' && blocksBilingualRemountCandidate(remountCapitulations, candidate.element, extracted,
             candidate.allowTopLevelApplicationShell === true,
@@ -680,12 +688,8 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
             : candidateSourceText(candidate, core, {...candidateProtectionOptions, includeInlineCodeForLanguage: true});
         // 中文目标下含连续汉字正文且无日韩假名/谚文的段落直接保留原文，
         // 避免识别为混合的中文段落被再翻一遍后双语显示两遍中文。
-        if (shouldSkipTranslationForTarget(
-            detectionSource,
-            translationConfig.targetLanguage, translationConfig.excludedLanguages,
-        ) || shouldSkipChineseTargetParagraph(detectionSource, translationConfig.targetLanguage)) {
-            return {kind: 'unchanged' as const, source: extracted};
-        }
+        const skipReason = resolveTranslationUnchangedSkipReason(detectionSource, translationConfig.targetLanguage, translationConfig.excludedLanguages);
+        if (skipReason) return {kind: 'unchanged' as const, source: extracted, skipReason};
         return {kind: 'proceed' as const, source: extracted};
     });
     if (precheck.kind === 'empty') {
@@ -694,7 +698,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
             retryRoot: candidate.element.isConnected ? candidate.element : undefined,
         };
     }
-    if (precheck.kind === 'unchanged') return {status: 'unchanged', source: precheck.source};
+    if (precheck.kind === 'unchanged') return {status: 'unchanged', source: precheck.source, skipReason: precheck.skipReason};
     if (precheck.kind === 'owned') return {status: 'owned'};
     const sourceText = precheck.source;
 
@@ -823,6 +827,7 @@ function finalizeFullPageCandidate(
     if (outcome.status !== "stale" && outcome.status !== "not-current" && outcome.status !== "empty") {
         session.lifecycleRetries.delete(originalKey);
         if (outcome.status === "unchanged") {
+            if (outcome.skipReason === 'same-target') session.sameTargetSkippedCount += 1; else if (outcome.skipReason === 'excluded-language') session.excludedLanguageSkippedCount += 1;
             if (outcome.attemptNode && session.statefulAttributeTimers.has(outcome.attemptNode)) {
                 session.statefulAttributeRescanTargets.add(outcome.attemptNode);
             }
@@ -1178,7 +1183,7 @@ function flushMutationRescans(session: FullPageSession): void {
             if (!isConnectedMutationRoot(active.root)) { session.activeDiscovery = null; continue; }
             const step = active.steps.next();
             if (step.done) {
-                if (active.root === document.documentElement && document.readyState !== 'loading') diagnosticTracker.notifyNoContentIfEmpty(session);
+                if (active.root === document.documentElement && document.readyState !== 'loading') { session.initialRootDiscoveryDone = true; diagnosticTracker.notifyNoContentIfEmpty(session); scheduleFullPageProgressPublish(session); }
                 if (session.broadRescanRoots.has(active.root)) session.broadRescanCooldowns.set(active.root, performance.now() + BROAD_RESCAN_COOLDOWN_MS);
                 session.activeDiscovery = null;
                 continue;
@@ -1760,14 +1765,14 @@ function createFullPageSession(
 function stopFullPageSession(): void {
     const session = fullPageSession;
     if (!session) return;
-    fullPageSession = null;
+    fullPageSession = null; diagnosticTracker.clearSession(session);
     releaseSessionDiscoveryReadCache(session);
     session.dispose();
 }
 export function invalidateFullPageTranslationSessionCache(): void { if (fullPageSession?.active) invalidateFullPageRequestSessionCache(fullPageSession); }
 /** 新路由取消旧请求并重扫当前 DOM；旧页面的熔断和无需变更判定不能压住新页面。 */
 export function resetFullPageTranslationRouteState(): void {
-    notifyFullPageTranslationDiagnostic(undefined);
+    notifyFullPageTranslationDiagnostic(undefined); resetSameLanguageNoticeState();
     if (fullPageSession) { fullPageSession.failedServices.clear(); diagnosticTracker.clearSession(fullPageSession); scheduleDisconnectedCandidatePrune(fullPageSession); }
     cancelPendingHoverTranslation();
     translationSourceStability.reset();

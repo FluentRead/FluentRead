@@ -2,7 +2,7 @@
  * @file src/core/language/detect.ts
  *
  * 文件职责：提供各翻译入口共用的语言判断公开 API，把与目标无关的文本识别结论和配置中的目标语言、排除语言按同一规则比较。
- * 主要内容：detectlang 返回规范语言代码，可信识别优先、否则给出统计最佳猜测或混合正文的 franc-min 整体排序，普通话无法确定简繁时返回 cmn、没有正文证据时返回 und；shouldSkipTranslationForTarget 只在文本无字母或整段被可信识别为目标语言/任一排除语言时跳过，未知、混合与夹带外语句子一律保留翻译，并避免热路径数组分配；detectChineseScript 报告可信的单一中文书写体系；划词与翻译卡片额外按纯 Han 选区跳过中文目标；从 confidence.ts 转出 Chrome 现代语言检测的最低置信度边界。可核对的公开符号包括 detectlang、shouldSkipTranslationForTarget、isTextInLanguage、detectChineseScript、shouldSkipChineseSelection、MIN_CHROME_LANGUAGE_CONFIDENCE；shouldSkipChineseTargetParagraph 为全文翻译的中文目标段落提供独立的保留原文预检，中文夹英文术语等混合识别的段落不再送翻；夹有独立英文句子的段落仍送翻。
+ * 主要内容：detectlang 返回规范语言代码，可信识别优先、否则给出统计最佳猜测或混合正文的 franc-min 整体排序，普通话无法确定简繁时返回 cmn、没有正文证据时返回 und；classifyTranslationSkipReason 精确区分同目标语言（same-target）、排除语言（excluded-language）与无字母空文本（empty）跳过原因，shouldSkipTranslationForTarget 复用同一判定逻辑并保留热路径零数组分配；detectChineseScript 报告可信的单一中文书写体系；划词与翻译卡片额外按纯 Han 选区跳过中文目标；从 confidence.ts 转出 Chrome 现代语言检测的最低置信度边界。可核对的公开符号包括 detectlang、classifyTranslationSkipReason、shouldSkipTranslationForTarget、isTextInLanguage、detectChineseScript、shouldSkipChineseSelection、MIN_CHROME_LANGUAGE_CONFIDENCE；shouldSkipChineseTargetParagraph 为全文翻译的中文目标段落提供独立的保留原文预检，中文夹英文术语等混合识别的段落不再送翻；夹有独立英文句子的段落仍送翻。
  * 模块边界：本文件属于 core 领域层，只组合 identify.ts 与 codes.ts 的纯规则，并保留 confidence.ts 的同名阈值出口；不读取浏览器存储、页面 lang 或配置，不发起网络请求，也不挂载 Vue/WXT 入口，是否强制翻译等交互语义由调用方决定。
  */
 
@@ -185,6 +185,33 @@ export function isTextInLanguage(origin: string, language: string): boolean {
         && identification.languages.some(detected => isLanguageCodeMatch(detected, language));
 }
 
+export type TranslationSkipReason = 'same-target' | 'excluded-language' | 'empty';
+
+/**
+ * 同语言预检归因：精确区分无字母空文本、与目标语言一致以及命中排除语言三种跳过原因。
+ * 未知、短歧义词、专有名词、纯共享汉字、混合文字和夹带外语句子均返回 null，绝不静默漏译。
+ */
+export function classifyTranslationSkipReason(
+    origin: string,
+    targetLanguage: string,
+    excludedLanguages: readonly string[] = [],
+): TranslationSkipReason | null {
+    const fastDecision = tryFastSkipDecision(origin, targetLanguage, excludedLanguages);
+    if (fastDecision !== undefined) return fastDecision ? 'empty' : null;
+    const identification = identifyTextLanguage(origin);
+    if (identification.status === 'empty') return 'empty';
+    if (identification.status !== 'identified') return null;
+    for (const detected of identification.languages) {
+        if (isLanguageCodeMatch(detected, targetLanguage)) return 'same-target';
+    }
+    for (const detected of identification.languages) {
+        for (const excluded of excludedLanguages) {
+            if (isLanguageCodeMatch(detected, excluded)) return 'excluded-language';
+        }
+    }
+    return null;
+}
+
 /**
  * 同语言预检只能省请求，绝不能让不确定文本静默漏译。目标语言和排除语言共用同一识别结论与代码比较；
  * 没有字母的文本无需翻译；短歧义词、专有名词、纯共享汉字、混合文字和夹带外语句子都返回 false。
@@ -194,18 +221,7 @@ export function shouldSkipTranslationForTarget(
     targetLanguage: string,
     excludedLanguages: readonly string[] = [],
 ): boolean {
-    const fastDecision = tryFastSkipDecision(origin, targetLanguage, excludedLanguages);
-    if (fastDecision !== undefined) return fastDecision;
-    const identification = identifyTextLanguage(origin);
-    if (identification.status === 'empty') return true;
-    if (identification.status !== 'identified') return false;
-    for (const detected of identification.languages) {
-        if (isLanguageCodeMatch(detected, targetLanguage)) return true;
-        for (const excluded of excludedLanguages) {
-            if (isLanguageCodeMatch(detected, excluded)) return true;
-        }
-    }
-    return false;
+    return classifyTranslationSkipReason(origin, targetLanguage, excludedLanguages) !== null;
 }
 
 /**

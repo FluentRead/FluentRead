@@ -5,7 +5,7 @@
  */
 import {describe, expect, it} from 'vitest';
 import {identifyTextLanguage} from '@/src/core/language/identify';
-import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
+import {classifyTranslationSkipReason, detectlang, shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {createLanguageDetectionCopy} from '@/src/core/language/technicalTokens';
 import productionReleaseCases from './fixtures/target-language-releases.json';
 
@@ -179,5 +179,48 @@ describe('行内代码结构与自然提示的边界', () => {
     ])('样式或单个运算标点不遮蔽自然提示 %s', prompt => {
         expect(createLanguageDetectionCopy(prompt).text).toContain(prompt);
         expect(shouldSkipTranslationForTarget('这段中文说明引用外语提示 ' + prompt + '，请保留翻译入口。', 'zh-Hans')).toBe(false);
+    });
+});
+
+describe('classifyTranslationSkipReason 跳过归因', () => {
+    it('准确区分 empty、same-target、excluded-language 与 null', () => {
+        expect(classifyTranslationSkipReason('12345 !!!', 'en')).toBe('empty');
+        expect(classifyTranslationSkipReason('🎉🎉🎉', 'en')).toBe('empty');
+        expect(classifyTranslationSkipReason(
+            'This paragraph is written clearly in English so that the language detector identifies it reliably.',
+            'en',
+        )).toBe('same-target');
+        expect(classifyTranslationSkipReason(
+            'This paragraph is written clearly in English so that the language detector identifies it reliably.',
+            'zh-Hans',
+            ['en'],
+        )).toBe('excluded-language');
+        expect(classifyTranslationSkipReason(
+            '今天在山上散步喝茶休息了好久，大家都很安心。',
+            'zh-Hant',
+            ['zh-Hans'],
+        )).toBe('same-target');
+        expect(classifyTranslationSkipReason(
+            '今天天气很好，我们在公园散步并聊了很久。',
+            'zh-Hant',
+            ['zh-Hans'],
+        )).toBe('excluded-language');
+        expect(classifyTranslationSkipReason(
+            'This paragraph is written clearly in English so that the language detector identifies it reliably.',
+            'zh-Hans',
+        )).toBeNull();
+        expect(classifyTranslationSkipReason(
+            'This paragraph is written clearly in English so that the language detector identifies it reliably.',
+            'fr',
+            ['de'],
+        )).toBeNull();
+        expect(classifyTranslationSkipReason(
+            'This paragraph is written clearly in English so that the language detector identifies it reliably.',
+            'fr',
+            ['xx-unknown'],
+        )).toBeNull();
+        expect(classifyTranslationSkipReason('chat', 'en')).toBeNull();
+        expect(detectlang('`browser.runtime`')).toBe('und');
+        expect(detectlang('a б')).toBe('und');
     });
 });

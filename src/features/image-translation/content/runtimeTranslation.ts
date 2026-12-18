@@ -14,7 +14,9 @@ import {
     normalizeImageProgress,
     type ImageTranslationStage,
 } from '../progress';
-import {config, subscribeConfig} from '@/src/services/config/store';
+import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
+import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
+import {dismissSameLanguageNotice, notifySameLanguageSkipped} from '@/src/features/page-notice/public';
 import {watch} from 'vue';
 import {translateImageInExtension} from '@/src/features/image-translation/services/client';
 import {presentationMatchesSource} from './presentation';
@@ -129,6 +131,39 @@ export function setButtonState(
     }
 }
 
+function syncSameLanguageImageNotice(state: ImageTranslationState): void {
+    if (state.translatedImage
+        || state.lines.some((line) => line.sourceText !== undefined && line.text !== line.sourceText)) {
+        dismissSameLanguageNotice('image');
+        return;
+    }
+    if (state.unchangedReason !== 'same-target-language') return;
+    const targetLanguage = config.to;
+    if (state.manga) {
+        if (runtimeStore.mangaSameLanguageNotifiedTarget === targetLanguage) return;
+        runtimeStore.mangaSameLanguageNotifiedTarget = targetLanguage;
+    }
+    notifySameLanguageSkipped({
+        scene: 'image',
+        reason: 'same-target',
+        targetLanguage,
+        uiLanguage: config.uiLanguage,
+        durationMs: 6000,
+        onSwitchTargetLanguage: async (nextTargetLanguage) => {
+            await requestConfigPatch({to: nextTargetLanguage}, sendRuntimeMessage);
+            if (!runtimeStore.mounted || !state.image.isConnected || runtimeStore.states.get(state.image) !== state) return;
+            deleteCachedResult(state.image);
+            state.resultIdentity = null;
+            state.imageUnchanged = false;
+            state.unchangedReason = undefined;
+            requestImageTranslation(state);
+        },
+        onOpenSettings: async () => {
+            await sendRuntimeMessage({type: 'openOptionsPage'});
+        },
+    });
+}
+
 export function showTranslatedImage(state: ImageTranslationState): void {
     const image = state.translatedImage;
     if (image) {
@@ -141,11 +176,13 @@ export function showTranslatedImage(state: ImageTranslationState): void {
     setImageReaderLines(state);
     setButtonState(state, 'translated', translatedImageMessage(state));
     updateOverlayPosition(state);
+    syncSameLanguageImageNotice(state);
 }
 
 export function restoreImageTranslation(state: ImageTranslationState): void {
     state.resultIdentity = null;
     state.imageUnchanged = false;
+    state.unchangedReason = undefined;
     state.mangaOriginalShown = false;
     state.mangaQueuedRetry = false;
     state.peekingOriginal = false;
@@ -205,6 +242,7 @@ function applySyncReuseCandidate(
         state.resultIdentity = identity;
         state.translatedImage = cached.translatedImage;
         state.imageUnchanged = cached.imageUnchanged;
+        state.unchangedReason = cached.unchangedReason;
         state.retryWhenSegmentationReady = cached.retryWhenSegmentationReady;
         state.lines = cached.lines;
         showTranslatedImage(state);
@@ -291,6 +329,7 @@ function applyEmptyMangaTranslationResult(state: ImageTranslationState, identity
     restoreOriginalImage(state);
     releaseSurface(state);
     state.imageUnchanged = false;
+    state.unchangedReason = undefined;
     state.resultIdentity = identity;
     state.lines = [];
     if (config.useCache) saveLightResult(state, {width: 1, height: 1, patches: [], lines: []}, identity);
@@ -318,6 +357,7 @@ function finalizeTranslatedImageState(
     state.resultIdentity = identity;
     state.translatedImage = translatedImage;
     state.imageUnchanged = result.imageUnchanged === true;
+    state.unchangedReason = result.unchangedReason;
     state.retryWhenSegmentationReady = result.retryWhenSegmentationReady;
     state.lines = result.lines;
     if (page && config.useCache) saveLightResult(state, page, identity);
@@ -360,7 +400,7 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
         return;
     }
     deleteCachedResult(state.image);
-    state.imageUnchanged = false; state.retryWhenSegmentationReady = undefined;
+    state.imageUnchanged = false; state.unchangedReason = undefined; state.retryWhenSegmentationReady = undefined;
     const sourceLanguage = state.manga ? mangaSourceLanguage() : config.from;
     state.localFailure = undefined; state.errorDetails = undefined;
     const controller = new AbortController();
@@ -501,7 +541,7 @@ export function reuseMangaImage(image: HTMLImageElement): boolean {
     current.manga = true; current.mangaOriginalShown = false;
     runtimeStore.hooks.setStateHovered(current, runtimeStore.pointerImage === image);
     current.resultIdentity = identity; current.translatedImage = cached.translatedImage;
-    current.imageUnchanged = cached.imageUnchanged; current.lines = cached.lines;
+    current.imageUnchanged = cached.imageUnchanged; current.unchangedReason = cached.unchangedReason; current.lines = cached.lines;
     runtimeStore.resultCache.delete(image); runtimeStore.resultCache.set(image, cached);
     showTranslatedImage(current);
     return true;
@@ -516,6 +556,7 @@ export function watchTranslationConfiguration(): () => void {
         if (nextFingerprint === lastFingerprint) return;
         lastFingerprint = nextFingerprint;
         runtimeStore.configurationRevision += 1;
+        dismissSameLanguageNotice('image');
         clearMangaCache();
         for (const state of runtimeStore.activeStates) {
             if (!state.abortController && !(state.phase === 'loading' && state.translationTask)) continue;

@@ -32,6 +32,7 @@ import {canRetryImageAfterSegmentationImport} from '../resultReadiness';
 interface OffscreenResponse {
     readonly mangaPatches?: unknown;
     readonly imageUnchanged?: unknown;
+    readonly unchangedReason?: unknown;
     readonly retryWhenSegmentationReady?: unknown;
     readonly success?: boolean;
     readonly error?: string;
@@ -74,15 +75,22 @@ function parseTranslationResult(
     const unchanged = response?.imageUnchanged === true && !manga && response.image === '' && response.mangaPatches === undefined;
     const retry = canRetryImageAfterSegmentationImport(response, unchanged, manga);
     if (!response?.success || (response.imageUnchanged !== undefined && !unchanged)
+        || (response.unchangedReason !== undefined && response.unchangedReason !== 'same-target-language')
         || (response.retryWhenSegmentationReady !== undefined && !retry)
         || (typeof response.image !== 'string' && response.mangaPatches === undefined) || !Array.isArray(response.lines)
         || (unchanged && response.lines.length === 0 && response.success !== true)) {
         throw createImageTranslationFailure(errorMessage(response, fallback), response);
     }
+    const mangaPatches = response.mangaPatches === undefined ? undefined : parseMangaPatchPacket(response.mangaPatches);
+    const sameTargetUnchanged = response.unchangedReason === 'same-target-language';
+    if (sameTargetUnchanged && !unchanged && !(manga && mangaPatches !== undefined && mangaPatches.patches.length === 0)) {
+        throw createImageTranslationFailure(errorMessage(response, fallback), response);
+    }
     return {image: typeof response.image === 'string' ? response.image : '', lines: response.lines as OffscreenImageTranslationResult['lines'],
         ...(unchanged ? {imageUnchanged: true as const} : {}),
+        ...(sameTargetUnchanged ? {unchangedReason: 'same-target-language' as const} : {}),
         ...(retry ? {retryWhenSegmentationReady: true as const} : {}),
-        ...(response.mangaPatches === undefined ? {} : {mangaPatches: parseMangaPatchPacket(response.mangaPatches)})};
+        ...(mangaPatches === undefined ? {} : {mangaPatches})};
 }
 
 function parseImageDataResult(response: OffscreenResponse | undefined, fallback: string): string {

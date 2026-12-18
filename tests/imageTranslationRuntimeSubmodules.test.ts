@@ -14,6 +14,10 @@ const mocks = vi.hoisted(() => ({
     encodeCanvas: vi.fn(),
     composeManga: vi.fn(),
     sendMessage: vi.fn(),
+    requestConfigPatch: vi.fn(),
+    notifySameLanguageSkipped: vi.fn(),
+    dismissSameLanguageNotice: vi.fn(),
+    configListeners: new Set<(next: typeof rawConfig) => void>(),
 }));
 
 const rawConfig = vi.hoisted(() => ({
@@ -67,8 +71,20 @@ vi.mock('@/src/features/image-translation/content/mangaCompositor', () => ({
 }));
 vi.mock('@/src/services/config/store', () => ({
     config: rawConfig,
-    subscribeConfig: () => () => undefined,
+    subscribeConfig: (listener: (next: typeof rawConfig) => void) => {
+        mocks.configListeners.add(listener);
+        return () => mocks.configListeners.delete(listener);
+    },
+    requestConfigPatch: mocks.requestConfigPatch,
 }));
+vi.mock('@/src/features/page-notice/public', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/src/features/page-notice/public')>();
+    return {
+        ...actual,
+        notifySameLanguageSkipped: mocks.notifySameLanguageSkipped,
+        dismissSameLanguageNotice: mocks.dismissSameLanguageNotice,
+    };
+});
 
 import {
     configurationIdentity,
@@ -1369,5 +1385,149 @@ describe('runtimeTranslation edge branches', () => {
 
         vi.useRealTimers();
         vi.restoreAllMocks();
+    });
+
+    it('handles same-target-language image copy, one-click switch retranslation, real translation dismiss, and manga anti-spam', async () => {
+        rawConfig.to = 'en';
+        rawConfig.uiLanguage = 'zh-CN';
+        mocks.requestConfigPatch.mockImplementation(async (patch: {to?: string}) => {
+            if (patch.to) rawConfig.to = patch.to;
+            return {ok: true};
+        });
+        mocks.sendMessage.mockResolvedValue({success: true});
+        const origCreate = document.createElement.bind(document);
+        vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+            const el = origCreate(tag);
+            if (tag === 'canvas') {
+                (el as unknown as HTMLCanvasElement).getContext = (() => ({
+                    drawImage: vi.fn(),
+                    getImageData: () => ({data: new Uint8ClampedArray(32 * 32 * 4).fill(255)}),
+                })) as unknown as HTMLCanvasElement['getContext'];
+            }
+            return el;
+        });
+        mocks.encodeCanvas.mockResolvedValue('data:image/png;base64,src');
+
+        // 1. Single image same-target-language -> localized message + notifySameLanguageSkipped + cache preserves unchangedReason
+        const singleImg = makeImg(document, 'https://example.test/en-banner.png', 300, 200);
+        document.body.appendChild(singleImg);
+        const singleState = makeFakeState(singleImg);
+        mocks.translate.mockResolvedValueOnce({
+            image: '',
+            imageUnchanged: true,
+            unchangedReason: 'same-target-language',
+            lines: [{text: 'Modern Medical Report', sourceText: 'Modern Medical Report', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
+        });
+        await translateImage(singleState);
+        expect(singleState.unchangedReason).toBe('same-target-language');
+        expect(translatedImageMessage(singleState)).toContain('英语');
+        expect(runtimeStore.resultCache.get(singleImg)?.unchangedReason).toBe('same-target-language');
+        expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledWith(expect.objectContaining({
+            scene: 'image',
+            reason: 'same-target',
+            targetLanguage: 'en',
+            uiLanguage: 'zh-CN',
+            durationMs: 6000,
+        }));
+
+        // English UI message formatting check
+        rawConfig.uiLanguage = 'en-US';
+        expect(translatedImageMessage(singleState)).toContain('English');
+        rawConfig.uiLanguage = 'zh-CN';
+
+        // 2. Clicking onOpenSettings sends openOptionsPage
+        const noticeOpts = mocks.notifySameLanguageSkipped.mock.calls.at(-1)?.[0] as {
+            onOpenSettings: () => Promise<void>;
+            onSwitchTargetLanguage: (nextTo: string) => Promise<void>;
+        };
+        await noticeOpts.onOpenSettings();
+        expect(mocks.sendMessage).toHaveBeenCalledWith({type: 'openOptionsPage'});
+
+        // 3. Clicking onSwitchTargetLanguage patches config, clears cache/unchangedReason, and re-triggers translation -> dismisses notice on real change
+        mocks.translate.mockResolvedValueOnce({
+            image: '',
+            imageUnchanged: true,
+            lines: [{text: '现代医学报告', sourceText: 'Modern Medical Report', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
+        });
+        await noticeOpts.onSwitchTargetLanguage('zh-Hans');
+        await vi.waitFor(() => expect(mocks.translate).toHaveBeenCalledTimes(2));
+        await tick(8);
+        expect(mocks.requestConfigPatch).toHaveBeenCalledWith({to: 'zh-Hans'}, mocks.sendMessage);
+        expect(singleState.unchangedReason).toBeUndefined();
+        expect(mocks.dismissSameLanguageNotice).toHaveBeenCalledWith('image');
+
+        // 4. Cached same-target-language reuse (sync cache hit) re-restores unchangedReason
+        rawConfig.to = 'en';
+        mocks.notifySameLanguageSkipped.mockClear();
+        const reuseImg = makeImg(document, 'https://example.test/en-reuse.png', 300, 200);
+        document.body.appendChild(reuseImg);
+        const reuseState = makeFakeState(reuseImg);
+        mocks.translate.mockResolvedValueOnce({
+            image: '',
+            imageUnchanged: true,
+            unchangedReason: 'same-target-language',
+            lines: [{text: 'Hello World', sourceText: 'Hello World', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
+        });
+        await translateImage(reuseState);
+        expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledTimes(1);
+        const staleOpts = mocks.notifySameLanguageSkipped.mock.calls[0][0] as {
+            onSwitchTargetLanguage: (nextTo: string) => Promise<void>;
+        };
+        // Re-triggering translateImage hits cached entry via applySyncReuseCandidate
+        reuseState.phase = 'idle';
+        reuseState.resultIdentity = null;
+        reuseState.unchangedReason = undefined;
+        await translateImage(reuseState);
+        expect(reuseState.unchangedReason).toBe('same-target-language');
+        expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledTimes(2);
+
+        // 5. Clicking onSwitchTargetLanguage when disconnected/unmounted returns early without re-translating
+        const prevTranslateCount = mocks.translate.mock.calls.length;
+        reuseImg.remove();
+        await staleOpts.onSwitchTargetLanguage('zh-Hans');
+        expect(mocks.translate).toHaveBeenCalledTimes(prevTranslateCount);
+
+        // 6. Manga mode: only notifies once per targetLanguage, suppresses subsequent pages, resets on clearMangaCache / config change
+        rawConfig.to = 'en';
+        clearMangaCache();
+        mocks.notifySameLanguageSkipped.mockClear();
+        const mangaImg1 = makeImg(document, 'https://example.test/manga-en-1.png', 300, 200);
+        const mangaImg2 = makeImg(document, 'https://example.test/manga-en-2.png', 300, 200);
+        document.body.append(mangaImg1, mangaImg2);
+        const mState1 = makeFakeState(mangaImg1, {manga: true});
+        const mState2 = makeFakeState(mangaImg2, {manga: true});
+        mocks.translate.mockResolvedValueOnce({
+            image: '',
+            mangaPatches: {width: 300, height: 200, patches: []},
+            unchangedReason: 'same-target-language',
+            lines: [{text: 'Chapter One', sourceText: 'Chapter One', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
+        });
+        mocks.translate.mockResolvedValueOnce({
+            image: '',
+            mangaPatches: {width: 300, height: 200, patches: []},
+            unchangedReason: 'same-target-language',
+            lines: [{text: 'Chapter Two', sourceText: 'Chapter Two', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
+        });
+        await translateImage(mState1);
+        await translateImage(mState2);
+        expect(mState1.unchangedReason).toBe('same-target-language');
+        expect(mState2.unchangedReason).toBe('same-target-language');
+        expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledTimes(1);
+        expect(runtimeStore.mangaSameLanguageNotifiedTarget).toBe('en');
+
+        // Reusing manga image from cache also preserves unchangedReason
+        mState1.phase = 'idle';
+        mState1.resultIdentity = null;
+        mState1.unchangedReason = undefined;
+        expect(reuseMangaImage(mangaImg1)).toBe(true);
+        expect(mState1.unchangedReason).toBe('same-target-language');
+        expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledTimes(1);
+
+        // Config change calls dismissSameLanguageNotice('image') and clears mangaSameLanguageNotifiedTarget
+        mocks.dismissSameLanguageNotice.mockClear();
+        rawConfig.to = 'ja';
+        for (const listener of mocks.configListeners) listener(rawConfig);
+        expect(mocks.dismissSameLanguageNotice).toHaveBeenCalledWith('image');
+        expect(runtimeStore.mangaSameLanguageNotifiedTarget).toBeNull();
     });
 });

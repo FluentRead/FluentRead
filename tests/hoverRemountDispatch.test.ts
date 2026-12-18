@@ -159,4 +159,72 @@ describe('hover remount dispatch', () => {
         expect(cancel).toHaveBeenCalledWith(17);
         expect(ports.translate).toHaveBeenCalledTimes(2);
     });
+
+    it('reports committed and same-language/excluded skips while suppressing repeated continuous skips after a commit', async () => {
+        vi.useFakeTimers();
+        const h = setup();
+        const onCommitted = vi.fn();
+        const onSameLanguageSkipped = vi.fn();
+        const mockTranslate = vi.fn();
+        const dispatched = createHoverRemountDispatch({
+            ...h.ports,
+            translate: mockTranslate,
+            onCommitted,
+            onSameLanguageSkipped,
+        });
+
+        // 1. Single tap same-target skip -> notifies
+        mockTranslate.mockResolvedValueOnce({status: 'unchanged', skipReason: 'same-target'});
+        dispatched.scheduler.handle(1, 2, {inputSource: 'mouse-shortcut', continuous: false});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onSameLanguageSkipped).toHaveBeenCalledTimes(1);
+        expect(onSameLanguageSkipped).toHaveBeenLastCalledWith(h.old, h.snapshot, 'same-target', false);
+
+        // 2. Single tap stability/empty/undefined unchanged -> does NOT notify
+        mockTranslate.mockResolvedValueOnce({status: 'unchanged', skipReason: 'stability'});
+        dispatched.scheduler.handle(1, 2, {inputSource: 'mouse-shortcut', continuous: false});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onSameLanguageSkipped).toHaveBeenCalledTimes(1);
+
+        // 3. Continuous hover before any commit -> notifies excluded-language
+        mockTranslate.mockResolvedValueOnce({status: 'unchanged', skipReason: 'excluded-language'});
+        dispatched.scheduler.handle(1, 2, {inputSource: 'mouse-shortcut', continuous: true});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onSameLanguageSkipped).toHaveBeenCalledTimes(2);
+        expect(onSameLanguageSkipped).toHaveBeenLastCalledWith(h.old, h.snapshot, 'excluded-language', true);
+
+        // 4. Continuous hover commits -> calls onCommitted and suppresses subsequent continuous same-target skip
+        mockTranslate.mockResolvedValueOnce({status: 'committed'});
+        dispatched.scheduler.handle(1, 2, {inputSource: 'mouse-shortcut', continuous: true});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onCommitted).toHaveBeenCalledWith(true);
+
+        mockTranslate.mockResolvedValueOnce({status: 'unchanged', skipReason: 'same-target'});
+        dispatched.scheduler.handle(1, 2, {inputSource: 'mouse-shortcut', continuous: true});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onSameLanguageSkipped).toHaveBeenCalledTimes(2);
+
+        // 5. scheduler.cancel() resets continuous gesture commit flag so a new continuous gesture can notify again
+        dispatched.scheduler.cancel();
+        mockTranslate.mockResolvedValueOnce({status: 'unchanged', skipReason: 'same-target'});
+        dispatched.scheduler.handle(1, 2, {inputSource: 'mouse-shortcut', continuous: true});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onSameLanguageSkipped).toHaveBeenCalledTimes(3);
+
+        // 6. Single tap commit clears continuous flag and reports committed(false)
+        mockTranslate.mockResolvedValueOnce({status: 'committed'});
+        dispatched.scheduler.handle(1, 2, {inputSource: 'mouse-shortcut', continuous: false});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onCommitted).toHaveBeenLastCalledWith(false);
+
+        // 7. Retried detached hover candidate also reports same-target skip
+        mockTranslate
+            .mockResolvedValueOnce({status: 'stale', detachedHoverAttempt: true})
+            .mockResolvedValueOnce({status: 'unchanged', skipReason: 'same-target'});
+        h.setPoint(h.replacement);
+        dispatched.scheduler.handle(1, 2, {inputSource: 'mouse-shortcut', continuous: false});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onSameLanguageSkipped).toHaveBeenCalledTimes(4);
+        expect(onSameLanguageSkipped).toHaveBeenLastCalledWith(h.replacement, h.snapshot, 'same-target', false);
+    });
 });

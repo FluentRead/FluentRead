@@ -79,6 +79,47 @@ describe('config catalog and model barrel decomposition', () => {
         expect(catalog.getMultilingualTargetLanguageLabel('en', 'en', 'ja-JP')).toContain('英語');
         expect(catalog.getMultilingualTargetLanguageLabel('unknown-lang', 'fallback', 'en-US')).toBe('fallback');
         expect(catalog.getMultilingualTargetLanguageLabel('en', 'en', 'unknown-ui')).toBe(catalog.multilingualTargetLanguageLabels.en);
+
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('zh-CN')).toBe('zh-Hans');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('zh-TW')).toBe('zh-Hant');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('en-US')).toBe('en');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('ja-JP')).toBe('ja');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('ko-KR')).toBe('ko');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('fr-FR')).toBe('fr');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('ru-RU')).toBe('ru');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('es-ES')).toBe('es');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('zh-HK')).toBe('zh-Hant');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('zh-Hant')).toBe('zh-Hant');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('zh-SG')).toBe('zh-Hans');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('zh')).toBe('zh-Hans');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('en')).toBe('en');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('en-GB')).toBe('en');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('ja')).toBe('ja');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('ko_KR')).toBe('ko');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('fr-CA')).toBe('fr');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('ru')).toBe('ru');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('es-MX')).toBe('es');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('pt-BR')).toBe('zh-Hans');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage('')).toBe('zh-Hans');
+        expect(catalogTargetLabels.getTargetLanguageForUiLanguage(undefined)).toBe('zh-Hans');
+
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('en', 'zh-CN')).toBe('英语');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('ja', 'zh-CN')).toBe('日语');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('zh-Hans', 'zh-CN')).toBe('简体中文');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('zh-CN', 'zh-CN')).toBe('简体中文');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('zh-Hant', 'zh-CN')).toBe('繁體中文');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('en', 'zh-TW')).toBe('英語');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('zh-Hans', 'zh-TW')).toBe('簡體中文');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('en', 'en-US')).toBe('English');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('zh-Hans', 'en-US')).toBe('Simplified Chinese');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('en', 'ja-JP')).toBe('英語');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('zh-Hans', 'ja-JP')).toBe('中国語（簡体字）');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('en', 'ko-KR')).toBe('영어');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('en', 'fr-FR')).toBe('anglais');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('en', 'ru-RU')).toBe('английский');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('en', 'es-ES')).toBe('Inglés');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('unknown-lang', 'zh-CN')).toBe('unknown-lang');
+        expect(catalogTargetLabels.getReadableTargetLanguageLabel('en')).toBe('英语');
     });
 
     it('covers cross-domain normalization branches in normalizeConfig and providerNormalization', () => {

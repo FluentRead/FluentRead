@@ -21,7 +21,14 @@ interface HoverRemountDispatchPorts {
     track?(candidate: TranslationCandidate, x: number, y: number, current: () => boolean,
         onCancel: () => void): HoverRemountRecovery | null;
     translate(candidate: TranslationCandidate, snapshot: FullPageTranslationConfigSnapshot, continuous: boolean):
-        Promise<{status: string; detachedHoverAttempt?: boolean}>;
+        Promise<{status: string; detachedHoverAttempt?: boolean; skipReason?: string}>;
+    onCommitted?(continuous: boolean): void;
+    onSameLanguageSkipped?(
+        candidate: TranslationCandidate,
+        snapshot: FullPageTranslationConfigSnapshot,
+        reason: 'same-target' | 'excluded-language',
+        continuous: boolean,
+    ): void;
     resolve(x: number, y: number, scope?: TranslationScope): TranslationCandidate | null;
     hasState(candidate: TranslationCandidate): boolean;
     waitForPaint?(): Promise<void>;
@@ -31,11 +38,30 @@ interface HoverRemountDispatchPorts {
 /** 同时最多观察四次手势；任何取消与身份不一致都只放弃恢复，不影响普通翻译。 */
 export function createHoverRemountDispatch(ports: HoverRemountDispatchPorts) {
     const tracked = new Map<HTMLElement, HoverRemountRecovery>();
+    let continuousGestureCommitted = false;
     const cancelOwner = (owner: HTMLElement) => {for (const recovery of tracked.values()) if (recovery.ownsOwner(owner)) recovery.cancel();};
-    const cancelAll = () => {for (const recovery of tracked.values()) recovery.cancel(); tracked.clear();};
+    const cancelAll = () => {continuousGestureCommitted = false; for (const recovery of tracked.values()) recovery.cancel(); tracked.clear();};
+    const handleOutcome = (
+        candidate: TranslationCandidate,
+        snapshot: FullPageTranslationConfigSnapshot,
+        outcome: {status: string; skipReason?: string},
+        continuous: boolean,
+    ) => {
+        if (outcome.status === 'committed') {
+            if (continuous) continuousGestureCommitted = true;
+            ports.onCommitted?.(continuous);
+            return;
+        }
+        if (outcome.status === 'unchanged'
+            && (outcome.skipReason === 'same-target' || outcome.skipReason === 'excluded-language')
+            && (!continuous || !continuousGestureCommitted)) {
+            ports.onSameLanguageSkipped?.(candidate, snapshot, outcome.skipReason, continuous);
+        }
+    };
     const dispatch = (candidate: TranslationCandidate, snapshot: FullPageTranslationConfigSnapshot, continuous: boolean,
         x: number, y: number, scope: TranslationScope, overrides: PageTranslationConfigOverrides,
         inputSource?: 'mouse-shortcut', canCommit?: () => boolean) => {
+        if (!continuous) continuousGestureCommitted = false;
         const current = () => {
             if (!ports.isAvailable() || ports.isFullPageActive() || ports.currentScope() !== scope || canCommit?.() === false) return false;
             const live = ports.captureConfig(overrides);
@@ -53,6 +79,7 @@ export function createHoverRemountDispatch(ports: HoverRemountDispatchPorts) {
             if (recovery) tracked.set(candidate.element, recovery);
         }
         void ports.translate(candidate, snapshot, continuous).then(async outcome => {
+            handleOutcome(candidate, snapshot, outcome, continuous);
             if (recovery && outcome.status === 'stale' && outcome.detachedHoverAttempt) {
                 if (!await recovery.waitForReplacement()) return;
                 await (ports.waitForPaint?.() ?? new Promise<void>(resolve => {
@@ -71,7 +98,8 @@ export function createHoverRemountDispatch(ports: HoverRemountDispatchPorts) {
                 resolved.nodes?.length || resolved.visualRange || resolved.manualChunk || resolved.sourceLine !== candidate.sourceLine ||
                 resolved.allowTopLevelApplicationShell !== candidate.allowTopLevelApplicationShell ||
                 resolved.applicationShellPolicyId !== candidate.applicationShellPolicyId || hasState) return;
-            await ports.translate(resolved, snapshot, false);
+            const retried = await ports.translate(resolved, snapshot, false);
+            handleOutcome(resolved, snapshot, retried, false);
         }).catch(error => {recovery?.cancel(); ports.warn(error);});
     };
     const scheduler = new HoverTranslationScheduler({

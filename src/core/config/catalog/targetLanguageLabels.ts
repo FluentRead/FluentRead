@@ -2,7 +2,7 @@
  * @file src/core/config/catalog/targetLanguageLabels.ts
  *
  * 文件职责：提供目标语言控件在七种界面语言下的多语、英文与本地化显示标签及安全查表函数。
- * 主要内容：导出 multilingualTargetLanguageLabels、englishTargetLanguageLabels 与 getMultilingualTargetLanguageLabel，并在内部维护 localizedTargetLanguageLabels 供界面语言切换和脚本压缩表读取；查表仅接受对象自身键并统一归一化中文简繁编码。
+ * 主要内容：导出 multilingualTargetLanguageLabels、englishTargetLanguageLabels、getMultilingualTargetLanguageLabel、getTargetLanguageForUiLanguage 与 getReadableTargetLanguageLabel，并在内部维护 localizedTargetLanguageLabels 供界面语言切换和脚本压缩表读取；查表仅接受对象自身键并统一归一化中文简繁编码与界面语言映射。
  * 模块边界：只依赖 core/language/chinese 中的简繁语言码归一化函数，与翻译服务、模型列表及配置存储完全解耦。
  */
 
@@ -456,9 +456,57 @@ const targetLanguageLabelsByUiLanguage: Readonly<Record<string, Readonly<Record<
     ...localizedTargetLanguageLabels,
 };
 
+const UI_LANGUAGE_TO_TARGET_LANGUAGE: Readonly<Record<string, string>> = {
+    "zh-CN": "zh-Hans",
+    "zh-TW": "zh-Hant",
+    "en-US": "en",
+    "ja-JP": "ja",
+    "ko-KR": "ko",
+    "fr-FR": "fr",
+    "ru-RU": "ru",
+    "es-ES": "es",
+};
+
+function resolveCanonicalUiLanguage(uiLanguage?: string): string {
+    if (typeof uiLanguage !== "string") return "zh-CN";
+    const trimmed = uiLanguage.trim();
+    if (Object.hasOwn(UI_LANGUAGE_TO_TARGET_LANGUAGE, trimmed)) return trimmed;
+    const lower = trimmed.toLowerCase().replace(/_/gu, "-");
+    if (lower === "en" || lower.startsWith("en-")) return "en-US";
+    if (lower === "ja" || lower.startsWith("ja-")) return "ja-JP";
+    if (lower === "ko" || lower.startsWith("ko-")) return "ko-KR";
+    if (lower === "fr" || lower.startsWith("fr-")) return "fr-FR";
+    if (lower === "ru" || lower.startsWith("ru-")) return "ru-RU";
+    if (lower === "es" || lower.startsWith("es-")) return "es-ES";
+    if (lower === "zh" || lower.startsWith("zh-")) {
+        const subtags = lower.split("-").slice(1);
+        if (subtags.includes("hant") || subtags.includes("tw") || subtags.includes("hk") || subtags.includes("mo")) {
+            return "zh-TW";
+        }
+    }
+    return "zh-CN";
+}
+
 export function getMultilingualTargetLanguageLabel(value: string, fallback = value, uiLanguage = "zh-CN"): string {
     const labels = Object.hasOwn(targetLanguageLabelsByUiLanguage, uiLanguage)
         ? targetLanguageLabelsByUiLanguage[uiLanguage] : multilingualTargetLanguageLabels;
     const language = normalizeChineseLanguageCode(value);
     return Object.hasOwn(labels, language) ? labels[language] : fallback;
+}
+
+/** 将界面语言确定性映射为推荐目标语言代码；未支持或空值回退简体中文（zh-Hans）。 */
+export function getTargetLanguageForUiLanguage(uiLanguage?: string): string {
+    return UI_LANGUAGE_TO_TARGET_LANGUAGE[resolveCanonicalUiLanguage(uiLanguage)]!;
+}
+
+/** 提取指定界面语言下最自然易读的单一目标语言名称，去除多语斜杠拼接。 */
+export function getReadableTargetLanguageLabel(targetLanguage: string, uiLanguage?: string): string {
+    const resolvedUi = resolveCanonicalUiLanguage(uiLanguage);
+    const normalizedTarget = normalizeChineseLanguageCode(targetLanguage);
+    const raw = getMultilingualTargetLanguageLabel(normalizedTarget, targetLanguage, resolvedUi);
+    const parts = raw.split(" / ");
+    const isChineseUi = resolvedUi === "zh-CN" || resolvedUi === "zh-TW";
+    return isChineseUi && !normalizedTarget.startsWith("zh-")
+        ? parts[parts.length - 1]!
+        : parts[0]!;
 }

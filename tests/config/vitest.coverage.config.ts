@@ -1529,6 +1529,7 @@ export default defineConfig({
                 'src/features/vocabulary/ui/MaterialBackupAlerts.vue',
                 'src/features/selection-translation/ui/useSelectionPopupGeometry.ts',
                 'src/features/settings/ui/PopupLayoutEditor.vue',
+                'src/features/page-notice/content/sameLanguageNotice.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

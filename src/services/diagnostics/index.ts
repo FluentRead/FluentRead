@@ -9,13 +9,13 @@ import {BROWSER_TRANSLATION_PREPARATION_REQUIRED, BROWSER_TRANSLATION_UNAVAILABL
 import {resolveUiLanguageFromLocale, translate} from '@/src/core/i18n';
 
 export const DIAGNOSTIC_CODES = [
-  'cancelled', 'offline', 'no-content', 'unsupported-page', 'local-file-access-required', 'page-unavailable', 'source-closed', 'context-invalid',
+  'cancelled', 'offline', 'no-content', 'same-target-language', 'unsupported-page', 'local-file-access-required', 'page-unavailable', 'source-closed', 'context-invalid',
   'authentication', 'model-configuration', 'configuration', 'configuration-save', 'rate-limit',
   BROWSER_TRANSLATION_PREPARATION_REQUIRED, BROWSER_TRANSLATION_UNAVAILABLE,
   'timeout', 'network', 'provider', 'unknown',
 ] as const;
 export type DiagnosticCode = typeof DIAGNOSTIC_CODES[number];
-export type DiagnosticAction = 'retry' | 'services' | 'site-settings' | 'refresh' | 'dismiss';
+export type DiagnosticAction = 'retry' | 'services' | 'site-settings' | 'switch-language' | 'refresh' | 'dismiss';
 export interface Diagnostic {
   code: DiagnosticCode;
   titleKey: `diagnostics.${DiagnosticCode}.title`;
@@ -25,7 +25,7 @@ export interface Diagnostic {
   retryAfterMs?: number;
 }
 export interface DiagnosticContext {
-  reason?: 'no-content' | 'unsupported-page' | 'local-file-access-required' | 'source-closed' | 'configuration' | 'configuration-save' | 'cancelled';
+  reason?: 'no-content' | 'same-target-language' | 'unsupported-page' | 'local-file-access-required' | 'source-closed' | 'configuration' | 'configuration-save' | 'cancelled';
   online?: boolean;
 }
 
@@ -33,6 +33,7 @@ const actions: Record<DiagnosticCode, DiagnosticAction[]> = {
   cancelled: ['retry', 'dismiss'],
   offline: ['retry', 'dismiss'],
   'no-content': ['retry', 'site-settings', 'dismiss'],
+  'same-target-language': ['switch-language', 'dismiss'],
   'unsupported-page': ['dismiss'],
   'local-file-access-required': ['refresh', 'dismiss'],
   'page-unavailable': ['refresh', 'dismiss'],

@@ -44,6 +44,7 @@ export type OffscreenImageTranslationLine = OcrLine & {
 export interface OffscreenImageTranslationResult {
     image: string;
     imageUnchanged?: true;
+    unchangedReason?: 'same-target-language';
     retryWhenSegmentationReady?: true;
     mangaPatches?: MangaPatchPacket;
     lines: OffscreenImageTranslationLine[];

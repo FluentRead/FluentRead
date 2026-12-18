@@ -2,7 +2,15 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {parseHTML} from 'linkedom';
 
-import {sendErrorMessage, showPageNotice, dismissPageNotice, showFavoriteServiceNotice} from '@/src/features/page-notice/public';
+import {
+    sendErrorMessage,
+    showPageNotice,
+    dismissPageNotice,
+    showFavoriteServiceNotice,
+    notifySameLanguageSkipped,
+    dismissSameLanguageNotice,
+    resetSameLanguageNoticeCooldowns,
+} from '@/src/features/page-notice/public';
 import {config} from '@/src/services/config/store';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
@@ -794,6 +802,256 @@ describe('page error notice', () => {
             window.Element.prototype.attachShadow = origAttachShadow;
             if (origSheet) Object.defineProperty(view, 'CSSStyleSheet', {value: origSheet, configurable: true, writable: true});
             else delete view.CSSStyleSheet;
+        }
+    });
+
+    it('支持 warning 提示与可原地更新、自动关闭且防重复点击的自定义操作按钮', async () => {
+        const firstClick = vi.fn();
+        const secondClick = vi.fn();
+        const notice = showPageNotice('当前页面已是英语，已跳过全文翻译', 'warning', {
+            key: 'custom-action-test',
+            action: {label: '改为简体中文并翻译', onClick: firstClick},
+        });
+        expect(notice.classList.contains('page-notice-warning')).toBe(true);
+        expect(notice.getAttribute('role')).toBe('alert');
+        const button = notice.querySelector<HTMLButtonElement>('.notice-action')!;
+        expect(button).not.toBeNull();
+        expect(button.textContent).toBe('改为简体中文并翻译');
+
+        // 同 key 原地更新替换文案与回调，避免旧闭包残留
+        const updated = showPageNotice('已更新为切换目标语言提示', 'warning', {
+            key: 'custom-action-test',
+            action: {label: '切换目标语言', onClick: secondClick},
+        });
+        expect(updated).toBe(notice);
+        expect(button.textContent).toBe('切换目标语言');
+
+        // 点击后只执行新回调一次，立即关闭且屏蔽动画期间重复点击
+        button.click();
+        button.click();
+        expect(firstClick).not.toHaveBeenCalled();
+        expect(secondClick).toHaveBeenCalledTimes(1);
+        expect(notice.classList.contains('is-leaving')).toBe(true);
+        await vi.advanceTimersByTimeAsync(180);
+        expect(notice.isConnected).toBe(false);
+
+        // 同步抛错与异步拒绝均由 page-notice 捕获隔离
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        try {
+            const syncThrowNotice = showPageNotice('同步失败测试', 'warning', {
+                action: {label: '同步动作', onClick: () => { throw new Error('sync boom'); }},
+            });
+            syncThrowNotice.querySelector<HTMLButtonElement>('.notice-action')!.click();
+            expect(errorSpy).toHaveBeenCalledWith('[FluentRead] 页面通知操作执行失败', expect.any(Error));
+            await vi.advanceTimersByTimeAsync(180);
+
+            const asyncRejectNotice = showPageNotice('异步失败测试', 'warning', {
+                action: {label: '异步动作', onClick: async () => { throw new Error('async boom'); }},
+            });
+            asyncRejectNotice.querySelector<HTMLButtonElement>('.notice-action')!.click();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(errorSpy).toHaveBeenCalledWith('[FluentRead] 页面通知操作执行失败', expect.any(Error));
+            await vi.advanceTimersByTimeAsync(180);
+        } finally {
+            errorSpy.mockRestore();
+        }
+
+        // 无 key 时不同 action.label 不合并；移除 action 时卸载按钮并归还焦点
+        const a1 = showPageNotice('同文案不同动作', 'warning', {action: {label: '动作 A', onClick: vi.fn()}});
+        const a2 = showPageNotice('同文案不同动作', 'warning', {action: {label: '动作 B', onClick: vi.fn()}});
+        expect(a2).not.toBe(a1);
+        const a2Dup = showPageNotice('同文案不同动作', 'warning', {action: {label: '动作 B', onClick: vi.fn()}});
+        expect(a2Dup).toBe(a2);
+        dismissPageNotice('');
+        a1.querySelector<HTMLButtonElement>('.notice-close')!.click();
+        a2.querySelector<HTMLButtonElement>('.notice-close')!.click();
+        await vi.advanceTimersByTimeAsync(180);
+
+        // 移除 action 时若原焦点在 action 上，将焦点归还到 close 按钮
+        const keyed = showPageNotice('带按钮提示', 'warning', {
+            key: 'drop-action',
+            action: {label: '立即处理', onClick: vi.fn()},
+        });
+        const actionBtn = keyed.querySelector<HTMLButtonElement>('.notice-action')!;
+        const closeBtn = keyed.querySelector<HTMLButtonElement>('.notice-close')!;
+        const focusSpy = vi.spyOn(closeBtn, 'focus');
+        Object.defineProperty(document, 'activeElement', {value: actionBtn, configurable: true});
+        showPageNotice('无按钮警告', 'warning', {key: 'drop-action'});
+        expect(keyed.querySelector('.notice-action')).toBeNull();
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(3500 + 180);
+        expect(keyed.isConnected).toBe(false);
+    });
+
+    it('notifySameLanguageSkipped 覆盖三大场景、推荐语言切换、设置回退、防刷屏冷却与撤销', async () => {
+        registerAllUiLanguageBundles();
+        resetSameLanguageNoticeCooldowns();
+        const previousLanguage = config.uiLanguage;
+        config.uiLanguage = 'zh-CN';
+        try {
+            // 1. 已中止 signal 直接返回 false，不写入冷却也不创建宿主
+            const aborted = new AbortController();
+            aborted.abort();
+            expect(notifySameLanguageSkipped({
+                scene: 'full-page',
+                reason: 'same-target',
+                targetLanguage: 'en',
+                signal: aborted.signal,
+            })).toBe(false);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 2. full-page + same-target + zh-CN 界面下目标语言为 en -> 推荐切换为简体中文并触发回调
+            const onSwitch = vi.fn();
+            const onOpenSettings = vi.fn();
+            expect(notifySameLanguageSkipped({
+                scene: 'full-page',
+                reason: 'same-target',
+                targetLanguage: 'en',
+                onSwitchTargetLanguage: onSwitch,
+                onOpenSettings,
+            })).toBe(true);
+            const host = document.getElementById('fluent-read-page-notice-host')!;
+            const notices = () => Array.from(host.shadowRoot!.querySelectorAll<HTMLElement>('.page-notice'));
+            expect(notices()).toHaveLength(1);
+            expect(notices()[0]!.classList.contains('page-notice-warning')).toBe(true);
+            expect(notices()[0]!.querySelector('.notice-detail')!.textContent).toContain('英语');
+            const switchBtn = notices()[0]!.querySelector<HTMLButtonElement>('.notice-action')!;
+            expect(switchBtn.textContent).toContain('简体中文');
+            switchBtn.click();
+            expect(onSwitch).toHaveBeenCalledWith('zh-Hans');
+            expect(onOpenSettings).not.toHaveBeenCalled();
+
+            // 3. 同一场景冷却期内返回 false；其他场景不受影响；bypassCooldown 可强制弹出
+            expect(notifySameLanguageSkipped({
+                scene: 'full-page',
+                reason: 'same-target',
+                targetLanguage: 'en',
+            })).toBe(false);
+            expect(notifySameLanguageSkipped({
+                scene: 'hover',
+                reason: 'same-target',
+                targetLanguage: 'en',
+                uiLanguage: 'en-US',
+                onSwitchTargetLanguage: onSwitch,
+                onOpenSettings,
+            })).toBe(true);
+            // en-US 界面且目标语言已是 en -> 不提供切换回 en，改用 onOpenSettings
+            const hoverNotice = notices().find(node => node.querySelector('.notice-detail')!.textContent!.includes('English'))!;
+            expect(hoverNotice.querySelector('.notice-detail')!.textContent).toContain('English');
+            const settingsBtn = hoverNotice.querySelector<HTMLButtonElement>('.notice-action')!;
+            expect(settingsBtn.textContent).toBe('Switch target language');
+            settingsBtn.click();
+            expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+            // 4. image 场景 + excluded-language（hover 与 full-page/image）+ 无回调时无按钮 + cooldownMs: 0 + bypassCooldown
+            expect(notifySameLanguageSkipped({
+                scene: 'image',
+                reason: 'same-target',
+                targetLanguage: 'en',
+                cooldownMs: 0,
+            })).toBe(true);
+            const imageNotice = notices().find(node => node.querySelector('.notice-detail')!.textContent!.includes('图片'))!;
+            expect(imageNotice.querySelector('.notice-action')).toBeNull();
+
+            expect(notifySameLanguageSkipped({
+                scene: 'hover',
+                reason: 'excluded-language',
+                targetLanguage: 'zh-Hans',
+                bypassCooldown: true,
+                onSwitchTargetLanguage: onSwitch,
+                onOpenSettings,
+            })).toBe(true);
+            const excludedHoverNotice = notices().find(node => node.querySelector('.notice-detail')!.textContent!.includes('排除'))!;
+            expect(excludedHoverNotice.querySelector('.notice-action')!.textContent).toBe('切换目标语言');
+
+            expect(notifySameLanguageSkipped({
+                scene: 'full-page',
+                reason: 'excluded-language',
+                targetLanguage: 'zh-Hans',
+                bypassCooldown: true,
+            })).toBe(true);
+
+            // 5. dismissSameLanguageNotice 与冷却到期/resetSameLanguageNoticeCooldowns
+            dismissSameLanguageNotice('full-page');
+            dismissSameLanguageNotice('hover');
+            dismissSameLanguageNotice('image');
+            await vi.advanceTimersByTimeAsync(180);
+
+            resetSameLanguageNoticeCooldowns();
+            expect(notifySameLanguageSkipped({
+                scene: 'full-page',
+                reason: 'same-target',
+                targetLanguage: 'en',
+                durationMs: 2000,
+            })).toBe(true);
+            await vi.advanceTimersByTimeAsync(4000);
+            expect(notifySameLanguageSkipped({
+                scene: 'full-page',
+                reason: 'same-target',
+                targetLanguage: 'en',
+            })).toBe(true);
+            dismissSameLanguageNotice('full-page');
+            await vi.advanceTimersByTimeAsync(180);
+        } finally {
+            config.uiLanguage = previousLanguage;
+            resetSameLanguageNoticeCooldowns();
+        }
+    });
+
+    it('异步语言包到达重绘时保留自定义操作按钮与回调', async () => {
+        vi.resetModules();
+        let bundleLoaded = false;
+        let finishLoad!: (loaded: boolean) => void;
+        vi.doMock('@/src/core/i18n', async () => {
+            const actual = await vi.importActual<typeof import('@/src/core/i18n')>('@/src/core/i18n');
+            return {
+                ...actual,
+                hasUiLanguageBundle: () => bundleLoaded,
+            };
+        });
+        vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({
+            ensureUiLanguageBundle: () => new Promise<boolean>((resolve) => {
+                finishLoad = (loaded) => {
+                    bundleLoaded = loaded;
+                    resolve(loaded);
+                };
+            }),
+        }));
+        try {
+            const {config: isolatedConfig} = await import('@/src/services/config/store');
+            const {showPageNotice: showIsolatedNotice} = await import('@/src/features/page-notice/public');
+            isolatedConfig.uiLanguage = 'ja-JP';
+            const onAction = vi.fn();
+            const notice = showIsolatedNotice('异步重绘保留按钮', 'warning', {
+                key: 'async-bundle-action',
+                action: {label: '切换语言', onClick: onAction},
+            });
+            expect(notice.querySelector('.notice-action')?.textContent).toBe('切换语言');
+            finishLoad(true);
+            await Promise.resolve();
+            await Promise.resolve();
+            const repaintedButton = notice.querySelector<HTMLButtonElement>('.notice-action')!;
+            expect(repaintedButton).not.toBeNull();
+            expect(repaintedButton.textContent).toBe('切换语言');
+            repaintedButton.click();
+            expect(onAction).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(180);
+
+            // 语言包加载返回 false 时不重绘也不抛错
+            bundleLoaded = false;
+            const failedBundleNotice = showIsolatedNotice('语言包加载失败场景', 'warning', {
+                key: 'async-bundle-false',
+            });
+            finishLoad(false);
+            await Promise.resolve();
+            expect(failedBundleNotice.isConnected).toBe(true);
+            failedBundleNotice.querySelector<HTMLButtonElement>('.notice-close')!.click();
+            await vi.advanceTimersByTimeAsync(180);
+        } finally {
+            vi.doUnmock('@/src/core/i18n');
+            vi.doUnmock('@/src/platform/i18n/uiLanguageBundles');
+            vi.resetModules();
         }
     });
 });

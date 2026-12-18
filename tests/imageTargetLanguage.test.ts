@@ -58,8 +58,171 @@ describe('图片 OCR 同目标源头过滤', () => {
     it.each(samples)('%s 普通 OCR 行同目标零 broker 请求', async (target, source) => {
         const {call, translate} = setup(true, target);
         await expect(call([source, source, '123', 'https://example.test']))
-            .resolves.toEqual({success: true, translations: [source, source, '123', 'https://example.test'], targetLanguage:target});
+            .resolves.toEqual({
+                success: true,
+                translations: [source, source, '123', 'https://example.test'],
+                targetLanguage: target,
+                unchangedReason: 'same-target-language',
+            });
         expect(translate).not.toHaveBeenCalled();
+    });
+
+    it('纯数字与链接无同目标语种时不附带 same-target-language 标记', async () => {
+        const {call, translate} = setup(true, 'en');
+        await expect(call(['123', 'https://example.test']))
+            .resolves.toEqual({success: true, translations: ['123', 'https://example.test'], targetLanguage: 'en'});
+        expect(translate).not.toHaveBeenCalled();
+    });
+
+    it('短英文标题加英文正文横幅在目标为 en 时按整图合并识别拦截，避免英译英误重绘', async () => {
+        const {call, translate} = setup(true, 'en');
+        const banner = [
+            'Modern Medical Report',
+            'Artificial intelligence helps doctors detect early symptoms accurately.',
+        ];
+        await expect(call(banner)).resolves.toEqual({
+            success: true,
+            translations: banner,
+            targetLanguage: 'en',
+            unchangedReason: 'same-target-language',
+        });
+        expect(translate).not.toHaveBeenCalled();
+    });
+
+    it('整图合并识别保护混排图片：中英、中日、简繁、英法及混合行仍正常发送翻译', async () => {
+        const cases: Array<{target: string; texts: string[]; expectedOrigin: string[]}> = [
+            {
+                target: 'en',
+                texts: ['Welcome to the settings page.', '现代医学报告'],
+                expectedOrigin: ['现代医学报告'],
+            },
+            {
+                target: 'zh-Hans',
+                texts: ['这个页面说明软件的功能和设置。', 'Modern Medical Report'],
+                expectedOrigin: ['Modern Medical Report'],
+            },
+            {
+                target: 'zh-Hans',
+                texts: ['这个页面说明软件的功能和设置。', 'こんにちは'],
+                expectedOrigin: ['こんにちは'],
+            },
+            {
+                target: 'zh-Hans',
+                texts: ['这个页面说明软件的功能和设置。', '軟體'],
+                expectedOrigin: ['軟體'],
+            },
+            {
+                target: 'en',
+                texts: ['Welcome to the settings page.', 'Bonjour, ceci est une phrase française complète pour tester la détection.'],
+                expectedOrigin: ['Bonjour, ceci est une phrase française complète pour tester la détection.'],
+            },
+            {
+                target: 'en',
+                texts: ['Welcome to the settings page.', 'Hello world, bonjour le monde et bienvenue aujourd hui'],
+                expectedOrigin: ['Hello world, bonjour le monde et bienvenue aujourd hui'],
+            },
+        ];
+        for (const item of cases) {
+            const {call, translate} = setup(true, item.target);
+            await call(item.texts);
+            expect(translate).toHaveBeenCalledOnce();
+            expect(translate.mock.calls[0]![0].origin).toEqual(item.expectedOrigin);
+        }
+    });
+
+    it('整图同语种时若命中显式术语库词条仍送交 broker 校验替换', async () => {
+        const current = Object.assign(new Config(), {
+            to: 'en',
+            glossaryEnabled: true,
+            glossaryLibraries: [{
+                id: 'lib',
+                name: '术语库',
+                enabled: true,
+                sourceLanguage: '',
+                targetLanguage: '',
+                domains: [],
+                entries: [{id: 'e1', source: 'Medical', target: 'Clinical', caseSensitive: false}],
+            }],
+        });
+        const translate = vi.fn(async (request: {origin: string | string[]}) =>
+            Array.isArray(request.origin) ? request.origin.map(text => `T(${text})`) : `T(${request.origin})`);
+        const handlers = createImageTranslationBackgroundHandlers({
+            assertLanguagesDownloaded: async () => {}, translateImage: async () => ({}), fetchImage: async () => '',
+            getTranslationService: () => 'microsoft', getGlossaryConfig: () => current,
+            supportsBatchTranslation: () => true, translateTexts: translate,
+            downloadLanguages: async () => {}, markLanguagesDownloaded: async () => [],
+        });
+        const call = (texts: string[]) => handlers.find(handler => handler.type === 'fluentReadImageTranslateTexts')!
+            .handle({type: 'fluentReadImageTranslateTexts', texts});
+        await call(['Modern Medical Report', 'Welcome to the settings page.']);
+        expect(translate).toHaveBeenCalledOnce();
+        expect(translate.mock.calls[0]![0].origin).toEqual(['Modern Medical Report']);
+    });
+
+    it('非纯ASCII英文猜测、英法同文字混排与显式模型覆盖边界保持精确分流', async () => {
+        // 1. 含非 ASCII 字母的英文统计猜测（bestGuess='en' 但不满足纯 ASCII 兜底）在 isConservativeEnglishUiFallback 处安全回退，不误跳
+        const shortGuessRun = setup(true, 'en');
+        await shortGuessRun.call(['Artificial intelligence helps doctors detect early naïve symptoms']);
+        expect(shortGuessRun.translate).toHaveBeenCalledOnce();
+
+        // 3. 英文占优（无句末标点的多词 OCR 行）但包含可信法语行时，逐行异语反证阻止整图跳过并照常翻译法语行
+        const mixedLatin = setup(true, 'en');
+        const englishLong = 'This is an important English announcement for all visitors and guests in the museum today and tomorrow';
+        const frenchLine = 'Bonjour les amis dans la maison avec les enfants';
+        await mixedLatin.call([englishLong, frenchLine]);
+        expect(mixedLatin.translate).toHaveBeenCalledWith(expect.objectContaining({
+            origin: [frenchLine],
+            targetLanguage: 'en',
+        }));
+
+        // 4. getTranslationModel 返回显式模型名时透传 modelOverride
+        const current = Object.assign(new Config(), {to: 'zh-Hans'});
+        const translate = vi.fn(async (request: {origin: string | string[]}) =>
+            Array.isArray(request.origin) ? request.origin.map(item => `T(${item})`) : `T(${request.origin})`);
+        const handlers = createImageTranslationBackgroundHandlers({
+            assertLanguagesDownloaded: async () => {}, translateImage: async () => ({}), fetchImage: async () => '',
+            getTranslationService: () => 'openai', getTranslationModel: () => 'gpt-4o-mini',
+            getGlossaryConfig: () => current, supportsBatchTranslation: () => true,
+            translateTexts: translate, downloadLanguages: async () => {}, markLanguagesDownloaded: async () => [],
+        });
+        await handlers.find(h => h.type === IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE)!
+            .handle({type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE, texts: ['Good morning everyone']});
+        expect(translate).toHaveBeenCalledWith(expect.objectContaining({modelOverride: 'gpt-4o-mini'}));
+    });
+
+    it('AI 视觉识图分支透传 unchangedReason=same-target-language', async () => {
+        const current = Object.assign(new Config(), {to: 'en'});
+        const handlers = createImageTranslationBackgroundHandlers({
+            assertLanguagesDownloaded: async () => {},
+            translateImage: async () => ({}),
+            fetchImage: async () => '',
+            getTranslationService: () => 'openai',
+            getGlossaryConfig: () => current,
+            getImageOcrEngine: () => 'vision',
+            isVisionOcrConfigured: () => true,
+            recognizeWithVision: async () => ({
+                providerId: 'openai',
+                kind: 'vision-llm' as const,
+                lines: [{text: 'Welcome to the settings page.', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}}],
+            }),
+            supportsBatchTranslation: () => true,
+            translateTexts: vi.fn(),
+            downloadLanguages: async () => {},
+            markLanguagesDownloaded: async () => [],
+        });
+        const translateHandler = handlers.find(handler => handler.type === IMAGE_TRANSLATE_MESSAGE_TYPE)!;
+        const response = await translateHandler.handle({
+            type: IMAGE_TRANSLATE_MESSAGE_TYPE,
+            image: 'data:image/png;base64,abc',
+            sourceLanguage: 'auto',
+            requestId: 'vision-same-lang',
+        });
+        expect(response).toMatchObject({
+            success: true,
+            image: '',
+            imageUnchanged: true,
+            unchangedReason: 'same-target-language',
+        });
     });
 
     it.each([true, false])('batch=%s 只提交外语行并还原重复行原索引', async batch => {

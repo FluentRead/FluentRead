@@ -25,6 +25,7 @@ interface ImageTranslationResponse {
     success: boolean;
     image?: string;
     imageUnchanged?: unknown;
+    unchangedReason?: unknown;
     retryWhenSegmentationReady?: unknown;
     mangaPatches?: unknown;
     lines?: ImageTranslationLine[];
@@ -196,7 +197,14 @@ export async function translateImageInExtension(
     sourceLanguage: string,
     title: string,
     options: ImageExtensionOperationOptions = {},
-): Promise<{ image: string; lines: ImageTranslationLine[]; imageUnchanged?: true; retryWhenSegmentationReady?: true; mangaPatches?: MangaPatchPacket }> {
+): Promise<{
+    image: string;
+    lines: ImageTranslationLine[];
+    imageUnchanged?: true;
+    unchangedReason?: 'same-target-language';
+    retryWhenSegmentationReady?: true;
+    mangaPatches?: MangaPatchPacket;
+}> {
     const message = {
         type: 'fluentReadImageTranslate',
         image,
@@ -221,15 +229,24 @@ export async function translateImageInExtension(
             const unchanged = response?.imageUnchanged === true && !options.manga && response.image === '' && response.mangaPatches === undefined;
             const retry = canRetryImageAfterSegmentationImport(response, unchanged, options.manga === true);
             if (!response?.success || (response.imageUnchanged !== undefined && !unchanged)
+                || (response.unchangedReason !== undefined && response.unchangedReason !== 'same-target-language')
                 || (response.retryWhenSegmentationReady !== undefined && !retry)
                 || (!response.image && !unchanged && !(options.manga && response.mangaPatches !== undefined)) || !Array.isArray(response.lines)
                 || (unchanged && response.lines.length === 0 && response.success !== true)) {
                 throw createImageTranslationFailure(response?.error || '图片翻译服务不可用', response);
             }
+            const mangaPatches = options.manga && response.mangaPatches !== undefined
+                ? parseMangaPatchPacket(response.mangaPatches)
+                : undefined;
+            const sameTargetUnchanged = response.unchangedReason === 'same-target-language';
+            if (sameTargetUnchanged && !unchanged && !(options.manga === true && mangaPatches !== undefined && mangaPatches.patches.length === 0)) {
+                throw createImageTranslationFailure(response?.error || '图片翻译服务不可用', response);
+            }
             return {image: response.image || '', lines: response.lines,
                 ...(unchanged ? {imageUnchanged: true as const} : {}),
+                ...(sameTargetUnchanged ? {unchangedReason: 'same-target-language' as const} : {}),
                 ...(retry ? {retryWhenSegmentationReady: true as const} : {}),
-                ...(options.manga && response.mangaPatches !== undefined ? {mangaPatches: parseMangaPatchPacket(response.mangaPatches)} : {})};
+                ...(mangaPatches !== undefined ? {mangaPatches} : {})};
         } catch (error) {
             if (isContextInvalidatedError(error)) throw normalizeTranslationTransportError(error);
             if (!isDisconnectedError(error)) throw error;

@@ -80,6 +80,7 @@ const runtime = vi.hoisted(() => ({
         // 这些用例验证纯视口门禁，关闭免滚动预翻译预算以隔离被测调度路径。
         eagerTranslationCharacters: 0,
         maxConcurrentTranslations: 3,
+        uiLanguage: "zh-CN",
     },
     ensureTranslationTruncationLayout: vi.fn(() => true),
     // 同目标语言判断的替身：整段候选、文本槽和标题共用同一个 detect 入口。
@@ -120,12 +121,18 @@ vi.mock("@/src/core/config/constants", () => ({
 }));
 vi.mock("@/src/services/config/store", () => ({
     config: runtime.config,
+    requestConfigPatch: vi.fn(async (patch: Record<string, unknown>) => { Object.assign(runtime.config, patch); }),
 }));
 vi.mock("@/src/core/language/detect", () => ({
     detectlang: () => "",
     shouldSkipTranslationForTarget: (origin: string, target: string, excluded: readonly string[] = []) =>
         runtime.clearlyTargetLanguage(origin, target, excluded)
         || (excluded.includes('zh-Hant') && origin.includes('這個')) || (excluded.includes('ja') && origin.includes('これは')),
+    classifyTranslationSkipReason: (origin: string, target: string, excluded: readonly string[] = []) => {
+        if (runtime.clearlyTargetLanguage(origin, target, excluded)) return 'same-target';
+        if ((excluded.includes('zh-Hant') && origin.includes('這個')) || (excluded.includes('ja') && origin.includes('これは'))) return 'excluded-language';
+        return null;
+    },
     // 段落级中文目标跳过由专属用例直接控制；默认保持既有请求契约。
     shouldSkipChineseTargetParagraph: () => false,
 }));
@@ -10606,7 +10613,7 @@ describe("全文翻译可见性锚点", () => {
         restoreTranslationOwner(earlier!); await finishScheduledWork();
         expect(getFullPageTranslationDiagnostic()).toBeUndefined();
     });
-    it('完整根发现为空才标记无正文；迟到离屏候选和同目标语言候选均清除该诊断', async () => {
+    it('完整根发现为空才标记无正文；迟到离屏候选清除该诊断，同目标语言候选归因为 same-target-language', async () => {
         Object.defineProperty(document, 'readyState', {configurable: true, value: 'complete'});
         autoTranslateEnglishPage(); await finishScheduledWork();
         expect(getFullPageTranslationDiagnostic()?.code).toBe('no-content');
@@ -10623,7 +10630,55 @@ describe("全文翻译可见性锚点", () => {
         runtime.config.fullPageTranslationMode = 'all';
         autoTranslateEnglishPage(); await finishScheduledWork();
         expect(runtime.requests).not.toHaveBeenCalled();
+        expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+    });
+    it('全文与悬浮同语种跳过提示点击一键切换后立即持久化目标语言并重新翻译', async () => {
+        Object.defineProperty(document, 'readyState', {configurable: true, value: 'complete'});
+        runtime.config.to = 'en';
+        runtime.config.uiLanguage = 'zh-CN';
+        runtime.config.fullPageTranslationMode = 'all';
+        runtime.config.display = 1;
+        document.body.innerHTML = '<p>This English article matches the target language.</p>';
+        const element = document.querySelector<HTMLElement>('p')!;
+        setLayoutBox(element, 600, 80);
+        runtime.candidates = [{element, kind: 'content', reason: 'same-language-switch-e2e'}];
+        runtime.clearlyTargetLanguage.mockImplementation((_origin: string, target: string) => target === 'en');
+        runtime.requests.mockImplementation(async origins => origins.map(origin => `译:${origin}`));
+
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(500);
+        await Promise.resolve();
+        expect(runtime.requests).not.toHaveBeenCalled();
+        expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+
+        const noticeHost = document.querySelector<HTMLElement>('#fluent-read-page-notice-host');
+        const switchButton = noticeHost?.shadowRoot?.querySelector<HTMLButtonElement>('button.notice-action');
+        expect(switchButton).not.toBeNull();
+        switchButton!.click();
+        await finishScheduledWork();
+
+        expect(runtime.config.to).toBe('zh-Hans');
+        expect(runtime.requests).toHaveBeenCalledTimes(1);
+        expect(element.textContent).toContain('译:This English article matches the target language.');
         expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+
+        restoreOriginalContent();
+        runtime.requests.mockClear();
+        runtime.config.to = 'en';
+        runtime.pointCandidate = {element, kind: 'content', reason: 'same-language-hover-e2e'};
+        handleTranslation(10, 10);
+        await vi.advanceTimersByTimeAsync(500);
+        await Promise.resolve();
+        expect(runtime.requests).not.toHaveBeenCalled();
+        const hoverHost = document.querySelector<HTMLElement>('#fluent-read-page-notice-host');
+        const hoverSwitch = hoverHost?.shadowRoot?.querySelector<HTMLButtonElement>('button.notice-action');
+        expect(hoverSwitch).not.toBeNull();
+        hoverSwitch!.click();
+        await finishScheduledWork();
+
+        expect(runtime.config.to).toBe('zh-Hans');
+        expect(runtime.requests).toHaveBeenCalledTimes(1);
+        expect(element.textContent).toContain('译:This English article matches the target language.');
     });
     it.each([1, 14])('初扫分片先遇到 %i 条导航：给首屏标题让位，久等时先处理已发现项', async count => {
         Object.defineProperty(window, 'innerHeight', {configurable: true, value: 600});

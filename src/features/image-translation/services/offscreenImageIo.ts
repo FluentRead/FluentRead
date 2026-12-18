@@ -109,7 +109,7 @@ export async function translateImageTextsInExtension(
     requestId: string | undefined,
     signal?: AbortSignal,
     imageLabelSlots?: number[],
-): Promise<{translations: string[]; targetLanguage?: string}> {
+): Promise<{translations: string[]; targetLanguage?: string; unchangedReason?: 'same-target-language'}> {
     const operationId = requestId || `legacy-image-text-${++legacyImageTextRequestSequence}`;
     const runtime = getBackgroundRuntime();
     const response = await new Promise<any>((resolve, reject) => {
@@ -167,7 +167,8 @@ export async function translateImageTextsInExtension(
         throw createImageTranslationFailure(response?.error || '图片文字翻译失败', response);
     }
     const targetLanguage = typeof response.targetLanguage === 'string' ? response.targetLanguage : undefined;
-    return {translations: response.translations, targetLanguage};
+    const unchangedReason = response.unchangedReason === 'same-target-language' ? 'same-target-language' as const : undefined;
+    return {translations: response.translations, targetLanguage, ...(unchangedReason ? {unchangedReason} : {})};
 }
 
 export interface CroppedImageResult {

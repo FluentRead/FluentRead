@@ -28,7 +28,10 @@ const fixture = vi.hoisted(() => ({
 // 可选浏览器证据由预检边界套件验证；这里保留原有纯识别与请求/DOM契约。
 vi.mock('@/src/services/translation/languagePreflight', () => ({shouldSkipTranslationWithEvidence: async () => false}));
 vi.mock('@/src/features/full-page-translation/content/configCheck', () => ({checkConfig: () => true}));
-vi.mock('@/src/services/config/store', () => ({config: fixture.config}));
+vi.mock('@/src/services/config/store', () => ({
+    config: fixture.config,
+    requestConfigPatch: vi.fn(async (patch: Record<string, unknown>) => { Object.assign(fixture.config, patch); }),
+}));
 vi.mock('@/src/core/config/catalog', () => ({
     services: {microsoft: 'microsoft', freeTranslation: 'freeTranslation',
         chromeTranslator: 'chromeTranslator', localTranslation: 'localTranslation'},
@@ -39,7 +42,7 @@ vi.mock('@/src/core/config/catalog', () => ({
 vi.mock('@/src/core/config/constants', () => ({styles: {singleTranslation: 0, bilingualTranslation: 1}}));
 vi.mock('@/src/core/language/detect', async (importOriginal) => ({
     ...await importOriginal<typeof import('@/src/core/language/detect')>(),
-    detectlang: () => '', shouldSkipTranslationForTarget: () => false,
+    detectlang: () => '', shouldSkipTranslationForTarget: () => false, classifyTranslationSkipReason: () => null,
 }));
 vi.mock('@/src/services/translation/client', () => ({
     translateText: async (origin: string) => (await fixture.requests([origin]))[0],
@@ -60,7 +63,13 @@ vi.mock('@/src/features/full-page-translation/ui/modalProgressHint', () => ({syn
 vi.mock('@/src/features/full-page-translation/content/titleTranslation', () => ({
     startFullPageTitleTranslation: () => undefined, stopFullPageTitleTranslation: () => undefined,
 }));
-vi.mock('@/src/features/page-notice/public', () => ({showPageNotice: () => undefined}));
+vi.mock('@/src/features/page-notice/public', () => ({
+    showPageNotice: () => undefined,
+    dismissPageNotice: () => undefined,
+    notifySameLanguageSkipped: () => undefined,
+    dismissSameLanguageNotice: () => undefined,
+    resetSameLanguageNoticeCooldowns: () => undefined,
+}));
 vi.mock('@/src/core/config/customOpenAI', () => ({getCustomOpenAIProviderLabel: () => 'Fixture provider', isCustomOpenAIProviderId: () => false}));
 
 import {autoTranslateEnglishPage, restoreOriginalContent} from '@/src/features/full-page-translation/content/runtime';

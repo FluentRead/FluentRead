@@ -1,7 +1,7 @@
 /**
  * @file src/features/page-notice/content/notice.ts
- * 文件职责：在任意宿主页面的隔离 Shadow Root 中显示 FluentRead 成功或错误通知，并把缺少 API 凭据的错误转换为可直接前往设置的提醒。
- * 主要内容：包含凭据文案识别、通知标题与详情生成、扩展上下文失效时的本地品牌占位、宿主抗样式污染与设置主题、全屏顶层 Popover/降级迁移同步、堆栈复用、有界停留时长、悬停和键盘焦点暂停、局部 Escape 关闭（全屏不阻断退出）与焦点返回，导出 showPageNotice、按功能 key 撤销的 dismissPageNotice 与一秒节流的 sendErrorMessage。
+ * 文件职责：在任意宿主页面的隔离 Shadow Root 中显示 FluentRead 成功、警告或错误通知，并支持自定义操作按钮及缺少 API 凭据时前往设置的提醒。
+ * 主要内容：包含凭据文案识别、通知标题与详情生成、扩展上下文失效时的本地品牌占位、宿主抗样式污染与设置主题、全屏顶层 Popover/降级迁移同步、堆栈复用、有界停留时长、悬停和键盘焦点暂停、可原地更新且防重复点击的自定义动作按钮、局部 Escape 关闭（全屏不阻断退出）与焦点返回，导出 showPageNotice、按功能 key 撤销的 dismissPageNotice 与一秒节流的 sendErrorMessage。
  * 模块边界：本文件只拥有通知 DOM 和打开设置消息，不记录凭据、不处理翻译重试、不跨 feature 导入其他业务模块；外观来自 notice.css，后台 openOptions handler 处理导航，调用方传入的文本一律通过 textContent 展示。
  */
 import {throttle} from '@/src/shared/function/throttle';
@@ -11,7 +11,14 @@ import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import noticeStyles from './notice.css?inline';
 import {deepActiveElement} from '@/src/shared/dom/editingTarget';
 
-type NoticeType = 'error' | 'success';
+export type NoticeType = 'error' | 'success' | 'warning';
+
+export interface PageNoticeAction {
+    /** 操作按钮文案；调用方负责本地化，原地更新时会同步刷新。 */
+    label: string;
+    /** 用户点击后触发一次；通知将立即关闭并隔离同步或异步异常。 */
+    onClick: () => void | Promise<void>;
+}
 
 interface MissingCredentialNotice {
     service: string;
@@ -32,6 +39,8 @@ export interface PageNoticeOptions {
     durationMs?: number;
     /** 私人配置名称只渲染到封闭的详情节点。 */
     privateDetail?: boolean;
+    /** 可选动作按钮；点击后自动关闭该条通知并防重复触发。 */
+    action?: PageNoticeAction;
 }
 interface NoticeEntry {
     node: HTMLElement;
@@ -48,6 +57,8 @@ interface NoticeEntry {
     mark: HTMLElement;
     close: HTMLButtonElement;
     action?: HTMLButtonElement;
+    actionConfig?: PageNoticeAction;
+    actionInvoked?: boolean;
     dismissTimer?: number;
     exitTimer?: number;
     revealFrame?: number;
@@ -394,16 +405,22 @@ function bindNoticeSignal(entry: NoticeEntry, signal?: AbortSignal): void {
     if (entry.abort) signal!.addEventListener('abort', entry.abort, {once: true});
 }
 
-function paintNotice(entry: NoticeEntry, message: string, type: NoticeType, durationMs?: number): void {
+function paintNotice(
+    entry: NoticeEntry,
+    message: string,
+    type: NoticeType,
+    durationMs?: number,
+    actionConfig?: PageNoticeAction,
+): void {
     const language = normalizeUiLanguage(config.uiLanguage);
     if (!hasUiLanguageBundle(language)) {
         void ensureUiLanguageBundle(language).then((loaded) => {
             if (loaded && entries.get(entry.node) === entry && entry.exitTimer === undefined) {
-                paintNotice(entry, entry.message, entry.type);
+                paintNotice(entry, entry.message, entry.type, undefined, entry.actionConfig);
             }
         });
     }
-    const missingCredential = entry.privateDetail || type === 'success' ? null : getMissingCredentialNotice(message);
+    const missingCredential = entry.privateDetail || type === 'success' || actionConfig ? null : getMissingCredentialNotice(message);
     const credential = missingCredential !== null;
     const tone = credential ? 'warning' : type;
     const node = entry.node;
@@ -425,13 +442,28 @@ function paintNotice(entry: NoticeEntry, message: string, type: NoticeType, dura
     if (entry.mark.tagName === 'IMG' && (entry.mark as HTMLImageElement).alt !== brand) (entry.mark as HTMLImageElement).alt = brand;
     const closeLabel = translate('notice.close', language);
     if (entry.close.getAttribute('aria-label') !== closeLabel) entry.close.setAttribute('aria-label', closeLabel);
-    if (credential) {
+    entry.actionConfig = credential ? undefined : actionConfig;
+    entry.actionInvoked = false;
+    if (credential || actionConfig) {
         if (!entry.action) {
             const action = document.createElement('button');
             action.className = 'notice-action';
             action.type = 'button';
             action.addEventListener('click', () => {
                 if (entries.get(node) !== entry || entry.action !== action || !action.isConnected) return;
+                if (entry.actionConfig) {
+                    if (entry.actionInvoked) return;
+                    entry.actionInvoked = true;
+                    const {onClick} = entry.actionConfig;
+                    removeNotice(entry);
+                    const reportActionFailure = (error: unknown) => console.error('[FluentRead] 页面通知操作执行失败', error);
+                    try {
+                        void Promise.resolve(onClick()).catch(reportActionFailure);
+                    } catch (error) {
+                        reportActionFailure(error);
+                    }
+                    return;
+                }
                 const reportFailure = (error: unknown) => console.error('[FluentRead] 打开设置页失败', error);
                 try {
                     void Promise.resolve(browser.runtime.sendMessage({type: 'openOptionsPage'})).catch(reportFailure);
@@ -442,7 +474,7 @@ function paintNotice(entry: NoticeEntry, message: string, type: NoticeType, dura
             entry.body.appendChild(action);
             entry.action = action;
         }
-        const actionLabel = translate('notice.openSettings', language);
+        const actionLabel = credential ? translate('notice.openSettings', language) : actionConfig!.label;
         if (entry.action.textContent !== actionLabel) entry.action.textContent = actionLabel;
     } else if (entry.action) {
         const ownedFocus = deepActiveElement(document) === entry.action;
@@ -458,7 +490,7 @@ function paintNotice(entry: NoticeEntry, message: string, type: NoticeType, dura
     entry.exitTimer = undefined;
     entry.dismissTimer = undefined;
     entry.remainingMs = typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0
-        ? Math.min(30_000, Math.max(1000, durationMs)) : credential ? 6500 : 3500;
+        ? Math.min(30_000, Math.max(1000, durationMs)) : credential || actionConfig ? 6500 : 3500;
     scheduleNoticeDismissal(entry);
     if (visible || entry.reveal) return;
     const reveal = () => {
@@ -484,10 +516,11 @@ export function showPageNotice(message: string, type: NoticeType, options: PageN
         // getNoticeStack 已清除脱离当前堆栈的条目。
         const sameFeedback = options.key
             ? entry.key === options.key
-            : !entry.key && entry.message === message && entry.type === type && entry.language === language;
+            : !entry.key && entry.message === message && entry.type === type && entry.language === language
+                && entry.actionConfig?.label === options.action?.label;
         if (!sameFeedback || Boolean(entry.privateDetail) !== Boolean(options.privateDetail)) continue;
         bindNoticeSignal(entry, options.signal);
-        paintNotice(entry, message, type, options.durationMs);
+        paintNotice(entry, message, type, options.durationMs, options.action);
         return entry.node;
     }
     if (entries.size >= MAX_PAGE_NOTICES) {
@@ -516,7 +549,7 @@ export function showPageNotice(message: string, type: NoticeType, options: PageN
     bindNoticeInteractions(entry);
     close.addEventListener('click', () => removeNotice(entry));
     bindNoticeSignal(entry, options.signal);
-    paintNotice(entry, message, type, options.durationMs);
+    paintNotice(entry, message, type, options.durationMs, options.action);
     return notice;
 }
 

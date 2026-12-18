@@ -6,10 +6,22 @@
  * 模块边界：仅协调全文翻译会话的只读摘要与进度通知，不执行 DOM 翻译、不触发网络请求，也不持有全局会话单例。
  */
 
+import {browser} from 'wxt/browser';
+import {
+    classifyTranslationSkipReason,
+    shouldSkipChineseTargetParagraph,
+    type TranslationSkipReason,
+} from '@/src/core/language/detect';
 import {diagnoseFailure, getDiagnosticText, type Diagnostic} from '@/src/services/diagnostics';
-import {config} from '@/src/services/config/store';
+import {config, requestConfigPatch} from '@/src/services/config/store';
 import {updateFullPageTranslationProgress} from '@/src/features/full-page-translation/progress';
-import {dismissPageNotice, showPageNotice} from '@/src/features/page-notice/public';
+import {
+    dismissPageNotice,
+    dismissSameLanguageNotice,
+    notifySameLanguageSkipped,
+    resetSameLanguageNoticeCooldowns,
+    showPageNotice,
+} from '@/src/features/page-notice/public';
 import {countFullPageTranslationWork, resolveTranslationToolbarStatus} from '../toolbarStatus';
 import {syncModalTranslationHint} from '../ui/modalProgressHint';
 import {classifyFullPageFailureReason, resolveFullPageFallbackService} from './failureRecovery';
@@ -17,7 +29,11 @@ import type {FullPageSession} from './fullPageSession';
 import {isWithinTranslationModal} from './modalPriority';
 import {getFullPageModalOutcomePhases, getFullPageOutcomeSummary} from './outcomeSession';
 import {getTranslationState, type TranslationState} from './state';
-import {notifyFullPageTranslationDiagnostic, notifyTranslationToolbarStatus} from './stateNotification';
+import {
+    getFullPageTranslationDiagnostic,
+    notifyFullPageTranslationDiagnostic,
+    notifyTranslationToolbarStatus,
+} from './stateNotification';
 import {getTranslationInvocationIdentity} from './translationRequest';
 
 export interface FullPageFailureDiagnostic {
@@ -26,10 +42,22 @@ export interface FullPageFailureDiagnostic {
     retryAt?: number;
 }
 
+export interface FullPageDiagnosticTrackerOptions {
+    onSwitchTargetLanguage?: (session: FullPageSession, nextTargetLanguage: string) => void | Promise<void>;
+    onOpenSettings?: () => void | Promise<void>;
+}
+
 export interface FullPageDiagnosticTracker {
     markDiscovered(session: FullPageSession): void;
     recordFailure(session: FullPageSession, node: HTMLElement, failure: FullPageFailureDiagnostic): void;
     syncFailure(session: FullPageSession, isCurrentSession: (session: FullPageSession) => boolean): void;
+    syncSameLanguage(
+        session: FullPageSession,
+        isCurrentSession: (session: FullPageSession) => boolean,
+        busy: boolean,
+        completed: number,
+        failed: number,
+    ): void;
     getLatestFailure(session: FullPageSession): FullPageFailureDiagnostic | undefined;
     clearSession(session: FullPageSession): void;
     notifyNoContentIfEmpty(session: FullPageSession): void;
@@ -37,8 +65,69 @@ export interface FullPageDiagnosticTracker {
 
 export const FULL_PAGE_NO_CONTENT_NOTICE_KEY = 'full-page-no-content';
 const FULL_PAGE_NO_CONTENT_NOTICE_DURATION_MS = 4500;
+const FULL_PAGE_SAME_LANGUAGE_NOTICE_DURATION_MS = 6500;
+const HOVER_SAME_LANGUAGE_NOTICE_DURATION_MS = 4500;
+const HOVER_SAME_LANGUAGE_SINGLE_COOLDOWN_MS = 3500;
+const HOVER_SAME_LANGUAGE_CONTINUOUS_COOLDOWN_MS = 8000;
 
-export function createFullPageDiagnosticTracker(): FullPageDiagnosticTracker {
+export type TranslationUnchangedSkipReason = TranslationSkipReason | 'stability' | 'provider-unchanged';
+
+export function resolveTranslationUnchangedSkipReason(
+    text: string,
+    targetLanguage: string,
+    excludedLanguages?: readonly string[],
+): TranslationSkipReason | null {
+    return classifyTranslationSkipReason(text, targetLanguage, excludedLanguages)
+        ?? (shouldSkipChineseTargetParagraph(text, targetLanguage) ? 'same-target' : null);
+}
+
+export async function persistTargetLanguagePatch(nextTargetLanguage: string): Promise<void> {
+    const send = typeof browser !== 'undefined' && typeof browser.runtime?.sendMessage === 'function'
+        ? browser.runtime.sendMessage.bind(browser.runtime) : undefined;
+    await requestConfigPatch({to: nextTargetLanguage}, send);
+}
+
+export function openTranslationSettingsPage(): void {
+    try {
+        if (typeof browser === 'undefined' || typeof browser.runtime?.sendMessage !== 'function') return;
+        void Promise.resolve(browser.runtime.sendMessage({type: 'openOptionsPage'})).catch(() => undefined);
+    } catch { /* 扩展上下文失效时不影响页面。 */ }
+}
+
+export function dismissHoverSameLanguageNotice(): void {
+    dismissSameLanguageNotice('hover');
+}
+
+export function resetSameLanguageNoticeState(): void {
+    resetSameLanguageNoticeCooldowns();
+    dismissSameLanguageNotice('hover');
+}
+
+export function notifyHoverSameLanguageSkipped(options: {
+    reason: 'same-target' | 'excluded-language';
+    targetLanguage: string;
+    continuous: boolean;
+    onSwitchTargetLanguage: (nextTargetLanguage: string) => void | Promise<void>;
+    onOpenSettings?: () => void | Promise<void>;
+}): void {
+    if (typeof window !== 'undefined' && window.top && window.top !== window) return;
+    notifySameLanguageSkipped({
+        scene: 'hover',
+        reason: options.reason,
+        targetLanguage: options.targetLanguage,
+        uiLanguage: config.uiLanguage,
+        durationMs: HOVER_SAME_LANGUAGE_NOTICE_DURATION_MS,
+        cooldownMs: options.continuous
+            ? HOVER_SAME_LANGUAGE_CONTINUOUS_COOLDOWN_MS
+            : HOVER_SAME_LANGUAGE_SINGLE_COOLDOWN_MS,
+        onSwitchTargetLanguage: options.onSwitchTargetLanguage,
+        onOpenSettings: options.onOpenSettings ?? openTranslationSettingsPage,
+    });
+}
+
+export function createFullPageDiagnosticTracker(
+    options: FullPageDiagnosticTrackerOptions = {},
+): FullPageDiagnosticTracker {
     // 只记录当前路由是否真实发现过候选；目标语言预检和离屏调度均不能把正文误判为空。
     const sessionsWithDiscoveredContent = new WeakSet<FullPageSession>();
     const sessionsNotifiedNoContentNotice = new WeakSet<FullPageSession>();
@@ -82,6 +171,39 @@ export function createFullPageDiagnosticTracker(): FullPageDiagnosticTracker {
             const remaining = Math.max(0, (latest.retryAt ?? 0) - Date.now());
             notifyFullPageTranslationDiagnostic({...diagnostic, ...(remaining > 0 ? {retryAfterMs: remaining} : {})});
         },
+        syncSameLanguage(session, isCurrentSession, busy, completed, failed) {
+            if (!isCurrentSession(session) || !session.active) return;
+            if (completed > 0) {
+                if (getFullPageTranslationDiagnostic()?.code === 'same-target-language') {
+                    notifyFullPageTranslationDiagnostic(undefined);
+                }
+                dismissSameLanguageNotice('full-page');
+                return;
+            }
+            if (!session.initialRootDiscoveryDone || busy || failed > 0) return;
+            const sameTargetCount = session.sameTargetSkippedCount;
+            const excludedCount = session.excludedLanguageSkippedCount;
+            if (sameTargetCount <= 0 && excludedCount <= 0) return;
+            if (getFullPageTranslationDiagnostic()?.code !== 'same-target-language') {
+                notifyFullPageTranslationDiagnostic(diagnoseFailure(undefined, {reason: 'same-target-language'}));
+            }
+            if (session.automatic || session.notifiedSameLanguage) return;
+            if (typeof window !== 'undefined' && window.top && window.top !== window) return;
+            session.notifiedSameLanguage = true;
+            notifySameLanguageSkipped({
+                scene: 'full-page',
+                reason: sameTargetCount > 0 ? 'same-target' : 'excluded-language',
+                targetLanguage: session.translationConfig.targetLanguage,
+                uiLanguage: config.uiLanguage,
+                signal: session.shadowEventController?.signal,
+                durationMs: FULL_PAGE_SAME_LANGUAGE_NOTICE_DURATION_MS,
+                bypassCooldown: true,
+                ...(options.onSwitchTargetLanguage ? {
+                    onSwitchTargetLanguage: (nextTargetLanguage) => options.onSwitchTargetLanguage!(session, nextTargetLanguage),
+                } : {}),
+                onOpenSettings: options.onOpenSettings ?? openTranslationSettingsPage,
+            });
+        },
         getLatestFailure(session) {
             return sessionPublishedFailureDiagnostic.get(session);
         },
@@ -89,9 +211,17 @@ export function createFullPageDiagnosticTracker(): FullPageDiagnosticTracker {
             sessionsWithDiscoveredContent.delete(session);
             sessionFailureDiagnostics.delete(session);
             sessionPublishedFailureDiagnostic.delete(session);
+            session.initialRootDiscoveryDone = false;
+            session.sameTargetSkippedCount = 0;
+            session.excludedLanguageSkippedCount = 0;
+            session.notifiedSameLanguage = false;
             if (sessionsNotifiedNoContentNotice.delete(session)) {
                 dismissPageNotice(FULL_PAGE_NO_CONTENT_NOTICE_KEY);
             }
+            if (getFullPageTranslationDiagnostic()?.code === 'same-target-language') {
+                notifyFullPageTranslationDiagnostic(undefined);
+            }
+            dismissSameLanguageNotice('full-page');
         },
         notifyNoContentIfEmpty(session) {
             if (sessionsWithDiscoveredContent.has(session) ||
@@ -142,6 +272,7 @@ export function scheduleFullPageProgressPublish(
         const busy = work.running > 0 || work.queued > 0;
         const outcomes = getFullPageOutcomeSummary(session);
         diagnostics.syncFailure(session, isCurrentSession);
+        diagnostics.syncSameLanguage(session, isCurrentSession, busy, outcomes.completed, outcomes.failed);
         if (outcomes.failed === 0 && !busy) session.failedServices.clear();
         const latestFailure = outcomes.failed > 0 ? diagnostics.getLatestFailure(session) : undefined;
         const failureReason = outcomes.failed > 0

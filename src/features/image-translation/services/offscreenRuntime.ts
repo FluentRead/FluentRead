@@ -498,6 +498,7 @@ async function prepareTranslatedImage(
     placementImage?: string,
     placementBounds?: OcrLine['bbox'] | null,
     targetLanguage?: string,
+    unchangedReason?: OffscreenImageTranslationResult['unchangedReason'],
 ): Promise<OffscreenImageTranslationResult> {
     await checkImageCancellation(signal);
     const width = source.naturalWidth || source.width, height = source.naturalHeight || source.height;
@@ -529,9 +530,10 @@ async function prepareTranslatedImage(
     }]);
     // 品牌名或已经是目标语言的文字仍可阅读/复制，不应把识别成功显示为错误。
     if (translatedLines.length === 0 && !blankCandidates.length) {
+        const reasonField = unchangedReason ? {unchangedReason} : {};
         return manga
-            ? {image: '', mangaPatches: {width, height, patches: []}, lines: readingLines}
-            : {image: '', imageUnchanged: true, lines: readingLines};
+            ? {image: '', mangaPatches: {width, height, patches: []}, lines: readingLines, ...reasonField}
+            : {image: '', imageUnchanged: true, lines: readingLines, ...reasonField};
     }
     if (translatedLines.some(line => mightNeedRareImageFont(line.text))
         || blankCandidates.some(({candidate}) => mightNeedRareImageFont(candidate.translated.text))) {
@@ -852,17 +854,19 @@ export async function translateImageInOffscreen(
         const translatable = lines.map((line, index) => ({line, index})).filter(({line}) => !line.guardOnly && !numericProtection(line.text));
         const translations = lines.map(line => line.text);
         let targetLanguage: string | undefined;
+        let unchangedReason: OffscreenImageTranslationResult['unchangedReason'];
         if (translatable.length) {
             reportProgress(requestId, 'translating');
             const labels = manga ? undefined : getAlignedImageLabelSlots(translatable);
             if (manga) void mangaInpaintingRuntime.prewarm(signal);
             const result = await translateImageTextsInExtension(translatable.map(({line}) => line.text), title, requestId, signal, labels);
             targetLanguage = result.targetLanguage;
+            unchangedReason = result.unchangedReason;
             translatable.forEach(({index}, position) => { translations[index] = result.translations[position] ?? lines[index].text; });
         }
         throwIfImageOperationAborted(signal);
         reportProgress(requestId, manga ? 'cleaning' : 'rendering');
-        return await prepareTranslatedImage(source, lines, translations, signal, manga, requestId, detectionSupport, manga ? image : undefined, placementBounds, targetLanguage);
+        return await prepareTranslatedImage(source, lines, translations, signal, manga, requestId, detectionSupport, manga ? image : undefined, placementBounds, targetLanguage, unchangedReason);
     } finally {
         source.src = '';
     }

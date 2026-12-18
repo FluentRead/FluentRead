@@ -7,13 +7,35 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 
-vi.mock('@/src/services/config/store', () => ({config: {uiLanguage: 'zh-CN', theme: 'auto'}}));
+const helperMocks = vi.hoisted(() => ({
+    requestConfigPatch: vi.fn(async () => undefined),
+    browserRuntime: {
+        sendMessage: vi.fn(async () => undefined) as ((message: unknown) => Promise<unknown>) | undefined,
+    },
+}));
+
+vi.mock('wxt/browser', () => ({
+    browser: {
+        get runtime() { return helperMocks.browserRuntime; },
+    },
+}));
+vi.mock('@/src/services/config/store', () => ({
+    config: {uiLanguage: 'zh-CN', theme: 'auto'},
+    requestConfigPatch: helperMocks.requestConfigPatch,
+}));
 vi.mock('@/src/features/full-page-translation/content/translationRequest', () => ({
     getTranslationInvocationIdentity: () => 'test-identity',
+    clearFullPageTranslationRequestCache: () => undefined,
 }));
 import {
     createFullPageDiagnosticTracker,
+    dismissHoverSameLanguageNotice,
     FULL_PAGE_NO_CONTENT_NOTICE_KEY,
+    notifyHoverSameLanguageSkipped,
+    openTranslationSettingsPage,
+    persistTargetLanguagePatch,
+    resetSameLanguageNoticeState,
+    resolveTranslationUnchangedSkipReason,
 } from '@/src/features/full-page-translation/content/runtimeDiagnostics';
 import {
     getFullPageTranslationDiagnostic,
@@ -40,7 +62,7 @@ import {
     restoreAllTranslations,
     type TranslationState,
 } from '@/src/features/full-page-translation/content/state';
-import type {FullPageSession} from '@/src/features/full-page-translation/content/fullPageSession';
+import {createFullPageSessionState, type FullPageSession} from '@/src/features/full-page-translation/content/fullPageSession';
 import type {TranslationCandidate} from '@/src/core/translation/public';
 
 function installDom(html = '<!doctype html><html><body><div id="root"><p id="p1">Hello world</p></div></body></html>') {
@@ -60,6 +82,11 @@ function createMinimalSession(): FullPageSession {
         ...createFullPageQueueState(),
         active: true,
         automatic: false,
+        initialRootDiscoveryDone: false,
+        sameTargetSkippedCount: 0,
+        excludedLanguageSkippedCount: 0,
+        notifiedSameLanguage: false,
+        translationConfig: {targetLanguage: 'en', service: 'microsoft', displayMode: 'bilingual'},
         modalDirty: false,
         shadowEventController: new AbortController(),
         scrollController: {note: vi.fn(), isScrolling: () => false, reset: vi.fn()},
@@ -485,6 +512,226 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
         } finally {
             notifyFullPageTranslationDiagnostic(undefined);
+            vi.useRealTimers();
+        }
+    });
+
+    it('syncSameLanguage 在初扫完成且零译出时发布诊断与可操作提示，产出译文或清空会话后立即撤销', async () => {
+        vi.useFakeTimers();
+        try {
+            const {window, document} = installDom();
+            Object.defineProperty(window, 'setTimeout', {configurable: true, value: globalThis.setTimeout});
+            Object.defineProperty(window, 'clearTimeout', {configurable: true, value: globalThis.clearTimeout});
+            notifyFullPageTranslationDiagnostic(undefined);
+
+            const onSwitchTargetLanguage = vi.fn();
+            const onOpenSettings = vi.fn();
+            const tracker = createFullPageDiagnosticTracker({onSwitchTargetLanguage, onOpenSettings});
+
+            // 1. 非当前会话或未完成初扫/仍在忙碌/存在失败/无跳过计数均不触发
+            const s1 = createMinimalSession();
+            tracker.syncSameLanguage(s1, () => false, false, 0, 0);
+            s1.active = false;
+            tracker.syncSameLanguage(s1, () => true, false, 0, 0);
+            s1.active = true;
+            tracker.syncSameLanguage(s1, () => true, false, 0, 0);
+            s1.initialRootDiscoveryDone = true;
+            s1.sameTargetSkippedCount = 2;
+            tracker.syncSameLanguage(s1, () => true, true, 0, 0);
+            tracker.syncSameLanguage(s1, () => true, false, 0, 1);
+            s1.sameTargetSkippedCount = 0;
+            tracker.syncSameLanguage(s1, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 2. 自动会话仅发布诊断，不弹页内通知
+            const autoSession = createMinimalSession();
+            autoSession.automatic = true;
+            autoSession.initialRootDiscoveryDone = true;
+            autoSession.sameTargetSkippedCount = 3;
+            tracker.syncSameLanguage(autoSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            // 重复调用且诊断已存在时不重复发布
+            tracker.syncSameLanguage(autoSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+            notifyFullPageTranslationDiagnostic(undefined);
+
+            // 3. 子帧仅发布诊断，不弹页内通知
+            const subframeSession = createMinimalSession();
+            subframeSession.initialRootDiscoveryDone = true;
+            subframeSession.sameTargetSkippedCount = 1;
+            Object.defineProperty(window, 'top', {configurable: true, value: {}});
+            tracker.syncSameLanguage(subframeSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            Object.defineProperty(window, 'top', {configurable: true, value: window});
+            notifyFullPageTranslationDiagnostic(undefined);
+
+            // 4. 手动会话全因同目标语言跳过 -> 发布诊断 + 展示一键切换动作，点击触发回调；重复同步不重弹
+            const manualSession = createMinimalSession();
+            manualSession.initialRootDiscoveryDone = true;
+            manualSession.sameTargetSkippedCount = 4;
+            tracker.syncSameLanguage(manualSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+            expect(manualSession.notifiedSameLanguage).toBe(true);
+            const host = document.getElementById('fluent-read-page-notice-host');
+            expect(host).not.toBeNull();
+            const actionBtn = host?.shadowRoot?.querySelector<HTMLButtonElement>('.notice-action');
+            expect(actionBtn).not.toBeNull();
+            actionBtn?.click();
+            expect(onSwitchTargetLanguage).toHaveBeenCalledWith(manualSession, 'zh-Hans');
+            vi.advanceTimersByTime(200);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 已提示过的会话再次触发同步不重弹
+            tracker.syncSameLanguage(manualSession, () => true, false, 0, 0);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 5. 排除语言跳过 -> 弹出排除提示并提供打开设置按钮
+            const excludedSession = createMinimalSession();
+            excludedSession.initialRootDiscoveryDone = true;
+            excludedSession.excludedLanguageSkippedCount = 2;
+            tracker.syncSameLanguage(excludedSession, () => true, false, 0, 0);
+            const excludedHost = document.getElementById('fluent-read-page-notice-host');
+            expect(excludedHost).not.toBeNull();
+            excludedHost?.shadowRoot?.querySelector<HTMLButtonElement>('.notice-action')?.click();
+            expect(onOpenSettings).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(200);
+
+            // 6. 后续滚动产出译文（completed > 0）-> 清除诊断并撤销页内通知
+            const mixedSession = createMinimalSession();
+            mixedSession.initialRootDiscoveryDone = true;
+            mixedSession.sameTargetSkippedCount = 2;
+            tracker.syncSameLanguage(mixedSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+            expect(document.getElementById('fluent-read-page-notice-host')).not.toBeNull();
+            tracker.syncSameLanguage(mixedSession, () => true, false, 1, 0);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            vi.advanceTimersByTime(200);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            // 诊断已清时 completed > 0 保持幂等
+            tracker.syncSameLanguage(mixedSession, () => true, false, 2, 0);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+
+            // 7. clearSession 重置计数/状态并清除同语种诊断与通知；无可选回调的默认 tracker 同样正常
+            const defaultTracker = createFullPageDiagnosticTracker();
+            const clearTarget = createMinimalSession();
+            clearTarget.initialRootDiscoveryDone = true;
+            clearTarget.sameTargetSkippedCount = 1;
+            defaultTracker.syncSameLanguage(clearTarget, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+            expect(document.getElementById('fluent-read-page-notice-host')).not.toBeNull();
+            defaultTracker.clearSession(clearTarget);
+            expect(clearTarget.initialRootDiscoveryDone).toBe(false);
+            expect(clearTarget.sameTargetSkippedCount).toBe(0);
+            expect(clearTarget.excludedLanguageSkippedCount).toBe(0);
+            expect(clearTarget.notifiedSameLanguage).toBe(false);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            vi.advanceTimersByTime(200);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+        } finally {
+            notifyFullPageTranslationDiagnostic(undefined);
+            vi.useRealTimers();
+        }
+    });
+
+    it('覆盖 runtimeDiagnostics 同语种辅助导出与 fullPageSession 幂等 dispose 分支', async () => {
+        vi.useFakeTimers();
+        try {
+            const {window, document} = installDom();
+            Object.defineProperty(window, 'setTimeout', {configurable: true, value: globalThis.setTimeout});
+            Object.defineProperty(window, 'clearTimeout', {configurable: true, value: globalThis.clearTimeout});
+            resetSameLanguageNoticeState();
+
+            // 1. resolveTranslationUnchangedSkipReason：同目标语、排除语、中文段落兜底、正常需翻译
+            expect(resolveTranslationUnchangedSkipReason('This is a clear English sentence for translation.', 'en')).toBe('same-target');
+            expect(resolveTranslationUnchangedSkipReason('これは日本語のテスト文章です。', 'zh-Hans', ['ja'])).toBe('excluded-language');
+            // 短纯中文疑问句（含 emoji，跳过统计识别但命中段落兜底）与中文同语种目标：覆盖 shouldSkipChineseTargetParagraph 兜底分支
+            expect(resolveTranslationUnchangedSkipReason('🤔移动？', 'zh-Hans')).toBe('same-target');
+            expect(resolveTranslationUnchangedSkipReason('本文完整段落保留原文。', 'zh-Hant')).toBe('same-target');
+            expect(resolveTranslationUnchangedSkipReason('This English paragraph should be translated into Chinese.', 'zh-Hans')).toBeNull();
+
+            // 2. persistTargetLanguagePatch：sendMessage 存在与缺失两个分支
+            helperMocks.requestConfigPatch.mockClear();
+            const sendSpy = vi.fn(async () => undefined);
+            helperMocks.browserRuntime.sendMessage = sendSpy;
+            await persistTargetLanguagePatch('zh-Hans');
+            expect(helperMocks.requestConfigPatch).toHaveBeenLastCalledWith({to: 'zh-Hans'}, expect.any(Function));
+
+            helperMocks.browserRuntime.sendMessage = undefined;
+            await persistTargetLanguagePatch('en');
+            expect(helperMocks.requestConfigPatch).toHaveBeenLastCalledWith({to: 'en'}, undefined);
+
+            // 3. openTranslationSettingsPage：缺失、成功、异步拒绝、同步抛错四个分支
+            openTranslationSettingsPage();
+            helperMocks.browserRuntime.sendMessage = sendSpy;
+            openTranslationSettingsPage();
+            expect(sendSpy).toHaveBeenCalledWith({type: 'openOptionsPage'});
+
+            helperMocks.browserRuntime.sendMessage = vi.fn(() => Promise.reject(new Error('disconnected')));
+            openTranslationSettingsPage();
+            await Promise.resolve();
+
+            helperMocks.browserRuntime.sendMessage = vi.fn(() => { throw new Error('context invalidated'); });
+            expect(() => openTranslationSettingsPage()).not.toThrow();
+            helperMocks.browserRuntime.sendMessage = sendSpy;
+
+            // 4. notifyHoverSameLanguageSkipped：子帧跳过、单次触发默认 onOpenSettings、连续触发自定义 onOpenSettings 与撤销/冷却重置
+            const onSwitch = vi.fn();
+            Object.defineProperty(window, 'top', {configurable: true, value: {}});
+            notifyHoverSameLanguageSkipped({
+                reason: 'same-target', targetLanguage: 'en', continuous: false, onSwitchTargetLanguage: onSwitch,
+            });
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            Object.defineProperty(window, 'top', {configurable: true, value: window});
+
+            notifyHoverSameLanguageSkipped({
+                reason: 'same-target', targetLanguage: 'en', continuous: false, onSwitchTargetLanguage: onSwitch,
+            });
+            const hoverHost = document.getElementById('fluent-read-page-notice-host');
+            expect(hoverHost).not.toBeNull();
+            dismissHoverSameLanguageNotice();
+            vi.advanceTimersByTime(200);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            resetSameLanguageNoticeState();
+            const customOpenSettings = vi.fn();
+            notifyHoverSameLanguageSkipped({
+                reason: 'excluded-language', targetLanguage: 'zh-Hans', continuous: true,
+                onSwitchTargetLanguage: onSwitch, onOpenSettings: customOpenSettings,
+            });
+            const excludedHost = document.getElementById('fluent-read-page-notice-host');
+            excludedHost?.shadowRoot?.querySelector<HTMLButtonElement>('.notice-action')?.click();
+            expect(customOpenSettings).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(200);
+
+            // 5. createFullPageSessionState 幂等 dispose
+            const realSession = createFullPageSessionState({
+                progressSessionId: 1,
+                translationConfig: {
+                    service: 'microsoft', model: 'm', thinking: false, sourceLanguage: 'auto',
+                    targetLanguage: 'en', useCache: true, enableAIContext: false, enableAIMultiSegment: false,
+                    displayMode: 'bilingual', style: 0,
+                },
+                translationMode: 'viewport',
+                scope: 'content',
+                automatic: false,
+                root: document.documentElement,
+                observer: {disconnect: vi.fn(), observe: vi.fn(), unobserve: vi.fn()} as unknown as IntersectionObserver,
+                mutationObserver: {disconnect: vi.fn(), observe: vi.fn(), takeRecords: vi.fn(() => [])} as unknown as MutationObserver,
+                scrollController: {dispose: vi.fn(), note: vi.fn(), isScrolling: vi.fn(() => false)} as never,
+                clearModalPresentation: vi.fn(),
+                createAbortError: () => new Error('aborted'),
+                clearTimeout: vi.fn(),
+                releaseSourceStability: vi.fn(),
+                finishProgress: vi.fn(),
+            });
+            realSession.dispose();
+            realSession.dispose();
+            expect(realSession.active).toBe(false);
+        } finally {
+            resetSameLanguageNoticeState();
             vi.useRealTimers();
         }
     });

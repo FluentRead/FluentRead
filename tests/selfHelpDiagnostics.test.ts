@@ -114,6 +114,14 @@ describe('self help diagnosis', () => {
     }
     expect(diagnoseFailure({kind: 'authentication'}, {reason: 'cancelled'}).code).toBe('cancelled');
     expect(diagnoseFailure(new Error('failed'), {reason: 'no-content'}).code).toBe('no-content');
+    const sameLanguage = diagnoseFailure(undefined, {reason: 'same-target-language'});
+    expect(sameLanguage).toEqual({
+      code: 'same-target-language',
+      titleKey: 'diagnostics.same-target-language.title',
+      detailKey: 'diagnostics.same-target-language.detail',
+      actions: ['switch-language', 'dismiss'],
+    });
+    expect(normalizeDiagnostic({code: 'same-target-language', actions: ['retry']})).toEqual(sameLanguage);
     expect(diagnoseFailure(undefined, {reason: 'unsupported-page'}).actions).toEqual(['dismiss']);
     expect(diagnoseFailure(undefined, {reason: 'local-file-access-required'})).toMatchObject({
       code: 'local-file-access-required',
@@ -173,7 +181,7 @@ describe('self help diagnosis', () => {
         expect(copy.title).not.toContain('diagnostics.');
       }
     }
-    for (const action of ['retry', 'services', 'site-settings', 'refresh', 'dismiss'] as const) {
+    for (const action of ['retry', 'services', 'site-settings', 'switch-language', 'refresh', 'dismiss'] as const) {
       expect(translate(`diagnostics.action.${action}`, resolveUiLanguageFromLocale('zh-CN'))).not.toBe(translate(`diagnostics.action.${action}`, resolveUiLanguageFromLocale('en')));
     }
     expect(getDiagnosticText({code: 'cancelled'}, 'zh-HK')).toEqual(getDiagnosticText({code: 'cancelled'}, 'zh-TW'));
@@ -188,7 +196,7 @@ describe('self help diagnosis', () => {
     const locales = ['zh-CN', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'];
     const uiKeys = ['close-details', 'dismiss-notice', 'details', 'service-action', 'site-action', 'preview', 'report', 'privacy', 'export', 'exportFailed', 'first-use-start', 'first-use-translating', 'first-use-ready',
       'refresh-failed', 'source-closed', 'source-looking', 'source-return', 'source-unavailable', 'source-returned', 'source-return-hint'] as const;
-    const actions = ['retry', 'services', 'site-settings', 'refresh', 'dismiss'] as const;
+    const actions = ['retry', 'services', 'site-settings', 'switch-language', 'refresh', 'dismiss'] as const;
     for (const locale of locales) {
       for (const code of DIAGNOSTIC_CODES) {
         const copy = getDiagnosticText({code}, locale);

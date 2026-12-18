@@ -117,6 +117,59 @@ describe('图片翻译客户端断线恢复', () => {
         }
         expect(listeners.size).toBe(0);
     });
+    it('透传并校验 unchangedReason，单图原图保留与漫画空图块均可端到端到达客户端', async () => {
+        const lines = [{text: 'Modern Medical Report', sourceText: 'Modern Medical Report', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}, backgroundColor: 'transparent'}];
+        const offscreenSend = vi.fn().mockResolvedValueOnce({
+            success: true,
+            image: '',
+            imageUnchanged: true,
+            unchangedReason: 'same-target-language',
+            lines,
+        });
+        const adapter = createImageTranslationOffscreenAdapter({send: offscreenSend} as unknown as OffscreenClient);
+        sendMessage.mockImplementationOnce(async message => ({
+            success: true,
+            ...await adapter.translateImage(message.image, message.sourceLanguage, message.title),
+        }));
+        await expect(translateImageInExtension('source', 'en', 'Page')).resolves.toEqual({
+            image: '',
+            imageUnchanged: true,
+            unchangedReason: 'same-target-language',
+            lines,
+        });
+
+        const emptyPatches = {width: 120, height: 80, patches: []};
+        sendMessage.mockResolvedValueOnce({
+            success: true,
+            image: '',
+            mangaPatches: emptyPatches,
+            unchangedReason: 'same-target-language',
+            lines,
+        });
+        await expect(translateImageInExtension('source', 'en', 'Page', {manga: true})).resolves.toEqual({
+            image: '',
+            mangaPatches: emptyPatches,
+            unchangedReason: 'same-target-language',
+            lines,
+        });
+
+        for (const invalid of [
+            {success: true, image: '', imageUnchanged: true, unchangedReason: 'unexpected', lines},
+            {success: true, image: 'data:image/png;base64,AQID', unchangedReason: 'same-target-language', lines},
+        ]) {
+            sendMessage.mockResolvedValueOnce(invalid);
+            await expect(translateImageInExtension('source', 'en', 'Page')).rejects.toThrow();
+        }
+        sendMessage.mockResolvedValueOnce({
+            success: true,
+            image: '',
+            mangaPatches: {width: 100, height: 100, patches: [{x: 0, y: 0, width: 10, height: 10, image: 'data:image/png;base64,AQID'}]},
+            unchangedReason: 'same-target-language',
+            lines,
+        });
+        await expect(translateImageInExtension('source', 'en', 'Page', {manga: true})).rejects.toThrow();
+        expect(listeners.size).toBe(0);
+    });
     it('缺CTD重试支持保留原图和带阅读译文的临时PNG',async()=>{
         const lines=[{text:'你好',sourceText:'Hello',renderSkipped:true,bbox:{x0:0,y0:0,x1:5,y1:5},backgroundColor:'transparent'}];
         const response={success:true,image:'',imageUnchanged:true,retryWhenSegmentationReady:true,lines};

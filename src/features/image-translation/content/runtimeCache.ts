@@ -40,6 +40,7 @@ export function deleteCachedResult(image: HTMLImageElement): void {
 
 export function clearMangaCache(): void {
     clearWarmTasks();
+    runtimeStore.mangaSameLanguageNotifiedTarget = null;
     runtimeStore.lightCache.clear();
     runtimeStore.lightKeys = new WeakMap();
     Array.from(runtimeStore.resultCache.keys()).forEach(deleteCachedResult);
@@ -115,6 +116,7 @@ export function cacheResult(state: ImageTranslationState, identity: string): voi
         configurationIdentity: identity,
         translatedImage,
         imageUnchanged: state.imageUnchanged,
+        ...(state.unchangedReason ? {unchangedReason: state.unchangedReason} : {}),
         ...(state.retryWhenSegmentationReady ? {retryWhenSegmentationReady: true as const} : {}),
         lines: state.lines,
         pixels,

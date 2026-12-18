@@ -8,8 +8,10 @@ import type {ImageLocalFailure} from '../failure';
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
 import {config} from '@/src/services/config/store';
 import {getCompositeTranslationConfigFingerprint} from '@/src/core/config/compositeTranslation';
+import {getReadableTargetLanguageLabel} from '@/src/core/config/catalog/targetLanguageLabels';
 import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {buildGlossaryRevision} from '@/src/core/glossary';
+import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {normalizeLanguageCode} from '@/src/core/language/codes';
 import type {OcrLine} from '@/src/features/image-translation/core';
 import type {ImagePresentation} from './presentation';
@@ -76,6 +78,7 @@ export interface ImageTranslationState {
     localBitmapGeometry?: string;
     layoutFallback?: boolean;
     imageUnchanged: boolean;
+    unchangedReason?: 'same-target-language';
     retryWhenSegmentationReady?: true;
     resultIdentity: string | null;
     sourceStyleLease: {
@@ -92,6 +95,7 @@ export interface CachedImageTranslation {
     configurationIdentity: string;
     translatedImage: TranslatedSurface | null;
     imageUnchanged: boolean;
+    unchangedReason?: 'same-target-language';
     retryWhenSegmentationReady?: true;
     lines: ImageTranslationLine[];
     pixels: number;
@@ -180,6 +184,7 @@ export const runtimeStore = {
     mangaReadingOverlay: null as {host: HTMLElement} | null,
     mangaStatus: {available: false, active: false, pending: false, errors: 0} as MangaTranslationStatus,
     mangaPeekingOriginal: false,
+    mangaSameLanguageNotifiedTarget: null as string | null,
     mangaListeners: new Set<(status: MangaTranslationStatus) => void>(),
     mangaReadingOpener: undefined as ((event: MouseEvent) => boolean) | undefined,
     // 仅保存可信右键产生的 DOM 身份；不按 URL 扫描全页，避免同源多图和菜单打开后换图误命中。
@@ -410,6 +415,12 @@ export function translatedImageMessage(state: ImageTranslationState): string {
         return state.manga ? '部分译文未绘制，请查看漫画文字' : '部分译文未绘制，请查看图片文字';
     }
     if (state.translatedImage) return '已翻译 · 点击恢复原图';
+    if (state.unchangedReason === 'same-target-language') {
+        const uiLanguage = normalizeUiLanguage(config.uiLanguage);
+        return translate('notice.sameTargetLanguage.image', uiLanguage, {
+            language: getReadableTargetLanguageLabel(config.to, uiLanguage),
+        });
+    }
     return state.lines.length ? '已识别文字，原图未改动' : '未检测到文字，已保留原图';
 }
 

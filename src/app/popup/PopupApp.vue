@@ -153,7 +153,7 @@
         </UiTooltip>
         <label>
           <span>目标语言</span>
-          <PopupLanguageSelect aria-label="目标语言" v-model="config.to" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
+          <PopupLanguageSelect data-testid="popup-target-language" aria-label="目标语言" v-model="config.to" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
         </label>
       </div>
 
@@ -520,6 +520,8 @@ import {
   resolveConfiguredModel,
   servicesType,
 } from '@/src/core/config/catalog';
+import {getTargetLanguageForUiLanguage} from '@/src/core/config/catalog/targetLanguageLabels';
+import {isLanguageCodeMatch} from '@/src/core/language/codes';
 import {
   enabledQuickTranslationProfiles,
   findEnabledQuickTranslationHotkeyConflict,
@@ -681,9 +683,11 @@ const pageResultStatus = ref<TranslationToolbarStatus>('idle');
 const translationInProgress = computed(() => translating.value || pageResultStatus.value === 'translating');
 function readPageResult(value: unknown) {
   const response = value as {status?: unknown; isTranslated?: unknown; toolbarStatus?: unknown; diagnostic?: unknown} | undefined;
+  const previousStatus = pageResultStatus.value;
+  const nextDiagnostic = normalizeDiagnostic(response?.diagnostic);
   pageResultStatus.value = normalizeTranslationToolbarStatus(response?.toolbarStatus);
-  pageDiagnosticAutoExpand.value = false;
-  pageDiagnostic.value = normalizeDiagnostic(response?.diagnostic);
+  pageDiagnosticAutoExpand.value = previousStatus === 'translating' && nextDiagnostic?.code === 'same-target-language';
+  pageDiagnostic.value = nextDiagnostic;
   if (pageResultStatus.value === 'error' && !pageDiagnostic.value) pageDiagnostic.value = diagnoseFailure(undefined);
   if (isThunderbird && !drawerVisible.value && (response?.status === 'success' || pageResultStatus.value === 'translated' || pageResultStatus.value === 'translating')) clearNotice();
 }
@@ -1059,7 +1063,13 @@ const pageActions = createPopupPageActions({state: pageState, config: () => conf
 const {hydrate: hydrateCurrentSite, toggle: togglePageTranslation, section: startSectionTranslation,
   toggleHighlight: togglePageInformationHighlight,
   setAlways: setCurrentSiteAlwaysTranslated, setDisabled: setCurrentSiteExtensionDisabled} = pageActions;
-watch(pageContext.revision, () => {pageActions.invalidate();readPageResult(undefined);if (!config.value.on || currentSiteExtensionDisabled.value) {pageTranslated.value = false;pageState.highlightEnabled = false}}, {flush: 'sync'});
+watch(pageContext.revision, () => {
+  const wasSameLanguageEmptySession = pageDiagnostic.value?.code === 'same-target-language'
+    && pageTranslated.value && pageResultStatus.value === 'idle' && !pageState.busy;
+  pageActions.invalidate();readPageResult(undefined);
+  if (!config.value.on || currentSiteExtensionDisabled.value) {pageTranslated.value = false;pageState.highlightEnabled = false}
+  else if (wasSameLanguageEmptySession) void togglePageTranslation();
+}, {flush: 'sync'});
 const pageRenderRevision = ref(0);
 watch(() => [pageState.tabId, pageState.url, pageState.translated, pageState.busy, pageState.savingRule, pageState.highlightEnabled, pageState.highlightSupported, pageState.highlightBusy], () => {pageRenderRevision.value += 1}, {flush: 'sync'});
 const {
@@ -1491,6 +1501,26 @@ async function diagnosticAction(action: DiagnosticAction) {
       try {await browser.tabs.reload(tab.id);if (current()) closePopupSurface();} catch { /* 保留诊断卡片可重试，不在翻译卡片新增提示行。 */ }
     }
     } catch { /* 保留诊断卡片可重试，不在翻译卡片新增提示行。 */ }
+    return;
+  }
+  if (action === 'switch-language') {
+    const current = popupContext.capture();
+    const recommendedTarget = getTargetLanguageForUiLanguage(config.value.uiLanguage);
+    pageDiagnostic.value = undefined;
+    pageDiagnosticAutoExpand.value = false;
+    if (!isLanguageCodeMatch(recommendedTarget, config.value.to)) {
+      config.value.to = recommendedTarget;
+      await persistConfigPatch({...config.value, to: recommendedTarget});
+      if (current()) await runPageWithFreePoolAccess('retry');
+      return;
+    }
+    await nextTick();
+    if (current()) {
+      const targetInput = document.querySelector<HTMLElement>(
+        '[data-testid="popup-target-language"] .el-select__input, [data-testid="popup-target-language"] [tabindex], [data-testid="popup-target-language"]',
+      );
+      targetInput?.focus();
+    }
     return;
   }
   if (action === 'retry') {pageDiagnostic.value = undefined;pageDiagnosticAutoExpand.value = false;await runPageWithFreePoolAccess('retry');}

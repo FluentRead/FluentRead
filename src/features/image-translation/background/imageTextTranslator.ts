@@ -6,9 +6,10 @@
  */
 import {createImageTranslationFailure} from '../failure';
 import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
+import {isLanguageCodeMatch} from '@/src/core/language/codes';
 import {identifyTextLanguage} from '@/src/core/language/identify';
 import {FUNCTION_WORDS} from '@/src/core/language/lexicon';
-import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
+import {classifyTranslationSkipReason} from '@/src/core/language/detect';
 import {segmentScriptWords, type ScriptWord} from '@/src/core/language/scripts';
 import {hasTranslatableText} from '@/src/core/translation/resultValidation';
 import {buildGlossaryRevision, resolveGlossaryEntries, type GlossaryLibrary} from '@/src/core/glossary';
@@ -224,9 +225,57 @@ function detectImageSourceLanguage(
     return {identified: false, pinned};
 }
 
+export type ImageTranslationUnchangedReason = 'same-target-language';
+
 export interface ImageTextTranslationRegionFailure {
     index: number;
     error: string;
+}
+
+function isConservativeEnglishProseFallback(
+    meaningfulTexts: readonly string[],
+    allWords: readonly ScriptWord[],
+    combinedId: ReturnType<typeof identifyTextLanguage>,
+    targetLanguage: string,
+): boolean {
+    if (!isLanguageCodeMatch('en', targetLanguage)) return false;
+    if (combinedId.status !== 'unknown' || combinedId.bestGuess !== 'en') return false;
+    if (!isConservativeEnglishUiFallback(allWords)) return false;
+    // 仅当图中包含完整英文散文句（至少 5 个纯 ASCII 词且含小写词，非短界面表头枚举）时，
+    // 才在无功能词的统计兜底分支判定整图为英文，避免误拦短表头或非英文拉丁短语。
+    return meaningfulTexts.some(text => {
+        const lineWords = segmentScriptWords(text);
+        return lineWords.length >= 5
+            && lineWords.every(word => word.script === 'Latin' && /^[A-Za-z']+$/u.test(word.text))
+            && lineWords.some(word => /^[a-z]/u.test(word.text));
+    });
+}
+
+/**
+ * 整图合并 OCR 文本与目标语言一致且剩余未跳过行不含明显异语种脚本/反证时，
+ * 判定整图无需翻译，防止短英文横幅等被误送入翻译服务做同语种改写并擦除重绘原图。
+ */
+function isWholeImageSameTargetLanguage(
+    meaningfulTexts: readonly string[],
+    remainingTexts: readonly string[],
+    targetLanguage: string,
+): boolean {
+    const combined = meaningfulTexts.join(' ');
+    const allWords = segmentScriptWords(combined)
+        .filter(word => !(word.script === 'Greek' && word.text.length === 1));
+    if (!isCompatibleImageWritingFamily(allWords)) return false;
+    const sameTargetDirectly = classifyTranslationSkipReason(combined, targetLanguage) === 'same-target';
+    if (!sameTargetDirectly && !isConservativeEnglishProseFallback(meaningfulTexts, allWords, identifyTextLanguage(combined), targetLanguage)) {
+        return false;
+    }
+    for (const line of remainingTexts) {
+        const identification = identifyTextLanguage(line);
+        if (identification.status === 'identified'
+            && !identification.languages.some(detected => isLanguageCodeMatch(detected, targetLanguage))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 export async function translateImageTexts(
@@ -235,7 +284,12 @@ export async function translateImageTexts(
     dependencies: ImageTextTranslationDependencies,
     options: ImageOperationOptions,
     message: ImageTranslateTextsMessage,
-): Promise<{translations: string[]; targetLanguage?: string; failedRegions?: ImageTextTranslationRegionFailure[]}> {
+): Promise<{
+    translations: string[];
+    targetLanguage?: string;
+    failedRegions?: ImageTextTranslationRegionFailure[];
+    unchangedReason?: ImageTranslationUnchangedReason;
+}> {
     if (options.signal.aborted) throw imageAbortError(false);
     const glossaryContext = getTranslationGlossaryContext(message);
     const isManga = Boolean(glossaryContext) && message.manga === true;
@@ -248,17 +302,44 @@ export async function translateImageTexts(
     // OCR 事务冻结的词库版本仍须经过 broker 校验；期间关闭或删除词库不能被同目标早退吞掉。
     const glossaryChanged = glossaryRevision !== undefined && glossaryConfig !== undefined
         && glossaryRevision !== buildGlossaryRevision(glossaryConfig.glossaryLibraries, glossaryConfig.glossaryEnabled);
-    const uniqueTexts = [...new Set(texts)].filter(text => {
+    const meaningfulTexts: string[] = [];
+    const uniqueTexts: string[] = [];
+    let hasAnyExplicitGlossary = false;
+    let sawSameTargetLine = false;
+    for (const text of new Set(texts)) {
         const hasExplicitGlossary = glossaryConfig?.glossaryEnabled && resolveGlossaryEntries(glossaryConfig.glossaryLibraries, {
             text, sourceLanguage: sourceLanguage ?? glossaryConfig.from, targetLanguage: glossaryConfig.to,
             pageUrl: glossaryContext?.pageUrl,
         }).terms.length > 0;
-        if (hasExplicitGlossary) return true;
-        return hasImageTranslationText(text)
-            && (!targetLanguage || glossaryChanged || !shouldSkipTranslationForTarget(text, targetLanguage));
-    });
+        if (hasExplicitGlossary) {
+            hasAnyExplicitGlossary = true;
+            uniqueTexts.push(text);
+            continue;
+        }
+        if (!hasImageTranslationText(text)) continue;
+        meaningfulTexts.push(text);
+        if (targetLanguage && !glossaryChanged && classifyTranslationSkipReason(text, targetLanguage) === 'same-target') {
+            sawSameTargetLine = true;
+            continue;
+        }
+        uniqueTexts.push(text);
+    }
     // 不删 OCR 行，阅读面板与图片坐标仍以原行对齐；纯标识整图无需外发请求。
-    if (uniqueTexts.length === 0) return {translations: [...texts], ...language};
+    if (uniqueTexts.length === 0) {
+        return {
+            translations: [...texts],
+            ...language,
+            ...(sawSameTargetLine ? {unchangedReason: 'same-target-language' as const} : {}),
+        };
+    }
+    if (targetLanguage && !glossaryChanged && !hasAnyExplicitGlossary && meaningfulTexts.length > 0
+        && isWholeImageSameTargetLanguage(meaningfulTexts, uniqueTexts, targetLanguage)) {
+        return {
+            translations: [...texts],
+            ...language,
+            unchangedReason: 'same-target-language' as const,
+        };
+    }
     const service = dependencies.getTranslationService();
     const modelOverride = dependencies.getTranslationModel?.(service)?.trim() || undefined;
     const useImageContext = dependencies.isTextContextEnabled?.(service) === true;

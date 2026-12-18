@@ -186,6 +186,35 @@ describe('image translation Offscreen adapter', () => {
         send.mockResolvedValueOnce({success:true,image:'',imageUnchanged:true,lines:[]});
         await expect(adapter.translateImage('source','en','Page',{manga:true,requestId:'m',signal:new AbortController().signal,timeoutMs:1000})).rejects.toThrow();
     });
+    it('透传并严格校验 unchangedReason（仅允许普通原图保留或漫画空图块）', async () => {
+        const lines = [{text: 'Modern Medical Report', sourceText: 'Modern Medical Report'}];
+        send.mockResolvedValueOnce({success: true, image: '', imageUnchanged: true, unchangedReason: 'same-target-language', lines});
+        await expect(adapter.translateImage('source', 'en', 'Page')).resolves.toEqual({
+            image: '',
+            imageUnchanged: true,
+            unchangedReason: 'same-target-language',
+            lines,
+        });
+        const emptyMangaPatches = {width: 100, height: 100, patches: []};
+        send.mockResolvedValueOnce({success: true, image: '', mangaPatches: emptyMangaPatches, unchangedReason: 'same-target-language', lines});
+        await expect(adapter.translateImage('source', 'en', 'Page', {manga: true, requestId: 'm-same', signal: new AbortController().signal, timeoutMs: 1000})).resolves.toEqual({
+            image: '',
+            mangaPatches: emptyMangaPatches,
+            unchangedReason: 'same-target-language',
+            lines,
+        });
+        const nonEmptyMangaPatches = {width: 100, height: 100, patches: [{x: 0, y: 0, width: 10, height: 10, image: 'data:image/png;base64,AQID'}]};
+        for (const invalid of [
+            {success: true, image: '', imageUnchanged: true, unchangedReason: 'other-reason', lines},
+            {success: true, image: '', imageUnchanged: true, unchangedReason: 123, lines},
+            {success: true, image: 'data:image/png;base64,AQID', unchangedReason: 'same-target-language', lines},
+        ]) {
+            send.mockResolvedValueOnce(invalid);
+            await expect(adapter.translateImage('source', 'en', 'Page')).rejects.toThrow('图片翻译失败');
+        }
+        send.mockResolvedValueOnce({success: true, image: '', mangaPatches: nonEmptyMangaPatches, unchangedReason: 'same-target-language', lines});
+        await expect(adapter.translateImage('source', 'en', 'Page', {manga: true, requestId: 'm-bad', signal: new AbortController().signal, timeoutMs: 1000})).rejects.toThrow('图片翻译失败');
+    });
     it('冷启动图片翻译与语言包下载前可同步持久化镜像偏好与自定义镜像，并在中止或存储/离屏异常时安全降级', async () => {
         const storageGet = vi.fn(async () => ({
             [EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY]: {

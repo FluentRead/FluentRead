@@ -1627,4 +1627,48 @@ describe('写作就绪、配置差异、归档与繁中/韩语质量契约', () 
       }
     }
   });
+
+  it('同语种跳过诊断与通知文案覆盖全部八种语言并保持占位符一致', () => {
+    const plainKeys = [
+      'diagnostics.same-target-language.title',
+      'diagnostics.same-target-language.detail',
+      'diagnostics.same-target-language.summary',
+      'diagnostics.action.switch-language',
+      'notice.sameTargetLanguage.excludedFullPage',
+      'notice.sameTargetLanguage.excludedHover',
+      'notice.sameTargetLanguage.openSettingsAction',
+    ] as const;
+    const languageParamKeys = [
+      'notice.sameTargetLanguage.fullPage',
+      'notice.sameTargetLanguage.hover',
+      'notice.sameTargetLanguage.image',
+      'notice.sameTargetLanguage.switchAction',
+    ] as const;
+
+    for (const {value: locale} of UI_LANGUAGE_OPTIONS) {
+      for (const key of plainKeys) {
+        const value = translate(key, locale);
+        expect(value, `${locale}: ${key}`).not.toBe(key);
+        expect(value.trim(), `${locale}: ${key}`).not.toBe('');
+        if (locale !== 'zh-CN') {
+          expect(value, `${locale}: ${key}`).not.toBe(translate(key, 'zh-CN'));
+        }
+        if (locale !== 'zh-CN' && locale !== 'zh-TW' && locale !== 'ja-JP') {
+          expect(value, `${locale}: ${key}`).not.toMatch(/[\u3400-\u9fff]/u);
+        }
+      }
+      for (const key of languageParamKeys) {
+        const value = translate(key, locale, {language: 'English'});
+        expect(value, `${locale}: ${key}`).not.toBe(key);
+        expect(value, `${locale}: ${key}`).toContain('English');
+        expect(value, `${locale}: ${key}`).not.toMatch(/\{\w+\}/u);
+        if (locale !== 'zh-CN') {
+          expect(value, `${locale}: ${key}`).not.toBe(translate(key, 'zh-CN', {language: 'English'}));
+        }
+        if (locale !== 'zh-CN' && locale !== 'zh-TW' && locale !== 'ja-JP') {
+          expect(value, `${locale}: ${key}`).not.toMatch(/[\u3400-\u9fff]/u);
+        }
+      }
+    }
+  });
 });

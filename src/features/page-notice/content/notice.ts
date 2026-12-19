@@ -41,6 +41,8 @@ export interface PageNoticeOptions {
     privateDetail?: boolean;
     /** 可选动作按钮；点击后自动关闭该条通知并防重复触发。 */
     action?: PageNoticeAction;
+    /** 使用更轻量的胶囊外观，适用于非阻塞性轻提示。 */
+    compact?: boolean;
 }
 interface NoticeEntry {
     node: HTMLElement;
@@ -48,6 +50,7 @@ interface NoticeEntry {
     key?: string;
     message: string;
     type: NoticeType;
+    compact?: boolean;
     language: Parameters<typeof translate>[1];
     brand: HTMLElement;
     title: HTMLElement;
@@ -411,23 +414,25 @@ function paintNotice(
     type: NoticeType,
     durationMs?: number,
     actionConfig?: PageNoticeAction,
+    compact?: boolean,
 ): void {
     const language = normalizeUiLanguage(config.uiLanguage);
     if (!hasUiLanguageBundle(language)) {
         void ensureUiLanguageBundle(language).then((loaded) => {
             if (loaded && entries.get(entry.node) === entry && entry.exitTimer === undefined) {
-                paintNotice(entry, entry.message, entry.type, undefined, entry.actionConfig);
+                paintNotice(entry, entry.message, entry.type, undefined, entry.actionConfig, entry.compact);
             }
         });
     }
     const missingCredential = entry.privateDetail || type === 'success' || actionConfig ? null : getMissingCredentialNotice(message);
     const credential = missingCredential !== null;
     const tone = credential ? 'warning' : type;
+    entry.compact = Boolean(compact);
     const node = entry.node;
     const theme = config.theme === 'light' || config.theme === 'dark' ? config.theme : 'auto';
     if (noticeHost!.getAttribute('data-fr-theme') !== theme) noticeHost!.setAttribute('data-fr-theme', theme);
     const visible = node.classList.contains('is-visible');
-    const className = `page-notice page-notice-${tone}${visible ? ' is-visible' : ''}`;
+    const className = `page-notice page-notice-${tone}${entry.compact ? ' page-notice-compact' : ''}${visible ? ' is-visible' : ''}`;
     if (node.className !== className) node.className = className;
     const role = tone === 'success' ? 'status' : 'alert';
     if (node.getAttribute('role') !== role) node.setAttribute('role', role);
@@ -520,7 +525,7 @@ export function showPageNotice(message: string, type: NoticeType, options: PageN
                 && entry.actionConfig?.label === options.action?.label;
         if (!sameFeedback || Boolean(entry.privateDetail) !== Boolean(options.privateDetail)) continue;
         bindNoticeSignal(entry, options.signal);
-        paintNotice(entry, message, type, options.durationMs, options.action);
+        paintNotice(entry, message, type, options.durationMs, options.action, options.compact);
         return entry.node;
     }
     if (entries.size >= MAX_PAGE_NOTICES) {
@@ -543,13 +548,13 @@ export function showPageNotice(message: string, type: NoticeType, options: PageN
     copy.append(heading, body);
     const close = document.createElement('button');close.className = 'notice-close';close.type = 'button';close.textContent = '×';
     notice.append(mark, copy, close);stack.appendChild(notice);
-    const entry: NoticeEntry = {node: notice, stack, key: options.key, message, type, language, brand, title, detail, privateDetail: options.privateDetail, body, mark, close,
+    const entry: NoticeEntry = {node: notice, stack, key: options.key, message, type, compact: Boolean(options.compact), language, brand, title, detail, privateDetail: options.privateDetail, body, mark, close,
         remainingMs: 0, dismissAt: 0, hovered: false, focused: false, returnFocus: deepActiveElement(document) as HTMLElement | null, interactions: []};
     entries.set(notice, entry);
     bindNoticeInteractions(entry);
     close.addEventListener('click', () => removeNotice(entry));
     bindNoticeSignal(entry, options.signal);
-    paintNotice(entry, message, type, options.durationMs, options.action);
+    paintNotice(entry, message, type, options.durationMs, options.action, options.compact);
     return notice;
 }
 

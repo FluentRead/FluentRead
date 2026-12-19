@@ -10677,9 +10677,11 @@ describe("全文翻译可见性锚点", () => {
         runtime.requests.mockClear();
         runtime.config.to = 'en';
         runtime.pointCandidate = {element, kind: 'content', reason: 'same-language-hover-e2e'};
-        handleTranslation(10, 10);
-        await vi.advanceTimersByTimeAsync(500);
-        await Promise.resolve();
+        for (let i = 0; i < 3; i += 1) {
+            handleTranslation(10, 10);
+            await vi.advanceTimersByTimeAsync(500);
+            await Promise.resolve();
+        }
         expect(runtime.requests).not.toHaveBeenCalled();
         const hoverHost = document.querySelector<HTMLElement>('#fluent-read-page-notice-host');
         const hoverSwitch = hoverHost?.shadowRoot?.querySelector<HTMLButtonElement>('button.notice-action');

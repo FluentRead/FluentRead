@@ -621,7 +621,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             tracker.syncSameLanguage(cooldownSession, () => true, false, 0, 0);
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
 
-            vi.advanceTimersByTime(4500);
+            vi.advanceTimersByTime(12_500);
             const excludedSession = createMinimalSession();
             excludedSession.initialRootDiscoveryDone = true;
             excludedSession.excludedLanguageSkippedCount = 2;
@@ -633,7 +633,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             vi.advanceTimersByTime(200);
 
             // 7. 后续产出译文（completed > 0）-> 标记 hasEverTranslated、清除诊断、撤销通知并重置连击
-            vi.advanceTimersByTime(4500);
+            vi.advanceTimersByTime(12_500);
             const mixedSession = createMinimalSession();
             mixedSession.initialRootDiscoveryDone = true;
             mixedSession.sameTargetSkippedCount = 2;
@@ -650,7 +650,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(getFullPageTranslationDiagnostic()).toBeUndefined();
 
             // 产出译文重置了连击，下一次手动尝试重新从第 1 次计起（静默不弹）
-            vi.advanceTimersByTime(4500);
+            vi.advanceTimersByTime(12_500);
             const afterSuccess = createMinimalSession();
             afterSuccess.initialRootDiscoveryDone = true;
             afterSuccess.sameTargetSkippedCount = 2;
@@ -940,7 +940,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(() => openTranslationSettingsPage()).not.toThrow();
             browserRuntime.sendMessage = sendSpy;
 
-            // 4. notifyHoverSameLanguageSkipped：子帧跳过、单次触发默认 onOpenSettings、连续触发自定义 onOpenSettings 与撤销/冷却重置
+            // 4. notifyHoverSameLanguageSkipped：子帧跳过、3 次阈值门槛、窗口过期、路由变化、撤销重置、冷却抑制与连续模式
             const onSwitch = vi.fn();
             Object.defineProperty(window, 'top', {configurable: true, value: {}});
             notifyHoverSameLanguageSkipped({
@@ -949,21 +949,55 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
             Object.defineProperty(window, 'top', {configurable: true, value: window});
 
+            // 前 2 次不弹通知；窗口超过 15s 后计数重置，仍需重新累计 3 次
+            notifyHoverSameLanguageSkipped({
+                reason: 'same-target', targetLanguage: 'en', continuous: false, onSwitchTargetLanguage: onSwitch,
+            });
+            notifyHoverSameLanguageSkipped({
+                reason: 'same-target', targetLanguage: 'en', continuous: false, onSwitchTargetLanguage: onSwitch,
+            });
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            vi.advanceTimersByTime(15_001);
+            notifyHoverSameLanguageSkipped({
+                reason: 'same-target', targetLanguage: 'en', continuous: false, onSwitchTargetLanguage: onSwitch,
+            });
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 路由变化重置计数，重新累计 3 次才弹出
+            vi.stubGlobal('location', {origin: 'https://example.test', pathname: '/hover-same-lang-next', search: ''});
+            notifyHoverSameLanguageSkipped({
+                reason: 'same-target', targetLanguage: 'en', continuous: false, onSwitchTargetLanguage: onSwitch,
+            });
+            notifyHoverSameLanguageSkipped({
+                reason: 'same-target', targetLanguage: 'en', continuous: false, onSwitchTargetLanguage: onSwitch,
+            });
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
             notifyHoverSameLanguageSkipped({
                 reason: 'same-target', targetLanguage: 'en', continuous: false, onSwitchTargetLanguage: onSwitch,
             });
             const hoverHost = document.getElementById('fluent-read-page-notice-host');
             expect(hoverHost).not.toBeNull();
+
+            // 撤销会同时清零计数；冷却期内即使再次连续触发 3 次也不会重弹
             dismissHoverSameLanguageNotice();
             vi.advanceTimersByTime(200);
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            for (let i = 0; i < 3; i += 1) {
+                notifyHoverSameLanguageSkipped({
+                    reason: 'same-target', targetLanguage: 'en', continuous: false, onSwitchTargetLanguage: onSwitch,
+                });
+            }
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
 
+            // resetSameLanguageNoticeState 清空冷却与计数后，连续模式满 3 次弹出并触发自定义 onOpenSettings
             resetSameLanguageNoticeState();
             const customOpenSettings = vi.fn();
-            notifyHoverSameLanguageSkipped({
-                reason: 'excluded-language', targetLanguage: 'zh-Hans', continuous: true,
-                onSwitchTargetLanguage: onSwitch, onOpenSettings: customOpenSettings,
-            });
+            for (let i = 0; i < 3; i += 1) {
+                notifyHoverSameLanguageSkipped({
+                    reason: 'excluded-language', targetLanguage: 'zh-Hans', continuous: true,
+                    onSwitchTargetLanguage: onSwitch, onOpenSettings: customOpenSettings,
+                });
+            }
             const excludedHost = document.getElementById('fluent-read-page-notice-host');
             excludedHost?.shadowRoot?.querySelector<HTMLButtonElement>('.notice-action')?.click();
             expect(customOpenSettings).toHaveBeenCalledTimes(1);
@@ -1000,6 +1034,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(realSession.hasEverTranslated).toBe(false);
             expect(realSession.recordedSameLanguageAttempt).toBe(false);
         } finally {
+            vi.unstubAllGlobals();
             resetSameLanguageNoticeState();
             vi.useRealTimers();
         }

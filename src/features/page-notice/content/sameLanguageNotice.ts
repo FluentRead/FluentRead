@@ -33,15 +33,15 @@ const SAME_LANGUAGE_NOTICE_KEYS: Readonly<Record<SameLanguageNoticeScene, string
 };
 
 const DEFAULT_COOLDOWN_MS: Readonly<Record<SameLanguageNoticeScene, number>> = {
-    'full-page': 4000,
-    hover: 4000,
-    image: 3000,
+    'full-page': 12_000,
+    hover: 15_000,
+    image: 12_000,
 };
 
 const DEFAULT_DURATION_MS: Readonly<Record<SameLanguageNoticeScene, number>> = {
-    'full-page': 6500,
-    hover: 4500,
-    image: 6000,
+    'full-page': 4000,
+    hover: 3200,
+    image: 3500,
 };
 
 const lastNotifiedAt = new Map<SameLanguageNoticeScene, number>();
@@ -109,6 +109,7 @@ export function notifySameLanguageSkipped(options: SameLanguageNoticeOptions): b
         signal: options.signal,
         durationMs: options.durationMs ?? DEFAULT_DURATION_MS[options.scene],
         action,
+        compact: true,
     });
     return true;
 }

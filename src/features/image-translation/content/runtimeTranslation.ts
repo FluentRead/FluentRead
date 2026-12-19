@@ -133,9 +133,34 @@ export function setButtonState(
     }
 }
 
+const SINGLE_IMAGE_SAME_LANGUAGE_ATTEMPT_THRESHOLD = 2;
+const SINGLE_IMAGE_SAME_LANGUAGE_ATTEMPT_WINDOW_MS = 20_000;
+const IMAGE_SAME_LANGUAGE_NOTICE_DURATION_MS = 3500;
+
+let singleImageSameLanguageAttempt: {targetLanguage: string; count: number; lastAttemptAt: number} | null = null;
+
+function recordSingleImageSameLanguageAttempt(targetLanguage: string): number {
+    const now = Date.now();
+    if (
+        !singleImageSameLanguageAttempt
+        || singleImageSameLanguageAttempt.targetLanguage !== targetLanguage
+        || now - singleImageSameLanguageAttempt.lastAttemptAt > SINGLE_IMAGE_SAME_LANGUAGE_ATTEMPT_WINDOW_MS
+    ) {
+        singleImageSameLanguageAttempt = {targetLanguage, count: 1, lastAttemptAt: now};
+        return 1;
+    }
+    singleImageSameLanguageAttempt = {
+        targetLanguage,
+        count: singleImageSameLanguageAttempt.count + 1,
+        lastAttemptAt: now,
+    };
+    return singleImageSameLanguageAttempt.count;
+}
+
 function syncSameLanguageImageNotice(state: ImageTranslationState): void {
     if (state.translatedImage
         || state.lines.some((line) => line.sourceText !== undefined && line.text !== line.sourceText)) {
+        singleImageSameLanguageAttempt = null;
         dismissSameLanguageNotice('image');
         return;
     }
@@ -144,13 +169,16 @@ function syncSameLanguageImageNotice(state: ImageTranslationState): void {
     if (state.manga) {
         if (runtimeStore.mangaSameLanguageNotifiedTarget === targetLanguage) return;
         runtimeStore.mangaSameLanguageNotifiedTarget = targetLanguage;
+    } else {
+        if (recordSingleImageSameLanguageAttempt(targetLanguage) < SINGLE_IMAGE_SAME_LANGUAGE_ATTEMPT_THRESHOLD) return;
+        singleImageSameLanguageAttempt = null;
     }
     notifySameLanguageSkipped({
         scene: 'image',
         reason: 'same-target',
         targetLanguage,
         uiLanguage: config.uiLanguage,
-        durationMs: 6000,
+        durationMs: IMAGE_SAME_LANGUAGE_NOTICE_DURATION_MS,
         onSwitchTargetLanguage: async (nextTargetLanguage) => {
             await requestConfigPatch({to: nextTargetLanguage}, sendRuntimeMessage);
             if (!runtimeStore.mounted || !state.image.isConnected || runtimeStore.states.get(state.image) !== state) return;
@@ -558,6 +586,7 @@ export function watchTranslationConfiguration(): () => void {
         if (nextFingerprint === lastFingerprint) return;
         lastFingerprint = nextFingerprint;
         runtimeStore.configurationRevision += 1;
+        singleImageSameLanguageAttempt = null;
         dismissSameLanguageNotice('image');
         clearMangaCache();
         for (const state of runtimeStore.activeStates) {

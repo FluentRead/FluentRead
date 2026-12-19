@@ -56,6 +56,7 @@ import {
     type TranslationState,
 } from '@/src/features/full-page-translation/content/state';
 import {createFullPageSessionState, type FullPageSession} from '@/src/features/full-page-translation/content/fullPageSession';
+import {services} from '@/src/core/config/catalog';
 import type {TranslationCandidate} from '@/src/core/translation/public';
 
 function installDom(html = '<!doctype html><html><body><div id="root"><p id="p1">Hello world</p></div></body></html>') {
@@ -521,6 +522,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
         vi.useFakeTimers();
         try {
             const {window, document} = installDom();
+            Object.defineProperty(window, 'top', {configurable: true, value: window});
             Object.defineProperty(window, 'setTimeout', {configurable: true, value: globalThis.setTimeout});
             Object.defineProperty(window, 'clearTimeout', {configurable: true, value: globalThis.clearTimeout});
             notifyFullPageTranslationDiagnostic(undefined);
@@ -704,6 +706,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
         vi.useFakeTimers();
         try {
             const {window, document} = installDom();
+            Object.defineProperty(window, 'top', {configurable: true, value: window});
             Object.defineProperty(window, 'setTimeout', {configurable: true, value: globalThis.setTimeout});
             Object.defineProperty(window, 'clearTimeout', {configurable: true, value: globalThis.clearTimeout});
             notifyFullPageTranslationDiagnostic(undefined);
@@ -872,7 +875,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             const failedSession = createMinimalSession();
             failedSession.progressSessionId = 100;
             failedSession.progressPublishScheduled = false;
-            failedSession.failedServices = new Set(['microsoft', 'google', 'bing', 'yandex', 'deepl', 'deeplx', 'chrome']);
+            failedSession.failedServices = new Set(Object.values(services));
             failedSession.outcomes = {
                 snapshot: () => ({loading: 0, completed: 0, failed: 1, retryable: 0, phases: []}),
                 countFailures: () => 1,

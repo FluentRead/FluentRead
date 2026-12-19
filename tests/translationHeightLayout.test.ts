@@ -16,9 +16,12 @@ import {
 import {
     hasTranslationHeightOverflow,
     isMediaMixedHeightContainer,
+    resolveTranslationHeightStyleOverrides,
+    translationHeightFlowRootStyleOverrides,
     translationHeightStyleOverrides,
     translationTruncationStyleOverrides,
 } from '@/src/core/translation/serialization';
+import {createTranslationLayoutMeasurements} from '@/src/core/translation/layoutMeasurements';
 
 const owners: HTMLElement[] = [];
 afterEach(() => {
@@ -339,5 +342,356 @@ describe('双语固定高度卡片的共享布局生命周期', () => {
         expect(card.style.height).toBe('176px');
         restoreTranslation(first);
         expect(card.getAttribute('style')).toBe(original);
+    });
+});
+
+function floatNavFixture(options: {cssSupportsFlowRoot?: boolean} = {}) {
+    const {document, window} = parseHTML(`<html><body>
+      <div class="nav-container-about"><div class="nav-top-container">
+        <div class="nav-top">
+          <ul id="top-left">
+            <li><a id="uninstall">Uninstall Tool</a></li>
+            <li><a id="mfc-top">Macs Fan Control</a></li>
+          </ul>
+          <ul class="float-right" id="top-right">
+            <li><a id="store">Store</a></li>
+            <li><a id="home">Home</a></li>
+          </ul>
+        </div>
+      </div></div>
+      <div class="nav-secondary-container">
+        <div class="nav-secondary">
+          <ul class="logo" id="sec-logo">
+            <li><a id="logo-icon"><span class="icon-32 icon-32-macs-fan-control"></span></a></li>
+            <li><a id="logo-text">Macs Fan Control</a></li>
+          </ul>
+          <ul id="sec-actions">
+            <li><a id="overview">Overview</a></li>
+          </ul>
+        </div>
+      </div>
+    </body></html>`);
+    const navTop = document.querySelector('.nav-top') as HTMLElement;
+    const navSecondary = document.querySelector('.nav-secondary') as HTMLElement;
+    const topLeft = document.getElementById('top-left')!;
+    const topRight = document.getElementById('top-right')!;
+    const secLogo = document.getElementById('sec-logo')!;
+    const secActions = document.getElementById('sec-actions')!;
+    const uninstall = document.getElementById('uninstall')!;
+    const store = document.getElementById('store')!;
+    const logoText = document.getElementById('logo-text')!;
+    const hasTranslation = (el: HTMLElement) => el.querySelectorAll('.fluent-read-bilingual-content').length > 0;
+    const floated = new Set<Element>([
+        topRight,
+        secLogo,
+        secActions,
+        ...Array.from(document.querySelectorAll('li')),
+    ]);
+    const rect = (top: number, height: number) => ({top, bottom: top + height, height, left: 0, right: 960, width: 960}) as DOMRect;
+    const allEls = Array.from(document.querySelectorAll('*')) as HTMLElement[];
+    for (const el of allEls) {
+        Object.defineProperty(el, 'getBoundingClientRect', {configurable: true, value: () => {
+            if (el === navTop) {
+                const isFlowRoot = el.style.getPropertyValue('display') === 'flow-root';
+                const expanded = isFlowRoot && hasTranslation(el);
+                return rect(0, expanded ? 96 : el.style.height === 'auto' ? 0 : 40);
+            }
+            if (el === navSecondary) {
+                const isFlowRoot = el.style.getPropertyValue('display') === 'flow-root';
+                const expanded = isFlowRoot && hasTranslation(el);
+                return rect(40, expanded ? 156 : el.style.height === 'auto' ? 0 : 70);
+            }
+            if (el === topRight) return rect(0, hasTranslation(topRight) ? 96 : 40);
+            if (el === topLeft) return rect(0, 0);
+            if (el === secLogo) return rect(40, hasTranslation(secLogo) ? 156 : 81.5);
+            if (el === secActions) return rect(40, hasTranslation(secActions) ? 140 : 70);
+            return rect(0, 40);
+        }});
+        Object.defineProperties(el, {
+            clientHeight: {configurable: true, get: () => el === navTop ? 40 : el === navSecondary ? 70 : 40},
+            scrollHeight: {configurable: true, get: () => el === navTop && hasTranslation(el) ? 96 : el === navSecondary && hasTranslation(el) ? 156 : 40},
+        });
+    }
+    const styleOverrides = new Map<Element, Partial<Record<string, string>>>();
+    Object.defineProperty(window, 'getComputedStyle', {configurable: true, value: (el: HTMLElement) => {
+        const extra = styleOverrides.get(el) ?? {};
+        const display = extra.display ?? (el.style.getPropertyValue('display') || 'block');
+        const cssFloat = extra.cssFloat ?? (floated.has(el) ? (el === topRight || el === secActions ? 'right' : 'left') : 'none');
+        const position = extra.position ?? (el.style.position || 'static');
+        const overflow = extra.overflow ?? (el.style.overflow || 'visible');
+        const overflowX = extra.overflowX ?? overflow;
+        const overflowY = extra.overflowY ?? overflow;
+        const height = extra.height ?? (
+            el === navTop ? (el.style.height === 'auto' ? (display === 'flow-root' ? '96px' : '0px') : '40px')
+                : el === navSecondary ? (el.style.height === 'auto' ? (display === 'flow-root' ? '156px' : '0px') : '70px')
+                    : el === topLeft ? '0px' : '40px'
+        );
+        const lineClamp = extra.webkitLineClamp ?? (el.style.getPropertyValue('-webkit-line-clamp') || 'none');
+        return {
+            display,
+            cssFloat,
+            position,
+            transform: 'none',
+            translate: 'none',
+            rotate: 'none',
+            scale: 'none',
+            overflow,
+            overflowX,
+            overflowY,
+            height,
+            maxHeight: extra.maxHeight ?? (el.style.getPropertyValue('max-height') || 'none'),
+            webkitLineClamp: lineClamp,
+            contain: extra.contain ?? (el.style.getPropertyValue('contain') || 'none'),
+            columnCount: extra.columnCount ?? (el.style.getPropertyValue('column-count') || 'auto'),
+            getPropertyValue: (prop: string) => {
+                if (prop === 'float') return extra.floatProp ?? cssFloat;
+                if (prop.includes('line-clamp')) return lineClamp;
+                return '';
+            },
+        } as CSSStyleDeclaration;
+    }});
+    const view: Record<string, unknown> = {
+        Element: window.Element, HTMLElement: window.HTMLElement, Node: window.Node, ShadowRoot: window.ShadowRoot,
+        MutationObserver: window.MutationObserver, Event: window.Event, getComputedStyle: window.getComputedStyle,
+        addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
+        dispatchEvent: window.dispatchEvent.bind(window),
+    };
+    if (options.cssSupportsFlowRoot !== undefined) {
+        view.CSS = {
+            supports: (property: string, value: string) =>
+                property === 'display' && value === 'flow-root' ? options.cssSupportsFlowRoot : true,
+        };
+    }
+    Object.defineProperty(document, 'defaultView', {configurable: true, value: view});
+    ['Element', 'HTMLElement', 'Node', 'ShadowRoot', 'MutationObserver'].forEach(name => vi.stubGlobal(name, view[name]));
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('window', view);
+    vi.stubGlobal('DOMParser', class {
+        parseFromString(source: string) { return parseHTML(`<html><body>${source}</body></html>`).document; }
+    });
+    return {document, window: view, navTop, navSecondary, topLeft, topRight, secLogo, secActions, uninstall, store, logoText, styleOverrides};
+}
+
+describe('固定高度浮动导航容器的 flow-root 扩高保护', () => {
+    it('Crystalidea 双导航结构扩高时配对 display:flow-root，避免坍缩为 0px，支持共享租约、恢复和重复切换', () => {
+        const {navTop, navSecondary, store, uninstall, logoText} = floatNavFixture({cssSupportsFlowRoot: true});
+        const setPropSpy = vi.spyOn(navTop.style, 'setProperty');
+        // 首次翻译：.nav-top 与 .nav-secondary 同时获得 height:auto 与 display:flow-root。
+        translate(store);
+        translate(logoText);
+        expect(setPropSpy).toHaveBeenCalledWith('height', 'auto', 'important');
+        expect(setPropSpy).toHaveBeenCalledWith('display', 'flow-root', 'important');
+        expect(navTop.style.getPropertyValue('height')).toBe('auto');
+        expect(navTop.style.getPropertyValue('display')).toBe('flow-root');
+        expect(navSecondary.style.getPropertyValue('height')).toBe('auto');
+        expect(navSecondary.style.getPropertyValue('display')).toBe('flow-root');
+
+        // 第二个 owner 加入共享租约，恢复第一个不会提前卸掉 flow-root。
+        translate(uninstall);
+        expect(restoreTranslation(store)).toBe(true);
+        expect(navTop.style.getPropertyValue('display')).toBe('flow-root');
+        expect(navTop.style.getPropertyValue('height')).toBe('auto');
+
+        // 全部恢复后精确还原原始无 style 属性状态，并可重复翻译。
+        expect(restoreTranslation(uninstall)).toBe(true);
+        expect(restoreTranslation(logoText)).toBe(true);
+        expect(navTop.getAttribute('style')).toBeNull();
+        expect(navSecondary.getAttribute('style')).toBeNull();
+
+        translate(store);
+        expect(navTop.style.getPropertyValue('display')).toBe('flow-root');
+        expect(restoreTranslation(store)).toBe(true);
+        expect(navTop.getAttribute('style')).toBeNull();
+    });
+
+    it('宿主将已展开浮动容器改为 overflow:auto 或带原有 display 时，同步释放 height 和 display', async () => {
+        const {navTop, store} = floatNavFixture({cssSupportsFlowRoot: true});
+        navTop.setAttribute('style', 'height: 40px; display: block; color: navy');
+        translate(store);
+        expect(navTop.style.getPropertyValue('display')).toBe('flow-root');
+        expect(navTop.style.getPropertyValue('height')).toBe('auto');
+
+        navTop.style.setProperty('overflow', 'auto');
+        ensureTranslationTruncationLayout(store);
+        expect(navTop.style.getPropertyValue('height')).toBe('40px');
+        expect(navTop.style.getPropertyValue('display')).toBe('block');
+        expect(navTop.style.getPropertyValue('color')).toBe('navy');
+        restoreTranslation(store);
+        expect(navTop.style.getPropertyValue('height')).toBe('40px');
+        expect(navTop.style.getPropertyValue('display')).toBe('block');
+    });
+
+    it('宿主未经过 reconcile 改写样式或出现过期租户时，releaseTranslationHeightOverride 仍安全恢复并跳过无效租户', () => {
+        const {document, navTop, store, uninstall} = floatNavFixture({cssSupportsFlowRoot: true});
+        translate(store);
+        // 制造一个尚未把 navTop 纳入 layoutOverrideElements 的新 owner，模拟宿主刚改写 style 后进入释放路径。
+        translate(uninstall);
+        const rawStore = navTop.getAttribute('style') ?? '';
+        expect(rawStore).toContain('display:flow-root');
+        // 宿主将 navTop 改成非覆盖状态：使用媒体混合 + 外部样式改写触发 releaseTranslationHeightOverride 的保留分支。
+        const img = document.createElement('img');
+        navTop.appendChild(img);
+        const prevGetAttr = navTop.getAttribute.bind(navTop);
+        let flip = true;
+        vi.spyOn(navTop, 'getAttribute').mockImplementation((name: string) => {
+            if (name === 'style' && flip) {
+                flip = false;
+                return 'height:50px;display:flex;color:green';
+            }
+            return prevGetAttr(name);
+        });
+        ensureTranslationTruncationLayout(store);
+        restoreTranslation(store);
+        restoreTranslation(uninstall);
+        expect(navTop.style.getPropertyValue('color') || '').toBe('');
+    });
+
+    it('宿主把带 max-height 截断的浮动容器改为媒体混合容器时，释放 height/display 并保留 max-height 租约', () => {
+        const {document, navTop, store, styleOverrides} = floatNavFixture({cssSupportsFlowRoot: true});
+        styleOverrides.set(navTop, {maxHeight: '40px', webkitLineClamp: '2', overflow: 'clip', overflowX: 'clip', overflowY: 'clip'});
+        translate(store);
+        expect(navTop.style.getPropertyValue('-webkit-line-clamp')).toBe('unset');
+        expect(navTop.style.getPropertyValue('height')).toBe('auto');
+        expect(navTop.style.getPropertyValue('display')).toBe('flow-root');
+
+        // 宿主动态注入未锁定尺寸的 img，使 navTop 变为 mediaMixedAncestor。
+        navTop.appendChild(document.createElement('img'));
+        ensureTranslationTruncationLayout(store);
+        expect(navTop.style.getPropertyValue('height') || '').toBe('');
+        expect(navTop.style.getPropertyValue('display') || '').toBe('');
+        expect(navTop.style.getPropertyValue('max-height')).toBe('unset');
+        restoreTranslation(store);
+        expect(navTop.getAttribute('style')).toBeNull();
+    });
+
+    it('不支持 display:flow-root 的旧引擎跳过 height:auto，避免浮动导航坍缩为 0px', () => {
+        const {navTop, store, styleOverrides} = floatNavFixture({cssSupportsFlowRoot: false});
+        translate(store);
+        expect(navTop.getAttribute('style')).toBeNull();
+        restoreTranslation(store);
+
+        // line-clamp 路径同样保留 line-clamp/max-height 解除，但不追加会导致坍缩的 height:auto。
+        styleOverrides.set(navTop, {maxHeight: '40px', webkitLineClamp: '2', overflow: 'clip', overflowX: 'clip', overflowY: 'clip'});
+        translate(store);
+        expect(navTop.style.getPropertyValue('-webkit-line-clamp')).toBe('unset');
+        expect(navTop.style.getPropertyValue('max-height')).toBe('unset');
+        expect(navTop.style.getPropertyValue('height') || '').toBe('');
+        expect(navTop.style.getPropertyValue('display') || '').toBe('');
+    });
+
+    it('resolveTranslationHeightStyleOverrides 覆盖 BFC 判定、非块级、深层浮动与扫描上限分支', () => {
+        const {document, navTop, topLeft, topRight, styleOverrides} = floatNavFixture();
+        const measurements = createTranslationLayoutMeasurements();
+
+        // 缺少样式或非 block（如 -webkit-box）沿用纯 height:auto。
+        expect(resolveTranslationHeightStyleOverrides({} as HTMLElement, topLeft)).toBe(translationHeightStyleOverrides);
+        styleOverrides.set(navTop, {display: '-webkit-box'});
+        expect(resolveTranslationHeightStyleOverrides(navTop, topRight, measurements)).toBe(translationHeightStyleOverrides);
+
+        // 各类已有 BFC 的 display:block 容器不追加 display:flow-root。
+        for (const extra of [
+            {display: 'block', position: 'fixed'},
+            {display: 'block', cssFloat: 'left'},
+            {display: 'block', overflowX: 'hidden', overflowY: 'visible'},
+            {display: 'block', overflowX: 'visible', overflowY: 'scroll'},
+            {display: 'block', contain: 'style layout'},
+            {display: 'block', columnCount: '2'},
+        ]) {
+            measurements.invalidate();
+            styleOverrides.set(navTop, extra);
+            expect(resolveTranslationHeightStyleOverrides(navTop, topRight, measurements)).toBe(translationHeightStyleOverrides);
+        }
+
+        // overflow:clip 与 contain:style 不构成 BFC，通过 branch === topLeft 下非直接浮动后代命中 flow-root。
+        measurements.invalidate();
+        styleOverrides.set(navTop, {display: 'block', overflow: 'clip', contain: 'style', columnCount: 'auto'});
+        expect(resolveTranslationHeightStyleOverrides(navTop, topLeft, measurements)).toBe(translationHeightFlowRootStyleOverrides);
+
+        // 空容器与不含浮动的容器沿用纯 height:auto；同时覆盖 element === branch 和 artifact/formula 跳过。
+        const plain = document.createElement('div');
+        const artifact = document.createElement('span');
+        artifact.setAttribute('data-fr-translation-owned', 'true');
+        const formula = document.createElement('span');
+        formula.className = 'katex';
+        const child = document.createElement('div');
+        const grandArtifact = document.createElement('span');
+        grandArtifact.setAttribute('data-fr-translation-owned', 'true');
+        const grandPlain = document.createElement('div');
+        child.appendChild(grandArtifact);
+        child.appendChild(grandPlain);
+        plain.appendChild(artifact);
+        plain.appendChild(formula);
+        plain.appendChild(child);
+        document.body.appendChild(plain);
+        measurements.invalidate();
+        expect(resolveTranslationHeightStyleOverrides(plain, plain, measurements)).toBe(translationHeightStyleOverrides);
+
+        // cssFloat 为空时回退 getPropertyValue('float')；absolute/fixed 子元素即便 mock 含 float 也不触发。
+        const floatChild = document.createElement('span');
+        plain.appendChild(floatChild);
+        styleOverrides.set(floatChild, {cssFloat: '', floatProp: 'inline-start', position: 'absolute'});
+        measurements.invalidate();
+        expect(resolveTranslationHeightStyleOverrides(plain, plain, measurements)).toBe(translationHeightStyleOverrides);
+
+        // 子元素缺失样式、处于 inner BFC 或超过扫描深度时均不会误判。
+        styleOverrides.set(floatChild, {cssFloat: '', floatProp: 'inline-end', position: 'static'});
+        measurements.invalidate();
+        expect(resolveTranslationHeightStyleOverrides(plain, plain, measurements)).toBe(translationHeightFlowRootStyleOverrides);
+
+        // inner BFC (flow-root) 隔断后代浮动。
+        floatChild.remove();
+        const bfcBox = document.createElement('div');
+        const hiddenFloat = document.createElement('span');
+        bfcBox.appendChild(hiddenFloat);
+        plain.appendChild(bfcBox);
+        styleOverrides.set(bfcBox, {display: 'flow-root'});
+        styleOverrides.set(hiddenFloat, {cssFloat: 'left'});
+        measurements.invalidate();
+        expect(resolveTranslationHeightStyleOverrides(plain, plain, measurements)).toBe(translationHeightStyleOverrides);
+
+        // 超过深度 3 的后代浮动不受扫描影响；以及 childStyle 为 undefined 的容错分支。
+        bfcBox.remove();
+        const d1 = document.createElement('div');
+        const d2 = document.createElement('div');
+        const d3 = document.createElement('div');
+        const d4 = document.createElement('span');
+        d3.appendChild(d4);
+        d2.appendChild(d3);
+        d1.appendChild(d2);
+        plain.appendChild(d1);
+        styleOverrides.set(d4, {cssFloat: 'left'});
+        measurements.invalidate();
+        expect(resolveTranslationHeightStyleOverrides(plain, plain, measurements)).toBe(translationHeightStyleOverrides);
+
+        // 覆盖 childStyle 缺失与 overflowX/overflowY 回退到 overflow 以及 getFloatValue 空字符串。
+        const orphan = document.createElement('div');
+        styleOverrides.set(plain, {display: 'block', overflow: '', overflowX: '', overflowY: '', cssFloat: '', floatProp: '', columnCount: ''});
+        plain.replaceChildren(orphan);
+        const origGetComputedStyle = (window as {getComputedStyle: (el: HTMLElement) => CSSStyleDeclaration}).getComputedStyle;
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: (el: HTMLElement) => el === orphan ? undefined : origGetComputedStyle(el),
+        });
+        measurements.invalidate();
+        expect(resolveTranslationHeightStyleOverrides(plain, plain, measurements)).toBe(translationHeightStyleOverrides);
+
+        // 覆盖子元素 display/position 为空字符串时的默认值分支。
+        const blankChild = document.createElement('div');
+        styleOverrides.set(blankChild, {display: '', position: '', cssFloat: '', floatProp: ''});
+        Object.defineProperty(window, 'getComputedStyle', {configurable: true, value: origGetComputedStyle});
+        plain.replaceChildren(blankChild);
+        measurements.invalidate();
+        expect(resolveTranslationHeightStyleOverrides(plain, plain, measurements)).toBe(translationHeightStyleOverrides);
+    });
+
+    it('cssFloat/overflowX/contain/columnCount 惰性缓存字段读取正常', () => {
+        const {navTop, styleOverrides} = floatNavFixture();
+        styleOverrides.set(navTop, {cssFloat: 'left', overflowX: 'auto', contain: 'paint', columnCount: '3'});
+        const measurements = createTranslationLayoutMeasurements();
+        const snap = measurements.style(navTop)!;
+        expect(snap.cssFloat).toBe('left');
+        expect(snap.overflowX).toBe('auto');
+        expect(snap.contain).toBe('paint');
+        expect(snap.columnCount).toBe('3');
     });
 });

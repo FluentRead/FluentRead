@@ -2246,6 +2246,11 @@ function unwrapSyntheticSegment(node: HTMLElement, state: TranslationState): voi
 }
 
 function restoreOriginalStyle(node: HTMLElement, state: TranslationState): void {
+    if (state.originalStyleAttribute === null && node.getAttribute("style") === "") {
+        layoutStyleVersion += 1;
+        node.removeAttribute("style");
+        return;
+    }
     if (state.renderedStyleAttribute === undefined) return;
     if (node.getAttribute("style") !== state.renderedStyleAttribute ||
         state.originalStyleAttribute === state.renderedStyleAttribute) return;

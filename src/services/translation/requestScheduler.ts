@@ -247,6 +247,7 @@ export function createTranslationRequestScheduler(
     let lastFrozenSignature = '';
 
     const GLOBAL_KEYS: readonly string[] = ['global'];
+    const EMPTY_STARTS: readonly number[] = [];
     let keyMemo = new Map<string, readonly string[]>();
     let limitMemo = new Map<string, BucketLimit>();
 
@@ -844,14 +845,16 @@ export function createTranslationRequestScheduler(
                     prune(state, current);
                     if (state.active >= limits.concurrency) return Number.POSITIVE_INFINITY;
                 }
-                const starts = state?.starts ?? [];
-                const startsHead = state?.startsHead ?? 0;
-                const queuedAhead = countQueuedRateAhead(key, config);
-                eta = Math.max(
-                    eta,
-                    windowWaitMs(starts, startsHead, current, 1_000, limits.perSecond, queuedAhead),
-                    windowWaitMs(starts, startsHead, current, 60_000, limits.perMinute, queuedAhead),
-                );
+                if (limits.perSecond > 0 || limits.perMinute > 0) {
+                    const starts = state?.starts ?? EMPTY_STARTS;
+                    const startsHead = state?.startsHead ?? 0;
+                    const queuedAhead = countQueuedRateAhead(key, config);
+                    eta = Math.max(
+                        eta,
+                        windowWaitMs(starts, startsHead, current, 1_000, limits.perSecond, queuedAhead),
+                        windowWaitMs(starts, startsHead, current, 60_000, limits.perMinute, queuedAhead),
+                    );
+                }
             }
             return eta;
         },

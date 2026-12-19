@@ -461,10 +461,17 @@ function orderAITranslationBatchTasks(tasks: readonly TranslationBatchTask[]): T
 /** 同一 batchKey 的待发任务是否已达到配置的段数或字符上限；满批的组成已定，不再因背压等待。 */
 function isAIBatchGroupFull(group: readonly TranslationBatchTask[]): boolean {
     const snapshot = group[0]!.snapshot;
-    const slots = group.reduce((total, task) => total + task.origins.length, 0);
-    const characters = group.reduce((total, task) => total + taskCharacters(task), 0);
-    return slots >= normalizeAiMultiSegmentMaxSegments(snapshot.aiMultiSegmentMaxSegments)
-        || characters >= normalizeAiMultiSegmentMaxCharacters(snapshot.aiMultiSegmentMaxCharacters);
+    const maxSlots = normalizeAiMultiSegmentMaxSegments(snapshot.aiMultiSegmentMaxSegments);
+    const maxCharacters = normalizeAiMultiSegmentMaxCharacters(snapshot.aiMultiSegmentMaxCharacters);
+    let slots = 0;
+    let characters = 0;
+    for (let i = 0; i < group.length; i += 1) {
+        const task = group[i]!;
+        slots += task.origins.length;
+        characters += taskCharacters(task);
+        if (slots >= maxSlots || characters >= maxCharacters) return true;
+    }
+    return false;
 }
 
 /**
@@ -495,7 +502,10 @@ function partitionByBackpressure(
             release.push(...group);
             continue;
         }
-        const oldest = Math.min(...group.map(task => task.enqueuedAt));
+        let oldest = group[0]!.enqueuedAt;
+        for (let i = 1; i < group.length; i += 1) {
+            if (group[i]!.enqueuedAt < oldest) oldest = group[i]!.enqueuedAt;
+        }
         const decision = resolveBackpressureHold({
             etaMs,
             ageMs: now - oldest,

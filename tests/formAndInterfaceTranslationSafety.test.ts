@@ -497,4 +497,44 @@ describe('interface-control auto-single-translation fallback in bilingual mode',
         for (let index = 0; index < 80; index += 1) wideBtn.appendChild(document.createElement('span'));
         expect(isTranslationControlElement(wideBtn)).toBe(true);
     });
+
+    it('removes empty synthetic style attributes on restored form controls when originally absent', () => {
+        const {document} = createFixture(`
+            <form id="f">
+                <input id="submit-btn" type="submit" value="Save changes" />
+                <textarea id="comment" placeholder="Write your comment here">draft</textarea>
+                <input id="styled-btn" type="submit" value="Publish" style="color: red" />
+            </form>
+        `);
+        const submitBtn = document.getElementById('submit-btn')! as HTMLElement;
+        const textarea = document.getElementById('comment')! as HTMLElement;
+        const styledBtn = document.getElementById('styled-btn')! as HTMLElement;
+
+        const submitAttempt = beginTranslation(submitBtn, 'bilingual', 'control', false, 'Save changes')!;
+        expect(markTranslationComplete(submitBtn, submitAttempt.state, submitAttempt.generation, false)).toBe(true);
+        submitBtn.setAttribute('value', '保存更改');
+        setControlValueApplied(submitBtn, '保存更改');
+        // 模拟渲染或浏览器在无原 style 属性的表单控件上遗留空 style=""
+        submitBtn.setAttribute('style', '');
+        restoreTranslation(submitBtn);
+        expect(submitBtn.getAttribute('value')).toBe('Save changes');
+        expect(submitBtn.hasAttribute('style')).toBe(false);
+
+        const taAttempt = beginTranslation(textarea, 'bilingual', 'control', false, 'Write your comment here')!;
+        expect(markTranslationComplete(textarea, taAttempt.state, taAttempt.generation, false)).toBe(true);
+        textarea.setAttribute('placeholder', '在此输入评论');
+        setControlValueApplied(textarea, '在此输入评论');
+        textarea.setAttribute('style', '');
+        restoreTranslation(textarea);
+        expect(textarea.getAttribute('placeholder')).toBe('Write your comment here');
+        expect(textarea.hasAttribute('style')).toBe(false);
+
+        // 原先存在非空 style 属性时恢复保持原样，不误删宿主样式
+        const styledAttempt = beginTranslation(styledBtn, 'bilingual', 'control', false, 'Publish')!;
+        expect(markTranslationComplete(styledBtn, styledAttempt.state, styledAttempt.generation, false)).toBe(true);
+        styledBtn.setAttribute('value', '发布');
+        setControlValueApplied(styledBtn, '发布');
+        restoreTranslation(styledBtn);
+        expect(styledBtn.getAttribute('style')).toBe('color: red');
+    });
 });

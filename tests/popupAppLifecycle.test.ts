@@ -1724,7 +1724,14 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(send).toHaveBeenCalledWith(7,{type:'contextMenuTranslate',action:'restore'},{frameId:0})
     expect(state.pageTranslated).toBe(false)
   })
-  it('快捷功能区支持渐进式折叠与展开并展示活跃计数，不触发多余配置持久化',async()=>{
+  it('快捷功能区支持渐进式折叠与展开、持久记住折叠偏好并展示活跃计数，不触发多余配置持久化',async()=>{
+    const key='fluentread.popup.quickFeaturesExpanded'
+    const backing=new Map<string,string>()
+    vi.stubGlobal('localStorage',{
+      getItem:(k:string)=>backing.has(k)?backing.get(k)!:null,
+      setItem:(k:string,v:string)=>{backing.set(k,String(v))},
+      removeItem:(k:string)=>{backing.delete(k)},
+    })
     await mount();patches.mockClear()
     const section=document.querySelector<HTMLElement>('[data-popup-module="quickFeatures"]')!
     const toggle=button('popup-quick-features-toggle')
@@ -1738,10 +1745,17 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(section.classList.contains('is-collapsed')).toBe(true)
     expect(grid.style.display).toBe('none')
-    eventOf(toggle)();await drain()
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(section.classList.contains('is-collapsed')).toBe(false)
-    expect(grid.style.display).not.toBe('none')
+    expect(backing.get(key)).toBe('false')
+    expect(patches).not.toHaveBeenCalled()
+    // 重开 Popup 后仍记住用户折叠偏好，不写入配置补丁。
+    app.unmount();await mount();patches.mockClear()
+    expect(button('popup-quick-features-toggle').getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelector<HTMLElement>('[data-popup-module="quickFeatures"]')!.classList.contains('is-collapsed')).toBe(true)
+    eventOf(button('popup-quick-features-toggle'))();await drain()
+    expect(button('popup-quick-features-toggle').getAttribute('aria-expanded')).toBe('true')
+    expect(document.querySelector<HTMLElement>('[data-popup-module="quickFeatures"]')!.classList.contains('is-collapsed')).toBe(false)
+    expect(document.getElementById('popup-quick-features-grid')!.style.display).not.toBe('none')
+    expect(backing.get(key)).toBe('true')
     expect(patches).not.toHaveBeenCalled()
   })
 })

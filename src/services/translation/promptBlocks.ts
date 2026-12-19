@@ -95,14 +95,18 @@ export function buildClaudeUserContent(
     enablePromptCache: boolean,
 ): string | ClaudeTextContentBlock[] {
     if (!enablePromptCache) return joinPromptBlocks(blocks);
-    const cacheable = joinPromptSections(...blocks.filter(block => block.cache).map(block => block.text));
-    if (!cacheable) return joinPromptBlocks(blocks);
-    const dynamic = joinPromptSections(...blocks.filter(block => !block.cache).map(block => block.text));
+    const cacheableParts: string[] = [];
+    const dynamicParts: string[] = [];
+    for (const block of blocks) {
+        if (block.text.trim().length === 0) continue;
+        (block.cache ? cacheableParts : dynamicParts).push(block.text);
+    }
+    if (cacheableParts.length === 0) return joinPromptBlocks(blocks);
     const result: ClaudeTextContentBlock[] = [{
         type: 'text',
-        text: cacheable,
+        text: cacheableParts.join(PROMPT_BLOCK_SEPARATOR),
         cache_control: {type: 'ephemeral'},
     }];
-    if (dynamic) result.push({type: 'text', text: dynamic});
+    if (dynamicParts.length > 0) result.push({type: 'text', text: dynamicParts.join(PROMPT_BLOCK_SEPARATOR)});
     return result;
 }

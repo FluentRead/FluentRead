@@ -19,13 +19,8 @@ const IPV4_PATTERN = /^(?:\d{1,3}\.){3}\d{1,3}$/u;
 const HTTP_SCHEME_PATTERN = /^https?:/iu;
 
 const PUBLIC_CONFIG_PROJECTION_KEY = 'publicConfigProjection';
-const CONFIG_STORAGE_KEYS = [
-    PUBLIC_CONFIG_PROJECTION_KEY,
-    'local:config',
-    'config',
-    'on',
-    'disabledExtensionDomains',
-] as const;
+const CONFIG_SNAPSHOT_KEYS = [PUBLIC_CONFIG_PROJECTION_KEY, 'local:config', 'config'] as const;
+const CONFIG_STORAGE_KEYS = [...CONFIG_SNAPSHOT_KEYS, 'on', 'disabledExtensionDomains'] as const;
 const CONFIG_STORAGE_READ_MESSAGE = 'configStorageRead';
 const CONFIG_STORAGE_CHANGED_MESSAGE = 'configStorageChanged';
 const CONFIG_PRIMARY_KEY = 'local:config';
@@ -163,7 +158,7 @@ export function isSiteDisabledInGate(href: string, domains: unknown): boolean {
 /** 从 storage.local 返回值提取轻量门控所需的开关与禁用站点快照。 */
 export function extractGateConfigSnapshot(record: unknown): GateConfigSnapshot | null {
     if (!isPlainRecord(record)) return null;
-    for (const key of [PUBLIC_CONFIG_PROJECTION_KEY, 'local:config', 'config'] as const) {
+    for (const key of CONFIG_SNAPSHOT_KEYS) {
         const candidate = record[key];
         if (isPlainRecord(candidate)) return candidate;
     }
@@ -302,6 +297,15 @@ export async function startContentLoaderGate(
     const detach = ctx.onInvalidated(disposeGate);
     if (typeof detach === 'function') detachInvalidated = detach;
 
+    const finishBoot = (
+        handler: ContentRuntimeMessageHandler | null,
+        fallbackStatus: 'unavailable' | 'failed',
+    ): void => {
+        removeRuntimeMessageListener();
+        detachLifecycleListeners();
+        flushPendingMessages(handler, fallbackStatus);
+    };
+
     const wakeAndBoot = (rethrow: boolean): Promise<void> => {
         removeStorageListener();
         bootPromise = (async () => {
@@ -309,22 +313,16 @@ export async function startContentLoaderGate(
             try {
                 const runtimeModule = await loadRuntime();
                 if (disposed || ctx.isInvalid) {
-                    removeRuntimeMessageListener();
-                    detachLifecycleListeners();
-                    flushPendingMessages(null, 'unavailable');
+                    finishBoot(null, 'unavailable');
                     return;
                 }
                 await runtimeModule.startContentApp(ctx, capabilities, (handler) => {
                     runtimeHandler = handler;
                     removeRuntimeMessageListener();
                 });
-                removeRuntimeMessageListener();
-                detachLifecycleListeners();
-                flushPendingMessages(runtimeHandler, 'unavailable');
+                finishBoot(runtimeHandler, 'unavailable');
             } catch (error) {
-                removeRuntimeMessageListener();
-                detachLifecycleListeners();
-                flushPendingMessages(null, 'failed');
+                finishBoot(null, 'failed');
                 if (rethrow) throw error;
             }
         })();
@@ -363,9 +361,7 @@ export async function startContentLoaderGate(
         }
     };
 
-    const applySnapshotAndMaybeWake = (snapshot: GateConfigSnapshot): void => {
-        const nextGlobalOff = snapshot.on === false;
-        const nextSiteDisabled = isSiteDisabledInGate(getHref(), snapshot.disabledExtensionDomains);
+    const updateParkedState = (nextGlobalOff: boolean, nextSiteDisabled: boolean): void => {
         parkedState.globalOff = nextGlobalOff;
         if (nextSiteDisabled !== parkedState.siteDisabled) {
             parkedState.siteDisabled = nextSiteDisabled;
@@ -374,6 +370,10 @@ export async function startContentLoaderGate(
         if (!parkedState.globalOff && !parkedState.siteDisabled) {
             void wakeAndBoot(false);
         }
+    };
+
+    const applySnapshotAndMaybeWake = (snapshot: GateConfigSnapshot): void => {
+        updateParkedState(snapshot.on === false, isSiteDisabledInGate(getHref(), snapshot.disabledExtensionDomains));
     };
 
     const recheckFromStore = async (): Promise<void> => {
@@ -392,7 +392,7 @@ export async function startContentLoaderGate(
     if (storageOnChanged) {
         storageChangedListener = (changes, areaName) => {
             if (ctx.isInvalid || areaName !== 'local') return;
-            for (const key of [PUBLIC_CONFIG_PROJECTION_KEY, 'local:config', 'config'] as const) {
+            for (const key of CONFIG_SNAPSHOT_KEYS) {
                 if (Object.prototype.hasOwnProperty.call(changes, key)) {
                     const nextValue = changes[key].newValue;
                     if (isPlainRecord(nextValue)) {
@@ -406,17 +406,10 @@ export async function startContentLoaderGate(
             const hasOn = Object.prototype.hasOwnProperty.call(changes, 'on');
             const hasDomains = Object.prototype.hasOwnProperty.call(changes, 'disabledExtensionDomains');
             if (!hasOn && !hasDomains) return;
-            if (hasOn) parkedState.globalOff = changes.on.newValue === false;
-            if (hasDomains) {
-                const nextSiteDisabled = isSiteDisabledInGate(getHref(), changes.disabledExtensionDomains.newValue);
-                if (nextSiteDisabled !== parkedState.siteDisabled) {
-                    parkedState.siteDisabled = nextSiteDisabled;
-                    reportSiteDisabled(nextSiteDisabled);
-                }
-            }
-            if (!parkedState.globalOff && !parkedState.siteDisabled) {
-                void wakeAndBoot(false);
-            }
+            updateParkedState(
+                hasOn ? changes.on.newValue === false : parkedState.globalOff,
+                hasDomains ? isSiteDisabledInGate(getHref(), changes.disabledExtensionDomains.newValue) : parkedState.siteDisabled,
+            );
         };
         storageOnChanged.addListener(storageChangedListener);
     }

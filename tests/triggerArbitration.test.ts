@@ -178,9 +178,11 @@ describe('createTriggerArbitrator 跨通道锁、冷却与拖拽选区护栏', (
         expect(arbitrator.tryClaim('full-page-pointer', {document: bodyDoc, now: now + 50})).toBe(false);
         expect(arbitrator.tryClaim('hover', {document: bodyDoc, now: now + 50})).toBe(true);
 
-        // 冷却到期后其他通道恢复可用
+        // 冷却到期后其他通道恢复可用，且允许同通道快速双切（full-page -> full-page），同时阻断跨通道误触（full-page -> hover）
         now += DEFAULT_TRIGGER_COOLDOWN_MS + 60;
         expect(arbitrator.tryClaim('full-page', {document: bodyDoc})).toBe(true);
+        expect(arbitrator.tryClaim('full-page', {document: bodyDoc, now: now + 30})).toBe(true);
+        expect(arbitrator.tryClaim('hover', {document: bodyDoc, now: now + 60})).toBe(false);
     });
 
     it('互斥锁阻止其他通道且仅归属当前锁句柄释放，不误释后续新锁', () => {

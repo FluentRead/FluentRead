@@ -403,16 +403,22 @@ export function getCurrentModel(request: Pick<TranslationTemplateRequest, 'curre
     return normalizedModel;
 }
 
+function resolveDeepSeekLegacyThinkingOverride(
+    thinkingOverride: ModelThinkingPreference | undefined,
+    modelOverride: string | undefined,
+): ModelThinkingPreference | undefined {
+    if (thinkingOverride !== undefined) return thinkingOverride;
+    if (modelOverride === 'deepseek-reasoner') return true;
+    if (modelOverride === 'deepseek-chat') return false;
+    return undefined;
+}
+
 // DeepSeek 官方与代理的 Responses API；图片只能放在 user 输入中。
 export function deepseekResponsesMsgTemplate(request: TranslationTemplateRequest) {
     const {current, serviceOverride, modelOverride, thinkingOverride, imageInput} = request;
     const service = serviceOverride || current.service;
     const model = getCurrentModel({serviceOverride, modelOverride, current});
-    const legacyThinkingOverride = thinkingOverride ?? (
-        modelOverride === 'deepseek-reasoner' ? true
-            : modelOverride === 'deepseek-chat' ? false
-                : undefined
-    );
+    const legacyThinkingOverride = resolveDeepSeekLegacyThinkingOverride(thinkingOverride, modelOverride);
     const {system, user} = templatePrompts(request, service);
     const payload: Record<string, unknown> = {
         model,
@@ -428,11 +434,7 @@ export function deepseekMsgTemplate(request: TranslationTemplateRequest) {
     const {current, serviceOverride, modelOverride, thinkingOverride, imageInput} = request;
     const service = serviceOverride || current.service;
     const model = getCurrentModel({serviceOverride, modelOverride, current});
-    const legacyThinkingOverride = thinkingOverride ?? (
-        modelOverride === 'deepseek-reasoner' ? true
-            : modelOverride === 'deepseek-chat' ? false
-                : undefined
-    );
+    const legacyThinkingOverride = resolveDeepSeekLegacyThinkingOverride(thinkingOverride, modelOverride);
     const {system, user} = templatePrompts(request, service);
     const payload: Record<string, unknown> = {
         model,

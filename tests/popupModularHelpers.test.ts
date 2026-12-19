@@ -14,12 +14,15 @@ import {
     countActiveQuickFeatures,
     formatPageTranslationButtonLabel,
     formatPageTranslationHotkey,
+    POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY,
     readBrowserUiLocale,
+    readPopupQuickFeaturesExpanded,
     resolveLanguageSwapDecision,
     resolveRestoredHoverShortcut,
     sliceVisibleAssignedProviders,
     splitHotkeyPreviewKeys,
     UI_TO_PRIMARY_TARGET_LANGUAGE,
+    writePopupQuickFeaturesExpanded,
 } from '@/src/app/popup/popupPresentation';
 import {
     createPopupKeydownHandler,
@@ -320,5 +323,32 @@ describe('popup.css 设计系统与渐进式披露守卫', () => {
         expect(withoutComments).toContain('.features-disclosure-toggle');
         expect(withoutComments).toContain('.features-disclosure-toggle:focus-visible');
         expect(withoutComments).toContain('.features-disclosure-count');
+    });
+
+    it('持久化读写快捷功能区折叠偏好，默认展开并对不可用/异常存储优雅回退', () => {
+        expect(readPopupQuickFeaturesExpanded(undefined)).toBe(true);
+        expect(readPopupQuickFeaturesExpanded(null)).toBe(true);
+        writePopupQuickFeaturesExpanded(false, undefined);
+        writePopupQuickFeaturesExpanded(true, null);
+
+        const store = new Map<string, string>();
+        const memoryStorage = {
+            getItem: (key: string) => store.get(key) ?? null,
+            setItem: (key: string, value: string) => { store.set(key, value); },
+        };
+        expect(readPopupQuickFeaturesExpanded(memoryStorage)).toBe(true);
+        writePopupQuickFeaturesExpanded(false, memoryStorage);
+        expect(store.get(POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY)).toBe('false');
+        expect(readPopupQuickFeaturesExpanded(memoryStorage)).toBe(false);
+        writePopupQuickFeaturesExpanded(true, memoryStorage);
+        expect(store.get(POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY)).toBe('true');
+        expect(readPopupQuickFeaturesExpanded(memoryStorage)).toBe(true);
+
+        const brokenStorage = {
+            getItem: () => { throw new Error('denied'); },
+            setItem: () => { throw new Error('quota'); },
+        };
+        expect(readPopupQuickFeaturesExpanded(brokenStorage)).toBe(true);
+        expect(() => writePopupQuickFeaturesExpanded(false, brokenStorage)).not.toThrow();
     });
 });

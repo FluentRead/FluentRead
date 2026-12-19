@@ -386,7 +386,7 @@
         data-i18n-ignore
         :aria-expanded="quickFeaturesExpanded"
         aria-controls="popup-quick-features-grid"
-        @click="quickFeaturesExpanded = !quickFeaturesExpanded"
+        @click="toggleQuickFeaturesExpanded"
       >
         <span class="features-disclosure-title">
           <span>{{ t('settings.interface.popupLayout.modules.quickFeatures.label') }}</span>
@@ -571,10 +571,12 @@ import {
   formatPageTranslationButtonLabel,
   formatPageTranslationHotkey,
   readBrowserUiLocale as readBrowserUiLocaleFromEnv,
+  readPopupQuickFeaturesExpanded,
   resolveLanguageSwapDecision,
   resolveRestoredHoverShortcut,
   sliceVisibleAssignedProviders,
   splitHotkeyPreviewKeys,
+  writePopupQuickFeaturesExpanded,
 } from './popupPresentation';
 import {createPopupKeydownHandler, observePopupDrawerViewport} from './usePopupDrawerViewport';
 import {getEmbeddedPopupTabId, closePopupSurface} from './embedded';
@@ -678,7 +680,18 @@ const version = browser.runtime.getManifest().version;
 // composition root 已等待配置服务；首次渲染直接使用完整快照，不能先暴露默认布局。
 const config = ref(normalizeConfig(runtimeConfig));
 const onboardingLanguage = ref<UiLanguage>('zh-CN');
-const quickFeaturesExpanded = ref(true);
+function getPopupLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+const quickFeaturesExpanded = ref(readPopupQuickFeaturesExpanded(getPopupLocalStorage()));
+function toggleQuickFeaturesExpanded() {
+  quickFeaturesExpanded.value = !quickFeaturesExpanded.value;
+  writePopupQuickFeaturesExpanded(quickFeaturesExpanded.value, getPopupLocalStorage());
+}
 const drawerVisible = ref(false);
 const drawerMounted = ref(false);
 const drawerSurface = shallowRef<HTMLElement | null>(null);
@@ -880,6 +893,7 @@ const activeInterfaceSkin = ref<InterfaceSkin>(
 );
 const popupUsesContentHeight = computed(() => interfaceSkinUsesContentHeight(activeInterfaceSkin.value)
   || !config.value.interfaceVisibility.popupQuickFeatures
+  || !quickFeaturesExpanded.value
   || !config.value.interfaceVisibility.popupSiteRule
   || !config.value.interfaceVisibility.popupFooter
   || Object.values(config.value.popupQuickFeatureVisibility).some((visible) => !visible));

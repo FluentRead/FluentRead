@@ -20,6 +20,8 @@ export const DEFAULT_TRIGGER_COOLDOWN_MS = 180;
 export const SELECTION_DRAG_THRESHOLD_PX = 8;
 
 const FLUENT_READ_UI_SELECTOR = '[data-fluent-read-ui], [data-fr-ui], [data-fluentread-ui], [id^="fluent-read-"], [id^="fluentread-"]';
+const FLUENT_READ_UI_ID_PATTERN = /^(?:fluent-read-|fluentread-)/u;
+const POINTER_EVENT_TYPE_PATTERN = /^(?:mouse|pointer|click|dblclick|contextmenu)/u;
 const FLUENT_READ_UI_ATTRS = ['data-fluent-read-ui', 'data-fr-ui', 'data-fluentread-ui'] as const;
 const DRAG_SENSITIVE_CHANNELS: ReadonlySet<TriggerChannel> = new Set([
     'full-page',
@@ -84,7 +86,7 @@ type NodeLike = {
 function isPointerLikeEvent(event: Event): boolean {
     if ('clientX' in event || 'pointerType' in event) return true;
     const type = typeof event.type === 'string' ? event.type : '';
-    return /^(?:mouse|pointer|click|dblclick|contextmenu)/u.test(type);
+    return POINTER_EVENT_TYPE_PATTERN.test(type);
 }
 
 function isKeyboardLikeEvent(event: Event | null | undefined): event is KeyboardEvent {
@@ -98,7 +100,7 @@ export function isFluentReadUiNode(node: unknown): boolean {
     if (candidate.nodeType === 11 && candidate.host) {
         return isFluentReadUiNode(candidate.host);
     }
-    if (typeof candidate.id === 'string' && /^(?:fluent-read-|fluentread-)/u.test(candidate.id)) {
+    if (typeof candidate.id === 'string' && FLUENT_READ_UI_ID_PATTERN.test(candidate.id)) {
         return true;
     }
     if (typeof candidate.hasAttribute === 'function'
@@ -130,7 +132,7 @@ export function isFluentReadUiEvent(
         const path = typeof event.composedPath === 'function'
             ? event.composedPath()
             : (event.target ? [event.target] : []);
-        if (path.some((node) => isFluentReadUiNode(node))) return true;
+        if (path.some(isFluentReadUiNode)) return true;
         if (isPointerLikeEvent(event)) return false;
     }
     return isFocusedInsideFluentReadUi(pageDocument);
@@ -194,12 +196,11 @@ export function createTriggerArbitrator(options: TriggerArbitratorOptions = {}):
         return false;
     };
 
-    const isBlockedFor = (channel: TriggerChannel, context: TriggerGuardContext = {}): boolean => {
+    const isBlockedAt = (channel: TriggerChannel, context: TriggerGuardContext, now: number): boolean => {
         const doc = context.document === undefined
             ? (typeof document !== 'undefined' ? document : null)
             : context.document;
         const event = context.event ?? null;
-        const now = context.now ?? clock();
 
         if (isSuppressedByOtherChannel(channel, now)) return true;
         if (PAGE_SURFACE_CHANNELS.has(channel) && isFluentReadUiEvent(event, doc)) return true;
@@ -213,13 +214,17 @@ export function createTriggerArbitrator(options: TriggerArbitratorOptions = {}):
         return false;
     };
 
+    const isBlockedFor = (channel: TriggerChannel, context: TriggerGuardContext = {}): boolean => (
+        isBlockedAt(channel, context, context.now ?? clock())
+    );
+
     const noteFired = (channel: TriggerChannel, now = clock()): void => {
         lastFired = {channel, at: now};
     };
 
     const tryClaim = (channel: TriggerChannel, context: TriggerGuardContext = {}): boolean => {
         const now = context.now ?? clock();
-        if (isBlockedFor(channel, {...context, now})) return false;
+        if (isBlockedAt(channel, context, now)) return false;
         noteFired(channel, now);
         return true;
     };

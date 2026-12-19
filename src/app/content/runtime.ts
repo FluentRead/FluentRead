@@ -238,9 +238,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         setMainWorldBridgesEnabled(document, false);
         // 扩展重载后 browser.runtime 可能已被撤销；使用注册时的事件端口，
         // 即使旧端口拒绝注销，也必须继续恢复宿主页面和释放配置订阅。
-        try {
-            runtimeMessages.removeListener(runtimeMessageListener);
-        } catch { /* 失效上下文的监听由浏览器释放，页面清理仍由本运行时负责。 */ }
+        try { runtimeMessages.removeListener(runtimeMessageListener); } catch { /* 失效上下文的监听由浏览器释放，页面清理仍由本运行时负责。 */ }
         disposePageFeatures(); if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.dispose();
         unsubscribeContentConfig?.(); unsubscribeContentConfig = null;
     };
@@ -260,16 +258,10 @@ export async function startContentApp(ctx: ContentScriptContext,
         }
         optionalContentFeatures?.sync();
         const nextSiteDisabled = siteRules.isExtensionDisabled(window.location.href);
-        if (nextSiteDisabled !== currentPageSiteDisabled) {
-            void applySiteDisabledState(nextSiteDisabled);
-            return;
-        }
+        if (nextSiteDisabled !== currentPageSiteDisabled) { void applySiteDisabledState(nextSiteDisabled); return; }
         // 总开关是 content 生命周期的权威边界；配置历史/导入/其他上下文同步
         // 不依赖 popup/options 的易丢广播，也必须完整恢复 DOM 和释放所有 feature。
-        if (pageAvailability!.needsLifecycleReconcile()) {
-            void pageAvailability!.reconcile();
-            return;
-        }
+        if (pageAvailability!.needsLifecycleReconcile()) { void pageAvailability!.reconcile(); return; }
         if (!isPageRuntimeEnabled()) return;
         pageTranslationFont?.set(nextConfig.browserDefaultTranslationFont === true);
         void activePageFeatureRegistry?.reconcileEnabled();

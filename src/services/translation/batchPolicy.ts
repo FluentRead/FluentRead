@@ -42,14 +42,20 @@ export function splitBatchForOutputLimit<T>(
     getWeight: (item: T) => number,
 ): [T[], T[]] {
     if (items.length < 2) return [[...items], []];
-    const weights = items.map(item => Math.max(1, getWeight(item)));
-    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    const weights = new Array<number>(items.length);
+    let total = 0;
+    for (let index = 0; index < items.length; index += 1) {
+        const weight = Math.max(1, getWeight(items[index]!));
+        weights[index] = weight;
+        total += weight;
+    }
+    const half = total / 2;
     let prefix = 0;
     let cut = 1;
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let index = 1; index < items.length; index += 1) {
         prefix += weights[index - 1]!;
-        const distance = Math.abs(total / 2 - prefix);
+        const distance = Math.abs(half - prefix);
         if (distance < bestDistance) {
             bestDistance = distance;
             cut = index;

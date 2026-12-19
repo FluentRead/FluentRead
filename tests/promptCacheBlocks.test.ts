@@ -118,6 +118,16 @@ describe('promptBlocks 纯函数契约', () => {
                 cache_control: {type: 'ephemeral'},
             },
         ]);
+        // 显式传入含纯空白块时自动跳过，避免生成空白缓存/正文分段。
+        expect(buildClaudeUserContent([
+            {text: '   ', cache: true},
+            {text: 'Stable', cache: true},
+            {text: '\n\t', cache: false},
+            {text: 'Task', cache: false},
+        ], true)).toEqual([
+            {type: 'text', text: 'Stable', cache_control: {type: 'ephemeral'}},
+            {type: 'text', text: 'Task'},
+        ]);
     });
 });
 

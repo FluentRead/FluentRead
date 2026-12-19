@@ -166,3 +166,28 @@ export function countActiveQuickFeatures(
     }
     return activeCount;
 }
+
+export const POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY = 'fluentread.popup.quickFeaturesExpanded';
+
+export function readPopupQuickFeaturesExpanded(
+    storage?: Pick<Storage, 'getItem'> | null,
+): boolean {
+    if (!storage) return true;
+    try {
+        return storage.getItem(POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY) !== 'false';
+    } catch {
+        return true;
+    }
+}
+
+export function writePopupQuickFeaturesExpanded(
+    expanded: boolean,
+    storage?: Pick<Storage, 'setItem'> | null,
+): void {
+    if (!storage) return;
+    try {
+        storage.setItem(POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY, expanded ? 'true' : 'false');
+    } catch {
+        // 受限上下文或隐私模式写入失败时静默回退，不阻塞弹窗交互。
+    }
+}

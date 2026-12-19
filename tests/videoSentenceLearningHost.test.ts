@@ -1,6 +1,6 @@
 import {parseHTML} from 'linkedom';
 import {describe, expect, it, vi} from 'vitest';
-import {createSavedVideoPositionRestorer, createVideoSentenceLearningHost, getVideoLearningSource, type MutableVideoSentenceLearningProps} from '@/src/features/video-subtitle/content/sentenceLearningHost';
+import {createSavedVideoPositionRestorer, createVideoSentenceLearningHost, createVideoStudyEnhancements, getVideoLearningSource, type MutableVideoSentenceLearningProps} from '@/src/features/video-subtitle/content/sentenceLearningHost';
 
 function fixture(markup = '<video></video>', href = 'https://x.com/reader/status/123') {
     const {document} = parseHTML(`<html><head><title>Video page</title></head><body>${markup}</body></html>`);
@@ -376,4 +376,131 @@ describe('saved X video position restoration', () => {
 it('keeps generic media titles while rejecting non-web source links', () => {
   const f = fixture('<video></video><audio></audio>');
   expect(getVideoLearningSource(f.document.querySelector('audio')! as HTMLMediaElement, new URL('file:///lecture.wav'), f.document)).toMatchObject({platform: 'html', sourceUrl: undefined});
+});
+
+describe('createVideoStudyEnhancements', () => {
+  it('bridges blind mode, offset adjustments, dropped subtitles, and sentence mining events with destroy guards', async () => {
+    const f = fixture('<div id="player"><video></video></div>', 'https://example.test/lecture');
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevCustomEvent = globalThis.CustomEvent;
+    const DomEvent = f.document.defaultView!.Event;
+    const DomCustomEvent = f.document.defaultView!.CustomEvent;
+    vi.stubGlobal('document', f.document);
+    vi.stubGlobal('window', {
+      location: f.location,
+      addEventListener: f.document.addEventListener.bind(f.document),
+      removeEventListener: f.document.removeEventListener.bind(f.document),
+    });
+    vi.stubGlobal('CustomEvent', DomCustomEvent);
+
+    try {
+      let destroyed = false;
+      let enabled = true;
+      let video: HTMLMediaElement | null = f.video;
+      let offsetMs = 0;
+      let currentTimeMs = 1500;
+      let cues = [{text: 'First sentence.', startMs: 1000, durationMs: 2000}];
+      const onBlindModeVisibilityChange = vi.fn();
+      const onLoadDroppedSubtitles = vi.fn();
+      const setSubtitleOffsetMs = vi.fn((next: number) => { offsetMs = next; });
+      const minedCards: unknown[] = [];
+      f.document.addEventListener('fluent-read-video-sentence-mined', (event: Event) => {
+        minedCards.push((event as CustomEvent).detail);
+      });
+
+      const enhancements = createVideoStudyEnhancements({
+        isDestroyed: () => destroyed,
+        getVideo: () => video,
+        isEnabled: () => enabled,
+        getSubtitleOffsetMs: () => offsetMs,
+        setSubtitleOffsetMs,
+        getCurrentTimeMs: () => currentTimeMs,
+        getCues: () => cues,
+        getTranslation: (text) => `译:${text}`,
+        getLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-CN'}),
+        onBlindModeVisibilityChange,
+        onLoadDroppedSubtitles,
+      });
+
+      // 1. Blind mode visibility changes + same-value no-op + destroyed guard
+      Object.defineProperty(f.video, 'paused', {configurable: true, value: false});
+      enhancements.activeStudy.attachMedia(f.video, 'lecture');
+      enhancements.activeStudy.updateOptions({repeatsBeforeShowingSubtitles: 1});
+      expect(onBlindModeVisibilityChange).toHaveBeenCalledWith(true);
+      enhancements.activeStudy.updateOptions({autoPauseEnabled: true}); // triggers onStateChange with same subtitlesHidden
+      expect(onBlindModeVisibilityChange).toHaveBeenCalledTimes(1);
+      enhancements.activeStudy.updateOptions({repeatsBeforeShowingSubtitles: 0});
+      expect(onBlindModeVisibilityChange).toHaveBeenLastCalledWith(false);
+
+      // 2. Subtitle offset changes + equal no-op + destroyed guard
+      enhancements.activeStudy.stepSubtitleOffset(1);
+      expect(setSubtitleOffsetMs).toHaveBeenCalledWith(100);
+      enhancements.activeStudy.setSubtitleOffsetMs(100);
+      expect(setSubtitleOffsetMs).toHaveBeenCalledTimes(1);
+
+      // 3. Dropped subtitle file callback (active + destroyed)
+      f.video.getBoundingClientRect = () => ({top: 0, left: 0, width: 640, height: 360, right: 640, bottom: 360, x: 0, y: 0, toJSON: () => ({})});
+      const srtFile = new File(['1\n00:00:01,000 --> 00:00:02,000\nDropped line\n'], 'demo.srt', {type: 'text/plain'});
+      const makeDrag = (type: string) => {
+        const ev = new DomEvent(type, {cancelable: true, bubbles: true}) as Event & {dataTransfer?: unknown};
+        Object.defineProperty(ev, 'isTrusted', {value: true, configurable: true});
+        ev.dataTransfer = {files: [srtFile], types: ['Files']};
+        return ev;
+      };
+      f.document.dispatchEvent(makeDrag('dragenter'));
+      f.document.dispatchEvent(makeDrag('drop'));
+      await vi.waitFor(() => expect(onLoadDroppedSubtitles).toHaveBeenCalledTimes(1));
+
+      destroyed = true;
+      enhancements.activeStudy.updateOptions({repeatsBeforeShowingSubtitles: 1});
+      enhancements.activeStudy.stepSubtitleOffset(1);
+      f.document.dispatchEvent(makeDrag('dragenter'));
+      f.document.dispatchEvent(makeDrag('drop'));
+      await new Promise(resolve => setTimeout(resolve, 15));
+      expect(onBlindModeVisibilityChange).toHaveBeenCalledTimes(2);
+      expect(setSubtitleOffsetMs).toHaveBeenCalledTimes(1);
+      expect(onLoadDroppedSubtitles).toHaveBeenCalledTimes(1);
+
+      // 4. Mine sentence event guards: destroyed / disabled / missing video / no active cue
+      f.document.dispatchEvent(new DomEvent('fluent-read-mine-video-sentence'));
+      destroyed = false;
+      enabled = false;
+      f.document.dispatchEvent(new DomEvent('fluent-read-mine-video-sentence'));
+      enabled = true;
+      video = null;
+      f.document.dispatchEvent(new DomEvent('fluent-read-mine-video-sentence'));
+      video = f.video;
+      currentTimeMs = 99_000;
+      f.document.dispatchEvent(new DomEvent('fluent-read-mine-video-sentence'));
+      await Promise.resolve();
+      expect(minedCards).toHaveLength(0);
+
+      // 5. Mine sentence on generic HTML page (maps platform 'html' -> 'web')
+      offsetMs = 0;
+      currentTimeMs = 1500;
+      f.document.dispatchEvent(new DomEvent('fluent-read-mine-video-sentence'));
+      await vi.waitFor(() => expect(minedCards).toHaveLength(1));
+      expect((minedCards[0] as {vocabularyInput: {context: {video: {platform: string}}}}).vocabularyInput.context.video.platform).toBe('web');
+
+      // 6. Mine sentence on YouTube page (keeps platform 'youtube')
+      f.location.href = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+      f.document.dispatchEvent(new DomEvent('fluent-read-mine-video-sentence'));
+      await vi.waitFor(() => expect(minedCards).toHaveLength(2));
+      expect((minedCards[1] as {vocabularyInput: {context: {video: {platform: string}}}}).vocabularyInput.context.video.platform).toBe('youtube');
+
+      // 7. Destroyed while mining promise is in flight skips dispatch
+      f.document.dispatchEvent(new DomEvent('fluent-read-mine-video-sentence'));
+      destroyed = true;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(minedCards).toHaveLength(2);
+
+      enhancements.dispose();
+    } finally {
+      vi.stubGlobal('document', prevDocument);
+      vi.stubGlobal('window', prevWindow);
+      vi.stubGlobal('CustomEvent', prevCustomEvent);
+      vi.unstubAllGlobals();
+    }
+  });
 });

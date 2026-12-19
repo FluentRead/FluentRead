@@ -134,10 +134,10 @@
           </span>
           <div class="cloud-utility-status-row">
             <span class="e2ee-badge" :class="`is-${e2eeStatusTone}`" role="status" data-testid="cloud-e2ee-status">{{ e2eeStatusText }}</span>
-            <span v-if="!e2eeEnabled" class="cloud-utility-caption" data-testid="cloud-e2ee-default-hint">
+            <span v-if="!e2eeEnabled && !requireCustomPassphrase" class="cloud-utility-caption" data-testid="cloud-e2ee-default-hint">
               {{ t('settings.cloudHub.e2ee.defaultSubtleHint') }}
             </span>
-            <span v-else class="cloud-utility-caption" data-testid="cloud-e2ee-custom-hint">
+            <span v-else-if="e2eeEnabled" class="cloud-utility-caption" data-testid="cloud-e2ee-custom-hint">
               {{ t('settings.cloudHub.e2ee.customSubtleHint') }}
             </span>
           </div>
@@ -147,7 +147,7 @@
           :id="`${kind}-e2ee-enabled`"
           size="small"
           :model-value="e2eeEnabled"
-          :disabled="disabled || e2eeSetupVisible || e2eeDisableVisible"
+          :disabled="disabled || e2eeSetupVisible || e2eeDisableVisible || (requireCustomPassphrase && e2eeEnabled)"
           :aria-label="t('settings.cloud.e2ee.switchTitle')"
           :aria-describedby="`${kind}-e2ee-description`"
           data-testid="cloud-e2ee-toggle"
@@ -162,7 +162,7 @@
             <path d="M8 6.1v3.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
             <circle cx="8" cy="11.5" r="0.75" fill="currentColor" />
           </svg>
-          <strong>{{ t('settings.cloudHub.e2eeGate.title') }}</strong>
+          <strong>{{ t(requireCustomPassphrase ? 'settings.cloudHub.e2eeRequired.title' : 'settings.cloudHub.e2eeGate.title') }}</strong>
         </div>
         <el-button
           size="small"
@@ -492,6 +492,7 @@ const props = defineProps<{
   learningEnabled: boolean;
   includeSensitive: boolean;
   requireCustomPassphraseForSensitive: boolean;
+  requireCustomPassphrase?: boolean;
   hasPassphraseSupport: boolean;
   passphraseState: CloudPassphraseStatus | null;
   e2eeEnabled: boolean;
@@ -547,7 +548,7 @@ const minPassphraseLength = DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH;
 const unlockInputRef = ref<{focus?: () => void} | null>(null);
 
 const showSensitiveE2eeGate = computed(() => (
-  props.requireCustomPassphraseForSensitive && props.includeSensitive && !props.e2eeEnabled
+  !props.e2eeEnabled && (props.requireCustomPassphrase || (props.requireCustomPassphraseForSensitive && props.includeSensitive))
 ));
 
 const retentionOptions = computed(() => [

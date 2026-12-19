@@ -33,6 +33,7 @@
   "settings.cloudHub.hero.e2eeLocked": "Требуется ключ",
   "settings.cloudHub.e2eeGate.title": "Задайте личный ключ шифрования для чувствительных данных",
   "settings.cloudHub.e2eeGate.action": "Задать ключ",
+  "settings.cloudHub.e2eeRequired.title": "Для этого провайдера синхронизации обязателен личный ключ шифрования",
   "settings.cloudHub.browserSync.quotaTitle": "Квота синхронизации браузера",
   "settings.cloudHub.browserSync.quotaUsage": "{used} КБ / {max} КБ ({chunks} фрагм.)",
   "settings.cloudHub.browserSync.quotaFull": "Размер копии близок к лимиту: исключите учебные данные или используйте Gist / WebDAV.",

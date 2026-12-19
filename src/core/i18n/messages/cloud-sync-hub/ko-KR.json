@@ -33,6 +33,7 @@
   "settings.cloudHub.hero.e2eeLocked": "키 입력 필요",
   "settings.cloudHub.e2eeGate.title": "민감한 정보 동기화에는 개인 암호화 키가 필요합니다",
   "settings.cloudHub.e2eeGate.action": "지금 키 설정",
+  "settings.cloudHub.e2eeRequired.title": "이 동기화 방식은 개인 암호화 키 설정이 필수입니다",
   "settings.cloudHub.browserSync.quotaTitle": "브라우저 동기화 용량",
   "settings.cloudHub.browserSync.quotaUsage": "{used} KB / {max} KB ({chunks}개 청크)",
   "settings.cloudHub.browserSync.quotaFull": "백업 용량이 한도에 근접했습니다. 학습 데이터를 제외하거나 Gist / WebDAV를 사용하세요.",

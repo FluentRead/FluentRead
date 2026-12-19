@@ -33,6 +33,7 @@
   "settings.cloudHub.hero.e2eeLocked": "Clave requerida",
   "settings.cloudHub.e2eeGate.title": "Configura una clave personal para sincronizar datos sensibles",
   "settings.cloudHub.e2eeGate.action": "Configurar clave",
+  "settings.cloudHub.e2eeRequired.title": "Este proveedor de sincronización requiere una clave personal",
   "settings.cloudHub.browserSync.quotaTitle": "Cuota de sincronización del navegador",
   "settings.cloudHub.browserSync.quotaUsage": "{used} KB / {max} KB ({chunks} fragmentos)",
   "settings.cloudHub.browserSync.quotaFull": "Copia cerca del límite: excluye datos de estudio o cambia a Gist / WebDAV.",

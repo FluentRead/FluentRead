@@ -47,6 +47,7 @@
       :learning-enabled="learningEnabled"
       :include-sensitive="includeSensitive"
       :require-custom-passphrase-for-sensitive="resolvedRequireCustomPassphraseForSensitive"
+      :require-custom-passphrase="resolvedRequireCustomPassphrase"
       :has-passphrase-support="hasPassphraseSupport"
       :passphrase-state="passphraseState"
       :e2ee-enabled="e2eeEnabled"
@@ -336,6 +337,7 @@ const props = withDefaults(defineProps<{
   kind: CloudSyncProviderId;
   allowSwitchAccount?: boolean;
   requireCustomPassphraseForSensitive?: boolean;
+  requireCustomPassphrase?: boolean;
   accountDisplay?: string;
   locationDisplay?: string;
   deleteManualKey?: string;
@@ -343,6 +345,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   allowSwitchAccount: undefined,
   requireCustomPassphraseForSensitive: undefined,
+  requireCustomPassphrase: undefined,
   initialStatus: undefined,
 });
 
@@ -367,6 +370,9 @@ const descriptor = computed(() => CLOUD_SYNC_PROVIDERS[props.kind]);
 const resolvedAllowSwitchAccount = computed(() => props.allowSwitchAccount ?? descriptor.value.authKind === 'oauth');
 const resolvedRequireCustomPassphraseForSensitive = computed(() => (
   props.requireCustomPassphraseForSensitive ?? descriptor.value.requireCustomPassphraseForSensitive
+));
+const resolvedRequireCustomPassphrase = computed(() => (
+  props.requireCustomPassphrase ?? Boolean(descriptor.value.requireCustomPassphrase)
 ));
 const resolvedDeleteManualKey = computed(() => {
   if (props.deleteManualKey) return props.deleteManualKey;
@@ -687,6 +693,10 @@ async function requestPreview() {
 }
 
 async function prepare() {
+  if (resolvedRequireCustomPassphrase.value && !e2eeEnabled.value) {
+    error.value = t('settings.cloudHub.e2eeRequired.title');
+    return;
+  }
   if (resolvedRequireCustomPassphraseForSensitive.value && includeSensitive.value && !e2eeEnabled.value) {
     error.value = t('settings.cloudHub.e2eeGate.title');
     return;
@@ -711,6 +721,7 @@ function clearE2eeTransient(resetUpgrade = false) {
 function toggleE2ee(value: boolean | string | number) {
   if (busy.value || previewVisible.value || e2eeSetupVisible.value || e2eeDisableVisible.value) return;
   if (value === true) {resetSetupDialog(); e2eeSetupVisible.value = true; return;}
+  if (resolvedRequireCustomPassphrase.value) return;
   if (passphraseState.value?.mode !== 'custom') {clearE2eeTransient(); return;}
   e2eeDisableVisible.value = true;
 }
@@ -729,7 +740,7 @@ async function confirmSetupE2ee() {
   });
 }
 async function confirmDisableE2ee() {
-  if (!hasPassphraseSupport.value) return;
+  if (!hasPassphraseSupport.value || resolvedRequireCustomPassphrase.value) return;
   await perform(async () => {
     const next = await client.configurePassphrase!({mode: 'app'});
     if (!alive) return;
@@ -775,6 +786,10 @@ async function forgetStoredPassphrase() {
 }
 async function toggleAutoSync(value: boolean | string | number) {
   if (!hasAutoSyncSupport.value) return;
+  if (value === true && resolvedRequireCustomPassphrase.value && !e2eeEnabled.value) {
+    error.value = t('settings.cloudHub.e2eeRequired.title');
+    return;
+  }
   if (value === true && resolvedRequireCustomPassphraseForSensitive.value && includeSensitive.value && !e2eeEnabled.value) {
     error.value = t('settings.cloudHub.e2eeGate.title');
     return;

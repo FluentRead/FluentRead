@@ -33,6 +33,7 @@
   "settings.cloudHub.hero.e2eeLocked": "Clé requise",
   "settings.cloudHub.e2eeGate.title": "Définissez une clé personnelle pour les données sensibles",
   "settings.cloudHub.e2eeGate.action": "Définir une clé",
+  "settings.cloudHub.e2eeRequired.title": "Une clé de chiffrement personnelle est obligatoire pour ce fournisseur",
   "settings.cloudHub.browserSync.quotaTitle": "Quota de synchronisation du navigateur",
   "settings.cloudHub.browserSync.quotaUsage": "{used} Ko / {max} Ko ({chunks} blocs)",
   "settings.cloudHub.browserSync.quotaFull": "Sauvegarde proche du quota : excluez les données d’étude ou utilisez Gist / WebDAV.",

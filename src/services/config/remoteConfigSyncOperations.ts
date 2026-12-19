@@ -302,6 +302,9 @@ export async function prepareRemoteSync<Session extends DriveSession>(
     validateDriveSyncConsent(includeSensitive);
     validateDrivePassphrase(passphrase);
     const targetKeyMode: DriveEncryptionKeyMode = options?.keyMode ?? 'app';
+    if (ports.requireCustomPassphrase && targetKeyMode !== 'custom') {
+        throw new DriveEncryptionError('当前同步后端必须先启用自定义端到端加密口令。', 'passphrase-required');
+    }
     if (ports.requireCustomPassphraseForSensitive && includeSensitive && targetKeyMode !== 'custom') {
         throw new DriveEncryptionError('当前同步后端上传敏感凭据前，必须先启用自定义端到端加密口令。', 'passphrase-required');
     }
@@ -576,6 +579,9 @@ export async function commitRemoteSync<Session extends DriveSession>(
     await ports.writeState(state);
     if (!current || current.preview.id !== id || current.preview.expiresAt <= ports.now()) {
         throw new CloudSyncError('同步预览已失效，请重新生成。');
+    }
+    if (ports.requireCustomPassphrase && targetKeyMode !== 'custom') {
+        throw new DriveEncryptionError('当前同步后端必须先启用自定义端到端加密口令。', 'passphrase-required');
     }
     if (ports.requireCustomPassphraseForSensitive && current.preview.includeSensitive && targetKeyMode !== 'custom') {
         throw new DriveEncryptionError('当前同步后端上传敏感凭据前，必须先启用自定义端到端加密口令。', 'passphrase-required');

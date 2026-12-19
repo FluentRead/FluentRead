@@ -1,7 +1,19 @@
 {
   "addons": {
     "fluentread@fluentread.app": {
-      "updates": []
+      "updates": [
+        {
+          "version": "0.0.40",
+          "update_link": "https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi",
+          "update_hash": "sha256:392c4f1d67f24945863d2e553397dfa51dbdbb5f962c67fb734217d7bc2c6f72",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "7.0",
+              "strict_max_version": "10.*"
+            }
+          }
+        }
+      ]
     }
   }
 }

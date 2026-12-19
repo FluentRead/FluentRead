@@ -80,6 +80,41 @@ git push origin refs/tags/v0.0.44
 
 不要移动已经发布的标签。重跑会核对相同来源、附件名称、字节大小和摘要：完整且一致的公开版本直接成功，不覆盖公开附件；同一构建的未完成草稿仅补齐缺失附件。若重新构建产生不同字节，或存在其他来源的同名 Release，流程失败并要求维护者检查，避免静默替换已分发内容。
 
+## 本地商店提交（Chrome / Edge / Firefox AMO）
+
+GitHub Release 发布完成后，维护者可在本地通过 `pnpm release:stores`（基于仓库内已安装的 `wxt submit` / `publish-extension`）定向拉取 Release 附件、逐文件核对 `SHA256SUMS.txt` 与 `release-manifest.json`，再提交至 Chrome Web Store、Microsoft Edge Add-ons 与 Firefox AMO。脚本不会把凭据写入仓库，且默认拒绝包含 `-` 的 prerelease 标签（除非显式传入 `--allow-prerelease`）。
+
+1. 准备本地凭据文件（推荐放在用户配置目录，避免进入任何 Git 工作树；回退查找顺序为 `~/.config/fluentread/store-submit.env` → 仓库根目录 `.env.submit`）：
+
+```sh
+mkdir -p ~/.config/fluentread
+cp scripts/release/store-submit.env.example ~/.config/fluentread/store-submit.env
+chmod 600 ~/.config/fluentread/store-submit.env
+```
+
+按模板填写目标商店凭据：
+- **Chrome（推荐 API v2 Service Account）**：`CHROME_PUBLISHER_ID` + `CHROME_SERVICE_ACCOUNT_KEY_FILE`（自动读取 JSON 中的 `client_email` 与 `private_key`），或直接配置 `CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL` + `CHROME_SERVICE_ACCOUNT_PRIVATE_KEY`；亦兼容已弃用的 API v1.1 OAuth（`CHROME_CLIENT_ID` / `CHROME_CLIENT_SECRET` / `CHROME_REFRESH_TOKEN`，2026-10-15 停用）。`CHROME_EXTENSION_ID` 默认从 `scripts/release/ecosystem-compatibility.json` 预填。
+- **Edge（Partner Center API v1.1）**：`EDGE_PRODUCT_ID`、`EDGE_CLIENT_ID`、`EDGE_API_KEY`。
+- **Firefox AMO（API v5 JWT）**：`FIREFOX_JWT_ISSUER`、`FIREFOX_JWT_SECRET`；`FIREFOX_EXTENSION_ID` 默认从 `scripts/release/ecosystem-compatibility.json` 预填，并因 `androidManifestDeclared: false` 强制使用 `--firefox-compatibility firefox`，同时自动上传配套 `*-sources.zip` 与审核构建说明元数据（可用 `--firefox-notes-file <path>` 自定义 JSON 或文本/Markdown 审核说明）。
+
+2. 常用命令：
+
+```sh
+# 仅校验商店认证与 Release 附件 SHA-256（不上传 ZIP、不提交审核）
+pnpm release:stores -- --tag v0.0.44 --dry-run
+
+# 仅上传草稿包、不提交审核（可按 --targets 指定子集）
+pnpm release:stores -- --tag v0.0.44 --targets chrome,edge,firefox --skip-submit-review
+
+# 正式提交审核（下载目录默认在结束后自动清理，排错时可加 --keep-downloads）
+pnpm release:stores -- --tag v0.0.44 --targets chrome,edge,firefox
+
+# 查询 Chrome Web Store API v2 当前发布与审核状态（不下载 ZIP）
+pnpm release:stores:status
+```
+
+> 注：`publish-extension@6.2.0` 的 `status` 子命令仅支持 Chrome Web Store API v2；Edge 与 Firefox AMO 的审核状态请在各自开发者后台查看。
+
 ## 演练与维护
 
 在 Actions 手动运行 `Release packages`，或等待每日凌晨 `main` 自动巡检（`cron: '0 19 * * *'`），会使用所选 ref 的版本做完整测试、6 分片并行严格覆盖率汇总（`scripts/testing/merge-coverage-shards.mjs`，未达 100% 时直接输出行级缺口）、构建与汇总，生成保留三天的 `release-packages` 下载附件，**不会创建或发布 Release**。修改此流水线、发布脚本或其测试的 PR，也会执行各端打包演练与发布夹具测试；PR 中不运行完整覆盖率，由现有 `Extension quality` 执行受影响测试门禁。

@@ -362,14 +362,21 @@ export function pdfLayoutLines(
     };
     // 两侧排版基线不一致时，数学项的词距可能接近窄栏间距；另外两排独立
     // 的长正文在相同左右端点停靠，才允许绕过单排词距比例，不能凭一条空白拆行。
-    const alignedGutter = (rowIndex: number, start: number, end: number, font: number): boolean => {
+    const alignedGutter = (rowIndex: number, start: number, end: number, font: number, staggered = false): boolean => {
         let support = 0;
+        let leftRows = 0, rightRows = 0;
         for (const direction of [-1, 1]) for (let distance = 1; distance <= 32; distance++) {
             const index = rowIndex + direction * distance;
             if (index < 0 || index >= rows.length) break;
             const row = ordered[index];
             // 栏内段落行距可不同；在连续留白带内找边界，遇到跨栏正文即停止，每侧最多检查32行。
             if (!clearAt(row, (start + end) / 2)) break;
+            // 栏间行距不同，长正文停靠栏边的证据可能来自不同排。仅对基线错开的宽间隔分别计数。
+            if (staggered && Math.abs(rows[index].baseline - rows[rowIndex].baseline) <= font * 16) {
+                if (row.some(run => run.width >= font * 8 && Math.abs(right(run) - start) <= font * .3 && /\p{L}{3}/u.test(run.text))) leftRows++;
+                if (row.some(run => run.width >= font * 8 && Math.abs(run.x - end) <= font * .75 && /\p{L}{3}/u.test(run.text))) rightRows++;
+                if (leftRows >= 2 && rightRows >= 2) return true;
+            }
             const left = row.filter(run => right(run) <= start + Math.max(1.5, font * .3));
             if (!left.length || start - right(left.at(-1)!) > font * 2 || right(left.at(-1)!) - left[0].x < font * 6) continue;
             const rightIndex = row.findIndex(run => Math.abs(run.x - end) <= Math.max(1.5, font * .3));
@@ -413,7 +420,9 @@ export function pdfLayoutLines(
                     end = Math.max(end, right(run));
                     continue;
                 }
-                split = (support < 0 ? gap >= bodyFont * 2.5 : support === 1) && (!others.length || gap >= bodyFont * 2.5 || gap >= median(others) * 1.8 || alignedGutter(rowIndex, end, run.x, bodyFont));
+                const staggered = gap >= bodyFont * 1.2 && Math.abs(groupingBaseline(previous) - groupingBaseline(run)) > Math.max(1, bodyFont * .15);
+                split = (support < 0 ? gap >= bodyFont * 2.5 : support === 1) && (!others.length || gap >= bodyFont * 2.5
+                    || gap >= median(others) * 1.8 || alignedGutter(rowIndex, end, run.x, bodyFont, staggered));
             }
             if (split) groups.push([run]);
             else groups.at(-1)!.push(run);

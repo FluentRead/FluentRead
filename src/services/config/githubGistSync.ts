@@ -19,7 +19,7 @@ import {
 import {GitHubGistError} from '@/src/platform/github-gist/constants';
 import {createRemoteConfigSync, type DriveSyncPorts, type DriveSyncState} from './remoteConfigSync';
 
-export interface GitHubGistSyncPorts extends Omit<DriveSyncPorts<GitHubGistSession>, 'auth' | 'api'> {
+export interface GitHubGistSyncPorts extends Omit<DriveSyncPorts<GitHubGistSession>, 'auth' | 'api' | 'requireCustomPassphrase' | 'requireCustomPassphraseForSensitive'> {
     connections: ReturnType<typeof createGitHubGistConnectionStore>;
     api: ReturnType<typeof createGitHubGistApi>;
     removeState(): Promise<void>;
@@ -42,6 +42,9 @@ export function createGitHubGistSync(ports: GitHubGistSyncPorts) {
 
     const sync = createRemoteConfigSync({
         ...ports,
+        // 关键隐私护栏：Secret Gist 链接知晓即可读取内容，强制所有同步必须启用自定义端到端加密口令。
+        requireCustomPassphrase: true,
+        requireCustomPassphraseForSensitive: true,
         auth,
         matchesAccountId: (storedAccountId, currentAccountId) => Boolean(
             lastConnection

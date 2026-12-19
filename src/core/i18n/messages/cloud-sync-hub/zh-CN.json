@@ -33,6 +33,7 @@
   "settings.cloudHub.hero.e2eeLocked": "待输入密钥",
   "settings.cloudHub.e2eeGate.title": "同步敏感凭据需先设置个人加密密钥",
   "settings.cloudHub.e2eeGate.action": "立即设置密钥",
+  "settings.cloudHub.e2eeRequired.title": "此同步方式必须先设置个人加密密钥",
   "settings.cloudHub.browserSync.quotaTitle": "浏览器同步配额",
   "settings.cloudHub.browserSync.quotaUsage": "{used} KB / {max} KB（{chunks} 个分片）",
   "settings.cloudHub.browserSync.quotaFull": "备份体积接近上限，请关闭学习数据或改用 Gist / WebDAV。",

@@ -30,6 +30,8 @@ export interface CloudSyncProviderDescriptor {
     readonly supportsLearningSync: boolean;
     readonly supportsQuotaTelemetry: boolean;
     readonly requireCustomPassphraseForSensitive: boolean;
+    /** 若为 true，所有同步（含基础配置与敏感凭据）均必须启用自定义端到端加密口令。 */
+    readonly requireCustomPassphrase?: boolean;
     readonly storageVisibility: CloudSyncStorageVisibility;
     readonly crossBrowser: boolean;
 }
@@ -80,7 +82,8 @@ export const CLOUD_SYNC_PROVIDERS: Readonly<Record<CloudSyncProviderId, CloudSyn
         supportsAutoSync: true,
         supportsLearningSync: true,
         supportsQuotaTelemetry: false,
-        requireCustomPassphraseForSensitive: false,
+        requireCustomPassphraseForSensitive: true,
+        requireCustomPassphrase: true,
         storageVisibility: 'secret-gist',
         crossBrowser: true,
     }),

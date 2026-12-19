@@ -99,6 +99,8 @@ vi.mock('@/src/features/vocabulary/materialRepository', () => ({
 
 const PAT = 'ghp_fixture0123456789abcdef0';
 const GIST_ID = '0123456789abcdef0123456789abcdef';
+const CUSTOM_KEY = 'Strong-Gist-Passphrase-2026!';
+const CUSTOM_OPTS = {keyMode: 'custom' as const};
 const makeConfig = (patch: Record<string, unknown> = {}) =>
     toDriveSyncConfig(normalizeConfig({...new Config(), videoServiceDefaultMigrated: true, ...patch}));
 
@@ -188,8 +190,12 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
         expect(testedAgain.scopeWarning).toBeUndefined();
         expect(testedAgain.revision).toBe(saved.revision);
 
+        // 强制端到端加密：未启用自定义口令时拒绝 prepare 与 commit
+        await expect(f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false))
+            .rejects.toMatchObject({code: 'passphrase-required'});
+
         // 首次上传：创建新 Secret Gist 后自动回填 gistId & gistUrl（不改变 revision）
-        const preview = await f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
+        const preview = await f.service.prepare(CUSTOM_KEY, 5, 'page-1', false, CUSTOM_OPTS);
         // 预览期间另一页签或同页签不同客户端均不能修改或清除连接；同一页签取消指定预览 ID 可正常操作
         await expect(f.service.saveConnection({token: PAT, gistId: null, revision: saved.revision}, 6, 'page-2'))
             .rejects.toThrow('另一个设置页面');
@@ -198,9 +204,9 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
         await expect(f.service.clearConnection(saved.revision, 6, 'page-2'))
             .rejects.toThrow('另一个设置页面');
         await f.service.cancel(preview.id, 5, 'page-1');
-        const preview2 = await f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
+        const preview2 = await f.service.prepare(CUSTOM_KEY, 5, 'page-1', false, CUSTOM_OPTS);
 
-        await f.service.commit(preview2.id, GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 'upload', {}, 5, 'page-1');
+        await f.service.commit(preview2.id, CUSTOM_KEY, 'upload', {}, 5, 'page-1', CUSTOM_OPTS);
         const updatedSummary = await f.service.getConnection();
         expect(updatedSummary).toMatchObject({
             gistId: GIST_ID,
@@ -212,12 +218,12 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
         const rotatedPat = `ghp_${'b'.repeat(36)}`;
         const rotatedSummary = await f.service.saveConnection({token: rotatedPat, gistId: GIST_ID, revision: saved.revision}, 5, 'page-1');
         expect(rotatedSummary.revision).not.toBe(saved.revision);
-        const afterRotate = await f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
+        const afterRotate = await f.service.prepare(CUSTOM_KEY, 5, 'page-1', false, CUSTOM_OPTS);
         expect(afterRotate.hasBaseline).toBe(true);
         await f.service.cancel(afterRotate.id, 5, 'page-1');
 
         f.state = {...(f.state as Record<string, unknown>), accountId: `github-gist:octocat:${rotatedSummary.revision}`};
-        const afterUpgrade = await f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
+        const afterUpgrade = await f.service.prepare(CUSTOM_KEY, 5, 'page-1', false, CUSTOM_OPTS);
         expect(afterUpgrade.hasBaseline).toBe(true);
         await f.service.cancel(afterUpgrade.id, 5, 'page-1');
 
@@ -229,9 +235,9 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
         expect(await f.service.getConnection()).toMatchObject({gistId: null, gistUrl: null, revision: rotatedSummary.revision});
 
         // 删除后立即可重新同步并创建新 Gist
-        const resyncPreview = await f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
+        const resyncPreview = await f.service.prepare(CUSTOM_KEY, 5, 'page-1', false, CUSTOM_OPTS);
         expect(resyncPreview.hasRemote).toBe(false);
-        await f.service.commit(resyncPreview.id, GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 'upload', {}, 5, 'page-1');
+        await f.service.commit(resyncPreview.id, CUSTOM_KEY, 'upload', {}, 5, 'page-1', CUSTOM_OPTS);
         expect(await f.service.getConnection()).toMatchObject({gistId: GIST_ID});
 
         // 多文件 Gist 仅删备份文件时（未触发 onGistDeleted）保留本地 gistId
@@ -260,9 +266,9 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
             releaseGate = () => resolve(null);
             markEntered();
         }));
-        const firstQueued = f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
-        const secondQueued = f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 5, 'page-1', false);
-        const thirdQueued = f.service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 8, 'page-8', false);
+        const firstQueued = f.service.prepare(CUSTOM_KEY, 5, 'page-1', false, CUSTOM_OPTS);
+        const secondQueued = f.service.prepare(CUSTOM_KEY, 5, 'page-1', false, CUSTOM_OPTS);
+        const thirdQueued = f.service.prepare(CUSTOM_KEY, 8, 'page-8', false, CUSTOM_OPTS);
         const secondResult = secondQueued.catch(err => err);
         const thirdResult = thirdQueued.catch(err => err);
         await entered;
@@ -481,12 +487,34 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 connection: {token: PAT, gistId: null, revision: null},
             }, {sender: trustedSender})).toMatchObject({success: true});
 
+            // 未设置自定义密钥时拒绝同步与自动同步
+            expect(await runtimeHandler.handle({
+                type: GITHUB_GIST_MESSAGE_TYPE,
+                clientId: 'rt-1',
+                action: 'prepare',
+                includeSensitive: false,
+            }, {sender: trustedSender})).toMatchObject({success: false, errorKey: 'settings.cloud.e2ee.passphraseRequired'});
+            expect(await runtimeHandler.handle({
+                type: GITHUB_GIST_MESSAGE_TYPE,
+                clientId: 'rt-1',
+                action: 'runAutoSyncNow',
+            }, {sender: trustedSender})).toMatchObject({success: true, data: {state: 'passphrase-locked'}});
+
+            // 配置个人端到端加密口令后，预览与上传正常使用 v3 custom 加密
+            expect(await runtimeHandler.handle({
+                type: GITHUB_GIST_MESSAGE_TYPE,
+                clientId: 'rt-1',
+                action: 'configurePassphrase',
+                passphraseConfig: {mode: 'custom', rememberScope: 'device', passphrase: CUSTOM_KEY},
+            }, {sender: trustedSender})).toMatchObject({success: true});
+
             // 预览并上传
             const prep = await runtimeHandler.handle({
                 type: GITHUB_GIST_MESSAGE_TYPE,
                 clientId: 'rt-1',
                 action: 'prepare',
                 includeSensitive: false,
+                keyMode: 'custom',
             }, {sender: trustedSender}) as {success: true; data: {id: string}};
             expect(prep.success).toBe(true);
             expect(await runtimeHandler.handle({
@@ -496,6 +524,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 id: prep.data.id,
                 direction: 'upload',
                 choices: {},
+                keyMode: 'custom',
             }, {sender: trustedSender})).toMatchObject({success: true});
 
             // 修改本地配置再触发下载以覆盖 apply() 失败与成功分支
@@ -505,6 +534,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 clientId: 'rt-1',
                 action: 'prepare',
                 includeSensitive: false,
+                keyMode: 'custom',
             }, {sender: trustedSender}) as {success: true; data: {id: string}};
             mockPrepareConfigForImport.mockReturnValueOnce(null as never);
             expect(await runtimeHandler.handle({
@@ -514,6 +544,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 id: prepDownFail.data.id,
                 direction: 'download',
                 choices: {},
+                keyMode: 'custom',
             }, {sender: trustedSender})).toMatchObject({success: false});
 
             const prepDownOk = await runtimeHandler.handle({
@@ -521,6 +552,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 clientId: 'rt-1',
                 action: 'prepare',
                 includeSensitive: false,
+                keyMode: 'custom',
             }, {sender: trustedSender}) as {success: true; data: {id: string}};
             expect(await runtimeHandler.handle({
                 type: GITHUB_GIST_MESSAGE_TYPE,
@@ -529,6 +561,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 id: prepDownOk.data.id,
                 direction: 'download',
                 choices: {},
+                keyMode: 'custom',
             }, {sender: trustedSender})).toMatchObject({success: true});
             expect(mockSaveConfig).toHaveBeenCalled();
 
@@ -553,6 +586,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 clientId: 'rt-1',
                 action: 'prepare',
                 includeSensitive: false,
+                keyMode: 'custom',
             }, {sender: trustedSender});
             expect(pendingTabPreview).toMatchObject({success: true});
             const callsBeforeTabCancel = mockConfigStorage.getItem.mock.calls.length;

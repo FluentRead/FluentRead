@@ -33,6 +33,7 @@
   "settings.cloudHub.hero.e2eeLocked": "Key required",
   "settings.cloudHub.e2eeGate.title": "Set a personal encryption key to sync sensitive data",
   "settings.cloudHub.e2eeGate.action": "Set key now",
+  "settings.cloudHub.e2eeRequired.title": "A personal encryption key is required for this sync provider",
   "settings.cloudHub.browserSync.quotaTitle": "Browser Sync quota",
   "settings.cloudHub.browserSync.quotaUsage": "{used} KB / {max} KB ({chunks} chunks)",
   "settings.cloudHub.browserSync.quotaFull": "Backup is near the quota limit; exclude study data or switch to Gist / WebDAV.",

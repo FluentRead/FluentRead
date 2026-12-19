@@ -125,6 +125,8 @@ export interface DriveSyncPorts<Session extends DriveSession = DriveSession> {
     learning?: LearningCloudSyncService;
     /** 若为 true（如 browser.storage.sync），上传敏感凭据前必须启用自定义端到端加密口令。 */
     requireCustomPassphraseForSensitive?: boolean;
+    /** 若为 true（如 GitHub Gist），任何同步（含基础配置与敏感凭据）都必须启用自定义端到端加密口令。 */
+    requireCustomPassphrase?: boolean;
     /** 仅在认证及读取端口可在取消后阻止后续带凭据请求时启用。 */
 }
 

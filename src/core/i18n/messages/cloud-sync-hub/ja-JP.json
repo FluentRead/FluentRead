@@ -33,6 +33,7 @@
   "settings.cloudHub.hero.e2eeLocked": "キー入力が必要",
   "settings.cloudHub.e2eeGate.title": "機密情報の同期には個人暗号化キーが必要です",
   "settings.cloudHub.e2eeGate.action": "今すぐキーを設定",
+  "settings.cloudHub.e2eeRequired.title": "この同期方式では個人暗号化キーの設定が必須です",
   "settings.cloudHub.browserSync.quotaTitle": "ブラウザ同期の容量",
   "settings.cloudHub.browserSync.quotaUsage": "{used} KB / {max} KB（{chunks} チャンク）",
   "settings.cloudHub.browserSync.quotaFull": "バックアップ容量が上限に近づいています。学習データを除外するか Gist / WebDAV をご利用ください。",

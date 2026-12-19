@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
     gistCancel: vi.fn(async (..._args: unknown[]) => undefined),
     gistAutoSync: vi.fn(),
     gistRunAutoSyncNow: vi.fn(),
+    gistPassphraseStatus: vi.fn(),
 }));
 
 import * as Vue from 'vue';
@@ -233,7 +234,7 @@ vi.mock('@/src/services/config/githubGistSyncClient', () => ({
         cancel: (...args: unknown[]) => mocks.gistCancel(...args),
         prepareDelete: (...args: unknown[]) => mocks.gistPrepareDelete(...args),
         commitDelete: (...args: unknown[]) => mocks.gistCommitDelete(...args),
-        passphraseStatus: vi.fn(async () => ({...defaultPassphrase})),
+        passphraseStatus: () => mocks.gistPassphraseStatus(),
         configurePassphrase: vi.fn(async () => ({...defaultPassphrase})),
         clearPassphrase: vi.fn(async () => ({...defaultPassphrase})),
         autoSyncStatus: () => mocks.gistAutoSync(),
@@ -322,6 +323,7 @@ beforeEach(() => {
     mocks.gistPrepareDelete.mockReset();
     mocks.gistCommitDelete.mockReset();
     mocks.gistCancel.mockClear();
+    mocks.gistPassphraseStatus.mockResolvedValue({...defaultPassphrase});
     mocks.gistAutoSync.mockResolvedValue({...defaultAutoSync, enabled: false, state: 'idle'});
     mocks.gistRunAutoSyncNow.mockResolvedValue({...defaultAutoSync});
 });
@@ -557,7 +559,15 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         expect(host.querySelector('[data-testid="github-gist-scope-warning"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="github-gist-sync-now"]')).not.toBeNull();
 
-        // Prepare succeeds when backend returns `github-gist:${username}:${revision}`
+        // Mandatory E2EE gate blocks sync until a custom passphrase is configured
+        expect(host.querySelector('[data-testid="cloud-e2ee-sensitive-gate"]')?.textContent).toContain('settings.cloudHub.e2eeRequired.title');
+        await click(host, '[data-testid="github-gist-sync-now"]');
+        expect(mocks.gistPrepare).not.toHaveBeenCalled();
+
+        // Once custom E2EE passphrase is active, prepare succeeds when backend returns `github-gist:${username}:${revision}`
+        mocks.gistPassphraseStatus.mockResolvedValue({mode: 'custom', storageScope: 'device', hasStoredPassphrase: true});
+        await click(host, '[data-testid="github-gist-setup"]');
+        await click(host, '[data-testid="github-gist-save"]');
         mocks.gistPrepare.mockResolvedValueOnce({
             id: 'gist-preview-1',
             account: {id: 'github-gist:octocat:rev-1', email: '@octocat'},
@@ -859,6 +869,7 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
             revision: 'rev-1',
         };
         mocks.gistGetConnection.mockResolvedValue(initialConn);
+        mocks.gistPassphraseStatus.mockResolvedValue({mode: 'custom', storageScope: 'device', hasStoredPassphrase: true});
         mocks.gistStatus.mockResolvedValue({available: true, reason: '', account: {id: 'github-gist:octocat:other-gist', email: '@octocat'}, lastSyncedAt: 5000});
         const gistHost = mountComponent(GitHubGistSync);
         await settle();

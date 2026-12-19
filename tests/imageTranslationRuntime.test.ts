@@ -2028,12 +2028,51 @@ describe('图片悬浮入口过滤', () => {
         env.dispatch(cover, 'pointermove', true, {clientX: 100, clientY: 100}); env.runFrames();
         vi.advanceTimersByTime(600); expect(env.roots).toHaveLength(0);
     });
-    it('不使用 body 的宽泛标记过滤正文；按钮内图片不自动提示', () => {
+    it('不使用 body 的宽泛标记过滤正文；按钮内小图与放大小图标不自动提示，文档灯箱大图截图仍可自动提示', () => {
         const env = setup(); document.body.className = 'avatar';
         env.hover(); expect(env.button()).toBeTruthy();
         env.dispatch(env.image, 'pointerout'); vi.advanceTimersByTime(500);
         const button = document.createElement('button'); env.parent.append(button); button.append(env.image);
+        // 小尺寸按钮内图标/缩略图仍过滤（宽 < 240 或高 < 160）
+        env.setRect({left: 20, top: 40, width: 160, height: 180, right: 180, bottom: 220});
         env.hover(); expect(env.roots.at(-1)?.querySelector('.fr-image-controls')).toBeNull();
+        env.setRect({left: 20, top: 40, width: 300, height: 120, right: 320, bottom: 160});
+        env.hover(); expect(env.roots.at(-1)?.querySelector('.fr-image-controls')).toBeNull();
+        // CSS 放大的小图在按钮内仍过滤（naturalWidth < 240 或 naturalHeight < 160）
+        env.setRect({left: 20, top: 40, width: 400, height: 200, right: 420, bottom: 240});
+        Object.assign(env.image, {naturalWidth: 160, naturalHeight: 200});
+        env.hover(); expect(env.roots.at(-1)?.querySelector('.fr-image-controls')).toBeNull();
+        Object.assign(env.image, {naturalWidth: 300, naturalHeight: 120});
+        env.hover(); expect(env.roots.at(-1)?.querySelector('.fr-image-controls')).toBeNull();
+        // 文档/Wiki 灯箱内大尺寸截图（>= 240x160）与尚未完成解码的灯箱大图允许自动提示
+        Object.assign(env.image, {naturalWidth: 400, naturalHeight: 200});
+        env.hover(); expect(env.button()).toBeTruthy();
+        env.dispatch(env.image, 'pointerout'); vi.advanceTimersByTime(500);
+        const roleButton = document.createElement('div'); roleButton.setAttribute('role', 'button');
+        env.parent.append(roleButton); roleButton.append(env.image);
+        Object.assign(env.image, {naturalWidth: 0, naturalHeight: 0});
+        env.hover(); expect(env.button()).toBeTruthy();
+        env.dispatch(env.image, 'pointerout'); vi.advanceTimersByTime(500);
+        // 嵌在 <video> 内的回退图即使尺寸很大也必须排除
+        const video = document.createElement('video'); env.parent.append(video); video.append(env.image);
+        Object.assign(env.image, {naturalWidth: 400, naturalHeight: 200});
+        env.hover(); expect(env.roots.at(-1)?.querySelector('.fr-image-controls')).toBeNull();
+    });
+    it('动图 GIF 排除自动悬浮入口，仍保留非 GIF data URL 与显式右键手动翻译', async () => {
+        const env = setup();
+        env.image.src = 'https://wiki.bambulab.com/h2/manual/1.gif?v=2';
+        env.hover(); expect(env.roots).toHaveLength(0);
+        env.image.src = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+        env.hover(); expect(env.roots).toHaveLength(0);
+        env.image.src = 'data:image/png;base64,iVBORw0KGgo=';
+        env.hover(); expect(env.button()).toBeTruthy();
+        env.dispatch(env.image, 'pointerout'); vi.advanceTimersByTime(500);
+        // 显式右键主动翻译仍可在用户明确要求时处理 GIF 并恢复原图
+        env.image.src = 'https://wiki.bambulab.com/h2/manual/2.GIF';
+        env.dispatch(env.image, 'contextmenu'); expect(toggleContextMenuImage(env.image.src)).toBe(true);
+        await flush(); expect(env.bitmap()).toBeTruthy();
+        env.dispatch(env.image, 'contextmenu'); expect(toggleContextMenuImage()).toBe(true);
+        expect(env.bitmap()).toBeNull(); expect(env.image.style.opacity).not.toBe('0');
     });
     it.each(['size', 'marker', 'intrinsic'])('600ms 等待中改变 %s 后不显示入口', mode => {
         const env = setup(); env.dispatch(env.image, 'pointerover');
@@ -4014,4 +4053,82 @@ it('P5 getImageData 对同源静态无旋转 http(s) 光栅图走原始字节快
     } finally {
         vi.useRealTimers();
     }
+});
+
+describe('Group E 性能与运行时卫生回归', () => {
+    it('普通图片支持局部 dirty-patch 合成并跳过全帧图片解码，且不污染漫画轻量缓存', async () => {
+        const closed = vi.fn();
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => ({width: 10, height: 20, close: closed})));
+        const packet = {...result, image: '', mangaPatches: {width: 400, height: 200, patches: [{x: 0, y: 0, width: 10, height: 20, image: 'data:image/png;base64,AQID'}]}};
+        client.translate.mockResolvedValueOnce(packet);
+        const env = setup(); env.hover(); env.click(); await flush();
+        const bitmap = env.bitmap();
+        expect(bitmap?.tagName).toBe('CANVAS');
+        expect(env.decoded).toHaveLength(0);
+        expect(closed).toHaveBeenCalledOnce();
+        expect(env.image.style.opacity).toBe('0');
+        // 空 patches 普通结果保留原图
+        const second = addSecondHoverImage(env, env.image.getBoundingClientRect);
+        client.translate.mockResolvedValueOnce({...result, image: '', mangaPatches: {width: 400, height: 200, patches: []}});
+        env.dispatch(second, 'contextmenu'); expect(toggleContextMenuImage(second.src)).toBe(true);
+        await flush();
+        expect(second.style.opacity).not.toBe('0');
+    });
+
+    it('缓存维护主动清理已从 DOM 卸载的 SPA 图片条目并释放位图，不挤出仍在 DOM 中的缓存', async () => {
+        const env = setup({width: 2000, height: 2000}); // 4MP per image; budget is 8MP
+        const toggle = (image: HTMLImageElement) => { env.dispatch(image, 'contextmenu'); expect(toggleContextMenuImage(image.src)).toBe(true); };
+        const imgA = addSecondHoverImage(env, env.image.getBoundingClientRect); imgA.src = 'https://example.test/a.png';
+        const imgB = addSecondHoverImage(env, env.image.getBoundingClientRect); imgB.src = 'https://example.test/b.png';
+        const imgC = addSecondHoverImage(env, env.image.getBoundingClientRect); imgC.src = 'https://example.test/c.png';
+        // 缓存 imgA (4MP) 与 imgB (4MP)，并归还原图进入空闲态（layoutObserver 断开）
+        toggle(imgA); await flush(); toggle(imgA);
+        toggle(imgB); await flush(); toggle(imgB);
+        vi.advanceTimersByTime(300);
+        expect(client.translate).toHaveBeenCalledTimes(2);
+        const detachedBitmap = env.decoded[1];
+        // SPA 路由切换移除 imgB，随后翻译 imgC (4MP)
+        imgB.remove();
+        toggle(imgC); await flush(); toggle(imgC);
+        expect(client.translate).toHaveBeenCalledTimes(3);
+        // imgB 的缓存位图已被回收，且 imgA 未被误淘汰（再次切换 imgA 零请求命中缓存）
+        expect(detachedBitmap.src).toBe('');
+        toggle(imgA); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(3);
+    });
+
+    it('pointermove 命中纯文本叶子、段落或文章地标容器时短路，避免扫描容器内图片', () => {
+        const env = setup();
+        const article = document.createElement('article');
+        const pLeaf = document.createElement('p');
+        pLeaf.textContent = 'Plain paragraph';
+        const pWithInline = document.createElement('p');
+        const spanInP = document.createElement('span');
+        spanInP.textContent = 'Inline text';
+        pWithInline.append(spanInP);
+        const cardInArticle = document.createElement('div');
+        const spanInCard = document.createElement('span');
+        spanInCard.textContent = 'Card label';
+        cardInArticle.append(spanInCard);
+        article.append(cardInArticle, env.image);
+        env.parent.append(pLeaf, pWithInline, article);
+        const articleQuery = vi.spyOn(article, 'querySelectorAll');
+        const pLeafQuery = vi.spyOn(pLeaf, 'querySelectorAll');
+        const spanQuery = vi.spyOn(spanInP, 'querySelectorAll');
+
+        // 1. 纯文本叶子 <p> 直接短路，零 querySelectorAll
+        env.dispatch(pLeaf, 'pointermove', true, {clientX: 40, clientY: 220}); env.runFrames();
+        expect(pLeafQuery).not.toHaveBeenCalled();
+        expect(env.imageQuery).not.toHaveBeenCalled();
+
+        // 2. <p><span>...</span></p> 跳过空叶 <span> 并在终端段落 <p> 停止上爬，不扫描父容器 env.parent
+        env.dispatch(spanInP, 'pointermove', true, {clientX: 40, clientY: 220}); env.runFrames();
+        expect(spanQuery).not.toHaveBeenCalled();
+        expect(env.imageQuery).not.toHaveBeenCalled();
+
+        // 3. <article><div><span>...</span></div><img/></article> 在地标容器 <article> 停止，不扫描整篇文章图片
+        env.dispatch(spanInCard, 'pointermove', true, {clientX: 40, clientY: 220}); env.runFrames();
+        expect(articleQuery).not.toHaveBeenCalled();
+        expect(env.imageQuery).not.toHaveBeenCalled();
+    });
 });

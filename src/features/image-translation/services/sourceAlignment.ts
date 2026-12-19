@@ -27,20 +27,55 @@ export function detectImageSingleLineAlignment(
         ||pixels.length<width*height*4||!valid(bbox,width,height))return;
     const boxW=bbox.x1-bbox.x0,boxH=bbox.y1-bbox.y0;
     if(boxW<4||boxH<6||boxH>80)return;
-    const xLeft=Math.floor(bbox.x0)-1,xRight=Math.ceil(bbox.x1);
-    const yTop=Math.floor(bbox.y0+boxH*.25),yMid=Math.floor((bbox.y0+bbox.y1)/2),yBot=Math.floor(bbox.y0+boxH*.75);
-    if(xLeft<4||xRight+4>=width)return;
-    const probeRows=[yTop,yMid,yBot];
-    const seedOffset=(yMid*width+xLeft)*4;
-    if(pixels[seedOffset+3]!==255)return;
-    const seedR=pixels[seedOffset],seedG=pixels[seedOffset+1],seedB=pixels[seedOffset+2];
-    let sumR=0,sumG=0,sumB=0;
-    for(const px of [xLeft,xRight])for(const py of probeRows){
-        const p=(py*width+px)*4;
-        if(pixels[p+3]!==255||pixelL1(pixels,p,seedR,seedG,seedB)>12)return;
-        sumR+=pixels[p];sumG+=pixels[p+1];sumB+=pixels[p+2];
+    const bx0=Math.floor(bbox.x0),by0=Math.floor(bbox.y0),bx1=Math.ceil(bbox.x1),by1=Math.ceil(bbox.y1);
+    const xLeft=bx0-1,xRight=bx1;
+    const yMid=Math.floor((bbox.y0+bbox.y1)/2);
+    if(xLeft<2||xRight+2>=width)return;
+    // 仅从水平中线左右侧翼采样按钮内底色，避免圆角胶囊上下弧边误杀底色种子。
+    const leftSeed=(yMid*width+xLeft)*4,rightSeed=(yMid*width+xRight)*4;
+    if(pixels[leftSeed+3]!==255||pixels[rightSeed+3]!==255)return;
+    if(pixelL1(pixels,rightSeed,pixels[leftSeed],pixels[leftSeed+1],pixels[leftSeed+2])>12)return;
+    const bgR=Math.round((pixels[leftSeed]+pixels[rightSeed])/2);
+    const bgG=Math.round((pixels[leftSeed+1]+pixels[rightSeed+1])/2);
+    const bgB=Math.round((pixels[leftSeed+2]+pixels[rightSeed+2])/2);
+    // 由中线向外提取真实文字墨迹范围，遇干净空行后的整行边框即止，避免 DBNet 框外扩或压边偏移边距。
+    const spanW=bx1-bx0,spanH=by1-by0;
+    const rowDiff=new Uint16Array(spanH),rowX0=new Uint16Array(spanH),rowX1=new Uint16Array(spanH);
+    for(let i=0;i<spanH;i++){
+        const y=by0+i;
+        let diff=0,rx0=bx1,rx1=bx0;
+        for(let x=bx0;x<bx1;x++){
+            const p=(y*width+x)*4;
+            if(pixels[p+3]===255&&pixelL1(pixels,p,bgR,bgG,bgB)>=36){
+                diff++;
+                if(x<rx0)rx0=x;
+                rx1=x+1;
+            }
+        }
+        rowDiff[i]=diff;rowX0[i]=rx0;rowX1[i]=rx1;
     }
-    const bgR=Math.round(sumR/6),bgG=Math.round(sumG/6),bgB=Math.round(sumB/6);
+    let inkX0=bx1,inkY0=by1,inkX1=bx0,inkY1=by0;
+    const midIdx=Math.min(spanH-1,Math.max(0,yMid-by0));
+    const collect=(start:number,end:number,step:-1|1)=>{
+        let emptyRun=0;
+        for(let i=start;i!==end;i+=step){
+            const d=rowDiff[i];
+            if(d===0){if(inkY1>inkY0)emptyRun++;continue;}
+            if(emptyRun>=2||(emptyRun>0&&d>=spanW*.6))break;
+            emptyRun=0;
+            if(rowX0[i]<inkX0)inkX0=rowX0[i];
+            if(rowX1[i]>inkX1)inkX1=rowX1[i];
+            const y=by0+i;
+            if(y<inkY0)inkY0=y;
+            if(y+1>inkY1)inkY1=y+1;
+        }
+    };
+    collect(midIdx,-1,-1);
+    collect(midIdx+1,spanH,1);
+    const hasInk=inkX1>inkX0&&inkY1>inkY0;
+    const scanLeft=hasInk?inkX0-1:xLeft,scanRight=hasInk?inkX1:xRight;
+    const probeY0=hasInk?inkY0:by0,probeY1=hasInk?inkY1:by1,probeH=probeY1-probeY0;
+    const probeRows=[Math.floor(probeY0+probeH*.25),Math.floor((probeY0+probeY1)/2),Math.floor(probeY0+probeH*.75)];
     const maxRadius=Math.min(Math.max(40,Math.ceil(boxW*2)),240);
     const scanHorizontal=(start:number,step:-1|1):number|undefined=>{
         for(let d=0;d<=maxRadius;d++){
@@ -55,11 +90,12 @@ export function detectImageSingleLineAlignment(
             if(midHit||hits>=2)return d;
         }
     };
-    const leftMargin=scanHorizontal(xLeft,-1),rightMargin=scanHorizontal(xRight,1);
-    if(leftMargin===undefined||rightMargin===undefined||leftMargin<4||rightMargin<4)return;
+    const leftMargin=scanHorizontal(scanLeft,-1),rightMargin=scanHorizontal(scanRight,1);
+    if(leftMargin===undefined||rightMargin===undefined||leftMargin<2||rightMargin<2)return;
     if(Math.abs(leftMargin-rightMargin)>Math.max(4,(leftMargin+rightMargin)*.22))return;
     const maxVRadius=Math.min(Math.max(20,Math.ceil(boxH)),64);
-    const probeCols=[Math.floor(bbox.x0),Math.floor((bbox.x0+bbox.x1)/2),Math.max(Math.floor(bbox.x0),Math.ceil(bbox.x1)-1)];
+    const refX0=hasInk?inkX0:bx0,refW=hasInk?inkX1-inkX0:boxW;
+    const probeCols=[Math.floor(refX0+refW*.25),Math.floor(refX0+refW*.5),Math.floor(refX0+refW*.75)];
     const scanVertical=(startY:number,step:-1|1):boolean=>{
         let minDist=Infinity,maxDist=-1;
         for(const x of probeCols){
@@ -76,7 +112,7 @@ export function detectImageSingleLineAlignment(
         }
         return maxDist-minDist<=1;
     };
-    if(!scanVertical(Math.floor(bbox.y0)-1,-1)||!scanVertical(Math.ceil(bbox.y1),1))return;
+    if(!scanVertical(probeY0-1,-1)||!scanVertical(probeY1,1))return;
     return 'center';
 }
 

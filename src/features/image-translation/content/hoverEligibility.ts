@@ -21,6 +21,11 @@ function largeEnough(width: number, height: number): boolean {
     return Math.min(width, height) >= 80 && Math.max(width, height) >= 120 && width * height >= 14_400;
 }
 
+function largeContentScreenshot(image: HTMLImageElement, rect: DOMRect): boolean {
+    if (rect.width < 240 || rect.height < 160) return false;
+    return !(image.naturalWidth > 0 && image.naturalHeight > 0 && (image.naturalWidth < 240 || image.naturalHeight < 160));
+}
+
 function isVideoPreview(image: HTMLImageElement, rect: DOMRect): boolean {
     // 明确的播放器语义在 video 尚未挂载时也生效；不把整篇帖子当作播放器。
     if (image.closest('ytd-thumbnail, yt-thumbnail-view-model, .html5-video-player, .video-js, .jwplayer, .plyr--video')) return true;
@@ -55,7 +60,9 @@ export function isImageHoverEligible(image: HTMLImageElement): boolean {
     if (!largeEnough(rect.width, rect.height)) return false;
     // 高分辨率头像缩小显示、低分辨率图标被 CSS 放大，两种情况都需要过滤。
     if (image.naturalWidth > 0 && image.naturalHeight > 0 && !largeEnough(image.naturalWidth, image.naturalHeight)) return false;
-    if (image.closest('[data-fluent-read-ui], video, button, [role="button"]')) return false;
+    if (image.closest('[data-fluent-read-ui], video')) return false;
+    // 文档/Wiki 灯箱常以 button/[role="button"] 包裹大尺寸正文截图；仅放行大图截图，仍排除小图标按钮。
+    if (image.closest('button, [role="button"]') && !largeContentScreenshot(image, rect)) return false;
     if (isVideoPreview(image, rect)) return false;
     for (let element: Element | null = image, depth = 0; element && depth < 3; element = element.parentElement, depth++) {
         if (element === document.body || element === document.documentElement) break;
@@ -71,6 +78,8 @@ export function isImageHoverEligible(image: HTMLImageElement): boolean {
         if (/\/(?:avatars?|userpics?|profile_images|icons?|favicons?|logos?|emoji|emoticons?|badges?)(?:\/|\.[a-z0-9]+$)/i.test(url.pathname)) return false;
         if (url.hostname === 'pbs.twimg.com' && /\/(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//.test(url.pathname)) return false;
         if (/(^|\.)(?:ytimg\.com|youtube\.com)$/.test(url.hostname) && /^\/(?:vi|vi_webp)\//.test(url.pathname)) return false;
+        // 动图 GIF 自动悬浮翻译会将其定格为首帧静态图并消耗额外推理开销；排除自动悬浮入口，仍保留右键手动翻译。
+        if (url.protocol === 'data:' ? /^image\/gif(?:;|,)/i.test(url.pathname) : /\.gif$/i.test(url.pathname)) return false;
     } catch { /* 尚未赋值或无法解析的资源交由现有图片加载流程处理。 */ }
     return true;
 }

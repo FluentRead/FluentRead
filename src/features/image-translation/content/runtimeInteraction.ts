@@ -26,7 +26,7 @@ import {
 } from './runtimeState';
 import {loadImage} from './runtimeImageData';
 import {ignorePreviewInputLayer, updateOverlayPosition} from './runtimeOverlay';
-import {cacheResult, deleteCachedResult} from './runtimeCache';
+import {cacheResult, pruneDisconnectedCacheEntries} from './runtimeCache';
 import {showTranslatedImage} from './runtimeTranslation';
 
 function pointInVisibleControl(element: HTMLElement, x: number, y: number): boolean {
@@ -36,6 +36,18 @@ function pointInVisibleControl(element: HTMLElement, x: number, y: number): bool
         && x >= bounds.left - 6 && x <= bounds.right + 6
         && y >= bounds.top - 6 && y <= bounds.bottom + 6;
 }
+
+const NON_OVERLAY_LEAF_TAGS = new Set([
+    'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'CODE', 'KBD', 'SAMP',
+    'EM', 'STRONG', 'SMALL', 'SUB', 'SUP', 'MARK', 'B', 'I', 'U', 'S', 'DEL', 'INS',
+    'ABBR', 'CITE', 'TIME', 'Q', 'BLOCKQUOTE', 'LI', 'DT', 'DD', 'TD', 'TH',
+    'LABEL', 'INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'SVG', 'PATH', 'USE', 'G',
+    'CIRCLE', 'RECT', 'LINE', 'POLYGON', 'POLYLINE', 'CANVAS', 'VIDEO', 'AUDIO',
+]);
+const POINTER_SCAN_STOP_SELECTOR = 'button, [role="button"], [role="dialog"], main, article, section, nav, header, footer, aside, form, table, ul, ol';
+const POINTER_SCAN_TERMINAL_CONTAINER_TAGS = new Set([
+    'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'BLOCKQUOTE', 'LI', 'DT', 'DD', 'TD', 'TH', 'LABEL',
+]);
 
 function imageAtPointer(event: Pick<MouseEvent, 'target' | 'clientX' | 'clientY'>): HTMLImageElement | null {
     const target = event.target as Element | null;
@@ -60,33 +72,38 @@ function imageAtPointer(event: Pick<MouseEvent, 'target' | 'clientX' | 'clientY'
     for (const state of runtimeStore.activeStates) {
         if (state.overlay === target || state.overlay.contains(target) || state.controls.reader.contains(target)) return state.image;
     }
+    // 纯文本/行内排版/表单/矢量叶子节点不会作为图片覆盖层，直接短路避免沿祖先反复 querySelectorAll('img')。
+    if (target.childElementCount === 0 && NON_OVERLAY_LEAF_TAGS.has(target.tagName)) return null;
     // 只在局部媒体容器里查找覆盖层下的图片；不穿透弹窗，也不扫描整个页面。
     // 嵌套容器会再次包含同图，只在本次命中检查内复用几何与显隐判定；下一帧仍重新读取，避免换图或叠图后沿用旧结果。
     const pointerHits = new Map<HTMLImageElement, boolean>();
     for (let container: Element | null = target, depth = 0; container && depth < 4; container = container.parentElement, depth++) {
         if (container === document.body || container === document.documentElement) break;
-        if (container.matches('button, [role="button"], [role="dialog"]')) break;
-        let candidate: HTMLImageElement | null = null;
-        for (const image of container.querySelectorAll('img')) {
-            const cached = pointerHits.get(image);
-            let hit = cached;
-            if (hit === undefined) {
-                const rect = image.getBoundingClientRect();
-                hit = rect.width >= MIN_IMAGE_WIDTH && rect.height >= MIN_IMAGE_HEIGHT
-                    && event.clientX >= rect.left && event.clientX < rect.right
-                    && event.clientY >= rect.top && event.clientY < rect.bottom;
-                // 指针每帧都会扫描容器内图片；只有覆盖指针的图片才需要读取计算样式。
-                if (hit) {
-                    const style = getComputedStyle(image);
-                    hit = style.visibility !== 'hidden' && style.display !== 'none';
+        if (container.matches(POINTER_SCAN_STOP_SELECTOR)) break;
+        if (container.childElementCount > 0) {
+            let candidate: HTMLImageElement | null = null;
+            for (const image of container.querySelectorAll('img')) {
+                const cached = pointerHits.get(image);
+                let hit = cached;
+                if (hit === undefined) {
+                    const rect = image.getBoundingClientRect();
+                    hit = rect.width >= MIN_IMAGE_WIDTH && rect.height >= MIN_IMAGE_HEIGHT
+                        && event.clientX >= rect.left && event.clientX < rect.right
+                        && event.clientY >= rect.top && event.clientY < rect.bottom;
+                    // 指针每帧都会扫描容器内图片；只有覆盖指针的图片才需要读取计算样式。
+                    if (hit) {
+                        const style = getComputedStyle(image);
+                        hit = style.visibility !== 'hidden' && style.display !== 'none';
+                    }
+                    pointerHits.set(image, hit);
                 }
-                pointerHits.set(image, hit);
+                if (!hit) continue;
+                if (candidate) return null;
+                candidate = image;
             }
-            if (!hit) continue;
-            if (candidate) return null;
-            candidate = image;
+            if (candidate) return candidate;
         }
-        if (candidate) return candidate;
+        if (POINTER_SCAN_TERMINAL_CONTAINER_TAGS.has(container.tagName)) break;
     }
     if (typeof document.elementsFromPoint === 'function'
         && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
@@ -426,9 +443,7 @@ function handleLayoutMutations(records: MutationRecord[]): void {
             if (!state.image.isConnected) runtimeStore.hooks.removeState(state);
             else runtimeStore.hooks.syncImageSource(state);
         });
-        runtimeStore.resultCache.forEach((_cached, image) => {
-            if (!image.isConnected) deleteCachedResult(image);
-        });
+        pruneDisconnectedCacheEntries();
     }
     // 无关 DOM 更新不应取消仍在指针下的图片；计时器到期时重新检查位置和资格。
     scheduleOverlayPositionUpdate();

@@ -7,7 +7,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {providerConfigFixture} from './helpers/providerSnapshot';
 
-const {mockConfig, storedHealth, microsoftMock, officialMock, bilibiliMock, googleMock, googleOwnerMock, myMemoryMock, webMock, chineseMock, publicWebMock, extendedWebMock, iflyrecBatchMock, vivaldiBatchMock} = vi.hoisted(() => ({
+const {mockConfig, storedHealth, microsoftMock, officialMock, bilibiliMock, googleMock, googleOwnerMock, googleTextsMock, myMemoryMock, webMock, chineseMock, publicWebMock, extendedWebMock, iflyrecBatchMock, vivaldiBatchMock} = vi.hoisted(() => ({
     mockConfig: {} as Record<string, any>,
     storedHealth: {records: null as unknown},
     microsoftMock: vi.fn(),
@@ -15,6 +15,7 @@ const {mockConfig, storedHealth, microsoftMock, officialMock, bilibiliMock, goog
     bilibiliMock: vi.fn(),
     googleMock: vi.fn(),
     googleOwnerMock: vi.fn(),
+    googleTextsMock: vi.fn(),
     myMemoryMock: vi.fn(),
     webMock: vi.fn(),
     chineseMock: vi.fn(),
@@ -28,7 +29,7 @@ vi.mock('@/src/services/config/store', () => ({config: mockConfig}));
 vi.mock('@/src/providers/translation/microsoft', () => ({translateMicrosoftTexts: microsoftMock}));
 vi.mock('@/src/providers/translation/bilibili-free', () => ({translateBilibiliFree: bilibiliMock}));
 vi.mock('@/src/providers/translation/free-official-web', () => ({translateOfficialFreeWebProvider: officialMock}));
-vi.mock('@/src/providers/translation/google', () => ({translateGoogleText: googleMock, translateGoogleOwnerTexts: googleOwnerMock}));
+vi.mock('@/src/providers/translation/google', () => ({translateGoogleText: googleMock, translateGoogleOwnerTexts: googleOwnerMock, translateGoogleTexts: googleTextsMock}));
 vi.mock('@/src/providers/translation/mymemory', () => ({default: myMemoryMock}));
 vi.mock('@/src/providers/translation/free-web', () => ({translateFreeWebText: webMock}));
 vi.mock('@/src/providers/translation/free-chinese-web', () => ({translateFreeChineseWebText: chineseMock}));

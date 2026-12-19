@@ -493,7 +493,7 @@ export function createMangaRecognitionWhitespace(){
             const run=current();if(!run)return;
             const {readIndices:indices,resizedWidths:widths,paddedWidth:width,height}=receipt;
             if(typeof input!=='object'||input===null||run.pending||height!==48||!Number.isSafeInteger(width)||width<8
-                ||indices.length!==Math.min(run.batchSize,run.boxes.length-run.bound)||!indices.length||widths.length!==indices.length){disable();return;}
+                ||indices.length>Math.min(run.batchSize,run.boxes.length-run.bound)||!indices.length||widths.length!==indices.length){disable();return;}
             let previousWidth=run.lastWidth,previousIndex=run.lastIndex,max=0;const unique=new Set<number>();
             for(let row=0;row<indices.length;row++){
                 const index=indices[row],w=widths[row],projection=run.projections.get(index);
@@ -502,7 +502,7 @@ export function createMangaRecognitionWhitespace(){
                     ||(projection&&projection.width!==w)){disable();return;}
                 unique.add(index);previousWidth=w;previousIndex=index;max=Math.max(max,w);
             }
-            if(width!==max){disable();return;}
+            if(width!==max&&width!==Math.ceil(max/64)*64){disable();return;}
             for(const index of indices)run.seen[index]=1;
             run.bound+=indices.length;run.lastWidth=previousWidth;run.lastIndex=previousIndex;
             run.pending={input,indices:[...indices],widths:[...widths],width};

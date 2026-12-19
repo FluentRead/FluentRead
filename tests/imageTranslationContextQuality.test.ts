@@ -279,6 +279,20 @@ describe('2. auto 源语下的整图语言固定', () => {
             texts: ['Select the plate type for this print job.', 'Auto'],
         });
         expect(noTarget.translateTexts.mock.calls[0]![0]).toMatchObject({sourceLanguage: 'en'});
+
+        const sameTarget = setupHandlers({
+            getTranslationService: () => 'microsoft',
+            supportsNativeBatch: () => true,
+            getGlossaryConfig: () => ({glossaryEnabled: false, glossaryLibraries: [], from: 'auto', to: 'en'}),
+        });
+        const sameTargetMsg = attachTranslationGlossaryContext({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Select the plate type for this print job.', 'Auto'],
+            sourceLanguage: 'auto',
+            glossaryRevision: 'rev-mismatch',
+        }, {context: 'page'});
+        await sameTarget.textHandler.handle(sameTargetMsg);
+        expect(sameTarget.translateTexts.mock.calls[0]![0]).toMatchObject({sourceLanguage: 'auto'});
     });
 });
 
@@ -312,10 +326,12 @@ describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原
         expect(result.translations).toEqual(labels.map(label => `中:${label}`));
         expect(provider).toHaveBeenCalledOnce();
         const providerRequest = provider.mock.calls[0]![0];
-        expect(providerRequest.pageContext).toBe('Page title: 3D Slicer Settings Dialog');
+        expect(providerRequest.pageContext).toContain('Page title: 3D Slicer Settings Dialog');
+        expect(providerRequest.pageContext).toContain('<discourse_evidence>');
+        expect(providerRequest.pageContext).toContain('same image UI dialog');
         expect(providerRequest.sourceLanguage).toBe('en');
 
-        // 用户关闭 enableAIContext 时仍走单次 aiMultiSegment，但不得附带宿主页面标题或强开 enableAIContext
+        // 用户关闭 enableAIContext 时仍走单次 aiMultiSegment，但不得附带宿主页面标题、UI 语境或强开 enableAIContext
         provider.mockClear();
         config.enableAIContext = false;
         const optOut = setupHandlers({
@@ -325,11 +341,49 @@ describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原
         });
         await optOut.textHandler.handle({
             type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
-            texts: ['Plate type', 'Auto'],
+            texts: ['Plate Settings', 'Plate type', 'Auto', 'OK', 'Cancel'],
             title: 'Private Host Page Title',
         });
         expect(optOut.translateTexts.mock.calls[0]![0]).toMatchObject({aiMultiSegment: true, pageContext: ''});
         expect(optOut.translateTexts.mock.calls[0]![0]).not.toHaveProperty('enableAIContext');
+        expect(optOut.translateTexts.mock.calls[0]![0]).not.toHaveProperty('discourseContext');
+
+        // 奇数段短 UI 对话框附带一致性提示；长段正文与漫画不附带 UI 对话框提示
+        const uiCheck = setupHandlers({
+            getTranslationService: () => 'openai',
+            supportsAIMultiSegment: () => true,
+            isTextContextEnabled: () => true,
+        });
+        await uiCheck.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Plate Settings', 'Auto', 'Cancel'],
+            title: '',
+        });
+        expect(String(uiCheck.translateTexts.mock.calls[0]![0].discourseContext)).toContain('same image UI dialog');
+
+        uiCheck.translateTexts.mockClear();
+        await uiCheck.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: [
+                'This is a long explanatory paragraph describing slicing workflow details.',
+                'Another long explanatory paragraph describing dual nozzle filament grouping.',
+                'Third long explanatory paragraph describing printer calibration procedures.',
+            ],
+            title: '',
+        });
+        expect(uiCheck.translateTexts.mock.calls[0]![0]).not.toHaveProperty('discourseContext');
+
+        uiCheck.translateTexts.mockClear();
+        const mangaUiMessage = attachTranslationGlossaryContext({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Go!', 'Wait!', 'Stop!'],
+            sourceLanguage: 'en',
+            glossaryRevision: 'rev-m',
+            manga: true,
+        }, {context: 'page'});
+        await uiCheck.textHandler.handle(mangaUiMessage);
+        expect(uiCheck.translateTexts.mock.calls[0]![0]).toMatchObject({mangaContext: true});
+        expect(uiCheck.translateTexts.mock.calls[0]![0]).not.toHaveProperty('discourseContext');
     });
 
     it('超长标题按 Unicode 码点截断至 240 字符且不拆断代理对，空标题不附加 pageContext', async () => {
@@ -492,21 +546,213 @@ describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原
         expect(String(compositeCalls[0]!.discourseContext)).toContain('neighboring image OCR');
     });
 
-    it('freeTranslation 批次经 handler 附带不可序列化的同图标记且不携带 Google 标签槽', async () => {
+    it('freeTranslation 批次经 handler 预先去重并重映射 imageLabelSlots，Google 批次折叠重复独立 pre 槽位同时保留标签与句序', async () => {
         const {textHandler, translateTexts} = setupHandlers({
             getTranslationService: () => 'freeTranslation',
             supportsNativeBatch: service => service === 'freeTranslation',
             supportsAIMultiSegment: () => false,
         });
-        await textHandler.handle({
+        const freeRes = await textHandler.handle({
             type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
-            texts: ['Plate Settings', 'Plate type', 'Auto'],
-            imageLabelSlots: [0, 1, 2],
-        });
+            texts: ['Plate Settings', 'Auto', 'Auto', 'Cancel'],
+            imageLabelSlots: [0, 1, 2, 3],
+        }) as {translations: string[]};
         expect(translateTexts).toHaveBeenCalledOnce();
         const request = translateTexts.mock.calls[0]![0];
+        expect(request.origin).toEqual(['Plate Settings', 'Auto', 'Cancel']);
         expect(isImageTextBatch(request)).toBe(true);
-        expect(getImageLabelSlots(request)).toBeUndefined();
+        expect(getImageLabelSlots(request)).toEqual([0, 1, 2]);
+        expect(freeRes.translations).toEqual(['译:Plate Settings', '译:Auto', '译:Auto', '译:Cancel']);
+
+        translateTexts.mockClear();
+        await textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Auto', 'Auto'],
+        });
+        const plainRequest = translateTexts.mock.calls[0]![0];
+        expect(plainRequest.origin).toEqual(['Auto']);
+        expect(isImageTextBatch(plainRequest)).toBe(true);
+        expect(getImageLabelSlots(plainRequest)).toBeUndefined();
+
+        // Google 密集截图（>32 段）：重复的独立 <pre>（如 PLA Basic）折叠为单次请求并回填全部位置；标签槽（Auto）与完整句（Right.）保留各自顺序
+        const google = setupHandlers({
+            getTranslationService: () => 'google',
+            supportsNativeBatch: () => true,
+            supportsAIMultiSegment: () => false,
+        });
+        const filler = Array.from({length: 28}, (_, i) => `Setting row ${i + 1}`);
+        const denseTexts = ['PLA Basic', ...filler, 'Plate Settings', 'Auto', 'Auto', 'PLA Basic', 'Right.', 'Turn.', 'Right.'];
+        const googleRes = await google.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: denseTexts,
+            imageLabelSlots: [29, 30, 31],
+        }) as {translations: string[]};
+        const googleReq = google.translateTexts.mock.calls[0]![0];
+        expect(googleReq.origin).toEqual([
+            'PLA Basic', ...filler, 'Plate Settings', 'Auto', 'Auto', 'Right.', 'Turn.', 'Right.',
+        ]);
+        expect(getImageLabelSlots(googleReq)).toEqual([29, 30, 31]);
+        expect(googleRes.translations).toEqual(denseTexts.map(text => `译:${text}`));
+
+        // Google 密集截图无 imageLabelSlots 时同样折叠重复独立 <pre> 且不附带 imageLabelSlots
+        google.translateTexts.mockClear();
+        const denseNoSlots = ['PLA Basic', ...filler, 'PLA Basic', 'PLA Basic', 'Right.', 'Right.'];
+        const noSlotRes = await google.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: denseNoSlots,
+        }) as {translations: string[]};
+        const noSlotReq = google.translateTexts.mock.calls[0]![0];
+        expect(noSlotReq.origin).toEqual(['PLA Basic', ...filler, 'Right.', 'Right.']);
+        expect(getImageLabelSlots(noSlotReq)).toBeUndefined();
+        expect(noSlotRes.translations).toEqual(denseNoSlots.map(text => `译:${text}`));
+    });
+
+    it('清理孤立单位括号幻觉与无币种成本数字的美元幻觉，同时保留真实币种和普通译文', async () => {
+        const map: Record<string, string> = {
+            'Filament change times: 350 Cost: 6.20': '耗材更换次数：350次 成本：6.20美元',
+            'Cost: $6.20': '成本：6.20美元',
+            'Cost: six': '成本：6美元',
+            mm: '（毫米）',
+            cm: '厘米',
+            kg: '（ ）',
+            '(mm)': '（毫米）',
+        };
+        const {textHandler} = setupHandlers({
+            getTranslationService: () => 'google',
+            supportsNativeBatch: () => true,
+            translateTexts: vi.fn(async (req: {origin: string | string[]}) => (
+                Array.isArray(req.origin) ? req.origin.map(item => map[item] ?? item) : (map[req.origin] ?? req.origin)
+            )),
+        });
+        const ordered = await textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: Object.keys(map),
+        }) as {translations: string[]};
+        expect(ordered.translations).toEqual([
+            '耗材更换次数：350次 成本：6.20',
+            '成本：6.20美元',
+            '成本：6美元',
+            '毫米',
+            '厘米',
+            '（ ）',
+            '（毫米）',
+        ]);
+
+        // 非有序批译路径（microsoft）同样执行清理
+        const ms = setupHandlers({
+            getTranslationService: () => 'microsoft',
+            supportsNativeBatch: () => true,
+            translateTexts: vi.fn(async (req: {origin: string | string[]}) => (
+                Array.isArray(req.origin) ? req.origin.map(item => map[item] ?? item) : (map[req.origin] ?? req.origin)
+            )),
+        });
+        const deduped = await ms.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Filament change times: 350 Cost: 6.20', 'mm'],
+        }) as {translations: string[]};
+        expect(deduped.translations).toEqual(['耗材更换次数：350次 成本：6.20', '毫米']);
+    });
+
+    it('在 3D 打印界面保留纯 PLA 耗材标识不译为解放军，并在弹窗语境修正 Auto/Custom/OK 及喷嘴误译（含繁中、无 Cancel 边界与术语优先）', async () => {
+        const badMap = new Map<string, string>([
+            ['Filament grouping', '耗材分组'],
+            ['Auto', '汽车'],
+            ['Custom', '风俗'],
+            ['OK', '好的'],
+            ['Cancel', '取消'],
+            ['Left Nozzle', '离开喷嘴'],
+            ['Right Nozzle', '正确的喷嘴'],
+        ]);
+        const makeDialogHandler = (to: string, extra: Partial<ImageTranslationBackgroundDependencies> = {}) => setupHandlers({
+            getTranslationService: () => 'google',
+            supportsNativeBatch: () => true,
+            getGlossaryConfig: () => ({glossaryEnabled: false, glossaryLibraries: [], from: 'en', to}),
+            translateTexts: vi.fn(async (req: {origin: string | string[]}) => (
+                Array.isArray(req.origin) ? req.origin.map(item => badMap.get(item) ?? `译:${item}`) : (badMap.get(req.origin) ?? `译:${req.origin}`)
+            )),
+            ...extra,
+        });
+
+        // 简体中文：保留 PLA/PLA PLA，修正 Auto/Custom/OK 及 Left/Right Nozzle 误译，同时原型键（Constructor/toString）不崩溃
+        const zhHans = makeDialogHandler('zh-Hans');
+        const dialogTexts = [
+            'Filament grouping', 'PLA PLA PLA PLA', 'PLA PLA', 'Auto', 'Custom', 'OK', 'Cancel',
+            'Left Nozzle', 'Right Nozzle', 'Constructor', 'toString',
+        ];
+        const hansRes = await zhHans.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: dialogTexts,
+            imageLabelSlots: [0, 3, 4, 5, 6, 7, 8],
+        }) as {translations: string[]};
+        expect(zhHans.translateTexts.mock.calls[0]![0].origin).toEqual([
+            'Filament grouping', 'Auto', 'Custom', 'OK', 'Cancel', 'Left Nozzle', 'Right Nozzle', 'Constructor', 'toString',
+        ]);
+        expect(hansRes.translations).toEqual([
+            '耗材分组', 'PLA PLA PLA PLA', 'PLA PLA', '自动', '自定义', '确定', '取消',
+            '左侧喷嘴', '右侧喷嘴', '译:Constructor', '译:toString',
+        ]);
+
+        // 繁体中文（无 imageLabelSlots，仅靠 >=2 个弹窗控件触发 hasUiDialog，且非弹窗孤立喷嘴标签同样修正）
+        const zhHant = makeDialogHandler('zh-Hant');
+        const hantRes = await zhHant.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Auto', 'Custom', 'OK', 'Cancel', 'Left Nozzle', 'Right Nozzle'],
+        }) as {translations: string[]};
+        expect(hantRes.translations).toEqual(['自動', '自訂', '確定', '取消', '左側噴嘴', '右側噴嘴']);
+
+        const isolatedNozzle = makeDialogHandler('zh-Hans');
+        const nozzleRes = await isolatedNozzle.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Left Nozzle', 'Right Nozzle'],
+        }) as {translations: string[]};
+        expect(nozzleRes.translations).toEqual(['左侧喷嘴', '右侧喷嘴']);
+
+        // 无 Cancel 按钮时，OK -> 好的 不被改写；孤立单个 Auto（非弹窗）不被改写；非中文目标不被改写
+        const noCancel = makeDialogHandler('zh-Hans');
+        const noCancelRes = await noCancel.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Auto', 'OK'],
+        }) as {translations: string[]};
+        expect(noCancelRes.translations).toEqual(['自动', '好的']);
+
+        const singleAuto = makeDialogHandler('zh-Hans');
+        const singleRes = await singleAuto.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Auto'],
+        }) as {translations: string[]};
+        expect(singleRes.translations).toEqual(['汽车']);
+
+        const toJa = makeDialogHandler('ja');
+        const jaRes = await toJa.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Auto', 'Custom', 'OK', 'Cancel'],
+        }) as {translations: string[]};
+        expect(jaRes.translations).toEqual(['汽车', '风俗', '好的', '取消']);
+
+        // 用户术语表显式命中时，始终以用户术语为准（不被 UI 误译修正覆盖）
+        const withGlossary = makeDialogHandler('zh-Hans', {
+            getGlossaryConfig: () => ({
+                glossaryEnabled: true,
+                glossaryLibraries: [{
+                    id: 'lib-1',
+                    name: 'Custom Terms',
+                    enabled: true,
+                    sourceLanguage: 'en',
+                    targetLanguage: 'zh-Hans',
+                    domains: [],
+                    entries: [{id: 'e1', source: 'Auto', target: '汽车', enabled: true, caseSensitive: false}],
+                    createdAt: 0,
+                    updatedAt: 0,
+                }],
+                from: 'en',
+                to: 'zh-Hans',
+            }),
+        });
+        const glossaryRes = await withGlossary.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Auto', 'Cancel'],
+        }) as {translations: string[]};
+        expect(glossaryRes.translations).toEqual(['汽车', '取消']);
     });
 });
 
@@ -579,6 +825,7 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
     let microsoftMock: ReturnType<typeof vi.fn>;
     let googleMock: ReturnType<typeof vi.fn>;
     let googleOwnerMock: ReturnType<typeof vi.fn>;
+    let googleTextsMock: ReturnType<typeof vi.fn>;
     let officialMock: ReturnType<typeof vi.fn>;
     let freeTranslation: typeof import('@/src/providers/translation/free-translation').default;
     let attachSnapshot: typeof import('@/src/services/translation/requestSnapshot').attachTranslationProviderConfig;
@@ -592,6 +839,7 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
         microsoftMock = vi.fn();
         googleMock = vi.fn();
         googleOwnerMock = vi.fn();
+        googleTextsMock = vi.fn();
         officialMock = vi.fn();
         mockConfig = {
             service: 'freeTranslation',
@@ -610,7 +858,11 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
             freeTranslationStrategyStorage: {load: async () => null, save: async () => undefined},
         }));
         vi.doMock('@/src/providers/translation/microsoft', () => ({translateMicrosoftTexts: microsoftMock}));
-        vi.doMock('@/src/providers/translation/google', () => ({translateGoogleText: googleMock, translateGoogleOwnerTexts: googleOwnerMock}));
+        vi.doMock('@/src/providers/translation/google', () => ({
+            translateGoogleText: googleMock,
+            translateGoogleOwnerTexts: googleOwnerMock,
+            translateGoogleTexts: googleTextsMock,
+        }));
         vi.doMock('@/src/providers/translation/free-official-web', () => ({translateOfficialFreeWebProvider: officialMock}));
         ({default: freeTranslation} = await import('@/src/providers/translation/free-translation'));
         ({
@@ -628,13 +880,14 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
         vi.doUnmock('@/src/providers/translation/free-official-web');
     });
 
-    function createImageFreeRequest(origin: string[], extra: Record<string, unknown> = {}) {
+    function createImageFreeRequest(origin: string[], extra: Record<string, unknown> = {}, labelSlots?: readonly number[]) {
         const snapshot = createSnapshot(providerConfigFixture({...mockConfig, ...extra}));
-        const message = markImageBatch({origin, sourceLanguage: 'en', targetLanguage: 'zh-Hans', ...extra});
+        const message = markImageBatch({origin, sourceLanguage: 'en', targetLanguage: 'zh-Hans', ...extra}, labelSlots);
         return attachSnapshot(message, snapshot);
     }
 
     it('原生免费线路以有界块在单一服务上完成全部图片标签，不跨服务混译', async () => {
+        mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree'];
         microsoftMock.mockImplementation(async (texts: string[]) => texts.map(text => `微软:${text}`));
         const labels = Array.from({length: 10}, (_, index) => `Plate setting ${index + 1}`);
         const result = await freeTranslation(createImageFreeRequest(labels));
@@ -1097,6 +1350,159 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
         expect(microsoftMock).toHaveBeenCalledOnce();
         expect(googleOwnerMock).toHaveBeenCalledTimes(2);
     });
+
+    it('freeTranslation 路由到 google 时向 translateGoogleTexts 透传 imageLabelSlots（含空白槽重映射、32 槽合批、缓存切片恢复、无标签分块回退与二层兜底）', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-05T03:00:00Z'));
+        mockConfig.freeTranslationMode = 'sequential';
+        mockConfig.freeTranslationOrder = ['google'];
+        googleTextsMock.mockImplementation(async (texts: string[]) => texts.map(text => `谷语境:${text}`));
+        googleOwnerMock.mockImplementation(async (texts: string[]) => texts.map(text => `谷普:${text}`));
+
+        // 13 项弹窗 + 1 个空白槽：保持在 1 次 32 槽 Google 请求内并重映射槽位
+        const dialog = [
+            'Plate Settings', '   ', 'Plate type', 'Same as Global Plate Type', 'Print sequence',
+            'Same as Global Print Sequence', 'Spiral vase', 'Same as Global',
+            'First layer filament sequence', 'Auto', 'Other layer filament sequence', 'Auto', 'OK', 'Cancel',
+        ];
+        const slots = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+        const p1 = freeTranslation(createImageFreeRequest(dialog, {}, slots));
+        await vi.advanceTimersByTimeAsync(500);
+        const res = await p1 as string[];
+        expect(res[1]).toBe('   ');
+        expect(res.filter((_, index) => index !== 1)).toEqual(dialog.filter(t => t.trim()).map(t => `谷语境:${t}`));
+        expect(googleTextsMock).toHaveBeenCalledOnce();
+        expect(googleTextsMock.mock.calls[0]![7]).toEqual(Array.from({length: 13}, (_, index) => index));
+        expect(googleOwnerMock).not.toHaveBeenCalled();
+
+        // 超过 32 项且后段无标签槽时：前 32 项一次走 translateGoogleTexts，后段无标签走 translateGoogleOwnerTexts
+        googleTextsMock.mockClear();
+        googleOwnerMock.mockClear();
+        vi.advanceTimersByTime(1_000);
+        const mixed = [
+            ...Array.from({length: 32}, (_, index) => `Label ${index + 1}`),
+            'Plain tail sentence one.',
+            'Plain tail sentence two.',
+        ];
+        const mixedSlots = [0, 1, 2];
+        const p2 = freeTranslation(createImageFreeRequest(mixed, {}, mixedSlots));
+        await vi.advanceTimersByTimeAsync(1_000);
+        const mixedRes = await p2;
+        expect(mixedRes.slice(0, 32)).toEqual(mixed.slice(0, 32).map(t => `谷语境:${t}`));
+        expect(mixedRes.slice(32)).toEqual(mixed.slice(32).map(t => `谷普:${t}`));
+        expect(googleTextsMock).toHaveBeenCalledOnce();
+        expect(googleTextsMock.mock.calls[0]![7]).toEqual([0, 1, 2]);
+        expect(googleOwnerMock).toHaveBeenCalledOnce();
+
+        // 仅空白槽落在标签位时（sourceLabelSlots 为空）回退普通 translateGoogleOwnerTexts
+        googleTextsMock.mockClear();
+        googleOwnerMock.mockClear();
+        vi.advanceTimersByTime(1_000);
+        const pBlankLabel = freeTranslation(createImageFreeRequest(['   ', 'Alpha', 'Beta'], {}, [0]));
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(pBlankLabel).resolves.toEqual(['   ', '谷普:Alpha', '谷普:Beta']);
+        expect(googleTextsMock).not.toHaveBeenCalled();
+        expect(googleOwnerMock).toHaveBeenCalledOnce();
+
+        // 默认 balanced 模式下缓存部分命中导致 imageLabelSlots 失效（未附带槽位）时，从连续短标签保守恢复并优先路由 google
+        vi.advanceTimersByTime(5_000);
+        mockConfig.freeTranslationMode = 'balanced';
+        mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree', 'google'];
+        microsoftMock.mockReset().mockImplementation(async (texts: string[]) => texts.map(t => `微:${t}`));
+        googleTextsMock.mockReset().mockImplementation(async (texts: string[]) => texts.map(t => `谷恢复:${t}`));
+        const partialCacheSlice = [
+            'Filam ent grouping',
+            'Custom',
+            'We will slice according to this grouping method:',
+            'Left Nozzle',
+            'Right Nozzle',
+            'Tips: You can drag the filaments to reassign them to different nozzles.',
+        ];
+        const pInferred = freeTranslation(createImageFreeRequest(partialCacheSlice));
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(pInferred).resolves.toEqual(partialCacheSlice.map(t => `谷恢复:${t}`));
+        expect(googleTextsMock).toHaveBeenCalledOnce();
+        expect(googleTextsMock.mock.calls[0]![7]).toEqual([0, 1, 3, 4]);
+        expect(microsoftMock).not.toHaveBeenCalled();
+
+        // balanced 模式下若无连续短界面标签（如纯完整句子），不强选 google，仍按原权重池路由 microsoft
+        vi.advanceTimersByTime(5_000);
+        googleTextsMock.mockClear();
+        microsoftMock.mockClear();
+        const plainSentences = ['First complete sentence.', 'Second complete sentence.'];
+        const pPlainBalanced = freeTranslation(createImageFreeRequest(plainSentences));
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(pPlainBalanced).resolves.toEqual(plainSentences.map(t => `微:${t}`));
+        expect(microsoftMock).toHaveBeenCalledOnce();
+        expect(googleTextsMock).not.toHaveBeenCalled();
+
+        // 默认 balanced 模式下带显式 imageLabelSlots 时优先路由 google（即使 microsoft 在列表前位且权重更高）
+        vi.advanceTimersByTime(5_000);
+        mockConfig.freeTranslationMode = 'balanced';
+        mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree', 'google'];
+        microsoftMock.mockReset().mockImplementation(async (texts: string[]) => texts.map(t => `微:${t}`));
+        googleTextsMock.mockReset().mockImplementation(async (texts: string[]) => texts.map(t => `谷优先:${t}`));
+        const pPrefer = freeTranslation(createImageFreeRequest(['Plate Settings', 'Plate type', 'Auto', 'Cancel'], {}, [0, 1, 2, 3]));
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(pPrefer).resolves.toEqual(['谷优先:Plate Settings', '谷优先:Plate type', '谷优先:Auto', '谷优先:Cancel']);
+        expect(googleTextsMock).toHaveBeenCalledOnce();
+        expect(microsoftMock).not.toHaveBeenCalled();
+
+        // google 协议异常触发本地 disabled 策略记忆后，后续带标签批次不再强选 google，直接回退到 microsoft
+        vi.advanceTimersByTime(5_000);
+        googleTextsMock.mockReset().mockResolvedValueOnce(['缺槽']);
+        const pFallback = freeTranslation(createImageFreeRequest(['Plate Settings', 'Auto'], {}, [0, 1]));
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(pFallback).resolves.toEqual(['微:Plate Settings', '微:Auto']);
+        expect(googleTextsMock).toHaveBeenCalledOnce();
+        expect(microsoftMock).toHaveBeenCalledOnce();
+
+        vi.advanceTimersByTime(5_000);
+        googleTextsMock.mockClear();
+        microsoftMock.mockClear();
+        const pDisabledGoogle = freeTranslation(createImageFreeRequest(['Plate Settings', 'Auto'], {}, [0, 1]));
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(pDisabledGoogle).resolves.toEqual(['微:Plate Settings', '微:Auto']);
+        expect(googleTextsMock).not.toHaveBeenCalled();
+        expect(microsoftMock).toHaveBeenCalledOnce();
+
+        // 重置策略后验证二层兜底路由到 google 时同样透传剩余槽位的 imageLabelSlots（含纯非标签兜底组）
+        const {resetFreeTranslationStrategy} = await import('@/src/providers/translation/free-translation');
+        await resetFreeTranslationStrategy();
+        vi.advanceTimersByTime(5_000);
+        mockConfig.freeTranslationMode = 'sequential';
+        mockConfig.freeTranslationOrder = ['microsoft', 'google'];
+        mockConfig.freeTranslationTimeoutMs = 2_000;
+        let msCall = 0;
+        microsoftMock.mockReset().mockImplementation(async (texts: string[]) => {
+            msCall += 1;
+            if (msCall === 1) return texts.map(t => `微:${t}`);
+            throw Object.assign(new Error('ms chunk 2 503'), {statusCode: 503});
+        });
+        let googleFailFirst = true;
+        googleTextsMock.mockReset().mockImplementation(async (texts: string[]) => {
+            if (googleFailFirst) {
+                googleFailFirst = false;
+                throw Object.assign(new Error('google tier1 503'), {statusCode: 503});
+            }
+            return texts.map(t => `谷二层:${t}`);
+        });
+        googleOwnerMock.mockReset().mockImplementation(async (texts: string[]) => texts.map(t => `谷无标:${t}`));
+
+        // 16 项：首层 google 503 -> 回退 microsoft 完成 0..7 并在 8..15 失败 -> 二层拆为 [8..11]（带标签走 google）和 [12..15]（无标签）
+        const sixteen = Array.from({length: 16}, (_, index) => `Row item ${index + 1}`);
+        const tier2Pending = freeTranslation(createImageFreeRequest(
+            sixteen,
+            {requestTimeoutMs: 40_000, freeTranslationCooldownMs: 1_000},
+            [0, 1, 8, 9, 10, 11],
+        ));
+        await vi.advanceTimersByTimeAsync(5_000);
+        const tier2Res = await tier2Pending;
+        expect(tier2Res.slice(0, 8)).toEqual(sixteen.slice(0, 8).map(t => `微:${t}`));
+        expect(tier2Res.slice(8, 12)).toEqual(sixteen.slice(8, 12).map(t => `谷二层:${t}`));
+        expect(tier2Res.slice(12)).toEqual(sixteen.slice(12).map(t => `谷无标:${t}`));
+        expect(googleTextsMock.mock.calls.at(-1)?.[7]).toEqual([0, 1, 2, 3]);
+    });
 });
 
 describe('5. Google 界面对话框短标签分组协议（labelContext + googleImageContext + handlers 重映射）', () => {
@@ -1108,19 +1514,65 @@ describe('5. Google 界面对话框短标签分组协议（labelContext + google
         index,
     });
 
-    it('labelContext 识别左对齐列、右对齐列、同行按钮条与双栏表单，并拒绝坏框或过远/重叠区域', () => {
-        // 双栏设置弹窗：标题 + 左列标签/右列值 + 底部按钮行
-        const dialog = [
-            region('Plate Settings', 20, 10, 160, 28, 0),
-            region('Plate type', 20, 50, 110, 66, 1),
-            region('Auto', 220, 50, 260, 66, 2),
-            region('Print sequence', 20, 90, 140, 106, 3),
-            region('By layer', 220, 90, 290, 106, 4),
-            region('Spiral vase', 20, 130, 120, 146, 5),
-            region('OK', 180, 180, 210, 196, 6),
-            region('Cancel', 230, 180, 290, 196, 7),
+    it('labelContext 识别宽双栏弹窗、弹窗标题、末尾冒号/序号/连字符、跨过滤数字单元格的同列标签，排除孤立单位与非法几何', () => {
+        // 真实 02_image-9.png 宽双栏 Plate Settings 弹窗（含标题左移、右列宽距、Row 5 Auto 在左列前、底部 OK/Cancel）
+        const plateDialog = [
+            region('Plate Settings', 10, 9, 127, 30, 0),
+            region('Plate type', 36, 86, 125, 108, 1),
+            region('Same as Global Plate Type', 480, 88, 720, 108, 2),
+            region('Print sequence', 37, 134, 162, 154, 3),
+            region('Same as Global Print Sequence', 480, 135, 758, 154, 4),
+            region('Spiral vase', 37, 181, 128, 201, 5),
+            region('Same as Global', 480, 182, 628, 200, 6),
+            region('First layer filament sequence', 38, 229, 276, 248, 7),
+            region('Auto', 478, 229, 545, 250, 8),
+            region('Auto', 477, 275, 546, 298, 9),
+            region('Other layer filament sequence', 37, 276, 288, 295, 10),
+            region('OK', 629, 334, 668, 358, 11),
+            region('Cancel', 702, 335, 764, 357, 12),
         ];
-        expect(getAlignedImageLabelSlots(dialog)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+        expect(getAlignedImageLabelSlots(plateDialog)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+
+        // 真实 15_image-2.png 对话框：标题 + Auto/Custom + 连字符模式卡
+        const groupingDialog = [
+            region('Filament grouping', 51, 261, 183, 277, 1),
+            region('Auto', 258, 325, 303, 346, 2),
+            region('Custom', 432, 326, 499, 344, 3),
+            region('Filament-Saving Mode', 146, 429, 365, 450, 4),
+            region('Convenience Mode', 450, 429, 612, 449, 5),
+        ];
+        expect(getAlignedImageLabelSlots(groupingDialog)).toEqual([0, 1, 2, 3, 4]);
+
+        // 真实 16_image-1.png 分段对话框：长冒号说明句（8 词）不混入标签组，避免 Google HTML 槽位越界回退
+        const segmentedModal = [
+            region('Filament grouping', 7, 8, 107, 24, 0),
+            region('Auto', 175, 61, 217, 79, 1),
+            region('Custom', 320, 61, 376, 77, 2),
+            region('We will slice according to this grouping method:', 16, 113, 350, 129, 3),
+            region('Left Nozzle', 51, 144, 121, 158, 4),
+            region('Right Nozzle', 303, 144, 382, 159, 5),
+            region('Tips: You can drag the filaments to reassign them to different nozzles.', 16, 247, 498, 262, 6),
+            region('OK', 442, 284, 468, 304, 7),
+            region('Cancel', 498, 285, 543, 302, 8),
+        ];
+        expect(getAlignedImageLabelSlots(segmentedModal)).toEqual([0, 1, 2, 4, 5, 7, 8]);
+
+        // 真实 04_image-10.png 表格：末尾冒号 + 序号标签 + 跨被保护数字单元格的同列索引（index 跳号）
+        const tableWithNumericGaps = [
+            region('Time Estimation', 459, 358, 588, 375, 46),
+            region('Prepare time:', 459, 384, 562, 401, 49),
+            region('Model printing time:', 458, 406, 610, 423, 51),
+            region('Total time:', 458, 427, 552, 444, 53),
+            region('Layer 2', 458, 450, 520, 467, 55),
+        ];
+        expect(getAlignedImageLabelSlots(tableWithNumericGaps)).toEqual([0, 1, 2, 3, 4]);
+
+        // 超宽双栏同行（gapX = 600，size = 18，33.3x <= 45x）
+        const wideTwoCol = [
+            region('Plate type', 20, 10, 110, 28, 0),
+            region('Same as Global Plate Type', 710, 10, 920, 28, 1),
+        ];
+        expect(getAlignedImageLabelSlots(wideTwoCol)).toEqual([0, 1]);
 
         // 右对齐堆叠列
         const rightAligned = [
@@ -1129,9 +1581,16 @@ describe('5. Google 界面对话框短标签分组协议（labelContext + google
         ];
         expect(getAlignedImageLabelSlots(rightAligned)).toEqual([0, 1]);
 
-        // 各类负样本：不连续 index、字高差异过大、垂直间隙过大/重叠、水平过远/重叠、非法框、含标点/数字、竖排
+        // 孤立度量单位 mm 不参与短标签语境分组，避免翻译为"（毫米）"
+        const unitRow = [
+            region('Top Z distance', 35, 502, 188, 525, 0),
+            region('mm', 496, 505, 548, 530, 1),
+        ];
+        expect(getAlignedImageLabelSlots(unitRow)).toEqual([]);
+
+        // 各类负样本：非递增 index、字高差异过大、垂直间隙过大/重叠、水平过远(>45x)/重叠、非法框、含句号/URL/代码、竖排、弹窗标题几何越界
         const negatives = [
-            [region('Plate type', 20, 10, 110, 26, 0), region('Auto', 20, 40, 110, 56, 2)],
+            [region('Plate type', 20, 10, 110, 26, 2), region('Auto', 20, 40, 110, 56, 2)],
             [region('Plate type', 20, 10, 110, 26, 0), region('Auto', 20, 40, 110, 80, 1)],
             [region('Plate type', 20, 10, 110, 26, 0), region('Auto', 20, 100, 110, 116, 1)],
             [region('Plate type', 20, 10, 110, 26, 0), region('Auto', 20, 20, 110, 36, 1)],
@@ -1142,10 +1601,25 @@ describe('5. Google 界面对话框短标签分组协议（labelContext + google
             [region('Plate type', 20, 10, 110, 26, 0), region('Auto', 20, 40, 110, 40, 1)],
             [region('Plate type', 20, 10, 110, 26, 0), region('Print sequence', 300, 42, 420, 58, 1)],
             [region('Plate type.', 20, 10, 110, 26, 0), region('Auto', 20, 40, 110, 56, 1)],
+            [region('https://example.com', 20, 10, 160, 26, 0), region('Auto', 20, 40, 110, 56, 1)],
+            [region('GPT-4', 20, 10, 90, 26, 0), region('Auto', 20, 40, 110, 56, 1)],
             [region('Plate type', 20, 10, 110, 26, 0, {vertical: true}), region('Auto', 20, 40, 110, 56, 1)],
         ];
         for (const rows of negatives) {
             expect(getAlignedImageLabelSlots(rows)).toEqual([]);
+        }
+
+        // 弹窗标题几何负样本：字高不兼容、标题在行下方(gapY<0)、过远(gapY>4x)、水平偏左(>16x)、水平偏右(>rowRight)
+        const badHeaders = [
+            [region('Title', 10, 10, 90, 60, 0), region('Auto', 200, 80, 240, 96, 1), region('Custom', 300, 80, 360, 96, 2)],
+            [region('Title', 10, 120, 90, 136, 0), region('Auto', 200, 80, 240, 96, 1), region('Custom', 300, 80, 360, 96, 2)],
+            [region('Title', 10, 10, 90, 26, 0), region('Auto', 200, 120, 240, 136, 1), region('Custom', 300, 120, 360, 136, 2)],
+            [region('Title', 10, 10, 90, 26, 0), region('Auto', 300, 50, 340, 66, 1), region('Custom', 400, 50, 460, 66, 2)],
+            [region('Title', 500, 10, 580, 26, 0), region('Auto', 200, 50, 240, 66, 1), region('Custom', 300, 50, 360, 66, 2)],
+        ];
+        for (const rows of badHeaders) {
+            // 仅后两项同行配对 [1, 2]，标题 0 不被误并入
+            expect(getAlignedImageLabelSlots(rows)).toEqual([1, 2]);
         }
     });
 
@@ -1173,13 +1647,13 @@ describe('5. Google 界面对话框短标签分组协议（labelContext + google
         expect(overPlan.labelSlots.size).toBe(0);
         expect(overPlan.documents).toEqual([`<pre>${slot(0, oversized[0])}</pre>`, `<pre>${slot(1, oversized[1])}</pre>`]);
 
-        const mixed = ['Intro.', 'Plate type', 'Auto', 'Note:', 'Cancel'];
+        const mixed = ['Intro.', 'Plate type', 'Auto', 'Step (1)', 'Cancel'];
         const mixedPlan = createGoogleImageContext(mixed, escape, [1, 2, 3, 4]);
         expect([...mixedPlan.labelSlots]).toEqual([1, 2]);
         expect(mixedPlan.documents).toEqual([
             `<p>${slot(0, 'Intro.')}</p>`,
             `<p>${slot(1, 'Plate type.')} ${slot(2, 'Auto.')}</p>`,
-            `<pre>${slot(3, 'Note:')}</pre>`,
+            `<pre>${slot(3, 'Step (1)')}</pre>`,
             `<pre>${slot(4, 'Cancel')}</pre>`,
         ]);
 
@@ -1210,10 +1684,11 @@ describe('5. Google 界面对话框短标签分组协议（labelContext + google
         expect([...heavyPlan.labelSlots]).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     });
 
-    it('handlers 为 Google 正确重映射弹窗相邻标签槽位（含首尾项和过滤后偏移）', async () => {
+    it('handlers 为 Google 正确重映射弹窗相邻标签槽位（跳过纯数字单元格不断组，跳过目标语段落仍断组）', async () => {
         const {textHandler, translateTexts} = setupHandlers({
             getTranslationService: () => 'google',
             supportsNativeBatch: () => true,
+            getGlossaryConfig: () => ({glossaryEnabled: false, glossaryLibraries: [], from: 'en', to: 'zh-Hans'}),
         });
         await textHandler.handle({
             type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
@@ -1222,7 +1697,18 @@ describe('5. Google 界面对话框短标签分组协议（labelContext + google
         });
         const request = translateTexts.mock.calls[0]![0];
         expect(request.origin).toEqual(['Plate Settings', 'Plate type', 'Auto', 'Cancel']);
-        // 原始 1,2,3 连续保留为 [0,1,2]；原始 5 因前一项 4 被过滤而不构成相邻标签组
-        expect(getImageLabelSlots(request)).toEqual([0, 1, 2]);
+        // 原始 4 为非可译纯数字/百分比 '22%'，原始 5（Cancel）仍与 3（Auto）连续成组
+        expect(getImageLabelSlots(request)).toEqual([0, 1, 2, 3]);
+
+        // 若中间跳过的是目标语正文（可译文本），不得跨越它桥接孤立尾标签
+        translateTexts.mockClear();
+        await textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Plate Settings', 'Plate type', '中文说明段落', 'Cancel'],
+            imageLabelSlots: [0, 1, 3],
+        });
+        const splitRequest = translateTexts.mock.calls[0]![0];
+        expect(splitRequest.origin).toEqual(['Plate Settings', 'Plate type', 'Cancel']);
+        expect(getImageLabelSlots(splitRequest)).toEqual([0, 1]);
     });
 });

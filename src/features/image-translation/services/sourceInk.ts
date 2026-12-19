@@ -123,18 +123,21 @@ function observeCompactWidgetInk(pixels:Uint8ClampedArray,width:number,height:nu
         const p=(y*width+x)*4;
         return pixels[p+3]===255&&Math.abs(pixels[p]-bgR)<=tol&&Math.abs(pixels[p+1]-bgG)<=tol&&Math.abs(pixels[p+2]-bgB)<=tol;
     };
-    const isRounded=!matchesBg(roiLeft,roiTop,8)&&!matchesBg(roiRight-1,roiTop,8)
-        &&!matchesBg(roiLeft,roiBottom-1,8)&&!matchesBg(roiRight-1,roiBottom-1,8);
+    const leftRounded=!matchesBg(roiLeft,roiTop,8)&&!matchesBg(roiLeft,roiBottom-1,8);
+    const rightRounded=!matchesBg(roiRight-1,roiTop,8)&&!matchesBg(roiRight-1,roiBottom-1,8);
+    const isRounded=leftRounded||rightRounded;
     const bgTol=isRounded?8:2;
     const capInset=rh>>1,midInset=Math.floor(rh*.4);
-    const perimX0=isRounded?Math.max(sx0,roiLeft+capInset):roiLeft;
-    const perimX1=isRounded?Math.min(sx1,roiRight-capInset):roiRight;
-    const perimY0=isRounded?roiTop+midInset:roiTop+1,perimY1=isRounded?roiBottom-midInset:roiBottom-1;
+    const perimX0=leftRounded?Math.max(sx0,roiLeft+capInset):roiLeft;
+    const perimX1=rightRounded?Math.min(sx1,roiRight-capInset):roiRight;
+    const leftY0=leftRounded?roiTop+midInset:roiTop+1,leftY1=leftRounded?roiBottom-midInset:roiBottom-1;
+    const rightY0=rightRounded?roiTop+midInset:roiTop+1,rightY1=rightRounded?roiBottom-midInset:roiBottom-1;
     for(let x=perimX0;x<perimX1;x++)if(!matchesBg(x,roiTop,bgTol)||!matchesBg(x,roiBottom-1,bgTol))return;
-    for(let y=perimY0;y<perimY1;y++)if(!matchesBg(roiLeft,y,bgTol)||!matchesBg(roiRight-1,y,bgTol))return;
+    for(let y=leftY0;y<leftY1;y++)if(!matchesBg(roiLeft,y,bgTol))return;
+    for(let y=rightY0;y<rightY1;y++)if(!matchesBg(roiRight-1,y,bgTol))return;
     const inkX0=Math.max(roiLeft+1,sx0-2),inkY0=Math.max(roiTop+1,sy0-2);
     const inkX1=Math.min(roiRight-1,sx1+2),inkY1=Math.min(roiBottom-1,sy1+2);
-    const scanX0=isRounded?Math.max(inkX0,perimX0):roiLeft+1,scanX1=isRounded?Math.min(inkX1,perimX1):roiRight-1;
+    const scanX0=leftRounded?Math.max(inkX0,perimX0):roiLeft+1,scanX1=rightRounded?Math.min(inkX1,perimX1):roiRight-1;
     const scanY0=isRounded?inkY0:roiTop+1,scanY1=isRounded?inkY1:roiBottom-1;
     const colors=new Map<number,number>(),inkPixels=new Uint32Array(rw*rh);let inkCount=0;
     for(let y=scanY0;y<scanY1;y++){

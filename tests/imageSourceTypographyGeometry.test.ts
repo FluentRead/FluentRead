@@ -73,6 +73,9 @@ describe('只读倾斜字形几何',()=>{
     it('同一个原框内的独立字组方向相反时，不强行给整行一个旋转角',()=>{
         const p=page(),a=word(p,180,80,-6),b=word(p,360,80,6),line=group([a,b]);delete line.sourceBoxes;
         expect(observe(p,[line]).size).toBe(0);
+        // 整行包络呈倾斜趋势但子字组方向互斥时，仍必须在子组交集检查处拒绝。
+        const p2=page(),c=word(p2,180,95,-8),d=word(p2,360,72,5),asym=group([c,d]);delete asym.sourceBoxes;
+        expect(observe(p2,[asym]).size).toBe(0);
     });
     it('元数据越界、竖排、注音、保护区域及不含文字的内容不会得到几何',()=>{
         const p=page(),line=word(p),bad=[undefined,{x0:10,y0:10,x1:10,y1:20},{x0:-1,y0:10,x1:100,y1:30},{x0:10,y0:NaN,x1:100,y1:30},{x0:10,y0:10,x1:641,y1:30},{x0:10,y0:10,x1:100,y1:361}];

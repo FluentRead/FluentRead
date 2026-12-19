@@ -1,5 +1,6 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {encodeImageCanvas,encodeReadingImageCanvas,readingImageEncodingBusy} from '@/src/features/image-translation/services/imageEncoding';
+import {checkImageCancellation,loadImage} from '@/src/features/image-translation/services/offscreenImageIo';
 
 const readers: Reader[] = [];
 class Reader {
@@ -101,5 +102,97 @@ describe('图片与 OCR 共用异步无损编码',()=>{
         const second=canvas(),r2=encodeImageCanvas(second.canvas,undefined,{timeoutMs:5000,message:'t',mimeType:'image/jpeg',quality:0.85});
         expect(second.toBlob).toHaveBeenCalledWith(expect.any(Function),'image/jpeg',0.85);
         second.encoded();readers.at(-1)!.complete('data:image/jpeg;base64,b');expect(await r2).toBe('data:image/jpeg;base64,b');
+        const third=canvas(),r3=encodeImageCanvas(third.canvas,undefined,{timeoutMs:5000,message:'t',mimeType:'image/webp',quality:0.9});
+        expect(third.toBlob).toHaveBeenCalledWith(expect.any(Function),'image/webp',0.9);
+        third.encoded();readers.at(-1)!.complete('data:image/webp;base64,c');expect(await r3).toBe('data:image/webp;base64,c');
+    });
+    it('支持 OffscreenCanvas.convertToBlob 快路径、质量参数、拒绝与取消释放物理槽',async()=>{
+        let resolveBlob!: (blob: Blob) => void;
+        let rejectBlob!: (reason: unknown) => void;
+        const makeOffscreen = () => {
+            const convertToBlob = vi.fn(() => new Promise<Blob>((resolve, reject) => {
+                resolveBlob = resolve;
+                rejectBlob = reject;
+            }));
+            return {canvas: {convertToBlob} as unknown as OffscreenCanvas, convertToBlob};
+        };
+
+        const png = makeOffscreen();
+        const rPng = encodeImageCanvas(png.canvas);
+        expect(png.convertToBlob).toHaveBeenCalledWith({type: 'image/png'});
+        resolveBlob(new Blob(['png']));
+        await Promise.resolve();
+        readers.at(-1)!.complete('data:image/png;base64,offscreen');
+        expect(await rPng).toBe('data:image/png;base64,offscreen');
+
+        const webp = makeOffscreen();
+        const rWebp = encodeImageCanvas(webp.canvas, undefined, {timeoutMs: 5000, message: 't', mimeType: 'image/webp', quality: 0.88});
+        expect(webp.convertToBlob).toHaveBeenCalledWith({type: 'image/webp', quality: 0.88});
+        resolveBlob(new Blob(['webp']));
+        await Promise.resolve();
+        readers.at(-1)!.complete('data:image/webp;base64,offscreen');
+        expect(await rWebp).toBe('data:image/webp;base64,offscreen');
+
+        const errCase = makeOffscreen();
+        const physical1 = vi.fn();
+        const rErr = encodeImageCanvas(errCase.canvas, undefined, {timeoutMs: 5000, message: 't', onPhysicalSettled: physical1});
+        rejectBlob(new Error('convert failed'));
+        await expect(rErr).rejects.toThrow('convert failed');
+        expect(physical1).toHaveBeenCalledOnce();
+
+        const strErrCase = makeOffscreen();
+        const physical2 = vi.fn();
+        const rStrErr = encodeImageCanvas(strErrCase.canvas, undefined, {timeoutMs: 5000, message: 't', onPhysicalSettled: physical2});
+        rejectBlob('non-error failure');
+        await expect(rStrErr).rejects.toThrow('non-error failure');
+        expect(physical2).toHaveBeenCalledOnce();
+
+        const reading = makeOffscreen();
+        const ctrl = new AbortController();
+        const rRead = encodeReadingImageCanvas(reading.canvas, ctrl.signal);
+        const stopped = expect(rRead).rejects.toMatchObject({name: 'AbortError'});
+        ctrl.abort();
+        await stopped;
+        expect(readingImageEncodingBusy()).toBe(true);
+        resolveBlob(new Blob(['late']));
+        await Promise.resolve();
+        expect(readingImageEncodingBusy()).toBe(false);
+    });
+});
+
+describe('offscreenImageIo 取消让出与异步解码', () => {
+    it('checkImageCancellation 支持无信号让出、预取消及等待期间立即取消并清理计时器', async () => {
+        vi.useRealTimers();
+        await expect(checkImageCancellation()).resolves.toBeUndefined();
+        const aborted = new AbortController();
+        aborted.abort();
+        await expect(checkImageCancellation(aborted.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        const mid = new AbortController();
+        const pending = checkImageCancellation(mid.signal);
+        mid.abort();
+        await expect(pending).rejects.toMatchObject({name: 'AbortError'});
+    });
+
+    it('loadImage 启用异步解码避免阻塞 Offscreen 主线程', async () => {
+        vi.useRealTimers();
+        const created: Array<{decoding?: string; src: string; naturalWidth: number; naturalHeight: number; onload: (() => void) | null; onerror: (() => void) | null}> = [];
+        vi.stubGlobal('Image', class {
+            decoding?: string;
+            naturalWidth = 64;
+            naturalHeight = 32;
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            #src = '';
+            constructor() { created.push(this); }
+            get src() { return this.#src; }
+            set src(value: string) {
+                this.#src = value;
+                if (value) queueMicrotask(() => this.onload?.());
+            }
+        });
+        const img = await loadImage('data:image/png;base64,AA==');
+        expect(img).toBe(created[0]);
+        expect(created[0].decoding).toBe('async');
     });
 });

@@ -78,6 +78,38 @@ export function clampBoxAwayFromProtected(box: OcrLine['bbox'], raw: OcrLine['bb
     return {x0, y0, x1, y1};
 }
 
+/** 仅收紧 imageDrawBounds 附加的上下留白，避免单行输入控件或表行向 1px 水平边框或分隔线溢出。 */
+export function clampDrawBoundsToHorizontalBorders(
+    bounds: OcrLine['bbox'],
+    rawBox: OcrLine['bbox'],
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    background: readonly [number, number, number, number],
+): OcrLine['bbox'] {
+    if (background[3] !== 255 || pixels.length < width * height * 4) return bounds;
+    const x0 = Math.max(0, Math.floor(rawBox.x0)), x1 = Math.min(width, Math.ceil(rawBox.x1));
+    const span = x1 - x0;
+    if (span < 6) return bounds;
+    const [bgR, bgG, bgB] = background;
+    const isBorderRow = (y: number) => {
+        let diff = 0;
+        for (let x = x0; x < x1; x++) {
+            const o = (y * width + x) * 4;
+            if (Math.max(Math.abs(pixels[o] - bgR), Math.abs(pixels[o + 1] - bgG), Math.abs(pixels[o + 2] - bgB)) >= 24) diff++;
+        }
+        return diff >= span * 0.5;
+    };
+    let y0 = bounds.y0, y1 = bounds.y1;
+    for (let y = Math.min(height - 1, Math.floor(rawBox.y0) - 1); y >= Math.max(0, Math.floor(bounds.y0)); y--) {
+        if (isBorderRow(y)) { y0 = Math.min(rawBox.y0, y + 1); break; }
+    }
+    for (let y = Math.max(0, Math.ceil(rawBox.y1)); y <= Math.min(height - 1, Math.ceil(bounds.y1) - 1); y++) {
+        if (isBorderRow(y)) { y1 = Math.max(rawBox.y1, y); break; }
+    }
+    return y0 === bounds.y0 && y1 === bounds.y1 ? bounds : {...bounds, y0, y1};
+}
+
 /** 透明度证明覆盖修补的一像素采样上下文及绘字足迹；不扩张实际擦除或绘字范围。 */
 export function imageAlphaSamplingAndWriteBoxes(
     line: ImageTextRegion,

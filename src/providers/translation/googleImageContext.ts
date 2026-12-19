@@ -6,7 +6,36 @@
  */
 
 const MAX_UI_LABEL_GROUP_SLOTS = 8;
-const PLAIN_LABEL_PATTERN = /^[\p{L} ]+$/u;
+const MAX_INFERRED_UI_LABEL_LENGTH = 44;
+const MAX_INFERRED_COLON_LABEL_WORDS = 4;
+const PLAIN_LABEL_PATTERN = /^\p{L}+(?:-\p{L}+)*(?: (?:\p{L}+(?:-\p{L}+)*|\d{1,4}))*[:：]?$/u;
+const TRAILING_COLON_PATTERN = /[:：]$/u;
+const BARE_MEASUREMENT_UNIT_PATTERN = /^(?:mm|cm|km|um|nm|mg|kg|ml|ms|us|ns|px|pt|em|rem|dp|sp|hz|khz|mhz|ghz|db|kb|mb|gb|tb|fps|rpm)$/iu;
+
+function isInferredUiLabel(text: string): boolean {
+    if (text.length > MAX_INFERRED_UI_LABEL_LENGTH
+        || BARE_MEASUREMENT_UNIT_PATTERN.test(text)
+        || !PLAIN_LABEL_PATTERN.test(text)) return false;
+    return !TRAILING_COLON_PATTERN.test(text) || text.split(' ').length <= MAX_INFERRED_COLON_LABEL_WORDS;
+}
+
+/** 当上游缓存切片导致原图坐标标签槽失效时，从连续短界面标签运行段中保守恢复可共享语境的槽位。 */
+export function inferGoogleImageLabelSlots(texts: readonly string[]): number[] {
+    const slots: number[] = [];
+    let index = 0;
+    while (index < texts.length) {
+        if (!isInferredUiLabel(texts[index]!)) {
+            index += 1;
+            continue;
+        }
+        const start = index;
+        while (index < texts.length && isInferredUiLabel(texts[index]!)) index += 1;
+        if (index - start >= 2) {
+            for (let slotIndex = start; slotIndex < index; slotIndex += 1) slots.push(slotIndex);
+        }
+    }
+    return slots;
+}
 
 function boundary(text: string): number {
     const end = text.trimEnd().replace(/["'”’»）)\]】」』]+$/u, '').match(/[.!?。！？؟۔…।॥,，、:：;；]+$/u)?.[0];
@@ -51,7 +80,10 @@ export function createGoogleImageContext(
             }
             if (group.length >= 2) {
                 flush();
-                documents.push(`<p>${group.map(slotIndex => render(slotIndex, texts[slotIndex] + '.')).join(' ')}</p>`);
+                documents.push(`<p>${group.map(slotIndex => render(
+                    slotIndex,
+                    TRAILING_COLON_PATTERN.test(texts[slotIndex]) ? texts[slotIndex] : `${texts[slotIndex]}.`,
+                )).join(' ')}</p>`);
                 for (const slotIndex of group) labelSlots.add(slotIndex);
                 index += group.length - 1;
                 continue;
@@ -59,7 +91,7 @@ export function createGoogleImageContext(
         }
         if (allowed.has(index + 1) && index + 2 < texts.length) {
             const label = texts[index + 1], after = texts[index + 2];
-            if (boundary(text) > 0 && PLAIN_LABEL_PATTERN.test(label) && boundary(after) > 0
+            if (boundary(text) > 0 && boundary(label) === 0 && PLAIN_LABEL_PATTERN.test(label) && boundary(after) > 0
                 && text.length + label.length + after.length + 1 <= 1200 && !/[\r\n]/u.test(text + label + after)) {
                 flush();
                 const chosen = [render(index, text), render(index + 1, label + '.'), render(index + 2, after)];

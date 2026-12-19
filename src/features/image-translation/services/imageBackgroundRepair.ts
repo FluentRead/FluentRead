@@ -35,6 +35,7 @@ const MIN_INK_DIFF = 24;
 const MIN_INK_PIXELS = 4;
 const SWEEP_INK_DIFF = 18;
 const DEFAULT_PAGE_BUDGET = 2_097_152;
+const LINE_SHIFTS = [0, -1, 1] as const;
 
 function maxChannelDiff(
     pixels: Uint8ClampedArray,
@@ -74,6 +75,10 @@ function insideAnyBox(x: number, y: number, boxes: readonly OcrLine['bbox'][] | 
 export function mergeDominantColorBuckets(
     buckets: ReadonlyMap<number, readonly [number, number, number, number]>,
 ): [number, number, number, number] {
+    if (buckets.size === 1) {
+        const only = buckets.values().next().value!;
+        return [Math.round(only[0] / only[3]), Math.round(only[1] / only[3]), Math.round(only[2] / only[3]), only[3]];
+    }
     let bestR = 0, bestG = 0, bestB = 0, bestCount = 0;
     for (const [key, center] of buckets) {
         const rb = key >>> 8, gb = (key >>> 4) & 15, bb = key & 15;
@@ -101,13 +106,27 @@ export function mergeDominantColorBuckets(
 /** 采样 12 位量化色桶并做 3×3×3 邻桶归并，寻找近纯色簇的主导背景色初值。 */
 function findDominantColor(
     pixels: Uint8ClampedArray,
-    coords: readonly number[],
+    coords: ArrayLike<number>,
 ): [number, number, number] {
-    const buckets = new Map<number, [number, number, number, number]>();
+    const firstO = coords[0] * 4;
+    const firstKey = ((pixels[firstO] & 0xf0) << 4) | (pixels[firstO + 1] & 0xf0) | (pixels[firstO + 2] >>> 4);
+    let singleR = 0, singleG = 0, singleB = 0;
+    let buckets: Map<number, [number, number, number, number]> | undefined;
     for (let i = 0; i < coords.length; i++) {
         const o = coords[i] * 4;
         const r = pixels[o], g = pixels[o + 1], b = pixels[o + 2];
         const key = ((r & 0xf0) << 4) | (g & 0xf0) | (b >>> 4);
+        if (!buckets) {
+            if (key === firstKey) {
+                singleR += r;
+                singleG += g;
+                singleB += b;
+                continue;
+            }
+            buckets = new Map<number, [number, number, number, number]>([
+                [firstKey, [singleR, singleG, singleB, i]],
+            ]);
+        }
         let entry = buckets.get(key);
         if (!entry) {
             entry = [0, 0, 0, 0];
@@ -118,8 +137,74 @@ function findDominantColor(
         entry[2] += b;
         entry[3] += 1;
     }
+    if (!buckets) {
+        return [Math.round(singleR / coords.length), Math.round(singleG / coords.length), Math.round(singleB / coords.length)];
+    }
     const [r, g, b] = mergeDominantColorBuckets(buckets);
     return [r, g, b];
+}
+
+/** 检测外扩核验环上是否有多条向外持续延伸的细线（如 3D 透视网格或线框纹理），避免近纯色重建把网格抹成纯色块。 */
+function hasPersistentLineCrossings(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    imageHeight: number,
+    r2Left: number,
+    r2Top: number,
+    r2Right: number,
+    r2Bottom: number,
+    bgR: number,
+    bgG: number,
+    bgB: number,
+): boolean {
+    const isLinePixel = (x: number, y: number): boolean => {
+        if (x < 0 || x >= imageWidth || y < 0 || y >= imageHeight) return false;
+        const o = (y * imageWidth + x) * 4;
+        return pixels[o + 3] === 255 && maxChannelDiff(pixels, o, bgR, bgG, bgB) >= MIN_INK_DIFF;
+    };
+    const continuesOutward = (sx: number, sy: number, nx: number, ny: number): boolean => {
+        let cx = sx, cy = sy;
+        for (let step = 0; step < 3; step++) {
+            const bx = cx + nx, by = cy + ny;
+            let matched = false;
+            for (const shift of LINE_SHIFTS) {
+                const px = bx + (ny !== 0 ? shift : 0);
+                const py = by + (nx !== 0 ? shift : 0);
+                if (isLinePixel(px, py)) {
+                    cx = px;
+                    cy = py;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) return false;
+        }
+        return true;
+    };
+    let crossings = 0;
+    const scanSide = (x0: number, y0: number, dx: number, dy: number, len: number, nx: number, ny: number): boolean => {
+        let inRun = false;
+        let runMatched = false;
+        for (let i = 0; i < len; i++) {
+            const x = x0 + dx * i, y = y0 + dy * i;
+            if (isLinePixel(x, y)) {
+                if (!inRun) { inRun = true; runMatched = false; }
+                if (!runMatched && continuesOutward(x, y, nx, ny)) {
+                    runMatched = true;
+                    if (++crossings >= 3) return true;
+                }
+            } else {
+                inRun = false;
+            }
+        }
+        return false;
+    };
+    const spanW = r2Right - r2Left + 1;
+    const spanH = r2Bottom - r2Top - 1;
+    return scanSide(r2Left, r2Top, 1, 0, spanW, 0, -1)
+        || scanSide(r2Left, r2Bottom, 1, 0, spanW, 0, 1)
+        || scanSide(r2Left, r2Top + 1, 0, 1, spanH, -1, 0)
+        || scanSide(r2Right, r2Top + 1, 0, 1, spanH, 1, 0);
 }
 
 /**
@@ -149,43 +234,89 @@ export function repairNearFlatImageCluster(
     const area = width * height;
     if (area > budget.remaining) return undefined;
 
-    // 1. 收集 1px 外周（与 mask===1 八邻接的 mask===0 像素）及内部合法性校验。
-    const ring1: number[] = [];
-    const ring1Side: number[] = []; // bitmask: 1=top, 2=bottom, 4=left, 8=right
+    // 1. 收集 1px 外周（与 mask===1 八邻接的 mask===0 像素）及内部合法性校验；单实心矩形走 O(w+h) 外周快路径。
+    let ring1: Int32Array | number[] = [];
+    let ring1Side: Uint8Array | number[] = []; // bitmask: 1=top, 2=bottom, 4=left, 8=right
     let maskedPixels = 0;
-    for (let y = 0; y < height; y++) {
-        const imgY = top + y;
-        for (let x = 0; x < width; x++) {
-            const mIdx = y * width + x;
-            const imgX = left + x;
-            const pIdx = imgY * imageWidth + imgX;
-            const o = pIdx * 4;
-            const m = mask[mIdx];
-            if (m === 1) {
-                if (pixels[o + 3] !== 255) return undefined;
-                maskedPixels++;
-                continue;
+    let usedSingleRectFastPath = false;
+    if (
+        rectangles.length === 1
+        && rectangles[0].left === left + 1 && rectangles[0].top === top + 1
+        && rectangles[0].right === left + width - 1 && rectangles[0].bottom === top + height - 1
+    ) {
+        let solid = true;
+        for (let y = 1; y < height - 1 && solid; y++) {
+            const mRow = y * width;
+            const pRow = (top + y) * imageWidth + left;
+            for (let x = 1; x < width - 1; x++) {
+                if (mask[mRow + x] !== 1) { solid = false; break; }
+                if (pixels[(pRow + x) * 4 + 3] !== 255) return undefined;
             }
-            if (m !== 0) return undefined;
-            // 判断是否与待修蒙版相邻。
-            let adjSide = 0;
-            if (y + 1 < height && mask[mIdx + width] === 1) adjSide |= 1;
-            if (y > 0 && mask[mIdx - width] === 1) adjSide |= 2;
-            if (x + 1 < width && mask[mIdx + 1] === 1) adjSide |= 4;
-            if (x > 0 && mask[mIdx - 1] === 1) adjSide |= 8;
-            let diagAdj = false;
-            if (!adjSide) {
-                if ((y > 0 && x > 0 && mask[mIdx - width - 1] === 1)
-                    || (y > 0 && x + 1 < width && mask[mIdx - width + 1] === 1)
-                    || (y + 1 < height && x > 0 && mask[mIdx + width - 1] === 1)
-                    || (y + 1 < height && x + 1 < width && mask[mIdx + width + 1] === 1)) {
-                    diagAdj = true;
+        }
+        if (solid) {
+            const perimLen = 2 * (width + height) - 4;
+            const fastRing = new Int32Array(perimLen);
+            const fastSide = new Uint8Array(perimLen);
+            let pos = 0;
+            let status = 0; // 0=ok, 1=fallback, 2=non-opaque abort
+            const pushPerim = (x: number, y: number, side: number): void => {
+                if (mask[y * width + x] !== 0) { status = 1; return; }
+                const pIdx = (top + y) * imageWidth + left + x;
+                if (pixels[pIdx * 4 + 3] !== 255) { status = 2; return; }
+                fastRing[pos] = pIdx;
+                fastSide[pos] = side;
+                pos++;
+            };
+            for (let x = 0; x < width && status === 0; x++) pushPerim(x, 0, x > 0 && x < width - 1 ? 1 : 0);
+            for (let y = 1; y < height - 1 && status === 0; y++) {
+                pushPerim(0, y, 4);
+                if (status === 0) pushPerim(width - 1, y, 8);
+            }
+            for (let x = 0; x < width && status === 0; x++) pushPerim(x, height - 1, x > 0 && x < width - 1 ? 2 : 0);
+            if (status === 2) return undefined;
+            if (status === 0) {
+                ring1 = fastRing;
+                ring1Side = fastSide;
+                maskedPixels = (width - 2) * (height - 2);
+                usedSingleRectFastPath = true;
+            }
+        }
+    }
+    if (!usedSingleRectFastPath) {
+        for (let y = 0; y < height; y++) {
+            const imgY = top + y;
+            for (let x = 0; x < width; x++) {
+                const mIdx = y * width + x;
+                const imgX = left + x;
+                const pIdx = imgY * imageWidth + imgX;
+                const o = pIdx * 4;
+                const m = mask[mIdx];
+                if (m === 1) {
+                    if (pixels[o + 3] !== 255) return undefined;
+                    maskedPixels++;
+                    continue;
                 }
+                if (m !== 0) return undefined;
+                // 判断是否与待修蒙版相邻。
+                let adjSide = 0;
+                if (y + 1 < height && mask[mIdx + width] === 1) adjSide |= 1;
+                if (y > 0 && mask[mIdx - width] === 1) adjSide |= 2;
+                if (x + 1 < width && mask[mIdx + 1] === 1) adjSide |= 4;
+                if (x > 0 && mask[mIdx - 1] === 1) adjSide |= 8;
+                let diagAdj = false;
+                if (!adjSide) {
+                    if ((y > 0 && x > 0 && mask[mIdx - width - 1] === 1)
+                        || (y > 0 && x + 1 < width && mask[mIdx - width + 1] === 1)
+                        || (y + 1 < height && x > 0 && mask[mIdx + width - 1] === 1)
+                        || (y + 1 < height && x + 1 < width && mask[mIdx + width + 1] === 1)) {
+                        diagAdj = true;
+                    }
+                }
+                if (!adjSide && !diagAdj) continue;
+                if (pixels[o + 3] !== 255) return undefined;
+                (ring1 as number[]).push(pIdx);
+                (ring1Side as number[]).push(adjSide);
             }
-            if (!adjSide && !diagAdj) continue;
-            if (pixels[o + 3] !== 255) return undefined;
-            ring1.push(pIdx);
-            ring1Side.push(adjSide);
         }
     }
     if (maskedPixels === 0 || ring1.length < 8) return undefined;
@@ -204,7 +335,7 @@ export function repairNearFlatImageCluster(
 
     const hasAdjacentInnerInk = (pIdx: number): boolean => {
         const gx = pIdx % imageWidth;
-        const gy = Math.floor(pIdx / imageWidth);
+        const gy = (pIdx / imageWidth) | 0;
         for (let dy = -1; dy <= 1; dy++) {
             const ly = gy + dy - top;
             if (ly < 0 || ly >= height) continue;
@@ -295,6 +426,10 @@ export function repairNearFlatImageCluster(
         if (!visitRing2(r2Left, y) || !visitRing2(r2Right, y)) return undefined;
     }
     if (ring2Inliers < ring2Total * RING2_MIN_INLIER_RATIO) return undefined;
+    if (ring1.length - inlierCount >= 3
+        && hasPersistentLineCrossings(pixels, imageWidth, imageHeight, r2Left, r2Top, r2Right, r2Bottom, bgR, bgG, bgB)) {
+        return undefined;
+    }
 
     // 4. 确认蒙版内存在真实正文墨迹，并统计正文墨迹极性与饱和度特征（供残墨扫除排除彩色徽章）。
     let inkCount = 0;
@@ -323,27 +458,29 @@ export function repairNearFlatImageCluster(
 
     // 5. 填平蒙版像素，对紧邻 1px 可信内点外周的边缘做温和保边羽化，绝不向离群黑点渗色。
     let dirtyX0 = imageWidth, dirtyY0 = imageHeight, dirtyX1 = 0, dirtyY1 = 0;
+    const rowStride = imageWidth * 4;
     for (let y = 0; y < height; y++) {
         const imgY = top + y;
+        const mRow = y * width;
+        const pRow = (imgY * imageWidth + left) * 4;
         for (let x = 0; x < width; x++) {
-            const mIdx = y * width + x;
+            const mIdx = mRow + x;
             if (mask[mIdx] !== 1) continue;
             const imgX = left + x;
-            const o = (imgY * imageWidth + imgX) * 4;
+            const o = pRow + x * 4;
             let br = 0, bg = 0, bb = 0, hits = 0;
-            const probe = (nx: number, ny: number) => {
-                if (nx < 0 || nx >= width || ny < 0 || ny >= height || mask[ny * width + nx] !== 0) return;
-                const no = ((top + ny) * imageWidth + left + nx) * 4;
-                if (!isOpaqueInlier(pixels, no, bgR, bgG, bgB)) return;
-                br += pixels[no];
-                bg += pixels[no + 1];
-                bb += pixels[no + 2];
-                hits++;
-            };
-            probe(x - 1, y);
-            probe(x + 1, y);
-            probe(x, y - 1);
-            probe(x, y + 1);
+            if (x > 0 && mask[mIdx - 1] === 0 && isOpaqueInlier(pixels, o - 4, bgR, bgG, bgB)) {
+                br += pixels[o - 4]; bg += pixels[o - 3]; bb += pixels[o - 2]; hits++;
+            }
+            if (x + 1 < width && mask[mIdx + 1] === 0 && isOpaqueInlier(pixels, o + 4, bgR, bgG, bgB)) {
+                br += pixels[o + 4]; bg += pixels[o + 5]; bb += pixels[o + 6]; hits++;
+            }
+            if (y > 0 && mask[mIdx - width] === 0 && isOpaqueInlier(pixels, o - rowStride, bgR, bgG, bgB)) {
+                br += pixels[o - rowStride]; bg += pixels[o - rowStride + 1]; bb += pixels[o - rowStride + 2]; hits++;
+            }
+            if (y + 1 < height && mask[mIdx + width] === 0 && isOpaqueInlier(pixels, o + rowStride, bgR, bgG, bgB)) {
+                br += pixels[o + rowStride]; bg += pixels[o + rowStride + 1]; bb += pixels[o + rowStride + 2]; hits++;
+            }
             if (hits > 0) {
                 pixels[o] = Math.round(bgR * 0.65 + (br / hits) * 0.35);
                 pixels[o + 1] = Math.round(bgG * 0.65 + (bg / hits) * 0.35);
@@ -393,7 +530,7 @@ export function repairNearFlatImageCluster(
             for (let s = 0; s < outlierSeeds.length; s++) {
                 const seedIdx = outlierSeeds[s];
                 const sx = seedIdx % imageWidth;
-                const sy = Math.floor(seedIdx / imageWidth);
+                const sy = (seedIdx / imageWidth) | 0;
                 if (sx < winX0 || sx >= winX1 || sy < winY0 || sy >= winY1) continue;
                 const vStart = (sy - winY0) * winW + (sx - winX0);
                 if (visited[vStart]) continue;
@@ -412,7 +549,7 @@ export function repairNearFlatImageCluster(
                 while (head < tail) {
                     const cur = queue[head++];
                     const cx = cur % imageWidth;
-                    const cy = Math.floor(cur / imageWidth);
+                    const cy = (cur / imageWidth) | 0;
                     const co = cur * 4;
                     if (insideAnyBox(cx, cy, activeForbidden)) {
                         invalid = true;
@@ -477,7 +614,7 @@ export function repairNearFlatImageCluster(
                 for (let i = 0; i < tail; i++) {
                     const pIdx = queue[i];
                     const px = pIdx % imageWidth;
-                    const py = Math.floor(pIdx / imageWidth);
+                    const py = (pIdx / imageWidth) | 0;
                     const po = pIdx * 4;
                     pixels[po] = bgR;
                     pixels[po + 1] = bgG;

@@ -501,6 +501,178 @@ describe('UI 截图视觉渲染、修补、对齐与字号协调回归', () => {
         expect(pixelAt(rightOut, width, 179, 33)).toEqual([242, 242, 242, 255]);
         expect(pixelAt(rightOut, width, 160, 33)).toEqual([255, 255, 255, 255]);
     });
+
+    it('真实 Plate Settings Cancel 胶囊（815×393 四角切入端弧与越界外底）零边框破损、零灰色斜条纹', () => {
+        const w = 200, h = 90;
+        const makePlateCancel = () => {
+            const p = makeImage(w, h, [255, 255, 255, 255]);
+            // 对齐 02_image-9.png 中 Cancel 胶囊真实尺寸：宽 72px、高 29px、半圆端弧 r=14.5、1.5px 深灰抗锯齿边框
+            const px0 = 60, py0 = 31, px1 = 132, py1 = 60, rad = 14.5, thick = 1.5;
+            const cL = px0 + rad, cR = px1 - rad, cY = (py0 + py1) / 2;
+            const borderPixels: Array<[number, number, number]> = [];
+            for (let y = py0 - 2; y <= py1 + 2; y++) {
+                for (let x = px0 - 2; x <= px1 + 2; x++) {
+                    const dx = x < cL ? cL - x : x > cR ? x - cR : 0;
+                    const dist = Math.hypot(dx, Math.abs(y - cY));
+                    const dBorder = Math.abs(dist - (rad - thick * 0.5));
+                    const cov = Math.max(0, Math.min(1, thick * 0.5 + 0.5 - dBorder));
+                    if (cov <= 0) continue;
+                    const v = Math.round(255 + (68 - 255) * cov);
+                    p.set([v, v, v, 255], (y * w + x) * 4);
+                    if (cov >= 0.4) borderPixels.push([x, y, v]);
+                }
+            }
+            for (let lx = 72; lx < 120; lx += 8) fillRect(p, w, lx, 40, lx + 4, 51, [35, 35, 35, 255]);
+            return {pixels: p, borderPixels};
+        };
+
+        for (const cancelBbox of [
+            // 真实 OCR 框 {702,335,764,357} 相对位移：上下留白 2~4px，左右 62px 宽，四角外扩直接切入半圆端弧
+            {x0: 64, y0: 35, x1: 126, y1: 57},
+            // 上下轻微越界到白底外围（顶底直边进入蒙版），左右仍连接半圆端弧
+            {x0: 68, y0: 30, x1: 124, y1: 61},
+        ]) {
+            const {pixels: scene, borderPixels} = makePlateCancel();
+            const out = inpaintTextRegions(scene, w, h, [{text: 'Cancel', bbox: cancelBbox}]);
+            let brokenBorder = 0;
+            for (const [bx, by, v] of borderPixels) {
+                const [or, og, ob] = pixelAt(out, w, bx, by);
+                if (Math.abs(or - v) > 4 || Math.abs(og - v) > 4 || Math.abs(ob - v) > 4) brokenBorder++;
+            }
+            expect(brokenBorder).toBe(0);
+            for (let y = 39; y <= 52; y++) {
+                for (let x = 72; x <= 120; x++) {
+                    expect(pixelAt(out, w, x, y)).toEqual([255, 255, 255, 255]);
+                }
+            }
+        }
+    });
+
+    it('深色 UI 红色/蓝色高亮标注框与 1px 细分割线（含 JPEG 噪点）完整保边且零彩色渗染', () => {
+        // 1. 04_image-10.png: 深灰面板 (#363636) 上的珊瑚红高亮框 + 下方 1px 浅灰分割线
+        const w = 180, h = 90;
+        const dark = makeImage(w, h, [54, 54, 54, 255]);
+        // 3px 珊瑚红高亮框包裹 Flushed 列 [40..124, 16..80]
+        for (let t = 0; t < 3; t++) {
+            strokeBorder(dark, w, 40 + t, 16 + t, 124 - t, 80 - t, [235, 95, 95, 255]);
+        }
+        // 1px 深色 UI 水平分割线 y=42 贯通整行
+        for (let x = 8; x < 172; x++) {
+            if (x >= 40 && x < 43 || x >= 121 && x < 124) continue;
+            dark.set([84, 84, 84, 255], (42 * w + x) * 4);
+        }
+        // "Flushed" 白字 [52..112, 23..37)
+        for (let lx = 54; lx < 110; lx += 8) fillRect(dark, w, lx, 24, lx + 4, 36, [240, 240, 240, 255]);
+        const darkOut = inpaintTextRegions(dark, w, h, [{text: 'Flushed', bbox: {x0: 44, y0: 20, x1: 120, y1: 41}}]);
+        // 珊瑚红上边与 1px 水平分割线完整无损，正文区纯净回填深灰且无红晕
+        expect(pixelAt(darkOut, w, 80, 18)).toEqual([235, 95, 95, 255]);
+        expect(pixelAt(darkOut, w, 80, 42)).toEqual([84, 84, 84, 255]);
+        for (let y = 24; y < 36; y++) {
+            for (let x = 54; x < 110; x++) {
+                expect(pixelAt(darkOut, w, x, y)).toEqual([54, 54, 54, 255]);
+            }
+        }
+
+        // 2. 10_en-quality-mode.jpg: 亮蓝高亮框包裹 JPEG 浅灰标题栏 Left nozzle
+        const bw = 180, bh = 80;
+        const blueScene = makeImage(bw, bh, [232, 232, 232, 255]);
+        // 标题栏浅灰底 [12..168, 16..42] 叠 ±2 JPEG 抖动
+        for (let y = 16; y < 42; y++) {
+            for (let x = 12; x < 168; x++) {
+                const j = ((x + y) % 3) - 1;
+                blueScene.set([210 + j, 210 + j, 210 + j, 255], (y * bw + x) * 4);
+            }
+        }
+        for (let t = 0; t < 3; t++) {
+            strokeBorder(blueScene, bw, 12 + t, 14 + t, 168 - t, 70 - t, [20, 100, 235, 255]);
+        }
+        for (let lx = 20; lx < 104; lx += 8) fillRect(blueScene, bw, lx, 22, lx + 4, 34, [32, 32, 32, 255]);
+        const blueOut = inpaintTextRegions(blueScene, bw, bh, [{text: 'Left nozzle', bbox: {x0: 16, y0: 18, x1: 110, y1: 38}}]);
+        // 蓝框左/上边完整保留，标题栏内部无蓝晕且干净擦除黑字
+        expect(pixelAt(blueOut, bw, 60, 16)).toEqual([20, 100, 235, 255]);
+        expect(pixelAt(blueOut, bw, 14, 28)).toEqual([20, 100, 235, 255]);
+        for (let y = 22; y < 34; y++) {
+            for (let x = 22; x < 102; x++) {
+                const [r, g, b] = pixelAt(blueOut, bw, x, y);
+                expect(Math.abs(r - 210)).toBeLessThanOrEqual(4);
+                expect(Math.abs(g - 210)).toBeLessThanOrEqual(4);
+                expect(Math.abs(b - 210)).toBeLessThanOrEqual(4);
+            }
+        }
+    });
+
+    it('05_image-6.png 90° 竖排黄框标注（左侧越界右框+深灰网格、右侧顶边紧贴黄框）四边黄框完整且零锯齿与黄三角渗染', () => {
+        // 1. 左侧 90°-CCW 竖排黄框（Left nozzle only area）：左外为同色浅灰，右外为深灰主构建板，含 1px 横向网格线
+        const lw = 220, lh = 360;
+        const makeLeftBox = () => {
+            const p = makeImage(lw, lh, [118, 118, 118, 255]);
+            // x>=150 为深灰主构建板（对齐 05_image-6.png 右黄边紧邻深灰底板的真实几何）
+            fillRect(p, lw, 150, 0, lw, lh, [72, 72, 72, 255]);
+            // 1px 横向网格线每隔 24px 贯通全图
+            for (let gy = 20; gy < lh; gy += 24) {
+                for (let x = 0; x < lw; x++) {
+                    const v = x < 150 ? 138 : 100;
+                    p.set([v, v, v, 255], (gy * lw + x) * 4);
+                }
+            }
+            // 3px 亮黄圆角框 [90..150, 20..330]
+            for (let t = 0; t < 3; t++) {
+                strokeBorder(p, lw, 90 + t, 20 + t, 150 - t, 330 - t, [245, 198, 74, 255]);
+            }
+            // 竖排白色正文墨迹 [108..132, 42..310]
+            for (let ly = 44; ly < 306; ly += 10) fillRect(p, lw, 110, ly, 130, ly + 5, [235, 235, 235, 255]);
+            return p;
+        };
+
+        // Case A: 真实 OCR 框 {x0:90, y0:28, x1:160, y1:328}（压在左黄框、越界右黄框 10px 到深灰构建板、下扩触及底黄框）
+        // Case B: 左右均外探 2px 到框外（左探浅灰外沿、右探深灰构建板）
+        for (const bbox of [
+            {x0: 90, y0: 28, x1: 160, y1: 328},
+            {x0: 88, y0: 28, x1: 152, y1: 328},
+        ]) {
+            const scene = makeLeftBox();
+            const out = inpaintTextRegions(scene, lw, lh, [{text: 'Left nozzle only area', bbox, quarterTurn: 1}]);
+            // 左/右/顶/底四边亮黄边框 100% 完好
+            expect(pixelAt(out, lw, 91, 180)).toEqual([245, 198, 74, 255]);
+            expect(pixelAt(out, lw, 148, 180)).toEqual([245, 198, 74, 255]);
+            expect(pixelAt(out, lw, 120, 21)).toEqual([245, 198, 74, 255]);
+            expect(pixelAt(out, lw, 120, 328)).toEqual([245, 198, 74, 255]);
+            // 右侧深灰主构建板（x=154）未被浅灰/锯齿污染
+            expect(pixelAt(out, lw, 154, 180)).toEqual([72, 72, 72, 255]);
+            // 框内白字被干净擦回浅灰 [118,118,118]，无黄晕
+            expect(pixelAt(out, lw, 120, 180)).toEqual([118, 118, 118, 255]);
+        }
+
+        // 2. 右侧 90°-CW 竖排黄框（Right nozzle only area）：顶边外扩紧贴亮黄上边框，验证顶部无黄色倒三角渗染
+        const rw = 180, rh = 360;
+        const rightScene = makeImage(rw, rh, [118, 118, 118, 255]);
+        for (let gy = 20; gy < rh; gy += 24) {
+            for (let x = 0; x < rw; x++) rightScene.set([138, 138, 138, 255], (gy * rw + x) * 4);
+        }
+        for (let t = 0; t < 3; t++) {
+            strokeBorder(rightScene, rw, 60 + t, 20 + t, 118 - t, 332 - t, [245, 198, 74, 255]);
+        }
+        for (let ly = 44; ly < 312; ly += 10) fillRect(rightScene, rw, 78, ly, 100, ly + 5, [235, 235, 235, 255]);
+        for (const rBbox of [
+            {x0: 68, y0: 24, x1: 111, y1: 328},
+            {x0: 68, y0: 24, x1: 120, y1: 328}, // 右侧越界 2px 到同色浅灰外沿，验证右侧向内跨过黄框裁切
+        ]) {
+            const rightOut = inpaintTextRegions(rightScene, rw, rh, [{
+                text: 'Right nozzle only area',
+                bbox: rBbox,
+                quarterTurn: -1,
+            }]);
+            // 顶边与右边亮黄边框完好，且顶部内侧无任何黄色倒三角渗染
+            expect(pixelAt(rightOut, rw, 89, 21)).toEqual([245, 198, 74, 255]);
+            expect(pixelAt(rightOut, rw, 116, 180)).toEqual([245, 198, 74, 255]);
+            for (let y = 24; y < 56; y++) {
+                for (let x = 70; x < 108; x++) {
+                    const [r, g, b] = pixelAt(rightOut, rw, x, y);
+                    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(4);
+                }
+            }
+        }
+    });
 });
 
 describe('Offscreen 端到端 UI 截图编排：guardOnly 夹紧、胶囊居中、兄弟字号与脏矩形上传', () => {

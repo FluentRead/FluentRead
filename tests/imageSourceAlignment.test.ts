@@ -93,5 +93,59 @@ describe('单行有界控件居中对齐检测',()=>{
         // 仅有上边框无下边框
         const bottomOpen=makePill(200,140,40,30,160,140);
         expect(detectImageSingleLineAlignment(bottomOpen,200,140,{x0:85,y0:38,x1:115,y1:52})).toBeUndefined();
+
+        // 紧贴图像左右边缘、中线侧翼透明、左右侧翼色差过大与水平扫描越界均返回 undefined
+        expect(detectImageSingleLineAlignment(pill,200,100,{x0:1,y0:38,x1:30,y1:52})).toBeUndefined();
+        expect(detectImageSingleLineAlignment(pill,200,100,{x0:170,y0:38,x1:199,y1:52})).toBeUndefined();
+        const openSides=makePill(200,100,0,30,200,60);
+        expect(detectImageSingleLineAlignment(openSides,200,100,{x0:10,y0:38,x1:40,y1:52})).toBeUndefined();
+        const seedAlpha=makePill();
+        seedAlpha[(45*200+84)*4+3]=128;
+        expect(detectImageSingleLineAlignment(seedAlpha,200,100,bbox)).toBeUndefined();
+        const seedMismatch=makePill();
+        seedMismatch.set([200,40,40,255],(45*200+115)*4);
+        expect(detectImageSingleLineAlignment(seedMismatch,200,100,bbox)).toBeUndefined();
+    });
+
+    it('白底深灰细边圆角 Cancel 胶囊（含框压边与偏置留白）按真实墨迹对称边距返回 center',()=>{
+        const w=220,h=100;
+        const pixels=new Uint8ClampedArray(w*h*4);
+        for(let i=0;i<pixels.length;i+=4)pixels.set([255,255,255,255],i);
+        // 绘制白底 1.5px 深灰圆角胶囊 [60..140, 32..60]，半径 14
+        const x0=60,y0=32,x1=140,y1=60,rad=14;
+        const cL=x0+rad,cR=x1-rad,cY=(y0+y1)/2;
+        for(let y=y0-1;y<=y1+1;y++){
+            for(let x=x0-1;x<=x1+1;x++){
+                const dx=x<cL?cL-x:x>cR?x-cR:0;
+                const d=Math.hypot(dx,Math.abs(y-cY));
+                if(Math.abs(d-(rad-0.5))<=0.9)pixels.set([96,96,96,255],(y*w+x)*4);
+            }
+        }
+        // 在胶囊内居中绘制深色 "Cancel" 墨迹 [78..122, 41..51)
+        for(let lx=78;lx<122;lx+=8){
+            for(let y=41;y<51;y++)for(let x=lx;x<lx+4;x++)pixels.set([40,40,40,255],(y*w+x)*4);
+        }
+        // 即使 DBNet 框上下压在胶囊灰边上（y0=32, y1=61）且左右非对称外扩（x0=75, x1=128），仍能过滤边框并识别 center
+        expect(detectImageSingleLineAlignment(pixels,w,h,{x0:75,y0:32,x1:128,y1:61})).toBe('center');
+        // 仅隔 1 个空行即触及整行边框（emptyRun===1 && d>=spanW*0.6）同样正确过滤并返回 center
+        const tightBorder=new Uint8ClampedArray(w*h*4);
+        for(let i=0;i<tightBorder.length;i+=4)tightBorder.set([255,255,255,255],i);
+        for(let x=60;x<140;x++){tightBorder.set([96,96,96,255],(38*w+x)*4);tightBorder.set([96,96,96,255],(52*w+x)*4);}
+        for(let y=38;y<=52;y++){tightBorder.set([96,96,96,255],(y*w+60)*4);tightBorder.set([96,96,96,255],(y*w+139)*4);}
+        for(let lx=78;lx<122;lx+=8)for(let y=40;y<51;y++)for(let x=lx;x<lx+4;x++)tightBorder.set([40,40,40,255],(y*w+x)*4);
+        expect(detectImageSingleLineAlignment(tightBorder,w,h,{x0:75,y0:38,x1:128,y1:53})).toBe('center');
+        // 真实 02_image-9.png 场景：3~4 个空行外出现 1px 左侧弧角噪点（不构成整行边框），由 emptyRun>=2 截断不偏移 inkX0
+        const cornerPoke=pixels.slice();
+        cornerPoke.set([96,96,96,255],(35*w+74)*4);
+        cornerPoke.set([96,96,96,255],(56*w+74)*4);
+        expect(detectImageSingleLineAlignment(cornerPoke,w,h,{x0:74,y0:35,x1:128,y1:57})).toBe('center');
+        // 紧贴 2px 边距的紧凑按钮也返回 center，而左对齐输入框仍返回 undefined
+        expect(detectImageSingleLineAlignment(pixels,w,h,{x0:76,y0:38,x1:124,y1:54})).toBe('center');
+        const leftInput=new Uint8ClampedArray(w*h*4);
+        for(let i=0;i<leftInput.length;i+=4)leftInput.set([255,255,255,255],i);
+        for(let x=20;x<200;x++){leftInput.set([180,180,180,255],(32*w+x)*4);leftInput.set([180,180,180,255],(59*w+x)*4);}
+        for(let y=32;y<60;y++){leftInput.set([180,180,180,255],(y*w+20)*4);leftInput.set([180,180,180,255],(y*w+199)*4);}
+        for(let y=41;y<51;y++)for(let x=28;x<58;x++)leftInput.set([40,40,40,255],(y*w+x)*4);
+        expect(detectImageSingleLineAlignment(leftInput,w,h,{x0:26,y0:36,x1:60,y1:55})).toBeUndefined();
     });
 });

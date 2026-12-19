@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {createGoogleImageContext, parseGoogleImageContext} from '@/src/providers/translation/googleImageContext';
+import {createGoogleImageContext, inferGoogleImageLabelSlots, parseGoogleImageContext} from '@/src/providers/translation/googleImageContext';
 
 const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const decode = (text: string) => text.replace(/&(amp|lt|gt);/gu, (_, key: string) => ({amp: '&', lt: '<', gt: '>'})[key]!);
@@ -57,6 +57,7 @@ describe('同图 Google HTML 位置和语气协议', () => {
     it.each([
         ['Before', 'CHECK THE SEAL', 'After.'],
         ['Before.', 'CHECK THE SEAL.', 'After.'],
+        ['Before.', 'Note:', 'After.'],
         ['Before.', 'CHECK ⟦GLOSSARY⟧ SEAL', 'After.'],
         ['Before.', 'CHECK THE SEAL', 'After'],
         ['x'.repeat(1200) + '.', 'CHECK THE SEAL', 'After.'],
@@ -66,6 +67,62 @@ describe('同图 Google HTML 位置和语气协议', () => {
         const plan = createGoogleImageContext(texts, escape, [1]);
         expect(plan.labelSlots.size).toBe(0);
         expect(plan.documents).toEqual(createGoogleImageContext(texts, escape).documents);
+    });
+    it('支持带末尾冒号、连字符与独立序号的界面标签组，并严格校验冒号边界', () => {
+        const texts = ['Prepare time:', 'Filament change times:', 'Layer 2', 'Filament-Saving Mode'];
+        const plan = createGoogleImageContext(texts, escape, [0, 1, 2, 3]);
+        expect(plan.documents).toEqual([
+            paragraph(
+                slot(0, 'Prepare time:'),
+                slot(1, 'Filament change times:'),
+                slot(2, 'Layer 2.'),
+                slot(3, 'Filament-Saving Mode.'),
+            ),
+        ]);
+        expect([...plan.labelSlots]).toEqual([0, 1, 2, 3]);
+
+        const okResponse = [paragraph(
+            slot(0, '准备时间：'),
+            slot(1, '耗材更换次数：。'),
+            slot(2, '第 2 层。'),
+            slot(3, '省耗材模式。'),
+        )];
+        expect(parseGoogleImageContext(okResponse, texts, decode, plan.labelSlots))
+            .toEqual(['准备时间：', '耗材更换次数：', '第 2 层', '省耗材模式']);
+
+        // 译文丢失原冒号或改为句号时严格拒绝
+        const droppedColon = [paragraph(
+            slot(0, '准备时间'),
+            slot(1, '耗材更换次数：'),
+            slot(2, '第 2 层。'),
+            slot(3, '省耗材模式。'),
+        )];
+        expect(() => parseGoogleImageContext(droppedColon, texts, decode, plan.labelSlots)).toThrow('槽位或句末边界');
+    });
+    it('inferGoogleImageLabelSlots 在缓存切片后保守恢复连续短界面标签并排除单位、长冒号句与孤立项', () => {
+        // 真实 13_image-3.png 缓存部分命中后的 6 条未缓存切片
+        expect(inferGoogleImageLabelSlots([
+            'Filam ent grouping',
+            'Custom',
+            'We will slice according to this grouping method:',
+            'Left Nozzle',
+            'Right Nozzle',
+            'Tips: You can drag the filaments to reassign them to different nozzles.',
+        ])).toEqual([0, 1, 3, 4]);
+
+        // 紧凑冒号标签（<=4 词）与编号标签允许合并，>4 词冒号说明句与超长纯字母行被排除
+        expect(inferGoogleImageLabelSlots([
+            'Prepare time:',
+            'Total time:',
+            'Layer 2',
+            'Please pick a grouping option here:',
+            'A'.repeat(45),
+            'Left Nozzle',
+            'Right Nozzle',
+        ])).toEqual([0, 1, 2, 5, 6]);
+
+        // 裸单位、空串与孤立单标签不触发分组
+        expect(inferGoogleImageLabelSlots(['Top Z distance', 'mm', 'Auto', '', 'Cancel'])).toEqual([]);
     });
     it('按编号恢复乱序和重复对白，允许目标语言对应的句末符号和引号', () => {
         expect(parseGoogleImageContext([

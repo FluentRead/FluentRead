@@ -1,6 +1,14 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {createRequire} from 'node:module';
-import {createMangaRecognitionInput,MANGA_RECOGNITION_INPUT_RECORDS,type MangaRecognitionInputObserver,type MangaRecognitionBatchReceipt} from '@/src/features/image-translation/services/mangaRecognitionInput';
+import {
+    buildDirectRecognitionBatches,
+    createMangaRecognitionInput,
+    MANGA_RECOGNITION_INPUT_RECORDS,
+    snapRecognitionBatchWidth,
+    type MangaRecognitionInputObserver,
+    type MangaRecognitionBatchReceipt,
+} from '@/src/features/image-translation/services/mangaRecognitionInput';
+import {planMangaOcrTiles, SINGLE_TILE_MAX_SIDE} from '@/src/features/image-translation/services/mangaOcrTiles';
 import {createMangaOcrColorAdapter,withMangaOcrColorRead} from '@/src/features/image-translation/services/mangaOcrColor';
 
 const image=(width=8,color=[255,0,255,255])=>{
@@ -290,5 +298,143 @@ describe('实际public SDK的裁图顺序及批处理合同（fake session，不
             expect(session.run).toHaveBeenCalledTimes(Math.ceil(boxes.length/batchSize));expect(inputs.every(item=>item.dims[1]===3&&item.dims[2]===48)).toBe(true);
             expect(input.retainedPixels).toBe(0);expect(input.pendingReads).toBe(0);expect(ort.Tensor).toBe(originalTensor);input.adapter.endPage();
         }
+    });
+});
+
+describe('Wave 2 单瓦片 1920 阈值与零画布直读批张量构造', () => {
+    it('SINGLE_TILE_MAX_SIDE=1920 让 1080p 与 1916×926 保持单瓦片，超 1920 仍按 1536/1280 均匀切分', () => {
+        expect(SINGLE_TILE_MAX_SIDE).toBe(1920);
+        expect(planMangaOcrTiles(1916, 926)).toEqual([{x: 0, y: 0, width: 1916, height: 926}]);
+        expect(planMangaOcrTiles(1920, 1080)).toEqual([{x: 0, y: 0, width: 1920, height: 1080}]);
+        expect(planMangaOcrTiles(1921, 926)).toEqual([
+            {x: 0, y: 0, width: 1536, height: 926},
+            {x: 385, y: 0, width: 1536, height: 926},
+        ]);
+    });
+
+    it('snapRecognitionBatchWidth 按 64px 桶向上对齐，并保护下限与超限宽行不截断', () => {
+        expect(snapRecognitionBatchWidth(4)).toBe(64);
+        expect(snapRecognitionBatchWidth(64)).toBe(64);
+        expect(snapRecognitionBatchWidth(131)).toBe(192);
+        expect(snapRecognitionBatchWidth(173)).toBe(192);
+        expect(snapRecognitionBatchWidth(4090, 64, 4096)).toBe(4096);
+        expect(snapRecognitionBatchWidth(4200, 64, 4096)).toBe(4200);
+        expect(snapRecognitionBatchWidth(100, 0, 128)).toBe(100);
+    });
+
+    it('buildDirectRecognitionBatches 拒绝非法源像素，并跳过空/越界框', () => {
+        expect(() => buildDirectRecognitionBatches(new Uint8ClampedArray(12), 2, 2, [])).toThrow('源像素无效');
+        expect(() => buildDirectRecognitionBatches(new Uint8ClampedArray(0), 0, 2, [])).toThrow('源像素无效');
+        expect(() => buildDirectRecognitionBatches(new Uint8ClampedArray(16), 2.5, 2, [])).toThrow('源像素无效');
+        const pixels = new Uint8ClampedArray(10 * 10 * 4).fill(255);
+        expect(buildDirectRecognitionBatches(pixels, 10, 10, [
+            {x: 10, y: 0, width: 5, height: 5},
+            {x: 0, y: 0, width: 0, height: 5},
+        ])).toEqual([]);
+    });
+
+    it('buildDirectRecognitionBatches 零画布直读 BGR/RGB、64px 桶对齐、稳定排序、极性与观察者复用', () => {
+        const w = 128, h = 96;
+        const pixels = new Uint8ClampedArray(w * h * 4);
+        // 上半区深色底 [20, 40, 200, 255]，下半区浅色底 [240, 210, 60, 255]
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const off = (y * w + x) * 4;
+                if (y < 48) pixels.set([20, 40, 200, 255], off);
+                else pixels.set([240, 210, 60, 255], off);
+            }
+        }
+        const observed: Array<{index: number; width: number; height: number; r: number; g: number; b: number; a: number}> = [];
+        const batches = buildDirectRecognitionBatches(pixels, w, h, [
+            {x: 0, y: 48, width: 64, height: 48}, // resizedWidth = 64 (exact bucket), light bg
+            {x: 0, y: 0, width: 24, height: 48},  // tall (48 >= 24*1.5) -> rotated CCW -> resizedWidth = 96, dark bg
+            {x: 10, y: 0, width: 1, height: 1},   // 1x1 clamp edge -> resizedWidth = 48, dark bg
+            {x: 20, y: 0, width: 1, height: 1},   // equal resizedWidth = 48 -> stable tie-break by readIndex
+        ], {
+            batchSize: 2,
+            widthBucket: 64,
+            order: 'bgr',
+            observer: {
+                observeBorrowedRead(readIndex, width, height, data) {
+                    observed.push({index: readIndex, width, height, r: data[0], g: data[1], b: data[2], a: data[3]});
+                },
+            },
+        });
+        // Sorted by resizedWidth (tie-break by readIndex): [2, 3] (48, 48) -> batch 1 padded=64; [0, 1] (64, 96) -> batch 2 padded=128
+        expect(batches).toHaveLength(2);
+        expect(batches[0].dims).toEqual([2, 3, 48, 64]);
+        expect(batches[0].receipt).toEqual({readIndices: [2, 3], resizedWidths: [48, 48], paddedWidth: 64, height: 48});
+        expect(batches[0].darkBackgrounds).toEqual([true, true]);
+        expect(batches[1].dims).toEqual([2, 3, 48, 128]);
+        expect(batches[1].receipt).toEqual({readIndices: [0, 1], resizedWidths: [64, 96], paddedWidth: 128, height: 48});
+        expect(batches[1].darkBackgrounds).toEqual([false, true]);
+
+        // Verify BGR normalization and right-edge padding on row 0 (1x1 dark [20, 40, 200])
+        const b0Plane = 48 * 64;
+        expect(batches[0].data[0]).toBeCloseTo(200 / 127.5 - 1, 5);
+        expect(batches[0].data[b0Plane]).toBeCloseTo(40 / 127.5 - 1, 5);
+        expect(batches[0].data[2 * b0Plane]).toBeCloseTo(20 / 127.5 - 1, 5);
+        expect(batches[0].data[63]).toBeCloseTo(200 / 127.5 - 1, 5); // edge-padded
+
+        // Verify observer received resized RGBA in strictly ascending readIndex order (0, 1, 2, 3)
+        expect(observed).toEqual([
+            {index: 0, width: 64, height: 48, r: 240, g: 210, b: 60, a: 255},
+            {index: 1, width: 96, height: 48, r: 20, g: 40, b: 200, a: 255},
+            {index: 2, width: 48, height: 48, r: 20, g: 40, b: 200, a: 255},
+            {index: 3, width: 48, height: 48, r: 20, g: 40, b: 200, a: 255},
+        ]);
+
+        // Verify RGB order & rotateVerticalCrops: false + 90° CCW orientation check on rotated tall crop
+        const tall = new Uint8ClampedArray(2 * 6 * 4);
+        // x=0 -> red [255,0,0], x=1 -> blue [0,0,255]; after 90° CCW rotation, top row (dy=0) comes from x=1 (blue)!
+        for (let y = 0; y < 6; y++) {
+            tall.set([255, 0, 0, 255], (y * 2 + 0) * 4);
+            tall.set([0, 0, 255, 255], (y * 2 + 1) * 4);
+        }
+        const [rotBatch] = buildDirectRecognitionBatches(tall, 2, 6, [{x: 0, y: 0, width: 2, height: 6}], {order: 'rgb', widthBucket: 1});
+        expect(rotBatch.dims).toEqual([1, 3, 48, 144]);
+        const rotPlane = 48 * 144;
+        // Top row (dy=0) is blue (r=0, g=0, b=255); bottom row (dy=47) is red (r=255, g=0, b=0)
+        expect(rotBatch.data[0]).toBeCloseTo(-1, 4);
+        expect(rotBatch.data[2 * rotPlane]).toBeCloseTo(1, 4);
+        expect(rotBatch.data[47 * 144]).toBeCloseTo(1, 4);
+        expect(rotBatch.data[2 * rotPlane + 47 * 144]).toBeCloseTo(-1, 4);
+
+        const [noRotBatch] = buildDirectRecognitionBatches(tall, 2, 6, [{x: 0, y: 0, width: 2, height: 6}], {rotateVerticalCrops: false, order: 'rgb'});
+        expect(noRotBatch.receipt.resizedWidths).toEqual([16]); // Math.round(48 * 2 / 6) = 16
+        expect(noRotBatch.dims).toEqual([1, 3, 48, 64]);
+    });
+
+    it('buildDirectRecognitionBatches 按宽度比上限拆分短按钮与长说明行，避免短裁切被过度补齐', () => {
+        const w = 1600, h = 48;
+        const pixels = new Uint8ClampedArray(w * h * 4).fill(240);
+        // 模拟 16_image-1.png 宽度分布：OK(85), Auto(112), Cancel(127), 中等项(168,240,253,300), 长说明(1002,1542)
+        const boxes = [
+            {x: 0, y: 0, width: 1542, height: 48},
+            {x: 0, y: 0, width: 85, height: 48},
+            {x: 0, y: 0, width: 253, height: 48},
+            {x: 0, y: 0, width: 112, height: 48},
+            {x: 0, y: 0, width: 1002, height: 48},
+            {x: 0, y: 0, width: 127, height: 48},
+            {x: 0, y: 0, width: 240, height: 48},
+            {x: 0, y: 0, width: 300, height: 48},
+            {x: 0, y: 0, width: 168, height: 48},
+        ];
+        const batches = buildDirectRecognitionBatches(pixels, w, h, boxes, {batchSize: 16, widthBucket: 64});
+        expect(batches.map(b => ({widths: b.receipt.resizedWidths, paddedWidth: b.receipt.paddedWidth}))).toEqual([
+            {widths: [85, 112, 127], paddedWidth: 128},
+            {widths: [168, 240], paddedWidth: 256},
+            {widths: [253, 300], paddedWidth: 320},
+            {widths: [1002], paddedWidth: 1024},
+            {widths: [1542], paddedWidth: 1600},
+        ]);
+
+        // 显式 maxWidthRatio 覆盖可调整分组宽度比
+        const wider = buildDirectRecognitionBatches(pixels, w, h, boxes, {batchSize: 16, widthBucket: 64, maxWidthRatio: 2});
+        expect(wider.map(b => ({widths: b.receipt.resizedWidths, paddedWidth: b.receipt.paddedWidth}))).toEqual([
+            {widths: [85, 112, 127, 168], paddedWidth: 192},
+            {widths: [240, 253, 300], paddedWidth: 320},
+            {widths: [1002, 1542], paddedWidth: 1600},
+        ]);
     });
 });

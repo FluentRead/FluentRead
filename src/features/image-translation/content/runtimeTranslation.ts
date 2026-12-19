@@ -390,7 +390,7 @@ function finalizeTranslatedImageState(
     state.unchangedReason = result.unchangedReason;
     state.retryWhenSegmentationReady = result.retryWhenSegmentationReady;
     state.lines = result.lines;
-    if (page && config.useCache) saveLightResult(state, page, identity);
+    if (state.manga && page && config.useCache) saveLightResult(state, page, identity);
     cacheResult(state, identity);
     showTranslatedImage(state);
 }
@@ -461,7 +461,7 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
             return;
         }
         tracker.advanceToRendering();
-        const page = state.manga && result.mangaPatches ? compressMangaPage(result.mangaPatches, result.lines) : undefined;
+        const page = result.mangaPatches ? compressMangaPage(result.mangaPatches, result.lines) : undefined;
         const translatedImage = page
             ? (page.patches.length ? await composeMangaPage(state.image, page, controller.signal) : null)
             : result.imageUnchanged ? null : await withTimeout(loadImage(result.image, controller.signal), IMAGE_READ_TIMEOUT_MS, '译图加载超时', controller.signal);

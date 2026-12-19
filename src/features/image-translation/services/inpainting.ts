@@ -98,44 +98,140 @@ function planBoundarySampleRows(pixels: Uint8ClampedArray, imageWidth: number, i
     return upper || lower || leftEdge || rightEdge ? {top: upper, bottom: lower, left: leftEdge, right: rightEdge} : undefined;
 }
 
-/** 扩散回退时若框内已有低方差纯色底共识，则屏蔽四边及四角上的锐利边框/外底离群种子，防止 45° 斜条纹与 X 缺口。 */
-function planInteriorConsensusEdges(pixels: Uint8ClampedArray, imageWidth: number,
-    left: number, top: number, width: number, height: number, bounds: MaskRectangle): BoundarySampleRows | undefined {
+interface InteriorConsensus {
+    bgR: number;
+    bgG: number;
+    bgB: number;
+    inliers: number;
+    inkCount: number;
+    varMax: number;
+    maskedCount: number;
+}
+
+/** 单次扫描局部蒙版及其一像素外周的不透明性与 12 位量化主底色统计，供控件填充、外连轮廓保护与扩散共识复用。 */
+function analyzeMaskedInterior(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    mask: Uint8Array,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+    bounds: MaskRectangle,
+): InteriorConsensus | undefined {
     const bw = bounds.right - bounds.left, bh = bounds.bottom - bounds.top;
-    if (bw < 6 || bh < 6 || bw * bh > 98_304) return;
-    const bg = sampleInteriorBackground(pixels, imageWidth, bounds.left, bounds.top, bounds.right, bounds.bottom);
-    if (!bg) return;
-    const [bgR, bgG, bgB] = bg;
-    let inliers = 0, sR = 0, sG = 0, sB = 0, qR = 0, qG = 0, qB = 0;
-    for (let y = bounds.top; y < bounds.bottom; y++) {
-        for (let x = bounds.left; x < bounds.right; x++) {
-            const p = (y * imageWidth + x) * 4;
-            if (maxChannelDiff(pixels, p, bgR, bgG, bgB) <= 18) {
+    if (bw < 6 || bh < 6 || bw * bh > 98_304) return undefined;
+    const buckets = new Map<number, [number, number, number, number]>();
+    let maskedCount = 0, voteTotal = 0;
+    for (let y = 0; y < height; y++) {
+        const imgY = top + y;
+        const onPerimY = imgY === bounds.top || imgY === bounds.bottom - 1;
+        for (let x = 0; x < width; x++) {
+            const imgX = left + x;
+            const p = (imgY * imageWidth + imgX) * 4;
+            if (pixels[p + 3] !== 255) return undefined;
+            if (mask[y * width + x] !== 1) continue;
+            maskedCount++;
+            const w = onPerimY || imgX === bounds.left || imgX === bounds.right - 1 ? 4 : 1;
+            const r = pixels[p], g = pixels[p + 1], b = pixels[p + 2];
+            const key = ((r & 0xf0) << 4) | (g & 0xf0) | (b >>> 4);
+            let entry = buckets.get(key);
+            if (!entry) { entry = [0, 0, 0, 0]; buckets.set(key, entry); }
+            entry[0] += r * w; entry[1] += g * w; entry[2] += b * w; entry[3] += w; voteTotal += w;
+        }
+    }
+    const [cR, cG, cB, bestCount] = mergeDominantColorBuckets(buckets);
+    if (bestCount < voteTotal * 0.35) return undefined;
+
+    let inliers = 0, inkCount = 0;
+    let sR = 0, sG = 0, sB = 0, qR = 0, qG = 0, qB = 0;
+    for (let y = 0; y < height; y++) {
+        const imgY = top + y;
+        for (let x = 0; x < width; x++) {
+            if (mask[y * width + x] !== 1) continue;
+            const p = (imgY * imageWidth + left + x) * 4;
+            const d = maxChannelDiff(pixels, p, cR, cG, cB);
+            if (d <= 14) {
                 const r = pixels[p], g = pixels[p + 1], b = pixels[p + 2];
                 sR += r; sG += g; sB += b;
                 qR += r * r; qG += g * g; qB += b * b;
                 inliers++;
+            } else if (d >= 24) {
+                inkCount++;
             }
         }
     }
-    if (inliers < bw * bh * 0.4) return;
+    if (inliers < maskedCount * 0.25) return undefined;
     const mR = sR / inliers, mG = sG / inliers, mB = sB / inliers;
-    if (Math.max(qR / inliers - mR * mR, qG / inliers - mG * mG, qB / inliers - mB * mB) > 36) return;
-    const fR = Math.round(mR), fG = Math.round(mG), fB = Math.round(mB);
+    const varMax = Math.max(qR / inliers - mR * mR, qG / inliers - mG * mG, qB / inliers - mB * mB);
+    return {bgR: Math.round(mR), bgG: Math.round(mG), bgB: Math.round(mB), inliers, inkCount, varMax, maskedCount};
+}
+
+/** 用内底纯色填平剩余蒙版像素；1px 内沿仅对严格匹配内底色的相邻背景像素做轻度保边羽化，绝不向边框渗色。 */
+function fillMaskedWithConsensusBg(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    mask: Uint8Array,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+    bgR: number,
+    bgG: number,
+    bgB: number,
+): void {
+    const rowStride = imageWidth * 4;
+    for (let y = 0; y < height; y++) {
+        const mRow = y * width;
+        const pRow = ((top + y) * imageWidth + left) * 4;
+        for (let x = 0; x < width; x++) {
+            const mIdx = mRow + x;
+            if (mask[mIdx] !== 1) continue;
+            const o = pRow + x * 4;
+            let fr = 0, fg = 0, fb = 0, hits = 0;
+            if (mask[mIdx - 1] === 0 && pixelL1(pixels, o - 4, bgR, bgG, bgB) <= 18) {
+                fr += pixels[o - 4]; fg += pixels[o - 3]; fb += pixels[o - 2]; hits++;
+            }
+            if (mask[mIdx + 1] === 0 && pixelL1(pixels, o + 4, bgR, bgG, bgB) <= 18) {
+                fr += pixels[o + 4]; fg += pixels[o + 5]; fb += pixels[o + 6]; hits++;
+            }
+            if (mask[mIdx - width] === 0 && pixelL1(pixels, o - rowStride, bgR, bgG, bgB) <= 18) {
+                fr += pixels[o - rowStride]; fg += pixels[o - rowStride + 1]; fb += pixels[o - rowStride + 2]; hits++;
+            }
+            if (mask[mIdx + width] === 0 && pixelL1(pixels, o + rowStride, bgR, bgG, bgB) <= 18) {
+                fr += pixels[o + rowStride]; fg += pixels[o + rowStride + 1]; fb += pixels[o + rowStride + 2]; hits++;
+            }
+            if (hits > 0) {
+                pixels[o] = Math.round(bgR * 0.65 + (fr / hits) * 0.35);
+                pixels[o + 1] = Math.round(bgG * 0.65 + (fg / hits) * 0.35);
+                pixels[o + 2] = Math.round(bgB * 0.65 + (fb / hits) * 0.35);
+            } else {
+                pixels[o] = bgR; pixels[o + 1] = bgG; pixels[o + 2] = bgB;
+            }
+            pixels[o + 3] = 255;
+        }
+    }
+}
+
+/** 扩散回退时若框内已有低方差纯色底共识，则屏蔽四边及四角上的锐利边框与抗锯齿灰边离群种子，防止 45° 斜条纹与灰晕。 */
+function planInteriorConsensusEdges(pixels: Uint8ClampedArray, imageWidth: number,
+    left: number, top: number, width: number, height: number, consensus: InteriorConsensus | undefined): BoundarySampleRows | undefined {
+    if (!consensus || consensus.inliers < consensus.maskedCount * 0.4 || consensus.varMax > 36) return;
+    const {bgR: fR, bgG: fG, bgB: fB} = consensus;
     let ringTotal = 0, ringInliers = 0, ringOutliers = 0;
-    const checkRing = (x: number, y: number): boolean => {
+    const checkRing = (x: number, y: number): void => {
         const p = (y * imageWidth + x) * 4;
-        if (pixels[p + 3] !== 255) return false;
         ringTotal++;
-        if (maxChannelDiff(pixels, p, fR, fG, fB) <= 20) ringInliers++;
-        else if (pixelL1(pixels, p, fR, fG, fB) >= 45) ringOutliers++;
-        return true;
+        if (pixelL1(pixels, p, fR, fG, fB) >= 24) ringOutliers++;
+        else if (maxChannelDiff(pixels, p, fR, fG, fB) <= 20) ringInliers++;
     };
     for (let x = left; x < left + width; x++) {
-        if (!checkRing(x, top) || !checkRing(x, top + height - 1)) return;
+        checkRing(x, top);
+        checkRing(x, top + height - 1);
     }
     for (let y = top + 1; y < top + height - 1; y++) {
-        if (!checkRing(left, y) || !checkRing(left + width - 1, y)) return;
+        checkRing(left, y);
+        checkRing(left + width - 1, y);
     }
     if (ringInliers < ringTotal * 0.25 || ringOutliers < 4) return;
     const buildEdge = (length: number, coord: (i: number) => number): Uint8ClampedArray => {
@@ -143,7 +239,7 @@ function planInteriorConsensusEdges(pixels: Uint8ClampedArray, imageWidth: numbe
         for (let i = 0; i < length; i++) {
             const p = coord(i);
             const dst = i * 4;
-            if (pixelL1(pixels, p, fR, fG, fB) >= 45) {
+            if (pixelL1(pixels, p, fR, fG, fB) >= 24) {
                 edge[dst] = fR; edge[dst + 1] = fG; edge[dst + 2] = fB; edge[dst + 3] = 255;
             } else {
                 edge[dst] = pixels[p]; edge[dst + 1] = pixels[p + 1]; edge[dst + 2] = pixels[p + 2]; edge[dst + 3] = 255;
@@ -259,9 +355,11 @@ function rectTouchesProtection(protection: MangaAlphaProtection, x0: number, y0:
     return false;
 }
 
-/** 采样原始 OCR 框内周、内缩一像素环与中段左右侧翼的不透明主底色（3×3×3 邻桶归并），防止外底或实心字块反客为主。 */
+/** 采样原始 OCR 框内周、内缩一像素环与侧翼的不透明主底色（竖向长框额外采样内部三列防左右越界边框反客为主）。 */
 function sampleInteriorBackground(pixels: Uint8ClampedArray, imageWidth: number,
     left: number, top: number, right: number, bottom: number): [number, number, number] | undefined {
+    const spanW = right - left, spanH = bottom - top;
+    const tallVertical = spanH > spanW * 2;
     const buckets = new Map<number, [number, number, number, number]>();
     let total = 0;
     const vote = (p: number, weight: number): void => {
@@ -280,42 +378,60 @@ function sampleInteriorBackground(pixels: Uint8ClampedArray, imageWidth: number,
     for (let x = left; x < right; x++) {
         if (!add(x, top, 1) || !add(x, bottom - 1, 1)) return;
     }
+    const sideW = tallVertical ? 1 : 2;
     for (let y = top + 1; y < bottom - 1; y++) {
-        if (!add(left, y, 2) || !add(right - 1, y, 2)) return;
+        if (!add(left, y, sideW) || !add(right - 1, y, sideW)) return;
     }
     for (let x = left + 1; x < right - 1; x++) {
         if (!add(x, top + 1, 1) || !add(x, bottom - 2, 1)) return;
     }
-    for (let y = top + 2; y < bottom - 2; y++) {
-        if (!add(left + 1, y, 1) || !add(right - 2, y, 1)) return;
-    }
-    const padY = (bottom - top) >> 2;
-    for (let y = top + padY; y < bottom - padY; y++) {
-        if (left > 0) {
-            const lp = (y * imageWidth + left - 1) * 4;
-            if (pixels[lp + 3] === 255) vote(lp, 2);
+    if (tallVertical) {
+        const cols = [left + (spanW >> 2), (left + right) >> 1, right - 1 - (spanW >> 2)];
+        for (let y = top + 2; y < bottom - 2; y++) {
+            for (const cx of cols) if (!add(cx, y, 2)) return;
         }
-        if (right < imageWidth) {
-            const rp = (y * imageWidth + right) * 4;
-            if (pixels[rp + 3] === 255) vote(rp, 2);
+    } else {
+        for (let y = top + 2; y < bottom - 2; y++) {
+            if (!add(left + 1, y, 1) || !add(right - 2, y, 1)) return;
+        }
+        const padY = spanH >> 2;
+        for (let y = top + padY; y < bottom - padY; y++) {
+            if (left > 0) {
+                const lp = (y * imageWidth + left - 1) * 4;
+                if (pixels[lp + 3] === 255) vote(lp, 2);
+            }
+            if (right < imageWidth) {
+                const rp = (y * imageWidth + right) * 4;
+                if (pixels[rp + 3] === 255) vote(rp, 2);
+            }
         }
     }
     const [r, g, b, count] = mergeDominantColorBuckets(buckets);
     if (count < total * 0.4) return;
-    // 确认主底色在水平方向上形成连续底面而非稀疏竖条/棋盘字形墨迹。
-    let horizRuns = 0;
-    const checkRow = (y: number) => {
-        for (let x = left; x < right - 1; x++) {
-            if (maxChannelDiff(pixels, (y * imageWidth + x) * 4, r, g, b) <= 14
-                && maxChannelDiff(pixels, (y * imageWidth + x + 1) * 4, r, g, b) <= 14) horizRuns++;
+    // 确认主底色沿文字主轴形成连续底面而非稀疏条纹/棋盘字形墨迹。
+    let axisRuns = 0;
+    if (tallVertical) {
+        for (const cx of [left + (spanW >> 2), (left + right) >> 1, right - 1 - (spanW >> 2)]) {
+            for (let y = top; y < bottom - 1; y++) {
+                if (maxChannelDiff(pixels, (y * imageWidth + cx) * 4, r, g, b) <= 14
+                    && maxChannelDiff(pixels, ((y + 1) * imageWidth + cx) * 4, r, g, b) <= 14) axisRuns++;
+            }
         }
-    };
-    checkRow(top);
-    checkRow(bottom - 1);
-    checkRow((top + bottom) >> 1);
-    checkRow(top + 2);
-    checkRow(bottom - 3);
-    if (horizRuns < Math.max(4, (right - left) * 0.5)) return;
+        if (axisRuns < Math.max(4, spanH * 0.5)) return;
+    } else {
+        const checkRow = (y: number) => {
+            for (let x = left; x < right - 1; x++) {
+                if (maxChannelDiff(pixels, (y * imageWidth + x) * 4, r, g, b) <= 14
+                    && maxChannelDiff(pixels, (y * imageWidth + x + 1) * 4, r, g, b) <= 14) axisRuns++;
+            }
+        };
+        checkRow(top);
+        checkRow(bottom - 1);
+        checkRow((top + bottom) >> 1);
+        checkRow(top + 2);
+        checkRow(bottom - 3);
+        if (axisRuns < Math.max(4, spanW * 0.5)) return;
+    }
     return [r, g, b];
 }
 
@@ -399,7 +515,11 @@ function clampMaskRectangleToInterior(pixels: Uint8ClampedArray, imageWidth: num
             }
         }
         if (bestR - bestL < (x1 - x0) * 0.5 || (bestL === x0 && bestR === x1)) return false;
-        return isDiff(bestL - 1, innerY, 24) && isDiff(bestR, innerY, 24);
+        const hasArcStep = (edgeX: number, dir: number): boolean => {
+            for (let d = 1; d <= 4; d++) if (isDiff(edgeX + dir * d, innerY, 24)) return true;
+            return false;
+        };
+        return hasArcStep(bestL, -1) && hasArcStep(bestR - 1, 1);
     };
     const hasColStep = (outerX: number, innerX: number, y0: number, y1: number): boolean => {
         let steps = 0;
@@ -410,8 +530,9 @@ function clampMaskRectangleToInterior(pixels: Uint8ClampedArray, imageWidth: num
     };
 
     // 1. 有界向内裁切：仅当原 OCR 框最外行/列落于连续外底、细边框或圆角胶囊弧边，且与内底存在真实锐利跳变时回缩，绝不误裁字形或平滑渐变。
+    const tallVertical = spanH > spanW * 2;
     const maxTrimY = Math.min(4, Math.floor(spanH * 0.25));
-    const maxTrimX = Math.min(4, Math.floor(spanW * 0.15));
+    const maxTrimX = tallVertical ? Math.min(18, Math.floor(spanW * 0.28)) : Math.min(4, Math.floor(spanW * 0.15));
     let trimTop = baseTop, trimBottom = baseBottom, trimLeft = baseLeft, trimRight = baseRight;
     while (trimTop - baseTop < maxTrimY && trimBottom - trimTop > 4
         && (isUniformRowBarrier(trimTop, baseLeft, baseRight, trimTop - 1)
@@ -423,10 +544,22 @@ function clampMaskRectangleToInterior(pixels: Uint8ClampedArray, imageWidth: num
             || isRoundedRowArc(trimBottom - 1, baseLeft, baseRight, trimBottom - 2))) trimBottom--;
     if (trimBottom < baseBottom && (!hasRowStep(trimBottom, trimBottom - 1, baseLeft, baseRight)
         || rowDiffs(trimBottom - 1, baseLeft, baseRight, 24) > spanW * 0.6)) trimBottom = baseBottom;
+    if (tallVertical && !isUniformColBarrier(trimLeft, trimTop, trimBottom, trimLeft - 1)) {
+        const probeEnd = Math.min(baseLeft + 4, baseLeft + maxTrimX - 1);
+        for (let x = baseLeft + 1; x <= probeEnd; x++) {
+            if (isUniformColBarrier(x, trimTop, trimBottom, x - 1)) { trimLeft = x; break; }
+        }
+    }
     while (trimLeft - baseLeft < maxTrimX && trimRight - trimLeft > 4
         && isUniformColBarrier(trimLeft, trimTop, trimBottom, trimLeft - 1)) trimLeft++;
     if (trimLeft > baseLeft && (!hasColStep(trimLeft - 1, trimLeft, trimTop, trimBottom)
         || colDiffs(trimLeft, trimTop, trimBottom, 24) > (trimBottom - trimTop) * 0.6)) trimLeft = baseLeft;
+    if (tallVertical && !isUniformColBarrier(trimRight - 1, trimTop, trimBottom, trimRight)) {
+        const probeEnd = Math.max(baseRight - 4, baseRight - maxTrimX + 1);
+        for (let x = baseRight - 2; x >= probeEnd; x--) {
+            if (isUniformColBarrier(x, trimTop, trimBottom, x + 1)) { trimRight = x + 1; break; }
+        }
+    }
     while (baseRight - trimRight < maxTrimX && trimRight - trimLeft > 4
         && isUniformColBarrier(trimRight - 1, trimTop, trimBottom, trimRight)) trimRight--;
     if (trimRight < baseRight && (!hasColStep(trimRight, trimRight - 1, trimTop, trimBottom)
@@ -493,57 +626,220 @@ function clampMaskRectangleToInterior(pixels: Uint8ClampedArray, imageWidth: num
     return { ...expanded, left, top, right, bottom };
 }
 
-/** 面向圆角胶囊、细灰框按钮与三边贴框输入框的内底锚定填充：兼容 JPEG 轻微噪点与多框簇，仅对匹配内底的外沿做 1px 羽化。 */
-function planBoundedControlFill(pixels: Uint8ClampedArray, imageWidth: number, imageHeight: number,
-    mask: Uint8Array, left: number, top: number, width: number, height: number, bounds: MaskRectangle): boolean {
-    const bw = bounds.right - bounds.left, bh = bounds.bottom - bounds.top;
-    if (bounds.left <= 0 || bounds.top <= 0 || bounds.right >= imageWidth || bounds.bottom >= imageHeight
-        || bw < 6 || bw > 512 || bh < 6 || bh > 128 || bw * bh > 32_768) return false;
-    const buckets = new Map<number, [number, number, number, number]>();
-    let maskedCount = 0, voteTotal = 0;
-    for (let y = 0; y < height; y++) {
-        const imgY = top + y;
-        const onPerimY = imgY === bounds.top || imgY === bounds.bottom - 1;
-        for (let x = 0; x < width; x++) {
-            const imgX = left + x;
-            const p = (imgY * imageWidth + imgX) * 4;
-            if (pixels[p + 3] !== 255) return false;
-            if (mask[y * width + x] !== 1) continue;
-            maskedCount++;
-            const w = onPerimY || imgX === bounds.left || imgX === bounds.right - 1 ? 4 : 1;
-            const r = pixels[p], g = pixels[p + 1], b = pixels[p + 2];
-            const key = ((r & 0xf0) << 4) | (g & 0xf0) | (b >>> 4);
-            let entry = buckets.get(key);
-            if (!entry) { entry = [0, 0, 0, 0]; buckets.set(key, entry); }
-            entry[0] += r * w; entry[1] += g * w; entry[2] += b * w; entry[3] += w; voteTotal += w;
-        }
-    }
-    const [cR, cG, cB, bestCount] = mergeDominantColorBuckets(buckets);
-    if (bestCount < voteTotal * 0.35) return false;
+interface ExteriorContourTrace {
+    ringTotal: number;
+    ringBgCount: number;
+    ringContourCount: number;
+    toUnmask: number[];
+    aborted: boolean;
+}
 
-    let inliers = 0, inkCount = 0;
-    let sR = 0, sG = 0, sB = 0, qR = 0, qG = 0, qB = 0;
-    for (let y = 0; y < height; y++) {
-        const imgY = top + y;
-        for (let x = 0; x < width; x++) {
-            if (mask[y * width + x] !== 1) continue;
-            const p = (imgY * imageWidth + left + x) * 4;
-            const d = maxChannelDiff(pixels, p, cR, cG, cB);
-            if (d <= 14) {
-                const r = pixels[p], g = pixels[p + 1], b = pixels[p + 2];
-                sR += r; sG += g; sB += b;
-                qR += r * r; qG += g * g; qB += b * b;
-                inliers++;
-            } else if (d >= 24) {
-                inkCount++;
+/**
+ * 从外周 1px 环识别向外持续延伸的真实 UI 边框/圆角弧/高亮框/分割线，沿底色↔核心轮廓色抗锯齿区间追踪其渗入蒙版的像素。
+ * 若渗入过深或面积过大（如双色分割底图），标记 aborted=true 拒绝平铺。
+ */
+function traceExteriorContours(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    imageHeight: number,
+    mask: Uint8Array,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+    bounds: MaskRectangle,
+    consensus: InteriorConsensus,
+): ExteriorContourTrace {
+    const bw = bounds.right - bounds.left, bh = bounds.bottom - bounds.top;
+    const {bgR, bgG, bgB, maskedCount} = consensus;
+    let ringTotal = 0, ringBgCount = 0;
+    const ringDiffs: number[] = [];
+    const inspectRingPixel = (x: number, y: number, idx: number): void => {
+        ringTotal++;
+        const o = ((top + y) * imageWidth + left + x) * 4;
+        const d = pixelL1(pixels, o, bgR, bgG, bgB);
+        if (d <= 18) ringBgCount++;
+        else if (d >= 24) ringDiffs.push(idx);
+    };
+    if (maskedCount === (width - 2) * (height - 2)) {
+        // 单实心矩形：1px 外周必为局部窗口四条外边，O(w+h) 替代 O(w*h*9) 全图八邻域扫描。
+        const bottomRow = (height - 1) * width;
+        for (let x = 0; x < width; x++) inspectRingPixel(x, 0, x);
+        for (let y = 1; y < height - 1; y++) {
+            const row = y * width;
+            inspectRingPixel(0, y, row);
+            inspectRingPixel(width - 1, y, row + width - 1);
+        }
+        for (let x = 0; x < width; x++) inspectRingPixel(x, height - 1, bottomRow + x);
+    } else {
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                const idx = y * width + x;
+                if (mask[idx] !== 0) continue;
+                let adj = false;
+                for (let dy = -1; dy <= 1 && !adj; dy++) {
+                    const ny = y + dy;
+                    if (ny < 0 || ny >= height) continue;
+                    for (let dx = -1; dx <= 1; dx++) {
+                        const nx = x + dx;
+                        if (nx >= 0 && nx < width && mask[ny * width + nx] === 1) { adj = true; break; }
+                    }
+                }
+                if (adj) inspectRingPixel(x, y, idx);
             }
         }
     }
-    if (inliers < maskedCount * 0.25 || inkCount < 2) return false;
-    const mR = sR / inliers, mG = sG / inliers, mB = sB / inliers;
-    const varMax = Math.max(qR / inliers - mR * mR, qG / inliers - mG * mG, qB / inliers - mB * mB);
-    if (varMax > 25) return false;
-    const bgR = Math.round(mR), bgG = Math.round(mG), bgB = Math.round(mB);
+    if (ringDiffs.length < 4) return {ringTotal, ringBgCount, ringContourCount: 0, toUnmask: [], aborted: false};
+
+    const pad = 8;
+    const winX0 = Math.max(0, left - pad), winY0 = Math.max(0, top - pad);
+    const winX1 = Math.min(imageWidth, left + width + pad), winY1 = Math.min(imageHeight, top + height + pad);
+    const winW = winX1 - winX0, winH = winY1 - winY0;
+    const extVisited = new Uint8Array(winW * winH);
+    const ringSeedLookup = new Int32Array(width * height).fill(-1);
+    for (let i = 0; i < ringDiffs.length; i++) ringSeedLookup[ringDiffs[i]] = i;
+
+    const extQueue = new Int32Array(96);
+    const confirmedSeeds: Array<{idx: number; r: number; g: number; b: number}> = [];
+    let ringContourCount = 0;
+
+    for (let s = 0; s < ringDiffs.length; s++) {
+        const seedIdx = ringDiffs[s];
+        const sx = left + (seedIdx % width), sy = top + ((seedIdx / width) | 0);
+        const sv = (sy - winY0) * winW + (sx - winX0);
+        if (extVisited[sv]) continue;
+        let head = 0, tail = 0;
+        extVisited[sv] = 1;
+        extQueue[tail++] = sv;
+        let minX = sx, maxX = sx, minY = sy, maxY = sy;
+        let strongDiff = -1, strongR = bgR, strongG = bgG, strongB = bgB;
+        let touchesConfirmed = false;
+        const touchedRing: number[] = [];
+
+        while (head < tail) {
+            const v = extQueue[head++];
+            const gx = winX0 + (v % winW), gy = winY0 + ((v / winW) | 0);
+            if (gx < minX) minX = gx;
+            if (gx > maxX) maxX = gx;
+            if (gy < minY) minY = gy;
+            if (gy > maxY) maxY = gy;
+            const o = (gy * imageWidth + gx) * 4;
+            const d = pixelL1(pixels, o, bgR, bgG, bgB);
+            if (d > strongDiff) { strongDiff = d; strongR = pixels[o]; strongG = pixels[o + 1]; strongB = pixels[o + 2]; }
+            const lx = gx - left, ly = gy - top;
+            if (lx >= 0 && lx < width && ly >= 0 && ly < height) {
+                const ri = ringSeedLookup[ly * width + lx];
+                if (ri >= 0) touchedRing.push(ri);
+            }
+            if (tail >= 96) continue;
+            for (let dy = -1; dy <= 1; dy++) {
+                const ny = gy + dy;
+                if (ny < winY0 || ny >= winY1) continue;
+                for (let dx = -1; dx <= 1; dx++) {
+                    const nx = gx + dx;
+                    if (nx < winX0 || nx >= winX1 || (dx === 0 && dy === 0)) continue;
+                    const nlx = nx - left, nly = ny - top;
+                    if (nlx >= 0 && nlx < width && nly >= 0 && nly < height && mask[nly * width + nlx] === 1) continue;
+                    const nv = (ny - winY0) * winW + (nx - winX0);
+                    if (extVisited[nv]) {
+                        if (extVisited[nv] === 2) touchesConfirmed = true;
+                        continue;
+                    }
+                    const no = (ny * imageWidth + nx) * 4;
+                    if (pixels[no + 3] !== 255 || pixelL1(pixels, no, bgR, bgG, bgB) < 24) continue;
+                    extVisited[nv] = 1;
+                    extQueue[tail++] = nv;
+                    if (tail >= 96) break;
+                }
+                if (tail >= 96) break;
+            }
+        }
+        if (touchesConfirmed || (tail >= 8 && (maxX - minX + 1 >= 6 || maxY - minY + 1 >= 6))) {
+            for (let i = 0; i < tail; i++) extVisited[extQueue[i]] = 2;
+            for (const ri of touchedRing) {
+                ringContourCount++;
+                confirmedSeeds.push({idx: ringDiffs[ri], r: strongR, g: strongG, b: strongB});
+            }
+        }
+    }
+
+    if (ringContourCount < 4) return {ringTotal, ringBgCount, ringContourCount, toUnmask: [], aborted: false};
+
+    const maxDepth = Math.min(6, Math.max(2, Math.floor(Math.min(bw, bh) * 0.3)));
+    const maxUnmask = Math.floor(maskedCount * 0.3);
+    const inVisited = new Uint8Array(width * height);
+    const toUnmask: number[] = [];
+    const inQueue = new Int32Array(Math.min(width * height, maxUnmask + 16));
+
+    for (const seed of confirmedSeeds) {
+        const minR = Math.min(bgR, seed.r) - 16, maxR = Math.max(bgR, seed.r) + 16;
+        const minG = Math.min(bgG, seed.g) - 16, maxG = Math.max(bgG, seed.g) + 16;
+        const minB = Math.min(bgB, seed.b) - 16, maxB = Math.max(bgB, seed.b) + 16;
+        const sx = seed.idx % width, sy = (seed.idx / width) | 0;
+        let head = 0, tail = 0;
+        const enqueueIfContour = (nx: number, ny: number): boolean => {
+            if (nx < 0 || nx >= width || ny < 0 || ny >= height) return true;
+            const nIdx = ny * width + nx;
+            if (mask[nIdx] !== 1 || inVisited[nIdx]) return true;
+            const no = ((top + ny) * imageWidth + left + nx) * 4;
+            if (pixelL1(pixels, no, bgR, bgG, bgB) < 18) return true;
+            const r = pixels[no], g = pixels[no + 1], b = pixels[no + 2];
+            if (r < minR || r > maxR || g < minG || g > maxG || b < minB || b > maxB) return true;
+            const gx = left + nx, gy = top + ny;
+            const depth = Math.min(gx - bounds.left, bounds.right - 1 - gx, gy - bounds.top, bounds.bottom - 1 - gy);
+            if (toUnmask.length >= maxUnmask) return false;
+            if (depth > maxDepth) {
+                let solidNeighbors = 0;
+                for (let sdy = -1; sdy <= 1; sdy++) {
+                    for (let sdx = -1; sdx <= 1; sdx++) {
+                        if (sdx === 0 && sdy === 0) continue;
+                        const snx = nx + sdx, sny = ny + sdy;
+                        const sno = ((top + sny) * imageWidth + left + snx) * 4;
+                        const sr = pixels[sno], sg = pixels[sno + 1], sb = pixels[sno + 2];
+                        if (pixelL1(pixels, sno, bgR, bgG, bgB) >= 18
+                            && sr >= minR && sr <= maxR && sg >= minG && sg <= maxG && sb >= minB && sb <= maxB) {
+                            solidNeighbors++;
+                        }
+                    }
+                }
+                if (solidNeighbors === 8) return false;
+            }
+            inVisited[nIdx] = 1;
+            toUnmask.push(nIdx);
+            inQueue[tail++] = nIdx;
+            return true;
+        };
+        for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+                if ((dx !== 0 || dy !== 0) && !enqueueIfContour(sx + dx, sy + dy)) {
+                    return {ringTotal, ringBgCount, ringContourCount, toUnmask: [], aborted: true};
+                }
+            }
+        }
+        while (head < tail) {
+            const cur = inQueue[head++];
+            const cx = cur % width, cy = (cur / width) | 0;
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    if ((dx !== 0 || dy !== 0) && !enqueueIfContour(cx + dx, cy + dy)) {
+                        return {ringTotal, ringBgCount, ringContourCount, toUnmask: [], aborted: true};
+                    }
+                }
+            }
+        }
+    }
+    return {ringTotal, ringBgCount, ringContourCount, toUnmask, aborted: false};
+}
+
+/** 面向圆角胶囊、细灰框按钮与三边贴框输入框的内底锚定填充：兼容 JPEG 轻微噪点与多框簇，仅对匹配内底的外沿做 1px 羽化。 */
+function planBoundedControlFill(pixels: Uint8ClampedArray, imageWidth: number, imageHeight: number,
+    mask: Uint8Array, left: number, top: number, width: number, height: number, bounds: MaskRectangle,
+    consensus: InteriorConsensus | undefined, contourTrace?: ExteriorContourTrace): boolean {
+    const bw = bounds.right - bounds.left, bh = bounds.bottom - bounds.top;
+    if (!consensus || bounds.left <= 0 || bounds.top <= 0 || bounds.right >= imageWidth || bounds.bottom >= imageHeight
+        || Math.max(bw, bh) > 512 || Math.min(bw, bh) > 128 || bw * bh > 32_768
+        || consensus.inkCount < 2 || consensus.varMax > 25) return false;
+    const {bgR, bgG, bgB, inliers, varMax, maskedCount} = consensus;
 
     // 统计四条外边与对应内沿，识别 2+干净边胶囊、1干净边+2~3边框输入框及 4边全贴框圆角按钮，同时排除斜向/分区背景。
     let cleanSides = 0, borderSides = 0, singleCleanSide = -1, borderMask = 0;
@@ -597,7 +893,13 @@ function planBoundedControlFill(pixels: Uint8ClampedArray, imageWidth: number, i
         if (borderSides < 3 || inliers < maskedCount * 0.5 || varMax > 16 || innerPerimInliers < innerPerimTotal * 0.7) return false;
     }
 
+    if (contourTrace) {
+        if (contourTrace.aborted) return false;
+        for (const idx of contourTrace.toUnmask) mask[idx] = 0;
+    }
+
     // 若上下边框为圆角胶囊弧边（框角外沿已回落到同色外底），沿弧线保留蒙版四角处的弯曲边框与角外底，不切坏胶囊端弧。
+    const arcStepCap = Math.max(4, bh >> 1);
     const protectArcCorner = (yOuter: number, yStart: number, yDir: number, fromLeft: boolean): void => {
         const cornerX = fromLeft ? bounds.left : bounds.right - 1;
         if (pixelL1(pixels, (yOuter * imageWidth + cornerX) * 4, bgR, bgG, bgB) >= 24) return;
@@ -609,7 +911,7 @@ function planBoundedControlFill(pixels: Uint8ClampedArray, imageWidth: number, i
             const y = yStart + dy * yDir;
             let hitOuter = -1, hitInner = -1;
             const startLimit = fromLeft ? Math.min(bounds.right - 1, arcX + 1) : Math.max(bounds.left, arcX - 1);
-            const endLimit = fromLeft ? Math.min(bounds.right - 1, arcX + 4) : Math.max(bounds.left, arcX - 4);
+            const endLimit = fromLeft ? Math.min(bounds.right - 1, arcX + arcStepCap) : Math.max(bounds.left, arcX - arcStepCap);
             for (let x = cornerX; fromLeft ? x <= endLimit : x >= endLimit; x += step) {
                 if (pixelL1(pixels, (y * imageWidth + x) * 4, bgR, bgG, bgB) >= 24) {
                     if (hitOuter < 0) hitOuter = x;
@@ -632,30 +934,34 @@ function planBoundedControlFill(pixels: Uint8ClampedArray, imageWidth: number, i
         protectArcCorner(bounds.bottom, bounds.bottom - 1, -1, false);
     }
 
-    // 填平内部蒙版；1px 内沿仅对严格匹配内底色的外邻像素做轻度羽化，绝不向边框或外部底色渗色。
-    for (let y = 0; y < height; y++) {
-        const imgY = top + y;
-        for (let x = 0; x < width; x++) {
-            if (mask[y * width + x] !== 1) continue;
-            const o = (imgY * imageWidth + left + x) * 4;
-            let fr = 0, fg = 0, fb = 0, hits = 0;
-            const probe = (nx: number, ny: number) => {
-                if (mask[ny * width + nx] !== 0) return;
-                const no = ((top + ny) * imageWidth + left + nx) * 4;
-                if (pixelL1(pixels, no, bgR, bgG, bgB) > 18) return;
-                fr += pixels[no]; fg += pixels[no + 1]; fb += pixels[no + 2]; hits++;
-            };
-            probe(x - 1, y); probe(x + 1, y); probe(x, y - 1); probe(x, y + 1);
-            if (hits > 0) {
-                pixels[o] = Math.round(bgR * 0.65 + (fr / hits) * 0.35);
-                pixels[o + 1] = Math.round(bgG * 0.65 + (fg / hits) * 0.35);
-                pixels[o + 2] = Math.round(bgB * 0.65 + (fb / hits) * 0.35);
-            } else {
-                pixels[o] = bgR; pixels[o + 1] = bgG; pixels[o + 2] = bgB;
-            }
-            pixels[o + 3] = 255;
-        }
+    fillMaskedWithConsensusBg(pixels, imageWidth, mask, left, top, width, height, bgR, bgG, bgB);
+    return true;
+}
+
+/** 面向圆角胶囊端弧、彩色高亮标注框与深色 UI 1px 分割线的外连轮廓保护填充。 */
+function planExteriorContourProtectedFill(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    mask: Uint8Array,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+    consensus: InteriorConsensus,
+    trace: ExteriorContourTrace,
+): boolean {
+    if (trace.aborted || trace.ringContourCount < 4
+        || trace.ringBgCount + trace.ringContourCount < trace.ringTotal * 0.85
+        || consensus.inliers < consensus.maskedCount * 0.35) {
+        return false;
     }
+    if (trace.ringBgCount < trace.ringTotal * 0.15
+        && (consensus.inliers < consensus.maskedCount * 0.5 || consensus.varMax > 16)) {
+        return false;
+    }
+    if (trace.toUnmask.length === 0 && trace.ringBgCount >= trace.ringTotal * 0.8) return false;
+    for (const idx of trace.toUnmask) mask[idx] = 0;
+    fillMaskedWithConsensusBg(pixels, imageWidth, mask, left, top, width, height, consensus.bgR, consensus.bgG, consensus.bgB);
     return true;
 }
 
@@ -841,7 +1147,7 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
         ? uniformKnownBoundary(result, imageWidth, mask, left, top, width, rectangles) : undefined;
     if (uniform !== undefined && !dividesMask) {
         // 若不透明单框四边外周纯色实为 1px 细边框（内周几乎全异于外周），优先交由控件内底填平，避免把白底边框按钮涂成边框色。
-        if (uniform[3] === 255 && !touchesProtection && !bounds.rotatedSource && rectangles.length === 1) {
+        if (uniform[3] === 255 && !touchesProtection && rectangles.length === 1) {
             const [ur, ug, ub] = uniform;
             let diff = 0, total = 0;
             for (let x = bounds.left; x < bounds.right; x++) {
@@ -849,8 +1155,11 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
                 if (pixelL1(result, ((bounds.bottom - 1) * imageWidth + x) * 4, ur, ug, ub) >= 24) diff++;
                 total += 2;
             }
-            if (diff >= total * 0.7 && planBoundedControlFill(result, imageWidth, imageHeight, mask, left, top, width, height, bounds)) {
-                return;
+            if (diff >= total * 0.7) {
+                const consensus = analyzeMaskedInterior(result, imageWidth, mask, left, top, width, height, bounds);
+                if (planBoundedControlFill(result, imageWidth, imageHeight, mask, left, top, width, height, bounds, consensus)) {
+                    return;
+                }
             }
         }
         // 只扫描去重后的局部蒙版一次；不扩张、不填行间孔洞，也不为纯色簇分配逐像素队列。
@@ -892,14 +1201,23 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
             }
             if(maskedCount===0)return;
         } else {
-            if (hasFullBorder && !bounds.rotatedSource) {
+            if (hasFullBorder) {
                 const horizontalRules = planHorizontalRuledLineRepair(result, imageWidth, imageHeight, left, top, width, height);
                 if (horizontalRules) {
                     horizontalRules(result);
                     return;
                 }
             }
-            if (!bounds.rotatedSource && planBoundedControlFill(result, imageWidth, imageHeight, mask, left, top, width, height, bounds)) {
+            const consensus = analyzeMaskedInterior(result, imageWidth, mask, left, top, width, height, bounds);
+            const bw = bounds.right - bounds.left, bh = bounds.bottom - bounds.top;
+            const contourTrace = consensus && bounds.left > 0 && bounds.top > 0 && bounds.right < imageWidth && bounds.bottom < imageHeight
+                && Math.max(bw, bh) <= 512 && Math.min(bw, bh) <= 128 && bw * bh <= 32_768 && consensus.varMax <= 25 && consensus.inkCount >= 2
+                ? traceExteriorContours(result, imageWidth, imageHeight, mask, left, top, width, height, bounds, consensus)
+                : undefined;
+            if (planBoundedControlFill(result, imageWidth, imageHeight, mask, left, top, width, height, bounds, consensus, contourTrace)) {
+                return;
+            }
+            if (consensus && contourTrace && planExteriorContourProtectedFill(result, imageWidth, mask, left, top, width, height, consensus, contourTrace)) {
                 return;
             }
             const forbiddenBoxes = allGroupBoxes?.filter((_, idx) => idx !== groupIndex);
@@ -912,7 +1230,7 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
                 extraDirtyRects?.push(nearFlat.dirtyBox);
                 return;
             }
-            if (hasFullBorder && !bounds.rotatedSource) {
+            if (hasFullBorder) {
                 const noisyGradient = planNoiseTolerantGradientRepair(result, imageWidth, imageHeight, left, top, width, height);
                 if (noisyGradient) {
                     noisyGradient(result);
@@ -920,7 +1238,7 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
                 }
                 if (repairDirectionalImageBackground(result,imageWidth,left,top,width,height,directionBudget)) return;
                 boundaryRows = planBoundarySampleRows(result,imageWidth,imageHeight,bounds,boundaryBudget)
-                    ?? planInteriorConsensusEdges(result,imageWidth,left,top,width,height,bounds);
+                    ?? planInteriorConsensusEdges(result,imageWidth,left,top,width,height,consensus);
             }
         }
     }
@@ -1366,7 +1684,7 @@ export function planHorizontalRuledLineRepair(
         for (const y of [top, bottomY]) {
             const o = (y * imageWidth + x) * 4;
             if (pixels[o + 3] !== 255) return undefined;
-            if (Math.max(Math.abs(pixels[o] - seedR), Math.abs(pixels[o + 1] - seedG), Math.abs(pixels[o + 2] - seedB)) > 8) {
+            if (Math.max(Math.abs(pixels[o] - seedR), Math.abs(pixels[o + 1] - seedG), Math.abs(pixels[o + 2] - seedB)) > 12) {
                 return undefined;
             }
             pSumR += pixels[o]; pSumG += pixels[o + 1]; pSumB += pixels[o + 2]; pCount++;
@@ -1384,8 +1702,8 @@ export function planHorizontalRuledLineRepair(
         const lDiff = Math.max(Math.abs(pixels[lo] - paperR), Math.abs(pixels[lo + 1] - paperG), Math.abs(pixels[lo + 2] - paperB));
         const rDiff = Math.max(Math.abs(pixels[ro] - paperR), Math.abs(pixels[ro + 1] - paperG), Math.abs(pixels[ro + 2] - paperB));
         if (lDiff <= 10 && rDiff <= 10) continue;
-        if (lDiff < 16 || rDiff < 16) return undefined;
-        if (Math.max(Math.abs(pixels[lo] - pixels[ro]), Math.abs(pixels[lo + 1] - pixels[ro + 1]), Math.abs(pixels[lo + 2] - pixels[ro + 2])) > 6) {
+        if (lDiff < 14 || rDiff < 14) return undefined;
+        if (Math.max(Math.abs(pixels[lo] - pixels[ro]), Math.abs(pixels[lo + 1] - pixels[ro + 1]), Math.abs(pixels[lo + 2] - pixels[ro + 2])) > 10) {
             return undefined;
         }
         const ruleR = Math.round((pixels[lo] + pixels[ro]) / 2);
@@ -1395,8 +1713,8 @@ export function planHorizontalRuledLineRepair(
             const extL = (y * imageWidth + left - step) * 4;
             const extR = (y * imageWidth + rightX + step) * 4;
             if (pixels[extL + 3] !== 255 || pixels[extR + 3] !== 255) return undefined;
-            if (Math.max(Math.abs(pixels[extL] - ruleR), Math.abs(pixels[extL + 1] - ruleG), Math.abs(pixels[extL + 2] - ruleB)) > 6
-                || Math.max(Math.abs(pixels[extR] - ruleR), Math.abs(pixels[extR + 1] - ruleG), Math.abs(pixels[extR + 2] - ruleB)) > 6) {
+            if (Math.max(Math.abs(pixels[extL] - ruleR), Math.abs(pixels[extL + 1] - ruleG), Math.abs(pixels[extL + 2] - ruleB)) > 10
+                || Math.max(Math.abs(pixels[extR] - ruleR), Math.abs(pixels[extR + 1] - ruleG), Math.abs(pixels[extR + 2] - ruleB)) > 10) {
                 return undefined;
             }
         }

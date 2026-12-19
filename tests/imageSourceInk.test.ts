@@ -25,6 +25,21 @@ describe('源墨色的只读渐变与完整物理框观察',()=>{
         const before=pixels.slice(),source={text:'OPEN PANEL',bbox,sourceBoxes:[bbox],fontSize:22,quarterTurn:1 as const};
         const expected={foreground:'rgb(245,223,157)',outline:'#111827',inkBoxes:[box(63,18,78,77)]};
         expect(observeImageSourceAppearances(pixels,W,H,[source]).get(source)).toEqual(expected);
+        // 旋转标签仅绿色通道或仅蓝色通道逐列变化时同样识别为非纯色书脊渐变
+        for(const channel of [1,2] as const){
+            const chPixels=new Uint8ClampedArray(W*H*4);
+            for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+                const v=30+Math.floor(Math.abs(x-71)*.7);
+                chPixels.set([30,channel===1?v:30,channel===2?v:30,255],(y*W+x)*4);
+            }
+            for(let y=18;y<80;y++)for(let x=63;x<78;x++)if(y%8<5)chPixels.set(ink,(y*W+x)*4);
+            expect(observeImageSourceInk(chPixels,W,H,bbox,[bbox],true)).toMatchObject({foreground:'rgb(245,223,157)',outline:'#111827'});
+        }
+        // 纯色底旋转标签同样保留原字色与纯色底
+        const flatRotated=new Uint8ClampedArray(W*H*4);
+        for(let i=0;i<flatRotated.length;i+=4)flatRotated.set([30,35,50,255],i);
+        for(let y=18;y<80;y++)for(let x=63;x<78;x++)if(y%8<5)flatRotated.set(ink,(y*W+x)*4);
+        expect(observeImageSourceInk(flatRotated,W,H,bbox,[bbox],true)).toMatchObject({foreground:'rgb(245,223,157)',background:[30,35,50,255]});
         expect(pixels).toEqual(before);
         expect(observe(pixels,bbox)).toBeUndefined();
         expect(observeImageSourceInk(pixels,W,H,bbox,[bbox,bbox],true)).toBeUndefined();
@@ -127,16 +142,40 @@ describe('源墨色的只读渐变与完整物理框观察',()=>{
         for(let y=36;y<60;y++)for(let x=55;x<60;x++)zeroMargin.pixels.set([255,255,255,255],(y*W+x)*4);
         expect(observeImageSourceInk(zeroMargin.pixels,W,H,zeroMargin.outer,[zeroMargin.src])).toBeUndefined();
 
-        // 1px 外环含透明像素（左右环）拒绝
+        // 1px 外环含透明像素（左右环、框内左右沿、上下边框探边及 ROI 内源框外透明）均拒绝
         const ringAlpha=makeButton();
         ringAlpha.pixels[(45*W+59)*4+3]=128;
         expect(observeImageSourceInk(ringAlpha.pixels,W,H,ringAlpha.outer,[ringAlpha.src])).toBeUndefined();
+        const edgeAlpha=makeButton();
+        edgeAlpha.pixels[(45*W+60)*4+3]=128;
+        expect(observeImageSourceInk(edgeAlpha.pixels,W,H,edgeAlpha.outer,[edgeAlpha.src])).toBeUndefined();
+        const borderAlpha=makeButton();
+        borderAlpha.pixels[(35*W+59)*4+3]=128;
+        expect(observeImageSourceInk(borderAlpha.pixels,W,H,borderAlpha.outer,[borderAlpha.src])).toBeUndefined();
+        const roiAlpha=makeButton();
+        roiAlpha.pixels[(45*W+56)*4+3]=128;
+        expect(observeImageSourceInk(roiAlpha.pixels,W,H,roiAlpha.outer,[roiAlpha.src])).toBeUndefined();
 
         // 夹紧 ROI 外周（上下边与左右边）存在杂色拒绝
         const badTop=makeButton();badTop.pixels[(36*W+60)*4]=200;
         expect(observeImageSourceInk(badTop.pixels,W,H,badTop.outer,[badTop.src])).toBeUndefined();
         const badLeft=makeButton();badLeft.pixels[(45*W+55)*4]=200;
         expect(observeImageSourceInk(badLeft.pixels,W,H,badLeft.outer,[badLeft.src])).toBeUndefined();
+        const badRight=makeButton();badRight.pixels[(45*W+94)*4]=200;
+        expect(observeImageSourceInk(badRight.pixels,W,H,badRight.outer,[badRight.src])).toBeUndefined();
+
+        // 半圆角高亮绿色分割按钮（左直边 | 右圆角，如 Slice all）保留白色前景与鲜绿背景
+        const splitRight=makeButton([255,255,255],[38,210,108],5,4);
+        // 仅右侧两角削圆，左侧保持直角分割线；roiRight=95, capInset=12 -> 右侧扫描夹紧在 83 内避开端弧
+        for(const [cx,cy] of [[94,36],[94,59]] as const)splitRight.pixels.set([255,255,255,255],(cy*W+cx)*4);
+        expect(observeImageSourceInk(splitRight.pixels,W,H,splitRight.outer,[splitRight.src])).toMatchObject({
+            background:[38,210,108,255],foreground:'rgb(255,255,255)',
+        });
+        const splitLeft=makeButton([255,255,255],[38,210,108],5,4);
+        for(const [cx,cy] of [[55,36],[55,59]] as const)splitLeft.pixels.set([255,255,255,255],(cy*W+cx)*4);
+        expect(observeImageSourceInk(splitLeft.pixels,W,H,splitLeft.outer,[splitLeft.src])).toMatchObject({
+            background:[38,210,108,255],foreground:'rgb(255,255,255)',
+        });
 
         // 夹紧 ROI 内部透明、源外杂点、无足够墨迹、混色不共享覆盖率均拒绝
         const innerAlpha=makeButton();innerAlpha.pixels[(48*W+70)*4+3]=200;

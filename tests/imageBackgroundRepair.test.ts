@@ -355,4 +355,31 @@ describe('imageBackgroundRepair', () => {
         expect(splitBins[(16 * 60 + 25) * 4]).toBeGreaterThanOrEqual(239);
         expect(splitBins[(16 * 60 + 25) * 4]).toBeLessThanOrEqual(241);
     });
+
+    it('3D 透视网格与多条向外延伸的细线纹理拒绝近纯色平铺，不抹平背景网格', () => {
+        const w = 140, h = 80;
+        const grid = createCanvas(w, h, [72, 72, 72, 255]);
+        // 绘出横纵及略带透视倾斜的 1px 浅灰 3D 网格线（间隔 ~22px，外周内点仍 >90% 但多条线持续向外延伸）
+        for (const baseX of [28, 52, 76, 100]) {
+            for (let y = 0; y < h; y++) {
+                const x = Math.min(w - 1, Math.max(0, baseX + Math.round((y - 40) * 0.25)));
+                setPx(grid, w, x, y, [130, 130, 130, 255]);
+            }
+        }
+        const rect: RepairMaskRect = {left: 20, top: 24, right: 112, bottom: 48};
+        const mask = buildMask(19, 23, 94, 26, [rect]);
+        fillRect(grid, w, 32, 30, 96, 42, [242, 242, 242, 255]);
+        const before = grid.slice();
+
+        expect(repairNearFlatImageCluster(grid, w, h, mask, 19, 23, 94, 26, [rect])).toBeUndefined();
+        expect(grid).toEqual(before);
+
+        // 仅水平延伸的 3 条网格线穿过左右侧（覆盖 scanSide 的左右两翼与出界短路）
+        const hGrid = createCanvas(w, h, [72, 72, 72, 255]);
+        for (const gy of [26, 36, 46]) {
+            for (let x = 0; x < w; x++) setPx(hGrid, w, x, gy, [130, 130, 130, 255]);
+        }
+        fillRect(hGrid, w, 32, 30, 96, 42, [242, 242, 242, 255]);
+        expect(repairNearFlatImageCluster(hGrid, w, h, mask, 19, 23, 94, 26, [rect])).toBeUndefined();
+    });
 });

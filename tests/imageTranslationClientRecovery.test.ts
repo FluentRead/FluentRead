@@ -71,14 +71,16 @@ describe('图片翻译客户端断线恢复', () => {
         expect(sent.mangaViewport).toEqual(mangaViewport);expect(listeners.size).toBe(0);
     });
 
-    it('漫画局部结果通过既有消息通道，普通图片不能误接受仅图块响应',async()=>{
+    it('漫画与普通图片的局部图块结果均通过既有消息通道校验与透传，拒绝非法图块',async()=>{
         const mangaPatches={width:100,height:100,patches:[{x:0,y:0,width:20,height:20,image:'data:image/png;base64,AQID'}]};
         sendMessage.mockResolvedValue({success:true,image:'',lines:[],mangaPatches});
         await expect(translateImageInExtension('source','en','Page',{manga:true})).resolves.toEqual({image:'',lines:[],mangaPatches});
-        await expect(translateImageInExtension('source','en','Page')).rejects.toThrow('不可用');
+        await expect(translateImageInExtension('source','en','Page')).resolves.toEqual({image:'',lines:[],mangaPatches});
         expect(listeners.size).toBe(0);
         sendMessage.mockResolvedValue({success:true,image:'',lines:[],mangaPatches:{...mangaPatches,width:0}});
-        await expect(translateImageInExtension('source','en','Page',{manga:true})).rejects.toThrow('无效');expect(listeners.size).toBe(0);
+        await expect(translateImageInExtension('source','en','Page',{manga:true})).rejects.toThrow('无效');
+        await expect(translateImageInExtension('source','en','Page')).rejects.toThrow('无效');
+        expect(listeners.size).toBe(0);
     });
     it('普通图片未绘制结果不加载重编码输入，并拒绝不一致的消息形态',async()=>{
         const lines=[{text:'你好',sourceText:'Hello',renderSkipped:true,bbox:{x0:0,y0:0,x1:5,y1:5},backgroundColor:'transparent'}];

@@ -484,4 +484,490 @@ describe('紧凑数据表与表单行的段落否决及正文护栏', () => {
         expect(groupedV).toHaveLength(1);
         expect(groupedV[0].text).toBe('漢字続き');
     });
+
+    it('键值冒号行与受保护数值右栏否决跨行合并，换行宽句仍正常合段', () => {
+        // 连续键值冒号行（01/04/10：Cost / Filament change times / Total time）各自独立
+        const kvLines: ImageTextRegion[] = [
+            region('Total: 10.24 m / 30.85 g', 20, 20, 180, 14),
+            region('Cost: 0.91', 20, 40, 80, 14),
+            region('Total time: 1h43m', 20, 60, 130, 14),
+        ];
+        expect(groupImageParagraphs(kvLines)).toHaveLength(3);
+
+        // 左栏标签右侧紧跟独立受保护数值（Total time: | 12h50m），下方 Options 不对齐右栏时仍否决合并
+        const isolatedRightPeer: ImageTextRegion[] = [
+            region('Total time:', 20, 20, 70, 14),
+            region('12h50m', 180, 20, 56, 14, {sourceBoxes: [{x0: 180, y0: 20, x1: 236, y1: 34}]}),
+            region('Options', 20, 40, 56, 14),
+        ];
+        expect(groupImageParagraphs(isolatedRightPeer).map(r => r.text)).toEqual(['Total time:', '12h50m', 'Options']);
+
+        // 若左栏为宽换行句（宽度 >= span*0.55 或续词越过右栏起点），即使右侧存在独立受保护数字仍正常合段
+        const wrappingBesideNumeric: ImageTextRegion[] = [
+            region('Calculate the best filament', 20, 20, 140, 14),
+            region('42', 200, 20, 20, 14, {sourceBoxes: [{x0: 200, y0: 20, x1: 220, y1: 34}]}),
+            region('grouping for print.', 20, 40, 110, 14),
+        ];
+        expect(groupImageParagraphs(wrappingBesideNumeric).map(r => r.text)).toEqual([
+            'Calculate the best filament grouping for print.',
+            '42',
+        ]);
+
+        // 首行较短但续行首词很长、放不进首行剩余空间时同样按换行合并
+        const longNextWordBesideNumeric: ImageTextRegion[] = [
+            region('Auto', 20, 20, 40, 14),
+            region('99', 140, 20, 20, 14, {sourceBoxes: [{x0: 140, y0: 20, x1: 160, y1: 34}]}),
+            region('ConfigurationSettings', 20, 40, 100, 14),
+        ];
+        expect(groupImageParagraphs(longNextWordBesideNumeric).map(r => r.text)).toEqual([
+            'Auto ConfigurationSettings',
+            '99',
+        ]);
+    });
+});
+
+describe('近距像素屏障否决（分隔线、色阶、色块图例、标题样式跃迁与右控件）', () => {
+    function runBarrierPipeline(page: MangaOcrPage, width: number, height: number, pixels: Uint8ClampedArray) {
+        const proofs = produceImageParagraphGapProofs(page, width, height, pixels, undefined, true);
+        const withProofs: MangaOcrPage = {...page, imageParagraphGapProofs: proofs};
+        const consumer = createImageParagraphGapConsumer(withProofs, width, height);
+        const regions: ImageTextRegion[] = withProofs.results.map(item => ({
+            text: item.text,
+            fontSize: item.box.height,
+            bbox: {x0: item.box.x, y0: item.box.y, x1: item.box.x + item.box.width, y1: item.box.y + item.box.height},
+        }));
+        regions.forEach((line, index) => consumer.record(withProofs.results[index], line));
+        consumer.seal(regions);
+        bindImageParagraphGapEvidence(regions, 'barrier-regression', width, height);
+        const support = getImageParagraphGapEvidence(regions, 'barrier-regression', width, height);
+        return {proofs, regions, support, grouped: groupImageParagraphs(regions, support)};
+    }
+
+    it('1px 暗底分隔线、蓝色标注框与容器底色阶跃均生成 barrier-veto 并阻止跨容器合并', () => {
+        // 1. 深色面板 1px 浅灰水平分隔线（Total time: / Options / Travel）
+        const w = 320, h = 160;
+        const darkPixels = new Uint8ClampedArray(w * h * 4);
+        drawRect(darkPixels, w, 0, 0, w, h, [48, 48, 48, 255]);
+        drawRect(darkPixels, w, 10, 56, 300, 57, [92, 92, 92, 255]); // 1px 分隔线
+        const darkPage: MangaOcrPage = {
+            results: [
+                {text: 'Options', confidence: 0.99, box: {x: 40, y: 36, width: 72, height: 16}},
+                {text: 'Travel', confidence: 0.99, box: {x: 40, y: 60, width: 64, height: 16}},
+            ],
+        };
+        for (const item of darkPage.results) drawInkStripes(darkPixels, w, item.box, [235, 235, 235, 255]);
+        const darkOut = runBarrierPipeline(darkPage, w, h, darkPixels);
+        expect(darkOut.proofs.map(p => p.mode)).toEqual(['barrier-veto']);
+        expect(darkOut.grouped.map(r => r.text)).toEqual(['Options', 'Travel']);
+
+        // 2. 容器底色阶跃（Filament Grouping 白底 vs Left nozzle 浅灰底 #e2e2e2）
+        const stepPixels = new Uint8ClampedArray(w * h * 4);
+        drawRect(stepPixels, w, 0, 0, w, 58, [255, 255, 255, 255]);
+        drawRect(stepPixels, w, 0, 58, w, h, [224, 224, 224, 255]);
+        const stepPage: MangaOcrPage = {
+            results: [
+                {text: 'Filament Grouping', confidence: 0.99, box: {x: 30, y: 36, width: 130, height: 16}},
+                {text: 'Left nozzle', confidence: 0.99, box: {x: 30, y: 60, width: 96, height: 16}},
+            ],
+        };
+        for (const item of stepPage.results) drawInkStripes(stepPixels, w, item.box, [30, 30, 30, 255]);
+        const stepOut = runBarrierPipeline(stepPage, w, h, stepPixels);
+        expect(stepOut.proofs.map(p => p.mode)).toEqual(['barrier-veto']);
+        expect(stepOut.grouped.map(r => r.text)).toEqual(['Filament Grouping', 'Left nozzle']);
+        expect(stepOut.support?.forbids?.(stepOut.regions[0], stepOut.regions[1])).toBe(true);
+        expect(stepOut.support?.forbids?.(stepOut.regions[1], stepOut.regions[0])).toBe(false);
+    });
+
+    it('行首彩色/实心方块图例阻止合段，左侧连续面板边框线不误判为图例标记', () => {
+        const w = 320, h = 160;
+        // 1. 彩色色块图例（■ Travel / ■ Retract）与无彩白色实心方块（■ Seams）
+        for (const swatchColor of [[40, 120, 235, 255], [240, 240, 240, 255]] as Array<[number, number, number, number]>) {
+            const pixels = new Uint8ClampedArray(w * h * 4);
+            drawRect(pixels, w, 0, 0, w, h, [48, 48, 48, 255]);
+            drawRect(pixels, w, 24, 38, 34, 48, [210, 50, 210, 255]); // 行 1 色块
+            drawRect(pixels, w, 24, 62, 34, 72, swatchColor); // 行 2 色块（与行 1 在间隙中分离）
+            const page: MangaOcrPage = {
+                results: [
+                    {text: 'Travel', confidence: 0.99, box: {x: 42, y: 36, width: 64, height: 16}},
+                    {text: 'Seams', confidence: 0.99, box: {x: 42, y: 60, width: 64, height: 16}},
+                ],
+            };
+            for (const item of page.results) drawInkStripes(pixels, w, item.box, [235, 235, 235, 255]);
+            const out = runBarrierPipeline(page, w, h, pixels);
+            expect(out.proofs.map(p => p.mode)).toEqual(['barrier-veto']);
+            expect(out.grouped.map(r => r.text)).toEqual(['Travel', 'Seams']);
+        }
+
+        // 2. 左侧连续垂直边框贯通两行间隙 -> 不是独立行首图例，普通正文仍正常合并
+        const barPixels = new Uint8ClampedArray(w * h * 4);
+        drawRect(barPixels, w, 0, 0, w, h, [255, 255, 255, 255]);
+        drawRect(barPixels, w, 24, 20, 30, 100, [40, 120, 235, 255]); // 连续竖条穿过行间中线
+        const barPage: MangaOcrPage = {
+            results: [
+                {text: 'First wrapped line', confidence: 0.99, box: {x: 42, y: 36, width: 130, height: 16}},
+                {text: 'second wrapped line', confidence: 0.99, box: {x: 42, y: 60, width: 130, height: 16}},
+            ],
+        };
+        for (const item of barPage.results) drawInkStripes(barPixels, w, item.box, [30, 30, 30, 255]);
+        const barOut = runBarrierPipeline(barPage, w, h, barPixels);
+        expect(barOut.proofs).toEqual([]);
+        expect(barOut.grouped.map(r => r.text)).toEqual(['First wrapped line second wrapped line']);
+    });
+
+    it('标题与正文的字色差、实测字高差、加粗笔画差与单侧右控件边框均触发 barrier-veto', () => {
+        const w = 360, h = 160;
+        const makePlain = () => {
+            const p = new Uint8ClampedArray(w * h * 4);
+            drawRect(p, w, 0, 0, w, h, [255, 255, 255, 255]);
+            return p;
+        };
+
+        // 1. 深黑标题 vs 浅灰正文（Convenient Mode vs Calculate...）
+        const colorP = makePlain();
+        const colorPage: MangaOcrPage = {
+            results: [
+                {text: 'Convenient Mode', confidence: 0.99, box: {x: 30, y: 30, width: 120, height: 16}},
+                {text: 'Calculate the filament grouping', confidence: 0.99, box: {x: 30, y: 52, width: 220, height: 15}},
+            ],
+        };
+        drawInkStripes(colorP, w, colorPage.results[0].box, [25, 25, 25, 255]);
+        drawInkStripes(colorP, w, colorPage.results[1].box, [110, 110, 110, 255]);
+        expect(runBarrierPipeline(colorPage, w, h, colorP).grouped.map(r => r.text)).toEqual([
+            'Convenient Mode',
+            'Calculate the filament grouping',
+        ]);
+
+        // 2. 相同检测框高度但实测墨迹高度差 >= 1.28x（14px 标题 vs 9px 正文）
+        const sizeP = makePlain();
+        const sizePage: MangaOcrPage = {
+            results: [
+                {text: 'Section Title', confidence: 0.99, box: {x: 30, y: 30, width: 110, height: 16}},
+                {text: 'Regular description line', confidence: 0.99, box: {x: 30, y: 52, width: 180, height: 16}},
+            ],
+        };
+        drawInkStripes(sizeP, w, {x: 30, y: 31, width: 110, height: 14}, [30, 30, 30, 255]);
+        drawInkStripes(sizeP, w, {x: 30, y: 55, width: 180, height: 9}, [30, 30, 30, 255]);
+        expect(runBarrierPipeline(sizePage, w, h, sizeP).grouped).toHaveLength(2);
+
+        // 3. 短加粗标题（每笔画宽 3px）vs 宽常规正文（每笔画宽 1px）
+        const boldP = makePlain();
+        const boldPage: MangaOcrPage = {
+            results: [
+                {text: 'Custom Mode', confidence: 0.99, box: {x: 30, y: 30, width: 110, height: 16}},
+                {text: 'Manually assign filament to the nozzle.', confidence: 0.99, box: {x: 30, y: 52, width: 240, height: 16}},
+            ],
+        };
+        for (let y = 32; y < 44; y++) {
+            for (let x = 34; x < 134; x += 6) drawRect(boldP, w, x, y, x + 3, y + 1, [30, 30, 30, 255]);
+        }
+        drawInkStripes(boldP, w, {x: 30, y: 54, width: 240, height: 12}, [30, 30, 30, 255]);
+        expect(runBarrierPipeline(boldPage, w, h, boldP).grouped).toHaveLength(2);
+
+        // 4. 仅下一行右侧存在带边框下拉控件（Slicing Result 上方无右控件，下方 Color Scheme | [Filament]）
+        const widgetP = makePlain();
+        const widgetPage: MangaOcrPage = {
+            results: [
+                {text: 'Slicing Result', confidence: 0.99, box: {x: 30, y: 30, width: 100, height: 16}},
+                {text: 'Color Scheme', confidence: 0.99, box: {x: 30, y: 52, width: 100, height: 16}},
+                {text: 'Filament', confidence: 0.99, box: {x: 170, y: 52, width: 80, height: 16}},
+            ],
+        };
+        for (const item of widgetPage.results) drawInkStripes(widgetP, w, item.box, [30, 30, 30, 255]);
+        drawBorderedRect(widgetP, w, 150, 48, 280, 72, [242, 244, 248, 255], [160, 165, 175, 255]);
+        const widgetOut = runBarrierPipeline(widgetPage, w, h, widgetP);
+        expect(widgetOut.proofs.map(p => p.mode)).toEqual(['barrier-veto']);
+        expect(widgetOut.grouped.map(r => r.text)).toEqual(['Slicing Result', 'Color Scheme', 'Filament']);
+
+        // 若首行也有右同行项、或右同行项紧贴（无水平间隙）、或首行右侧存在像素干扰，则不误触发右控件否决
+        const bothPeersP = makePlain();
+        const bothPeersPage: MangaOcrPage = {
+            results: [
+                {text: 'Line A', confidence: 0.99, box: {x: 30, y: 30, width: 80, height: 16}},
+                {text: 'Peer A', confidence: 0.99, box: {x: 170, y: 30, width: 80, height: 16}},
+                {text: 'Line B', confidence: 0.99, box: {x: 30, y: 52, width: 80, height: 16}},
+                {text: 'Peer B', confidence: 0.99, box: {x: 170, y: 52, width: 80, height: 16}},
+            ],
+        };
+        for (const item of bothPeersPage.results) drawInkStripes(bothPeersP, w, item.box, [30, 30, 30, 255]);
+        expect(produceImageParagraphGapProofs(bothPeersPage, w, h, bothPeersP, undefined, true)).toEqual([]);
+
+        const tightPeerP = makePlain();
+        const tightPeerPage: MangaOcrPage = {
+            results: [
+                {text: 'Line A', confidence: 0.99, box: {x: 30, y: 30, width: 80, height: 16}},
+                {text: 'Line B', confidence: 0.99, box: {x: 30, y: 52, width: 80, height: 16}},
+                {text: 'Peer B', confidence: 0.99, box: {x: 112, y: 52, width: 80, height: 16}},
+            ],
+        };
+        for (const item of tightPeerPage.results) drawInkStripes(tightPeerP, w, item.box, [30, 30, 30, 255]);
+        expect(produceImageParagraphGapProofs(tightPeerPage, w, h, tightPeerP, undefined, true)).toEqual([]);
+
+        const noisyTopP = makePlain();
+        const noisyTopPage: MangaOcrPage = {
+            results: [
+                {text: 'Line A', confidence: 0.99, box: {x: 30, y: 30, width: 80, height: 16}},
+                {text: 'Line B', confidence: 0.99, box: {x: 30, y: 52, width: 80, height: 16}},
+                {text: 'Peer B', confidence: 0.99, box: {x: 170, y: 52, width: 80, height: 16}},
+            ],
+        };
+        for (const item of noisyTopPage.results) drawInkStripes(noisyTopP, w, item.box, [30, 30, 30, 255]);
+        drawRect(noisyTopP, w, 130, 36, 134, 42, [100, 100, 100, 255]); // 首行右侧也有非底色像素
+        drawBorderedRect(noisyTopP, w, 150, 48, 280, 72, [242, 244, 248, 255], [160, 165, 175, 255]);
+        expect(produceImageParagraphGapProofs(noisyTopPage, w, h, noisyTopP, undefined, true)).toEqual([]);
+    });
+
+    it('barrier-veto 严格校验边界、透明、预算上限、中间遮挡与伪造证明', () => {
+        const w = 240, h = 160;
+        const pixels = new Uint8ClampedArray(w * h * 4);
+        drawRect(pixels, w, 0, 0, w, h, [255, 255, 255, 255]);
+        drawRect(pixels, w, 10, 56, 220, 57, [120, 120, 120, 255]); // 1px 分隔线
+        const a = {text: 'Row A', confidence: 0.99, box: {x: 30, y: 36, width: 80, height: 16}};
+        const b = {text: 'Row B', confidence: 0.99, box: {x: 30, y: 60, width: 80, height: 16}};
+        const c = {text: 'Row C', confidence: 0.99, box: {x: 30, y: 120, width: 80, height: 16}};
+        drawInkStripes(pixels, w, a.box, [30, 30, 30, 255]);
+        drawInkStripes(pixels, w, b.box, [30, 30, 30, 255]);
+        const validProofs = produceImageParagraphGapProofs({results: [a, b, c]}, w, h, pixels, undefined, true);
+        expect(validProofs).toHaveLength(1);
+
+        // 1. 篡改 barrier-veto 证明（附带 flatOwner / 非法几何 / 非近距）均被消费者拒绝
+        const proof = validProofs[0];
+        for (const tampered of [
+            {...proof, flatOwner: {x: 50, anchorY: 34, targetY: 58, runStart: 40, runEnd: 60}},
+            {...proof, pixels: proof.pixels + 1},
+            {...proof, previousGeometry: {...proof.previousGeometry, left: -1}},
+        ]) {
+            const page: MangaOcrPage = {results: [a, b], imageParagraphGapProofs: [tampered]};
+            const consumer = createImageParagraphGapConsumer(page, w, h);
+            const regions: ImageTextRegion[] = [a, b].map(item => ({
+                text: item.text, fontSize: item.box.height,
+                bbox: {x0: item.box.x, y0: item.box.y, x1: item.box.x + item.box.width, y1: item.box.y + item.box.height},
+            }));
+            regions.forEach((line, i) => consumer.record(page.results[i], line));
+            consumer.seal(regions);
+            bindImageParagraphGapEvidence(regions, 'bad', w, h);
+            expect(getImageParagraphGapEvidence(regions, 'bad', w, h)).toBeUndefined();
+        }
+
+        // 2. 同起点多条 barrier-veto 复用 vetoes Set；修改数组元素后 forbids 立即失效
+        const d = {text: 'Row D', confidence: 0.99, box: {x: 30, y: 60, width: 80, height: 16}};
+        const multiPage: MangaOcrPage = {
+            results: [a, b, d],
+            imageParagraphGapProofs: [
+                proof,
+                {...proof, ordinal: 2, next: d, nextSnapshot: {text: d.text, confidence: d.confidence, box: {...d.box}}},
+            ],
+        };
+        const multiConsumer = createImageParagraphGapConsumer(multiPage, w, h);
+        const multiRegions: ImageTextRegion[] = multiPage.results.map(item => ({
+            text: item.text, fontSize: item.box.height,
+            bbox: {x0: item.box.x, y0: item.box.y, x1: item.box.x + item.box.width, y1: item.box.y + item.box.height},
+        }));
+        multiRegions.forEach((line, i) => multiConsumer.record(multiPage.results[i], line));
+        multiConsumer.seal(multiRegions);
+        bindImageParagraphGapEvidence(multiRegions, 'multi', w, h);
+        const multiSupport = getImageParagraphGapEvidence(multiRegions, 'multi', w, h)!;
+        expect(multiSupport.forbids?.(multiRegions[0], multiRegions[1])).toBe(true);
+        expect(multiSupport.forbids?.(multiRegions[0], multiRegions[2])).toBe(true);
+        multiRegions.push(region('Extra', 10, 10, 40));
+        expect(multiSupport.forbids?.(multiRegions[0], multiRegions[1])).toBe(false);
+
+        // 3. 中间存在物理文字遮挡、透明外环、贴近左边缘无左距、纯空墨迹、超预算均安全跳过
+        const midBlocker = {text: 'X', confidence: 0.99, box: {x: 50, y: 54, width: 10, height: 4}};
+        expect(produceImageParagraphGapProofs({results: [a, midBlocker, b]}, w, h, pixels, undefined, true)).toEqual([]);
+
+        const transPixels = new Uint8ClampedArray(w * h * 4);
+        expect(produceImageParagraphGapProofs({results: [a, b]}, w, h, transPixels, undefined, true)).toEqual([]);
+
+        const leftEdgePixels = new Uint8ClampedArray(w * h * 4);
+        drawRect(leftEdgePixels, w, 0, 0, w, h, [255, 255, 255, 255]);
+        const edgeA = {text: 'A', confidence: 0.99, box: {x: 0, y: 36, width: 6, height: 6}};
+        const edgeB = {text: 'B', confidence: 0.99, box: {x: 0, y: 44, width: 6, height: 6}};
+        expect(produceImageParagraphGapProofs({results: [edgeA, edgeB]}, w, h, leftEdgePixels, undefined, true)).toEqual([]);
+
+        // 无墨迹纯白框覆盖 sampleLineInkStyle 返回 undefined 分支
+        const blankPixels = new Uint8ClampedArray(w * h * 4);
+        drawRect(blankPixels, w, 0, 0, w, h, [255, 255, 255, 255]);
+        expect(produceImageParagraphGapProofs({results: [a, b]}, w, h, blankPixels, undefined, true)).toEqual([]);
+
+        // 密集行超 MAX_PAIRS / MAX_PIXELS 预算上限安全早停
+        const many = Array.from({length: 135}, (_, i) => ({text: `L${i}`, confidence: 0.99, box: {x: 30, y: 10 + i, width: 80, height: 14}}));
+        expect(produceImageParagraphGapProofs({results: many}, w, h, blankPixels, undefined, true).filter(p => p.mode === 'barrier-veto')).toEqual([]);
+
+        // 端点区域累计超过 1Mi 预算时立即停止 closeScan
+        const budgetW = 600, budgetH = 1500;
+        const budgetPixels = new Uint8ClampedArray(budgetW * budgetH * 4);
+        drawRect(budgetPixels, budgetW, 0, 0, budgetW, budgetH, [255, 255, 255, 255]);
+        const budgetLines = Array.from({length: 14}, (_, i) => ({
+            text: `Budget row ${i}`, confidence: 0.99, box: {x: 20, y: 20 + i * 95, width: 500, height: 80},
+        }));
+        expect(produceImageParagraphGapProofs({results: budgetLines}, budgetW, budgetH, budgetPixels, undefined, true)).toEqual([]);
+
+        // 外环含少数异色噪点（覆盖多桶主色选择与离群点过滤）及间隙含非均匀三色纹理（覆盖非均匀横行不误判分隔线）
+        const textureP = new Uint8ClampedArray(w * h * 4);
+        drawRect(textureP, w, 0, 0, w, h, [255, 255, 255, 255]);
+        drawInkStripes(textureP, w, a.box, [30, 30, 30, 255]);
+        drawInkStripes(textureP, w, b.box, [30, 30, 30, 255]);
+        // 在 a 的上外环 y=35 左右两端各放一小段异色像素，确保步进抽样命中最少 3 个桶（首桶计 1、主桶计多、尾桶计 1）
+        drawRect(textureP, w, 29, 35, 33, 36, [20, 20, 20, 255]);
+        drawRect(textureP, w, 105, 35, 111, 36, [200, 50, 50, 255]);
+        // 在间隙 y=55 绘制三色分段（中位数 120 远离白底，但仅 33% 像素匹配中位数 < 75%）
+        for (let x = 30; x < 110; x++) {
+            const c = x < 56 ? 40 : x < 83 ? 120 : 200;
+            textureP.set([c, c, c, 255], (55 * w + x) * 4);
+        }
+        expect(produceImageParagraphGapProofs({results: [a, b]}, w, h, textureP, undefined, true)).toEqual([]);
+
+        // 观察期间修改原对象内容，结果被 sameItem 拒绝
+        const mutableA = {text: 'MutA', confidence: 0.99, box: {x: 30, y: 36, width: 80, height: 16}};
+        const mutableB = {text: 'MutB', confidence: 0.99, box: {x: 30, y: 60, width: 80, height: 16}};
+        let checks = 0;
+        expect(produceImageParagraphGapProofs({results: [mutableA, mutableB]}, w, h, pixels, () => {
+            if (++checks === 4) mutableA.text = 'Changed';
+        }, true)).toEqual([]);
+
+        // 左边缘小噪点（mw < 5 / 不够密度）和无对齐对不误触发
+        const speckP = new Uint8ClampedArray(w * h * 4);
+        drawRect(speckP, w, 0, 0, w, h, [255, 255, 255, 255]);
+        drawRect(speckP, w, 15, 62, 18, 65, [30, 30, 30, 255]); // 3x3 噪点
+        drawInkStripes(speckP, w, a.box, [30, 30, 30, 255]);
+        drawInkStripes(speckP, w, b.box, [30, 30, 30, 255]);
+        const misaligned = {text: 'Far', confidence: 0.99, box: {x: 150, y: 60, width: 60, height: 16}};
+        expect(produceImageParagraphGapProofs({results: [a, b, misaligned]}, w, h, speckP, undefined, true)).toEqual([]);
+
+        // 稀疏空心点阵（mw>=5, mh>=5 但 count < 18）不误判为标记，且重叠间隙 gap=0 覆盖 gapBot<=gapTop 分支
+        const sparseP = new Uint8ClampedArray(w * h * 4);
+        drawRect(sparseP, w, 0, 0, w, h, [255, 255, 255, 255]);
+        drawRect(sparseP, w, 14, 52, 15, 53, [30, 30, 30, 255]);
+        drawRect(sparseP, w, 20, 58, 21, 59, [30, 30, 30, 255]);
+        const touchA = {text: 'T1', confidence: 0.99, box: {x: 30, y: 36, width: 80, height: 16}};
+        const touchB = {text: 'T2', confidence: 0.99, box: {x: 30, y: 52, width: 80, height: 16}};
+        drawInkStripes(sparseP, w, touchA.box, [30, 30, 30, 255]);
+        drawInkStripes(sparseP, w, touchB.box, [30, 30, 30, 255]);
+        expect(produceImageParagraphGapProofs({results: [touchA, touchB]}, w, h, sparseP, undefined, true)).toEqual([]);
+
+        // 重叠间隙 gap=0 且左侧有真实彩色方块，覆盖 gapBot <= gapTop 直接返回 true
+        drawRect(sparseP, w, 14, 54, 22, 62, [40, 120, 235, 255]);
+        expect(produceImageParagraphGapProofs({results: [touchA, touchB]}, w, h, sparseP, undefined, true).map(p => p.mode)).toEqual(['barrier-veto']);
+
+        // oa 为 undefined（框高超过 64Ki 观察窗）时安全跳过
+        const tallBox = {text: 'Huge', confidence: 0.99, box: {x: 0, y: 0, width: 400, height: 200}};
+        const tallNext = {text: 'Huge2', confidence: 0.99, box: {x: 0, y: 205, width: 400, height: 200}};
+        expect(produceImageParagraphGapProofs({results: [tallBox, tallNext]}, 500, 500, new Uint8ClampedArray(500 * 500 * 4).fill(255), undefined, true)).toEqual([]);
+
+        // 超宽行（spanW > 96）覆盖 sampleLineInkStyle 抽样列分支
+        const wideW = 300, wideH = 120;
+        const wideP = new Uint8ClampedArray(wideW * wideH * 4);
+        drawRect(wideP, wideW, 0, 0, wideW, wideH, [255, 255, 255, 255]);
+        const wideA = {text: 'Wide title row', confidence: 0.99, box: {x: 20, y: 20, width: 200, height: 16}};
+        const wideB = {text: 'Wide gray body row', confidence: 0.99, box: {x: 20, y: 40, width: 200, height: 16}};
+        drawInkStripes(wideP, wideW, wideA.box, [20, 20, 20, 255]);
+        drawInkStripes(wideP, wideW, wideB.box, [110, 110, 110, 255]);
+        expect(produceImageParagraphGapProofs({results: [wideA, wideB]}, wideW, wideH, wideP, undefined, true).map(p => p.mode)).toEqual(['barrier-veto']);
+    });
+
+    it('大行距续行在普通图片模式下同样受蓝框边界、带单像素分节线的右控件及箭头缩进右栏数值保护否决，且 Total time: 不与 Options 合并', () => {
+        // 1. 10_en-quality-mode.jpg：Filament Grouping + Left nozzle（gap=22 > 0.65*18），蓝框 + 白→灰底阶跃阻止 enumerate 产出续行证明
+        const w = 420, h = 160;
+        const blueBorderP = new Uint8ClampedArray(w * h * 4);
+        drawRect(blueBorderP, w, 0, 0, w, 82, [255, 255, 255, 255]);
+        drawRect(blueBorderP, w, 0, 82, w, 86, [0, 102, 255, 255]); // 蓝标注框顶边
+        drawRect(blueBorderP, w, 0, 86, w, h, [226, 226, 226, 255]); // 灰底面板
+        const fg = {text: 'Filament Grouping', confidence: 0.99, box: {x: 30, y: 42, width: 140, height: 18}};
+        const ln = {text: 'Left nozzle', confidence: 0.99, box: {x: 30, y: 88, width: 100, height: 18}};
+        drawInkStripes(blueBorderP, w, fg.box, [20, 20, 20, 255]);
+        drawInkStripes(blueBorderP, w, ln.box, [30, 30, 30, 255]);
+        expect(produceImageParagraphGapProofs({results: [fg, ln]}, w, h, blueBorderP, undefined, true)).toEqual([]);
+
+        // 2. 09_en-support-filament.jpg：Raft / Filament for Supports（a 比 b 更宽且右侧有 1px 水平分节线）+ 带边框右控件行 -> 均不合并
+        const raftP = new Uint8ClampedArray(w * h * 4);
+        drawRect(raftP, w, 0, 0, w, h, [255, 255, 255, 255]);
+        const raft = {text: 'Filament for Supports', confidence: 0.99, box: {x: 30, y: 20, width: 170, height: 22}};
+        const raftLayers = {text: 'Support/raft base', confidence: 0.99, box: {x: 30, y: 58, width: 120, height: 22}};
+        const layersUnit = {text: 'Default', confidence: 0.99, box: {x: 280, y: 58, width: 64, height: 22}};
+        drawInkStripes(raftP, w, raft.box, [25, 25, 25, 255]);
+        drawInkStripes(raftP, w, raftLayers.box, [25, 25, 25, 255]);
+        drawInkStripes(raftP, w, layersUnit.box, [25, 25, 25, 255]);
+        // Filament for Supports 中线处的 1px 浅灰水平分节线
+        drawRect(raftP, w, 205, 31, 410, 32, [232, 232, 232, 255]);
+        // Support/raft base 右侧的带边框下拉控件（位于 max(a.x1, b.x1)=200 右侧）
+        drawBorderedRect(raftP, w, 240, 54, 360, 84, [255, 255, 255, 255], [190, 190, 190, 255]);
+        expect(produceImageParagraphGapProofs({results: [raft, raftLayers, layersUnit]}, w, h, raftP, undefined, true)).toEqual([]);
+
+        // 3. 09 Bottom Z distance (0.2) + Base pattern (chevron 缩进后的 Default)：同右栏重叠且含受保护数值 0.2 -> 不合并
+        const formP = new Uint8ClampedArray(w * h * 4);
+        drawRect(formP, w, 0, 0, w, h, [255, 255, 255, 255]);
+        const bzd = {text: 'Bottom Z distance', confidence: 0.99, box: {x: 20, y: 20, width: 160, height: 22}};
+        const numVal = {text: '0.2', confidence: 0.99, box: {x: 240, y: 18, width: 46, height: 26}};
+        const bp = {text: 'Base pattern', confidence: 0.99, box: {x: 20, y: 60, width: 120, height: 22}};
+        const defVal = {text: 'Default', confidence: 0.99, box: {x: 274, y: 58, width: 76, height: 26}};
+        drawInkStripes(formP, w, bzd.box, [25, 25, 25, 255]);
+        drawInkStripes(formP, w, bp.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [bzd, numVal, bp, defVal]}, w, h, formP, undefined, false)).toEqual([]);
+
+        // 4. 01/04 Total time: + 12h50m 与下方 Options + Display（右列未对齐）绝不合并；非冒号行配右侧 isolated 数值同样否决
+        const timeRows: ImageTextRegion[] = [
+            region('Total time:', 20, 20, 78, 17),
+            region('12h50m', 168, 20, 61, 17),
+            region('Options', 20, 46, 62, 20),
+            region('Display', 276, 46, 58, 20),
+        ];
+        expect(groupImageParagraphs(timeRows).map(r => r.text)).toEqual(['Total time:', '12h50m', 'Options', 'Display']);
+
+        const isolatedNumericPeer: ImageTextRegion[] = [
+            region('Model', 20, 20, 50, 16),
+            {...region('4.87 m', 180, 20, 52, 16), sourceBoxes: [{x0: 180, y0: 20, x1: 232, y1: 36}]},
+            region('Tower', 20, 40, 50, 16),
+        ];
+        expect(groupImageParagraphs(isolatedNumericPeer).map(r => r.text)).toEqual(['Model', '4.87 m', 'Tower']);
+
+        // 5. 02_image-9.png 双栏带边框表单对话（白底 + 右栏下拉边框 + 3 行缓存命中）：detectClosePairBarrier 早退不走拓扑洪泛
+        const dialogW = 420, dialogH = 170;
+        const dialogP = new Uint8ClampedArray(dialogW * dialogH * 4);
+        drawRect(dialogP, dialogW, 0, 0, dialogW, dialogH, [255, 255, 255, 255]);
+        const d1 = {text: 'Plate type', confidence: 0.99, box: {x: 20, y: 20, width: 96, height: 18}};
+        const p1 = {text: 'Cool', confidence: 0.99, box: {x: 236, y: 20, width: 42, height: 18}};
+        const d2 = {text: 'First layer', confidence: 0.99, box: {x: 20, y: 62, width: 96, height: 18}};
+        const p2 = {text: 'Standard', confidence: 0.99, box: {x: 266, y: 62, width: 96, height: 18}};
+        const d3 = {text: 'Other layer', confidence: 0.99, box: {x: 20, y: 104, width: 96, height: 18}};
+        const p3 = {text: 'Default', confidence: 0.99, box: {x: 236, y: 104, width: 96, height: 18}};
+        for (const item of [d1, p1, d2, p2, d3, p3]) drawInkStripes(dialogP, dialogW, item.box, [25, 25, 25, 255]);
+        drawBorderedRect(dialogP, dialogW, 224, 14, 380, 44, [255, 255, 255, 255], [190, 190, 190, 255]);
+        drawBorderedRect(dialogP, dialogW, 224, 56, 380, 86, [255, 255, 255, 255], [190, 190, 190, 255]);
+        drawBorderedRect(dialogP, dialogW, 224, 98, 380, 128, [255, 255, 255, 255], [190, 190, 190, 255]);
+        expect(produceImageParagraphGapProofs({results: [d1, p1, d2, p2, d3, p3]}, dialogW, dialogH, dialogP, undefined, true)).toEqual([]);
+
+        // 6. 低内点率外环（彩色条纹底）走非平底分支，不误触发 peersHaveWidgetOrRowBoundary
+        const noisyP = new Uint8ClampedArray(260 * 110 * 4);
+        for (let y = 0; y < 110; y++) {
+            for (let x = 0; x < 260; x++) {
+                const c = (x % 3) * 85;
+                noisyP.set([c, 255 - c, (x * 17) & 255, 255], (y * 260 + x) * 4);
+            }
+        }
+        const n1 = {text: 'Title Line', confidence: 0.99, box: {x: 20, y: 16, width: 100, height: 18}};
+        const n2 = {text: 'Second Line', confidence: 0.99, box: {x: 20, y: 58, width: 100, height: 18}};
+        expect(produceImageParagraphGapProofs({results: [n1, n2]}, 260, 110, noisyP, undefined, true)).toEqual([]);
+
+        // 7. 09_en-support-filament.jpg：即使下行的右栏数字（^v -1）被 OCR 漏检，只要上行已有同排受保护数值 peer（-1）也不得跨行合并
+        const missPeerP = new Uint8ClampedArray(dialogW * dialogH * 4);
+        drawRect(missPeerP, dialogW, 0, 0, dialogW, dialogH, [255, 255, 255, 255]);
+        const expRow = {text: 'Initial layer expansion', confidence: 0.99, box: {x: 33, y: 20, width: 222, height: 23}};
+        const expVal = {text: '-1', confidence: 0.99, box: {x: 363, y: 16, width: 47, height: 31}};
+        const loopsRow = {text: 'Support wall loops', confidence: 0.99, box: {x: 33, y: 64, width: 196, height: 23}};
+        for (const item of [expRow, expVal, loopsRow]) drawInkStripes(missPeerP, dialogW, item.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [expRow, expVal, loopsRow]}, dialogW, dialogH, missPeerP, undefined, true)).toEqual([]);
+
+        // 8. 15_image-2.png 并排双卡片紧行距正文（gap=2px，两卡间有竖直卡片边线）：closePotential 不得因卡片边线误发 barrier-veto
+        const cardsW = 520, cardsH = 110;
+        const cardsP = new Uint8ClampedArray(cardsW * cardsH * 4);
+        drawRect(cardsP, cardsW, 0, 0, cardsW, cardsH, [255, 255, 255, 255]);
+        drawBorderedRect(cardsP, cardsW, 12, 10, 240, 96, [242, 252, 246, 255], [0, 174, 66, 255]);
+        drawBorderedRect(cardsP, cardsW, 260, 10, 500, 96, [255, 255, 255, 255], [210, 210, 210, 255]);
+        const lc1 = {text: 'Generates filament grouping for', confidence: 0.99, box: {x: 24, y: 24, width: 200, height: 15}};
+        const lc2 = {text: 'the left and right nozzles based', confidence: 0.99, box: {x: 24, y: 41, width: 200, height: 15}};
+        const rc1 = {text: 'Generates filament grouping for', confidence: 0.99, box: {x: 272, y: 24, width: 200, height: 15}};
+        const rc2 = {text: 'the left and right nozzles based', confidence: 0.99, box: {x: 272, y: 41, width: 200, height: 15}};
+        for (const item of [lc1, lc2, rc1, rc2]) drawInkStripes(cardsP, cardsW, item.box, [30, 30, 30, 255]);
+        expect(produceImageParagraphGapProofs({results: [lc1, lc2, rc1, rc2]}, cardsW, cardsH, cardsP, undefined, true)).toEqual([]);
+    });
 });

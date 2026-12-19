@@ -32,13 +32,14 @@ import {
     getImageSourceTextStyle,
     getImageSourceTypographyStyle,
     getImageSingleLineHeight,
+    getImageSingleLineWidth,
     harmonizeImageSiblingFontSizes,
     type ImageTranslationTextLayout,
     type ImageTextMeasureBudget,
 } from './rendering';
 import {IMAGE_TEXT_FONT, mightNeedRareImageFont, prepareRareImageFont} from './imageTextFont';
 import {observeImageSourceTypographyGeometry, type ImageSourceTypographyGeometry} from './sourceTypographyGeometry';
-import {observeImageSourceAppearances, expandImageTextBounds} from './sourceAppearance';
+import {observeImageSourceAppearances, expandImageTextBounds, expandImageTextBoundsRight} from './sourceAppearance';
 import {detectImageSingleLineAlignment} from './sourceAlignment';
 import {hasUncoveredImageInk} from './imageEraseCoverage';
 import {observeImageMatteDecoration, type ImageMatteDecoration} from './imageMatteDecoration';
@@ -79,6 +80,7 @@ import {
 import {
     boxesIntersect,
     clampBoxAwayFromProtected,
+    clampDrawBoundsToHorizontalBorders,
     encodeMangaPatches,
     imageAlphaSamplingAndWriteBoxes,
     imageAlphaUnchanged,
@@ -181,8 +183,8 @@ async function resolveProtectedCandidates(
     const maskClamps = new Map<ImageTextRegion, OcrLine['bbox']>();
     if (candidates.length && originals.length) {
         // 所有保留原文（含碰撞后未绘制的译文）都必须避开后续修补和排版。
-        const protectedBoxes: Array<{box: OcrLine['bbox']; clampEligible: boolean}> = [];
-        const seen = new Map<string, {box: OcrLine['bbox']; clampEligible: boolean}>();
+        const protectedBoxes: Array<{box: OcrLine['bbox']; rawBox: OcrLine['bbox']; clampEligible: boolean}> = [];
+        const seen = new Map<string, {box: OcrLine['bbox']; rawBox: OcrLine['bbox']; clampEligible: boolean}>();
         let work = 0, exhausted = false;
         const consumeWork = async (delta = 1): Promise<boolean> => {
             const prevBucket = work >> 15;
@@ -201,22 +203,34 @@ async function resolveProtectedCandidates(
             for (let index = -1; index < sources.length; index++) {
                 const box = index < 0 ? line.bbox : sources[index];
                 if (!await validateBox(box)) return;
+                const rawRect = {
+                    x0: Math.max(0, Math.floor(box.x0)),
+                    y0: Math.max(0, Math.floor(box.y0)),
+                    x1: Math.min(width, Math.ceil(box.x1)),
+                    y1: Math.min(height, Math.ceil(box.y1)),
+                };
                 const rect = {
-                    x0: Math.max(0, Math.floor(box.x0) - 2),
-                    y0: Math.max(0, Math.floor(box.y0) - 2),
-                    x1: Math.min(width, Math.ceil(box.x1) + 2),
-                    y1: Math.min(height, Math.ceil(box.y1) + 2),
+                    x0: Math.max(0, rawRect.x0 - 2),
+                    y0: Math.max(0, rawRect.y0 - 2),
+                    x1: Math.min(width, rawRect.x1 + 2),
+                    y1: Math.min(height, rawRect.y1 + 2),
                 };
                 if (rect.x1 <= rect.x0 || rect.y1 <= rect.y0) continue;
                 const key = `${rect.x0},${rect.y0},${rect.x1},${rect.y1}`;
                 const existing = seen.get(key);
                 if (!existing) {
                     if (protectedBoxes.length >= 8192) { exhausted = true; return; }
-                    const entry = {box: rect, clampEligible: isClampEligible};
+                    const entry = {box: rect, rawBox: rawRect, clampEligible: isClampEligible};
                     seen.set(key, entry);
                     protectedBoxes.push(entry);
-                } else if (!isClampEligible) {
-                    existing.clampEligible = false;
+                } else {
+                    existing.rawBox = {
+                        x0: Math.min(existing.rawBox.x0, rawRect.x0),
+                        y0: Math.min(existing.rawBox.y0, rawRect.y0),
+                        x1: Math.max(existing.rawBox.x1, rawRect.x1),
+                        y1: Math.max(existing.rawBox.y1, rawRect.y1),
+                    };
+                    if (!isClampEligible) existing.clampEligible = false;
                 }
             }
         };
@@ -280,7 +294,7 @@ async function resolveProtectedCandidates(
         const queryBuffer: number[] = [];
         // 对新保留的原文继续传播；只对空间邻域内尚未跳过的候选比较，达到预算时不绘制任何候选。
         for (let cursor = 0; cursor < protectedBoxes.length && !exhausted && skipped.size < candidates.length; cursor++) {
-            const {box: protectedBox, clampEligible} = protectedBoxes[cursor];
+            const {box: protectedBox, rawBox, clampEligible} = protectedBoxes[cursor];
             if (!await consumeWork(candidates.length + activeSourceCost)) break;
             queryBuffer.length = 0;
             for (let oi = 0; oi < overflowCandidates.length; oi++) {
@@ -340,10 +354,15 @@ async function resolveProtectedCandidates(
                     const minRequired = manga
                         ? {x0: rawUnion.x0 - 2, y0: rawUnion.y0 - 2, x1: rawUnion.x1 + 2, y1: rawUnion.y1 + 2}
                         : rawUnion;
-                    if (!boxesIntersect(minRequired, protectedBox)) {
-                        if (!manga) clampedDrawBounds.set(candidate.original, clampBoxAwayFromProtected(drawBox, box, protectedBox));
+                    const clampTarget = !boxesIntersect(minRequired, protectedBox)
+                        ? protectedBox
+                        : !manga && (rawUnion.y1 <= rawBox.y0 || rawUnion.y0 >= rawBox.y1)
+                            ? rawBox
+                            : undefined;
+                    if (clampTarget) {
+                        if (!manga) clampedDrawBounds.set(candidate.original, clampBoxAwayFromProtected(drawBox, box, clampTarget));
                         const baseMask = currentMaskClamp ?? {x0: 0, y0: 0, x1: width, y1: height};
-                        const nextMask = clampBoxAwayFromProtected(baseMask, rawUnion, protectedBox);
+                        const nextMask = clampBoxAwayFromProtected(baseMask, rawUnion, clampTarget);
                         maskClamps.set(region, nextMask);
                         if (manga) setMangaMaskClamp(region as MangaRegion, nextMask);
                         hit = false;
@@ -487,6 +506,78 @@ async function renderMangaTranslatedCanvas(
     return {image: '', mangaPatches: {width, height, patches}, lines: readingLines};
 }
 
+interface PreloadedImagePrep {
+    canvas: HTMLCanvasElement;
+    context: CanvasRenderingContext2D;
+    sourcePixels: ImageData;
+    appearances: ReturnType<typeof observeImageSourceAppearances>;
+    baseStyles: Map<ImageTextRegion, ReturnType<typeof getImageSourceTextStyle>>;
+    orientations: ReturnType<typeof observeImageSourceTypographyGeometry>;
+    detectedAlignments: Map<ImageTextRegion, 'left' | 'center' | 'right' | undefined>;
+}
+
+function computeBaseTextStyle(
+    context: CanvasRenderingContext2D,
+    region: ImageTextRegion,
+    appearance?: ReturnType<typeof observeImageSourceAppearances> extends Map<ImageTextRegion, infer V> ? V : never,
+): ReturnType<typeof getImageSourceTextStyle> {
+    const style = getImageSourceTextStyle(context, region, appearance?.inkBoxes);
+    const fontSize = getParagraphFontCap(region, style);
+    return fontSize < style.fontSize ? {...style, fontSize} : style;
+}
+
+function shouldObserveOrientation(
+    region: ImageTextRegion,
+    style: ReturnType<typeof getImageSourceTextStyle>,
+): boolean {
+    return !region.quarterTurn && !style.inkBounds;
+}
+
+function detectSingleLineAlign(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    region: ImageTextRegion,
+): 'left' | 'center' | 'right' | undefined {
+    return !region.vertical && !region.quarterTurn && region.textAlign === undefined
+        && (!region.sourceBoxes || region.sourceBoxes.length === 1)
+        ? detectImageSingleLineAlignment(pixels, width, height, region.bbox)
+        : undefined;
+}
+
+function preloadImageSourcePrep(
+    source: HTMLImageElement,
+    width: number,
+    height: number,
+    regions: ImageTextRegion[],
+): PreloadedImagePrep {
+    const canvas = document.createElement('canvas');
+    try {
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d', {willReadFrequently: true});
+        if (!context) throw new Error('浏览器不支持图片处理');
+        context.drawImage(source, 0, 0, width, height);
+        const sourcePixels = context.getImageData(0, 0, width, height);
+        const appearances = observeImageSourceAppearances(
+            sourcePixels.data, width, height, regions,
+            line => imageDrawBounds(line, width, height),
+            {includeNearFlatMetrics: true},
+        );
+        const baseStyles = new Map(regions.map(region => [region, computeBaseTextStyle(context, region, appearances.get(region))]));
+        const orientations = observeImageSourceTypographyGeometry(
+            sourcePixels.data, width, height,
+            regions.filter(region => shouldObserveOrientation(region, baseStyles.get(region)!)),
+        );
+        const detectedAlignments = new Map(regions.map(region => [region, detectSingleLineAlign(sourcePixels.data, width, height, region)]));
+        return {canvas, context, sourcePixels, appearances, baseStyles, orientations, detectedAlignments};
+    } catch (error) {
+        canvas.width = 0;
+        canvas.height = 0;
+        throw error;
+    }
+}
+
 async function prepareTranslatedImage(
     source: HTMLImageElement,
     lines: ImageTextRegion[],
@@ -499,6 +590,8 @@ async function prepareTranslatedImage(
     placementBounds?: OcrLine['bbox'] | null,
     targetLanguage?: string,
     unchangedReason?: OffscreenImageTranslationResult['unchangedReason'],
+    preloaded?: PreloadedImagePrep,
+    preloadFailure?: {error: unknown},
 ): Promise<OffscreenImageTranslationResult> {
     await checkImageCancellation(signal);
     const width = source.naturalWidth || source.width, height = source.naturalHeight || source.height;
@@ -540,15 +633,23 @@ async function prepareTranslatedImage(
         await prepareRareImageFont(signal);
         throwIfImageOperationAborted(signal);
     }
-    const canvas = document.createElement('canvas');
+    if (preloadFailure) throw preloadFailure.error;
+    const canvas = preloaded ? preloaded.canvas : document.createElement('canvas');
     try {
-        canvas.width = width;
-        canvas.height = height;
-        const context = canvas.getContext('2d', {willReadFrequently: true});
-        if (!context) throw new Error('浏览器不支持图片处理');
-
-        context.drawImage(source, 0, 0, canvas.width, canvas.height);
-        const sourcePixels = context.getImageData(0, 0, canvas.width, canvas.height);
+        let context: CanvasRenderingContext2D;
+        let sourcePixels: ImageData;
+        if (preloaded) {
+            context = preloaded.context;
+            sourcePixels = preloaded.sourcePixels;
+        } else {
+            canvas.width = width;
+            canvas.height = height;
+            const created = canvas.getContext('2d', {willReadFrequently: true});
+            if (!created) throw new Error('浏览器不支持图片处理');
+            created.drawImage(source, 0, 0, canvas.width, canvas.height);
+            context = created;
+            sourcePixels = context.getImageData(0, 0, canvas.width, canvas.height);
+        }
         throwIfImageOperationAborted(signal);
         if (manga) {
             return await renderMangaTranslatedCanvas(
@@ -564,19 +665,72 @@ async function prepareTranslatedImage(
                 (line, w, h) => imageAlphaSamplingAndWriteBoxes(line, w, h, clampedDrawBounds.get(translatedToOriginal.get(line)!), maskClamps.get(line)),
                 {requireConfirmedTransparency: true});
             const baseBounds = new Map(lines.map(line => [line, clampedDrawBounds.get(line) ?? imageDrawBounds(line, canvas.width, canvas.height)]));
-            const appearances = observeImageSourceAppearances(sourcePixels.data, canvas.width, canvas.height, selected.map(c => c.original), line => baseBounds.get(line)!, {includeNearFlatMetrics: true});
-            const fontStyles = new Map(selected.map(candidate => {
-                const style = getImageSourceTextStyle(context, candidate.original, appearances.get(candidate.original)?.inkBoxes);
-                const fontSize = getParagraphFontCap(candidate.original, style);
-                return [candidate.translated, fontSize < style.fontSize ? {...style, fontSize} : style];
-            }));
-            const orientations = observeImageSourceTypographyGeometry(sourcePixels.data, canvas.width, canvas.height,
-                selected.filter(candidate => !candidate.original.quarterTurn && !fontStyles.get(candidate.translated)!.inkBounds).map(candidate => candidate.original));
+            let appearances: ReturnType<typeof observeImageSourceAppearances>;
+            let fontStyles: Map<ImageTextRegion, ReturnType<typeof getImageSourceTextStyle>>;
+            let orientations: ReturnType<typeof observeImageSourceTypographyGeometry>;
+            if (preloaded) {
+                appearances = preloaded.appearances;
+                const reclampTargets = selected.map(c => c.original).filter(line => clampedDrawBounds.has(line));
+                if (reclampTargets.length) {
+                    const reclamped = observeImageSourceAppearances(
+                        sourcePixels.data, canvas.width, canvas.height, reclampTargets,
+                        line => baseBounds.get(line)!,
+                        {includeNearFlatMetrics: true},
+                    );
+                    for (const line of reclampTargets) appearances.delete(line);
+                    for (const [line, appearance] of reclamped) appearances.set(line, appearance);
+                }
+                fontStyles = new Map(selected.map(candidate => [
+                    candidate.translated,
+                    clampedDrawBounds.has(candidate.original)
+                        ? computeBaseTextStyle(context, candidate.original, appearances.get(candidate.original))
+                        : preloaded.baseStyles.get(candidate.original)!,
+                ]));
+                orientations = preloaded.orientations;
+            } else {
+                appearances = observeImageSourceAppearances(sourcePixels.data, canvas.width, canvas.height, selected.map(c => c.original), line => baseBounds.get(line)!, {includeNearFlatMetrics: true});
+                await checkImageCancellation(signal);
+                fontStyles = new Map(selected.map(candidate => [candidate.translated, computeBaseTextStyle(context, candidate.original, appearances.get(candidate.original))]));
+                orientations = observeImageSourceTypographyGeometry(sourcePixels.data, canvas.width, canvas.height,
+                    selected.filter(candidate => shouldObserveOrientation(candidate.original, fontStyles.get(candidate.translated)!)).map(candidate => candidate.original));
+                await checkImageCancellation(signal);
+            }
             for (const candidate of selected) {
                 const style = getImageSourceTypographyStyle(context, candidate.original, orientations.get(candidate.original));
                 if (style) fontStyles.set(candidate.translated, style);
             }
             if (targetLanguage) canvas.lang = targetLanguage;
+            const expansionBudget = {remaining: 262_144};
+            function* otherTextBoxes(owner: ImageTextRegion) {
+                for (const line of lines) if (line !== owner) {
+                    yield baseBounds.get(line)!;
+                    for (let index = -1; index < (line.sourceBoxes?.length ?? 0); index++) {
+                        const box = index < 0 ? line.bbox : line.sourceBoxes![index];
+                        yield {
+                            x0: Math.max(0, Math.floor(box.x0) - 2), y0: Math.max(0, Math.floor(box.y0) - 2),
+                            x1: Math.min(canvas.width, Math.ceil(box.x1) + 2), y1: Math.min(canvas.height, Math.ceil(box.y1) + 2),
+                        };
+                    }
+                }
+            }
+            const alignments = new Map<ImageTextRegion, 'left' | 'center' | 'right'>();
+            for (const candidate of selected) {
+                const original = candidate.original, appearance = appearances.get(original), style = fontStyles.get(candidate.translated)!;
+                const detectedAlign = preloaded
+                    ? preloaded.detectedAlignments.get(original)
+                    : detectSingleLineAlign(sourcePixels.data, canvas.width, canvas.height, original);
+                const alignment = candidate.translated.vertical ? 'center' : candidate.translated.textAlign ?? detectedAlign ?? 'left';
+                alignments.set(original, alignment);
+                if (!style.orientation && alignment === 'left' && appearance?.background && !original.vertical && !original.quarterTurn
+                    && !original.ruby?.length && (!original.sourceBoxes || original.sourceBoxes.length === 1)
+                    && style.fontSize !== (original.fontSize ?? original.bbox.y1 - original.bbox.y0) * 1.2) {
+                    const bounds = baseBounds.get(original)!;
+                    const requiredWidth = getImageSingleLineWidth(context, candidate.translated.text, style.fontSize);
+                    if (requiredWidth !== undefined && requiredWidth > bounds.x1 - bounds.x0) {
+                        baseBounds.set(original, expandImageTextBoundsRight(sourcePixels.data, canvas.width, canvas.height, bounds, requiredWidth, appearance, otherTextBoxes(original), expansionBudget));
+                    }
+                }
+            }
             if (selected.length >= 2) {
                 const siblingCandidates = selected.map(candidate => {
                     const original = candidate.original, style = fontStyles.get(candidate.translated)!, bounds = baseBounds.get(original)!;
@@ -591,7 +745,9 @@ async function prepareTranslatedImage(
                             if (Number.isFinite(measured) && measured > contentWidth) effectiveFontSize = style.fontSize * (contentWidth / measured);
                         } finally { context.restore(); }
                     }
-                    return {bbox: original.bbox, fontSize: style.fontSize, effectiveFontSize, eligible};
+                    const inkBoxes = appearances.get(original)?.inkBoxes;
+                    const inkHeight = inkBoxes?.length === 1 ? inkBoxes[0].y1 - inkBoxes[0].y0 : undefined;
+                    return {bbox: original.bbox, fontSize: style.fontSize, effectiveFontSize, ...(inkHeight !== undefined ? {inkHeight} : {}), eligible};
                 });
                 const harmonized = harmonizeImageSiblingFontSizes(siblingCandidates);
                 selected.forEach((candidate, idx) => {
@@ -600,32 +756,19 @@ async function prepareTranslatedImage(
                 });
             }
             const drawing = new Map<ImageTextRegion, {bounds: OcrLine['bbox']; alignment: 'left' | 'center' | 'right'; prepared?: ImageTranslationTextLayout; foreground?: string; background?: string; outline?: string; sourceInkBounds?: OcrLine['bbox']; orientation?: ImageSourceTypographyGeometry; preferredLineHeight?: number}>();
-            const expansionBudget = {remaining: 262_144};
-            function* otherTextBoxes(owner: ImageTextRegion) {
-                for (const line of lines) if (line !== owner) {
-                    yield baseBounds.get(line)!;
-                    for (let index = -1; index < (line.sourceBoxes?.length ?? 0); index++) {
-                        const box = index < 0 ? line.bbox : line.sourceBoxes![index];
-                        yield {
-                            x0: Math.max(0, Math.floor(box.x0) - 2), y0: Math.max(0, Math.floor(box.y0) - 2),
-                            x1: Math.min(canvas.width, Math.ceil(box.x1) + 2), y1: Math.min(canvas.height, Math.ceil(box.y1) + 2),
-                        };
-                    }
-                }
-            }
             for (const candidate of selected) {
                 const original = candidate.original, appearance = appearances.get(original), style = fontStyles.get(candidate.translated)!, limit = style.fontSize;
                 let bounds = baseBounds.get(original)!;
+                if (appearance?.background && !original.vertical && !original.quarterTurn && (!original.sourceBoxes || original.sourceBoxes.length === 1)) {
+                    bounds = clampDrawBoundsToHorizontalBorders(bounds, original.bbox, sourcePixels.data, canvas.width, canvas.height, appearance.background);
+                }
                 if (!style.orientation && appearance?.background && !original.vertical && !original.ruby?.length && (!original.sourceBoxes || original.sourceBoxes.length === 1)
                     && limit !== (original.fontSize ?? original.bbox.y1 - original.bbox.y0) * 1.2) {
                     const required = getImageSingleLineHeight(context, candidate.translated.text, bounds.x1 - bounds.x0, limit);
                     if (required !== undefined && required > bounds.y1 - bounds.y0) bounds = expandImageTextBounds(sourcePixels.data, canvas.width, canvas.height, bounds, required, appearance,
                         otherTextBoxes(original), expansionBudget);
                 }
-                const detectedAlign = !original.vertical && !original.quarterTurn && candidate.translated.textAlign === undefined
-                    && (!original.sourceBoxes || original.sourceBoxes.length === 1)
-                    ? detectImageSingleLineAlignment(sourcePixels.data, canvas.width, canvas.height, original.bbox) : undefined;
-                const alignment = candidate.translated.vertical ? 'center' : candidate.translated.textAlign ?? detectedAlign ?? 'left';
+                const alignment = alignments.get(original)!;
                 baseBounds.set(original, bounds);
                 const preferredLineHeight = !style.orientation ? getParagraphLinePitch(original) : undefined;
                 drawing.set(candidate.translated, {
@@ -855,18 +998,46 @@ export async function translateImageInOffscreen(
         const translations = lines.map(line => line.text);
         let targetLanguage: string | undefined;
         let unchangedReason: OffscreenImageTranslationResult['unchangedReason'];
-        if (translatable.length) {
-            reportProgress(requestId, 'translating');
-            const labels = manga ? undefined : getAlignedImageLabelSlots(translatable);
-            if (manga) void mangaInpaintingRuntime.prewarm(signal);
-            const result = await translateImageTextsInExtension(translatable.map(({line}) => line.text), title, requestId, signal, labels);
-            targetLanguage = result.targetLanguage;
-            unchangedReason = result.unchangedReason;
-            translatable.forEach(({index}, position) => { translations[index] = result.translations[position] ?? lines[index].text; });
+        let preloaded: PreloadedImagePrep | undefined;
+        let preloadFailure: {error: unknown} | undefined;
+        try {
+            if (translatable.length) {
+                reportProgress(requestId, 'translating');
+                const labels = manga ? undefined : getAlignedImageLabelSlots(translatable);
+                if (manga) void mangaInpaintingRuntime.prewarm(signal);
+                let preloadTimer: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    const translationPromise = translateImageTextsInExtension(translatable.map(({line}) => line.text), title, requestId, signal, labels);
+                    if (!manga) {
+                        preloadTimer = setTimeout(() => {
+                            preloadTimer = undefined;
+                            try {
+                                preloaded = preloadImageSourcePrep(source, width, height, translatable.map(({line}) => line));
+                            } catch (error) {
+                                preloadFailure = {error};
+                            }
+                        }, 0);
+                    }
+                    const result = await translationPromise;
+                    targetLanguage = result.targetLanguage;
+                    unchangedReason = result.unchangedReason;
+                    translatable.forEach(({index}, position) => { translations[index] = result.translations[position] ?? lines[index].text; });
+                } finally {
+                    if (preloadTimer !== undefined) clearTimeout(preloadTimer);
+                }
+            }
+            throwIfImageOperationAborted(signal);
+            reportProgress(requestId, manga ? 'cleaning' : 'rendering');
+            return await prepareTranslatedImage(
+                source, lines, translations, signal, manga, requestId, detectionSupport,
+                manga ? image : undefined, placementBounds, targetLanguage, unchangedReason, preloaded, preloadFailure,
+            );
+        } finally {
+            if (preloaded) {
+                preloaded.canvas.width = 0;
+                preloaded.canvas.height = 0;
+            }
         }
-        throwIfImageOperationAborted(signal);
-        reportProgress(requestId, manga ? 'cleaning' : 'rendering');
-        return await prepareTranslatedImage(source, lines, translations, signal, manga, requestId, detectionSupport, manga ? image : undefined, placementBounds, targetLanguage, unchangedReason);
     } finally {
         source.src = '';
     }

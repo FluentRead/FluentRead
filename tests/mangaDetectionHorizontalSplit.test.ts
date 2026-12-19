@@ -479,4 +479,302 @@ describe('水平检测框的 UI 边框与分栏拆分', () => {
         expect(splitHorizontalDetectionBoxWithBounds(shortBox, {probabilities: shortProbs, mapWidth: 160, mapHeight: 60, pixels: shortX1Body.pixels}))
             .toEqual([{bbox: shortBox}]);
     });
+
+    it('裁去正文左侧彩色色块图例、实心方块、超大线框图标与独立下拉箭头，并写入左硬边界', () => {
+        // 1. 深色面板左侧彩色图例方块（■ Travel）+ 白色实心方块（■ Seams）
+        const dark = makeCanvas(220, 60, [48, 48, 48]);
+        dark.paintRect(14, 21, 26, 33, [40, 110, 235]); // 蓝色色块 12x12
+        dark.paintRect(33, 21, 47, 35, [235, 235, 235]); // 'T'
+        dark.paintRect(50, 23, 66, 35, [235, 235, 235]); // 'ra'
+        dark.paintRect(69, 21, 90, 35, [235, 235, 235]); // 'vel'
+        const darkBox: DetectionBBox = {x0: 12, y0: 18, x1: 96, y1: 38};
+        const darkProbs = makeProbMap(220, 60, darkBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(darkBox, {probabilities: darkProbs, mapWidth: 220, mapHeight: 60, pixels: dark.pixels})).toEqual([
+            {bbox: {x0: 33, y0: 18, x1: 96, y1: 38}, hardBounds: {left: 27}},
+        ]);
+
+        // 无彩实心白方块（■ Seams），单正文段覆盖 innerGaps.length === 0 与有内隙两种分支
+        const whiteSwatch = makeCanvas(220, 60, [48, 48, 48]);
+        whiteSwatch.paintRect(14, 22, 24, 32, [240, 240, 240]); // 10x10 实心白方块
+        whiteSwatch.paintRect(32, 21, 52, 35, [235, 235, 235]); // 'Se'
+        whiteSwatch.paintRect(55, 21, 86, 35, [235, 235, 235]); // 'ams' (innerGap=3, gap=8 > 3*1.35)
+        expect(splitHorizontalDetectionBoxWithBounds(darkBox, {probabilities: darkProbs, mapWidth: 220, mapHeight: 60, pixels: whiteSwatch.pixels})).toEqual([
+            {bbox: {x0: 32, y0: 18, x1: 96, y1: 38}, hardBounds: {left: 25}},
+        ]);
+
+        const singleBodySwatch = makeCanvas(220, 60, [48, 48, 48]);
+        singleBodySwatch.paintRect(14, 22, 24, 32, [240, 240, 240]);
+        singleBodySwatch.paintRect(32, 21, 86, 35, [235, 235, 235]); // innerGaps.length === 0
+        expect(splitHorizontalDetectionBoxWithBounds(darkBox, {probabilities: darkProbs, mapWidth: 220, mapHeight: 60, pixels: singleBodySwatch.pixels})).toEqual([
+            {bbox: {x0: 32, y0: 18, x1: 96, y1: 38}, hardBounds: {left: 25}},
+        ]);
+
+        // 2. 左侧超大空心单选圆图标（( ) Convenient Mode）：高度 18px >= ceil(12*1.15)=14，宽度 14px >= round(12*0.85)=10
+        const radio = makeCanvas(240, 60, [255, 255, 255]);
+        radio.paintRect(14, 19, 28, 21, [140, 140, 140]);
+        radio.paintRect(14, 35, 28, 37, [140, 140, 140]);
+        radio.paintRect(14, 19, 16, 37, [140, 140, 140]);
+        radio.paintRect(26, 19, 28, 37, [140, 140, 140]);
+        radio.paintRect(36, 22, 60, 34, [30, 30, 30]); // text h=12
+        radio.paintRect(63, 22, 110, 34, [30, 30, 30]); // innerGap=3, gap=8 > 3*1.4
+        const radioBox: DetectionBBox = {x0: 12, y0: 18, x1: 120, y1: 38};
+        const radioProbs = makeProbMap(240, 60, radioBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(radioBox, {probabilities: radioProbs, mapWidth: 240, mapHeight: 60, pixels: radio.pixels})).toEqual([
+            {bbox: {x0: 36, y0: 18, x1: 120, y1: 38}, hardBounds: {left: 29}},
+        ]);
+
+        // 3. 独立未拆分的下拉框前导 V 形箭头（[ v Auto ]，空心 V 笔画非实心方块）
+        const dropdown = makeCanvas(200, 60, [255, 255, 255]);
+        dropdown.paintRect(16, 25, 18, 27, [120, 120, 120]); // V 左臂
+        dropdown.paintRect(18, 28, 20, 31, [120, 120, 120]); // V 尖端
+        dropdown.paintRect(20, 25, 22, 27, [120, 120, 120]); // V 右臂
+        dropdown.paintRect(30, 21, 44, 35, [30, 30, 30]);
+        dropdown.paintRect(47, 21, 74, 35, [30, 30, 30]);
+        const dropBox: DetectionBBox = {x0: 12, y0: 18, x1: 84, y1: 38};
+        const dropProbs = makeProbMap(200, 60, dropBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(dropBox, {probabilities: dropProbs, mapWidth: 200, mapHeight: 60, pixels: dropdown.pixels})).toEqual([
+            {bbox: {x0: 30, y0: 18, x1: 84, y1: 38}, hardBounds: {left: 23}},
+        ]);
+
+        // 4. 竖边框拆分后右侧仍紧跟彩色方块（■ 1），合并已有 hardBounds.left 取较大值
+        const splitSwatch = makeCanvas(240, 60, [48, 48, 48]);
+        splitSwatch.paintRect(14, 21, 40, 35, [235, 235, 235]);
+        splitSwatch.paintRect(50, 10, 51, 48, [120, 120, 120]); // 竖边框
+        splitSwatch.paintRect(58, 21, 70, 33, [30, 190, 60]); // 绿色方块
+        splitSwatch.paintRect(78, 21, 130, 35, [235, 235, 235]);
+        const splitBox: DetectionBBox = {x0: 10, y0: 18, x1: 140, y1: 38};
+        const splitProbs = makeProbMap(240, 60, splitBox, dx => {
+            const x = splitBox.x0 + dx;
+            return x >= 44 && x < 56 ? 0.2 : 0.9;
+        });
+        const splitParts = splitHorizontalDetectionBoxWithBounds(splitBox, {probabilities: splitProbs, mapWidth: 240, mapHeight: 60, pixels: splitSwatch.pixels});
+        expect(splitParts[1]).toEqual({bbox: {x0: 78, y0: 18, x1: 140, y1: 38}, hardBounds: {left: 71}});
+
+        // 5. 前导色块裁切后右半无强峰或剩余过窄时不误裁
+        const weakBodyProbs = makeProbMap(220, 60, darkBox, dx => (darkBox.x0 + dx < 28 ? 0.9 : 0.1));
+        expect(splitHorizontalDetectionBoxWithBounds(darkBox, {probabilities: weakBodyProbs, mapWidth: 220, mapHeight: 60, pixels: dark.pixels})).toEqual([
+            {bbox: darkBox},
+        ]);
+    });
+
+    it('裁去正文右侧独立下拉箭头 v 或超大尾部堆叠图标，同时保护右硬边界与反例不误裁', () => {
+        // 1. 右侧下拉箭头 v（[ Default   v ]）
+        const trailingChevron = makeCanvas(220, 60, [255, 255, 255]);
+        trailingChevron.paintRect(16, 21, 40, 35, [30, 30, 30]);
+        trailingChevron.paintRect(43, 21, 74, 35, [30, 30, 30]);
+        trailingChevron.paintRect(86, 25, 92, 31, [120, 120, 120]); // 居中 6x6 chevron, gap=12
+        const box: DetectionBBox = {x0: 12, y0: 18, x1: 96, y1: 38};
+        const probs = makeProbMap(220, 60, box, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(box, {probabilities: probs, mapWidth: 220, mapHeight: 60, pixels: trailingChevron.pixels})).toEqual([
+            {bbox: {x0: 12, y0: 18, x1: 74, y1: 38}, hardBounds: {right: 85}},
+        ]);
+
+        // 2. 右侧超大三层堆叠图标（Custom Mode [stack]），单段正文覆盖 innerGaps.length === 0
+        const trailingStack = makeCanvas(240, 60, [255, 255, 255]);
+        trailingStack.paintRect(16, 22, 82, 34, [30, 30, 30]); // text h=12
+        trailingStack.paintRect(92, 19, 106, 21, [110, 110, 110]); // stack top
+        trailingStack.paintRect(92, 27, 106, 29, [110, 110, 110]); // stack mid
+        trailingStack.paintRect(92, 35, 106, 37, [110, 110, 110]); // stack bot (h=18 >= ceil(12*1.15)=14)
+        const stackBox: DetectionBBox = {x0: 12, y0: 18, x1: 110, y1: 38};
+        const stackProbs = makeProbMap(240, 60, stackBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(stackBox, {probabilities: stackProbs, mapWidth: 240, mapHeight: 60, pixels: trailingStack.pixels})).toEqual([
+            {bbox: {x0: 12, y0: 18, x1: 82, y1: 38}, hardBounds: {right: 91}},
+        ]);
+
+        // 3. 竖边框拆分后左段已带 hardBounds.right，尾部箭头裁切时取较小右硬边界
+        const splitRight = makeCanvas(240, 60, [255, 255, 255]);
+        splitRight.paintRect(16, 21, 66, 35, [30, 30, 30]);
+        splitRight.paintRect(76, 25, 82, 31, [120, 120, 120]); // 尾部 chevron
+        splitRight.paintRect(104, 10, 105, 48, [120, 120, 120]); // 竖边框
+        splitRight.paintRect(120, 21, 200, 35, [30, 30, 30]);
+        const srBox: DetectionBBox = {x0: 12, y0: 18, x1: 210, y1: 38};
+        const srProbs = makeProbMap(240, 60, srBox, dx => {
+            const x = srBox.x0 + dx;
+            return x >= 94 && x < 112 ? 0.2 : 0.9;
+        });
+        const srParts = splitHorizontalDetectionBoxWithBounds(srBox, {probabilities: srProbs, mapWidth: 240, mapHeight: 60, pixels: splitRight.pixels});
+        expect(srParts[0]).toEqual({bbox: {x0: 12, y0: 18, x1: 66, y1: 38}, hardBounds: {right: 75}});
+
+        // 4. 边界守护：左侧正文无强峰、或尾部图标远离右缘、或左侧正文过短时不误裁
+        const weakLeftProbs = makeProbMap(220, 60, box, dx => (box.x0 + dx >= 84 ? 0.9 : 0.1));
+        expect(splitHorizontalDetectionBoxWithBounds(box, {probabilities: weakLeftProbs, mapWidth: 220, mapHeight: 60, pixels: trailingChevron.pixels})).toEqual([
+            {bbox: box},
+        ]);
+
+        const farFromRightBox: DetectionBBox = {x0: 12, y0: 18, x1: 120, y1: 38}; // pw - last.end = 28 > 12
+        const farProbs = makeProbMap(220, 60, farFromRightBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(farFromRightBox, {probabilities: farProbs, mapWidth: 220, mapHeight: 60, pixels: trailingChevron.pixels})).toEqual([
+            {bbox: farFromRightBox},
+        ]);
+
+        const tinyLeftBody = makeCanvas(220, 60, [255, 255, 255]);
+        tinyLeftBody.paintRect(16, 21, 24, 24, [30, 30, 30]); // total < 20 & span < 18
+        tinyLeftBody.paintRect(86, 25, 92, 31, [120, 120, 120]);
+        expect(splitHorizontalDetectionBoxWithBounds(box, {probabilities: probs, mapWidth: 220, mapHeight: 60, pixels: tinyLeftBody.pixels})).toEqual([
+            {bbox: box},
+        ]);
+    });
+
+    it('紧邻留白区外的下拉箭头、单选圆、多弧线轴与尾部堆叠图标写入硬边界，且框内多弧线轴图标正确裁切', () => {
+        // 1. 02/03 紧框外的左侧下拉箭头 v（x=40..50）与紧框右侧堆叠图标（x=166..182），紧框本身为 x0=56..160
+        const adj = makeCanvas(240, 60, [255, 255, 255]);
+        // 左侧下拉箭头 v（高 6px 居中，距 x0=56 间隔 6px）
+        adj.paintRect(40, 25, 50, 31, [150, 150, 150]);
+        // 正文文字 "Same as Global"
+        adj.paintRect(58, 21, 158, 35, [25, 25, 25]);
+        // 右侧三层堆叠图标（16x16，距 x1=160 间隔 6px）
+        adj.paintRect(166, 20, 182, 36, [110, 110, 110]);
+        const tightBox: DetectionBBox = {x0: 56, y0: 18, x1: 160, y1: 38};
+        const tightProbs = makeProbMap(240, 60, tightBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(tightBox, {probabilities: tightProbs, mapWidth: 240, mapHeight: 60, pixels: adj.pixels})).toEqual([
+            {bbox: tightBox, hardBounds: {left: 51, right: 165}},
+        ]);
+
+        // 2. 左右首尾各有 1px 笔画探出紧框时跳过笔画探出，再向左合并多弧线轴图标（((())) 3 细弧）与向右合并绿色彩色单选圆
+        const overhang = makeCanvas(260, 60, [255, 255, 255]);
+        overhang.paintRect(20, 18, 22, 38, [100, 100, 100]); // 过远孤立弧（internalGap > 3 触发 break）
+        overhang.paintRect(32, 18, 34, 38, [100, 100, 100]); // 线轴左弧
+        overhang.paintRect(36, 18, 38, 38, [100, 100, 100]); // 线轴中弧
+        overhang.paintRect(40, 18, 42, 38, [100, 100, 100]); // 线轴右弧（合并宽 10 -> 14，加上第 4 弧达到 >=11px）
+        overhang.paintRect(44, 18, 46, 38, [100, 100, 100]);
+        overhang.paintRect(55, 21, 56, 35, [25, 25, 25]); // 左侧 1px 探出笔画贴紧 x0=56
+        overhang.paintRect(56, 21, 158, 35, [25, 25, 25]);
+        overhang.paintRect(160, 21, 161, 35, [25, 25, 25]); // 右侧 1px 探出笔画贴紧 x1=160
+        overhang.paintRect(168, 21, 176, 35, [0, 174, 66]); // 右侧绿色彩色徽标
+        overhang.paintRect(178, 21, 184, 35, [0, 174, 66]); // 同簇右半
+        overhang.paintRect(210, 21, 220, 35, [0, 174, 66]); // 过宽合并终止
+        const ohProbs = makeProbMap(260, 60, tightBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(tightBox, {probabilities: ohProbs, mapWidth: 260, mapHeight: 60, pixels: overhang.pixels})).toEqual([
+            {bbox: tightBox, hardBounds: {left: 47, right: 167}},
+        ]);
+
+        // 3. 框内多弧线轴图标（09 ((())) Filament for Supports）经 mergeRunCluster 合并为超大前导图标并裁切
+        const insideSpool = makeCanvas(240, 60, [255, 255, 255]);
+        insideSpool.paintRect(14, 18, 16, 38, [95, 95, 95]);
+        insideSpool.paintRect(18, 18, 20, 38, [95, 95, 95]);
+        insideSpool.paintRect(22, 18, 24, 38, [95, 95, 95]);
+        insideSpool.paintRect(26, 18, 28, 38, [95, 95, 95]); // 宽 14px，高 20px > 14*1.15=17
+        insideSpool.paintRect(36, 21, 56, 34, [25, 25, 25]); // 正文 "Filament"
+        insideSpool.paintRect(60, 21, 90, 34, [25, 25, 25]);
+        insideSpool.paintRect(94, 21, 136, 34, [25, 25, 25]);
+        const spoolBox: DetectionBBox = {x0: 12, y0: 18, x1: 142, y1: 38};
+        const spoolProbs = makeProbMap(240, 60, spoolBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(spoolBox, {probabilities: spoolProbs, mapWidth: 240, mapHeight: 60, pixels: insideSpool.pixels})).toEqual([
+            {bbox: {x0: 36, y0: 18, x1: 142, y1: 38}, hardBounds: {left: 29}},
+        ]);
+
+        // 4. 边界守护：框外窄字母（非图标/非彩色/非箭头）、高 < 6px、贴图边缘（px0===0 / px1===width）均不误写硬边界
+        const narrowNeighbor = makeCanvas(120, 40, [255, 255, 255]);
+        narrowNeighbor.paintRect(20, 10, 24, 26, [25, 25, 25]); // 窄字母 'I'（rw=4, rh=17）
+        narrowNeighbor.paintRect(32, 10, 88, 26, [25, 25, 25]);
+        narrowNeighbor.paintRect(96, 10, 100, 26, [25, 25, 25]); // 右侧窄字母
+        const midBox: DetectionBBox = {x0: 30, y0: 8, x1: 90, y1: 28};
+        const midProbs = makeProbMap(120, 40, midBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(midBox, {probabilities: midProbs, mapWidth: 120, mapHeight: 40, pixels: narrowNeighbor.pixels})).toEqual([
+            {bbox: midBox},
+        ]);
+
+        const edgeFull = makeCanvas(80, 30, [255, 255, 255]);
+        edgeFull.paintRect(0, 10, 80, 15, [25, 25, 25]);
+        const tinyHBox: DetectionBBox = {x0: 0, y0: 10, x1: 80, y1: 15}; // ph = 5 < 6
+        const tinyHProbs = makeProbMap(80, 30, tinyHBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(tinyHBox, {probabilities: tinyHProbs, mapWidth: 80, mapHeight: 30, pixels: edgeFull.pixels})).toEqual([
+            {bbox: tinyHBox},
+        ]);
+
+        const fullWidthBox: DetectionBBox = {x0: 0, y0: 8, x1: 80, y1: 24}; // px0===0 && px1===width
+        const fullWProbs = makeProbMap(80, 30, fullWidthBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(fullWidthBox, {probabilities: fullWProbs, mapWidth: 80, mapHeight: 30, pixels: edgeFull.pixels})).toEqual([
+            {bbox: fullWidthBox},
+        ]);
+
+        // 单侧硬边界（仅左箭头 / 仅右堆叠图标 / 右侧仅有 1px 探出无后续图标）
+        const leftOnly = makeCanvas(240, 60, [255, 255, 255]);
+        leftOnly.paintRect(40, 25, 50, 31, [150, 150, 150]);
+        leftOnly.paintRect(58, 21, 158, 35, [25, 25, 25]);
+        leftOnly.paintRect(160, 21, 161, 35, [25, 25, 25]); // 右侧仅 1px 探出，idx===runs.length
+        expect(splitHorizontalDetectionBoxWithBounds(tightBox, {probabilities: tightProbs, mapWidth: 240, mapHeight: 60, pixels: leftOnly.pixels})).toEqual([
+            {bbox: tightBox, hardBounds: {left: 51}},
+        ]);
+
+        const rightOnly = makeCanvas(240, 60, [255, 255, 255]);
+        rightOnly.paintRect(55, 21, 56, 35, [25, 25, 25]); // 左侧仅 1px 探出，idx === -1
+        rightOnly.paintRect(58, 21, 158, 35, [25, 25, 25]);
+        rightOnly.paintRect(166, 20, 182, 36, [110, 110, 110]);
+        expect(splitHorizontalDetectionBoxWithBounds(tightBox, {probabilities: tightProbs, mapWidth: 240, mapHeight: 60, pixels: rightOnly.pixels})).toEqual([
+            {bbox: tightBox, hardBounds: {right: 165}},
+        ]);
+
+        // 5. ClearType 红蓝亚像素彩边黑字（06/17 绿色单选圆 + ClearType 正文）与满框高降部正文旁的空心单选圆/堆叠标均正确裁切
+        const ctRadio = makeCanvas(220, 50, [255, 255, 255]);
+        ctRadio.paintRect(14, 16, 28, 30, [0, 174, 66]); // 绿色单选圆（meanChroma=174）
+        // ClearType 平衡红/青彩边 + 黑字主体（整体 meanChroma ~ 0，但逐像素 chromatic > 20%）
+        ctRadio.paintRect(36, 17, 37, 29, [160, 40, 40]);
+        ctRadio.paintRect(37, 17, 50, 29, [25, 25, 25]);
+        ctRadio.paintRect(50, 17, 51, 29, [40, 160, 160]);
+        ctRadio.paintRect(54, 17, 55, 29, [160, 40, 40]);
+        ctRadio.paintRect(55, 17, 92, 29, [25, 25, 25]);
+        ctRadio.paintRect(92, 17, 93, 29, [40, 160, 160]);
+        const ctBox: DetectionBBox = {x0: 12, y0: 16, x1: 110, y1: 30};
+        const ctProbs = makeProbMap(220, 50, ctBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(ctBox, {probabilities: ctProbs, mapWidth: 220, mapHeight: 50, pixels: ctRadio.pixels})).toEqual([
+            {bbox: {x0: 36, y0: 16, x1: 110, y1: 30}, hardBounds: {left: 29}},
+        ]);
+
+        // 满框高正文（含 'g' 降部，textInkHeight === ph === 14）左侧满框高空心单选圆（13x14）经 fullBoxSquareIcon 裁切
+        const descIcon = makeCanvas(220, 50, [255, 255, 255]);
+        descIcon.paintRect(14, 16, 27, 30, [130, 130, 130]); // 满框高 13x14 图标
+        descIcon.paintRect(16, 18, 25, 28, [255, 255, 255]); // 空心内腔
+        descIcon.paintRect(34, 16, 56, 30, [25, 25, 25]); // 含降部满框高正文
+        descIcon.paintRect(59, 16, 98, 30, [25, 25, 25]); // innerGap=3, icon gap=7 > 3*1.5
+        expect(splitHorizontalDetectionBoxWithBounds(ctBox, {probabilities: ctProbs, mapWidth: 220, mapHeight: 50, pixels: descIcon.pixels})).toEqual([
+            {bbox: {x0: 34, y0: 16, x1: 110, y1: 30}, hardBounds: {left: 28}},
+        ]);
+
+        // 紧框边缘紧贴宽下拉箭头（左侧 touchesEdge && rw > 3）与宽堆叠标（右侧 touchesEdge && rw > 3）时不误判为字母探出，锁住框缘
+        const edgeTouch = makeCanvas(240, 60, [255, 255, 255]);
+        edgeTouch.paintRect(46, 25, 56, 31, [145, 145, 145]); // 10px 下拉箭头紧贴 x0=56
+        edgeTouch.paintRect(62, 21, 152, 35, [25, 25, 25]);
+        edgeTouch.paintRect(160, 20, 174, 36, [110, 110, 110]); // 14px 堆叠图标紧贴 x1=160
+        expect(splitHorizontalDetectionBoxWithBounds(tightBox, {probabilities: tightProbs, mapWidth: 240, mapHeight: 60, pixels: edgeTouch.pixels})).toEqual([
+            {bbox: tightBox, hardBounds: {left: 56, right: 160}},
+        ]);
+
+        // 6. 12/15 尾部英文短词（to / for）与彩色正文紧贴边缘的续词字母（ode / l）绝不被当作下拉箭头或彩色徽标裁切/夹紧
+        const trailingWord = makeCanvas(240, 60, [255, 255, 255]);
+        trailingWord.paintRect(16, 20, 64, 36, [45, 45, 45]); // "principles" (h=16)
+        trailingWord.paintRect(69, 20, 116, 36, [45, 45, 45]); // "minimize" (word gap=5)
+        trailingWord.paintRect(121, 20, 152, 36, [45, 45, 45]); // "waste" (word gap=5)
+        trailingWord.paintRect(157, 24, 167, 32, [45, 45, 45]); // 尾部短词 "to" (gap=5 <= maxInnerGap*1.5, h=8)
+        const twBox: DetectionBBox = {x0: 12, y0: 18, x1: 170, y1: 38};
+        const twProbs = makeProbMap(240, 60, twBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(twBox, {probabilities: twProbs, mapWidth: 240, mapHeight: 60, pixels: trailingWord.pixels})).toEqual([
+            {bbox: twBox},
+        ]);
+
+        // 绿色正文（bodyIsChromatic=true）左右墨迹紧贴框缘且框外紧邻绿色续词字母（"Filament-Saving Mod|ode"）不误写硬边界；
+        // 右侧远距下拉箭头（gap >= max(8, 0.5*ph)）仍正常写入右硬边界。
+        const greenClipped = makeCanvas(240, 60, [255, 255, 255]);
+        greenClipped.paintRect(44, 21, 56, 35, [0, 174, 66]); // 左侧紧贴 x0=56 且框内左侧非空
+        greenClipped.paintRect(56, 21, 160, 35, [0, 174, 66]); // 绿色正文填满框缘
+        greenClipped.paintRect(160, 21, 176, 35, [0, 174, 66]); // 右侧紧贴 x1=160 的绿色续词 "ode"
+        expect(splitHorizontalDetectionBoxWithBounds(tightBox, {probabilities: tightProbs, mapWidth: 240, mapHeight: 60, pixels: greenClipped.pixels})).toEqual([
+            {bbox: tightBox},
+        ]);
+
+        // 右侧 4px 处短词 "for" 不被 clampPaddingToAdjacentUiChrome 当作 chevron 夹紧，而 12px 处居中 chevron 仍正常夹紧
+        const rightGapCheck = makeCanvas(240, 60, [255, 255, 255]);
+        rightGapCheck.paintRect(58, 20, 156, 36, [45, 45, 45]);
+        rightGapCheck.paintRect(164, 25, 172, 31, [45, 45, 45]); // gap=4 < 10 -> 短词 "for" 不夹紧
+        expect(splitHorizontalDetectionBoxWithBounds(tightBox, {probabilities: tightProbs, mapWidth: 240, mapHeight: 60, pixels: rightGapCheck.pixels})).toEqual([
+            {bbox: tightBox},
+        ]);
+
+        const rightWideChevron = makeCanvas(240, 60, [255, 255, 255]);
+        rightWideChevron.paintRect(58, 20, 156, 36, [45, 45, 45]);
+        rightWideChevron.paintRect(172, 25, 180, 31, [120, 120, 120]); // gap=12 >= 10 -> 下拉箭头正常夹紧
+        expect(splitHorizontalDetectionBoxWithBounds(tightBox, {probabilities: tightProbs, mapWidth: 240, mapHeight: 60, pixels: rightWideChevron.pixels})).toEqual([
+            {bbox: tightBox, hardBounds: {right: 171}},
+        ]);
+    });
 });

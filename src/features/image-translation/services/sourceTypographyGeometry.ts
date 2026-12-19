@@ -29,7 +29,12 @@ export interface ImageSourceTypographyGeometry {
     /** 仅在物理行中线间距一致时提供；不是识别出的字体行高。 */
     readonly linePitch?:number;
 }
-const MAX_PIXELS=65_536,PAGE_PIXELS=2_097_152,STEP=Math.PI/720;
+const MAX_PIXELS=65_536,PAGE_PIXELS=2_097_152,STEP=Math.PI/720,LUT_SIZE=121;
+const COS_LUT=new Float64Array(LUT_SIZE),SIN_LUT=new Float64Array(LUT_SIZE),PAD_LUT=new Float64Array(LUT_SIZE);
+for(let i=0;i<LUT_SIZE;i++){
+    const angle=(i-60)*STEP,c=Math.cos(angle),s=Math.sin(angle);
+    COS_LUT[i]=c;SIN_LUT[i]=s;PAD_LUT[i]=(Math.abs(c)+Math.abs(s))/2;
+}
 const valid=(b:Box|undefined,w:number,h:number):b is Box=>!!b&&[b.x0,b.y0,b.x1,b.y1].every(Number.isFinite)
     &&b.x0>=0&&b.y0>=0&&b.x1<=w&&b.y1<=h&&b.x1>b.x0&&b.y1>b.y0;
 
@@ -54,22 +59,45 @@ function project(hull:readonly Point[],radians:number):Box {
     for(const point of hull){const x=c*point.x+s*point.y,y=-s*point.x+c*point.y;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
     return{x0:x0-pad,y0:y0-pad,x1:x1+pad,y1:y1+pad};
 }
+function projectStepHeight(hull:readonly Point[],index:number):number {
+    const c=COS_LUT[index],s=SIN_LUT[index];
+    let y0=Infinity,y1=-Infinity;
+    for(let i=0;i<hull.length;i++){
+        const point=hull[i],y=-s*point.x+c*point.y;
+        if(y<y0)y0=y;
+        if(y>y1)y1=y;
+    }
+    return y1-y0+PAD_LUT[index]*2;
+}
+/** 1° 粗步长预检：常规水平 UI 行在任意非零粗角下投影高度均不低于轴向高度，无需进入 6×121 次子窗扫描。 */
+function hasCoarseTiltCandidate(hull:readonly Point[],axisHeight:number):boolean {
+    for(let index=4;index<=116;index+=4){
+        if(index===60)continue;
+        if(projectStepHeight(hull,index)<axisHeight)return true;
+    }
+    return false;
+}
 /** 分开的完整前景组件组提供方向旁证；不以整行最小包围框把大小写/上下伸笔画的阶梯误认为基线。 */
-function groupOrientation(order:Uint32Array,components:readonly Component[],roi:Roi,start:number,end:number):OrientationRange|undefined {
-    const lefts=new Int32Array(roi.height).fill(roi.width),rights=new Int32Array(roi.height).fill(-1);let count=0;
+function groupOrientation(order:Uint32Array,components:readonly Component[],roi:Roi,start:number,end:number,
+    lefts:Int32Array,rights:Int32Array,heights:Float64Array):OrientationRange|undefined {
+    lefts.fill(roi.width);rights.fill(-1);let count=0;
     for(const component of components){
         if(component.left<start||component.right>end)continue;
         count++;
-        for(let i=component.start;i<component.end;i++){const index=order[i],x=index%roi.width,y=Math.floor(index/roi.width);lefts[y]=Math.min(lefts[y],x);rights[y]=Math.max(rights[y],x);}
+        for(let i=component.start;i<component.end;i++){
+            const index=order[i],x=index%roi.width,y=(index/roi.width)|0;
+            if(x<lefts[y])lefts[y]=x;
+            if(x>rights[y])rights[y]=x;
+        }
     }
     if(count<2)return;
     const points:Point[]=[];
     for(let y=0;y<roi.height;y++)if(rights[y]>=0){points.push({x:roi.left+lefts[y]+.5,y:roi.top+y+.5});if(rights[y]!==lefts[y])points.push({x:roi.left+rights[y]+.5,y:roi.top+y+.5});}
     const hull=convexHull(points),axis=project(hull,0);if(axis.x1-axis.x0<24)return;
-    let best=60,minHeight=axis.y1-axis.y0;const heights:number[]=[];
-    for(let step=-60;step<=60;step++){
-        const angle=step*STEP,b=project(hull,angle),height=b.y1-b.y0;
-        heights.push(height);if(height<minHeight){best=step+60;minHeight=height;}
+    let best=60,minHeight=axis.y1-axis.y0;
+    for(let i=0;i<LUT_SIZE;i++){
+        const height=projectStepHeight(hull,i);
+        heights[i]=height;if(height<minHeight){best=i;minHeight=height;}
     }
     const radians=(best-60)*STEP;
     // 子窗比整行短，不能要求同一比例的高度收益；至少超过一个投影像素，再由分离字组交叉核对。
@@ -112,7 +140,7 @@ function observePhysical(pixels:Uint8ClampedArray,imageWidth:number,roi:Roi):Phy
         if(components.length===1024)return;
         let head=0,tail=1,x0=w,x1=0;queue[0]=start;mask[start]=2;
         while(head<tail){
-            const index=queue[head++],x=index%w,y=Math.floor(index/w);x0=Math.min(x0,x);x1=Math.max(x1,x+1);
+            const index=queue[head++],x=index%w,y=(index/w)|0;x0=Math.min(x0,x);x1=Math.max(x1,x+1);
             for(let ny=y-1;ny<=y+1;ny++)for(let nx=x-1;nx<=x+1;nx++){
                 const next=ny*w+nx;if(mask[next]!==1)continue;mask[next]=2;queue[tail++]=next;
             }
@@ -122,10 +150,12 @@ function observePhysical(pixels:Uint8ClampedArray,imageWidth:number,roi:Roi):Phy
     }
     const hull=convexHull(extrema);if(components.length<3||largest>ink*.6)return;
     const axis=project(hull,0);if(widest>(axis.x1-axis.x0)*.6)return;
+    if(!hasCoarseTiltCandidate(hull,axis.y1-axis.y0))return;
+    const lefts=new Int32Array(h),rights=new Int32Array(h),heights=new Float64Array(LUT_SIZE);
     for(const divisions of [4,2]){
         const angles:OrientationRange[]=[];
         for(let i=0;i<divisions;i++){
-            const angle=groupOrientation(order,components,roi,axis.x0+(axis.x1-axis.x0)*i/divisions,axis.x0+(axis.x1-axis.x0)*(i+1)/divisions);
+            const angle=groupOrientation(order,components,roi,axis.x0+(axis.x1-axis.x0)*i/divisions,axis.x0+(axis.x1-axis.x0)*(i+1)/divisions,lefts,rights,heights);
             if(angle!==undefined)angles.push(angle);
         }
         if(angles.length<(divisions===4?3:2))continue;
@@ -134,8 +164,8 @@ function observePhysical(pixels:Uint8ClampedArray,imageWidth:number,roi:Roi):Phy
         // 整行只在独立字组共同支持的区间内择优；不能靠字形阶梯把角度拉出旁证范围。
         let radians=low,minHeight=Infinity;
         for(let step=Math.round(low/STEP);step<=Math.round(high/STEP);step++){
-            const angle=step*STEP,b=project(hull,angle),height=b.y1-b.y0;
-            if(height<minHeight){radians=angle;minHeight=height;}
+            const height=projectStepHeight(hull,step+60);
+            if(height<minHeight){radians=step*STEP;minHeight=height;}
         }
         return{hull,radians};
     }

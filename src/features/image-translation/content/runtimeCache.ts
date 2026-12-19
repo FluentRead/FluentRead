@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/content/runtimeCache.ts
  * 文件职责：管理网页图片与漫画页面的快速位图缓存、有界压缩轻量缓存及附近页异步预合成队列。
- * 主要内容：导出 clearWarmTasks、clearMangaCache、forgetLightResult、lightResult、releaseSurface、saveLightResult、deleteCachedResult、trimFastCache、cacheResult、warmMangaPage 与 prepareMangaCachedImages。
+ * 主要内容：导出 clearWarmTasks、clearMangaCache、forgetLightResult、lightResult、releaseSurface、saveLightResult、deleteCachedResult、pruneDisconnectedCacheEntries、trimFastCache、cacheResult、warmMangaPage 与 prepareMangaCachedImages。
  * 模块边界：操作 runtimeStore 缓存集合与合成器；状态创建、显示和按钮反馈经 runtimeStore.hooks 执行。
  */
 import {config} from '@/src/services/config/store';
@@ -85,7 +85,17 @@ export function saveLightResult(state: ImageTranslationState, page: MangaCompres
     }
 }
 
+export function pruneDisconnectedCacheEntries(): void {
+    for (const image of Array.from(runtimeStore.resultCache.keys())) {
+        if (!image.isConnected) {
+            deleteCachedResult(image);
+            forgetLightResult(image);
+        }
+    }
+}
+
 export function trimFastCache(): void {
+    pruneDisconnectedCacheEntries();
     const manga = Array.from(runtimeStore.resultCache.values()).some((cached) => cached.manga);
     const capacity = manga ? normalizeMangaCachePages(config.imageTranslationMangaCachePages) : MAX_CACHED_IMAGES;
     const budget = manga ? mangaCachePixelBudget(config.imageTranslationMangaCachePages) : MAX_CACHED_PIXELS;

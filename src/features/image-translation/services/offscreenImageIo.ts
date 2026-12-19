@@ -34,6 +34,7 @@ export function loadImage(dataUrl: string, signal?: AbortSignal): Promise<HTMLIm
             return;
         }
         const source = new Image();
+        source.decoding = 'async';
         let settled = false;
         let timeout: ReturnType<typeof setTimeout>;
         const finish = (callback: () => void) => {
@@ -70,11 +71,20 @@ export function loadImage(dataUrl: string, signal?: AbortSignal): Promise<HTMLIm
     });
 }
 
-/** 在像素阶段让出事件循环，使已发送的取消消息有机会在编码和返回结果前生效。 */
+/** 在像素阶段让出事件循环，使已发送的取消消息有机会在编码和返回结果前生效；等待期间收到取消立即唤醒并清理计时器。 */
 export async function checkImageCancellation(signal?: AbortSignal): Promise<void> {
     throwIfImageOperationAborted(signal);
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
-    throwIfImageOperationAborted(signal);
+    await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(createImageOperationAbortError());
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, 0);
+        signal?.addEventListener('abort', onAbort, {once: true});
+    });
 }
 
 /** 发往后台的 callback runtime；Safari 后台 iframe 由组合根注入同源页面通道，其余容器使用 chrome.runtime。 */

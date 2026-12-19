@@ -115,15 +115,92 @@ function imageTextDiscourse(texts: string[], sourceIndex: number, manga = false)
 
 const NUMBERED_UPPERCASE_LABEL_PATTERN = /^[A-Z]{4,40}(?:[ \t]{1,8}[A-Z]{4,40}){1,5}[ \t]{1,8}\d{1,4}$/u;
 const NUMBERED_TITLE_LABEL_PATTERN = /^[A-Z][a-z]{2,19}[ \t]{1,4}\d{1,3}$/u;
+const BARE_MEASUREMENT_UNIT_PATTERN = /^(?:mm|cm|km|um|nm|mg|kg|ml|ms|us|ns|px|pt|em|rem|dp|sp|hz|khz|mhz|ghz|db|kb|mb|gb|tb|fps|rpm)$/iu;
+const WRAPPED_UNIT_TRANSLATION_PATTERN = /^[（(]([^()（）]+)[）)]$/u;
+const SOURCE_CURRENCY_CUE_PATTERN = /[$€£¥₹₩¢]|(?:\b(?:usd|eur|gbp|jpy|cny|rmb|cad|aud|hkd|twd|dollar|dollars|euro|euros|pound|pounds|yen|yuan|cent|cents)\b)/iu;
+const HALLUCINATED_CURRENCY_PATTERN = /(\d+(?:[.,]\d+)?)[ \t]*(?:美元|美金|US\$|\bUSD\b)/gu;
+const PRINTING_CONTEXT_PATTERN = /\b(?:filament|filaments|nozzle|nozzles|slicing|slice|petg|abs|tpu|spool|extruder)\b/iu;
+const PLA_MATERIAL_LABEL_PATTERN = /^PLA(?:[ \t]+PLA)*$/u;
+const SENTENCE_END_PATTERN = /[.!?。！？؟۔…।॥]["'”’»）)\]】」』]*$/u;
+const UI_DIALOG_CUE_PATTERN = /^(?:cancel|ok|auto|custom|customize|default|settings|apply|reset)$/iu;
+const CHINESE_UI_FALSE_FRIENDS: ReadonlyMap<string, {
+    readonly bad: ReadonlySet<string>;
+    readonly zhHans: string;
+    readonly zhHant: string;
+    readonly requireDialog?: boolean;
+    readonly requireCancel?: boolean;
+}> = new Map([
+    ['auto', {bad: new Set(['汽车', '汽車']), zhHans: '自动', zhHant: '自動', requireDialog: true}],
+    ['custom', {bad: new Set(['风俗', '風俗', '海关', '海關']), zhHans: '自定义', zhHant: '自訂', requireDialog: true}],
+    ['ok', {bad: new Set(['好的', '好']), zhHans: '确定', zhHant: '確定', requireDialog: true, requireCancel: true}],
+    ['left nozzle', {bad: new Set(['离开喷嘴', '離開噴嘴']), zhHans: '左侧喷嘴', zhHant: '左側噴嘴'}],
+    ['right nozzle', {bad: new Set(['正确的喷嘴', '正確的噴嘴']), zhHans: '右侧喷嘴', zhHant: '右側噴嘴'}],
+]);
 const IMAGE_PAGE_CONTEXT_PREFIX = 'Page title: ';
 const IMAGE_PAGE_CONTEXT_LIMIT = 240;
 const AI_MULTI_SEGMENT_MAX_REGIONS = 24;
 const AI_MULTI_SEGMENT_MAX_CHARS = 3500;
+const GOOGLE_COMPACT_PRE_THRESHOLD = 32;
+const AI_UI_DIALOG_MIN_REGIONS = 3;
+const AI_UI_DIALOG_MAX_MEDIAN_LENGTH = 32;
 const AI_MULTI_SEGMENT_FALLBACK_CODES = new Set([
     'AI_MULTI_SEGMENT_RESPONSE_INVALID',
     'AI_MULTI_SEGMENT_REPAIR_FAILED',
     'TRANSLATION_SLOT_RESPONSE_INVALID',
 ]);
+
+interface ImageUiNormalizationContext {
+    readonly chineseTarget?: 'zh-Hans' | 'zh-Hant';
+    readonly hasUiDialog: boolean;
+    readonly hasCancelControl: boolean;
+    readonly glossarySources: ReadonlySet<string>;
+}
+
+/** 仅在明确无歧义时清理图片界面译文里的幻觉货币后缀、孤立单位括号以及弹窗控件误译，不覆盖用户术语。 */
+function normalizeImageUiTranslation(
+    source: string,
+    translated: string,
+    uiContext: ImageUiNormalizationContext,
+): string {
+    const trimmedSource = source.trim();
+    let normalized = translated;
+    if (BARE_MEASUREMENT_UNIT_PATTERN.test(trimmedSource)) {
+        const wrapped = normalized.trim().match(WRAPPED_UNIT_TRANSLATION_PATTERN);
+        const unwrapped = wrapped?.[1]?.trim();
+        if (unwrapped) normalized = unwrapped;
+    }
+    if (!SOURCE_CURRENCY_CUE_PATTERN.test(source)) {
+        normalized = normalized.replace(HALLUCINATED_CURRENCY_PATTERN, (match, amount: string) => (
+            source.includes(amount) ? amount : match
+        ));
+    }
+    if (uiContext.chineseTarget && !uiContext.glossarySources.has(source)) {
+        const rule = CHINESE_UI_FALSE_FRIENDS.get(trimmedSource.toLowerCase());
+        if (rule
+            && (!rule.requireDialog || uiContext.hasUiDialog)
+            && (!rule.requireCancel || uiContext.hasCancelControl)
+            && rule.bad.has(normalized.trim())) {
+            normalized = uiContext.chineseTarget === 'zh-Hant' ? rule.zhHant : rule.zhHans;
+        }
+    }
+    return normalized;
+}
+
+/** 识别短控件密集的界面弹窗，为启用 AI 上下文的整图多段调用附带有界术语一致性参考。 */
+function imageUiDialogDiscourse(texts: readonly string[], isManga: boolean): string {
+    if (isManga || texts.length < AI_UI_DIALOG_MIN_REGIONS) return '';
+    const lengths = texts.map(text => text.trim().length).sort((a, b) => a - b);
+    const mid = Math.floor(lengths.length / 2);
+    const median = lengths.length % 2 === 1
+        ? lengths[mid]!
+        : (lengths[mid - 1]! + lengths[mid]!) / 2;
+    if (median > AI_UI_DIALOG_MAX_MEDIAN_LENGTH) return '';
+    return JSON.stringify({
+        source: 'same image UI dialog',
+        regionCount: texts.length,
+        consistency: 'Keep domain terminology and concise UI control wording consistent across all segments in this dialog.',
+    });
+}
 
 /** 两至六个较长全大写词和独立编号，或首字母大写常用标签加独立序号整数也可能是界面/文档说明；语法不能证明它是型号。
  * 保留短缩写、连写/带连接符或小数版本的原过滤，仅放行这一有界歧义；不猜词义或改写源文字。
@@ -302,6 +379,8 @@ export async function translateImageTexts(
     // OCR 事务冻结的词库版本仍须经过 broker 校验；期间关闭或删除词库不能被同目标早退吞掉。
     const glossaryChanged = glossaryRevision !== undefined && glossaryConfig !== undefined
         && glossaryRevision !== buildGlossaryRevision(glossaryConfig.glossaryLibraries, glossaryConfig.glossaryEnabled);
+    const has3DPrintingContext = texts.some(text => PRINTING_CONTEXT_PATTERN.test(text));
+    const explicitGlossarySources = new Set<string>();
     const meaningfulTexts: string[] = [];
     const uniqueTexts: string[] = [];
     let hasAnyExplicitGlossary = false;
@@ -313,9 +392,11 @@ export async function translateImageTexts(
         }).terms.length > 0;
         if (hasExplicitGlossary) {
             hasAnyExplicitGlossary = true;
+            explicitGlossarySources.add(text);
             uniqueTexts.push(text);
             continue;
         }
+        if (has3DPrintingContext && PLA_MATERIAL_LABEL_PATTERN.test(text.trim())) continue;
         if (!hasImageTranslationText(text)) continue;
         meaningfulTexts.push(text);
         if (targetLanguage && !glossaryChanged && classifyTranslationSkipReason(text, targetLanguage) === 'same-target') {
@@ -348,6 +429,10 @@ export async function translateImageTexts(
         ? dependencies.supportsNativeBatch(service)
         : dependencies.supportsBatchTranslation(service);
     const batchTranslation = !useAIMultiSegment && useNativeBatch && !useImageContext;
+    const supportsImageLabelSlots = (service === 'google' || service === 'freeTranslation') && batchTranslation;
+    const slots = message.imageLabelSlots;
+    const candidates = supportsImageLabelSlots && Array.isArray(slots) && slots.length <= texts.length
+        ? new Set(slots) : undefined;
     const orderedRegions = useAIMultiSegment || useImageContext || (service === 'google' && batchTranslation);
     const workerConcurrency = dependencies.supportsNativeBatch || dependencies.supportsAIMultiSegment
         ? 6
@@ -356,17 +441,65 @@ export async function translateImageTexts(
         ? formatImagePageContext(title)
         : '';
     const translatedSources = new Set(uniqueTexts);
-    const sourceIndexes = orderedRegions ? texts.flatMap((text, index) => translatedSources.has(text) ? [index] : []) : [];
-    const requestTexts = orderedRegions ? sourceIndexes.map(index => texts[index]) : uniqueTexts;
-    const slots = message.imageLabelSlots;
-    const candidates = service === 'google' && Array.isArray(slots) && slots.length <= texts.length ? new Set(slots) : undefined;
-    const imageLabelSlots = candidates && sourceIndexes.flatMap((index, position) => {
+    const allSourceIndexes = orderedRegions || Boolean(candidates?.size)
+        ? texts.flatMap((text, index) => translatedSources.has(text) ? [index] : [])
+        : [];
+    const hasOnlyNonTranslatableBetween = (leftIndex: number, rightIndex: number): boolean => {
+        for (let cursor = leftIndex + 1; cursor < rightIndex; cursor++) {
+            if (hasImageTranslationText(texts[cursor]!)) return false;
+        }
+        return true;
+    };
+    const rawLabelSlotPositions = candidates && allSourceIndexes.flatMap((index, position) => {
         if (!candidates.has(index)) return [];
-        const hasPrev = sourceIndexes[position - 1] === index - 1;
-        const hasNext = sourceIndexes[position + 1] === index + 1;
-        return (hasPrev && hasNext) || (hasPrev && candidates.has(index - 1)) || (hasNext && candidates.has(index + 1))
+        const prevIndex = allSourceIndexes[position - 1];
+        const nextIndex = allSourceIndexes[position + 1];
+        const hasAdjacentPrev = prevIndex === index - 1;
+        const hasAdjacentNext = nextIndex === index + 1;
+        const hasGroupedPrev = prevIndex !== undefined && candidates.has(prevIndex) && hasOnlyNonTranslatableBetween(prevIndex, index);
+        const hasGroupedNext = nextIndex !== undefined && candidates.has(nextIndex) && hasOnlyNonTranslatableBetween(index, nextIndex);
+        return (hasAdjacentPrev && hasAdjacentNext) || hasGroupedPrev || hasGroupedNext
             ? [position] : [];
     });
+    const sourceIndexes = orderedRegions ? allSourceIndexes : [];
+    let sourceToRequestPos: number[] | undefined;
+    let requestTexts: string[];
+    let imageLabelSlots: number[] | undefined;
+    if (service === 'google' && batchTranslation && sourceIndexes.length > GOOGLE_COMPACT_PRE_THRESHOLD) {
+        const rawLabelSet = new Set(rawLabelSlotPositions);
+        const standaloneFirstPos = new Map<string, number>();
+        const compactSourceIndexes: number[] = [];
+        const compactLabelSlots: number[] = [];
+        sourceToRequestPos = new Array<number>(sourceIndexes.length);
+        // 密集截图（>32 段，会拆出多次 Google 批译请求）仅折叠无邻文语境的重复独立 <pre> 槽位，保留标签组与句间顺序并减少批次数。
+        sourceIndexes.forEach((sourceIndex, pos) => {
+            const text = texts[sourceIndex]!;
+            const isLabelSlot = rawLabelSet.has(pos);
+            const isStandalonePre = !isLabelSlot && !SENTENCE_END_PATTERN.test(text.trimEnd());
+            const existingPos = isStandalonePre ? standaloneFirstPos.get(text) : undefined;
+            if (existingPos !== undefined) {
+                sourceToRequestPos![pos] = existingPos;
+                return;
+            }
+            const compactPos = compactSourceIndexes.length;
+            compactSourceIndexes.push(sourceIndex);
+            sourceToRequestPos![pos] = compactPos;
+            if (isLabelSlot) compactLabelSlots.push(compactPos);
+            else if (isStandalonePre) standaloneFirstPos.set(text, compactPos);
+        });
+        requestTexts = compactSourceIndexes.map(index => texts[index]!);
+        imageLabelSlots = candidates ? compactLabelSlots : undefined;
+    } else if (orderedRegions) {
+        requestTexts = sourceIndexes.map(index => texts[index]!);
+        imageLabelSlots = rawLabelSlotPositions;
+    } else {
+        requestTexts = uniqueTexts;
+        if (rawLabelSlotPositions) {
+            const uniqueIndexByText = new Map(uniqueTexts.map((text, index) => [text, index]));
+            imageLabelSlots = [...new Set(rawLabelSlotPositions.map(pos => uniqueIndexByText.get(texts[allSourceIndexes[pos]!]!)!))]
+                .sort((a, b) => a - b);
+        }
+    }
     const imageDetectionText = uniqueTexts.join('\n');
     // 只借用可靠、单一文字体系的同图上下文；混合语种不能把短外语词误判成目标语言而漏译。
     const imageSourceLanguage = detectImageSourceLanguage(imageDetectionText, sourceLanguage ?? glossaryConfig?.from, targetLanguage);
@@ -396,7 +529,7 @@ export async function translateImageTexts(
     };
     const controlledRequest = <T extends ImageTextTranslationRequest>(request: T) => {
         if ((service === 'google' || service === 'freeTranslation') && Array.isArray(request.origin)) {
-            markImageTextBatch(request, service === 'google' ? imageLabelSlots : undefined);
+            markImageTextBatch(request, imageLabelSlots);
         }
         const controlled = attachTranslationRequestControl(allowUnchangedTranslationResult(markTranslationRemainingBudget(request)), {
             signal: controller.signal, ownershipKey: `image:${options.requestId}`,
@@ -463,6 +596,7 @@ export async function translateImageTexts(
         let translations: string[];
         if (useAIMultiSegment) {
             translations = new Array<string>(requestTexts.length);
+            const aiUiDiscourse = useImageContext ? imageUiDialogDiscourse(requestTexts, isManga) : '';
             for (const chunk of chunkImageMultiSegmentRegions(requestTexts)) {
                 try {
                     const result = await dependencies.translateTexts(controlledRequest({
@@ -470,7 +604,11 @@ export async function translateImageTexts(
                         origin: chunk.texts,
                         pageContext: imagePageContext,
                         aiMultiSegment: true as const,
-                        ...(useImageContext ? {enableAIContext: true as const, ...(isManga ? {mangaContext: true as const} : {})} : {}),
+                        ...(useImageContext ? {
+                            enableAIContext: true as const,
+                            ...(isManga ? {mangaContext: true as const} : {}),
+                            ...(aiUiDiscourse ? {discourseContext: aiUiDiscourse} : {}),
+                        } : {}),
                         requestTimeoutMs: remainingBudget(),
                     }));
                     if (!Array.isArray(result) || result.length !== chunk.texts.length
@@ -507,12 +645,24 @@ export async function translateImageTexts(
         }
         if (controller.signal.aborted) throw imageAbortError(false);
         const failureSummary = partialFailures.length ? {failedRegions: partialFailures} : {};
+        const normalizedTarget = targetLanguage ? normalizeChineseLanguageCode(targetLanguage) : undefined;
+        const chineseTarget = normalizedTarget === 'zh-Hans' || normalizedTarget === 'zh-Hant' ? normalizedTarget : undefined;
+        const uiControlHits = texts.filter(text => UI_DIALOG_CUE_PATTERN.test(text.trim())).length;
+        const uiContext: ImageUiNormalizationContext = {
+            chineseTarget,
+            hasUiDialog: Boolean(imageLabelSlots?.length) || uiControlHits >= 2,
+            hasCancelControl: texts.some(text => text.trim().toLowerCase() === 'cancel'),
+            glossarySources: explicitGlossarySources,
+        };
         if (orderedRegions) {
             const result = [...texts];
-            sourceIndexes.forEach((sourceIndex, index) => {result[sourceIndex] = translations[index];});
+            sourceIndexes.forEach((sourceIndex, index) => {
+                const translatedIndex = sourceToRequestPos ? sourceToRequestPos[index]! : index;
+                result[sourceIndex] = normalizeImageUiTranslation(texts[sourceIndex]!, translations[translatedIndex]!, uiContext);
+            });
             return {translations: result, ...language, ...failureSummary};
         }
-        const byText = new Map(uniqueTexts.map((text, index) => [text, translations[index]]));
+        const byText = new Map(uniqueTexts.map((text, index) => [text, normalizeImageUiTranslation(text, translations[index]!, uiContext)]));
         return {translations: texts.map(text => byText.get(text) ?? text), ...language, ...failureSummary};
     } finally {
         options.signal.removeEventListener('abort', abort);

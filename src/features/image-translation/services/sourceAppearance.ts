@@ -44,14 +44,15 @@ function observeCompactNearFlatBg(pixels:Uint8ClampedArray,width:number,height:n
     const spanW=sx1-sx0,spanH=sy1-sy0;
     if(sx0<1||sy0<2||sx1>=width||sy1>height-2||spanW<6||spanH<6)return;
     const buckets=new Map<number,[number,number,number,number]>();
-    let total=0;
+    let total=0,lastKey=-1,lastEntry:[number,number,number,number]|undefined;
     const vote=(x:number,y:number,w:number):boolean=>{
         const o=(y*width+x)*4;
         if(pixels[o+3]!==255)return false;
         const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
         const key=((r&0xf0)<<4)|(g&0xf0)|(b2>>>4);
-        let entry=buckets.get(key);
+        let entry=key===lastKey?lastEntry:buckets.get(key);
         if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
+        lastKey=key;lastEntry=entry;
         entry[0]+=r*w;entry[1]+=g*w;entry[2]+=b2*w;entry[3]+=w;total+=w;
         return true;
     };
@@ -82,13 +83,20 @@ function observeCompactNearFlatBg(pixels:Uint8ClampedArray,width:number,height:n
         }
     }
     if(flankHits<flankTotal*.7)return;
-    let topJumps=0,botJumps=0;
-    for(let x=sx0;x<sx1;x++){
-        const to=((sy0-2)*width+x)*4,bo=((sy1+1)*width+x)*4;
-        if(Math.abs(pixels[to]-bg[0])+Math.abs(pixels[to+1]-bg[1])+Math.abs(pixels[to+2]-bg[2])>=45)topJumps++;
-        if(Math.abs(pixels[bo]-bg[0])+Math.abs(pixels[bo+1]-bg[1])+Math.abs(pixels[bo+2]-bg[2])>=45)botJumps++;
+    const hasBorderRow=(y:number):boolean=>{
+        if(y<0||y>=height)return false;
+        let jumps=0;
+        for(let x=sx0;x<sx1;x++){
+            const o=(y*width+x)*4;
+            if(Math.abs(pixels[o]-bg[0])+Math.abs(pixels[o+1]-bg[1])+Math.abs(pixels[o+2]-bg[2])>=45)jumps++;
+        }
+        return jumps>=spanW*.6;
+    };
+    let hasBorder=false;
+    for(let dy=1;dy<=4;dy++){
+        if(hasBorderRow(sy0-dy)||hasBorderRow(sy1-1+dy)){hasBorder=true;break;}
     }
-    if(topJumps<spanW*.6&&botJumps<spanW*.6)return;
+    if(!hasBorder)return;
     const isExtRow=(y:number)=>{
         const lo=(y*width+sx0-1)*4,ro=(y*width+sx1)*4;
         if(Math.abs(pixels[lo]-bg[0])+Math.abs(pixels[lo+1]-bg[1])+Math.abs(pixels[lo+2]-bg[2])<24
@@ -106,6 +114,59 @@ function observeCompactNearFlatBg(pixels:Uint8ClampedArray,width:number,height:n
     return {bg,y0,y1};
 }
 
+/** 网格线/局部装饰穿过外环导致 ringOk 失效时，核验框内低方差主底色并在外环获得至少 40% 同底支持后确认背景。 */
+function observeGridInteriorNearFlatBg(
+    pixels:Uint8ClampedArray,
+    width:number,
+    height:number,
+    sources:readonly Box[],
+    ringTotal:number,
+):[number,number,number]|undefined {
+    const buckets=new Map<number,[number,number,number,number]>();
+    let area=0,lastKey=-1,lastEntry:[number,number,number,number]|undefined;
+    for(const b of sources){
+        const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
+        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+            const o=(y*width+x)*4;
+            if(pixels[o+3]!==255)return;
+            const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
+            const key=((r&0xf0)<<4)|(g&0xf0)|(b2>>>4);
+            let entry=key===lastKey?lastEntry:buckets.get(key);
+            if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
+            lastKey=key;lastEntry=entry;
+            entry[0]+=r;entry[1]+=g;entry[2]+=b2;entry[3]+=1;area++;
+        }
+    }
+    const [cR,cG,cB]=mergeColorBuckets(buckets);
+    let inliers=0,sR=0,sG=0,sB=0,qR=0,qG=0,qB=0;
+    for(const b of sources){
+        const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
+        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+            const o=(y*width+x)*4;
+            if(Math.max(Math.abs(pixels[o]-cR),Math.abs(pixels[o+1]-cG),Math.abs(pixels[o+2]-cB))<=14){
+                const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
+                sR+=r;sG+=g;sB+=b2;qR+=r*r;qG+=g*g;qB+=b2*b2;inliers++;
+            }
+        }
+    }
+    if(inliers<area*.5)return;
+    const mR=sR/inliers,mG=sG/inliers,mB=sB/inliers;
+    if(Math.max(qR/inliers-mR*mR,qG/inliers-mG*mG,qB/inliers-mB*mB)>25)return;
+    const bg:[number,number,number]=[Math.round(mR),Math.round(mG),Math.round(mB)];
+    let ringSupport=0;
+    const check=(x:number,y:number)=>{
+        const o=(y*width+x)*4;
+        if(Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]))<=14)ringSupport++;
+    };
+    for(const b of sources){
+        const x0=Math.max(0,Math.floor(b.x0)-2),y0=Math.max(0,Math.floor(b.y0)-2);
+        const x1=Math.min(width-1,Math.ceil(b.x1)+1),y1=Math.min(height-1,Math.ceil(b.y1)+1);
+        for(let x=x0;x<=x1;x++){check(x,y0);check(x,y1);}
+        for(let y=y0+1;y<y1;y++){check(x0,y);check(x1,y);}
+    }
+    return ringSupport>=ringTotal*.4?bg:undefined;
+}
+
 /** 为存在轻微 JPEG 压缩噪点的不透明平色背景（含紧凑圆角胶囊回退）采样合法源字色；可选同时输出近似背景色与逐行墨迹框。 */
 function observeNearFlatSourceForeground(
     pixels:Uint8ClampedArray,
@@ -116,14 +177,15 @@ function observeNearFlatSourceForeground(
 ):ImageSourceAppearance|undefined {
     if(sources.length>64)return;
     const buckets=new Map<number,[number,number,number,number]>();
-    let ringTotal=0;
+    let ringTotal=0,lastKey=-1,lastEntry:[number,number,number,number]|undefined;
     const sampleRing=(x:number,y:number):boolean=>{
         const o=(y*width+x)*4;
         if(pixels[o+3]!==255)return false;
         const r=pixels[o],g=pixels[o+1],b=pixels[o+2];
         const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
-        let entry=buckets.get(key);
+        let entry=key===lastKey?lastEntry:buckets.get(key);
         if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
+        lastKey=key;lastEntry=entry;
         entry[0]+=r;entry[1]+=g;entry[2]+=b;entry[3]+=1;ringTotal++;
         return true;
     };
@@ -138,65 +200,114 @@ function observeNearFlatSourceForeground(
     let bg:[number,number,number]=[mR,mG,mB];
     let scanBoxes:readonly Box[]=sources;
     let ringOk=bestCount>=ringTotal*.8;
+    let ringAlt:[number,number,number]|undefined;
     if(ringOk){
         let ringNoise=0,ringInliers=0;
+        const altBuckets=new Map<number,[number,number,number,number]>();
         for(const b of sources){
             const x0=Math.max(0,Math.floor(b.x0)-2),y0=Math.max(0,Math.floor(b.y0)-2);
             const x1=Math.min(width-1,Math.ceil(b.x1)+1),y1=Math.min(height-1,Math.ceil(b.y1)+1);
             const checkRing=(x:number,y:number)=>{
                 const o=(y*width+x)*4;
-                const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
+                const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
+                const d=Math.max(Math.abs(r-bg[0]),Math.abs(g-bg[1]),Math.abs(b2-bg[2]));
                 if(d<=14){ringInliers++;if(d>0)ringNoise++;}
+                else{
+                    const key=((r&0xf0)<<4)|(g&0xf0)|(b2>>>4);
+                    let entry=altBuckets.get(key);
+                    if(!entry){entry=[0,0,0,0];altBuckets.set(key,entry);}
+                    entry[0]+=r;entry[1]+=g;entry[2]+=b2;entry[3]+=1;
+                }
             };
             for(let x=x0;x<=x1;x++){checkRing(x,y0);checkRing(x,y1);}
             for(let y=y0+1;y<y1;y++){checkRing(x0,y);checkRing(x1,y);}
         }
-        if(ringNoise===0||ringInliers<ringTotal*.8)ringOk=false;
+        if((!includeMetrics&&ringNoise===0)||ringInliers<ringTotal*.8)ringOk=false;
+        else if(altBuckets.size){
+            const [ar,ag,ab,ac]=mergeColorBuckets(altBuckets);
+            if(ac>=4)ringAlt=[ar,ag,ab];
+        }
     }
     if(!ringOk){
         const compact=sources.length===1?observeCompactNearFlatBg(pixels,width,height,sources[0]):undefined;
-        if(!compact)return;
-        bg=compact.bg;
-        scanBoxes=[{x0:sources[0].x0,y0:compact.y0,x1:sources[0].x1,y1:compact.y1}];
-    }
-    let maxDiff=0,inkCount=0;
-    for(const b of scanBoxes){
-        const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
-        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
-            const o=(y*width+x)*4;
-            if(pixels[o+3]!==255)return;
-            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
-            if(d>=36){inkCount++;if(d>maxDiff)maxDiff=d;}
+        if(compact){
+            bg=compact.bg;
+            scanBoxes=[{x0:sources[0].x0,y0:compact.y0,x1:sources[0].x1,y1:compact.y1}];
+        }else{
+            const gridBg=includeMetrics?observeGridInteriorNearFlatBg(pixels,width,height,sources,ringTotal):undefined;
+            if(!gridBg)return;
+            bg=gridBg;
         }
     }
-    if(inkCount<8)return;
-    const coreThreshold=Math.max(36,Math.round(maxDiff*.7));
+    let maxL1=0,maxDemodL1=0,inkCount=0;
+    for(const b of scanBoxes){
+        const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
+        for(let y=y0;y<y1;y++){
+            const rowOffset=y*width;
+            for(let x=x0;x<x1;x++){
+                const o=(rowOffset+x)*4;
+                if(pixels[o+3]!==255)return;
+                const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
+                const dr=Math.abs(r-bg[0]),dg=Math.abs(g-bg[1]),db=Math.abs(b2-bg[2]);
+                if(Math.max(dr,dg,db)>=36){inkCount++;const l1=dr+dg+db;if(l1>maxL1)maxL1=l1;}
+                const ol=(rowOffset+(x>0?x-1:0))*4,or=(rowOffset+(x+1<width?x+1:width-1))*4;
+                const dl1=Math.abs(((pixels[ol]+r*2+pixels[or])>>2)-bg[0])
+                    +Math.abs(((pixels[ol+1]+g*2+pixels[or+1])>>2)-bg[1])
+                    +Math.abs(((pixels[ol+2]+b2*2+pixels[or+2])>>2)-bg[2]);
+                if(dl1>maxDemodL1)maxDemodL1=dl1;
+            }
+        }
+    }
+    if(inkCount<8||maxL1<72)return;
+    // 用 L1 距离提取真实笔画核心（抑制 ClearType 单子像素彩边污染），再用三抽头水平解调 [1,2,1]/4 核验单色方向一致性。
+    const coreThreshold=Math.max(72,Math.round(maxL1*.78));
     let sr=0,sg=0,sb=0,coreCount=0;
     for(const b of scanBoxes){
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
-        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
-            const o=(y*width+x)*4;
-            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
-            if(d>=coreThreshold){sr+=pixels[o];sg+=pixels[o+1];sb+=pixels[o+2];coreCount++;}
+        for(let y=y0;y<y1;y++){
+            const rowOffset=y*width;
+            for(let x=x0;x<x1;x++){
+                const o=(rowOffset+x)*4;
+                const l1=Math.abs(pixels[o]-bg[0])+Math.abs(pixels[o+1]-bg[1])+Math.abs(pixels[o+2]-bg[2]);
+                if(l1>=coreThreshold){sr+=pixels[o];sg+=pixels[o+1];sb+=pixels[o+2];coreCount++;}
+            }
         }
     }
     const ink:[number,number,number]=[Math.round(sr/coreCount),Math.round(sg/coreCount),Math.round(sb/coreCount)];
-    let consistent=0;
+    // 外环已出现的背景纹理/网格线色（且远离核心墨色）不计为多色文字冲突，避免横穿字框的 1px 灰网格线误杀彩色标注。
+    const ignoreAlt=ringAlt&&Math.max(Math.abs(ringAlt[0]-ink[0]),Math.abs(ringAlt[1]-ink[1]),Math.abs(ringAlt[2]-ink[2]))>36?ringAlt:undefined;
+    const vr=ink[0]-bg[0],vg=ink[1]-bg[1],vb=ink[2]-bg[2];
+    const vLenSq=vr*vr+vg*vg+vb*vb;
+    const checkThreshold=Math.max(72,Math.round(maxDemodL1*.55));
+    let checked=0,aligned=0;
     const inkBoxes:Box[]=[];
     for(const b of scanBoxes){
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
         let ix0=x1,iy0=y1,ix1=x0,iy1=y0;
-        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
-            const o=(y*width+x)*4;
-            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
-            if(d>=coreThreshold&&Math.max(Math.abs(pixels[o]-ink[0]),Math.abs(pixels[o+1]-ink[1]),Math.abs(pixels[o+2]-ink[2]))<=36){
-                consistent++;
-                if(x<ix0)ix0=x;if(y<iy0)iy0=y;if(x+1>ix1)ix1=x+1;if(y+1>iy1)iy1=y+1;
+        for(let y=y0;y<y1;y++){
+            const rowOffset=y*width;
+            for(let x=x0;x<x1;x++){
+                const o=(rowOffset+x)*4;
+                const ol=(rowOffset+(x>0?x-1:0))*4,or=(rowOffset+(x+1<width?x+1:width-1))*4;
+                const mr=(pixels[ol]+pixels[o]*2+pixels[or])>>2;
+                const mg=(pixels[ol+1]+pixels[o+1]*2+pixels[or+1])>>2;
+                const mb=(pixels[ol+2]+pixels[o+2]*2+pixels[or+2])>>2;
+                if(ignoreAlt&&Math.max(Math.abs(mr-ignoreAlt[0]),Math.abs(mg-ignoreAlt[1]),Math.abs(mb-ignoreAlt[2]))<=24)continue;
+                const dr=mr-bg[0],dg=mg-bg[1],db=mb-bg[2];
+                const dl1=Math.abs(dr)+Math.abs(dg)+Math.abs(db);
+                if(dl1>=checkThreshold){
+                    checked++;
+                    const dot=dr*vr+dg*vg+db*vb;
+                    if(dot>0&&dot*dot>=(dr*dr+dg*dg+db*db)*vLenSq*.8836){
+                        aligned++;
+                        if(includeMetrics){if(x<ix0)ix0=x;if(y<iy0)iy0=y;if(x+1>ix1)ix1=x+1;if(y+1>iy1)iy1=y+1;}
+                    }
+                }
             }
         }
         if(includeMetrics&&ix1>ix0&&iy1>iy0)inkBoxes.push({x0:ix0,y0:iy0,x1:ix1,y1:iy1});
     }
-    if(consistent<coreCount*.85||!isAcceptableImageSourceInk(ink,bg))return;
+    if(checked<8||aligned<checked*.88||!isAcceptableImageSourceInk(ink,bg))return;
     return includeMetrics&&inkBoxes.length===scanBoxes.length
         ? {foreground:`rgb(${ink[0]},${ink[1]},${ink[2]})`,background:[bg[0],bg[1],bg[2],255] as const,inkBoxes}
         : {foreground:`rgb(${ink[0]},${ink[1]},${ink[2]})`};
@@ -278,6 +389,43 @@ export function expandImageTextBounds(pixels:Uint8ClampedArray,width:number,heig
         if(y>=Math.ceil(original.y0)&&y<Math.floor(original.y1))continue;
         for(let x=left;x<right;x++){
             const offset=(y*width+x)*4;
+            if(pixels[offset]!==b0||pixels[offset+1]!==b1||pixels[offset+2]!==b2||pixels[offset+3]!==b3)return original;
+        }
+    }
+    return proposed;
+}
+
+/** 向右扩展单行左对齐译文框至多 240px（且不超过原宽 1.5 倍）；新增范围及右侧 2px 缓冲须与原底色逐字节一致且避开所有邻文。 */
+export function expandImageTextBoundsRight(
+    pixels:Uint8ClampedArray,
+    width:number,
+    height:number,
+    original:Box,
+    requiredWidth:number,
+    appearance:ImageSourceAppearance,
+    obstacles:Iterable<Box>,
+    budget:{remaining:number},
+):Box {
+    if(![width,height].every(n=>Number.isSafeInteger(n)&&n>0&&n<=8192)||pixels.length<width*height*4
+        ||!valid(original,width,height)||!Number.isFinite(requiredWidth)||!Number.isSafeInteger(budget.remaining)||budget.remaining<0)return original;
+    const origW=original.x1-original.x0;
+    const extra=Math.ceil(requiredWidth-origW);
+    if(extra<=0||extra>Math.min(240,Math.ceil(origW*1.5))||!appearance.background||appearance.background.length!==4||appearance.background[3]!==255)return original;
+    const proposed={...original,x1:original.x1+extra};
+    const checkRight=Math.ceil(proposed.x1)+2;
+    if(!valid(proposed,width,height)||checkRight>width)return original;
+    const scanLeft=Math.floor(original.x1),top=Math.floor(original.y0),bottom=Math.ceil(original.y1);
+    const cost=(checkRight-scanLeft)*(bottom-top);
+    if(cost>budget.remaining)return original;
+    for(const obstacle of obstacles){
+        if(--budget.remaining<cost||!valid(obstacle,width,height)||intersects(obstacle,proposed))return original;
+    }
+    budget.remaining-=cost;
+    const b0=appearance.background[0],b1=appearance.background[1],b2=appearance.background[2],b3=appearance.background[3];
+    for(let y=top;y<bottom;y++){
+        const rowOffset=y*width*4;
+        for(let x=scanLeft;x<checkRight;x++){
+            const offset=rowOffset+x*4;
             if(pixels[offset]!==b0||pixels[offset+1]!==b1||pixels[offset+2]!==b2||pixels[offset+3]!==b3)return original;
         }
     }

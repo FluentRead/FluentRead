@@ -514,7 +514,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 clientId: 'rt-1',
                 action: 'prepare',
                 includeSensitive: false,
-                options: CUSTOM_OPTS,
+                keyMode: 'custom',
             }, {sender: trustedSender}) as {success: true; data: {id: string}};
             expect(prep.success).toBe(true);
             expect(await runtimeHandler.handle({
@@ -524,7 +524,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 id: prep.data.id,
                 direction: 'upload',
                 choices: {},
-                options: CUSTOM_OPTS,
+                keyMode: 'custom',
             }, {sender: trustedSender})).toMatchObject({success: true});
 
             // 修改本地配置再触发下载以覆盖 apply() 失败与成功分支
@@ -534,7 +534,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 clientId: 'rt-1',
                 action: 'prepare',
                 includeSensitive: false,
-                options: CUSTOM_OPTS,
+                keyMode: 'custom',
             }, {sender: trustedSender}) as {success: true; data: {id: string}};
             mockPrepareConfigForImport.mockReturnValueOnce(null as never);
             expect(await runtimeHandler.handle({
@@ -544,7 +544,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 id: prepDownFail.data.id,
                 direction: 'download',
                 choices: {},
-                options: CUSTOM_OPTS,
+                keyMode: 'custom',
             }, {sender: trustedSender})).toMatchObject({success: false});
 
             const prepDownOk = await runtimeHandler.handle({
@@ -552,7 +552,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 clientId: 'rt-1',
                 action: 'prepare',
                 includeSensitive: false,
-                options: CUSTOM_OPTS,
+                keyMode: 'custom',
             }, {sender: trustedSender}) as {success: true; data: {id: string}};
             expect(await runtimeHandler.handle({
                 type: GITHUB_GIST_MESSAGE_TYPE,
@@ -561,7 +561,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 id: prepDownOk.data.id,
                 direction: 'download',
                 choices: {},
-                options: CUSTOM_OPTS,
+                keyMode: 'custom',
             }, {sender: trustedSender})).toMatchObject({success: true});
             expect(mockSaveConfig).toHaveBeenCalled();
 
@@ -586,7 +586,7 @@ describe('GitHub Gist 同步服务、客户端与后台运行时', () => {
                 clientId: 'rt-1',
                 action: 'prepare',
                 includeSensitive: false,
-                options: CUSTOM_OPTS,
+                keyMode: 'custom',
             }, {sender: trustedSender});
             expect(pendingTabPreview).toMatchObject({success: true});
             const callsBeforeTabCancel = mockConfigStorage.getItem.mock.calls.length;

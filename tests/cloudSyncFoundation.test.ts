@@ -238,6 +238,41 @@ describe('Cloud Sync Multi-Provider Foundation Contracts', () => {
             .rejects.toMatchObject({code: 'passphrase-required'});
     });
 
+    it('enforces requireCustomPassphrase for non-sensitive sync in both prepare and commit', async () => {
+        const local = sampleConfig({to: 'ja'});
+        let state: unknown = null;
+        const ports: DriveSyncPorts = {
+            auth: {
+                availability: () => ({available: true, reason: ''}),
+                open: vi.fn(async () => ({account: {id: 'github-gist:octocat', email: ''}, request: async <T>(op: (cred: string) => Promise<T>) => op('')})),
+                disconnect: vi.fn(async () => undefined),
+            },
+            api: {
+                read: vi.fn(async () => null),
+                remove: vi.fn(async () => undefined),
+                write: vi.fn(async () => ({id: 'gist', version: 'v1', modifiedTime: '', conditionalVersion: true as const})),
+            },
+            snapshot: vi.fn(async () => structuredClone(local)),
+            apply: vi.fn(async () => undefined),
+            readState: vi.fn(async () => state),
+            writeState: vi.fn(async next => {state = next;}),
+            now: () => 6_000,
+            requireCustomPassphrase: true,
+        };
+        const service = createRemoteConfigSync(ports);
+
+        // App mode + non-sensitive -> rejected in prepare() before opening auth session
+        await expect(service.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 1, 'c1', false))
+            .rejects.toMatchObject({code: 'passphrase-required'});
+        expect(ports.auth.open).not.toHaveBeenCalled();
+
+        // Defense-in-depth: forged prepared state with keyMode='app' is also rejected at commit()
+        const forgedPreview = await createRemoteConfigSync({...ports, requireCustomPassphrase: false})
+            .prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 1, 'c1', false);
+        await expect(service.commit(forgedPreview.id, GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 'upload', {}, 1, 'c1'))
+            .rejects.toMatchObject({code: 'passphrase-required'});
+    });
+
     it('provides reusable cloudBackupClient composition helpers for autoSync, quota, and connection actions', async () => {
         mocks.send.mockReset();
         mocks.send.mockResolvedValue({success: true, data: {ok: true}});

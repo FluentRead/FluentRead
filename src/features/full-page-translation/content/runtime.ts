@@ -1812,10 +1812,7 @@ export function restoreOriginalContent(): void {
  * 继续工作，也不会一次性给整页发出数百个请求。
  */
 export function autoTranslateEnglishPage(invocation: PageTranslationInvocation = {}, inheritedConfig?: FullPageTranslationConfigSnapshot): number | undefined {
-    if (fullPageSession?.active) {
-        if (invocation.automatic !== true && fullPageSession.routeDriven) fullPageSession.routeDriven = false;
-        return;
-    }
+    if (fullPageSession?.active) { if (invocation.automatic !== true && fullPageSession.routeDriven) fullPageSession.routeDriven = false; return; }
     if (!checkConfig(invocation, true)) return;
     const root = document.documentElement;
     if (!root) return;

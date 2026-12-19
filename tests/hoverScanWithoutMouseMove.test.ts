@@ -3,6 +3,7 @@ import {
     mountHoverTranslationContentFeature,
     type HoverTranslationContentDependencies,
 } from '@/src/features/hover-translation/content';
+import {HoverGestureController} from '@/src/features/hover-translation/content/hoverGestureController';
 
 type Listener = (event: any) => unknown;
 
@@ -149,7 +150,23 @@ describe('hover-translation scan-without-mousemove & non-intrusive selection gua
         documentTarget.selection = {isCollapsed: false, rangeCount: 1, toString: () => '   '};
         windowTarget.emit('keydown', trusted({key: 'Alt', code: 'AltLeft', altKey: true}));
         expect(onHoverModifierLookup).toHaveBeenCalledWith(20, 30, paragraph);
+        windowTarget.emit('keyup', trusted({key: 'Alt', code: 'AltLeft'}));
+
+        // 5. window/document 均不支持 getSelection 时安全回退为 null 并放行，且 pointermove 无 target 时缓存 null
+        (documentTarget as any).getSelection = undefined;
+        documentTarget.emit('pointermove', trusted({pointerType: 'mouse', clientX: 25, clientY: 35, target: undefined}));
+        windowTarget.emit('keydown', trusted({key: 'Alt', code: 'AltLeft', altKey: true}));
+        expect(onHoverModifierLookup).toHaveBeenLastCalledWith(25, 35, null);
         controller.abort();
+    });
+
+    it('handlePointerMove 在 signal 已中止时直接忽略', () => {
+        const aborted = new AbortController();
+        aborted.abort();
+        const {deps} = setup();
+        const gesture = new HoverGestureController(deps, aborted.signal);
+        gesture.handlePointerMove({pointerType: 'mouse', clientX: 11, clientY: 22} as PointerEvent);
+        expect(gesture.screen.pointerKnown).toBe(false);
     });
 
     it('blur、visibilitychange(hidden) 与 dispose 清理指针目标和监听', () => {

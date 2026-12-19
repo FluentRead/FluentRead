@@ -25,7 +25,7 @@ const render = (service: string, size = 'small') => renderToString(createSSRApp(
 
 describe('local service SVG icons', () => {
   it('renders every built-in provider and custom profile as SVG without letter or network fallbacks', async () => {
-    for (const service of [...Object.values(services), 'custom:work']) {
+    for (const service of [...Object.values(services), 'custom:work', 'custom-script:demo']) {
       const html = await render(service)
       expect(html, service).toContain('<svg')
       expect(html, service).not.toContain('data-service-icon-fallback')
@@ -33,6 +33,9 @@ describe('local service SVG icons', () => {
     }
     expect(await render('unknown')).toContain('data-service-icon-fallback')
     expect(await render('custom:work')).not.toContain('data-brand-icon')
+    const customScriptHtml = await render('custom-script:demo')
+    expect(customScriptHtml).toContain('service-brand-icon--blue')
+    expect(customScriptHtml).not.toContain('data-brand-icon')
   })
 
   it('renders every sourced brand path in small and large variants', async () => {

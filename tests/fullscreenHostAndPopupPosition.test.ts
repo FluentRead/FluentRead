@@ -183,5 +183,18 @@ describe('multi-rect non-overlapping popup positioning', () => {
             {avoidRects: fullWidthRects},
         );
         expect(fallback.left).toBe(20);
+
+        // 上方空间充足且不重叠 avoidRects（popup.bottom <= avoidRect.top）时直接保留上方定位
+        const bottomSelection = rect(80, 320, 120, 24);
+        const abovePos = calculateSelectionPopupPosition(
+            bottomSelection,
+            {width: 180, height: 80},
+            {width: 800, height: 400},
+            12,
+            10,
+            {avoidRects: [bottomSelection]},
+        );
+        expect(abovePos.placement).toBe('top');
+        expect(abovePos.top + 80).toBeLessThanOrEqual(bottomSelection.top);
     });
 });

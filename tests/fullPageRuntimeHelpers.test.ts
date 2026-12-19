@@ -713,10 +713,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             const p1 = document.getElementById('p1')!;
 
             // 预热连击到 1，确保若无屏蔽保护，下一次手动尝试会直接弹提示
-            Object.defineProperty(window, 'location', {
-                configurable: true,
-                value: {origin: 'https://x.com', pathname: '/eladgil/status/1', search: '?s=20'},
-            });
+            vi.stubGlobal('location', {origin: 'https://x.com', pathname: '/eladgil/status/1', search: '?s=20'});
             const seed = createMinimalSession();
             seed.initialRootDiscoveryDone = true;
             seed.sameTargetSkippedCount = 1;
@@ -727,14 +724,20 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             notifyFullPageTranslationDiagnostic(undefined);
 
             // 切换到另一页面 URL 后连击重新从 1 计起，不会因前一页尝试而首触即弹
-            Object.defineProperty(window, 'location', {
-                configurable: true,
-                value: {origin: 'https://x.com', pathname: '/eladgil/status/2', search: ''},
-            });
+            vi.stubGlobal('location', {origin: 'https://x.com', pathname: '/eladgil/status/2', search: ''});
             const otherPageSession = createMinimalSession();
             otherPageSession.initialRootDiscoveryDone = true;
             otherPageSession.sameTargetSkippedCount = 1;
             tracker.syncSameLanguage(otherPageSession, () => true, false, 0, 0);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            notifyFullPageTranslationDiagnostic(undefined);
+
+            // 无 location 时回退 default 页面键
+            vi.stubGlobal('location', undefined);
+            const noLocSession = createMinimalSession();
+            noLocSession.initialRootDiscoveryDone = true;
+            noLocSession.sameTargetSkippedCount = 1;
+            tracker.syncSameLanguage(noLocSession, () => true, false, 0, 0);
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
             notifyFullPageTranslationDiagnostic(undefined);
 
@@ -864,7 +867,20 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             );
             expect(getFullPageTranslationDiagnostic()).toBeUndefined();
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 7. scheduleFullPageProgressPublish 在 outcomes.failed > 0 且无 latestFailure / 无备用服务时回退 'unknown' 与 null
+            const failedSession = createMinimalSession();
+            failedSession.progressSessionId = 100;
+            failedSession.progressPublishScheduled = false;
+            failedSession.failedServices = new Set(['microsoft', 'google', 'bing', 'yandex', 'deepl', 'deeplx', 'chrome']);
+            failedSession.outcomes = {
+                snapshot: () => ({loading: 0, completed: 0, failed: 1, retryable: 0, phases: []}),
+                countFailures: () => 1,
+            } as unknown as FullPageSession['outcomes'];
+            scheduleFullPageProgressPublish(failedSession, () => true, tracker);
+            await Promise.resolve();
         } finally {
+            vi.unstubAllGlobals();
             restoreAllTranslations();
             resetSameLanguageNoticeState();
             notifyFullPageTranslationDiagnostic(undefined);

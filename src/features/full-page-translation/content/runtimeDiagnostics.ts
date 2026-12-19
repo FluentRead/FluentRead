@@ -85,7 +85,7 @@ const HOVER_SAME_LANGUAGE_SINGLE_COOLDOWN_MS = 3500;
 const HOVER_SAME_LANGUAGE_CONTINUOUS_COOLDOWN_MS = 8000;
 
 function getCurrentSameLanguagePageIdentity(): string {
-    const loc = typeof window !== 'undefined' ? window.location : undefined;
+    const loc = globalThis.location;
     return loc ? `${loc.origin}${loc.pathname}${loc.search}` : 'default';
 }
 

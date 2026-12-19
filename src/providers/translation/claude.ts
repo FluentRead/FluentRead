@@ -10,6 +10,7 @@
 import {resolveConfiguredModel, services} from "@/src/core/config/catalog";
 import {method, urls} from "@/src/core/config/constants";
 import {claudeMsgTemplate} from '@/src/services/translation/templates';
+import {isOfficialAnthropicEndpoint} from '@/src/services/translation/promptBlocks';
 import {appendOptionalHeader, resolveHttpProxyUrl} from './auth';
 import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
@@ -33,7 +34,10 @@ async function claude(message: TranslationProviderRequest<string>) {
     headers.append('anthropic-dangerous-direct-browser-access', 'true');
 
     const url = resolveHttpProxyUrl(current.proxy[service], urls[services.claude], 'Claude 代理地址');
-    const body = claudeMsgTemplate(buildAiTemplateInput(message, message.origin, service, current));
+    const body = claudeMsgTemplate({
+        ...buildAiTemplateInput(message, message.origin, service, current),
+        enablePromptCache: isOfficialAnthropicEndpoint(url),
+    });
 
     return executeAiJsonRequest({
         message,
@@ -58,10 +62,13 @@ async function claude(message: TranslationProviderRequest<string>) {
                     item?.type === 'refusal' || item?.type === 'error' || item?.type === 'tool_use'));
             if (incompleteMessage) {
                 if (current[TRANSLATION_COMPACT_BATCH] === true && result?.stop_reason === 'max_tokens') {
-                    throw createCompactBatchTruncatedError(status);
+                    throw createCompactBatchTruncatedError(status, 'max_tokens');
                 }
                 throw Object.assign(new Error('Claude 响应未完整完成，已拒绝部分输出'), {
                     kind: 'response', retryable: false, statusCode: status,
+                    ...(result?.stop_reason === 'max_tokens'
+                        ? {outputLengthExceeded: true, finishReason: 'max_tokens'}
+                        : {}),
                 });
             }
 

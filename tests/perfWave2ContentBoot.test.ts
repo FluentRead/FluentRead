@@ -534,7 +534,7 @@ describe('Wave 2B–3: Lazy full-page-translation & wholePageBarPublic facades',
         const ctrl = new AbortController();
         mountConfiguredQuickTranslation(
             {service: 'google', model: {}, customModel: {}, to: 'zh-Hans', display: 1, style: 0, quickTranslationProfiles: []} as never,
-            {selectionShortcutPorts: {} as never, installFloatingBallHotkey: () => () => undefined},
+            {selectionShortcutPorts: {} as never, triggerArbitrator: {} as never, installFloatingBallHotkey: () => () => undefined},
             () => false,
             ctrl.signal,
         );

@@ -16,7 +16,7 @@ import {
     normalizeTranslationText,
 } from '@/src/core/translation/public';
 import type {InlineCodePacket, TranslationScope, TranslationTextProtectionOptions, TranslationTextSlot} from '@/src/core/translation/public';
-import {getCachedComputedStyle} from '@/src/core/translation/dom';
+import {getCachedComputedStyle, readControlValueSource} from '@/src/core/translation/dom';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {extractTranslationText} from '@/src/core/translation/text';
 import {hasDistinctTargetTranslation as hasDistinctTranslation} from '@/src/core/translation/targetResult';
@@ -100,7 +100,7 @@ export async function translateControlValue(
     fullPageSession?: FullPageTranslationSessionCache,
     forceFailedRequest = false,
 ): Promise<ControlValueTranslationResult> {
-    const source = node.getAttribute(attribute) ?? '';
+    const source = readControlValueSource(node, attribute);
     const translations = await translationRequest.translateTextSlots(
         [source], snapshot, signal, queueSession, fullPageSession, forceFailedRequest,
         ...(snapshot.enableAIContext || (fullPageSession && snapshot.enableAIMultiSegment) ? [node] : []),

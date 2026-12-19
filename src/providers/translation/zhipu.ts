@@ -24,6 +24,7 @@ import {
 } from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
 import {resolveHttpProxyUrl, signZhipuJwt} from './auth';
+import {createCompactBatchTruncatedError} from './aiHttp';
 import {normalizeOpenAICompatibleUsage} from './usage';
 
 // 文档参考：https://open.bigmodel.cn/dev/api#nosdk
@@ -88,9 +89,7 @@ async function zhipu(message: TranslationProviderRequest<string>) {
         const choice = result?.choices?.[0];
         const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
         if (compactBatch && choice?.finish_reason === 'length') {
-            const error = Object.assign(new Error('批量翻译返回格式异常'), {
-                kind: 'response', retryable: false, code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID', statusCode: resp.status,
-            });
+            const error = createCompactBatchTruncatedError(resp.status, 'length');
             attemptReported = true;
             reportTranslationModelUsage(message, {
                 ...normalizeOpenAICompatibleUsage(result?.usage, actualModel),

@@ -29,6 +29,8 @@ export interface SerializedTranslationError {
   code?: string;
   retryAfterMs?: number;
   requestId?: string;
+  outputLengthExceeded?: boolean;
+  finishReason?: string;
 }
 
 interface TranslationErrorLike {
@@ -39,6 +41,8 @@ interface TranslationErrorLike {
   code?: unknown;
   retryAfterMs?: unknown;
   requestId?: unknown;
+  outputLengthExceeded?: unknown;
+  finishReason?: unknown;
 }
 
 function optionalFiniteNumber(value: unknown): number | undefined {
@@ -86,6 +90,9 @@ export function serializeTranslationError(error: unknown): SerializedTranslation
     ? candidate.kind as TranslationErrorKind
     : classified.kind;
 
+  const outputLengthExceeded = candidate.outputLengthExceeded === true;
+  const finishReason = optionalString(candidate.finishReason);
+
   return {
     marker: TRANSLATION_ERROR_MARKER,
     message,
@@ -95,6 +102,8 @@ export function serializeTranslationError(error: unknown): SerializedTranslation
     code: optionalString(candidate.code),
     retryAfterMs: optionalFiniteNumber(candidate.retryAfterMs),
     requestId: optionalString(candidate.requestId),
+    ...(outputLengthExceeded ? {outputLengthExceeded: true} : {}),
+    ...(finishReason ? {finishReason} : {}),
   };
 }
 
@@ -114,6 +123,8 @@ export class TranslationRequestError extends Error {
   readonly code?: string;
   readonly retryAfterMs?: number;
   readonly requestId?: string;
+  readonly outputLengthExceeded?: boolean;
+  readonly finishReason?: string;
 
   constructor(payload: SerializedTranslationError) {
     super(payload.message);
@@ -124,6 +135,8 @@ export class TranslationRequestError extends Error {
     this.code = payload.code;
     this.retryAfterMs = payload.retryAfterMs;
     this.requestId = payload.requestId;
+    if (payload.outputLengthExceeded === true) this.outputLengthExceeded = true;
+    if (payload.finishReason !== undefined) this.finishReason = payload.finishReason;
   }
 }
 

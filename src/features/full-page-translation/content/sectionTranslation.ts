@@ -5,6 +5,7 @@
  * 模块边界：本文件只编排区域级调用，按旧状态重建候选时保留自动外壳策略来源；单个候选的请求、渲染、状态机和全文会话协作全部复用 runtime 的 translateTarget 与 restoreTranslationOwner；不监听手势、不绘制高亮，也不决定提示文案。
  */
 import {checkConfig} from '@/src/features/full-page-translation/content/configCheck';
+import {readControlValueSource} from '@/src/core/translation/dom';
 import {
     getComposedParent,
     getCurrentTranslationCore,
@@ -155,7 +156,7 @@ function rememberPending(operation: SectionOperation | undefined, candidate: Tra
 function candidateSnapshot(candidate: TranslationCandidate): string {
     // 按钮型 input 的来源是 value 属性；textContent 为空不能识别宿主改写其标签。
     const attribute = candidate.kind === 'control' && getTranslatableControlValueAttribute(candidate.element);
-    if (attribute) return candidate.element.getAttribute(attribute) ?? '';
+    if (attribute) return readControlValueSource(candidate.element, attribute);
     // join 会把 null 视为空串，无需逐个兜底。
     return (candidate.nodes?.length ? candidate.nodes : [candidate.element]).map((node) => node.textContent).join('');
 }

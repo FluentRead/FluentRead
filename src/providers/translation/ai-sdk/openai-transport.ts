@@ -379,10 +379,14 @@ function compatibilityFetch(
     }
     if (outputLimited || outputUnavailable) {
       cancelUnreadResponseBody(normalized.response);
-      throw new LlmTransportError(outputLimited ? '批量翻译返回格式异常' : '翻译服务已响应，但没有返回有效译文。', {
+      const error = new LlmTransportError(outputLimited ? '批量翻译返回格式异常' : '翻译服务已响应，但没有返回有效译文。', {
         kind: 'response', retryable: false,
         ...(outputLimited ? {code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID'} : {}),
       });
+      if (outputLimited) {
+        Object.assign(error, {outputLengthExceeded: true, finishReason: 'length'});
+      }
+      throw error;
     }
     if (!response.ok && getTranslationImageInput(request)) {
       const error = await createImageInputHttpError(response);

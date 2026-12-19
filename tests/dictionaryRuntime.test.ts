@@ -66,9 +66,11 @@ describe('dictionary runtime boundaries', () => {
     it('loads local HTML and only referenced on-device media, then observes removal',async()=>{
         const db=new DictionaryRepository();const id=`local-${crypto.randomUUID()}`;
         try {
-            await db.install(id,{name:'Local',format:'MDict',css:'b{color:navy}',entries:[{key:'word',word:'word',html:'<b>meaning</b><img src="a.png"><img src="missing.png">',definition:'meaning',phonetic:'test'}],resources:[{path:'a.png',bytes:new Uint8Array([1,2])}]});
+            await db.install(id,{name:'Local',format:'MDict',css:'b{color:navy}',entries:[{key:'word',word:'word',html:'<b>meaning</b><img src="a.png"><img src="missing.png">',definition:'meaning',phonetic:'test'},{key:'go',word:'go',html:'<b>move</b>',definition:'move',phonetic:''}],resources:[{path:'a.png',bytes:new Uint8Array([1,2])}]});
             const source=recipe({kind:'local',localId:id});const card=await lookupDictionaryRecipe('Word',source);
             expect(card?.dictionaryEntry?.html).toContain('data:image/png;base64,AQI=');expect(card?.sources[0].url).toBe('');
+            const inflectedCard=await lookupDictionaryRecipe('went',source);
+            expect(inflectedCard?.word).toBe('go');expect(inflectedCard?.inflectionTrace?.length).toBeGreaterThan(0);
             expect(await lookupDictionaryRecipe('absent',source)).toBeNull();await db.remove(id);await expect(lookupDictionaryRecipe('word',source)).rejects.toThrow('not installed');
         } finally {await db.remove(id);db.close();}
     });

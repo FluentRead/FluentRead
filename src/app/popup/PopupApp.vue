@@ -796,6 +796,7 @@ const allServiceOptions = computed(() => {
   return withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(
     options.services,
     config.value.customOpenAIProviders,
+    config.value.customScriptProviders,
   ), config.value.compositeTranslationProviders).filter((item: any) => !item.disabled).map((item: any) => {
     const localizedLabel = customProviderNames.value.get(item.value) ?? translateLegacy(item.label);
     return {

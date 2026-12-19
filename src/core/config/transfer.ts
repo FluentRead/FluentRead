@@ -24,6 +24,7 @@ import {
   LEGACY_CUSTOM_OPENAI_PROVIDER_ID,
   normalizeCustomOpenAIProviders,
 } from './customOpenAI'
+import {isConfiguredCustomScriptProvider, isCustomScriptProviderId, normalizeCustomScriptProviders} from './customScriptProvider'
 import {isCompositeTranslationProviderId, isConfiguredCompositeTranslationProvider, normalizeCompositeTranslationProviders} from './compositeTranslation'
 import {dropCredentialsForChangedDestinations} from './credentialBinding'
 
@@ -61,6 +62,9 @@ export function isConfigImportValid(value: unknown): value is ConfigRecord {
     const rawProviders = Object.hasOwn(value, 'compositeTranslationProviders') ? value.compositeTranslationProviders : undefined
     const customProviders = normalizeCustomOpenAIProviders(Object.hasOwn(value, 'customOpenAIProviders') ? value.customOpenAIProviders : undefined)
     if (!isConfiguredCompositeTranslationProvider(normalizeCompositeTranslationProviders(rawProviders, customProviders), value.service)) return false
+  } else if (isCustomScriptProviderId(value.service)) {
+    const rawProviders = Object.hasOwn(value, 'customScriptProviders') ? value.customScriptProviders : undefined
+    if (!isConfiguredCustomScriptProvider(normalizeCustomScriptProviders(rawProviders), value.service)) return false
   } else if (isCustomOpenAIProviderId(value.service)) {
     const rawProviders = Object.hasOwn(value, 'customOpenAIProviders') ? value.customOpenAIProviders : undefined
     const providers = normalizeCustomOpenAIProviders(rawProviders)

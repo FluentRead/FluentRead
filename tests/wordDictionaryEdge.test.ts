@@ -871,4 +871,7 @@ it('recovers optional ECDICT index loading after a transient cache rejection', a
     expect(await localProvider.lookup('puma')).toBeNull();
     const recovered = await localProvider.lookup('puma');
     expect(recovered?.sources.some(source => source.id === 'ecdict-local')).toBe(true);
+    const inflected = await localProvider.lookup('pumas');
+    expect(inflected?.word.toLowerCase()).toBe('puma');
+    expect(inflected?.inflectionTrace?.length).toBeGreaterThan(0);
 });

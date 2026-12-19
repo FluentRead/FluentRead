@@ -595,7 +595,7 @@ const serviceOptions = computed(() => {
   void configRevision.value;
   return filterEnabledTranslationServices(
     filterAvailableTranslationServices(withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(
-      options.services, customOpenAIProviders.value,
+      options.services, customOpenAIProviders.value, config.customScriptProviders,
     ), config.compositeTranslationProviders)).map(item => ({...item, label: translateLegacy(item.label)})),
     config.disabledTranslationServices,
   );

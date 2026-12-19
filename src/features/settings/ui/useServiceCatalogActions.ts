@@ -27,6 +27,15 @@ import {
     type CustomOpenAIProvider,
 } from '@/src/core/config/customOpenAI';
 import {
+    createNextCustomScriptProviderId,
+    getCustomScriptProvider,
+    normalizeCustomScriptProviders,
+    removeCustomScriptProvider,
+    updateCustomScriptProvider,
+    type CustomScriptProvider,
+    type CustomScriptProviderDraft,
+} from '@/src/core/config/customScriptProvider';
+import {
     createNextCompositeTranslationProviderId,
     getCompositeTranslationProvider,
     normalizeCompositeTranslationProviders,
@@ -219,6 +228,10 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
         selectedModelThinking: selectedConfigurationModelThinking,
     } = useServiceModelOptions(config, selectedConfigurationService);
 
+    const selectedScriptProvider = computed(() => (
+        getCustomScriptProvider(config.value.customScriptProviders, selectedConfigurationService.value)
+    ));
+
     function openCustomProviderDialog(): void {
         if (isDisposed() || !serviceAvailabilityContext.active.value) return;
         customProviderDialogRequested.value = true;
@@ -283,6 +296,53 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
             if (next.omitSystemRole !== true) delete next.omitSystemRole;
             return next;
         });
+    }
+
+    function createScriptProvider(draft: CustomScriptProviderDraft & {timeoutMs: number}): void {
+        if (isDisposed() || !viewActive.value || activeSection() !== 'settings-services') return;
+        const id = createNextCustomScriptProviderId(config.value.customScriptProviders);
+        const provider: CustomScriptProvider = {
+            id,
+            name: draft.name,
+            endpoint: draft.endpoint,
+            buildRequestScript: draft.buildRequestScript,
+            parseResponseScript: draft.parseResponseScript,
+            timeoutMs: draft.timeoutMs,
+        };
+        updateConfigAtomically((next) => {
+            next.customScriptProviders = normalizeCustomScriptProviders([
+                ...next.customScriptProviders,
+                provider,
+            ]);
+            if (draft.apiKey) next.token[id] = draft.apiKey;
+        });
+        configurationService.value = id;
+        ElMessage({message: '脚本服务已添加', type: 'success', grouping: true, duration: 1800});
+    }
+
+    function updateSelectedScriptProvider(patch: Partial<Omit<CustomScriptProvider, 'id'>>): void {
+        const service = selectedConfigurationService.value;
+        if (!getCustomScriptProvider(config.value.customScriptProviders, service)) return;
+        updateConfigAtomically((next) => {
+            next.customScriptProviders = updateCustomScriptProvider(next.customScriptProviders, service, patch);
+        });
+    }
+
+    function deleteSelectedScriptProvider(): void {
+        const service = selectedConfigurationService.value;
+        if (!getCustomScriptProvider(config.value.customScriptProviders, service)) return;
+        updateConfigAtomically((next) => {
+            next.customScriptProviders = removeCustomScriptProvider(next.customScriptProviders, service);
+            delete next.token[service];
+            delete next.apiKeys[service];
+            delete next.apiKeyRotationEnabled[service];
+            if (next.service === service) next.service = defaultOption.service;
+            if (next.documentService === service) next.documentService = '';
+            if (next.videoService === service) next.videoService = '';
+            next.translationCenterServices = next.translationCenterServices.filter((item) => item !== service);
+        });
+        configurationService.value = config.value.service;
+        ElMessage({message: '脚本服务已删除', type: 'success', grouping: true, duration: 1800});
     }
 
     function deleteSelectedCustomProvider(): void {
@@ -427,6 +487,7 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
         defaultCloudRegion: computed(() => getDefaultCloudRegion(selectedConfigurationService.value)),
         showOllamaEndpoint: computed(() => selectedConfigurationService.value === services.ollama),
         showCustomOpenAI: computed(() => Boolean(getCustomOpenAIProvider(config.value.customOpenAIProviders, selectedConfigurationService.value))),
+        showCustomScript: computed(() => Boolean(getCustomScriptProvider(config.value.customScriptProviders, selectedConfigurationService.value))),
         showDeepLX: computed(() => selectedConfigurationService.value === 'deeplx'),
         showMiniMaxRegion: computed(() => selectedConfigurationService.value === services.minimax),
         showMiMoRegion: computed(() => selectedConfigurationService.value === services.mimo),
@@ -451,6 +512,7 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
         selectedConfigurationCustomModelCount,
         configurationModelOptions,
         selectedCustomProvider,
+        selectedScriptProvider,
         selectedConfigurationModel,
         selectedConfigurationModelThinking,
         openCustomProviderDialog,
@@ -459,6 +521,9 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
         createCustomProvider,
         updateSelectedCustomProvider,
         deleteSelectedCustomProvider,
+        createScriptProvider,
+        updateSelectedScriptProvider,
+        deleteSelectedScriptProvider,
         selectConfigurationModel,
         updateSelectedConfigurationModelThinking,
         addConfigurationModel,

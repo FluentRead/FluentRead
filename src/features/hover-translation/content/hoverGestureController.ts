@@ -51,6 +51,29 @@ function hasPointerModifier(event: MouseEvent): boolean {
     return Boolean(event.ctrlKey || event.altKey || event.metaKey || event.shiftKey);
 }
 
+const EDITABLE_TAG_NAMES = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+
+function isEditableElementNode(node: EventTarget | null | undefined): boolean {
+    let current = node as (Partial<HTMLElement> & {parentElement?: HTMLElement | null}) | null | undefined;
+    while (current) {
+        if (current.isContentEditable) return true;
+        if (typeof current.tagName === 'string' && EDITABLE_TAG_NAMES.has(current.tagName.toUpperCase())) return true;
+        current = current.parentElement ?? null;
+    }
+    return false;
+}
+
+/** 仅在存在非折叠且非空白的文本选区时返回 true，防止悬停修饰键覆盖用户手动划选。 */
+function hasManualNonCollapsedSelection(doc: Document, win: Window): boolean {
+    const selection = typeof win.getSelection === 'function'
+        ? win.getSelection()
+        : typeof doc.getSelection === 'function'
+            ? doc.getSelection()
+            : null;
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false;
+    return selection.toString().trim().length > 0;
+}
+
 /** 指针型悬浮手势仅审查当前点击路径，拦截输入框、链接、控件与扩展自身 UI，防止双击/中键/长按误触。 */
 function isBlockedPointerTarget(event: MouseEvent): boolean {
     const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
@@ -74,6 +97,7 @@ export class HoverGestureController {
         mouseX: 0,
         mouseY: 0,
         pointerKnown: false,
+        lastPointerTarget: null,
         hotkeyPressed: false,
         otherKeyPressed: false,
         hasSlideTranslation: false,
@@ -113,11 +137,22 @@ export class HoverGestureController {
         this.routeHref = deps.window.location.href;
     }
 
-    rememberMousePosition(event: Pick<MouseEvent, 'clientX' | 'clientY'>): void {
+    rememberMousePosition(event: Pick<MouseEvent, 'clientX' | 'clientY'> & {target?: EventTarget | null}): void {
         this.screen.mouseX = event.clientX;
         this.screen.mouseY = event.clientY;
         this.screen.pointerKnown = true;
+        if ('target' in event) this.screen.lastPointerTarget = event.target ?? null;
     }
+
+    handlePointerMove(event: PointerEvent): void {
+        if (this.signal.aborted) return;
+        if (event.pointerType && event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
+        this.rememberMousePosition(event);
+    }
+
+    clearPointerTarget = (): void => {
+        this.screen.lastPointerTarget = null;
+    };
 
     private getConfiguredMouseShortcut() {
         const raw = this.deps.config.hotkey === 'custom' ? this.deps.config.customHotkey : this.deps.config.hotkey;
@@ -205,6 +240,7 @@ export class HoverGestureController {
     invalidatePointerGesture = (): void => {
         this.cancelAndResetHoverHotkeyState();
         this.screen.pointerKnown = false;
+        this.screen.lastPointerTarget = null;
     };
 
     invalidateRouteGesture = (): void => {
@@ -313,11 +349,28 @@ export class HoverGestureController {
             if (this.deps.config.on) {
                 event.preventDefault();
                 if (!allowPropagation) event.stopPropagation();
+                if (!wasShortcutComplete && shortcut.pureModifierMask !== 0 && this.screen.pointerKnown) {
+                    this.tryImmediateModifierHoverLookup(event);
+                }
             }
         } else if (this.screen.hotkeyPressed) {
             // 步骤 2：Ctrl+C 等额外组合键会作废已排队的悬浮翻译。
             this.screen.otherKeyPressed = true;
             this.cancelHoverWork();
+        }
+    }
+
+    private tryImmediateModifierHoverLookup(event: KeyboardEvent): void {
+        if (!this.deps.onHoverModifierLookup && !this.deps.config.scanWithoutMouseMove) return;
+        if (isEditableElementNode(event.target)
+            || isEditableElementNode(this.deps.document.activeElement)
+            || isEditableElementNode(this.screen.lastPointerTarget)) return;
+        if (hasManualNonCollapsedSelection(this.deps.document, this.deps.window)
+            || this.deps.hasActiveSelectionTranslationCandidate()) return;
+        this.deps.onHoverModifierLookup?.(this.screen.mouseX, this.screen.mouseY, this.screen.lastPointerTarget);
+        if (this.deps.config.scanWithoutMouseMove) {
+            this.screen.hasSlideTranslation = true;
+            this.invokeTranslation(this.screen.mouseX, this.screen.mouseY, {inputSource: 'mouse-shortcut'});
         }
     }
 

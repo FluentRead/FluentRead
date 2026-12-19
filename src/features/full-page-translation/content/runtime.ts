@@ -137,7 +137,7 @@ import {createAttributeMutationBatch, createNonlocalAttributeRevalidation} from 
 import {prepareTranslationStyleRoot} from './styleRoots';
 import {createFullPageSessionState, type FullPageSession} from './fullPageSession';
 import {runFullPageFallbackRetry} from './failureRecovery';
-import {createFullPageDiagnosticTracker, dismissHoverSameLanguageNotice, notifyHoverSameLanguageSkipped, persistTargetLanguagePatch, resetSameLanguageNoticeState, resolveTranslationUnchangedSkipReason, scheduleFullPageProgressPublish as publishFullPageProgress, type TranslationUnchangedSkipReason} from './runtimeDiagnostics';
+import {createFullPageDiagnosticTracker, dismissHoverSameLanguageNotice, notifyHoverSameLanguageSkipped, persistTargetLanguagePatch, recordFullPageParagraphOutcome, resetSameLanguageNoticeState, resolveTranslationUnchangedSkipReason, scheduleFullPageProgressPublish as publishFullPageProgress, type TranslationUnchangedSkipReason} from './runtimeDiagnostics';
 export type {TranslationUnchangedSkipReason};
 import {addCandidateOwnerKey, candidateLifecycleSource, forgetScheduledCandidate, isOwnTranslationMutation, isUserCancelledCandidate, rememberUserCancelledCandidate, removeCandidateObservation, removeCandidateOwnerKey, removeScheduledForStateTarget as removeScheduledForTarget, resolveFullPageRetryCandidate, resolveStatefulMutationTarget} from './runtimeMutationOwnership';
 import {attachFullPageSessionEvents} from './runtimeSessionEvents';
@@ -828,7 +828,7 @@ function finalizeFullPageCandidate(
         || session.scheduled.get(originalKey) !== candidate) return;
 
     if (outcome.status !== "stale" && outcome.status !== "not-current" && outcome.status !== "empty") {
-        session.lifecycleRetries.delete(originalKey);
+        session.lifecycleRetries.delete(originalKey); recordFullPageParagraphOutcome(candidate.element, outcome);
         if (outcome.status === "unchanged") {
             if (outcome.skipReason === 'same-target') session.sameTargetSkippedCount += 1; else if (outcome.skipReason === 'excluded-language') session.excludedLanguageSkippedCount += 1;
             if (outcome.attemptNode && session.statefulAttributeTimers.has(outcome.attemptNode)) {

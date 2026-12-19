@@ -603,6 +603,13 @@
       ],
       "scenario": "真实供应商对话框提交与旧上下文"
     },
+    "src/features/settings/ui/services/CustomScriptProviderFields.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/serviceEditorLifecycle.test.ts"
+      ],
+      "scenario": "真实脚本服务字段模板填充、编辑与旧上下文隔离"
+    },
     "src/features/settings/ui/services/FreeTranslationSettings.vue": {
       "kind": "behavior",
       "tests": [

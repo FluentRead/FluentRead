@@ -28,6 +28,7 @@ import {
 } from '../wholePageTranslate';
 import type {CompositeTranslationProvider} from '../compositeTranslation';
 import {LEGACY_CUSTOM_OPENAI_PROVIDER_ID, type CustomOpenAIProvider} from '../customOpenAI';
+import type {CustomScriptProvider} from '../customScriptProvider';
 import {DEFAULT_DEEPL_API_PLAN, type DeepLApiPlan} from '../deepl';
 import {defaultDictionaryWorkspace, type DictionaryWorkspace} from '../dictionaryWorkspace';
 import {
@@ -292,6 +293,7 @@ export class Config {
     modelThinking: ModelThinkingMapping; // 按服务和实际模型保存 Thinking 开关，缺省为关闭
     smartRouting: SmartRoutingPreferences; // 智能分级路由偏好（按文本复杂度分派服务与 Thinking 档位）
     customOpenAIProviders: CustomOpenAIProvider[]; // 用户保存的 OpenAI-compatible 自定义服务（不含凭据）
+    customScriptProviders: CustomScriptProvider[]; // 用户保存的 QuickJS 脚本翻译服务（脚本与端点，不含凭据）
     compositeTranslationProviders: CompositeTranslationProvider[]; // 组合策略与普通成员的公开配置（不含统计或凭据）
     favoriteServices: string[]; // 用户标记的常用翻译服务，按标记顺序保存
     requestHeaderRules: RequestHeaderRule[]; // 用户指定精确域名的 Origin/Referer 移除名单，默认空
@@ -551,6 +553,7 @@ export class Config {
         this.modelThinking = {};
         this.smartRouting = normalizeSmartRoutingPreferences(DEFAULT_SMART_ROUTING_PREFERENCES);
         this.customOpenAIProviders = [];
+        this.customScriptProviders = [];
         this.compositeTranslationProviders = [];
         this.favoriteServices = [];
         this.customBody = {};

@@ -28,7 +28,7 @@
       <template v-else>
         <label>
           <span>{{ translateLegacy('服务名称') }}</span>
-          <input ref="nameInput" :value="draft.name" :onInput="actions.draft.bind(null, 'name')" type="text" autocomplete="off" data-testid="custom-service-name" :placeholder="serviceType === 'interface' ? translateLegacy('例如：本地 Ollama') : t('settings.services.composite.namePlaceholder')" :maxlength="maximumNameLength" :aria-label="translateLegacy('服务名称')" :aria-invalid="Boolean(nameError)" />
+          <input ref="nameInput" :value="draft.name" :onInput="actions.draft.bind(null, 'name')" type="text" autocomplete="off" data-testid="custom-service-name" :placeholder="serviceType === 'interface' ? translateLegacy('例如：本地 Ollama') : serviceType === 'script' ? t('settings.services.script.namePlaceholder') : t('settings.services.composite.namePlaceholder')" :maxlength="maximumNameLength" :aria-label="translateLegacy('服务名称')" :aria-invalid="Boolean(nameError)" />
           <small v-if="nameError" class="field-error" role="alert">{{ nameError }}</small>
         </label>
         <template v-if="serviceType === 'interface'">
@@ -48,7 +48,8 @@
             <small v-if="errors.model" class="field-error" role="alert">{{ translateLegacy(errors.model) }}</small>
           </label>
         </template>
-        <CompositeTranslationFields v-else :draft="compositeFormDraft" :members="members" :errors="compositeErrors" :active="active && ownedOpen && serviceType === 'composite'" :context="props.config || props.context" :show-name="false" :onUpdate="actions.composite" />
+        <CompositeTranslationFields v-else-if="serviceType === 'composite'" :draft="compositeFormDraft" :members="members" :errors="compositeErrors" :active="active && ownedOpen && serviceType === 'composite'" :context="props.config || props.context" :show-name="false" :onUpdate="actions.composite" />
+        <CustomScriptProviderFields v-else :draft="scriptFormDraft" :errors="scriptErrors" :active="active && ownedOpen && serviceType === 'script'" :context="props.config || props.context" :show-name="false" :show-api-key="true" :onUpdate="actions.script" />
       </template>
       <footer>
         <button type="button" class="secondary-button" :onClick="actions.close">{{ t('common.cancel') }}</button>
@@ -65,26 +66,32 @@ import {serviceDirectorySearchText, type ServiceOption} from '@/src/ui/view-mode
 import {useUiI18n, localizeServiceOptions} from '@/src/ui/i18n'
 import {useSettingsActionContext} from '../../model/useSettingsActionContext'
 import {CUSTOM_OPENAI_RESERVED_MODEL_ID, MAX_CUSTOM_OPENAI_MODEL_LENGTH, MAX_CUSTOM_OPENAI_PROVIDER_ENDPOINT_LENGTH, MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH} from '@/src/core/config/customOpenAI'
+import {validateCustomScriptProviderDraft, type CustomScriptProviderDraft, type CustomScriptProviderDraftErrors} from '@/src/core/config/customScriptProvider'
 import {createCompositeTranslationDraft, getCompositeMemberOptions, validateCompositeTranslationDraft, type CompositeTranslationDraft, type CompositeTranslationDraftErrors} from '@/src/ui/view-model/compositeServiceEditor'
+import {createCustomScriptProviderDraft} from '@/src/ui/view-model/customScriptServiceEditor'
 import CompositeTranslationFields from './CompositeTranslationFields.vue'
+import CustomScriptProviderFields from './CustomScriptProviderFields.vue'
 import {getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport'
 
 interface CustomOpenAIProviderDraft {name: string; endpoint: string; apiKey: string; model: string}
 const serviceTypes = [
   ['interface', 'settings.services.composite.interfaceType'],
   ['composite', 'settings.services.composite.compositeType'],
+  ['script', 'settings.services.script.type'],
   ['restore', 'settings.services.library.restoreDirectory'],
 ] as const
 type CustomServiceType = (typeof serviceTypes)[number][0]
 const props = withDefaults(defineProps<{modelValue: boolean; config?: Config; active?: boolean; context?: unknown; restoreServices?: ServiceOption[]; maximumNameLength?: number; maximumEndpointLength?: number; maximumModelLength?: number}>(), {active: true, restoreServices: () => [], maximumNameLength: MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH, maximumEndpointLength: MAX_CUSTOM_OPENAI_PROVIDER_ENDPOINT_LENGTH, maximumModelLength: MAX_CUSTOM_OPENAI_MODEL_LENGTH})
-const emit = defineEmits<{'update:modelValue': [value: boolean]; submit: [draft: CustomOpenAIProviderDraft]; 'submit:composite': [draft: CompositeTranslationDraft]; 'submit:restore': [service: string]}>()
+const emit = defineEmits<{'update:modelValue': [value: boolean]; submit: [draft: CustomOpenAIProviderDraft]; 'submit:composite': [draft: CompositeTranslationDraft]; 'submit:script': [draft: CustomScriptProviderDraft & {timeoutMs: number}]; 'submit:restore': [service: string]}>()
 const {t, translateLegacy} = useUiI18n()
 const nameInput = ref<HTMLInputElement | null>(null)
 const draft = reactive<CustomOpenAIProviderDraft>({name: '', endpoint: '', apiKey: '', model: ''})
 const compositeDraft = reactive(createCompositeTranslationDraft())
 const compositeErrors = ref<CompositeTranslationDraftErrors>({})
+const scriptDraft = reactive(createCustomScriptProviderDraft())
+const scriptErrors = ref<CustomScriptProviderDraftErrors>({})
 const serviceType = ref<CustomServiceType>('interface')
-const visibleServiceTypes = computed(() => props.restoreServices.length ? serviceTypes : serviceTypes.slice(0, 2))
+const visibleServiceTypes = computed(() => props.restoreServices.length ? serviceTypes : serviceTypes.slice(0, 3))
 const restore = reactive({query: '', selection: ''})
 const restoreMatches = computed(() => {
   const keyword = restore.query.trim().normalize('NFKC').toLocaleLowerCase()
@@ -95,9 +102,14 @@ const fallbackConfig = new Config()
 const memberConfig = computed(() => props.config || fallbackConfig)
 const members = computed(() => localizeServiceOptions(getCompositeMemberOptions(memberConfig.value), memberConfig.value.customOpenAIProviders, translateLegacy))
 const compositeFormDraft = computed(() => ({...compositeDraft, name: draft.name}))
+const scriptFormDraft = computed(() => ({...scriptDraft, name: draft.name}))
 const ownedOpen = ref(props.modelValue)
 const errors = reactive({name: '', endpoint: '', model: ''})
-const nameError = computed(() => serviceType.value === 'composite' ? compositeErrors.value.name ? t(compositeErrors.value.name) : '' : translateLegacy(errors.name))
+const nameError = computed(() => serviceType.value === 'composite'
+  ? compositeErrors.value.name ? t(compositeErrors.value.name) : ''
+  : serviceType.value === 'script'
+    ? scriptErrors.value.name ? t(scriptErrors.value.name) : ''
+    : translateLegacy(errors.name))
 const {active, capture} = useSettingsActionContext(() => props.active !== false, () => [props.context, props.config, props.modelValue, serviceType.value, props.restoreServices])
 const dialogViewportStyle = ref<Record<string, string>>()
 // 变量只写入本窗口，CSS 决定是否采用触屏布局；订阅随关闭、停用、缓存和卸载释放，不改变表单或焦点归属。
@@ -125,12 +137,15 @@ const actions = computed(() => {
       if (!current() || !ownedOpen.value || (field !== 'name' && serviceType.value !== 'interface') || !(event.target instanceof HTMLInputElement)) return
       draft[field] = event.target.value
       if (field !== 'apiKey') errors[field] = ''
-      if (field === 'name') compositeErrors.value = {...compositeErrors.value, name: undefined}
+      if (field === 'name') {
+        compositeErrors.value = {...compositeErrors.value, name: undefined}
+        scriptErrors.value = {...scriptErrors.value, name: undefined}
+      }
     },
     type: (value: CustomServiceType) => {
       if (!current() || !ownedOpen.value || !visibleServiceTypes.value.some(([type]) => type === value)) return
       serviceType.value = value
-      errors.name = '';errors.endpoint = '';errors.model = '';compositeErrors.value = {}
+      errors.name = '';errors.endpoint = '';errors.model = '';compositeErrors.value = {};scriptErrors.value = {}
     },
     restore: (field: keyof typeof restore, event: Event) => {
       if (current() && ownedOpen.value && serviceType.value === 'restore' && event.target instanceof HTMLInputElement) {
@@ -138,6 +153,7 @@ const actions = computed(() => {
       }
     },
     composite: (patch: Partial<CompositeTranslationDraft>) => {if (current() && ownedOpen.value && serviceType.value === 'composite') {Object.assign(compositeDraft, patch);compositeErrors.value = {}}},
+    script: (patch: Partial<CustomScriptProviderDraft>) => {if (current() && ownedOpen.value && serviceType.value === 'script') {Object.assign(scriptDraft, patch);scriptErrors.value = {}}},
     focus: () => {if (current()) focusFirstField()},
     submit: () => {if (current()) submitProvider()},
     update: (open: boolean) => {if (current()) updateOpenState(open)},
@@ -146,8 +162,9 @@ const actions = computed(() => {
 function resetDraft(): void {
   Object.assign(draft, {name: '', endpoint: '', apiKey: '', model: ''})
   Object.assign(compositeDraft, createCompositeTranslationDraft())
+  Object.assign(scriptDraft, createCustomScriptProviderDraft())
   restore.query = ''; restore.selection = ''
-  errors.name = '';errors.endpoint = '';errors.model = '';compositeErrors.value = {};serviceType.value = 'interface'
+  errors.name = '';errors.endpoint = '';errors.model = '';compositeErrors.value = {};scriptErrors.value = {};serviceType.value = 'interface'
 }
 function focusFirstField(): void {if (active.value && ownedOpen.value && props.modelValue) nameInput.value?.focus()}
 function updateOpenState(value: boolean): void {if (active.value && ownedOpen.value && !value) closeDialog()}
@@ -167,6 +184,12 @@ function submitProvider(): void {
     compositeErrors.value = result.errors
     if (!result.valid) return
     closeDialog();emit('submit:composite', result.draft);return
+  }
+  if (serviceType.value === 'script') {
+    const result = validateCustomScriptProviderDraft(scriptFormDraft.value)
+    scriptErrors.value = result.errors
+    if (!result.valid) return
+    closeDialog();emit('submit:script', result.value);return
   }
   const value: CustomOpenAIProviderDraft = {name: draft.name.trim(), endpoint: draft.endpoint.trim(), apiKey: draft.apiKey.trim(), model: draft.model.trim()}
   errors.name = !value.name ? '请输入服务名称' : value.name.length > props.maximumNameLength ? `服务名称最多 ${props.maximumNameLength} 个字符` : ''

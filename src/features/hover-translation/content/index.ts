@@ -33,13 +33,19 @@ function bindLifecycleAndPointerResetListeners(
     rootDocument.addEventListener('focusin', controller.cancelAndResetHoverHotkeyState, {signal, capture: true});
     rootDocument.addEventListener('compositionstart', controller.cancelAndResetHoverHotkeyState, {signal, capture: true});
 
-    rootWindow.addEventListener('blur', controller.cancelAndResetHoverHotkeyState, {signal});
+    rootWindow.addEventListener('blur', () => {
+        controller.clearPointerTarget();
+        controller.cancelAndResetHoverHotkeyState();
+    }, {signal});
     rootWindow.addEventListener('pagehide', controller.invalidatePointerGesture, {signal});
     rootWindow.addEventListener('popstate', controller.invalidateRouteGesture, {signal});
     rootWindow.addEventListener('hashchange', controller.invalidateRouteGesture, {signal});
     rootDocument.addEventListener('fluentread-route-change', controller.invalidateRouteGesture, {signal});
     rootDocument.addEventListener('visibilitychange', () => {
-        if (rootDocument.hidden) controller.cancelAndResetHoverHotkeyState();
+        if (rootDocument.hidden) {
+            controller.clearPointerTarget();
+            controller.cancelAndResetHoverHotkeyState();
+        }
     }, {signal});
     rootDocument.addEventListener('contextmenu', event => {
         if (event.isTrusted) controller.cancelAndResetHoverHotkeyState();
@@ -93,6 +99,10 @@ function bindGestureTriggerListeners(
         if (!event.isTrusted) return;
         controller.handleKeyUp(event);
     }, {signal, capture: true});
+    rootDocument.addEventListener('pointermove', event => {
+        if (!event.isTrusted) return;
+        controller.handlePointerMove(event);
+    }, {signal, capture: true, passive: true});
     rootDocument.addEventListener('mousemove', event => {
         if (!event.isTrusted) return;
         controller.handleMouseMove(event);

@@ -53,7 +53,7 @@ export function normalizeVideoAndMediaConfig(normalized: Config, source: Partial
     const shouldMigrateLegacyVideoDefault = source.videoService === services.deeplx
         && source.videoServiceDefaultMigrated !== true;
     if (shouldMigrateLegacyVideoDefault
-        || !isSupportedTranslationService(normalized.videoService, normalized.customOpenAIProviders, normalized.compositeTranslationProviders)) {
+        || !isSupportedTranslationService(normalized.videoService, normalized.customOpenAIProviders, normalized.compositeTranslationProviders, normalized.customScriptProviders)) {
         normalized.videoService = '';
     }
     normalized.videoServiceDefaultMigrated = true;

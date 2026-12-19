@@ -1,7 +1,7 @@
 /**
  * @file src/core/glossary/match.ts
  * 文件职责：在翻译请求的文字、语言及网站范围中解析真正命中的术语，并报告可解释的固定译名冲突。
- * 主要内容：共享可解释的语言和网站范围判定、原词重复判断，使用有界正则缓存、Aho-Corasick 多模式单遍自动机、词边界、大小写选项与长词优先；缓存规范化词库与按资格集合编译的多模式自动机（对可变词库核验标量镜像确保原地编辑即时失效），单次扫描同时完成命中、冲突与最长不重叠筛选。
+ * 主要内容：共享可解释的语言和网站范围判定、原词重复判断，使用有界正则缓存、Aho-Corasick 多模式单遍自动机、词边界、大小写选项与长词优先；缓存规范化词库与按资格集合编译的多模式自动机（对可变词库核验标量镜像确保原地编辑即时失效），单次扫描同时完成命中、冲突与最长不重叠筛选；非 ASCII 大小写不敏感词条（带音标拉丁、西里尔、希腊文等）以逐码点折叠键（与 /iu 简单折叠同类、UTF-16 长度不变）建立惰性折叠自动机，候选位置再用粘性（y）锚定正则精确复核，大词库单遍线性匹配而不再逐词条正则扫描。
  * 模块边界：属于纯匹配算法，不读取配置、不构建提示词、不进行翻译后的字符串替换；输出实际命中的条目与不重叠范围，供本地预览和请求保护共用。
  */
 import {isAsciiText} from '@/src/shared/text/ascii';
@@ -71,13 +71,29 @@ interface AcAutomaton {
     readonly rootNonAsciiMask: Uint8Array;
 }
 
+interface TermBoundary {
+    readonly firstIsWord: boolean;
+    readonly lastIsWord: boolean;
+    readonly lastIsSymbol: boolean;
+}
+
+/** 折叠自动机仅在首次需要时构建；null 表示没有对应词条。 */
+interface LazyFoldedIndex {
+    readonly ids: readonly number[];
+    automaton?: AcAutomaton | null;
+}
+
 interface CompiledMultiMatcher {
     readonly sensitiveNodes: AcAutomaton | null;
     readonly insensitiveNodes: AcAutomaton | null;
-    readonly insensitiveIds: readonly number[];
-    readonly regexFallbackIds: readonly number[];
     readonly sources: readonly string[];
     readonly caseSensitives: readonly boolean[];
+    readonly boundaries: readonly (TermBoundary | null)[];
+    /** 全部不区分大小写词条；简单小写折叠不能覆盖正文（ſ、K、İ 等）时整套改走折叠自动机。 */
+    readonly foldedAll: LazyFoldedIndex;
+    /** 非 ASCII/CJK 的不区分大小写词条；简单折叠可覆盖正文时仅这部分需要折叠自动机。 */
+    readonly foldedFallback: LazyFoldedIndex;
+    readonly stickyPatterns: (RegExp | undefined)[];
 }
 
 interface IndexedLibraryEntry {
@@ -252,7 +268,7 @@ function getCompiledTermPattern(source: string, caseSensitive: boolean): Compile
         compiledPatternCache.set(key, cached);
         return cached;
     }
-    const needle = source.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const needle = escapeRegExpSource(source);
     const asciiOnly = isAsciiText(source);
     const firstIsWord = isWordCharacter(codePointAtIndex(source, 0));
     const lastChar = codePointBefore(source, source.length);
@@ -364,27 +380,39 @@ function buildAcAutomaton(patterns: readonly {id: number; pattern: string; first
     return {nodes, rootAscii, rootNonAsciiMask};
 }
 
+function escapeRegExpSource(source: string): string {
+    return source.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
 function compileMultiMatcher(entries: readonly {source: string; caseSensitive: boolean}[]): CompiledMultiMatcher {
-    const sensitivePatterns: Array<{id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean; lastIsSymbol: boolean}> = [];
-    const insensitivePatterns: Array<{id: number; pattern: string; firstIsWord: boolean; lastIsWord: boolean; lastIsSymbol: boolean}> = [];
+    const sensitivePatterns: Array<{id: number; pattern: string} & TermBoundary> = [];
+    const insensitivePatterns: Array<{id: number; pattern: string} & TermBoundary> = [];
     const insensitiveIds: number[] = [];
     const regexFallbackIds: number[] = [];
     const sources: string[] = [];
     const caseSensitives: boolean[] = [];
+    const boundaries: Array<TermBoundary | null> = [];
 
     for (let id = 0; id < entries.length; id += 1) {
         const {source, caseSensitive} = entries[id]!;
         sources.push(source);
         caseSensitives.push(caseSensitive);
-        if (!source) continue;
+        if (!source) {
+            boundaries.push(null);
+            continue;
+        }
         const firstIsWord = isWordCharacter(codePointAtIndex(source, 0));
         const lastChar = codePointBefore(source, source.length);
-        const lastIsWord = isWordCharacter(lastChar);
-        const lastIsSymbol = firstIsWord && isTrailingTermSymbol(lastChar);
+        const boundary = {
+            firstIsWord,
+            lastIsWord: isWordCharacter(lastChar),
+            lastIsSymbol: firstIsWord && isTrailingTermSymbol(lastChar),
+        };
+        boundaries.push(boundary);
         if (caseSensitive) {
-            sensitivePatterns.push({id, pattern: source, firstIsWord, lastIsWord, lastIsSymbol});
+            sensitivePatterns.push({id, pattern: source, ...boundary});
         } else if (SIMPLE_FOLD_SAFE_PATTERN.test(source)) {
-            insensitivePatterns.push({id, pattern: source.toLowerCase(), firstIsWord, lastIsWord, lastIsSymbol});
+            insensitivePatterns.push({id, pattern: source.toLowerCase(), ...boundary});
             insensitiveIds.push(id);
         } else {
             regexFallbackIds.push(id);
@@ -393,11 +421,78 @@ function compileMultiMatcher(entries: readonly {source: string; caseSensitive: b
     return {
         sensitiveNodes: sensitivePatterns.length ? buildAcAutomaton(sensitivePatterns) : null,
         insensitiveNodes: insensitivePatterns.length ? buildAcAutomaton(insensitivePatterns) : null,
-        insensitiveIds,
-        regexFallbackIds,
         sources,
         caseSensitives,
+        boundaries,
+        foldedAll: {ids: [...insensitiveIds, ...regexFallbackIds]},
+        foldedFallback: {ids: regexFallbackIds},
+        stickyPatterns: [],
     };
+}
+
+function isSingleCodePointText(text: string): boolean {
+    return text.length === 1 || (text.length === 2 && text.codePointAt(0)! > 0xffff);
+}
+
+const FOLD_KEY_CACHE_LIMIT = 4096;
+const foldKeyCache = new Map<string, string>();
+
+/**
+ * 逐码点折叠键：先尝试单码点大写再转小写，使 ſ→s、K→k、ς→σ、ẞ→ß 与 /iu 的简单折叠落在同一键上。
+ * 键只用于召回候选（可能略多于正则），UTF-16 长度必须与原字符一致，保证折叠正文与原文偏移一一对应。
+ */
+function foldCodePointKey(character: string): string {
+    const cached = foldKeyCache.get(character);
+    if (cached !== undefined) return cached;
+    const upper = character.toUpperCase();
+    const base = isSingleCodePointText(upper) ? upper : character;
+    const lower = base.toLowerCase();
+    const candidate = isSingleCodePointText(lower) ? lower : base;
+    const key = candidate.length === character.length ? candidate : character;
+    if (foldKeyCache.size >= FOLD_KEY_CACHE_LIMIT) foldKeyCache.clear();
+    foldKeyCache.set(character, key);
+    return key;
+}
+
+function foldSearchText(text: string): string {
+    if (isAsciiText(text)) return text.toLowerCase();
+    let folded = '';
+    for (const character of text) folded += foldCodePointKey(character);
+    return folded;
+}
+
+function getFoldedAutomaton(matcher: CompiledMultiMatcher, index: LazyFoldedIndex): AcAutomaton | null {
+    if (index.automaton === undefined) {
+        index.automaton = index.ids.length
+            ? buildAcAutomaton(index.ids.map(id => ({
+                id,
+                pattern: foldSearchText(matcher.sources[id]!),
+                ...matcher.boundaries[id]!,
+            })))
+            : null;
+    }
+    return index.automaton;
+}
+
+/** 折叠键召回的候选必须通过粘性正则（/iuy）在起点精确复核，结果与逐词条 /iu 扫描一致。 */
+function confirmFoldedCandidate(matcher: CompiledMultiMatcher, id: number, text: string, start: number): boolean {
+    const sticky = matcher.stickyPatterns[id] ??= new RegExp(escapeRegExpSource(matcher.sources[id]!), 'iuy');
+    sticky.lastIndex = start;
+    return sticky.test(text);
+}
+
+function scanFoldedTerms(
+    prepared: PreparedSearchText,
+    matcher: CompiledMultiMatcher,
+    index: LazyFoldedIndex,
+    record: (id: number, start: number, end: number) => void,
+): void {
+    const automaton = getFoldedAutomaton(matcher, index);
+    if (!automaton) return;
+    const {text} = prepared;
+    runAcScan(automaton, text, foldSearchText(text), (id, start, end) => {
+        if (confirmFoldedCandidate(matcher, id, text, start)) record(id, start, end);
+    });
 }
 
 function runAcScan(
@@ -465,25 +560,15 @@ function collectMultiMatches(
     if (matcher.sensitiveNodes) {
         runAcScan(matcher.sensitiveNodes, prepared.text, prepared.text, record);
     }
+    let simpleFoldCoversText = false;
     if (matcher.insensitiveNodes) {
         prepared.lower ??= prepared.text.toLowerCase();
-        if (!prepared.hasAsciiFoldUnicode && prepared.lower.length === prepared.text.length) {
-            runAcScan(matcher.insensitiveNodes, prepared.text, prepared.lower, record);
-        } else {
-            for (const id of matcher.insensitiveIds) {
-                scanGlossaryRanges(prepared, matcher.sources[id]!, false, range => {
-                    record(id, range.start, range.end);
-                    return range.start + codePointAtIndex(prepared.text, range.start).length;
-                });
-            }
-        }
+        simpleFoldCoversText = !prepared.hasAsciiFoldUnicode && prepared.lower.length === prepared.text.length;
+        if (simpleFoldCoversText) runAcScan(matcher.insensitiveNodes, prepared.text, prepared.lower, record);
     }
-    for (const id of matcher.regexFallbackIds) {
-        scanGlossaryRanges(prepared, matcher.sources[id]!, false, range => {
-            record(id, range.start, range.end);
-            return range.start + codePointAtIndex(prepared.text, range.start).length;
-        });
-    }
+    // 简单小写折叠不能覆盖正文时，全部不区分大小写词条（含 ASCII 词条）交给折叠自动机；否则只处理非简单折叠词条。
+    const needsFullFold = matcher.insensitiveNodes !== null && !simpleFoldCoversText;
+    scanFoldedTerms(prepared, matcher, needsFullFold ? matcher.foldedAll : matcher.foldedFallback, record);
     return hits;
 }
 

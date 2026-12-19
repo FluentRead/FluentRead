@@ -110,6 +110,7 @@ const CREDENTIAL_FIELD_SET: ReadonlySet<string> = new Set(CONFIG_CREDENTIAL_FIEL
 const NON_RESETTABLE_FIELDS: ReadonlySet<string> = new Set([
   'glossaryLibraries',
   'customOpenAIProviders',
+  'customScriptProviders',
   'compositeTranslationProviders',
   'translationStyleProfiles',
   'bilingualSentenceHighlightProfiles',

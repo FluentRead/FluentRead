@@ -732,7 +732,21 @@
       "tests/fullPageBatchBackpressure.test.ts",
       "tests/popupModularHelpers.test.ts",
       "tests/promptCacheBlocks.test.ts",
-      "tests/triggerArbitration.test.ts"
+      "tests/triggerArbitration.test.ts",
+      "tests/caretTextScanner.test.ts",
+      "tests/customScriptProvider.test.ts",
+      "tests/customScriptProviderAdapter.test.ts",
+      "tests/customScriptProviderIntegration.test.ts",
+      "tests/customScriptServiceEditor.test.ts",
+      "tests/deinflector.test.ts",
+      "tests/fullscreenHostAndPopupPosition.test.ts",
+      "tests/glossaryFastMatcher.test.ts",
+      "tests/hoverScanWithoutMouseMove.test.ts",
+      "tests/paragraphDiagnosis.test.ts",
+      "tests/secondTargetLanguage.test.ts",
+      "tests/siteAdaptationSelectorPatch.test.ts",
+      "tests/siteRulesElementPicker.test.ts",
+      "tests/siteRulesOverrides.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

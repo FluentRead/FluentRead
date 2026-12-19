@@ -2475,6 +2475,7 @@ const localizedFormatCards = computed(() => {
 const serviceOptions = computed(() => filterEnabledTranslationServices(filterAvailableTranslationServices(withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(
   options.services,
   config.customOpenAIProviders,
+  config.customScriptProviders,
 ), config.compositeTranslationProviders)).filter((item: any) => !item.disabled).map((item: any) => ({
   ...item,
   label: translateLegacy(item.label),

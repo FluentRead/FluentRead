@@ -123,6 +123,7 @@ function normalizeInputBoxAndFloatingBall(normalized: Config, source: Partial<Co
         source.inputBoxTranslationService,
         normalized.customOpenAIProviders,
         normalized.compositeTranslationProviders,
+        normalized.customScriptProviders,
     );
 
     normalized.hoverShortcutBeforeDisable = ENABLED_HOVER_CHOICES.has(normalized.hotkey)
@@ -286,6 +287,7 @@ function normalizeToolsAndQuickProfiles(normalized: Config, source: Partial<Conf
                 service,
                 normalized.customOpenAIProviders,
                 normalized.compositeTranslationProviders,
+                normalized.customScriptProviders,
             ),
             serviceUsesModel: (service) => isCustomOpenAIProviderId(service)
                 || servicesType.isUseModel(service),

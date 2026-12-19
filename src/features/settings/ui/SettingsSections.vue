@@ -239,9 +239,12 @@
             :options="options"
             :is-valid-azure-endpoint="isValidAzureEndpoint"
             :custom-provider="selectedCustomProvider"
+            :script-provider="selectedScriptProvider"
             @update:model-thinking="updateSelectedConfigurationModelThinking"
             @update:custom-provider="updateSelectedCustomProvider"
             @delete:custom-provider="deleteSelectedCustomProvider"
+            @update:script-provider="updateSelectedScriptProvider"
+            @delete:script-provider="deleteSelectedScriptProvider"
             @remove:service="deleteSelectedCompositeProvider"
           />
         </template>
@@ -575,7 +578,7 @@
   <CustomOpenAIProviderDialog v-if="customProviderDialogRequested"
     v-model="customProviderDialogOpen" :active="serviceAvailabilityContext.active.value" :config="config" :context="config"
     :restore-services="removedServiceOptions"
-    @submit="createCustomProvider" @submit:composite="createCompositeProvider" @submit:restore="restoreService"
+    @submit="createCustomProvider" @submit:composite="createCompositeProvider" @submit:script="createScriptProvider" @submit:restore="restoreService"
   />
   <el-dialog v-if="pendingServiceAvailability" :model-value="true" data-service-availability-dialog
     :title="t('settings.services.library.removeNamedService', {service: pendingServiceAvailability.item.label})"
@@ -613,6 +616,7 @@ import {
   withCustomOpenAIServiceOptions,
 } from '@/src/core/config/customOpenAI';
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId, withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
+import {getCustomScriptProvider, isCustomScriptProviderId} from '@/src/core/config/customScriptProvider';
 import {resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation';
 import {resolveReservedClickSelectionHotkey} from '@/src/core/config/clickSelection';
 import {resolveCommandPaletteHotkey} from '@/src/core/config/commandPalette';
@@ -897,6 +901,7 @@ const configEditor = useConfigEditor({
     const canResolveRequestedService = Boolean(props.initialService) || /^(?:chrome|moz)-extension:$/u.test(window.location.protocol);
     if (configurationService.value === null && canResolveRequestedService && requestedConfigurationService
       && (getCustomOpenAIProvider(config.value.customOpenAIProviders, requestedConfigurationService)
+        || getCustomScriptProvider(config.value.customScriptProviders, requestedConfigurationService)
         || getCompositeTranslationProvider(config.value.compositeTranslationProviders, requestedConfigurationService))) {
       configurationService.value = requestedConfigurationService;
     }
@@ -985,6 +990,7 @@ watch(() => props.initialService, (nextService) => {
   if (!nextService) return;
   if (Object.values(services).some(service => service === nextService)
     || getCustomOpenAIProvider(config.value.customOpenAIProviders, nextService)
+    || getCustomScriptProvider(config.value.customScriptProviders, nextService)
     || getCompositeTranslationProvider(config.value.compositeTranslationProviders, nextService)) {
     configurationService.value = nextService;
   }
@@ -996,25 +1002,20 @@ const selectedConfigurationService = computed(() => {
 });
 const selectedConfigurationWebsite = computed(() => {
   const service = selectedConfigurationService.value;
-  const endpoint = isCustomOpenAIProviderId(service)
-    ? getCustomOpenAIProvider(config.value.customOpenAIProviders, service)?.endpoint
-    : service === services.newapi ? config.value.newApiUrl : config.value.custom;
+  const endpoint = isCustomOpenAIProviderId(service) ? getCustomOpenAIProvider(config.value.customOpenAIProviders, service)?.endpoint
+    : isCustomScriptProviderId(service) ? getCustomScriptProvider(config.value.customScriptProviders, service)?.endpoint
+      : service === services.newapi ? config.value.newApiUrl : config.value.custom;
   return getServiceWebsite(service, {endpoint, minimaxRegion: config.value.minimaxRegion, browser: browserCapabilities.browser});
 });
-const selectedConfigurationCredentialGuide = computed(
-  () => getServiceCredentialGuide(selectedConfigurationService.value),
-);
+const selectedConfigurationCredentialGuide = computed(() => getServiceCredentialGuide(selectedConfigurationService.value));
 
 // 目录移除、导入或撤销都可能使编辑目标失效。回到默认服务，避免渲染已移除的详情。
 watch(
-  () => [
-    configurationService.value,
-    config.value.disabledTranslationServices.includes(configurationService.value ?? ''),
-    config.value.customOpenAIProviders.map(provider => provider.id),
-    config.value.compositeTranslationProviders.map(provider => provider.id),
-  ] as const,
+  () => [configurationService.value, config.value.disabledTranslationServices.includes(configurationService.value ?? ''),
+    config.value.customOpenAIProviders.map(p => p.id), config.value.customScriptProviders.map(p => p.id), config.value.compositeTranslationProviders.map(p => p.id)] as const,
   ([service, removed]) => {
     if (service && (removed || isCustomOpenAIProviderId(service) && !getCustomOpenAIProvider(config.value.customOpenAIProviders, service)
+      || isCustomScriptProviderId(service) && !getCustomScriptProvider(config.value.customScriptProviders, service)
       || isCompositeTranslationProviderId(service) && !getCompositeTranslationProvider(config.value.compositeTranslationProviders, service))) {
       configurationService.value = null;
     }
@@ -1022,13 +1023,11 @@ watch(
   {immediate: true, flush: 'sync'},
 );
 
-const setConfigurationService = (value: string) => {
-  configurationService.value = value;
-};
+const setConfigurationService = (value: string) => { configurationService.value = value; };
 
 const serviceOptionsWithCustomProviders = computed(() => localizeServiceOptions(
-  withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(options.services, config.value.customOpenAIProviders), config.value.compositeTranslationProviders),
-  [...config.value.customOpenAIProviders, ...config.value.compositeTranslationProviders],
+  withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(options.services, config.value.customOpenAIProviders, config.value.customScriptProviders), config.value.compositeTranslationProviders),
+  [...config.value.customOpenAIProviders, ...config.value.customScriptProviders, ...config.value.compositeTranslationProviders],
   translateLegacy,
 ));
 const platformAvailableServiceOptions = computed(() => filterAvailableTranslationServices(serviceOptionsWithCustomProviders.value));
@@ -1056,6 +1055,7 @@ const {
   selectedConfigurationCustomModelCount,
   configurationModelOptions,
   selectedCustomProvider,
+  selectedScriptProvider,
   selectedConfigurationModel,
   selectedConfigurationModelThinking,
   openCustomProviderDialog,
@@ -1064,6 +1064,9 @@ const {
   createCustomProvider,
   updateSelectedCustomProvider,
   deleteSelectedCustomProvider,
+  createScriptProvider,
+  updateSelectedScriptProvider,
+  deleteSelectedScriptProvider,
   selectConfigurationModel,
   updateSelectedConfigurationModelThinking,
   addConfigurationModel,

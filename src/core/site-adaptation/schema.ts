@@ -1,11 +1,12 @@
 /**
  * @file src/core/site-adaptation/schema.ts
  * 文件职责：严格校验网站适配 JSON，并归一化持久设置与选择器诊断。
- * 主要内容：校验版本、字段（含强制翻译选择器）、容量和模板引用，提供纯解析器及显式 DOM 选择器检查。
+ * 主要内容：校验版本、字段（含强制翻译选择器）、容量和模板引用，提供纯解析器及显式 DOM 选择器检查（检查前剥离 `+`/`-` 差分补丁前缀）。
  * 模块边界：只处理输入数据；DOM 选择器校验必须显式传入 document，不读取页面全局变量。
  */
 
 import {isPlainRecord as isRecord} from '@/src/shared/function/guards';
+import {stripSelectorPatchPrefix} from './selectorPatch';
 import type {
     SiteAdaptationSettings,
     SiteContentRule,
@@ -192,7 +193,7 @@ export function validateSelectors(pack: SiteRulePack, document: Document): SiteR
     const probe = document.createElement('div');
     const inspect = (recipe: SiteRecipe, path: string): void => {
         const check = (selector: string, selectorPath: string): void => {
-            try { probe.matches(selector); }
+            try { probe.matches(stripSelectorPatchPrefix(selector)); }
             catch { issues.push({path: selectorPath, message: '当前浏览器不支持此 CSS 选择器'}); }
         };
         for (const key of ['protect', 'exclude', 'watchIgnore', 'forceTranslate', 'omit', 'literalLabels', 'literalTokens'] as const) {

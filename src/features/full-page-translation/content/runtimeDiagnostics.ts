@@ -26,6 +26,7 @@ import {syncModalTranslationHint} from '../ui/modalProgressHint';
 import {classifyFullPageFailureReason, resolveFullPageFallbackService} from './failureRecovery';
 import type {FullPageSession} from './fullPageSession';
 import {isWithinTranslationModal} from './modalPriority';
+import {clearParagraphDiagnosis, recordParagraphVerdict, type ParagraphVerdict} from './paragraphDiagnosis';
 import {getFullPageModalOutcomePhases, getFullPageOutcomeSummary} from './outcomeSession';
 import {getTranslationState, type TranslationState} from './state';
 import {
@@ -121,6 +122,26 @@ export function resolveTranslationUnchangedSkipReason(
 ): TranslationSkipReason | null {
     return classifyTranslationSkipReason(text, targetLanguage, excludedLanguages)
         ?? (shouldSkipChineseTargetParagraph(text, targetLanguage) ? 'same-target' : null);
+}
+
+const SKIP_REASON_VERDICTS: ReadonlyMap<string, ParagraphVerdict> = new Map([
+    ['same-target', 'sameTarget'],
+    ['excluded-language', 'excludedLanguage'],
+    ['empty', 'noProse'],
+]);
+
+/** 把段落终态映射为判定登记表的枚举；过渡态（stale / empty / owned 等）不属于终态，返回 null。 */
+export function resolveParagraphVerdict(outcome: {status: string; skipReason?: string}): ParagraphVerdict | null {
+    if (outcome.status === 'committed') return 'translated';
+    if (outcome.status === 'failed') return 'error';
+    if (outcome.status !== 'unchanged') return null;
+    return SKIP_REASON_VERDICTS.get(outcome.skipReason ?? '') ?? 'unchanged';
+}
+
+/** 全文翻译每个候选段落到达终态时登记一次弱引用判定，供自助诊断回答“为什么没翻译”。 */
+export function recordFullPageParagraphOutcome(element: Node, outcome: {status: string; skipReason?: string}): void {
+    const verdict = resolveParagraphVerdict(outcome);
+    if (verdict) recordParagraphVerdict(element, verdict);
 }
 
 export async function persistTargetLanguagePatch(nextTargetLanguage: string): Promise<void> {
@@ -316,6 +337,7 @@ export function createFullPageDiagnosticTracker(
             sessionsWithDiscoveredContent.delete(session);
             sessionFailureDiagnostics.delete(session);
             sessionPublishedFailureDiagnostic.delete(session);
+            clearParagraphDiagnosis();
             session.initialRootDiscoveryDone = false;
             session.sameTargetSkippedCount = 0;
             session.excludedLanguageSkippedCount = 0;

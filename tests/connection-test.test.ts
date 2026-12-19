@@ -9,6 +9,7 @@ vi.mock('@/src/providers/translation/free-translation', () => ({translateFreeTra
 vi.mock('@/src/providers/translation/registry', () => ({
     translationProviderRegistry: {
         custom: adapter,
+        'custom-script': adapter,
         demo: adapter,
     },
 }));
@@ -300,6 +301,26 @@ describe('翻译服务连接测试', () => {
         });
         expect(adapter).toHaveBeenCalledWith(expect.objectContaining({
             serviceOverride: 'custom:1',
+            origin: CONNECTION_TEST_ORIGIN,
+        }));
+    });
+
+    it('动态 custom-script:* 服务通过共享脚本适配器执行连接测试', async () => {
+        adapter.mockResolvedValue('脚本译文');
+        const source = new Config();
+        source.customScriptProviders = [{
+            id: 'custom-script:1',
+            name: '脚本测试',
+            endpoint: 'https://api.example.com/translate',
+            buildRequestScript: 'return {url: input.endpoint};',
+            parseResponseScript: 'return input.json.text;',
+            timeoutMs: 15_000,
+        }];
+        await expect(runTranslationServiceConnectionTest('custom-script:1', {
+            configSnapshot: createTranslationProviderConfigSnapshot(source),
+        })).resolves.toEqual({durationMs: expect.any(Number)});
+        expect(adapter).toHaveBeenCalledWith(expect.objectContaining({
+            serviceOverride: 'custom-script:1',
             origin: CONNECTION_TEST_ORIGIN,
         }));
     });

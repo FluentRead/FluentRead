@@ -126,7 +126,7 @@ export function prepareAreaTextTranslation(
     const frozen = createTranslationProviderConfigSnapshot(source);
     const featureModel = typeof source.featureModels?.area?.[service] === 'string' ? source.featureModels.area[service].trim() : '';
     const model = featureModel || resolveConfiguredModel(frozen.model[service], frozen.customModel[service]);
-    const serviceName = withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(catalogOptions.services, frozen.customOpenAIProviders), frozen.compositeTranslationProviders)
+    const serviceName = withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(catalogOptions.services, frozen.customOpenAIProviders, frozen.customScriptProviders), frozen.compositeTranslationProviders)
         .find(option => option.value === service)?.label ?? service;
     const displayModel = servicesType.isUseModel(service) ? model : '';
     if (mode === 'ai' && !supportsAreaTranslationAI(service, model)) {

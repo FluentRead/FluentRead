@@ -136,6 +136,7 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
             service,
             normalized.customOpenAIProviders,
             normalized.compositeTranslationProviders,
+            normalized.customScriptProviders,
         ));
     normalized.translationCenterSourceLanguage = normalizeConfigLanguage(source.translationCenterSourceLanguage);
     normalized.translationCenterTargetLanguage = normalizeConfigLanguage(source.translationCenterTargetLanguage);

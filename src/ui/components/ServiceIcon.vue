@@ -70,6 +70,9 @@
     <svg v-else-if="isCustomOpenAIService" viewBox="0 0 24 24" role="img">
       <path d="M12 5v14M5 12h14" />
     </svg>
+    <svg v-else-if="isCustomScriptService" viewBox="0 0 24 24" role="img">
+      <path d="m9 8-4 4 4 4M15 8l4 4-4 4M13 6l-2 12" />
+    </svg>
     <svg v-else viewBox="0 0 24 24" role="img" data-service-icon-fallback="true">
       <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3ZM4 7.5l8 4.5 8-4.5M12 12v9" />
     </svg>
@@ -80,6 +83,7 @@
 import { computed } from 'vue'
 import {getServiceBrandIcon} from '@/src/ui/assets/serviceBrandIcons'
 import {isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI'
+import {isCustomScriptProviderId} from '@/src/core/config/customScriptProvider'
 
 const props = withDefaults(defineProps<{
   service: string
@@ -91,9 +95,11 @@ const props = withDefaults(defineProps<{
 })
 
 const isCustomOpenAIService = computed(() => isCustomOpenAIProviderId(props.service))
+const isCustomScriptService = computed(() => isCustomScriptProviderId(props.service))
 
 const tone = computed(() => {
   if (isCustomOpenAIService.value) return 'violet'
+  if (isCustomScriptService.value) return 'blue'
   if (['openai', 'chatgptPlan', 'azureOpenai', 'newapi'].includes(props.service)) return 'violet'
   if (['deepseek', 'deepL', 'deeplx', 'microsoft', 'freeTranslation', 'myMemory', 'iflyrecFree', 'lindatFree', 'tartuNlpFree'].includes(props.service)) return 'blue'
   if (['gemini', 'google', 'chromeTranslator', 'localTranslation', 'ollama', 'rapidmlx', 'googleCloudTranslation', 'glosbeFree'].includes(props.service)) return 'green'

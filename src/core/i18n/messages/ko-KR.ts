@@ -9,6 +9,7 @@ import {privacyProtectionMessages} from './privacyProtection';
 import videoLearningText from './video-learning/ko-KR.json';
 import selfHelpText from './self-help/ko-KR.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
+import {customScriptProviderMessages, customScriptProviderLegacyText} from './customScriptProvider';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
@@ -91,6 +92,7 @@ export const koKRMessages: Record<keyof typeof enUSMessages, string> = {
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['ko-KR'],
+    ...customScriptProviderMessages['ko-KR'],
     ...pdfReadingMessages['ko-KR'],
     ...informationHighlightMessages['ko-KR'],
     ...reencounterText,
@@ -2312,6 +2314,7 @@ export const koKRLegacyText: Readonly<Record<string, string>> = {
     ...sectionTranslationRulesLegacyText['ko-KR'],
     ...googleDriveText.legacy,
     ...compositeTranslationLegacyText['ko-KR'],
+    ...customScriptProviderLegacyText['ko-KR'],
     ...cloudBackupText.legacy,
     "腾讯交互翻译": "Tencent TranSmart",
     "火山翻译": "Volcengine 번역",

@@ -161,6 +161,28 @@
       </div>
     </template>
 
+    <form
+      v-if="compute.showCustomScript && scriptProvider"
+      class="script-provider-editor"
+      novalidate
+      data-testid="custom-script-editor"
+      :onSubmit="withModifiers(fieldActions.saveScript, ['prevent'])"
+    >
+      <CustomScriptProviderFields
+        :draft="scriptDraft"
+        :errors="scriptErrors"
+        :active="active"
+        :context="config"
+        :show-name="true"
+        :show-api-key="false"
+        :onUpdate="fieldActions.updateScript"
+      />
+      <div class="script-provider-save-bar">
+        <span v-if="scriptSaved" class="script-saved-status" role="status">{{ t('settings.services.library.saved') }}</span>
+        <button type="submit" class="script-save-button" data-testid="custom-script-save" :disabled="!active">{{ t('common.save') }}</button>
+      </div>
+    </form>
+
     <div v-if="service === services.deepL" class="connection-field" data-deepl-api-plan>
       <div class="connection-field-label">
         <strong>{{ t('settings.services.deepl.plan') }}</strong>
@@ -351,8 +373,8 @@
 
     <ApiKeyList :active="active" :context="config" :context-key="service"
       v-if="compute.showToken && !compute.showServiceSecret"
-      :label="compute.showAI && !compute.requireApiKey || service === services.deeplx && !deepLXRequiresToken ? translateLegacy('API Key（可选）') : compute.showCloudVendor ? compute.cloudCredentialLabels.token : 'API Key'"
-      :placeholder="compute.showAI && !compute.requireApiKey || service === services.deeplx && !deepLXRequiresToken ? t('settings.services.keys.optionalPlaceholder') : undefined"
+      :label="compute.showAI && !compute.requireApiKey || compute.showCustomScript || service === services.deeplx && !deepLXRequiresToken ? translateLegacy('API Key（可选）') : compute.showCloudVendor ? compute.cloudCredentialLabels.token : 'API Key'"
+      :placeholder="compute.showAI && !compute.requireApiKey || compute.showCustomScript || service === services.deeplx && !deepLXRequiresToken ? t('settings.services.keys.optionalPlaceholder') : undefined"
       :data-cloud-credential="compute.showCloudVendor ? 'token' : undefined"
       :keys="apiKeys" :states="apiKeyChecks" :summary="apiKeySummary" :busy="connectionTestBusy"
       :standby-indexes="standbyApiKeys"
@@ -552,22 +574,22 @@
       </section>
     </el-tab-pane>
     </el-tabs>
-    <div v-if="compute.showCustomOpenAI" class="service-maintenance-actions">
-      <button type="button" class="delete-service-button" data-testid="custom-service-delete" @click="confirmDeleteProvider"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" /></svg>删除服务</button>
+    <div v-if="compute.showCustomOpenAI || compute.showCustomScript" class="service-maintenance-actions">
+      <button type="button" class="delete-service-button" data-testid="custom-service-delete" @click="compute.showCustomScript ? confirmDeleteScriptProvider() : confirmDeleteProvider()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" /></svg>删除服务</button>
     </div>
   </section>
   <el-dialog :key="serviceActionRevision" :model-value="serviceActionOpen" :onUpdate:modelValue="serviceActionButtons.open" :title="serviceActionTitle" width="min(460px, calc(100vw - 32px))" :append-to-body="!optionsUiRoot" destroy-on-close>
     <p>{{ serviceActionMessage }}</p>
     <template #footer>
       <el-button :onClick="serviceActionButtons.cancel">{{ t(pendingServiceAction?.kind === 'sync' ? 'settings.services.prompts.syncCancel' : 'common.cancel') }}</el-button>
-      <el-button :type="pendingServiceAction?.kind === 'delete' ? 'danger' : 'primary'" :onClick="serviceActionButtons.confirm">{{ t(pendingServiceAction?.kind === 'sync' ? 'settings.services.prompts.syncConfirmAction' : 'common.confirm') }}</el-button>
+      <el-button :type="pendingServiceAction?.kind === 'delete' || pendingServiceAction?.kind === 'delete-script' ? 'danger' : 'primary'" :onClick="serviceActionButtons.confirm">{{ t(pendingServiceAction?.kind === 'sync' ? 'settings.services.prompts.syncConfirmAction' : 'common.confirm') }}</el-button>
     </template>
   </el-dialog>
   </template>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, reactive, ref, shallowRef, toRef, watch, withModifiers } from 'vue'
 const optionsUiRoot = inject<HTMLElement | null>('fluentread:options-ui-root', null)
 import type { Config } from '@/src/core/config/model'
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation'
@@ -579,6 +601,16 @@ import {
   MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH,
   type CustomOpenAIProvider,
 } from '@/src/core/config/customOpenAI'
+import {
+  validateCustomScriptProviderDraft,
+  type CustomScriptProvider,
+  type CustomScriptProviderDraft,
+  type CustomScriptProviderDraftErrors,
+} from '@/src/core/config/customScriptProvider'
+import {
+  createCustomScriptProviderDraft,
+  toCustomScriptProviderPatch,
+} from '@/src/ui/view-model/customScriptServiceEditor'
 import { isModelThinkingPreference, type ModelThinkingPreference } from '@/src/core/config/modelThinking'
 import { resolveModelThinkingControlView } from './modelThinkingOptions'
 import { isValidCustomBody } from '@/src/core/config/customBody'
@@ -628,6 +660,7 @@ import ModelVisionSettings from './ModelVisionSettings.vue'
 import RequestLimitSettings from './RequestLimitSettings.vue'
 import RequestHeaderSettings from './RequestHeaderSettings.vue'
 import CompositeTranslationSettings from './CompositeTranslationSettings.vue'
+import CustomScriptProviderFields from './CustomScriptProviderFields.vue'
 import ServiceRepairReturn from './ServiceRepairReturn.vue'
 import ServiceAiAssignNudge from './ServiceAiAssignNudge.vue'
 import {createServiceRepairFocus} from './serviceRepairFocus'
@@ -647,6 +680,7 @@ const props = withDefaults(defineProps<{
   options: typeof optionConfig
   isValidAzureEndpoint: (endpoint: string) => boolean
   customProvider?: CustomOpenAIProvider
+  scriptProvider?: CustomScriptProvider
   connectionActionTarget?: HTMLElement | null
   modelActionTarget?: HTMLElement | null
   active?: boolean
@@ -656,6 +690,8 @@ const emit = defineEmits<{
   'update:model-thinking': [value: ModelThinkingPreference]
   'update:custom-provider': [patch: Partial<Pick<CustomOpenAIProvider, 'name' | 'endpoint' | 'omitSystemRole'>>]
   'delete:custom-provider': []
+  'update:script-provider': [patch: Partial<Omit<CustomScriptProvider, 'id'>>]
+  'delete:script-provider': []
   'remove:service': [service: string]
 }>()
 
@@ -668,13 +704,22 @@ const compute = toRef(props, 'compute')
 const options = toRef(props, 'options')
 const isValidAzureEndpoint = toRef(props, 'isValidAzureEndpoint')
 const customProvider = toRef(props, 'customProvider')
+const scriptProvider = toRef(props, 'scriptProvider')
+const scriptDraft = reactive(createCustomScriptProviderDraft(scriptProvider.value))
+const scriptErrors = ref<CustomScriptProviderDraftErrors>({})
+const scriptSaved = ref(false)
+watch(() => [config.value, service.value, scriptProvider.value], () => {
+  Object.assign(scriptDraft, createCustomScriptProviderDraft(scriptProvider.value))
+  scriptErrors.value = {}
+  scriptSaved.value = false
+}, {flush: 'sync'})
 const omitSystemRoleEnabled = computed(() => Boolean(compute.value.showCustomOpenAI && customProvider.value?.omitSystemRole === true))
 const { language, t, translateLegacy } = useUiI18n()
 const activeSettingsTab = ref('requests')
 const serviceActionOpen = ref(false)
 const sourcePromptProvider = computed(() => config.value.customOpenAIProviders.find(provider => provider.id === service.value))
 const {active, capture: captureServiceActionContext, revision: serviceActionRevision} = useSettingsActionContext(() => props.active && !publicPlanBlocked.value, () => [
-  config.value, service.value, customProvider.value, activeSettingsTab.value, Boolean(compute.value.showAI), serviceActionOpen.value,
+  config.value, service.value, customProvider.value, scriptProvider.value, activeSettingsTab.value, Boolean(compute.value.showAI), serviceActionOpen.value,
   sourcePromptProvider.value, config.value.system_role[service.value], config.value.user_role[service.value],
 ])
 const showNativeBatchTranslation = computed(() => isNativeBatchTranslationService(service.value))
@@ -727,7 +772,7 @@ function commitMyMemoryEmail(): void {
 
 // 第三方控件可能在服务切换、缓存停用或卸载后迟到发出 update；每个绑定捕获当时的编辑上下文。
 const fieldContext = useSettingsActionContext(() => active.value, () => [
-  config.value, service.value, customProvider.value, activeSettingsTab.value,
+  config.value, service.value, customProvider.value, scriptProvider.value, activeSettingsTab.value,
   config.value.model[service.value], config.value.customModel[service.value], props.selectedModelThinking, compute.value.requireApiKey,
 ])
 const fieldActions = computed(() => {
@@ -751,6 +796,15 @@ const fieldActions = computed(() => {
     myMemoryEmail: own((value: string) => {myMemoryEmailDraft.value = value}), commitMyMemoryEmail: own(commitMyMemoryEmail),
     customName: own((value: string) => updateCustomProvider('name', String(value))), customEndpoint: own((value: string) => updateCustomProvider('endpoint', String(value))),
     customOmitSystemRole: own((value: boolean) => updateCustomProvider('omitSystemRole', value === true ? true : undefined)),
+    updateScript: own((patch: Partial<CustomScriptProviderDraft>) => {Object.assign(scriptDraft, patch);scriptErrors.value = {};scriptSaved.value = false}),
+    saveScript: own(() => {
+      if (!scriptProvider.value) return
+      const result = validateCustomScriptProviderDraft(scriptDraft)
+      scriptErrors.value = result.errors
+      if (!result.valid) return
+      emit('update:script-provider', toCustomScriptProviderPatch(result.value))
+      scriptSaved.value = true
+    }),
     firstApiKey: own((value: string) => updateApiKey(0, String(value))), requireApiKey: own((value: boolean) => {compute.value.requireApiKey = value}),
     rotateApiKeys: own(() => setApiKeyRotationEnabled(true)), useFirstApiKey: own(() => setApiKeyRotationEnabled(false)), apiKeyRequirement: own(setApiKeyRequirement),
     modelThinking: own((value: unknown) => {if (isModelThinkingPreference(value)) emit('update:model-thinking', value)}), tab: own((value: string | number) => {activeSettingsTab.value = String(value)}),
@@ -839,6 +893,7 @@ const apiKeySavedInSession = ref(false)
 const dismissedAiAssignServices = ref<ReadonlySet<string>>(new Set())
 const currentServiceDisplayLabel = computed(() => {
   if (customProvider.value?.name) return customProvider.value.name
+  if (scriptProvider.value?.name) return scriptProvider.value.name
   const option = optionConfig.services.find(item => item.value === service.value)
   return option ? translateLegacy(option.label).replace(/[⭐️★]+/gu, '').trim() : service.value
 })
@@ -968,6 +1023,7 @@ const safariEndpointUrl = computed(() => {
     || isCompositeService.value
   ) return ''
   if (customProvider.value) return customProvider.value.endpoint?.trim() || ''
+  if (scriptProvider.value) return scriptProvider.value.endpoint?.trim() || ''
   const proxy = config.value.proxy?.[currentService]?.trim() || ''
   if (currentService === services.aliyunTranslation) return getAliyunTranslationEndpoint(config.value.serviceRegion?.[currentService])
   if (proxy) return proxy
@@ -1690,16 +1746,20 @@ async function testConnection(): Promise<void> {
   }
 }
 
-type ServiceAction = {kind: 'reset' | 'delete' | 'sync'; config: Config; service: string; provider: CustomOpenAIProvider | undefined; sourceProvider: CustomOpenAIProvider | undefined; system: string; user: string; name: string}
+type ServiceAction = {kind: 'reset' | 'delete' | 'delete-script' | 'sync'; config: Config; service: string; provider: CustomOpenAIProvider | undefined; scriptProvider: CustomScriptProvider | undefined; sourceProvider: CustomOpenAIProvider | undefined; system: string; user: string; name: string}
 const pendingServiceAction = shallowRef<ServiceAction | null>(null)
 const serviceActionTitle = computed(() => pendingServiceAction.value?.kind === 'sync'
   ? t('settings.services.prompts.syncConfirmTitle')
-  : translateLegacy(pendingServiceAction.value?.kind === 'delete' ? '删除自定义服务' : '恢复默认模板'))
+  : pendingServiceAction.value?.kind === 'delete-script'
+    ? t('settings.services.script.deleteTitle')
+    : translateLegacy(pendingServiceAction.value?.kind === 'delete' ? '删除自定义服务' : '恢复默认模板'))
 const serviceActionMessage = computed(() => pendingServiceAction.value?.kind === 'delete'
   ? `确定要删除“${pendingServiceAction.value.name}”吗？相关模型和连接配置也会一并清理。`
-  : pendingServiceAction.value?.kind === 'sync'
-    ? t('settings.services.prompts.syncConfirmMessage', {count: promptSyncTargets.value.length})
-    : '确定要恢复当前 AI 服务的默认 system 和 user 模板吗？此操作会覆盖当前模板。')
+  : pendingServiceAction.value?.kind === 'delete-script'
+    ? t('settings.services.script.deleteConfirm', {name: pendingServiceAction.value.name})
+    : pendingServiceAction.value?.kind === 'sync'
+      ? t('settings.services.prompts.syncConfirmMessage', {count: promptSyncTargets.value.length})
+      : '确定要恢复当前 AI 服务的默认 system 和 user 模板吗？此操作会覆盖当前模板。')
 const serviceActionButtons = computed(() => {
   const action = pendingServiceAction.value
   const cancel = () => {if (pendingServiceAction.value === action) closeServiceAction()}
@@ -1707,17 +1767,19 @@ const serviceActionButtons = computed(() => {
 })
 function closeServiceAction(): void {pendingServiceAction.value = null;serviceActionOpen.value = false}
 function isCurrentServiceAction(action: ServiceAction): boolean {
-  return active.value && action.config === config.value && action.service === service.value && action.provider === customProvider.value
+  return active.value && action.config === config.value && action.service === service.value && action.provider === customProvider.value && action.scriptProvider === scriptProvider.value
     && (action.kind === 'delete' ? Boolean(compute.value.showCustomOpenAI && customProvider.value?.id === service.value && customProvider.value.name === action.name)
-      : Boolean(compute.value.showAI && activeSettingsTab.value === 'prompts'
-        && action.system === config.value.system_role[service.value] && action.user === config.value.user_role[service.value]
-        && (action.kind !== 'sync' || (servicesType.AI.has(action.service)
-          || Boolean(action.sourceProvider && action.sourceProvider === sourcePromptProvider.value)))))
+      : action.kind === 'delete-script' ? Boolean(compute.value.showCustomScript && scriptProvider.value?.id === service.value && scriptProvider.value.name === action.name)
+        : Boolean(compute.value.showAI && activeSettingsTab.value === 'prompts'
+          && action.system === config.value.system_role[service.value] && action.user === config.value.user_role[service.value]
+          && (action.kind !== 'sync' || (servicesType.AI.has(action.service)
+            || Boolean(action.sourceProvider && action.sourceProvider === sourcePromptProvider.value)))))
 }
 function openServiceAction(kind: ServiceAction['kind']): void {
   if (serviceActionOpen.value || !active.value) return
-  const action: ServiceAction = {kind, config: config.value, service: service.value, provider: customProvider.value,
-    sourceProvider: sourcePromptProvider.value, system: config.value.system_role[service.value], user: config.value.user_role[service.value], name: customProvider.value?.name || '此自定义服务'}
+  const action: ServiceAction = {kind, config: config.value, service: service.value, provider: customProvider.value, scriptProvider: scriptProvider.value,
+    sourceProvider: sourcePromptProvider.value, system: config.value.system_role[service.value], user: config.value.user_role[service.value],
+    name: kind === 'delete-script' ? (scriptProvider.value?.name || '') : (customProvider.value?.name || '此自定义服务')}
   if (kind === 'sync' && promptSyncTargets.value.length === 0) return
   if (!isCurrentServiceAction(action)) return
   pendingServiceAction.value = action;serviceActionOpen.value = true
@@ -1736,6 +1798,8 @@ function performServiceAction(action: ServiceAction | null): void {
     action.config.system_role = next.system_role
     action.config.user_role = next.user_role
     ElMessage.success(optionsUiRoot ? {message: t('settings.services.prompts.syncDone', {count}), appendTo: optionsUiRoot} : t('settings.services.prompts.syncDone', {count}))
+  } else if (action.kind === 'delete-script') {
+    emit('delete:script-provider')
   } else emit('delete:custom-provider')
 }
 function resetCustomTemplate(): void {
@@ -1753,8 +1817,13 @@ function confirmDeleteProvider(): void {
   openServiceAction('delete')
 }
 
+function confirmDeleteScriptProvider(): void {
+  openServiceAction('delete-script')
+}
+
 watch(() => active.value ? [config.value, service.value, config.value.from, config.value.to, createApiKeyCheckRevision(config.value, service.value),
   isCompositeService.value ? JSON.stringify([compositeProvider.value, compositeProvider.value?.services.map(member => [member, createApiKeyCheckRevision(config.value, member)])]) : '',
+  scriptProvider.value ? JSON.stringify(scriptProvider.value) : '',
   config.value.ak, config.value.sk, config.value.appid, config.value.key, config.value.secret?.[service.value],
   config.value.apiKeyRotationEnabled?.[service.value], compute.value.requireApiKey,
   ...(service.value === services.freeTranslation ? [config.value.myMemoryEmail, config.value.freeTranslationTimeoutMs] : [])] : null,

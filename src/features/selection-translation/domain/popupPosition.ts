@@ -1,7 +1,7 @@
 /**
  * @file src/features/selection-translation/domain/popupPosition.ts
  *
- * 文件职责：计算划词翻译卡片的锚点矩形与视口内避让定位，支持多行选区完整避让、方向锁定滞回与上侧粘性顶边约束。
+ * 文件职责：计算划词翻译卡片的锚点矩形与视口内避让定位，支持多行选区完整避让、方向锁定滞回、上侧粘性顶边约束，以及上下两侧都放不下时的左右侧不遮挡回退。
  * 主要内容：导出 SelectionRect、PopupSize、ViewportSize、PopupPosition、filterSelectionClientRects、chooseSelectionRect、getSelectionPopupAnchor 与 calculateSelectionPopupPosition。
  * 模块边界：完全独立的纯几何定位算法，不依赖 DOM 或 Vue 组件实例。
  */
@@ -42,6 +42,8 @@ export interface SelectionPopupPositionOptions {
     stickyTop?: number | null;
     /** 首次选择上下侧时的舒适高度预算，避免加载态很矮放得下、译文返回后立刻被迫翻边。 */
     comfortHeight?: number;
+    /** 被查词/选区的全部行级客户端矩形；卡片与任一矩形相交或上下两侧空间过窄时，回退到选区左右侧，保证不遮挡源文本。 */
+    avoidRects?: readonly SelectionRect[];
 }
 
 const DEFAULT_PADDING = 12;
@@ -150,10 +152,56 @@ export function calculateSelectionPopupPosition(
         top = clamp(belowTop, minTop, maxTop);
     }
 
-    return {
+    const result: PopupPosition = {
         left,
         top,
         placement,
         ...(height < popup.height ? {maxHeight: height} : {}),
     };
+    const avoidRects = options?.avoidRects;
+    if (!avoidRects || avoidRects.length === 0) return result;
+    const cramped = sideAvailable < Math.min(popup.height, MIN_LOCKED_SIDE_HEIGHT);
+    const covered = avoidRects.some(rect => rectsOverlap({left, top, right: left + popup.width, bottom: top + height}, rect));
+    if (!cramped && !covered) return result;
+    return placeBesideRects(avoidRects, popup, viewport, padding, gap, placement) ?? result;
+}
+
+interface BoxEdges {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+}
+
+function rectsOverlap(a: BoxEdges, b: BoxEdges): boolean {
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+/** 在全部源文本矩形的外包框左右两侧寻找放得下卡片的位置；两侧都放不下时返回 null，由调用方保留上下避让结果。 */
+function placeBesideRects(
+    rects: readonly SelectionRect[],
+    popup: PopupSize,
+    viewport: ViewportSize,
+    padding: number,
+    gap: number,
+    placement: 'top' | 'bottom',
+): PopupPosition | null {
+    const viewportLeft = viewport.left ?? 0;
+    const viewportTop = viewport.top ?? 0;
+    const minLeft = viewportLeft + padding;
+    const maxRight = viewportLeft + viewport.width - padding;
+    const minTop = viewportTop + padding;
+    const maxBottom = viewportTop + viewport.height - padding;
+    const unionLeft = Math.min(...rects.map(rect => rect.left));
+    const unionRight = Math.max(...rects.map(rect => rect.right));
+    const unionTop = Math.min(...rects.map(rect => rect.top));
+    const rightLeft = unionRight + gap;
+    const leftLeft = unionLeft - gap - popup.width;
+    let left: number;
+    if (rightLeft + popup.width <= maxRight) left = rightLeft;
+    else if (leftLeft >= minLeft) left = leftLeft;
+    else return null;
+    const height = Math.max(1, Math.min(popup.height, maxBottom - minTop));
+    const top = clamp(unionTop, minTop, Math.max(minTop, maxBottom - height));
+    return {left, top, placement, ...(height < popup.height ? {maxHeight: height} : {})};
 }

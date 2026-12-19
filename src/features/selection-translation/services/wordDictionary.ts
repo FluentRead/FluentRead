@@ -8,7 +8,7 @@ import {normalizeWordDictionarySource, type WordDictionaryProviderId, type WordD
 import {readJsonResponse} from '@/src/platform/http/errors';
 import {cancelUnreadResponseBody, createRuntimeAbortContext, runtimeFetch} from '@/src/platform/http/runtime';
 import {canCacheOptionalEcdict, downloadFullEcdict, readCachedFullEcdict, type EcdictCompactRow} from './ecdictAsset';
-import {normalizeEnglishWord} from './wordNormalization';
+import {expandWordLookupCandidates, normalizeEnglishWord} from './wordNormalization';
 import {
     hasUsefulData,
     mergeWordCardData,
@@ -138,9 +138,15 @@ function createEcdictProvider(): WordDictionaryProvider {
                 startOptionalDownload();
                 return null;
             }
-            const entry = optionalIndex.get(normalizedWord);
-            if (!entry) return null;
-            return parseEcdictEntry({w: entry[0], p: entry[1], d: entry[2], t: entry[3]}, normalizedWord);
+            // 精确词形优先；未命中时按词形还原（went → go、studies → study）回退到词头，并在词卡上保留变形轨迹。
+            for (const candidate of expandWordLookupCandidates(normalizedWord, ['en'])) {
+                const entry = optionalIndex.get(candidate.headword);
+                if (!entry) continue;
+                const card = parseEcdictEntry({w: entry[0], p: entry[1], d: entry[2], t: entry[3]}, normalizedWord);
+                if (candidate.trace.length > 0) card.inflectionTrace = [...candidate.trace];
+                return card;
+            }
+            return null;
         },
     };
 }

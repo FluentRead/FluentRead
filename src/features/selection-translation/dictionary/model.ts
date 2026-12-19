@@ -66,7 +66,7 @@ function decodeDictionaryHtmlEntities(value: string): string {
     });
 }
 
-export interface DictionaryEntry extends DictionaryFields {word: string; html?: string; css?: string; webUrl?: string; source: string; sourceUrl: string}
+export interface DictionaryEntry extends DictionaryFields {word: string; html?: string; css?: string; webUrl?: string; source: string; sourceUrl: string; inflectionTrace?: string[]}
 export interface DictionaryCardFields extends DictionaryFields {word: string; ai_explanation: string; context_sentence: string; source: string; source_url: string}
 export function normalizeDictionaryWord(value: string): string | null {
     const word = value.trim().normalize('NFC');

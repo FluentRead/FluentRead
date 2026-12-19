@@ -9,6 +9,7 @@ vi.mock('webextension-polyfill', () => ({default: {storage: {
 // 注册表测试只需核对适配器身份，避免在 Node 环境启动 WXT 存储监听。
 vi.mock('@/src/services/config/store', () => ({config: {}}));
 import {services} from '@/src/core/config/catalog';
+import {CUSTOM_SCRIPT_PROVIDER_REGISTRY_KEY} from '@/src/core/config/customScriptProvider';
 import {translationProviderRegistry} from '@/src/providers/translation/registry';
 import {
     AI_SDK_SERVICE_IDS,
@@ -17,7 +18,10 @@ import {translateWithOpenAICompatibleAiSdk} from '@/src/providers/translation/ai
 
 describe('translation provider registry', () => {
     it('每个公开翻译服务都有唯一适配器，迁移不能遗漏 provider', () => {
-        expect(Object.keys(translationProviderRegistry).sort()).toEqual(Object.values(services).sort());
+        // 脚本服务共用一个按前缀回退的适配器键，不属于 services 目录。
+        const publicServices = Object.keys(translationProviderRegistry).filter(key => key !== CUSTOM_SCRIPT_PROVIDER_REGISTRY_KEY);
+        expect(publicServices.sort()).toEqual(Object.values(services).sort());
+        expect(translationProviderRegistry[CUSTOM_SCRIPT_PROVIDER_REGISTRY_KEY]).toBeTypeOf('function');
     });
 
     it('AI SDK 服务共享统一 transport，Azure 与豆包保留专用前置分流', () => {

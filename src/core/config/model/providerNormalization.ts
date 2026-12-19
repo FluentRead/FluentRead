@@ -28,6 +28,12 @@ import {
     normalizeCustomOpenAIProviders,
     type CustomOpenAIProvider,
 } from '../customOpenAI';
+import {
+    isConfiguredCustomScriptProvider,
+    isCustomScriptProviderId,
+    normalizeCustomScriptProviders,
+    type CustomScriptProvider,
+} from '../customScriptProvider';
 import {normalizeDictionaryWorkspace} from '../dictionaryWorkspace';
 import type {ModelThinkingMapping, ModelThinkingPreference} from '../modelThinking';
 import {
@@ -146,6 +152,30 @@ function withoutOrphanCustomProviderEntries<T>(
         }
     }
     return result;
+}
+
+function withoutOrphanScriptProviderEntries<T>(
+    mapping: Record<string, T>,
+    configuredIds: ReadonlySet<string>,
+): Record<string, T> {
+    const result: Record<string, T> = {};
+    for (const service of Object.keys(mapping)) {
+        if (!isCustomScriptProviderId(service) || configuredIds.has(service)) {
+            setOwnProperty(result, service, mapping[service]);
+        }
+    }
+    return result;
+}
+
+/** 规范化脚本翻译服务，并清除已被删除的脚本服务遗留的凭据与限流条目。 */
+export function normalizeCustomScriptProviderState(normalized: Config, source: Partial<Config>): void {
+    const providers = normalizeCustomScriptProviders(source.customScriptProviders);
+    const configuredIds = new Set(providers.map((provider) => provider.id));
+    normalized.customScriptProviders = providers;
+    normalized.token = withoutOrphanScriptProviderEntries(normalized.token, configuredIds);
+    normalized.apiKeys = withoutOrphanScriptProviderEntries(normalized.apiKeys, configuredIds);
+    normalized.serviceRequestLimits = withoutOrphanScriptProviderEntries(normalized.serviceRequestLimits, configuredIds);
+    normalized.modelRequestLimits = withoutOrphanScriptProviderEntries(normalized.modelRequestLimits, configuredIds);
 }
 
 export function normalizeCustomOpenAIProviderState(normalized: Config, source: Partial<Config>): void {
@@ -585,10 +615,14 @@ export function isSupportedTranslationService(
     value: unknown,
     customProviders: readonly CustomOpenAIProvider[],
     compositeProviders: readonly CompositeTranslationProvider[] = [],
+    scriptProviders: readonly CustomScriptProvider[] = [],
 ): value is string {
     if (typeof value !== 'string') return false;
     if (isCompositeTranslationProviderId(value)) {
         return isConfiguredCompositeTranslationProvider(compositeProviders, value);
+    }
+    if (isCustomScriptProviderId(value)) {
+        return isConfiguredCustomScriptProvider(scriptProviders, value);
     }
     if (isCustomOpenAIProviderId(value)) {
         return isConfiguredCustomOpenAIProvider(customProviders, value);

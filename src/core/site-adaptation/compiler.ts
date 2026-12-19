@@ -1,7 +1,7 @@
 /**
  * @file src/core/site-adaptation/compiler.ts
  * 文件职责：将网站适配 JSON 编译为既有候选引擎使用的适配器，并组合内置与用户规则。
- * 主要内容：编译精确元素禁译覆盖及其动态属性依赖，展开单层模板、预编译域名与路径索引、按规则惰性延迟编译声明式选择器，支持按当前 URL 仅编译匹配规则（composeSiteAdaptersForUrl）并缓存冻结规则包的编译结果，执行自定义整条覆盖；内置 Mastodon 发现应用外壳正文，man7 授予手册准备能力，BBC 保护纯署名图注，Facebook 核验帖子控件，X 保护 GIF 播放器标签；用户覆盖与停用会撤销内置能力。
+ * 主要内容：编译精确元素禁译覆盖及其动态属性依赖，展开单层模板、预编译域名与路径索引、按规则惰性延迟编译声明式选择器，支持按当前 URL 仅编译匹配规则（composeSiteAdaptersForUrl）并缓存冻结规则包的编译结果，执行自定义整条覆盖，并通过 ruleOverride.ts 在覆盖规则带 `+`/`-` 选择器前缀时改为在继承规则上差分打补丁；内置 Mastodon 发现应用外壳正文，man7 授予手册准备能力，BBC 保护纯署名图注，Facebook 核验帖子控件，X 保护 GIF 播放器标签；整条替换的用户覆盖与停用会撤销内置能力，差分补丁覆盖则保留内置专站能力。
  * 模块边界：仅匹配 URL 与声明内容边界，不注入脚本或样式，不监听页面生命周期。
  */
 
@@ -13,6 +13,13 @@ import {
     type PrebuiltHostnameSuffixTrie,
 } from './hostIndex';
 import {isLiteralLabel, isLiteralToken} from './literalLabel';
+import {
+    isBuiltinInheritingRule,
+    resolveRecipe,
+    resolveSiteRule,
+    resolveSiteRuleOverride,
+    type SiteRuleOverrideBase,
+} from './ruleOverride';
 import {withBbcCreditCaptionProtection} from './bbcCreditCaption';
 import {withXGifLabelProtection} from './xGifLabel';
 import {withXProtectedChrome} from './xProtectedChrome';
@@ -22,7 +29,9 @@ import {withFacebookPublicPostControlsProtection} from './facebookPublicPostCont
 import {createDeclarativeAdapter} from '@/src/core/translation/adapters/declarative';
 import {getComposedParent, hasContentEditableMarker, isHiddenTranslationElement} from '@/src/core/translation/dom';
 import type {AdapterContext, TranslationSiteAdapter} from '@/src/core/translation/types';
-import type {SiteAdaptationSettings, SiteContentRule, SiteRecipe, SiteRule, SiteRulePack} from './types';
+import type {SiteAdaptationSettings, SiteRecipe, SiteRule, SiteRulePack} from './types';
+
+export {resolveSiteRule, resolveSiteRuleOverride};
 
 /** 只提取 CSS 的属性依赖；无法准确读取的语法使用全属性观察，不猜测其含义。 */
 export function getSiteRuleObservedAttributes(recipe: SiteRecipe, attributeDependenciesOnly = false): string[] | null {
@@ -278,42 +287,6 @@ export function getSiteAdapterHasScopeAnchors(adapters: readonly TranslationSite
         for (const anchor of resolved) anchors.add(anchor);
     }
     return [...anchors];
-}
-
-function unique<T>(items: readonly T[], key: (item: T) => string): T[] {
-    const seen = new Set<string>();
-    return items.filter((item) => {
-        const identity = key(item);
-        if (seen.has(identity)) return false;
-        seen.add(identity);
-        return true;
-    });
-}
-
-function resolveRecipe(pack: SiteRulePack, rule: SiteRule): SiteRecipe {
-    const profile = rule.profile ? pack.profiles?.[rule.profile] : undefined;
-    // 专站选择器必须先于宽泛的 profile 规则。两者都匹配同一正文节点时，
-    // 由专站决定 atomic/splitOnBr，否则 profile 的 main p 会吞掉专站决策。
-    const content = unique([...(rule.content ?? []), ...(profile?.content ?? [])],
-        (item: SiteContentRule) => JSON.stringify([item.css, item.resolve ?? 'self', item.atomic ?? true, item.splitOnBr ?? false, item.key ?? '']));
-    const result: SiteRecipe = {mode: rule.mode ?? profile?.mode ?? 'augment', content};
-    for (const key of ['protect', 'exclude', 'watchIgnore', 'forceTranslate', 'omit', 'literalLabels', 'literalTokens'] as const) {
-        result[key] = [...new Set([...(profile?.[key] ?? []), ...(rule[key] ?? [])])];
-    }
-    return result;
-}
-
-/** 展开为可独立编辑的规则，不保留对原包模板的隐式依赖。 */
-export function resolveSiteRule(pack: SiteRulePack, rule: SiteRule): SiteRule {
-    const {profile: _profile, ...standalone} = rule;
-    const recipe = resolveRecipe(pack, rule);
-    const resolved: SiteRule = {...standalone, mode: recipe.mode};
-    // JSON 的可选列表应省略空值，展开后的规则也能通过相同解析边界。
-    for (const key of ['content', 'protect', 'exclude', 'watchIgnore', 'forceTranslate', 'omit', 'literalLabels', 'literalTokens'] as const) {
-        if (recipe[key]!.length) Object.assign(resolved, {[key]: recipe[key]});
-        else delete resolved[key];
-    }
-    return JSON.parse(JSON.stringify(resolved)) as SiteRule;
 }
 
 /** 仅 * 具有特殊含义；预拆分静态片段，避免每次匹配重复切分路径或构造正则。 */
@@ -627,7 +600,12 @@ function compileBuiltinRule(builtinPack: SiteRulePack, rule: SiteRule, cacheable
 
 function compileIndexedEntry(entry: IndexedSiteRuleEntry): TranslationSiteAdapter {
     if (entry.isBuiltin) return compileBuiltinRule(entry.pack, entry.rule, isCacheableRulePack(entry.pack));
-    return compileSiteRule(entry.pack, entry.rule);
+    return compileCustomRule(entry.pack, entry.rule);
+}
+
+function compileCustomRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter {
+    const adapter = compileSiteRule(pack, rule);
+    return isBuiltinInheritingRule(rule) ? decorateBuiltinAdapter(adapter) : adapter;
 }
 
 /** 构造按主机名后缀倒排的惰性编译索引；同名用户规则整条替换并自动撤销内置专站能力。 */
@@ -647,7 +625,11 @@ export function createComposedSiteRuleIndex(
         merged.set(rule.id, {rule, pack: builtinPack, isBuiltin: true});
     }
     for (const rule of settings.custom.rules) {
-        merged.set(rule.id, {rule, pack: settings.custom, isBuiltin: false});
+        merged.set(rule.id, {
+            rule: resolveSiteRuleOverride(settings.custom, rule, (id) => merged.get(id)),
+            pack: settings.custom,
+            isBuiltin: false,
+        });
     }
     const entries: IndexedSiteRuleEntry[] = [];
     let order = 0;
@@ -685,13 +667,17 @@ export function composeSiteAdaptersForUrl(
         ordered.set(id, {order: entry.index, adapter: compileBuiltinRule(builtinPack, entry.rule, cacheable)});
     }
     const customIndex = getSiteRuleHostIndex(settings.custom);
+    const findBuiltinBase = (id: string): SiteRuleOverrideBase | undefined => {
+        const rule = builtinPack.rules.find((candidate) => candidate.id === id);
+        return rule && {pack: builtinPack, rule, isBuiltin: true};
+    };
     for (const entry of matchIndexedRulesForUrl(customIndex, url)) {
         const id = entry.rule.id;
         if (disabled.has(id)) continue;
         const builtinOrder = builtinIndex.orderById.get(id);
         ordered.set(id, {
             order: builtinOrder ?? builtinPack.rules.length + entry.index,
-            adapter: compileSiteRule(settings.custom, entry.rule),
+            adapter: compileCustomRule(settings.custom, resolveSiteRuleOverride(settings.custom, entry.rule, findBuiltinBase)),
         });
     }
     return [...ordered.values()].sort((left, right) => left.order - right.order).map((item) => item.adapter);

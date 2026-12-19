@@ -15,6 +15,7 @@ import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {services} from '@/src/core/config/catalog';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 import {shouldOmitCustomOpenAISystemRole} from '@/src/core/config/customOpenAI';
+import {getCustomScriptProviderIdentity, isCustomScriptProviderId} from '@/src/core/config/customScriptProvider';
 import {resolveTranslationRequestModel} from '@/src/core/config/requestModel';
 import {getAliyunTranslationEndpoint} from '@/src/core/config/constants';
 import {getDeepLEndpoint} from '@/src/core/config/deepl';
@@ -113,6 +114,8 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
     function computeProviderEndpoint(current: TranslationProviderConfigSnapshot, service: string): string {
         // 这些路径固定使用匿名端点，残留代理不能分裂缓存或在途去重。
         if (service === 'freeTranslation' || service === 'myMemory' || service === 'bilibili' || service === services.chatgptPlan) return '';
+        // 脚本服务的端点或任一脚本变化都会改变译文来源，摘要进入缓存与在途去重身份。
+        if (isCustomScriptProviderId(service)) return getCustomScriptProviderIdentity(current.customScriptProviders, service);
         if (deps.serviceTypes.isAiSdk(service)) {
             try {
                 return deps.endpointResolver.resolveOpenAICompatibleEndpoint(service, current).endpoint;

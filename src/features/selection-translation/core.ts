@@ -78,3 +78,10 @@ export {
     type PopupPosition,
     type SelectionPopupPositionOptions,
 } from './domain/popupPosition';
+
+export {
+    collectOpenShadowRoots,
+    computeZoomScale,
+    scanTextAtPoint,
+    type PointTextScan,
+} from './domain/caretTextScanner';

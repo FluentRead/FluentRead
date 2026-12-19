@@ -108,7 +108,7 @@
           </div>
         </div>
 
-        <p v-if="!publicPlanBlocked && selectedService?.description && !credentialGuide && service !== 'freeTranslation' && !isCustomOpenAIProviderId(service)" class="service-description">{{ selectedService.description }}</p>
+        <p v-if="!publicPlanBlocked && selectedService?.description && !credentialGuide && service !== 'freeTranslation' && !isCustomOpenAIProviderId(service) && !isCustomScriptProviderId(service)" class="service-description">{{ selectedService.description }}</p>
 
         <details
           v-if="credentialGuide && !publicPlanBlocked"
@@ -190,6 +190,7 @@ import UiIcon from '@/src/ui/components/UiIcon.vue'
 import ServiceNatureBadge from './ServiceNatureBadge.vue'
 import { useUiI18n } from '@/src/ui/i18n'
 import { isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI'
+import { isCustomScriptProviderId } from '@/src/core/config/customScriptProvider'
 import { isCompositeTranslationProviderId } from '@/src/core/config/compositeTranslation'
 import {options as catalogOptions, services} from '@/src/core/config/catalog'
 import {chatGPTPlanDevelopmentEnabled} from '@/src/platform/chatgpt-plan/buildMode'
@@ -253,8 +254,8 @@ const modelActionTarget = ref<HTMLElement | null>(null)
 const configuredSet = computed(() => new Set(props.configuredServices))
 const favoriteSet = computed(() => new Set(props.favoriteServices))
 const disabledServiceSet = computed(() => new Set(props.disabledServices))
-const customServices = computed(() => props.services.filter((item) => isCustomOpenAIProviderId(item.value) || isCompositeTranslationProviderId(item.value)))
-const builtInServices = computed(() => props.services.filter((item) => !isCustomOpenAIProviderId(item.value) && !isCompositeTranslationProviderId(item.value)
+const customServices = computed(() => props.services.filter((item) => isCustomOpenAIProviderId(item.value) || isCustomScriptProviderId(item.value) || isCompositeTranslationProviderId(item.value)))
+const builtInServices = computed(() => props.services.filter((item) => !isCustomOpenAIProviderId(item.value) && !isCustomScriptProviderId(item.value) && !isCompositeTranslationProviderId(item.value)
   && (item.value !== services.chatgptPlan || chatGPTPlanDevelopmentEnabled)))
 const sections = computed(() => buildServiceSections(builtInServices.value))
 const catalogGroups = computed(() => [

@@ -19,6 +19,7 @@ import {
     urls,
 } from './constants';
 import {isCustomOpenAIProviderId} from './customOpenAI';
+import {getCustomScriptProvider, isCustomScriptProviderId} from './customScriptProvider';
 import {DEFAULT_DEEPLX_ENDPOINT, parseDeepLXEndpoints} from './deeplx';
 import {getDeepLEndpoint} from './deepl';
 import {normalizeAzureEndpoint} from './azure';
@@ -128,6 +129,10 @@ const FIXED_TRANSLATION_DESTINATIONS = new Set<string>([
 ]);
 
 function tokenCredentialDestination(config: Config, service: string, customEndpoint: (service: string) => string): string {
+    // 脚本服务的 Key 只随该服务的公网 HTTPS 端点发送；端点变化时旧 Key 必须解绑。
+    if (isCustomScriptProviderId(service)) {
+        return `urls:${canonicalFetchEndpoint(getCustomScriptProvider(config.customScriptProviders, service)?.endpoint ?? '')}`;
+    }
     if (isCustomOpenAIProviderId(service)) {
         const proxy = config.proxy[service]?.trim();
         if (proxy) return urlDestination(service, proxy);

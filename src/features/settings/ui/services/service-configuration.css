@@ -154,3 +154,9 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--brand); o
 .configuration-group-heading h5 { font-size: 13px; font-weight: 650; }
 .provider-account-fields { min-width: 0; }
 @container (max-width: 520px) { .provider-account-fields { grid-template-columns: 1fr; gap: 8px; } }
+.script-provider-editor { display: grid; gap: 0; min-width: 0; }
+.script-provider-save-bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 0 4px; border-top: 1px solid var(--fr-color-line); }
+.script-saved-status { color: var(--fr-color-muted); font-size: var(--fr-text-sm); }
+.script-save-button { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 6px 14px; border: 1px solid var(--fr-color-brand); border-radius: var(--fr-radius-md); background: var(--fr-color-brand); color: var(--fr-on-brand); font: inherit; font-size: var(--fr-text-sm); font-weight: 600; cursor: pointer; transition: background-color var(--fr-duration-fast) var(--fr-ease-out), border-color var(--fr-duration-fast) var(--fr-ease-out); }
+.script-save-button:hover:not(:disabled) { background: var(--fr-color-brand-strong); border-color: var(--fr-color-brand-strong); }
+.script-save-button:disabled { opacity: 0.5; cursor: default; }

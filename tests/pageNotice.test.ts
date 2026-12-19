@@ -937,12 +937,41 @@ describe('page error notice', () => {
                 onSwitchTargetLanguage: onSwitch,
                 onOpenSettings,
             })).toBe(true);
-            // en-US 界面且目标语言已是 en -> 不提供切换回 en，改用 onOpenSettings
+            // en-US 界面且目标语言已是 en -> 统一解析器不会切回 en，而是给出简体中文作为备选目标
             const hoverNotice = notices().find(node => node.querySelector('.notice-detail')!.textContent!.includes('English'))!;
             expect(hoverNotice.querySelector('.notice-detail')!.textContent).toContain('English');
-            const settingsBtn = hoverNotice.querySelector<HTMLButtonElement>('.notice-action')!;
-            expect(settingsBtn.textContent).toBe('Switch language');
-            settingsBtn.click();
+            const hoverSwitchBtn = hoverNotice.querySelector<HTMLButtonElement>('.notice-action')!;
+            expect(hoverSwitchBtn.textContent).toContain('Simplified Chinese');
+            hoverSwitchBtn.click();
+            expect(onSwitch).toHaveBeenLastCalledWith('zh-Hans');
+            expect(onOpenSettings).not.toHaveBeenCalled();
+
+            // 配置的第二目标语言优先于界面推荐目标语言
+            (config as unknown as {secondTargetLanguage?: string}).secondTargetLanguage = 'ja';
+            expect(notifySameLanguageSkipped({
+                scene: 'hover',
+                reason: 'same-target',
+                targetLanguage: 'en',
+                uiLanguage: 'en-US',
+                bypassCooldown: true,
+                onSwitchTargetLanguage: onSwitch,
+            })).toBe(true);
+            const secondTargetNotice = notices().find(node => node.querySelector('.notice-action')?.textContent?.includes('Japanese'))!;
+            secondTargetNotice.querySelector<HTMLButtonElement>('.notice-action')!.click();
+            expect(onSwitch).toHaveBeenLastCalledWith('ja');
+            delete (config as unknown as {secondTargetLanguage?: string}).secondTargetLanguage;
+
+            // 未注入切换回调时回退到设置入口
+            expect(notifySameLanguageSkipped({
+                scene: 'hover',
+                reason: 'same-target',
+                targetLanguage: 'en',
+                uiLanguage: 'en-US',
+                bypassCooldown: true,
+                onOpenSettings,
+            })).toBe(true);
+            const settingsNotice = notices().find(node => node.querySelector('.notice-action')?.textContent === 'Switch language')!;
+            settingsNotice.querySelector<HTMLButtonElement>('.notice-action')!.click();
             expect(onOpenSettings).toHaveBeenCalledTimes(1);
 
             // 4. image 场景 + excluded-language（hover 与 full-page/image）+ 无回调时无按钮 + cooldownMs: 0 + bypassCooldown

@@ -7,6 +7,7 @@
  */
 
 import {isCustomOpenAIProviderId} from '../customOpenAI';
+import {isCustomScriptProviderId} from '../customScriptProvider';
 import {isDoubaoSeedTranslationModel} from '../doubaoSeedTranslation';
 import {
     cloudCredentialLabels,
@@ -181,7 +182,8 @@ export const servicesType = {
         services.grok,
         ...referenceAiPlatformServices,
     ]),
-    isMachine: (service: string) => servicesType.machine.has(service),
+    // 脚本服务是用户自建的非 AI 机器翻译，按机器翻译参与术语保护与视觉能力判定。
+    isMachine: (service: string) => servicesType.machine.has(service) || isCustomScriptProviderId(service),
     isCloudVendor: (service: string) => servicesType.cloudVendor.has(service),
     isUseSecret: (service: string) => servicesType.useSecret.has(service),
     isUseRegion: (service: string) => servicesType.useRegion.has(service),
@@ -193,12 +195,14 @@ export const servicesType = {
         && service !== services.huanYuanTranslation
         && !(service === services.tongyi && model.startsWith('qwen-mt'))
         && !(service === services.doubao && isDoubaoSeedTranslationModel(model)),
-    isUseToken: (service: string) => servicesType.useToken.has(service) || isCustomOpenAIProviderId(service),
+    // 脚本服务的 API Key 可选，只传给用户脚本；是否必填由 isApiKeyRequired 单独判定。
+    isUseToken: (service: string) => servicesType.useToken.has(service) || isCustomOpenAIProviderId(service) || isCustomScriptProviderId(service),
     isUseProxy: (service: string) => servicesType.useProxy.has(service) || isCustomOpenAIProviderId(service),
     isUseModel: (service: string) => servicesType.useModel.has(service) || isCustomOpenAIProviderId(service),
     // 套餐预览协议只接受明确支持的字段；其他 AI 服务保留附加顶层字段。
     isUseCustomBody: (service: string) => service !== services.chatgptPlan && servicesType.isAI(service),
     isCustom: (service: string) => isCustomOpenAIProviderId(service),
+    isCustomScript: (service: string) => isCustomScriptProviderId(service),
     isNewApi: (service: string) => service === services.newapi,
     isYoudao: (service: string) => service === services.youdao,
     isTencent: (service: string) => service === services.tencent || service === services.huanYuanTranslation,

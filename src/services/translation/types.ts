@@ -7,6 +7,7 @@
  */
 
 import type {CustomOpenAIProvider} from '@/src/core/config/customOpenAI';
+import type {CustomScriptProvider} from '@/src/core/config/customScriptProvider';
 import type {CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import type {DeepLApiPlan} from '@/src/core/config/deepl';
 import type {ModelThinkingMapping, ModelThinkingPreference} from '@/src/core/config/modelThinking';
@@ -310,6 +311,7 @@ export interface TranslationConfigSnapshot {
     modelThinking?: ModelThinkingMapping;
     smartRouting?: SmartRoutingPreferences;
     customOpenAIProviders?: CustomOpenAIProvider[];
+    customScriptProviders?: CustomScriptProvider[];
     compositeTranslationProviders?: CompositeTranslationProvider[];
     proxy: Record<string, string>;
     custom: string;

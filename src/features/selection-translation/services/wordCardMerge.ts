@@ -40,6 +40,8 @@ export interface WordCardData {
     meanings: WordMeaning[];
     origin?: string;
     inflections?: string;
+    /** 本地词典经词形还原命中时，从查询词形到词头的变形名称（如 ['past']）。 */
+    inflectionTrace?: string[];
     sources: WordDictionarySource[];
 }
 
@@ -321,6 +323,7 @@ export function mergeWordCardData(base: WordCardData | null, addition: WordCardD
     card.word = card.word || addition.word;
     card.normalizedWord = addition.normalizedWord || card.normalizedWord;
     if (!card.origin && addition.origin) card.origin = addition.origin;
+    if (!card.inflectionTrace && addition.inflectionTrace) card.inflectionTrace = [...addition.inflectionTrace];
     if (addition.inflections) card.inflections = mergeInflections(card.inflections, addition.inflections);
     addPronunciations(card, addition.phonetics);
     for (const meaning of addition.meanings) addMeaning(card, meaning.partOfSpeech, meaning.definitions);

@@ -8,6 +8,7 @@
  */
 import { resolveConfiguredModel, services } from '@/src/core/config/catalog'
 import { isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI'
+import { isCustomScriptProviderId } from '@/src/core/config/customScriptProvider'
 import { isCompositeTranslationProviderId } from '@/src/core/config/compositeTranslation'
 
 export interface ServiceWebsite {
@@ -219,7 +220,7 @@ export function getServiceWebsite(
         : serviceWebsites.chromeTranslator
     return {url, kind: 'documentation'}
   }
-  if (isCustomOpenAIProviderId(service) || service === services.custom || service === services.newapi) {
+  if (isCustomOpenAIProviderId(service) || isCustomScriptProviderId(service) || service === services.custom || service === services.newapi) {
     try {
       const endpoint = new URL(context.endpoint || '')
       if (endpoint.protocol === 'https:' || endpoint.protocol === 'http:') {

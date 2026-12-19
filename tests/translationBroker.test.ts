@@ -86,6 +86,7 @@ const mocks = vi.hoisted(() => {
         localTranslation: service,
         brokenAiSdk: service,
         custom: service,
+        'custom-script': service,
         deeplx: service,
         deepL: service,
         gemini: service,
@@ -2405,6 +2406,28 @@ describe('translation broker', () => {
             endpoint: 'https://custom:1.endpoint.test',
             transportProfile: 'ai-sdk-profile',
         });
+    });
+
+    it('动态 custom-script:* 服务回退到共享脚本适配器，并以端点与脚本摘要隔离缓存', async () => {
+        const scriptProvider = {
+            id: 'custom-script:1', name: '脚本', endpoint: 'https://api.example.com/translate',
+            buildRequestScript: 'return {url: input.endpoint};', parseResponseScript: 'return input.json.text;', timeoutMs: 15_000,
+        };
+        mocks.machineServices.add('custom-script:1');
+        mocks.config.service = 'custom-script:1';
+        installBroker(undefined, Promise.resolve(), true, undefined, {...mocks.config, customScriptProviders: [scriptProvider]});
+
+        await expect(translateWithCache({origin: 'Dynamic script'})).resolves.toBe('默认译文');
+        expect(mocks.service).toHaveBeenCalledOnce();
+        const identity = translationCacheIdentities().at(-1)!;
+        expect(identity).toMatchObject({service: 'custom-script:1'});
+        expect(identity.endpoint).toMatch(/^script:https:\/\/api\.example\.com\/translate#[0-9a-f]{16}$/u);
+
+        installBroker(undefined, Promise.resolve(), true, undefined, {
+            ...mocks.config, customScriptProviders: [{...scriptProvider, parseResponseScript: 'return input.body;'}],
+        });
+        await translateWithCache({origin: 'Dynamic script'});
+        expect(translationCacheIdentities().at(-1)!.endpoint).not.toBe(identity.endpoint);
     });
 
     it('passes modelOverride through credential checks, cache identity, and provider calls', async () => {

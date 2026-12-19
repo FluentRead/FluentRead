@@ -10,6 +10,7 @@ import { config } from '@/src/services/config/store';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import type { ShadowRootContentScriptUi } from 'wxt/utils/content-script-ui/shadow-root';
 import {createVueShadowUi, type VueShadowMount} from '@/src/platform/shadow-ui';
+import {createFullscreenHostController, type FullscreenHostController} from './fullscreenHost';
 import {createModalDialogHostController} from './modalDialogHost';
 
 let loadedSelectionTranslator: Component | null = null;
@@ -19,6 +20,7 @@ let mountingPromise: Promise<any> | null = null;
 let mountRequestId = 0;
 let contentScriptContext: ContentScriptContext | null = null;
 let modalDialogHost: ReturnType<typeof createModalDialogHostController> | null = null;
+let fullscreenHost: FullscreenHostController | null = null;
 let selectionHostRecovery: {selectionChanged(range: Range | null): void; dispose(): void} | null = null;
 
 /** 使用已经由可信页面交互命中的范围，保留浏览器当前选区。 */
@@ -53,7 +55,7 @@ function watchSelectionHost(host: HTMLElement, requestId: number, context: Conte
       selectionTranslatorInstance?.revalidateSource?.();
       // 原生 dialog 的迁移仍交给已有控制器；一般页面仅重新连接既有 host，不重建 Vue 或请求。
       modalDialogHost?.placeForRange(range);
-      if (!host.isConnected) parent.appendChild(host);
+      if (!host.isConnected && !fullscreenHost?.sync()) parent.appendChild(host);
     }
     const ancestors: Node[] = [];
     for (let node: Node | null = host.parentNode; node; node = node.parentNode) ancestors.push(node);
@@ -116,7 +118,8 @@ export function mountSelectionTranslator(ctx?: ContentScriptContext) {
       props: {
         onSelectionRangeChange: (range: Range | null) => {
           if (requestId !== mountRequestId) return;
-          modalDialogHost?.placeForRange(range);
+          const placedInDialog = modalDialogHost?.placeForRange(range) === true;
+          if (!placedInDialog) fullscreenHost?.sync();
           selectionHostRecovery?.selectionChanged(range);
         },
         onFocusedCardDismiss: () => {
@@ -137,6 +140,7 @@ export function mountSelectionTranslator(ctx?: ContentScriptContext) {
     modalDialogHost = ui.shadowHost?.style
       ? createModalDialogHostController(ui.shadowHost)
       : null;
+    fullscreenHost = ui.shadowHost ? createFullscreenHostController(ui.shadowHost) : null;
     selectionTranslatorUi = ui;
     selectionTranslatorInstance = ui.mounted?.instance ?? null;
     selectionHostRecovery = watchSelectionHost(ui.shadowHost, requestId, contentScriptContext!);
@@ -157,6 +161,8 @@ export function unmountSelectionTranslator() {
   mountingPromise = null;
   selectionHostRecovery?.dispose();
   selectionHostRecovery = null;
+  fullscreenHost?.dispose();
+  fullscreenHost = null;
   modalDialogHost?.dispose();
   modalDialogHost = null;
   selectionTranslatorUi?.remove();

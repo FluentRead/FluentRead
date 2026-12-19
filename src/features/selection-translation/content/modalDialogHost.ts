@@ -5,6 +5,8 @@
  * 模块边界：本文件管理 selection host 的 DOM 所有权、定位和定向焦点归还，不创建 Vue 实例、不读取配置、不调用翻译服务。
  */
 
+import {isDocumentFullscreen} from './fullscreenHost';
+
 const MAX_OVERLAY_Z_INDEX = '2147483647';
 const CALIBRATION_TOLERANCE = 1;
 const CALIBRATION_PASSES = 2;
@@ -256,7 +258,7 @@ export function createModalDialogHostController(host: HTMLElement): ModalDialogH
         if (active !== ownerDocument.body && active !== ownerDocument.documentElement && !ownsFocus(active)) return;
         const target = isAvailableFocusTarget(previousTarget, dialog) ? previousTarget
             : isAvailableFocusTarget(dialog, dialog) ? dialog : null;
-        if (!target) return;
+        if (!target || isDocumentFullscreen(ownerDocument)) return;
         try {
             target.focus({preventScroll: true});
         } catch {

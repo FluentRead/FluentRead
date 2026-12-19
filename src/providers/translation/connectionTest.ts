@@ -17,6 +17,7 @@ import {createCompositeTranslationRoutingState} from '@/src/services/translation
 import {formatServiceError} from '@/src/services/translation/serviceErrors';
 import {createTranslationAbortError} from '@/src/services/translation/errors';
 import {isCustomOpenAIProviderId, LEGACY_CUSTOM_OPENAI_PROVIDER_ID} from '@/src/core/config/customOpenAI';
+import {getCustomScriptRegistryKey} from '@/src/core/config/customScriptProvider';
 import {attachTranslationModelUsageObserver, attachTranslationProviderConfig, attachTranslationRequestScheduler} from '@/src/services/translation/requestSnapshot';
 import type {TranslationRequestScheduler} from '@/src/services/translation/requestScheduler';
 import type {
@@ -71,12 +72,14 @@ export async function runTranslationServiceConnectionTest(
     if (freeProviderId !== undefined && (service !== services.freeTranslation || !isFreeTranslationProviderId(freeProviderId))) {
         throw new Error('无效的免费翻译服务');
     }
+    const scriptKey = getCustomScriptRegistryKey(service);
     const adapter = typeof freeProviderId === 'string'
         ? (message: Parameters<typeof translateFreeTranslationProvider>[1]) => translateFreeTranslationProvider(freeProviderId, message)
         : translationProviderRegistry[service]
         || (isCustomOpenAIProviderId(service)
             ? translationProviderRegistry[LEGACY_CUSTOM_OPENAI_PROVIDER_ID]
-            : undefined);
+            : undefined)
+        || (scriptKey ? translationProviderRegistry[scriptKey] : undefined);
     if (!adapter) {
         throw new Error(`未找到翻译服务适配器: ${service}`);
     }

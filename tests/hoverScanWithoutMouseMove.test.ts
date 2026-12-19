@@ -1,0 +1,183 @@
+import {describe, expect, it, vi} from 'vitest';
+import {
+    mountHoverTranslationContentFeature,
+    type HoverTranslationContentDependencies,
+} from '@/src/features/hover-translation/content';
+
+type Listener = (event: any) => unknown;
+
+class FakeTarget {
+    listeners = new Map<string, Listener[]>();
+    hidden = false;
+    activeElement: any = null;
+    location = {href: 'https://example.test/article'};
+    selection: {isCollapsed: boolean; rangeCount: number; toString: () => string} | null = null;
+
+    addEventListener(type: string, listener: Listener, options?: AddEventListenerOptions): void {
+        const list = this.listeners.get(type) ?? [];
+        list.push(listener);
+        this.listeners.set(type, list);
+        options?.signal?.addEventListener('abort', () => {
+            this.listeners.set(type, (this.listeners.get(type) ?? []).filter(fn => fn !== listener));
+        }, {once: true});
+    }
+
+    emit(type: string, event: Record<string, unknown> = {}): void {
+        for (const listener of [...(this.listeners.get(type) ?? [])]) {
+            listener(event);
+        }
+    }
+
+    getSelection() {
+        return this.selection;
+    }
+
+    requestAnimationFrame() { return 1; }
+    cancelAnimationFrame() {}
+}
+
+function trusted(extra: Record<string, unknown> = {}) {
+    return {
+        isTrusted: true,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        ...extra,
+    };
+}
+
+function setup(overrides: Partial<HoverTranslationContentDependencies> = {}) {
+    const documentTarget = new FakeTarget();
+    const windowTarget = new FakeTarget();
+    const controller = new AbortController();
+    const deps: HoverTranslationContentDependencies = {
+        config: {on: true, hotkey: 'Control', customHotkey: '', mouseHoverTranslationDelay: 0},
+        constants: {
+            TwoFinger: 'TwoFinger',
+            ThreeFinger: 'ThreeFinger',
+            FourFinger: 'FourFinger',
+            DoubleClick: 'DoubleClick',
+            LongPress: 'LongPress',
+            MiddleClick: 'MiddleClick',
+            DoubleClickScreen: 'DoubleClickScreen',
+            TripleClickScreen: 'TripleClickScreen',
+        },
+        document: documentTarget as unknown as Document,
+        window: windowTarget as unknown as Window,
+        navigator: {platform: 'MacIntel'} as Navigator,
+        isSiteDisabled: () => false,
+        getCenterPoint: () => null,
+        handleTranslation: vi.fn(),
+        cancelPendingHoverTranslation: vi.fn(),
+        noteBilingualHostGesture: vi.fn(),
+        hasActiveSelectionTranslationCandidate: () => false,
+        getConfiguredSelectionHotkey: () => 'none',
+        getCustomSelectionHotkey: () => '',
+        matchesSelectionTranslatorShortcut: () => false,
+        shouldReserveSelectionShortcut: () => false,
+        ...overrides,
+    };
+    mountHoverTranslationContentFeature(deps, controller.signal);
+    return {deps, documentTarget, windowTarget, controller};
+}
+
+describe('hover-translation scan-without-mousemove & non-intrusive selection guard', () => {
+    it('缓存 pointermove（mouse/pen）坐标与目标，按下纯修饰键无需 mousemove 立即触发查词且 keyup 不重复触发', () => {
+        const onHoverModifierLookup = vi.fn();
+        const target = {tagName: 'P', isContentEditable: false};
+        const {deps, documentTarget, windowTarget, controller} = setup({
+            config: {on: true, hotkey: 'Control', scanWithoutMouseMove: true},
+            onHoverModifierLookup,
+        });
+
+        // 非可信或触摸 pointermove 忽略
+        documentTarget.emit('pointermove', trusted({isTrusted: false, pointerType: 'mouse', clientX: 1, clientY: 2, target}));
+        documentTarget.emit('pointermove', trusted({pointerType: 'touch', clientX: 3, clientY: 4, target}));
+        windowTarget.emit('keydown', trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        expect(onHoverModifierLookup).not.toHaveBeenCalled();
+        windowTarget.emit('keyup', trusted({key: 'Control', code: 'ControlLeft'}));
+
+        // 合法 mouse pointermove 缓存坐标和目标，随后仅按 Control 立即触发
+        documentTarget.emit('pointermove', trusted({pointerType: 'mouse', clientX: 120, clientY: 240, target}));
+        windowTarget.emit('keydown', trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        expect(onHoverModifierLookup).toHaveBeenCalledWith(120, 240, target);
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(1);
+        expect(deps.handleTranslation).toHaveBeenCalledWith(120, 240, {inputSource: 'mouse-shortcut'});
+
+        // 松开 Control 不重复触发第二次
+        windowTarget.emit('keyup', trusted({key: 'Control', code: 'ControlLeft'}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(1);
+
+        // pen 指针同样支持
+        documentTarget.emit('pointermove', trusted({pointerType: 'pen', clientX: 50, clientY: 60, target}));
+        windowTarget.emit('keydown', trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        expect(onHoverModifierLookup).toHaveBeenLastCalledWith(50, 60, target);
+        controller.abort();
+    });
+
+    it('在可编辑元素（INPUT/TEXTAREA/contentEditable）或存在手动非折叠选区时不抢占触发', () => {
+        const onHoverModifierLookup = vi.fn();
+        const paragraph = {tagName: 'P', isContentEditable: false};
+        const editableChild = {tagName: 'SPAN', isContentEditable: false, parentElement: {tagName: 'DIV', isContentEditable: true}};
+        const inputEl = {tagName: 'INPUT', isContentEditable: false};
+        const {documentTarget, windowTarget, controller} = setup({
+            config: {on: true, hotkey: 'Alt', scanWithoutMouseMove: true},
+            onHoverModifierLookup,
+        });
+
+        // 1. 缓存目标在 contentEditable 内
+        documentTarget.emit('pointermove', trusted({pointerType: 'mouse', clientX: 20, clientY: 30, target: editableChild}));
+        windowTarget.emit('keydown', trusted({key: 'Alt', code: 'AltLeft', altKey: true}));
+        windowTarget.emit('keyup', trusted({key: 'Alt', code: 'AltLeft'}));
+        expect(onHoverModifierLookup).not.toHaveBeenCalled();
+
+        // 2. activeElement 为 INPUT
+        documentTarget.emit('pointermove', trusted({pointerType: 'mouse', clientX: 20, clientY: 30, target: paragraph}));
+        documentTarget.activeElement = inputEl;
+        windowTarget.emit('keydown', trusted({key: 'Alt', code: 'AltLeft', altKey: true}));
+        windowTarget.emit('keyup', trusted({key: 'Alt', code: 'AltLeft'}));
+        expect(onHoverModifierLookup).not.toHaveBeenCalled();
+        documentTarget.activeElement = null;
+
+        // 3. 存在非折叠文本选区（window.getSelection）
+        windowTarget.selection = {isCollapsed: false, rangeCount: 1, toString: () => 'selected text'};
+        windowTarget.emit('keydown', trusted({key: 'Alt', code: 'AltLeft', altKey: true}));
+        windowTarget.emit('keyup', trusted({key: 'Alt', code: 'AltLeft'}));
+        expect(onHoverModifierLookup).not.toHaveBeenCalled();
+
+        // 4. 仅存在空白选区或折叠选区时正常放行（测试 document.getSelection 回退）
+        (windowTarget as any).getSelection = undefined;
+        documentTarget.selection = {isCollapsed: false, rangeCount: 1, toString: () => '   '};
+        windowTarget.emit('keydown', trusted({key: 'Alt', code: 'AltLeft', altKey: true}));
+        expect(onHoverModifierLookup).toHaveBeenCalledWith(20, 30, paragraph);
+        controller.abort();
+    });
+
+    it('blur、visibilitychange(hidden) 与 dispose 清理指针目标和监听', () => {
+        const onHoverModifierLookup = vi.fn();
+        const target = {tagName: 'P', isContentEditable: false};
+        const {documentTarget, windowTarget, controller} = setup({
+            config: {on: true, hotkey: 'Control'},
+            onHoverModifierLookup,
+        });
+
+        documentTarget.emit('pointermove', trusted({pointerType: 'mouse', clientX: 80, clientY: 90, target}));
+        windowTarget.emit('blur', trusted());
+        windowTarget.emit('keydown', trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        expect(onHoverModifierLookup).toHaveBeenCalledWith(80, 90, null);
+        windowTarget.emit('keyup', trusted({key: 'Control', code: 'ControlLeft'}));
+
+        documentTarget.emit('pointermove', trusted({pointerType: 'mouse', clientX: 81, clientY: 91, target}));
+        documentTarget.hidden = true;
+        documentTarget.emit('visibilitychange');
+        documentTarget.hidden = false;
+        windowTarget.emit('keydown', trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        expect(onHoverModifierLookup).toHaveBeenLastCalledWith(81, 91, null);
+        windowTarget.emit('keyup', trusted({key: 'Control', code: 'ControlLeft'}));
+
+        controller.abort();
+        onHoverModifierLookup.mockClear();
+        documentTarget.emit('pointermove', trusted({pointerType: 'mouse', clientX: 99, clientY: 99, target}));
+        windowTarget.emit('keydown', trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        expect(onHoverModifierLookup).not.toHaveBeenCalled();
+    });
+});

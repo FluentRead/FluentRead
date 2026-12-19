@@ -54,6 +54,7 @@ import {
     normalizeCloudRegionMapping,
     normalizeCustomModelMapping,
     normalizeCustomOpenAIProviderState,
+    normalizeCustomScriptProviderState,
     normalizeModelThinkingState,
     normalizeSavedCustomModelState,
     upgradeLegacyDefaultUserRoles,
@@ -166,6 +167,7 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
     normalized.deeplApiPlan = normalizeDeepLApiPlan(source.deeplApiPlan);
     if (typeof normalized.newApiUrl !== 'string') normalized.newApiUrl = DEFAULT_NEW_API_URL;
     normalizeCustomOpenAIProviderState(normalized, source);
+    normalizeCustomScriptProviderState(normalized, source);
     normalized.compositeTranslationProviders = normalizeCompositeTranslationProviders(
         source.compositeTranslationProviders,
         normalized.customOpenAIProviders,
@@ -176,6 +178,7 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
                 service,
                 normalized.customOpenAIProviders,
                 normalized.compositeTranslationProviders,
+                normalized.customScriptProviders,
             )))].slice(0, 100)
         : [];
     normalized.writing = normalizeWritingPreferences(source.writing, normalized.customOpenAIProviders);
@@ -185,10 +188,11 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
             service,
             normalized.customOpenAIProviders,
             normalized.compositeTranslationProviders,
+            normalized.customScriptProviders,
         ),
     });
 
-    if (!isSupportedTranslationService(normalized.service, normalized.customOpenAIProviders, normalized.compositeTranslationProviders)) {
+    if (!isSupportedTranslationService(normalized.service, normalized.customOpenAIProviders, normalized.compositeTranslationProviders, normalized.customScriptProviders)) {
         normalized.service = defaultOption.service;
     }
     const disabledServices = new Set(normalized.disabledTranslationServices);
@@ -200,18 +204,18 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
         else normalized.disabledTranslationServices = normalized.disabledTranslationServices.filter(service => service !== normalized.service);
     }
 
-    if (!isSupportedTranslationService(normalized.documentService, normalized.customOpenAIProviders, normalized.compositeTranslationProviders)) {
+    if (!isSupportedTranslationService(normalized.documentService, normalized.customOpenAIProviders, normalized.compositeTranslationProviders, normalized.customScriptProviders)) {
         normalized.documentService = '';
     }
 
     for (const field of ['hoverTranslationService', 'selectionTranslationService', 'imageTranslationService'] as const) {
-        normalized[field] = isSupportedTranslationService(source[field], normalized.customOpenAIProviders, normalized.compositeTranslationProviders)
+        normalized[field] = isSupportedTranslationService(source[field], normalized.customOpenAIProviders, normalized.compositeTranslationProviders, normalized.customScriptProviders)
             ? source[field]
             : '';
     }
 
     normalized.areaTranslationMode = source.areaTranslationMode === 'ai' ? 'ai' : 'standard';
-    normalized.areaTranslationService = isSupportedTranslationService(source.areaTranslationService, normalized.customOpenAIProviders, normalized.compositeTranslationProviders)
+    normalized.areaTranslationService = isSupportedTranslationService(source.areaTranslationService, normalized.customOpenAIProviders, normalized.compositeTranslationProviders, normalized.customScriptProviders)
         ? source.areaTranslationService
         : '';
     normalized.areaRecognitionMode = source.areaRecognitionMode === 'ocr' ? 'ocr' : 'prefer-vision';
@@ -221,6 +225,7 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
         service,
         normalized.customOpenAIProviders,
         normalized.compositeTranslationProviders,
+        normalized.customScriptProviders,
     );
     normalized.featureModels = normalizeFeatureModels(source.featureModels, isSupported);
     normalized.discoveredModels = normalizeDiscoveredModels(source.discoveredModels, isSupported);

@@ -204,4 +204,89 @@ describe('useServiceCatalogActions 边界与完整分支', () => {
         ctx.configurationService.value = services.chatgptPlan;
         expect(typeof ctx.actions.configurationCompute.value.showAI).toBe('boolean');
     });
+
+    it('支持脚本服务的创建、更新、删除、凭据清理与上下文守卫', () => {
+        const ctx = setupActions();
+        const baseDraft = {
+            name: 'My Script',
+            endpoint: 'https://api.example.com/translate',
+            apiKey: 'sk-script-key',
+            buildRequestScript: 'return {url: input.endpoint};',
+            parseResponseScript: 'return input.texts;',
+            timeoutMs: 15_000,
+        };
+
+        // 停用、非服务分区或已释放时 createScriptProvider 短路
+        ctx.viewActive.value = false;
+        ctx.actions.createScriptProvider(baseDraft);
+        expect(ctx.config.value.customScriptProviders).toHaveLength(0);
+        ctx.viewActive.value = true;
+        ctx.setSection('settings-general');
+        ctx.actions.createScriptProvider(baseDraft);
+        expect(ctx.config.value.customScriptProviders).toHaveLength(0);
+        ctx.setSection('settings-services');
+        ctx.setDisposed(true);
+        ctx.actions.createScriptProvider(baseDraft);
+        expect(ctx.config.value.customScriptProviders).toHaveLength(0);
+        ctx.setDisposed(false);
+
+        // 正常创建带 API Key 的脚本服务
+        ctx.actions.createScriptProvider(baseDraft);
+        const firstId = ctx.configurationService.value!;
+        expect(ctx.config.value.customScriptProviders).toHaveLength(1);
+        expect(ctx.config.value.token[firstId]).toBe('sk-script-key');
+        expect(ctx.actions.selectedScriptProvider.value?.id).toBe(firstId);
+        expect(ctx.actions.configurationCompute.value.showCustomScript).toBe(true);
+        expect(ctx.actions.configurationCompute.value.showToken).toBe(true);
+        expect(ctx.actions.configurationCompute.value.showAI).toBe(false);
+        expect(ctx.actions.configurationCompute.value.showModel).toBe(false);
+        expect(ctx.actions.configurationCompute.value.showProxy).toBe(false);
+        expect(ctx.actions.configurationCompute.value.showCustomBody).toBe(false);
+
+        // 更新脚本服务
+        ctx.actions.updateSelectedScriptProvider({name: 'Updated Script', timeoutMs: 20_000});
+        expect(ctx.actions.selectedScriptProvider.value?.name).toBe('Updated Script');
+        expect(ctx.actions.selectedScriptProvider.value?.timeoutMs).toBe(20_000);
+
+        // 创建无 API Key 的第二个脚本服务
+        ctx.actions.createScriptProvider({...baseDraft, name: 'No Key Script', apiKey: ''});
+        const secondId = ctx.configurationService.value!;
+        expect(ctx.config.value.token[secondId]).toBeUndefined();
+
+        // 选中非脚本服务时 update / delete 均安全短路
+        ctx.configurationService.value = services.google;
+        expect(ctx.actions.configurationCompute.value.showCustomScript).toBe(false);
+        ctx.actions.updateSelectedScriptProvider({name: 'Ignored'});
+        ctx.actions.deleteSelectedScriptProvider();
+        expect(ctx.config.value.customScriptProviders).toHaveLength(2);
+
+        // 删除正在作为默认/文档/视频/翻译中心使用的脚本服务，清理所有引用与凭据
+        ctx.config.value.service = firstId;
+        ctx.config.value.documentService = firstId;
+        ctx.config.value.videoService = firstId;
+        ctx.config.value.translationCenterServices = [firstId, services.google];
+        ctx.config.value.apiKeys[firstId] = ['sk-script-key'];
+        ctx.config.value.apiKeyRotationEnabled[firstId] = true;
+        ctx.configurationService.value = firstId;
+        ctx.actions.deleteSelectedScriptProvider();
+        expect(ctx.config.value.customScriptProviders.some(p => p.id === firstId)).toBe(false);
+        expect(ctx.config.value.token[firstId]).toBeUndefined();
+        expect(ctx.config.value.apiKeys[firstId]).toBeUndefined();
+        expect(ctx.config.value.apiKeyRotationEnabled[firstId]).toBeUndefined();
+        expect(ctx.config.value.service).not.toBe(firstId);
+        expect(ctx.config.value.documentService).toBe('');
+        expect(ctx.config.value.videoService).toBe('');
+        expect(ctx.config.value.translationCenterServices).toEqual([services.google]);
+
+        // 删除非默认脚本服务保留其余服务引用
+        ctx.config.value.service = services.google;
+        ctx.config.value.documentService = services.microsoft;
+        ctx.config.value.videoService = services.openai;
+        ctx.configurationService.value = secondId;
+        ctx.actions.deleteSelectedScriptProvider();
+        expect(ctx.config.value.customScriptProviders).toHaveLength(0);
+        expect(ctx.config.value.service).toBe(services.google);
+        expect(ctx.config.value.documentService).toBe(services.microsoft);
+        expect(ctx.config.value.videoService).toBe(services.openai);
+    });
 });

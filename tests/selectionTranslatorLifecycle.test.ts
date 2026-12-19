@@ -2537,6 +2537,7 @@ describe('Safari consumed selection and actual runtime host recovery', () => {
             '@/src/features/selection-translation/ui/SelectionTranslator.vue': {__esModule: true, default: fixture.component},
             '@/src/services/config/store': {config: fixture.config},
             '@/src/platform/shadow-ui': {createVueShadowUi: createUi}, './modalDialogHost': modalDialogHost,
+            './fullscreenHost': {createFullscreenHostController: () => ({sync() {}, dispose() {}})},
         };
         new Function('require', 'exports', compiledRuntime)((id: string) => {
             if (!(id in runtimePorts)) throw new Error(`Unexpected runtime import: ${id}`);

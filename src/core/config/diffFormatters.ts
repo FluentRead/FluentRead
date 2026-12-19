@@ -249,6 +249,19 @@ export function formatCustomOpenAIProviders(value: unknown): string {
     });
 }
 
+/** 只列出名称、端点与脚本长度；脚本源码可能含用户私有逻辑，不进入差异摘要。 */
+export function formatCustomScriptProviders(value: unknown): string {
+    if (!Array.isArray(value) || value.length === 0) return '无';
+    return formatArray(value, (item) => {
+        if (!isRecord(item)) return formatValue(item);
+        const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : '未命名服务';
+        const endpoint = formatValue(item.endpoint);
+        const scriptLength = (typeof item.buildRequestScript === 'string' ? item.buildRequestScript.length : 0)
+            + (typeof item.parseResponseScript === 'string' ? item.parseResponseScript.length : 0);
+        return `${name}（端点：${endpoint}；脚本 ${scriptLength} 字符）`;
+    });
+}
+
 export function formatCompositeTranslationProviders(value: unknown): string {
     if (!Array.isArray(value) || value.length === 0) return '无';
     return formatArray(value, (item) => {

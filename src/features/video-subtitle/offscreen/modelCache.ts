@@ -27,7 +27,6 @@ import {
   createSharedVideoAiModelCache,
   isSharedVideoAiDirectoryPermissionError,
   readSharedVideoAiModels,
-  SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR,
   sharedModelFileUrl,
   type VideoAiModelCache,
   type SharedVideoAiModelCache,
@@ -287,9 +286,7 @@ export async function cacheVideoAiModelFiles(
           await resolved.sharedCache.putWithProgress(url, response, progress.advance);
         } catch (error) {
           if (isSharedVideoAiDirectoryPermissionError(error)) {
-            sharedDirectoryError = error instanceof Error
-              ? error
-              : new Error(SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR, {cause: error});
+            sharedDirectoryError = error;
             // 共享目录无写权限或句柄已失效时立即终止多镜像回退，避免后续镜像超时覆盖真实错误。
             controller.abort();
           }

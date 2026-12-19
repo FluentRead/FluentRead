@@ -1538,6 +1538,8 @@ describe('video player menu composition', () => {
     expect(formatVideoAiModelDownloadError('HTTP 503', 'en-US')).toBe('Model download failed: HTTP 503');
     expect(formatVideoAiModelDownloadError('模型下载失败：磁盘写入异常', 'zh-CN')).toBe('模型下载失败：磁盘写入异常');
     expect(formatVideoAiModelDownloadError('Model download failed: timeout', 'en-US')).toBe('Model download failed: timeout');
+    expect(formatVideoAiModelDownloadError('', 'zh-CN')).toBe('模型下载失败');
+    expect(formatVideoAiModelDownloadError('   ', 'en-US')).toBe('Model download failed');
   });
 
   it('returns safely when the optional AI action is absent', () => {

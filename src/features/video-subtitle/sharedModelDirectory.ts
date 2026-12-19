@@ -101,7 +101,7 @@ function isStaleDirectoryHandleError(error: unknown, includeNotFound: boolean): 
   return includeNotFound && name === 'NotFoundError';
 }
 
-export function isSharedVideoAiDirectoryPermissionError(error: unknown): boolean {
+export function isSharedVideoAiDirectoryPermissionError(error: unknown): error is Error {
   return error instanceof Error && error.message.includes('共享模型目录需要重新授权');
 }
 

@@ -178,4 +178,34 @@ describe('shared model and browser-cache integration', () => {
         expect(await (await resolved.cache.match(url))!.text()).toBe('original:config.json');
         await expect(cacheVideoAiQ4ModelFiles('tiny')).rejects.toThrow(SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR);
     });
+    it('rethrows non-permission read/write errors and handles throwing queryPermission or primitive errors cleanly', async () => {
+        const f = sharedDirectoryFixture(); f.setStored(f.handle);
+        const local = localFixture();
+        const url = getVideoAiModelFileUrl('tiny', 'config.json');
+        // Non-permission read error must propagate through combined cache.match instead of falling back.
+        f.failFiles(new Error('disk disconnected'));
+        const resolved = await createVideoAiModelCache();
+        await expect(resolved.cache.match(url)).rejects.toThrow('disk disconnected');
+        // Primitive non-object error from directory handle passes through without being misclassified as stale permission.
+        f.failFiles('raw disk fault' as unknown as Error);
+        await expect(resolved.cache.match(url)).rejects.toBe('raw disk fault');
+        // Non-permission write error during network download propagates cleanly (does not set sharedDirectoryError).
+        local.files.clear();
+        f.failFiles();
+        let writeCount = 0;
+        vi.stubGlobal('fetch', vi.fn(async () => {
+            writeCount += 1;
+            f.failFiles(new DOMException('quota full', 'QuotaExceededError'));
+            return new Response('network model');
+        }));
+        await expect(cacheVideoAiQ4ModelFiles('tiny')).rejects.toMatchObject({name: 'QuotaExceededError'});
+        expect(writeCount).toBe(1);
+        // Throwing queryPermission is treated as ungranted write permission and fails fast before fetch.
+        f.failFiles();
+        f.handle.queryPermission = vi.fn(async () => {throw new Error('revoked');});
+        const fetcher = vi.fn(async () => new Response('network model'));
+        vi.stubGlobal('fetch', fetcher);
+        await expect(cacheVideoAiQ4ModelFiles('small')).rejects.toThrow(SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR);
+        expect(fetcher).not.toHaveBeenCalled();
+    });
 });

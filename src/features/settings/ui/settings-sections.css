@@ -86,7 +86,7 @@
 .fluentread-service-option > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .fluentread-service-option :deep(.service-brand-icon) { flex: none; box-shadow: none; }
 
-@media (max-width: 480px) {
+@media (max-width: 960px) {
   .general-settings-section :deep(.settings-item:has(.general-service-control)) { grid-template-columns: minmax(0, 1fr); }
   .general-settings-section .general-service-control,
   .service-default-control { max-width: none; }

@@ -27,18 +27,20 @@
         </div>
       </div>
       <div v-else class="glossary-preview-content">
-        <label class="glossary-field">
+        <div class="glossary-field">
           <span class="glossary-field-label">
-            <span>{{ t('glossary.previewText') }}</span>
+            <label for="glossary-preview-text">{{ t('glossary.previewText') }}</label>
             <GlossaryHelpTip :content="ws('previewTip')" :label="t('glossary.localCheckHelp')" />
           </span>
           <textarea
+            id="glossary-preview-text"
             :value="previewText"
+            :aria-label="t('glossary.previewText')"
             rows="2"
             placeholder="FluentRead uses a large language model."
             @input="$emit('update:previewText', ($event.target as HTMLTextAreaElement).value)"
           />
-        </label>
+        </div>
 
         <section
           v-if="preview.terms.length"
@@ -124,7 +126,7 @@
                 <ElOption v-for="item in languageOptions(previewTarget)" :key="item.value" :value="item.value" :label="item.label" />
               </ElSelect>
             </label>
-            <label class="glossary-field">
+            <label class="glossary-field glossary-wide">
               <span class="glossary-field-label">{{ t('glossary.previewUrl') }}</span>
               <input
                 :value="previewUrl"

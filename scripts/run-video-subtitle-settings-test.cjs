@@ -103,6 +103,30 @@ async function selectOptionsVideo(page) {
   await page.locator('#settings-video').waitFor({state: 'visible', timeout: 30000});
 }
 
+async function selectOptionsVideoPanel(page, label) {
+  const tab = page.locator('.settings-subnavigation:visible > button').filter({hasText: label}).first();
+  await tab.waitFor({state: 'visible', timeout: 30000});
+  await tab.click();
+}
+
+async function openVideoLocalAiDisclosure(page) {
+  await selectOptionsVideoPanel(page, '本地 AI 字幕');
+  const disclosure = page.locator('#video-subtitles-local details.settings-disclosure').first();
+  await disclosure.waitFor({state: 'visible', timeout: 30000});
+  if (!(await disclosure.evaluate(element => Boolean(element.open)))) {
+    await disclosure.locator('summary').first().click();
+  }
+}
+
+async function openVideoAppearanceAdvanced(page) {
+  await selectOptionsVideoPanel(page, '字幕外观');
+  const advanced = page.locator('[data-testid="subtitle-appearance-advanced"]').first();
+  await advanced.waitFor({state: 'visible', timeout: 30000});
+  if (!(await advanced.evaluate(element => Boolean(element.open)))) {
+    await advanced.locator('summary').first().click();
+  }
+}
+
 async function setRange(page, label, value) {
   // 字号同时有滑块和数字输入框，两者共用可访问名称；这里操作滑块。
   const input = page.locator(`input[type="range"][aria-label="${label}"]`);
@@ -214,6 +238,7 @@ async function main() {
     if (await reloadedTranslationToggle.getAttribute('aria-checked') !== 'true') {
       await reloadedTranslationToggle.locator('xpath=ancestor::*[contains(@class, "el-switch")]').click({force: true});
     }
+    await openVideoLocalAiDisclosure(optionsPage);
     // 模型状态由后台核对真实缓存文件；只有元数据而没有模型文件时不能显示为已下载。
     await optionsPage.waitForFunction(() => {
       const status = document.querySelector('.video-model-status')?.textContent || '';
@@ -231,6 +256,7 @@ async function main() {
     await screenshot(optionsPage, path.join(options.artifactsDir, 'options-model-descriptions.png'));
     result.screenshots.push(path.join(options.artifactsDir, 'options-model-descriptions.png'));
 
+    await openVideoAppearanceAdvanced(optionsPage);
     const skinButtons = optionsPage.locator('[data-video-subtitle-appearance] button[data-skin]');
     const skinIds = await skinButtons.evaluateAll(items => items.map(item => item.getAttribute('data-skin')).filter(Boolean));
     if (skinIds.length !== 8) fail(`字幕皮肤数量应为 8，实际 ${skinIds.length}`);
@@ -243,7 +269,7 @@ async function main() {
     }
     await setRange(optionsPage, '字幕字号', 130);
     await setRange(optionsPage, '字幕底部偏移', 16);
-    if (await optionsPage.getByRole('checkbox', {name: '移动端 / X 自动贴底'}).isChecked()) fail('手动偏移应关闭移动端 / X 自动贴底');
+    if (await optionsPage.getByRole('switch', {name: '移动端 / X 自动贴底'}).getAttribute('aria-checked') !== 'false') fail('手动偏移应关闭移动端 / X 自动贴底');
     await setRange(optionsPage, '字幕背景透明度', 44);
     await setRange(optionsPage, '字幕行距', 1.45);
     await setRange(optionsPage, '字幕最大宽度', 78);
@@ -251,9 +277,9 @@ async function main() {
     await optionsPage.locator('[data-video-subtitle-appearance]').getByRole('combobox', {name: '字幕位置'}).click({force: true});
     await optionsPage.locator('[role="option"]:visible').filter({hasText: '顶部'}).first().click();
     if (await optionsPage.locator('[data-video-subtitle-preview-scene]').getAttribute('data-position') !== 'top') fail('字幕位置未切换到顶部');
-    const reset = optionsPage.getByRole('button', {name: '恢复默认'});
+    const reset = optionsPage.locator('#video-subtitles-appearance').getByRole('button', {name: '恢复默认'});
     await reset.click();
-    if (!(await optionsPage.getByRole('checkbox', {name: '移动端 / X 自动贴底'}).isChecked())) fail('恢复默认应启用移动端 / X 自动贴底');
+    if (await optionsPage.getByRole('switch', {name: '移动端 / X 自动贴底'}).getAttribute('aria-checked') !== 'true') fail('恢复默认应启用移动端 / X 自动贴底');
     const resetState = await optionsPage.locator('[data-video-subtitle-appearance]').evaluate(element => ({
       skin: element.querySelector('[data-skin].selected')?.getAttribute('data-skin'),
       fontScale: element.querySelector('input[aria-label="字幕字号"]')?.value,
@@ -281,15 +307,21 @@ async function main() {
     if (await karaokeSwitch.getAttribute('aria-checked') !== 'false') fail('恢复默认应关闭逐字高亮');
 
     await optionsPage.locator('[data-video-subtitle-appearance] button[data-skin="terminal"]').click();
+    await openVideoAppearanceAdvanced(optionsPage);
     await setRange(optionsPage, '字幕字号', 130);
-    await selectVideoSourceLanguage(optionsPage, '한국어');
-    await optionsPage.waitForTimeout(500);
-    result.persistence.beforeClose = await optionsPage.locator('#settings-video').evaluate(element => ({
-      sourceLanguage: element.querySelector('[role="combobox"][aria-label="视频原语言"]')?.closest('.el-select')?.querySelector('.el-select__selected-item:not(.el-select__input-wrapper)')?.textContent?.trim(),
+    await optionsPage.waitForTimeout(200);
+    const appearanceBeforeClose = await optionsPage.locator('#settings-video').evaluate(element => ({
       skin: element.querySelector('[data-video-subtitle-appearance] [data-skin].selected')?.getAttribute('data-skin'),
       fontScale: element.querySelector('[data-video-subtitle-appearance] input[aria-label="字幕字号"]')?.value,
       enabled: element.querySelector('[aria-label="视频字幕翻译"]')?.getAttribute('aria-checked'),
     }));
+    await openVideoLocalAiDisclosure(optionsPage);
+    await selectVideoSourceLanguage(optionsPage, '한국어');
+    await optionsPage.waitForTimeout(500);
+    const sourceLanguageBeforeClose = await optionsPage.locator('#settings-video').evaluate(element => (
+      element.querySelector('[role="combobox"][aria-label="视频原语言"]')?.closest('.el-select')?.querySelector('.el-select__selected-item:not(.el-select__input-wrapper)')?.textContent?.trim()
+    ));
+    result.persistence.beforeClose = {sourceLanguage: sourceLanguageBeforeClose, ...appearanceBeforeClose};
     const cachePanel = optionsPage.locator('[data-video-ai-cache]');
     const cacheStatus = await cachePanel.locator('[role="status"]').textContent();
     const clearCacheButton = cachePanel.getByRole('button', {name: '清除缓存'});
@@ -301,6 +333,7 @@ async function main() {
       if (!(await cachePanel.locator('[role="status"]').textContent())?.includes('0 个视频')) fail('清除 X 字幕缓存后状态未归零');
     }
     result.persistence.cache = cacheBeforeClear;
+    await selectOptionsVideoPanel(optionsPage, '字幕外观');
     await optionsPage.locator('[data-video-subtitle-preview-scene]').scrollIntoViewIfNeeded();
     await screenshot(optionsPage, path.join(options.artifactsDir, 'options-video-settings.png'));
     result.screenshots.push(path.join(options.artifactsDir, 'options-video-settings.png'));
@@ -317,12 +350,17 @@ async function main() {
     const reopenedOptions = await openExtensionPage(session.context, optionsUrl, {width: 1440, height: 1000});
     await reopenedOptions.locator('.settings-app').waitFor({state: 'visible', timeout: 30000});
     await selectOptionsVideo(reopenedOptions);
-    const afterClose = await reopenedOptions.locator('#settings-video').evaluate(element => ({
-      sourceLanguage: element.querySelector('[role="combobox"][aria-label="视频原语言"]')?.closest('.el-select')?.querySelector('.el-select__selected-item:not(.el-select__input-wrapper)')?.textContent?.trim(),
+    await openVideoAppearanceAdvanced(reopenedOptions);
+    const appearanceAfterClose = await reopenedOptions.locator('#settings-video').evaluate(element => ({
       skin: element.querySelector('[data-video-subtitle-appearance] [data-skin].selected')?.getAttribute('data-skin'),
       fontScale: element.querySelector('[data-video-subtitle-appearance] input[aria-label="字幕字号"]')?.value,
       enabled: element.querySelector('[aria-label="视频字幕翻译"]')?.getAttribute('aria-checked'),
     }));
+    await openVideoLocalAiDisclosure(reopenedOptions);
+    const sourceLanguageAfterClose = await reopenedOptions.locator('#settings-video').evaluate(element => (
+      element.querySelector('[role="combobox"][aria-label="视频原语言"]')?.closest('.el-select')?.querySelector('.el-select__selected-item:not(.el-select__input-wrapper)')?.textContent?.trim()
+    ));
+    const afterClose = {sourceLanguage: sourceLanguageAfterClose, ...appearanceAfterClose};
     result.persistence.afterReopen = afterClose;
     result.persistence.passed = afterClose.sourceLanguage === '한국어' && afterClose.skin === 'terminal' && afterClose.fontScale === '130' && afterClose.enabled === 'true';
     if (!result.persistence.passed) fail(`配置重开后未保持：${JSON.stringify(result.persistence)}`);
@@ -335,6 +373,10 @@ async function main() {
       await onboarding.locator('[data-testid="onboarding-language-step"]').waitFor();
       await onboarding.locator('[data-language="zh-CN"]').click();
       await onboarding.locator('.onboarding-confirm').click();
+      const scenarioApply = onboarding.locator('[data-testid="onboarding-scenario-apply"]');
+      if (await scenarioApply.waitFor({state: 'visible', timeout: 10000}).then(() => true, () => false)) {
+        await scenarioApply.click();
+      }
       await onboarding.waitFor({state: 'hidden', timeout: 30000});
     }
     // Popup 的快捷功能里已没有视频字幕抽屉；视频设置集中在设置页，这里只记录入口列表。

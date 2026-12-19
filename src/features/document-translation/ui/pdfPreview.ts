@@ -118,7 +118,7 @@ function browserPdfDocument(bytes: Uint8Array): BrowserPdfResource {
         resource.controller.signal.throwIfAborted();
         GlobalWorkerOptions.workerSrc = workerUrl;
         const binaryDataFactoryOptions: {BinaryDataFactory?: PdfBinaryDataFactoryConstructor} = pdfAssetRoot
-            ? {BinaryDataFactory: createPdfBinaryDataFactory({preferLocalDataAssets: hasCustomPdfAssetRoot()})}
+            ? {BinaryDataFactory: createPdfBinaryDataFactory({preferLocalDataAssets: hasCustomPdfAssetRoot(), preferLocalStandardFonts: true})}
             : {};
         resource.task = getDocument({
             ...createPdfDocumentSource(pdfJs, bytes),

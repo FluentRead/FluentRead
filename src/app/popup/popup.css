@@ -1018,7 +1018,7 @@ footer > button { justify-self: end; }
   :root .popup-shell .fluentread-diagnostic { flex-basis: 46px; width: 46px; height: 46px; }
   :root .popup-shell .fluentread-diagnostic .diagnostic-close { flex-basis: 46px; }
   :root .popup-shell .translation-meta { flex-wrap: wrap; row-gap: 6px; }
-  :root .popup-shell[data-interface-skin] .translation-meta > .site-rule-row[data-popup-module="siteRule"] { flex: 1 1 180px; }
+  :root .popup-shell[data-interface-skin] .translation-meta > .site-rule-row[data-popup-module="siteRule"] { flex: 1 1 280px; }
   :root .popup-shell .display-mode-button { width: 46px; height: 46px; flex-shrink: 0; }
   :root .popup-shell .information-highlight-entry svg { width: 18px; height: 18px; }
   :root .popup-shell .information-highlight-entry.is-active::after { top: 6px; right: 6px; width: 6px; height: 6px; }
@@ -1138,7 +1138,7 @@ footer > button { justify-self: end; }
   background: var(--surface-soft); color: var(--ink); font-size: 16px; cursor: pointer;
 }
 :root[data-fluentread-android-popup] .popup-shell .translation-meta { flex-wrap: wrap; row-gap: 6px; }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translation-meta > .site-rule-row[data-popup-module="siteRule"] { flex: 1 1 180px; }
+:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translation-meta > .site-rule-row[data-popup-module="siteRule"] { flex: 1 1 280px; }
 :root[data-fluentread-android-popup] .popup-shell .display-mode-button { width: 46px; height: 46px; flex-shrink: 0; }
 :root[data-fluentread-android-popup] .popup-shell .information-highlight-entry svg { width: 18px; height: 18px; }
 :root[data-fluentread-android-popup] .popup-shell .information-highlight-entry.is-active::after { top: 6px; right: 6px; width: 6px; height: 6px; }

@@ -140,7 +140,7 @@ async function main() {
     };
     const options = await helper.newPageWithoutForeground(context);
     options.on('pageerror', error => report.consoleErrors.push(error.message));
-    await options.goto(`chrome-extension://${extensionId}/options.html#settings-translation`);
+    await options.goto(`chrome-extension://${extensionId}/options.html#settings-writing`);
     await options.locator('.settings-section').first().waitFor({state: 'attached'});
     let sequence = 0;
     async function readConfig() {
@@ -181,8 +181,12 @@ async function main() {
       await options.locator('.el-select-dropdown:visible').getByRole('option', {name: label, exact: true}).click();
       await pause(400); // Settings persist asynchronously through the background page.
     }
+    async function selectOutputMode(label, page = options) {
+      await page.getByTestId('input-translation-output-mode').getByRole('radio', {name: label, exact: true}).click();
+      await pause(400); // Settings persist asynchronously through the background page.
+    }
     const defaults = await readConfig();
-    assert.equal(defaults.inputBoxTranslationInterval, 1000);
+    assert.equal(defaults.inputBoxTranslationInterval, 600);
     assert.equal(defaults.inputBoxTranslationService, '', 'new input profiles follow the configured default service');
     await patch({on: true, uiLanguage: 'zh-CN', uiLanguageSetupCompleted: true, useCache: false,
       inputBoxTranslationTrigger: 'triple_equal', inputBoxTranslationTarget: 'en',
@@ -209,22 +213,25 @@ async function main() {
     assert.equal(defaults.inputBoxTranslationOutputMode, 'replace');
     const closingOptions = await helper.newPageWithoutForeground(context);
     closingOptions.on('pageerror', error => report.consoleErrors.push(error.message));
-    await closingOptions.goto(`chrome-extension://${extensionId}/options.html#settings-translation`);
-    await closingOptions.getByTestId('input-translation-output-mode').click();
-    await closingOptions.locator('.el-select-dropdown:visible').getByRole('option', {name: '原文在前，译文在后', exact: true}).click();
+    await closingOptions.goto(`chrome-extension://${extensionId}/options.html#settings-writing`);
+    await closingOptions.getByTestId('input-translation-output-mode').getByRole('radio', {name: '原文在上', exact: true}).click();
     await closingOptions.close();
     await options.reload();
     await group.waitFor({state: 'visible'});
     assert.equal((await readConfig()).inputBoxTranslationOutputMode, 'append');
-    assert.ok((await group.textContent()).includes('保留原文并换行追加'));
+    const outputHelp = group.getByRole('button', {name: '多行框换行追加译文，单行框用空格拼接', exact: true});
+    await outputHelp.hover();
+    await options.locator('.fluentread-field-help-popper:visible').getByText('多行框换行追加译文，单行框用空格拼接', {exact: true}).waitFor();
+    await outputHelp.press('Escape');
+    await options.mouse.move(2, 2);
     await snap('00-bilingual-output-settings');
     report.quickClose = {field: 'inputBoxTranslationOutputMode', reopened: 'append', passed: true};
-    await selectTestId('input-translation-output-mode', '替换原文');
-    await selectTestId('input-translation-output-mode', '原文在前，译文在后');
+    await selectOutputMode('替换原文');
+    await selectOutputMode('原文在上');
     await options.reload();
     assert.equal((await readConfig()).inputBoxTranslationOutputMode, 'append');
     report.latestWriteWins = {field: 'inputBoxTranslationOutputMode', finalValue: 'append', passed: true};
-    await selectTestId('input-translation-output-mode', '替换原文');
+    await selectOutputMode('替换原文');
     report.cases.push({name: 'output mode quick-close persistence and latest write wins; redundant service text removed', passed: true});
     report.initialConfig = Object.fromEntries(Object.entries(await readConfig()).filter(([key]) => key.startsWith('inputBoxTranslation') || key === 'on'));
     await snap('00-initial-settings');
@@ -243,7 +250,7 @@ async function main() {
     await options.getByTestId('input-translation-timing-toggle').click();
     await options.getByTestId('input-translation-interval-reset').click();
     await pause(350);
-    assert.equal((await readConfig()).inputBoxTranslationInterval, 1000);
+    assert.equal((await readConfig()).inputBoxTranslationInterval, 600);
     report.cases.push({name: 'interval edit and restore default', passed: true});
     await snap('01-timing-panel');
     await group.getByRole('heading', {name: '输入框翻译', exact: true}).click();
@@ -915,7 +922,7 @@ async function main() {
     await group.scrollIntoViewIfNeeded();
     assert.equal(await options.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await snap('10-bilingual-settings-390');
-    await selectTestId('input-translation-output-mode', '译文在前，原文在后');
+    await selectOutputMode('译文在上');
     await options.reload();
     assert.equal((await readConfig()).inputBoxTranslationOutputMode, 'prepend');
     await group.scrollIntoViewIfNeeded();

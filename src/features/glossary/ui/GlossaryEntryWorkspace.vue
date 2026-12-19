@@ -121,18 +121,19 @@
           placeholder="large language model"
         />
       </label>
-      <label class="glossary-field">
+      <div class="glossary-field">
         <span class="glossary-field-label">
-          <span>{{ t('glossary.target') }}</span>
+          <label for="glossary-entry-target">{{ t('glossary.target') }}</label>
           <GlossaryHelpTip :content="ws('targetTip')" :label="t('glossary.blankTarget')" />
         </span>
         <input
+          id="glossary-entry-target"
           v-model="entryDraft.target"
           :aria-label="t('glossary.target')"
           :maxlength="GLOSSARY_LIMITS.termLength"
           :placeholder="t('glossary.keepOriginal')"
         />
-      </label>
+      </div>
       <div class="glossary-entry-form-footer glossary-wide">
         <div class="glossary-case-option">
           <label class="glossary-check">

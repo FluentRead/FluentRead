@@ -10,7 +10,7 @@ import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {canonicalizeHotkey, matchesHotkey, parseHotkey} from '../hotkey';
 import {normalizeChineseLanguageCode} from '../language/chinese';
 import type {UiLanguage} from '../i18n/types';
-import {normalizeSiteDomains} from '../site-rules/domain';
+import {migrateLegacySiteDomains, normalizeSiteDomains} from '../site-rules/domain';
 
 export const FIRST_CLASS_WRITING_SITES = [
     'gmail', 'github', 'outlook', 'x', 'reddit', 'linkedin', 'slack', 'discord', 'notion',
@@ -172,7 +172,11 @@ export function normalizeWritingCustomPrompt(value: unknown): string {
 
 const KNOWN_LEGACY_TONES = new Set(['auto', 'natural', 'professional', 'friendly', 'warm', 'sincere', 'empathetic', 'firm', 'direct']);
 
-export function normalizeWritingPreferences(value: unknown, providers: readonly CustomOpenAIProvider[] = []): WritingPreferences {
+export function normalizeWritingPreferences(
+    value: unknown,
+    providers: readonly CustomOpenAIProvider[] = [],
+    options: {migrateLegacyDomains?: boolean} = {},
+): WritingPreferences {
     const source = value && typeof value === 'object' && !Array.isArray(value)
         ? value as Partial<WritingPreferences> & {style?: unknown; role?: unknown}
         : {};
@@ -195,7 +199,9 @@ export function normalizeWritingPreferences(value: unknown, providers: readonly 
     }
     return {
         enabled: source.enabled !== false,
-        disabledDomains: normalizeSiteDomains(source.disabledDomains),
+        disabledDomains: options.migrateLegacyDomains
+            ? migrateLegacySiteDomains(source.disabledDomains)
+            : normalizeSiteDomains(source.disabledDomains),
         service: isHarnessService(source.service, providers) ? source.service : '',
         model: typeof source.model === 'string' && source.model.trim() !== '自定义模型' ? source.model.trim().slice(0, 128) : '',
         language: normalizeWritingLanguage(source.language),

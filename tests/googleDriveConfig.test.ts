@@ -384,4 +384,31 @@ describe('普通云备份范围与 v1 兼容', () => {
         ]);
         expect(() => toDriveSyncConfig(null)).toThrow('配置必须是 JSON 对象');
     });
+
+    it('同步快照与普通备份保留精确/通配网站规则、排除自动翻译名单及模式版本', () => {
+        const local = complete({
+            alwaysTranslateDomains: ['*.linux.do'],
+            neverAutoTranslateDomains: ['cdk.linux.do'],
+        });
+        const remote = complete({
+            alwaysTranslateDomains: ['linux.do'],
+            neverAutoTranslateDomains: ['cdk.linux.do', 'status.linux.do'],
+        });
+        const publicRemote = projectDriveSyncConfig(remote);
+        expect(publicRemote.alwaysTranslateDomains).toEqual(['linux.do']);
+        expect(publicRemote.neverAutoTranslateDomains).toEqual(['cdk.linux.do', 'status.linux.do']);
+        expect(publicRemote.sitePreferencesSchemaVersion).toBe(1);
+
+        const parsedV2 = parseDriveSyncSnapshot(completePayload(remote, false));
+        expect(parsedV2.config.alwaysTranslateDomains).toEqual(['linux.do']);
+        expect(parsedV2.config.neverAutoTranslateDomains).toEqual(['cdk.linux.do', 'status.linux.do']);
+        expect(restoreDriveSyncSettings(local, parsedV2.config)).toMatchObject({
+            alwaysTranslateDomains: ['linux.do'],
+            neverAutoTranslateDomains: ['cdk.linux.do', 'status.linux.do'],
+            sitePreferencesSchemaVersion: 1,
+        });
+
+        const diff = buildDriveSyncDiff(local, local, remote);
+        expect(diff.changes.map(change => change.label)).toEqual(['网站规则', '网站规则']);
+    });
 });

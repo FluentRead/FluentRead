@@ -1098,6 +1098,15 @@ describe('配置差异预览', () => {
 
         const removed = buildConfigDiff({theme: 'dark'}, undefined);
         expect(group(removed, 'general')?.changes[0]).toMatchObject({before: '暗色主题', after: '未设置'});
+
+        const exclusionDiff = buildConfigDiff(
+            {alwaysTranslateDomains: ['*.linux.do'], neverAutoTranslateDomains: [], sitePreferencesSchemaVersion: 0},
+            {alwaysTranslateDomains: ['*.linux.do'], neverAutoTranslateDomains: ['cdk.linux.do'], sitePreferencesSchemaVersion: 1},
+        );
+        expect(exclusionDiff.changeCount).toBe(1);
+        expect(group(exclusionDiff, 'siteRules')?.changes).toEqual([
+            {key: 'neverAutoTranslateDomains', label: '排除自动翻译网站', before: '无', after: 'cdk.linux.do'},
+        ]);
     });
 
     it('覆盖所有已知页面字段，并对异常旧值保持可预览而不泄露内容', () => {

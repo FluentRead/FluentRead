@@ -149,7 +149,7 @@ describe('Popup 页面状态与操作所有权',()=>{
     for(const rejected of [false,true]){const {state,actions,send}=setup(),old=deferred();send.mockImplementationOnce(()=>old.promise);const hydrate=actions.hydrate();await settle();await actions.toggle();expect(state.translated).toBe(true);if(rejected)old.reject(Error('old receiver'));else old.resolve({isTranslated:false});await hydrate;expect(state.translated).toBe(true);expect(state.busy).toBe(false)}
   })
   it('较晚查询不能覆盖新查询，失效的查询不安装站点身份或启动消息',async()=>{
-    const {state,getTab,actions,send}=setup(),old=deferred<PopupActiveTab>();getTab.mockReturnValueOnce(old.promise);const first=actions.hydrate();getTab.mockResolvedValueOnce({id:0,pendingUrl:'https://sub.example.net/b'});send.mockResolvedValueOnce({isTranslated:true});await actions.hydrate();old.resolve({id:8,url:'https://old.example.org/a'});await first;expect(state).toMatchObject({tabId:0,domain:'example.net',translated:true});expect(send).toHaveBeenCalledTimes(1)
+    const {state,getTab,actions,send}=setup(),old=deferred<PopupActiveTab>();getTab.mockReturnValueOnce(old.promise);const first=actions.hydrate();getTab.mockResolvedValueOnce({id:0,pendingUrl:'https://sub.example.net/b'});send.mockResolvedValueOnce({isTranslated:true});await actions.hydrate();old.resolve({id:8,url:'https://old.example.org/a'});await first;expect(state).toMatchObject({tabId:0,domain:'sub.example.net',wildcardDomain:'*.example.net',translated:true});expect(send).toHaveBeenCalledTimes(1)
   })
   it.each([undefined,{id:-1},{id:1.5},{id:Infinity}])('无效启动标签页 %j 不发送状态请求',async tab=>{
     const {getTab,actions,send,state}=setup();getTab.mockResolvedValueOnce(tab);await actions.hydrate();expect(send).not.toHaveBeenCalled();expect(state).toMatchObject({tabId:null,domain:'',translated:false})
@@ -298,6 +298,176 @@ describe('Popup 站点规则与即时翻译',()=>{
   })
   it('外部移除规则后旧即时翻译回复不声称规则已经开启',async()=>{
     const {actions,cfg,state,send,notice}=setup(),pending=deferred();send.mockReturnValueOnce(pending.promise);const old=actions.setAlways(true);await settle();cfg.alwaysTranslateDomains=[];pending.resolve({status:'success',isTranslated:true});await old;expect(state.translated).toBe(false);expect(notice).not.toHaveBeenCalled()
+  })
+  it('子域名排除核心流程：*.linux.do 开启时在 cdk.linux.do 关闭自动翻译仅添加精确排除，不删除 *.linux.do',async()=>{
+    const f=setup()
+    f.cfg.alwaysTranslateDomains=['*.linux.do']
+    f.cfg.neverAutoTranslateDomains=[]
+    f.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f.actions.hydrate()
+    expect(f.state.domain).toBe('cdk.linux.do')
+    expect(f.state.wildcardDomain).toBe('*.linux.do')
+
+    // 精确作用域下关闭自动翻译 -> 添加 cdk.linux.do 到 neverAutoTranslateDomains，保留 *.linux.do
+    await f.actions.setAlways(false,'cdk.linux.do')
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(f.cfg.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
+    expect(f.persistRule).toHaveBeenLastCalledWith({neverAutoTranslateDomains:['cdk.linux.do']})
+
+    // 取消精确排除 -> 移出 neverAutoTranslateDomains，*.linux.do 重新生效
+    await f.actions.setNeverAutoTranslate(false,'cdk.linux.do')
+    expect(f.cfg.neverAutoTranslateDomains).toEqual([])
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['*.linux.do'])
+
+    // 点击不自动翻译 -> 同理仅排除 cdk.linux.do，同时移除同名 exact always（若存在）而不动 *.linux.do
+    f.cfg.alwaysTranslateDomains=['*.linux.do','cdk.linux.do']
+    await f.actions.setNeverAutoTranslate(true,'cdk.linux.do')
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(f.cfg.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
+
+    // 切换到 *.linux.do 作用域后关闭始终翻译 -> 移出 *.linux.do
+    f.cfg.neverAutoTranslateDomains=[]
+    await f.actions.setAlways(false,'*.linux.do')
+    expect(f.cfg.alwaysTranslateDomains).toEqual([])
+  })
+  it('通配禁用规则在子域名页面点击恢复扩展时能移除命中的通配规则',async()=>{
+    const f=setup()
+    f.cfg.disabledExtensionDomains=['*.linux.do']
+    f.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f.actions.hydrate()
+    await f.actions.setDisabled(false,'cdk.linux.do')
+    expect(f.cfg.disabledExtensionDomains).toEqual([])
+    expect(f.persistRule).toHaveBeenLastCalledWith({disabledExtensionDomains:[]})
+  })
+  it('全局自动翻译开启且被 *.linux.do 排除时，在精确作用域开启 cdk.linux.do 仅写入精确始终翻译，不删除 *.linux.do',async()=>{
+    const f=setup()
+    f.cfg.autoTranslate=true
+    f.cfg.alwaysTranslateDomains=[]
+    f.cfg.neverAutoTranslateDomains=['*.linux.do']
+    f.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    f.send.mockResolvedValueOnce({status:'success',isTranslated:false})
+    await f.actions.hydrate()
+    await f.actions.setAlways(true,'cdk.linux.do')
+    expect(f.cfg.neverAutoTranslateDomains).toEqual(['*.linux.do'])
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['cdk.linux.do'])
+    expect(f.persistRule).toHaveBeenLastCalledWith({alwaysTranslateDomains:['cdk.linux.do']})
+    expect(f.send).toHaveBeenLastCalledWith(7,{type:'contextMenuTranslate',action:'fullPage'})
+  })
+  it('关闭通配 *.linux.do 时，即使存在更精确的子域规则 cdk.linux.do 也不误写 *.linux.do 到排除名单',async()=>{
+    const f=setup()
+    f.cfg.autoTranslate=false
+    f.cfg.alwaysTranslateDomains=['*.linux.do','cdk.linux.do']
+    f.cfg.neverAutoTranslateDomains=[]
+    f.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f.actions.hydrate()
+    await f.actions.setAlways(false,'*.linux.do')
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['cdk.linux.do'])
+    expect(f.cfg.neverAutoTranslateDomains).toEqual([])
+    expect(f.persistRule).toHaveBeenLastCalledWith({alwaysTranslateDomains:['cdk.linux.do']})
+  })
+  it('覆盖 setDisabled/setNeverAutoTranslate/setAlways 的所有边界分支（无命中回退、守卫、失效、持久化失败与全局自动取消排除）',async()=>{
+    // 1. setDisabled(false) 在名单既无精确项也无通配命中时回退 task.pattern
+    const f1=setup()
+    f1.cfg.disabledExtensionDomains=[]
+    await f1.actions.setDisabled(false,'example.com')
+    expect(f1.notice).toHaveBeenLastCalledWith('已恢复 example.com 的扩展')
+
+    // 2. setNeverAutoTranslate 守卫：面板失活直接返回
+    const f2=setup()
+    f2.setActive(false)
+    await f2.actions.setNeverAutoTranslate(true)
+    expect(f2.persistRule).not.toHaveBeenCalled()
+
+    // 3. setNeverAutoTranslate 在等待 getTab 期间失效直接返回
+    const f3=setup()
+    const pendingTab=deferred<PopupActiveTab>()
+    f3.getTab.mockReturnValueOnce(pendingTab.promise)
+    const pendingNever=f3.actions.setNeverAutoTranslate(true)
+    await settle()
+    f3.actions.invalidate()
+    pendingTab.resolve({id:7,url:'https://example.com/a'})
+    await pendingNever
+    expect(f3.persistRule).not.toHaveBeenCalled()
+
+    // 4. setNeverAutoTranslate 在站点已禁用时提示先恢复扩展
+    const f4=setup()
+    f4.cfg.disabledExtensionDomains=['example.com']
+    await f4.actions.setNeverAutoTranslate(true)
+    expect(f4.notice).toHaveBeenLastCalledWith('当前已在 example.com 禁用扩展，请先恢复扩展')
+
+    // 5. setNeverAutoTranslate(true) 规则已存在时幂等保存，且 persistRule 失败时不发成功通知
+    const f5=setup()
+    f5.cfg.neverAutoTranslateDomains=['example.com']
+    await f5.actions.setNeverAutoTranslate(true,'example.com')
+    expect(f5.cfg.neverAutoTranslateDomains).toEqual(['example.com'])
+    expect(f5.notice).toHaveBeenLastCalledWith('已排除 example.com 的自动翻译，仍可手动翻译')
+    f5.persistRule.mockRejectedValueOnce(new Error('save failed'))
+    await f5.actions.setNeverAutoTranslate(true,'example.com')
+    expect(f5.notice).toHaveBeenLastCalledWith('未能保存 example.com 的网站设置，请重试','error')
+
+    // 6. setNeverAutoTranslate(false)：移出命中的父域通配规则 *.linux.do、无命中时回退 pattern、保存失败返回
+    const f6=setup()
+    f6.cfg.neverAutoTranslateDomains=['*.linux.do']
+    f6.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f6.actions.hydrate()
+    await f6.actions.setNeverAutoTranslate(false,'cdk.linux.do')
+    expect(f6.cfg.neverAutoTranslateDomains).toEqual([])
+    expect(f6.notice).toHaveBeenLastCalledWith('已取消 *.linux.do 的不自动翻译规则')
+    await f6.actions.setNeverAutoTranslate(false,'cdk.linux.do')
+    expect(f6.notice).toHaveBeenLastCalledWith('已取消 cdk.linux.do 的不自动翻译规则')
+    f6.persistRule.mockRejectedValueOnce(new Error('save failed'))
+    await f6.actions.setNeverAutoTranslate(false,'cdk.linux.do')
+    expect(f6.notice).toHaveBeenLastCalledWith('未能保存 cdk.linux.do 的网站设置，请重试','error')
+
+    // 7. setNeverAutoTranslate 在 getTab 抛错时，活跃则提示，失活则静默
+    const f7=setup()
+    f7.getTab.mockRejectedValueOnce(new Error('tab gone'))
+    await f7.actions.setNeverAutoTranslate(true)
+    expect(f7.notice).toHaveBeenLastCalledWith('无法读取当前网站，请重试','error')
+    const pendingErr=deferred<PopupActiveTab>()
+    f7.getTab.mockReturnValueOnce(pendingErr.promise)
+    f7.notice.mockClear()
+    const runErr=f7.actions.setNeverAutoTranslate(true)
+    await settle()
+    f7.setActive(false)
+    pendingErr.reject(new Error('late tab error'))
+    await runErr
+    expect(f7.notice).not.toHaveBeenCalled()
+
+    // 8. 全局自动翻译开启且单站被排除时，setAlways(true) 仅移出 neverAutoTranslateDomains 而无需写入 alwaysTranslateDomains
+    const f8=setup()
+    f8.cfg.autoTranslate=true
+    f8.cfg.alwaysTranslateDomains=[]
+    f8.cfg.neverAutoTranslateDomains=['cdk.linux.do']
+    f8.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f8.actions.hydrate()
+    await f8.actions.setAlways(true,'cdk.linux.do')
+    expect(f8.cfg.neverAutoTranslateDomains).toEqual([])
+    expect(f8.cfg.alwaysTranslateDomains).toEqual([])
+    expect(f8.persistRule).toHaveBeenLastCalledWith({neverAutoTranslateDomains:[]})
+
+    // 9. setAlways(false) 在同时存在 *.linux.do 与精确 cdk.linux.do 时，移出精确 always 并写入 never；以及两路保存失败回退
+    const f9=setup()
+    f9.cfg.autoTranslate=false
+    f9.cfg.alwaysTranslateDomains=['*.linux.do','cdk.linux.do']
+    f9.cfg.neverAutoTranslateDomains=[]
+    f9.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f9.actions.hydrate()
+    await f9.actions.setAlways(false,'cdk.linux.do')
+    expect(f9.cfg.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(f9.cfg.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
+    expect(f9.persistRule).toHaveBeenLastCalledWith({alwaysTranslateDomains:['*.linux.do'],neverAutoTranslateDomains:['cdk.linux.do']})
+
+    f9.cfg.neverAutoTranslateDomains=[]
+    f9.persistRule.mockRejectedValueOnce(new Error('save failed'))
+    await f9.actions.setAlways(false,'cdk.linux.do')
+    expect(f9.notice).toHaveBeenLastCalledWith('未能保存 cdk.linux.do 的网站设置，请重试','error')
+
+    f9.cfg.alwaysTranslateDomains=['cdk.linux.do']
+    f9.cfg.neverAutoTranslateDomains=[]
+    f9.persistRule.mockRejectedValueOnce(new Error('save failed'))
+    await f9.actions.setAlways(false,'cdk.linux.do')
+    expect(f9.notice).toHaveBeenLastCalledWith('未能保存 cdk.linux.do 的网站设置，请重试','error')
   })
 })
 

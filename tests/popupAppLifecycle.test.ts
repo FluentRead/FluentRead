@@ -999,13 +999,35 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     expect(always.getAttribute('aria-checked')).toBe('false');expect(always.textContent).toContain('自动翻译已暂停');expect(always.getAttribute('title')).toContain('恢复扩展后继续自动翻译');expect(always.getAttribute('aria-description')).toContain('子域名');expect(disabled.getAttribute('title')).toContain('禁用优先于自动翻译')
     eventOf(disabled)();await drain();expect(state.config.alwaysTranslateDomains).toEqual(['example.com']);expect(state.config.disabledExtensionDomains).toEqual([]);expect(document.querySelector('[data-setting="always-translate-site"]')!.getAttribute('aria-checked')).toBe('true')
   })
-  it('禁用按钮可中断在途翻译，规则保存期间锁定两个开关并在完成后不展示卡片底部提示行',async()=>{
+  it('禁用按钮可中断在途翻译，规则保存期间锁定三个开关并在完成后不展示卡片底部提示行',async()=>{
     await mount();const reply=deferred(),commit=deferred();send.mockReturnValueOnce(reply.promise);const pending=eventOf(button('page-translation'))();await drain()
     const disabled=document.querySelector('[data-setting="disable-extension-site"]')!;expect(disabled.hasAttribute('disabled')).toBe(false);patches.mockReturnValueOnce(commit.promise);eventOf(disabled)();await drain()
-    expect(state.pageState.busy).toBe(false);expect(state.pageState.savingRule).toBe(true);expect(document.querySelectorAll('.site-rule-saving')).toHaveLength(2);expect(state.notice).toBe('');expect(patches).toHaveBeenCalledWith(expect.objectContaining({disabledExtensionDomains:['example.com']}))
+    expect(state.pageState.busy).toBe(false);expect(state.pageState.savingRule).toBe(true);expect(document.querySelectorAll('.site-rule-saving')).toHaveLength(3);expect(state.notice).toBe('');expect(patches).toHaveBeenCalledWith(expect.objectContaining({disabledExtensionDomains:['example.com']}))
     for(const element of document.querySelectorAll('.site-rule-button')) {expect(element.hasAttribute('disabled')).toBe(true);expect(element.getAttribute('aria-busy')).toBe('true')}
     reply.resolve({status:'success',isTranslated:true});await pending;await drain();expect(state.pageTranslated).toBe(false);commit.resolve(undefined);await drain()
     expect(state.pageState.savingRule).toBe(false);expect(state.notice).toBe('');expect(document.querySelector('.notice')).toBeNull();expect(document.querySelector('[data-setting="disable-extension-site"]')?.textContent).toContain('已禁用扩展')
+  })
+  it('子域名页面默认选中精确作用域，支持排除自动翻译而不删除 *.linux.do，也可切到通配作用域关闭',async()=>{
+    config.alwaysTranslateDomains=['*.linux.do'];config.neverAutoTranslateDomains=[]
+    getTab.mockResolvedValue([{id:7,windowId:3,url:'https://cdk.linux.do/redeem'}])
+    await mount()
+    expect(state.currentSiteDomain).toBe('cdk.linux.do')
+    expect(document.querySelector('[data-scope-option="exact"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('*.linux.do')
+    expect(document.querySelector('[data-setting="always-translate-site"]')?.getAttribute('aria-checked')).toBe('true')
+
+    // 精确作用域下点击「不自动翻译」-> 写入 cdk.linux.do 到 neverAutoTranslateDomains，保留 *.linux.do
+    eventOf(document.querySelector('[data-setting="never-auto-translate-site"]')!)();await drain()
+    expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(state.config.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
+    expect(document.querySelector('[data-setting="never-auto-translate-site"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('cdk.linux.do')
+
+    // 切到 *.linux.do 作用域 -> 关闭始终翻译移除 *.linux.do
+    eventOf(document.querySelector('[data-scope-option="wildcard"]')!)();await drain()
+    expect(document.querySelector('[data-scope-option="wildcard"]')?.getAttribute('aria-pressed')).toBe('true')
+    eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain()
+    expect(state.config.alwaysTranslateDomains).toEqual([])
   })
   it('站点保存失败回读权威配置且不展示卡片底部提示行，不能声称保存或启动翻译',async()=>{
     await mount();const commit=deferred();patches.mockReturnValueOnce(commit.promise);eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain();expect(commands()).toHaveLength(0)

@@ -208,7 +208,12 @@ import {computed, onBeforeUnmount, onMounted, ref} from 'vue';
 import browser from 'webextension-polyfill';
 import {buildGoogleWebTranslateUrl} from '@/src/core/config/wholePageTranslate';
 import {translationLanguageOptions} from '@/src/core/language/catalog';
-import {getSiteBaseDomain, normalizeAlwaysTranslateDomains} from '@/src/core/site-rules/domain';
+import {
+    normalizeAlwaysTranslateDomains,
+    normalizeNeverAutoTranslateDomains,
+    normalizeSiteHostname,
+    resolveSiteAutoTranslateState,
+} from '@/src/core/site-rules/domain';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import {useUiI18n} from '@/src/ui/i18n';
 import {
@@ -245,7 +250,9 @@ const barState = ref(getWholePageTranslateBarState());
 const progress = ref(getFullPageTranslationProgress());
 const configuredTheme = ref(config.theme);
 const animationsEnabled = ref(config.animations !== false);
-const alwaysTranslateDomains = ref<string[]>([...config.alwaysTranslateDomains]);
+const globalAutoTranslate = ref(config.autoTranslate === true);
+const alwaysTranslateDomains = ref<string[]>([...(config.alwaysTranslateDomains ?? [])]);
+const neverAutoTranslateDomains = ref<string[]>([...(config.neverAutoTranslateDomains ?? [])]);
 const prefersDark = ref(false);
 const darkModeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -272,10 +279,14 @@ const showSpinner = computed(() => (
 const canRetry = computed(() => (
     progress.value.active && hasFailures.value && (progress.value.retryable ?? 0) > 0
 ));
-const currentSiteDomain = computed(() => getSiteBaseDomain(window.location.href));
-const isAlwaysTranslateSite = computed(() => (
-    Boolean(currentSiteDomain.value && alwaysTranslateDomains.value.includes(currentSiteDomain.value))
-));
+const currentSiteDomain = computed(() => normalizeSiteHostname(window.location.href));
+const isAlwaysTranslateSite = computed(() => resolveSiteAutoTranslateState(window.location.href, {
+    on: true,
+    autoTranslate: globalAutoTranslate.value,
+    alwaysTranslateDomains: alwaysTranslateDomains.value,
+    neverAutoTranslateDomains: neverAutoTranslateDomains.value,
+    disabledExtensionDomains: [],
+}).shouldAutoTranslate);
 const alwaysSiteLabel = computed(() => (
     isAlwaysTranslateSite.value
         ? t('wholePageTranslate.bar.alwaysTranslateSiteActive')
@@ -364,19 +375,63 @@ function handleRetry(): void {
 }
 
 async function handleToggleAlwaysTranslateSite(): Promise<void> {
-    const domain = currentSiteDomain.value!;
-    const current = normalizeAlwaysTranslateDomains(config.alwaysTranslateDomains);
-    const next = current.includes(domain)
-        ? current.filter((item) => item !== domain)
-        : [...current, domain];
-    alwaysTranslateDomains.value = next;
+    const host = currentSiteDomain.value;
+    const currentAlways = normalizeAlwaysTranslateDomains(config.alwaysTranslateDomains);
+    const currentNever = normalizeNeverAutoTranslateDomains(config.neverAutoTranslateDomains);
+    const wasAuto = resolveSiteAutoTranslateState(window.location.href, {
+        on: true,
+        autoTranslate: config.autoTranslate === true,
+        alwaysTranslateDomains: currentAlways,
+        neverAutoTranslateDomains: currentNever,
+        disabledExtensionDomains: [],
+    }).shouldAutoTranslate;
+
+    let nextAlways = currentAlways;
+    let nextNever = currentNever;
+    if (wasAuto) {
+        nextAlways = currentAlways.filter((item) => item !== host);
+        const stillAuto = resolveSiteAutoTranslateState(window.location.href, {
+            on: true,
+            autoTranslate: config.autoTranslate === true,
+            alwaysTranslateDomains: nextAlways,
+            neverAutoTranslateDomains: currentNever,
+            disabledExtensionDomains: [],
+        }).shouldAutoTranslate;
+        if (stillAuto) {
+            // 受 *.通配规则或全局自动翻译覆盖时，仅排除当前精确主机，不删除上层通配规则。
+            nextNever = [...currentNever, host];
+        }
+    } else {
+        nextNever = currentNever.filter((item) => item !== host);
+        const autoAfterUnexclude = resolveSiteAutoTranslateState(window.location.href, {
+            on: true,
+            autoTranslate: config.autoTranslate === true,
+            alwaysTranslateDomains: currentAlways,
+            neverAutoTranslateDomains: nextNever,
+            disabledExtensionDomains: [],
+        }).shouldAutoTranslate;
+        if (!autoAfterUnexclude) {
+            nextAlways = [...currentAlways, host];
+        }
+    }
+
+    const patch: {alwaysTranslateDomains?: string[]; neverAutoTranslateDomains?: string[]} = {};
+    const listsEqual = (left: readonly string[], right: readonly string[]) => (
+        left.length === right.length && left.every((item, index) => item === right[index])
+    );
+    if (!listsEqual(nextAlways, currentAlways)) patch.alwaysTranslateDomains = nextAlways;
+    if (!listsEqual(nextNever, currentNever)) patch.neverAutoTranslateDomains = nextNever;
+
+    alwaysTranslateDomains.value = nextAlways;
+    neverAutoTranslateDomains.value = nextNever;
     try {
         await requestConfigPatch(
-            {alwaysTranslateDomains: next},
+            patch,
             (message) => browser.runtime.sendMessage(message) as Promise<{success?: boolean; error?: string}>,
         );
     } catch {
-        alwaysTranslateDomains.value = current;
+        alwaysTranslateDomains.value = currentAlways;
+        neverAutoTranslateDomains.value = currentNever;
     }
 }
 
@@ -404,7 +459,9 @@ onMounted(() => {
     unsubscribeConfig = subscribeConfig((next) => {
         configuredTheme.value = next.theme;
         animationsEnabled.value = next.animations !== false;
-        alwaysTranslateDomains.value = [...next.alwaysTranslateDomains];
+        globalAutoTranslate.value = next.autoTranslate === true;
+        alwaysTranslateDomains.value = [...(next.alwaysTranslateDomains ?? [])];
+        neverAutoTranslateDomains.value = [...(next.neverAutoTranslateDomains ?? [])];
     });
 });
 

@@ -44,7 +44,7 @@ import {computeConfiguredCredentialServices, hasServiceCredentialFields} from '.
 import {normalizeAreaVisionPrompt, normalizeModelVisionOverrides} from '../vision';
 import {normalizeWritingPreferences} from '../writing';
 import {hasOwn, isBooleanMapping, isRecord, normalizeStringMapping, setOwnProperty} from './clone';
-import {type Config, systemRoleFactory, userRoleFactory} from './configClass';
+import {type Config, shouldMigrateLegacySitePreferences, systemRoleFactory, userRoleFactory} from './configClass';
 import {DEFAULT_NEW_API_URL} from './interactionDefaults';
 import {migrateModelIdentifiers} from './modelMigration';
 import {
@@ -178,7 +178,9 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
                 normalized.compositeTranslationProviders,
             )))].slice(0, 100)
         : [];
-    normalized.writing = normalizeWritingPreferences(source.writing, normalized.customOpenAIProviders);
+    normalized.writing = normalizeWritingPreferences(source.writing, normalized.customOpenAIProviders, {
+        migrateLegacyDomains: shouldMigrateLegacySitePreferences(source),
+    });
     normalized.harness = normalizeHarnessPreferences(source.harness, normalized.customOpenAIProviders);
     normalized.smartRouting = normalizeSmartRoutingPreferences(source.smartRouting, {
         isSupportedService: (service) => isSupportedTranslationService(

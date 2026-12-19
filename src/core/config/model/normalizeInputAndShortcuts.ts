@@ -73,8 +73,8 @@ import {resolveReservedVideoSubtitleModeHotkey} from '../videoSubtitleShortcut';
 import {resolveWritingHotkey} from '../writing';
 import {normalizeContextMenuEntryPreferences} from '@/src/core/context-menu/domain';
 import {resolveConfiguredHotkey} from '@/src/core/hotkey';
-import {normalizeFloatingBallDisabledDomains} from '@/src/core/site-rules/domain';
-import type {Config} from './configClass';
+import {migrateLegacySiteDomains, normalizeFloatingBallDisabledDomains} from '@/src/core/site-rules/domain';
+import {shouldMigrateLegacySitePreferences, type Config} from './configClass';
 import {
     DEFAULT_FLOATING_BALL_DEFAULT_MARGIN,
     DEFAULT_FLOATING_BALL_POPOUT_MARGIN,
@@ -146,7 +146,9 @@ function normalizeInputBoxAndFloatingBall(normalized: Config, source: Partial<Co
         source.floatingBallPopoutMargin,
         DEFAULT_FLOATING_BALL_POPOUT_MARGIN,
     );
-    normalized.floatingBallDisabledDomains = normalizeFloatingBallDisabledDomains(source.floatingBallDisabledDomains);
+    normalized.floatingBallDisabledDomains = shouldMigrateLegacySitePreferences(source)
+        ? migrateLegacySiteDomains(source.floatingBallDisabledDomains)
+        : normalizeFloatingBallDisabledDomains(source.floatingBallDisabledDomains);
 }
 
 function normalizeSelectionAndTts(normalized: Config, source: Partial<Config>): void {

@@ -223,7 +223,8 @@ describe('Writing config and bounded protocol', () => {
     expect(matchesWritingHotkey({altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, key: 'W', code: 'KeyW'} as KeyboardEvent, {enabled: false, writingHotkey: 'Alt+Shift+W'})).toBe(false);
     expect(matchesWritingHotkey({altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, key: 'W', code: 'KeyW'} as KeyboardEvent, {enabled: true, writingHotkey: ''})).toBe(false);
 
-    expect(normalizeWritingPreferences({disabledDomains: ['https://mail.google.com/mail/u/0/', 'GOOGLE.COM', 'github.com', 'bad*', null]}).disabledDomains).toEqual(['google.com', 'github.com']);
+    expect(normalizeWritingPreferences({disabledDomains: ['https://mail.google.com/mail/u/0/', 'GOOGLE.COM', '*.github.com', 'bad*', null]}).disabledDomains).toEqual(['mail.google.com', 'google.com', '*.github.com']);
+    expect(normalizeWritingPreferences({disabledDomains: ['https://mail.google.com/mail/u/0/', 'github.com']}, [], {migrateLegacyDomains: true}).disabledDomains).toEqual(['*.google.com', '*.github.com']);
     expect(normalizeWritingPreferences({disabledDomains: 'github.com'}).disabledDomains).toEqual([]);
     expect(saved.disabledExtensionDomains).toEqual(['github.com']);
     expect(normalizeConfig(JSON.parse(JSON.stringify(saved))).writing).toEqual(saved.writing);

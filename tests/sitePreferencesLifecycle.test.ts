@@ -63,49 +63,114 @@ beforeEach(() => {vi.clearAllMocks();host = document.createElement('div');docume
 afterEach(() => {app?.unmount();app = undefined;host.remove();});
 
 describe('网站偏好真实 SFC 编辑与保存', () => {
-    it('真实预览表单解释站点显示优先级、过期输入和非法网址，并允许检查命中的正文规则', async () => {
+    it('真实预览表单解释站点显示优先级、子域排除与命中规则、过期输入和非法网址，并允许检查命中的正文规则', async () => {
         const inspect = vi.fn();
         const adaptation: SiteAdaptationSettings = {enabled: true, disabledRuleIds: [], custom: {version: 1, rules: [
             {id: 'fixture-display', name: 'Fixture display scope', match: {hosts: ['example.com']}, mode: 'focus', content: [{css: ['article']}], allScopes: true},
         ]}};
-        const props = reactive({settings: {...defaults(), display: 1, translationOnlyDomains: ['example.com']}, adaptation, scope: 'content' as 'content' | 'all', onInspectRule: inspect});
+        const props = reactive({settings: {...defaults(), display: 1, translationOnlyDomains: ['example.com'], alwaysTranslateDomains: ['*.linux.do'], neverAutoTranslateDomains: ['cdk.linux.do']}, adaptation, scope: 'content' as 'content' | 'all', onInspectRule: inspect});
         app = createApp({render: () => h(SiteRulePreview, props)}); app.mount(host); await settle();
         expect(host.querySelector('.preview-states')).toBeNull();
         await input('input[inputmode="url"]', 'https://example.com/article'); fire(get('form'), 'submit'); await settle();
+        expect(get('[data-testid="preview-hostname"]').textContent).toBe('example.com');
         expect(get('.preview-states').textContent).toContain('仅显示译文'); expect(host.textContent).toContain('限定范围：只翻译指定的正文区域');
         await click('[data-preview-rule="fixture-display"] button'); expect(inspect).toHaveBeenCalledWith('fixture-display');
         props.settings.translationOnlyDomains = []; await settle(); expect(get('.preview-states').textContent).toContain('双语对照');
         props.settings.display = 0; await settle(); expect(get('.preview-states').textContent).toContain('仅显示译文');
         props.settings.disabledExtensionDomains = ['example.com']; await settle(); expect(host.textContent).toContain('扩展功能未运行');
+        expect(get('[data-preview-matched-rule="disabled"]').textContent).toContain('example.com');
         props.scope = 'all'; await settle(); expect(host.textContent).toContain('仅显式声明 allScopes');
+
+        // 检查 *.linux.do 自动翻译与 cdk.linux.do 精确排除
+        await input('input[inputmode="url"]', 'https://linux.do/t/topic'); fire(get('form'), 'submit'); await settle();
+        expect(get('[data-testid="preview-hostname"]').textContent).toBe('linux.do');
+        expect(get('[data-preview-matched-rule="always"]').textContent).toContain('*.linux.do');
+        await input('input[inputmode="url"]', 'https://cdk.linux.do/claim'); fire(get('form'), 'submit'); await settle();
+        expect(get('[data-testid="preview-hostname"]').textContent).toBe('cdk.linux.do');
+        expect(get('[data-testid="preview-excluded-status"]').textContent).toContain('仍可手动翻译');
+        expect(get('[data-preview-matched-rule="never"]').textContent).toContain('cdk.linux.do');
+
         await input('input[inputmode="url"]', 'https://another.test/'); expect(host.textContent).toContain('网址已修改，请重新检查');
         await input('input[inputmode="url"]', 'not a URL'); fire(get('form'), 'submit'); await settle(); expect(get('[role="alert"]').textContent).toContain('请输入以 http:// 或 https://');
     });
     it('只归一化一次网站集合，搜索复用已排序行并响应外部名单变化', async () => {
         const props = await mount({alwaysTranslateDomains: ['docs.example.com', 'second.net'], disabledExtensionDomains: ['example.com']});
-        expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(2);
+        expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(3);
         expect(calls.list).toHaveBeenCalledOnce();
-        await input('input[type="search"]', ' EXAMPLE ');
+        await input('input[type="search"]', ' DOCS.EXAMPLE ');
         expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(1);
-        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('example.com');
+        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('docs.example.com');
         expect(calls.list).toHaveBeenCalledOnce();
         props.settings.alwaysTranslateDomains.push('third.org');await settle();
         expect(calls.list).toHaveBeenCalledTimes(2);
         await input('input[type="search"]', 'missing');expect(host.textContent).toContain('没有匹配的网站');
-        await input('input[type="search"]', '');expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(3);
+        await input('input[type="search"]', '');expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(4);
     });
 
-    it.each(['always', 'disabled', 'hidden', 'single'])('添加 %s 偏好只提交对应名单并规范网站作用域', async preference => {
+    it.each(['always', 'never', 'disabled', 'hidden', 'single'])('添加 %s 偏好保留精确主机并支持勾选包含所有子域名 (*. )', async preference => {
         const props = await mount();
         expect(host.textContent).toContain('尚未添加网站偏好');
         await input('[data-select-port]', preference, 'change');
         await submit('https://docs.example.com/article?a=1');
-        const field = preference === 'always' ? 'alwaysTranslateDomains' : preference === 'disabled' ? 'disabledExtensionDomains' : preference === 'single' ? 'translationOnlyDomains' : 'floatingBallDisabledDomains';
+        const field = preference === 'always'
+            ? 'alwaysTranslateDomains'
+            : preference === 'never'
+                ? 'neverAutoTranslateDomains'
+                : preference === 'disabled'
+                    ? 'disabledExtensionDomains'
+                    : preference === 'single'
+                        ? 'translationOnlyDomains'
+                        : 'floatingBallDisabledDomains';
         expect(props.savePreferences).toHaveBeenCalledOnce();
-        expect(props.settings[field]).toEqual(['example.com']);
+        expect(props.settings[field]).toEqual(['docs.example.com']);
         expect(props.savePreferences.mock.calls[0][0]).not.toHaveProperty('on');
         expect(get<HTMLInputElement>('input[inputmode="url"]').value).toBe('');
         expect(host.textContent).toContain('网站偏好已保存');
+        expect(get('[data-site-preference="docs.example.com"] [data-site-scope]').getAttribute('data-site-scope')).toBe('exact');
+
+        // 勾选「包含所有子域名 (*.)」同步实时预览并保存为 *.linux.do
+        await input('input[inputmode="url"]', 'https://linux.do/t/1');
+        const wildcardToggle = get<HTMLInputElement>('[data-testid="site-preference-include-subdomains"]');
+        wildcardToggle.checked = true;
+        fire(wildcardToggle, 'change');
+        await settle();
+        expect(get('[data-domain-preview] code').textContent).toBe('*.linux.do');
+        fire(get('form'), 'submit');
+        await settle();
+        expect(props.settings[field]).toEqual(['docs.example.com', '*.linux.do']);
+        expect(get('[data-site-preference="*.linux.do"] [data-site-scope]').getAttribute('data-site-scope')).toBe('wildcard');
+    });
+
+    it('直接输入 *.通配模式自动勾选子域开关，取消勾选剥离 *. 前缀，单标签主机回退精确域名', async () => {
+        await mount();
+        const urlInput = get<HTMLInputElement>('input[inputmode="url"]');
+        const wildcardToggle = get<HTMLInputElement>('[data-testid="site-preference-include-subdomains"]');
+
+        // 直接输入 *.example.com -> 自动勾选 includeSubdomains 并预览 *.example.com
+        await input('input[inputmode="url"]', '*.example.com');
+        expect(wildcardToggle.hasAttribute('checked')).toBe(true);
+        expect(get('[data-domain-preview] code').textContent).toBe('*.example.com');
+
+        // 取消勾选 -> 剥离输入框 *. 前缀并回退精确域名预览
+        wildcardToggle.checked = false;
+        fire(wildcardToggle, 'change');
+        await settle();
+        expect(urlInput.value).toBe('example.com');
+        expect(get('[data-domain-preview] code').textContent).toBe('example.com');
+
+        // 勾选后再取消（无 *. 前缀输入）保持原输入不变
+        wildcardToggle.checked = true;
+        fire(wildcardToggle, 'change');
+        await settle();
+        expect(get('[data-domain-preview] code').textContent).toBe('*.example.com');
+        // 在勾选状态下输入不支持通配的单标签主机 localhost -> 预览安全回退 localhost
+        await input('input[inputmode="url"]', 'localhost');
+        expect(get('[data-domain-preview] code').textContent).toBe('localhost');
+        expect(wildcardToggle.hasAttribute('disabled') || Boolean(wildcardToggle.disabled)).toBe(true);
+        wildcardToggle.checked = false;
+        fire(wildcardToggle, 'change');
+        await settle();
+        expect(urlInput.value).toBe('localhost');
     });
 
     it('仅译文保存失败保留行，重试与删除撤销保留其他页面新增的同站偏好', async () => {
@@ -185,24 +250,36 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
         expect(props.savePreferences).toHaveBeenCalledTimes(4);
     });
 
-    it('更改单站三项偏好和全局自动翻译，并解释禁用、暂停及继承状态', async () => {
+    it('更改单站自动翻译三态、禁用/悬浮球偏好和全局自动翻译，并解释禁用、暂停、排除及继承状态', async () => {
         const props = await mount({alwaysTranslateDomains: ['example.com', 'visible.org'], floatingBallDisabledDomains: ['hidden.net', 'example.com'],
             autoTranslate: true, disableFloatingBall: true});
         expect(host.textContent).toContain('自动翻译 · 全局开启');expect(host.textContent).toContain('已隐藏 · 全局设置');
-        for (let index = 0; index < 3; index += 1) {
-            const checkbox = host.querySelectorAll<HTMLInputElement>('[data-site-preference="example.com"] input')[index];
-            checkbox.checked = [false, true, false][index];fire(checkbox, 'change');await settle();
-            if (index === 1) expect(host.textContent).toContain('已禁用扩展，其他偏好暂不生效');
-        }
+        // 切换自动翻译三态：先点击当前已激活态（幂等不提交），再 always -> never -> default
+        const callsBeforeNoop = props.savePreferences.mock.calls.length;
+        await click('[data-site-autotranslate="example.com"] [data-site-autotranslate-option="always"]');
+        expect(props.savePreferences).toHaveBeenCalledTimes(callsBeforeNoop);
+        await click('[data-site-autotranslate="example.com"] [data-site-autotranslate-option="never"]');
+        expect(props.settings.alwaysTranslateDomains).toEqual(['visible.org']);
+        expect(props.settings.neverAutoTranslateDomains).toEqual(['example.com']);
+        expect(host.textContent).toContain('已排除自动翻译（仍可手动翻译）');
+        await click('[data-site-autotranslate="example.com"] [data-site-autotranslate-option="default"]');
+        expect(props.settings.neverAutoTranslateDomains).toEqual([]);
+        // 禁用扩展与取消隐藏悬浮球
+        const disableBox = get<HTMLInputElement>('input[aria-label="禁用扩展 example.com"]');
+        disableBox.checked = true;fire(disableBox, 'change');await settle();
+        expect(host.textContent).toContain('已禁用扩展，其他偏好暂不生效');
+        const hideBox = get<HTMLInputElement>('input[aria-label="隐藏悬浮球 example.com"]');
+        hideBox.checked = false;fire(hideBox, 'change');await settle();
         expect(props.settings.alwaysTranslateDomains).toEqual(['visible.org']);expect(props.settings.disabledExtensionDomains).toEqual(['example.com']);
         expect(props.settings.floatingBallDisabledDomains).toEqual(['hidden.net']);
         const global = get<HTMLInputElement>('.rule-toggle-row input');global.checked = false;fire(global, 'change');await settle();expect(props.settings.autoTranslate).toBe(false);
         props.settings.on = false;await settle();expect(host.textContent).toContain('插件已关闭');
     });
 
-    it('支持按偏好维度筛选网站列表并在重新添加时重置筛选', async () => {
+    it('支持按偏好维度筛选网站列表（含不自动翻译）并在重新添加时重置筛选', async () => {
         await mount({
             alwaysTranslateDomains: ['alpha.com'],
+            neverAutoTranslateDomains: ['cdk.linux.do'],
             disabledExtensionDomains: ['beta.com'],
             floatingBallDisabledDomains: ['gamma.com'],
             translationOnlyDomains: ['delta.com'],
@@ -210,18 +287,30 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
             informationHighlightDisabledDomains: ['zeta.com'],
         });
         const chips = [...host.querySelectorAll<HTMLButtonElement>('.preference-filters button')];
-        expect(chips).toHaveLength(7);
+        expect(chips).toHaveLength(8);
         chips[1]!.click(); await settle();
         expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(1);
         expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('alpha.com');
         chips[2]!.click(); await settle();
+        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('cdk.linux.do');
+        chips[3]!.click(); await settle();
         expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('beta.com');
-        chips[5]!.click(); await settle();
-        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('epsilon.com');
         chips[6]!.click(); await settle();
+        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('epsilon.com');
+        chips[7]!.click(); await settle();
         expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('zeta.com');
         chips[0]!.click(); await settle();
-        expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(6);
+        expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(7);
+    });
+
+    it('删除并撤销时保留不自动翻译规则，不覆盖其他页面新增的自动翻译设置', async () => {
+        const props = await mount({alwaysTranslateDomains: ['*.linux.do'], neverAutoTranslateDomains: ['cdk.linux.do']});
+        await click('[data-site-preference="cdk.linux.do"] button.preference-remove');
+        expect(props.settings.neverAutoTranslateDomains).toEqual([]);
+        expect(props.settings.alwaysTranslateDomains).toEqual(['*.linux.do']);
+        await click('.rule-actions button');
+        expect(props.settings.neverAutoTranslateDomains).toEqual(['cdk.linux.do']);
+        expect(props.settings.alwaysTranslateDomains).toEqual(['*.linux.do']);
     });
 
     it('支持为网站添加并切换智能高亮三态偏好（跟随全局 / 自动开启 / 自动关闭）与撤销恢复', async () => {
@@ -255,19 +344,19 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
         // 使用“智能高亮自动关闭”初始偏好新增站点，并验证撤销移除时不覆盖后添加的新高亮偏好
         await input('[data-select-port]', 'highlight-off', 'change');
         await submit('https://news.ycombinator.com/item?id=1');
-        expect(props.settings.informationHighlightDisabledDomains).toContain('ycombinator.com');
-        await click('[data-site-preference="ycombinator.com"] button.preference-remove');
-        props.settings.informationHighlightEnabledDomains = ['ycombinator.com'];
+        expect(props.settings.informationHighlightDisabledDomains).toContain('news.ycombinator.com');
+        await click('[data-site-preference="news.ycombinator.com"] button.preference-remove');
+        props.settings.informationHighlightEnabledDomains = ['news.ycombinator.com'];
         await settle();
         await click('.rule-actions button');
-        expect(props.settings.informationHighlightEnabledDomains).toEqual(['ycombinator.com']);
-        expect(props.settings.informationHighlightDisabledDomains).not.toContain('ycombinator.com');
+        expect(props.settings.informationHighlightEnabledDomains).toEqual(['news.ycombinator.com']);
+        expect(props.settings.informationHighlightDisabledDomains).not.toContain('news.ycombinator.com');
 
         // 切回跟随全局后清空两个高亮名单并显示全局开启继承标记（添加常驻偏好保留行）
         await input('[data-select-port]', 'always', 'change');
         await submit('martinfowler.com');
         await click('[data-site-highlight="martinfowler.com"] [data-site-highlight-option="default"]');
-        expect(props.settings.informationHighlightEnabledDomains).toEqual(['ycombinator.com']);
+        expect(props.settings.informationHighlightEnabledDomains).toEqual(['news.ycombinator.com']);
         expect(props.settings.informationHighlightDisabledDomains).toEqual([]);
         expect(host.textContent).toContain('智能高亮 · 全局开启');
     });

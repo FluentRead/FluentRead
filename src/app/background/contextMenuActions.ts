@@ -5,7 +5,12 @@
  * 模块边界：本文件只负责动作执行，不创建菜单、不计算标题、不缓存标签页状态；菜单结构归 core/context-menu，生命周期与状态同步归 contextMenuRuntime。
  */
 import {contextMenuItemId, type ContextMenuActionId} from '@/src/core/context-menu/domain';
-import {getSiteBaseDomain, isExtensionDisabledOnSite, normalizeDisabledExtensionDomains} from '@/src/core/site-rules/domain';
+import {
+    findBestSiteRuleMatch,
+    isExtensionDisabledOnSite,
+    normalizeDisabledExtensionDomains,
+    normalizeSiteHostname,
+} from '@/src/core/site-rules/domain';
 import {config, configReady, saveConfig} from '@/src/services/config/store';
 import {backgroundConfigMutations} from './configMutationQueue';
 import {createPdfReaderUrl, getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource';
@@ -54,16 +59,18 @@ async function sendToFrame(tabId: number, info: ContextMenuClickInfo, message: R
  * 直接改写内存 config 既不会落盘也不会通知内容脚本，Service Worker 重启后即丢失。
  */
 export async function toggleSiteExtensionDisabled(info: ContextMenuClickInfo, tab: ContextMenuClickTab): Promise<ContextMenuActionResult> {
-    const domain = getSiteBaseDomain(info.pageUrl || tab.url || '');
-    if (!domain) return {handled: false};
+    const url = info.pageUrl || tab.url || '';
+    const host = normalizeSiteHostname(url);
+    if (!host) return {handled: false};
     return backgroundConfigMutations.run(async () => {
         await configReady;
         // 在队列内读取最新名单，避免与并发保存交叉时回写旧值。
         const domains = normalizeDisabledExtensionDomains(config.disabledExtensionDomains);
-        const disabled = domains.includes(domain);
+        const matched = findBestSiteRuleMatch(url, domains);
+        const disabled = matched !== null;
         const disabledExtensionDomains = disabled
-            ? domains.filter((item) => item !== domain)
-            : [...domains, domain];
+            ? domains.filter((item) => item !== matched.pattern)
+            : [...domains, host];
         await saveConfig({...config, disabledExtensionDomains}, {recordHistory: true});
         return {handled: true, isSiteDisabled: !disabled, isTranslated: disabled ? undefined : false};
     });

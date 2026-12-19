@@ -42,7 +42,7 @@ import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 import FloatingBall from '@/src/features/floating-ball/ui/FloatingBall.vue';
 import AreaTranslator from '@/src/features/area-translation/ui/AreaTranslator.vue';
 import {canonicalizeHotkey, matchesConfiguredHotkey, normalizeHotkeyEventKey, parseHotkey} from '@/src/core/hotkey';
-import {getSiteBaseDomain, isAlwaysTranslateSite, isExtensionDisabledOnSite, normalizeSiteDomains} from '@/src/core/site-rules/domain';
+import {isAlwaysTranslateSite, isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
 import {createInputTranslationContentFeature, setInputBoxText} from '@/src/features/input-translation/content';
 import {replaceEditableText} from '@/src/features/input-translation/content/editableHost';
 import {captureVisibleAreaInExtension, translateCapturedAreaInExtension} from '@/src/features/area-translation/services/client';
@@ -120,10 +120,10 @@ describe('49A production hotkey and site boundaries', () => {
       dom.document.dispatchEvent(press); expect(toggle).toHaveBeenCalledOnce(); expect(press.defaultPrevented).toBe(true);
     } finally {controller.abort(); listeners.forEach(([type, handler]) => dom.document.removeEventListener(type, handler)); spy.mockRestore();}
   });
-  it('keeps site matching equal while stopping URL parsing at the first match', () => {
-    const list = ['https://news.example.com/article', ...Array.from({length: 511}, (_, i) => `https://site${i}.test/path`)];
-    const probes = ['https://other.example.com', 'https://site510.test', 'https://absent.test', 'file:///tmp/file'];
-    const expected = probes.map(href => normalizeSiteDomains(list).includes(getSiteBaseDomain(href) ?? ''));
+  it('keeps site matching accurate for exact hosts and wildcards while caching repeated lookups', () => {
+    const list = ['*.example.com', ...Array.from({length: 127}, (_, i) => `https://site${i}.test/path`)];
+    const probes = ['https://other.example.com', 'https://site126.test', 'https://absent.test', 'file:///tmp/file'];
+    const expected = [true, true, false, false];
     ports.domainCalls = 0;
     const started = performance.now();
     const output = probes.map(href => isExtensionDisabledOnSite(href, list));
@@ -137,7 +137,7 @@ describe('49A production hotkey and site boundaries', () => {
       mkdirSync(evidenceDirectory, {recursive: true});
       writeFileSync(join(evidenceDirectory, `performance-${process.env.AUDIT49A_BASELINE === '1' ? 'old' : 'current'}.json`), JSON.stringify({inputCount: list.length, probes, output, outputSha256: createHash('sha256').update(JSON.stringify(output)).digest('hex'), firstMatchParseCalls, sampleMs}, null, 2));
     }
-    expect(firstMatchParseCalls).toBe(2);
+    expect(firstMatchParseCalls).toBe(0);
   });
   it('rejects non-array rules and preserves private-domain, invalid-entry and IP semantics', () => {
     expect(isAlwaysTranslateSite('https://alice.github.io', ['https://bob.github.io', null, 'https://alice.github.io'])).toBe(true);

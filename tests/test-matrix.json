@@ -725,7 +725,14 @@
       "tests/useThemeMode.test.ts",
       "tests/useShadowTooltip.test.ts",
       "tests/popupLayoutEditorLifecycle.test.ts",
-      "tests/selectionPopupGeometry.test.ts"
+      "tests/selectionPopupGeometry.test.ts",
+      "tests/batchQueueBackpressure.test.ts",
+      "tests/contentLoaderGate.test.ts",
+      "tests/formAndInterfaceTranslationSafety.test.ts",
+      "tests/fullPageBatchBackpressure.test.ts",
+      "tests/popupModularHelpers.test.ts",
+      "tests/promptCacheBlocks.test.ts",
+      "tests/triggerArbitration.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

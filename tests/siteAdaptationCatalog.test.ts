@@ -489,7 +489,9 @@ describe('网站正文规则目录', () => {
             const candidates = core.discover(document);
             for (const selector of fixture.required) {
                 const owner = document.querySelector(selector)!;
-                expect(oldCore.discover(document).find(candidate => candidate.element === owner)?.kind, `baseline ${selector}`).toBe('control');
+                const baseline = oldCore.discover(document).find(candidate => candidate.element === owner);
+                expect(baseline?.kind, `baseline ${selector}`).toBe('content');
+                expect(baseline?.adapterId, `baseline ${selector}`).toBeUndefined();
                 expect(candidates.filter(candidate => candidate.element === owner), selector).toHaveLength(1);
                 expect(candidates.find(candidate => candidate.element === owner)).toMatchObject({kind: 'content', adapterId: 'steam-store'});
                 expect(candidates.some(candidate => candidate.element !== owner && owner.contains(candidate.element)), `atomic ${selector}`).toBe(false);
@@ -530,7 +532,7 @@ describe('网站正文规则目录', () => {
             'https://store.steampowered.com/account/settings']) {
             const otherCore = new TranslationCandidateCore({url: new URL(otherUrl), adapters});
             const owner = document.querySelector('#long-body')!;
-            expect(otherCore.discover(document).find(candidate => candidate.element === owner)).toMatchObject({kind: 'control'});
+            expect(otherCore.discover(document).find(candidate => candidate.element === owner)?.kind, otherUrl).toBe('content');
             expect(otherCore.resolve(owner.firstChild)?.adapterId, otherUrl).toBeUndefined();
         }
     });

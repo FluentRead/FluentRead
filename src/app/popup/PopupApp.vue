@@ -376,9 +376,27 @@
     <section
       v-else-if="moduleId === 'quickFeatures'"
       class="features"
+      :class="{ 'is-collapsed': !quickFeaturesExpanded }"
       data-popup-module="quickFeatures"
     >
-      <div class="feature-grid">
+      <button
+        class="features-disclosure-toggle"
+        type="button"
+        data-testid="popup-quick-features-toggle"
+        data-i18n-ignore
+        :aria-expanded="quickFeaturesExpanded"
+        aria-controls="popup-quick-features-grid"
+        @click="toggleQuickFeaturesExpanded"
+      >
+        <span class="features-disclosure-title">
+          <span>{{ t('settings.interface.popupLayout.modules.quickFeatures.label') }}</span>
+          <span class="features-disclosure-count">{{ activeQuickFeatureCount }}/{{ visiblePopupQuickFeatures.length }}</span>
+        </span>
+        <svg class="features-disclosure-chevron" :class="{ 'is-expanded': quickFeaturesExpanded }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m4 6 4 4 4-4" />
+        </svg>
+      </button>
+      <div id="popup-quick-features-grid" v-show="quickFeaturesExpanded" class="feature-grid">
         <button
           v-for="feature in visiblePopupQuickFeatures"
           :key="feature.id"
@@ -510,7 +528,6 @@ import {
   subscribeConfig,
 } from '@/src/services/config/store';
 import { Setting } from '@element-plus/icons-vue';
-import {getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 import {normalizeConfig, type Config} from '@/src/core/config/model';
 import {createApiKeyCheckRevision} from '@/src/core/config/apiKeyCheckIdentity';
 import {resolveUiLanguageFromLocale, type UiLanguage} from '@/src/core/i18n';
@@ -528,7 +545,7 @@ import {
     quickTranslationActionKey,
   type QuickTranslationProfile,
 } from '@/src/core/config/quickTranslation';
-import {isPointerGestureShortcut, parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
+import {resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {areaTranslationHotkeyDisplayName, resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation';
 import {sectionTranslationHotkeyDisplayName} from '@/src/core/config/sectionTranslation';
 import {
@@ -547,6 +564,21 @@ import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/subframeDomai
 import {createPopupPageActions, isSafariSiteAccessDiagnostic, type PopupPageState, type PopupSiteRulePatch} from './pageActions';
 import {createPopupTabSource} from './sourceTab';
 import {createPopupPageFontActions, type PopupPageFontState} from './pageFontActions';
+import {
+  buildOptionsPageUrl,
+  buildPopupSiteSwitchLabels,
+  countActiveQuickFeatures,
+  formatPageTranslationButtonLabel,
+  formatPageTranslationHotkey,
+  readBrowserUiLocale as readBrowserUiLocaleFromEnv,
+  readPopupQuickFeaturesExpanded,
+  resolveLanguageSwapDecision,
+  resolveRestoredHoverShortcut,
+  sliceVisibleAssignedProviders,
+  splitHotkeyPreviewKeys,
+  writePopupQuickFeaturesExpanded,
+} from './popupPresentation';
+import {createPopupKeydownHandler, observePopupDrawerViewport} from './usePopupDrawerViewport';
 import {getEmbeddedPopupTabId, closePopupSurface} from './embedded';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {useSafariFreePool} from './useSafariFreePool';
@@ -648,6 +680,18 @@ const version = browser.runtime.getManifest().version;
 // composition root 已等待配置服务；首次渲染直接使用完整快照，不能先暴露默认布局。
 const config = ref(normalizeConfig(runtimeConfig));
 const onboardingLanguage = ref<UiLanguage>('zh-CN');
+function getPopupLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+const quickFeaturesExpanded = ref(readPopupQuickFeaturesExpanded(getPopupLocalStorage()));
+function toggleQuickFeaturesExpanded() {
+  quickFeaturesExpanded.value = !quickFeaturesExpanded.value;
+  writePopupQuickFeaturesExpanded(quickFeaturesExpanded.value, getPopupLocalStorage());
+}
 const drawerVisible = ref(false);
 const drawerMounted = ref(false);
 const drawerSurface = shallowRef<HTMLElement | null>(null);
@@ -710,16 +754,7 @@ const persistConfigPatch = (value: unknown) => requestConfigPatch(value, sendCon
 
 function readBrowserUiLocale(): unknown {
   const browserI18n = (browser as unknown as {i18n?: {getUILanguage?: () => unknown}}).i18n;
-  try {
-    const extensionLocale = browserI18n?.getUILanguage?.();
-    if (typeof extensionLocale === 'string' && extensionLocale.trim()) return extensionLocale;
-  } catch {
-    // navigator.language remains a reliable fallback in extension pages.
-  }
-  if (typeof navigator === 'undefined') return '';
-  return navigator.languages?.find(locale => typeof locale === 'string' && locale.trim())
-    || navigator.language
-    || '';
+  return readBrowserUiLocaleFromEnv(browserI18n, typeof navigator === 'undefined' ? undefined : navigator);
 }
 
 // 圈选快捷键可自定义；抽屉提示、按键贴片和冲突检查都读取同一份解析结果。
@@ -769,10 +804,9 @@ const assignedProviders = computed(() => [...new Set([
   ...featureServiceDefinitions.map(feature => getFeatureService(config.value, feature) || config.value.service),
   ...enabledQuickTranslationProfiles(config.value.quickTranslationProfiles).map(profile => profile.service).filter(Boolean),
 ])]);
-const visibleAssignedProviders = computed(() => assignedProviders.value.length > 4
-  ? assignedProviders.value.slice(0, 3)
-  : assignedProviders.value);
-const overflowProviderCount = computed(() => assignedProviders.value.length - visibleAssignedProviders.value.length);
+const assignedProvidersSlice = computed(() => sliceVisibleAssignedProviders(assignedProviders.value));
+const visibleAssignedProviders = computed(() => assignedProvidersSlice.value.visible);
+const overflowProviderCount = computed(() => assignedProvidersSlice.value.overflow);
 const selectedServiceUnavailableMessage = computed(() => isTranslationServiceDisabled(config.value.disabledTranslationServices, config.value.service)
   ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(config.value.service));
 const selectedCustomOpenAIProvider = computed(() => getCustomOpenAIProvider(
@@ -818,29 +852,17 @@ const currentSiteExtensionDisabled = computed(() => currentSiteSupported.value
 const currentSiteAlwaysTranslated = computed(() => currentSiteSupported.value && !currentSiteExtensionDisabled.value
   && (config.value.autoTranslate || currentSiteRuleEnabled.value));
 const isSiteModuleVisible = computed(() => config.value.interfaceVisibility.popupSiteRule && !isThunderbird);
-const pageTranslationHotkey = computed(() => {
-  if (isThunderbird) return '';
-  const shortcut = resolveConfiguredHotkey(config.value.floatingBallHotkey, config.value.customFloatingBallHotkey);
-  if (!shortcut || shortcut === 'none') return '';
-  if (isPointerGestureShortcut(shortcut)) {
-    return translateLegacy(
-      shortcut === 'DoubleClick' ? '鼠标双击' : shortcut === 'LongPress' ? '鼠标长按' : '鼠标滚轮单击',
-    );
-  }
-  let displayName = parseHotkey(shortcut).displayName;
-  if (/Mac|iPod|iPhone|iPad/u.test(navigator.platform)) {
-    displayName = displayName.replace(/Control(?=\+)/gu, '⌃').replace(/Option(?=\+)/gu, '⌥')
-      .replace(/Shift(?=\+)/gu, '⇧').replace(/Cmd(?=\+)/gu, '⌘');
-  }
-  return displayName.replace(/Pageup$/u, 'PgUp').replace(/Pagedown$/u, 'PgDn');
-});
+const pageTranslationHotkey = computed(() => isThunderbird
+  ? ''
+  : formatPageTranslationHotkey(
+    resolveConfiguredHotkey(config.value.floatingBallHotkey, config.value.customFloatingBallHotkey),
+    navigator.platform,
+    translateLegacy,
+  ));
 const pageTranslationButtonLabel = computed(() => {
   if (currentPdfSource.value) return pageTranslationLabel.value;
   const action = t(pageTranslated.value ? 'popup.compact.restore' : 'popup.compact.translate');
-  // 超长组合完整保留在提示中；短组合直接并入标题，不另占按键胶囊或一行。
-  const shortcut = pageTranslationHotkey.value;
-  if (!shortcut || shortcut.length > 10) return action;
-  return language.value === 'zh-CN' ? `${action}（${shortcut}）` : `${action} (${shortcut})`;
+  return formatPageTranslationButtonLabel(action, pageTranslationHotkey.value, language.value);
 });
 const pluginDisabledHint = computed(() => translateLegacy('插件已关闭，请在通用设置中启动插件。'));
 const pageTranslationTitle = computed(() => {
@@ -871,21 +893,19 @@ const activeInterfaceSkin = ref<InterfaceSkin>(
 );
 const popupUsesContentHeight = computed(() => interfaceSkinUsesContentHeight(activeInterfaceSkin.value)
   || !config.value.interfaceVisibility.popupQuickFeatures
+  || !quickFeaturesExpanded.value
   || !config.value.interfaceVisibility.popupSiteRule
   || !config.value.interfaceVisibility.popupFooter
   || Object.values(config.value.popupQuickFeatureVisibility).some((visible) => !visible));
-const currentSiteSwitchLabel = computed(() => currentSiteSupported.value
-  ? currentSiteExtensionDisabled.value
-    ? `${currentSiteDomain.value} 已禁用扩展，无法开启始终翻译 · ${config.value.autoTranslate || currentSiteRuleEnabled.value ? '恢复扩展后继续自动翻译' : '请先恢复扩展'}`
-    : config.value.autoTranslate
-    ? `所有网站自动翻译已开启，${currentSiteDomain.value} 会自动翻译`
-    : `始终翻译 ${currentSiteDomain.value}`
-  : '始终翻译当前网站（当前页面不可用）');
-const currentSiteExtensionSwitchLabel = computed(() => currentSiteSupported.value
-  ? currentSiteExtensionDisabled.value
-    ? `恢复 ${currentSiteDomain.value} 的扩展`
-    : `在 ${currentSiteDomain.value} 禁用扩展`
-  : '在此网站禁用扩展（当前页面不可用）');
+const siteSwitchLabels = computed(() => buildPopupSiteSwitchLabels({
+  supported: currentSiteSupported.value,
+  domain: currentSiteDomain.value,
+  extensionDisabled: currentSiteExtensionDisabled.value,
+  autoTranslate: config.value.autoTranslate,
+  siteRuleEnabled: currentSiteRuleEnabled.value,
+}));
+const currentSiteSwitchLabel = computed(() => siteSwitchLabels.value.alwaysLabel);
+const currentSiteExtensionSwitchLabel = computed(() => siteSwitchLabels.value.disableLabel);
 const siteRuleModuleProps = computed(() => ({
   active: popupContext.active.value,
   context: pageContext.revision.value,
@@ -980,15 +1000,13 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
 };});
 const visiblePopupQuickFeatures = computed(() => visiblePopupQuickFeatureIds.value
   .map((featureId) => popupQuickFeatureViewModels.value[featureId]));
+const activeQuickFeatureCount = computed(() => countActiveQuickFeatures(visiblePopupQuickFeatures.value));
 const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译' }[activeDrawer.value]));
 const selectionModes = [
   { value: 'bilingual', label: '双语显示' },
   { value: 'translation-only', label: '仅译文' },
 ] as const;
-const areaPreviewKeys = computed(() => {
-  const label = areaHotkeyDisplayName.value;
-  return label.endsWith('+') ? [...label.slice(0, -1).split('+').filter(Boolean), '+'] : label.split('+').filter(Boolean);
-});
+const areaPreviewKeys = computed(() => splitHotkeyPreviewKeys(areaHotkeyDisplayName.value));
 
 const pageExited = ref(false);
 const popupContext = useSettingsActionContext(() => hydrated.value && !showLanguageOnboarding.value && !pageExited.value,
@@ -1137,44 +1155,35 @@ async function enablePluginNow() {
     enablingPlugin.value = false;
   }
 }
-const UI_TO_PRIMARY_TARGET_LANGUAGE: Readonly<Record<UiLanguage, string>> = {
-  'zh-CN': 'zh-Hans',
-  'zh-TW': 'zh-Hant',
-  'en-US': 'en',
-  'ja-JP': 'ja',
-  'ko-KR': 'ko',
-  'fr-FR': 'fr',
-  'ru-RU': 'ru',
-  'es-ES': 'es',
-};
 const lastAlternateTarget = ref('');
 const languageSwapContext = useSettingsActionContext(() => popupContext.active.value && config.value.on,
   () => [config.value, config.value.from, config.value.to, language.value]);
 const languageSwapButton = computed(() => {
   const current = languageSwapContext.capture();
-  const from = config.value.from;
-  const to = config.value.to;
-  if (from !== 'auto') {
+  const decision = resolveLanguageSwapDecision({
+    from: config.value.from,
+    to: config.value.to,
+    uiLanguage: language.value,
+    lastAlternateTarget: lastAlternateTarget.value,
+  });
+  if (decision.mode === 'swap') {
     return {
       label: t('popup.languageSwap.swap'),
       swap: () => {
         if (!current()) return;
-        config.value.from = to;
-        config.value.to = from;
+        config.value.from = decision.nextFrom;
+        config.value.to = decision.nextTo;
       },
     };
   }
-  const primary = UI_TO_PRIMARY_TARGET_LANGUAGE[language.value] || 'zh-Hans';
-  const alternate = primary === 'en' ? (lastAlternateTarget.value || 'zh-Hans') : 'en';
-  const nextTarget = to === primary ? alternate : primary;
-  const targetOption = options.to.find(item => item.value === nextTarget);
-  const nextTargetName = getMultilingualTargetLanguageLabel(nextTarget, targetOption?.label || nextTarget, language.value).split(' / ')[0];
+  const targetOption = options.to.find(item => item.value === decision.nextTarget);
+  const nextTargetName = getMultilingualTargetLanguageLabel(decision.nextTarget, targetOption?.label || decision.nextTarget, language.value).split(' / ')[0];
   return {
     label: t('popup.languageSwap.toggleTarget', {language: nextTargetName}),
     swap: () => {
       if (!current()) return;
-      if (primary === 'en' && to !== 'en') lastAlternateTarget.value = to;
-      config.value.to = nextTarget;
+      lastAlternateTarget.value = decision.nextAlternateTarget;
+      config.value.to = decision.nextTarget;
     },
   };
 });
@@ -1292,26 +1301,11 @@ watch([drawerVisible, drawerSurface, popupContext.active], ([visible, surface, a
   releaseDrawerViewport = undefined;
   const overlay = surface?.closest<HTMLElement>('.popup-drawer-modal');
   if (!visible || !active || !overlay) return;
-  const properties = ['left', 'top', 'width', 'height'] as const;
-  let previousHeight: number | undefined;
-  const update = () => {
-    if (!drawerVisible.value || !popupContext.active.value || !overlay.isConnected) return;
-    const viewport = getVisualViewportRect();
-    for (const property of properties) overlay.style.setProperty(`--fluent-read-drawer-${property}`, `${viewport[property]}px`);
-    overlay.setAttribute('data-fluent-read-popup-viewport', '');
-    overlay.toggleAttribute('data-fluent-read-popup-short', viewport.height < 224);
-    // 同一视口订阅负责展开后的焦点外框；不重置服务列表，也不移动宿主页面。
-    if (previousHeight !== undefined && viewport.height > previousHeight) servicesPanel.value?.revealFocusedSearch?.(drawerContext.capture());
-    previousHeight = viewport.height;
-  };
-  update();
-  const stop = observeVisualViewport(update);
-  releaseDrawerViewport = () => {
-    stop();
-    overlay.removeAttribute('data-fluent-read-popup-viewport');
-    overlay.removeAttribute('data-fluent-read-popup-short');
-    for (const property of properties) overlay.style.removeProperty(`--fluent-read-drawer-${property}`);
-  };
+  releaseDrawerViewport = observePopupDrawerViewport({
+    overlay,
+    isCurrent: () => drawerVisible.value && popupContext.active.value,
+    onHeightExpand: () => servicesPanel.value?.revealFocusedSearch?.(drawerContext.capture()),
+  });
 }, {flush: 'sync'});
 watch(() => config.value.on, enabled => {if (!enabled && activeDrawer.value !== 'services') drawerVisible.value = false}, {flush: 'sync'});
 watch(cacheContext.active, enabled => {
@@ -1418,56 +1412,25 @@ function closeDonation() {
   donationQrEnlarged.value = false;
   if (restore && donationTrigger.value?.isConnected) donationTrigger.value.focus({preventScroll: true});
 }
-function handlePopupKeydown(event: KeyboardEvent) {
-  if (!popupContext.active.value) return;
-  if (event.key === 'Escape') {
-    if (document.querySelector('.fluentread-popup-language-popper[aria-hidden="false"], .el-select__popper[aria-hidden="false"]')) {
-      // 语言下拉菜单打开时先交由菜单收起，并阻止浏览器直接关闭整个 Popup。
-      event.preventDefault();
-      return;
+const handlePopupKeydown = createPopupKeydownHandler({
+  isActive: () => popupContext.active.value,
+  isLanguagePopperOpen: () => Boolean(document.querySelector('.fluentread-popup-language-popper[aria-hidden="false"], .el-select__popper[aria-hidden="false"]')),
+  isDonationVisible: () => donationVisible.value,
+  closeDonation,
+  getDonationCard: () => donationCard.value,
+  isDrawerVisible: () => drawerVisible.value,
+  isServicesDrawer: () => activeDrawer.value === 'services',
+  backToServicesOverview: () => Boolean(servicesPanel.value?.backToOverview?.()),
+  closeDrawer: () => drawerActions.value.close(),
+  closeDiagnosticDetails: (event) => Boolean(diagnosticNoticeRef.value?.closeDetails?.(event)),
+  closeTooltips: () => {
+    for (const tooltip of [brandTooltip, disabledStatusTooltip, languageSwapTooltip, informationHighlightTooltip, pageFontTooltip, displayModeTooltip]) {
+      tooltip.value?.onClose();
+      tooltip.value?.hide();
     }
-    if (donationVisible.value) {
-      event.preventDefault();
-      closeDonation();
-      return;
-    }
-    if (drawerVisible.value) {
-      // 任何子抽屉打开时，Escape 统一返回上级视图或主菜单，并阻止浏览器直接关闭整个 Popup。
-      event.preventDefault();
-      if (activeDrawer.value === 'services') {
-        if (!servicesPanel.value?.backToOverview?.()) drawerActions.value.close();
-      } else {
-        drawerActions.value.close();
-      }
-      return;
-    }
-    if (diagnosticNoticeRef.value?.closeDetails?.(event)) return;
-    brandTooltip.value?.onClose();
-    brandTooltip.value?.hide();
-    disabledStatusTooltip.value?.onClose();
-    disabledStatusTooltip.value?.hide();
-    languageSwapTooltip.value?.onClose();
-    languageSwapTooltip.value?.hide();
-    informationHighlightTooltip.value?.onClose();
-    informationHighlightTooltip.value?.hide();
-    pageFontTooltip.value?.onClose();
-    pageFontTooltip.value?.hide();
-    displayModeTooltip.value?.onClose();
-    displayModeTooltip.value?.hide();
-  }
-  if (!donationVisible.value) return;
-  if (event.key === 'Tab') {
-    const controls = donationCard.value?.querySelectorAll<HTMLElement>('button, a[href]');
-    if (!controls?.length) return;
-    const first = controls[0];
-    const last = controls[controls.length - 1];
-    const outside = !donationCard.value?.contains(document.activeElement);
-    if (outside || (event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    }
-  }
-}
+  },
+  getActiveElement: () => document.activeElement,
+});
 function handleTabUpdated(tabId: number, change: Tabs.OnUpdatedChangeInfoType, tab: Tabs.Tab) {
   // loading 时内容脚本可能尚未接管；complete 再握手，才能绑定同 URL 刷新后的新文档令牌。
   if (popupContext.active.value && (typeof change.url === 'string' || change.status === 'loading' || change.status === 'complete')
@@ -1648,12 +1611,9 @@ async function openOptions(section?: SettingsSection, target?: string, service?:
   const current = popupContext.capture();
   try {
     if (section) {
-      const query = new URLSearchParams();
-      if (service) query.set('service', service);
-      if (target) query.set('target', target);
-      if ((service || repairSource || section === 'settings-selection') && currentTabId.value !== null) query.set('returnTabId', String(currentTabId.value));
-      const search = query.toString();
-      await browser.tabs.create({url: `${browser.runtime.getURL('options.html')}${search ? `?${search}` : ''}#${section}`});
+      await browser.tabs.create({url: buildOptionsPageUrl(browser.runtime.getURL('options.html'), {
+        section, target, service, returnTabId: currentTabId.value, repairSource,
+      })});
     } else if (typeof browser.runtime.openOptionsPage === 'function') {
       try {
         await browser.runtime.openOptionsPage();
@@ -1717,9 +1677,7 @@ function toggleDefaultHoverShortcut() {
     config.value.hotkey = 'none';
     return;
   }
-  const previous = config.value.hoverShortcutBeforeDisable;
-  const resolved = resolveConfiguredHotkey(previous, config.value.customHotkey);
-  const restored = resolved && resolved !== 'none' ? previous : 'Control';
+  const restored = resolveRestoredHoverShortcut(config.value.hoverShortcutBeforeDisable, config.value.customHotkey);
   const conflictMessage = quickTranslationConflictMessage(resolveConfiguredHotkey(restored, config.value.customHotkey));
   if (conflictMessage) {showNotice(conflictMessage, 'error'); return;}
   config.value.hotkey = restored;

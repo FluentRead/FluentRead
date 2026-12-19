@@ -6,6 +6,7 @@
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {cloneTranslationElementInert} from '@/src/core/translation/inertClone';
+import {IMPLICIT_OPTION_VALUE_ATTR} from '@/src/core/translation/formSafety';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {getSupplementalLanguageCandidate} from '@/src/core/language/supplement';
 import type {TranslationScope} from '@/src/core/translation/public';
@@ -597,6 +598,12 @@ export function isOwnStateArtifactMutation(
     target: HTMLElement,
     state: TranslationState,
 ): boolean {
+    // option 固化隐式提交值的 value/标记写入发生在 beginTranslation，记录可能在 loading 或 translated 阶段送达；
+    // 只承认标记仍在的这一类写入，宿主的真实改写仍走原复验路径。
+    if (mutation.type === 'attributes' && mutation.target === target &&
+        state.controlValue?.implicitOptionValue === true &&
+        (mutation.attributeName === 'value' || mutation.attributeName === IMPLICIT_OPTION_VALUE_ATTR) &&
+        target.getAttribute(IMPLICIT_OPTION_VALUE_ATTR) === 'true') return true;
     if (state.phase === 'translated' && mutation.type === 'childList' && mutation.target === target &&
         state.settledSpinner) {
         const changed = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];

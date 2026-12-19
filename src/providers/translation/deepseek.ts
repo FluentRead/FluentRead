@@ -63,16 +63,21 @@ async function deepseek(message: TranslationProviderRequest<string>) {
                 : normalizeOpenAICompatibleUsage(result?.usage, actualModel)
         ),
         parseResult: (result, status) => {
+            const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
             // 兼容省略 status 的旧代理；显式非完成状态或错误不能作为部分译文成功返回。
             if (isResponses && isIncompleteResponsesApiPayload(result)) {
+                const maxOutputTokens = result?.incomplete_details?.reason === 'max_output_tokens';
+                if (compactBatch && maxOutputTokens) {
+                    throw createCompactBatchTruncatedError(status, 'max_output_tokens');
+                }
                 throw Object.assign(new Error('DeepSeek Responses 未完整完成，已拒绝部分输出'), {
                     kind: 'response', retryable: false, statusCode: status,
+                    ...(maxOutputTokens ? {outputLengthExceeded: true, finishReason: 'max_output_tokens'} : {}),
                 });
             }
 
-            const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
             if (!isResponses && compactBatch && result?.choices?.[0]?.finish_reason === 'length') {
-                throw createCompactBatchTruncatedError(status);
+                throw createCompactBatchTruncatedError(status, 'length');
             }
             return isResponses
                 ? extractResponsesContent(result, compactBatch)

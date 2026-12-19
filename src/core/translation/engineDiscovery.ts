@@ -10,6 +10,7 @@ import {
     evaluateHardGuard,
     findElementsAtPoint,
     findNodeAtPoint,
+    getElementTagName,
     getTranslatableControlValueAttribute,
     isDocumentSurface,
 } from './dom';
@@ -128,6 +129,8 @@ export function resolveDiscoveryRoots(
     return {roots, initialAdapter};
 }
 
+const selectListTags = new Set(['select', 'optgroup', 'option']);
+
 export function resolveCandidateAtPoint(
     root: Document | ShadowRoot,
     x: number,
@@ -156,11 +159,12 @@ export function resolveCandidateAtPoint(
         const hit: Element | undefined = elementsAtPoint(hitRoot)[0];
         if (!hit) break;
         const guard = evaluateHardGuard(hit, textOptions);
-        if (guard.reason === 'contenteditable' ||
+        // 下拉列表是编辑器式控件：整页发现可以逐项翻译 option 的显示 label，
+        // 但指针命中它们时仍不能穿透到外层表单。
+        if (selectListTags.has(getElementTagName(hit)) ||
+            guard.reason === 'contenteditable' ||
             guard.reason === 'excluded-tag' ||
             guard.reason === 'protected-tag:textarea' ||
-            guard.reason === 'protected-tag:select' ||
-            guard.reason === 'protected-tag:option' ||
             (guard.reason === 'protected-tag:input' && !getTranslatableControlValueAttribute(hit))) {
             return null;
         }

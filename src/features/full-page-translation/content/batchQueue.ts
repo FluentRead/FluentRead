@@ -1,11 +1,18 @@
 /**
  * @file src/features/full-page-translation/content/batchQueue.ts
  * 文件职责：管理全文翻译的跨候选原生数组与 AI 多段合批队列、DOM 相邻排序、协议熔断与逐槽独立降级回退。
- * 主要内容：按会话维护原生微任务合批与 AI 定时收集窗口队列，约束段数/字符上限与相邻节点归属，确保部分取消不影响同批活跃任务并在协议异常后自动熔断回退。
- * 模块边界：仅编排跨候选合批调度与结果分发，单候选执行委托 slotExecution，快照与缓存管理委托 requestCache。
+ * 主要内容：按会话维护原生微任务合批与 AI 定时收集窗口队列，约束段数/字符上限与相邻节点归属，确保部分取消不影响同批活跃任务并在协议异常后自动熔断回退；AI 未满批次遇到服务限流冷却提示时按背压上限延后冲刷以合并更多段落，模型输出超长截断时不熔断、不整批重试而是立即按字符二分拆批直至单候选。
+ * 模块边界：仅编排跨候选合批调度与结果分发，单候选执行委托 slotExecution，快照与缓存管理委托 requestCache，截断识别、拆批与背压决策委托 services/translation/batchPolicy。
  */
 import {discourseScope, mergeDiscourseContexts} from '@/src/services/translation/context/discourse';
 import {normalizeAiMultiSegmentMaxCharacters, normalizeAiMultiSegmentMaxSegments} from '@/src/core/config/aiMultiSegment';
+import {
+    createDispatchBackpressureTracker,
+    isOutputLengthLimitError,
+    resolveBackpressureHold,
+    splitBatchForOutputLimit,
+    type DispatchBackpressureTracker,
+} from '@/src/services/translation/batchPolicy';
 import {translateTextBatch, translateTextBatchStreaming} from '@/src/services/translation/client';
 import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
 import {validateNativeBatchResults} from '@/src/core/translation/nativeBatch';
@@ -31,6 +38,10 @@ const NATIVE_BATCH_ADAPTIVE_SLOT_CAPS = [8, 16, 32] as const;
 const NATIVE_BATCH_MAX_CHARACTERS = 4_000;
 export const AI_PROGRESSIVE_INITIAL_WAVE_CAPS = [2, 2, 2, 2] as const;
 const AI_BATCH_COLLECTION_MS = 32;
+/** 限流冷却期间单次延后冲刷的上限；到期后重新查询冷却提示，让未满批次继续吸收新段落。 */
+const AI_BACKPRESSURE_MAX_DELAY_MS = 1_000;
+/** 未满批次因背压保持的总上限，防止冷却提示异常时候选永远不发送。 */
+const AI_BACKPRESSURE_MAX_HOLD_MS = 8_000;
 const NON_TEXT_SEPARATOR_TAGS = new Set([
     'HR', 'BR', 'IMG', 'PICTURE', 'SVG', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META',
 ]);
@@ -68,6 +79,10 @@ interface TranslationBatchTask {
     queueSession?: TranslationQueueSession;
     settled: boolean;
     inPending: boolean;
+    /** 入队时间，用于背压保持的总时长上限。 */
+    enqueuedAt: number;
+    /** 曾因下游限流被保持；冲刷时使用稳态上限以合并更多段落。 */
+    coalesced: boolean;
     resolve: (translations: string[]) => void;
     reject: (error: unknown) => void;
     removeAbortListener: () => void;
@@ -107,6 +122,7 @@ interface TranslationBatchQueue {
     disabledAIKeys: Set<string>;
     nativeBatchWave: number;
     aiBatchWave: number;
+    backpressure: DispatchBackpressureTracker;
 }
 
 const translationBatchQueues = new WeakMap<FullPageTranslationSessionCache, TranslationBatchQueue>();
@@ -225,8 +241,8 @@ function takeTranslationBatch(
         const nextTextSlots = next.origins.length;
         const configuredAISlots = normalizeAiMultiSegmentMaxSegments(next.snapshot.aiMultiSegmentMaxSegments);
         const aiProgressive = Boolean((next.snapshot as {aiProgressiveStreaming?: boolean}).aiProgressiveStreaming);
-        // 首批短标题先出两条，不让首屏等整张列表生成完。
-        const aiCap = getAIBatchSlotCap(configuredAISlots, aiBatchWave, aiProgressive);
+        // 首批短标题先出两条，不让首屏等整张列表生成完；因限流保持过的任务直接使用稳态上限。
+        const aiCap = getAIBatchSlotCap(configuredAISlots, next.coalesced ? Number.POSITIVE_INFINITY : aiBatchWave, aiProgressive);
         const maxTextSlots = native ? nativeMaxSlots : next.listItem ? Math.min(aiCap, aiBatchWave === 0 ? 2 : 4) : aiCap;
         const maxCharacters = native ? NATIVE_BATCH_MAX_CHARACTERS
             : normalizeAiMultiSegmentMaxCharacters(next.snapshot.aiMultiSegmentMaxCharacters);
@@ -243,27 +259,50 @@ function takeTranslationBatch(
     return {batch, nextIndex: index};
 }
 
-async function fallbackTranslationBatchTasks(tasks: readonly TranslationBatchTask[]): Promise<void> {
+function taskCharacters(task: TranslationBatchTask): number {
+    return task.origins.reduce((total, origin) => total + origin.length, 0);
+}
+
+/** 同一服务与模型共享限流冷却提示。 */
+function backpressureKey(snapshot: FullPageTranslationConfigSnapshot): string {
+    return `${snapshot.service}\u0000${snapshot.model}`;
+}
+
+async function fallbackTranslationBatchTasks(
+    tasks: readonly TranslationBatchTask[],
+    queue: TranslationBatchQueue,
+): Promise<void> {
     const activeTasks = tasks.filter((task) => !task.settled && !task.signal?.aborted);
     // 逐槽请求相互独立，保留每个候选自己的取消与结果交付时序。
     await Promise.all(activeTasks.map(async task => {
+        const key = backpressureKey(task.snapshot);
         try {
             const translations = await translateSlotsIndividually(
                 task.origins, task.snapshot, task.signal, task.queueSession, task.context, task.discourseContext,
             );
+            queue.backpressure.observeSuccess(key);
             resolveTranslationBatchTask(task, translations);
         } catch (error) {
+            queue.backpressure.observeFailure(key, error);
             rejectTranslationBatchTask(task, error);
         }
     }));
+}
+
+/** 输出超长时整批重发只会再次截断：按字符二分后两半并行重新合批，不触发协议熔断。 */
+async function splitOutputLimitedBatch(tasks: readonly TranslationBatchTask[], queue: TranslationBatchQueue): Promise<void> {
+    const live = tasks.filter(task => !task.settled && !task.signal?.aborted);
+    const [left, right] = splitBatchForOutputLimit(live, taskCharacters);
+    await Promise.all([executeTranslationBatch(left, queue), executeTranslationBatch(right, queue)]);
 }
 
 async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: TranslationBatchQueue): Promise<void> {
     const activeTasks = tasks.filter((task) => !task.settled && !task.signal?.aborted);
     if (activeTasks.length === 0) return;
     const native = supportsNativeTranslationBatch(activeTasks[0]!.snapshot.service);
+    const pressureKey = backpressureKey(activeTasks[0]!.snapshot);
     if (!native && queue.disabledAIKeys.has(activeTasks[0]!.aiCircuitKey)) {
-        await fallbackTranslationBatchTasks(activeTasks);
+        await fallbackTranslationBatchTasks(activeTasks, queue);
         return;
     }
     if (activeTasks.length === 1) {
@@ -279,10 +318,17 @@ async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: Tra
                 task.context,
                 task.discourseContext,
             ));
+            queue.backpressure.observeSuccess(pressureKey);
         } catch (error) {
+            queue.backpressure.observeFailure(pressureKey, error);
+            if (!native && isOutputLengthLimitError(error)) {
+                // 单候选输出超长：改为逐槽请求，协议本身仍可用，不熔断。
+                await fallbackTranslationBatchTasks([task], queue);
+                return;
+            }
             if (!native && shouldFallbackAITranslationBatch(error)) {
                 queue.disabledAIKeys.add(task.aiCircuitKey);
-                await fallbackTranslationBatchTasks([task]);
+                await fallbackTranslationBatchTasks([task], queue);
                 return;
             }
             rejectTranslationBatchTask(task, error);
@@ -371,10 +417,14 @@ async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: Tra
             resolveTranslationBatchTask(task, translations.slice(offset, nextOffset));
             offset = nextOffset;
         });
+        queue.backpressure.observeSuccess(pressureKey);
     } catch (error) {
-        if (!native && shouldFallbackAITranslationBatch(error)) {
+        queue.backpressure.observeFailure(pressureKey, error);
+        if (!native && isOutputLengthLimitError(error)) {
+            await splitOutputLimitedBatch(activeTasks, queue);
+        } else if (!native && shouldFallbackAITranslationBatch(error)) {
             queue.disabledAIKeys.add(activeTasks[0]!.aiCircuitKey);
-            await fallbackTranslationBatchTasks(activeTasks);
+            await fallbackTranslationBatchTasks(activeTasks, queue);
         } else if (!isAbortError(error) || activeTasks.some((task) => !task.settled)) {
             activeTasks.forEach((task) => rejectTranslationBatchTask(task, error));
         }
@@ -408,6 +458,69 @@ function orderAITranslationBatchTasks(tasks: readonly TranslationBatchTask[]): T
     }));
 }
 
+/** 同一 batchKey 的待发任务是否已达到配置的段数或字符上限；满批的组成已定，不再因背压等待。 */
+function isAIBatchGroupFull(group: readonly TranslationBatchTask[]): boolean {
+    const snapshot = group[0]!.snapshot;
+    const maxSlots = normalizeAiMultiSegmentMaxSegments(snapshot.aiMultiSegmentMaxSegments);
+    const maxCharacters = normalizeAiMultiSegmentMaxCharacters(snapshot.aiMultiSegmentMaxCharacters);
+    let slots = 0;
+    let characters = 0;
+    for (let i = 0; i < group.length; i += 1) {
+        const task = group[i]!;
+        slots += task.origins.length;
+        characters += taskCharacters(task);
+        if (slots >= maxSlots || characters >= maxCharacters) return true;
+    }
+    return false;
+}
+
+/**
+ * AI 未满批次在下游正处于限流冷却时继续保持，让新到达的段落并入同一批，避免把请求切成细碎片段；
+ * 满批、无冷却或超过总保持上限的组照常冲刷。
+ */
+function partitionByBackpressure(
+    queue: TranslationBatchQueue,
+    pending: readonly TranslationBatchTask[],
+): {release: TranslationBatchTask[]; held: TranslationBatchTask[]; waitMs: number} {
+    const now = Date.now();
+    const release: TranslationBatchTask[] = [];
+    const held: TranslationBatchTask[] = [];
+    const groups = new Map<string, TranslationBatchTask[]>();
+    for (const task of pending) {
+        if (task.settled || task.signal?.aborted) {
+            release.push(task);
+            continue;
+        }
+        const group = groups.get(task.batchKey);
+        if (group) group.push(task);
+        else groups.set(task.batchKey, [task]);
+    }
+    let waitMs = Number.POSITIVE_INFINITY;
+    for (const group of groups.values()) {
+        const etaMs = queue.backpressure.getNextDispatchEtaMs(backpressureKey(group[0]!.snapshot));
+        if (etaMs <= 0 || isAIBatchGroupFull(group)) {
+            release.push(...group);
+            continue;
+        }
+        const oldest = group.reduce((min, task) => Math.min(min, task.enqueuedAt), group[0]!.enqueuedAt);
+        const decision = resolveBackpressureHold({
+            etaMs,
+            ageMs: now - oldest,
+            batchDelayMs: AI_BATCH_COLLECTION_MS,
+            maxBackpressureDelayMs: AI_BACKPRESSURE_MAX_DELAY_MS,
+            maxHoldMs: AI_BACKPRESSURE_MAX_HOLD_MS,
+        });
+        if (!decision.hold) {
+            release.push(...group);
+            continue;
+        }
+        for (const task of group) task.coalesced = true;
+        held.push(...group);
+        waitMs = Math.min(waitMs, decision.waitMs);
+    }
+    return {release, held, waitMs};
+}
+
 function flushTranslationBatchQueue(queue: TranslationBatchQueue, native: boolean): void {
     queue.flushScheduled = false;
     queue.flushTimer = undefined;
@@ -417,7 +530,17 @@ function flushTranslationBatchQueue(queue: TranslationBatchQueue, native: boolea
     for (let i = 0; i < rawPending.length; i += 1) {
         rawPending[i]!.inPending = false;
     }
-    const pending = native ? rawPending : orderAITranslationBatchTasks(rawPending);
+    const partition = native
+        ? {release: rawPending, held: [] as TranslationBatchTask[], waitMs: 0}
+        : partitionByBackpressure(queue, rawPending);
+    if (partition.held.length > 0) {
+        for (const task of partition.held) task.inPending = true;
+        queue.pending = partition.held;
+        queue.activePendingCount = partition.held.length;
+        queue.flushScheduled = true;
+        queue.flushTimer = setTimeout(() => flushTranslationBatchQueue(queue, false), partition.waitMs);
+    }
+    const pending = native ? rawPending : orderAITranslationBatchTasks(partition.release);
     let index = 0;
     while (index < pending.length) {
         const nativeMaxSlots = native ? getNativeBatchSlotCap(queue.nativeBatchWave) : 0;
@@ -445,7 +568,10 @@ export function enqueueTranslationBatchTask(
     const queues = native ? nativeTranslationBatchQueues : translationBatchQueues;
     let queue = queues.get(session);
     if (!queue) {
-        queue = {pending: [], activePendingCount: 0, flushScheduled: false, disabledAIKeys: new Set(), nativeBatchWave: 0, aiBatchWave: 0};
+        queue = {
+            pending: [], activePendingCount: 0, flushScheduled: false, disabledAIKeys: new Set(),
+            nativeBatchWave: 0, aiBatchWave: 0, backpressure: createDispatchBackpressureTracker(),
+        };
         queues.set(session, queue);
     }
 
@@ -467,6 +593,8 @@ export function enqueueTranslationBatchTask(
             queueSession,
             settled: false,
             inPending: true,
+            enqueuedAt: Date.now(),
+            coalesced: false,
             resolve,
             reject,
             removeAbortListener: () => undefined,

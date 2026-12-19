@@ -77,13 +77,34 @@ describe('Claude Thinking 响应', () => {
         Object.defineProperty(message, sym, {
             value: Object.freeze({...(message as any)[sym], [TRANSLATION_COMPACT_BATCH]: true as const}),
         });
-        await expect(claude(message)).rejects.toMatchObject({code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID'});
+        await expect(claude(message)).rejects.toMatchObject({
+            code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID',
+            outputLengthExceeded: true,
+            finishReason: 'max_tokens',
+        });
         const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
         expect(body.max_tokens).toBe(8192);
+        expect(body.system).toEqual([
+            {type: 'text', text: 'You are a translator.', cache_control: {type: 'ephemeral'}},
+        ]);
+
+        // 非 compactBatch 遇到 max_tokens 截断也保留 outputLengthExceeded 与 finishReason 诊断标记。
+        fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+            model: 'claude-haiku-5-5',
+            stop_reason: 'max_tokens',
+            content: [{type: 'text', text: '部分输出'}],
+            usage: {input_tokens: 10, output_tokens: 4096},
+        }), {status: 200, headers: {'content-type': 'application/json'}}));
+        await expect(claude(withProviderSnapshot({origin: 'single long'}, mockConfig))).rejects.toMatchObject({
+            kind: 'response',
+            retryable: false,
+            outputLengthExceeded: true,
+            finishReason: 'max_tokens',
+        });
 
         fetchMock.mockResolvedValueOnce(response([{type: 'text', text: '长文本译文'}]));
         await expect(claude(withProviderSnapshot({origin: 'a'.repeat(2001)}, mockConfig))).resolves.toBe('长文本译文');
-        const longBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
+        const longBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body));
         expect(longBody.max_tokens).toBe(8192);
     });
 });

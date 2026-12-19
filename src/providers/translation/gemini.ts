@@ -64,7 +64,7 @@ async function gemini(message: TranslationProviderRequest<string>) {
         parseResult: (result, status) => {
             const candidate = result?.candidates?.[0];
             if (current[TRANSLATION_COMPACT_BATCH] === true && candidate?.finishReason === 'MAX_TOKENS') {
-                throw createCompactBatchTruncatedError(status);
+                throw createCompactBatchTruncatedError(status, 'MAX_TOKENS');
             }
             const parts = candidate?.content?.parts;
             const translatedText = Array.isArray(parts)

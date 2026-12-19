@@ -48,7 +48,7 @@ import {translate} from '@/src/core/i18n';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import {mountWritingShortcut} from '@/src/features/writing-assistant/shortcutRuntime';
 export async function startContentApp(ctx: ContentScriptContext,
-    capabilities: BrowserCapabilities = browserCapabilities): Promise<void> {
+    capabilities: BrowserCapabilities = browserCapabilities, onMessageHandler?: (handler: ContentRuntimeMessageHandler) => void): Promise<void> {
     if (isRawXmlContentDocument(document) || ctx.isInvalid) return;
     const pageEventController = new AbortController();
     let cleanedUp = false;
@@ -133,7 +133,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         if (paperReadingRequested) { paperReadingRequested = false; startBilingual(); }
     };
     const disposePageFeatures = (): void => {
-        if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.reset(); disposePaperReading(); featureController?.abort(); featureController = null;
+        if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.reset(); hotkeys.triggerArbitrator?.reset(); disposePaperReading(); featureController?.abort(); featureController = null;
         optionalContentFeatures?.dispose(); optionalContentFeatures = null;
         restoreOriginalContent(); cancelAllTranslations();
         activePageFeatureRegistry?.unmountAll(); activePageFeatureRegistry = null;
@@ -163,7 +163,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         const resetHoverKeyboardGesture = mountHoverTranslationContentFeature({
             config, subscribeConfig: createHoverTranslationConfigSubscription(config, subscribeConfig, cancelPendingHoverTranslation),
             constants, document, window, navigator, isSiteDisabled: () => currentPageSiteDisabled,
-            getCenterPoint, handleTranslation, noteBilingualHostGesture, cancelPendingHoverTranslation,
+            getCenterPoint, handleTranslation: (...args) => { if (hotkeys.triggerArbitrator && !hotkeys.triggerArbitrator.tryClaim('hover', {document})) return; return handleTranslation(...args); }, noteBilingualHostGesture, cancelPendingHoverTranslation,
             ...hotkeys.selectionShortcutPorts,
         }, activationController.signal);
         const resetFullPageKeyboardGesture = hotkeys.installFloatingBallHotkey(activationController.signal);
@@ -171,11 +171,11 @@ export async function startContentApp(ctx: ContentScriptContext,
             installWholePageTranslateHotkey(activationController.signal, {
                 isSiteDisabled: () => currentPageSiteDisabled,
                 shouldReserveSelectionShortcut: hotkeys.selectionShortcutPorts.shouldReserveSelectionShortcut,
-                onTriggered: () => { resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); },
+                onTriggered: () => { hotkeys.triggerArbitrator?.noteFired('full-page'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); },
             });
         }
         mountConfiguredQuickTranslation(config, hotkeys, () => currentPageSiteDisabled, activationController.signal,
-            () => { resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle);
+            () => { hotkeys.triggerArbitrator?.noteFired('quick'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle);
         if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') mountWritingShortcut(activationController.signal, {isSiteDisabled: () => currentPageSiteDisabled, mount: () => mountLazyWritingAssistant(ctx), unmount: unmountLazyWritingAssistant, isMounted: isLazyWritingAssistantMounted});
         activePageFeatureRegistry = createContentFeatureRegistry([
             ...createLearningContentFeatures(ctx, config, capabilities),
@@ -238,13 +238,11 @@ export async function startContentApp(ctx: ContentScriptContext,
         setMainWorldBridgesEnabled(document, false);
         // 扩展重载后 browser.runtime 可能已被撤销；使用注册时的事件端口，
         // 即使旧端口拒绝注销，也必须继续恢复宿主页面和释放配置订阅。
-        try {
-            runtimeMessages.removeListener(runtimeMessageListener);
-        } catch { /* 失效上下文的监听由浏览器释放，页面清理仍由本运行时负责。 */ }
+        try { runtimeMessages.removeListener(runtimeMessageListener); } catch { /* 失效上下文的监听由浏览器释放，页面清理仍由本运行时负责。 */ }
         disposePageFeatures(); if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.dispose();
         unsubscribeContentConfig?.(); unsubscribeContentConfig = null;
     };
-    runtimeMessages.addListener(runtimeMessageListener);
+    runtimeMessages.addListener(runtimeMessageListener); onMessageHandler?.(runtimeMessageListener);
     syncSiteDisabledReport();
     unsubscribeContentConfig = subscribeConfig(createPageTranslationDisplayModeSync(config, (nextConfig) => {
         siteRules.update(nextConfig);
@@ -260,16 +258,10 @@ export async function startContentApp(ctx: ContentScriptContext,
         }
         optionalContentFeatures?.sync();
         const nextSiteDisabled = siteRules.isExtensionDisabled(window.location.href);
-        if (nextSiteDisabled !== currentPageSiteDisabled) {
-            void applySiteDisabledState(nextSiteDisabled);
-            return;
-        }
+        if (nextSiteDisabled !== currentPageSiteDisabled) { void applySiteDisabledState(nextSiteDisabled); return; }
         // 总开关是 content 生命周期的权威边界；配置历史/导入/其他上下文同步
         // 不依赖 popup/options 的易丢广播，也必须完整恢复 DOM 和释放所有 feature。
-        if (pageAvailability!.needsLifecycleReconcile()) {
-            void pageAvailability!.reconcile();
-            return;
-        }
+        if (pageAvailability!.needsLifecycleReconcile()) { void pageAvailability!.reconcile(); return; }
         if (!isPageRuntimeEnabled()) return;
         pageTranslationFont?.set(nextConfig.browserDefaultTranslationFont === true);
         void activePageFeatureRegistry?.reconcileEnabled();

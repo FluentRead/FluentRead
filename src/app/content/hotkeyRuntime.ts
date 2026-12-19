@@ -5,13 +5,13 @@
  * 模块边界：这里判定并分派手势，不实现语言检测算法、翻译请求、UI 挂载或配置持久化；具体动作由注入/导入的 feature 公共函数完成。
  */
 import {config} from '@/src/services/config/store';
-import {isTypingKeystroke} from '@/src/shared/dom/editingTarget';
 import {matchesClickSelectionShortcut} from '@/src/core/config/clickSelection';
 import {shouldSkipChineseSelection, shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {readSelectionText, resolveActiveSelection, selectionReverseTarget, shouldIgnoreSelection} from '@/src/features/selection-translation/core';
 import {getSelectionActiveElement, isSelectionTextControl, readTextControlSelection} from '@/src/features/selection-translation/core/selectionSource';
 import {addPressedHotkeyEventKey, canonicalizeHotkey, deletePressedHotkeyEventKey, isPointerGestureShortcut, matchesConfiguredHotkey, normalizeHotkeyEventKey, parseHotkey, resolveConfiguredHotkey, shouldClaimConfiguredHotkey} from '@/src/core/hotkey';
 import {installFullPagePointerGesture} from './fullPagePointerGesture';
+import {createTriggerArbitrator, type TriggerArbitrator} from './triggerArbitration';
 import {autoTranslateEnglishPage, isFullPageTranslationActive, restoreOriginalContent} from '@/src/features/full-page-translation/public';
 
 /** 悬浮、快捷翻译与邮件 frame 共享的划词快捷键仲裁端口，组合根整体注入，避免逐项重复接线。 */
@@ -23,11 +23,12 @@ export interface SelectionShortcutPorts {
     shouldReserveSelectionShortcut(event: KeyboardEvent): boolean;
     shouldAllowModifierPropagation?(event: KeyboardEvent): boolean;
 }
-export interface ContentHotkeyRuntime {readonly selectionShortcutPorts: SelectionShortcutPorts; installFloatingBallHotkey(signal: AbortSignal): () => void}
+export interface ContentHotkeyRuntime {readonly selectionShortcutPorts: SelectionShortcutPorts; readonly triggerArbitrator: TriggerArbitrator; installFloatingBallHotkey(signal: AbortSignal): () => void}
 
 /** 为单个 document 创建隔离的键盘状态，避免页面失效后残留按键组合。 */
 export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
-    options: {toggleFullPage?: () => void; selectionAvailable?: boolean} = {}): ContentHotkeyRuntime {
+    options: {toggleFullPage?: () => void; selectionAvailable?: boolean; triggerArbitrator?: TriggerArbitrator} = {}): ContentHotkeyRuntime {
+    const triggerArbitrator = options.triggerArbitrator ?? createTriggerArbitrator();
     const activeSelectionCandidateByEvent = new WeakMap<KeyboardEvent, boolean>();
     const isSelectionTranslatorEnabled = (): boolean => options.selectionAvailable !== false && !isSiteDisabled() && config.on && config.selectionTranslatorMode !== 'disabled' && config.disableSelectionTranslator !== true;
 
@@ -96,6 +97,7 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
     const installFloatingBallHotkey = (signal: AbortSignal): (() => void) => {
         const hotkeysPressed = new Set<string>(), hotkeyByCode = new Map<string, string>();
         let pendingFullPageToggle: {key: string; code: string; shortcuts: readonly [string, string, string]} | undefined;
+        triggerArbitrator.attachLifecycle(document, window, signal);
         const cancelLongPress = installFullPagePointerGesture({
             signal,
             getActiveGesture: () => {
@@ -103,20 +105,17 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
                 const resolved = resolveConfiguredHotkey(config.floatingBallHotkey, config.customFloatingBallHotkey);
                 return isPointerGestureShortcut(resolved) ? resolved : null;
             },
-            toggleFullPage: toggleFullPageTranslation,
+            toggleFullPage: () => { if (triggerArbitrator.tryClaim('full-page-pointer')) toggleFullPageTranslation(); },
         });
         const resetKeyboardGesture = () => { pendingFullPageToggle = undefined; hotkeysPressed.clear(); hotkeyByCode.clear(); cancelLongPress(); };
         const isDev = process.env.NODE_ENV === 'development', isMac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-        let cachedFloatingBallKey: string | undefined;
-        let cachedFloatingBallParts: readonly string[] = [];
+        let cachedFloatingBallKey: string | undefined, cachedFloatingBallParts: readonly string[] = [];
         const configuredParts = (): readonly string[] => {
             const resolved = resolveConfiguredHotkey(config.floatingBallHotkey, config.customFloatingBallHotkey);
             if (resolved === cachedFloatingBallKey) return cachedFloatingBallParts;
             cachedFloatingBallKey = resolved;
             const parsed = parseHotkey(resolved);
-            cachedFloatingBallParts = parsed.isValid
-                ? [...parsed.modifiers.map((key) => key === 'ctrl' ? 'control' : key), parsed.key]
-                : [];
+            cachedFloatingBallParts = parsed.isValid ? [...parsed.modifiers.map((key) => key === 'ctrl' ? 'control' : key), parsed.key] : [];
             return cachedFloatingBallParts;
         };
         const shortcutIdentity = (configured: string | undefined, custom?: string): string => {
@@ -144,8 +143,8 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
 
         document.addEventListener('keydown', (event) => {
             if (!event.isTrusted || discardUnavailableGesture(event) || event.repeat) return;
-            // 输入框内的字符按键（如 Shift+1）让行给输入；划词与全文快捷键冲突时，有有效选区的划词翻译拥有本次按键。
-            if (isTypingKeystroke(event, document) || shouldReserveSelectionShortcut(event)) { resetKeyboardGesture(); return; }
+            // 统一防误触护栏：输入场景、扩展自身浮层、拖拽选区或跨通道冷却期间让行；划词有有效选区时优先拥有本次按键。
+            if (triggerArbitrator.isBlockedFor('full-page', {event, document}) || shouldReserveSelectionShortcut(event)) { resetKeyboardGesture(); return; }
 
             if (event.altKey) hotkeysPressed.add('alt'); else hotkeysPressed.delete('alt');
             if (event.ctrlKey) hotkeysPressed.add('control'); else hotkeysPressed.delete('control');
@@ -164,6 +163,7 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
                     : {key: normalizeHotkeyEventKey(event), code: event.code || '', shortcuts: configuredIdentities()};
                 return;
             }
+            triggerArbitrator.noteFired('full-page');
             toggleFullPageTranslation();
             if (isDev) {
                 const activeHotkey = config.floatingBallHotkey === 'custom' ? config.customFloatingBallHotkey : config.floatingBallHotkey;
@@ -178,7 +178,7 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
             const releasedKey = (event.code && hotkeyByCode.get(event.code)) || normalizeHotkeyEventKey(event);
             if (pending && (pending.code && event.code ? pending.code === event.code : pending.key === releasedKey)) {
                 pendingFullPageToggle = undefined;
-                if (!hasActiveSelectionTranslationCandidate()) {
+                if (!hasActiveSelectionTranslationCandidate() && triggerArbitrator.tryClaim('full-page', {event, document})) {
                     event.preventDefault(); event.stopPropagation(); toggleFullPageTranslation();
                 }
             }
@@ -202,5 +202,5 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
     const selectionShortcutPorts: SelectionShortcutPorts = {getConfiguredSelectionHotkey, hasActiveSelectionTranslationCandidate,
         getCustomSelectionHotkey: () => config.customSelectionTranslatorHotkey, matchesSelectionTranslatorShortcut,
         shouldReserveSelectionShortcut, shouldAllowModifierPropagation};
-    return {selectionShortcutPorts, installFloatingBallHotkey};
+    return {selectionShortcutPorts, triggerArbitrator, installFloatingBallHotkey};
 }

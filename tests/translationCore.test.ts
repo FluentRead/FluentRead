@@ -4312,7 +4312,7 @@ describe('translation candidate core', () => {
         Object.defineProperty(document, 'elementsFromPoint', {configurable: true, value: () => [article, document.body]});
         Object.defineProperty(document, 'caretPositionFromPoint', {configurable: true, value: () => ({offsetNode: article.firstChild})});
         expect(core.resolveAtPoint(document, 10, 20)?.element).toBe(article);
-        expect(core.discover(document.body).some(candidate => candidate.element === editor)).toBe(false);
+        expect(core.discover(document.body).some(candidate => candidate.element === editor)).toBe(editor.localName === 'option');
     });
 
     it('reads each hover hit stack once and observes changed content on the next call', () => {

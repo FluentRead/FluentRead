@@ -291,9 +291,9 @@ describe('architecture module boundaries', () => {
             },
             {
                 path: 'entrypoints/content.ts',
-                imports: ['@/src/app/content/runtime'],
+                imports: ['@/src/app/content/loaderGate'],
                 declaration: 'defineContentScript({',
-                delegate: 'main: startContentApp',
+                delegate: 'main: startContentLoaderGate',
             },
         ];
 

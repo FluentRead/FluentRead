@@ -179,7 +179,7 @@ describe('explicit all-nodes translation scope', () => {
             <p id="prose">Read the guide <code>doNotTranslate()</code> <kbd>Control</kbd>
                 <span translate="no">Protected brand</span><span aria-hidden="true">Hidden copy</span>.</p>
             <pre><span>source code block</span></pre><input value="Private entry"><textarea>Secret message</textarea>
-            <select><option>Choose private item</option></select><div contenteditable="true">Draft message</div>
+            <select><option id="option-label">Choose private item</option></select><div contenteditable="true">Draft message</div>
             <div hidden>Hidden panel</div><div inert>Inactive menu</div><div class="sr-only">Screen reader label</div>
             <div class="notranslate"><p>No translation requested</p></div><div data-notranslate="true">Keep this original</div>
             <script>executePrivateCode()</script><style>privateStyleRule</style><svg><text>Vector title</text></svg>
@@ -187,8 +187,8 @@ describe('explicit all-nodes translation scope', () => {
             <div data-fluent-read-ui><button>Extension settings</button></div>
         `);
         const candidates = core().discover(document);
-        expect(candidates.map((candidate) => candidate.element.id)).toEqual(['prose']);
-        expect(candidates.map(source)).toEqual(['Read the guide .']);
+        expect(candidates.map((candidate) => candidate.element.id)).toEqual(['prose', 'option-label']);
+        expect(candidates.map(source)).toEqual(['Read the guide .', 'Choose private item']);
         expect(collectLiveTranslationTextSlots(document.querySelector('#prose') as HTMLElement).map((slot) => slot.source))
             .toEqual(['Read the guide', '.']);
     });

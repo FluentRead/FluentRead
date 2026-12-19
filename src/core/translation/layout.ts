@@ -2,7 +2,7 @@
  * @file src/core/translation/layout.ts
  *
  * 文件职责：判定页面元素的语义块、内联关系和可重组边界，为候选引擎选择合理翻译粒度并保护页面布局；站点非原子行内容器保留直属正文，受信 man 手册说明段在悬浮和全文中共享正文块边界，并在通用层识别旧式连续换行分段容器（含 inline font/span 包装）。
- * 主要内容：按统一的按钮语义（原生 button、按钮型 input、ARIA 控件角色、按钮类名）与呈标签形态的交互外壳区分正文与控件；识别 heading、block、inline、纯文本正文 pre、结构标签、嵌入式 aside、可选放开的侧边栏区域和 reparent 边界，保持交互控件对内部标签的翻译所有权，并在 tooltip 边界停止向外归属，限制直接子节点探测数量，复验已渲染候选时把已验证原文槽视为透明包装，提供候选目标、旧式双 br 分段屏障及内联 run 相关的布局函数。 可核对的公开符号包括 isSemanticHeadingElement、getElementDisplay、isBlockBoundary、isStructuralContainer、hasStructuralAncestor、isTranslationControlElement、findTranslationControlOwner、hasDirectReadableText、hasReadableBlockChild、collectDoubleBrParagraphBarriers。
+ * 主要内容：按统一的按钮语义（原生 button/option/optgroup、按钮型 input、ARIA 控件角色、按钮类名）与呈标签形态的交互外壳及紧凑导航/工具栏控件区分正文与控件，并识别包裹语义正文块或长段多句正文卡片的伪按钮以保留双语阅读；识别 heading、block、inline、纯文本正文 pre、结构标签、嵌入式 aside、可选放开的侧边栏区域和 reparent 边界，保持交互控件对内部标签的翻译所有权，并在 tooltip 边界停止向外归属，限制直接子节点探测数量，复验已渲染候选时把已验证原文槽视为透明包装，提供候选目标、双语模式单译文降级判定、旧式双 br 分段屏障及内联 run 相关的布局函数。 可核对的公开符号包括 isSemanticHeadingElement、getElementDisplay、isBlockBoundary、isStructuralContainer、hasStructuralAncestor、isLongOrMultiSentenceProseText、isTranslationControlElement、shouldUseSingleTranslationInBilingualMode、findTranslationControlOwner、hasDirectReadableText、hasReadableBlockChild、collectDoubleBrParagraphBarriers。
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期。
  */
 
@@ -266,16 +266,27 @@ export function hasStructuralAncestor(
 }
 
 /**
- * 明确的按钮语义：原生 button、按钮型 input，以及 ARIA 明确声明为操作控件的角色。
- * 这些元素的文字是操作名而不是正文，宿主样式通常把它们钉在固定高度的一行里，
- * 因此无论识别范围是正文还是全部节点，都必须整体归属为控件并采用替换式译文。
+ * 明确的按钮语义：原生 button/option/optgroup、按钮型 input，以及 ARIA 明确声明为操作控件的角色。
+ * 这些元素的文字通常是操作名而不是正文，宿主样式往往把它们钉在固定高度的一行里，
+ * 因此除包裹长段/多句正文卡片的按钮容器外，都归属为控件并采用紧凑替换式译文。
  */
-const nativeControlTags = new Set(['button']);
+const nativeControlTags = new Set(['button', 'option', 'optgroup']);
+const alwaysCompactControlTags = new Set(['option', 'optgroup']);
 
 const nativeControlRoles = new Set([
     'button', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
     'tab', 'switch', 'option', 'treeitem', 'radio', 'checkbox',
 ]);
+
+// 包裹文章卡片或长段多句摘要的 <button>/[role="button"] 不应被压成单译文，仍保留双语对照。
+const proseCardBlockTags = new Set([
+    'article', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'li', 'ol', 'p', 'section', 'ul',
+]);
+const maxProseProbeNodes = 64;
+const maxCompactControlTextLength = 120;
+const multiSentenceLatinPattern = /\p{L}{3,}[.!?]\s+\p{L}/u;
+const multiSentenceCjkPattern = /[。！？]\s*\p{L}/u;
 
 /**
  * Bootstrap、Primer、Tailwind 生态统一用 `btn`/`button` 这两个精确 class token 标记
@@ -296,13 +307,55 @@ function hasButtonClassToken(element: Element): boolean {
     return hasClassTokenInSet(classList, buttonClassTokens);
 }
 
-export function isTranslationControlElement(element: Element): boolean {
+function hasProseBlockDescendant(element: Element): boolean {
+    const pending: Element[] = [];
+    for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+        pending.push(child);
+    }
+    let visited = 0;
+    while (pending.length > 0 && visited < maxProseProbeNodes) {
+        const current = pending.pop()!;
+        visited += 1;
+        if (proseCardBlockTags.has(getElementTagName(current))) return true;
+        for (let child = current.firstElementChild; child; child = child.nextElementSibling) {
+            pending.push(child);
+        }
+    }
+    return false;
+}
+
+/** 识别超长单段或多句正文文本，避免把包裹完整摘要卡片的按钮压成单译文。 */
+export function isLongOrMultiSentenceProseText(value: string): boolean {
+    const text = value.replace(/[\s\u3000]+/gu, ' ').trim();
+    if (text.length > maxCompactControlTextLength) return true;
+    if (text.length >= 40 && multiSentenceLatinPattern.test(text)) return true;
+    return text.length >= 16 && multiSentenceCjkPattern.test(text);
+}
+
+function isRawTranslationControlElement(element: Element): boolean {
     const tag = getElementTagName(element);
     if (nativeControlTags.has(tag)) return true;
     if (getTranslatableControlValueAttribute(element)) return true;
     const role = element.getAttribute('role')?.trim().toLowerCase();
     if (role) return nativeControlRoles.has(role);
     return hasButtonClassToken(element);
+}
+
+function isProseWrappingControl(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    const tag = getElementTagName(element);
+    if (alwaysCompactControlTags.has(tag) || getTranslatableControlValueAttribute(element)) return false;
+    if (hasProseBlockDescendant(element)) return true;
+    return isLongOrMultiSentenceProseText(readTranslationElementText(element, protectionOptions));
+}
+
+export function isTranslationControlElement(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    return isRawTranslationControlElement(element) && !isProseWrappingControl(element, protectionOptions);
 }
 
 const allScopeControlRoles = new Set([
@@ -316,10 +369,45 @@ const allScopeProseTags = new Set([
 const allScopeUIRoles = new Set([
     'navigation', 'menu', 'menubar', 'tablist', 'tree', 'toolbar', 'listbox',
 ]);
+const compactUIRegionRoles = new Set([
+    'navigation', 'menu', 'menubar', 'tablist', 'toolbar', 'listbox',
+]);
 
-function isAllScopeControl(element: Element): boolean {
+function isCompactUIRegionContainer(element: Element): boolean {
+    return getElementTagName(element) === 'nav' ||
+        compactUIRegionRoles.has(element.getAttribute('role')?.trim().toLowerCase() ?? '');
+}
+
+function isArticleBoundary(element: Element): boolean {
+    return getElementTagName(element) === 'article' ||
+        element.getAttribute('role')?.trim().toLowerCase() === 'article';
+}
+
+function hasCompactUIRegionAncestor(element: Element): boolean {
+    return hasComposedAncestor(element, isCompactUIRegionContainer, isArticleBoundary);
+}
+
+function isCompactUIRegionControl(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    if (!hasCompactUIRegionAncestor(element)) return false;
+    return isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions);
+}
+
+function isRawAllScopeControl(element: Element): boolean {
     return allScopeControlTags.has(getElementTagName(element)) ||
         allScopeControlRoles.has(element.getAttribute('role')?.trim().toLowerCase() ?? '');
+}
+
+function isAllScopeControl(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    if (isProseWrappingControl(element, protectionOptions)) return false;
+    return isRawAllScopeControl(element);
 }
 
 /**
@@ -335,8 +423,11 @@ function hasFocusableTabIndex(element: Element): boolean {
     return Number.isFinite(index) && index >= 0;
 }
 
-function isInteractiveSurface(element: Element): boolean {
-    return isAllScopeControl(element) || hasFocusableTabIndex(element);
+function isInteractiveSurface(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    return isAllScopeControl(element, protectionOptions) || hasFocusableTabIndex(element);
 }
 
 // 控件标签是操作名，不是句子。超出该长度或带句末标点的文本按正文处理，保留双语对照。
@@ -418,7 +509,7 @@ function hasAllScopeSemanticOwner(
     const result = hasComposedAncestor(
         element,
         (ancestor) =>
-            isAllScopeControl(ancestor) ||
+            isRawAllScopeControl(ancestor) ||
             getAllScopeCandidateKind(ancestor) === 'content' ||
             collectDoubleBrParagraphBarriers(ancestor, shouldStayOriginal, protectionCache, protectionOptions) !== null,
         isUIBoundary,
@@ -428,12 +519,37 @@ function hasAllScopeSemanticOwner(
 }
 
 /**
+ * 判定元素在双语模式下是否应自动降级为紧凑单译文模式，避免第二行译文撑破固定高度的交互控件。
+ * 覆盖原生/ARIA 控件（含 `<option>`/`<optgroup>`）、紧凑导航/工具栏标签以及标签形态的交互外壳；
+ * 包裹长段或多句正文的按钮卡片、标题与正文块仍保持双语对照。
+ */
+export function shouldUseSingleTranslationInBilingualMode(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    if (isTranslationControlElement(element, protectionOptions)) return true;
+    if (findTranslationControlOwner(element, protectionOptions) !== null) return true;
+    if (isSemanticHeadingElement(element)) return false;
+    if (isProseWrappingControl(element, protectionOptions)) return false;
+    if (isInteractiveSurface(element, protectionOptions)
+        && isControlLabelSurface(element, undefined, undefined, protectionOptions)) {
+        return true;
+    }
+    return isBlockBoundary(element) && isCompactUIRegionControl(element, undefined, undefined, protectionOptions);
+}
+
+/**
  * 控件内的 flex/grid 标签属于同一个交互语义单元，不能因为生成块盒就成为双语段落。
  * 使用 composed 祖先也能覆盖开放 Shadow DOM 中的标签；保持与核心硬守卫相同的深度上限。
  */
-export function findTranslationControlOwner(element: Element): Element | null {
+export function findTranslationControlOwner(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): Element | null {
     const cache = getActiveDomReadCache();
-    const controlOwners = cache ? (cache.controlOwners ??= new WeakMap()) : undefined;
+    const controlOwners = cache && !protectionOptions?.sourceTextValues
+        ? (cache.controlOwners ??= new WeakMap())
+        : undefined;
     if (controlOwners?.has(element)) return controlOwners.get(element)!;
     const chain: Element[] = [];
     let current: Element | null = element;
@@ -446,7 +562,7 @@ export function findTranslationControlOwner(element: Element): Element | null {
             break;
         }
         if (isTranslationTooltip(current)) break;
-        if (isTranslationControlElement(current)) {
+        if (isTranslationControlElement(current, protectionOptions)) {
             owner = current;
             break;
         }
@@ -465,12 +581,15 @@ export function findTranslationControlOwner(element: Element): Element | null {
  * 可点击卡片或菜单项可能包含独立操作按钮；这些边界不能被外层控件整块吞并。
  * 扫描超限时同样选择拆分标签，避免对异常宽深控件执行无界探测。
  */
-function computeHasNestedTranslationControl(element: Element): boolean {
+function computeHasNestedTranslationControl(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
     const pending: Element[] = [element];
     let visited = 0;
     while (pending.length > 0) {
         const current = pending.pop()!;
-        if (current !== element && isTranslationControlElement(current)) return true;
+        if (current !== element && isTranslationControlElement(current, protectionOptions)) return true;
         visited += 1;
         const children = current.children;
         const shadowChildren = current.shadowRoot?.children;
@@ -483,14 +602,18 @@ function computeHasNestedTranslationControl(element: Element): boolean {
     return false;
 }
 
-function hasNestedTranslationControl(element: Element): boolean {
+function hasNestedTranslationControl(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
     const cache = getActiveDomReadCache();
-    if (cache) {
+    const useCache = cache && !protectionOptions?.sourceTextValues;
+    if (useCache) {
         const cached = cache.nestedControls?.get(element);
         if (cached !== undefined) return cached;
     }
-    const result = computeHasNestedTranslationControl(element);
-    if (cache) (cache.nestedControls ??= new WeakMap()).set(element, result);
+    const result = computeHasNestedTranslationControl(element, protectionOptions);
+    if (useCache) (cache.nestedControls ??= new WeakMap()).set(element, result);
     return result;
 }
 
@@ -669,8 +792,8 @@ export function getDirectInlineRuns(
     if (shouldStayOriginal?.(element) || isProtectedTextElement(element) ||
         (scope === 'content' && !allowInlineContainer && !isBlockBoundary(element))) return [];
     // 控件只能走保留宿主标签/图标的实时文本槽路径，不能拆出会增加第二行的内联段落。
-    const controlOwner = findTranslationControlOwner(element);
-    if (controlOwner && !hasNestedTranslationControl(controlOwner)) return [];
+    const controlOwner = findTranslationControlOwner(element, protectionOptions);
+    if (controlOwner && !hasNestedTranslationControl(controlOwner, protectionOptions)) return [];
     if (element.childNodes.length > maxDirectRunNodes) return [];
     if (!hasDirectReadableText(element, shouldStayOriginal, protectionCache, protectionOptions)) return [];
     const hasBlockBarrier = hasReadableBlockChild(element, shouldStayOriginal, protectionCache, protectionOptions);
@@ -744,15 +867,22 @@ export function classifyGenericCandidate(
     }
     if (isProtectedTextElement(element)) return null;
 
-    // 全部节点范围保持既有的"整页即界面"判定；正文范围只放开呈标签形态的交互外壳，
-    // 让同一排工具栏里的按钮、链接和表单标签得到一致的替换式译文。
-    const interactiveControl = (scope === 'all' && isAllScopeControl(element)) ||
-        (isInteractiveSurface(element) &&
-            isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions));
-    if (isTranslationControlElement(element) ||
+    // 全部节点范围保持既有的"整页即界面"判定；正文范围只放开呈标签形态的交互外壳与
+    // 紧凑导航/工具栏标签，同时排除包裹长段或多句正文的按钮卡片，让正文继续保留双语对照。
+    const hasRawControlSemantics = isRawTranslationControlElement(element);
+    const proseWrappingControl = hasRawControlSemantics && isProseWrappingControl(element, protectionOptions);
+    const blockBoundary = isBlockBoundary(element);
+    const interactiveControl = !hasRawControlSemantics && (
+        (scope === 'all' && isAllScopeControl(element, protectionOptions)) ||
+        (isInteractiveSurface(element, protectionOptions) &&
+            isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions)) ||
+        (!semanticHeading && blockBoundary &&
+            isCompactUIRegionControl(element, shouldStayOriginal, protectionCache, protectionOptions))
+    );
+    if ((hasRawControlSemantics && !proseWrappingControl) ||
         (interactiveControl && !hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions))) {
         // 内层按钮保留独立候选，避免外层控件吞并独立操作。
-        if (hasNestedTranslationControl(element)) return null;
+        if (hasNestedTranslationControl(element, protectionOptions)) return null;
         if (!hasMeaningfulTranslationTextInNodes(
             [element],
             shouldStayOriginal,
@@ -762,13 +892,13 @@ export function classifyGenericCandidate(
         return {kind: 'control', reason: 'generic-control'};
     }
 
-    const block = isBlockBoundary(element);
+    const block = blockBoundary || proseWrappingControl;
     if (!block && (scope === 'content' ||
         hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions))) return null;
     // GitHub Primer 等组件用 display:flex 的 span 排版按钮标签。后序发现必须等到
     // 控件本身再选 control，否则标签会抢先成为 content 并在固定高度按钮里插入双语行。
-    const controlOwner = findTranslationControlOwner(element);
-    if (controlOwner && !hasNestedTranslationControl(controlOwner)) return null;
+    const controlOwner = findTranslationControlOwner(element, protectionOptions);
+    if (controlOwner && !hasNestedTranslationControl(controlOwner, protectionOptions)) return null;
     if (!hasMeaningfulTranslationTextInNodes(
         [element],
         shouldStayOriginal,
@@ -779,7 +909,7 @@ export function classifyGenericCandidate(
     // header/aside 子节点时可能误翻译整个应用外壳。
     if (hasReadableBlockChild(element, shouldStayOriginal, protectionCache, protectionOptions)) return null;
     return {
-        kind: controlOwner ? 'control' : scope === 'all' ? getAllScopeCandidateKind(element) : 'content',
+        kind: controlOwner ? 'control' : proseWrappingControl ? 'content' : scope === 'all' ? getAllScopeCandidateKind(element) : 'content',
         reason: controlOwner ? 'generic-control-label' : block ? 'generic-readable-block' : 'generic-readable-label',
     };
 }

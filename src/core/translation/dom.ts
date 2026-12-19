@@ -2,7 +2,7 @@
  * @file src/core/translation/dom.ts
  *
  * 文件职责：封装翻译候选发现使用的 composed tree 遍历与不可覆盖安全守卫，识别扩展 DOM、其他翻译器已接管的段落、脚本、表单、图标字体、代码、话题标签及禁止翻译区域；仅为对象身份登记的 man 手册 PRE 放开正文遍历。
- * 主要内容：支持由规则显式覆盖元素自身的禁译标记，并保留其他硬守卫；提供抗表单命名属性遮蔽的标签读取、Shadow DOM 父级与祖先遍历、仅限同步只读批次的样式与边界缓存、硬裁剪标签、按钮型 input 的可译标签属性判定、受保护文本元素（含 time 与 timer）、text/plain 顶层 pre、独立 tooltip 边界、隐藏/可编辑/no-translate 判断，并限制祖先深度以避免异常页面结构拖垮扫描；语言预检可单独读取行内 code 上下文，仍遵守其他保护及代码块祖先边界，默认翻译槽继续排除代码。 可核对的公开符号包括 maxComposedAncestorDepth、getComposedParent、isDocumentSurface、isExtensionElementSelf、getTranslatableControlValueAttribute、isHardPruneTag、isProtectedTextElement、isPlainTextDocumentPre、hasNoTranslateMarker、isDocumentSurfaceNoTranslateShell、isTopLevelApplicationShell、createSynchronousDomReadCache、withSynchronousDomReadCache、getCachedComputedStyle。
+ * 主要内容：支持由规则显式覆盖元素自身的禁译标记，并保留其他硬守卫；提供抗表单命名属性遮蔽的标签读取、Shadow DOM 父级与祖先遍历、仅限同步只读批次的样式与边界缓存、硬裁剪标签、按钮型 input、textarea 提示与 option/optgroup 显示 label 的可译属性判定及来源读取、受保护文本元素（含 time 与 timer）、text/plain 顶层 pre、独立 tooltip 边界、隐藏/可编辑/no-translate 判断，并限制祖先深度以避免异常页面结构拖垮扫描；语言预检可单独读取行内 code 上下文，仍遵守其他保护及代码块祖先边界，默认翻译槽继续排除代码。 可核对的公开符号包括 maxComposedAncestorDepth、getComposedParent、isDocumentSurface、isExtensionElementSelf、getTranslatableControlValueAttribute、readControlValueSource、isHardPruneTag、isProtectedTextElement、isPlainTextDocumentPre、hasNoTranslateMarker、isDocumentSurfaceNoTranslateShell、isTopLevelApplicationShell、createSynchronousDomReadCache、withSynchronousDomReadCache、getCachedComputedStyle。
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期。
  */
 import {isPreparedManpagePre} from './manpage';
@@ -213,6 +213,21 @@ export function isForeignTranslationBoundary(element: Element): boolean {
 
 const placeholderInputTypes = new Set(['', 'text', 'search', 'email', 'tel', 'url', 'password', 'number']);
 const valueControlInputTypes = new Set(['button', 'reset', 'submit']);
+const visibleLabelLetterPattern = /\p{L}/u;
+
+/** 可原位改写的界面文案属性：按钮 value、输入提示 placeholder，以及 option/optgroup 的显示 label。 */
+export type TranslatableControlValueAttribute = 'value' | 'placeholder' | 'label';
+
+/**
+ * 读取控件可见文案的当前来源。option 没有显式 label 时浏览器显示其文本，
+ * 因此以文本作为来源，译文只写入 label 属性而不改写 Text 节点，表单提交值保持原样。
+ */
+export function readControlValueSource(element: Element, attribute: string): string {
+    if (attribute !== 'label') return element.getAttribute(attribute) ?? '';
+    const label = element.getAttribute('label');
+    if (label !== null && label.trim() !== '') return label;
+    return getElementTagName(element) === 'option' ? element.textContent! : '';
+}
 
 /**
  * 按钮型 input 的可见文字来自 value 属性：浏览器按固定尺寸绘制标签，元素内没有任何可写入的
@@ -223,9 +238,16 @@ const valueControlInputTypes = new Set(['button', 'reset', 'submit']);
  * - 具名 submit 的 value 会随表单一起提交（Rails 的 `name="commit"` 是典型用法），
  *   改写会把"评论"变成服务端无法识别的动作，因此只翻译不参与表单数据的按钮标签。
  * - 空 value 由浏览器渲染本地化默认标签（提交/重置），写入译文反而制造不一致。
+ * - textarea 只读取 placeholder，用户草稿文本始终受保护。
+ * - option/optgroup 的显示文案经 label 属性改写，不触碰 Text 与 value，表单提交载荷保持原样。
  */
-export function getTranslatableControlValueAttribute(element: Element): 'value' | 'placeholder' | null {
-    if (getElementTagName(element) !== 'input') return null;
+export function getTranslatableControlValueAttribute(element: Element): TranslatableControlValueAttribute | null {
+    const tagName = getElementTagName(element);
+    if (tagName === 'option' || tagName === 'optgroup') {
+        return visibleLabelLetterPattern.test(readControlValueSource(element, 'label')) ? 'label' : null;
+    }
+    if (tagName === 'textarea') return element.getAttribute('placeholder')?.trim() ? 'placeholder' : null;
+    if (tagName !== 'input') return null;
     const type = (element.getAttribute('type') ?? '').trim().toLowerCase();
     // 输入提示是网页提供的界面文案，仅读取 placeholder，不读取输入内容。
     if (placeholderInputTypes.has(type)) return element.getAttribute('placeholder')?.trim() ? 'placeholder' : null;
@@ -439,7 +461,10 @@ export function evaluateElementHardGuard(element: Element, options?: Translation
     if (isForeignTranslationBoundary(element)) return {prune: true, reason: 'foreign-translation'};
     if (isTagMetadataElement(element)) return {prune: true, reason: 'topic-tag'};
     if (options?.isExcludedElement?.(element)) return {prune: true, reason: 'excluded-tag'};
-    if (isHardPruneTag(element)) return {prune: true, reason: `protected-tag:${getElementTagName(element)}`};
+    // select 自身的文本始终受保护，但其可译 option 需要穿过 select 才能被发现。
+    if (isHardPruneTag(element) && getElementTagName(element) !== 'select') {
+        return {prune: true, reason: `protected-tag:${getElementTagName(element)}`};
+    }
     if (isMathRendererElement(element)) return {prune: true, reason: 'math-renderer'};
     if (hasNoTranslateMarker(element) && !isDocumentSurfaceNoTranslateShell(element) &&
         !options?.allowNoTranslate?.(element)) {

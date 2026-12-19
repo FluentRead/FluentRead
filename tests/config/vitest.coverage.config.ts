@@ -1530,6 +1530,13 @@ export default defineConfig({
                 'src/features/selection-translation/ui/useSelectionPopupGeometry.ts',
                 'src/features/settings/ui/PopupLayoutEditor.vue',
                 'src/features/page-notice/content/sameLanguageNotice.ts',
+                'src/app/content/loaderGate.ts',
+                'src/app/content/triggerArbitration.ts',
+                'src/app/popup/popupPresentation.ts',
+                'src/app/popup/usePopupDrawerViewport.ts',
+                'src/core/translation/formSafety.ts',
+                'src/services/translation/batchPolicy.ts',
+                'src/services/translation/promptBlocks.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

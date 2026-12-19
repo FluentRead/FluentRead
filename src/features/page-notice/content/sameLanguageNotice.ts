@@ -1,12 +1,12 @@
 /**
  * @file src/features/page-notice/content/sameLanguageNotice.ts
  * 文件职责：为全文翻译、鼠标悬停翻译和图片翻译提供统一的同语种/排除语言跳过页面提示与防刷屏冷却控制，避免用户因静默跳过误判扩展失效。
- * 主要内容：导出 SameLanguageNoticeScene、SameLanguageNoticeReason、SameLanguageNoticeOptions 以及 notifySameLanguageSkipped、dismissSameLanguageNotice、resetSameLanguageNoticeCooldowns；按场景固定通知 key 原地更新并内置冷却时间，使用静态字面量 i18n 键组装本地化文案，并在推荐目标语言与当前目标语言不同时提供一键切换操作，否则按需回退到切换目标语言设置入口。
+ * 主要内容：导出 SameLanguageNoticeScene、SameLanguageNoticeReason、SameLanguageNoticeOptions 以及 notifySameLanguageSkipped、dismissSameLanguageNotice、resetSameLanguageNoticeCooldowns；按场景固定通知 key 原地更新并内置冷却时间，使用静态字面量 i18n 键组装本地化文案，并通过 core/language 的第二目标语言解析器（配置的第二目标语言→界面推荐目标语言→智能默认，绝不回到当前语言）提供一键切换操作，未注入切换回调时按需回退到切换目标语言设置入口。
  * 模块边界：仅负责通知文案组装、冷却防抖与委托到 page-notice 渲染，不直接修改配置存储、不调用翻译引擎或操作宿主页面译文 DOM；具体切换配置与重译行为由调用方回调注入。
  */
 import {getReadableTargetLanguageLabel, getTargetLanguageForUiLanguage} from '@/src/core/config/catalog/targetLanguageLabels';
 import {normalizeUiLanguage, translate, type UiLanguage} from '@/src/core/i18n';
-import {isLanguageCodeMatch} from '@/src/core/language/codes';
+import {readConfiguredSecondTargetLanguage, resolveEffectiveTargetLanguage} from '@/src/core/language/secondTargetLanguage';
 import {config} from '@/src/services/config/store';
 import {dismissPageNotice, showPageNotice, type PageNoticeAction} from './notice';
 
@@ -17,6 +17,8 @@ export interface SameLanguageNoticeOptions {
     scene: SameLanguageNoticeScene;
     reason: SameLanguageNoticeReason;
     targetLanguage: string;
+    /** 覆盖配置中的第二目标语言；缺省读取 config.secondTargetLanguage。 */
+    secondTargetLanguage?: string;
     uiLanguage?: string;
     signal?: AbortSignal;
     durationMs?: number;
@@ -65,16 +67,19 @@ function resolveSameLanguageAction(
     options: SameLanguageNoticeOptions,
     uiLanguage: UiLanguage,
 ): PageNoticeAction | undefined {
-    const recommendedTarget = getTargetLanguageForUiLanguage(uiLanguage);
-    const canSwitchTarget = options.reason === 'same-target'
-        && Boolean(options.onSwitchTargetLanguage)
-        && !isLanguageCodeMatch(recommendedTarget, options.targetLanguage);
-    if (canSwitchTarget) {
+    if (options.reason === 'same-target' && options.onSwitchTargetLanguage) {
+        // same-target 即页面语言等于当前目标语言；备选目标由统一解析器确定，保证不会切回同一种语言。
+        const nextTarget = resolveEffectiveTargetLanguage({
+            detectedLanguage: options.targetLanguage,
+            targetLanguage: options.targetLanguage,
+            primaryTargetLanguage: getTargetLanguageForUiLanguage(uiLanguage),
+            secondTargetLanguage: options.secondTargetLanguage ?? readConfiguredSecondTargetLanguage(config),
+        });
         return {
             label: translate('notice.sameTargetLanguage.switchAction', uiLanguage, {
-                language: getReadableTargetLanguageLabel(recommendedTarget, uiLanguage),
+                language: getReadableTargetLanguageLabel(nextTarget, uiLanguage),
             }),
-            onClick: () => options.onSwitchTargetLanguage!(recommendedTarget),
+            onClick: () => options.onSwitchTargetLanguage!(nextTarget),
         };
     }
     if (options.onOpenSettings) {

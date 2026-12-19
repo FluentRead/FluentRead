@@ -7,6 +7,7 @@
  */
 
 import {isRecord} from '@/src/shared/function/guards';
+import {getCustomScriptServiceOptions, type CustomScriptProvider} from './customScriptProvider';
 
 export const MAX_CUSTOM_OPENAI_MODELS_PER_PROVIDER = 50 as const;
 export const MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH = 80 as const;
@@ -145,14 +146,19 @@ export function getCustomOpenAIServiceOptions(
     }));
 }
 
-/** 用动态 profile 替换旧静态 custom 目录项；没有 profile 时不显示一个不可用的空服务。 */
+/**
+ * 用动态 profile 替换旧静态 custom 目录项；没有 profile 时不显示一个不可用的空服务。
+ * 所有服务选择器都经过此函数追加用户自建服务，因此可选的第三个参数一并带入脚本翻译服务。
+ */
 export function withCustomOpenAIServiceOptions<T extends CustomOpenAIServiceOption>(
     options: readonly T[],
     providers: readonly CustomOpenAIProvider[] | undefined,
+    scriptProviders?: readonly CustomScriptProvider[],
 ): Array<T | CustomOpenAIServiceOption> {
     return [
         ...options.filter((option) => option.value !== LEGACY_CUSTOM_OPENAI_PROVIDER_ID),
         ...getCustomOpenAIServiceOptions(providers),
+        ...getCustomScriptServiceOptions(scriptProviders),
     ];
 }
 

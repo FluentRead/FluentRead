@@ -9,6 +9,7 @@ import {privacyProtectionTraditionalChineseMessages} from './privacyProtection';
 import videoLearningText from './video-learning/zh-TW.json';
 import selfHelpText from './self-help/zh-TW.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
+import {customScriptProviderMessages, customScriptProviderLegacyText} from './customScriptProvider';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
@@ -100,6 +101,7 @@ export const zhTWMessages: MessageCatalog = {
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['zh-TW'],
+    ...customScriptProviderMessages['zh-TW'],
     ...pdfReadingMessages['zh-TW'],
     ...informationHighlightMessages['zh-TW'],
     ...reencounterText,
@@ -1793,6 +1795,7 @@ export const zhTWMessages: MessageCatalog = {
 export const zhTWLegacyText: Readonly<Record<string, string>> = {
     ...zhTWLegacyBase,
     ...compositeTranslationLegacyText['zh-TW'],
+    ...customScriptProviderLegacyText['zh-TW'],
     ...mimoRetirementLegacyText['zh-TW'],
     ...task7LegacyText['zh-TW'],
     ...interfaceSkinRandomLegacyText['zh-TW'],

@@ -82,7 +82,7 @@ function localizeServiceLabel(rawLabel: string, uiLanguage: UiLanguage): string 
 
 function listAllServiceOptions(config: Config) {
     return withCompositeTranslationServiceOptions(
-        withCustomOpenAIServiceOptions(BASE_SERVICE_OPTIONS, config.customOpenAIProviders),
+        withCustomOpenAIServiceOptions(BASE_SERVICE_OPTIONS, config.customOpenAIProviders, config.customScriptProviders),
         config.compositeTranslationProviders,
     );
 }

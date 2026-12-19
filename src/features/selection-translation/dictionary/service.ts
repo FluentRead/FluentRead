@@ -10,6 +10,7 @@ import {DictionaryRepository} from '@/src/platform/storage/dictionaryRepository'
 import type {WordCardData} from '../services/wordDictionary';
 import {dictionaryPlainText, mapDictionaryResponse, normalizeDictionaryWord, type DictionaryEntry} from './model';
 import {runDictionaryScript} from './script';
+import {deinflectWord} from '../services/deinflector';
 
 const cache = new Map<string, {until: number; card: WordCardData | null}>();
 const pending = new Map<string, Promise<WordCardData | null>>();
@@ -38,13 +39,15 @@ function toCard(entry: DictionaryEntry, recipe: DictionaryRecipe): WordCardData 
     if (entry.audio) {try {const url = new URL(entry.audio); if (url.protocol === 'https:' && !url.username && !url.password) audio = url.href;} catch { /* 无效音频保留文本和系统朗读。 */ }}
     return {word: entry.word, normalizedWord: normalizeDictionaryWord(entry.word) || entry.word, phonetics: entry.phonetic || audio ? [{text: entry.phonetic, audio}] : [],
         meanings: entry.definition ? [{partOfSpeech: '', definitions: [{definition: entry.definition, ...(entry.example ? {example: entry.example} : {})}]}] : [],
-        origin: entry.etymology || undefined, sources: [{id: `recipe:${recipe.id}`, label: recipe.name, url: entry.sourceUrl}], dictionaryEntry: entry};
+        origin: entry.etymology || undefined, sources: [{id: `recipe:${recipe.id}`, label: recipe.name, url: entry.sourceUrl}], dictionaryEntry: entry,
+        ...(entry.inflectionTrace ? {inflectionTrace: entry.inflectionTrace} : {})};
 }
 const mediaTypes: Record<string, string> = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', woff: 'font/woff', woff2: 'font/woff2'};
 const HTML_RESOURCE_ATTR_RE = /((?:src|href)\s*=\s*)(["'])([^"']+)\2/gi;
 const CSS_RESOURCE_URL_RE = /(url\(\s*)(["']?)([^\s"')]+)\2(\s*\))/gi;
 const MAX_LINKED_CSS_BYTES = 262144;
 const LOCAL_CACHE_MAX_ENTRIES = 64;
+const MAX_DEINFLECTED_LOCAL_LOOKUPS = 12;
 
 function sanitizeLocalResourcePath(path: string): string | null {
     const clean = path.replace(/^(?:sound|file):\/\//i, '').replaceAll('\\', '/').replace(/^\/+/, '');
@@ -116,6 +119,17 @@ async function localEntry(recipe: DictionaryRecipe, word: string): Promise<Dicti
     }
     let metadata = currentMetadata;
     let entries = await database.entries.where('[dictionaryId+key]').equals([recipe.localId, word]).limit(8).toArray();
+    let inflectionTrace: string[] = [];
+    if (!entries.length) {
+        // 精确词形未命中时按词形还原（食べました → 食べる、went → go）逐个尝试词头，首个命中即采用。
+        for (const candidate of deinflectWord(word).slice(0, MAX_DEINFLECTED_LOCAL_LOOKUPS)) {
+            const inflected = await database.entries.where('[dictionaryId+key]').equals([recipe.localId, candidate.headword]).limit(8).toArray();
+            if (!inflected.length) continue;
+            entries = inflected;
+            inflectionTrace = [...candidate.trace];
+            break;
+        }
+    }
     const aliases = new Set([word]);
     for (let depth = 0; entries.length === 1 && entries[0].html.startsWith('@@@LINK='); depth++) {
         const target = normalizeDictionaryWord(entries[0].html.slice(8).trim());
@@ -169,7 +183,8 @@ async function localEntry(recipe: DictionaryRecipe, word: string): Promise<Dicti
         });
     }
     const result: DictionaryEntry = {...EMPTY_DICTIONARY_FIELDS, word: entries[0].word, phonetic: entries[0].phonetic,
-        definition: entries.map(item => item.definition).join('\n'), html, css, source: recipe.name, sourceUrl: ''};
+        definition: entries.map(item => item.definition).join('\n'), html, css, source: recipe.name, sourceUrl: '',
+        ...(inflectionTrace.length > 0 ? {inflectionTrace} : {})};
     cacheLocalEntry(cacheKey, result);
     return result;
 }

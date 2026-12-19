@@ -37,6 +37,7 @@ import {preparePrivacyRequest} from '../privacyProtection';
 import {currentConfiguredModel} from '../templates';
 import type {createTranslationIdentityPolicy} from '../requestIdentity';
 import {isCustomOpenAIProviderId, LEGACY_CUSTOM_OPENAI_PROVIDER_ID} from '@/src/core/config/customOpenAI';
+import {getCustomScriptRegistryKey} from '@/src/core/config/customScriptProvider';
 import {services} from '@/src/core/config/catalog';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 import {decodeHunyuanPhrase} from '@/src/core/translation/localInference';
@@ -111,10 +112,12 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
     const {getSelectedModel, getEffectiveRequestModel} = identity;
 
     function getTranslationService(serviceName: string): TranslationProvider {
+        const scriptKey = getCustomScriptRegistryKey(serviceName);
         const service = deps.providers[serviceName]
             || (isCustomOpenAIProviderId(serviceName)
                 ? deps.providers[LEGACY_CUSTOM_OPENAI_PROVIDER_ID]
-                : undefined);
+                : undefined)
+            || (scriptKey ? deps.providers[scriptKey] : undefined);
         if (!service) throw new Error(`未找到翻译服务适配器: ${serviceName}`);
         return service;
     }

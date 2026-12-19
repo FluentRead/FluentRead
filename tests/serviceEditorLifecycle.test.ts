@@ -29,6 +29,7 @@ async function mount(name: string, values: Record<string, unknown>, listeners: R
   vi.resetModules()
   const loaders: Record<string, () => Promise<{default: runtime.Component}>> = {
     CustomOpenAIProviderDialog: () => import('@/src/features/settings/ui/services/CustomOpenAIProviderDialog.vue'),
+    CustomScriptProviderFields: () => import('@/src/features/settings/ui/services/CustomScriptProviderFields.vue'),
     CompositeTranslationFields: () => import('@/src/features/settings/ui/services/CompositeTranslationFields.vue'),
     CompositeTranslationSettings: () => import('@/src/features/settings/ui/services/CompositeTranslationSettings.vue'),
     ApiKeyList: () => import('@/src/features/settings/ui/services/ApiKeyList.vue'),
@@ -369,5 +370,65 @@ describe('服务子编辑器的写入与焦点归属', () => {
     props.modelValue = false;props.modelValue = true;fillProvider();state.nameInput = {focus};old.focus();old.update(false);old.submit()
     expect(focus).not.toHaveBeenCalled();expect(emitted).not.toHaveBeenCalled();expect(state.draft.name).toBe('Local')
     state.actions.focus();expect(focus).toHaveBeenCalledOnce();state.actions.submit();expect(emitted).toHaveBeenCalledOnce()
+  })
+  it('脚本字段组件支持模板填充、字段补丁并拦截隐藏与旧上下文事件', async () => {
+    const draft = runtime.reactive({name: '', endpoint: '', apiKey: '', buildRequestScript: '', parseResponseScript: '', timeoutMs: 15000})
+    await mount('CustomScriptProviderFields', {draft, showName: true, showApiKey: true, errors: {}}, {onUpdate: emitted})
+    const old = state.actions
+    state.actions.template('deepl')
+    expect(emitted).toHaveBeenLastCalledWith(expect.objectContaining({endpoint: 'https://api-free.deepl.com/v2/translate'}))
+    state.actions.name({currentTarget: {value: 'DeepL Script'}})
+    expect(emitted).toHaveBeenLastCalledWith({name: 'DeepL Script'})
+    state.actions.apiKey({currentTarget: {value: 'sk-1'}})
+    expect(emitted).toHaveBeenLastCalledWith({apiKey: 'sk-1'})
+    state.actions.timeout({currentTarget: {value: '25'}})
+    expect(emitted).toHaveBeenLastCalledWith({timeoutMs: 25000})
+    const countBeforeDeactivate = emitted.mock.calls.length
+    props.active = false;await settle()
+    old.endpoint({currentTarget: {value: 'https://late.example/t'}})
+    state.actions.template('generic-json')
+    expect(emitted).toHaveBeenCalledTimes(countBeforeDeactivate)
+  })
+  it('添加服务对话框脚本类型支持校验、提交后重置凭据并拒绝跨重开提交', async () => {
+    const scriptSubmit = vi.fn()
+    await mount('CustomOpenAIProviderDialog', {config: runtime.reactive(new Config()), modelValue: true}, {'onSubmit:script': scriptSubmit})
+    state.actions.type('script')
+    state.actions.submit()
+    expect(state.scriptErrors.name).toBe('settings.services.script.error.nameRequired')
+    expect(state.scriptErrors.endpoint).toBe('settings.services.script.error.endpointInvalid')
+    expect(scriptSubmit).not.toHaveBeenCalled()
+    state.draft.name = ' My Script '
+    state.actions.script({
+      endpoint: 'https://api.example.com/translate',
+      apiKey: ' sk-secret ',
+      buildRequestScript: 'return {url: input.endpoint};',
+      parseResponseScript: 'return input.texts;',
+      timeoutMs: 20000,
+    })
+    const old = state.actions
+    props.modelValue = false;props.modelValue = true;await settle()
+    expect(state.serviceType).toBe('interface')
+    expect(state.scriptDraft.apiKey).toBe('')
+    old.submit();expect(scriptSubmit).not.toHaveBeenCalled()
+    state.actions.type('script')
+    state.draft.name = ' My Script '
+    state.actions.script({
+      endpoint: 'https://api.example.com/translate',
+      apiKey: ' sk-secret ',
+      buildRequestScript: 'return {url: input.endpoint};',
+      parseResponseScript: 'return input.texts;',
+      timeoutMs: 20000,
+    })
+    state.actions.submit()
+    expect(scriptSubmit).toHaveBeenCalledWith({
+      name: 'My Script',
+      endpoint: 'https://api.example.com/translate',
+      apiKey: 'sk-secret',
+      buildRequestScript: 'return {url: input.endpoint};',
+      parseResponseScript: 'return input.texts;',
+      timeoutMs: 20000,
+    })
+    expect(state.scriptDraft.apiKey).toBe('')
+    expect(state.ownedOpen).toBe(false)
   })
 })

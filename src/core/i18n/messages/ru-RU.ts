@@ -9,6 +9,7 @@ import {privacyProtectionMessages} from './privacyProtection';
 import videoLearningText from './video-learning/ru-RU.json';
 import selfHelpText from './self-help/ru-RU.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
+import {customScriptProviderMessages, customScriptProviderLegacyText} from './customScriptProvider';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
@@ -91,6 +92,7 @@ export const ruRUMessages: Record<keyof typeof enUSMessages, string> = {
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['ru-RU'],
+    ...customScriptProviderMessages['ru-RU'],
     ...pdfReadingMessages['ru-RU'],
     ...informationHighlightMessages['ru-RU'],
     ...reencounterText,
@@ -2312,6 +2314,7 @@ export const ruRULegacyText: Readonly<Record<string, string>> = {
     ...sectionTranslationRulesLegacyText['ru-RU'],
     ...googleDriveText.legacy,
     ...compositeTranslationLegacyText['ru-RU'],
+    ...customScriptProviderLegacyText['ru-RU'],
     ...cloudBackupText.legacy,
     "腾讯交互翻译": "Tencent TranSmart",
     "火山翻译": "Перевод Volcengine",

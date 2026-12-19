@@ -61,7 +61,7 @@
                 <div class="fr-word-heading">
                   <div>
                     <h3 data-i18n-ignore><SpeechFollowText :text="selectedText" :offset="0" :progress="audioProgressFor('word')" /></h3>
-                    <span class="fr-word-normalized" v-if="selectedText.toLowerCase() !== wordCard.normalizedWord">词典词形：<span data-i18n-ignore>{{ wordCard.word }}</span></span>
+                    <span class="fr-word-normalized" v-if="selectedText.toLowerCase() !== wordCard.normalizedWord || wordCard.inflectionTrace?.length">词典词形：<span data-i18n-ignore>{{ wordCard.word }}</span><span v-if="wordCard.inflectionTrace?.length" data-i18n-ignore> · {{ wordCard.inflectionTrace.join(' · ') }}</span></span>
                   </div>
                   <div class="fr-word-heading-actions">
                     <button class="fr-text-copy-btn" :class="{ 'fr-copied': isCopied('source') }" data-copy-kind="source" type="button" :title="copyButtonTitle('source')" :aria-label="copyButtonTitle('source')" @click="copyText(selectedText, 'source')">
@@ -335,7 +335,8 @@ import type { WordCardData, WordPronunciation } from '@/src/features/selection-t
 import {EMPTY_DICTIONARY_FIELDS} from '@/src/core/config/dictionaryWorkspace';
 import {normalizeDictionaryWord} from '../dictionary/model';
 import { isSingleEnglishWord, normalizeEnglishWord } from '@/src/features/selection-translation/services/wordNormalization';
-import { buildSelectionTargetOptions, calculateSelectionPopupPosition, chooseSelectionRect, collectEventShadowRoots, createMouseSelectionGestureTracker, createPendingModifierShortcutTracker, filterSelectionClientRects, getSelectionPopupAnchor, getEditableSelectionRoot, getSelectionPresentationDelayRemaining, isKeyboardSelectionKeydown, isPureModifierSelectionShortcut, isSingleStrayLetterSelection, normalizeSelectionText, readSelectionParts, resolveActiveSelection, resolveSelectionDirection, translateSelectionParts, normalizeSpeechLanguage, reconcileSelectionPresentation, resolveSelectionDictionaryFallback, resolveSelectionVocabularyAnswer, selectionReverseTarget, selectionTargetShortLabel, SelectionRequestTokenGate, shouldIgnoreSelection, summarizeSelectionContext, type SelectionAnswerCandidate, type SelectionContentRequest, type SelectionRect, type SelectionTextPart } from '@/src/features/selection-translation/core';
+import { buildSelectionTargetOptions, calculateSelectionPopupPosition, chooseSelectionRect, collectEventShadowRoots, createMouseSelectionGestureTracker, createPendingModifierShortcutTracker, filterSelectionClientRects, getSelectionPopupAnchor, getEditableSelectionRoot, getSelectionPresentationDelayRemaining, isKeyboardSelectionKeydown, isPureModifierSelectionShortcut, isSingleStrayLetterSelection, normalizeSelectionText, readSelectionParts, resolveActiveSelection, resolveSelectionDirection, scanTextAtPoint, translateSelectionParts, normalizeSpeechLanguage, reconcileSelectionPresentation, resolveSelectionDictionaryFallback, resolveSelectionVocabularyAnswer, selectionReverseTarget, selectionTargetShortLabel, SelectionRequestTokenGate, shouldIgnoreSelection, summarizeSelectionContext, type SelectionAnswerCandidate, type SelectionContentRequest, type SelectionRect, type SelectionTextPart } from '@/src/features/selection-translation/core';
+import { isDocumentFullscreen } from '../content/fullscreenHost';
 import {
   createSelectionTtsClientRequestId,
 } from '@/src/features/selection-translation/protocol';
@@ -420,7 +421,7 @@ const shareCardAvailable = computed(() => {
 type SelectionTrigger = 'direct' | 'icon' | 'dot' | 'shortcut' | 'contextMenu';
 type AudioKind = 'source' | 'translation' | 'word';
 type CopyKind = 'source' | 'translation';
-interface SelectionSnapshot { text: string; nativeText: string; rangeText: string; parts: SelectionTextPart[]; range: Range; control?: TextControlSelection; anchor: SelectionRect; popupAnchor?: SelectionRect; isForward: boolean; }
+interface SelectionSnapshot { text: string; nativeText: string; rangeText: string; parts: SelectionTextPart[]; range: Range; control?: TextControlSelection; anchor: SelectionRect; popupAnchor?: SelectionRect; avoidRects?: SelectionRect[]; isForward: boolean; }
 interface ContextMenuSelection { snapshot: SelectionSnapshot; rangeText: string; }
 interface SelectionAuthenticationError { request: SelectionContentRequest; requestId: number; service?: string; }
 
@@ -593,6 +594,7 @@ let contentRequestGeneration = 0;
 let noticeTimer: number | null = null;
 let lastTrustedSelectionInteractionAt = 0;
 let selectionPointerAnchor: {x: number; y: number; source?: SelectionSnapshot} | null = null;
+let lastHoverPointer: {x: number; y: number} | null = null;
 const TRUSTED_SELECTION_INTERACTION_GRACE_MS = 1_500;
 // 原生选区句柄可能由系统处理而不向网页继续派发 pointer 事件；只给明确的触摸会话有限宽限。
 const TOUCH_SELECTION_GRACE_MS = 30_000;
@@ -922,7 +924,7 @@ function readSelectionSnapshot(explicitRange?: Range, event?: Event, preferredCo
     const anchor = chooseSelectionRect(visualRects, isForward);
     if (!anchor || (anchor.width === 0 && anchor.height === 0)) return null;
     // 跨段时 Selection 会插入段落换行，Range 的序列化则可能直接拼接文本；各自只与同一种序列化核对。
-    const result = {...candidate, anchor, popupAnchor: getSelectionPopupAnchor(visualRects, isForward)!};
+    const result = {...candidate, anchor, popupAnchor: getSelectionPopupAnchor(visualRects, isForward)!, avoidRects: visualRects};
     if (selectionPointerAnchor) selectionPointerAnchor.source = result;
     return result;
   } catch {
@@ -1353,7 +1355,7 @@ function updatePosition(refreshSelection = true, refreshAnchor = false): void {
     : current.anchor;
   if (!anchor) return;
   current.anchor = anchor;
-  if (rects.length) current.popupAnchor = getSelectionPopupAnchor(rects, current.isForward)!;
+  if (rects.length) { current.popupAnchor = getSelectionPopupAnchor(rects, current.isForward)!; current.avoidRects = rects; }
   indicatorStyle.value = computeSelectionIndicatorStyle({
     anchor,
     isForward: current.isForward,
@@ -1383,6 +1385,7 @@ function updatePosition(refreshSelection = true, refreshAnchor = false): void {
       {
         preferredPlacement,
         stickyTop,
+        avoidRects: current.avoidRects,
         comfortHeight: Math.min(240 * popupScale.value, Math.max(120 * popupScale.value, Math.floor((viewportSize.value.height - 24) * 0.45))),
       },
     );
@@ -1988,7 +1991,7 @@ function closeTargetMenu(restoreFocus = false): void {
   if (!targetMenuOpen.value) return;
   targetMenuOpen.value = false;
   targetSearchQuery.value = '';
-  if (restoreFocus) targetTriggerRef.value?.focus({preventScroll: true});
+  if (restoreFocus && !isDocumentFullscreen(document)) targetTriggerRef.value?.focus({preventScroll: true});
 }
 
 function dismissTargetMenu(): boolean {
@@ -2008,7 +2011,7 @@ function openTargetMenu(): void {
   void nextTick(() => {
     if (!targetMenuOpen.value) return;
     updateTargetMenuPosition();
-    if (!touchInteraction.value) targetSearchRef.value?.focus({preventScroll: true});
+    if (!touchInteraction.value && !isDocumentFullscreen(document)) targetSearchRef.value?.focus({preventScroll: true});
     scrollTargetOptionIntoView(highlightedTargetIndex.value);
   });
 }
@@ -3295,6 +3298,10 @@ function cancelEntryDismiss(): void {
   entryDismissTimer = null;
 }
 function handlePointerMove(event: PointerEvent): void {
+  if (event.isTrusted && (event.pointerType === 'mouse' || event.pointerType === 'pen')
+    && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+    lastHoverPointer = {x: event.clientX, y: event.clientY};
+  }
   if (clickSelection.active) return;
   if (event.isTrusted && event.pointerType !== 'touch' && isSelecting) {
     if (event.isPrimary === false
@@ -3751,10 +3758,20 @@ function handleKeyup(event?: KeyboardEvent): void {
     applySelection(currentSelection, true);
     return;
   }
-  if (snapshot.value) scheduleSelectionPresentation('tooltip');
+  if (snapshot.value) {
+    scheduleSelectionPresentation('tooltip');
+    return;
+  }
+  if (lastHoverPointer && !isClickSelectionEditingEvent(event)) {
+    const scanned = scanTextAtPoint(document, lastHoverPointer.x, lastHoverPointer.y);
+    if (scanned && !isSelectionInTargetLanguage(scanned.word)) {
+      translateExplicitRange(scanned.range);
+    }
+  }
 }
 
 function handleWindowBlur(): void {
+  lastHoverPointer = null;
   clearReadingKeyboardFocus();
   cancelIndicatorTouch();
   stopPopupGesture();
@@ -3855,6 +3872,7 @@ function handleVocabularyBookChanged(message: unknown): undefined {
 }
 
 function handleVisibilityChange(): void {
+  if (document.hidden) lastHoverPointer = null;
   handlePageVisibility();
   restoreSelectionSource();
 }
@@ -3988,6 +4006,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  lastHoverPointer = null;
   componentDisposed = true;
   clickSelectionFirstReadPending = false;
   clickSelection.dispose();

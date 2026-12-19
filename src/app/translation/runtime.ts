@@ -74,6 +74,7 @@ export function computeTranslationSnapshotFingerprint(source: typeof config): st
         source.modelThinking,
         source.smartRouting,
         source.customOpenAIProviders,
+        source.customScriptProviders,
         source.compositeTranslationProviders,
         source.proxy,
         source.customBody,

@@ -7,6 +7,7 @@
 import { Config } from '@/src/core/config/model'
 import { defaultModels, services, servicesType } from '@/src/core/config/catalog'
 import { getCustomOpenAIProvider, isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI'
+import { getCustomScriptProvider, isCustomScriptProviderId } from '@/src/core/config/customScriptProvider'
 import { getCompositeTranslationProvider, isCompositeTranslationProviderId } from '@/src/core/config/compositeTranslation'
 import { getApiKeyRequirementKey } from '@/src/core/config/validation'
 
@@ -16,6 +17,7 @@ const defaults = new Config()
 export function hasSavedServiceConfiguration(service: string, config: Config): boolean {
   if (isCompositeTranslationProviderId(service)) return Boolean(getCompositeTranslationProvider(config.compositeTranslationProviders, service))
   if (isCustomOpenAIProviderId(service)) return Boolean(getCustomOpenAIProvider(config.customOpenAIProviders, service))
+  if (isCustomScriptProviderId(service)) return Boolean(getCustomScriptProvider(config.customScriptProviders, service))
   if ([config.token[service], config.secret[service], config.proxy[service], config.customBody[service],
     config.customHeaders[service], config.customModel[service]].some(value => Boolean(value?.trim()))) return true
   if (config.customModels[service]?.length) return true

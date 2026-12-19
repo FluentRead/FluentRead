@@ -9,6 +9,7 @@ import {privacyProtectionMessages} from './privacyProtection';
 import videoLearningText from './video-learning/fr-FR.json';
 import selfHelpText from './self-help/fr-FR.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
+import {customScriptProviderMessages, customScriptProviderLegacyText} from './customScriptProvider';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
@@ -91,6 +92,7 @@ export const frFRMessages: Record<keyof typeof enUSMessages, string> = {
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['fr-FR'],
+    ...customScriptProviderMessages['fr-FR'],
     ...pdfReadingMessages['fr-FR'],
     ...informationHighlightMessages['fr-FR'],
     ...reencounterText,
@@ -2306,6 +2308,7 @@ export const frFRLegacyText: Readonly<Record<string, string>> = {
     ...sectionTranslationRulesLegacyText['fr-FR'],
     ...googleDriveText.legacy,
     ...compositeTranslationLegacyText['fr-FR'],
+    ...customScriptProviderLegacyText['fr-FR'],
     ...cloudBackupText.legacy,
     "腾讯交互翻译": "Tencent TranSmart",
     "火山翻译": "Traduction Volcengine",

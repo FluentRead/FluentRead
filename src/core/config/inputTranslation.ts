@@ -9,6 +9,11 @@ import {canonicalizeHotkey, matchesHotkey, parseHotkey, type ParsedHotkey} from 
 import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {truncateUtf16} from '@/src/shared/function/truncateUtf16';
 import {isConfiguredCustomOpenAIProvider, isCustomOpenAIProviderId, type CustomOpenAIProvider} from './customOpenAI';
+import {
+    isConfiguredCustomScriptProvider,
+    isCustomScriptProviderId,
+    type CustomScriptProvider,
+} from './customScriptProvider';
 import {servicesType} from './catalog';
 import {
     getCompositeTranslationProvider,
@@ -218,11 +223,15 @@ export function normalizeInputBoxTranslationService(
     value: unknown,
     customProviders: readonly CustomOpenAIProvider[] = [],
     compositeProviders: readonly CompositeTranslationProvider[] = [],
+    scriptProviders: readonly CustomScriptProvider[] = [],
 ): string {
     if (typeof value !== 'string') return '';
     const service = value.trim();
     if (isCompositeTranslationProviderId(service)) {
         return isConfiguredCompositeTranslationProvider(compositeProviders, service) ? service : '';
+    }
+    if (isCustomScriptProviderId(service)) {
+        return isConfiguredCustomScriptProvider(scriptProviders, service) ? service : '';
     }
     if (isCustomOpenAIProviderId(service)) {
         return isConfiguredCustomOpenAIProvider(customProviders, service) ? service : '';

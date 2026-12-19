@@ -35,6 +35,7 @@ import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {normalizePrivacyPolicy, normalizePrivacyTerms} from '@/src/core/privacy/policy';
 import {normalizeDisabledTranslationServices} from '@/src/core/config/serviceAvailability';
 import type {CustomOpenAIProvider} from '@/src/core/config/customOpenAI';
+import type {CustomScriptProvider} from '@/src/core/config/customScriptProvider';
 import type {CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import {normalizeDeepLApiPlan} from '@/src/core/config/deepl';
 import {normalizeNativeBatchTranslationEnabled} from '@/src/core/config/nativeBatch';
@@ -513,6 +514,12 @@ function frozenCustomOpenAIProviders(
     })));
 }
 
+function frozenCustomScriptProviders(
+    value: readonly CustomScriptProvider[] | undefined,
+): readonly Readonly<CustomScriptProvider>[] {
+    return Object.freeze((value || []).map((provider) => Object.freeze({...provider})));
+}
+
 function frozenCompositeTranslationProviders(value: readonly CompositeTranslationProvider[] | undefined): readonly Readonly<CompositeTranslationProvider>[] {
     return Object.freeze((value || []).map(provider => Object.freeze({
         id: provider.id,
@@ -565,6 +572,7 @@ export function createTranslationProviderConfigSnapshot(
         modelThinking: frozenModelThinkingMap(source.modelThinking),
         smartRouting: frozenSmartRoutingPreferences(source.smartRouting),
         customOpenAIProviders: frozenCustomOpenAIProviders(source.customOpenAIProviders),
+        customScriptProviders: frozenCustomScriptProviders(source.customScriptProviders),
         compositeTranslationProviders: frozenCompositeTranslationProviders(source.compositeTranslationProviders),
         proxy: frozenStringMap(source.proxy),
         customBody: frozenStringMap(source.customBody),

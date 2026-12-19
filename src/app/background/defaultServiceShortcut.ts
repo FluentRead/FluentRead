@@ -31,7 +31,7 @@ export function installDefaultServiceShortcut(states: TabTranslationStateStore, 
                 if (!current() || !config.on || isExtensionDisabledOnSite(url, config.disabledExtensionDomains)) return null;
                 const display = resolveSiteTranslationDisplay(config, url);
                 const labels = new Map(withCompositeTranslationServiceOptions(
-                    withCustomOpenAIServiceOptions(options.services, config.customOpenAIProviders),
+                    withCustomOpenAIServiceOptions(options.services, config.customOpenAIProviders, config.customScriptProviders),
                     config.compositeTranslationProviders).map(({value, label}) => [value, label]));
                 const isEligible = (service: string) => labels.has(service)
                     && !isTranslationServiceDisabled(config.disabledTranslationServices, service)

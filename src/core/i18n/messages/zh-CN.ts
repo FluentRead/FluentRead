@@ -10,6 +10,7 @@ import {privacyProtectionChineseMessages} from './privacyProtection';
 import videoLearningText from './video-learning/zh-CN.json';
 import selfHelpText from './self-help/zh-CN.json';
 import {compositeTranslationChineseMessages} from './compositeTranslation';
+import {customScriptProviderChineseMessages} from './customScriptProvider';
 import {aiRequestTimeoutChineseMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceChineseMessages} from './dictionaryWorkspace'; import {evolutionFeaturesChineseMessages} from './evolutionFeatures';
 import {featureModelsChineseMessages} from './featureModels';
@@ -87,6 +88,7 @@ export const zhCNMessages = {
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationChineseMessages,
+    ...customScriptProviderChineseMessages,
     ...pdfReadingChineseMessages,
     ...informationHighlightChineseMessages,
     ...reencounterText,

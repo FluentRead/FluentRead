@@ -11,6 +11,8 @@ export interface HoverTranslationContentConfig {
     hotkey?: string;
     customHotkey?: string;
     mouseHoverTranslationDelay?: number;
+    /** 按下纯修饰键热键（Control/Alt/Shift）时无需移动鼠标即在缓存指针位置触发一次悬浮翻译。 */
+    scanWithoutMouseMove?: boolean;
 }
 
 export interface HoverTranslationGestureConstants {
@@ -51,6 +53,8 @@ export interface HoverTranslationContentDependencies {
     matchesSelectionTranslatorShortcut: (event: KeyboardEvent) => boolean;
     shouldReserveSelectionShortcut: (event: KeyboardEvent) => boolean;
     shouldAllowModifierPropagation?: (event: KeyboardEvent) => boolean;
+    /** 按下纯修饰键热键且未在编辑区/无活动选区时，在最近缓存的 pointermove 坐标立即触发即时取词/悬停查询。 */
+    onHoverModifierLookup?: (mouseX: number, mouseY: number, target: EventTarget | null) => void;
     subscribeConfig?: (listener: () => void) => () => void;
 }
 
@@ -58,6 +62,7 @@ export interface HoverTranslationScreenState {
     mouseX: number;
     mouseY: number;
     pointerKnown: boolean;
+    lastPointerTarget: EventTarget | null;
     hotkeyPressed: boolean;
     otherKeyPressed: boolean;
     hasSlideTranslation: boolean;

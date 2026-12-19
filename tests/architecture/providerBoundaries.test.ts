@@ -33,6 +33,7 @@ const EXPECTED_PROVIDER_FILES = [
     'chromeTranslatorRequest.ts',
     'claude.ts',
     'connectionTest.ts',
+    'customScript.ts',
     'deepl.ts',
     'deeplx.ts',
     'deepseek.ts',

@@ -1,7 +1,7 @@
 /**
  * @file src/core/site-adaptation/subscriptions.ts
  * 文件职责：实现多源社区与官方站点规则订阅的纯领域注册表、严格校验、单源独立回滚与确定性分层合并引擎。
- * 主要内容：提供 HTTPS 公网订阅地址校验、`validateSiteRulePack` 分层规则校验、按源版本号/ETag/SHA-256 校验提交、单源失败隔离与回滚，以及 `user > official > community` 确定性合并。
+ * 主要内容：提供 HTTPS 公网订阅地址校验、`validateSiteRulePack` 分层规则校验、按源版本号/ETag/SHA-256 校验提交、单源失败隔离与回滚，以及 `user > official > community` 确定性合并（高层规则的 `+`/`-` 选择器前缀作为差分补丁叠加在低层规则之上）。
  * 模块边界：位于 src/core/site-adaptation 纯领域层，零网络与存储副作用，严禁引入 QuickJS 或动态求值，且不修改既有 schema/compiler/officialRelease 契约。
  */
 
@@ -13,6 +13,7 @@ import {
     normalizeCommunitySubscriptionUrl,
     validateCommunitySubscriptionPack,
 } from './manifest';
+import {resolveSiteRuleOverride} from './ruleOverride';
 import {parseSiteRulePack, SITE_RULE_LIMITS} from './schema';
 import type {
     SiteRecipe,
@@ -349,13 +350,20 @@ function applyPack(
     pack: SiteRulePack,
     blockedRuleIds?: ReadonlySet<string>,
 ): void {
+    // 带 `+`/`-` 前缀的规则在高层只记录相对低层的增删：必须先于本层模板覆盖解析，才能叠加在低层最新选择器上。
+    const inherited: SiteRulePack = {version: 1, profiles: targetProfiles, rules: []};
+    const accepted = pack.rules
+        .filter((rule) => !blockedRuleIds?.has(rule.id))
+        .map((rule) => resolveSiteRuleOverride(pack, rule, (id) => {
+            const base = targetRules.get(id);
+            return base && {pack: inherited, rule: base, isBuiltin: false};
+        }));
     if (pack.profiles) {
         for (const [id, recipe] of Object.entries(pack.profiles)) {
             targetProfiles[id] = recipe;
         }
     }
-    for (const rule of pack.rules) {
-        if (blockedRuleIds?.has(rule.id)) continue;
+    for (const rule of accepted) {
         targetRules.set(rule.id, rule);
     }
 }

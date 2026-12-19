@@ -9,6 +9,7 @@ import {servicesType} from './catalog/serviceTypes';
 import {CONFIG_CREDENTIAL_FIELDS, isSensitiveConfigKey} from './credentials';
 import {Config} from './model';
 import {isConfiguredCustomOpenAIProvider, isCustomOpenAIProviderId, normalizeCustomOpenAIProviders} from './customOpenAI';
+import {isConfiguredCustomScriptProvider, isCustomScriptProviderId, normalizeCustomScriptProviders} from './customScriptProvider';
 import {isCompositeTranslationProviderId, isConfiguredCompositeTranslationProvider, normalizeCompositeTranslationProviders} from './compositeTranslation';
 import {isConfigImportValid, prepareConfigForExport} from './transfer';
 import {hasLearningBundleContent, validateLearningSyncBundle, type LearningSyncBundle} from './learningSync';
@@ -188,6 +189,10 @@ function parseCompleteDriveSyncPayload(value: unknown): DriveSyncConfig {
     if (references.some(service => isCustomOpenAIProviderId(service) && !isConfiguredCustomOpenAIProvider(providers, service))) {
         throw new DriveConfigError('同步配置引用了不存在的自定义服务，请重新预览并选择完整连接配置。');
     }
+    const scriptProviders = normalizeCustomScriptProviders(config.customScriptProviders);
+    if (references.some(service => isCustomScriptProviderId(service) && !isConfiguredCustomScriptProvider(scriptProviders, service))) {
+        throw new DriveConfigError('同步配置引用了不存在的脚本翻译服务，请重新预览并选择完整连接配置。');
+    }
     if (references.some(service => isCompositeTranslationProviderId(service) && !isConfiguredCompositeTranslationProvider(composites, service))) {
         throw new DriveConfigError('同步配置引用了不存在的组合翻译服务，请重新预览配置。');
     }
@@ -305,7 +310,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
     hoverShortcutBeforeDisable: '已保存的悬浮快捷键', selectionTranslatorModeBeforeDisable: '已保存的划词模式',
     videoLocalModel: '本地语音识别模型', videoTranscriptionProvider: '语音识别方式', videoNativeAsrBaseUrl: '本机语音识别地址', requestHeaderRules: '移除来源请求头',
     toolbarClickAction: '工具栏图标点击行为', floatingBallToolsDisplay: '悬浮球按钮显示方式', floatingBallClickAction: '悬浮球点击行为',
-    favoriteServices: '常用翻译服务', disabledTranslationServices: '已关闭翻译服务', customOpenAIProviders: '自定义 OpenAI 服务',
+    favoriteServices: '常用翻译服务', disabledTranslationServices: '已关闭翻译服务', customOpenAIProviders: '自定义 OpenAI 服务', customScriptProviders: '脚本翻译服务',
     compositeTranslationProviders: '组合翻译服务', apiKeyRotationEnabled: '自动轮换', model: '服务模型', customModel: '自定义模型',
     customModels: '自定义模型列表', modelThinking: '模型 Thinking', requireApiKey: 'API Key 校验',
     minimaxBillingPlan: 'MiniMax 计费方案', minimaxRegion: 'MiniMax API 区域', mimoBillingPlan: 'MiMo 计费方案', mimoRegion: 'MiMo API 区域',
@@ -345,7 +350,7 @@ const CONNECTION_FIELDS = new Set<string>([
     'videoTranscriptionProvider', 'videoNativeAsrBaseUrl',
     ...CONFIG_CREDENTIAL_FIELDS, 'configuredCredentialServices', ...SERVICE_FIELDS, 'translationCenterServices', 'favoriteServices',
     'quickTranslationProfiles', 'smartRouting', 'writing', 'harness', 'serviceRegion', 'customModels', 'modelThinking',
-    'requireApiKey', 'apiKeyRotationEnabled', 'inputBoxTranslationModel', 'deepseekApiType', 'deepseekThinkingMode', 'proxy', 'custom', 'deeplx', 'customBody', 'customOpenAIProviders',
+    'requireApiKey', 'apiKeyRotationEnabled', 'inputBoxTranslationModel', 'deepseekApiType', 'deepseekThinkingMode', 'proxy', 'custom', 'deeplx', 'customBody', 'customOpenAIProviders', 'customScriptProviders',
     'newApiUrl', 'azureOpenaiEndpoint', 'deeplApiPlan', 'minimaxBillingPlan', 'minimaxRegion',
     'mimoBillingPlan', 'mimoRegion', 'model', 'customModel', 'documentModel', 'documentCustomModel',
     'featureModels', 'discoveredModels',
@@ -415,7 +420,7 @@ const CONNECTION_SUMMARIES: [string, readonly string[]][] = [
     ['settings.cloud.changed.requests', ['proxy', 'custom', 'deeplx', 'customBody', 'newApiUrl', 'azureOpenaiEndpoint', 'videoNativeAsrBaseUrl']],
     ['settings.cloud.changed.models', ['model', 'customModel', 'customModels', 'modelThinking', 'documentModel', 'documentCustomModel', 'inputBoxTranslationModel', 'featureModels', 'discoveredModels']],
     ['settings.cloud.changed.services', [...SERVICE_FIELDS, 'translationCenterServices', 'favoriteServices', 'quickTranslationProfiles', 'smartRouting']],
-    ['settings.cloud.changed.customServices', ['customOpenAIProviders']],
+    ['settings.cloud.changed.customServices', ['customOpenAIProviders', 'customScriptProviders']],
     ['settings.cloud.changed.assistants', ['writing', 'harness']],
     ['settings.cloud.changed.options', ['serviceRegion', 'requireApiKey', 'apiKeyRotationEnabled', 'deepseekApiType', 'deepseekThinkingMode', 'deeplApiPlan', 'minimaxBillingPlan', 'minimaxRegion', 'mimoBillingPlan', 'mimoRegion', 'videoTranscriptionProvider']],
 ];

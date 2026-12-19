@@ -69,6 +69,7 @@ function fetchLocalBytesViaXhr(url: string): Promise<Uint8Array<ArrayBuffer>> {
 
 export interface PdfBinaryDataFactoryOptions {
     readonly preferLocalDataAssets?: boolean;
+    readonly preferLocalStandardFonts?: boolean;
     readonly locale?: () => string;
     readonly deps?: VerifiedAssetCacheDependencies;
     readonly localFetch?: typeof fetch;
@@ -119,6 +120,7 @@ async function fetchLocalBytes(url: string, fetchImpl: typeof fetch, allowXhrFal
 /** 构造可传入 pdfjs-dist getDocument({BinaryDataFactory}) 的受限数据工厂。 */
 export function createPdfBinaryDataFactory(options: PdfBinaryDataFactoryOptions = {}): PdfBinaryDataFactoryConstructor {
     const preferLocalDataAssets = options.preferLocalDataAssets === true;
+    const preferLocalStandardFonts = options.preferLocalStandardFonts === true;
     const getLocale = options.locale ?? detectPreferredMirrorLocale;
     const allowXhrFallback = !options.localFetch;
     const localFetch = options.localFetch ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
@@ -156,7 +158,7 @@ export function createPdfBinaryDataFactory(options: PdfBinaryDataFactoryOptions 
 
             const loadAsset = async (): Promise<Uint8Array<ArrayBuffer>> => {
                 const localBase = this[kind];
-                if (preferLocalDataAssets && localBase) {
+                if (localBase && (preferLocalDataAssets || (preferLocalStandardFonts && kind === 'standardFontDataUrl'))) {
                     try {
                         const localBytes = await fetchLocalBytes(`${localBase}${filename}`, localFetch, allowXhrFallback);
                         if (localBytes.byteLength === entry.bytes) {

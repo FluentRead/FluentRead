@@ -8,7 +8,7 @@ import process from 'node:process';
 import {isDeepStrictEqual} from 'node:util';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createHash, createPublicKey} from 'node:crypto';
-import {PDFJS_DECODER_FILES} from './pdfjs-assets.mjs';
+import {PDFJS_DECODER_FILES, PDFJS_STANDARD_FONT_FILES} from './pdfjs-assets.mjs';
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 // 发布校验 CLI 不直接导入 TypeScript；与公开身份常量的对应关系由 manifest 合约测试校验。
@@ -608,6 +608,9 @@ async function main() {
     for (const file of PDFJS_DECODER_FILES.map(name => `pdfjs/wasm/${name}`)) {
         assert(chromeFiles.includes(file) && firefoxFiles.includes(file), `扩展缺少本地 PDF.js 解码资源：${file}`);
     }
+    for (const file of PDFJS_STANDARD_FONT_FILES.map(name => `pdfjs/standard_fonts/${name}`)) {
+        assert(chromeFiles.includes(file) && firefoxFiles.includes(file), `扩展缺少本地 PDF.js 标准字体资源：${file}`);
+    }
     const chromeOcrAssets = chromeFiles.filter((file) => file.startsWith('fluent-read-ocr/'));
     const firefoxOcrAssets = firefoxFiles.filter((file) => file.startsWith('fluent-read-ocr/'));
     assert(chromeOcrAssets.length === 0, 'Chrome 产物不得残留已移除的 fluent-read-ocr/ 资产');
@@ -665,6 +668,9 @@ async function main() {
             'Firefox 审核源码包包含本地环境文件或生成目录');
         for (const file of PDFJS_DECODER_FILES) {
             assert(extensionArchive.includes(`pdfjs/wasm/${file}`), `Firefox 扩展包缺少本地 PDF.js 解码资源：${file}`);
+        }
+        for (const file of PDFJS_STANDARD_FONT_FILES) {
+            assert(extensionArchive.includes(`pdfjs/standard_fonts/${file}`), `Firefox 扩展包缺少本地 PDF.js 标准字体资源：${file}`);
         }
         assert(extensionArchive.includes('fluent-read-ai/ort-wasm-simd-threaded.asyncify.mjs')
             && extensionArchive.includes('fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm')

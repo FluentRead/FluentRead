@@ -69,7 +69,11 @@
     flex-wrap: wrap !important;
     gap: 0.38em !important;
     color: inherit !important;
-    font: inherit !important;
+    font-family: inherit !important;
+    font-size: 13px !important;
+    font-style: normal !important;
+    font-weight: 600 !important;
+    letter-spacing: normal !important;
     line-height: 1.2 !important;
     vertical-align: middle !important;
     white-space: normal !important;

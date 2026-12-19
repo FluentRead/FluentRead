@@ -491,6 +491,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 24px;
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   color: var(--ink, var(--el-text-color-primary));
@@ -1006,7 +1007,7 @@
 .glossary-disclosure-chevron.is-open { transform: rotate(180deg); }
 .glossary-preview-context {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.6fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   padding-top: 10px;
 }

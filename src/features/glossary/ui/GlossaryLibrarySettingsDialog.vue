@@ -64,12 +64,13 @@
                 <ElOption v-for="item in languageOptions(library.targetLanguage)" :key="item.value" :value="item.value" :label="item.label" />
               </ElSelect>
             </label>
-            <label class="glossary-field glossary-wide">
+            <div class="glossary-field glossary-wide">
               <span class="glossary-field-label">
-                <span>{{ t('glossary.domains') }}</span>
+                <label for="glossary-library-domains">{{ t('glossary.domains') }}</label>
                 <GlossaryHelpTip :content="ws('domainsTip')" :label="t('glossary.domains')" />
               </span>
               <textarea
+                id="glossary-library-domains"
                 rows="3"
                 :value="metadataValue('domains')"
                 :aria-label="t('glossary.domains')"
@@ -77,7 +78,7 @@
                 @input="$emit('edit-metadata', 'domains', $event)"
                 @change="$emit('update-domains', $event)"
               />
-            </label>
+            </div>
           </div>
         </div>
 

@@ -222,6 +222,48 @@ describe('PDF.js pinned binary data factory', () => {
         await expect(instance.fetch({kind: 'cMapUrl', filename: '../escape.bcmap'})).rejects.toThrow(/Invalid/);
         await expect(instance.fetch({kind: 'cMapUrl', filename: 'unknown.bcmap'})).rejects.toThrow(/Unsupported/);
     });
+
+    it('prefers local bundled standard fonts without probing local cmaps when preferLocalStandardFonts is enabled', async () => {
+        const fontName = 'LiberationSans-Regular.ttf';
+        const fontBytes = new Uint8Array(readFileSync(resolve(PROJECT_ROOT, 'node_modules/pdfjs-dist/standard_fonts', fontName)));
+        const cmapName = Object.keys(pdfBinaryDataManifest.cmaps)[0]!;
+        const cmapBytes = new Uint8Array(readFileSync(resolve(PROJECT_ROOT, 'node_modules/pdfjs-dist/cmaps', cmapName)));
+        const {openCache} = makeCacheStub();
+        const localFetch = vi.fn(async (input: RequestInfo | URL) => {
+            expect(String(input)).toBe(`chrome-extension://id/pdfjs/standard_fonts/${fontName}`);
+            return new Response(fontBytes);
+        });
+        const remoteFetch = vi.fn(async (input: RequestInfo | URL) => {
+            expect(String(input)).toContain(`pdfjs-dist@${PDFJS_REMOTE_ASSET_VERSION}/cmaps/${cmapName}`);
+            return new Response(cmapBytes);
+        });
+
+        const Factory = createPdfBinaryDataFactory({
+            preferLocalStandardFonts: true,
+            locale: () => 'zh-CN',
+            localFetch: localFetch as typeof fetch,
+            deps: {
+                fetch: remoteFetch as typeof fetch,
+                openCache,
+                digest: data => webcrypto.subtle.digest('SHA-256', data),
+            },
+        });
+        const instance = new Factory({
+            cMapUrl: 'chrome-extension://id/pdfjs/cmaps/',
+            standardFontDataUrl: 'chrome-extension://id/pdfjs/standard_fonts/',
+            wasmUrl: 'chrome-extension://id/pdfjs/wasm/',
+        });
+
+        const loadedFont = await instance.fetch({kind: 'standardFontDataUrl', filename: fontName});
+        expect(loadedFont.byteLength).toBe(fontBytes.byteLength);
+        expect(localFetch).toHaveBeenCalledOnce();
+        expect(remoteFetch).not.toHaveBeenCalled();
+
+        const loadedCmap = await instance.fetch({kind: 'cMapUrl', filename: cmapName});
+        expect(loadedCmap.byteLength).toBe(cmapBytes.byteLength);
+        expect(localFetch).toHaveBeenCalledOnce();
+        expect(remoteFetch).toHaveBeenCalledOnce();
+    });
 });
 
 describe('delta UI language packs', () => {

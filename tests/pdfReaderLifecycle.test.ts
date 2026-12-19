@@ -466,6 +466,7 @@ describe('PDF reader actual PDF.js resource adapter', () => {
         expect(result.sourceText?.element.getAttribute('data-fluentread-pdf-text')).toBe('');
         expect(result.sourceText?.element.style.getPropertyValue('--total-scale-factor')).toBe('1');
         expect(ports.textLayers[0].textContentSource).toEqual({fixture: 'text stream'});
+        expect(ports.textLayers[0].container.lang).toBe('und');
         expect(ports.textLayers[0].viewport.scale).toBe(1);
         expect(pdfPage.render.mock.calls[0][0].transform).toEqual([2, 0, 0, 2, 0, 0]);
         expect(canvases[0].toBlob).not.toHaveBeenCalled();

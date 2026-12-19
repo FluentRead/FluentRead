@@ -246,6 +246,7 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                     text.className = 'fluentread-pdf-text-layer';
                     text.setAttribute('data-fluentread-pdf-text', '');
                     text.setAttribute('data-pdf-page-number', String(model.pageNumber));
+                    text.lang = 'und';
                     text.style.setProperty('--total-scale-factor', String(textViewport.scale * textViewport.userUnit));
                     const layer = textLayer = new module.TextLayer({textContentSource: page.streamTextContent(), container: text, viewport: textViewport});
                     work.push(abortable(layer.render(), controller.signal).then(() => {

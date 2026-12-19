@@ -172,6 +172,7 @@
     font-weight: 450;
     line-height: 1.5;
     user-select: text;
+    text-wrap: pretty;
     white-space: pre-wrap;
 }
 .page-notice-warning .notice-title,

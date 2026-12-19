@@ -26,7 +26,7 @@ import {
 import {prepareStrippedWasmFile} from '../wasm/wasm-section-strip';
 import {dictionaryScriptAssets} from './dictionary-script-build';
 import {hypothesisAssets} from './hypothesis-assets';
-import {PDFJS_DECODER_FILES} from './pdfjs-assets.mjs';
+import {PDFJS_DECODER_FILES, PDFJS_STANDARD_FONT_FILES} from './pdfjs-assets.mjs';
 import {resolveOnnxWasmVariant} from './wxt-manifest-helpers';
 
 export type ExtensionPublicAsset =
@@ -267,6 +267,10 @@ export function collectStaticExtensionPublicAssets(projectRoot: string): Extensi
                 relativeDest: `pdfjs/wasm/${file}`,
             };
         }),
+        ...PDFJS_STANDARD_FONT_FILES.map((file) => ({
+            absoluteSrc: resolve(projectRoot, 'node_modules/pdfjs-dist/standard_fonts', file),
+            relativeDest: `pdfjs/standard_fonts/${file}`,
+        })),
         {
             absoluteSrc: resolve(fs.realpathSync(resolve(projectRoot, 'node_modules/ppu-paddle-ocr')), '../ppu-ocv/LICENSE'),
             relativeDest: 'third-party-notices/ppu-ocv-MIT.txt',

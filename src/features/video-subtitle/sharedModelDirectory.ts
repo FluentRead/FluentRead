@@ -6,10 +6,11 @@
  */
 import {
   chooseSharedModelDirectory,
+  createSharedModelNamespaceCache,
   DEFAULT_MAX_SHARED_MODEL_FILE_BYTES,
   disconnectSharedModelDirectory,
   getSharedModelDirectoryStatus,
-  openSharedModelNamespaceCache,
+  getStoredSharedModelDirectoryHandle,
   supportsSharedModelDirectory,
   type SharedModelDirectoryStatus,
   type SharedModelEntryIdentity,
@@ -34,9 +35,11 @@ export interface VideoAiModelCache {
 
 export interface SharedVideoAiModelCache extends VideoAiModelCache {
   putWithProgress(request: RequestInfo | URL, response: Response, onProgress: (loaded: number, total?: number) => void): Promise<void>;
+  ensureWritable?(): Promise<void>;
 }
 
-const SHARE_PERMISSION_ERROR = '共享模型目录需要重新授权，请在本地 AI 字幕设置中重新选择同一文件夹';
+export const SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR = '共享模型目录需要重新授权，请在本地 AI 字幕设置中重新选择同一文件夹';
+const SHARE_PERMISSION_ERROR = SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR;
 const DEFAULT_WHISPER_FILE_MAX_BYTES = 256 * 1024 * 1024;
 const ALLOWED_FILES = new Set<string>([
   ...VIDEO_AI_Q4_MODEL_FILES,
@@ -91,12 +94,74 @@ function parseModelFileIdentity(request: RequestInfo | URL): SharedModelEntryIde
   };
 }
 
+function isStaleDirectoryHandleError(error: unknown, includeNotFound: boolean): boolean {
+  if (!error || typeof error !== 'object' || !('name' in error)) return false;
+  const name = String((error as {name?: unknown}).name);
+  if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'InvalidStateError') return true;
+  return includeNotFound && name === 'NotFoundError';
+}
+
+export function isSharedVideoAiDirectoryPermissionError(error: unknown): error is Error {
+  return error instanceof Error && error.message.includes('共享模型目录需要重新授权');
+}
+
+async function hasDirectoryWritePermission(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  try {
+    const queryPermission = (handle as FileSystemDirectoryHandle & {
+      queryPermission?: (descriptor?: {mode?: 'read' | 'readwrite'}) => Promise<string>;
+    }).queryPermission;
+    return typeof queryPermission === 'function' && await queryPermission.call(handle, {mode: 'readwrite'}) === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 /** 返回每个扩展实例独立的授权句柄；没有配置共享目录时返回 undefined。 */
 export async function createSharedVideoAiModelCache(): Promise<SharedVideoAiModelCache | undefined> {
-  return openSharedModelNamespaceCache({
+  const handle = await getStoredSharedModelDirectoryHandle();
+  if (!handle) return undefined;
+  const cache = createSharedModelNamespaceCache(handle, {
     resolveIdentity: parseModelFileIdentity,
     permissionErrorMessage: SHARE_PERMISSION_ERROR,
   });
+  const ensureWritable = async (): Promise<void> => {
+    if (!await hasDirectoryWritePermission(handle)) {
+      throw new Error(SHARE_PERMISSION_ERROR);
+    }
+  };
+  const rethrowWriteError = (error: unknown): never => {
+    if (isStaleDirectoryHandleError(error, true)) {
+      throw new Error(SHARE_PERMISSION_ERROR, {cause: error});
+    }
+    throw error;
+  };
+  return {
+    ensureWritable,
+    async match(request) {
+      try {
+        return await cache.match(request);
+      } catch (error) {
+        if (isStaleDirectoryHandleError(error, false)) {
+          throw new Error(SHARE_PERMISSION_ERROR, {cause: error});
+        }
+        throw error;
+      }
+    },
+    async put(request, response) {
+      try {
+        await cache.put(request, response);
+      } catch (error) {
+        rethrowWriteError(error);
+      }
+    },
+    async putWithProgress(request, response, onProgress) {
+      try {
+        await cache.putWithProgress(request, response, onProgress);
+      } catch (error) {
+        rethrowWriteError(error);
+      }
+    },
+  };
 }
 
 /** 精确检查模型档位、固定仓库 revision、完整文件清单和写入时保存的字节完整性记录。 */

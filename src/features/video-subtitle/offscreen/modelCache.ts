@@ -25,6 +25,7 @@ import {
 } from '@/src/features/video-subtitle/modelFiles';
 import {
   createSharedVideoAiModelCache,
+  isSharedVideoAiDirectoryPermissionError,
   readSharedVideoAiModels,
   sharedModelFileUrl,
   type VideoAiModelCache,
@@ -103,7 +104,15 @@ export async function createVideoAiModelCache(): Promise<ResolvedVideoAiModelCac
     localCache,
     sharedCache,
     cache: {
-      match: async request => await sharedCache.match(request) || await localCache.match(request),
+      match: async request => {
+        try {
+          const shared = await sharedCache.match(request);
+          if (shared) return shared;
+        } catch (error) {
+          if (!isSharedVideoAiDirectoryPermissionError(error)) throw error;
+        }
+        return localCache.match(request);
+      },
       put: (request, response) => sharedCache.put(request, response),
       putWithProgress: (request, response, onProgress) => sharedCache.putWithProgress(request, response, onProgress),
     },
@@ -215,6 +224,8 @@ export async function cacheVideoAiModelFiles(
   options.signal?.addEventListener('abort', onExternalAbort, {once: true});
   const totalTimeout = setTimeout(() => controller.abort(), 600_000);
   let checkedStorageBudget = false;
+  let verifiedSharedWritable = false;
+  let sharedDirectoryError: Error | undefined;
   try {
     for (const file of files) {
       if (externallyAborted || options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');
@@ -230,6 +241,10 @@ export async function cacheVideoAiModelFiles(
           } catch {
             // 损坏文件的校验记录已失效；优先用本机副本修复，否则重新下载。
           }
+        }
+        if (!verifiedSharedWritable) {
+          await resolved.sharedCache.ensureWritable?.();
+          verifiedSharedWritable = true;
         }
         const local = await resolved.localCache.match(url);
         if (local) {
@@ -265,9 +280,19 @@ export async function cacheVideoAiModelFiles(
         }
       }
 
-      await withModelDownload(url, response => resolved.sharedCache
-        ? resolved.sharedCache.putWithProgress(url, response, progress.advance)
-        : cache.put(url, response), {
+      await withModelDownload(url, async response => {
+        if (!resolved.sharedCache) return cache.put(url, response);
+        try {
+          await resolved.sharedCache.putWithProgress(url, response, progress.advance);
+        } catch (error) {
+          if (isSharedVideoAiDirectoryPermissionError(error)) {
+            sharedDirectoryError = error;
+            // 共享目录无写权限或句柄已失效时立即终止多镜像回退，避免后续镜像超时覆盖真实错误。
+            controller.abort();
+          }
+          throw error;
+        }
+      }, {
         timeoutMs: normalizedModel === 'small' ? 300_000 : MODEL_FILE_DOWNLOAD_TIMEOUT_MS,
         maxBytes: (normalizedModel === 'small' && file === 'onnx/encoder_model.onnx' ? 384 : 256) * 1024 * 1024,
         signal: controller.signal,
@@ -281,9 +306,10 @@ export async function cacheVideoAiModelFiles(
     }
   } catch (error) {
     if (externallyAborted || options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');
+    if (sharedDirectoryError) throw sharedDirectoryError;
     if (controller.signal.aborted) throw new Error('模型下载超过总等待时限', {cause: error});
     if (error instanceof Error && error.name === 'QuotaExceededError') throw error;
-    if (error instanceof Error && error.message.includes('共享模型目录需要重新授权')) throw error;
+    if (isSharedVideoAiDirectoryPermissionError(error)) throw error;
     throw new Error('模型下载失败，请检查网络后重试', {cause: error});
   } finally {
     clearTimeout(totalTimeout);
@@ -305,6 +331,7 @@ export async function moveVideoAiModelToSharedDirectory(
   const localCache = await caches.open(TRANSFORMERS_CACHE_NAME);
   const files = await findCompleteLocalModelFiles(localCache, normalizedModel);
   if (!files) throw new Error('浏览器缓存中的模型文件不完整，请先重新下载');
+  await sharedCache.ensureWritable?.();
   const tracker = createDownloadProgressTracker(files.length, getVideoLocalTranscriptionDownloadBytes(normalizedModel), progress => onProgress?.(progress));
   for (const file of files) {
     const url = getVideoAiModelFileUrl(normalizedModel, file);

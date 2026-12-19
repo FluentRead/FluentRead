@@ -1,8 +1,13 @@
 import {describe, expect, it, vi} from 'vitest';
 
 import {
+  LOCAL_VIDEO_MODEL_BUSY_ERROR,
+  LOCAL_VIDEO_MODEL_CANCELLED_ERROR,
   LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR,
+  LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR,
   LOCAL_VIDEO_MODEL_STATUS_ERROR,
+  LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR,
+  LOCAL_VIDEO_MODEL_TIMEOUT_ERROR,
   requestDownloadedLocalVideoModels,
   requestLocalVideoModelDownload,
 } from '@/src/features/video-subtitle/content/localModelReadiness';
@@ -60,6 +65,19 @@ describe('local video model download port', () => {
   ])('shows an actionable error without exposing background diagnostics: %s', async error => {
     await expect(requestLocalVideoModelDownload('tiny', vi.fn(async () => ({success: false, error}))))
       .rejects.toThrow(LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR);
+  });
+
+  it.each([
+    [LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR, LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR],
+    ['共享模型目录需要重新授权，请在设置中重新选择同一文件夹', LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR],
+    ['模型存储空间不足', LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR],
+    ['QuotaExceededError: disk full', LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR],
+    ['模型下载超过总等待时限', LOCAL_VIDEO_MODEL_TIMEOUT_ERROR],
+    ['模型下载已取消', LOCAL_VIDEO_MODEL_CANCELLED_ERROR],
+    ['正在清除模型，请稍后重试', LOCAL_VIDEO_MODEL_BUSY_ERROR],
+  ])('preserves actionable non-diagnostic download errors (%s)', async (rawError, expectedError) => {
+    await expect(requestLocalVideoModelDownload('small', vi.fn(async () => ({success: false, error: rawError}))))
+      .rejects.toThrow(expectedError);
   });
 
   it('maps missing responses and rejected message ports to the actionable download error', async () => {

@@ -48,7 +48,7 @@ import {installWritingBackgroundRuntime} from './writingRuntime';
 import {installHarnessBackgroundRuntime} from './harnessRuntime';
 import {installMaterialRuntimes} from './materialRuntimes';
 import {createImageGlossaryContext} from './imageGlossaryContext';
-import {createEmbeddedFrameBackgroundHandlers} from '@/src/features/full-page-translation/background/embeddedFrameHandlers';
+import {createEmbeddedFrameBackgroundHandlers, createIframeCoordinationBackgroundHandlers} from '@/src/features/full-page-translation/background/embeddedFrameHandlers';
 import {createDocumentNavigationHandlers} from './documentNavigation';
 import {buildGlossaryRevision} from '@/src/core/glossary/model';
 import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
@@ -99,7 +99,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         createTranslationCancelHandler(translationRequestRegistry),
         createTranslationPageContextRegisterHandler(pageContextRegistry),
         ...(harnessHandler ? [harnessHandler] : []),
-        ...createQqMailFrameBackgroundHandlers({sendTabMessage}), ...createEmbeddedFrameBackgroundHandlers({sendTabMessage}), ...createNeteaseMailFrameBackgroundHandlers({sendTabMessage}),
+        ...createQqMailFrameBackgroundHandlers({sendTabMessage}), ...createEmbeddedFrameBackgroundHandlers({sendTabMessage}), ...createIframeCoordinationBackgroundHandlers({sendTabMessage}), ...createNeteaseMailFrameBackgroundHandlers({sendTabMessage}),
         ...createTranslationCacheHandlers(clearTranslationCache, getTranslationCacheStats, createTranslationCacheInvalidationBroadcaster({...tabBroadcast, warn: (message, error) => console.warn(message, error)}), createTranslationCacheSenderGuards(browser.runtime.id, browser.runtime.getURL('/'))),
         ...createLazyBackgroundHandlers<BackgroundRuntimeContext>([MODEL_USAGE_MESSAGE_TYPE, TRANSLATION_STATS_MESSAGE_TYPE], () => createLocalInsightsHandlers<BackgroundRuntimeContext>(isOptionsUrl)),
         createLazySingleBackgroundHandler<BackgroundRuntimeContext>(PRIVACY_ACTIVITY_MESSAGE_TYPE, () => createPrivacyActivityHandler(getPrivacyActivityRepository(), isOptionsUrl)),

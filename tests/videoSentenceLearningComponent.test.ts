@@ -1524,4 +1524,30 @@ describe('学习面板韧性、快捷键与共享读音会话', () => {
     delete browserMock.runtime.onMessage;
     vi.unstubAllGlobals();
   });
+
+  it('mineCurrentSentence 覆盖空句返回 null、html 平台映射到 web 与源语言默认 auto', async () => {
+    props.cues = [];
+    await mountRendered();
+    expect(await state.mineCurrentSentence()).toBeNull();
+    close();
+
+    props.cues = [{text: 'Hello world.', startMs: 1000, durationMs: 2000}];
+    props.platform = 'html';
+    props.sourceLanguage = '';
+    await mountRendered();
+    state.translation = '你好世界。';
+    const htmlCard = await state.mineCurrentSentence();
+    expect(htmlCard).not.toBeNull();
+    expect(htmlCard?.vocabularyInput.context?.video?.platform).toBe('web');
+    expect(htmlCard?.vocabularyInput.sourceLanguage).toBe('auto');
+    close();
+
+    props.platform = 'youtube';
+    props.sourceLanguage = 'en';
+    await mountRendered();
+    const ytCard = await state.mineCurrentSentence();
+    expect(ytCard?.vocabularyInput.context?.video?.platform).toBe('youtube');
+    expect(ytCard?.vocabularyInput.sourceLanguage).toBe('en');
+    close();
+  });
 });

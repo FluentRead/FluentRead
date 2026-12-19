@@ -9,6 +9,10 @@ import type VideoSentenceLearning from '../ui/VideoSentenceLearning.vue';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
 import {sanitizeVocabularyVideoSource, sanitizeVocabularyVideoUrl} from '@/src/features/vocabulary/public';
 import {getYoutubeSubtitleControlsScope} from './youtubeControlsScope';
+import {ActiveStudyController} from './activeStudyController';
+import {SubtitleDropOverlay} from './subtitleDropOverlay';
+import {mineVideoSentence} from './videoSentenceMining';
+import {findActiveVideoCaptionCue} from './subtitleLogic';
 
 export type MutableVideoSentenceLearningProps = {
     -readonly [Key in keyof InstanceType<typeof VideoSentenceLearning>['$props']]: InstanceType<typeof VideoSentenceLearning>['$props'][Key]
@@ -130,6 +134,80 @@ export function createSavedVideoPositionRestorer(): {
             }
             const keys = restored.get(video) || new Set<string>(); keys.add(key); restored.set(video, keys);
             return true;
+        },
+    };
+}
+
+export interface VideoStudyEnhancementsPorts {
+    isDestroyed: () => boolean;
+    getVideo: () => HTMLMediaElement | null;
+    isEnabled: () => boolean;
+    getSubtitleOffsetMs: () => number;
+    setSubtitleOffsetMs: (nextOffset: number) => void;
+    getCurrentTimeMs: () => number;
+    getCues: () => readonly VideoSubtitleCue[];
+    getTranslation: (sourceText: string) => string;
+    getLanguages: () => {sourceLanguage?: string; targetLanguage?: string};
+    onBlindModeVisibilityChange: (hidden: boolean) => void;
+    onLoadDroppedSubtitles: (fileName: string, cues: VideoSubtitleCue[]) => void;
+}
+
+/** 组装主动学习播放控制器、通用字幕拖放覆盖层与视频句子挖词事件桥接，并在销毁时统一释放资源。 */
+export function createVideoStudyEnhancements(ports: VideoStudyEnhancementsPorts): {
+    activeStudy: ActiveStudyController;
+    dispose: () => void;
+} {
+    let lastBlindHidden = false;
+    const activeStudy = new ActiveStudyController(
+        {subtitleOffsetMs: ports.getSubtitleOffsetMs()},
+        {
+            onStateChange: (state) => {
+                if (ports.isDestroyed() || state.subtitlesHidden === lastBlindHidden) return;
+                lastBlindHidden = state.subtitlesHidden;
+                ports.onBlindModeVisibilityChange(state.subtitlesHidden);
+            },
+            onOffsetChange: (nextOffset) => {
+                if (ports.isDestroyed() || nextOffset === ports.getSubtitleOffsetMs()) return;
+                ports.setSubtitleOffsetMs(nextOffset);
+            },
+        },
+    );
+    const subtitleDropOverlay = new SubtitleDropOverlay({
+        getVideo: ports.getVideo,
+        isEnabled: ports.isEnabled,
+        onLoadSubtitles: ({fileName, cues}) => {
+            if (!ports.isDestroyed()) ports.onLoadDroppedSubtitles(fileName, cues);
+        },
+    });
+    const handleMineCurrentSentenceEvent = () => {
+        const video = ports.getVideo();
+        if (ports.isDestroyed() || !video || !ports.isEnabled()) return;
+        const cue = findActiveVideoCaptionCue(ports.getCues(), ports.getCurrentTimeMs() - ports.getSubtitleOffsetMs());
+        if (!cue) return;
+        const sourceInfo = getVideoLearningSource(video, window.location, document);
+        const {sourceLanguage, targetLanguage} = ports.getLanguages();
+        void mineVideoSentence({
+            video,
+            source: cue.text,
+            translation: ports.getTranslation(cue.text),
+            cueStartMs: cue.startMs,
+            cueEndMs: cue.startMs + cue.durationMs,
+            videoTitle: sourceInfo.title,
+            videoUrl: sourceInfo.sourceUrl,
+            platform: sourceInfo.platform === 'html' ? 'web' : sourceInfo.platform,
+            sourceLanguage,
+            targetLanguage,
+        }).then(card => {
+            if (!ports.isDestroyed()) document.dispatchEvent(new CustomEvent('fluent-read-video-sentence-mined', {detail: card}));
+        });
+    };
+    document.addEventListener('fluent-read-mine-video-sentence', handleMineCurrentSentenceEvent);
+    return {
+        activeStudy,
+        dispose: () => {
+            activeStudy.destroy();
+            subtitleDropOverlay.dispose();
+            document.removeEventListener('fluent-read-mine-video-sentence', handleMineCurrentSentenceEvent);
         },
     };
 }

@@ -280,16 +280,13 @@ const canRetry = computed(() => (
     progress.value.active && hasFailures.value && (progress.value.retryable ?? 0) > 0
 ));
 const currentSiteDomain = computed(() => normalizeSiteHostname(window.location.href));
-const isAlwaysTranslateSite = computed(() => {
-    if (!currentSiteDomain.value) return false;
-    return resolveSiteAutoTranslateState(window.location.href, {
-        on: true,
-        autoTranslate: globalAutoTranslate.value,
-        alwaysTranslateDomains: alwaysTranslateDomains.value,
-        neverAutoTranslateDomains: neverAutoTranslateDomains.value,
-        disabledExtensionDomains: [],
-    }).shouldAutoTranslate;
-});
+const isAlwaysTranslateSite = computed(() => resolveSiteAutoTranslateState(window.location.href, {
+    on: true,
+    autoTranslate: globalAutoTranslate.value,
+    alwaysTranslateDomains: alwaysTranslateDomains.value,
+    neverAutoTranslateDomains: neverAutoTranslateDomains.value,
+    disabledExtensionDomains: [],
+}).shouldAutoTranslate);
 const alwaysSiteLabel = computed(() => (
     isAlwaysTranslateSite.value
         ? t('wholePageTranslate.bar.alwaysTranslateSiteActive')
@@ -379,7 +376,6 @@ function handleRetry(): void {
 
 async function handleToggleAlwaysTranslateSite(): Promise<void> {
     const host = currentSiteDomain.value;
-    if (!host) return;
     const currentAlways = normalizeAlwaysTranslateDomains(config.alwaysTranslateDomains);
     const currentNever = normalizeNeverAutoTranslateDomains(config.neverAutoTranslateDomains);
     const wasAuto = resolveSiteAutoTranslateState(window.location.href, {
@@ -403,7 +399,7 @@ async function handleToggleAlwaysTranslateSite(): Promise<void> {
         }).shouldAutoTranslate;
         if (stillAuto) {
             // 受 *.通配规则或全局自动翻译覆盖时，仅排除当前精确主机，不删除上层通配规则。
-            nextNever = currentNever.includes(host) ? currentNever : [...currentNever, host];
+            nextNever = [...currentNever, host];
         }
     } else {
         nextNever = currentNever.filter((item) => item !== host);
@@ -415,7 +411,7 @@ async function handleToggleAlwaysTranslateSite(): Promise<void> {
             disabledExtensionDomains: [],
         }).shouldAutoTranslate;
         if (!autoAfterUnexclude) {
-            nextAlways = currentAlways.includes(host) ? currentAlways : [...currentAlways, host];
+            nextAlways = [...currentAlways, host];
         }
     }
 
@@ -425,7 +421,6 @@ async function handleToggleAlwaysTranslateSite(): Promise<void> {
     );
     if (!listsEqual(nextAlways, currentAlways)) patch.alwaysTranslateDomains = nextAlways;
     if (!listsEqual(nextNever, currentNever)) patch.neverAutoTranslateDomains = nextNever;
-    if (Object.keys(patch).length === 0) return;
 
     alwaysTranslateDomains.value = nextAlways;
     neverAutoTranslateDomains.value = nextNever;

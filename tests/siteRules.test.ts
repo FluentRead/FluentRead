@@ -249,10 +249,14 @@ describe('精确主机、通配子域与特异性优先级（方案 A）', () =>
             expect(normalizeSiteRulePattern(invalid), String(invalid)).toBe('');
         }
 
+        expect(normalizeSiteRulePattern(new URL('https://cdk.linux.do/a'))).toBe('cdk.linux.do');
+        expect(normalizeSiteRulePattern('https:///path')).toBe('');
+        expect(normalizeSiteRulePattern('/only-path')).toBe('');
         expect(isWildcardSitePattern('*.linux.do')).toBe(true);
         expect(isWildcardSitePattern('*.LINUX.DO')).toBe(true);
         expect(isWildcardSitePattern('linux.do')).toBe(false);
         expect(isWildcardSitePattern('*.co.uk')).toBe(false);
+        expect(isWildcardSitePattern(42 as never)).toBe(false);
     });
 
     it('生成作用域选项（精确主机 + 可选主域通配）并兼容私有公共后缀、IP 与单标签主机', () => {
@@ -279,6 +283,8 @@ describe('精确主机、通配子域与特异性优先级（方案 A）', () =>
         expect(matchSiteRuleSpecificity('https://a.b.linux.do/', '*.b.linux.do')).toBe(3);
         expect(matchSiteRuleSpecificity('https://a.b.linux.do/', 'a.b.linux.do')).toBe(1004);
         expect(matchSiteRuleSpecificity('https://notlinux.do/', '*.linux.do')).toBe(0);
+        expect(matchSiteRuleSpecificity('chrome://settings', 'linux.do')).toBe(0);
+        expect(matchSiteRuleSpecificity('https://linux.do/', '*bad')).toBe(0);
 
         expect(findBestSiteRuleMatch('https://a.b.linux.do/', ['*.linux.do', '*.b.linux.do', 'a.b.linux.do']))
             .toEqual({pattern: 'a.b.linux.do', specificity: 1004});
@@ -380,6 +386,7 @@ describe('精确主机、通配子域与特异性优先级（方案 A）', () =>
             '127.0.0.1',
             'https://[::1]:8443/',
             'co.uk',
+            '   ',
             'invalid host',
             42,
         ]);
@@ -430,6 +437,8 @@ describe('始终翻译网站规则', () => {
         expect(getSiteBaseDomain('chrome://settings')).toBeNull();
         expect(getSiteBaseDomain('mailto:user@example.com')).toBeNull();
         expect(getSiteBaseDomain('')).toBeNull();
+        expect(getSiteBaseDomain(new URL('https://.../'))).toBeNull();
+        expect(getSiteBaseDomain(new URL('https://*.example.com/'))).toBeNull();
     });
 
     it('规范化导入列表时保持顺序、保留子域与通配并去重，忽略非法项', () => {
@@ -766,6 +775,30 @@ describe('按网站自动开启或关闭智能高亮', () => {
         expect(matcher.shouldAutoEnableInformationHighlight('https://other.test/a')).toBe(true);
         expect(matcher.shouldAutoEnableInformationHighlight('https://mail.example.org/inbox')).toBe(false);
         matcher.update({...base, on: false});
+        expect(matcher.shouldAutoEnableInformationHighlight('https://docs.example.com/a')).toBe(false);
+        matcher.update({
+            on: true,
+            autoTranslate: false,
+            alwaysTranslateDomains: [],
+            neverAutoTranslateDomains: [],
+            disabledExtensionDomains: [],
+            informationHighlight: {enabled: true},
+            informationHighlightEnabledDomains: [],
+            informationHighlightDisabledDomains: ['mail.example.com'],
+        });
+        expect(matcher.isSiteNeverAutoTranslated('https://docs.example.com/a')).toBe(false);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://mail.example.com/a')).toBe(false);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://docs.example.com/a')).toBe(true);
+        matcher.update({
+            on: true,
+            autoTranslate: false,
+            alwaysTranslateDomains: [],
+            neverAutoTranslateDomains: [],
+            disabledExtensionDomains: [],
+            informationHighlight: {enabled: false},
+            informationHighlightEnabledDomains: [],
+            informationHighlightDisabledDomains: [],
+        });
         expect(matcher.shouldAutoEnableInformationHighlight('https://docs.example.com/a')).toBe(false);
     });
 

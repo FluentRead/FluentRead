@@ -141,6 +141,38 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
         expect(get('[data-site-preference="*.linux.do"] [data-site-scope]').getAttribute('data-site-scope')).toBe('wildcard');
     });
 
+    it('直接输入 *.通配模式自动勾选子域开关，取消勾选剥离 *. 前缀，单标签主机回退精确域名', async () => {
+        await mount();
+        const urlInput = get<HTMLInputElement>('input[inputmode="url"]');
+        const wildcardToggle = get<HTMLInputElement>('[data-testid="site-preference-include-subdomains"]');
+
+        // 直接输入 *.example.com -> 自动勾选 includeSubdomains 并预览 *.example.com
+        await input('input[inputmode="url"]', '*.example.com');
+        expect(wildcardToggle.hasAttribute('checked')).toBe(true);
+        expect(get('[data-domain-preview] code').textContent).toBe('*.example.com');
+
+        // 取消勾选 -> 剥离输入框 *. 前缀并回退精确域名预览
+        wildcardToggle.checked = false;
+        fire(wildcardToggle, 'change');
+        await settle();
+        expect(urlInput.value).toBe('example.com');
+        expect(get('[data-domain-preview] code').textContent).toBe('example.com');
+
+        // 勾选后再取消（无 *. 前缀输入）保持原输入不变
+        wildcardToggle.checked = true;
+        fire(wildcardToggle, 'change');
+        await settle();
+        expect(get('[data-domain-preview] code').textContent).toBe('*.example.com');
+        // 在勾选状态下输入不支持通配的单标签主机 localhost -> 预览安全回退 localhost
+        await input('input[inputmode="url"]', 'localhost');
+        expect(get('[data-domain-preview] code').textContent).toBe('localhost');
+        expect(wildcardToggle.hasAttribute('disabled') || Boolean(wildcardToggle.disabled)).toBe(true);
+        wildcardToggle.checked = false;
+        fire(wildcardToggle, 'change');
+        await settle();
+        expect(urlInput.value).toBe('localhost');
+    });
+
     it('仅译文保存失败保留行，重试与删除撤销保留其他页面新增的同站偏好', async () => {
         const save = vi.fn().mockRejectedValueOnce(new Error('storage unavailable')).mockResolvedValue(undefined);
         const props = await mount({translationOnlyDomains: ['example.com']}, save);
@@ -222,7 +254,10 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
         const props = await mount({alwaysTranslateDomains: ['example.com', 'visible.org'], floatingBallDisabledDomains: ['hidden.net', 'example.com'],
             autoTranslate: true, disableFloatingBall: true});
         expect(host.textContent).toContain('自动翻译 · 全局开启');expect(host.textContent).toContain('已隐藏 · 全局设置');
-        // 切换自动翻译三态：always -> never -> default
+        // 切换自动翻译三态：先点击当前已激活态（幂等不提交），再 always -> never -> default
+        const callsBeforeNoop = props.savePreferences.mock.calls.length;
+        await click('[data-site-autotranslate="example.com"] [data-site-autotranslate-option="always"]');
+        expect(props.savePreferences).toHaveBeenCalledTimes(callsBeforeNoop);
         await click('[data-site-autotranslate="example.com"] [data-site-autotranslate-option="never"]');
         expect(props.settings.alwaysTranslateDomains).toEqual(['visible.org']);
         expect(props.settings.neverAutoTranslateDomains).toEqual(['example.com']);

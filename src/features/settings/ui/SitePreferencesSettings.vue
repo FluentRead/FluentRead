@@ -380,7 +380,7 @@ const normalized = computed(() => {
     if (raw.startsWith('*.')) return raw;
     return normalizeSiteRulePattern(`*.${raw}`) || raw;
   }
-  return raw.startsWith('*.') ? raw.slice(2) : raw;
+  return raw;
 });
 const inputInvalid = computed(() => Boolean(input.value.trim()) && !normalized.value);
 

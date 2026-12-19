@@ -371,7 +371,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
       const autoState = resolveSiteAutoTranslateState(siteTarget(), {...cfg, on: true, disabledExtensionDomains: []})
       const effectivePattern = neverList.includes(pattern)
         ? pattern
-        : (autoState.reason === 'excluded-by-rule' && autoState.matchedPattern ? autoState.matchedPattern : pattern)
+        : (autoState.reason === 'excluded-by-rule' ? autoState.matchedPattern! : pattern)
       const nextNever = neverList.filter(item => item !== effectivePattern)
       const saved = await saveRulePatch(
         {neverAutoTranslateDomains: nextNever},
@@ -449,7 +449,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
       }).shouldAutoTranslate
       if (stillAuto) {
         // 当前页面仍受通配规则（如 *.linux.do）或全局自动翻译覆盖：添加精确排除，不删除上层通配规则。
-        const nextNever = neverList.includes(pattern) ? neverList : [...neverList, pattern]
+        const nextNever = [...neverList, pattern]
         const patch: PopupSiteRulePatch = {neverAutoTranslateDomains: nextNever}
         if (nextAlways.length !== alwaysList.length) patch.alwaysTranslateDomains = nextAlways
         const saved = await saveRulePatch(

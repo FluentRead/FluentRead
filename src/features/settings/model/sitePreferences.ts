@@ -136,7 +136,7 @@ export function previewSitePreferences(input: string, config: SitePreferences): 
     const hostname = normalizeSiteHostname(url) || null;
     const disabledMatch = findBestSiteRuleMatch(url, config.disabledExtensionDomains);
     const extension = !config.on ? 'paused' : disabledMatch ? 'disabled' : 'enabled';
-    const disabledMatchedRule = extension === 'disabled' ? disabledMatch?.pattern ?? null : null;
+    const disabledMatchedRule = extension === 'disabled' ? disabledMatch!.pattern : null;
 
     const autoTranslate = resolveSiteAutoTranslateState(url, config);
     const translation: SitePreferencePreview['translation'] = extension !== 'enabled'
@@ -164,7 +164,7 @@ export function previewSitePreferences(input: string, config: SitePreferences): 
             : ballMatch
                 ? 'hidden-site'
                 : 'visible';
-    const floatingBallMatchedRule = floatingBall === 'hidden-site' ? ballMatch?.pattern ?? null : null;
+    const floatingBallMatchedRule = floatingBall === 'hidden-site' ? ballMatch!.pattern : null;
 
     const highlightPair = resolveSiteRuleBooleanPair(
         url,

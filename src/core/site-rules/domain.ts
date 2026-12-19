@@ -93,7 +93,6 @@ function parseSiteUrl(input: string | URL): URL | null {
 
     if (typeof input !== 'string') return null;
     const value = input.trim();
-    if (!value) return null;
 
     let candidate: string;
     if (HTTP_SCHEME_PATTERN.test(value)) {
@@ -123,7 +122,6 @@ function isValidDnsHostname(hostname: string): boolean {
 }
 
 function countLabels(hostname: string): number {
-    if (!hostname) return 0;
     let count = 1;
     for (let index = 0; index < hostname.length; index += 1) {
         if (hostname.charCodeAt(index) === 46) count += 1;
@@ -180,7 +178,7 @@ function extractRawHostname(input: string | URL): string | null {
         if (!trimmed) return null;
         // 拒绝裸权威段中的通配符，避免 URL 构造对 * 做转义或误解析。
         const withoutScheme = trimmed.replace(HTTP_SCHEME_PREFIX_PATTERN, '');
-        const authority = withoutScheme.split(/[/?#]/u, 1)[0] ?? '';
+        const authority = withoutScheme.split(/[/?#]/u, 1)[0]!;
         if (authority.includes('*')) return null;
     }
     const url = parseSiteUrl(input);
@@ -226,7 +224,7 @@ export function normalizeSiteRulePattern(input: string | URL): string {
         return '';
     }
     const withoutScheme = trimmed.replace(HTTP_SCHEME_PREFIX_PATTERN, '');
-    const authority = withoutScheme.split(/[/?#]/u, 1)[0] ?? '';
+    const authority = withoutScheme.split(/[/?#]/u, 1)[0]!;
     if (!authority) return '';
 
     if (authority.startsWith('*.')) {
@@ -331,7 +329,6 @@ export function getSiteScopeOptions(input: string | URL): SiteScopeOptions {
 }
 
 function matchNormalizedHostAgainstPattern(hostname: string, isIp: boolean, normalizedPattern: string): number {
-    if (!normalizedPattern) return 0;
     if (normalizedPattern.startsWith('*.')) {
         if (isIp) return 0;
         const suffix = normalizedPattern.slice(2);

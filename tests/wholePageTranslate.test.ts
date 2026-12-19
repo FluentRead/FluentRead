@@ -1700,6 +1700,20 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
         await settle();
         expect(app.host.querySelector('[data-testid="whole-page-translate-bar"]')).toBeNull();
         app.unmount();
+
+        // 缺省域名列表（undefined）在初始挂载与配置更新广播下安全回退为空列表
+        configStoreMocks.config.alwaysTranslateDomains = undefined as unknown as string[];
+        configStoreMocks.config.neverAutoTranslateDomains = undefined as unknown as string[];
+        const fallbackApp = createMountedTestApp(WholePageTranslateBar);
+        await settle();
+        configStoreMocks.emit({
+            alwaysTranslateDomains: undefined as unknown as string[],
+            neverAutoTranslateDomains: undefined as unknown as string[],
+        });
+        await settle();
+        fallbackApp.unmount();
+        configStoreMocks.config.alwaysTranslateDomains = [];
+        configStoreMocks.config.neverAutoTranslateDomains = [];
     });
 
     it('renders WholePageTranslateBar browser-builtin downloading and blocked prompt states with action buttons in light and dark themes', async () => {

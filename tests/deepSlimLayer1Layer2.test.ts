@@ -1002,6 +1002,42 @@ describe('deep slim Layer 1 + Layer 2 edge branches and contracts', () => {
         expect(subframeDomain.getSiteBaseDomain('http://[::1]:8080/')).toBe('[::1]');
         expect(subframeDomain.getSiteBaseDomain('http://999.0.0.1/')).toBeNull();
         expect(subframeDomain.getSiteBaseDomain('http://bad_host/')).toBeNull();
+        expect(subframeDomain.getSiteBaseDomain(new URL('https://.../'))).toBeNull();
+        expect(subframeDomain.getSiteBaseDomain(new URL('https://*.example.com/'))).toBeNull();
+
+        expect(subframeDomain.normalizeSiteRulePattern(new URL('https://cdk.linux.do/a'))).toBe('cdk.linux.do');
+        expect(subframeDomain.normalizeSiteRulePattern(42 as unknown as string)).toBe('');
+        expect(subframeDomain.normalizeSiteRulePattern('https:///path')).toBe('');
+        expect(subframeDomain.normalizeSiteRulePattern('*.')).toBe('');
+        expect(subframeDomain.normalizeSiteRulePattern('*.*.linux.do')).toBe('');
+        expect(subframeDomain.normalizeSiteRulePattern('*.localhost')).toBe('');
+        expect(subframeDomain.normalizeSiteRulePattern('*.127.0.0.1')).toBe('');
+        expect(subframeDomain.normalizeSiteRulePattern('*.bad_host')).toBe('');
+        expect(subframeDomain.isWildcardSitePattern(42 as unknown as string)).toBe(false);
+
+        expect(subframeDomain.migrateLegacySiteDomains('not-array')).toEqual([]);
+        expect(subframeDomain.migrateLegacySiteDomains([
+            42,
+            '',
+            'invalid_host',
+            'linux.do',
+            'LINUX.DO',
+            '*.already.org',
+            '127.0.0.1',
+            'http://[::1]:8080/',
+            'localhost',
+        ])).toEqual(['*.linux.do', '*.already.org', '127.0.0.1', '[::1]', 'localhost']);
+
+        expect(subframeDomain.matchSiteRuleSpecificity('chrome://settings', 'linux.do')).toBe(0);
+        expect(subframeDomain.matchSiteRuleSpecificity('https://linux.do/', '*bad')).toBe(0);
+        expect(subframeDomain.matchSiteRuleSpecificity('https://a.b.linux.do/', 'a.b.linux.do')).toBe(1004);
+        expect(subframeDomain.matchSiteRuleSpecificity('https://a.b.linux.do/', '*.b.linux.do')).toBe(3);
+        expect(subframeDomain.matchSiteRuleSpecificity('http://127.0.0.1/', '*.linux.do')).toBe(0);
+        expect(subframeDomain.matchSiteRuleSpecificity('https://other.org/', '*.linux.do')).toBe(0);
+        expect(subframeDomain.findBestSiteRuleMatch('https://a.b.linux.do/', ['*.linux.do', '*.b.linux.do', 'a.b.linux.do']))
+            .toEqual({pattern: 'a.b.linux.do', specificity: 1004});
+        expect(subframeDomain.findBestSiteRuleMatch('https://a.b.linux.do/', ['a.b.linux.do', '*.linux.do']))
+            .toEqual({pattern: 'a.b.linux.do', specificity: 1004});
 
         expect(subframeDomain.normalizeSiteDomains('not-array')).toEqual([]);
         expect(subframeDomain.normalizeAlwaysTranslateDomains([123, 'example.com', 'EXAMPLE.COM', '*.example.com', '*bad.com', 'mailto:a@b'])).toEqual(['example.com', '*.example.com']);
@@ -1134,11 +1170,40 @@ describe('deep slim Layer 1 + Layer 2 edge branches and contracts', () => {
             on: false,
             autoTranslate: false,
             alwaysTranslateDomains: [],
+            neverAutoTranslateDomains: [],
             disabledExtensionDomains: ['*.blocked.com'],
             informationHighlight: {enabled: true},
             informationHighlightEnabledDomains: ['*.allow.com'],
             informationHighlightDisabledDomains: ['*.deny.com'],
         });
+        expect(matcher.isSiteNeverAutoTranslated('https://allow.com/')).toBe(false);
+        expect(matcher.resolveAutoTranslate('https://allow.com/').reason).toBe('extension-off');
+        expect(matcher.shouldAutoEnableInformationHighlight('https://allow.com/')).toBe(false);
+        matcher.update({
+            on: true,
+            autoTranslate: true,
+            alwaysTranslateDomains: [],
+            neverAutoTranslateDomains: ['cdk.linux.do'],
+            disabledExtensionDomains: [],
+            informationHighlight: {enabled: true},
+            informationHighlightEnabledDomains: [],
+            informationHighlightDisabledDomains: ['deny.com'],
+        });
+        expect(matcher.resolveAutoTranslate('https://cdk.linux.do/').reason).toBe('excluded-by-rule');
+        expect(matcher.resolveAutoTranslate('https://linux.do/').reason).toBe('global');
+        expect(matcher.shouldAutoEnableInformationHighlight('https://deny.com/')).toBe(false);
+        expect(matcher.shouldAutoEnableInformationHighlight('https://allow.com/')).toBe(true);
+        matcher.update({
+            on: true,
+            autoTranslate: false,
+            alwaysTranslateDomains: [],
+            neverAutoTranslateDomains: [],
+            disabledExtensionDomains: [],
+            informationHighlight: {enabled: false},
+            informationHighlightEnabledDomains: [],
+            informationHighlightDisabledDomains: [],
+        });
+        expect(matcher.resolveAutoTranslate('https://linux.do/').reason).toBe('manual');
         expect(matcher.shouldAutoEnableInformationHighlight('https://allow.com/')).toBe(false);
         matcher.update({
             on: true,

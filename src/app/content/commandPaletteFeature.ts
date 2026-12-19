@@ -297,7 +297,7 @@ export function createCommandPaletteContentFeature(
                     }).shouldAutoTranslate;
                     if (nextAlways.length !== currentAlways.length) patch.alwaysTranslateDomains = nextAlways;
                     if (stillAuto) {
-                        patch.neverAutoTranslateDomains = currentNever.includes(host) ? currentNever : [...currentNever, host];
+                        patch.neverAutoTranslateDomains = [...currentNever, host];
                     }
                     await requestConfigPatch(patch, sendConfigMessage);
                     showPageNotice(
@@ -317,7 +317,7 @@ export function createCommandPaletteContentFeature(
                 }).shouldAutoTranslate;
                 if (nextNever.length !== currentNever.length) patch.neverAutoTranslateDomains = nextNever;
                 if (!autoAfterUnexclude) {
-                    patch.alwaysTranslateDomains = currentAlways.includes(host) ? currentAlways : [...currentAlways, host];
+                    patch.alwaysTranslateDomains = [...currentAlways, host];
                 }
                 await requestConfigPatch(patch, sendConfigMessage);
                 showPageNotice(

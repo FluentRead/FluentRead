@@ -74,6 +74,10 @@ describe('PopupSiteRule 真实组件的网站规则与事件归属', () => {
         expect(host.querySelector('[data-scope-option="wildcard"]')?.getAttribute('aria-pressed')).toBe('false');
         expect(host.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('*.linux.do');
 
+        // 点击已选中的 exact 不重复派发
+        host.querySelector('[data-scope-option="exact"]')!.dispatchEvent(new Event('click', {bubbles: true}));
+        expect(setScope).not.toHaveBeenCalled();
+
         host.querySelector('[data-scope-option="wildcard"]')!.dispatchEvent(new Event('click', {bubbles: true}));
         expect(setScope).toHaveBeenCalledWith('wildcard');
 
@@ -81,8 +85,32 @@ describe('PopupSiteRule 真实组件的网站规则与事件归属', () => {
         props.domain = '*.linux.do';
         await nextTick();
         expect(button('always').getAttribute('aria-description')).toContain('及其子域名');
+        // 点击已选中的 wildcard 不重复派发
+        setScope.mockClear();
+        host.querySelector('[data-scope-option="wildcard"]')!.dispatchEvent(new Event('click', {bubbles: true}));
+        expect(setScope).not.toHaveBeenCalled();
+
         host.querySelector('[data-scope-option="exact"]')!.dispatchEvent(new Event('click', {bubbles: true}));
         expect(setScope).toHaveBeenCalledWith('exact');
+    });
+
+    it('未传入 exactDomain 和 neverSwitchLabel 时回退到默认域名与无障碍文案', async () => {
+        const {props} = await mount({
+            domain: 'cdk.linux.do',
+            exactDomain: '',
+            wildcardDomain: '*.linux.do',
+            neverSwitchLabel: '',
+            neverAutoTranslated: false,
+            supported: true,
+        });
+        expect(host.querySelector('[data-scope-option="exact"] code')?.textContent).toBe('cdk.linux.do');
+        expect(button('never').getAttribute('aria-label')).toBe('在 cdk.linux.do 不自动翻译');
+        props.neverAutoTranslated = true;
+        await nextTick();
+        expect(button('never').getAttribute('aria-label')).toBe('取消 cdk.linux.do 的不自动翻译');
+        props.supported = false;
+        await nextTick();
+        expect(button('never').getAttribute('aria-label')).toBe('不自动翻译当前网站（当前页面不可用）');
     });
 
     it('显示域名、作用域与可访问状态，发送始终翻译、不自动翻译和禁用意图', async () => {

@@ -41,6 +41,11 @@ import {
     type CloudSyncSession as DriveSession,
 } from '@/src/core/config/cloudSync';
 import {
+    parseSyncEnvelopeRecord,
+    rotateEnvelopePassphrase,
+    type SyncEnvelopeRecord,
+} from './envelopeCrypto';
+import {
     decryptRemotePayload,
     emptyState,
     owns,
@@ -609,4 +614,37 @@ export async function commitRemoteSync<Session extends DriveSession>(
         await ports.learning.validateApply(direction, current.learningScope, current.remoteLearning, current.mergedLearning);
     }
     return persistAndApplyCommit(runtime, session, current, next, direction, passphrase, targetKeyMode);
+}
+
+export interface RotateRemoteEnvelopeOptions {
+    oldPassphrase: string;
+    newPassphrase: string;
+    expectedUpdatedAt: number;
+}
+
+export async function rotateRemoteEnvelopePassphrase<Session extends DriveSession>(
+    runtime: RemoteSyncRuntime<Session>,
+    options: RotateRemoteEnvelopeOptions,
+): Promise<SyncEnvelopeRecord> {
+    const {ports} = runtime;
+    const session = await ports.auth.open(false);
+    let latestRemote: DriveRemote | null = null;
+    try {
+        return await rotateEnvelopePassphrase({
+            oldPassphrase: options.oldPassphrase,
+            newPassphrase: options.newPassphrase,
+            expectedUpdatedAt: options.expectedUpdatedAt,
+            now: () => ports.now(),
+            readCurrent: async () => {
+                latestRemote = await ports.api.read(session);
+                return latestRemote ? parseSyncEnvelopeRecord(latestRemote.content) : null;
+            },
+            writeRotated: async (next) => {
+                await ports.api.write(session, JSON.stringify(next), latestRemote!.file);
+                return next;
+            },
+        });
+    } finally {
+        await finishRemoteSyncSession(runtime);
+    }
 }

@@ -12,7 +12,7 @@ import {isElementInPictureInPicture, onFullscreenChange} from '@/src/platform/do
 import {createNativeFullscreenSubtitles} from './nativeFullscreen';
 import {computeSeekKeepSources, createVideoCaptionClock} from './captionClock';
 import {createCaptionFetchBackoff} from './retryBackoff';
-import {createSavedVideoPositionRestorer, getVideoLearningSource, type MutableVideoSentenceLearningProps} from './sentenceLearningHost';
+import {createSavedVideoPositionRestorer, createVideoStudyEnhancements, getVideoLearningSource, type MutableVideoSentenceLearningProps} from './sentenceLearningHost';
 import {createVideoSentenceLearningSession} from './sentenceLearningSession';
 import {createVideoLearningPlacementOwner} from './sentenceLearningPlacement';
 import sentenceLearningStyles from '../ui/videoSentenceLearning.css?inline';
@@ -199,26 +199,25 @@ function mountVideoSubtitleRuntime(): () => void {
   let stableCaptionStartedAt: number | undefined;
   let subtitleOffsetMs = normalizeVideoSubtitleOffsetMs(config.videoSubtitleOffsetMs);
   const capturedSubtitleTracks = new TimedTextTrackCache(() => pretranslationTrackKey);
-  const humanCaptions = new YoutubeHumanCaptions((input, init) => fetch(input, init), () => {
-    if (destroyed) return;
-    resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync();
-  });
+  const humanCaptions = new YoutubeHumanCaptions((input, init) => fetch(input, init), () => { if (!destroyed) { resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync(); } });
   const translateSubtitleWithMemory = (text: string, signal?: AbortSignal, sourceLang?: string): Promise<string> => translateVideoSubtitleWithMemory(text, signal, sourceLang, {getHref: () => window.location.href, getSourceLanguageFallback: () => config.from, getTargetLanguage: () => config.to, getCues: () => asrTrack?.context ?? pretranslationCues, translate: translateVideoText, config});
   const videoTranslator = new VideoTranslationCache((text, signal) => translateSubtitleWithMemory(text, signal, isMediaSubtitlePage() ? config.videoSourceLanguage : undefined));
   const unsubscribePersonalCorrections = subscribeVideoReadingMemoryChanges(() => { if (!destroyed) { videoTranslator.clear(); resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync(); } });
   let observedVideo: HTMLMediaElement | null = null;
   const learningPlacement = createVideoLearningPlacementOwner(() => config.videoSentenceLearningAppearance, subscribeConfig);
-  const restorePosition = createSavedVideoPositionRestorer();
-  const restoreSavedVideoPosition = () => { if (isMediaSubtitlePage() && observedVideo) restorePosition.restore(observedVideo, window.location, document); };
+  const restorePosition = createSavedVideoPositionRestorer(), restoreSavedVideoPosition = () => { if (isMediaSubtitlePage() && observedVideo) restorePosition.restore(observedVideo, window.location, document); };
+  const {activeStudy, dispose: disposeStudyEnhancements} = createVideoStudyEnhancements({
+    isDestroyed: () => destroyed, getVideo: () => observedVideo, isEnabled: () => !destroyed && config.on && config.videoTranslationEnabled && canReadVideo(),
+    getSubtitleOffsetMs: () => subtitleOffsetMs, getCurrentTimeMs: () => getCurrentVideoTimeMs(), getCues: () => pretranslationCues,
+    setSubtitleOffsetMs: (nextOffset) => { subtitleOffsetMs = nextOffset; resetTranslationState(); schedulePretranslation(); persistVideoConfig({videoSubtitleOffsetMs: nextOffset}); },
+    getTranslation: (text) => videoTranslator.peek(text) ?? lastTranslatedText, getLanguages: () => ({sourceLanguage: reading.sourceContext.getLanguage() || config.from, targetLanguage: config.to}),
+    onBlindModeVisibilityChange: (hidden) => { if (hidden) resetTranslationState(); else scheduleUpdate(); }, onLoadDroppedSubtitles: (fileName, cues) => { const entry = {url: `dropped:${fileName}`, cues}; capturedSubtitleTracks.set('dropped:subtitle', entry); if (isMediaSubtitlePage()) xSubtitleCues = cues; setPretranslationTrack('dropped:subtitle', entry); scheduleUpdate(); updatePlayerUiState(); },
+  });
   const reading = createVideoReadingPlayer({
-    getPlayer: () => playerLocator.getTarget()?.player || (isYouTubeVideoPage() ? findVideoPlayer() : null),
-    canRead: () => canReadVideo(),
+    getPlayer: () => playerLocator.getTarget()?.player || (isYouTubeVideoPage() ? findVideoPlayer() : null), canRead: () => canReadVideo(),
     getSourceContext: () => ({key: pretranslationTrackKey, captured: capturedSubtitleTracks.get(pretranslationTrackKey), cues: pretranslationCues}),
-    nativeSync: () => nativeFullscreen.sync(),
-    scheduleLayout: () => scheduleSubtitleLayout(),
-    updateMenu: () => updatePlayerUiState(),
-    updateCaption: () => { lastSource = ''; scheduleUpdate(); },
-    resetCaption: (preserveReading) => resetTranslationState(false, preserveReading),
+    nativeSync: () => nativeFullscreen.sync(), scheduleLayout: () => scheduleSubtitleLayout(), updateMenu: () => updatePlayerUiState(),
+    updateCaption: () => { lastSource = ''; scheduleUpdate(); }, resetCaption: (preserveReading) => resetTranslationState(false, preserveReading),
   });
   const learning = createVideoSentenceLearningSession({markUi: markVideoUi, place: learningPlacement.place,
     load: async () => (await import('../ui/VideoSentenceLearning.vue')).default,
@@ -389,6 +388,7 @@ function mountVideoSubtitleRuntime(): () => void {
       pretranslationTrackKey = '';
       pretranslationCues = [];
       asrTrack = undefined;
+      activeStudy.setCues([]);
       learning.updateCues(reading.sourceContext.getCues(), reading.sourceContext.getLanguage());
     }
   };
@@ -575,6 +575,7 @@ function mountVideoSubtitleRuntime(): () => void {
     if (changed) pretranslationTrackAbort?.abort();
     pretranslationTrackKey = key;
     pretranslationCues = entry.cues;
+    activeStudy.setCues(entry.cues);
     if (replacingLoadedTrack) closeSentenceLearning();
     else learning.updateCues(reading.sourceContext.getCues(), reading.sourceContext.getLanguage());
     if (changed) {
@@ -745,7 +746,8 @@ function mountVideoSubtitleRuntime(): () => void {
       capturedSubtitleTracks.clear();
       clearPretranslationState(true);
     }
-    if (!observedVideo) return;
+    if (!observedVideo) { activeStudy.attachMedia(null); return; }
+    activeStudy.attachMedia(observedVideo, observedStableMediaKey || videoPageKey);
     restoreSavedVideoPosition();
     pretranslationController.observe(observedVideo);
     if (isMediaSubtitlePage()) document.dispatchEvent(new CustomEvent(YOUTUBE_BRIDGE_REPLAY_EVENT));
@@ -1178,6 +1180,7 @@ function mountVideoSubtitleRuntime(): () => void {
 
   const updateCaption = (syncedXContainer?: HTMLElement) => {
     if (destroyed) return;
+    if (activeStudy.shouldHideSubtitles()) { resetTranslationState(); return; }
     if (isYouTubeVideoPage() && observedVideo?.seeking) { resetTranslationState(); return; }
 
     const container = syncedXContainer || (isMediaSubtitlePage() ? syncXVideoCaptionSource() : null) || findCaptionContainer();
@@ -1474,6 +1477,7 @@ function mountVideoSubtitleRuntime(): () => void {
     const nextOffset = normalizeVideoSubtitleOffsetMs(nextConfig.videoSubtitleOffsetMs);
     if (nextOffset !== subtitleOffsetMs) {
       subtitleOffsetMs = nextOffset;
+      activeStudy.setSubtitleOffsetMs(nextOffset);
       resetTranslationState();
       schedulePretranslation();
     }
@@ -1537,7 +1541,7 @@ function mountVideoSubtitleRuntime(): () => void {
   });
 
   return () => {
-    destroyed = true; unregisterActiveModeController(); clearVideoSubtitleModeNotice();
+    destroyed = true; unregisterActiveModeController(); clearVideoSubtitleModeNotice(); disposeStudyEnhancements();
     reading.destroy();
     learning.destroy();
     learningPlacement.dispose();

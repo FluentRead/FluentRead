@@ -1409,7 +1409,10 @@ describe('runtimeTranslation edge branches', () => {
         });
         mocks.encodeCanvas.mockResolvedValue('data:image/png;base64,src');
 
-        // 1. Single image same-target-language -> localized message + notifySameLanguageSkipped + cache preserves unchangedReason
+        // 1. Single image same-target-language -> 1st skip stays inline, 2nd skip within 20s calls notifySameLanguageSkipped (3500ms)
+        let nowMs = 100_000;
+        const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+        try {
         const singleImg = makeImg(document, 'https://example.test/en-banner.png', 300, 200);
         document.body.appendChild(singleImg);
         const singleState = makeFakeState(singleImg);
@@ -1423,12 +1426,42 @@ describe('runtimeTranslation edge branches', () => {
         expect(singleState.unchangedReason).toBe('same-target-language');
         expect(translatedImageMessage(singleState)).toContain('英语');
         expect(runtimeStore.resultCache.get(singleImg)?.unchangedReason).toBe('same-target-language');
+        expect(mocks.notifySameLanguageSkipped).not.toHaveBeenCalled();
+
+        // Exceeding 20s window resets the streak; target language change also starts a fresh streak
+        nowMs += 20_001;
+        singleState.phase = 'idle';
+        await translateImage(singleState);
+        expect(mocks.notifySameLanguageSkipped).not.toHaveBeenCalled();
+
+        rawConfig.to = 'ja';
+        const jaImg = makeImg(document, 'https://example.test/ja-banner.png', 300, 200);
+        document.body.appendChild(jaImg);
+        const jaState = makeFakeState(jaImg);
+        mocks.translate.mockResolvedValueOnce({
+            image: '',
+            imageUnchanged: true,
+            unchangedReason: 'same-target-language',
+            lines: [{text: '医療レポート', sourceText: '医療レポート', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
+        });
+        await translateImage(jaState);
+        expect(mocks.notifySameLanguageSkipped).not.toHaveBeenCalled();
+
+        // Back to 'en': 1st skip starts streak, 2nd skip within 20s triggers compact notice
+        rawConfig.to = 'en';
+        singleState.phase = 'idle';
+        await translateImage(singleState);
+        expect(mocks.notifySameLanguageSkipped).not.toHaveBeenCalled();
+        nowMs += 5_000;
+        singleState.phase = 'idle';
+        await translateImage(singleState);
+        expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledTimes(1);
         expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledWith(expect.objectContaining({
             scene: 'image',
             reason: 'same-target',
             targetLanguage: 'en',
             uiLanguage: 'zh-CN',
-            durationMs: 6000,
+            durationMs: 3500,
         }));
 
         // English UI message formatting check
@@ -1451,13 +1484,13 @@ describe('runtimeTranslation edge branches', () => {
             lines: [{text: '现代医学报告', sourceText: 'Modern Medical Report', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
         });
         await noticeOpts.onSwitchTargetLanguage('zh-Hans');
-        await vi.waitFor(() => expect(mocks.translate).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(mocks.translate).toHaveBeenCalledTimes(3));
         await tick(8);
         expect(mocks.requestConfigPatch).toHaveBeenCalledWith({to: 'zh-Hans'}, mocks.sendMessage);
         expect(singleState.unchangedReason).toBeUndefined();
         expect(mocks.dismissSameLanguageNotice).toHaveBeenCalledWith('image');
 
-        // 4. Cached same-target-language reuse (sync cache hit) re-restores unchangedReason
+        // 4. Cached same-target-language reuse (sync cache hit) re-restores unchangedReason and completes 2-skip streak
         rawConfig.to = 'en';
         mocks.notifySameLanguageSkipped.mockClear();
         const reuseImg = makeImg(document, 'https://example.test/en-reuse.png', 300, 200);
@@ -1470,17 +1503,17 @@ describe('runtimeTranslation edge branches', () => {
             lines: [{text: 'Hello World', sourceText: 'Hello World', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
         });
         await translateImage(reuseState);
-        expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledTimes(1);
-        const staleOpts = mocks.notifySameLanguageSkipped.mock.calls[0][0] as {
-            onSwitchTargetLanguage: (nextTo: string) => Promise<void>;
-        };
-        // Re-triggering translateImage hits cached entry via applySyncReuseCandidate
+        expect(mocks.notifySameLanguageSkipped).not.toHaveBeenCalled();
+        // Re-triggering translateImage hits cached entry via applySyncReuseCandidate (2nd skip -> triggers notice)
         reuseState.phase = 'idle';
         reuseState.resultIdentity = null;
         reuseState.unchangedReason = undefined;
         await translateImage(reuseState);
         expect(reuseState.unchangedReason).toBe('same-target-language');
-        expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledTimes(2);
+        expect(mocks.notifySameLanguageSkipped).toHaveBeenCalledTimes(1);
+        const staleOpts = mocks.notifySameLanguageSkipped.mock.calls[0][0] as {
+            onSwitchTargetLanguage: (nextTo: string) => Promise<void>;
+        };
 
         // 5. Clicking onSwitchTargetLanguage when disconnected/unmounted returns early without re-translating
         const prevTranslateCount = mocks.translate.mock.calls.length;
@@ -1536,5 +1569,8 @@ describe('runtimeTranslation edge branches', () => {
         runtimeStore.imageOverlayHost = null;
         expect(() => syncImageOverlayTranslatedAttribute()).not.toThrow();
         runtimeStore.imageOverlayHost = prevHost;
+        } finally {
+            nowSpy.mockRestore();
+        }
     });
 });

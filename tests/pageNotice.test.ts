@@ -915,6 +915,7 @@ describe('page error notice', () => {
             const notices = () => Array.from(host.shadowRoot!.querySelectorAll<HTMLElement>('.page-notice'));
             expect(notices()).toHaveLength(1);
             expect(notices()[0]!.classList.contains('page-notice-warning')).toBe(true);
+            expect(notices()[0]!.classList.contains('page-notice-compact')).toBe(true);
             expect(notices()[0]!.querySelector('.notice-detail')!.textContent).toContain('英语');
             const switchBtn = notices()[0]!.querySelector<HTMLButtonElement>('.notice-action')!;
             expect(switchBtn.textContent).toContain('简体中文');
@@ -940,7 +941,7 @@ describe('page error notice', () => {
             const hoverNotice = notices().find(node => node.querySelector('.notice-detail')!.textContent!.includes('English'))!;
             expect(hoverNotice.querySelector('.notice-detail')!.textContent).toContain('English');
             const settingsBtn = hoverNotice.querySelector<HTMLButtonElement>('.notice-action')!;
-            expect(settingsBtn.textContent).toBe('Switch target language');
+            expect(settingsBtn.textContent).toBe('Switch language');
             settingsBtn.click();
             expect(onOpenSettings).toHaveBeenCalledTimes(1);
 
@@ -963,7 +964,7 @@ describe('page error notice', () => {
                 onOpenSettings,
             })).toBe(true);
             const excludedHoverNotice = notices().find(node => node.querySelector('.notice-detail')!.textContent!.includes('排除'))!;
-            expect(excludedHoverNotice.querySelector('.notice-action')!.textContent).toBe('切换目标语言');
+            expect(excludedHoverNotice.querySelector('.notice-action')!.textContent).toBe('切换语言');
 
             expect(notifySameLanguageSkipped({
                 scene: 'full-page',
@@ -985,13 +986,27 @@ describe('page error notice', () => {
                 targetLanguage: 'en',
                 durationMs: 2000,
             })).toBe(true);
-            await vi.advanceTimersByTimeAsync(4000);
+            await vi.advanceTimersByTimeAsync(11_999);
+            expect(notifySameLanguageSkipped({
+                scene: 'full-page',
+                reason: 'same-target',
+                targetLanguage: 'en',
+            })).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
             expect(notifySameLanguageSkipped({
                 scene: 'full-page',
                 reason: 'same-target',
                 targetLanguage: 'en',
             })).toBe(true);
             dismissSameLanguageNotice('full-page');
+            await vi.advanceTimersByTimeAsync(180);
+
+            // 6. compact 样式类按需开启并在原地更新时可切换关闭
+            const compactNode = showPageNotice('紧凑轻提示', 'warning', {key: 'compact-toggle', compact: true});
+            expect(compactNode.classList.contains('page-notice-compact')).toBe(true);
+            showPageNotice('标准提示', 'warning', {key: 'compact-toggle', compact: false});
+            expect(compactNode.classList.contains('page-notice-compact')).toBe(false);
+            dismissPageNotice('compact-toggle');
             await vi.advanceTimersByTimeAsync(180);
         } finally {
             config.uiLanguage = previousLanguage;

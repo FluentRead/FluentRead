@@ -18,6 +18,10 @@
     --notice-warning-border: #ead8b7;
     --notice-warning-text: #75551f;
     --notice-shadow: 0 4px 14px rgba(26, 35, 52, .12);
+    --notice-compact-bg: rgba(255, 255, 255, .92);
+    --notice-compact-border: rgba(26, 35, 52, .1);
+    --notice-compact-text: #4b5565;
+    --notice-compact-shadow: 0 2px 8px rgba(26, 35, 52, .08);
 }
 
 :host([data-fr-theme="dark"]) {
@@ -33,6 +37,10 @@
     --notice-warning-border: #61513a;
     --notice-warning-text: #eed5a5;
     --notice-shadow: 0 4px 14px rgba(0, 0, 0, .3);
+    --notice-compact-bg: rgba(37, 42, 53, .92);
+    --notice-compact-border: rgba(255, 255, 255, .1);
+    --notice-compact-text: #c8cfdd;
+    --notice-compact-shadow: 0 2px 8px rgba(0, 0, 0, .24);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -49,6 +57,10 @@
         --notice-warning-border: #61513a;
         --notice-warning-text: #eed5a5;
         --notice-shadow: 0 4px 14px rgba(0, 0, 0, .3);
+        --notice-compact-bg: rgba(37, 42, 53, .92);
+        --notice-compact-border: rgba(255, 255, 255, .1);
+        --notice-compact-text: #c8cfdd;
+        --notice-compact-shadow: 0 2px 8px rgba(0, 0, 0, .24);
     }
 }
 
@@ -196,6 +208,52 @@
     background: transparent;
     font-size: 20px;
     line-height: 1;
+}
+.page-notice-compact {
+    gap: 6px;
+    padding: 4px 7px 4px 8px;
+    border-color: var(--notice-compact-border);
+    border-radius: 999px;
+    color: var(--notice-compact-text);
+    background: var(--notice-compact-bg);
+    box-shadow: var(--notice-compact-shadow);
+    backdrop-filter: blur(8px);
+}
+.page-notice-compact .notice-mark {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 15px;
+    border-radius: 4px;
+    opacity: .85;
+}
+.page-notice-compact .notice-mark-fallback {
+    font-size: 10px;
+}
+.page-notice-compact .notice-body {
+    gap: 6px;
+}
+.page-notice-compact .notice-title,
+.page-notice-compact .notice-detail {
+    color: var(--notice-compact-text);
+    font-size: 12px;
+    line-height: 1.35;
+}
+.page-notice-compact .notice-action {
+    min-height: 22px;
+    padding: 2px 8px;
+    border-color: var(--notice-compact-border);
+    border-radius: 999px;
+    color: var(--notice-text);
+    background: transparent;
+    font-size: 11.5px;
+    font-weight: 550;
+}
+.page-notice-compact .notice-close {
+    min-height: 22px;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    font-size: 15px;
 }
 .notice-action:hover, .notice-close:hover {
     color: var(--notice-text);

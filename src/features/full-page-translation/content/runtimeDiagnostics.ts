@@ -71,7 +71,7 @@ export interface FullPageDiagnosticTracker {
 
 export const FULL_PAGE_NO_CONTENT_NOTICE_KEY = 'full-page-no-content';
 const FULL_PAGE_NO_CONTENT_NOTICE_DURATION_MS = 4500;
-const FULL_PAGE_SAME_LANGUAGE_NOTICE_DURATION_MS = 6500;
+const FULL_PAGE_SAME_LANGUAGE_NOTICE_DURATION_MS = 4000;
 const SAME_LANGUAGE_MANUAL_ATTEMPT_WINDOW_MS = 30_000;
 const SAME_LANGUAGE_MANUAL_ATTEMPT_THRESHOLD = 2;
 const EXISTING_TRANSLATION_CONTENT_SELECTOR = [
@@ -80,9 +80,13 @@ const EXISTING_TRANSLATION_CONTENT_SELECTOR = [
     '[data-fluent-read-ui="image-translation-bitmap"]',
     '[data-fluent-read-ui="image-translation"][data-fr-has-translated-images="true"]',
 ].join(', ');
-const HOVER_SAME_LANGUAGE_NOTICE_DURATION_MS = 4500;
-const HOVER_SAME_LANGUAGE_SINGLE_COOLDOWN_MS = 3500;
-const HOVER_SAME_LANGUAGE_CONTINUOUS_COOLDOWN_MS = 8000;
+const HOVER_SAME_LANGUAGE_ATTEMPT_THRESHOLD = 3;
+const HOVER_SAME_LANGUAGE_ATTEMPT_WINDOW_MS = 15_000;
+const HOVER_SAME_LANGUAGE_NOTICE_DURATION_MS = 3200;
+const HOVER_SAME_LANGUAGE_SINGLE_COOLDOWN_MS = 15_000;
+const HOVER_SAME_LANGUAGE_CONTINUOUS_COOLDOWN_MS = 20_000;
+
+let hoverSameLanguageAttempt: {pageKey: string; count: number; lastAttemptAt: number} | null = null;
 
 function getCurrentSameLanguagePageIdentity(): string {
     const loc = globalThis.location;
@@ -132,11 +136,32 @@ export function openTranslationSettingsPage(): void {
     } catch { /* 扩展上下文失效时不影响页面。 */ }
 }
 
+function recordHoverSameLanguageAttempt(): number {
+    const now = Date.now();
+    const pageKey = getCurrentSameLanguagePageIdentity();
+    if (
+        !hoverSameLanguageAttempt
+        || hoverSameLanguageAttempt.pageKey !== pageKey
+        || now - hoverSameLanguageAttempt.lastAttemptAt > HOVER_SAME_LANGUAGE_ATTEMPT_WINDOW_MS
+    ) {
+        hoverSameLanguageAttempt = {pageKey, count: 1, lastAttemptAt: now};
+        return 1;
+    }
+    hoverSameLanguageAttempt = {
+        pageKey,
+        count: hoverSameLanguageAttempt.count + 1,
+        lastAttemptAt: now,
+    };
+    return hoverSameLanguageAttempt.count;
+}
+
 export function dismissHoverSameLanguageNotice(): void {
+    hoverSameLanguageAttempt = null;
     dismissSameLanguageNotice('hover');
 }
 
 export function resetSameLanguageNoticeState(): void {
+    hoverSameLanguageAttempt = null;
     resetSameLanguageNoticeCooldowns();
     dismissSameLanguageNotice('hover');
 }
@@ -149,7 +174,8 @@ export function notifyHoverSameLanguageSkipped(options: {
     onOpenSettings?: () => void | Promise<void>;
 }): void {
     if (typeof window !== 'undefined' && window.top && window.top !== window) return;
-    notifySameLanguageSkipped({
+    if (recordHoverSameLanguageAttempt() < HOVER_SAME_LANGUAGE_ATTEMPT_THRESHOLD) return;
+    if (notifySameLanguageSkipped({
         scene: 'hover',
         reason: options.reason,
         targetLanguage: options.targetLanguage,
@@ -160,7 +186,9 @@ export function notifyHoverSameLanguageSkipped(options: {
             : HOVER_SAME_LANGUAGE_SINGLE_COOLDOWN_MS,
         onSwitchTargetLanguage: options.onSwitchTargetLanguage,
         onOpenSettings: options.onOpenSettings ?? openTranslationSettingsPage,
-    });
+    })) {
+        hoverSameLanguageAttempt = null;
+    }
 }
 
 export function createFullPageDiagnosticTracker(

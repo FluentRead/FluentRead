@@ -746,7 +746,16 @@
       "tests/secondTargetLanguage.test.ts",
       "tests/siteAdaptationSelectorPatch.test.ts",
       "tests/siteRulesElementPicker.test.ts",
-      "tests/siteRulesOverrides.test.ts"
+      "tests/siteRulesOverrides.test.ts",
+      "tests/ankiPreFlightAndTemplate.test.ts",
+      "tests/edgeAiAssetIntegrity.test.ts",
+      "tests/envelopeSyncCrypto.test.ts",
+      "tests/iframeCoordinationProtocol.test.ts",
+      "tests/pdfCanvasReclaimer.test.ts",
+      "tests/siteAdaptationSignature.test.ts",
+      "tests/videoActiveStudyController.test.ts",
+      "tests/videoSentenceMining.test.ts",
+      "tests/videoSubtitleDropOverlay.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

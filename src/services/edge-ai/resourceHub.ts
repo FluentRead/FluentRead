@@ -21,6 +21,11 @@ import type {
     EdgeResourceHubSnapshot,
 } from '@/src/core/edge-ai/types';
 import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
+import {
+    fetchVerifiedEdgeAsset,
+    type FetchVerifiedEdgeAssetOptions,
+    type VerifiedEdgeAssetResult,
+} from './assetIntegrity';
 
 export interface EdgeMirrorPreferenceState {
     readonly preference: EdgeMirrorSourcePreference;
@@ -83,6 +88,10 @@ export interface EdgeResourceHubAdapters {
         readonly customMirrorUrl: string;
         readonly probes: readonly EdgeMirrorProbeResult[];
     }) => Promise<void>;
+    readonly resolveModelAssets?: (
+        engine: EdgeEngineId,
+        modelId: string,
+    ) => Promise<readonly FetchVerifiedEdgeAssetOptions[] | null | undefined>;
     readonly engines: EdgeResourceHubEngineAdapters;
 }
 
@@ -96,6 +105,7 @@ export interface EdgeAiResourceHub {
     getSnapshot(options?: {forceHardwareRefresh?: boolean}): Promise<EdgeResourceHubSnapshot>;
     probeMirrors(options?: {preference?: EdgeMirrorSourcePreference; customMirrorUrl?: string}): Promise<EdgeResourceHubSnapshot>;
     runAction(payload: EdgeDownloadActionPayload): Promise<EdgeResourceHubSnapshot>;
+    verifyAsset(options: FetchVerifiedEdgeAssetOptions): Promise<VerifiedEdgeAssetResult>;
     clearIdleModels(): Promise<EdgeClearIdleResult>;
 }
 
@@ -355,6 +365,12 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
                     customMirrorUrl: preferenceState.customMirrorUrl,
                     probes: readCachedMirrors(now()),
                 });
+                if (adapters.resolveModelAssets) {
+                    const assets = await adapters.resolveModelAssets(payload.engine, payload.modelId);
+                    for (const asset of assets ?? []) {
+                        await fetchVerifiedEdgeAsset(asset);
+                    }
+                }
             }
 
             if (payload.engine === 'local-translation') {
@@ -393,6 +409,10 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
                 return lastSnapshot;
             }
             return buildSnapshot({preferenceState});
+        },
+
+        verifyAsset(options) {
+            return fetchVerifiedEdgeAsset(options);
         },
 
         async clearIdleModels() {

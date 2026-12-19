@@ -175,6 +175,7 @@ export function createGitHubGistSync(ports: GitHubGistSyncPorts) {
         prepareDelete: (...args: Parameters<typeof sync.prepareDelete>) => preview(args[0], args[1], () => sync.prepareDelete(...args)),
         commitDelete: (...args: Parameters<typeof sync.commitDelete>) => exclusive(() => sync.commitDelete(...args)),
         commit: (...args: Parameters<typeof sync.commit>) => exclusive(() => sync.commit(...args)),
+        rotateEnvelopePassphrase: (...args: Parameters<typeof sync.rotateEnvelopePassphrase>) => exclusive(() => sync.rotateEnvelopePassphrase(...args)),
         cancel: (...args: Parameters<typeof sync.cancel>) => {
             if (args[0] === undefined) cancelPreviews(args[1], args[2]);
             return sync.cancel(...args);

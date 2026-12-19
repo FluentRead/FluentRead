@@ -15,12 +15,25 @@ import {
 } from './manifest';
 import {resolveSiteRuleOverride} from './ruleOverride';
 import {parseSiteRulePack, SITE_RULE_LIMITS} from './schema';
+import {
+    canonicalizeRulePackPayload,
+    importEcdsaPublicKey,
+    RULE_PACK_SIGNING_CONTEXT,
+    verifyRulePackSignature,
+} from './signature';
 import type {
     SiteRecipe,
     SiteRule,
     SiteRulePack,
     SiteRulePackParseResult,
 } from './types';
+
+export {
+    canonicalizeRulePackPayload,
+    importEcdsaPublicKey,
+    RULE_PACK_SIGNING_CONTEXT,
+    verifyRulePackSignature,
+};
 
 export type SubscriptionTrustTier = 'official' | 'community';
 
@@ -36,6 +49,7 @@ export interface SiteRuleSubscriptionSnapshot {
     sha256: string;
     pack: SiteRulePack;
     updatedAt: number;
+    signatureKeyId?: string;
 }
 
 export interface SiteRuleSubscriptionSource {
@@ -45,6 +59,7 @@ export interface SiteRuleSubscriptionSource {
     tier: SubscriptionTrustTier;
     enabled: boolean;
     priority: number;
+    requireSignature?: boolean;
     active: SiteRuleSubscriptionSnapshot | null;
     previous: SiteRuleSubscriptionSnapshot | null;
     lastError: string | null;
@@ -63,6 +78,7 @@ export interface RegisterSubscriptionInput {
     tier: SubscriptionTrustTier;
     enabled?: boolean;
     priority?: number;
+    requireSignature?: boolean;
 }
 
 export interface CommitSourceSnapshotInput {
@@ -73,6 +89,16 @@ export interface CommitSourceSnapshotInput {
     expectedSha256?: string;
     now: number;
     protectedRuleIds?: ReadonlySet<string>;
+    verifiedSignatureKeyId?: string;
+}
+
+export interface CommitVerifiedSourceSnapshotInput extends Omit<CommitSourceSnapshotInput, 'verifiedSignatureKeyId'> {
+    signature?: string;
+    keyId?: string;
+    requireSignature?: boolean;
+    trustedKeys?: Readonly<Record<string, string | CryptoKey>>;
+    signingContext?: string;
+    subtle?: SubtleCrypto | null;
 }
 
 export type SubscriptionMutationResult<T> =
@@ -172,6 +198,7 @@ export function registerSubscriptionSource(
         tier: input.tier,
         enabled: input.enabled !== false,
         priority,
+        ...(input.requireSignature ? {requireSignature: true} : {}),
         active: null,
         previous: null,
         lastError: null,
@@ -227,6 +254,9 @@ export function commitSubscriptionSnapshot(
 ): SubscriptionMutationResult<SiteRuleSubscriptionRegistry> {
     const target = registry.sources.find((item) => item.id === sourceId);
     if (!target) return {ok: false, reason: 'source-not-found'};
+    if (target.requireSignature && !input.verifiedSignatureKeyId) {
+        return {ok: false, reason: 'signature-required'};
+    }
     if (!Number.isSafeInteger(input.version) || input.version < 1) {
         return {ok: false, reason: 'invalid-version'};
     }
@@ -251,6 +281,7 @@ export function commitSubscriptionSnapshot(
         sha256: actualSha256,
         pack: validated.pack,
         updatedAt: input.now,
+        ...(input.verifiedSignatureKeyId ? {signatureKeyId: input.verifiedSignatureKeyId} : {}),
     };
 
     const sources = registry.sources.map((item) => {
@@ -267,6 +298,42 @@ export function commitSubscriptionSnapshot(
         };
     });
     return {ok: true, value: {version: 1, sources}};
+}
+
+/** 校验远程规则包 ECDSA P-256 签名（若携带签名或源/调用启用 requireSignature）后再提交快照。 */
+export async function commitVerifiedSubscriptionSnapshot(
+    registry: SiteRuleSubscriptionRegistry,
+    sourceId: string,
+    input: CommitVerifiedSourceSnapshotInput,
+): Promise<SubscriptionMutationResult<SiteRuleSubscriptionRegistry>> {
+    const target = registry.sources.find((item) => item.id === sourceId);
+    if (!target) return {ok: false, reason: 'source-not-found'};
+    const hasSignatureMetadata = input.signature !== undefined || input.keyId !== undefined;
+    const mustVerify = Boolean(target.requireSignature || input.requireSignature || hasSignatureMetadata);
+    if (!mustVerify) {
+        return commitSubscriptionSnapshot(registry, sourceId, input);
+    }
+    if (typeof input.signature !== 'string' || typeof input.keyId !== 'string') {
+        return {ok: false, reason: 'signature-required'};
+    }
+    if (!input.trustedKeys) {
+        return {ok: false, reason: 'signature-trusted-keys-missing'};
+    }
+    const verified = await verifyRulePackSignature(
+        {keyId: input.keyId, signature: input.signature, payload: input.rawText},
+        {
+            trustedKeys: input.trustedKeys,
+            signingContext: input.signingContext,
+            subtle: input.subtle,
+        },
+    );
+    if (!verified.ok) {
+        return {ok: false, reason: `invalid-signature:${verified.code}`};
+    }
+    return commitSubscriptionSnapshot(registry, sourceId, {
+        ...input,
+        verifiedSignatureKeyId: verified.keyId,
+    });
 }
 
 /** 记录单源 ETag 304 未变更状态，刷新检查时间戳并保留当前生效快照。 */
@@ -415,11 +482,13 @@ export function mergeSubscriptionRulePacks(input: MergedSubscriptionPackInput): 
         : {version: 1, rules: mergedRules};
 }
 
-/** 校验远程响应是否为带 `payload` 字符串的订阅信封对象。 */
+/** 校验远程响应是否为带 `payload` 字符串的订阅信封对象（可选携带 SHA-256 与 ECDSA 签名元数据）。 */
 export function isSignedPayloadEnvelope(value: unknown): value is {
     version: number;
     payload: string;
     sha256?: string;
+    keyId?: string;
+    signature?: string;
 } {
     return isPlainRecord(value)
         && typeof value.payload === 'string'

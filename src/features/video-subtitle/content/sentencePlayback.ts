@@ -253,3 +253,15 @@ export class SentencePlaybackController {
       && currentMs >= this.sentence.startMs && currentMs < this.sentence.endMs;
   }
 }
+
+export {
+  ActiveStudyController,
+  PlaybackPositionMemory,
+  computeAutoPauseResumeMs,
+  findSilenceSkipTargetMs,
+  shouldRememberPlaybackPosition,
+  type ActiveStudyOptions,
+  type ActiveStudyState,
+  type AutoPausePlan,
+  type AutoPauseResumeMode,
+} from './activeStudyController';

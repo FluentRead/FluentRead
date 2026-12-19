@@ -117,6 +117,7 @@ import type {VideoSubtitleCue} from '../content/youtubeSubtitleData';
 import {buildSemanticLearningTimeline, createSemanticLearningTimeIndex} from '../content/semanticLearningTimeline';
 import {getVideoTranslationConfigFingerprint} from '../content/subtitleLogic';
 import {SentencePlaybackController, type SentencePlaybackMode} from '../content/sentencePlayback';
+import {mineVideoSentence, type MinedVideoSentenceCard} from '../content/videoSentenceMining';
 import {playerOwnsMedia} from '../content/htmlMedia';
 import {splitVideoKaraokeParts} from '../content/karaokeLogic';
 import {getYoutubeSubtitleControlsScope} from '../content/youtubeControlsScope';
@@ -539,6 +540,27 @@ function explain(): void {
     armStallWatchdog();
   } catch (cause) { restoreOnFailure(cause instanceof Error ? cause.message : t('video.learning.explainFailed')); }
 }
+async function mineCurrentSentence(): Promise<MinedVideoSentenceCard | null> {
+  if (!sentence.value) return null;
+  const selected = sentence.value;
+  return mineVideoSentence({
+    video: props.video,
+    source: selected.text,
+    translation: translation.value.trim(),
+    cueStartMs: selected.startMs,
+    cueEndMs: selected.endMs,
+    videoTitle: props.title,
+    videoUrl: props.sourceUrl,
+    platform: props.platform === 'html' ? 'web' : props.platform,
+    sourceLanguage: props.sourceLanguage || 'auto',
+    targetLanguage: props.targetLanguage,
+    previousText: selected.previousText,
+    nextText: selected.nextText,
+    word: wordLookup.value?.word,
+    definition: wordLookup.value?.definitions[0],
+  });
+}
+defineExpose({mineCurrentSentence});
 async function save(): Promise<void> {
   if (!sentence.value || saved.value || saving.value || explaining.value) return;
   if (!translation.value.trim()) { explanationFailed.value = false; error.value = t('video.learning.editPlaceholder'); return; }

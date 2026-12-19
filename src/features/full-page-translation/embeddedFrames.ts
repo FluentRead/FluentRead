@@ -11,6 +11,75 @@ export const EMBEDDED_FRAME_REQUEST = 'embeddedFrameRequest' as const;
 export const EMBEDDED_FRAME_COMMAND = 'embeddedFrameCommand' as const;
 export const EMBEDDED_FRAME_CHANGED = 'embeddedFrameChanged' as const;
 export const EMBEDDED_FRAME_REFRESH = 'embeddedFrameRefresh' as const;
+export const IFRAME_COORDINATION_STATE_QUERY = 'iframeCoordinationStateQuery' as const;
+export const IFRAME_COORDINATION_BROADCAST = 'iframeCoordinationBroadcast' as const;
+
+export const MIN_ELIGIBLE_FRAME_DIMENSIONS = Object.freeze({width: 120, height: 60});
+
+export type EmbeddedFrameExclusionReason =
+    | 'invalid-url'
+    | 'opaque-origin'
+    | 'sandboxed-opaque'
+    | 'ad-frame'
+    | 'payment-frame'
+    | 'tiny-decorative'
+    | 'not-opted-in';
+
+export type EmbeddedFrameEligibilityMode = 'curated' | 'opt-in';
+
+export type EmbeddedFrameEligibilityDecision =
+    | {eligible: true; mode: EmbeddedFrameEligibilityMode}
+    | {eligible: false; reason: EmbeddedFrameExclusionReason};
+
+export interface EmbeddedFrameEligibilityInput {
+    topUrl: unknown;
+    frameUrl: unknown;
+    optIn?: boolean;
+    frameOrigin?: string | null;
+    sandboxTokens?: readonly string[] | string | null;
+    dimensions?: {width: number; height: number} | null;
+    frameName?: string | null;
+    frameTitle?: string | null;
+    ariaHidden?: boolean;
+}
+
+const AD_FRAME_HOST_SUFFIXES = [
+    'doubleclick.net',
+    'googlesyndication.com',
+    'googleadservices.com',
+    'adnxs.com',
+    'amazon-adsystem.com',
+    'taboola.com',
+    'outbrain.com',
+    'criteo.com',
+    'pubmatic.com',
+    'rubiconproject.com',
+    'openx.net',
+    'adsafeprotected.com',
+] as const;
+
+const PAYMENT_FRAME_HOST_SUFFIXES = [
+    'stripe.com',
+    'paypal.com',
+    'paypalobjects.com',
+    'braintreegateway.com',
+    'adyen.com',
+    'pay.google.com',
+    'applepay.cdn-apple.com',
+    'razorpay.com',
+    'alipay.com',
+    'pay.weixin.qq.com',
+    'squarecdn.com',
+    'squareup.com',
+    'hcaptcha.com',
+    'recaptcha.net',
+    'challenges.cloudflare.com',
+] as const;
+
+const AD_HOST_PREFIX_RE = /^(?:ads|adservice|adserver)\./iu;
+const AD_PATH_RE = /\/(?:pagead|gampad|ads\/iframe)(?:\/|$)/iu;
+const AD_METADATA_RE = /\b(?:google_ads_iframe\w*|aswift_\d+|advertisement)\b/iu;
+const PAYMENT_METADATA_RE = /\b(?:stripe|paypal|payment|checkout|card number|credit card|cvv|3ds)\b/iu;
 
 const SPA_EMBEDDED_TOP_ORIGINS: ReadonlySet<string> = new Set([
     'https://huggingface.co',
@@ -104,4 +173,67 @@ export function parseEmbeddedFrameRequest(value: unknown): EmbeddedFrameRequest 
     const parsed = parseQQMailFrameRequest({...value, type: 'qqMailFrameRequest'});
     return parsed ? {type: EMBEDDED_FRAME_REQUEST, action: parsed.action,
         ...(parsed.invocation ? {invocation: parsed.invocation} : {})} : null;
+}
+
+function hostMatchesSuffix(hostname: string, suffixes: readonly string[]): boolean {
+    const lowered = hostname.toLowerCase();
+    return suffixes.some(suffix => lowered === suffix || lowered.endsWith(`.${suffix}`));
+}
+
+function isAdFrame(url: URL, frameName?: string | null, frameTitle?: string | null): boolean {
+    return hostMatchesSuffix(url.hostname, AD_FRAME_HOST_SUFFIXES)
+        || AD_HOST_PREFIX_RE.test(url.hostname)
+        || AD_PATH_RE.test(url.pathname)
+        || AD_METADATA_RE.test(`${frameName ?? ''} ${frameTitle ?? ''}`);
+}
+
+function isPaymentFrame(url: URL, frameName?: string | null, frameTitle?: string | null): boolean {
+    return hostMatchesSuffix(url.hostname, PAYMENT_FRAME_HOST_SUFFIXES)
+        || PAYMENT_METADATA_RE.test(`${frameName ?? ''} ${frameTitle ?? ''}`);
+}
+
+function isTinyDecorativeFrame(dimensions?: {width: number; height: number} | null): boolean {
+    if (!dimensions) return false;
+    return !Number.isFinite(dimensions.width)
+        || !Number.isFinite(dimensions.height)
+        || dimensions.width < MIN_ELIGIBLE_FRAME_DIMENSIONS.width
+        || dimensions.height < MIN_ELIGIBLE_FRAME_DIMENSIONS.height;
+}
+
+/** 综合精选白名单与可选通用 opt-in 策略判定子 frame 是否具备同标签页翻译协调资格，自动排除沙箱不透明源、广告、支付及微小装饰 frame。 */
+export function resolveEmbeddedFrameEligibility(
+    input: EmbeddedFrameEligibilityInput,
+): EmbeddedFrameEligibilityDecision {
+    if (isSupportedEmbeddedFramePair(input.topUrl, input.frameUrl)) {
+        return {eligible: true, mode: 'curated'};
+    }
+    if (input.frameOrigin === 'null') {
+        return {eligible: false, reason: 'opaque-origin'};
+    }
+    if (input.sandboxTokens !== undefined && input.sandboxTokens !== null) {
+        const tokens = typeof input.sandboxTokens === 'string'
+            ? input.sandboxTokens.trim().toLowerCase().split(/\s+/u).filter(Boolean)
+            : input.sandboxTokens.map(token => token.trim().toLowerCase()).filter(Boolean);
+        if (!tokens.includes('allow-same-origin')) {
+            return {eligible: false, reason: 'sandboxed-opaque'};
+        }
+    }
+    const top = httpsURL(input.topUrl);
+    const frame = httpsURL(input.frameUrl);
+    if (!top || !frame) {
+        return {eligible: false, reason: 'invalid-url'};
+    }
+    if (isAdFrame(frame, input.frameName, input.frameTitle)) {
+        return {eligible: false, reason: 'ad-frame'};
+    }
+    if (isPaymentFrame(frame, input.frameName, input.frameTitle)) {
+        return {eligible: false, reason: 'payment-frame'};
+    }
+    if (input.ariaHidden === true || isTinyDecorativeFrame(input.dimensions)) {
+        return {eligible: false, reason: 'tiny-decorative'};
+    }
+    if (input.optIn !== true) {
+        return {eligible: false, reason: 'not-opted-in'};
+    }
+    return {eligible: true, mode: 'opt-in'};
 }

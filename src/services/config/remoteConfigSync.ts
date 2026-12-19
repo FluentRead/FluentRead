@@ -25,7 +25,12 @@ import {
     getRemoteSyncStatus,
     prepareRemoteDelete,
     prepareRemoteSync,
+    rotateRemoteEnvelopePassphrase,
+    type RotateRemoteEnvelopeOptions,
 } from './remoteConfigSyncOperations';
+
+export type {RotateRemoteEnvelopeOptions} from './remoteConfigSyncOperations';
+export type {SyncEnvelopeRecord} from './envelopeCrypto';
 
 export type {
     CloudBackupDeletePreview,
@@ -153,6 +158,9 @@ export function createRemoteConfigSync<Session extends DriveSession>(ports: Driv
         ) => runExclusiveCommit<DriveSyncStatus, Session>(
             runtime, id, tabId, clientId, '同步预览属于其他页面或已失效，请在原设置页面继续。',
             () => commitRemoteSync(runtime, id, passphrase, direction, choices, options),
+        ),
+        rotateEnvelopePassphrase: (options: RotateRemoteEnvelopeOptions) => runExclusive(
+            runtime, () => rotateRemoteEnvelopePassphrase(runtime, options),
         ),
         cancel: (id?: string, tabId?: number, clientId?: string) => {
             if (id === undefined) cancelPreparing(runtime, tabId, clientId);

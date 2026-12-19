@@ -9,6 +9,7 @@ import type {PDFPageProxy, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type {DocumentRenderMode, ParsedDocument, PdfDocumentPage} from '@/src/features/document-translation/core/document';
 import {acquirePdfDocument} from '@/src/features/document-translation/ui/pdfPreview';
 import {buildPdfReadingPlan, type PdfReadingPresentation, type PdfReadingRect, type PdfReadingRegionEntry} from '@/src/features/document-translation/core/pdfReadingPlan';
+import {DEFAULT_MAX_RETAINED_CANVASES, PdfCanvasReclaimer, reclaimCanvasBackingStore} from '@/src/features/document-translation/pdf/canvasReclaimer';
 
 export type PdfReaderMode = 'source' | DocumentRenderMode;
 export const PDF_READER_MAX_RESIDENT_PAGES = 5;
@@ -204,9 +205,7 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                 renderTask?.cancel();
                 result.sourceText?.dispose();
                 for (const entry of new Set([canvas, translatedCanvas, result.sourceCanvas, result.translatedCanvas, ...regions.values()])) {
-                    if (!entry) continue;
-                    entry.width = entry.height = 0;
-                    entry.remove();
+                    reclaimCanvasBackingStore(entry, {removeFromDom: true});
                 }
             }
             controller.signal.addEventListener('abort', dispose, {once: true});
@@ -322,9 +321,12 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
 }
 
 function releaseCanvas(canvas?: HTMLCanvasElement): void {
-    if (!canvas) return;
-    canvas.width = canvas.height = 0;
-    canvas.remove();
+    reclaimCanvasBackingStore(canvas, {removeFromDom: true});
+}
+
+function collectOutputCanvases(output: PdfReaderRenderedPage): HTMLCanvasElement[] {
+    return [output.sourceCanvas, output.translatedCanvas, ...(output.regions?.values() ?? [])]
+        .filter((canvas): canvas is HTMLCanvasElement => Boolean(canvas));
 }
 
 function cloneSourceToTranslated(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement | undefined {
@@ -353,6 +355,7 @@ interface ReaderEntry {
 /** 任务拥有自己的代次；取消后即使端口晚到成功，也只能释放结果，不能占有当前页面。 */
 export class PdfReaderScheduler {
     private readonly entries = new Map<number, ReaderEntry>();
+    private readonly canvasReclaimer = new PdfCanvasReclaimer({maxRetainedCanvases: PDF_READER_MAX_DYNAMIC_RESIDENT_PAGES * 2});
     private wanted = new Map<number, PdfReaderSettings>();
     private running = 0;
     private reservedPixels = 0;
@@ -384,6 +387,8 @@ export class PdfReaderScheduler {
             const wanted = this.wanted.get(index);
             if (!wanted || wanted.key !== entry.key) this.evict(index, entry);
         }
+        this.canvasReclaimer.updateVisiblePages([...this.wanted.keys()]);
+        this.canvasReclaimer.setMaxRetainedCanvases(Math.max(DEFAULT_MAX_RETAINED_CANVASES, limit * 2));
         for (const [index, entry] of this.entries) {
             const wanted = this.wanted.get(index)!;
             if (entry.mode !== wanted.mode) this.adaptMode(index, entry, wanted);
@@ -402,11 +407,16 @@ export class PdfReaderScheduler {
         this.pump();
     }
 
+    needsPageRerender(index: number): boolean {
+        return this.canvasReclaimer.needsRerender(index);
+    }
+
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
         this.wanted.clear();
         for (const [index, entry] of this.entries) this.evict(index, entry);
+        this.canvasReclaimer.dispose(true);
         this.port.dispose();
     }
 
@@ -415,6 +425,7 @@ export class PdfReaderScheduler {
         entry.controller?.abort();
         releaseCanvas(entry.clonedTranslatedCanvas);
         entry.clonedTranslatedCanvas = undefined;
+        this.canvasReclaimer.reclaimPage(index, {removeFromDom: true});
         if (entry.state.status === 'ready') entry.state.output.dispose();
         this.onChange(this.pages[index].pageNumber);
     }
@@ -433,6 +444,7 @@ export class PdfReaderScheduler {
             // 从双画布降回单画布后清空之前的缩放失败状态，允许在更宽裕预算下重试清晰度补绘。
             entry.failedScale = undefined;
             entry.state = {status: 'ready', output};
+            this.canvasReclaimer.registerRendered({pageIndex: index, canvases: collectOutputCanvases(output)});
             this.onChange(this.pages[index].pageNumber, entry.state);
             return;
         }
@@ -450,6 +462,7 @@ export class PdfReaderScheduler {
             entry.clonedTranslatedCanvas = copied;
         }
         entry.mode = settings.mode;
+        this.canvasReclaimer.registerRendered({pageIndex: index, canvases: collectOutputCanvases(output)});
         this.onChange(this.pages[index].pageNumber, entry.state);
     }
 
@@ -544,7 +557,7 @@ export class PdfReaderScheduler {
             const previous = entry.state.output;
             const canvas = previous.sourceCanvas ?? previous.translatedCanvas;
             const canvasCount = settings.mode === 'bilingual' ? 2 : 1;
-            if (!canvas || budget < canvasCount) continue;
+            if (!canvas || canvas.width <= 0 || canvas.height <= 0 || budget < canvasCount) continue;
             const size = pdfReaderCanvasSize(page.width * settings.scale, page.height * settings.scale, 1, canvasCount, budget);
             if (size.width * size.height < canvas.width * canvas.height * MIN_RASTER_INCREASE ** 2) continue;
             this.start(index, settings, budget, entry, previous);
@@ -576,6 +589,7 @@ export class PdfReaderScheduler {
             entry.state = {status: 'ready', output};
             entry.controller = undefined;
             entry.failedScale = undefined;
+            this.canvasReclaimer.registerRendered({pageIndex: index, canvases: collectOutputCanvases(output)});
             this.onChange(page.pageNumber, entry.state);
         }, error => {
             if (!current()) return;

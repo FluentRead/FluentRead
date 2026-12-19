@@ -336,8 +336,9 @@ describe('PDF reader visible page scheduling and memory bounds', () => {
         evictScheduler.update([4, 0, 1, 2, 3], () => ({...settings('layout', 1, 'bilingual'), refine: true}));
         await settle();
         // 注意：mode 从 source 变 bilingual 无法复用 mock canvas，改用同 mode 'source' 测零预算：
+        const zeroOutputs = heavyPages.map(() => ({...output(), sourceCanvas: {width: 4000, height: 2500} as HTMLCanvasElement}));
         const zeroStates = new Map<number, PdfReaderPageState | undefined>();
-        const zeroScheduler = new PdfReaderScheduler(heavyPages, {render: vi.fn(async p => tinyOutputs[p.pageNumber - 1]), dispose: vi.fn()}, (p, st) => zeroStates.set(p, st));
+        const zeroScheduler = new PdfReaderScheduler(heavyPages, {render: vi.fn(async p => zeroOutputs[p.pageNumber - 1]), dispose: vi.fn()}, (p, st) => zeroStates.set(p, st));
         zeroScheduler.update([0, 1, 2, 3], () => settings('layout', 1, 'source'));
         await settle(); await settle();
         // 全部 refine: true -> 不可淘汰，第 5 页跳过（覆盖 budget < minBudget 分支）

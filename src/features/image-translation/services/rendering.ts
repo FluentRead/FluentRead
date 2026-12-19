@@ -47,12 +47,13 @@ export function getImageTextBackgroundRgb(
     const sumG: number[] = [];
     const sumB: number[] = [];
     const counts: number[] = [];
+    let lastKey = -1, lastIdx = -1;
     const sample = (x: number, y: number) => {
         const offset = (y * imageWidth + x) * 4;
         if (pixels[offset + 3] < 128) return;
         const r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2];
         const key = ((r & 0xf0) << 4) | (g & 0xf0) | (b >>> 4);
-        let idx = binIndex.get(key);
+        let idx = key === lastKey ? lastIdx : binIndex.get(key);
         if (idx === undefined) {
             idx = binKeys.length;
             binIndex.set(key, idx);
@@ -67,6 +68,8 @@ export function getImageTextBackgroundRgb(
             sumB[idx] += b;
             counts[idx]++;
         }
+        lastKey = key;
+        lastIdx = idx;
     };
     const left = Math.max(0, x0 - 4);
     const right = Math.min(imageWidth, x1 + 4);
@@ -170,20 +173,22 @@ export function getImageRgbContrast(foreground:readonly number[],background:read
     return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
 }
 
-/** 校验源字色与底色对比度；饱和彩色 UI 按钮上的高亮浅字允许按大字/控件 2.6:1 保留原白字。 */
+/** 校验源字色与底色对比度；饱和彩色 UI 按钮白字与高饱和彩色强调文字（绿链/橙标等）按控件对比门槛保留原色。 */
 export function isAcceptableImageSourceInk(ink: readonly number[], background: readonly number[]): boolean {
     const inkLuminance = relativeLuminance(ink), bgLuminance = relativeLuminance(background);
     const contrast = (Math.max(inkLuminance, bgLuminance) + 0.05) / (Math.min(inkLuminance, bgLuminance) + 0.05);
     if (contrast >= 4.5) return true;
-    const chroma = Math.max(background[0], background[1], background[2])
+    const bgChroma = Math.max(background[0], background[1], background[2])
         - Math.min(background[0], background[1], background[2]);
-    return inkLuminance >= 0.72 && chroma >= 45 && contrast >= 2.6;
+    if (inkLuminance >= 0.72 && bgChroma >= 45 && contrast >= (bgChroma >= 100 ? 1.55 : 2.6)) return true;
+    const inkChroma = Math.max(ink[0], ink[1], ink[2]) - Math.min(ink[0], ink[1], ink[2]);
+    return inkChroma >= 60 && contrast >= 2.5;
 }
 
 const DARK_TEXT = '#111827', LIGHT_TEXT = '#ffffff';
 const DARK_TEXT_LUMINANCE = relativeLuminance([17, 24, 39]);
 
-/** 选择与背景对比度较高的深色或白色；饱和彩色控件底色满足 2.8:1 时保留浅色字。 */
+/** 选择与背景对比度较高的深色或白色；饱和彩色控件底色（含高亮绿按钮）满足门槛时保留浅色字。 */
 export function getImageTextColor(backgroundColor: string): string {
     const channels = backgroundColor.match(/\d+(?:\.\d+)?/g)?.map(Number);
     const rgb = channels && channels.length >= 3 ? channels : [255, 255, 255];
@@ -191,7 +196,7 @@ export function getImageTextColor(backgroundColor: string): string {
     const darkContrast = (Math.max(luminance, DARK_TEXT_LUMINANCE) + 0.05) / (Math.min(luminance, DARK_TEXT_LUMINANCE) + 0.05);
     const lightContrast = 1.05 / (luminance + 0.05);
     const chroma = Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2]);
-    if (chroma >= 80 && lightContrast >= 2.8) return LIGHT_TEXT;
+    if (chroma >= 80 && lightContrast >= (chroma >= 120 ? 1.65 : 2.8)) return LIGHT_TEXT;
     return darkContrast >= lightContrast ? DARK_TEXT : LIGHT_TEXT;
 }
 
@@ -205,6 +210,7 @@ export interface ImageTextBackground {
 const DARK_TEXT_LIMIT = (DARK_TEXT_LUMINANCE + .05) * 3 - .05;
 const LIGHT_TEXT_LIMIT = 1.05 / 3 - .05;
 const SATURATED_LIGHT_TEXT_LIMIT = 1.05 / 2.8 - .05;
+const VIVID_LIGHT_TEXT_LIMIT = 1.05 / 1.65 - .05;
 const TEXT_COLOR_COLUMNS = 8, TEXT_COLOR_ROWS = 4;
 const TEXT_COLOR_SAMPLES = TEXT_COLOR_COLUMNS * TEXT_COLOR_ROWS;
 
@@ -228,7 +234,8 @@ function sampleImageTextStyle(image: ImageTextBackground, ink: OcrLine['bbox'], 
             const value = getImageRgbLuminanceValues(r, g, b);
             const chroma = Math.max(r, g, b) - Math.min(r, g, b);
             if (value < DARK_TEXT_LIMIT) darkFailures++;
-            if (value > (chroma >= 80 ? SATURATED_LIGHT_TEXT_LIMIT : LIGHT_TEXT_LIMIT)) lightFailures++;
+            const lightLimit = chroma >= 120 ? VIVID_LIGHT_TEXT_LIMIT : chroma >= 80 ? SATURATED_LIGHT_TEXT_LIMIT : LIGHT_TEXT_LIMIT;
+            if (value > lightLimit) lightFailures++;
         }
     }
     // 少量明暗像素不触发换色；横跨不同底色时整行仍使用统一字色。
@@ -277,8 +284,8 @@ function estimateImageInkFontSize({width,height,count}:ImageSourceInkGeometry,me
     const low=width/inkWidth*100,high=width/minimumWidth*100,byHeight=height/inkHeight*100,estimate=(low+high+byHeight*2)/4;
     const ratio=Math.max(low,high,byHeight)/Math.min(low,high,byHeight);
     if(ratio<=1.12&&estimate>=height*.8&&estimate<=height*2.5)return estimate;
-    // 单行非 Arial UI 字体宽比常与参考字体相差 12%~28%；此时采用实测墨高避免跳回 1.2x 膨胀上限。
-    if(count===1&&ratio<=1.28&&byHeight>=height*.8&&byHeight<=height*2.5)return byHeight;
+    // 单行非 Arial UI 字体宽比常与参考字体相差 12%~35%；此时采用实测墨高避免跳回 1.2x 膨胀上限。
+    if(count===1&&ratio<=1.35&&byHeight>=height*.8&&byHeight<=height*2.5)return byHeight;
 }
 /** 已验证源像素的字形尺度；参考字体须同时解释完整原文字的宽度和字高，不能只按空框缩放。 */
 export function getImageSourceInkFontSize(context:CanvasRenderingContext2D,line:ImageTextRegion,inkBoxes:readonly OcrLine['bbox'][]|undefined):number|undefined {
@@ -323,7 +330,11 @@ export function getImageSourceFontLimit(context:CanvasRenderingContext2D,line:Im
 /** 只有同一次字宽/字高核对采用实测尺度时，才把实测位置传给绘字；清字与裁剪仍使用原范围。 */
 export function getImageSourceTextStyle(context:CanvasRenderingContext2D,line:ImageTextRegion,inkBoxes?:readonly OcrLine['bbox'][]):ImageSourceTextStyle {
     if(line.vertical)return {fontSize:Infinity};
-    const b=line.bbox,height=b.y1-b.y0,width=b.x1-b.x0,fallback=(line.fontSize??height)*1.2;
+    const b=line.bbox,height=b.y1-b.y0,width=b.x1-b.x0;
+    const singleSource=!line.sourceBoxes||line.sourceBoxes.length===1;
+    const rawFallback=(line.fontSize??height)*1.2;
+    const fallback=singleSource&&Number.isFinite(width)&&width>0&&height>=width*2.2
+        ?Math.min(rawFallback,width*.85):rawFallback;
     if(line.quarterTurn)return {
         fontSize:width*1.05,
         orientation:{owner:line,sourceText:line.text,radians:-line.quarterTurn*Math.PI/2,
@@ -353,10 +364,11 @@ export interface ImageSiblingFontCandidate {
     bbox: OcrLine['bbox'];
     fontSize: number;
     effectiveFontSize?: number;
+    inkHeight?: number;
     eligible?: boolean;
 }
 
-/** 协调普通网页图中同栏/同行且组内原框高度跨度不超过 1.2x 的兄弟行字号上限，防止传递链漂移并保留标题层级。 */
+/** 协调普通网页图中同栏/同行且高度跨度受控的兄弟行字号上限，支持可选实测墨高与宽双栏表单并保留标题层级。 */
 export function harmonizeImageSiblingFontSizes(items: readonly ImageSiblingFontCandidate[]): number[] {
     const result = items.map(item => item.fontSize);
     const indices: number[] = [];
@@ -368,37 +380,56 @@ export function harmonizeImageSiblingFontSizes(items: readonly ImageSiblingFontC
     }
     if (indices.length < 2 || indices.length > 512) return result;
     const parent = indices.map((_, idx) => idx);
-    const compMinH = indices.map(i => items[i].bbox.y1 - items[i].bbox.y0);
-    const compMaxH = [...compMinH];
+    const boxHeights = indices.map(i => items[i].bbox.y1 - items[i].bbox.y0);
+    const boxCentersX = indices.map(i => (items[i].bbox.x0 + items[i].bbox.x1) / 2);
+    const compMinH = [...boxHeights];
+    const compMaxH = [...boxHeights];
+    const inkHeights = indices.map(i => {
+        const h = items[i].inkHeight;
+        return h !== undefined && Number.isFinite(h) && h > 0 ? h : undefined;
+    });
+    const compHasInk = inkHeights.map(h => h !== undefined);
+    const compMinInk = inkHeights.map(h => h ?? Infinity);
+    const compMaxInk = inkHeights.map(h => h ?? 0);
     const find = (x: number): number => {
         while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
         return x;
     };
     let comparisons = 0;
     for (let a = 0; a < indices.length; a++) {
-        const ba = items[indices[a]].bbox, ha = ba.y1 - ba.y0, cxa = (ba.x0 + ba.x1) / 2;
+        const ba = items[indices[a]].bbox, ha = boxHeights[a], cxa = boxCentersX[a], inkA = inkHeights[a];
         for (let b = a + 1; b < indices.length; b++) {
             if (++comparisons > 65_536) return result;
-            const bb = items[indices[b]].bbox, hb = bb.y1 - bb.y0;
+            const bb = items[indices[b]].bbox, hb = boxHeights[b], inkB = inkHeights[b];
             const minH = Math.min(ha, hb), maxH = Math.max(ha, hb);
-            if (maxH > minH * 1.2) continue;
+            const inkMatch = inkA !== undefined && inkB !== undefined && Math.max(inkA, inkB) <= Math.min(inkA, inkB) * 1.25;
+            if (maxH > minH * 1.35 && !inkMatch) continue;
             const vOverlap = Math.min(ba.y1, bb.y1) - Math.max(ba.y0, bb.y0);
             const vGap = Math.max(ba.y0, bb.y0) - Math.min(ba.y1, bb.y1);
             const hGap = Math.max(ba.x0, bb.x0) - Math.min(ba.x1, bb.x1);
             const alignTol = Math.max(16, minH * 1.5);
-            const sameColumn = vGap >= -minH * 0.25 && vGap <= Math.max(120, minH * 8)
-                && (Math.abs(ba.x0 - bb.x0) <= alignTol || Math.abs(ba.x1 - bb.x1) <= alignTol
-                    || Math.abs(cxa - (bb.x0 + bb.x1) / 2) <= alignTol);
-            const sameRow = vOverlap >= minH * 0.5 && hGap >= -minH * 0.25 && hGap <= Math.max(160, minH * 10);
+            const leftAligned = Math.abs(ba.x0 - bb.x0) <= alignTol;
+            const alignedCol = leftAligned || Math.abs(ba.x1 - bb.x1) <= alignTol || Math.abs(cxa - boxCentersX[b]) <= alignTol;
+            const colLimit = leftAligned ? 1.35 : 1.2;
+            const sameColumn = vGap >= -minH * 0.25 && vGap <= Math.max(120, minH * 8) && alignedCol && (maxH <= minH * colLimit || inkMatch);
+            const rowOverlap = hGap <= Math.max(160, minH * 10) ? minH * 0.5 : minH * 0.6;
+            const sameRow = hGap >= -minH * 0.25 && hGap <= Math.max(480, minH * 28) && vOverlap >= rowOverlap && (maxH <= minH * 1.25 || inkMatch);
             if (sameColumn || sameRow) {
                 const ra = find(a), rb = find(b);
                 if (ra !== rb) {
                     const nextMin = Math.min(compMinH[ra], compMinH[rb]);
                     const nextMax = Math.max(compMaxH[ra], compMaxH[rb]);
-                    if (nextMax <= nextMin * 1.2) {
+                    const nextHasInk = compHasInk[ra] && compHasInk[rb];
+                    const nextMinInk = Math.min(compMinInk[ra], compMinInk[rb]);
+                    const nextMaxInk = Math.max(compMaxInk[ra], compMaxInk[rb]);
+                    const spanOk = nextMax <= nextMin * 1.35 || (nextHasInk && nextMaxInk <= nextMinInk * 1.25);
+                    if (spanOk) {
                         parent[rb] = ra;
                         compMinH[ra] = nextMin;
                         compMaxH[ra] = nextMax;
+                        compHasInk[ra] = nextHasInk;
+                        compMinInk[ra] = nextMinInk;
+                        compMaxInk[ra] = nextMaxInk;
                     }
                 }
             }
@@ -429,6 +460,19 @@ export function harmonizeImageSiblingFontSizes(items: readonly ImageSiblingFontC
         }
     }
     return result;
+}
+
+/** 返回单行译文在指定字号下含真实墨迹、描边和两侧留白所需的最小绘制宽度。 */
+export function getImageSingleLineWidth(context:CanvasRenderingContext2D,text:string,fontSize:number):number|undefined {
+    if(!text.trim()||text.length>256||/[\r\n]/u.test(text)||!Number.isFinite(fontSize)||fontSize<=0)return;
+    context.save();
+    try{
+        context.font=`400 ${fontSize}px ${IMAGE_TEXT_FONT}`;context.textAlign='left';context.textBaseline='alphabetic';context.direction=getImageTextDirection(text);
+        const m=context.measureText(text),inkWidth=m.actualBoundingBoxLeft+m.actualBoundingBoxRight;
+        if(!Number.isFinite(m.width)||!Number.isFinite(inkWidth)||inkWidth<=0)return;
+        const stroke=Math.max(.35,fontSize*.06);
+        return Math.ceil(Math.max(m.width,inkWidth)+stroke+6);
+    }finally{context.restore();}
 }
 
 /** 只有整段可在当前宽度以源字号保持一行时，返回实际墨迹与描边所需的高度。 */
@@ -686,6 +730,17 @@ export function layoutImageTranslationText(
             : {...layout, lineHeight: nextLineHeight};
     };
 
+    // 2~4 字无空格短单位/标签（如“(毫米)”“毫米”）轻微缩字可保持单行时，避免难看的两行折断。
+    const preferSingleLineShortToken = (layout: ImageTranslationTextLayout): ImageTranslationTextLayout => {
+        if (paragraphs.length !== 1 || layout.lines.length < 2 || constraints?.accept || /\s/u.test(normalized)) return layout;
+        const charCount = Array.from(normalized).length;
+        if (charCount < 2 || charCount > 4) return layout;
+        const targetSize = Math.min(layout.fontSize, layout.fontSize * (width / textWidth(normalized, layout.fontSize)) * 0.99);
+        if (!(targetSize >= Math.max(7, layout.fontSize * 0.65))) return layout;
+        const single = wrap(targetSize);
+        return single.lines.length === 1 && fits(single) ? single : layout;
+    };
+
     // 有真实墨迹时，外侧不需要额外占一个完整 CSS 行高；行距只用于多行之间。
     const probeLineBudget = (size: number) => (!measureInk && !constraints?.accept && size > 0
         ? Math.floor((height + 1e-6) / (size * lineSpacing))
@@ -693,7 +748,7 @@ export function layoutImageTranslationText(
     let high = Math.min(measureInk?Math.min(Number.MAX_VALUE,height*2):height/lineSpacing, maxFontSize);
     let largest = wrap(high, width, tokens, probeLineBudget(high));
     if(measureInk&&!largest.ink){high=Math.min(height/lineSpacing,maxFontSize);largest=wrap(high);}
-    if (fits(largest)) return expandLeading(balance(largest));
+    if (fits(largest)) return expandLeading(balance(preferSingleLineShortToken(largest)));
     // 根据完整段落在 1px 字号的宽度推导可容纳下限；极长译文可缩小但始终保留全部文字。
     // 行数来自完整译文，不展开成函数参数，也不为取最大值另建宽度数组。
     let paragraphWidth = 1;
@@ -710,7 +765,7 @@ export function layoutImageTranslationText(
             high = candidate.fontSize;
         }
     }
-    return expandLeading(balance(best ?? wrap(low)));
+    return expandLeading(balance(preferSingleLineShortToken(best ?? wrap(low))));
 }
 
 /** 在原区域内绘制完整译文；使用真实字号适配而非 Canvas maxWidth 横向压扁，东亚竖排框启用竖排两遍绘制。 */
@@ -751,7 +806,8 @@ export function canDrawTranslatedImageText(budget:ImageTextMeasureBudget,...args
 function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMeasureBudget):boolean {
     const [context,text,left,top,width,height,backgroundColor,maxFontSize=Infinity,textAlign='center',
         prepared,foregroundColor,outlineColor,sourceInkBounds,orientation,background,preferredLineHeight,vertical]=args;
-    if(!preflight&&!prepared&&!orientation&&maxFontSize>0&&shouldRenderVerticalCjk(text,width,height,vertical)){
+    const autoVertical=!vertical&&width>0&&width<=64&&height>=width*2.2;
+    if(!preflight&&!prepared&&!orientation&&maxFontSize>0&&shouldRenderVerticalCjk(text,width,height,vertical||autoVertical)){
         const padX=Math.min(2,width*0.04),padY=Math.min(2,height*0.03);
         const verticalLayout=layoutVerticalCjkText(text,width-padX*2,height-padY*2,maxFontSize);
         const fill=foregroundColor??getImageTextColor(backgroundColor),stroke=outlineColor??backgroundColor;
@@ -774,22 +830,22 @@ function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMea
         // 离屏文档通常是LTR，不能把这个默认方向施加到阿拉伯文、希伯来文及其数字/标点。
         context.direction = getImageTextDirection(text);
         let measuredFont = 0;
-        const metrics = new Map<string, TextMetrics>();
+        // 有界跨字号测宽缓存，避免二分搜索、平衡、旋转平面与终绘回访同一字号时重复调用 measureText。
+        const measureCache = new Map<string, TextMetrics>();
         context.textAlign = 'left';
         context.textBaseline = 'alphabetic';
         const measure = (line: string, fontSize: number) => {
+            const key = `${fontSize}\0${line}`;
+            let result = measureCache.get(key);
+            if (result) return result;
             if (fontSize !== measuredFont) {
                 context.font = `400 ${fontSize}px ${IMAGE_TEXT_FONT}`;
                 measuredFont = fontSize;
-                metrics.clear();
             }
-            let result = metrics.get(line);
-            if (!result) {
-                charge(line);
-                result = context.measureText(line);
-                if (metrics.size >= 512) metrics.clear();
-                metrics.set(line, result);
-            }
+            charge(line);
+            result = context.measureText(line);
+            if (measureCache.size >= 512) measureCache.clear();
+            measureCache.set(key, result);
             return result;
         };
         const bleed = (size: number) => Math.max(0.35, size * 0.06) / 2;
@@ -873,6 +929,24 @@ function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMea
             return true;
         };
         const flushStaged = () => {
+            // 多行局部采样时若 >=75% 行一致，将贴近边框的少数异色行统一为主字色并加细对比描边，避免末字突兀翻黑。
+            if (sample && stagedDraws.length >= 3) {
+                let darkCount = 0;
+                for (const item of stagedDraws) if (item.fill === DARK_TEXT) darkCount++;
+                const lightCount = stagedDraws.length - darkCount;
+                const majority = stagedDraws.length * 0.75;
+                const consensus = darkCount >= majority && lightCount > 0 ? DARK_TEXT
+                    : lightCount >= majority && darkCount > 0 ? LIGHT_TEXT : undefined;
+                if (consensus) {
+                    const contrastStroke = consensus === DARK_TEXT ? LIGHT_TEXT : DARK_TEXT;
+                    for (const item of stagedDraws) {
+                        if (item.fill !== consensus) {
+                            item.fill = consensus;
+                            item.stroke = contrastStroke;
+                        }
+                    }
+                }
+            }
             // 两遍绘制（先全描边、再全填充），避免多行译文后行描边裁切前行下伸笔画。
             for (const item of stagedDraws) {
                 context.strokeStyle = item.stroke;

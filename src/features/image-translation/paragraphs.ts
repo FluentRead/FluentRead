@@ -22,14 +22,16 @@ export interface ImageTextRegion extends OcrLine {
     fontSize?: number;
     textAlign?: 'left' | 'center' | 'right';
 }
-/** 当前源行的私有像素布局证据，只能豁免行距；不能更改方向、字号、对齐、列表、遮挡或擦除框。 */
+/** 当前源行的私有像素布局证据，可豁免大行距或在像素屏障存在时否决近距合段；不能更改方向、字号、对齐、列表或擦除框。 */
 export interface ImageParagraphContinuations {
     successor(previous:ImageTextRegion):ImageTextRegion|undefined;
     permits(previous:ImageTextRegion,next:ImageTextRegion,members:readonly ImageTextRegion[],bounds:OcrLine['bbox']):boolean;
+    forbids?(previous:ImageTextRegion,next:ImageTextRegion):boolean;
 }
 const height = (line: ImageTextRegion) => line.fontSize ?? line.bbox.y1 - line.bbox.y0;
 const listStart = /^(?:[•●▪‣]|\d+[.)、]\s*|[-–—]\s|[A-Za-z][.)]\s)/u;
 const socialHandle = /^@[A-Za-z0-9_.-]{2,}$/u;
+const keyValueLine = /^[^:：]{1,40}[:：]\s*\S/u;
 function union(a: OcrLine['bbox'], b: OcrLine['bbox']): OcrLine['bbox'] {
     return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
 }
@@ -228,8 +230,18 @@ function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTe
             ? [rightPrev, rightNext] as const : undefined;
         const leftPair = leftPrev && leftNext && leftPrev !== leftNext && alignedColumn(leftPrev, leftNext)
             ? [leftPrev, leftNext] as const : undefined;
-        if (!rightPair && !leftPair) return false;
         const isolated = (region: ImageTextRegion) => Boolean(region.sourceBoxes && !physical.has(region));
+        if (keyValueLine.test(previous.text.trim()) && keyValueLine.test(next.text.trim())) return true;
+        if (!rightPair && !leftPair) {
+            if (rightPrev && /[:：]$/u.test(previous.text.trim()) && /^\d/u.test(rightPrev.text.trim())) return true;
+            if (rightPrev && isolated(rightPrev)) {
+                const span = rightPrev.bbox.x0 - previous.bbox.x0;
+                const wraps = (previous.bbox.x1 - previous.bbox.x0) >= span * 0.55
+                    || previous.bbox.x1 + firstWordWidth(next) + small * 1.5 > rightPrev.bbox.x0;
+                if (!wraps) return true;
+            }
+            return false;
+        }
         for (const [peerPrev, peerNext] of [rightPair, leftPair].filter((pair): pair is readonly [ImageTextRegion, ImageTextRegion] => Boolean(pair))) {
             if (isolated(peerPrev) || isolated(peerNext)) return true;
         }
@@ -302,8 +314,9 @@ function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTe
                     : lines.some(other => other !== next && !memberSet!.has(other)
                     && other.bbox.x0 < mergedBox.x1 && other.bbox.x1 > mergedBox.x0
                     && other.bbox.y0 < mergedBox.y1 && other.bbox.y1 > mergedBox.y0);
-                if (obstructed || (allowTabularVeto && !candidateBox
-                    && isTabularFormRow(previous, prevIdx, next, cursor, Math.min(state.minHeight, height(next))))) {
+                if (obstructed || (!candidateBox && continuations?.forbids?.(previous, next))
+                    || (allowTabularVeto && !candidateBox
+                        && isTabularFormRow(previous, prevIdx, next, cursor, Math.min(state.minHeight, height(next))))) {
                     obstructionIndex?.setIncluded(next, true);
                     continue;
                 }

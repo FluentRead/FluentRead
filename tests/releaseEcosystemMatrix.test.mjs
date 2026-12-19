@@ -249,17 +249,23 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
 test('checkEcosystemMatrix supports --require-zotero-updates strict mode', async t => {
     const root = await createMatrixFixture(t);
     const zoteroManifest = JSON.parse(await readFile(path.join(root, 'integrations/zotero/manifest.json'), 'utf8'));
-    await writeFile(path.join(root, 'integrations/zotero/updates.json'), JSON.stringify({
+    const zoteroId = zoteroManifest.applications.zotero.id;
+    const zoteroUpdatesPath = path.join(root, 'integrations/zotero/updates.json');
+    const existingUpdates = JSON.parse(await readFile(zoteroUpdatesPath, 'utf8'));
+    const filteredUpdates = (existingUpdates?.addons?.[zoteroId]?.updates ?? []).filter(
+        entry => entry?.version !== zoteroManifest.version,
+    );
+    await writeFile(zoteroUpdatesPath, JSON.stringify({
         addons: {
-            [zoteroManifest.applications.zotero.id]: {
-                updates: [],
+            [zoteroId]: {
+                updates: filteredUpdates,
             },
         },
     }, null, 2));
     await assert.rejects(checkEcosystemMatrix({root, requireZoteroUpdates: true}), /missing entry for current manifest version/u);
-    await writeFile(path.join(root, 'integrations/zotero/updates.json'), JSON.stringify({
+    await writeFile(zoteroUpdatesPath, JSON.stringify({
         addons: {
-            [zoteroManifest.applications.zotero.id]: {
+            [zoteroId]: {
                 updates: [{
                     version: zoteroManifest.version,
                     update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',

@@ -312,11 +312,24 @@ describe('字典/身份/形状与生命周期的完整回退',()=>{
         const {controller,boxes}=start();borrowed(controller);borrowed(controller);expect(finish(controller,boxes).result[0].text).toBe('AB12CD');
     });
     it.each([
-        {readIndices:[]},{readIndices:[1]},{readIndices:[.5]},{resizedWidths:[]},{resizedWidths:[7]},
+        {readIndices:[]},{readIndices:[0,1]},{readIndices:[1]},{readIndices:[.5]},{resizedWidths:[]},{resizedWidths:[7]},
         {resizedWidths:[121]},{paddedWidth:121},{paddedWidth:NaN},{height:47},
     ])('不完整receipt整run原文 %#',patch=>{
         const {controller,boxes}=start();borrowed(controller);const input={};controller.bindInput(input,{readIndices:[0],resizedWidths:[120],paddedWidth:120,height:48,...patch} as MangaWhitespaceReceipt);controller.observeOutput(input,output());
         const original=[{text:'AB12CD',box:boxes[0]}];expect(controller.applyToSdkResults(original)).toBe(original);
+    });
+    it('宽度比拆分产生的可变小批次（小于batchSize）仍完整绑定并恢复空格',()=>{
+        const boxes=[box(),box()];
+        const {controller}=start({boxes,batchSize:16});
+        borrowed(controller,0,image(120),120);
+        borrowed(controller,1,image(120),120);
+        const input0={},input1={};
+        controller.bindInput(input0,{readIndices:[0],resizedWidths:[120],paddedWidth:128,height:48});
+        controller.observeOutput(input0,output());
+        controller.bindInput(input1,{readIndices:[1],resizedWidths:[120],paddedWidth:128,height:48});
+        controller.observeOutput(input1,output());
+        const results=controller.applyToSdkResults([{text:'AB12CD',box:boxes[0]},{text:'AB12CD',box:boxes[1]}]);
+        expect(results.map(item=>item.text)).toEqual(['AB12 CD','AB12 CD']);
     });
     it('原stable排序/重复receipt/重叠native和未知input均不猜关联',()=>{
         for(const mode of ['order','repeat','pending','input','null'] as const){
@@ -495,6 +508,23 @@ describe('共享页累计工作量不因run结束退款',()=>{
         const input={};controller.bindInput(input,{readIndices:[0],resizedWidths:[width],paddedWidth:width,height:48});
         controller.observeOutput(input,{dims:[1,17_000,C],get data(){throw new Error('must not read over budget');}});
         expect(controller.applyToSdkResults([{text:'a b cd 12 ef ab',box:boxes[0]}])[0].text).toBe('a b cd 12 ef ab');
+        controller.endRun();controller.endPage();
+    });
+
+    it('支持 64px 桶对齐 paddedWidth 并按真实裁图宽精确映射空列，同时仍拒绝非桶宽错配',()=>{
+        // 裁图真实宽 120px，WebGPU 批张量向上对齐到 128px（T=32 => 每帧 4px）；间隙位于 [53, 74]，对应 t=15 (x=62px)
+        const {controller,boxes}=start({boxes:[{width:120,height:48}]});
+        borrowed(controller,0);
+        const T=32,data=new Float32Array(T*C);
+        for(let t=0;t<T;t++)data[t*C]=.9;
+        for(const [i,char]of Array.from('AB12CD').entries()){
+            const t=[3,6,9,12,19,22][i],base=t*C;data[base]=.01;data[base+char.charCodeAt(0)]=.99;
+        }
+        data[15*C+C-1]=.4;
+        const input={};
+        controller.bindInput(input,{readIndices:[0],resizedWidths:[120],paddedWidth:128,height:48});
+        controller.observeOutput(input,{dims:[1,T,C],data});
+        expect(controller.applyToSdkResults([{text:'AB12CD',box:boxes[0]}])[0].text).toBe('AB12 CD');
         controller.endRun();controller.endPage();
     });
 });

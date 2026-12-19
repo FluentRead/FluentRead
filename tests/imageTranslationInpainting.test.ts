@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createHash} from 'node:crypto';
-import {consumeInpaintExtraDirtyRects,getInpaintDirtyRects,imageMaskBoxes,inpaintTextRegions,planImageGradientRepair} from '@/src/features/image-translation/services/inpainting';
+import {consumeInpaintExtraDirtyRects,getInpaintDirtyRects,imageMaskBoxIntersects,imageMaskBoxes,inpaintTextRegions,planImageGradientRepair} from '@/src/features/image-translation/services/inpainting';
 import {IMAGE_DIRECTIONAL_REPAIR_BUDGET,repairDirectionalImageBackground} from '@/src/features/image-translation/services/directionalTextRepair';
 import {ImageAlphaProtectionUnavailableError,type MangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
 import {rotatedSpineFixture} from './helpers/rotatedSpineFixture';
@@ -695,7 +695,13 @@ describe('图片文字背景修复', () => {
         tbAlpha[(30 * 80 + 19) * 4 + 3] = 128;
         expect(inpaintTextRegions(tbAlpha, 80, 60, [line(20, 22, 60, 38)]).length).toBe(80 * 60 * 4);
 
-        // 5. getInpaintDirtyRects 与退化夹紧边界
+        // 5. getInpaintDirtyRects、imageMaskBoxIntersects 与退化夹紧边界
+        expect(imageMaskBoxIntersects({x0: 10, y0: 10, x1: 20, y1: 20}, 60, 40, {x0: 15, y0: 15, x1: 25, y1: 25})).toBe(true);
+        expect(imageMaskBoxIntersects({x0: NaN, y0: 10, x1: 20, y1: 20}, 60, 40, {x0: 15, y0: 15, x1: 25, y1: 25})).toBe(false);
+        expect(imageMaskBoxIntersects({x0: 10, y0: 10, x1: 20, y1: 20}, 60, 40, {x0: 0, y0: 10, x1: 5, y1: 20})).toBe(false);
+        expect(imageMaskBoxIntersects({x0: 10, y0: 10, x1: 20, y1: 20}, 60, 40, {x0: 30, y0: 10, x1: 40, y1: 20})).toBe(false);
+        expect(imageMaskBoxIntersects({x0: 10, y0: 10, x1: 20, y1: 20}, 60, 40, {x0: 10, y0: 0, x1: 20, y1: 5})).toBe(false);
+        expect(imageMaskBoxIntersects({x0: 10, y0: 10, x1: 20, y1: 20}, 60, 40, {x0: 10, y0: 30, x1: 20, y1: 35})).toBe(false);
         expect(getInpaintDirtyRects([], 60, 40)).toEqual([]);
         expect(getInpaintDirtyRects([line(10, 10, 20, 20)], 0, 40)).toEqual([]);
         expect(getInpaintDirtyRects([line(NaN, 10, 20, 20)], 60, 40)).toEqual([]);
@@ -922,5 +928,138 @@ describe('图片文字背景修复', () => {
         const nfOut = inpaintTextRegions(nearFlatDirty, 60, 40, [line(15, 14, 45, 24)]);
         expect(consumeInpaintExtraDirtyRects(nfOut).length).toBeGreaterThan(0);
         expect(consumeInpaintExtraDirtyRects(nfOut)).toEqual([]);
+    });
+
+    it('外连轮廓保护覆盖 L 形双框、紧贴红框白字、深侵入双色分割拒绝、满额截断、高方差四边框退让与抗锯齿灰晕拦截', () => {
+        // 1. L 形双框簇紧贴顶底红色高亮边框，同时白字贴近红框（触发 !adj、ri<0、颜色区间分离与外连轮廓保护填色）
+        const w = 100, h = 70;
+        const lShape = solidPixels(w, h, [54, 54, 54, 255]);
+        // 红色标注框（顶边 y=15, 底边 y=52, 左右边 x=16 / x=82），故意让红框 1px 渗入上框顶缘
+        for (let x = 16; x <= 82; x++) {
+            lShape.set([235, 95, 95, 255], (15 * w + x) * 4);
+            lShape.set([235, 95, 95, 255], (16 * w + x) * 4);
+            lShape.set([235, 95, 95, 255], (52 * w + x) * 4);
+        }
+        for (let y = 15; y <= 52; y++) {
+            lShape.set([235, 95, 95, 255], (y * w + 16) * 4);
+            lShape.set([235, 95, 95, 255], (y * w + 82) * 4);
+        }
+        // 紧贴红框内沿 y=17 的白色正文墨迹（不应随红框轮廓被误保护，应被擦回深灰底色）
+        for (let x = 24; x < 54; x += 4) {
+            lShape.set([245, 245, 245, 255], (17 * w + x) * 4);
+            lShape.set([245, 245, 245, 255], (18 * w + x) * 4);
+        }
+        for (let y = 30; y < 40; y++) for (let x = 24; x < 44; x += 4) lShape.set([245, 245, 245, 255], (y * w + x) * 4);
+        // L 形双框：上宽框 [18..78, 16..30] + 左下窄框 [18..50, 29..46]（右下角为 mask===0 非邻接区）
+        const lTop = line(18, 16, 78, 30);
+        const lBot = line(18, 29, 50, 46);
+        const lOut = inpaintTextRegions(lShape, w, h, [lTop, lBot], false, undefined, new Map([
+            [lTop, {x0: 18, y0: 16, x1: 78, y1: 30}],
+            [lBot, {x0: 18, y0: 29, x1: 50, y1: 46}],
+        ]));
+        // 红框完整保留
+        expect(Array.from(lOut.slice((16 * w + 35) * 4, (16 * w + 35) * 4 + 4))).toEqual([235, 95, 95, 255]);
+        // 紧贴红框的白字被干净擦回 [54,54,54]
+        expect(lOut[(17 * w + 28) * 4]).toBe(54);
+        expect(lOut[(17 * w + 28) * 4 + 1]).toBe(54);
+
+        // 2. 过厚外连色块超限（toUnmask 触发 maxUnmask 上限，含后续种子首步触发返回 false）安全退让
+        const thick = solidPixels(80, 50, [255, 255, 255, 255]);
+        for (let y = 10; y < 38; y++) for (let x = 8; x < 34; x++) thick.set([100, 140, 220, 255], (y * 80 + x) * 4);
+        for (let y = 18; y < 30; y++) for (let x = 40; x < 62; x += 4) thick.set([30, 30, 30, 255], (y * 80 + x) * 4);
+        const thickRegion = line(16, 14, 66, 34);
+        expect(inpaintTextRegions(thick, 80, 50, [thickRegion], false, undefined, new Map([[thickRegion, {x0: 16, y0: 14, x1: 66, y1: 34}]])).length).toBe(80 * 50 * 4);
+
+        // 3. 四边外周全为实心边框但内部存在轻微棋盘抖动（varMax=20 > 16 且 <= 25，命中 ringBgCount<0.15 && varMax>16 退让）
+        const noisyBox = solidPixels(80, 50, [240, 240, 240, 255]);
+        for (let y = 12; y < 34; y++) for (let x = 14; x < 60; x++) {
+            const v = (x + y) % 2 === 0 ? 235 : 244; // var = 20.25 (> 16, <= 25)
+            noisyBox.set([v, v, v, 255], (y * 80 + x) * 4);
+        }
+        for (let x = 13; x <= 60; x++) {
+            noisyBox.set([100, 100, 100, 255], (11 * 80 + x) * 4);
+            noisyBox.set([100, 100, 100, 255], (34 * 80 + x) * 4);
+        }
+        for (let y = 11; y <= 34; y++) {
+            noisyBox.set([100, 100, 100, 255], (y * 80 + 13) * 4);
+            noisyBox.set([100, 100, 100, 255], (y * 80 + 60) * 4);
+        }
+        for (let y = 18; y < 28; y++) for (let x = 22; x < 50; x += 4) noisyBox.set([20, 20, 20, 255], (y * 80 + x) * 4);
+        noisyBox.set([105, 100, 100, 255], (11 * 80 + 13) * 4);
+        const noisyBoxRegion = line(14, 12, 60, 34);
+        const noisyBoxOut = inpaintTextRegions(noisyBox, 80, 50, [noisyBoxRegion], false, undefined, new Map([[noisyBoxRegion, {x0: 14, y0: 12, x1: 60, y1: 34}]]));
+        expect(noisyBoxOut[(11 * 80 + 30) * 4]).toBe(100);
+
+        // 3b. 四边外周全为实心边框但内部内点占比仅 ~42%（介于 0.35 与 0.5 之间），命中 ringBgCount<0.15 && inliers<0.5 退让
+        const denseBordered = solidPixels(80, 50, [240, 240, 240, 255]);
+        for (let x = 13; x <= 60; x++) {
+            denseBordered.set([100, 100, 100, 255], (11 * 80 + x) * 4);
+            denseBordered.set([100, 100, 100, 255], (34 * 80 + x) * 4);
+        }
+        for (let y = 11; y <= 34; y++) {
+            denseBordered.set([100, 100, 100, 255], (y * 80 + 13) * 4);
+            denseBordered.set([100, 100, 100, 255], (y * 80 + 60) * 4);
+        }
+        for (let y = 14; y < 32; y++) for (let x = 16; x < 48; x++) denseBordered.set([20, 20, 20, 255], (y * 80 + x) * 4); // 576/1012 墨迹 -> 43% 内点
+        denseBordered.set([105, 100, 100, 255], (11 * 80 + 13) * 4);
+        const denseBorderedRegion = line(14, 12, 60, 34);
+        expect(inpaintTextRegions(denseBordered, 80, 50, [denseBorderedRegion], false, undefined, new Map([[denseBorderedRegion, {x0: 14, y0: 12, x1: 60, y1: 34}]])).length).toBe(80 * 50 * 4);
+
+        // 3c. 四边外周全为实心边框但内周匹配率低（避开 boundedControlFill），且内部低方差 >50% 内点命中外连轮廓直填
+        const tightRingFill = solidPixels(80, 50, [240, 240, 240, 255]);
+        for (let x = 13; x <= 60; x++) {
+            tightRingFill.set([100, 100, 100, 255], (11 * 80 + x) * 4);
+            tightRingFill.set([100, 100, 100, 255], (34 * 80 + x) * 4);
+            tightRingFill.set([100, 100, 100, 255], (12 * 80 + x) * 4); // 渗入上沿 1px，使 innerMatches<0.25 跳过 boundedControlFill
+        }
+        for (let y = 11; y <= 34; y++) {
+            tightRingFill.set([100, 100, 100, 255], (y * 80 + 13) * 4);
+            tightRingFill.set([100, 100, 100, 255], (y * 80 + 60) * 4);
+        }
+        for (let y = 18; y < 28; y++) for (let x = 22; x < 50; x += 4) tightRingFill.set([20, 20, 20, 255], (y * 80 + x) * 4);
+        tightRingFill.set([105, 100, 100, 255], (14 * 80 + 13) * 4);
+        const tightRingRegion = line(14, 12, 60, 34);
+        const tightRingOut = inpaintTextRegions(tightRingFill, 80, 50, [tightRingRegion], false, undefined, new Map([[tightRingRegion, {x0: 14, y0: 12, x1: 60, y1: 34}]]));
+        expect(tightRingOut[(12 * 80 + 30) * 4]).toBe(100);
+        expect(tightRingOut[(22 * 80 + 30) * 4]).toBe(240);
+
+        // 4. 外周 >=80% 为纯底色、仅一侧出现未渗入蒙版的外部短延伸线条（toUnmask.length === 0 && ringBgCount >= 0.8 交回 nearFlat）
+        const deferImg = solidPixels(90, 50, [252, 252, 252, 255]);
+        for (let y = 0; y < 50; y++) for (let x = 0; x < 90; x++) {
+            const j = (x + y) % 2;
+            deferImg.set([252 - j, 252, 252 - j, 255], (y * 90 + x) * 4);
+        }
+        // 在顶边外侧 y=11 放一条 8px 外部连续线段（仅占外周 <10%，且不进入蒙版 y>=12）
+        for (let x = 20; x < 28; x++) deferImg.set([80, 80, 80, 255], (11 * 90 + x) * 4);
+        for (let y = 16; y < 26; y++) for (let x = 20; x < 68; x += 4) deferImg.set([25, 25, 25, 255], (y * 90 + x) * 4);
+        const deferRegion = line(14, 12, 74, 30);
+        const deferOut = inpaintTextRegions(deferImg, 90, 50, [deferRegion], false, undefined, new Map([[deferRegion, {x0: 14, y0: 12, x1: 74, y1: 30}]]));
+        expect(deferOut[(20 * 90 + 40) * 4]).toBeGreaterThanOrEqual(248);
+
+        // 5. BFS 共识边缘清洗拦截抗锯齿浅灰边（L1=30 介于 24..44），防止灰晕向内扩散
+        const aaBfsW = 80, aaBfsH = 60;
+        const aaBfs = solidPixels(aaBfsW, aaBfsH, [240, 240, 240, 255]);
+        for (let y = 12; y < 44; y++) for (let x = 20; x < 44; x++) {
+            const v = (x + y) % 2 === 0 ? 234 : 246;
+            aaBfs.set([v, v, v, 255], (y * aaBfsW + x) * 4);
+        }
+        for (let x = 20; x < 44; x++) aaBfs.set([230, 230, 230, 255], (11 * aaBfsW + x) * 4); // L1=30
+        for (let y = 18; y < 38; y++) for (let x = 25; x < 39; x += 3) aaBfs.set([20, 20, 20, 255], (y * aaBfsW + x) * 4);
+        const aaRegion = line(20, 12, 44, 44);
+        const aaOut = inpaintTextRegions(aaBfs, aaBfsW, aaBfsH, [aaRegion], false, undefined, new Map([[aaRegion, {x0: 20, y0: 12, x1: 44, y1: 44}]]));
+        expect(aaOut[(12 * aaBfsW + 30) * 4]).toBeGreaterThanOrEqual(238);
+
+        // 6. 竖向长框内部含透明点及纵向棋盘低连贯退让（覆盖 sampleInteriorBackground 竖向采样早退分支）
+        const vAlpha = solidPixels(60, 100, [240, 240, 240, 255]);
+        vAlpha[(50 * 60 + 25) * 4 + 3] = 200;
+        expect(inpaintTextRegions(vAlpha, 60, 100, [line(15, 10, 35, 80)]).length).toBe(60 * 100 * 4);
+        const vChecker = solidPixels(60, 100, [240, 240, 240, 255]);
+        for (let y = 10; y < 80; y++) {
+            for (let x = 15; x < 35; x++) {
+                const c = y % 2 === 0 ? [240, 240, 240, 255] : [30, 30, 30, 255];
+                vChecker.set(c, (y * 60 + x) * 4);
+            }
+        }
+        expect(inpaintTextRegions(vChecker, 60, 100, [line(15, 10, 35, 80)]).length).toBe(60 * 100 * 4);
     });
 });

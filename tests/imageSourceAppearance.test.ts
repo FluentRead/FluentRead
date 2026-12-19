@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-import {observeImageSourceAppearances,expandImageTextBounds} from '@/src/features/image-translation/services/sourceAppearance';
+import {observeImageSourceAppearances,expandImageTextBounds,expandImageTextBoundsRight} from '@/src/features/image-translation/services/sourceAppearance';
 import {observeImageMattePalette,planImageMatteCandidate} from '@/src/features/image-translation/services/imageMatteRepair';
 import type {ImageTextRegion} from '@/src/features/image-translation/paragraphs';
 
@@ -181,6 +181,157 @@ describe('只读取原图的文字色与背景证据',()=>{
         const multiNoisy={...line(box(20,20,140,80)),sourceBoxes:[box(24,24,70,40),box(24,54,70,70)]};
         expect(observeImageSourceAppearances(pillImg,160,100,[multiNoisy]).size).toBe(0);
     });
+
+    it('无损 PNG 开启 includeNearFlatMetrics 时提取真实墨迹框与彩色强调字色，并支持 4px 下拉边框搜索与透明拒绝',()=>{
+        // 1. 无损 PNG 暗灰网格上的黄色标注（ringNoise === 0 且含 1px 浅灰网格线，8px 静区失效后走近纯色路径）
+        const grid=rgba(180,100,[72,72,72,255]);
+        for(let x=0;x<180;x+=24)paint(grid,180,box(x,0,x+1,100),[115,115,115,255]);
+        paint(grid,180,box(34,36,120,48),[240,185,40,255]);
+        const yellowRegion=line(box(30,32,126,52));
+        const yellowApp=observeImageSourceAppearances(grid,180,100,[yellowRegion],r=>r.bbox,{includeNearFlatMetrics:true}).get(yellowRegion);
+        expect(yellowApp?.foreground).toBe('rgb(240,185,40)');
+        expect(yellowApp?.inkBoxes?.[0]).toEqual(box(34,36,120,48));
+
+        // 2. 无损白底绿链 #00AE42 与橙色高亮标签保留原彩色前景
+        const accent=rgba(180,100,[255,255,255,255]);
+        paint(accent,180,box(34,36,120,46),[0,174,66,255]);
+        const greenLink=line(box(30,32,126,50));
+        expect(observeImageSourceAppearances(accent,180,100,[greenLink],r=>r.bbox,{includeNearFlatMetrics:true}).get(greenLink)?.foreground).toBe('rgb(0,174,66)');
+
+        // 3. 带 4px 垂直留白的 1px 灰边框下拉框（sy0-4 处为边框）：compact 路径扩展 4px 边框搜索成功提取 inkBoxes
+        const dropdown=rgba(180,100,[245,245,245,255]);
+        paint(dropdown,180,box(20,26,160,64),[255,255,255,255]);
+        paint(dropdown,180,box(20,26,160,27),[190,190,190,255]);
+        paint(dropdown,180,box(20,63,160,64),[190,190,190,255]);
+        // 在 2px 外环制造半段杂色迫使 ringOk=false 进入 observeCompactNearFlatBg，sy0=30 -> 顶部边框在 sy0-4=26
+        paint(dropdown,180,box(28,28,88,29),[210,210,210,255]);
+        paint(dropdown,180,box(28,53,88,54),[210,210,210,255]);
+        paint(dropdown,180,box(36,36,76,48),[42,42,42,255]);
+        const autoRegion=line(box(30,30,126,52));
+        const autoApp=observeImageSourceAppearances(dropdown,180,100,[autoRegion],r=>r.bbox,{includeNearFlatMetrics:true}).get(autoRegion);
+        expect(autoApp?.foreground).toBe('rgb(42,42,42)');
+        expect(autoApp?.inkBoxes?.[0]).toEqual(box(36,36,76,48));
+
+        // 4. observeCompactNearFlatBg 内部透明像素拒绝 + 靠近上下图边（sy0=2 / sy1=height-2）越界边框检查安全返回
+        const innerAlpha=dropdown.slice();
+        innerAlpha[(40*180+50)*4+3]=128;
+        expect(observeImageSourceAppearances(innerAlpha,180,100,[autoRegion],r=>r.bbox,{includeNearFlatMetrics:true}).size).toBe(0);
+
+        const edgeImg=rgba(160,20,[255,255,255,255]);
+        // 在 1px 静区与 2px 环顶底写入色差 25（>14 触发 ringOk=false，L1=25 < 45 不构成边框，且同底环占比 < 40%）
+        paint(edgeImg,160,box(28,0,108,2),[230,255,255,255]);
+        paint(edgeImg,160,box(28,18,108,20),[230,255,255,255]);
+        paint(edgeImg,160,box(40,6,80,14),[40,40,40,255]);
+        const edgeRegion=line(box(30,2,126,18));
+        expect(observeImageSourceAppearances(edgeImg,160,20,[edgeRegion],r=>r.bbox,{includeNearFlatMetrics:true}).size).toBe(0);
+
+        // 5. 网格线恰好覆盖整条上外环与左侧翼（compact 侧翼失效、ringOk=false）时由框内低方差主底色 + >=40% 环支持恢复 05 黄色标注
+        const gridLineHit=rgba(200,80,[66,69,69,255]);
+        // 整条 y=28 与 x=29 恰为浅灰网格线，同时打穿 ringOk 与 compact 侧翼
+        paint(gridLineHit,200,box(0,28,200,29),[135,139,136,255]);
+        paint(gridLineHit,200,box(29,0,30,80),[135,139,136,255]);
+        paint(gridLineHit,200,box(40,34,120,44),[242,196,70,255]);
+        const gridYellow=line(box(30,30,150,48));
+        expect(observeImageSourceAppearances(gridLineHit,200,80,[gridYellow],r=>r.bbox,{includeNearFlatMetrics:true}).get(gridYellow)).toMatchObject({
+            foreground:'rgb(242,196,70)',
+            background:[66,69,69,255],
+        });
+        // 低内点占比（<50%）、高方差内底（>25）与框内透明在网格内底回退中被安全拒绝
+        const busyGrid=gridLineHit.slice();
+        for(let y=30;y<48;y++)for(let x=30;x<150;x++)if((x+y)%2===0)busyGrid.set([(x*37)%255,(y*53)%255,10,255],(y*200+x)*4);
+        expect(observeImageSourceAppearances(busyGrid,200,80,[gridYellow],r=>r.bbox,{includeNearFlatMetrics:true}).size).toBe(0);
+        const noisyGrid=gridLineHit.slice();
+        for(let y=30;y<48;y++)for(let x=30;x<150;x++){
+            const v=(x+y)%2===0?60:72;
+            noisyGrid.set([v,v+3,v+3,255],(y*200+x)*4);
+        }
+        paint(noisyGrid,200,box(40,34,60,44),[242,196,70,255]);
+        expect(observeImageSourceAppearances(noisyGrid,200,80,[gridYellow],r=>r.bbox,{includeNearFlatMetrics:true}).size).toBe(0);
+        const alphaGrid=gridLineHit.slice();
+        alphaGrid[(36*200+50)*4+3]=128;
+        expect(observeImageSourceAppearances(alphaGrid,200,80,[gridYellow],r=>r.bbox,{includeNearFlatMetrics:true}).size).toBe(0);
+
+        // 6. Windows ClearType RGB 子像素彩边抗锯齿：亮绿 #30DD70 按钮白字与浅绿底激活 Custom 绿字均精确保色并提取墨迹框
+        const ctSlice=rgba(180,80,[48,221,112,255]);
+        // 模拟 ClearType 1px 竖画：左缘暖色子像素过渡、中心白核、右缘冷色子像素过渡
+        for(let lx=40;lx<120;lx+=10){
+            paint(ctSlice,180,box(lx-1,30,lx,42),[180,232,145,255]);
+            paint(ctSlice,180,box(lx,30,lx+2,42),[248,254,244,255]);
+            paint(ctSlice,180,box(lx+2,30,lx+3,42),[140,244,200,255]);
+        }
+        const sliceReg=line(box(32,26,130,46));
+        const sliceApp=observeImageSourceAppearances(ctSlice,180,80,[sliceReg],r=>r.bbox,{includeNearFlatMetrics:true}).get(sliceReg);
+        expect(sliceApp?.foreground).toMatch(/^rgb\(24\d,25\d,24\d\)$/);
+        expect(sliceApp?.inkBoxes?.[0]).toBeDefined();
+
+        const ctCustom=rgba(180,80,[235,249,240,255]);
+        for(let lx=40;lx<120;lx+=10){
+            paint(ctCustom,180,box(lx-1,30,lx,42),[120,210,160,255]);
+            paint(ctCustom,180,box(lx,30,lx+2,42),[18,176,90,255]);
+            paint(ctCustom,180,box(lx+2,30,lx+3,42),[120,210,160,255]);
+        }
+        const customReg=line(box(32,26,130,46));
+        expect(observeImageSourceAppearances(ctCustom,180,80,[customReg],r=>r.bbox,{includeNearFlatMetrics:true}).get(customReg)?.foreground).toBe('rgb(18,176,90)');
+
+        // 7. 带注音的区域在渐变底上不回退到 sourceInk/nearFlat；单框 drawBounds 越出紧凑按钮触发 flatBetweenSources=false 后由 sourceInk 成功接管
+        const rubyGrad=rgba(160,120,[255,255,255,255]);
+        for(let x=0;x<160;x++)paint(rubyGrad,160,box(x,0,x+1,120),[100+Math.floor(x/2),120,180,255]);
+        paint(rubyGrad,160,box(40,36,70,46),[20,20,20,255]);
+        const rubyRegion:ImageTextRegion={text:'汉字',bbox:box(30,30,100,52),sourceBoxes:[box(30,30,80,52),box(82,30,98,42)],ruby:[{text:'か',bbox:box(82,30,98,42)}]};
+        expect(observeImageSourceAppearances(rubyGrad,160,120,[rubyRegion]).size).toBe(0);
+
+        const compactBtn=rgba(200,100,[255,255,255,255]);
+        paint(compactBtn,200,box(60,36,140,62),[0,174,66,255]);
+        paint(compactBtn,200,box(88,43,112,55),[255,255,255,255]);
+        const okReg=line(box(87,41,113,57));
+        expect(observeImageSourceAppearances(compactBtn,200,100,[okReg],()=>box(85,34,115,64)).get(okReg)).toMatchObject({
+            foreground:'rgb(255,255,255)',background:[0,174,66,255],
+        });
+
+        // 8. 横穿外环与字框内部的 1px 灰色参考网格线（ringAlt）不误杀金色标注；不足 4 像素或近墨色外环杂点不豁免，反向对比多色字正确拒收
+        const crossGrid=rgba(240,80,[67,69,69,255]);
+        // 轻微底色噪点使 observeImageMattePalette 回退到 nearFlat
+        for(let y=0;y<80;y++)for(let x=0;x<240;x++)if((x+y)%5===0)crossGrid.set([68,70,70,255],(y*240+x)*4);
+        // 1px 水平灰网格线横穿整个外环左右侧及字框内部（>=4 外环像素，且远离金色墨迹）
+        paint(crossGrid,240,box(0,40,240,41),[135,139,136,255]);
+        paint(crossGrid,240,box(0,41,240,42),[135,139,136,255]);
+        // 金黄色标注笔画
+        for(let lx=40;lx<180;lx+=12)paint(crossGrid,240,box(lx,34,lx+4,46),[241,196,71,255]);
+        const bottomYellow=line(box(30,30,200,50));
+        const bottomApp=observeImageSourceAppearances(crossGrid,240,80,[bottomYellow],r=>r.bbox,{includeNearFlatMetrics:true}).get(bottomYellow);
+        expect(bottomApp?.foreground).toBe('rgb(241,196,71)');
+        expect(bottomApp?.inkBoxes?.[0]).toBeDefined();
+
+        // 外环仅有 2 个异常像素（ac < 4）且内部存在异色冲突笔画时，不豁免 ringAlt -> 安全拒收
+        const tinyAlt=rgba(200,80,[67,69,69,255]);
+        for(let y=0;y<80;y++)for(let x=0;x<200;x++)if((x+y)%5===0)tinyAlt.set([68,70,70,255],(y*200+x)*4);
+        tinyAlt.set([135,139,136,255],(38*200+28)*4);
+        tinyAlt.set([135,139,136,255],(39*200+28)*4);
+        paint(tinyAlt,200,box(34,34,70,46),[241,196,71,255]);
+        paint(tinyAlt,200,box(80,34,116,46),[135,139,136,255]);
+        expect(observeImageSourceAppearances(tinyAlt,200,80,[line(box(30,30,130,50))],r=>r.bbox,{includeNearFlatMetrics:true}).size).toBe(0);
+
+        // 外环异常色接近墨色（L∞ <= 36）时 ignoreAlt 为空，保留正常单色校验；反向亮度多色字（dot <= 0）被平方余弦分支安全拒收
+        const nearInkRing=rgba(200,80,[67,69,69,255]);
+        for(let y=0;y<80;y++)for(let x=0;x<200;x++)if((x+y)%5===0)nearInkRing.set([68,70,70,255],(y*200+x)*4);
+        paint(nearInkRing,200,box(28,35,29,43),[235,190,75,255]); // 8 像素外环色接近金色墨色
+        paint(nearInkRing,200,box(40,34,100,46),[241,196,71,255]);
+        const nearInkReg=line(box(30,30,130,50));
+        expect(observeImageSourceAppearances(nearInkRing,200,80,[nearInkReg],r=>r.bbox,{includeNearFlatMetrics:true}).get(nearInkReg)?.foreground).toBe('rgb(241,196,71)');
+
+        const oppositeInk=rgba(200,80,[128,128,128,255]);
+        for(let y=0;y<80;y++)for(let x=0;x<200;x++)if((x+y)%5===0)oppositeInk.set([129,129,129,255],(y*200+x)*4);
+        paint(oppositeInk,200,box(40,34,72,46),[248,248,248,255]); // 亮字 (+120)
+        paint(oppositeInk,200,box(82,34,114,46),[12,12,12,255]);   // 暗字 (-116, dot < 0)
+        expect(observeImageSourceAppearances(oppositeInk,200,80,[line(box(30,30,130,50))],r=>r.bbox,{includeNearFlatMetrics:true}).size).toBe(0);
+
+        // 紧贴画布左右边缘（x0=0, x1=width）的 nearFlat 框正确钳位三抽头水平邻像素
+        const fullSpan=rgba(80,60,[240,240,240,255]);
+        for(let y=0;y<60;y++)for(let x=0;x<80;x++)if((x+y)%5===0)fullSpan.set([239,239,239,255],(y*80+x)*4);
+        paint(fullSpan,80,box(20,24,60,36),[25,50,120,255]);
+        const spanReg=line(box(0,20,80,40));
+        expect(observeImageSourceAppearances(fullSpan,80,60,[spanReg],r=>r.bbox,{includeNearFlatMetrics:true}).get(spanReg)?.foreground).toBe('rgb(25,50,120)');
+    });
 });
 
 describe('新增绘字像素的空白与邻文验证',()=>{
@@ -223,5 +374,56 @@ describe('新增绘字像素的空白与邻文验证',()=>{
         const invalid=box(-1,40,120,70);expect(expandImageTextBounds(pixels,160,120,invalid,36,appearance,[],{remaining:10000})).toBe(invalid);
         expect(expandImageTextBounds(pixels,160.5,120,original,36,appearance,[],{remaining:10000})).toBe(original);
         expect(expandImageTextBounds(new Uint8ClampedArray(4),160,120,original,36,appearance,[],{remaining:10000})).toBe(original);
+    });
+});
+
+describe('单行左对齐译文框向右留白扩展',()=>{
+    const original=box(20,40,120,60),appearance={background:[255,255,255,255] as const};
+    it('右侧为纯净同色空白且含 2px 安全缓冲时向右扩展，不修改原像素与原框',()=>{
+        const pixels=rgba(400,100);paint(pixels,400,box(25,44,110,56),[20,40,60,255]);
+        const before=pixels.slice(),budget={remaining:640}; // (152 - 120) * 20 = 640
+        expect(expandImageTextBoundsRight(pixels,400,100,original,130,appearance,[],budget)).toEqual(box(20,40,150,60));
+        expect(budget.remaining).toBe(0);expect(pixels).toEqual(before);expect(original).toEqual(box(20,40,120,60));
+    });
+    it.each([[120,40],[135,50],[150,45],[151,59]])('新增范围及右侧 2px 安全缓冲的任意非底色像素阻止扩展 %j',(x,y)=>{
+        const pixels=rgba(400,100);pixels.set([255,254,255,255],(y*400+x)*4);
+        expect(expandImageTextBoundsRight(pixels,400,100,original,130,appearance,[],{remaining:10000})).toBe(original);
+    });
+    it('透明像素与小数边界像素不可作为空白',()=>{
+        const pixels=rgba(400,100);pixels[(45*400+130)*4+3]=254;
+        expect(expandImageTextBoundsRight(pixels,400,100,original,130,appearance,[],{remaining:10000})).toBe(original);
+        const fractional=box(20.5,40.25,119.5,59.75);pixels.fill(255);pixels[(45*400+119)*4]=254;
+        expect(expandImageTextBoundsRight(pixels,400,100,fractional,130,appearance,[],{remaining:10000})).toBe(fractional);
+    });
+    it('相邻文字或无效障碍阻止扩展，恰好贴边仍允许，且迭代受共享预算约束',()=>{
+        const pixels=rgba(400,100);
+        for(const obstacle of [box(140,42,180,58),box(110,45,130,55),box(0,0,NaN,20)])
+            expect(expandImageTextBoundsRight(pixels,400,100,original,130,appearance,[obstacle],{remaining:10000})).toBe(original);
+        expect(expandImageTextBoundsRight(pixels,400,100,original,130,appearance,[box(150,40,220,60)],{remaining:10000})).toEqual(box(20,40,150,60));
+        let observed=0;
+        function* obstacles(){while(true){observed++;yield box(250,70,300,90);}}
+        expect(expandImageTextBoundsRight(pixels,400,100,original,130,appearance,obstacles(),{remaining:642})).toBe(original);
+        expect(observed).toBe(3);
+    });
+    it('无需扩展、超过 1.5x/240px 上限、触达右缘缓冲、预算不足或参数非法时保持原框',()=>{
+        const pixels=rgba(400,100);
+        for(const req of [100,80,251,NaN,Infinity])expect(expandImageTextBoundsRight(pixels,400,100,original,req,appearance,[],{remaining:10000})).toBe(original);
+        // 宽框受 240px 硬上限约束
+        const wide=box(10,40,210,60);
+        expect(expandImageTextBoundsRight(pixels,600,100,wide,441,appearance,[],{remaining:100000})).toBe(wide);
+        // 预算不足或非法
+        for(const remaining of [639,-1,NaN])expect(expandImageTextBoundsRight(pixels,400,100,original,130,appearance,[],{remaining})).toBe(original);
+        // 底色缺失或半透明
+        for(const background of [undefined,[255,255,255],[255,255,255,128]])
+            expect(expandImageTextBoundsRight(pixels,400,100,original,130,{background} as never,[],{remaining:10000})).toBe(original);
+        // 右缘超界（proposed.x1 > width 与 checkRight > width）
+        const nearEdge=box(290,40,390,60);
+        expect(expandImageTextBoundsRight(pixels,400,100,nearEdge,109,appearance,[],{remaining:10000})).toBe(nearEdge); // x1=399, checkRight=401 > 400
+        expect(expandImageTextBoundsRight(pixels,400,100,nearEdge,115,appearance,[],{remaining:10000})).toBe(nearEdge); // x1=405 > 400
+        // 非法原框、非法宽高、过短缓冲区
+        const invalid=box(-1,40,120,60);
+        expect(expandImageTextBoundsRight(pixels,400,100,invalid,130,appearance,[],{remaining:10000})).toBe(invalid);
+        expect(expandImageTextBoundsRight(pixels,400.5,100,original,130,appearance,[],{remaining:10000})).toBe(original);
+        expect(expandImageTextBoundsRight(new Uint8ClampedArray(4),400,100,original,130,appearance,[],{remaining:10000})).toBe(original);
     });
 });

@@ -27,7 +27,7 @@ export interface ImageParagraphGapProof {
     version:'image-paragraph-gap-v1';width:number;height:number;ordinal:number;pixels:number;
     /** 逐列渐变、低对比场、紧邻行平滑走廊或 JPEG 近纯色净廊；tight-field/near-flat 另复核两端真实前景与样式一致。 */
     /** flat-owner还要求精确平色间隙采样及同一封闭matte receipt。 */
-    mode?:'column-profile'|'smooth-field'|'flat-owner'|'tight-field'|'near-flat';
+    mode?:'column-profile'|'smooth-field'|'flat-owner'|'tight-field'|'near-flat'|'barrier-veto';
     /** flat-owner只记录经像素核验的共同背景采样列，消费端核对其有界几何。 */
     flatOwner?:{x:number;anchorY:number;targetY:number;runStart:number;runEnd:number};
     /** only permit a long, strongly aligned gap on a source page with substantial transparent canvas area. */
@@ -82,6 +82,202 @@ function potential(a:Box,b:Box,wide=true):boolean {
         &&(!wide||Math.floor(gap)>Math.floor(small*.65))
         &&Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0)>=Math.min(a.x1-a.x0,b.x1-b.x0)*.5
         &&Math.min(Math.abs(a.x0-b.x0),Math.abs(a.x1-b.x1),Math.abs(a.x0+a.x1-b.x0-b.x1)/2)<=small*.8;
+}
+function closePotential(a:Box,b:Box):boolean {
+    const ah=a.y1-a.y0,bh=b.y1-b.y0,small=Math.min(ah,bh),gap=b.y0-a.y1;
+    return Math.max(ah,bh)<=small*1.3&&gap>=-small*.15&&Math.floor(gap)<=Math.floor(small*.65)
+        &&b.y0-a.y0>=small*.7
+        &&Math.min(Math.abs(a.x0-b.x0),Math.abs(a.x1-b.x1),Math.abs(a.x0+a.x1-b.x0-b.x1)/2)<=small*.8;
+}
+function rgbChannelDiff(a:readonly number[],b:readonly number[]):number {
+    return Math.max(Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1]),Math.abs(a[2]-b[2]));
+}
+function sampleCloseRingBg(pixels:Uint8ClampedArray,width:number,height:number,box:Box,skipEdge:'top'|'bottom'):{bg:[number,number,number,number];inlierRatio:number}|undefined {
+    const x0=Math.max(0,Math.floor(box.x0)-1),y0=Math.max(0,Math.floor(box.y0)-1);
+    const x1=Math.min(width-1,Math.ceil(box.x1)),y1=Math.min(height-1,Math.ceil(box.y1));
+    const buckets=new Map<number,[number,number,number,number]>(),samples:number[]=[];
+    const visit=(x:number,y:number)=>{
+        const o=(y*width+x)*4;
+        if(pixels[o+3]!==255)return;
+        const r=pixels[o],g=pixels[o+1],b=pixels[o+2];
+        const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
+        let entry=buckets.get(key);
+        if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
+        entry[0]+=r;entry[1]+=g;entry[2]+=b;entry[3]+=1;
+        samples.push(o);
+    };
+    const stepX=Math.max(1,Math.ceil((x1-x0+1)/32)),stepY=Math.max(1,Math.ceil((y1-y0+1)/16));
+    if(skipEdge!=='top')for(let x=x0;x<=x1;x+=stepX)visit(x,y0);
+    if(skipEdge!=='bottom')for(let x=x0;x<=x1;x+=stepX)visit(x,y1);
+    for(let y=y0+stepY;y<y1;y+=stepY){visit(x0,y);visit(x1,y);}
+    if(samples.length<4)return;
+    let best!:[number,number,number,number];
+    for(const entry of buckets.values())if(!best||entry[3]>best[3])best=entry;
+    const bg:[number,number,number,number]=[Math.round(best[0]/best[3]),Math.round(best[1]/best[3]),Math.round(best[2]/best[3]),255];
+    let inliers=0;
+    for(const o of samples){
+        if(Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]))<=14)inliers++;
+    }
+    return {bg,inlierRatio:inliers/samples.length};
+}
+function hasHorizontalDividerBetween(
+    pixels:Uint8ClampedArray,width:number,height:number,a:Box,b:Box,
+    bgA:readonly number[],bgB:readonly number[],check:()=>void,
+):boolean {
+    const ox0=Math.max(0,Math.floor(Math.max(a.x0,b.x0))),ox1=Math.min(width,Math.ceil(Math.min(a.x1,b.x1)));
+    const span=ox1-ox0;if(span<8)return false;
+    const stepX=Math.max(1,Math.ceil(span/64));
+    const yStart=Math.max(0,Math.floor(a.y1)-1),yEnd=Math.min(height-1,Math.ceil(b.y0)+1);
+    for(let y=yStart;y<=yEnd;y++){
+        check();
+        const rs:number[]=[],gs:number[]=[],bs:number[]=[];
+        for(let x=ox0;x<ox1;x+=stepX){
+            const o=(y*width+x)*4;
+            rs.push(pixels[o]);gs.push(pixels[o+1]);bs.push(pixels[o+2]);
+        }
+        const sortedR=[...rs].sort((u,v)=>u-v),sortedG=[...gs].sort((u,v)=>u-v),sortedB=[...bs].sort((u,v)=>u-v);
+        const mid=sortedR.length>>1,rowRgb=[sortedR[mid],sortedG[mid],sortedB[mid]];
+        if(rgbChannelDiff(rowRgb,bgA)<14||rgbChannelDiff(rowRgb,bgB)<14)continue;
+        let uniform=0;
+        for(let i=0;i<rs.length;i++){
+            if(Math.max(Math.abs(rs[i]-rowRgb[0]),Math.abs(gs[i]-rowRgb[1]),Math.abs(bs[i]-rowRgb[2]))<=16)uniform++;
+        }
+        if(uniform>=rs.length*.75)return true;
+    }
+    return false;
+}
+function hasLeadingRowMarker(
+    pixels:Uint8ClampedArray,width:number,height:number,a:Box,b:Box,bgB:readonly number[],check:()=>void,
+):boolean {
+    const bh=b.y1-b.y0,mx1=Math.max(0,Math.floor(b.x0)-2),mx0=Math.max(0,Math.floor(b.x0)-Math.max(12,Math.round(bh*1.8)));
+    const my0=Math.max(0,Math.floor(b.y0)),my1=Math.min(height,Math.ceil(b.y1));
+    if(mx1-mx0<6||my1-my0<6)return false;
+    let count=0,chromatic=0,minX=mx1,maxX=mx0-1,minY=my1,maxY=my0-1;
+    for(let y=my0;y<my1;y++){
+        check();
+        for(let x=mx0;x<mx1;x++){
+            const o=(y*width+x)*4;
+            const r=pixels[o],g=pixels[o+1],bl=pixels[o+2];
+            if(Math.max(Math.abs(r-bgB[0]),Math.abs(g-bgB[1]),Math.abs(bl-bgB[2]))<28)continue;
+            count++;
+            if(Math.max(r,g,bl)-Math.min(r,g,bl)>=40)chromatic++;
+            if(x<minX)minX=x;if(x>maxX)maxX=x;
+            if(y<minY)minY=y;if(y>maxY)maxY=y;
+        }
+    }
+    const mw=maxX-minX+1,mh=maxY-minY+1;
+    if(mw<5||mh<5||maxX>=mx1-1)return false;
+    const isMarker=chromatic>=12||(count>=18&&count>=mw*mh*.25);
+    if(!isMarker)return false;
+    const gapTop=Math.ceil(a.y1),gapBot=Math.floor(b.y0);
+    if(gapBot>gapTop){
+        const midY=(gapTop+gapBot)>>1;
+        let bgHits=0;
+        for(let x=minX;x<=maxX;x++){
+            const o=(midY*width+x)*4;
+            if(Math.max(Math.abs(pixels[o]-bgB[0]),Math.abs(pixels[o+1]-bgB[1]),Math.abs(pixels[o+2]-bgB[2]))<=16)bgHits++;
+        }
+        if(bgHits<mw*.5)return false;
+    }
+    return true;
+}
+function sampleLineInkStyle(
+    pixels:Uint8ClampedArray,width:number,box:Box,bg:readonly number[],check:()=>void,
+):{color:[number,number,number];inkHeight:number;avgStrokeRun:number}|undefined {
+    const x0=Math.floor(box.x0),y0=Math.floor(box.y0),x1=Math.ceil(box.x1),y1=Math.ceil(box.y1);
+    const spanW=x1-x0,cols=Math.min(96,spanW),required=Math.max(3,Math.ceil((box.y1-box.y0)/2));
+    let count=0,maxDiff=0;
+    for(let y=y0;y<y1;y++){
+        check();
+        for(let c=0;c<cols;c++){
+            const x=cols===spanW?x0+c:x0+Math.floor(c*(spanW-1)/(cols-1));
+            const o=(y*width+x)*4;
+            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
+            if(d>=36){count++;if(d>maxDiff)maxDiff=d;}
+        }
+    }
+    if(count<required)return;
+    const coreThreshold=Math.max(36,Math.round(maxDiff*.65));
+    let sr=0,sg=0,sb=0,coreCount=0,runs=0,minY=y1,maxY=y0-1;
+    for(let y=y0;y<y1;y++){
+        let inRun=false;
+        for(let c=0;c<cols;c++){
+            const x=cols===spanW?x0+c:x0+Math.floor(c*(spanW-1)/(cols-1));
+            const o=(y*width+x)*4;
+            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
+            if(d>=coreThreshold){
+                sr+=pixels[o];sg+=pixels[o+1];sb+=pixels[o+2];coreCount++;
+                if(y<minY)minY=y;if(y>maxY)maxY=y;
+                if(!inRun){runs++;inRun=true;}
+            }else inRun=false;
+        }
+    }
+    return {color:[Math.round(sr/coreCount),Math.round(sg/coreCount),Math.round(sb/coreCount)],inkHeight:maxY-minY+1,avgStrokeRun:coreCount/runs};
+}
+function hasRightWidgetOnlyOnNext(
+    a:Box,b:Box,physical:MangaOcrItem[],own:Set<MangaOcrItem>,
+    pixels:Uint8ClampedArray,width:number,height:number,bgA:readonly number[],bgB:readonly number[],check:()=>void,
+):boolean {
+    let peerB:Box|undefined,peerBX=Infinity;
+    for(const item of physical){
+        if(own.has(item))continue;
+        const c=boxOf(item);
+        if(c.x0>a.x1&&sameRowOverlap(a,c))return false;
+        if(c.x0>b.x1&&sameRowOverlap(b,c)&&c.x0<peerBX){peerB=c;peerBX=c.x0;}
+    }
+    if(!peerB)return false;
+    const gx0=Math.ceil(Math.max(a.x1,b.x1))+2,gx1=Math.floor(peerB.x0)-2;
+    if(gx1<=gx0)return false;
+    const midYA=Math.min(height-1,Math.floor((a.y0+a.y1)/2)),midYB=Math.min(height-1,Math.floor((b.y0+b.y1)/2));
+    const topYA=Math.max(0,midYA-3),botYA=Math.min(height-1,midYA+3);
+    check();
+    let hitB=false;
+    for(let x=gx0;x<gx1;x++){
+        const oaTop=(topYA*width+x)*4,oaMid=(midYA*width+x)*4,oaBot=(botYA*width+x)*4;
+        const hitATop=Math.max(Math.abs(pixels[oaTop]-bgA[0]),Math.abs(pixels[oaTop+1]-bgA[1]),Math.abs(pixels[oaTop+2]-bgA[2]))>10;
+        const hitAMid=Math.max(Math.abs(pixels[oaMid]-bgA[0]),Math.abs(pixels[oaMid+1]-bgA[1]),Math.abs(pixels[oaMid+2]-bgA[2]))>10;
+        const hitABot=Math.max(Math.abs(pixels[oaBot]-bgA[0]),Math.abs(pixels[oaBot+1]-bgA[1]),Math.abs(pixels[oaBot+2]-bgA[2]))>10;
+        // 仅当 a 行同列存在贯穿多行的真实控件/边线时放行；单像素水平分节线只落在 midYA，不屏蔽 b 行右侧控件。
+        if(Number(hitATop)+Number(hitAMid)+Number(hitABot)>=2)return false;
+        const ob=(midYB*width+x)*4;
+        if(Math.max(Math.abs(pixels[ob]-bgB[0]),Math.abs(pixels[ob+1]-bgB[1]),Math.abs(pixels[ob+2]-bgB[2]))>=16)hitB=true;
+    }
+    return hitB;
+}
+interface CloseBarrierCaches {
+    topRings: Map<MangaOcrItem, ReturnType<typeof sampleCloseRingBg>>;
+    bottomRings: Map<MangaOcrItem, ReturnType<typeof sampleCloseRingBg>>;
+    inkStyles: Map<MangaOcrItem, ReturnType<typeof sampleLineInkStyle>>;
+}
+function detectClosePairBarrier(
+    pixels:Uint8ClampedArray,width:number,height:number,previous:MangaOcrItem,next:MangaOcrItem,a:Box,b:Box,
+    physical:MangaOcrItem[],own:Set<MangaOcrItem>,check:()=>void,caches:CloseBarrierCaches,checkPeerWidgetBoundary=false,
+):{bgA:[number,number,number,number];bgB:[number,number,number,number]}|undefined {
+    let ringA=caches.bottomRings.get(previous);
+    if(!caches.bottomRings.has(previous)){ringA=sampleCloseRingBg(pixels,width,height,a,'bottom');caches.bottomRings.set(previous,ringA);}
+    let ringB=caches.topRings.get(next);
+    if(!caches.topRings.has(next)){ringB=sampleCloseRingBg(pixels,width,height,b,'top');caches.topRings.set(next,ringB);}
+    if(!ringA||!ringB)return;
+    const {bg:bgA}=ringA,{bg:bgB}=ringB;
+    if(ringA.inlierRatio>=.65&&ringB.inlierRatio>=.65){
+        if(rgbChannelDiff(bgA,bgB)>=20)return {bgA,bgB};
+        if(checkPeerWidgetBoundary){
+            const peers=findDistinctPeerPair(a,b,physical,own);
+            const expected=(bgA[0]|bgA[1]<<8|bgA[2]<<16|255<<24)>>>0;
+            if(peers&&peersHaveWidgetOrRowBoundary(a,b,peers[0],peers[1],pixels,width,height,expected,check))return {bgA,bgB};
+        }
+    }
+    if(hasHorizontalDividerBetween(pixels,width,height,a,b,bgA,bgB,check))return {bgA,bgB};
+    if(hasLeadingRowMarker(pixels,width,height,a,b,bgB,check))return {bgA,bgB};
+    if(hasRightWidgetOnlyOnNext(a,b,physical,own,pixels,width,height,bgA,bgB,check))return {bgA,bgB};
+    let inkA=caches.inkStyles.get(previous);
+    if(!caches.inkStyles.has(previous)){inkA=sampleLineInkStyle(pixels,width,a,bgA,check);caches.inkStyles.set(previous,inkA);}
+    let inkB=inkA?caches.inkStyles.get(next):undefined;
+    if(inkA&&!caches.inkStyles.has(next)){inkB=sampleLineInkStyle(pixels,width,b,bgB,check);caches.inkStyles.set(next,inkB);}
+    if(inkA&&inkB&&(getImageRgbContrast(inkA.color,inkB.color)>=1.65||rgbChannelDiff(inkA.color,inkB.color)>=48
+        ||Math.max(inkA.inkHeight,inkB.inkHeight)>=Math.min(inkA.inkHeight,inkB.inkHeight)*1.28
+        ||(inkA.avgStrokeRun>=inkB.avgStrokeRun*1.38&&(a.x1-a.x0)<(b.x1-b.x0)*.9)))return {bgA,bgB};
+    return;
 }
 /** 完整墨迹只收紧原候选间距；单独满足此式不提供续段或写图权限。 */
 function observedInkGapFits(previous:ImageMatteGeometry,next:ImageMatteGeometry):boolean {
@@ -158,9 +354,11 @@ function sameRowOverlap(row:Box,candidate:Box):boolean {
     return overlap>=Math.min(row.y1-row.y0,candidate.y1-candidate.y0)*.35;
 }
 function alignedPeerColumn(pa:Box,pb:Box):boolean {
-    const tol=Math.min(pa.y1-pa.y0,pb.y1-pb.y0)*.8;
+    const small=Math.min(pa.y1-pa.y0,pb.y1-pb.y0),tol=small*.8;
     const overlap=Math.min(pa.x1,pb.x1)-Math.max(pa.x0,pb.x0);
-    return Math.min(Math.abs(pa.x0-pb.x0),Math.abs(pa.x1-pb.x1))<=tol||overlap>=Math.min(pa.x1-pa.x0,pb.x1-pb.x0)*.5;
+    return Math.min(Math.abs(pa.x0-pb.x0),Math.abs(pa.x1-pb.x1))<=tol
+        ||overlap>=Math.min(pa.x1-pa.x0,pb.x1-pb.x0)*.5
+        ||(overlap>0&&Math.abs(pa.x0-pb.x0)<=small*2.2);
 }
 function findDistinctPeerPair(a:Box,b:Box,physical:MangaOcrItem[],own:Set<MangaOcrItem>):[MangaOcrItem,MangaOcrItem]|undefined {
     const envelopeX0=Math.min(a.x0,b.x0),envelopeX1=Math.max(a.x1,b.x1);
@@ -549,7 +747,7 @@ function receiptPixels(receipt:TopologyReceipt|undefined,width:number,height:num
 }
 
 /** 借同次OCR已有原始RGBA；所有候选/失败观察先收费，返回仅含原对象与有界标量。 */
-export function produceImageParagraphGapProofs(page:ImageParagraphPage,width:number,height:number,pixels:Uint8ClampedArray,checkActive:()=>void=()=>{}):ImageParagraphGapProof[] {
+export function produceImageParagraphGapProofs(page:ImageParagraphPage,width:number,height:number,pixels:Uint8ClampedArray,checkActive:()=>void=()=>{},includeCloseBarriers=false):ImageParagraphGapProof[] {
     checkActive();const all=itemsOf(page);
     if(!pageSize(width,height)||!(pixels instanceof Uint8ClampedArray)||pixels.length!==width*height*4||!all)return [];
     const physical=all.filter(item=>!!item?.box&&validBox(boxOf(item),width,height));
@@ -558,6 +756,7 @@ export function produceImageParagraphGapProofs(page:ImageParagraphPage,width:num
         endpointArea:number;windows:Box[];precheckedGap?:Box;topologyBackground?:number
     }> = [];
     const cache=new Map<MangaOcrItem,ImageMatteGeometry|undefined>();let attempts=0,charged=0,comparisons=0;
+    const barrierCaches:CloseBarrierCaches={topRings:new Map(),bottomRings:new Map(),inkStyles:new Map()};
     // 相同渐变底不能证明同一视觉段落。额外源色观察只撤回已有候选，不提供合段或清字权限。
     const styleColors=new Map<MangaOcrItem,number[]|undefined>();let stylePixels=0;
     const styleColor=(item:MangaOcrItem,roi:ImageMatteObservationBox)=>{
@@ -662,15 +861,20 @@ export function produceImageParagraphGapProofs(page:ImageParagraphPage,width:num
         if(++comparisons>MAX_COMPARISONS||attempts>=MAX_PAIRS)break enumerate;
         const alphaLongContinuation=page.largeAlphaHoles===true&&alphaLongPotential(a,b);
         if((!potential(a,b)&&!alphaLongContinuation)||owner(previous,page)!==owner(next,page))continue;
-        const peers=findDistinctPeerPair(a,b,physical,new Set([previous,next]));
-        if(peers&&(numericProtection(peers[0].text)||numericProtection(peers[1].text)))continue;
-        // 先用纯坐标剔除中间已有物理文字遮挡的跨行对（如第 i 行与第 i+2 行），避免白白耗尽像素预算。
         const envelope={x0:Math.min(a.x0,b.x0),x1:Math.max(a.x1,b.x1),y0:a.y0,y1:b.y1};
+        if(physical.some(item=>{
+            if(item===previous||item===next||!numericProtection(item.text))return false;
+            const c=boxOf(item);
+            return (c.x0>envelope.x1||c.x1<envelope.x0)&&(sameRowOverlap(a,c)||sameRowOverlap(b,c));
+        }))continue;
+        // 先用纯坐标剔除中间已有物理文字遮挡的跨行对（如第 i 行与第 i+2 行），避免白白耗尽像素预算。
         if(physical.some(item=>item!==previous&&item!==next&&!intersects(boxOf(item),a)&&!intersects(boxOf(item),b)&&intersects(boxOf(item),envelope)))continue;
         const ordinal=++attempts,previousSnapshot=snapshot(previous),nextSnapshot=snapshot(next),oa=imageMatteObservationBox(width,height,a),ob=imageMatteObservationBox(width,height,b);
         if(!oa||!ob)continue;
         const endpointArea=oa.width*oa.height+ob.width*ob.height;
         if(endpointArea>MAX_PIXELS-charged)break enumerate;charged+=endpointArea;
+        if(includeCloseBarriers&&!(page.bubbles?.length)&&!(page.layoutBubbles?.length)
+            &&detectClosePairBarrier(pixels,width,height,previous,next,a,b,physical,new Set([previous,next]),checkActive,barrierCaches,true))continue;
         for(const item of [previous,next])if(!cache.has(item))cache.set(item,observeImageMatteGeometry(pixels,width,height,boxOf(item)));
         const ga=cache.get(previous),gb=cache.get(next);
         if(ga&&gb&&!alphaLongContinuation&&!observedInkGapFits(ga,gb))continue;
@@ -678,39 +882,62 @@ export function produceImageParagraphGapProofs(page:ImageParagraphPage,width:num
         if(ga&&gb&&windows&&!alphaLongContinuation){candidates.push({ordinal,previous,next,previousSnapshot,nextSnapshot,previousGeometry:ga,nextGeometry:gb,endpointArea,windows});continue;}
         if(proveSmoothGap(previous,next,previousSnapshot,nextSnapshot,ordinal,endpointArea,oa,ob,true,alphaLongContinuation)==='budget')break enumerate;
     }
-    const backgrounds=[...new Set(candidates.map(c=>c.topologyBackground??(c.previousGeometry.background[0]|c.previousGeometry.background[1]<<8|c.previousGeometry.background[2]<<16|255<<24)>>>0))];
-    const topology=topologyPage(pixels,width,height,backgrounds,reserve,checkActive);
-    for(const candidate of candidates){
-        const {previous,next,previousSnapshot,nextSnapshot,previousGeometry:ga,nextGeometry:gb,endpointArea,windows,ordinal}=candidate;
-        const extra=windows.reduce((sum,box)=>sum+area(box),0),prechecked=candidate.precheckedGap?area(candidate.precheckedGap):0;
-        if(prechecked>extra||!reserve(extra-prechecked))break;
-        const background=candidate.topologyBackground??(ga.background[0]|ga.background[1]<<8|ga.background[2]<<16|ga.background[3]<<24)>>>0;
-        const external=candidate.precheckedGap?undefined:topology(background,ga.supportBox,gb.supportBox);
-        let clear=true;
-        if(candidate.precheckedGap){
-            const anchor=candidate.flatOwner!;
-            clear=packed(pixels,(anchor.anchorY*width+anchor.x)*4)===(background>>>0)
-                &&packed(pixels,(anchor.targetY*width+anchor.x)*4)===(background>>>0);
-        }else{
-            try{
-                for(const [index,box] of windows.entries()){
-                    const ok=clearWindow(pixels,width,box,background,index>0,checkActive,external!.outside);
-                    if(!ok){clear=false;break;}
+    if(candidates.length){
+        const backgrounds=[...new Set(candidates.map(c=>c.topologyBackground??(c.previousGeometry.background[0]|c.previousGeometry.background[1]<<8|c.previousGeometry.background[2]<<16|255<<24)>>>0))];
+        const topology=topologyPage(pixels,width,height,backgrounds,reserve,checkActive);
+        for(const candidate of candidates){
+            const {previous,next,previousSnapshot,nextSnapshot,previousGeometry:ga,nextGeometry:gb,endpointArea,windows,ordinal}=candidate;
+            const extra=windows.reduce((sum,box)=>sum+area(box),0),prechecked=candidate.precheckedGap?area(candidate.precheckedGap):0;
+            if(prechecked>extra||!reserve(extra-prechecked))break;
+            const background=candidate.topologyBackground??(ga.background[0]|ga.background[1]<<8|ga.background[2]<<16|ga.background[3]<<24)>>>0;
+            const external=candidate.precheckedGap?undefined:topology(background,ga.supportBox,gb.supportBox);
+            let clear=true;
+            if(candidate.precheckedGap){
+                const anchor=candidate.flatOwner!;
+                clear=packed(pixels,(anchor.anchorY*width+anchor.x)*4)===(background>>>0)
+                    &&packed(pixels,(anchor.targetY*width+anchor.x)*4)===(background>>>0);
+            }else{
+                try{
+                    for(const [index,box] of windows.entries()){
+                        const ok=clearWindow(pixels,width,box,background,index>0,checkActive,external!.outside);
+                        if(!ok){clear=false;break;}
+                    }
                 }
+                catch(error){if(error instanceof ImageParagraphResourceError)continue;throw error;}
             }
-            catch(error){if(error instanceof ImageParagraphResourceError)continue;throw error;}
+            if(!clear){
+                if(candidate.precheckedGap)continue;
+                const status=proveSmoothGap(previous,next,previousSnapshot,nextSnapshot,ordinal,endpointArea,ga,gb);
+                if(status==='budget')break;
+                continue;
+            }
+            const receipt=external?.receipt(),topologyCost=receipt?.tiles.reduce((sum,g)=>sum+g.width*g.height,0)??0;
+            if(!sameItem(previous,previousSnapshot)||!sameItem(next,nextSnapshot))continue;
+            proofs.push({version:VERSION,...(candidate.mode?{mode:candidate.mode}:{}),...(candidate.flatOwner?{flatOwner:candidate.flatOwner}:{}),width,height,ordinal,
+                pixels:endpointArea+extra+topologyCost+(candidate.flatOwner?2*(candidate.precheckedGap!.x1-candidate.precheckedGap!.x0):0),
+                previous,next,previousSnapshot,nextSnapshot,previousGeometry:ga,nextGeometry:gb,...(candidate.alphaLongContinuation?{alphaLongContinuation:true as const}:{}),...(receipt?{topology:receipt}:{})});
         }
-        if(!clear){
-            if(candidate.precheckedGap)continue;
-            const status=proveSmoothGap(previous,next,previousSnapshot,nextSnapshot,ordinal,endpointArea,ga,gb);
-            if(status==='budget')break;
-            continue;
+    }
+    // 普通图片无气泡模式下，对紧邻物理行检查水平分隔线、容器底色阶跃、行首色块/单选圆、右控件与标题样式跃迁，生成像素屏障否决。
+    if(includeCloseBarriers&&!(page.bubbles?.length)&&!(page.layoutBubbles?.length)){
+        closeScan:for(let i=0;i<lines.length;i++)for(let j=i+1;j<lines.length;j++){
+            checkActive();const previous=lines[i],next=lines[j],a=boxOf(previous),b=boxOf(next);
+            if(b.y0>a.y1+(a.y1-a.y0)*.7)break;
+            if(++comparisons>MAX_COMPARISONS||attempts>=MAX_PAIRS)break closeScan;
+            if(!closePotential(a,b))continue;
+            const envelope={x0:Math.min(a.x0,b.x0),x1:Math.max(a.x1,b.x1),y0:a.y0,y1:b.y1};
+            if(physical.some(item=>item!==previous&&item!==next&&!intersects(boxOf(item),a)&&!intersects(boxOf(item),b)&&intersects(boxOf(item),envelope)))continue;
+            const oa=imageMatteObservationBox(width,height,a),ob=imageMatteObservationBox(width,height,b);
+            if(!oa||!ob)continue;
+            const endpointArea=oa.width*oa.height+ob.width*ob.height;
+            if(!reserve(endpointArea))break closeScan;
+            const ordinal=++attempts,previousSnapshot=snapshot(previous),nextSnapshot=snapshot(next);
+            const barrier=detectClosePairBarrier(pixels,width,height,previous,next,a,b,physical,new Set([previous,next]),checkActive,barrierCaches);
+            if(!barrier||!sameItem(previous,previousSnapshot)||!sameItem(next,nextSnapshot))continue;
+            proofs.push({version:VERSION,mode:'barrier-veto',width,height,ordinal,pixels:endpointArea,previous,next,previousSnapshot,nextSnapshot,
+                previousGeometry:{...oa,background:barrier.bgA,supportBox:{...a}},
+                nextGeometry:{...ob,background:barrier.bgB,supportBox:{...b}}});
         }
-        const receipt=external?.receipt(),topologyCost=receipt?.tiles.reduce((sum,g)=>sum+g.width*g.height,0)??0;
-        if(!sameItem(previous,previousSnapshot)||!sameItem(next,nextSnapshot))continue;
-        proofs.push({version:VERSION,...(candidate.mode?{mode:candidate.mode}:{}),...(candidate.flatOwner?{flatOwner:candidate.flatOwner}:{}),width,height,ordinal,
-            pixels:endpointArea+extra+topologyCost+(candidate.flatOwner?2*(candidate.precheckedGap!.x1-candidate.precheckedGap!.x0):0),
-            previous,next,previousSnapshot,nextSnapshot,previousGeometry:ga,nextGeometry:gb,...(candidate.alphaLongContinuation?{alphaLongContinuation:true as const}:{}),...(receipt?{topology:receipt}:{})});
     }
     return proofs;
 }
@@ -736,35 +963,49 @@ export function createImageParagraphGapConsumer(page:ImageParagraphPage,width:nu
         },
         seal(regions:ImageTextRegion[]):void {
             pending.delete(regions);bindings.delete(regions);if(!all||!pageSize(width,height)||regions.length>MAX_ITEMS||!page.imageParagraphGapProofs?.length||page.imageParagraphGapProofs.length>MAX_PAIRS)return;
-            const snapshots=new Map(regions.map(line=>[line,regionSnapshot(line)])),successors=new Map<ImageTextRegion,ImageTextRegion>(),ordinals=new Set<number>();let charged=0,comparisons=0;
+            const snapshots=new Map(regions.map(line=>[line,regionSnapshot(line)])),successors=new Map<ImageTextRegion,ImageTextRegion>(),vetoes=new Map<ImageTextRegion,Set<ImageTextRegion>>(),ordinals=new Set<number>();let charged=0,comparisons=0;
             const physical=all.filter(item=>!!item?.box&&validBox(boxOf(item),width,height));
             for(const proof of page.imageParagraphGapProofs){
                 const {previous,next}=proof;
-                if(proof.version!==VERSION||(proof.mode!==undefined&&proof.mode!=='column-profile'&&proof.mode!=='smooth-field'&&proof.mode!=='flat-owner'&&proof.mode!=='tight-field'&&proof.mode!=='near-flat')||proof.width!==width||proof.height!==height||!Number.isSafeInteger(proof.ordinal)||proof.ordinal<1||proof.ordinal>MAX_PAIRS||ordinals.has(proof.ordinal)
+                if(proof.version!==VERSION||(proof.mode!==undefined&&proof.mode!=='column-profile'&&proof.mode!=='smooth-field'&&proof.mode!=='flat-owner'&&proof.mode!=='tight-field'&&proof.mode!=='near-flat'&&proof.mode!=='barrier-veto')||proof.width!==width||proof.height!==height||!Number.isSafeInteger(proof.ordinal)||proof.ordinal<1||proof.ordinal>MAX_PAIRS||ordinals.has(proof.ordinal)
                     ||!raw.has(previous)||!raw.has(next)||!sameItem(previous,proof.previousSnapshot)||!sameItem(next,proof.nextSnapshot)||!eligible(previous,width,height)||!eligible(next,width,height))continue;
                 ordinals.add(proof.ordinal);const a=boxOf(previous),b=boxOf(next),ga=proof.previousGeometry,gb=proof.nextGeometry;
-                const profileMode=proof.mode==='column-profile'||proof.mode==='smooth-field'||proof.mode==='tight-field'||proof.mode==='near-flat',flatOwnerMode=proof.mode==='flat-owner';
-                if(proof.mode==='tight-field'&&!tightContinuation(previous,next))continue;
-                if(proof.mode==='near-flat'&&!nearFlatContinuation(previous,next))continue;
-                const alphaLongContinuation=proof.alphaLongContinuation===true;
-                if(proof.alphaLongContinuation!==undefined&&!alphaLongContinuation||alphaLongContinuation&&(page.largeAlphaHoles!==true||!alphaLongPotential(a,b))
-                    ||(!potential(a,b)&&!alphaLongContinuation)||owner(previous,page)!==owner(next,page)||!validGeometry(ga,a,width,height,profileMode||flatOwnerMode)||!validGeometry(gb,b,width,height,profileMode||flatOwnerMode))continue;
-                if(!profileMode&&!flatOwnerMode&&!observedInkGapFits(ga,gb))continue;
-                const profileWindow=flatOwnerMode||profileMode?pageGapEvidenceWindow(a,b,width,height):undefined;
-                const windows=profileMode||flatOwnerMode?(profileWindow?[profileWindow]:undefined):layout(a,b,ga,gb,physical,width,height);if(!windows)continue;
-                if(flatOwnerMode){
-                    const flat=proof.flatOwner,anchorY=Math.floor(a.y0)-2,targetY=Math.floor(b.y0)-2;
-                    if(!flat||flat.anchorY!==anchorY||flat.targetY!==targetY||flat.runStart<profileWindow!.x0||flat.runEnd>profileWindow!.x1
-                        ||flat.runEnd-flat.runStart<8||flat.x!==Math.floor((flat.runStart+flat.runEnd)/2))continue;
-                }else if(proof.flatOwner!==undefined)continue;
-                const topologyCost=profileMode||flatOwnerMode?(proof.topology===undefined?0:undefined):receiptPixels(proof.topology,width,height,a,b);if(topologyCost===undefined)continue;
-                const flatProbePixels=flatOwnerMode&&profileWindow?2*(profileWindow.x1-profileWindow.x0):0;
-                const count=ga.width*ga.height+gb.width*gb.height+windows.reduce((sum,box)=>sum+area(box),0)+topologyCost+flatProbePixels
-                    +(proof.mode==='tight-field'?inkObservationArea(a)+inkObservationArea(b):proof.mode==='near-flat'?nearFlatInkSampleArea(a)+nearFlatInkSampleArea(b):0);
+                const barrierMode=proof.mode==='barrier-veto';
+                let count:number;
+                if(barrierMode){
+                    if(proof.flatOwner!==undefined||proof.topology!==undefined||proof.alphaLongContinuation!==undefined
+                        ||!closePotential(a,b)||!validGeometry(ga,a,width,height)||!validGeometry(gb,b,width,height))continue;
+                    count=ga.width*ga.height+gb.width*gb.height;
+                }else{
+                    const profileMode=proof.mode==='column-profile'||proof.mode==='smooth-field'||proof.mode==='tight-field'||proof.mode==='near-flat',flatOwnerMode=proof.mode==='flat-owner';
+                    if(proof.mode==='tight-field'&&!tightContinuation(previous,next))continue;
+                    if(proof.mode==='near-flat'&&!nearFlatContinuation(previous,next))continue;
+                    const alphaLongContinuation=proof.alphaLongContinuation===true;
+                    if(proof.alphaLongContinuation!==undefined&&!alphaLongContinuation||alphaLongContinuation&&(page.largeAlphaHoles!==true||!alphaLongPotential(a,b))
+                        ||(!potential(a,b)&&!alphaLongContinuation)||owner(previous,page)!==owner(next,page)||!validGeometry(ga,a,width,height,profileMode||flatOwnerMode)||!validGeometry(gb,b,width,height,profileMode||flatOwnerMode))continue;
+                    if(!profileMode&&!flatOwnerMode&&!observedInkGapFits(ga,gb))continue;
+                    const profileWindow=flatOwnerMode||profileMode?pageGapEvidenceWindow(a,b,width,height):undefined;
+                    const windows=profileMode||flatOwnerMode?(profileWindow?[profileWindow]:undefined):layout(a,b,ga,gb,physical,width,height);if(!windows)continue;
+                    if(flatOwnerMode){
+                        const flat=proof.flatOwner,anchorY=Math.floor(a.y0)-2,targetY=Math.floor(b.y0)-2;
+                        if(!flat||flat.anchorY!==anchorY||flat.targetY!==targetY||flat.runStart<profileWindow!.x0||flat.runEnd>profileWindow!.x1
+                            ||flat.runEnd-flat.runStart<8||flat.x!==Math.floor((flat.runStart+flat.runEnd)/2))continue;
+                    }else if(proof.flatOwner!==undefined)continue;
+                    const topologyCost=profileMode||flatOwnerMode?(proof.topology===undefined?0:undefined):receiptPixels(proof.topology,width,height,a,b);if(topologyCost===undefined)continue;
+                    const flatProbePixels=flatOwnerMode&&profileWindow?2*(profileWindow.x1-profileWindow.x0):0;
+                    count=ga.width*ga.height+gb.width*gb.height+windows.reduce((sum,box)=>sum+area(box),0)+topologyCost+flatProbePixels
+                        +(proof.mode==='tight-field'?inkObservationArea(a)+inkObservationArea(b):proof.mode==='near-flat'?nearFlatInkSampleArea(a)+nearFlatInkSampleArea(b):0);
+                }
                 if(proof.pixels!==count||count>MAX_PIXELS-charged)continue;charged+=count;
                 const first=accepted.get(previous),second=accepted.get(next);
                 if(!first||!second||first===second||!snapshots.has(first)||!snapshots.has(second)||first.vertical||second.vertical||!singleSourceRegion(first)||!singleSourceRegion(second)
                     ||!matchesText(first,previous)||!matchesText(second,next)||!sameBox(first.bbox,a)||!sameBox(second.bbox,b)||first.fontSize!==previous.box.height||second.fontSize!==next.box.height)continue;
+                if(barrierMode){
+                    let targets=vetoes.get(first);
+                    if(!targets){targets=new Set();vetoes.set(first,targets);}
+                    targets.add(second);
+                    continue;
+                }
                 let ambiguous=false;
                 for(const line of regions){
                     if(++comparisons>MAX_COMPARISONS)return;
@@ -776,7 +1017,7 @@ export function createImageParagraphGapConsumer(page:ImageParagraphPage,width:nu
                 if(ambiguous)continue;
                 successors.set(first,second);
             }
-            if(!successors.size)return;
+            if(!successors.size&&!vetoes.size)return;
             const sealed=regions.slice(),sameArray=()=>regions.length===sealed.length&&regions.every((line,index)=>line===sealed[index]);
             const valid=(line:ImageTextRegion)=>snapshots.has(line)&&sameRegion(line,snapshots.get(line)!);
             const support:ImageParagraphContinuations={
@@ -788,6 +1029,9 @@ export function createImageParagraphGapConsumer(page:ImageParagraphPage,width:nu
                     if(!sameBox(bounds,expected))return false;
                     const included=new Set([...members,next]);
                     return sealed.every(line=>valid(line)&&(included.has(line)||!intersects(line.bbox,bounds)));
+                },
+                forbids(previous,next){
+                    return sameArray()&&valid(previous)&&valid(next)&&(vetoes.get(previous)?.has(next)??false);
                 },
             };
             pending.set(regions,{width,height,support});

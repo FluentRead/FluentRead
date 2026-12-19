@@ -30,7 +30,7 @@ import {getOcrAlphaProfile} from './ocrPixels';
 import {collectMangaOcrTileNumericEvidence,mergeMangaOcrTiles, planMangaOcrTiles, SINGLE_TILE_MAX_SIDE, type MangaOcrTileResult} from './mangaOcrTiles';
 import {numericProtection} from './mangaNumeric';
 import {withMangaOcrColorRead} from './mangaOcrColor';
-import {createMangaRecognitionInput} from './mangaRecognitionInput';
+import {buildDirectRecognitionBatches, createMangaRecognitionInput} from './mangaRecognitionInput';
 import {createMangaRecognitionWhitespace} from './mangaRecognitionWhitespace';
 import {MANGA_DESKEW_PIXEL_BUDGET,planMangaOcrDeskew,trimMangaOcrDeskew} from './mangaOcrDeskew';
 import {assertMangaRecognitionInput} from './mangaRecognitionShapes';
@@ -112,11 +112,164 @@ export function shouldSkipMangaBubbleReOcr(
     return true;
 }
 
+const ICON_OCR_PREFIX_PATTERN = /^(?:(?:\(\s*\)|\([Il1|()[\]{}\s]{2,}\))\s*|[Il|()[\]{}]{3,}\s+)(?=[\p{L}\p{N}])/u;
+const RADIO_OCR_PREFIX_PATTERN = /^[oO0○◯●◉◎]\s+(?=[A-Z][a-z]{2,})/u;
+const SPACED_SINGLE_LETTER_NOISE = /^[a-z]\s+[a-z]$/u;
+const PURE_LATIN_TALL_PATTERN = /\p{Script=Latin}/u;
+const CJK_SCRIPT_PATTERN = /[\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Hangul}]/u;
+
+function isPureLatinVerticalText(text: string): boolean {
+    return PURE_LATIN_TALL_PATTERN.test(text) && !CJK_SCRIPT_PATTERN.test(text);
+}
+
+/** 结合框外 1px 邻域底色与框内 90 分位欧氏色距过滤半透明水印与低对比背景噪点，保留合成纯色测试图与合法浅灰 UI 文本。 */
+export function isLowContrastOcrWatermark(
+    item: {text: string; confidence: number; box: {x: number; y: number; width: number; height: number}},
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+): boolean {
+    if (numericProtection(item.text)) return false;
+    const b = item.box;
+    if (
+        !b || pixels.length !== width * height * 4
+        || ![b.x, b.y, b.width, b.height].every(Number.isFinite)
+        || b.width < 4 || b.height < 4
+    ) return false;
+    const x0 = Math.max(0, Math.floor(b.x)), y0 = Math.max(0, Math.floor(b.y));
+    const x1 = Math.min(width, Math.ceil(b.x + b.width)), y1 = Math.min(height, Math.ceil(b.y + b.height));
+    const bw = x1 - x0, bh = y1 - y0;
+    if (bw < 4 || bh < 4) return false;
+
+    const rs: number[] = [], gs: number[] = [], bs: number[] = [];
+    const sampleRing = (x: number, y: number) => {
+        const o = (y * width + x) * 4;
+        if (pixels[o + 3] < 128) return;
+        rs.push(pixels[o]); gs.push(pixels[o + 1]); bs.push(pixels[o + 2]);
+    };
+    const rx0 = Math.max(0, x0 - 1), ry0 = Math.max(0, y0 - 1);
+    const rx1 = Math.min(width - 1, x1), ry1 = Math.min(height - 1, y1);
+    const stepX = Math.max(1, Math.ceil((rx1 - rx0 + 1) / 32));
+    const stepY = Math.max(1, Math.ceil((ry1 - ry0 + 1) / 16));
+    for (let x = rx0; x <= rx1; x += stepX) { sampleRing(x, ry0); sampleRing(x, ry1); }
+    for (let y = ry0 + stepY; y < ry1; y += stepY) { sampleRing(rx0, y); sampleRing(rx1, y); }
+    if (rs.length < 4) return false;
+    rs.sort((a, c) => a - c); gs.sort((a, c) => a - c); bs.sort((a, c) => a - c);
+    const mid = rs.length >> 1;
+    const bgR = rs[mid], bgG = gs[mid], bgB = bs[mid];
+
+    const bgLuma = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+    const ringLumas: number[] = [];
+    let ringInliers = 0;
+    for (let i = 0; i < rs.length; i++) {
+        ringLumas.push(0.299 * rs[i] + 0.587 * gs[i] + 0.114 * bs[i]);
+        if (Math.max(Math.abs(rs[i] - bgR), Math.abs(gs[i] - bgG), Math.abs(bs[i] - bgB)) <= 24) ringInliers++;
+    }
+    ringLumas.sort((a, c) => a - c);
+    const ringInlierRatio = ringInliers / rs.length;
+    const ringLumaIqr = ringLumas[Math.floor((ringLumas.length - 1) * 0.75)] - ringLumas[Math.floor((ringLumas.length - 1) * 0.25)];
+
+    const inStepX = Math.max(1, Math.ceil(bw / 32));
+    const inStepY = Math.max(1, Math.ceil(bh / 16));
+    const sampledRows: Array<{samples: Array<{dSq: number; luma: number}>; isDivider: boolean}> = [];
+    let dividerRowCount = 0;
+    for (let y = y0; y < y1; y += inStepY) {
+        const rowR: number[] = [], rowG: number[] = [], rowB: number[] = [];
+        for (let x = x0; x < x1; x += inStepX) {
+            const o = (y * width + x) * 4;
+            if (pixels[o + 3] < 128) continue;
+            rowR.push(pixels[o]); rowG.push(pixels[o + 1]); rowB.push(pixels[o + 2]);
+        }
+        if (!rowR.length) continue;
+        let isDivider = false;
+        if (rowR.length >= 6) {
+            const sR = [...rowR].sort((a, c) => a - c), sG = [...rowG].sort((a, c) => a - c), sB = [...rowB].sort((a, c) => a - c);
+            const rm = sR.length >> 1, mr = sR[rm], mg = sG[rm], mb = sB[rm];
+            if (Math.max(Math.abs(mr - bgR), Math.abs(mg - bgG), Math.abs(mb - bgB)) >= 18) {
+                let uniform = 0;
+                for (let i = 0; i < rowR.length; i++) {
+                    if (Math.max(Math.abs(rowR[i] - mr), Math.abs(rowG[i] - mg), Math.abs(rowB[i] - mb)) <= 16) uniform++;
+                }
+                const last = rowR.length - 1;
+                const spansEdges = Math.max(Math.abs(rowR[0] - mr), Math.abs(rowG[0] - mg), Math.abs(rowB[0] - mb)) <= 16
+                    && Math.max(Math.abs(rowR[last] - mr), Math.abs(rowG[last] - mg), Math.abs(rowB[last] - mb)) <= 16;
+                if (spansEdges && uniform >= rowR.length * 0.9) { isDivider = true; dividerRowCount++; }
+            }
+        }
+        const rowSamples: Array<{dSq: number; luma: number}> = [];
+        for (let i = 0; i < rowR.length; i++) {
+            const r = rowR[i], g = rowG[i], bl = rowB[i];
+            const dr = r - bgR, dg = g - bgG, db = bl - bgB;
+            rowSamples.push({dSq: dr * dr + dg * dg + db * db, luma: 0.299 * r + 0.587 * g + 0.114 * bl});
+        }
+        sampledRows.push({samples: rowSamples, isDivider});
+    }
+    // 仅跳过 1–2px 细水平 UI 分隔线（如 01/04 穿过半透明 Slice ok. 的浅灰横线），避免误跳整块实心区域。
+    const skipThinDividers = dividerRowCount > 0 && dividerRowCount <= 2;
+    const samples: Array<{dSq: number; luma: number}> = [];
+    for (const row of sampledRows) {
+        if (skipThinDividers && row.isDivider) continue;
+        for (const s of row.samples) samples.push(s);
+    }
+    if (samples.length < 6) return false;
+    samples.sort((a, c) => a.dSq - c.dSq);
+    const p90Idx = Math.floor((samples.length - 1) * 0.9);
+    const p90 = samples[p90Idx].dSq;
+    if (p90 === 0) return false;
+    let inkLumaSum = 0;
+    for (let i = p90Idx; i < samples.length; i++) inkLumaSum += samples[i].luma;
+    const inkLuma = inkLumaSum / (samples.length - p90Idx);
+    if (
+        p90 < 48 * 48
+        || (p90 < 72 * 72 && item.confidence < 0.88)
+        || (bgLuma < 110 && inkLuma < bgLuma && p90 < 115 * 115)
+        || (bgLuma >= 160 && p90 < 78 * 78)
+    ) return true;
+
+    // 3D 模型遮挡膨胀框：贴边大框外环被完全不同材质截断（双峰高离群），或外缘被前景实体大面积截断且未遮挡列同侧 38% 带缺乏高对比正文。
+    if (bh >= 44 && bw >= 160 && bw >= bh * 3) {
+        if (x0 <= 2 && ringInlierRatio < 0.58 && ringLumaIqr >= 70) return true;
+        const checkOccludedEdge = (edgeY: number, bandY0: number, bandY1: number): boolean => {
+            const cleanXs: number[] = [];
+            let totalCols = 0, protrudingCols = 0;
+            for (let x = x0; x < x1; x += inStepX) {
+                const eo = (edgeY * width + x) * 4;
+                totalCols++;
+                const diff = Math.max(Math.abs(pixels[eo] - bgR), Math.abs(pixels[eo + 1] - bgG), Math.abs(pixels[eo + 2] - bgB));
+                if (diff >= 48) protrudingCols++;
+                else if (diff < 24) cleanXs.push(x);
+            }
+            if (protrudingCols < totalCols * 0.2 || cleanXs.length < 4) return false;
+            let bandSamples = 0, bandInk = 0;
+            for (let y = bandY0; y < bandY1; y += inStepY) {
+                for (const x of cleanXs) {
+                    const o = (y * width + x) * 4;
+                    bandSamples++;
+                    if (Math.max(Math.abs(pixels[o] - bgR), Math.abs(pixels[o + 1] - bgG), Math.abs(pixels[o + 2] - bgB)) >= 48) bandInk++;
+                }
+            }
+            return bandInk < bandSamples * 0.22;
+        };
+        const bandH = Math.max(4, Math.floor(bh * 0.38));
+        if (checkOccludedEdge(ry1, y1 - bandH, y1) || checkOccludedEdge(ry0, y0, y0 + bandH)) return true;
+    }
+    return false;
+}
+
+/** 清理普通图片中图标误识前缀（如线轴 "(l(l )" 与单选圆 "O "）并剔除低置信孤立碎片。 */
+export function sanitizeImageOcrItem<T extends {text: string; confidence: number}>(item: T): T | undefined {
+    const trimmed = item.text.trim();
+    if (!trimmed || numericProtection(trimmed)) return item;
+    const cleaned = trimmed.replace(ICON_OCR_PREFIX_PATTERN, '').replace(RADIO_OCR_PREFIX_PATTERN, '').trim();
+    if (item.confidence < 0.85 && SPACED_SINGLE_LETTER_NOISE.test(cleaned)) return;
+    if (/^[Il1|()[\]{}\s]+$/u.test(cleaned) && cleaned.length >= 3) return;
+    return cleaned === item.text ? item : {...item, text: cleaned};
+}
+
 /** 只给模型已读到拉丁字母且不混 CJK 的低置信竖框尝试反向；数字、注音和日文仍走原批次复识别。 */
 export function shouldRotateMangaOcrRetry(item:{text:string;confidence:number;box:{x:number;y:number;width:number;height:number}},width:number,height:number):boolean {
     const box=item.box;
-    return item.confidence<.9&&box.height>box.width*1.8&&/\p{Script=Latin}/u.test(item.text)
-        &&!/[\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Hangul}]/u.test(item.text)
+    return item.confidence<.9&&box.height>box.width*1.8&&isPureLatinVerticalText(item.text)
         &&[box.x,box.y,box.width,box.height].every(Number.isFinite)&&box.x>=0&&box.y>=0&&box.width>=1
         &&box.x+box.width<=width&&box.y+box.height<=height;
 }
@@ -260,6 +413,163 @@ export function createMangaOcrRuntime(create: (signal?: AbortSignal, progress?: 
     };
 }
 
+const DBNET_MIN_PROB = 0.5 / 255;
+const ONNX_SESSION_EXTRA = {session: {set_denormal_as_zero: '1', flush_to_zero: '1'}};
+const DIRECT_CTC_CJK = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]/;
+
+/** 直接在 DBNet Float32 概率平面上做八邻域连通域提取，等价于 tensorToCanvas + threshold(0) + findRegions，省去 14MB RGBA 往返。 */
+function extractDbnetRegionsFromProbabilityMap(
+    probabilities: Float32Array,
+    width: number,
+    height: number,
+    minArea: number,
+): Array<{bbox: {x0: number; y0: number; x1: number; y1: number}; area: number}> {
+    const total = width * height;
+    const visited = new Uint8Array(total);
+    const stack = new Int32Array(total);
+    const regions: Array<{bbox: {x0: number; y0: number; x1: number; y1: number}; area: number}> = [];
+    for (let start = 0; start < total; start++) {
+        if (visited[start] || !(probabilities[start] >= DBNET_MIN_PROB)) continue;
+        visited[start] = 1;
+        let top = 0;
+        stack[top++] = start;
+        let minX = start % width, maxX = minX;
+        const minY = (start / width) | 0;
+        let maxY = minY;
+        let area = 0;
+        while (top > 0) {
+            const flat = stack[--top];
+            area++;
+            const x = flat % width, y = (flat / width) | 0;
+            if (x < minX) minX = x;
+            else if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+            const ny0 = y > 0 ? y - 1 : 0, ny1 = y + 1 < height ? y + 1 : height - 1;
+            const nx0 = x > 0 ? x - 1 : 0, nx1 = x + 1 < width ? x + 1 : width - 1;
+            for (let ny = ny0; ny <= ny1; ny++) {
+                const row = ny * width;
+                for (let nx = nx0; nx <= nx1; nx++) {
+                    const next = row + nx;
+                    if (visited[next] || !(probabilities[next] >= DBNET_MIN_PROB)) continue;
+                    visited[next] = 1;
+                    stack[top++] = next;
+                }
+            }
+        }
+        if (area >= minArea) regions.push({bbox: {x0: minX, y0: minY, x1: maxX + 1, y1: maxY + 1}, area});
+    }
+    return regions;
+}
+
+/** 轻量竖向亮度跃变预筛：过滤纯色滚动条/边框/空白窄条，放行含真实字符笔画的 90° 旋转竖排标签。 */
+function hasVerticalTextTransitions(
+    data: Uint8ClampedArray,
+    pageWidth: number,
+    x0: number,
+    y0: number,
+    boxW: number,
+    boxH: number,
+): boolean {
+    const cols = [x0 + ((boxW * 0.25) | 0), x0 + (boxW >> 1), x0 + ((boxW * 0.75) | 0)];
+    let minLum = 255, maxLum = 0, transitions = 0;
+    for (const cx of cols) {
+        let prev = -1;
+        for (let dy = 0; dy < boxH; dy++) {
+            const o = ((y0 + dy) * pageWidth + cx) * 4;
+            const lum = (77 * data[o] + 150 * data[o + 1] + 29 * data[o + 2]) >>> 8;
+            if (lum < minLum) minLum = lum;
+            if (lum > maxLum) maxLum = lum;
+            if (prev >= 0 && Math.abs(lum - prev) >= 24) transitions++;
+            prev = lum;
+        }
+    }
+    return maxLum - minLum >= 36 && transitions >= 4;
+}
+
+function alignDirectCtcDict(charactersDictionary: readonly string[], numClasses: number): readonly string[] {
+    if (charactersDictionary.length === numClasses) return charactersDictionary;
+    let end = charactersDictionary.length;
+    while (end > 0 && charactersDictionary[end - 1] === '') end--;
+    const entries = charactersDictionary.slice(0, end);
+    if (entries.length === numClasses) return entries;
+    const aligned = ['', ...(entries[0] === '' ? entries.slice(1) : entries)];
+    if (aligned.length === numClasses - 1) aligned.push('');
+    return aligned;
+}
+
+/** 与 ppu-paddle-ocr ctcGreedyDecode 等价的零画布直读 CTC 解码，保留词间空白、gap 注入与全角规范化语义。 */
+function decodeDirectCtcRow(
+    logits: Float32Array,
+    rowOffset: number,
+    sequenceLength: number,
+    numClasses: number,
+    dict: readonly string[],
+    spaceRecovery: boolean,
+): {text: string; confidence: number; positions: number[]} {
+    const dictLen = dict.length, lastDictIndex = dictLen - 1;
+    const emitted: string[] = [], positions: number[] = [];
+    let lastCharIndex = -1, confidenceSum = 0, confidenceCount = 0;
+    for (let t = 0; t < sequenceLength; t++) {
+        const base = rowOffset + t * numClasses;
+        let maxProb = logits[base], maxIndex = 0;
+        for (let c = 1; c < numClasses; c++) {
+            const prob = logits[base + c];
+            if (prob > maxProb) { maxProb = prob; maxIndex = c; }
+        }
+        if (maxIndex === 0 || maxIndex === lastCharIndex) { lastCharIndex = maxIndex; continue; }
+        if (maxIndex < dictLen) {
+            if (spaceRecovery && maxIndex !== lastDictIndex && logits[base + lastDictIndex] > 0.001 && emitted[emitted.length - 1] !== ' ') {
+                emitted.push(' ');
+                positions.push((t + 0.5) / sequenceLength);
+            }
+            const char = dict[maxIndex];
+            if (maxIndex === lastDictIndex) {
+                if (char !== '<unk>') {
+                    emitted.push(' ');
+                    confidenceSum += maxProb;
+                    confidenceCount++;
+                    positions.push((t + 0.5) / sequenceLength);
+                }
+            } else {
+                emitted.push(char);
+                confidenceSum += maxProb;
+                confidenceCount++;
+                positions.push((t + 0.5) / sequenceLength);
+            }
+        }
+        lastCharIndex = maxIndex;
+    }
+    if (emitted.length >= 4) {
+        const deltas: number[] = [];
+        for (let i = 1; i < positions.length; i++) deltas.push(positions[i] - positions[i - 1]);
+        deltas.sort((a, b) => a - b);
+        const median = deltas[deltas.length >> 1];
+        if (median > 0) {
+            const quantum = deltas.find(d => d > 0)!;
+            const charClass = (ch: string) => /\p{L}/u.test(ch) ? 0 : /\p{N}/u.test(ch) ? 1 : 2;
+            for (let i = emitted.length - 1; i >= 1; i--) {
+                const prev = positions[i - 1], curr = positions[i];
+                const k = charClass(emitted[i]) === charClass(emitted[i - 1]) ? 2.5 : 1.5;
+                if (curr - prev > median + k * quantum && emitted[i] !== ' ' && emitted[i - 1] !== ' ' && emitted[i] !== emitted[i - 1]) {
+                    emitted.splice(i, 0, ' ');
+                    positions.splice(i, 0, (prev + curr) / 2);
+                }
+            }
+        }
+    }
+    for (let i = emitted.length - 1; i >= 1; i--) {
+        if (emitted[i] === ' ' && emitted[i - 1] === ' ') { emitted.splice(i, 1); positions.splice(i, 1); }
+    }
+    const joined = emitted.join('');
+    if (!DIRECT_CTC_CJK.test(joined)) {
+        for (let i = 0; i < emitted.length; i++) {
+            const code = emitted[i].charCodeAt(0);
+            if (code >= 65281 && code <= 65374) emitted[i] = String.fromCodePoint(code - 65248);
+        }
+    }
+    return {text: emitted.join(''), confidence: confidenceCount > 0 ? confidenceSum / confidenceCount : 0, positions};
+}
+
 export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Progress, onBroken?: () => void): Promise<MangaOcrPort> {
     assertOnnxWasmRuntimeSupported();
     const model = await loadMangaOcrAssets(signal, percent => progress?.('preparing', percent));
@@ -267,18 +577,22 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
     // 两个包共享同一 ONNX 实例；在导入 SDK 前覆盖其 CDN 默认路径，符合扩展 CSP。
     const ort = await import('onnxruntime-web/webgpu');
     ort.env.wasm.numThreads = localWasmThreads();
+    if (ort.env.webgpu) ort.env.webgpu.powerPreference = 'high-performance';
     configureOnnxWasmBackend(ort.env.wasm, resolveOnnxWasmAssetPaths(mangaExtensionUrl, {leadingSlash: true}));
     const {PaddleOcrService,DetectionService,RecognitionService} = await import('ppu-paddle-ocr/web');
     const gpu=await probeWebGpu();
     let activeSignal=signal;
     const whitespace=createMangaRecognitionWhitespace();
     const recognitionInput=createMangaRecognitionInput('bgr',whitespace),colorAdapter=recognitionInput.adapter;
+    let activeRecognitionPixels:{canvas:HTMLCanvasElement|OffscreenCanvas;data:Uint8ClampedArray;width:number;height:number;offsetX:number;offsetY:number}|undefined;
     class MangaRecognition extends RecognitionService {
         private pendingColorReads=new Set<()=>void>();
+        private readonly nativeTensor:typeof this.platform.ort.Tensor;
         constructor(...args:ConstructorParameters<typeof RecognitionService>){
             super(...args);
             // platform 为本 RecognitionService 新建；ort 本身是共享模块，只替换本 provider 的 facade。
             const nativeOrt=this.platform.ort;
+            this.nativeTensor=nativeOrt.Tensor;
             this.platform.ort={...nativeOrt,Tensor:new Proxy(nativeOrt.Tensor,{
                 construct(target,args,newTarget){
                     try{
@@ -310,7 +624,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
         async run(...args:Parameters<InstanceType<typeof RecognitionService>['run']>){
             const metadata=this.session.inputMetadata?.[0];
             const batchDimension=metadata&&'shape' in metadata?metadata.shape[0]:undefined;
-            const requestedBatch=args[4]?.recBatchSize??this.options.recBatchSize??6;
+            const requestedBatch=args[4]?.recBatchSize??this.options.recBatchSize??16;
             let cropCount=0,finiteBoxes=true;
             for(const box of args[1]){
                 if(box.width>0&&box.height>0)cropCount++;
@@ -318,14 +632,63 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
             }
             const batchSize=typeof batchDimension==='number'&&!(batchDimension<0)?1:Math.max(1,requestedBatch);
             const enabled=(args[3]??'per-line')==='per-box'&&!this.debugging.debug&&(this.options.imageHeight??48)===48&&finiteBoxes;
-            recognitionInput.beginRun({cropCount,batchSize,enabled});
+            const source=args[0],cap=this.options.maxCropSourceSideLength??2000;
+            const sourceRatioOne='width' in source&&'height' in source&&Number.isFinite(source.width)&&Number.isFinite(source.height)
+                &&source.width>0&&source.height>0&&Math.max(source.width,source.height)<=cap;
+            const spaceRecovery=args[4]?.spaceRecovery??this.options.spaceRecovery??false;
+            const validBoxes=args[1].filter(box=>box.width>0&&box.height>0);
+            const directCandidate=enabled&&cropCount>0&&sourceRatioOne&&activeRecognitionPixels?.canvas===source
+                &&typeof (this as unknown as {runInference?:unknown}).runInference==='function'?activeRecognitionPixels:undefined;
+            const directSource=directCandidate&&validBoxes.every(box=>
+                Math.min(directCandidate.width,Math.ceil(box.x+directCandidate.offsetX+box.width))>Math.max(0,Math.floor(box.x+directCandidate.offsetX))
+                &&Math.min(directCandidate.height,Math.ceil(box.y+directCandidate.offsetY+box.height))>Math.max(0,Math.floor(box.y+directCandidate.offsetY)))
+                ?directCandidate:undefined;
+            recognitionInput.beginRun({cropCount,batchSize,enabled:enabled&&!directSource});
             let completed=false;
             try{
-                const source=args[0],cap=this.options.maxCropSourceSideLength??2000;
-                whitespace.beginRun({boxes:args[1],batchSize,dictionary:args[2]??this.options.charactersDictionary??[],
-                    supportedPerBox:enabled&&(args[4]?.spaceRecovery??this.options.spaceRecovery??false),
-                    sourceRatioOne:'width' in source&&'height' in source&&Number.isFinite(source.width)&&Number.isFinite(source.height)
-                        &&source.width>0&&source.height>0&&Math.max(source.width,source.height)<=cap});
+                const dictionary=args[2]??this.options.charactersDictionary??[];
+                whitespace.beginRun({boxes:args[1],batchSize,dictionary,
+                    supportedPerBox:enabled&&spaceRecovery,
+                    sourceRatioOne});
+                if(directSource){
+                    const widthBucket=gpu.available?64:1;
+                    const batches=buildDirectRecognitionBatches(directSource.data,directSource.width,directSource.height,validBoxes,{
+                        batchSize,
+                        widthBucket,
+                        order:'bgr',
+                        rotateVerticalCrops:args[4]?.rotateVerticalCrops??this.options.rotateVerticalCrops??true,
+                        boxOffsetX:directSource.offsetX,
+                        boxOffsetY:directSource.offsetY,
+                        observer:spaceRecovery?whitespace:undefined,
+                    });
+                    const decoded:Array<{text:string;confidence:number;positions:number[]}>=new Array(validBoxes.length);
+                    const runInference=(this as unknown as {runInference:(tensor:unknown)=>Promise<{dims:readonly number[];data:Float32Array}>}).runInference.bind(this);
+                    for(const batch of batches){
+                        const tensor=new this.nativeTensor('float32',batch.data,[...batch.dims]);
+                        try{
+                            if(spaceRecovery)whitespace.bindInput(tensor,batch.receipt);
+                            const output=await runInference(tensor);
+                            const [,seqLen,numClasses]=output.dims;
+                            const alignedDict=alignDirectCtcDict(dictionary,numClasses);
+                            const rowSize=seqLen*numClasses;
+                            for(let row=0;row<batch.receipt.readIndices.length;row++){
+                                const readIndex=batch.receipt.readIndices[row];
+                                const validSeq=Math.max(1,Math.min(seqLen,Math.ceil(seqLen*(batch.receipt.resizedWidths[row]/batch.receipt.paddedWidth))));
+                                decoded[readIndex]=decodeDirectCtcRow(output.data,row*rowSize,validSeq,numClasses,alignedDict,spaceRecovery);
+                            }
+                        }finally{tensor.dispose();}
+                    }
+                    const ordered=validBoxes.map((box,index)=>({
+                        text:decoded[index].text,
+                        box,
+                        confidence:decoded[index].confidence,
+                        positions:decoded[index].positions,
+                    })).sort((a,b)=>Math.abs(a.box.y-b.box.y)<(a.box.height+b.box.height)/4?a.box.x-b.box.x:a.box.y-b.box.y);
+                    const minConf=args[4]?.minimumConfidence??this.options.minimumConfidence??0;
+                    const filtered=minConf>0?ordered.filter(r=>r.confidence>=(/[\p{L}\p{N}]/u.test(r.text)?minConf:Math.min(1,minConf+0.3))):ordered;
+                    completed=true;
+                    return whitespace.applyToSdkResults(filtered).map(({text,box,confidence})=>({text,box,confidence}));
+                }
                 const result=await super.run(...args);completed=true;return whitespace.applyToSdkResults(result);
             }
             finally{
@@ -347,8 +710,41 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
     let activeProfile:'manga'|'image'='manga';
     let cpuFallbackActive=false;
     const rotatedLabelParents:MangaOcrItem['box'][]=[];
+    const refineDetectedRegions=<T extends {bbox:{x0:number;y0:number;x1:number;y1:number};area:number}>(
+        detectionCore:ReturnType<typeof createMangaDetectionCore>,
+        rawRegions:readonly T[],
+        mapWidth:number,
+        mapHeight:number,
+        padding:{vertical?:number;horizontal?:number}|undefined,
+        scale:number|undefined,
+        ticket:object|undefined,
+    ):T[] => {
+        const splitEntries=activeDetectionMap&&activeDetectionMap.width===mapWidth&&activeDetectionMap.height===mapHeight
+            ?rawRegions.flatMap(region=>{
+                const parts=splitHorizontalDetectionBoxWithBounds(region.bbox,{
+                    probabilities:activeDetectionMap!.data,
+                    mapWidth:activeDetectionMap!.width,
+                    mapHeight:activeDetectionMap!.height,
+                    pixels:activeDetectionPixels,
+                });
+                return parts.length===1&&parts[0].bbox===region.bbox&&!parts[0].hardBounds
+                    ?[{region,hardBounds:undefined as HorizontalSplitHardBounds|undefined}]
+                    :parts.map(part=>({
+                        region:{...region,bbox:part.bbox,area:(part.bbox.x1-part.bbox.x0)*(part.bbox.y1-part.bbox.y0)},
+                        hardBounds:part.hardBounds,
+                    }));
+            })
+            :rawRegions.map(region=>({region,hardBounds:undefined as HorizontalSplitHardBounds|undefined}));
+        const rawBoxes=splitEntries.map(entry=>entry.region.bbox);
+        return splitEntries.map(({region,hardBounds})=>{
+            const bbox=padMangaOcrDetectionBox(region.bbox,mapWidth,mapHeight,padding,scale,rawBoxes,hardBounds);
+            detectionCore.observeRegion(ticket,mapWidth,mapHeight,region.bbox,bbox);
+            return {...region,bbox};
+        });
+    };
     class MangaDetection extends DetectionService {
         private readonly evidenceSideLimit:number|undefined;
+        lastDetectedBoxes:MangaOcrItem['box'][]=[];
         readonly detectionCore=createMangaDetectionCore((data,width,height,box)=>{
             const frame=activeDetectionFrame;
             if(frame?.resizeRatio!==1||!opaqueDetectionPixels
@@ -366,30 +762,48 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 // grayscale()/threshold() 的公开契约均返回 this，保留原检测平面与原 area 过滤。
                 processor.findRegions=(options={})=>{
                     const rawRegions=findRegions({...options,padding:undefined,scale:1});
-                    const splitEntries=activeDetectionMap&&activeDetectionMap.width===canvas.width&&activeDetectionMap.height===canvas.height
-                        ?rawRegions.flatMap(region=>{
-                            const parts=splitHorizontalDetectionBoxWithBounds(region.bbox,{
-                                probabilities:activeDetectionMap!.data,
-                                mapWidth:activeDetectionMap!.width,
-                                mapHeight:activeDetectionMap!.height,
-                                pixels:activeDetectionPixels,
-                            });
-                            return parts.length===1&&parts[0].bbox===region.bbox&&!parts[0].hardBounds
-                                ?[{region,hardBounds:undefined as HorizontalSplitHardBounds|undefined}]
-                                :parts.map(part=>({
-                                    region:{...region,bbox:part.bbox,area:(part.bbox.x1-part.bbox.x0)*(part.bbox.y1-part.bbox.y0)},
-                                    hardBounds:part.hardBounds,
-                                }));
-                        })
-                        :rawRegions.map(region=>({region,hardBounds:undefined as HorizontalSplitHardBounds|undefined}));
-                    const rawBoxes=splitEntries.map(entry=>entry.region.bbox);
-                    return splitEntries.map(({region,hardBounds})=>{
-                        const bbox=padMangaOcrDetectionBox(region.bbox,canvas.width,canvas.height,options.padding,options.scale,rawBoxes,hardBounds);
-                        this.detectionCore.observeRegion(ticket,canvas.width,canvas.height,region.bbox,bbox);
-                        return {...region,bbox};
-                    });
+                    return refineDetectedRegions(this.detectionCore,rawRegions,canvas.width,canvas.height,options.padding,options.scale,ticket);
                 };
                 return processor;
+            };
+            const self = this as unknown as {
+                postprocessDetection?: (
+                    detection: Float32Array,
+                    input: {width: number; height: number; resizeRatio: number; originalWidth: number; originalHeight: number},
+                    minBoxAreaOnPadded?: number,
+                    paddingVertical?: number,
+                    paddingHorizontal?: number,
+                ) => MangaOcrItem['box'][];
+            };
+            const basePostprocess = self.postprocessDetection?.bind(this);
+            self.postprocessDetection = (
+                detection,
+                input,
+                minBoxAreaOnPadded = this.options.minimumAreaThreshold ?? 50,
+                paddingVertical = this.options.paddingVertical || 0.4,
+                paddingHorizontal = this.options.paddingHorizontal || 0.6,
+            ) => {
+                if (!this.debugging?.debug && detection instanceof Float32Array && detection.length === input.width * input.height) {
+                    const rawRegions = extractDbnetRegionsFromProbabilityMap(detection, input.width, input.height, minBoxAreaOnPadded);
+                    const refined = refineDetectedRegions(
+                        this.detectionCore,
+                        rawRegions,
+                        input.width,
+                        input.height,
+                        {vertical: paddingVertical, horizontal: paddingHorizontal},
+                        1 / input.resizeRatio,
+                        this.detectionCore.ticket,
+                    );
+                    const boxes: MangaOcrItem['box'][] = [];
+                    for (const {bbox} of refined) {
+                        const x = Math.max(0, bbox.x0), y = Math.max(0, bbox.y0);
+                        const width = Math.min(input.originalWidth - x, bbox.x1 - x);
+                        const height = Math.min(input.originalHeight - y, bbox.y1 - y);
+                        if (width > 5 && height > 5) boxes.push({x, y, width, height});
+                    }
+                    return boxes;
+                }
+                return basePostprocess!(detection, input, minBoxAreaOnPadded, paddingVertical, paddingHorizontal);
             };
         }
         async run(image:Parameters<InstanceType<typeof DetectionService>['run']>[0]){
@@ -404,7 +818,9 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 if(pagePixelsForDetection)activeDetectionPixels={data:pagePixelsForDetection,width:frame.pageWidth,height:frame.pageHeight,offsetX:frame.x,offsetY:frame.y,scale:1/resizeRatio};
             }
             try{
+                this.lastDetectedBoxes=[];
                 const boxes=await super.run(image);
+                this.lastDetectedBoxes=boxes;
                 this.detectionCore.bindBoxes(ticket,boxes);
                 if(observation?.canvas===image){
                     const {frame}=observation;
@@ -436,7 +852,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 const crop=createOcrCanvas();
                 try{
                     crop.width=bounds.x1-bounds.x0;crop.height=bounds.y1-bounds.y0;
-                    const context=crop.getContext('2d',{willReadFrequently:true});if(!context)throw new Error('浏览器不支持图片处理');
+                    const context=getOcr2dContext(crop,{willReadFrequently:true});if(!context)throw new Error('浏览器不支持图片处理');
                     context.drawImage(canvas,bounds.x0,bounds.y0,crop.width,crop.height,0,0,crop.width,crop.height);
                     const results=await this.recognitor!.run(crop,[{x:0,y:0,width:crop.width,height:crop.height}],
                         this.options.recognition!.charactersDictionary,'per-box',{recBatchSize:1});
@@ -465,7 +881,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     const crop=createOcrCanvas();
                     try{
                         crop.width=width;crop.height=height;
-                        const context=crop.getContext('2d',{willReadFrequently:true});
+                        const context=getOcr2dContext(crop,{willReadFrequently:true});
                         if(!context)throw new Error('浏览器不支持图片处理');
                         context.fillStyle='#d2d2d2';context.fillRect(0,0,width,height);
                         context.translate(turn===1?x+parent.height:x,turn===1?y:y+parent.width);
@@ -502,7 +918,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
             const crop=createOcrCanvas();
             try {
                 crop.width=width;crop.height=height;
-                const context=crop.getContext('2d',{willReadFrequently:true});if(!context)throw new Error('浏览器不支持图片处理');
+                const context=getOcr2dContext(crop,{willReadFrequently:true});if(!context)throw new Error('浏览器不支持图片处理');
                 context.drawImage(image,left,top,width,height,0,0,width,height);
                 assertMangaOcrActive(activeSignal);
                 return context.getImageData(0,0,width,height).data;
@@ -552,12 +968,33 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
         private checkInferenceFailure(): void {
             if(this.inferenceFailure)throw this.inferenceFailure.error;
         }
+        private async recognizeRotated180(
+            canvas:HTMLCanvasElement|OffscreenCanvas,
+            box:MangaOcrItem['box'],
+            options:{flatten:true;noCache:true;strategy:'per-box'},
+        ){
+            const crop=createOcrCanvas();
+            try{
+                assertMangaOcrActive(activeSignal);crop.width=Math.round(box.width);crop.height=Math.round(box.height);
+                const ctx=getOcr2dContext(crop,{willReadFrequently:true});if(!ctx)throw new Error('浏览器不支持图片处理');
+                ctx.translate(crop.width,crop.height);ctx.rotate(Math.PI);
+                ctx.drawImage(canvas,box.x,box.y,box.width,box.height,0,0,crop.width,crop.height);
+                const candidates=await this.recognitor!.run(crop,[{x:0,y:0,width:crop.width,height:crop.height}],
+                    this.options.recognition!.charactersDictionary,'per-box',{...options,recBatchSize:1});
+                assertMangaOcrActive(activeSignal);this.checkInferenceFailure();
+                return candidates
+                    .filter(candidate=>candidate.box.x===0&&candidate.box.y===0&&candidate.box.width===crop.width&&candidate.box.height===crop.height)
+                    .map(candidate=>({...candidate,box}));
+            }finally{crop.width=0;crop.height=0;}
+        }
         async recognizeManga(canvas:HTMLCanvasElement | OffscreenCanvas,options:{flatten:true;noCache:true;strategy:'per-box'},
             deskewSource?:{data:Uint8ClampedArray;width:number;height:number;offsetX:number;offsetY:number}) {
             this.inferenceFailure=undefined;
             const detectionCore=this.detector instanceof MangaDetection?this.detector.detectionCore:undefined;
             try {
                 const page=await this.recognize(canvas,options);
+                const detectedBoxes=this.detector instanceof MangaDetection?this.detector.lastDetectedBoxes:[];
+                if(this.detector instanceof MangaDetection)this.detector.lastDetectedBoxes=[];
                 // 替换、瓦片去重和局部候选之间可能丢失原始数值；仅保留物理证据，不增加推理。
                 const numericEvidence:typeof page.results=[];
                 const preserve=(item:(typeof page.results)[number])=>{
@@ -576,7 +1013,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     const rotated=createOcrCanvas();
                     try{
                         rotated.width=sourceHeight;rotated.height=sourceWidth;
-                        const ctx=rotated.getContext('2d',{willReadFrequently:true});if(!ctx)continue;
+                        const ctx=getOcr2dContext(rotated,{willReadFrequently:true});if(!ctx)continue;
                         ctx.translate(rotated.width,0);ctx.rotate(Math.PI/2);
                         ctx.drawImage(canvas,box.x,box.y,box.width,box.height,0,0,sourceWidth,sourceHeight);
                         assertMangaOcrActive(activeSignal);
@@ -607,6 +1044,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 const weak=page.results.filter(item=>item.confidence<.9&&item.box.height>item.box.width*1.8)
                     .sort((a,b)=>a.confidence-b.confidence).slice(0,this.remainingRetries);
                 const replacements=new Map<(typeof page.results)[number],(typeof page.results)[number]|undefined>();
+                const rotatedReplaced=new Set<(typeof page.results)[number]>();
                 if(weak.length){
                     assertMangaOcrActive(activeSignal);
                     this.remainingRetries-=weak.length;
@@ -623,27 +1061,55 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     this.checkInferenceFailure();
                     // SDK 对高窄框只固定转一侧；另一侧拉丁边注复用原框的一次重试，不增加页预算。
                     for(const item of rotating){
-                        const box=item.box,crop=createOcrCanvas();
-                        try{
-                            assertMangaOcrActive(activeSignal);crop.width=Math.round(box.width);crop.height=Math.round(box.height);
-                            const ctx=crop.getContext('2d',{willReadFrequently:true});if(!ctx)throw new Error('浏览器不支持图片处理');
-                            ctx.translate(crop.width,crop.height);ctx.rotate(Math.PI);
-                            ctx.drawImage(canvas,box.x,box.y,box.width,box.height,0,0,crop.width,crop.height);
-                            const candidates=await this.recognitor!.run(crop,[{x:0,y:0,width:crop.width,height:crop.height}],
-                                this.options.recognition!.charactersDictionary,'per-box',{...options,recBatchSize:1});
-                            assertMangaOcrActive(activeSignal);this.checkInferenceFailure();
-                            for(const candidate of candidates)if(candidate.box.x===0&&candidate.box.y===0&&candidate.box.width===crop.width&&candidate.box.height===crop.height)
-                                retried.push({...candidate,box:item.box});
-                        }finally{crop.width=0;crop.height=0;}
+                        retried.push(...await this.recognizeRotated180(canvas,item.box,options));
                     }
                     // 只接受映回本次待重试原框的证据；异常无关框不能阻挡其他文字。
                     retried.forEach(candidate=>{
                         if(weak.some(item=>candidate.box.x===item.box.x&&candidate.box.y===item.box.y
                             &&candidate.box.width===item.box.width&&candidate.box.height===item.box.height))preserve(candidate);
                     });
-                    for(const item of weak)replacements.set(item,retried.find(candidate=>
-                        candidate.box.x===item.box.x&&candidate.box.y===item.box.y&&candidate.box.width===item.box.width
-                        &&candidate.box.height===item.box.height&&candidate.confidence>=item.confidence+.05));
+                    for(const item of weak){
+                        const found=retried.find(candidate=>
+                            candidate.box.x===item.box.x&&candidate.box.y===item.box.y&&candidate.box.width===item.box.width
+                            &&candidate.box.height===item.box.height&&candidate.confidence>=item.confidence+.05);
+                        replacements.set(item,found);
+                        if(found&&rotating.includes(item))rotatedReplaced.add(item);
+                    }
+                }
+                // 检测阶段已捕获但被 SDK 默认逆时针旋转丢弃（置信度不足）的 90° CCW 竖向拉丁标注，补跑 180° 翻转复识别。
+                const recoveredTall:MangaOcrItem[]=[];
+                if(this.remainingRetries>0&&detectedBoxes.length){
+                    const missedTall=detectedBoxes.filter(box=>
+                        [box.x,box.y,box.width,box.height].every(Number.isFinite)
+                        &&box.x>=0&&box.y>=0&&box.width>=10&&box.height>=40
+                        &&box.height>box.width*1.8
+                        &&box.x+box.width<=canvas.width&&box.y+box.height<=canvas.height
+                        &&!detectionCore?.rejects(box)
+                        &&!page.results.some(item=>{
+                            const b=item.box;
+                            const inter=Math.max(0,Math.min(box.x+box.width,b.x+b.width)-Math.max(box.x,b.x))
+                                *Math.max(0,Math.min(box.y+box.height,b.y+b.height)-Math.max(box.y,b.y));
+                            return inter>=Math.min(box.width*box.height,b.width*b.height)*.5;
+                        }),
+                    ).sort((a,b)=>b.height/b.width-a.height/a.width);
+                    for(const box of missedTall){
+                        if(!this.remainingRetries)break;
+                        const boxW=Math.round(box.width),boxH=Math.round(box.height),boxPixels=boxW*boxH;
+                        if(boxPixels>this.remainingPreprocessingPixels)continue;
+                        if(deskewSource&&deskewSource.data.length===deskewSource.width*deskewSource.height*4){
+                            const rx=Math.min(Math.floor(box.x),canvas.width-boxW),ry=Math.min(Math.floor(box.y),canvas.height-boxH);
+                            if(!hasVerticalTextTransitions(deskewSource.data,deskewSource.width,deskewSource.offsetX+rx,deskewSource.offsetY+ry,boxW,boxH))continue;
+                        }
+                        this.remainingRetries--;
+                        this.remainingPreprocessingPixels-=boxPixels;
+                        const candidates=await this.recognizeRotated180(canvas,box,options);
+                        const best=candidates.find(candidate=>candidate.confidence>=.8&&isPureLatinVerticalText(candidate.text));
+                        if(best){
+                            const tagged:MangaOcrItem=activeProfile==='image'?{...best,quarterTurn:1}:best;
+                            recoveredTall.push(tagged);
+                            preserve(tagged);
+                        }
+                    }
                 }
                 // 浅底长行的倾斜会把真实字高压到48px输入的一小部分；优先直读整图 RGBA 估角，仅在真正倾斜时分配旋转画布。
                 for(const item of page.results.filter(item=>item.confidence<.99).sort((a,b)=>a.confidence-b.confidence)){
@@ -664,7 +1130,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                         crop=createOcrCanvas();
                         try{
                             crop.width=width;crop.height=height;
-                            const ctx=crop.getContext('2d',{willReadFrequently:true});if(!ctx)throw new Error('浏览器不支持图片处理');
+                            const ctx=getOcr2dContext(crop,{willReadFrequently:true});if(!ctx)throw new Error('浏览器不支持图片处理');
                             ctx.fillStyle='white';ctx.fillRect(0,0,width,height);ctx.drawImage(canvas,box.x,box.y,box.width,box.height,0,0,width,height);
                             plan=planMangaOcrDeskew(ctx.getImageData(0,0,width,height).data,width,height);
                             if(!plan){crop.width=0;crop.height=0;continue;}
@@ -677,17 +1143,17 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     try {
                         if(!crop){
                             ownedCrop.width=width;ownedCrop.height=height;
-                            const ctx=ownedCrop.getContext('2d',{willReadFrequently:true});if(!ctx)throw new Error('浏览器不支持图片处理');
+                            const ctx=getOcr2dContext(ownedCrop,{willReadFrequently:true});if(!ctx)throw new Error('浏览器不支持图片处理');
                             ctx.fillStyle='white';ctx.fillRect(0,0,width,height);ctx.drawImage(canvas,box.x,box.y,box.width,box.height,0,0,width,height);
                         }
                         rotated.width=plan.width;rotated.height=plan.height;
-                        const rc=rotated.getContext('2d',{willReadFrequently:true});if(!rc)throw new Error('浏览器不支持图片处理');
+                        const rc=getOcr2dContext(rotated,{willReadFrequently:true});if(!rc)throw new Error('浏览器不支持图片处理');
                         rc.fillStyle='white';rc.fillRect(0,0,rotated.width,rotated.height);
                         rc.translate(rotated.width/2,rotated.height/2);rc.rotate(-plan.radians);rc.drawImage(ownedCrop,-width/2,-height/2);
                         const trim=trimMangaOcrDeskew(rc.getImageData(0,0,rotated.width,rotated.height).data,rotated.width,rotated.height,height);
                         if(!trim)continue;
                         trimmed.width=trim.width;trimmed.height=trim.height;
-                        const tc=trimmed.getContext('2d');if(!tc)throw new Error('浏览器不支持图片处理');
+                        const tc=getOcr2dContext(trimmed);if(!tc)throw new Error('浏览器不支持图片处理');
                         tc.fillStyle='white';tc.fillRect(0,0,trim.width,trim.height);
                         tc.drawImage(rotated,trim.x,trim.y,trim.width,trim.height,0,0,trim.width,trim.height);
                         assertMangaOcrActive(activeSignal);this.remainingRetries--;
@@ -704,7 +1170,18 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                         }
                     }finally{ownedCrop.width=0;ownedCrop.height=0;rotated.width=0;rotated.height=0;trimmed.width=0;trimmed.height=0;}
                 }
-                return {...page,results:page.results.map(item=>replacements.get(item)??item).filter(item=>!detectionCore?.rejects(item.box)),...(numericEvidence.length?{numericEvidence}:{})};
+                const mergedResults:MangaOcrItem[]=[
+                    ...page.results.map(item=>{
+                        const next:MangaOcrItem=replacements.get(item)??item;
+                        if(activeProfile==='image'&&!next.quarterTurn&&next.box.height>next.box.width*2.5
+                            &&isPureLatinVerticalText(next.text)&&next.text.replace(/[^A-Za-z]/gu,'').length>=4){
+                            return {...next,quarterTurn:(rotatedReplaced.has(item)?1:-1) as 1|-1};
+                        }
+                        return next;
+                    }),
+                    ...recoveredTall,
+                ];
+                return {...page,results:mergedResults.filter(item=>!detectionCore?.rejects(item.box)),...(numericEvidence.length?{numericEvidence}:{})};
             }
             finally {
                 this.checks.forEach(check=>check());
@@ -721,7 +1198,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     assertMangaOcrActive(activeSignal);
                     const assets=await loadMangaOcrAssets(activeSignal);
                     assertMangaOcrActive(activeSignal);
-                    const cpu=await ort.InferenceSession.create(assets[key],{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+                    const cpu=await ort.InferenceSession.create(assets[key],{executionProviders:['wasm'],graphOptimizationLevel:'all',extra:ONNX_SESSION_EXTRA});
                     try {assertMangaOcrActive(activeSignal);}catch(error){await Promise.resolve().then(()=>cpu.release()).catch(()=>undefined);throw error;}
                     cpuFallbackActive=true;
                     return cpu;
@@ -767,8 +1244,8 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
         }
     }
     const service = new MangaService({model, detection: {maxSideLength:SINGLE_TILE_MAX_SIDE,paddingVertical:0.1,paddingHorizontal:0.2},
-        recognition: {charactersDictionary: [], imageHeight:48,minimumConfidence:0.65,strategy:'per-box',spaceRecovery:true,mainThreadYieldMs:typeof document==='undefined'?0:1,maxCropSourceSideLength:8192},
-        session: {executionProviders: gpu.available?['webgpu','wasm']:['wasm'], graphOptimizationLevel: 'all'}});
+        recognition: {charactersDictionary: [], imageHeight:48,recBatchSize:16,minimumConfidence:0.65,strategy:'per-box',spaceRecovery:true,mainThreadYieldMs:typeof document==='undefined'?0:1,maxCropSourceSideLength:8192},
+        session: {executionProviders: gpu.available?['webgpu','wasm']:['wasm'], graphOptimizationLevel: 'all', extra: ONNX_SESSION_EXTRA}});
     try {
         await service.initialize(); assertMangaOcrActive(signal);
         return {
@@ -783,8 +1260,9 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 const recognizeFrame=async(canvas:HTMLCanvasElement|OffscreenCanvas,frame:Omit<ImageDetectionFrameSource,'resizeRatio'>,
                     deskewSource?:{data:Uint8ClampedArray;width:number;height:number;offsetX:number;offsetY:number})=>{
                     detectionObservation={canvas,frame};
+                    activeRecognitionPixels=deskewSource?{canvas,...deskewSource}:undefined;
                     try{return await service.recognizeManga(canvas,{flatten:true,noCache:true,strategy:'per-box'},deskewSource);}
-                    finally{detectionObservation=undefined;}
+                    finally{detectionObservation=undefined;activeRecognitionPixels=undefined;}
                 };
                 const bitmap=options.bitmap ?? options.decodedImage ?? await createImageBitmap(await (await fetch(image)).blob());
                 try {
@@ -795,7 +1273,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     service.bindMangaSource(bitmap,width,height);
                     const tiles=planMangaOcrTiles(width,height);
                     canvas.width=width;canvas.height=height;
-                    const context=canvas.getContext('2d', {willReadFrequently: true});if(!context)throw new Error('浏览器不支持图片处理');
+                    const context=getOcr2dContext(canvas,{willReadFrequently:true});if(!context)throw new Error('浏览器不支持图片处理');
                     context.drawImage(bitmap,0,0);
                     const pixels=context.getImageData(0,0,canvas.width,canvas.height);
                     // Paddle 的 RGB 张量忽略 alpha；只在识别 Canvas 后方合成对比底色，
@@ -828,7 +1306,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     else {
                         const tileCanvas=createOcrCanvas(),pages:MangaOcrTileResult[]=[];
                         try {
-                            const tileContext=tileCanvas.getContext('2d',{willReadFrequently:true});
+                            const tileContext=getOcr2dContext(tileCanvas,{willReadFrequently:true});
                             if(!tileContext)throw new Error('浏览器不支持图片处理');
                             for(const tile of tiles){
                                 assertMangaOcrActive(options.signal);
@@ -844,7 +1322,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                         }finally{tileCanvas.width=0;tileCanvas.height=0;}
                     }
                     const bubbles:NonNullable<MangaOcrPage['bubbles']>=[];
-                    let bubbleCanvas:ReturnType<typeof createOcrCanvas>|undefined,bubbleCtx:CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D|null=null;
+                    let bubbleCanvas:ReturnType<typeof createOcrCanvas>|undefined,bubbleCtx:OcrCanvas2dContext|null=null;
                     try {
                         for(const bbox of boxes){
                             assertMangaOcrActive(options.signal);
@@ -856,7 +1334,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                             const scale=Math.min(3,1536/Math.max(width,height));
                             if(!bubbleCanvas){
                                 bubbleCanvas=createOcrCanvas();
-                                bubbleCtx=bubbleCanvas.getContext('2d', {willReadFrequently: true});
+                                bubbleCtx=getOcr2dContext(bubbleCanvas,{willReadFrequently:true});
                                 if(!bubbleCtx)throw new Error('浏览器不支持图片处理');
                             }
                             bubbleCanvas.width=Math.round(width*scale);bubbleCanvas.height=Math.round(height*scale);
@@ -880,7 +1358,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                             try{
                                 const scale=Math.min(3,1536/Math.max(sourceWidth,sourceHeight));
                                 crop.width=Math.max(1,Math.round(sourceWidth*scale));crop.height=Math.max(1,Math.round(sourceHeight*scale));
-                                const ctx=crop.getContext('2d',{willReadFrequently:true});if(!ctx)continue;
+                                const ctx=getOcr2dContext(crop,{willReadFrequently:true});if(!ctx)continue;
                                 ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
                                 ctx.drawImage(canvas,rescue.crop.x0,rescue.crop.y0,sourceWidth,sourceHeight,0,0,crop.width,crop.height);
                                 let recovered:MangaOcrPage;
@@ -914,6 +1392,13 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     await service.recoverDetectionFrames(canvas,pixels.data,page,bubbles);
                     await service.recoverRotatedLabels(canvas,pixels.data,page,bubbles);
                     assertMangaOcrActive(options.signal);
+                    if(isImage){
+                        page.results=page.results.flatMap(item=>{
+                            if(isLowContrastOcrWatermark(item,pixels.data,canvas.width,canvas.height))return [];
+                            const cleaned=sanitizeImageOcrItem(item);
+                            return cleaned?[cleaned]:[];
+                        });
+                    }
                     const layoutBubbles=isImage?[]:assignMangaLayoutBubbles(pixels.data,canvas.width,canvas.height,ownership,page.results);
                     const hasLargeAlphaHoles=alphaProfile.totalPixels>0&&alphaProfile.transparentPixels/alphaProfile.totalPixels>=.2;
                     const finalPage:MangaOcrPage={results:page.results,bubbles,...(page.numericEvidence?.length?{numericEvidence:page.numericEvidence}:{}),...(layoutBubbles.length?{layoutBubbles}:{}),...(hasLargeAlphaHoles?{largeAlphaHoles:true as const}:{})};
@@ -922,13 +1407,13 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     const wordBoundaryProofs=service.proveMangaWordBoundaries(finalPage,bubbles,canvas.width,canvas.height);
                     if(wordBoundaryProofs.length)finalPage.wordBoundaryProofs=wordBoundaryProofs;
                     if(options.imageDetectionEvidence===true||options.mangaParagraphGapEvidence===true){
-                        const proofs=produceImageParagraphGapProofs(finalPage,canvas.width,canvas.height,pixels.data,()=>assertMangaOcrActive(options.signal));
+                        const proofs=produceImageParagraphGapProofs(finalPage,canvas.width,canvas.height,pixels.data,()=>assertMangaOcrActive(options.signal),options.imageDetectionEvidence===true);
                         if(proofs.length)finalPage.imageParagraphGapProofs=proofs;
                     }
                     return finalPage;
                 }finally{canvas.width=0;canvas.height=0;}
                 }finally{if ('close' in bitmap)bitmap.close();}
-                }finally{try{service.clearMangaSource();}finally{try{colorAdapter.endPage();}finally{try{whitespace.endPage();}finally{activeSignal=undefined;activeProfile='manga';detectionBudget=undefined;opaqueDetectionPixels=undefined;pagePixelsForDetection=undefined;detectionObservation=undefined;activeDetectionFrame=undefined;activeDetectionPixels=undefined;activeDetectionMap=undefined;}}}}
+                }finally{try{service.clearMangaSource();}finally{try{colorAdapter.endPage();}finally{try{whitespace.endPage();}finally{activeSignal=undefined;activeProfile='manga';detectionBudget=undefined;opaqueDetectionPixels=undefined;pagePixelsForDetection=undefined;detectionObservation=undefined;activeRecognitionPixels=undefined;activeDetectionFrame=undefined;activeDetectionPixels=undefined;activeDetectionMap=undefined;}}}}
             },
             destroy: () => service.destroy(),
         };
@@ -939,9 +1424,17 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
 type OcrCanvas = {
     getContext(contextId: '2d', options?: CanvasRenderingContext2DSettings): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
 } & (HTMLCanvasElement | OffscreenCanvas);
+type OcrCanvas2dContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 function createOcrCanvas(): OcrCanvas {
     return typeof document === 'undefined' ? new OffscreenCanvas(0, 0) : document.createElement('canvas');
+}
+
+function getOcr2dContext(
+    canvas: OcrCanvas,
+    options?: CanvasRenderingContext2DSettings,
+): OcrCanvas2dContext | null {
+    return options === undefined ? canvas.getContext('2d') : canvas.getContext('2d', options);
 }
 
 async function createWorkerMangaOcr(signal?: AbortSignal, progress?: Progress): Promise<MangaOcrPort> {

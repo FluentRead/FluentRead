@@ -13,6 +13,7 @@ import {
     getImageSourceTextStyle,
     getImageSourceTypographyStyle,
     getImageSingleLineHeight,
+    getImageSingleLineWidth,
     getImageRgbContrast,
     getImageRgbLuminanceValues,
     harmonizeImageSiblingFontSizes,
@@ -342,6 +343,39 @@ describe('照片译文局部对比度', () => {
             undefined,undefined,undefined,orientation,background);
         expect(context.transform).toHaveBeenCalledOnce();
         expect(colors).toEqual([['#111827',ring]]);
+    });
+
+    it('高亮绿底按钮局部采样保持白字，多行采样 >=75% 共识自动统一边缘异色行并加细对比描边', () => {
+        // 1. 高亮绿按钮 chroma >= 120（Slice all）与中饱和绿 chroma 80..119 局部采样均保持白字
+        const brightGreen = paintFixture(() => [38, 210, 108, 255]);
+        drawTranslatedImageText(brightGreen.canvas, '切片', 12, 10, 170, 60, 'rgb(38,210,108)', 18, 'left', oneLine,
+            undefined, undefined, undefined, undefined, brightGreen.background);
+        expect(brightGreen.colors).toEqual([['#ffffff', 'rgb(38,210,108)']]);
+        const midTeal = paintFixture(() => [60, 150, 120, 255]);
+        drawTranslatedImageText(midTeal.canvas, '切片', 12, 10, 170, 60, 'rgb(60,150,120)', 18, 'left', oneLine,
+            undefined, undefined, undefined, undefined, midTeal.background);
+        expect(midTeal.colors).toEqual([['#ffffff', 'rgb(60,150,120)']]);
+
+        // 2. 四行中前三行落暗底、末行落亮边框 -> 末行统一为白字加深色描边
+        const lightMaj = paintFixture((_x, y) => y >= 52 ? light : dark);
+        const fourLines = {lines: ['一', '二', '三', '四'], fontSize: 14, lineHeight: 14};
+        drawTranslatedImageText(lightMaj.canvas, '一\n二\n三\n四', 12, 10, 170, 68, ring, 14, 'left', fourLines,
+            undefined, undefined, undefined, undefined, lightMaj.background);
+        expect(lightMaj.colors.map(c => c[0])).toEqual(['#ffffff', '#ffffff', '#ffffff', '#ffffff']);
+        expect(lightMaj.colors[3][1]).toBe('#111827');
+
+        // 3. 四行中前三行落亮底、末行落暗边框 -> 末行统一为深字加白色描边
+        const darkMaj = paintFixture((_x, y) => y >= 52 ? dark : light);
+        drawTranslatedImageText(darkMaj.canvas, '一\n二\n三\n四', 12, 10, 170, 68, 'rgb(234,223,201)', 14, 'left', fourLines,
+            undefined, undefined, undefined, undefined, darkMaj.background);
+        expect(darkMaj.colors.map(c => c[0])).toEqual(['#111827', '#111827', '#111827', '#111827']);
+        expect(darkMaj.colors[3][1]).toBe('#ffffff');
+
+        // 4. 二比二均势不强行改写
+        const split = paintFixture((_x, y) => y >= 38 ? light : dark);
+        drawTranslatedImageText(split.canvas, '一\n二\n三\n四', 12, 10, 170, 68, ring, 14, 'left', fourLines,
+            undefined, undefined, undefined, undefined, split.background);
+        expect(split.colors.map(c => c[0])).toEqual(['#ffffff', '#ffffff', '#111827', '#111827']);
     });
 });
 
@@ -853,10 +887,51 @@ describe('完整译文字形使用实际绘制路径预检',()=>{
         // 小数低亮与高亮分支
         expect(getImageRgbLuminanceValues(5.5, 120.5, 200)).toBeGreaterThan(0);
         expect(isAcceptableImageSourceInk([255, 255, 255], [0, 174, 66])).toBe(true);
+        expect(isAcceptableImageSourceInk([255, 255, 255], [38, 210, 108])).toBe(true);
+        expect(isAcceptableImageSourceInk([240, 253, 238], [48, 221, 112])).toBe(true);
+        expect(isAcceptableImageSourceInk([255, 255, 255], [90, 140, 130])).toBe(true);
+        expect(isAcceptableImageSourceInk([0, 174, 66], [255, 255, 255])).toBe(true);
+        expect(isAcceptableImageSourceInk([232, 125, 75], [255, 255, 255])).toBe(true);
         expect(isAcceptableImageSourceInk([255, 255, 255], [200, 245, 215])).toBe(false);
         expect(isAcceptableImageSourceInk([10, 10, 10], [255, 255, 255])).toBe(true);
+        expect(getImageTextColor('rgb(38,210,108)')).toBe('#ffffff');
+        expect(getImageTextColor('rgb(48,221,112)')).toBe('#ffffff');
+        expect(getImageTextColor('rgb(70,155,130)')).toBe('#ffffff');
 
-        // 兄弟 UI 字号协调：同行、右对齐、居中列、缺省 effectiveFontSize、单健康项不压缩、无效/禁用项忽略
+        // 窄高竖条单行回退字号按宽度封顶，避免 90° 竖排框按长度膨胀到数百像素；单行非 Arial 宽比 <= 1.35 沿用实测墨高
+        const tallCtx = measured();
+        const tallStrip = {text: 'Right nozzle only area', bbox: {x0: 905, y0: 305, x1: 948, y1: 611}};
+        expect(getImageSourceTextStyle(tallCtx as never, tallStrip).fontSize).toBeCloseTo(43 * 0.85, 4);
+        const uiFontCtx = canvasContext();
+        uiFontCtx.measureText.mockReturnValue({
+            width: 400, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 400,
+            actualBoundingBoxAscent: 75, actualBoundingBoxDescent: 0,
+        } as never);
+        expect(getImageSourceInkFontSize(uiFontCtx as never, {text: 'End', fontSize: 28, bbox: {x0: 10, y0: 10, x1: 130, y1: 38}},
+            [{x0: 16, y0: 16, x1: 120, y1: 31}])).toBeCloseTo(20, 6);
+        // 旋转 90° 标签包含空格时的单行预检与绘制分支
+        const qtLine = {text: 'OPEN PANEL', bbox: {x0: 40, y0: 10, x1: 66, y1: 210}, quarterTurn: 1 as const};
+        const qtStyle = getImageSourceTextStyle(tallCtx as never, qtLine);
+        drawTranslatedImageText(tallCtx as never, 'OPEN PANEL', 40, 10, 26, 200, 'rgb(30,30,30)', qtStyle.fontSize, 'center', undefined, undefined, undefined, undefined, qtStyle.orientation);
+        expect(tallCtx.transform).toHaveBeenCalled();
+
+        // 兄弟 UI 字号协调超 65536 次比较上限安全回退
+        const manySiblings = Array.from({length: 400}, (_, i) => ({
+            bbox: {x0: 10 + (i % 20) * 60, y0: Math.floor(i / 20) * 30, x1: 50 + (i % 20) * 60, y1: Math.floor(i / 20) * 30 + 16},
+            fontSize: i === 0 ? 12 : 20,
+        }));
+        expect(harmonizeImageSiblingFontSizes(manySiblings)).toEqual(manySiblings.map(item => item.fontSize));
+
+        // 短末行平衡候选未通过 constraints.accept 或缺失墨迹指标时保持原排版
+        const rejectBalance = layoutImageTranslationText('one two three four a', 18, 40, (t, s) => t.length * s, 1,
+            undefined, {accept: l => l.lines[0].length >= 16});
+        expect(rejectBalance.lines).toEqual(['one two three four', 'a']);
+        let balInk = 0;
+        const flakyBal = layoutImageTranslationText('one two three four a', 18, 40, (t, s) => t.length * s, 1,
+            () => (++balInk <= 2 ? {ascent: 0.7, descent: 0.2} : {ascent: NaN, descent: NaN}));
+        expect(flakyBal.lines).toEqual(['one two three four', 'a']);
+
+        // 兄弟 UI 字号协调：同行、右对齐、居中列、缺省 effectiveFontSize、宽双栏表单、实测 inkHeight、单健康项不压缩、无效/禁用项忽略
         expect(harmonizeImageSiblingFontSizes([{bbox: {x0: 0, y0: 0, x1: 40, y1: 18}, fontSize: 18}])).toEqual([18]);
         const rowAndCol = harmonizeImageSiblingFontSizes([
             {bbox: {x0: 20, y0: 40, x1: 90, y1: 58}, fontSize: 22}, // 同行 Cancel (no effectiveFontSize)
@@ -872,6 +947,36 @@ describe('完整译文字形使用实际绘制路径预检',()=>{
         expect(rowAndCol[1]).toBe(14);
         expect(rowAndCol[4]).toBe(20);
         expect(rowAndCol[5]).toBe(20);
+
+        // 宽双栏对话框（水平间距 > 160px）与 Row4/Row5 DBNet 框高抖动（21 vs 23 + inkHeight）稳定协调，大标题保持独立
+        const wideDialog = harmonizeImageSiblingFontSizes([
+            {bbox: {x0: 37, y0: 276, x1: 288, y1: 295}, fontSize: 15, effectiveFontSize: 15, inkHeight: 12},
+            {bbox: {x0: 477, y0: 275, x1: 546, y1: 298}, fontSize: 27.6, effectiveFontSize: 27.6, inkHeight: 12},
+            {bbox: {x0: 478, y0: 229, x1: 545, y1: 250}, fontSize: 16, effectiveFontSize: 16, inkHeight: 12},
+            // 同栏但 raw box 抖动 > 1.35x（32 vs 21）而 inkHeight 一致（12 vs 12），凭借 inkHeight 仍可归组
+            {bbox: {x0: 478, y0: 318, x1: 545, y1: 350}, fontSize: 28, effectiveFontSize: 28, inkHeight: 12},
+            // 同行但 raw box 抖动 > 1.25x（32 vs 19）而 inkHeight 一致，验证 sameRow inkMatch 归组
+            {bbox: {x0: 560, y0: 324, x1: 620, y1: 343}, fontSize: 24, effectiveFontSize: 24, inkHeight: 12},
+            // 无效 inkHeight 回退原框高
+            {bbox: {x0: 478, y0: 370, x1: 545, y1: 390}, fontSize: 24, effectiveFontSize: 24, inkHeight: -1},
+            // 无 inkHeight 且高度 > 1.35x 的独立大标题不归组
+            {bbox: {x0: 37, y0: 10, x1: 220, y1: 42}, fontSize: 30, effectiveFontSize: 30},
+        ]);
+        expect(wideDialog[1]).toBeCloseTo(16 * 1.12, 4);
+        expect(wideDialog[3]).toBeCloseTo(16 * 1.12, 4);
+        expect(wideDialog[4]).toBeCloseTo(16 * 1.12, 4);
+        expect(wideDialog[6]).toBe(30);
+
+        // 短 2~4 字无空格单位（如 “(毫米)”）轻微缩字保持单行，不折成 “(毫\n米)”；过窄或缩字后不拟合保持原布局
+        const unitSingle = layoutImageTranslationText('(毫米)', 34, 24, (t, s) => t.length * s, 14);
+        expect(unitSingle.lines).toEqual(['(毫米)']);
+        expect(unitSingle.fontSize).toBeGreaterThanOrEqual(7);
+        const unitTooNarrow = layoutImageTranslationText('(毫米)', 20, 40, (t, s) => t.length * s, 12);
+        expect(unitTooNarrow.lines.length).toBeGreaterThanOrEqual(2);
+        // 缩字后仍因单行墨高不足而无法拟合时安全保留原布局
+        const inkRejectSingle = layoutImageTranslationText('(毫米)', 40, 26, (t, s) => t.length * s, 14,
+            (t, s) => ({ascent: t.length === 4 ? 30 : s * 0.4, descent: s * 0.2}));
+        expect(inkRejectSingle.lines.length).toBeGreaterThanOrEqual(2);
 
         // 含组合空格的长词拆分、源行距约束与平衡回退边界
         const spacedSplit = layoutImageTranslationText('a \u0301b \u0301c', 1, 40, measure, 1);
@@ -903,6 +1008,15 @@ describe('完整译文字形使用实际绘制路径预检',()=>{
         const drawCtx = measured();
         drawTranslatedImageText(drawCtx as never, '第一行\n第二行', 0, 0, 200, 120, 'rgb(255,255,255)', 20, 'left', undefined, undefined, undefined, undefined, undefined, undefined, 32);
         expect(drawCtx.fillText).toHaveBeenCalledTimes(2);
+
+        // 窄高竖条东亚译文自动启用居中竖排并避免越界与末字翻黑（含细描边分支）
+        const vertCtx = measured();
+        drawTranslatedImageText(vertCtx as never, '仅限右侧喷嘴区域', 905, 305, 43, 306, 'rgb(115,115,115)', 36, 'center');
+        expect(vertCtx.fillText).toHaveBeenCalledTimes(8);
+        expect((vertCtx as unknown as CanvasRenderingContext2D).fillStyle).toBe('#ffffff');
+        const vertOutlineCtx = measured();
+        drawTranslatedImageText(vertOutlineCtx as never, '仅限右侧喷嘴区域', 905, 305, 43, 306, 'rgb(115,115,115)', 36, 'center', undefined, '#ffffff', '#111827');
+        expect(vertOutlineCtx.fillText).toHaveBeenCalledTimes(8);
     });
     it('getImageTextBackgroundRgb / Color 合并跨 16 级量化桶边界的近似底色，并处理全透明与远色不合并', () => {
         const w = 60, h = 40;
@@ -939,5 +1053,36 @@ describe('完整译文字形使用实际绘制路径预检',()=>{
             }
         }
         expect(getImageTextBackgroundRgb(edgeBin, w, h, bbox)).toEqual([0, 0, 0]);
+    });
+    it('getImageSingleLineWidth 返回单行译文含墨迹与描边的最小宽度，并拒绝非法参数、无效指标或恢复异常上下文', () => {
+        const ctx = canvasContext();
+        ctx.measureText.mockReturnValue({
+            width: 96, actualBoundingBoxLeft: 1, actualBoundingBoxRight: 97,
+            actualBoundingBoxAscent: 13, actualBoundingBoxDescent: 3,
+        } as never);
+        // Math.ceil(Math.max(96, 98) + Math.max(0.35, 16 * 0.06) + 6) = Math.ceil(98 + 0.96 + 6) = 105
+        expect(getImageSingleLineWidth(ctx as never, '打印平台类型', 16)).toBe(105);
+        expect(ctx.save).toHaveBeenCalledTimes(1);
+        expect(ctx.restore).toHaveBeenCalledTimes(1);
+
+        // 非法文本或非法字号提前返回
+        for (const bad of ['', '   ', 'a\nb', 'a'.repeat(257)]) expect(getImageSingleLineWidth(ctx as never, bad, 16)).toBeUndefined();
+        for (const size of [0, -4, NaN, Infinity]) expect(getImageSingleLineWidth(ctx as never, '打印平台类型', size)).toBeUndefined();
+
+        // 无效 TextMetrics（NaN / 零墨宽）安全返回 undefined 并恢复上下文
+        for (const m of [
+            {width: NaN, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 10},
+            {width: 10, actualBoundingBoxLeft: 0, actualBoundingBoxRight: NaN},
+            {width: 10, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0},
+        ]) {
+            ctx.measureText.mockReturnValueOnce(m as never);
+            expect(getImageSingleLineWidth(ctx as never, '打印平台类型', 16)).toBeUndefined();
+        }
+
+        // measureText 抛异常时仍调用 restore
+        const beforeRestore = ctx.restore.mock.calls.length;
+        ctx.measureText.mockImplementationOnce(() => { throw new Error('boom'); });
+        expect(() => getImageSingleLineWidth(ctx as never, '打印平台类型', 16)).toThrow('boom');
+        expect(ctx.restore.mock.calls.length).toBe(beforeRestore + 1);
     });
 });

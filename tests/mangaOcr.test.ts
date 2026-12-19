@@ -18,7 +18,7 @@ vi.mock('@/src/features/image-translation/services/mangaInpainting',()=>({mangaI
 vi.mock('@/src/features/image-translation/services/mangaInferenceClient',async original=>({...await original<any>(),mangaInferenceClient:{prepare:mocks.workerPrepare,request:mocks.workerRequest,release:mocks.workerRelease,dispose:mocks.workerDispose}}));
 vi.mock('@/src/features/image-translation/services/imageEncoding',()=>({encodeImageCanvas:mocks.encode}));
 vi.mock('@/src/features/image-translation/services/mangaOcrDeskew',async original=>({...await original<any>(),planMangaOcrDeskew:mocks.planDeskew,trimMangaOcrDeskew:mocks.trimDeskew}));
-import {createBrowserMangaOcr, createMangaOcrRuntime, mangaOcrRuntime, removeMangaModels, disposeMangaModels,padMangaOcrDetectionBox,shouldRotateMangaOcrRetry,shouldRescanTallMangaLatin,planMangaRubyRescueCrops,shouldSkipMangaBubbleReOcr} from '@/src/features/image-translation/services/mangaOcr';
+import {createBrowserMangaOcr, createMangaOcrRuntime, mangaOcrRuntime, removeMangaModels, disposeMangaModels,padMangaOcrDetectionBox,shouldRotateMangaOcrRetry,shouldRescanTallMangaLatin,planMangaRubyRescueCrops,shouldSkipMangaBubbleReOcr,isLowContrastOcrWatermark,sanitizeImageOcrItem} from '@/src/features/image-translation/services/mangaOcr';
 import * as mangaOcrColor from '@/src/features/image-translation/services/mangaOcrColor';
 import {planMangaOcrTiles, mergeMangaOcrTiles,collectMangaOcrTileNumericEvidence} from '@/src/features/image-translation/services/mangaOcrTiles';
 import * as mangaWhitespace from '@/src/features/image-translation/services/mangaRecognitionWhitespace';
@@ -1452,7 +1452,7 @@ describe('漫画本地神经 OCR 会话',()=>{
     it.each(['no-angle','rotation-budget'])('候选源框及旋转结果读取共受两百万像素约束：%s',async stage=>{
         if(stage==='rotation-budget')mocks.planDeskew.mockReturnValue({radians:.1,width:1536,height:1000});
         mocks.recognize.mockResolvedValue({results:[{...slanted(),box:{x:0,y:0,width:1400,height:500}}]});
-        const source={naturalWidth:2400,naturalHeight:1800} as HTMLImageElement,port=await createBrowserMangaOcr();
+        const source={naturalWidth:2400,naturalHeight:2000} as HTMLImageElement,port=await createBrowserMangaOcr();
         await port.recognize('large page',{flatten:true,noCache:true,strategy:'per-box',decodedImage:source});
         expect(mocks.recognize).toHaveBeenCalledTimes(4);expect(mocks.planDeskew).toHaveBeenCalledTimes(2);
         expect(mocks.trimDeskew).not.toHaveBeenCalled();
@@ -1927,7 +1927,7 @@ describe('漫画本地神经 OCR 会话',()=>{
         const port=await createBrowserMangaOcr();mocks.recognize.mockImplementationOnce(async()=>recognition.run(feeds));
         await expect(port.recognize('retry',{flatten:true,noCache:true,strategy:'per-box'})).resolves.toMatchObject(response);
         expect(mocks.assets).toHaveBeenCalledTimes(2);expect(mocks.options.mock.calls[0][0].model.recognition).toBe(sessionModel);
-        expect(mocks.cpuCreate).toHaveBeenCalledOnce();expect(mocks.cpuCreate).toHaveBeenCalledWith(sessionModel,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+        expect(mocks.cpuCreate).toHaveBeenCalledOnce();expect(mocks.cpuCreate).toHaveBeenCalledWith(sessionModel,{executionProviders:['wasm'],graphOptimizationLevel:'all',extra:{session:{set_denormal_as_zero:'1',flush_to_zero:'1'}}});
         expect(cpu.run).toHaveBeenCalledOnce();expect(cpu.run).toHaveBeenCalledWith(feeds);await port.destroy();
     });
 
@@ -1940,7 +1940,7 @@ describe('漫画本地神经 OCR 会话',()=>{
         const port=await createBrowserMangaOcr();mocks.recognize.mockImplementationOnce(async()=>detection.run());
         await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box'});
         expect(mocks.options.mock.calls[0][0].session.executionProviders).toEqual(['webgpu','wasm']);
-        expect(mocks.cpuCreate).toHaveBeenCalledWith(assets.detection,{executionProviders:['wasm'],graphOptimizationLevel:'all'});await port.destroy();
+        expect(mocks.cpuCreate).toHaveBeenCalledWith(assets.detection,{executionProviders:['wasm'],graphOptimizationLevel:'all',extra:{session:{set_denormal_as_zero:'1',flush_to_zero:'1'}}});await port.destroy();
         const controller=new AbortController(),second={run:vi.fn().mockRejectedValue(new Error('GPU')),release:vi.fn(async()=>{})};mocks.sessions=[undefined,second];
         const next=await createBrowserMangaOcr();mocks.cpuCreate.mockImplementationOnce(async()=>{controller.abort();return cpu;});
         if(releaseFails)cpu.release.mockRejectedValueOnce(new Error('late session cleanup failed'));
@@ -2279,7 +2279,7 @@ describe('识别颜色适配器的公有 SDK 接入与页生命周期',()=>{
         mocks.recognize.mockImplementationOnce(async()=>({results:await recognitor.run(input,boxes,stage==='override'?override:undefined,'per-box',stage==='recovery-off-call'?{spaceRecovery:false}:undefined)}));
         const result=await port.recognize('scope',recognitionOptions);
         expect(result.results).toEqual(corrected);expect(raw[0].text).toBe('AB');
-        expect(controller.beginRun).toHaveBeenCalledWith({boxes,batchSize:6,dictionary:stage==='override'?override:stage==='no-dictionary'?[]:dictionary,
+        expect(controller.beginRun).toHaveBeenCalledWith({boxes,batchSize:16,dictionary:stage==='override'?override:stage==='no-dictionary'?[]:dictionary,
             supportedPerBox:!['recovery-off-call','recovery-off-service','recovery-default-unknown'].includes(stage),
             sourceRatioOne:!['array-buffer','too-large','zero','no-height','nonfinite','nonfinite-width'].includes(stage)});
         expect(controller.beginPage).toHaveBeenCalledOnce();expect(controller.endRun).toHaveBeenCalledOnce();expect(controller.endPage).toHaveBeenCalledOnce();await port.destroy();
@@ -2446,7 +2446,7 @@ describe('普通图片跳过气泡复识、水平拆分与 Worker 性能优化',
         await port.destroy();
     });
 
-    it('1600×900 截屏单瓦片保持 maxSideLength=1728 与 resizeRatio=1，完整保留检测核心补救与不透明证据',async()=>{
+    it('1600×900 截屏单瓦片保持 maxSideLength=1920 与 resizeRatio=1，完整保留检测核心补救与不透明证据',async()=>{
         const w=1600,h=900,mw=1600,mh=928;
         const pixels=new Uint8ClampedArray(w*h*4).fill(255);
         for(let y=70;y<82;y++)for(let x=40;x<136;x++)if((x-40)%8<4)pixels.set([30,30,30,255],(y*w+x)*4);
@@ -2471,7 +2471,7 @@ describe('普通图片跳过气泡复识、水平拆分与 Worker 性能优化',
         mocks.retryRecognition.mockImplementation(async(_canvas,boxes)=>[{text:'CHECK THE SOUTH GATE',confidence:.997,box:boxes[0]}]);
         const source={naturalWidth:w,naturalHeight:h} as HTMLImageElement;
         const port=await createBrowserMangaOcr();
-        expect(mocks.options.mock.calls.at(-1)![0].detection.maxSideLength).toBe(1728);
+        expect(mocks.options.mock.calls.at(-1)![0].detection.maxSideLength).toBe(1920);
         const page=await port.recognize('1600p',{flatten:true,noCache:true,strategy:'per-box',profile:'image',imageDetectionEvidence:true,decodedImage:source});
         expect(mocks.recognize).toHaveBeenCalledOnce();
         expect(page.results).toEqual([{text:'CHECK THE SOUTH GATE',confidence:.997,box:{x:36,y:66,width:104,height:20}}]);
@@ -2693,4 +2693,384 @@ it('beginMangaPage 清除上页残留的会话失败锁存，且 GPU 回退创�
     await expect(port2.recognize('page-2', {flatten: true, noCache: true, strategy: 'per-box'})).resolves.toMatchObject({results: []});
     await port.destroy();
     await port2.destroy();
+});
+
+describe('普通图片低对比水印过滤、图标误识清理与 90°-CCW 竖向标注恢复', () => {
+    function fillImage(width: number, height: number, bg: [number, number, number, number]) {
+        const pixels = new Uint8ClampedArray(width * height * 4);
+        for (let i = 0; i < pixels.length; i += 4) pixels.set(bg, i);
+        return pixels;
+    }
+
+    function paintBox(pixels: Uint8ClampedArray, width: number, x0: number, y0: number, x1: number, y1: number, color: [number, number, number, number]) {
+        for (let y = y0; y < y1; y++) {
+            for (let x = x0; x < x1; x++) pixels.set(color, (y * width + x) * 4);
+        }
+    }
+
+    it('isLowContrastOcrWatermark 过滤半透明深底水印与低置信暗淡 3D 表面噪点，保留合法浅灰 UI 文本与纯色合成图', () => {
+        const w = 120, h = 80;
+        const box = {x: 20, y: 20, width: 60, height: 24};
+        // 1. 半透明深底水印（Daily Tips / Slice ok.：#383838 背景上的 #242424 暗字，Δ=20 -> dSq=1200 < 1764）
+        const darkWatermark = fillImage(w, h, [56, 56, 56, 255]);
+        paintBox(darkWatermark, w, 24, 24, 76, 40, [36, 36, 36, 255]);
+        expect(isLowContrastOcrWatermark({text: 'Duily Cips', confidence: 0.92, box}, darkWatermark, w, h)).toBe(true);
+        // 受保护数字永不过滤
+        expect(isLowContrastOcrWatermark({text: '4.87 m', confidence: 0.92, box}, darkWatermark, w, h)).toBe(false);
+
+        // 2. 低置信暗淡 3D 表面字（Δ=32 -> dSq=3072，介于 48^2..72^2 之间，conf < 0.88 过滤，conf >= 0.88 保留）
+        const faintBed = fillImage(w, h, [72, 72, 72, 255]);
+        paintBox(faintBed, w, 24, 24, 76, 40, [104, 104, 104, 255]);
+        expect(isLowContrastOcrWatermark({text: 'Bambu Textured PE', confidence: 0.8, box}, faintBed, w, h)).toBe(true);
+        expect(isLowContrastOcrWatermark({text: 'Slice plate', confidence: 0.92, box}, faintBed, w, h)).toBe(false);
+
+        // 2b. 深底更暗的半透明覆层水印（04 Duily / 01 Slice ok：#4e4e4e 暗底上 #232323 更暗字，dSq=5547 > 48^2 仍被暗上暗规则拒绝）
+        const darkOnDark = fillImage(w, h, [78, 78, 78, 255]);
+        paintBox(darkOnDark, w, 24, 24, 76, 40, [35, 35, 35, 255]);
+        expect(isLowContrastOcrWatermark({text: 'Duily', confidence: 0.96, box}, darkOnDark, w, h)).toBe(true);
+        expect(isLowContrastOcrWatermark({text: 'Slice ok.', confidence: 0.96, box}, darkOnDark, w, h)).toBe(true);
+        // 01/04 Slice ok. 底部被 1px 浅灰水平分隔线贯穿时，忽略均匀分隔线行后仍准确拦截半透明暗字
+        const sliceOkWithDivider = fillImage(w, h, [72, 72, 72, 255]);
+        paintBox(sliceOkWithDivider, w, 24, 24, 76, 36, [36, 36, 36, 255]);
+        paintBox(sliceOkWithDivider, w, 0, 38, w, 39, [148, 148, 148, 255]);
+        expect(isLowContrastOcrWatermark({text: 'Slice ok.', confidence: 0.96, box}, sliceOkWithDivider, w, h)).toBe(true);
+        // 窄框（宽 5px，rowR.length < 6）正常高对比暗字不误杀
+        const narrowText = fillImage(w, h, [255, 255, 255, 255]);
+        paintBox(narrowText, w, 21, 22, 24, 34, [20, 20, 20, 255]);
+        expect(isLowContrastOcrWatermark({text: 'I', confidence: 0.96, box: {x: 20, y: 20, width: 5, height: 16}}, narrowText, w, h)).toBe(false);
+
+        // 2c. 亮灰底上的极淡雕刻字（05 HOT SURFACE -> SOTEACE：#cbcbcb 亮底上 #a5a5a5 淡灰，dSq=4332 < 78^2 拒绝；正常深字保留）
+        const lightEngrave = fillImage(w, h, [203, 203, 203, 255]);
+        paintBox(lightEngrave, w, 24, 24, 76, 40, [165, 165, 165, 255]);
+        expect(isLowContrastOcrWatermark({text: 'SOTEACE', confidence: 0.93, box}, lightEngrave, w, h)).toBe(true);
+        const lightRealText = fillImage(w, h, [203, 203, 203, 255]);
+        paintBox(lightRealText, w, 24, 24, 76, 40, [100, 100, 100, 255]);
+        expect(isLowContrastOcrWatermark({text: 'HOT SURFACE', confidence: 0.93, box}, lightRealText, w, h)).toBe(false);
+
+        // 2d. 3D 模型遮挡膨胀大框（10 Bambu Textured PE 348x62：贴边双峰外环直接拦截；非贴边底缘/顶缘大面积高亮模型穿出且未遮挡列同侧 38% 缺字 -> 过滤；真大标题保留）
+        const bw3 = 380, bh3 = 100;
+        const edgeBimodal = fillImage(bw3, bh3, [76, 76, 76, 255]);
+        paintBox(edgeBimodal, bw3, 0, 0, 140, 20, [235, 235, 235, 255]); // 顶缘亮墙
+        paintBox(edgeBimodal, bw3, 120, 20, 260, 90, [180, 180, 180, 255]); // 3D 模型穿底
+        paintBox(edgeBimodal, bw3, 290, 0, 360, 90, [175, 175, 175, 255]); // 右缘擦料塔
+        expect(isLowContrastOcrWatermark({text: 'Bambu Textured PE', confidence: 0.94, box: {x: 0, y: 20, width: 348, height: 62}}, edgeBimodal, bw3, bh3)).toBe(true);
+        const occludedBox = {x: 10, y: 20, width: 320, height: 60};
+        const occludedBottom = fillImage(bw3, bh3, [76, 76, 76, 255]);
+        // 顶部 16px 雕刻文字
+        paintBox(occludedBottom, bw3, 14, 22, 326, 38, [160, 160, 160, 255]);
+        // 3D 模型实体贯穿底缘（占底宽 > 35%，x=120..240）
+        paintBox(occludedBottom, bw3, 120, 38, 240, 90, [185, 185, 185, 255]);
+        expect(isLowContrastOcrWatermark({text: 'Bambu Textured PE', confidence: 0.94, box: occludedBox}, occludedBottom, bw3, bh3)).toBe(true);
+        // 顶缘穿出同样拦截
+        const occludedTop = fillImage(bw3, bh3, [76, 76, 76, 255]);
+        paintBox(occludedTop, bw3, 14, 62, 326, 78, [160, 160, 160, 255]);
+        paintBox(occludedTop, bw3, 120, 10, 240, 62, [185, 185, 185, 255]);
+        expect(isLowContrastOcrWatermark({text: 'Bambu Textured PE', confidence: 0.94, box: occludedBox}, occludedTop, bw3, bh3)).toBe(true);
+        // 真实 60px 大标题：未遮挡列底带也有饱满笔画，不误杀
+        const realHeadline = fillImage(bw3, bh3, [76, 76, 76, 255]);
+        paintBox(realHeadline, bw3, 14, 22, 326, 76, [220, 220, 220, 255]);
+        paintBox(realHeadline, bw3, 120, 60, 240, 90, [185, 185, 185, 255]);
+        expect(isLowContrastOcrWatermark({text: 'Big Banner Title', confidence: 0.96, box: occludedBox}, realHeadline, bw3, bh3)).toBe(false);
+        // 干净无穿出的大框不误杀（仅少量边缘噪点 <20%）
+        const cleanLarge = fillImage(bw3, bh3, [76, 76, 76, 255]);
+        paintBox(cleanLarge, bw3, 14, 22, 326, 38, [165, 165, 165, 255]);
+        paintBox(cleanLarge, bw3, 120, 75, 130, 85, [105, 105, 105, 255]); // 介于 24..48 的微灰边缘不计穿出也不计干净列
+        expect(isLowContrastOcrWatermark({text: 'Clean Large Text', confidence: 0.96, box: occludedBox}, cleanLarge, bw3, bh3)).toBe(false);
+
+        // 3. 合法浅灰 UI 文字（06 禁用 Slice plate：#989898 on #6c6c6c，Δ=44 -> dSq=5808，亮于暗灰底）安全保留
+        const lightUi = fillImage(w, h, [108, 108, 108, 255]);
+        paintBox(lightUi, w, 24, 24, 76, 40, [152, 152, 152, 255]);
+        expect(isLowContrastOcrWatermark({text: 'Slice plate', confidence: 0.8, box}, lightUi, w, h)).toBe(false);
+
+        // 4. 纯色测试画布（p90 === 0）、非法/越界框、透明区域均不误杀
+        const blank = fillImage(w, h, [0, 0, 0, 255]);
+        expect(isLowContrastOcrWatermark({text: 'Hello', confidence: 0.95, box}, blank, w, h)).toBe(false);
+        expect(isLowContrastOcrWatermark({text: 'Hello', confidence: 0.95, box: {x: 0, y: 0, width: 2, height: 10}}, blank, w, h)).toBe(false);
+        expect(isLowContrastOcrWatermark({text: 'Hello', confidence: 0.95, box: {x: 118, y: 20, width: 10, height: 10}}, blank, w, h)).toBe(false);
+        expect(isLowContrastOcrWatermark({text: 'Hello', confidence: 0.95, box}, new Uint8ClampedArray(4), w, h)).toBe(false);
+
+        const transparentRing = fillImage(w, h, [56, 56, 56, 0]);
+        expect(isLowContrastOcrWatermark({text: 'Ghost', confidence: 0.8, box}, transparentRing, w, h)).toBe(false);
+
+        const transparentInside = fillImage(w, h, [56, 56, 56, 255]);
+        paintBox(transparentInside, w, 20, 20, 80, 44, [56, 56, 56, 0]);
+        expect(isLowContrastOcrWatermark({text: 'Ghost', confidence: 0.8, box}, transparentInside, w, h)).toBe(false);
+    });
+
+    it('sanitizeImageOcrItem 剥离图标误识前缀并剔除低置信碎片，保留常规文本与数值', () => {
+        expect(sanitizeImageOcrItem({text: '(l(l ) Filament for Supports', confidence: 0.91})).toEqual({text: 'Filament for Supports', confidence: 0.91});
+        expect(sanitizeImageOcrItem({text: '(l(l )Filament for Supports', confidence: 0.91})).toEqual({text: 'Filament for Supports', confidence: 0.91});
+        expect(sanitizeImageOcrItem({text: 'O Custom Mode', confidence: 0.95})).toEqual({text: 'Custom Mode', confidence: 0.95});
+        expect(sanitizeImageOcrItem({text: '(l(l )', confidence: 0.82})).toBeUndefined();
+        expect(sanitizeImageOcrItem({text: 'o n', confidence: 0.78})).toBeUndefined();
+        expect(sanitizeImageOcrItem({text: '   ', confidence: 0.9})).toEqual({text: '   ', confidence: 0.9});
+        expect(sanitizeImageOcrItem({text: '4.87 m', confidence: 0.99})).toEqual({text: '4.87 m', confidence: 0.99});
+        expect(sanitizeImageOcrItem({text: 'Custom Mode', confidence: 0.98})).toEqual({text: 'Custom Mode', confidence: 0.98});
+        expect(sanitizeImageOcrItem({text: '||| ', confidence: 0.8})).toBeUndefined();
+    });
+
+    it('profile=image 自动恢复被 SDK 丢弃的 90°-CCW 竖向拉丁标注并标记双向 quarterTurn，同时过滤低对比水印与图标噪点', async () => {
+        const w = 200, h = 200;
+        const pixels = fillImage(w, h, [56, 56, 56, 255]);
+        // 水印区（低对比）
+        paintBox(pixels, w, 102, 12, 178, 38, [36, 36, 36, 255]);
+        // 正常高亮白字区
+        paintBox(pixels, w, 102, 62, 178, 82, [240, 240, 240, 255]);
+        // 在 leftTall 竖向标注框内绘制高对比字符笔画跃变，使预筛放行真实竖排文字并过滤纯色空白滚动条
+        for (let y = 14; y < 126; y += 6) {
+            paintBox(pixels, w, 12, y, 30, y + 3, [235, 235, 235, 255]);
+        }
+        const originalCreate = vi.mocked(document.createElement).getMockImplementation()!;
+        let firstCanvas = true;
+        vi.mocked(document.createElement).mockImplementation((() => {
+            const canvas = originalCreate('canvas');
+            if (firstCanvas) {
+                firstCanvas = false;
+                mocks.contexts.at(-1).getImageData.mockReturnValue({data: pixels});
+            }
+            return canvas;
+        }) as typeof document.createElement);
+
+        const leftTall = {x: 10, y: 10, width: 22, height: 120}; // 被 SDK 丢弃的 90° CCW 竖条
+        const blankScrollbar = {x: 184, y: 10, width: 12, height: 100}; // 纯色空白滚动条应被预筛跳过
+        const rightTall = {x: 50, y: 10, width: 22, height: 120}; // SDK 直接识别的 90° CW 竖条
+        const weakTall = {x: 76, y: 10, width: 20, height: 110}; // 低置信 90° CCW，经旋转重试替换
+        const hugeMissed = {x: 180, y: 10, width: 15, height: 150}; // 超出预处理像素余额的检测框
+        const run = vi.fn(async () => ({probability: {dims: [1, 1, 224, 224], data: new Float32Array(224 * 224).fill(0.9)}}));
+        mocks.sessions = [{run, outputNames: ['probability']}, undefined];
+        mocks.detectionRun.mockResolvedValueOnce([blankScrollbar, leftTall, rightTall, weakTall]);
+        mocks.recognize.mockImplementationOnce(async function (this: any, canvas: unknown) {
+            await this.detector.run(canvas);
+            return {
+                results: [
+                    {text: 'Right nozzle only area', confidence: 0.98, box: rightTall},
+                    {text: 'Left nzz', confidence: 0.72, box: weakTall},
+                    {text: 'Duily Cips', confidence: 0.9, box: {x: 100, y: 10, width: 80, height: 30}},
+                    {text: 'O Custom Mode', confidence: 0.95, box: {x: 100, y: 60, width: 80, height: 24}},
+                    {text: 'o n', confidence: 0.7, box: {x: 100, y: 100, width: 30, height: 20}},
+                ],
+            };
+        });
+        mocks.retryRecognition
+            .mockResolvedValueOnce([{text: 'Weak left area', confidence: 0.96, box: {x: 0, y: 0, width: 20, height: 110}}])
+            .mockResolvedValueOnce([{text: 'Left nozzle only area', confidence: 0.97, box: {x: 0, y: 0, width: 22, height: 120}}]);
+
+        const port = await createBrowserMangaOcr();
+        const page = await port.recognize('dual-nozzle', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image'});
+        expect(page.results).toEqual([
+            {text: 'Right nozzle only area', confidence: 0.98, box: rightTall, quarterTurn: -1},
+            {text: 'Weak left area', confidence: 0.96, box: weakTall, quarterTurn: 1},
+            {text: 'Custom Mode', confidence: 0.95, box: {x: 100, y: 60, width: 80, height: 24}},
+            {text: 'Left nozzle only area', confidence: 0.97, box: leftTall, quarterTurn: 1},
+        ]);
+
+        // manga 模式恢复被丢弃竖条时不附带 quarterTurn，且尊重重试上限与像素预算
+        const mangaPixels = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < w * h; i++) mangaPixels.set([40, 40, 40, 255], i * 4);
+        for (let idx = 0; idx < 6; idx++) {
+            for (let y = 14; y < 106; y += 6) paintBox(mangaPixels, w, 12 + idx * 25, y, 28 + idx * 25, y + 3, [235, 235, 235, 255]);
+        }
+        let nextMangaCanvas = true;
+        vi.mocked(document.createElement).mockImplementation((() => {
+            const canvas = originalCreate('canvas');
+            if (nextMangaCanvas) {
+                nextMangaCanvas = false;
+                mocks.contexts.at(-1).getImageData.mockReturnValue({data: mangaPixels});
+            }
+            return canvas;
+        }) as typeof document.createElement);
+        const manyTall = Array.from({length: 6}, (_, idx) => ({x: 10 + idx * 25, y: 10, width: 20, height: 100}));
+        mocks.detectionRun.mockResolvedValueOnce([hugeMissed, ...manyTall]);
+        mocks.recognize.mockImplementationOnce(async function (this: any, canvas: unknown) {
+            await this.detector.run(canvas);
+            return {results: []};
+        });
+        mocks.retryRecognition.mockResolvedValue([{text: 'Spine Text', confidence: 0.95, box: {x: 0, y: 0, width: 20, height: 100}}]);
+        const mangaPage = await port.recognize('manga-missed', {flatten: true, noCache: true, strategy: 'per-box', profile: 'manga'});
+        expect(mangaPage.results.length).toBeGreaterThan(0);
+        expect(mangaPage.results.every(item => item.quarterTurn === undefined)).toBe(true);
+
+        // 预算不足跳过超像素的漏检竖框（单瓦片 1600x1600 内两个 700x1500 竖框，第一个耗尽 1.05M，第二个超剩余 2M 预算跳过）
+        const tallA = {x: 10, y: 10, width: 700, height: 1500};
+        const tallB = {x: 750, y: 10, width: 700, height: 1500};
+        const hugeSource = {naturalWidth: 1600, naturalHeight: 1600} as HTMLImageElement;
+        mocks.detectionRun.mockResolvedValueOnce([tallA, tallB]);
+        mocks.recognize.mockImplementationOnce(async function (this: any, canvas: unknown) {
+            await this.detector.run(canvas);
+            return {results: []};
+        });
+        mocks.retryRecognition.mockReset().mockResolvedValueOnce([]);
+        const budgetPage = await port.recognize('over-budget-tall', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: hugeSource});
+        expect(budgetPage.results).toEqual([]);
+        expect(mocks.retryRecognition).toHaveBeenCalledOnce();
+
+        await port.destroy();
+    });
+
+    it('直连 DBNet Float32 八邻域连通域与调试回退覆盖全部边界', async () => {
+        const mw = 64, mh = 32;
+        const probs = new Float32Array(mw * mh);
+        // 合法文字连通块（从右上向左下延伸触发 x < minX，且贴边 (0,0) 触发 nx0/ny0=0）
+        for (let y = 0; y < 8; y++) for (let x = 8 - y; x < 24 - y; x++) probs[y * mw + x] = 0.8;
+        probs[0] = 0.8; // (0,0) 贴顶左角小点触发 nx0=0 & ny0=0
+        probs[25 * mw + 25] = Number.NaN; // NaN 概率必须被跳过，不得当作前景
+        probs[1 * mw + 25] = Number.NaN; // 邻接前景的 NaN 也不得入栈
+        // 过小噪点（area < 50）应过滤
+        for (let y = 20; y < 22; y++) for (let x = 2; x < 4; x++) probs[y * mw + x] = 0.9;
+        // 窄边界贴边块（area = 64 >= 50 但 width = 4 <= 5）在输出阶段被过滤
+        for (let y = 16; y < 32; y++) for (let x = 60; x < 64; x++) probs[y * mw + x] = 0.9;
+
+        const baseFallback = vi.fn(() => [{x: 1, y: 1, width: 10, height: 10}]);
+        const detSession = {run: vi.fn(async () => ({probability: {dims: [1, 1, mh, mw], data: probs}})), outputNames: ['probability']};
+        mocks.sessions = [detSession, undefined];
+        const ort = await import('onnxruntime-web/webgpu');
+        (ort.env as {webgpu?: {powerPreference?: string}}).webgpu = {};
+        const port = await createBrowserMangaOcr();
+        expect((ort.env as {webgpu?: {powerPreference?: string}}).webgpu?.powerPreference).toBe('high-performance');
+        delete (ort.env as {webgpu?: {powerPreference?: string}}).webgpu;
+
+        const detector = mocks.detectors.at(-1);
+        detector.options = {minimumAreaThreshold: undefined, paddingVertical: 0.001, paddingHorizontal: 0.001};
+        const directBoxes = detector.postprocessDetection(probs, {width: mw, height: mh, resizeRatio: 1, originalWidth: mw, originalHeight: mh});
+        expect(directBoxes).toHaveLength(1);
+        expect(directBoxes[0].width).toBeGreaterThan(10);
+        // 校验默认 paddingVertical/paddingHorizontal 缺省分支 (|| 0.4 / || 0.6)
+        detector.options = {minimumAreaThreshold: undefined, paddingVertical: 0, paddingHorizontal: 0};
+        expect(detector.postprocessDetection(probs, {width: mw, height: mh, resizeRatio: 1, originalWidth: mw, originalHeight: mh})).toHaveLength(2);
+
+        const baseProto = Object.getPrototypeOf(Object.getPrototypeOf(detector));
+        Object.defineProperty(baseProto, 'postprocessDetection', {value: baseFallback, configurable: true, writable: true});
+        const port2 = await createBrowserMangaOcr();
+        const det2 = mocks.detectors.at(-1);
+        det2.debugging = {debug: true};
+        expect(det2.postprocessDetection(probs, {width: mw, height: mh, resizeRatio: 1, originalWidth: mw, originalHeight: mh}, 20, 0.1, 0.2))
+            .toEqual([{x: 1, y: 1, width: 10, height: 10}]);
+        det2.debugging = {debug: false};
+        expect(det2.postprocessDetection(new Uint8Array(mw * mh) as unknown as Float32Array, {width: mw, height: mh, resizeRatio: 1, originalWidth: mw, originalHeight: mh}))
+            .toEqual([{x: 1, y: 1, width: 10, height: 10}]);
+        expect(baseFallback).toHaveBeenCalledTimes(2);
+        delete (baseProto as {postprocessDetection?: unknown}).postprocessDetection;
+        await port.destroy();
+        await port2.destroy();
+    });
+
+    it('零画布直读识别批处理覆盖 64px 桶对齐、CTC 字典对齐、gap 注入、全角/CJK 规范化与置信度过滤', async () => {
+        const w = 160, h = 120;
+        const pixels = fillImage(w, h, [250, 250, 250, 255]);
+        const origCreate = vi.mocked(document.createElement).getMockImplementation()!;
+        let first = true;
+        vi.mocked(document.createElement).mockImplementation((() => {
+            const c = origCreate('canvas');
+            if (first) { first = false; mocks.contexts.at(-1).getImageData.mockReturnValue({data: pixels}); }
+            return c;
+        }) as typeof document.createElement);
+
+        mocks.gpu.mockResolvedValue({available: true, info: 'hardware'});
+        const recSession = {run: vi.fn(), release: vi.fn(), inputMetadata: [{shape: [-1, 3, 48, -1]}]};
+        mocks.sessions = [undefined, recSession];
+
+        const makeLogits = (rows: Array<Array<{t: number; c: number; p: number; spaceP?: number}>>, T: number, C: number) => {
+            const data = new Float32Array(rows.length * T * C);
+            for (let r = 0; r < rows.length; r++) {
+                for (let t = 0; t < T; t++) data[(r * T + t) * C] = 0.99;
+                for (const ev of rows[r]) {
+                    const base = (r * T + ev.t) * C;
+                    data[base] = 0;
+                    data[base + ev.c] = ev.p;
+                    if (ev.spaceP !== undefined) data[base + C - 1] = ev.spaceP;
+                }
+            }
+            return {dims: [rows.length, T, C] as const, data};
+        };
+
+        const port = await createBrowserMangaOcr();
+        const recognitor = mocks.recognitors.at(-1);
+
+        // 1. WebGPU + spaceRecovery=false 走 64px 桶对齐与宽度比拆分（128/80=1.6 > 1.5 拆成两批），覆盖排序、字母/数字/符号/空白/全角/空行与符号置信阈值过滤
+        const dict1 = ['A', '1', '!', 'Ａ', ' ', ' ', ''];
+        const C1 = 8, T1 = 16;
+        const boxes1 = [
+            {x: 60, y: 10, width: 64, height: 24},
+            {x: 10, y: 10, width: 40, height: 24},
+            {x: 10, y: 60, width: 40, height: 24},
+        ];
+        const tensorDims: Array<readonly number[]> = [];
+        recognitor.runInference = vi.fn(async (tensor: {dims: number[]}) => {
+            tensorDims.push([...tensor.dims]);
+            if (tensor.dims[0] === 2) {
+                return makeLogits([
+                    [],
+                    [{t: 1, c: 3, p: 0.8}],
+                ], T1, C1);
+            }
+            return makeLogits([
+                [{t: 0, c: 1, p: 0.98}, {t: 1, c: 1, p: 0.98}, {t: 2, c: 2, p: 0.98}, {t: 3, c: 3, p: 0.98},
+                    {t: 10, c: 4, p: 0.98}, {t: 11, c: 5, p: 0.98}, {t: 12, c: 6, p: 0.98}, {t: 13, c: 7, p: 0.98}],
+            ], T1, C1);
+        });
+        mocks.recognize.mockImplementationOnce(async (canvas: unknown) => ({
+            results: await recognitor.run(canvas, boxes1, dict1, 'per-box', {spaceRecovery: false, minimumConfidence: 0.65}),
+        }));
+        const srcImg = {naturalWidth: w, naturalHeight: h} as HTMLImageElement;
+        const res1 = await port.recognize('direct-rec-1', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: srcImg});
+        expect(tensorDims).toEqual([[2, 3, 48, 128], [1, 3, 48, 128]]);
+        expect(res1.results.map(r => r.text)).toEqual(['A1! A']);
+
+        // 2. CJK 保留全角 + spaceRecovery 触发 + <unk> 末项跳过 + trailing-blank dict 精确匹配 + minimumConfidence=0
+        first = true;
+        const dict2 = ['', '中', '文', '<unk>', ''];
+        const C2 = 4, T2 = 10;
+        const boxes2 = [{x: 10, y: 10, width: 48, height: 24}];
+        recognitor.runInference = vi.fn(async () => makeLogits([
+            [{t: 1, c: 1, p: 0.95}, {t: 3, c: 2, p: 0.95, spaceP: 0.05}, {t: 5, c: 3, p: 0.95}],
+        ], T2, C2));
+        mocks.recognize.mockImplementationOnce(async (canvas: unknown) => ({
+            results: await recognitor.run(canvas, boxes2, dict2, 'per-box', {spaceRecovery: true, minimumConfidence: 0}),
+        }));
+        const res2 = await port.recognize('direct-rec-2', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: srcImg});
+        expect(res2.results.map(r => r.text)).toEqual(['中 文']);
+
+        // 3. dict 开头已有 '' 且缺末尾空项时补齐 + 纯字母同类别 gap 注入 + 越界字典索引忽略 + 默认 batchSize/minConf 回退 + median===0
+        first = true;
+        const dict3 = ['', 'a', 'b', 'c'];
+        const C3 = 5, T3 = 16;
+        delete recognitor.options.recBatchSize;
+        delete recognitor.options.minimumConfidence;
+        recognitor.runInference = vi.fn(async () => makeLogits([
+            [{t: 0, c: 1, p: 0.96}, {t: 1, c: 2, p: 0.96}, {t: 2, c: 3, p: 0.96}, {t: 10, c: 1, p: 0.96}],
+        ], T3, C3));
+        mocks.recognize.mockImplementationOnce(async (canvas: unknown) => ({
+            results: await recognitor.run(canvas, boxes2, dict3, 'per-box', {spaceRecovery: false}),
+        }));
+        const res3 = await port.recognize('direct-rec-3', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: srcImg});
+        expect(res3.results.map(r => r.text)).toEqual(['abc a']);
+
+        // 4. 短字典越界 maxIndex >= dictLen 跳过 + spaceRecovery 同帧注入致 median===0 分支
+        first = true;
+        const dict4 = ['', 'x', 'y', ' '];
+        const C4 = 6, T4 = 8;
+        recognitor.runInference = vi.fn(async () => {
+            const out = makeLogits([
+                [{t: 0, c: 1, p: 0.96}, {t: 1, c: 2, p: 0.96}, {t: 2, c: 5, p: 0.96}],
+            ], T4, C4);
+            out.data[0 * C4 + 3] = 0.05;
+            out.data[1 * C4 + 3] = 0.05;
+            return out;
+        });
+        mocks.recognize.mockImplementationOnce(async (canvas: unknown) => ({
+            results: await recognitor.run(canvas, boxes2, dict4, 'per-box', {spaceRecovery: true}),
+        }));
+        const res4 = await port.recognize('direct-rec-4', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: srcImg});
+        expect(res4.results.map(r => r.text)).toEqual(['x y']);
+
+        // 5. 越界正尺寸框回退到 super.run，避免直读批张量跳过越界框引起 decoded 索引漂移
+        first = true;
+        mocks.recognitionRun.mockResolvedValueOnce([]);
+        mocks.recognize.mockImplementationOnce(async (canvas: unknown) => ({
+            results: await recognitor.run(canvas, [{x: 500, y: 10, width: 40, height: 24}], dict4, 'per-box', {spaceRecovery: false}),
+        }));
+        const res5 = await port.recognize('direct-rec-oob', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: srcImg});
+        expect(res5.results).toEqual([]);
+        await port.destroy();
+    });
 });

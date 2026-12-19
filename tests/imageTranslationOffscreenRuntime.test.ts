@@ -2522,4 +2522,152 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
         expect(mocks.repair).not.toHaveBeenCalled();
         expect(mocks.mangaDraw).not.toHaveBeenCalled();
     });
+
+    it('紧凑表行与受保护数值竖直 0-1px 相邻时按 rawBox 安全夹紧而不级联跳过，并合并重复保护框 rawBox', async () => {
+        imageOptions.push({width: 300, height: 160});
+        const above = {text: 'Model printing time', bbox: {x0: 20, y0: 20, x1: 180, y1: 38}, fontSize: 18};
+        const numeric = {text: '12h50m', bbox: {x0: 120, y0: 38, x1: 185, y1: 56}, fontSize: 18};
+        const dupGuard = {text: '', bbox: {x0: 120, y0: 38, x1: 185, y1: 56}, guardOnly: true as const};
+        const below = {text: 'Total', bbox: {x0: 120, y0: 57, x1: 170, y1: 75}, fontSize: 18};
+        mocks.mangaRecognize.mockResolvedValueOnce([above, numeric, dupGuard, below]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {success: true, translations: ['模型打印时间', '总计']} : undefined));
+        const res = await translateImageInOffscreen('tight-vertical-table', 'en', 'Page', undefined, 'tight-table', false, 'paddle');
+        expect(res.lines.find(l => l.sourceText === 'Model printing time')?.renderSkipped).toBeUndefined();
+        expect(res.lines.find(l => l.sourceText === 'Total')?.renderSkipped).toBeUndefined();
+        const drawAbove = mocks.draw.mock.calls.find(call => call[1] === '模型打印时间')!;
+        const drawBelow = mocks.draw.mock.calls.find(call => call[1] === '总计')!;
+        expect(drawAbove[3] + drawAbove[5]).toBeLessThanOrEqual(38);
+        expect(drawBelow[3]).toBeGreaterThanOrEqual(57);
+    });
+
+    it('单行下拉框将上下 1px 边框处的竖直留白收紧至边框内，并把实测墨迹高度传入兄弟字号协调', async () => {
+        const w = 320, h = 160;
+        const pixels = opaqueAlphaPixels(w, h);
+        for (let x = 20; x < 160; x++) {
+            pixels.set([160, 160, 160, 255], (22 * w + x) * 4);
+            pixels.set([160, 160, 160, 255], (47 * w + x) * 4);
+        }
+        for (let y = 28; y < 42; y++) for (let x = 35; x < 95; x += 2) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
+        for (let x = 20; x < 160; x++) {
+            pixels.set([160, 160, 160, 255], (68 * w + x) * 4);
+            pixels.set([160, 160, 160, 255], (98 * w + x) * 4);
+        }
+        for (let y = 76; y < 90; y++) for (let x = 35; x < 95; x += 2) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
+        ordinaryAlphaCanvas(w, h, pixels);
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Auto', bbox: {x0: 30, y0: 24, x1: 110, y1: 46}, fontSize: 22},
+            {text: 'Auto', bbox: {x0: 30, y0: 70, x1: 110, y1: 96}, fontSize: 26},
+        ]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {success: true, translations: ['自动', '自动']} : undefined));
+        const res = await translateImageInOffscreen('dropdown-border-clamp', 'en', 'Page', undefined, 'dropdown-clamp', false, 'paddle');
+        expect(res.image).toBeTruthy();
+        expect(mocks.draw).toHaveBeenCalledTimes(2);
+        const [, , , y1, , h1] = mocks.draw.mock.calls[0];
+        const [, , , y2, , h2] = mocks.draw.mock.calls[1];
+        expect(y1).toBeGreaterThanOrEqual(23);
+        expect(y1 + h1).toBeLessThanOrEqual(47);
+        expect(y2).toBeGreaterThanOrEqual(69);
+        expect(y2 + h2).toBeLessThanOrEqual(98);
+    });
+
+    it('clampDrawBoundsToHorizontalBorders 边界守护：透明底、短缓冲与窄框均原样返回', async () => {
+        const {clampDrawBoundsToHorizontalBorders} = await import('@/src/features/image-translation/services/alphaMatteRenderer');
+        const bounds = {x0: 10, y0: 16, x1: 60, y1: 44};
+        const raw = {x0: 12, y0: 20, x1: 58, y1: 40};
+        const pixels = opaqueAlphaPixels(80, 60);
+        expect(clampDrawBoundsToHorizontalBorders(bounds, raw, pixels, 80, 60, [255, 250, 230, 128])).toBe(bounds);
+        expect(clampDrawBoundsToHorizontalBorders(bounds, raw, new Uint8ClampedArray(4), 80, 60, [255, 250, 230, 255])).toBe(bounds);
+        expect(clampDrawBoundsToHorizontalBorders(bounds, {x0: 12, y0: 20, x1: 15, y1: 40}, pixels, 80, 60, [255, 250, 230, 255])).toBe(bounds);
+        expect(clampDrawBoundsToHorizontalBorders(bounds, raw, pixels, 80, 60, [255, 250, 230, 255])).toBe(bounds);
+    });
+
+    it('翻译等待期间重叠预加载像素外观，复用单一 Canvas 且不重复采样', async () => {
+        const w = 120, h = 48;
+        const pixels = opaqueAlphaPixels(w, h);
+        for (let y = 14; y < 28; y++) for (let x = 14; x < 64; x += 2) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
+        ordinaryAlphaCanvas(w, h, pixels);
+        mocks.mangaRecognize.mockResolvedValueOnce([{text: 'Hello', bbox: {x0: 12, y0: 12, x1: 68, y1: 30}, fontSize: 16}]);
+        let complete!: (result: unknown) => void;
+        sendMessage.mockImplementation((message, callback) => {
+            if (message.type === 'fluentReadImageTranslateTexts') complete = callback;
+            else callback();
+        });
+        const operation = translateImageInOffscreen('overlap-preload', 'en', 'Page', undefined, 'overlap-preload');
+        await new Promise(resolve => setTimeout(resolve, 15));
+        expect(canvases).toHaveLength(1);
+        expect(canvases[0].context.drawImage).toHaveBeenCalledTimes(1);
+        expect(canvases[0].context.getImageData).toHaveBeenCalledTimes(1);
+        complete({success: true, translations: ['你好'], targetLanguage: 'zh-Hans'});
+        const result = await operation;
+        expect(result.image).toBeTruthy();
+        expect(canvases).toHaveLength(1);
+        expect(canvases[0].context.drawImage).toHaveBeenCalledTimes(1);
+        expect(canvases[0].context.getImageData).toHaveBeenCalledTimes(1);
+        expect(canvases[0]).toMatchObject({width: 0, height: 0});
+        expect(mocks.draw).toHaveBeenCalledOnce();
+    });
+
+    it('翻译重叠预加载遇到受保护数字夹紧时，仅重采样被夹紧行且复用未夹紧行', async () => {
+        const w = 220, h = 110;
+        const pixels = opaqueAlphaPixels(w, h);
+        for (let y = 14; y < 28; y++) for (let x = 14; x < 74; x += 2) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
+        for (let y = 72; y < 86; y++) for (let x = 14; x < 74; x += 2) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
+        ordinaryAlphaCanvas(w, h, pixels);
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Alpha', bbox: {x0: 12, y0: 12, x1: 78, y1: 30}, fontSize: 18},
+            {text: '12h50m', bbox: {x0: 12, y0: 30, x1: 78, y1: 48}, fontSize: 18},
+            {text: 'Beta', bbox: {x0: 12, y0: 70, x1: 78, y1: 88}, fontSize: 18},
+        ]);
+        let complete!: (result: unknown) => void;
+        sendMessage.mockImplementation((message, callback) => {
+            if (message.type === 'fluentReadImageTranslateTexts') complete = callback;
+            else callback();
+        });
+        const operation = translateImageInOffscreen('overlap-clamp', 'en', 'Page', undefined, 'overlap-clamp');
+        await new Promise(resolve => setTimeout(resolve, 15));
+        expect(canvases).toHaveLength(1);
+        complete({success: true, translations: ['阿尔法', '贝塔'], targetLanguage: 'zh-Hans'});
+        const result = await operation;
+        expect(result.image).toBeTruthy();
+        expect(canvases).toHaveLength(1);
+        expect(canvases[0]).toMatchObject({width: 0, height: 0});
+        expect(mocks.draw).toHaveBeenCalledTimes(2);
+    });
+
+    it('翻译重叠预加载在译文未变化、翻译失败或预加载取上下文失败时释放 Canvas 并传播错误', async () => {
+        let complete!: (result: unknown) => void;
+        sendMessage.mockImplementation((message, callback) => {
+            if (message.type === 'fluentReadImageTranslateTexts') complete = callback;
+            else callback();
+        });
+        const unchangedOp = translateImageInOffscreen('overlap-unchanged', 'en', 'Page');
+        await new Promise(resolve => setTimeout(resolve, 15));
+        expect(canvases).toHaveLength(1);
+        complete({success: true, translations: ['Hello']});
+        await expect(unchangedOp).resolves.toMatchObject({imageUnchanged: true});
+        expect(canvases[0]).toMatchObject({width: 0, height: 0});
+
+        canvases.length = 0;
+        const failOp = translateImageInOffscreen('overlap-fail', 'en', 'Page');
+        await new Promise(resolve => setTimeout(resolve, 15));
+        expect(canvases).toHaveLength(1);
+        complete({success: false, error: 'translate failed'});
+        await expect(failOp).rejects.toThrow('translate failed');
+        expect(canvases[0]).toMatchObject({width: 0, height: 0});
+
+        canvases.length = 0;
+        nullContext = true;
+        try {
+            const ctxFailOp = translateImageInOffscreen('overlap-null-ctx', 'en', 'Page');
+            await new Promise(resolve => setTimeout(resolve, 15));
+            expect(canvases).toHaveLength(1);
+            expect(canvases[0]).toMatchObject({width: 0, height: 0});
+            complete({success: true, translations: ['你好']});
+            await expect(ctxFailOp).rejects.toThrow('浏览器不支持图片处理');
+        } finally {
+            nullContext = false;
+        }
+    });
 });

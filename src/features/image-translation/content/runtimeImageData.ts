@@ -343,6 +343,7 @@ export async function waitForImageReady(image: HTMLImageElement, signal: AbortSi
 export function loadImage(dataUrl: string, signal: AbortSignal): Promise<HTMLImageElement> {
     return new Promise((resolve, reject) => {
         const image = new Image();
+        image.decoding = 'async';
         const cleanup = () => {
             image.onload = null;
             image.onerror = null;

@@ -105,18 +105,22 @@ function channelCandidates(range:number,observed:number):number[] {
     return values;
 }
 
-interface ObservedMoat {labels:Uint8Array;background:number;supportBox:Box}
+interface ObservedMoat {labels:Uint8Array;background:number;supportBox:Box;inkCount:number}
 /** 先独立证明几何静区；多种闭环背景即歧义，不能借墨色拟合来吞掉真实内层背景。 */
-function observeMoat(colors:Uint32Array,roi:ImageMatteObservationBox,sourceBox:Box,background:number):ObservedMoat|undefined {
+function observeMoat(colors:Uint32Array,roi:ImageMatteObservationBox,sourceBox:Box,background:number,
+    labels:Uint8Array,queue:Uint32Array):ObservedMoat|undefined {
     const {left,top,width,height}=roi,area=colors.length;
     const x0=Math.floor(sourceBox.x0)-left,y0=Math.floor(sourceBox.y0)-top;
     const x1=Math.ceil(sourceBox.x1)-left,y1=Math.ceil(sourceBox.y1)-top;
     // 0静区、1未访问差异、2确认墨、3外部art、4当前组件。
-    const labels=new Uint8Array(area),queue=new Uint32Array(area);
     let observedInside=false;
-    for(let index=0;index<area;index++){
-        if(colors[index]!==background)labels[index]=1;
-        else {const x=index%width,y=Math.floor(index/width);if(x>=x0&&x<x1&&y>=y0&&y<y1)observedInside=true;}
+    for(let y=0;y<height;y++){
+        const row=y*width,inY=y>=y0&&y<y1;
+        for(let x=0;x<width;x++){
+            const index=row+x;
+            if(colors[index]!==background)labels[index]=1;
+            else if(inY&&x>=x0&&x<x1)observedInside=true;
+        }
     }
     if(!observedInside)return;
     let inkCount=0,supportLeft=width,supportTop=height,supportRight=0,supportBottom=0;
@@ -124,48 +128,83 @@ function observeMoat(colors:Uint32Array,roi:ImageMatteObservationBox,sourceBox:B
         if(labels[start]!==1)continue;
         let head=0,tail=1,core=false,edge=false;queue[0]=start;labels[start]=4;
         while(head<tail){
-            const index=queue[head++],x=index%width,y=Math.floor(index/width);
+            const index=queue[head++],x=index%width,y=(index/width)|0;
             core ||= x>=x0&&x<x1&&y>=y0&&y<y1;
             edge ||= x===0||y===0||x===width-1||y===height-1;
-            for(let ny=Math.max(0,y-1);ny<=Math.min(height-1,y+1);ny++)for(let nx=Math.max(0,x-1);nx<=Math.min(width-1,x+1);nx++){
-                const next=ny*width+nx;if(labels[next]!==1)continue;labels[next]=4;queue[tail++]=next;
+            const ny0=y>0?y-1:0,ny1=y+1<height?y+1:height-1;
+            const nx0=x>0?x-1:0,nx1=x+1<width?x+1:width-1;
+            for(let ny=ny0;ny<=ny1;ny++){
+                const nrow=ny*width;
+                for(let nx=nx0;nx<=nx1;nx++){
+                    const next=nrow+nx;if(labels[next]!==1)continue;labels[next]=4;queue[tail++]=next;
+                }
             }
         }
         // 交框且穿ROI、或既不交框也不连外界，都没有完整几何归属。
         if(core===edge)return;
         for(let i=0;i<tail;i++){
             const index=queue[i];labels[index]=core?2:3;
-            if(core){const x=index%width,y=Math.floor(index/width);inkCount++;
-                supportLeft=Math.min(supportLeft,x);supportTop=Math.min(supportTop,y);
-                supportRight=Math.max(supportRight,x+1);supportBottom=Math.max(supportBottom,y+1);}
+            if(core){const x=index%width,y=(index/width)|0;inkCount++;
+                if(x<supportLeft)supportLeft=x;if(y<supportTop)supportTop=y;
+                if(x+1>supportRight)supportRight=x+1;if(y+1>supportBottom)supportBottom=y+1;}
         }
     }
     if(inkCount===0)return;
     // K包含完整原框及附着墨。K的完整一像素八邻域必须全是同一RGBA，不能只凭多数环。
-    for(let index=0;index<area;index++){
-        const x=index%width,y=Math.floor(index/width),core=x>=x0&&x<x1&&y>=y0&&y<y1;
-        if(!core&&labels[index]!==2)continue;
-        // 四条非空外射线保证core不触ROI边；组件检查已排除触边墨，故八邻域都可观察。
-        for(let ny=y-1;ny<=y+1;ny++)for(let nx=x-1;nx<=x+1;nx++){
-            const neighbour=ny*width+nx;
-            if((nx>=x0&&nx<x1&&ny>=y0&&ny<y1)||labels[neighbour]===2)continue;
-            if(labels[neighbour]!==0)return;
+    const checkX0=x0<supportLeft?x0:supportLeft,checkY0=y0<supportTop?y0:supportTop;
+    const checkX1=x1>supportRight?x1:supportRight,checkY1=y1>supportBottom?y1:supportBottom;
+    for(let y=checkY0;y<checkY1;y++){
+        const row=y*width,inY=y>=y0&&y<y1;
+        for(let x=checkX0;x<checkX1;x++){
+            const core=inY&&x>=x0&&x<x1;
+            if(!core&&labels[row+x]!==2)continue;
+            // 四条非空外射线保证core不触ROI边；组件检查已排除触边墨，故八邻域都可观察。
+            for(let ny=y-1;ny<=y+1;ny++){
+                const nrow=ny*width,nInY=ny>=y0&&ny<y1;
+                for(let nx=x-1;nx<=x+1;nx++){
+                    const neighbour=nrow+nx;
+                    if((nInY&&nx>=x0&&nx<x1)||labels[neighbour]===2)continue;
+                    if(labels[neighbour]!==0)return;
+                }
+            }
         }
     }
-    return {labels,background,supportBox:{x0:left+supportLeft,y0:top+supportTop,x1:left+supportRight,y1:top+supportBottom}};
+    return {labels,background,inkCount,supportBox:{x0:left+supportLeft,y0:top+supportTop,x1:left+supportRight,y1:top+supportBottom}};
 }
 
 /** 两趟截断距离变换，判定所有已归属墨迹是否处于核心的两像素邻域。 */
 function hasThinFringe(mask:Uint8Array,labels:Uint8Array,{width,height}:ImageMatteObservationBox):boolean {
-    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-        const index=y*width+x;
-        mask[index]=Math.min(mask[index],x?mask[index-1]+1:3,y?mask[index-width]+1:3,
-            x&&y?mask[index-width-1]+1:3,y&&x+1<width?mask[index-width+1]+1:3);
+    for(let y=0;y<height;y++){
+        const row=y*width,hasUp=y>0;
+        for(let x=0;x<width;x++){
+            const index=row+x;
+            let v=mask[index];
+            if(v===0)continue;
+            if(x>0&&mask[index-1]+1<v)v=mask[index-1]+1;
+            if(hasUp){
+                const up=index-width;
+                if(mask[up]+1<v)v=mask[up]+1;
+                if(x>0&&mask[up-1]+1<v)v=mask[up-1]+1;
+                if(x+1<width&&mask[up+1]+1<v)v=mask[up+1]+1;
+            }
+            mask[index]=v;
+        }
     }
-    for(let y=height-1;y>=0;y--)for(let x=width-1;x>=0;x--){
-        const index=y*width+x;
-        mask[index]=Math.min(mask[index],x+1<width?mask[index+1]+1:3,y+1<height?mask[index+width]+1:3,
-            x+1<width&&y+1<height?mask[index+width+1]+1:3,x&&y+1<height?mask[index+width-1]+1:3);
+    for(let y=height-1;y>=0;y--){
+        const row=y*width,hasDown=y+1<height;
+        for(let x=width-1;x>=0;x--){
+            const index=row+x;
+            let v=mask[index];
+            if(v===0)continue;
+            if(x+1<width&&mask[index+1]+1<v)v=mask[index+1]+1;
+            if(hasDown){
+                const down=index+width;
+                if(mask[down]+1<v)v=mask[down]+1;
+                if(x+1<width&&mask[down+1]+1<v)v=mask[down+1]+1;
+                if(x>0&&mask[down-1]+1<v)v=mask[down-1]+1;
+            }
+            mask[index]=v;
+        }
     }
     for(let index=0;index<labels.length;index++)if(labels[index]===2&&mask[index]>2)return false;
     return true;
@@ -177,12 +216,14 @@ function finish(colors:Uint32Array,roi:ImageMatteObservationBox,sourceBox:Box,ob
     supportAt:((x:number,y:number)=>boolean)|undefined,fitBudget:ImageMatteFitBudget,paletteOnly?:false,corePurpose?:ImageMatteCorePurpose):ImageMatteRepair|undefined;
 function finish(colors:Uint32Array,roi:ImageMatteObservationBox,sourceBox:Box,observed:ObservedMoat,
     supportAt:((x:number,y:number)=>boolean)|undefined,fitBudget:ImageMatteFitBudget,paletteOnly=false,corePurpose?:ImageMatteCorePurpose):ImageMatteRepair|ImageMattePalette|undefined {
-    const {labels,background,supportBox}=observed,area=colors.length,bgAlpha=background>>>24;
-    let peak=0,largest=0;
+    const {labels,background,supportBox,inkCount}=observed,area=colors.length,bgAlpha=background>>>24;
+    const inkIndices=new Uint32Array(inkCount);
+    let peak=0,largest=0,inkPos=0;
     for(let index=0;index<area;index++)if(labels[index]===2){
         const value=colors[index],alpha=value>>>24;
         if(alpha<bgAlpha||alpha===0)return;
-        if(supportAt&&supportAt(roi.left+index%roi.width,roi.top+Math.floor(index/roi.width))!==true)return;
+        if(supportAt&&supportAt(roi.left+index%roi.width,roi.top+((index/roi.width)|0))!==true)return;
+        inkIndices[inkPos++]=index;
         let distance=0;
         for(let channel=0;channel<4;channel++){
             const delta=channel===3?(alpha-bgAlpha)*255:((value>>>(channel*8))&255)*alpha-((background>>>(channel*8))&255)*bgAlpha;
@@ -199,8 +240,6 @@ function finish(colors:Uint32Array,roi:ImageMatteObservationBox,sourceBox:Box,ob
         if(combinations>MAX_ENDPOINTS)return;
     }
     const choices=endpointRanges.map((range,index)=>channelCandidates(range,((index<3?background:peak)>>>((index%3)*8))&255));
-    const inkIndices:number[]=[];
-    for(let index=0;index<area;index++)if(labels[index]===2)inkIndices.push(index);
     const ranges=new Uint16Array(inkIndices.length*3);
     for(let i=0;i<inkIndices.length;i++){
         const value=colors[inkIndices[i]],alpha=value>>>24;
@@ -278,15 +317,23 @@ function observeCandidate(pixels:Uint8ClampedArray,width:number,height:number,so
         for(const candidate of candidates)if(!colorsOnRay.has(candidate))candidates.delete(candidate);
         if(candidates.size===0)return;
     }
-    const colors=new Uint32Array(roi.width*roi.height);
+    const area=roi.width*roi.height,colors=new Uint32Array(area);
     for(let y=0;y<roi.height;y++){
         const dstRow=y*roi.width,srcRow=((roi.top+y)*width+roi.left)*4;
         for(let x=0;x<roi.width;x++)colors[dstRow+x]=packed(pixels,srcRow+x*4);
     }
-    let result:ObservedMoat|undefined;
+    const queue=new Uint32Array(area);
+    let scratchLabels:Uint8Array|undefined,result:ObservedMoat|undefined;
     for(const background of candidates){
-        const candidate=observeMoat(colors,roi,box,background);
-        if(candidate){if(result)return;result=candidate;}
+        const labels=scratchLabels?(scratchLabels.fill(0),scratchLabels):new Uint8Array(area);
+        const candidate=observeMoat(colors,roi,box,background,labels,queue);
+        if(candidate){
+            if(result)return;
+            result=candidate;
+            scratchLabels=undefined;
+        } else {
+            scratchLabels=labels;
+        }
     }
     return result?{colors,roi,box,result}:undefined;
 }

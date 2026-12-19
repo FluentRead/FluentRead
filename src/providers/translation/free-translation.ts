@@ -10,7 +10,8 @@ import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {validateGlossaryProtectedTokens} from '@/src/core/glossary';
 import {validateDocumentTranslationResult} from '@/src/services/translation/glossaryProtection';
 import {translateMicrosoftTexts} from './microsoft';
-import {translateGoogleText, translateGoogleOwnerTexts} from './google';
+import {translateGoogleText, translateGoogleOwnerTexts, translateGoogleTexts} from './google';
+import {inferGoogleImageLabelSlots} from './googleImageContext';
 import {translateFreeWebText} from './free-web';
 import {translateFreeChineseWebText} from './free-chinese-web';
 import {translateOfficialFreeWebProvider} from './free-official-web';
@@ -54,6 +55,7 @@ import {
     attachTranslationProviderConfig,
     attachTranslationRequestScheduler,
     createAnonymousFreeConfigSnapshot,
+    getImageLabelSlots,
     requireTranslationProviderConfig,
     getTranslationRequestScheduler,
     reportTranslationRoute,
@@ -89,6 +91,8 @@ export const FREE_TRANSLATION_BATCH_CONCURRENCY = 6;
 const FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS = 8;
 const FREE_TRANSLATION_GROUP_MAX_SLOTS = 16;
 const FREE_TRANSLATION_GROUP_MAX_CHARACTERS = 4_000;
+const FREE_TRANSLATION_GOOGLE_LABEL_SLOTS = 32;
+const FREE_TRANSLATION_GOOGLE_LABEL_CHARACTERS = 8_000;
 const FREE_TRANSLATION_REDUCED_NATIVE_SLOTS = 4;
 const FREE_TRANSLATION_REDUCED_NATIVE_CHARACTERS = 1_000;
 const FREE_TRANSLATION_IMAGE_BACKUP_TIMEOUT_MS = 45_000;
@@ -236,12 +240,18 @@ function validateFreeGroupSlot(
 
 function callNativeFreeBatch(
     id: NativeFreeBatchProviderId, message: TranslationProviderRequest<string>, sources: readonly string[],
-    lease?: FreeFallbackLease,
+    lease?: FreeFallbackLease, imageLabelSlots?: readonly number[],
 ): Promise<string[]> {
     if (id === 'microsoft') {
         return translateMicrosoftTexts([...sources], message.sourceLanguage!, message.targetLanguage!, message.abortSignal, true, lease);
     }
     if (id === 'google') {
+        if (import.meta.env.BROWSER !== 'userscript' && imageLabelSlots?.length) {
+            return translateGoogleTexts(
+                sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal,
+                message.requestTimeoutMs, true, lease, imageLabelSlots,
+            );
+        }
         return translateGoogleOwnerTexts(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal!, lease, message.requestTimeoutMs);
     }
     if (id === 'iflyrecFree') {
@@ -252,10 +262,10 @@ function callNativeFreeBatch(
 
 async function translateNativeProviderTexts(
     id: NativeFreeBatchProviderId, message: TranslationProviderRequest<string>, sources: readonly string[],
-    lease?: FreeFallbackLease,
+    lease?: FreeFallbackLease, imageLabelSlots?: readonly number[],
 ): Promise<string[]> {
     // 只接原生数组 transport；不把文本适配器的串行 HTTP 压进同一 attempt。
-    const result = await callNativeFreeBatch(id, message, sources, lease);
+    const result = await callNativeFreeBatch(id, message, sources, lease, imageLabelSlots);
     if (!Array.isArray(result) || result.length !== sources.length) throw new InvalidFreeGroupResultError();
     return sources.map((source, index) => validateFreeGroupSlot(source, result[index], message));
 }
@@ -280,7 +290,8 @@ async function translateNativeProviderGroup(
 }
 
 function coherentImageChunkConcurrency(id: FreeProviderId): number {
-    return HIGH_INTERVAL_FREE_PROVIDERS.has(id) ? 1 : 2;
+    if (HIGH_INTERVAL_FREE_PROVIDERS.has(id)) return 1;
+    return id === 'google' || id === 'microsoft' ? 3 : 2;
 }
 
 function isPackedImageCompatibilityError(error: unknown): boolean {
@@ -299,6 +310,7 @@ async function translateCoherentImageProvider(
     id: FreeProviderId, message: PreparedRequest & {origin: string}, sources: readonly string[],
     signal: AbortSignal, attemptDeadline: number, callerSignal: AbortSignal | undefined,
     lease: FreeFallbackLease, scalarProviders: Set<string>, salvaged: Map<number, string>,
+    imageLabelSlots?: readonly number[],
 ): Promise<string> {
     const current = requireTranslationProviderConfig(message);
     const packet = serializeTranslationSlots(sources);
@@ -322,13 +334,30 @@ async function translateCoherentImageProvider(
     };
     try {
         if (isNativeFreeBatchEnabledFor(id, current) && effectiveMode !== 'disabled') {
+            const labelSlotSet = id === 'google' && imageLabelSlots?.length ? new Set(imageLabelSlots) : undefined;
             const chunks = effectiveMode === 'reduced'
                 ? groupFreeSlots(sources, FREE_TRANSLATION_REDUCED_NATIVE_SLOTS, FREE_TRANSLATION_REDUCED_NATIVE_CHARACTERS)
-                : groupFreeSlots(sources, FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS, 2_000);
+                : labelSlotSet
+                    ? groupFreeSlots(
+                        sources,
+                        FREE_TRANSLATION_GOOGLE_LABEL_SLOTS,
+                        FREE_TRANSLATION_GOOGLE_LABEL_CHARACTERS,
+                        FREE_TRANSLATION_GOOGLE_LABEL_SLOTS,
+                    )
+                    : groupFreeSlots(sources, FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS, 2_000);
             const concurrency = effectiveMode === 'reduced' ? 1 : baseConcurrency;
             try {
                 const translations = await runProbedBoundedChunks(chunks, concurrency, signal, async (chunk, _index, chunkSignal) => {
-                    const values = await translateNativeProviderTexts(id, makeChunkRequest(chunkSignal), chunk.sources, lease);
+                    const chunkLabelSlots = labelSlotSet
+                        ? chunk.indexes.flatMap((slotIndex, offset) => labelSlotSet.has(slotIndex) ? [offset] : [])
+                        : undefined;
+                    const values = await translateNativeProviderTexts(
+                        id,
+                        makeChunkRequest(chunkSignal),
+                        chunk.sources,
+                        lease,
+                        chunkLabelSlots?.length ? chunkLabelSlots : undefined,
+                    );
                     recordSalvaged(chunk.indexes, values);
                     return values;
                 });
@@ -490,10 +519,11 @@ function isKnownUnsupportedFreeDirection(id: string, sourceLanguage: string, tar
 function candidatesFor(
     text: string, message: PreparedRequest, attemptTimeoutMs: number, groupSources?: readonly string[],
     scalarProviders?: Set<string>, coherentImageBatch = false, salvaged?: Map<number, string>,
-    mixedGroupBatch = false,
+    mixedGroupBatch = false, imageLabelSlots?: readonly number[],
 ): {
     candidates: FreeFallbackCandidate[];
     routeByIdentity: Map<string, string>;
+    preferGoogleContext: boolean;
 } {
     const current = requireTranslationProviderConfig(message);
     const routeByIdentity = new Map<string, string>();
@@ -502,7 +532,18 @@ function candidatesFor(
         ? enabled.filter(id => isFreeProviderAllowed(message[FREE_TRANSLATION_ACCESS]!, id as FreeProviderId)) : enabled;
     // 多线路时预过滤已知不支持的语言方向；若全部允许线路都被排除则保留 allowed，让 provider 返回准确的语言方向错误。
     const supported = allowed.filter(id => !isKnownUnsupportedFreeDirection(id, message.sourceLanguage!, message.targetLanguage!));
-    const candidates = (supported.length > 0 ? supported : allowed).map(id => {
+    const baseProviders = supported.length > 0 ? supported : allowed;
+    // 带界面标签槽的同图批次优先路由支持 HTML 邻文协议的 google，避免落入无上下文的孤立词直译；google 不可用或冷却时仍按原池回退。
+    const preferGoogleContext = import.meta.env.BROWSER !== 'userscript'
+        && coherentImageBatch
+        && Boolean(imageLabelSlots?.length)
+        && baseProviders.includes('google')
+        && !scalarProviders!.has('google')
+        && getStrategyMemory().peekMode('google') !== 'disabled';
+    const orderedProviders = preferGoogleContext
+        ? ['google', ...baseProviders.filter(id => id !== 'google')]
+        : baseProviders;
+    const candidates = orderedProviders.map(id => {
         const provider = FREE_PROVIDER_BY_ID.get(id)!;
         const identity = providerIdentity(id, current);
         routeByIdentity.set(identity, id);
@@ -530,6 +571,7 @@ function candidatesFor(
                 if (import.meta.env.BROWSER !== 'userscript' && coherentImageBatch && groupSources) {
                     return translateCoherentImageProvider(
                         provider.id, request, groupSources, signal, attemptDeadline, message.abortSignal, lease, scalarProviders!, salvaged!,
+                        imageLabelSlots,
                     );
                 }
                 const isDocumentBatch = import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true;
@@ -553,13 +595,13 @@ function candidatesFor(
             },
         };
     });
-    return {candidates, routeByIdentity};
+    return {candidates, routeByIdentity, preferGoogleContext};
 }
 
 async function translatePreparedText(
     text: string, message: PreparedRequest, groupSources?: readonly string[],
     scalarProviders?: Set<string>, coherentImageBatch = false, salvaged?: Map<number, string>,
-    mixedGroupBatch = false,
+    mixedGroupBatch = false, imageLabelSlots?: readonly number[],
 ): Promise<string> {
     const current = requireTranslationProviderConfig(message);
     const scalarBeforeAttempt = mixedGroupBatch ? new Set(scalarProviders) : undefined;
@@ -568,7 +610,9 @@ async function translatePreparedText(
     const timeoutMs = coherentImageBatch && groupSources
         ? Math.min(maxCoherentImageTimeoutMs, baseTimeoutMs * Math.min(2, Math.ceil(groupSources.length / 6)))
         : baseTimeoutMs;
-    const {candidates, routeByIdentity} = candidatesFor(text, message, timeoutMs, groupSources, scalarProviders, coherentImageBatch, salvaged, mixedGroupBatch);
+    const {candidates, routeByIdentity, preferGoogleContext} = candidatesFor(
+        text, message, timeoutMs, groupSources, scalarProviders, coherentImageBatch, salvaged, mixedGroupBatch, imageLabelSlots,
+    );
     return runFallback(candidates, {
         signal: message.abortSignal,
         lease: getTranslationRequestScheduler(message)?.lease,
@@ -583,7 +627,7 @@ async function translatePreparedText(
         }),
         timeoutMs,
         cooldownMs: normalizeFreeTranslationCooldownMs(current.freeTranslationCooldownMs),
-        mode: normalizeFreeTranslationMode(current.freeTranslationMode),
+        mode: preferGoogleContext ? 'sequential' : normalizeFreeTranslationMode(current.freeTranslationMode),
         deadline: message[FREE_TRANSLATION_DEADLINE],
     });
 }
@@ -658,8 +702,10 @@ async function translateImageBackupSlots(
     message: PreparedRequest,
     scalarProviders: Set<string>,
     backupDeadline: number,
+    sourceLabelSlots?: readonly number[],
 ): Promise<void> {
     const groups = groupFreeImageBackupIndices(missingOrdinals, sources);
+    const sourceLabelSet = sourceLabelSlots?.length ? new Set(sourceLabelSlots) : undefined;
     const controller = new AbortController();
     const onCallerAbort = () => controller.abort(message.abortSignal?.reason);
     message.abortSignal?.addEventListener('abort', onCallerAbort, {once: true});
@@ -699,9 +745,13 @@ async function translateImageBackupSlots(
                 }
                 const groupPacket = serializeTranslationSlots(group.sources);
                 const groupSalvaged = new Map<number, string>();
+                const groupLabelSlots = sourceLabelSet
+                    ? group.ordinals.flatMap((ordinal, offset) => sourceLabelSet.has(ordinal) ? [offset] : [])
+                    : undefined;
                 try {
                     const translated = await withShortCooldownRetry(() => translatePreparedText(
                         groupPacket.payload, backupMessage, group.sources, scalarProviders, true, groupSalvaged,
+                        false, groupLabelSlots?.length ? groupLabelSlots : undefined,
                     ));
                     const values = parseTranslationSlots(groupPacket, translated)!;
                     group.ordinals.forEach((ordinal, offset) => {
@@ -753,7 +803,9 @@ async function translateFreeSlotGroupWithFallback(
     }
 }
 
-async function translateFreeBatch(texts: string[], message: PreparedRequest, imageBatch: boolean): Promise<string[]> {
+async function translateFreeBatch(
+    texts: string[], message: PreparedRequest, imageBatch: boolean, imageLabelSlots?: readonly number[],
+): Promise<string[]> {
     if (message.abortSignal?.aborted) throw abortErrorFromSignal(message.abortSignal);
     if (import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true) {
         return translateDocumentFreeGroups(texts, groupFreeSlots(texts, FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS, 2_000, FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS), FREE_TRANSLATION_BATCH_CONCURRENCY, message.abortSignal,
@@ -761,8 +813,20 @@ async function translateFreeBatch(texts: string[], message: PreparedRequest, ima
     }
     if (import.meta.env.BROWSER !== 'userscript' && imageBatch && texts.length > 1) {
         await getStrategyMemory().ensureLoaded(message.abortSignal);
+        const current = requireTranslationProviderConfig(message);
         const entries = texts.flatMap((source, index) => source.trim() ? [{index, source}] : []);
         const sources = entries.map(entry => entry.source);
+        const labelSet = imageLabelSlots?.length ? new Set(imageLabelSlots) : undefined;
+        const explicitLabelSlots = labelSet
+            ? entries.flatMap((entry, ordinal) => labelSet.has(entry.index) ? [ordinal] : [])
+            : undefined;
+        // 缓存部分命中时 broker 会缩减 origin 长度，导致坐标标签槽标记失效；balanced 模式下从连续短标签保守恢复以保持谷歌上下文翻译。
+        const inferredLabelSlots = !imageLabelSlots && normalizeFreeTranslationMode(current.freeTranslationMode) === 'balanced'
+            ? inferGoogleImageLabelSlots(sources)
+            : undefined;
+        const sourceLabelSlots = explicitLabelSlots?.length
+            ? explicitLabelSlots
+            : inferredLabelSlots?.length ? inferredLabelSlots : undefined;
         const packet = serializeTranslationSlots(sources);
         const scalarImageProviders = new Set<string>();
         const salvaged = new Map<number, string>();
@@ -772,7 +836,10 @@ async function translateFreeBatch(texts: string[], message: PreparedRequest, ima
             return result;
         };
         try {
-            const translated = await translatePreparedText(packet.payload, message, sources, scalarImageProviders, true, salvaged);
+            const translated = await translatePreparedText(
+                packet.payload, message, sources, scalarImageProviders, true, salvaged,
+                false, sourceLabelSlots,
+            );
             return buildResult(parseTranslationSlots(packet, translated)!);
         } catch (tier1Error) {
             if (message.abortSignal?.aborted) throw tier1Error;
@@ -784,7 +851,9 @@ async function translateFreeBatch(texts: string[], message: PreparedRequest, ima
             if (Date.now() >= backupDeadline) throw tier1Error;
             const salvagedBeforeBackup = salvaged.size;
             try {
-                await translateImageBackupSlots(sources, missingOrdinals, salvaged, message, scalarImageProviders, backupDeadline);
+                await translateImageBackupSlots(
+                    sources, missingOrdinals, salvaged, message, scalarImageProviders, backupDeadline, sourceLabelSlots,
+                );
                 return buildResult(sources.map((_, ordinal) => salvaged.get(ordinal)!));
             } catch (tier2Error) {
                 if (message.abortSignal?.aborted) throw tier2Error;
@@ -852,6 +921,7 @@ export default async function freeTranslation(message: TranslationProviderReques
         || Array.isArray(origin) && origin.some(text => typeof text !== 'string')) throw new Error('免费翻译服务仅支持文本输入');
     const frozen = prepareRequest(message);
     const imageBatch = import.meta.env.BROWSER !== 'userscript' && isImageTextBatch(message);
+    const imageLabelSlots = imageBatch ? getImageLabelSlots(message) : undefined;
     if (Array.isArray(origin)) {
         // 只提前返回原本没有候选工作的路径；普通小批次/混合池的逐段策略保持原样。
         if (origin.length === 0 || ((import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true || imageBatch
@@ -860,5 +930,5 @@ export default async function freeTranslation(message: TranslationProviderReques
     const prepared = import.meta.env.BROWSER === 'safari'
         ? await prepareAuthorizedRequest(frozen, enabledFreeProviders(requireTranslationProviderConfig(frozen))) : frozen;
     if (typeof origin === 'string') return translatePreparedText(origin, prepared);
-    return translateFreeBatch(origin, prepared, imageBatch);
+    return translateFreeBatch(origin, prepared, imageBatch, imageLabelSlots);
 }

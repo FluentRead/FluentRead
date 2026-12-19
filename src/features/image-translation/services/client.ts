@@ -231,11 +231,11 @@ export async function translateImageInExtension(
             if (!response?.success || (response.imageUnchanged !== undefined && !unchanged)
                 || (response.unchangedReason !== undefined && response.unchangedReason !== 'same-target-language')
                 || (response.retryWhenSegmentationReady !== undefined && !retry)
-                || (!response.image && !unchanged && !(options.manga && response.mangaPatches !== undefined)) || !Array.isArray(response.lines)
+                || (!response.image && !unchanged && response.mangaPatches === undefined) || !Array.isArray(response.lines)
                 || (unchanged && response.lines.length === 0 && response.success !== true)) {
                 throw createImageTranslationFailure(response?.error || '图片翻译服务不可用', response);
             }
-            const mangaPatches = options.manga && response.mangaPatches !== undefined
+            const mangaPatches = response.mangaPatches !== undefined
                 ? parseMangaPatchPacket(response.mangaPatches)
                 : undefined;
             const sameTargetUnchanged = response.unchangedReason === 'same-target-language';

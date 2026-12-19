@@ -27,7 +27,7 @@ import {
     hasTranslationHeightOverflow,
     isMediaMixedHeightContainer,
     isTranslationHeightBoundary,
-    translationHeightStyleOverrides,
+    resolveTranslationHeightStyleOverrides,
     translationLineClampStyleOverrides,
 } from "@/src/core/translation/serialization";
 import {
@@ -2051,21 +2051,30 @@ export function reconcileTranslationLayoutOverrides(owner: HTMLElement): boolean
     return true;
 }
 
-/** 宿主把容器改为滚动/定位边界时，只撤销高度属性，保留同一容器的截断租约。 */
+/** 宿主把容器改为滚动/定位边界或媒体混合容器时，撤销高度及其配对的 flow-root 覆盖，保留同一容器的截断租约。 */
 function releaseTranslationHeightOverride(element: HTMLElement): void {
     const override = sharedLayoutOverrides.get(element);
-    const property = override?.properties.find((item) => item.property === "height");
-    if (!override || !property) return;
+    const releasedProperties = override?.properties.filter(
+        (item) => item.property === "height" || item.property === "display",
+    );
+    if (!override || !releasedProperties?.length) return;
     layoutStyleVersion += 1;
     if (element.getAttribute("style") !== override.renderedStyleAttribute) {
         override.canRestoreExactStyleAttribute = false;
     }
-    if (getStylePropertyValue(element.style, "height") === property.appliedValue &&
-        getStylePropertyPriority(element.style, "height") === property.appliedPriority) {
-        if (property.originalValue) element.style.setProperty("height", property.originalValue, property.originalPriority);
-        else element.style.removeProperty("height");
+    for (const property of releasedProperties) {
+        if (getStylePropertyValue(element.style, property.property) === property.appliedValue &&
+            getStylePropertyPriority(element.style, property.property) === property.appliedPriority) {
+            if (property.originalValue) {
+                element.style.setProperty(property.property, property.originalValue, property.originalPriority);
+            } else {
+                element.style.removeProperty(property.property);
+            }
+        }
     }
-    override.properties = override.properties.filter((item) => item !== property);
+    override.properties = override.properties.filter(
+        (item) => item.property !== "height" && item.property !== "display",
+    );
     override.renderedStyleAttribute = element.getAttribute("style");
     if (override.properties.length > 0) return;
     override.owners.forEach((ref) => {
@@ -2152,7 +2161,7 @@ export function ensureTranslationTruncationLayout(
             const overrides = mediaMixedAncestor
                 ? (lineClamp ? translationLineClampStyleOverrides : [])
                 : lineClamp
-                    ? [...translationTruncationStyleOverrides, ...translationHeightStyleOverrides]
+                    ? [...translationTruncationStyleOverrides, ...resolveTranslationHeightStyleOverrides(element, branch, measurements)]
                     : translationTruncationStyleOverrides;
             if (overrides.length > 0) {
                 acquireTranslationLayoutOverride(owner, element, overrides);
@@ -2162,8 +2171,11 @@ export function ensureTranslationTruncationLayout(
         heightBoundary ||= elementIsBoundary;
         // 必须在解除当前内层 clamp 后读外层几何；先收集全部祖先会读到尚未展开的旧高度。
         if (!heightBoundary && !mediaMixedAncestor && hasTranslationHeightOverflow(element, branch, measurements)) {
-            acquireTranslationLayoutOverride(owner, element, translationHeightStyleOverrides);
-            synchronizeTranslationLayoutMeasurements(measurements);
+            const heightOverrides = resolveTranslationHeightStyleOverrides(element, branch, measurements);
+            if (heightOverrides.length > 0) {
+                acquireTranslationLayoutOverride(owner, element, heightOverrides);
+                synchronizeTranslationLayoutMeasurements(measurements);
+            }
         }
         branch = element;
     }

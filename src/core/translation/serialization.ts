@@ -96,6 +96,22 @@ export const translationHeightStyleOverrides: readonly TranslationStyleOverride[
     {property: 'height', value: 'auto', priority: 'important'},
 ];
 
+/** 固定高度且包含浮动后代的非 BFC 块级容器扩高时须同步建立 BFC，防止高度坍缩并泄漏浮动。 */
+export const translationHeightFlowRootStyleOverrides: readonly TranslationStyleOverride[] = [
+    ...translationHeightStyleOverrides,
+    {property: 'display', value: 'flow-root', priority: 'important'},
+];
+
+const FLOAT_ACTIVE_VALUES = new Set(['left', 'right', 'inline-start', 'inline-end']);
+const BFC_OVERFLOW_VALUES = new Set(['hidden', 'auto', 'scroll']);
+const BFC_CONTAIN_TOKENS = new Set(['layout', 'paint', 'content', 'strict']);
+const BFC_DISPLAY_VALUES = new Set([
+    'flow-root', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid',
+    'table', 'inline-table', 'table-cell', 'table-caption',
+]);
+const MAX_FLOAT_CONTAINER_SCAN_DEPTH = 3;
+const MAX_FLOAT_CONTAINER_SCAN_NODES = 64;
+
 const mediaHeightContainerTags = new Set(['svg', 'img', 'picture', 'canvas']);
 const FIXED_INLINE_MEDIA_SIZE_PATTERN = /^(?:0*[1-9]\d*(?:\.\d+)?|0+\.\d*[1-9]\d*)(?:px|rem|em)$/iu;
 const MAX_MEDIA_CONTAINER_SCAN_DEPTH = 3;
@@ -207,6 +223,83 @@ export function hasTranslationHeightOverflow(element: HTMLElement, branch: HTMLE
         // 某些测试/宿主 DOM 没有完整 layout API，继续使用几何检查。
     }
     return hasGeometryOverflow(element, branch, measurements);
+}
+
+function getFloatValue(style: TranslationLayoutStyle): string {
+    const value = style.cssFloat || style.getPropertyValue('float');
+    return String(value || '').trim().toLowerCase();
+}
+
+function isBfcStyle(style: TranslationLayoutStyle): boolean {
+    const display = String(style.display || '').trim().toLowerCase();
+    if (BFC_DISPLAY_VALUES.has(display)) return true;
+    const position = String(style.position || '').trim().toLowerCase();
+    if (position === 'absolute' || position === 'fixed') return true;
+    if (FLOAT_ACTIVE_VALUES.has(getFloatValue(style))) return true;
+    const overflowX = String(style.overflowX || style.overflow || '').trim().toLowerCase();
+    const overflowY = String(style.overflowY || style.overflow || '').trim().toLowerCase();
+    // overflow: clip 不会建立新的 BFC。
+    if (BFC_OVERFLOW_VALUES.has(overflowX) || BFC_OVERFLOW_VALUES.has(overflowY)) return true;
+    const contain = String(style.contain || '').trim().toLowerCase();
+    if (contain && contain.split(/\s+/u).some((token) => BFC_CONTAIN_TOKENS.has(token))) return true;
+    const columnCount = String(style.columnCount || '').trim().toLowerCase();
+    return columnCount !== '' && columnCount !== 'auto' && columnCount !== 'none';
+}
+
+function hasFormattingContextFloat(
+    element: HTMLElement,
+    branch: HTMLElement,
+    measurements?: TranslationLayoutMeasurements,
+): boolean {
+    const stack: Array<{node: HTMLElement; depth: number}> = [];
+    for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+        if (child === branch || isTranslationArtifactElement(child) || isSourceFormulaElement(child)) continue;
+        stack.push({node: child as HTMLElement, depth: 1});
+    }
+    // 优先检查通向译文的 branch，避免兄弟节点较多时错过当前浮动分支。
+    if (branch !== element) stack.push({node: branch, depth: 1});
+    let visited = 0;
+    while (stack.length > 0 && visited < MAX_FLOAT_CONTAINER_SCAN_NODES) {
+        const {node, depth} = stack.pop()!;
+        visited += 1;
+        const childStyle = getLayoutStyle(node, measurements);
+        if (!childStyle) continue;
+        const childPosition = String(childStyle.position || '').trim().toLowerCase();
+        if (childPosition === 'absolute' || childPosition === 'fixed') continue;
+        if (FLOAT_ACTIVE_VALUES.has(getFloatValue(childStyle))) return true;
+        if (depth >= MAX_FLOAT_CONTAINER_SCAN_DEPTH || isBfcStyle(childStyle)) continue;
+        for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
+            if (isTranslationArtifactElement(child) || isSourceFormulaElement(child)) continue;
+            stack.push({node: child as HTMLElement, depth: depth + 1});
+        }
+    }
+    return false;
+}
+
+function supportsFlowRootDisplay(element: HTMLElement): boolean {
+    const css = element.ownerDocument?.defaultView?.CSS;
+    if (typeof css?.supports !== 'function') return true;
+    return css.supports('display', 'flow-root');
+}
+
+/**
+ * 解析固定高度容器扩高时需要的样式覆盖：
+ * - 非 BFC 的 display:block 且含浮动后代时，配对 display:flow-root 保持浮动包裹；
+ * - 若宿主引擎不支持 display:flow-root，返回空数组以避免高度放开后坍缩为 0px。
+ */
+export function resolveTranslationHeightStyleOverrides(
+    element: HTMLElement,
+    branch: HTMLElement,
+    measurements?: TranslationLayoutMeasurements,
+): readonly TranslationStyleOverride[] {
+    const style = getLayoutStyle(element, measurements);
+    if (!style || String(style.display || '').trim().toLowerCase() !== 'block' || isBfcStyle(style)) {
+        return translationHeightStyleOverrides;
+    }
+    if (!hasFormattingContextFloat(element, branch, measurements)) {
+        return translationHeightStyleOverrides;
+    }
+    return supportsFlowRootDisplay(element) ? translationHeightFlowRootStyleOverrides : [];
 }
 
 type TranslationTextSlotParts = Omit<TranslationTextSlot, 'node'>;

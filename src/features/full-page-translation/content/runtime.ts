@@ -202,7 +202,7 @@ const pendingScopeChecks = createScopeRevalidationRegistry<FullPageSession, HTML
     }),
 }));
 const diagnosticTracker = createFullPageDiagnosticTracker({
-    onSwitchTargetLanguage: async (session, nextTo) => {await persistTargetLanguagePatch(nextTo); if (fullPageSession !== session || !session.active || config.on === false) return; const {translationMode, scope} = session; restoreOriginalContent(); autoTranslateEnglishPage({fullPageMode: translationMode, scope});},
+    onSwitchTargetLanguage: async (session, nextTo) => {await persistTargetLanguagePatch(nextTo); if (fullPageSession !== session || !session.active || config.on === false) return; const {translationMode, scope} = session; diagnosticTracker.resetManualAttemptStreak(); restoreOriginalContent(); autoTranslateEnglishPage({fullPageMode: translationMode, scope});},
 });
 const isCurrentFullPageSession = (session: FullPageSession): boolean => fullPageSession === session;
 let hoverBilingualRemountCapitulations = createBilingualRemountCapitulationRegistry();
@@ -1774,8 +1774,8 @@ function stopFullPageSession(): void {
 export function invalidateFullPageTranslationSessionCache(): void { if (fullPageSession?.active) invalidateFullPageRequestSessionCache(fullPageSession); }
 /** 新路由取消旧请求并重扫当前 DOM；旧页面的熔断和无需变更判定不能压住新页面。 */
 export function resetFullPageTranslationRouteState(): void {
-    notifyFullPageTranslationDiagnostic(undefined); resetSameLanguageNoticeState();
-    if (fullPageSession) { fullPageSession.failedServices.clear(); diagnosticTracker.clearSession(fullPageSession); scheduleDisconnectedCandidatePrune(fullPageSession); }
+    notifyFullPageTranslationDiagnostic(undefined); resetSameLanguageNoticeState(); diagnosticTracker.resetManualAttemptStreak();
+    if (fullPageSession) { fullPageSession.routeDriven = true; fullPageSession.failedServices.clear(); diagnosticTracker.clearSession(fullPageSession); scheduleDisconnectedCandidatePrune(fullPageSession); }
     cancelPendingHoverTranslation();
     translationSourceStability.reset();
     hoverBilingualRemountCapitulations = createBilingualRemountCapitulationRegistry();
@@ -1812,7 +1812,8 @@ export function restoreOriginalContent(): void {
  * 继续工作，也不会一次性给整页发出数百个请求。
  */
 export function autoTranslateEnglishPage(invocation: PageTranslationInvocation = {}, inheritedConfig?: FullPageTranslationConfigSnapshot): number | undefined {
-    if (fullPageSession?.active || !checkConfig(invocation, true)) return;
+    if (fullPageSession?.active) { if (invocation.automatic !== true && fullPageSession.routeDriven) fullPageSession.routeDriven = false; return; }
+    if (!checkConfig(invocation, true)) return;
     const root = document.documentElement;
     if (!root) return;
 

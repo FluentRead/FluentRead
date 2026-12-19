@@ -39,6 +39,7 @@ import {
     runtimeStore,
     setImageReaderLines,
     sourceIdentity,
+    syncImageOverlayTranslatedAttribute,
     translatedImageMessage,
     withTimeout,
     type ImageTranslationState,
@@ -105,6 +106,7 @@ export function setButtonState(
 ): void {
     const phaseChanged = state.phase !== phase;
     state.phase = phase;
+    syncImageOverlayTranslatedAttribute();
     const mangaActions = state.manga === true && phase === 'translated' && Boolean(state.translatedImage);
     const nonMangaWarning = state.manga !== true && (state.lines.some((line) => line.renderSkipped)
         || (!state.translatedImage && state.lines.length > 0));

@@ -91,6 +91,7 @@ import {
     mangaSourceLanguage,
     placeImageOverlayRoot,
     runtimeStore,
+    syncImageOverlayTranslatedAttribute,
     translatedImageMessage,
     withTimeout,
     type ImageTranslationState,
@@ -1529,5 +1530,11 @@ describe('runtimeTranslation edge branches', () => {
         for (const listener of mocks.configListeners) listener(rawConfig);
         expect(mocks.dismissSameLanguageNotice).toHaveBeenCalledWith('image');
         expect(runtimeStore.mangaSameLanguageNotifiedTarget).toBeNull();
+
+        // syncImageOverlayTranslatedAttribute safely no-ops when overlay host is absent
+        const prevHost = runtimeStore.imageOverlayHost;
+        runtimeStore.imageOverlayHost = null;
+        expect(() => syncImageOverlayTranslatedAttribute()).not.toThrow();
+        runtimeStore.imageOverlayHost = prevHost;
     });
 });

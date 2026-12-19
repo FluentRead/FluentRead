@@ -44,6 +44,7 @@ import {
     restoreOriginalImage,
     runtimeStore,
     sourceIdentity,
+    syncImageOverlayTranslatedAttribute,
     translatedImageMessage,
     type ImageTranslationState,
 } from './runtimeState';
@@ -200,6 +201,7 @@ function removeState(state: ImageTranslationState): void {
     }
     syncLayoutObservation();
     if (runtimeStore.states.get(state.image) === state) runtimeStore.states.delete(state.image);
+    syncImageOverlayTranslatedAttribute();
     if (!state.image.isConnected) {deleteCachedResult(state.image); forgetLightResult(state.image);}
     releaseSurface(state);
 }

@@ -299,6 +299,21 @@ export function removeImageOverlayRoot(): void {
     runtimeStore.overlayRecoveryAttempts = 0;
 }
 
+/** 同步译图顶层宿主属性，供全文诊断在不穿透闭合 Shadow DOM 的前提下感知当前页是否存在有效译图。 */
+export function syncImageOverlayTranslatedAttribute(): void {
+    const host = runtimeStore.imageOverlayHost;
+    if (!host) return;
+    let hasTranslated = false;
+    for (const state of runtimeStore.activeStates) {
+        if (state.phase === 'translated' && state.translatedImage && state.image.isConnected) {
+            hasTranslated = true;
+            break;
+        }
+    }
+    if (hasTranslated) host.setAttribute('data-fr-has-translated-images', 'true');
+    else host.removeAttribute('data-fr-has-translated-images');
+}
+
 export function createImageAbortError(): Error {
     const error = new Error('图片翻译已取消');
     error.name = 'AbortError';

@@ -36,11 +36,39 @@ interface Rule {
     name: string;
 }
 
+interface IndexedRule extends Rule {
+    index: number;
+}
+
 interface LanguageRules {
     language: DeinflectLanguage;
     minStem: number;
-    rules: Rule[];
+    ruleCount: number;
+    rulesByLastChar: ReadonlyMap<string, readonly IndexedRule[]>;
+    emptySuffixRules: readonly IndexedRule[];
     irregulars: ReadonlyMap<string, {headword: string; name: string}>;
+}
+
+function buildLanguageRules(
+    language: DeinflectLanguage,
+    minStem: number,
+    rules: readonly Rule[],
+    irregulars: ReadonlyMap<string, {headword: string; name: string}>,
+): LanguageRules {
+    const byLastChar = new Map<string, IndexedRule[]>();
+    const emptySuffixRules: IndexedRule[] = [];
+    for (let index = 0; index < rules.length; index += 1) {
+        const indexed: IndexedRule = {...rules[index]!, index};
+        if (indexed.suffixIn.length === 0) {
+            emptySuffixRules.push(indexed);
+        } else {
+            const key = indexed.suffixIn.charAt(indexed.suffixIn.length - 1);
+            const bucket = byLastChar.get(key);
+            if (bucket) bucket.push(indexed);
+            else byLastChar.set(key, [indexed]);
+        }
+    }
+    return {language, minStem, ruleCount: rules.length, rulesByLastChar: byLastChar, emptySuffixRules, irregulars};
 }
 
 const DEFAULT_LIMIT = 24;
@@ -323,11 +351,11 @@ const ES_RULES: Rule[] = [
 const EMPTY_IRREGULARS: ReadonlyMap<string, {headword: string; name: string}> = new Map();
 
 const LANGUAGE_TABLES: Readonly<Record<DeinflectLanguage, LanguageRules>> = {
-    en: {language: 'en', minStem: 2, rules: EN_RULES, irregulars: parseIrregulars()},
-    ja: {language: 'ja', minStem: 1, rules: JA_RULES, irregulars: EMPTY_IRREGULARS},
-    de: {language: 'de', minStem: 2, rules: DE_RULES, irregulars: EMPTY_IRREGULARS},
-    fr: {language: 'fr', minStem: 2, rules: FR_RULES, irregulars: EMPTY_IRREGULARS},
-    es: {language: 'es', minStem: 2, rules: ES_RULES, irregulars: EMPTY_IRREGULARS},
+    en: buildLanguageRules('en', 2, EN_RULES, parseIrregulars()),
+    ja: buildLanguageRules('ja', 1, JA_RULES, EMPTY_IRREGULARS),
+    de: buildLanguageRules('de', 2, DE_RULES, EMPTY_IRREGULARS),
+    fr: buildLanguageRules('fr', 2, FR_RULES, EMPTY_IRREGULARS),
+    es: buildLanguageRules('es', 2, ES_RULES, EMPTY_IRREGULARS),
 };
 
 const JAPANESE_SCRIPT = /[\u3040-\u30ff\u3400-\u9fff]/u;
@@ -346,7 +374,8 @@ interface SearchState {
 }
 
 function applyRule(candidate: Rule, text: string, minStem: number): string | null {
-    if (!text.startsWith(candidate.prefixIn) || !text.endsWith(candidate.suffixIn)) return null;
+    if (candidate.prefixIn && !text.startsWith(candidate.prefixIn)) return null;
+    if (candidate.suffixIn && !text.endsWith(candidate.suffixIn)) return null;
     const stem = text.slice(candidate.prefixIn.length, text.length - candidate.suffixIn.length);
     if (stem.length < minStem && !(stem.length === 0 && (candidate.conditionsOut & (JA_VS | JA_VK)) !== 0 && candidate.suffixOut.length >= 2)) {
         return null;
@@ -371,7 +400,7 @@ function searchLanguage(text: string, table: LanguageRules, languageIndex: numbe
     if (irregular) {
         found.push({
             headword: irregular.headword, trace: [irregular.name], language: table.language,
-            conditions: 0, depth: 0, languageIndex, order: found.length,
+            conditions: 0, depth: 0, languageIndex, order: 0,
         });
     }
     // 位掩码状态加文本共同去重；回到已访问状态的规则链（循环）会被直接丢弃。
@@ -379,21 +408,29 @@ function searchLanguage(text: string, table: LanguageRules, languageIndex: numbe
     let frontier: SearchState[] = [{text, conditions: 0, trace: []}];
     for (let depth = 1; depth <= MAX_DEPTH && frontier.length > 0; depth += 1) {
         const next: SearchState[] = [];
-        for (const state of frontier) {
-            for (const candidate of table.rules) {
-                if (!matchesConditions(candidate, state)) continue;
-                const output = applyRule(candidate, state.text, table.minStem);
-                if (output === null) continue;
-                const key = `${output}\u0000${candidate.conditionsOut}`;
-                if (visited.has(key)) continue;
-                visited.add(key);
-                const trace = candidate.name ? [...state.trace, candidate.name] : state.trace;
-                next.push({text: output, conditions: candidate.conditionsOut, trace});
-                found.push({
-                    headword: output, trace, language: table.language,
-                    conditions: candidate.conditionsOut, depth, languageIndex, order: found.length,
-                });
-            }
+        for (let stateIndex = 0; stateIndex < frontier.length; stateIndex += 1) {
+            const state = frontier[stateIndex]!;
+            const orderBase = stateIndex * table.ruleCount;
+            const tryBucket = (candidates: readonly IndexedRule[]): void => {
+                for (let i = 0; i < candidates.length; i += 1) {
+                    const candidate = candidates[i]!;
+                    if (!matchesConditions(candidate, state)) continue;
+                    const output = applyRule(candidate, state.text, table.minStem);
+                    if (output === null) continue;
+                    const key = `${output}\u0000${candidate.conditionsOut}`;
+                    if (visited.has(key)) continue;
+                    visited.add(key);
+                    const trace = candidate.name ? [...state.trace, candidate.name] : state.trace;
+                    next.push({text: output, conditions: candidate.conditionsOut, trace});
+                    found.push({
+                        headword: output, trace, language: table.language,
+                        conditions: candidate.conditionsOut, depth, languageIndex, order: orderBase + candidate.index,
+                    });
+                }
+            };
+            if (table.emptySuffixRules.length > 0) tryBucket(table.emptySuffixRules);
+            const suffixBucket = table.rulesByLastChar.get(state.text.charAt(state.text.length - 1));
+            if (suffixBucket) tryBucket(suffixBucket);
         }
         frontier = next;
     }

@@ -16,7 +16,7 @@ export interface SelectorPatchOperation {
 
 export type SelectorValidator = (selector: string) => boolean;
 
-const LIST_KEYS = ['protect', 'exclude', 'watchIgnore', 'forceTranslate', 'omit', 'literalLabels', 'literalTokens'] as const;
+export const SITE_RECIPE_LIST_KEYS = ['protect', 'exclude', 'watchIgnore', 'forceTranslate', 'omit', 'literalLabels', 'literalTokens'] as const;
 
 /** 选择器不可能以 + 或 - 作为合法首字符，因此前缀不会与真实选择器混淆。 */
 export function isSelectorPatchEntry(entry: string): boolean {
@@ -131,11 +131,15 @@ export function composeSelectorPatches(...lists: readonly (readonly string[])[])
 }
 
 function cloneContent(items: readonly SiteContentRule[] | undefined): SiteContentRule[] {
-    return JSON.parse(JSON.stringify(items ?? [])) as SiteContentRule[];
+    return (items ?? []).map((item) => ({...item, css: [...item.css]}));
 }
 
 function contentCssKeys(items: readonly SiteContentRule[]): Set<string> {
-    return new Set(items.flatMap((item) => item.css));
+    const keys = new Set<string>();
+    for (const item of items) {
+        for (const css of item.css) keys.add(css);
+    }
+    return keys;
 }
 
 function removeContentSelector(items: SiteContentRule[], selector: string): SiteContentRule[] {
@@ -156,13 +160,18 @@ export function mergeContentRules(
     if (override === undefined) return cloneContent(base);
     if (!override.some((item) => hasSelectorPatch(item.css))) return cloneContent(override);
     let items = cloneContent(base);
+    const known = contentCssKeys(items);
     for (const item of override) {
         const {css, ...options} = item;
         let pending: string[] = [];
         for (const {action, selector} of parseSelectorPatch(css, validate)) {
             if (action === 'add') {
-                if (!contentCssKeys(items).has(selector) && !pending.includes(selector)) pending.push(selector);
+                if (!known.has(selector)) {
+                    known.add(selector);
+                    pending.push(selector);
+                }
             } else {
+                known.delete(selector);
                 items = removeContentSelector(items, selector);
                 pending = pending.filter((value) => value !== selector);
             }
@@ -175,7 +184,7 @@ export function mergeContentRules(
 /** 配方中任一选择器字段含 `+`/`-` 前缀即视为差分补丁。 */
 export function recipeHasSelectorPatch(recipe: SiteRecipe | undefined): boolean {
     if (!recipe) return false;
-    return LIST_KEYS.some((key) => hasSelectorPatch(recipe[key]))
+    return SITE_RECIPE_LIST_KEYS.some((key) => hasSelectorPatch(recipe[key]))
         || (recipe.content?.some((item) => hasSelectorPatch(item.css)) ?? false);
 }
 
@@ -192,6 +201,6 @@ export function patchRecipe(
         mode: override.mode ?? base?.mode,
         content: mergeContentRules(base?.content, override.content, validate),
     } as Required<Omit<SiteRecipe, 'mode'>> & Pick<SiteRecipe, 'mode'>;
-    for (const key of LIST_KEYS) result[key] = mergeSelectorList(base?.[key], override[key], validate);
+    for (const key of SITE_RECIPE_LIST_KEYS) result[key] = mergeSelectorList(base?.[key], override[key], validate);
     return result;
 }

@@ -104,6 +104,7 @@ describe('32-bit bitmask BFS deinflector', () => {
 
     it('支持德语、法语、西班牙语核心词尾还原', () => {
         expect(deinflectWord('gemacht', {languages: ['de']}).find(c => c.headword === 'machen')?.trace).toEqual(['participle']);
+        expect(deinflectWord('macht', {languages: ['de']}).map(c => c.headword)).toContain('machen');
         expect(deinflectWord('gehst', {languages: ['de']}).map(c => c.headword)).toContain('gehen');
         expect(deinflectWord('chevaux', {languages: ['fr']}).find(c => c.headword === 'cheval')?.trace).toEqual(['plural']);
         expect(deinflectWord('parlons', {languages: ['fr']}).map(c => c.headword)).toContain('parler');

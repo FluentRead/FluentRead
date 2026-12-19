@@ -371,10 +371,26 @@ describe('服务子编辑器的写入与焦点归属', () => {
     expect(focus).not.toHaveBeenCalled();expect(emitted).not.toHaveBeenCalled();expect(state.draft.name).toBe('Local')
     state.actions.focus();expect(focus).toHaveBeenCalledOnce();state.actions.submit();expect(emitted).toHaveBeenCalledOnce()
   })
-  it('脚本字段组件支持模板填充、字段补丁并拦截隐藏与旧上下文事件', async () => {
+  it('脚本字段组件支持模板填充、分段切换脚本标签、校验错误自动切页并拦截隐藏与旧上下文事件', async () => {
     const draft = runtime.reactive({name: '', endpoint: '', apiKey: '', buildRequestScript: '', parseResponseScript: '', timeoutMs: 15000})
-    await mount('CustomScriptProviderFields', {draft, showName: true, showApiKey: true, errors: {}}, {onUpdate: emitted})
+    const errors = runtime.reactive<Record<string, string | undefined>>({})
+    await mount('CustomScriptProviderFields', {draft, showName: true, showApiKey: true, errors}, {onUpdate: emitted})
     const old = state.actions
+    expect(state.activeScriptTab).toBe('build')
+    state.actions.scriptTab('parse')
+    expect(state.activeScriptTab).toBe('parse')
+    state.actions.parseResponseScript({currentTarget: {value: 'return input.texts;'}})
+    expect(emitted).toHaveBeenLastCalledWith({parseResponseScript: 'return input.texts;'})
+    errors.buildRequestScript = 'settings.services.script.error.scriptRequired'
+    await settle()
+    expect(state.activeScriptTab).toBe('build')
+    errors.buildRequestScript = undefined
+    errors.parseResponseScript = 'settings.services.script.error.scriptRequired'
+    await settle()
+    expect(state.activeScriptTab).toBe('parse')
+    props.context = {}
+    await settle()
+    expect(state.activeScriptTab).toBe('build')
     state.actions.template('deepl')
     expect(emitted).toHaveBeenLastCalledWith(expect.objectContaining({endpoint: 'https://api-free.deepl.com/v2/translate'}))
     state.actions.name({currentTarget: {value: 'DeepL Script'}})
@@ -386,6 +402,8 @@ describe('服务子编辑器的写入与焦点归属', () => {
     const countBeforeDeactivate = emitted.mock.calls.length
     props.active = false;await settle()
     old.endpoint({currentTarget: {value: 'https://late.example/t'}})
+    old.scriptTab('parse')
+    expect(state.activeScriptTab).toBe('build')
     state.actions.template('generic-json')
     expect(emitted).toHaveBeenCalledTimes(countBeforeDeactivate)
   })

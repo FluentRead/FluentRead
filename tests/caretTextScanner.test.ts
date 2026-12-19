@@ -240,4 +240,19 @@ describe('caretTextScanner', () => {
         delete (document.documentElement.style as any).zoom;
         expect(computeZoomScale(textNode, document)).toBe(1);
     });
+
+    it('带自有文本的透明元素不会被误判为透明遮罩穿透', () => {
+        const {document, window} = createDoc('<html><body><div id="text-overlay">own label</div></body></html>');
+        const overlay = document.getElementById('text-overlay')!;
+        (window as any).getComputedStyle = () => ({
+            opacity: '1',
+            visibility: 'visible',
+            backgroundImage: 'none',
+            backgroundColor: 'rgba(0, 0, 0, 0)',
+        });
+        (document as any).elementsFromPoint = () => [overlay];
+        (document as any).caretPositionFromPoint = () => null;
+        expect(scanTextAtPoint(document, 10, 10)).toBeNull();
+        expect(overlay.getAttribute('style')).toBeNull();
+    });
 });

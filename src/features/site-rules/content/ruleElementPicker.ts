@@ -1,7 +1,7 @@
 /**
  * @file src/features/site-rules/content/ruleElementPicker.ts
  * 文件职责：提供页面内可视化规则元素拾取器，让用户直接点选页面元素并选择「纳入翻译」或「排除翻译」，生成可并入网站规则的 `+`/`-` 选择器补丁。
- * 主要内容：在封闭 Shadow Root 中渲染跟随指针的高亮框、提示条和操作面板；用 elementsFromPoint 按层叠顺序命中元素并跳过 FluentRead 自身界面、译文节点、不可见与全透明元素（遍历上限 500）；拾取后生成稳定选择器并显示页面命中数；Escape、右键、取消按钮或页面卸载都会移除全部监听、DOM 与样式。
+ * 主要内容：在封闭 Shadow Root 中渲染跟随指针的高亮框、极简图标提示条和单行紧凑操作浮条（选择器胶囊、命中数徽章与 `+`/`−`/`×` 图标按钮）；用 elementsFromPoint 按层叠顺序命中元素并跳过 FluentRead 自身界面、译文节点、不可见与全透明元素（遍历上限 500）；Escape、右键、取消按钮或页面卸载都会移除全部监听、DOM 与样式。
  * 模块边界：只负责选择交互与补丁结构，不读写站点适配设置或存储（由 onPick 回调的调用方并入规则）；选择器生成归 stableSelector.ts，补丁合并与编译归 core/site-adaptation；全部样式使用 shadow-tokens.css 的 --fr-* 令牌。
  */
 
@@ -43,12 +43,19 @@ export const RULE_ELEMENT_PICKER_HOST_ATTRIBUTE = 'rule-element-picker';
 export const RULE_ELEMENT_PICKER_MAX_VISITED = 500;
 
 const DEFAULT_LABELS: RuleElementPickerLabels = {
-    hint: '点击选择页面元素 · Esc 取消',
-    include: '+ 纳入翻译',
-    exclude: '- 排除翻译',
+    hint: '点选元素',
+    include: '纳入翻译',
+    exclude: '排除翻译',
     cancel: '取消',
-    matched: (count) => `页面命中 ${count} 处`,
+    matched: (count) => `×${count}`,
 };
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const ICON_PATHS = {
+    crosshair: 'M10 3v3M10 14v3M3 10h3M14 10h3M10 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
+    include: 'M10 4.5v11M4.5 10h11',
+    exclude: 'M4.5 10h11',
+    cancel: 'M5.5 5.5l9 9M14.5 5.5l-9 9',
+} as const;
 const OWN_UI_SELECTOR = '[data-fluent-read-ui], [data-fr-translation-owned="true"], [data-fr-translation-segment="true"]';
 const BOX_OUTSET = 2;
 const PANEL_GAP = 8;
@@ -99,6 +106,17 @@ function createElement<K extends keyof HTMLElementTagNameMap>(tag: K, className:
     return element;
 }
 
+function createIcon(pathData: string): SVGSVGElement {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'fr-rule-picker-icon');
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', pathData);
+    svg.appendChild(path);
+    return svg;
+}
+
 /**
  * 进入拾取模式；已在拾取中时返回现有句柄且不替换回调。
  * 选择后由 onPick 接收补丁，取消（Escape、右键、取消按钮）触发 onCancel；两种结束都会彻底清理。
@@ -111,30 +129,40 @@ export function startRuleElementPicker(options: RuleElementPickerOptions): RuleE
 
     const host = document.createElement('fluent-read-rule-picker');
     host.setAttribute('data-fluent-read-ui', RULE_ELEMENT_PICKER_HOST_ATTRIBUTE);
+    host.setAttribute('data-theme', 'auto');
     host.setAttribute('translate', 'no');
     for (const [property, value] of Object.entries(HOST_STYLES)) host.style.setProperty(property, value, 'important');
     const shadow = host.attachShadow({mode: 'closed'});
     const style = document.createElement('style');
     style.textContent = `${shadowTokensCss}\n${pickerCss}`;
     const box = createElement('div', 'fr-rule-picker-box');
-    const hint = createElement('div', 'fr-rule-picker-hint is-visible', labels.hint);
+    const hint = createElement('div', 'fr-rule-picker-hint is-visible');
     hint.setAttribute('role', 'status');
+    hint.append(
+        createIcon(ICON_PATHS.crosshair),
+        createElement('span', 'fr-rule-picker-hint-text', labels.hint),
+        createElement('kbd', 'fr-rule-picker-kbd', 'Esc'),
+    );
     const panel = createElement('div', 'fr-rule-picker-panel');
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', `${labels.include} / ${labels.exclude}`);
     const selectorText = createElement('code', 'fr-rule-picker-selector');
-    const count = createElement('div', 'fr-rule-picker-count');
+    const count = createElement('span', 'fr-rule-picker-count');
     count.setAttribute('role', 'status');
     count.setAttribute('aria-live', 'polite');
     const actions = createElement('div', 'fr-rule-picker-actions');
-    const button = (className: string, text: string): HTMLButtonElement => {
-        const element = createElement('button', `fr-rule-picker-button ${className}`, text);
+    const iconButton = (action: string, className: string, label: string, iconPath: string): HTMLButtonElement => {
+        const element = createElement('button', `fr-rule-picker-button ${className}`.trim());
         element.type = 'button';
+        element.title = label;
+        element.setAttribute('aria-label', label);
+        element.setAttribute('data-picker-action', action);
+        element.appendChild(createIcon(iconPath));
         return element;
     };
-    const includeButton = button('is-primary', labels.include);
-    const excludeButton = button('', labels.exclude);
-    const cancelButton = button('', labels.cancel);
+    const includeButton = iconButton('include', 'is-primary', labels.include, ICON_PATHS.include);
+    const excludeButton = iconButton('exclude', '', labels.exclude, ICON_PATHS.exclude);
+    const cancelButton = iconButton('cancel', 'is-ghost', labels.cancel, ICON_PATHS.cancel);
     actions.append(includeButton, excludeButton, cancelButton);
     panel.append(selectorText, count, actions);
     shadow.append(style, box, hint, panel);
@@ -174,6 +202,7 @@ export function startRuleElementPicker(options: RuleElementPickerOptions): RuleE
         selector = generateStableSelector(element);
         matchCount = countSelectorMatches(selector);
         selectorText.textContent = selector;
+        selectorText.title = selector;
         count.textContent = labels.matched(matchCount);
         render();
         includeButton.focus({preventScroll: true});

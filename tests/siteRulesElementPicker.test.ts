@@ -241,15 +241,18 @@ describe('ruleElementPicker ShadowDOM visual picker', () => {
         harness.emit('click');
         expect(harness.shadow().querySelector('.fr-rule-picker-panel')!.classList.contains('is-visible')).toBe(false);
 
-        // Click on lead selects it, shows selector & match count, places panel
+        // Click on lead selects it, shows selector & compact match badge + icon action buttons, places panel
         harness.hitStack.current = [lead];
         const panel = harness.shadow().querySelector('.fr-rule-picker-panel') as HTMLElement;
         Object.defineProperty(panel, 'offsetWidth', {configurable: true, value: 260});
-        Object.defineProperty(panel, 'offsetHeight', {configurable: true, value: 90});
+        Object.defineProperty(panel, 'offsetHeight', {configurable: true, value: 40});
         harness.emit('click');
         expect(panel.classList.contains('is-visible')).toBe(true);
         expect(harness.shadow().querySelector('.fr-rule-picker-selector')!.textContent).toBe('[data-testid="lead-para"]');
-        expect(harness.shadow().querySelector('.fr-rule-picker-count')!.textContent).toBe('页面命中 1 处');
+        expect(harness.shadow().querySelector('.fr-rule-picker-count')!.textContent).toBe('×1');
+        expect(harness.shadow().querySelector('[data-picker-action="include"]')!.getAttribute('aria-label')).toBe('纳入翻译');
+        expect(harness.shadow().querySelector('[data-picker-action="exclude"]')!.getAttribute('aria-label')).toBe('排除翻译');
+        expect(harness.shadow().querySelector('[data-picker-action="cancel"]')!.getAttribute('aria-label')).toBe('取消');
 
         // Pointermove while selected or from own UI is ignored
         harness.emit('pointermove');

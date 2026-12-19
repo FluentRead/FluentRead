@@ -40,10 +40,12 @@ export interface PointTextScan {
 export function collectOpenShadowRoots(root: Element | ShadowRoot, limit = MAX_SHADOW_ROOTS): ShadowRoot[] {
     const found: ShadowRoot[] = [];
     const pending: Array<Element | ShadowRoot> = [root];
-    while (pending.length > 0) {
-        const current = pending.shift()!;
-        const elements: Element[] = [...(current.nodeType === ELEMENT_NODE ? [current as Element] : []), ...Array.from(current.querySelectorAll('*'))];
-        for (const element of elements) {
+    for (let head = 0; head < pending.length; head += 1) {
+        const current = pending[head]!;
+        const candidates: Iterable<Element> = current.nodeType === ELEMENT_NODE
+            ? [current as Element, ...current.querySelectorAll('*')]
+            : current.querySelectorAll('*');
+        for (const element of candidates) {
             const shadowRoot = element.shadowRoot;
             if (!shadowRoot) continue;
             if (found.length >= limit) return found;
@@ -99,7 +101,10 @@ function elementsAtPoint(doc: Document, x: number, y: number): Element[] {
 }
 
 function hasOwnText(element: Element): boolean {
-    return Array.from(element.childNodes).some(child => child.nodeType === TEXT_NODE && (child.nodeValue ?? '').trim().length > 0);
+    for (let child = element.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === TEXT_NODE && (child.nodeValue ?? '').trim().length > 0) return true;
+    }
+    return false;
 }
 
 function isTransparentCover(element: Element, doc: Document): boolean {
@@ -119,6 +124,7 @@ function withPiercedOverlays<T>(doc: Document, x: number, y: number, attempt: ()
     const direct = attempt();
     if (direct !== null) return direct;
     const elements = elementsAtPoint(doc, x, y);
+    if (elements.length === 0) return null;
     const previousStyles = new Map<HTMLElement, string | null>();
     try {
         let next = 0;
@@ -160,7 +166,11 @@ export function computeZoomScale(start: Node, doc: Document): number {
 }
 
 function isPointInRects(x: number, y: number, rects: ArrayLike<DOMRect>): boolean {
-    return Array.from(rects).some(rect => x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom);
+    for (let i = 0; i < rects.length; i += 1) {
+        const rect = rects[i]!;
+        if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) return true;
+    }
+    return false;
 }
 
 function codePointStart(data: string, index: number): number {

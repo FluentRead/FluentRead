@@ -5,7 +5,14 @@
  * 模块边界：纯函数且不可变更新，不读写 browser.storage、不访问 DOM、不改动全局配置模型；持久化由 features/site-rules 的存储适配器完成，覆盖值的实际应用由调用方消费解析结果。
  */
 
-import {SITE_SELECTOR_PATCH_FIELDS, normalizeSelectorPatch, upsertSelectorPatchRule, type SiteSelectorPatch} from '@/src/core/site-adaptation/customPatchRule';
+import {
+    isValidSiteHostname,
+    normalizeSiteHostname,
+    normalizeSelectorPatch,
+    SITE_SELECTOR_PATCH_FIELDS,
+    upsertSelectorPatchRule,
+    type SiteSelectorPatch,
+} from '@/src/core/site-adaptation/customPatchRule';
 import {composeSelectorPatches} from '@/src/core/site-adaptation/selectorPatch';
 import type {SiteAdaptationSettings, SiteRulePack} from '@/src/core/site-adaptation/types';
 import {getSiteBaseDomain} from './domain';
@@ -40,7 +47,6 @@ export interface ResolvedSiteOverride {
 
 export const SITE_OVERRIDE_LIMITS = Object.freeze({entries: 500, valueLength: 64, patchEntries: 128, patchLength: 1024});
 
-const HOST_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
 const DISPLAY_MODES: readonly string[] = ['bilingual', 'single'];
 const HOST_TIER = {registrableDomain: 1, wildcard: 2, exact: 3} as const;
 
@@ -59,8 +65,8 @@ export function parseSiteOverridePattern(pattern: unknown): ParsedPattern | null
     const hostPart = slash < 0 ? text : text.slice(0, slash);
     const pathPart = slash < 0 ? '' : text.slice(slash);
     const wildcard = hostPart.startsWith('*.');
-    const host = (wildcard ? hostPart.slice(2) : hostPart).replace(/\.$/u, '');
-    if (!HOST_PATTERN.test(host) || /[?#\\*]/u.test(pathPart) || /[\u0000-\u0020\u007f]/u.test(pathPart)) return null;
+    const host = normalizeSiteHostname(wildcard ? hostPart.slice(2) : hostPart);
+    if (!isValidSiteHostname(host) || /[?#\\*]/u.test(pathPart) || /[\u0000-\u0020\u007f]/u.test(pathPart)) return null;
     const pathPrefix = pathPart.replace(/\/+$/u, '');
     return {key: `${wildcard ? '*.' : ''}${host}${pathPrefix}`, host, wildcard, pathPrefix};
 }
@@ -76,7 +82,9 @@ function matchesPathPrefix(pathname: string, prefix: string): boolean {
 }
 
 function readLabel(value: unknown): string | undefined {
-    return typeof value === 'string' && value.trim() !== '' && value.trim().length <= SITE_OVERRIDE_LIMITS.valueLength ? value.trim() : undefined;
+    if (typeof value !== 'string') return undefined;
+    const trimmed = value.trim();
+    return trimmed !== '' && trimmed.length <= SITE_OVERRIDE_LIMITS.valueLength ? trimmed : undefined;
 }
 
 function isEmptyOverride(override: SiteOverride): boolean {
@@ -113,11 +121,15 @@ function normalizeOverride(value: unknown): SiteOverride {
 export function normalizeSiteOverrideStore(value: unknown): SiteOverrideStore {
     const store: SiteOverrideStore = {};
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return store;
+    let count = 0;
     for (const [pattern, raw] of Object.entries(value)) {
         const parsed = parseSiteOverridePattern(pattern);
-        if (!parsed || Object.hasOwn(store, parsed.key) || Object.keys(store).length >= SITE_OVERRIDE_LIMITS.entries) continue;
+        if (!parsed || Object.hasOwn(store, parsed.key) || count >= SITE_OVERRIDE_LIMITS.entries) continue;
         const override = normalizeOverride(raw);
-        if (!isEmptyOverride(override)) store[parsed.key] = override;
+        if (!isEmptyOverride(override)) {
+            store[parsed.key] = override;
+            count += 1;
+        }
     }
     return store;
 }
@@ -131,7 +143,7 @@ export function resolveSiteOverride(store: SiteOverrideStore, input: string | UR
         return null;
     }
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-    const hostname = url.hostname.toLowerCase().replace(/\.$/u, '');
+    const hostname = normalizeSiteHostname(url.hostname);
     const matched: Array<{key: string; tier: number; length: number}> = [];
     for (const key of Object.keys(store)) {
         const parsed = parseSiteOverridePattern(key);

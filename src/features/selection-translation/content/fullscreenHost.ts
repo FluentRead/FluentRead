@@ -87,9 +87,7 @@ export function createFullscreenHostController(host: HTMLElement): FullscreenHos
         return true;
     };
 
-    const removeListener = onFullscreenChange(ownerDocument, () => {
-        sync();
-    }, true);
+    const removeListener = onFullscreenChange(ownerDocument, sync, true);
 
     sync();
 

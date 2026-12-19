@@ -74,23 +74,30 @@ export function recordParagraphVerdict(node: Node, verdict: ParagraphVerdict): v
     }
 }
 
-/** 返回仍存活节点的判定快照（最旧在前）；同时清除已被回收的记录。 */
-export function getParagraphDiagnosisSnapshot(): ParagraphDiagnosisEntry[] {
-    const snapshot: ParagraphDiagnosisEntry[] = [];
+function forEachLiveParagraph(visit: (node: Node, verdict: ParagraphVerdict) => void): void {
     for (const [id, entry] of tracked) {
         const node = entry.ref.deref();
         if (node === undefined) tracked.delete(id);
-        else snapshot.push({node, verdict: entry.verdict});
+        else visit(node, entry.verdict);
     }
+}
+
+/** 返回仍存活节点的判定快照（最旧在前）；同时清除已被回收的记录。 */
+export function getParagraphDiagnosisSnapshot(): ParagraphDiagnosisEntry[] {
+    const snapshot: ParagraphDiagnosisEntry[] = [];
+    forEachLiveParagraph((node, verdict) => snapshot.push({node, verdict}));
     return snapshot;
 }
 
 /** 各判定的存活段落计数，供自助诊断回答“为什么没翻译”。 */
 export function getParagraphDiagnosisSummary(): ParagraphDiagnosisSummary {
     const counts = Object.fromEntries(PARAGRAPH_VERDICTS.map(verdict => [verdict, 0])) as Record<ParagraphVerdict, number>;
-    const snapshot = getParagraphDiagnosisSnapshot();
-    for (const {verdict} of snapshot) counts[verdict] += 1;
-    return {tracked: snapshot.length, untranslated: snapshot.length - counts.translated, counts};
+    let trackedCount = 0;
+    forEachLiveParagraph((_node, verdict) => {
+        counts[verdict] += 1;
+        trackedCount += 1;
+    });
+    return {tracked: trackedCount, untranslated: trackedCount - counts.translated, counts};
 }
 
 /** 查找元素自身或最近祖先的最新判定；返回命中的节点和距离（0 为自身）。 */

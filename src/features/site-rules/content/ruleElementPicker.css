@@ -1,7 +1,7 @@
 /**
  * @file src/features/site-rules/content/ruleElementPicker.css
- * 文件职责：定义网站规则元素拾取器在封闭 Shadow Root 内的视觉，包括悬停高亮框、操作提示条和选中后的纳入/排除操作面板。
- * 主要内容：全部颜色、圆角、间距、字号、阴影与动效取自 shadow-tokens.css 的 --fr-* 语义变量，不含裸色值；高亮框用品牌色描边加柔和填充，纳入与排除按钮用品牌强调和中性边框区分，所有按钮声明 :focus-visible 焦点环并响应减少动态效果偏好。
+ * 文件职责：定义网站规则元素拾取器在封闭 Shadow Root 内的极简图标优先视觉，包括悬停高亮框、顶部胶囊提示条和选中后的单行紧凑操作浮条。
+ * 主要内容：全部颜色、圆角、间距、字号、阴影与动效取自 shadow-tokens.css 的 --fr-* 语义变量，不含裸色值；选择器胶囊与命中数徽章搭配 `+`/`−`/`×` 图标按钮，所有按钮声明 :focus-visible 焦点环并响应减少动态效果偏好。
  * 模块边界：只注入 ruleElementPicker.ts 创建的 Shadow Root，不影响宿主页面，也不决定拾取逻辑；宿主元素的固定定位与指针穿透由 TypeScript 以内联 important 样式设置。
  */
 :host {
@@ -38,21 +38,23 @@
 .fr-rule-picker-panel {
     position: fixed;
     display: none;
-    max-width: min(420px, calc(100vw - var(--fr-space-4) * 2));
+    align-items: center;
+    gap: var(--fr-space-2);
+    max-width: min(460px, calc(100vw - var(--fr-space-4) * 2));
     border: 1px solid var(--fr-color-line);
-    border-radius: var(--fr-radius-md);
     background: var(--fr-color-surface);
     color: var(--fr-color-ink);
     box-shadow: var(--fr-shadow-md);
     font-size: var(--fr-text-sm);
-    line-height: 1.5;
+    line-height: 1.4;
     pointer-events: auto;
 }
 
 .fr-rule-picker-hint {
     top: var(--fr-space-4);
     left: 50%;
-    padding: var(--fr-space-2) var(--fr-space-3);
+    padding: 6px var(--fr-space-3);
+    border-radius: var(--fr-radius-full);
     color: var(--fr-color-muted);
     transform: translateX(-50%);
     pointer-events: none;
@@ -60,49 +62,79 @@
 
 .fr-rule-picker-hint.is-visible,
 .fr-rule-picker-panel.is-visible {
-    display: block;
+    display: inline-flex;
 }
 
-.fr-rule-picker-panel {
-    top: 0;
-    left: 0;
-    display: none;
-    flex-direction: column;
-    gap: var(--fr-space-2);
-    padding: var(--fr-space-3);
-}
-
-.fr-rule-picker-panel.is-visible {
-    display: flex;
-}
-
-.fr-rule-picker-selector {
-    margin: 0;
-    padding: var(--fr-space-2);
+.fr-rule-picker-kbd {
+    padding: 1px 6px;
+    border: 1px solid var(--fr-color-line);
     border-radius: var(--fr-radius-xs);
     background: var(--fr-color-surface-soft);
     color: var(--fr-color-ink);
     font-family: var(--fr-font-mono);
     font-size: var(--fr-text-xs);
-    overflow-wrap: anywhere;
+    font-weight: 500;
+}
+
+.fr-rule-picker-panel {
+    top: 0;
+    left: 0;
+    padding: 6px 8px;
+    border-radius: var(--fr-radius-md);
+}
+
+.fr-rule-picker-selector {
+    margin: 0;
+    min-width: 0;
+    max-width: 240px;
+    padding: 3px var(--fr-space-2);
+    border-radius: var(--fr-radius-xs);
+    background: var(--fr-color-surface-soft);
+    color: var(--fr-color-ink);
+    font-family: var(--fr-font-mono);
+    font-size: var(--fr-text-xs);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     user-select: text;
 }
 
 .fr-rule-picker-count {
+    flex: none;
+    padding: 2px 6px;
+    border-radius: var(--fr-radius-full);
+    background: var(--fr-color-surface-soft);
     color: var(--fr-color-muted);
     font-size: var(--fr-text-xs);
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
 }
 
 .fr-rule-picker-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--fr-space-2);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--fr-space-1);
+    flex: none;
+}
+
+.fr-rule-picker-icon {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .fr-rule-picker-button {
-    min-height: 32px;
-    padding: 0 var(--fr-space-3);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
     border: 1px solid var(--fr-color-line-strong);
     border-radius: var(--fr-radius-sm);
     background: var(--fr-color-surface);
@@ -110,7 +142,9 @@
     font: inherit;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color var(--fr-duration-instant) var(--fr-ease-out), border-color var(--fr-duration-instant) var(--fr-ease-out);
+    transition: background-color var(--fr-duration-instant) var(--fr-ease-out),
+        border-color var(--fr-duration-instant) var(--fr-ease-out),
+        color var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-rule-picker-button:hover {
@@ -124,7 +158,19 @@
 }
 
 .fr-rule-picker-button.is-primary:hover {
+    border-color: var(--fr-color-brand-action-hover);
     background: var(--fr-color-brand-action-hover);
+}
+
+.fr-rule-picker-button.is-ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--fr-color-muted);
+}
+
+.fr-rule-picker-button.is-ghost:hover {
+    background: var(--fr-color-surface-hover);
+    color: var(--fr-color-ink);
 }
 
 .fr-rule-picker-button:focus-visible {

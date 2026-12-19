@@ -69,7 +69,7 @@ function boundedString(value: unknown, maximumLength: number): string {
 }
 
 function ownValue(provider: Record<string, unknown>, field: string): unknown {
-    return Object.prototype.hasOwnProperty.call(provider, field) ? provider[field] : undefined;
+    return Object.hasOwn(provider, field) ? provider[field] : undefined;
 }
 
 /** 只接受 `custom-script:` 前缀加稳定后缀，截断或空后缀不能变成另一服务。 */
@@ -138,6 +138,12 @@ export function normalizeCustomScriptProviders(value: unknown): CustomScriptProv
     return providers;
 }
 
+function validateScriptField(script: string): string | undefined {
+    if (!script.trim()) return 'settings.services.script.error.scriptRequired';
+    if (script.length > MAX_CUSTOM_SCRIPT_LENGTH) return 'settings.services.script.error.scriptTooLong';
+    return undefined;
+}
+
 /** 校验设置表单草稿；错误值为 i18n 语义键，成功时返回已 trim 的规范值。 */
 export function validateCustomScriptProviderDraft(draft: CustomScriptProviderDraft): CustomScriptProviderDraftResult {
     const name = draft.name.trim();
@@ -148,10 +154,10 @@ export function validateCustomScriptProviderDraft(draft: CustomScriptProviderDra
     if (!name) errors.name = 'settings.services.script.error.nameRequired';
     else if (name.length > MAX_CUSTOM_SCRIPT_PROVIDER_NAME_LENGTH) errors.name = 'settings.services.script.error.nameTooLong';
     if (!isValidCustomScriptEndpoint(endpoint)) errors.endpoint = 'settings.services.script.error.endpointInvalid';
-    if (!draft.buildRequestScript.trim()) errors.buildRequestScript = 'settings.services.script.error.scriptRequired';
-    else if (draft.buildRequestScript.length > MAX_CUSTOM_SCRIPT_LENGTH) errors.buildRequestScript = 'settings.services.script.error.scriptTooLong';
-    if (!draft.parseResponseScript.trim()) errors.parseResponseScript = 'settings.services.script.error.scriptRequired';
-    else if (draft.parseResponseScript.length > MAX_CUSTOM_SCRIPT_LENGTH) errors.parseResponseScript = 'settings.services.script.error.scriptTooLong';
+    const buildError = validateScriptField(draft.buildRequestScript);
+    if (buildError) errors.buildRequestScript = buildError;
+    const parseError = validateScriptField(draft.parseResponseScript);
+    if (parseError) errors.parseResponseScript = parseError;
     if (!Number.isInteger(timeoutNumber)
         || (timeoutNumber as number) < CUSTOM_SCRIPT_TIMEOUT_MIN_MS
         || (timeoutNumber as number) > CUSTOM_SCRIPT_TIMEOUT_MAX_MS) {

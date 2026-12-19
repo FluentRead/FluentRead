@@ -20,6 +20,14 @@ export type SiteSelectorPatch = Partial<Record<SiteSelectorPatchField, readonly 
 const LIST_FIELDS = SITE_SELECTOR_PATCH_FIELDS.filter((field): field is Exclude<SiteSelectorPatchField, 'content'> => field !== 'content');
 const HOST_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
 
+export function normalizeSiteHostname(hostname: string): string {
+    return hostname.toLowerCase().replace(/\.$/u, '');
+}
+
+export function isValidSiteHostname(hostname: string): boolean {
+    return HOST_PATTERN.test(hostname);
+}
+
 /** 把补丁各字段规整为显式前缀条目，丢弃非法追加项与空字段。 */
 export function normalizeSelectorPatch(patch: SiteSelectorPatch): SiteSelectorPatch {
     const result: Partial<Record<SiteSelectorPatchField, string[]>> = {};
@@ -57,8 +65,8 @@ export function upsertSelectorPatchRule(
     const normalized = normalizeSelectorPatch(patch);
     if (Object.keys(normalized).length === 0) return settings;
     const base = matchSiteRulesForUrl(builtinPack, url)[0];
-    const hostname = url.hostname.toLowerCase().replace(/\.$/u, '');
-    if (!base && !HOST_PATTERN.test(hostname)) return settings;
+    const hostname = normalizeSiteHostname(url.hostname);
+    if (!base && !isValidSiteHostname(hostname)) return settings;
 
     const id = base?.id ?? `user-patch-${hostname}`.slice(0, 96);
     const existing = settings.custom.rules.find((rule) => rule.id === id);

@@ -293,4 +293,24 @@ describe('全文 AI 合批队列：输出超长快速拆批', () => {
         await vi.advanceTimersByTimeAsync(32);
         expect(await failing).toMatchObject({message: 'slot failed'});
     });
+
+    it('输出截断拆批前若部分任务已中止导致空半批，应安静忽略空半批并继续翻译剩余任务', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(0);
+        const translateText = echoText();
+        const abortA = new AbortController();
+        const translateTextBatch = vi.fn(async () => {
+            abortA.abort();
+            throw outputLimit();
+        });
+        const {enqueueTranslationBatchTask} = await loadQueue({translateText, translateTextBatch});
+        const session = {} as never;
+        const snap = snapshot();
+
+        const taskA = enqueueTranslationBatchTask(['alpha'], snap, abortA.signal, undefined, session).catch(error => error);
+        const taskB = enqueueTranslationBatchTask(['beta'], snap, undefined, undefined, session);
+        await vi.advanceTimersByTimeAsync(32);
+        expect(await taskA).toMatchObject({name: 'AbortError'});
+        await expect(taskB).resolves.toEqual(['T:beta']);
+    });
 });

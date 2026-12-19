@@ -27,7 +27,15 @@ import {
 import {normalizeUiLanguage, translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
 import {translateServiceLabel} from '@/src/core/i18n/serviceLabels';
 import {translationLanguageOptions} from '@/src/core/language/catalog';
-import {getSiteBaseDomain, isAlwaysTranslateSite, isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
+import {
+    findBestSiteRuleMatch,
+    isExtensionDisabledOnSite,
+    normalizeAlwaysTranslateDomains,
+    normalizeDisabledExtensionDomains,
+    normalizeNeverAutoTranslateDomains,
+    normalizeSiteHostname,
+    resolveSiteAutoTranslateState,
+} from '@/src/core/site-rules/domain';
 import {writingHotkeyDisplayName} from '@/src/core/config/writing';
 import type {CommandPaletteChoiceItem} from '@/src/features/command-palette/public';
 import {showPageNotice} from '@/src/features/page-notice/public';
@@ -140,8 +148,10 @@ function formatTargetLanguageLabel(languageCode: string): string {
     return matched.label.split(' / ')[0]!;
 }
 
-function currentPageBaseDomain(): string | null {
-    return typeof window === 'undefined' ? null : getSiteBaseDomain(window.location.href);
+function currentPageHost(): string | null {
+    if (typeof window === 'undefined') return null;
+    const host = normalizeSiteHostname(window.location.href);
+    return host || null;
 }
 
 type ConfigPatchSender = NonNullable<Parameters<typeof requestConfigPatch>[1]>;
@@ -250,55 +260,94 @@ export function createCommandPaletteContentFeature(
                 );
                 return true;
             },
-            canToggleSiteRules: () => Boolean(currentPageBaseDomain()),
+            canToggleSiteRules: () => Boolean(currentPageHost()),
             isSiteAlwaysTranslateEnabled: () => {
-                const domain = currentPageBaseDomain();
-                return Boolean(domain && (config.autoTranslate === true || isAlwaysTranslateSite(domain, config.alwaysTranslateDomains)));
+                const host = currentPageHost();
+                if (!host) return false;
+                return resolveSiteAutoTranslateState(window.location.href, {
+                    on: true,
+                    autoTranslate: config.autoTranslate === true,
+                    alwaysTranslateDomains: config.alwaysTranslateDomains,
+                    neverAutoTranslateDomains: config.neverAutoTranslateDomains,
+                    disabledExtensionDomains: [],
+                }).shouldAutoTranslate;
             },
             toggleSiteAlwaysTranslate: async () => {
-                const domain = currentPageBaseDomain();
-                if (!domain) return false;
+                const host = currentPageHost();
+                if (!host) return false;
                 const uiLanguage = normalizeUiLanguage(config.uiLanguage);
-                if (config.autoTranslate === true) {
-                    showPageNotice(translate('commandPalette.notice.siteAlwaysTranslateGlobal', uiLanguage), 'success', {
-                        key: 'command-palette-site-rule',
-                    });
+                const currentAlways = normalizeAlwaysTranslateDomains(config.alwaysTranslateDomains);
+                const currentNever = normalizeNeverAutoTranslateDomains(config.neverAutoTranslateDomains);
+                const currentState = resolveSiteAutoTranslateState(window.location.href, {
+                    on: true,
+                    autoTranslate: config.autoTranslate === true,
+                    alwaysTranslateDomains: currentAlways,
+                    neverAutoTranslateDomains: currentNever,
+                    disabledExtensionDomains: [],
+                });
+                const patch: Partial<Pick<Config, 'alwaysTranslateDomains' | 'neverAutoTranslateDomains'>> = {};
+                if (currentState.shouldAutoTranslate) {
+                    const nextAlways = currentAlways.filter((item) => item !== host);
+                    const stillAuto = resolveSiteAutoTranslateState(window.location.href, {
+                        on: true,
+                        autoTranslate: config.autoTranslate === true,
+                        alwaysTranslateDomains: nextAlways,
+                        neverAutoTranslateDomains: currentNever,
+                        disabledExtensionDomains: [],
+                    }).shouldAutoTranslate;
+                    if (nextAlways.length !== currentAlways.length) patch.alwaysTranslateDomains = nextAlways;
+                    if (stillAuto) {
+                        patch.neverAutoTranslateDomains = currentNever.includes(host) ? currentNever : [...currentNever, host];
+                    }
+                    await requestConfigPatch(patch, sendConfigMessage);
+                    showPageNotice(
+                        translate('commandPalette.notice.siteAlwaysTranslateOff', uiLanguage, {domain: host}),
+                        'success',
+                        {key: 'command-palette-site-rule'},
+                    );
                     return true;
                 }
-                const enabled = isAlwaysTranslateSite(domain, config.alwaysTranslateDomains);
-                const next = enabled
-                    ? config.alwaysTranslateDomains.filter((item) => getSiteBaseDomain(item) !== domain)
-                    : [...config.alwaysTranslateDomains, domain];
-                await requestConfigPatch({alwaysTranslateDomains: next}, sendConfigMessage);
+                const nextNever = currentNever.filter((item) => item !== host);
+                const autoAfterUnexclude = resolveSiteAutoTranslateState(window.location.href, {
+                    on: true,
+                    autoTranslate: config.autoTranslate === true,
+                    alwaysTranslateDomains: currentAlways,
+                    neverAutoTranslateDomains: nextNever,
+                    disabledExtensionDomains: [],
+                }).shouldAutoTranslate;
+                if (nextNever.length !== currentNever.length) patch.neverAutoTranslateDomains = nextNever;
+                if (!autoAfterUnexclude) {
+                    patch.alwaysTranslateDomains = currentAlways.includes(host) ? currentAlways : [...currentAlways, host];
+                }
+                await requestConfigPatch(patch, sendConfigMessage);
                 showPageNotice(
-                    translate(
-                        enabled ? 'commandPalette.notice.siteAlwaysTranslateOff' : 'commandPalette.notice.siteAlwaysTranslateOn',
-                        uiLanguage,
-                        {domain},
-                    ),
+                    translate('commandPalette.notice.siteAlwaysTranslateOn', uiLanguage, {domain: host}),
                     'success',
                     {key: 'command-palette-site-rule'},
                 );
                 return true;
             },
             isSiteDisabled: () => {
-                const domain = currentPageBaseDomain();
-                return Boolean(domain && isExtensionDisabledOnSite(domain, config.disabledExtensionDomains));
+                const host = currentPageHost();
+                return Boolean(host && isExtensionDisabledOnSite(window.location.href, config.disabledExtensionDomains));
             },
             toggleSiteDisable: async () => {
-                const domain = currentPageBaseDomain();
-                if (!domain) return false;
+                const host = currentPageHost();
+                if (!host) return false;
                 const uiLanguage = normalizeUiLanguage(config.uiLanguage);
-                const disabled = isExtensionDisabledOnSite(domain, config.disabledExtensionDomains);
+                const currentDisabled = normalizeDisabledExtensionDomains(config.disabledExtensionDomains);
+                const matched = findBestSiteRuleMatch(window.location.href, currentDisabled);
+                const disabled = matched !== null;
+                const targetPattern = disabled ? matched.pattern : host;
                 const next = disabled
-                    ? config.disabledExtensionDomains.filter((item) => getSiteBaseDomain(item) !== domain)
-                    : [...config.disabledExtensionDomains, domain];
+                    ? currentDisabled.filter((item) => item !== targetPattern)
+                    : [...currentDisabled, targetPattern];
                 await requestConfigPatch({disabledExtensionDomains: next}, sendConfigMessage);
                 showPageNotice(
                     translate(
                         disabled ? 'commandPalette.notice.siteDisabledOff' : 'commandPalette.notice.siteDisabledOn',
                         uiLanguage,
-                        {domain},
+                        {domain: targetPattern},
                     ),
                     'success',
                     {key: 'command-palette-site-rule'},

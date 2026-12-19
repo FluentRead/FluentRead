@@ -6,6 +6,16 @@
  */
 import {diagnoseFailure, normalizeDiagnostic, type Diagnostic} from '@/src/services/diagnostics'
 import type {Config} from '@/src/core/config/model'
+import {
+  findBestSiteRuleMatch,
+  isWildcardSitePattern,
+  normalizeAlwaysTranslateDomains,
+  normalizeDisabledExtensionDomains,
+  normalizeNeverAutoTranslateDomains,
+  normalizeSiteRulePattern,
+  resolveSiteAutoTranslateState,
+  type SiteScopeOptions,
+} from '@/src/core/site-rules/subframeDomain'
 import {isBrowserTabId} from '@/src/platform/browser/ids'
 import {getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource'
 import type {PopupActiveTab} from './pageContracts'
@@ -16,6 +26,7 @@ export interface PopupPageState {
   windowId?: number
   url: string
   domain: string
+  wildcardDomain?: string | null
   translated: boolean
   busy: boolean
   savingRule: boolean
@@ -24,7 +35,7 @@ export interface PopupPageState {
   highlightKnown?: boolean
   highlightBusy?: boolean
 }
-export type PopupSiteRulePatch = Partial<Pick<Config, 'alwaysTranslateDomains' | 'disabledExtensionDomains'>>
+export type PopupSiteRulePatch = Partial<Pick<Config, 'alwaysTranslateDomains' | 'neverAutoTranslateDomains' | 'disabledExtensionDomains'>>
 export interface PopupPagePorts {
   state: PopupPageState
   config: () => Config
@@ -46,12 +57,12 @@ export interface PopupPagePorts {
 
 const THUNDERBIRD_MAIL_URL_PATTERN = /^(?:about:(?:3pane|message)$|(?:imap|mailbox|imap-message|mailbox-message|news|snews|nntp):)/iu
 const THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE = 'thunderbirdTranslateMessageTab'
-let siteBaseDomainLoader: Promise<(input: string | URL) => string | null> | undefined
+let siteScopeLoader: Promise<(input: string | URL) => SiteScopeOptions> | undefined
 
-async function resolveSiteBaseDomain(url: string): Promise<string> {
-  if (!/^https?:/iu.test(url.trim())) return ''
-  siteBaseDomainLoader ??= import('@/src/core/site-rules/domain').then(mod => mod.getSiteBaseDomain)
-  return (await siteBaseDomainLoader)(url) || ''
+async function resolveSiteScope(url: string): Promise<SiteScopeOptions> {
+  if (!/^https?:/iu.test(url.trim())) return {exact: '', wildcard: null}
+  siteScopeLoader ??= import('@/src/core/site-rules/domain').then(mod => mod.getSiteScopeOptions)
+  return (await siteScopeLoader)(url)
 }
 
 function defaultThunderbirdRuntimeSender(): PopupPagePorts['sendRuntime'] {
@@ -108,7 +119,8 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (record.phase === 'unsupported') state.highlightSupported = false
     return state.highlightSupported !== false
   }
-  const disabled = () => Boolean(state.domain && ports.config().disabledExtensionDomains.includes(state.domain))
+  const siteTarget = () => state.url || state.domain
+  const disabled = () => Boolean(state.domain && findBestSiteRuleMatch(siteTarget(), ports.config().disabledExtensionDomains))
   function invalidate() {
     revision += 1;readSequence += 1;stateSequence += 1;operation = null;state.busy = false;state.highlightBusy = false
     documentProbe = undefined;attemptedDocumentProbes.clear()
@@ -117,9 +129,9 @@ export function createPopupPageActions(ports: PopupPagePorts) {
   function capture() {const captured = revision;return () => ports.active() && captured === revision}
   async function bindTab(tab: PopupActiveTab & {id: number}, isStillCurrent: () => boolean): Promise<boolean> {
     const url = tab.pendingUrl || tab.url || ''
-    const domain = await resolveSiteBaseDomain(url)
+    const scope = await resolveSiteScope(url)
     if (!isStillCurrent()) return false
-    state.tabId = tab.id;state.windowId = tab.windowId;state.url = url;state.domain = domain
+    state.tabId = tab.id;state.windowId = tab.windowId;state.url = url;state.domain = scope.exact;state.wildcardDomain = scope.wildcard
     return true
   }
   async function hydrate() {
@@ -128,7 +140,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     invalidate();const current = capture(), sequence = ++readSequence, statusVersion = stateSequence
     const stillHydrating = () => current() && sequence === readSequence && statusVersion === stateSequence
     documentToken = undefined;ports.onStatus?.(undefined)
-    state.tabId = null;state.url = '';state.domain = '';state.translated = false
+    state.tabId = null;state.url = '';state.domain = '';state.wildcardDomain = null;state.translated = false
     state.highlightEnabled = false;state.highlightSupported = true;state.highlightKnown = false;state.highlightBusy = false
     try {
       const tab = await ports.getTab()
@@ -280,51 +292,184 @@ export function createPopupPageActions(ports: PopupPagePorts) {
       if (current()) state.highlightBusy = false
     }
   }
-  function beginRule(enabled: boolean, interrupt = false) {
-    if (!ports.active() || state.savingRule || (!interrupt && state.busy) || !state.domain || state.tabId === null || typeof enabled !== 'boolean') return
+  function beginRule(enabled: boolean, interrupt = false, scopePattern?: string) {
+    const pattern = normalizeSiteRulePattern(scopePattern || state.domain)
+    if (!ports.active() || state.savingRule || (!interrupt && state.busy) || !state.domain || !pattern || state.tabId === null || typeof enabled !== 'boolean') return
     const token = Symbol(), before = revision, tabId = state.tabId, url = state.url, domain = state.domain
     ruleOperation = token;state.savingRule = true
     // 配置提交会同步使页面翻译失效；已验证的保存意图仍归属于原网站。
     const current = () => ports.active() && ruleOperation === token && state.tabId === tabId && state.url === url && state.domain === domain
-    return {domain, current, validating: () => current() && before === revision,
+    return {domain, pattern, current, validating: () => current() && before === revision,
       finish: () => {if (ruleOperation === token) {ruleOperation = null;state.savingRule = false}}}
   }
-  async function saveRule(field: keyof PopupSiteRulePatch, enabled: boolean, task: NonNullable<ReturnType<typeof beginRule>>) {
-    const domains = ports.config()[field], domain = task.domain
-    const next = enabled ? domains.includes(domain) ? domains : [...domains, domain] : domains.filter(item => item !== domain)
-    ports.config()[field] = next
-    if (field === 'disabledExtensionDomains') {invalidate();if (enabled) state.translated = false}
-    try {await ports.persistRule({[field]: next})}
-    catch {if (task.current()) ports.notice(`未能保存 ${domain} 的网站设置，请重试`, 'error');return false}
-    return task.current() && ports.config()[field].includes(domain) === enabled
+  async function saveRulePatch(
+    patch: PopupSiteRulePatch,
+    targetLabel: string,
+    task: NonNullable<ReturnType<typeof beginRule>>,
+    verify: () => boolean,
+    interruptDisabled = false,
+  ) {
+    const cfg = ports.config()
+    if (patch.alwaysTranslateDomains !== undefined) cfg.alwaysTranslateDomains = patch.alwaysTranslateDomains
+    if (patch.neverAutoTranslateDomains !== undefined) cfg.neverAutoTranslateDomains = patch.neverAutoTranslateDomains
+    if (patch.disabledExtensionDomains !== undefined) {
+      cfg.disabledExtensionDomains = patch.disabledExtensionDomains
+      invalidate()
+      if (interruptDisabled) state.translated = false
+    }
+    try {await ports.persistRule(patch)}
+    catch {if (task.current()) ports.notice(`未能保存 ${targetLabel} 的网站设置，请重试`, 'error');return false}
+    return task.current() && verify()
   }
-  async function setDisabled(enabled: boolean) {
-    const task = beginRule(enabled, true);if (!task) return
+  async function setDisabled(enabled: boolean, scopePattern?: string) {
+    const task = beginRule(enabled, true, scopePattern);if (!task) return
     try {
       const tabId = await target(task.validating);if (tabId === undefined || !task.validating()) return
-      if (!await saveRule('disabledExtensionDomains', enabled, task)) return
-      ports.notice(enabled ? `已在 ${task.domain} 禁用扩展` : `已恢复 ${task.domain} 的扩展`)
+      const domains = normalizeDisabledExtensionDomains(ports.config().disabledExtensionDomains)
+      const matched = findBestSiteRuleMatch(siteTarget(), domains)
+      const effectivePattern = enabled
+        ? task.pattern
+        : domains.includes(task.pattern) ? task.pattern : (matched?.pattern || task.pattern)
+      const next = enabled
+        ? (domains.includes(effectivePattern) ? domains : [...domains, effectivePattern])
+        : domains.filter(item => item !== effectivePattern)
+      const saved = await saveRulePatch(
+        {disabledExtensionDomains: next},
+        effectivePattern,
+        task,
+        () => normalizeDisabledExtensionDomains(ports.config().disabledExtensionDomains).includes(effectivePattern) === enabled,
+        enabled,
+      )
+      if (!saved) return
+      ports.notice(enabled ? `已在 ${effectivePattern} 禁用扩展` : `已恢复 ${effectivePattern} 的扩展`)
     } catch {if (task.current()) ports.notice('无法读取当前网站，请重试', 'error')}
     finally {task.finish()}
   }
-  async function setAlways(enabled: boolean) {
-    const task = beginRule(enabled);if (!task) return
+  async function setNeverAutoTranslate(enabled: boolean, scopePattern?: string) {
+    const task = beginRule(enabled, false, scopePattern);if (!task) return
     try {
       const tabId = await target(task.validating);if (tabId === undefined || !task.validating()) return
-      const cfg = ports.config(), domain = task.domain
-      if (cfg.autoTranslate) {ports.notice('所有网站自动翻译已开启，请在完整设置中关闭全局开关');return}
-      if (disabled()) {ports.notice(`当前已在 ${domain} 禁用扩展，请先恢复扩展`);return}
-      if (!await saveRule('alwaysTranslateDomains', enabled, task)) return
-      if (!enabled) {ports.notice(`已关闭 ${domain} 的始终翻译，当前网页保持不变`);return}
-      if (!cfg.on) {ports.notice(`已保存 ${domain}，启动插件后生效`);return}
-      if (disabled()) {ports.notice(`已保存 ${domain}，恢复扩展后生效`);return}
-      const warning = ports.warning();if (warning) {ports.notice(`已保存 ${domain}；${warning}`, 'error');return}
-      if (state.translated) {ports.notice(`已开启 ${domain} 的始终翻译`);return}
-      task.finish()
-      await translate('fullPage', response => {
-        if (!ports.config().alwaysTranslateDomains.includes(domain)) return
-        state.translated = response.isTranslated !== false;ports.notice(`已开启 ${domain} 的始终翻译`)
-      }, `已保存 ${domain}，当前网页请刷新后重试`)
+      const cfg = ports.config(), pattern = task.pattern
+      if (disabled()) {ports.notice(`当前已在 ${task.domain} 禁用扩展，请先恢复扩展`);return}
+      const alwaysList = normalizeAlwaysTranslateDomains(cfg.alwaysTranslateDomains)
+      const neverList = normalizeNeverAutoTranslateDomains(cfg.neverAutoTranslateDomains)
+      if (enabled) {
+        const nextNever = neverList.includes(pattern) ? neverList : [...neverList, pattern]
+        const nextAlways = alwaysList.filter(item => item !== pattern)
+        const patch: PopupSiteRulePatch = {neverAutoTranslateDomains: nextNever}
+        if (nextAlways.length !== alwaysList.length) patch.alwaysTranslateDomains = nextAlways
+        const saved = await saveRulePatch(
+          patch,
+          pattern,
+          task,
+          () => normalizeNeverAutoTranslateDomains(ports.config().neverAutoTranslateDomains).includes(pattern),
+        )
+        if (!saved) return
+        ports.notice(`已排除 ${pattern} 的自动翻译，仍可手动翻译`)
+        return
+      }
+      const autoState = resolveSiteAutoTranslateState(siteTarget(), {...cfg, on: true, disabledExtensionDomains: []})
+      const effectivePattern = neverList.includes(pattern)
+        ? pattern
+        : (autoState.reason === 'excluded-by-rule' && autoState.matchedPattern ? autoState.matchedPattern : pattern)
+      const nextNever = neverList.filter(item => item !== effectivePattern)
+      const saved = await saveRulePatch(
+        {neverAutoTranslateDomains: nextNever},
+        effectivePattern,
+        task,
+        () => !normalizeNeverAutoTranslateDomains(ports.config().neverAutoTranslateDomains).includes(effectivePattern),
+      )
+      if (!saved) return
+      ports.notice(`已取消 ${effectivePattern} 的不自动翻译规则`)
+    } catch {if (task.current()) ports.notice('无法读取当前网站，请重试', 'error')}
+    finally {task.finish()}
+  }
+  async function setAlways(enabled: boolean, scopePattern?: string) {
+    const task = beginRule(enabled, false, scopePattern);if (!task) return
+    try {
+      const tabId = await target(task.validating);if (tabId === undefined || !task.validating()) return
+      const cfg = ports.config(), pattern = task.pattern
+      const alwaysList = normalizeAlwaysTranslateDomains(cfg.alwaysTranslateDomains)
+      const neverList = normalizeNeverAutoTranslateDomains(cfg.neverAutoTranslateDomains)
+      const scopeProbeTarget = isWildcardSitePattern(pattern)
+        ? `fr-scope-probe.${pattern.slice(2)}`
+        : siteTarget()
+      if (disabled()) {ports.notice(`当前已在 ${task.domain} 禁用扩展，请先恢复扩展`);return}
+      if (enabled) {
+        if (cfg.autoTranslate && resolveSiteAutoTranslateState(scopeProbeTarget, {
+          on: true,
+          autoTranslate: true,
+          alwaysTranslateDomains: alwaysList,
+          neverAutoTranslateDomains: neverList,
+          disabledExtensionDomains: [],
+        }).shouldAutoTranslate) {
+          ports.notice('所有网站自动翻译已开启，请在完整设置中关闭全局开关');return
+        }
+        const nextNever = neverList.filter(item => item !== pattern)
+        const autoAfterUnexclude = resolveSiteAutoTranslateState(scopeProbeTarget, {
+          on: true,
+          autoTranslate: cfg.autoTranslate === true,
+          alwaysTranslateDomains: alwaysList,
+          neverAutoTranslateDomains: nextNever,
+          disabledExtensionDomains: [],
+        }).shouldAutoTranslate
+        const needAlways = !cfg.autoTranslate || !autoAfterUnexclude
+        const nextAlways = needAlways
+          ? (alwaysList.includes(pattern) ? alwaysList : [...alwaysList, pattern])
+          : alwaysList
+        const patch: PopupSiteRulePatch = {}
+        if (needAlways) patch.alwaysTranslateDomains = nextAlways
+        if (nextNever.length !== neverList.length) patch.neverAutoTranslateDomains = nextNever
+        const saved = await saveRulePatch(
+          patch,
+          pattern,
+          task,
+          () => (needAlways ? normalizeAlwaysTranslateDomains(ports.config().alwaysTranslateDomains).includes(pattern) : true)
+            && !normalizeNeverAutoTranslateDomains(ports.config().neverAutoTranslateDomains).includes(pattern),
+        )
+        if (!saved) return
+        if (!cfg.on) {ports.notice(`已保存 ${pattern}，启动插件后生效`);return}
+        if (disabled()) {ports.notice(`已保存 ${pattern}，恢复扩展后生效`);return}
+        const warning = ports.warning();if (warning) {ports.notice(`已保存 ${pattern}；${warning}`, 'error');return}
+        if (state.translated) {ports.notice(`已开启 ${pattern} 的始终翻译`);return}
+        task.finish()
+        await translate('fullPage', response => {
+          if (!resolveSiteAutoTranslateState(siteTarget(), ports.config()).shouldAutoTranslate) return
+          state.translated = response.isTranslated !== false;ports.notice(`已开启 ${pattern} 的始终翻译`)
+        }, `已保存 ${pattern}，当前网页请刷新后重试`)
+        return
+      }
+      const nextAlways = alwaysList.filter(item => item !== pattern)
+      const stillAuto = resolveSiteAutoTranslateState(scopeProbeTarget, {
+        on: true,
+        autoTranslate: cfg.autoTranslate === true,
+        alwaysTranslateDomains: nextAlways,
+        neverAutoTranslateDomains: neverList,
+        disabledExtensionDomains: [],
+      }).shouldAutoTranslate
+      if (stillAuto) {
+        // 当前页面仍受通配规则（如 *.linux.do）或全局自动翻译覆盖：添加精确排除，不删除上层通配规则。
+        const nextNever = neverList.includes(pattern) ? neverList : [...neverList, pattern]
+        const patch: PopupSiteRulePatch = {neverAutoTranslateDomains: nextNever}
+        if (nextAlways.length !== alwaysList.length) patch.alwaysTranslateDomains = nextAlways
+        const saved = await saveRulePatch(
+          patch,
+          pattern,
+          task,
+          () => normalizeNeverAutoTranslateDomains(ports.config().neverAutoTranslateDomains).includes(pattern),
+        )
+        if (!saved) return
+        ports.notice(`已排除 ${pattern} 的自动翻译，仍可手动翻译`)
+        return
+      }
+      const saved = await saveRulePatch(
+        {alwaysTranslateDomains: nextAlways},
+        pattern,
+        task,
+        () => !normalizeAlwaysTranslateDomains(ports.config().alwaysTranslateDomains).includes(pattern),
+      )
+      if (!saved) return
+      ports.notice(`已关闭 ${pattern} 的始终翻译，当前网页保持不变`)
     } catch {if (task.current()) ports.notice('无法读取当前网站，请重试', 'error')}
     finally {task.finish()}
   }
@@ -368,5 +513,5 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (!documentToken || incomingToken !== documentToken) {probeCurrentDocument(incomingToken, response);return}
     stateSequence += 1;state.translated = response.isTranslated === true;ports.onStatus?.(response)
   }
-  return {hydrate, toggle, retry, receiveStatus, section, toggleHighlight, setAlways, setDisabled, invalidate}
+  return {hydrate, toggle, retry, receiveStatus, section, toggleHighlight, setAlways, setNeverAutoTranslate, setDisabled, invalidate}
 }

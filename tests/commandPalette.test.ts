@@ -1717,28 +1717,50 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         Object.defineProperty(win, 'location', {configurable: true, value: {href: 'https://docs.example.com/guide'}});
         config.autoTranslate = false;
         config.alwaysTranslateDomains = [];
+        config.neverAutoTranslateDomains = [];
         config.disabledExtensionDomains = [];
         await runtime.openCommandPalette();
         expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-always-translate')).toMatchObject({available: true, badge: '已关闭'});
         expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-disable')).toMatchObject({available: true, badge: '未禁用'});
         await openedPayload.onExecute('toggle-site-always-translate');
-        expect(config.alwaysTranslateDomains).toEqual(['example.com']);
+        expect(config.alwaysTranslateDomains).toEqual(['docs.example.com']);
         await runtime.openCommandPalette();
         expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-always-translate')?.badge).toBe('已开启');
         await openedPayload.onExecute('toggle-site-always-translate');
         expect(config.alwaysTranslateDomains).toEqual([]);
+
+        // 子域通配覆盖下关闭自动翻译：仅添加 docs.example.com 到 neverAutoTranslateDomains，保留 *.example.com
+        config.alwaysTranslateDomains = ['*.example.com'];
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-always-translate')?.badge).toBe('已开启');
+        await openedPayload.onExecute('toggle-site-always-translate');
+        expect(config.alwaysTranslateDomains).toEqual(['*.example.com']);
+        expect(config.neverAutoTranslateDomains).toEqual(['docs.example.com']);
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-always-translate')?.badge).toBe('已关闭');
+        await openedPayload.onExecute('toggle-site-always-translate');
+        expect(config.neverAutoTranslateDomains).toEqual([]);
+        config.alwaysTranslateDomains = [];
+
+        // 全局自动翻译开启时切换：添加并移除精确排除规则
         config.autoTranslate = true;
         requestConfigPatchMock.mockClear();
         showPageNoticeMock.mockClear();
         await openedPayload.onExecute('toggle-site-always-translate');
-        expect(requestConfigPatchMock).not.toHaveBeenCalled();
+        expect(config.neverAutoTranslateDomains).toEqual(['docs.example.com']);
         expect(showPageNoticeMock).toHaveBeenCalledWith(expect.any(String), 'success', {key: 'command-palette-site-rule'});
+        await openedPayload.onExecute('toggle-site-always-translate');
+        expect(config.neverAutoTranslateDomains).toEqual([]);
         config.autoTranslate = false;
 
         await openedPayload.onExecute('toggle-site-disable');
-        expect(config.disabledExtensionDomains).toEqual(['example.com']);
+        expect(config.disabledExtensionDomains).toEqual(['docs.example.com']);
         await runtime.openCommandPalette();
         expect(openedPayload.commands.find((c: any) => c.id === 'toggle-site-disable')?.badge).toBe('已禁用');
+        await openedPayload.onExecute('toggle-site-disable');
+        expect(config.disabledExtensionDomains).toEqual([]);
+        // 通配禁用命中时再次切换可移出该通配规则
+        config.disabledExtensionDomains = ['*.example.com'];
         await openedPayload.onExecute('toggle-site-disable');
         expect(config.disabledExtensionDomains).toEqual([]);
         Object.defineProperty(win, 'location', {configurable: true, value: originalLocation});
@@ -1918,14 +1940,14 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(contentApp.config.writing.enabled).toBe(true);
         expect(contentApp.config.service).toBe('google');
         expect(contentApp.config.to).toBe('en');
-        expect(contentApp.config.alwaysTranslateDomains).toEqual(['example.org']);
-        expect(contentApp.config.disabledExtensionDomains).toEqual(['example.org']);
+        expect(contentApp.config.alwaysTranslateDomains).toEqual(['news.example.org']);
+        expect(contentApp.config.disabledExtensionDomains).toEqual(['news.example.org']);
         expect((records.get('local:config') as Record<string, unknown>).display).toBe(0);
         expect((records.get('local:config') as Record<string, unknown>).disableFloatingBall).toBe(true);
         expect((records.get('local:config') as Record<string, unknown>).service).toBe('google');
         expect((records.get('local:config') as Record<string, unknown>).to).toBe('en');
-        expect((records.get('local:config') as Record<string, unknown>).alwaysTranslateDomains).toEqual(['example.org']);
-        expect((records.get('local:config') as Record<string, unknown>).disabledExtensionDomains).toEqual(['example.org']);
+        expect((records.get('local:config') as Record<string, unknown>).alwaysTranslateDomains).toEqual(['news.example.org']);
+        expect((records.get('local:config') as Record<string, unknown>).disabledExtensionDomains).toEqual(['news.example.org']);
         expect(notified).toHaveBeenCalled();
 
         Object.defineProperty(win, 'location', {configurable: true, value: originalLocation});

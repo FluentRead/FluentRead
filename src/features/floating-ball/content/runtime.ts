@@ -17,7 +17,7 @@ import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config
 import {commandPaletteHotkeyDisplayName} from '@/src/core/config/commandPalette';
 import {styles} from '@/src/core/config/constants';
 import type {Config} from '@/src/core/config/model';
-import {getSiteBaseDomain, isFloatingBallDisabledOnSite, resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
+import {isFloatingBallDisabledOnSite, normalizeSiteHostname, resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
 import {reactive} from 'vue';
 import {subscribeMangaTranslation, openMangaEntry, openMangaReading, subscribeMangaReading, type MangaTranslationStatus} from '@/src/features/image-translation/bridge/public';
 import {isCommandPaletteMounted, openCommandPalette} from '@/src/features/command-palette/public';
@@ -244,7 +244,7 @@ async function hideFloatingBall(scope: FloatingBallHideScope, event: MouseEvent)
         return;
     }
 
-    const domain = scope === 'site' ? getSiteBaseDomain(currentPageHref()) : null;
+    const domain = scope === 'site' ? (normalizeSiteHostname(currentPageHref()) || null) : null;
     if (scope === 'site' && !domain) return;
     const patch = domain ? {floatingBallDisabledDomains: [...config.floatingBallDisabledDomains, domain]}
         : {disableFloatingBall: true};
@@ -389,7 +389,7 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
       onMangaToggle: (event: MouseEvent) => { if (event.isTrusted) openMangaEntry(); },
       onMangaReading: (event: MouseEvent) => {if(event.isTrusted)openMangaReading(event);},
       onSettingsClick: (event: MouseEvent) => openPopup(event),
-      canHideOnSite: getSiteBaseDomain(currentPageHref()) !== null,
+      canHideOnSite: Boolean(normalizeSiteHostname(currentPageHref())),
       onHideMenuOpen: () => closePopup(),
       onHide: hideFloatingBall,
       // 两个坐标字段必须一起提交，避免连续拖动或跨页面保存时只留下其中一个。

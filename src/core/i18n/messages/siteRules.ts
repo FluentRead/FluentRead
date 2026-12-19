@@ -139,7 +139,7 @@ export const siteRuleTextRows: readonly Row[] = [
   ["扩展功能未运行，匹配的正文规则暂不生效", 'Extension not running; matching content rules are inactive.', '拡張機能は動作していません。一致する本文ルールは適用しません。', '확장 기능이 실행되지 않아 일치하는 본문 규칙은 비활성입니다.', 'Extension inactive ; les règles correspondantes ne s’appliquent pas.', 'Расширение не работает; подходящие правила не действуют.', 'Extensión inactiva; no se aplican las reglas coincidentes.'],
   ["正文适配已关闭，将使用通用正文识别", 'Content rules disabled; general recognition will be used.', '本文ルールが無効です。通常の本文認識を使用します。', '본문 규칙이 꺼져 일반 본문 인식을 사용합니다.', 'Règles désactivées ; détection générale utilisée.', 'Правила отключены; используется обычное распознавание.', 'Reglas desactivadas; se usa la detección general.'],
   ["未命中启用的专属规则，将使用通用正文识别", 'No active dedicated rule matches; general recognition will be used.', '有効な専用ルールは一致しません。通常の本文認識を使用します。', '일치하는 활성 전용 규칙이 없어 일반 인식을 사용합니다.', 'Aucune règle dédiée active ne correspond ; détection générale utilisée.', 'Активных специальных правил нет; используется обычное распознавание.', 'No hay regla específica activa coincidente; se usa la detección general.'],
-  ["请输入有效的域名或 HTTP(S) 网址", 'Enter a valid domain or HTTP(S) URL.', '有効なドメインまたは HTTP(S) URL を入力してください。', '유효한 도메인 또는 HTTP(S) URL을 입력하세요.', 'Saisissez un domaine ou une URL HTTP(S) valide.', 'Введите корректный домен или URL HTTP(S).', 'Introduce un dominio o URL HTTP(S) válido.'],
+  ["请输入有效的域名、*.子域通配或 HTTP(S) 网址", 'Enter a valid host, *.domain wildcard, or HTTP(S) URL.', '有効なホスト、*.ドメイン、または HTTP(S) URL を入力してください。', '유효한 호스트, *.도메인 또는 HTTP(S) URL을 입력하세요.', 'Saisissez un hôte valide, un motif *.domaine ou une URL HTTP(S).', 'Введите корректный хост, шаблон *.домен или URL HTTP(S).', 'Introduce un host válido, comodín *.dominio o URL HTTP(S).'],
   ["该网站已有此偏好，可在下方直接调整", 'This preference already exists; adjust it below.', 'この設定はすでに存在します。下で調整してください。', '이미 있는 설정입니다. 아래에서 조정하세요.', 'Cette préférence existe déjà ; ajustez-la ci-dessous.', 'Эта настройка уже есть; измените её ниже.', 'Esta preferencia ya existe; ajústala abajo.'],
   ["保存失败，请重试；已有偏好未被清空", 'Save failed. Retry; existing preferences were not cleared.', '保存に失敗しました。再試行してください。既存設定は保持されています。', '저장에 실패했습니다. 다시 시도하세요. 기존 설정은 유지됩니다.', 'Échec de sauvegarde. Réessayez ; les préférences sont conservées.', 'Не удалось сохранить. Повторите; прежние настройки сохранены.', 'Error al guardar. Reintenta; se conservaron las preferencias.'],
   ["规则已从其他页面更新，请关闭编辑器后重新打开，避免覆盖新配置", 'Rules changed in another page. Reopen the editor to avoid overwriting them.', '別ページで更新されました。上書きを避けるため編集を閉じて開き直してください。', '다른 페이지에서 변경되었습니다. 덮어쓰지 않도록 편집기를 다시 여세요.', 'Règles modifiées ailleurs. Rouvrez l’éditeur pour éviter de les écraser.', 'Правила изменены на другой странице. Откройте редактор заново, чтобы не перезаписать их.', 'Las reglas cambiaron en otra página. Reabre el editor para no sobrescribirlas.'],
@@ -148,6 +148,15 @@ export const siteRuleTextRows: readonly Row[] = [
   ['导入模板与现有模板冲突，请重命名后再导入。', 'Imported profile conflicts with an existing profile. Rename it before importing.', 'テンプレートが競合します。名前を変更してからインポートしてください。', '가져온 템플릿이 충돌합니다. 이름을 바꾼 후 가져오세요.', 'Le profil importé est en conflit. Renommez-le avant d’importer.', 'Импортируемый шаблон конфликтует. Переименуйте перед импортом.', 'La plantilla importada entra en conflicto. Cámbiale el nombre antes de importar.'],
   ["该标识属于内置规则，请从目录选择“基于此规则自定义”", 'This ID belongs to a built-in rule. Choose Customize this rule in the catalog.', '内蔵ルールの ID です。一覧から「このルールをカスタマイズ」を選んでください。', '내장 규칙 ID입니다. 목록에서 이 규칙 맞춤 설정을 선택하세요.', 'Cet ID appartient à une règle intégrée. Choisissez Personnaliser dans le catalogue.', 'ID принадлежит встроенному правилу. Выберите настройку этого правила в каталоге.', 'El ID pertenece a una regla integrada. Elige personalizarla en el catálogo.'],
   ["已从草稿移除；保存后生效，同 ID 内置规则将恢复", 'Removed from draft. Saving restores the built-in rule with the same ID.', '下書きから削除しました。保存すると同じ ID の内蔵ルールが復帰します。', '초안에서 제거했습니다. 저장하면 같은 ID의 내장 규칙이 복원됩니다.', 'Retiré du brouillon. Enregistrer restaure la règle intégrée de même ID.', 'Удалено из черновика. Сохранение восстановит встроенное правило с тем же ID.', 'Quitado del borrador. Guardar restaura la regla integrada con el mismo ID.'],
+  ['不自动翻译', 'Never auto-translate', '自動翻訳しない', '자동 번역 안 함', 'Ne pas traduire auto.', 'Не переводить авто', 'No traducir auto.'],
+  ['排除自动翻译网站', 'Sites excluded from auto-translation', '自動翻訳を除外するサイト', '자동 번역 제외 사이트', 'Sites exclus de la traduction auto', 'Сайты, исключённые из автоперевода', 'Sitios excluidos de traducción automática'],
+  ['不自动翻译当前网站（当前页面不可用）', 'Never auto-translate this site (unavailable on this page)', 'このサイトを自動翻訳しない（このページでは利用不可）', '이 사이트 자동 번역 안 함(이 페이지에서 사용 불가)', 'Ne jamais traduire auto. ce site (indisponible sur cette page)', 'Не переводить этот сайт автоматически (недоступно на странице)', 'No traducir automáticamente este sitio (no disponible en esta página)'],
+  ['已排除自动翻译', 'Auto-translate excluded', '自動翻訳を除外中', '자동 번역 제외됨', 'Traduction auto exclue', 'Автоперевод исключён', 'Traducción auto. excluida'],
+  ['规则作用范围', 'Rule scope', 'ルール適用範囲', '규칙 적용 범위', 'Portée de la règle', 'Область действия правила', 'Ámbito de la regla'],
+  ['仅此域名', 'Only this host', 'このホストのみ', '이 호스트만', 'Ce domaine uniquement', 'Только этот хост', 'Solo este host'],
+  ['含所有子域名', 'All subdomains', '全サブドメイン', '모든 하위 도메인', 'Tous les sous-domaines', 'Все поддомены', 'Todos los subdominios'],
+  ['仅应用于当前域名，不影响其他子域名', 'Applies only to this exact host without affecting other subdomains.', '現在のホストのみに適用され、他のサブドメインには影響しません。', '현재 호스트에만 적용되며 다른 하위 도메인에는 영향을 주지 않습니다.', 'S’applique uniquement à cet hôte exact sans affecter les autres sous-domaines.', 'Применяется только к этому хосту и не затрагивает другие поддомены.', 'Se aplica solo a este host exacto sin afectar a otros subdominios.'],
+  ['排除自动翻译后仍可手动翻译此网站', 'Excluding auto-translation still allows manual translation on this site.', '自動翻訳を除外しても、このサイトを手動で翻訳できます。', '자동 번역을 제외해도 이 사이트에서 수동 번역은 계속 사용할 수 있습니다.', 'L’exclusion de la traduction automatique n’empêche pas la traduction manuelle sur ce site.', 'Исключение из автоперевода не мешает переводить этот сайт вручную.', 'Excluir la traducción automática sigue permitiendo traducir este sitio manualmente.'],
 ];
 const siteRuleZhTWText: Readonly<Record<string, string>> = {
   "仅显示译文网站": "僅顯示譯文網站",
@@ -319,6 +328,16 @@ const siteRuleZhTWText: Readonly<Record<string, string>> = {
   "导入模板与现有模板冲突，请重命名后再导入。": "匯入範本與現有範本衝突，請重命名後再匯入。",
   "该标识属于内置规则，请从目录选择“基于此规则自定义”": "該標識屬於內置規則，請從目錄選擇“基於此規則自訂”",
   "已从草稿移除；保存后生效，同 ID 内置规则将恢复": "已從草稿移除；儲存後生效，同 ID 內置規則將還原",
+  "不自动翻译": "不自動翻譯",
+  "排除自动翻译网站": "排除自動翻譯網站",
+  "不自动翻译当前网站（当前页面不可用）": "不自動翻譯目前網站（目前頁面不可用）",
+  "已排除自动翻译": "已排除自動翻譯",
+  "规则作用范围": "規則作用範圍",
+  "仅此域名": "僅此網域",
+  "含所有子域名": "含所有子網域",
+  "仅应用于当前域名，不影响其他子域名": "僅應用於目前網域，不影響其他子網域",
+  "排除自动翻译后仍可手动翻译此网站": "排除自動翻譯後仍可手動翻譯此網站",
+  "请输入有效的域名、*.子域通配或 HTTP(S) 网址": "請輸入有效的網域、*.子域萬用或 HTTP(S) 網址",
 };
 const columns = {'en-US': 1, 'ja-JP': 2, 'ko-KR': 3, 'fr-FR': 4, 'ru-RU': 5, 'es-ES': 6} as const;
 export function createSiteRuleText(language: RegisteredUiLanguage): Readonly<Record<string, string>> {

@@ -39,12 +39,14 @@ import {normalizeUiLanguage} from '@/src/core/i18n/language';
 import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {normalizeSiteAdaptationSettings} from '@/src/core/site-adaptation/schema';
 import {
+    migrateLegacySiteDomains,
     normalizeAlwaysTranslateDomains,
     normalizeDisabledExtensionDomains,
+    normalizeNeverAutoTranslateDomains,
     normalizeSiteDomains,
 } from '@/src/core/site-rules/domain';
 import {normalizeStringList} from './clone';
-import type {Config} from './configClass';
+import {CURRENT_SITE_PREFERENCES_SCHEMA_VERSION, shouldMigrateLegacySitePreferences, type Config} from './configClass';
 import {isSupportedTranslationService} from './providerNormalization';
 
 export function normalizeConfigLanguage(value: unknown): string {
@@ -93,11 +95,24 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     normalized.eagerTranslationCharacters = normalizeEagerTranslationCharacters(source.eagerTranslationCharacters);
     normalized.longParagraphLineBreakEnabled = source.longParagraphLineBreakEnabled === true;
     normalized.translationBeforeOriginal = source.translationBeforeOriginal === true;
-    normalized.alwaysTranslateDomains = normalizeAlwaysTranslateDomains(source.alwaysTranslateDomains);
-    normalized.disabledExtensionDomains = normalizeDisabledExtensionDomains(source.disabledExtensionDomains);
-    normalized.translationOnlyDomains = normalizeSiteDomains(source.translationOnlyDomains);
-    normalized.informationHighlightEnabledDomains = normalizeSiteDomains(source.informationHighlightEnabledDomains);
-    normalized.informationHighlightDisabledDomains = normalizeSiteDomains(source.informationHighlightDisabledDomains);
+    const migrateLegacySiteRules = shouldMigrateLegacySitePreferences(source);
+    normalized.alwaysTranslateDomains = migrateLegacySiteRules
+        ? migrateLegacySiteDomains(source.alwaysTranslateDomains)
+        : normalizeAlwaysTranslateDomains(source.alwaysTranslateDomains);
+    normalized.neverAutoTranslateDomains = normalizeNeverAutoTranslateDomains(source.neverAutoTranslateDomains);
+    normalized.disabledExtensionDomains = migrateLegacySiteRules
+        ? migrateLegacySiteDomains(source.disabledExtensionDomains)
+        : normalizeDisabledExtensionDomains(source.disabledExtensionDomains);
+    normalized.translationOnlyDomains = migrateLegacySiteRules
+        ? migrateLegacySiteDomains(source.translationOnlyDomains)
+        : normalizeSiteDomains(source.translationOnlyDomains);
+    normalized.informationHighlightEnabledDomains = migrateLegacySiteRules
+        ? migrateLegacySiteDomains(source.informationHighlightEnabledDomains)
+        : normalizeSiteDomains(source.informationHighlightEnabledDomains);
+    normalized.informationHighlightDisabledDomains = migrateLegacySiteRules
+        ? migrateLegacySiteDomains(source.informationHighlightDisabledDomains)
+        : normalizeSiteDomains(source.informationHighlightDisabledDomains);
+    normalized.sitePreferencesSchemaVersion = CURRENT_SITE_PREFERENCES_SCHEMA_VERSION;
     normalized.siteAdaptation = normalizeSiteAdaptationSettings(source.siteAdaptation);
     normalized.shareCard = normalizeShareCardPreferences(source.shareCard);
     normalized.interfaceSkin = normalizeInterfaceSkin(source.interfaceSkin);

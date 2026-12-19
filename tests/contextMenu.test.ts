@@ -334,8 +334,10 @@ describe('页面类型分类与站点停用判断', () => {
         }
     });
 
-    it('存在站点域名时以禁用名单为准，无域名时沿用回退状态', () => {
-        expect(resolveContextMenuSiteDisabled('https://sub.example.com/', false, ['example.com'])).toBe(true);
+    it('存在站点域名时以禁用名单为准（支持精确与通配），无域名时沿用回退状态', () => {
+        expect(resolveContextMenuSiteDisabled('https://sub.example.com/', false, ['*.example.com'])).toBe(true);
+        expect(resolveContextMenuSiteDisabled('https://sub.example.com/', false, ['sub.example.com'])).toBe(true);
+        expect(resolveContextMenuSiteDisabled('https://sub.example.com/', false, ['example.com'])).toBe(false);
         expect(resolveContextMenuSiteDisabled('https://sub.example.com/', true, [])).toBe(false);
         expect(resolveContextMenuSiteDisabled(undefined, true, [])).toBe(true);
         expect(resolveContextMenuSiteDisabled('file:///tmp/a.html', true, [])).toBe(true);
@@ -462,7 +464,7 @@ describe('右键菜单动作执行', () => {
         expect(create).not.toHaveBeenCalled();
     });
 
-    it.each([{on: false}, {disableSelectionTranslator: true}, {selectionTranslatorMode: 'disabled'}, {disabledExtensionDomains: ['usenix.org']}])('原生查看器外壳也遵守源站与划词开关 %j', async change => {
+    it.each([{on: false}, {disableSelectionTranslator: true}, {selectionTranslatorMode: 'disabled'}, {disabledExtensionDomains: ['*.usenix.org']}])('原生查看器外壳也遵守源站与划词开关 %j', async change => {
         vi.stubGlobal('browser', {tabs: {}});
         Object.assign(state.config, change);
         expect(await runContextMenuAction('translateSelection', 7, {pageUrl: 'chrome-extension://native-pdf/index.html', selectionText: 'selected text'}, {url: 'https://www.usenix.org/paper.pdf'}, false))
@@ -575,7 +577,7 @@ describe('右键菜单动作执行', () => {
         expect(await runContextMenuAction('translatePage', 4, {}, {id: 4}, false)).toEqual({handled: false});
     });
 
-    it('网站开关按基础域切换名单，经 saveConfig 持久化并回传切换之后的状态', async () => {
+    it('网站开关按精确主机切换并支持移除命中的通配禁用规则，经 saveConfig 持久化并回传状态', async () => {
         state.saveConfig.mockClear();
         expect(await toggleSiteExtensionDisabled({}, {})).toEqual({handled: false});
         expect(await toggleSiteExtensionDisabled({pageUrl: 'chrome://extensions'}, {})).toEqual({handled: false});
@@ -583,14 +585,20 @@ describe('右键菜单动作执行', () => {
         expect(await runContextMenuAction('toggleSite', 1, {pageUrl: 'https://news.example.com/a'}, {id: 1}, false))
             .toEqual({handled: true, isSiteDisabled: true, isTranslated: false});
         expect(state.saveConfig).toHaveBeenLastCalledWith(
-            expect.objectContaining({disabledExtensionDomains: ['example.com']}),
+            expect.objectContaining({disabledExtensionDomains: ['news.example.com']}),
             {recordHistory: true},
         );
-        expect(state.config.disabledExtensionDomains).toEqual(['example.com']);
+        expect(state.config.disabledExtensionDomains).toEqual(['news.example.com']);
+        // 兄弟子域 www.example.com 不受精确主机 news.example.com 影响；在同主机再次切换可恢复
+        expect(await toggleSiteExtensionDisabled({}, {url: 'https://news.example.com/b'}))
+            .toEqual({handled: true, isSiteDisabled: false, isTranslated: undefined});
+        expect(state.config.disabledExtensionDomains).toEqual([]);
+        // 若被通配规则 *.example.com 禁用，在子域点击恢复可移出通配规则
+        state.config.disabledExtensionDomains = ['*.example.com'];
         expect(await toggleSiteExtensionDisabled({}, {url: 'https://www.example.com/b'}))
             .toEqual({handled: true, isSiteDisabled: false, isTranslated: undefined});
         expect(state.config.disabledExtensionDomains).toEqual([]);
-        expect(state.saveConfig).toHaveBeenCalledTimes(2);
+        expect(state.saveConfig).toHaveBeenCalledTimes(3);
     });
 
     it('网站开关并发点击在配置队列内串行读取最新名单', async () => {
@@ -601,7 +609,7 @@ describe('右键菜单动作执行', () => {
         ]);
         expect(first).toMatchObject({isSiteDisabled: true});
         expect(second).toMatchObject({isSiteDisabled: true});
-        expect(state.config.disabledExtensionDomains).toEqual(['example.com', 'other.test']);
+        expect(state.config.disabledExtensionDomains).toEqual(['a.example.com', 'other.test']);
     });
 });
 

@@ -33,6 +33,7 @@ export const EXCLUDED_DIFF_FIELDS = new Set([
     'videoServiceDefaultMigrated',
     'freeTranslationBilibiliDefaultApplied',
     'aiPlatformDefaultRemovalMigrated',
+    'sitePreferencesSchemaVersion',
     'uiLanguageSetupCompleted',
     // 关闭前偏好随快照保存，但不作为独立用户操作重复展示。
     'hoverShortcutBeforeDisable',

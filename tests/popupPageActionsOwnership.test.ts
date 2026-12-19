@@ -149,7 +149,7 @@ describe('Popup 页面状态与操作所有权',()=>{
     for(const rejected of [false,true]){const {state,actions,send}=setup(),old=deferred();send.mockImplementationOnce(()=>old.promise);const hydrate=actions.hydrate();await settle();await actions.toggle();expect(state.translated).toBe(true);if(rejected)old.reject(Error('old receiver'));else old.resolve({isTranslated:false});await hydrate;expect(state.translated).toBe(true);expect(state.busy).toBe(false)}
   })
   it('较晚查询不能覆盖新查询，失效的查询不安装站点身份或启动消息',async()=>{
-    const {state,getTab,actions,send}=setup(),old=deferred<PopupActiveTab>();getTab.mockReturnValueOnce(old.promise);const first=actions.hydrate();getTab.mockResolvedValueOnce({id:0,pendingUrl:'https://sub.example.net/b'});send.mockResolvedValueOnce({isTranslated:true});await actions.hydrate();old.resolve({id:8,url:'https://old.example.org/a'});await first;expect(state).toMatchObject({tabId:0,domain:'example.net',translated:true});expect(send).toHaveBeenCalledTimes(1)
+    const {state,getTab,actions,send}=setup(),old=deferred<PopupActiveTab>();getTab.mockReturnValueOnce(old.promise);const first=actions.hydrate();getTab.mockResolvedValueOnce({id:0,pendingUrl:'https://sub.example.net/b'});send.mockResolvedValueOnce({isTranslated:true});await actions.hydrate();old.resolve({id:8,url:'https://old.example.org/a'});await first;expect(state).toMatchObject({tabId:0,domain:'sub.example.net',wildcardDomain:'*.example.net',translated:true});expect(send).toHaveBeenCalledTimes(1)
   })
   it.each([undefined,{id:-1},{id:1.5},{id:Infinity}])('无效启动标签页 %j 不发送状态请求',async tab=>{
     const {getTab,actions,send,state}=setup();getTab.mockResolvedValueOnce(tab);await actions.hydrate();expect(send).not.toHaveBeenCalled();expect(state).toMatchObject({tabId:null,domain:'',translated:false})
@@ -298,6 +298,72 @@ describe('Popup 站点规则与即时翻译',()=>{
   })
   it('外部移除规则后旧即时翻译回复不声称规则已经开启',async()=>{
     const {actions,cfg,state,send,notice}=setup(),pending=deferred();send.mockReturnValueOnce(pending.promise);const old=actions.setAlways(true);await settle();cfg.alwaysTranslateDomains=[];pending.resolve({status:'success',isTranslated:true});await old;expect(state.translated).toBe(false);expect(notice).not.toHaveBeenCalled()
+  })
+  it('子域名排除核心流程：*.linux.do 开启时在 cdk.linux.do 关闭自动翻译仅添加精确排除，不删除 *.linux.do',async()=>{
+    const f=setup()
+    f.cfg.alwaysTranslateDomains=['*.linux.do']
+    f.cfg.neverAutoTranslateDomains=[]
+    f.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f.actions.hydrate()
+    expect(f.state.domain).toBe('cdk.linux.do')
+    expect(f.state.wildcardDomain).toBe('*.linux.do')
+
+    // 精确作用域下关闭自动翻译 -> 添加 cdk.linux.do 到 neverAutoTranslateDomains，保留 *.linux.do
+    await f.actions.setAlways(false,'cdk.linux.do')
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(f.cfg.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
+    expect(f.persistRule).toHaveBeenLastCalledWith({neverAutoTranslateDomains:['cdk.linux.do']})
+
+    // 取消精确排除 -> 移出 neverAutoTranslateDomains，*.linux.do 重新生效
+    await f.actions.setNeverAutoTranslate(false,'cdk.linux.do')
+    expect(f.cfg.neverAutoTranslateDomains).toEqual([])
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['*.linux.do'])
+
+    // 点击不自动翻译 -> 同理仅排除 cdk.linux.do，同时移除同名 exact always（若存在）而不动 *.linux.do
+    f.cfg.alwaysTranslateDomains=['*.linux.do','cdk.linux.do']
+    await f.actions.setNeverAutoTranslate(true,'cdk.linux.do')
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(f.cfg.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
+
+    // 切换到 *.linux.do 作用域后关闭始终翻译 -> 移出 *.linux.do
+    f.cfg.neverAutoTranslateDomains=[]
+    await f.actions.setAlways(false,'*.linux.do')
+    expect(f.cfg.alwaysTranslateDomains).toEqual([])
+  })
+  it('通配禁用规则在子域名页面点击恢复扩展时能移除命中的通配规则',async()=>{
+    const f=setup()
+    f.cfg.disabledExtensionDomains=['*.linux.do']
+    f.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f.actions.hydrate()
+    await f.actions.setDisabled(false,'cdk.linux.do')
+    expect(f.cfg.disabledExtensionDomains).toEqual([])
+    expect(f.persistRule).toHaveBeenLastCalledWith({disabledExtensionDomains:[]})
+  })
+  it('全局自动翻译开启且被 *.linux.do 排除时，在精确作用域开启 cdk.linux.do 仅写入精确始终翻译，不删除 *.linux.do',async()=>{
+    const f=setup()
+    f.cfg.autoTranslate=true
+    f.cfg.alwaysTranslateDomains=[]
+    f.cfg.neverAutoTranslateDomains=['*.linux.do']
+    f.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    f.send.mockResolvedValueOnce({status:'success',isTranslated:false})
+    await f.actions.hydrate()
+    await f.actions.setAlways(true,'cdk.linux.do')
+    expect(f.cfg.neverAutoTranslateDomains).toEqual(['*.linux.do'])
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['cdk.linux.do'])
+    expect(f.persistRule).toHaveBeenLastCalledWith({alwaysTranslateDomains:['cdk.linux.do']})
+    expect(f.send).toHaveBeenLastCalledWith(7,{type:'contextMenuTranslate',action:'fullPage'})
+  })
+  it('关闭通配 *.linux.do 时，即使存在更精确的子域规则 cdk.linux.do 也不误写 *.linux.do 到排除名单',async()=>{
+    const f=setup()
+    f.cfg.autoTranslate=false
+    f.cfg.alwaysTranslateDomains=['*.linux.do','cdk.linux.do']
+    f.cfg.neverAutoTranslateDomains=[]
+    f.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f.actions.hydrate()
+    await f.actions.setAlways(false,'*.linux.do')
+    expect(f.cfg.alwaysTranslateDomains).toEqual(['cdk.linux.do'])
+    expect(f.cfg.neverAutoTranslateDomains).toEqual([])
+    expect(f.persistRule).toHaveBeenLastCalledWith({alwaysTranslateDomains:['cdk.linux.do']})
   })
 })
 

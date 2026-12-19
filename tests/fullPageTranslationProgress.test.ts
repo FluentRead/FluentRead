@@ -652,7 +652,7 @@ describe('进度面板组件实时订阅与显隐', () => {
     const sessionId = startFullPageTranslationProgress();
     updateFullPageTranslationProgress(sessionId, {running: 1, queued: 0, offscreen: 12});
     vi.advanceTimersByTime(180);
-    publishConfig({...config, floatingBallDisabledDomains: ['example.com']});
+    publishConfig({...config, floatingBallDisabledDomains: ['*.example.com']});
     updateFullPageTranslationProgress(sessionId, {running: 0, queued: 0, offscreen: 12});
     vi.advanceTimersByTime(600);
     expect(state.isVisible).toBe(true);

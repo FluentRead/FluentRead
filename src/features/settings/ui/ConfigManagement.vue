@@ -268,7 +268,9 @@ function snapshotSummary(value: ConfigHistoryEntry['config'] | ConfigAutoBackupE
   const service = options.services.find((item: any) => item.value === value.service)?.label
     || getCompositeTranslationProvider(value.compositeTranslationProviders, value.service)?.name
     || getCustomOpenAIProviderLabel(value.customOpenAIProviders, value.service);
-  const rules = (value.alwaysTranslateDomains?.length || 0) + (value.disabledExtensionDomains?.length || 0);
+  const rules = (value.alwaysTranslateDomains?.length || 0)
+    + (value.neverAutoTranslateDomains?.length || 0)
+    + (value.disabledExtensionDomains?.length || 0);
   return `${target} · ${translateLegacy(service)} · ${translateLegacy(`${rules} 条网站规则`)}`;
 }
 

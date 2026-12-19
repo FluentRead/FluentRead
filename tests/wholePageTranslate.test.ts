@@ -1654,13 +1654,13 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
         await settle();
         expect(browserSendMessageMock).toHaveBeenCalled();
         expect(configStoreMocks.requestConfigPatch).toHaveBeenCalledWith(
-            {alwaysTranslateDomains: ['example.com']},
+            {alwaysTranslateDomains: ['docs.example.com']},
             expect.any(Function),
         );
         expect(alwaysSiteBtn.getAttribute('aria-label')).toBe('已记住此网站');
         expect(alwaysSiteBtn.getAttribute('title')).toBe('已记住此网站');
         // 再次点击移除域名（成功路径）
-        configStoreMocks.config.alwaysTranslateDomains = ['example.com'];
+        configStoreMocks.config.alwaysTranslateDomains = ['docs.example.com'];
         await app.click('[data-testid="whole-page-bar-always-site"]');
         await settle();
         expect(configStoreMocks.requestConfigPatch).toHaveBeenLastCalledWith(
@@ -1668,8 +1668,29 @@ describe('whole-page translate bar lifecycle, hotkey, and Vue components', () =>
             expect.any(Function),
         );
         expect(alwaysSiteBtn.getAttribute('aria-label')).toBe('始终翻译此网站');
+        // 受 *.example.com 通配覆盖时点击星标关闭，仅添加精确主机到 neverAutoTranslateDomains，不删除通配规则
+        configStoreMocks.emit({alwaysTranslateDomains: ['*.example.com'], neverAutoTranslateDomains: []});
+        await settle();
+        expect(alwaysSiteBtn.getAttribute('aria-pressed')).toBe('true');
+        await app.click('[data-testid="whole-page-bar-always-site"]');
+        await settle();
+        expect(configStoreMocks.requestConfigPatch).toHaveBeenLastCalledWith(
+            {neverAutoTranslateDomains: ['docs.example.com']},
+            expect.any(Function),
+        );
+        expect(alwaysSiteBtn.getAttribute('aria-pressed')).toBe('false');
+        // 再次点击星标恢复，仅移出 neverAutoTranslateDomains
+        configStoreMocks.emit({neverAutoTranslateDomains: ['docs.example.com']});
+        await settle();
+        await app.click('[data-testid="whole-page-bar-always-site"]');
+        await settle();
+        expect(configStoreMocks.requestConfigPatch).toHaveBeenLastCalledWith(
+            {neverAutoTranslateDomains: []},
+            expect.any(Function),
+        );
         // 失败时回滚
-        configStoreMocks.config.alwaysTranslateDomains = ['example.com'];
+        configStoreMocks.emit({alwaysTranslateDomains: ['docs.example.com'], neverAutoTranslateDomains: []});
+        await settle();
         configStoreMocks.requestConfigPatch.mockRejectedValueOnce(new Error('save failed'));
         await app.click('[data-testid="whole-page-bar-always-site"]');
         await settle();

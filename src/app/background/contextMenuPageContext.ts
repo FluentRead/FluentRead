@@ -5,7 +5,7 @@
  * 模块边界：本文件只做页面 URL 分类与禁用态推导，不发送运行时消息、不操作 browser.contextMenus，也不修改配置存储。
  */
 import type {ContextMenuPageKind} from '@/src/core/context-menu/domain';
-import {getSiteBaseDomain, isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
+import {isExtensionDisabledOnSite, normalizeSiteHostname} from '@/src/core/site-rules/domain';
 import {getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource';
 
 const SUPPORTED_WEB_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
@@ -56,6 +56,6 @@ export function resolveContextMenuSiteDisabled(
     fallback: boolean,
     disabledDomains: readonly string[] | undefined,
 ): boolean {
-    if (!url || !getSiteBaseDomain(url)) return fallback;
+    if (!url || !normalizeSiteHostname(url)) return fallback;
     return isExtensionDisabledOnSite(url, disabledDomains);
 }

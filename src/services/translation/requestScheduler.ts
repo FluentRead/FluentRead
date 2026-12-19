@@ -60,6 +60,11 @@ export interface TranslationRequestAttemptOptions {
     identity?: TranslationRequestIdentity;
 }
 
+export interface TranslationRequestDispatchGate {
+    /** 估算下一条同身份请求可立即派发的等待毫秒数；0 表示立即可发，Infinity 表示并发或恢复探测占满。 */
+    getNextDispatchEtaMs(identity?: TranslationRequestIdentity | string): number;
+}
+
 export interface TranslationRequestScheduler {
     schedule<T>(task: (lease: TranslationRequestLease) => Promise<T>, options?: TranslationRequestSchedulerTaskOptions): Promise<T>;
     /** 真实 HTTP attempt 可取得并发和速率；缺省仍复用直调的外层并发 lease。 */
@@ -68,6 +73,8 @@ export interface TranslationRequestScheduler {
     observeResponse(identity: TranslationRequestIdentity | undefined, response: Pick<Response, 'status' | 'headers'>,
         lease?: TranslationRequestLease, deadlineAt?: number): TranslationRequestCooldownError | undefined | void;
 }
+
+export interface ManagedTranslationRequestScheduler extends TranslationRequestScheduler, TranslationRequestDispatchGate {}
 
 export class TranslationRequestSchedulerDeadlineError extends Error {
     readonly code = 'TRANSLATION_SCHEDULER_DEADLINE_EXCEEDED';
@@ -218,7 +225,7 @@ class DeadlineMinHeap {
 export function createTranslationRequestScheduler(
     getConfig: () => TranslationRequestSchedulerConfig,
     dependencies: TranslationRequestSchedulerDependencies = {},
-): TranslationRequestScheduler {
+): ManagedTranslationRequestScheduler {
     const now = dependencies.now ?? (() => Date.now());
     const random = dependencies.random ?? Math.random;
     const buckets = new Map<string, BucketState>();
@@ -631,6 +638,54 @@ export function createTranslationRequestScheduler(
         candidates[i] = entry;
     }
 
+    function syncConfig(config: TranslationRequestSchedulerConfig, current: number): void {
+        const signature = configSignature(config);
+        if (signature !== lastSignature) {
+            keyMemo = new Map();
+            limitMemo = new Map();
+            refreshActiveBuckets(config, current);
+            rebucketAllPending(config);
+            lastSignature = signature;
+        }
+    }
+
+    function countQueuedRateAhead(targetKey: string, config: TranslationRequestSchedulerConfig): number {
+        let queued = 0;
+        for (const deque of deques.values()) {
+            for (let i = deque.head; i < deque.items.length; i += 1) {
+                // 已取消或已启动的条目槽位为 undefined；仅统计仍占用该 bucket 速率窗口的等待项。
+                const item = deque.items[i];
+                if (item && item.countRate && keysFor(item.identity, config).includes(targetKey)) queued += 1;
+            }
+        }
+        return queued;
+    }
+
+    function windowWaitMs(
+        starts: readonly number[],
+        startsHead: number,
+        current: number,
+        windowMs: number,
+        limit: number,
+        queuedAhead: number,
+    ): number {
+        if (limit <= 0) return 0;
+        const cutoff = current - windowMs;
+        let firstInWindow = startsHead;
+        while (firstInWindow < starts.length && starts[firstInWindow]! <= cutoff) firstInWindow += 1;
+        const inWindowCount = starts.length - firstInWindow;
+        const overflow = inWindowCount + queuedAhead - limit;
+        if (overflow < 0) return 0;
+        if (overflow < inWindowCount) {
+            return Math.max(0, starts[firstInWindow + overflow]! + windowMs - current);
+        }
+        const extraWindows = Math.floor((overflow - inWindowCount) / limit) + 1;
+        const baseWait = inWindowCount > 0
+            ? Math.max(0, starts[firstInWindow]! + windowMs - current)
+            : 0;
+        return baseWait + extraWindows * windowMs;
+    }
+
     function drain(): void {
         if (draining) {
             drainRequested = true;
@@ -641,19 +696,12 @@ export function createTranslationRequestScheduler(
             do {
                 drainRequested = false;
                 const config = currentConfig();
-                const signature = configSignature(config);
                 const current = readNow();
                 if (timer !== undefined) {
                     clearTimeout(timer);
                     timer = undefined;
                 }
-                if (signature !== lastSignature) {
-                    keyMemo = new Map();
-                    limitMemo = new Map();
-                    refreshActiveBuckets(config, current);
-                    rebucketAllPending(config);
-                    lastSignature = signature;
-                }
+                syncConfig(config, current);
                 if (unbucketed.length > 0) {
                     const incoming = unbucketed.splice(0);
                     for (const entry of incoming) {
@@ -774,6 +822,39 @@ export function createTranslationRequestScheduler(
     }
 
     return {
+        getNextDispatchEtaMs: (identity?: TranslationRequestIdentity | string): number => {
+            const resolvedIdentity = typeof identity === 'string' ? {service: identity} : identity;
+            const config = currentConfig();
+            const current = readNow();
+            syncConfig(config, current);
+            let eta = 0;
+            const scope = clean(resolvedIdentity?.quotaScope);
+            if (scope) {
+                const cooldown = cooldowns.get(scope);
+                if (cooldown) {
+                    if (cooldown.probe) return Number.POSITIVE_INFINITY;
+                    if (cooldown.until > current) eta = Math.max(eta, cooldown.until - current);
+                }
+            }
+            const keys = keysFor(resolvedIdentity, config);
+            for (const key of keys) {
+                const limits = limitFor(key, config);
+                const state = buckets.get(key);
+                if (state) {
+                    prune(state, current);
+                    if (state.active >= limits.concurrency) return Number.POSITIVE_INFINITY;
+                }
+                const starts = state?.starts ?? [];
+                const startsHead = state?.startsHead ?? 0;
+                const queuedAhead = countQueuedRateAhead(key, config);
+                eta = Math.max(
+                    eta,
+                    windowWaitMs(starts, startsHead, current, 1_000, limits.perSecond, queuedAhead),
+                    windowWaitMs(starts, startsHead, current, 60_000, limits.perMinute, queuedAhead),
+                );
+            }
+            return eta;
+        },
         observeResponse: (identity, response, lease, deadlineAt) => {
             const scope = clean(identity?.quotaScope);
             if (!scope) return;

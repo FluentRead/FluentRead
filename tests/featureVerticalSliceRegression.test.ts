@@ -9,14 +9,17 @@ function source(path: string): string {
 }
 
 describe('划词、圈选和图片翻译纵向切片回归', () => {
-    it('WXT 内容入口只启动 app composition root，垂直功能由 app 静态组装', () => {
+    it('WXT 内容入口只启动 app 轻量门控层，重型运行时与垂直功能由 app 按需组装', () => {
         const content = source('entrypoints/content.ts');
+        const loaderGate = source('src/app/content/loaderGate.ts');
         const runtime = source('src/app/content/runtime.ts');
         const appFeatures = source('src/app/content/features.ts');
         const lazyImage = source('src/app/content/lazyImageTranslation.ts');
 
-        expect(content).toContain("from '@/src/app/content/runtime'");
+        expect(content).toContain("from '@/src/app/content/loaderGate'");
         expect(content).not.toContain('@/src/features/');
+        expect(loaderGate).toContain("import('./runtime')");
+        expect(loaderGate).not.toMatch(/^import\s+(?!type\b)/mu);
         expect(runtime).toContain("from './features'");
         expect(appFeatures).toContain("from '@/src/features/selection-translation/public'");
         expect(appFeatures).toContain("from '@/src/features/area-translation/public'");

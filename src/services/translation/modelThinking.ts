@@ -329,7 +329,8 @@ function resolveClaudeRule(model: string): {
             },
         };
     }
-    if (/^claude-(?:haiku|opus|sonnet)-4-5(?:-|$)/u.test(normalized)) {
+    if (/^claude-(?:haiku|opus|sonnet)-4-5(?:-|$)/u.test(normalized)
+        || /^claude-(?:3-7-sonnet|(?:opus|sonnet)-4(?:-(?:0|1|20\d{6}))?)(?:-|$)/u.test(normalized)) {
         return {
             variant: 'budget',
             capability: {
@@ -350,6 +351,33 @@ type OpenAIStyleRule =
 
 function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
     if (/^openrouter\/auto$/iu.test(model)) return undefined;
+    if (/^google\/gemini-2\.5-flash(?:-lite)?(?:-|$)/iu.test(model)) {
+        return {
+            transport: 'openrouter_reasoning',
+            capability: {
+                kind: 'effort',
+                defaultMode: 'off',
+                canDisable: true,
+                efforts: STANDARD_THREE_EFFORTS,
+                defaultActiveEffort: 'medium',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
+            },
+        };
+    }
+    if (/^google\/gemini-2\.5-pro(?:-|$)/iu.test(model)) {
+        return {
+            transport: 'openrouter_reasoning',
+            capability: {
+                kind: 'effort',
+                defaultMode: 'off',
+                canDisable: false,
+                efforts: STANDARD_THREE_EFFORTS,
+                minimumEffort: 'low',
+                defaultActiveEffort: 'medium',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
+            },
+        };
+    }
     if (/^google\/gemini-3\.(?:5|6)-flash(?:-|$)/iu.test(model)) {
         return {
             transport: 'openrouter_reasoning',
@@ -401,6 +429,19 @@ function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
                 defaultMode: 'off',
                 canDisable: true,
                 efforts: OPENAI_FULL_EFFORTS,
+                defaultActiveEffort: 'low',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
+            },
+        };
+    }
+    if (/^openai\/gpt-5\.1(?:-|$)/iu.test(model)) {
+        return {
+            transport: 'openrouter_reasoning',
+            capability: {
+                kind: 'effort',
+                defaultMode: 'off',
+                canDisable: true,
+                efforts: STANDARD_THREE_EFFORTS,
                 defaultActiveEffort: 'low',
                 parameterHint: HINT_REASONING_DOT_EFFORT,
             },
@@ -552,7 +593,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                 },
             };
         }
-        if (/^glm-(?:5(?:\.[12]|-turbo)?|4\.(?:5|7))(?:-|$)/iu.test(model)) {
+        if (/^glm-(?:5(?:\.[12]|-turbo)?|4\.[567])(?:-|$)/iu.test(model)) {
             return {
                 transport: 'thinking_type',
                 capability: {
@@ -602,7 +643,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
     }
 
     if (service === services.doubao) {
-        if (/^(?:doubao-seed-2-1-(?:lite-260915|pro-260915|turbo-260628)|doubao-seed-evolving)$/iu.test(model)) {
+        if (/^(?:doubao-seed-2-1-(?:lite-260915|pro-260915|turbo-260628)|doubao-seed-(?:1-6|1-8|2-0)(?:-(?:flash|lite|pro|25\d{4}|26\d{4}))*|doubao-seed-evolving)$/iu.test(model)) {
             return {
                 transport: 'thinking_type',
                 capability: {
@@ -636,8 +677,9 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
 function isConfirmedTongyiHybridModel(model: string): boolean {
     const normalized = model.toLowerCase();
     const isThinkingOnly = /(?:^|-)thinking(?:-|$)/u.test(normalized);
-    const isConfirmedHybrid = /^qwen3(?:\.\d+)?-(?:flash|plus|max)(?:-|$)/u.test(normalized);
-    return !isThinkingOnly && isConfirmedHybrid;
+    const isInstructOnly = /(?:^|-)instruct(?:-|$)/u.test(normalized);
+    const isConfirmedHybrid = /^qwen3(?:\.\d+)?-(?:flash|plus|max|\d+(?:\.\d+)?b)(?:-|$)/u.test(normalized);
+    return !isThinkingOnly && !isInstructOnly && isConfirmedHybrid;
 }
 
 function computeModelThinkingCapability(

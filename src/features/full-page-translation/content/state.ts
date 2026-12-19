@@ -1,7 +1,7 @@
 /**
  * @file src/features/full-page-translation/content/state.ts
  * 文件职责：维护每个被翻译 DOM 节点的可恢复状态、请求代次、译文工件和共享布局覆盖所有权，确保重复翻译、宿主变更和移除节点都能安全收敛。
- * 主要内容：来源结构与保护复验沿用当前范围的精确禁译覆盖，包含 WeakMap 状态索引、begin/complete/error/discard 状态机、spinner/译文/retry/仅译文槽节点登记、无主槽原文解包、兼容字体标记与链接提示的译文复验及有界重挂、离线模板仅省略外层属性自比较并保留内容与复制工件复验、双语重放对象的纯组装与扩展源语言边界、已提交译文的前后位置及骨架重放换行快照、保留请求代次的显示工件切换、含固定高度 line-clamp 的共享样式租约、同批布局与来源保护读数复用及写入失效（释放最后一个旧祖先租约也立即失效）、窗口及外观变化后的手册缩进和栏宽复核并同步可信模板、祖先观察器引用计数、文本槽回写、按钮型 input 标签属性的原值记录与回滚、逐父节点单次读取子列表的移除子树所有者枚举、按真实状态变更发布增量阶段通知、清除通知携带旧来源以协调延迟区域任务，以及沿用当前 owner 快照并保护各滚动面的全量恢复。
+ * 主要内容：来源结构与保护复验沿用当前范围的精确禁译覆盖，包含 WeakMap 状态索引、begin/complete/error/discard 状态机、spinner/译文/retry/仅译文槽节点登记、无主槽原文解包、兼容字体标记与链接提示的译文复验及有界重挂、离线模板仅省略外层属性自比较并保留内容与复制工件复验、双语重放对象的纯组装与扩展源语言边界、已提交译文的前后位置及骨架重放换行快照、保留请求代次的显示工件切换、含固定高度 line-clamp 的共享样式租约、同批布局与来源保护读数复用及写入失效（释放最后一个旧祖先租约也立即失效）、窗口及外观变化后的手册缩进和栏宽复核并同步可信模板、祖先观察器引用计数、文本槽回写、按钮型 input 标签属性与 option 显示 label 的原值记录、隐式提交值固化撤销与回滚、逐父节点单次读取子列表的移除子树所有者枚举、按真实状态变更发布增量阶段通知、清除通知携带旧来源以协调延迟区域任务，以及沿用当前 owner 快照并保护各滚动面的全量恢复。
  * 模块边界：该模块不发现候选、不请求翻译也不生成译文 HTML；来源指纹、合成段归档及漂移比对使用惰性文档副本，实际重挂仍保持真实页面节点；自动应用外壳许可随状态保存并在提交、修复和独立观察时向核心复验；runtime 负责会话编排，renderer 负责内容创建，本文件仅拥有 DOM 状态与可逆样式资源，重挂时撤下旧译文尺寸隔离并同步可信模板，避免跨 session 误删新结果。
  * 可信比较：忽略句子高亮写入公式的展示标记。
  */
@@ -9,9 +9,15 @@ import {
     createSynchronousDomReadCache,
     getTranslatableControlValueAttribute,
     isTranslationTooltip,
+    readControlValueSource,
     setActiveDomReadCache,
     withSynchronousDomReadCache,
 } from "@/src/core/translation/dom";
+import {
+    IMPLICIT_OPTION_VALUE_ATTR,
+    preserveImplicitOptionValue,
+    restoreImplicitOptionValue,
+} from "@/src/core/translation/formSafety";
 import {getSiteAdapterAttributeFilter} from '@/src/core/site-adaptation/compiler';
 import {cloneTranslationElementInert} from '@/src/core/translation/inertClone';
 import {getInlineCodeClass, inlineCodeNodesAreAllowed} from '@/src/core/translation/inlineCodeProtocol';
@@ -236,8 +242,16 @@ export interface TranslationState {
      * 按钮型 input 的标签存放在 value 属性而非 Text 节点里，译文只能整体改写属性。
      * 记录属性名、原值和插件写入的译文，使恢复原文只回滚插件自己的写入，
      * 宿主页在此期间改写过同一属性时保持宿主权威。
+     * originalAbsent：option 无显式 label 时恢复要移除属性而不是留下空 label；
+     * implicitOptionValue：无显式 value 的 option 已固化隐式提交值，终止请求时必须无损撤销。
      */
-    controlValue?: {attribute: string; original: string; translated?: string};
+    controlValue?: {
+        attribute: string;
+        original: string;
+        translated?: string;
+        originalAbsent?: true;
+        implicitOptionValue?: true;
+    };
     /** 实时文本槽渲染器写入的精确值。 */
     translatedTextValues?: WeakMap<Text, string>;
     /** 单译文或控件渲染执行时可见且可翻译的 Text 节点。 */
@@ -742,10 +756,20 @@ export function beginTranslation(
         originalClassAttribute: node.getAttribute("class"),
         originalTextValues,
         controlValue: controlValueAttribute
-            ? {attribute: controlValueAttribute, original: node.getAttribute(controlValueAttribute) ?? ""}
+            ? {
+                attribute: controlValueAttribute,
+                original: readControlValueSource(node, controlValueAttribute),
+                ...(node.hasAttribute(controlValueAttribute) ? {} : {originalAbsent: true as const}),
+            }
             : undefined,
         controller: new AbortController(),
     };
+    // 无显式 value 的 option 在显示文案被翻译前固化隐式提交值；译文只写 label，
+    // 此处固化同时覆盖宿主脚本在翻译期间改写 option 文本的场景。
+    if (controlValueAttribute === 'label') {
+        preserveImplicitOptionValue(node);
+        if (node.getAttribute(IMPLICIT_OPTION_VALUE_ATTR) === 'true') state.controlValue!.implicitOptionValue = true;
+    }
 
     const tooltips = collectTranslationTooltips(node);
     if (tooltips.length > 0) {
@@ -2322,9 +2346,12 @@ function teardownAttempt(
         const controlValue = state.controlValue;
         if (controlValue?.translated !== undefined &&
             node.getAttribute(controlValue.attribute) === controlValue.translated) {
-            node.setAttribute(controlValue.attribute, controlValue.original);
+            if (controlValue.originalAbsent) node.removeAttribute(controlValue.attribute);
+            else node.setAttribute(controlValue.attribute, controlValue.original);
         }
     }
+    // 放弃、失败与恢复都必须撤销自己固化的 option 提交值，页面回到翻译前的原始 DOM。
+    if (state.controlValue?.implicitOptionValue) restoreImplicitOptionValue(node);
 
     detachTooltipPassthrough(node);
     if (state.originalTooltipTranslationAttribute !== undefined &&

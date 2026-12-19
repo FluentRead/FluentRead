@@ -493,4 +493,60 @@ describe('模型 Thinking 协议映射', () => {
         expect(applyPref(services.openrouter, 'deepseek/deepseek-v4.1-flash', 'high'))
             .toEqual({effect: 'effort', payload: {model: 'deepseek/deepseek-v4.1-flash', reasoning: {effort: 'high'}}});
     });
+
+    it('覆盖已验证的 Claude 3.7/4、GLM-4.6、Qwen3 开源混合、Doubao Seed 1.6-2.0 与 OpenRouter Gemini 2.5 / GPT-5.1 默认关思考，且不污染通用代理', () => {
+        const applyOff = (
+            protocol: Parameters<typeof applyModelThinkingPreference>[1]['protocol'],
+            service: string,
+            model: string,
+        ) => applyModelThinkingPreference({model}, {protocol, service, model, preference: false});
+
+        // Claude 3.7 Sonnet / 4.0 / 4.1 预算思考默认关闭，Haiku 4.0 仍不支持。
+        for (const model of ['claude-3-7-sonnet', 'claude-3-7-sonnet-20250219', 'claude-sonnet-4-0', 'claude-opus-4-1', 'claude-sonnet-4-20250514']) {
+            expect(applyOff('claude-messages', services.claude, model))
+                .toEqual({effect: 'toggle', payload: {model, thinking: {type: 'disabled'}}});
+        }
+        expect(applyOff('claude-messages', services.claude, 'claude-haiku-4-0'))
+            .toEqual({effect: 'unsupported', payload: {model: 'claude-haiku-4-0'}});
+
+        // Zhipu GLM-4.6 系列默认关闭思考。
+        expect(applyOff('openai-chat', services.zhipu, 'glm-4.6'))
+            .toEqual({effect: 'toggle', payload: {model: 'glm-4.6', thinking: {type: 'disabled'}}});
+        expect(applyOff('openai-chat', services.zhipu, 'glm-4.6-flash'))
+            .toEqual({effect: 'toggle', payload: {model: 'glm-4.6-flash', thinking: {type: 'disabled'}}});
+
+        // Tongyi / DashScope Qwen3 开源混合模型默认关闭思考，排除 instruct-only 与 thinking-only。
+        for (const model of ['qwen3-8b', 'qwen3-32b', 'qwen3-30b-a3b', 'qwen3-235b-a22b', 'qwen3-0.6b']) {
+            expect(applyOff('tongyi-chat', services.tongyi, model))
+                .toEqual({effect: 'toggle', payload: {model, enable_thinking: false}});
+        }
+        expect(applyOff('tongyi-chat', services.tongyi, 'qwen3-30b-a3b-instruct-2507'))
+            .toEqual({effect: 'unsupported', payload: {model: 'qwen3-30b-a3b-instruct-2507'}});
+        expect(applyOff('tongyi-chat', services.tongyi, 'qwen3-235b-a22b-thinking-2507'))
+            .toEqual({effect: 'unsupported', payload: {model: 'qwen3-235b-a22b-thinking-2507'}});
+
+        // Doubao Seed 1.6 / 1.8 / 2.0 混合模型默认关闭思考，未知型号保持不动。
+        for (const model of ['doubao-seed-1-6', 'doubao-seed-1-6-flash-250828', 'doubao-seed-1-8-251228', 'doubao-seed-2-0-lite']) {
+            expect(applyOff('openai-chat', services.doubao, model))
+                .toEqual({effect: 'toggle', payload: {model, thinking: {type: 'disabled'}}});
+        }
+        expect(applyOff('openai-chat', services.doubao, 'doubao-seed-unknown'))
+            .toEqual({effect: 'unsupported', payload: {model: 'doubao-seed-unknown'}});
+
+        // OpenRouter Gemini 2.5 Flash / Pro 与 GPT-5.1 默认关闭或降至最低档。
+        expect(applyOff('openai-chat', services.openrouter, 'google/gemini-2.5-flash'))
+            .toEqual({effect: 'toggle', payload: {model: 'google/gemini-2.5-flash', reasoning: {effort: 'none'}}});
+        expect(applyOff('openai-chat', services.openrouter, 'google/gemini-2.5-flash-lite'))
+            .toEqual({effect: 'toggle', payload: {model: 'google/gemini-2.5-flash-lite', reasoning: {effort: 'none'}}});
+        expect(applyOff('openai-chat', services.openrouter, 'google/gemini-2.5-pro'))
+            .toEqual({effect: 'minimum', payload: {model: 'google/gemini-2.5-pro', reasoning: {effort: 'low'}}});
+        expect(applyOff('openai-chat', services.openrouter, 'openai/gpt-5.1'))
+            .toEqual({effect: 'toggle', payload: {model: 'openai/gpt-5.1', reasoning: {effort: 'none'}}});
+
+        // 通用 OpenAI 兼容代理在默认 false 下绝不注入未知思考字段，避免触发 HTTP 400。
+        for (const service of [services.custom, 'custom:proxy-1', services.newapi, services.ollama]) {
+            expect(applyOff('openai-chat', service, 'gemini-2.5-flash'))
+                .toEqual({effect: 'unsupported', payload: {model: 'gemini-2.5-flash'}});
+        }
+    });
 });

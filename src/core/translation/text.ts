@@ -11,6 +11,7 @@ import {
     getActiveDomReadCache,
     getCachedComputedStyle,
     getTranslatableControlValueAttribute,
+    readControlValueSource,
     isTextInNestedTranslationTooltip,
     getComposedParent,
     getElementTagName,
@@ -327,7 +328,7 @@ function collectReadableText(
         const controlValueAttribute = getTranslatableControlValueAttribute(element);
         if (controlValueAttribute) {
             // 属性判定已确认该标签存在且非空白，这里只做与文本节点一致的空白归一。
-            const value = normalizeTranslationText(element.getAttribute(controlValueAttribute)!);
+            const value = normalizeTranslationText(readControlValueSource(element, controlValueAttribute));
             if (languageContext) parts.push('\n', value, '\n');
             else parts.push(value);
             continue;

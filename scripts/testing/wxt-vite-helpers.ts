@@ -1167,6 +1167,9 @@ const SHARED_TRANSLATION_DOM_CHUNK_PATTERN = buildChunkModulePattern([
     'src/core/translation/inertClone.ts',
     'src/core/translation/liveData.ts',
     'src/core/translation/internal.ts',
+    // formSafety 依赖 dom.ts（translation-dom 块）；留在 cs-shared-core 会形成 shared-core ↔ translation-dom 的块级循环导入，
+    // 内容运行时动态加载时模块顶层读取到未初始化的导出。
+    'src/core/translation/formSafety.ts',
     'src/features/selection-translation/core.ts',
     'src/features/selection-translation/core/public.ts',
 ]);

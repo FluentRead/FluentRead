@@ -48,8 +48,8 @@ export function formatPageTranslationHotkey(
     let displayName = parseHotkey(shortcut).displayName;
     if (/Mac|iPod|iPhone|iPad/u.test(platform)) {
         displayName = displayName
-            .replace(/Control(?=\+)/gu, '⌃')
-            .replace(/Option(?=\+)/gu, '⌥')
+            .replace(/(?:Control|Ctrl)(?=\+)/gu, '⌃')
+            .replace(/(?:Option|Alt)(?=\+)/gu, '⌥')
             .replace(/Shift(?=\+)/gu, '⇧')
             .replace(/Cmd(?=\+)/gu, '⌘');
     }

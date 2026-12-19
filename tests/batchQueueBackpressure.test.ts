@@ -79,6 +79,21 @@ describe('requestScheduler.getNextDispatchEtaMs', () => {
         await Promise.all(jobs);
     });
 
+    it('跳过已滑出 1 秒窗口但仍在 60 秒保留期内的启动记录', async () => {
+        const config: TranslationRequestSchedulerConfig = {
+            maxConcurrentTranslations: 10,
+            translationRequestsPerSecond: 1,
+            translationRequestsPerMinute: 10,
+        };
+        const scheduler = createTranslationRequestScheduler(() => config);
+        await scheduler.schedule(async () => 'ok', {identity: {service: 'openai'}});
+        await flushMicrotasks();
+
+        // 1.5 秒后该启动点已滑出 1 秒窗口但仍被 60 秒窗口保留，应跳过并返回 0。
+        vi.setSystemTime(11_500);
+        expect(scheduler.getNextDispatchEtaMs({service: 'openai'})).toBe(0);
+    });
+
     it('按滑动窗口计算每秒限速等待，并计入同 bucket 排队积压（忽略取消槽位、非计速与其他 bucket 的等待项）', async () => {
         const config: TranslationRequestSchedulerConfig = {
             maxConcurrentTranslations: 10,

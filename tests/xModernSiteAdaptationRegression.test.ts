@@ -545,7 +545,7 @@ describe('X modern public DOM functional regression', () => {
         expect(bodyCandidates).toHaveLength(1);
         expect(bodyCandidates[0]).toMatchObject({
             element: quoteBody,
-            kind: scope === 'content' ? 'content' : 'control',
+            kind: 'content',
         });
         expect(bodyCandidates[0]!.nodes).toBeUndefined();
         expect(core.shouldOmitFromTranslation(showMore)).toBe(true);

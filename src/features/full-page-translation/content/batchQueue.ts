@@ -502,10 +502,7 @@ function partitionByBackpressure(
             release.push(...group);
             continue;
         }
-        let oldest = group[0]!.enqueuedAt;
-        for (let i = 1; i < group.length; i += 1) {
-            if (group[i]!.enqueuedAt < oldest) oldest = group[i]!.enqueuedAt;
-        }
+        const oldest = group.reduce((min, task) => Math.min(min, task.enqueuedAt), group[0]!.enqueuedAt);
         const decision = resolveBackpressureHold({
             etaMs,
             ageMs: now - oldest,

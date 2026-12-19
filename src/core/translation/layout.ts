@@ -397,13 +397,17 @@ function isCompactUIRegionControl(
     return isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions);
 }
 
+function isRawAllScopeControl(element: Element): boolean {
+    return allScopeControlTags.has(getElementTagName(element)) ||
+        allScopeControlRoles.has(element.getAttribute('role')?.trim().toLowerCase() ?? '');
+}
+
 function isAllScopeControl(
     element: Element,
     protectionOptions?: TranslationTextProtectionOptions,
 ): boolean {
     if (isProseWrappingControl(element, protectionOptions)) return false;
-    return allScopeControlTags.has(getElementTagName(element)) ||
-        allScopeControlRoles.has(element.getAttribute('role')?.trim().toLowerCase() ?? '');
+    return isRawAllScopeControl(element);
 }
 
 /**
@@ -505,7 +509,7 @@ function hasAllScopeSemanticOwner(
     const result = hasComposedAncestor(
         element,
         (ancestor) =>
-            isAllScopeControl(ancestor) ||
+            isRawAllScopeControl(ancestor) ||
             getAllScopeCandidateKind(ancestor) === 'content' ||
             collectDoubleBrParagraphBarriers(ancestor, shouldStayOriginal, protectionCache, protectionOptions) !== null,
         isUIBoundary,

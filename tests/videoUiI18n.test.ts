@@ -9,6 +9,7 @@ vi.mock('@/src/platform/storage/configStorageRuntime', () => ({configStorage: {
 
 import {
   createVideoPlayerMenu,
+  formatVideoAiModelDownloadError,
   handleVideoMenuDisclosure,
   closeVideoMenuDisclosure,
   handleVideoMenuNavigation,
@@ -32,6 +33,14 @@ import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 import {refreshVideoUiAccessibility, refreshVideoUiText, translateVideoUi, clearRenderedVideoTranslation, deactivateNormalizedVideoCaption, readVideoPlaybackTimeMs} from '@/src/features/video-subtitle/content/ui';
 import {buildVideoSubtitleStyleText} from '@/src/features/video-subtitle/content/videoSubtitleStyles';
 import {VIDEO_LOCAL_TRANSCRIPTION_MODELS} from '@/src/features/video-subtitle/transcription';
+import {
+  LOCAL_VIDEO_MODEL_BUSY_ERROR,
+  LOCAL_VIDEO_MODEL_CANCELLED_ERROR,
+  LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR,
+  LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR,
+  LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR,
+  LOCAL_VIDEO_MODEL_TIMEOUT_ERROR,
+} from '@/src/features/video-subtitle/content/localModelReadiness';
 import {confirmVideoSubtitleExport} from '@/src/features/video-subtitle/content/exportPrompt';
 
 // 扩展运行时按需加载界面语言；本文件验证全部语言的文案契约，因此一次注册全部资源包。
@@ -1477,7 +1486,7 @@ describe('video player menu composition', () => {
     expect(button.querySelector('[data-state]')?.textContent).toBe('');
   });
 
-  it('shows real model download progress as a determinate bar with the percentage and full sizes in the tooltip', () => {
+  it('shows real model download progress as a determinate bar with aria-description and avoids native title tooltips during downloads', () => {
     const {document} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);
     const menu = createVideoPlayerMenu('zh-CN', true);
@@ -1489,21 +1498,46 @@ describe('video player menu composition', () => {
     expect(button.style.getPropertyValue('--fluent-read-video-ai-progress')).toBe('41%');
     expect(button.style.getPropertyValue('--fluent-read-video-ai-progress-scale')).toBe('0.41');
     expect(button.querySelector('[data-state]')?.textContent).toBe('41%');
-    expect(button.title).toBe('41% · 41 MB / 100 MB');
+    expect(button.hasAttribute('title')).toBe(false);
+    expect(button.getAttribute('aria-description')).toBe('41% · 41 MB / 100 MB');
     expect(button.disabled).toBe(true);
 
-    // 来源没有给出总量：保持循环动画，只写真实已下载体积。
+    // 来源没有给出总量：保持循环动画，只写真实已下载体积，仍不挂原生 title。
     renderVideoAiMenu(menu, state({downloading: true, downloadProgress: {loaded: 2_500_000, total: 0}}), 'zh-CN');
     expect(button.dataset.downloading).toBe('true');
     expect(button.dataset.progress).toBe('indeterminate');
     expect(button.querySelector('[data-state]')?.textContent).toBe('2.5 MB');
-    expect(button.title).toBe('2.5 MB');
+    expect(button.hasAttribute('title')).toBe(false);
+    expect(button.getAttribute('aria-description')).toBe('2.5 MB');
 
-    // 下载结束后残留的进度不再显示。
+    // 下载结束后清除进度描述，仅保留完整错误提示供悬停阅读。
     renderVideoAiMenu(menu, state({downloadProgress: {loaded: 1, total: 2}, error: '下载失败'}), 'zh-CN');
     expect(button.dataset.downloading).toBe('false');
     expect(button.dataset.progress).toBe('none');
+    expect(button.hasAttribute('aria-description')).toBe(false);
     expect(button.title).toBe('下载失败');
+
+    // 恢复空闲态后移除空的 title 属性，不残留旧悬停提示。
+    renderVideoAiMenu(menu, state(), 'zh-CN');
+    expect(button.hasAttribute('title')).toBe(false);
+    expect(button.hasAttribute('aria-description')).toBe(false);
+  });
+
+  it('formats model download errors without duplicating the failure prefix for self-contained messages', () => {
+    expect(formatVideoAiModelDownloadError(LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR, 'zh-CN')).toBe('模型下载失败，请检查网络后重试');
+    expect(formatVideoAiModelDownloadError(LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR, 'en-US')).toBe('Model download failed. Check your connection and try again.');
+    expect(formatVideoAiModelDownloadError(LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR, 'zh-CN')).toBe(LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR);
+    expect(formatVideoAiModelDownloadError(LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR, 'en-US')).toBe(
+      'The shared model folder needs permission again. Re-select the same folder in Local AI subtitles settings.',
+    );
+    expect(formatVideoAiModelDownloadError(LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR, 'zh-CN')).toBe(LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR);
+    expect(formatVideoAiModelDownloadError(LOCAL_VIDEO_MODEL_TIMEOUT_ERROR, 'zh-CN')).toBe(LOCAL_VIDEO_MODEL_TIMEOUT_ERROR);
+    expect(formatVideoAiModelDownloadError(LOCAL_VIDEO_MODEL_CANCELLED_ERROR, 'zh-CN')).toBe(LOCAL_VIDEO_MODEL_CANCELLED_ERROR);
+    expect(formatVideoAiModelDownloadError(LOCAL_VIDEO_MODEL_BUSY_ERROR, 'zh-CN')).toBe(LOCAL_VIDEO_MODEL_BUSY_ERROR);
+    expect(formatVideoAiModelDownloadError('HTTP 503', 'zh-CN')).toBe('模型下载失败：HTTP 503');
+    expect(formatVideoAiModelDownloadError('HTTP 503', 'en-US')).toBe('Model download failed: HTTP 503');
+    expect(formatVideoAiModelDownloadError('模型下载失败：磁盘写入异常', 'zh-CN')).toBe('模型下载失败：磁盘写入异常');
+    expect(formatVideoAiModelDownloadError('Model download failed: timeout', 'en-US')).toBe('Model download failed: timeout');
   });
 
   it('returns safely when the optional AI action is absent', () => {

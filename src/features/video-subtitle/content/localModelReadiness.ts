@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/localModelReadiness.ts
  * 文件职责：读取本地视频模型缓存状态，并请求后台下载用户确认的模型。
- * 主要内容：规范化模型标识与已下载列表、校验后台响应结构，区分“未下载”与“状态读取失败”，下载失败统一提示检查网络并重试，不把来源或连接诊断展示到播放器菜单。
+ * 主要内容：规范化模型标识与已下载列表、校验后台响应结构，区分“未下载”与“状态读取失败”，透传共享目录重新授权/存储不足/超时/取消等可操作提示，其余下载失败统一提示检查网络并重试，不把来源或连接诊断展示到播放器菜单。
  * 模块边界：只调用注入的消息端口，不读取 DOM、storage 或播放器状态。
  */
 import {
@@ -21,6 +21,11 @@ export type LocalVideoModelDownloadSender = (message: {
 
 export const LOCAL_VIDEO_MODEL_STATUS_ERROR = '无法读取模型状态，请重试';
 export const LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR = '模型下载失败，请检查网络后重试';
+export const LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR = '共享模型目录需要重新授权，请在本地 AI 字幕设置中重新选择同一文件夹';
+export const LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR = '模型存储空间不足，请清理缓存后重试';
+export const LOCAL_VIDEO_MODEL_TIMEOUT_ERROR = '模型下载超时，请检查网络后重试';
+export const LOCAL_VIDEO_MODEL_CANCELLED_ERROR = '模型下载已取消';
+export const LOCAL_VIDEO_MODEL_BUSY_ERROR = '正在清除模型，请稍后重试';
 export const LOCAL_VIDEO_MODEL_STATUS_TIMEOUT_MS = 12_000;
 export const LOCAL_VIDEO_MODEL_DOWNLOAD_TIMEOUT_MS = 645_000;
 
@@ -76,6 +81,16 @@ export async function requestDownloadedLocalVideoModels(
   return normalizeVideoLocalTranscriptionModels(response.models);
 }
 
+function normalizeLocalVideoModelDownloadError(raw: unknown): string {
+  if (typeof raw !== 'string') return LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR;
+  if (raw.includes('共享模型目录需要重新授权')) return LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR;
+  if (/模型存储空间不足|QuotaExceeded/iu.test(raw)) return LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR;
+  if (/模型下载超过总等待时限/u.test(raw)) return LOCAL_VIDEO_MODEL_TIMEOUT_ERROR;
+  if (/模型下载已取消/u.test(raw)) return LOCAL_VIDEO_MODEL_CANCELLED_ERROR;
+  if (/正在清除模型/u.test(raw)) return LOCAL_VIDEO_MODEL_BUSY_ERROR;
+  return LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR;
+}
+
 /** 只下载并登记模型文件，不创建识别会话；成功时返回后台记录的已下载列表。 */
 export async function requestLocalVideoModelDownload(
   model: unknown,
@@ -94,7 +109,7 @@ export async function requestLocalVideoModelDownload(
     throw new Error(LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR);
   }
   if (!isRecord(response) || response.success !== true) {
-    throw new Error(LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR);
+    throw new Error(normalizeLocalVideoModelDownloadError(isRecord(response) ? response.error : undefined));
   }
   const models = isValidModelList(response.models) ? normalizeVideoLocalTranscriptionModels(response.models) : [];
   return models.includes(normalizedModel) ? models : [...models, normalizedModel];

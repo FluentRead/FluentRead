@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createVideoAiModelCache, cacheVideoAiQ4ModelFiles, getVideoAiModelFileUrl, moveVideoAiModelToSharedDirectory, readCachedVideoAiModelState, removeVideoAiModelFiles} from '@/src/features/video-subtitle/offscreen/modelCache';
 import * as sharedDirectory from '@/src/features/video-subtitle/sharedModelDirectory';
-import {createSharedVideoAiModelCache} from '@/src/features/video-subtitle/sharedModelDirectory';
+import {createSharedVideoAiModelCache, SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR} from '@/src/features/video-subtitle/sharedModelDirectory';
 import {VIDEO_AI_Q4_MODEL_FILES} from '@/src/features/video-subtitle/modelFiles';
 import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
 
@@ -139,5 +139,43 @@ describe('shared model and browser-cache integration', () => {
         f.files.set(key, new TextEncoder().encode('corrupt model'));
         await cacheVideoAiQ4ModelFiles('tiny');
         expect(fetcher).toHaveBeenCalledOnce(); expect(local.cache.put).not.toHaveBeenCalled();
+    });
+    it.each(['prompt', 'denied', 'unavailable'] as const)('fails fast before any network request when shared directory write permission is %s', async writeState => {
+        const f = sharedDirectoryFixture(); f.setStored(f.handle);
+        const local = localFixture(); local.files.clear();
+        f.permissions('prompt', writeState);
+        const fetcher = vi.fn(async () => new Response('network model'));
+        vi.stubGlobal('fetch', fetcher);
+        await expect(cacheVideoAiQ4ModelFiles('small')).rejects.toThrow(SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR);
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(local.cache.put).not.toHaveBeenCalled();
+    });
+    it.each(['NotAllowedError', 'InvalidStateError', 'SecurityError', 'NotFoundError'] as const)('aborts mirror retries and surfaces re-auth error when stale handle throws %s during write', async errorName => {
+        const f = sharedDirectoryFixture(); f.setStored(f.handle);
+        const local = localFixture(); local.files.clear();
+        f.permissions('granted', 'granted');
+        let fetchCount = 0;
+        const fetcher = vi.fn(async () => {
+            fetchCount += 1;
+            if (fetchCount === 1) {
+                f.failFiles(new DOMException('stale handle', errorName));
+                return new Response('network model');
+            }
+            throw new Error('subsequent mirror blocked');
+        });
+        vi.stubGlobal('fetch', fetcher);
+        await expect(cacheVideoAiQ4ModelFiles('small')).rejects.toThrow(SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR);
+        expect(fetcher).toHaveBeenCalledOnce();
+        expect(local.cache.put).not.toHaveBeenCalled();
+    });
+    it.each(['NotAllowedError', 'InvalidStateError', 'SecurityError'] as const)('falls back to local cache for reads while surfacing re-auth error for downloads on stale handle %s', async errorName => {
+        const f = sharedDirectoryFixture(); f.setStored(f.handle);
+        localFixture();
+        f.permissions('granted', 'granted');
+        f.failFiles(new DOMException('revoked handle', errorName));
+        const resolved = await createVideoAiModelCache();
+        const url = getVideoAiModelFileUrl('tiny', 'config.json');
+        expect(await (await resolved.cache.match(url))!.text()).toBe('original:config.json');
+        await expect(cacheVideoAiQ4ModelFiles('tiny')).rejects.toThrow(SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR);
     });
 });

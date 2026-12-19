@@ -93,7 +93,7 @@ import {
 import { encodeVideoAiPcm16Base64, VIDEO_AI_SAMPLE_RATE } from './video-ai/audioWindow';
 import type { VideoAiStabilizedCue } from './video-ai/streamingTranscript';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
-import {setVideoMenuDownloadStatus, syncVideoPlayerMenuLayout} from './playerMenu';
+import {formatVideoAiModelDownloadError, setVideoMenuDownloadStatus, syncVideoPlayerMenuLayout} from './playerMenu';
 import {createVideoRuntimeMenuControls, type VideoRuntimeMenuControls} from './runtimeMenuControls';
 import {createVideoAiModelSetup} from './video-ai/modelSetup';
 import {VideoAiSubtitleSession} from './video-ai/subtitleSession';
@@ -1004,7 +1004,7 @@ function mountVideoSubtitleRuntime(): () => void {
       startFullAiSubtitleGeneration();
     },
     setError: (message) => { aiCaptureError = message; },
-    formatDownloadError: message => videoUi('video.aiModelDownloadFailed', {error: localizeVideoUiText(message, getVideoUiLanguage(config.uiLanguage))}),
+    formatDownloadError: message => formatVideoAiModelDownloadError(message, getVideoUiLanguage(config.uiLanguage)),
     watchDownload: (model, listener) => import.meta.env.BROWSER === 'userscript' ? () => undefined : watchContentDownloadProgress(videoModelDownloadId(model), listener),
     onChange: () => { if (!destroyed) updatePlayerUiState(); },
   });

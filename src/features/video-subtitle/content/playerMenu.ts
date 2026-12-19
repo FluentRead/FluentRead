@@ -14,6 +14,14 @@ import {
 } from './ui';
 import type {VideoAiFullCapturePhase, VideoAiFullCaptureProgress} from './video-ai/fullCapture';
 import type {VideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
+import {
+    LOCAL_VIDEO_MODEL_BUSY_ERROR,
+    LOCAL_VIDEO_MODEL_CANCELLED_ERROR,
+    LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR,
+    LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR,
+    LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR,
+    LOCAL_VIDEO_MODEL_TIMEOUT_ERROR,
+} from './localModelReadiness';
 import {downloadProgressPercent, formatDownloadBytes, formatDownloadProgress, type DownloadProgress} from '@/src/core/download/progress';
 
 /** 菜单里的“关闭”与三种显示方式同属一个选择：用户只需回答“现在看哪种字幕”。 */
@@ -859,6 +867,30 @@ export function renderVideoSubtitleTiming(menu: HTMLElement, offsetMs: number, a
     setAccessibleName(reset, localizeVideoUiText('重置字幕时间', language));
 }
 
+const SELF_CONTAINED_MODEL_DOWNLOAD_ERRORS = new Set<string>([
+    LOCAL_VIDEO_MODEL_DOWNLOAD_ERROR,
+    LOCAL_VIDEO_MODEL_SHARED_DIRECTORY_PERMISSION_ERROR,
+    LOCAL_VIDEO_MODEL_STORAGE_QUOTA_ERROR,
+    LOCAL_VIDEO_MODEL_TIMEOUT_ERROR,
+    LOCAL_VIDEO_MODEL_CANCELLED_ERROR,
+    LOCAL_VIDEO_MODEL_BUSY_ERROR,
+]);
+
+/**
+ * 格式化本地 AI 模型下载失败文案：
+ * 已是完整可展示的下载/授权/空间/超时/取消/忙碌提示，或本地化后已自带失败前缀时不再重复拼接
+ * `video.aiModelDownloadFailed`（避免出现“模型下载失败：模型下载失败，请检查网络后重试”或把完整引导挤出两行）。
+ */
+export function formatVideoAiModelDownloadError(message: string, language: UiLanguage): string {
+    const trimmed = message.trim();
+    const localized = localizeVideoUiText(trimmed, language);
+    const prefix = translateVideoUi('video.aiModelDownloadFailed', language, {error: ''}).replace(/[:：\s]+$/u, '');
+    if (!localized) return prefix;
+    if (SELF_CONTAINED_MODEL_DOWNLOAD_ERRORS.has(trimmed)) return localized;
+    if (prefix && localized.toLowerCase().startsWith(prefix.toLowerCase())) return localized;
+    return translateVideoUi('video.aiModelDownloadFailed', language, {error: localized});
+}
+
 export interface VideoAiMenuState {
     available: boolean;
     checking: boolean;
@@ -904,12 +936,14 @@ export function renderVideoAiMenu(menu: HTMLElement, state: VideoAiMenuState, la
         else detail = translateVideoUi('video.aiPreparing', language);
     }
     if (state.error && !downloading && !state.checking) detail = localizeVideoUiText(state.error, language);
-    let title = state.error && !downloading ? localizeVideoUiText(state.error, language) : detail;
+    const title = state.error && !downloading ? localizeVideoUiText(state.error, language) : (downloading ? '' : detail);
+    let downloadDescription = '';
     if (downloading && state.downloadProgress) {
-        // 菜单宽度有限：按钮上只写百分比（总量未知时写已下载体积），完整字节数放在悬停提示里。
+        // 菜单宽度有限：按钮上只写百分比（总量未知时写已下载体积），完整字节数写入无障碍描述；
+        // 不使用原生 title 悬停提示，避免禁用按钮上的动态下载进度在 macOS Chrome 弹出遮挡并滞留到失败后。
         percent = downloadProgressPercent(state.downloadProgress);
         detail = percent === undefined ? formatDownloadBytes(state.downloadProgress.loaded) : `${percent}%`;
-        title = formatDownloadProgress(state.downloadProgress);
+        downloadDescription = formatDownloadProgress(state.downloadProgress);
     }
     const nextDisabled = !state.available || state.checking || downloading;
     if (button.disabled !== nextDisabled) button.disabled = !state.available || state.checking || downloading;
@@ -931,7 +965,16 @@ export function renderVideoAiMenu(menu: HTMLElement, state: VideoAiMenuState, la
     if (labelElement.textContent !== label) labelElement.textContent = label;
     const stateElement = button.querySelector<HTMLElement>('[data-state]')!;
     if (stateElement.textContent !== detail) stateElement.textContent = detail;
-    if (button.title !== title) button.title = title;
+    if (title) {
+        if (button.title !== title) button.title = title;
+    } else if (button.hasAttribute('title')) {
+        button.removeAttribute('title');
+    }
+    if (downloadDescription) {
+        setAttrIfChanged(button, 'aria-description', downloadDescription);
+    } else if (button.hasAttribute('aria-description')) {
+        button.removeAttribute('aria-description');
+    }
 }
 
 const downloadStatusTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();

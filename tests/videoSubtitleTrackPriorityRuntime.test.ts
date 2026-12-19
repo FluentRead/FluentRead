@@ -1054,7 +1054,10 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     const f = fixture();f.start();await settle();const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;menu.hidden = false;
     clickMenu(f, '[data-action="toggle-ai-subtitle"]');await settle();clickMenu(f, '[data-action="model-prompt-confirm"]');await settle();
     const button = menu.querySelector<HTMLButtonElement>('[data-action="toggle-ai-subtitle"]')!;
-    expect(button.disabled).toBe(false);expect(button.dataset.error).toBe('true');expect(button.title).toContain('模型下载失败，请检查网络后重试');
+    expect(button.disabled).toBe(false);expect(button.dataset.error).toBe('true');
+    expect(button.title).toBe('模型下载失败，请检查网络后重试');
+    expect(button.querySelector('[data-state]')?.textContent).toBe('模型下载失败，请检查网络后重试');
+    expect(button.hasAttribute('aria-description')).toBe(false);
     expect(ports.stopProgress).toHaveBeenCalledOnce();expect(ports.send.mock.calls.some(([message]) => message.type === 'fluentReadTranscribeLocalVideoAudio')).toBe(false);
     clickMenu(f, '[data-action="toggle-ai-subtitle"]');await settle();expect(menu.dataset.view).toBe('model-prompt');
   });

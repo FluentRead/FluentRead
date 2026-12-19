@@ -11,7 +11,8 @@ const frozenRevisionCache = new WeakMap<readonly GlossaryLibrary[], string>();
 type Primitive = string | number | boolean | undefined;
 const libraryTextFields = ['id', 'name', 'sourceLanguage', 'targetLanguage'] as const;
 const entryTextFields = ['id', 'source', 'target'] as const;
-const libraryTextLimits = {id: 80, name: GLOSSARY_LIMITS.nameLength * 2, sourceLanguage: 40, targetLanguage: 40};
+// 分块产物中本模块可能先于 model.ts 所在块求值；限额必须在调用时读取，不能在模块顶层展开 GLOSSARY_LIMITS。
+const libraryTextLimits = {id: 80, get name() { return GLOSSARY_LIMITS.nameLength * 2; }, sourceLanguage: 40, targetLanguage: 40};
 
 function plainArray(value: unknown, limit: number): value is unknown[] {
     return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype

@@ -435,7 +435,7 @@ export class TranslationCandidateCore {
             return {
                 candidate: {
                     element: target,
-                    kind: decision.candidateKind ?? (findTranslationControlOwner(target) ? 'control' : 'content'),
+                    kind: decision.candidateKind ?? (findTranslationControlOwner(target, evaluationContext.textProtectionOptions) ? 'control' : 'content'),
                     reason: decision.reason,
                     adapterId,
                     ...this.candidateResolutionMetadata(evaluationContext),
@@ -531,7 +531,7 @@ export class TranslationCandidateCore {
         const isDirectRunBarrier = (candidate: Element): boolean =>
             doubleBrBarriers?.has(candidate) === true ||
             candidateChildBarriers?.has(candidate) === true ||
-            isAtomicAdapterTarget(candidate) || isTranslationControlElement(candidate) ||
+            isAtomicAdapterTarget(candidate) || isTranslationControlElement(candidate, protectionOptions) ||
             (this.scope === 'all' && isTranslationTextElementProtected(
                 candidate, this.shouldStayOriginal, textProtectionCache, protectionOptions,
             ));
@@ -555,7 +555,7 @@ export class TranslationCandidateCore {
                 kind: doubleBrBarriers
                     ? (this.scope === 'all' && (isStructuralContainer(element) || hasStructuralAncestor(element)) ? 'control' : 'content')
                     : this.scope === 'all' ? getAllScopeCandidateKind(element)
-                        : findTranslationControlOwner(element) ? 'control' : 'content',
+                        : findTranslationControlOwner(element, protectionOptions) ? 'control' : 'content',
                 reason: 'generic-inline-run',
                 ...this.candidateResolutionMetadata(evaluationContext),
             });
@@ -751,7 +751,7 @@ export class TranslationCandidateCore {
                     element: current as HTMLElement,
                     kind: this.scope === 'all'
                         ? getAllScopeCandidateKind(getComposedParent(current) ?? current)
-                        : findTranslationControlOwner(current) ? 'control' : 'content',
+                        : findTranslationControlOwner(current, evaluationContext.textProtectionOptions) ? 'control' : 'content',
                     reason: 'owned-inline-run',
                     ...this.candidateResolutionMetadata(evaluationContext),
                 };

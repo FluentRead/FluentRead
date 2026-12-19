@@ -606,6 +606,8 @@ describe('wxt.config extracted helpers', () => {
         expect(chooseCs('/repo/node_modules/mathml-to-latex/dist/index.js')).toBe('cs-mathml');
         expect(chooseCs('/repo/src/core/site-adaptation/catalog/websites.json')).toBe('cs-site-adaptation');
         expect(chooseCs('/repo/src/core/translation/engine.ts')).toBe('cs-translation-dom');
+        // formSafety 依赖 dom.ts，必须与其同块，否则 cs-shared-core ↔ cs-translation-dom 形成块级循环，动态加载运行时会读到未初始化导出。
+        expect(chooseCs('/repo/src/core/translation/formSafety.ts')).toBe('cs-translation-dom');
         expect(chooseCs('/repo/node_modules/franc-min/data.js')).toBe('cs-lang-detect');
         expect(chooseCs('/repo/src/core/language/pagePrimaryLanguage.ts')).toBe('cs-lang-detect');
         expect(chooseCs('/repo/src/features/information-highlight/domain/frequencyData.ts')).toBe('cs-highlight');

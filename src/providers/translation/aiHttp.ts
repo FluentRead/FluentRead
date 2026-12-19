@@ -59,12 +59,14 @@ export function buildAiTemplateInput(
 }
 
 /** 构造紧凑批量翻译被模型 max_tokens/length 截断时的统一不可重试错误。 */
-export function createCompactBatchTruncatedError(statusCode: number): Error {
+export function createCompactBatchTruncatedError(statusCode: number, finishReason = 'length'): Error {
     return Object.assign(new Error('批量翻译返回格式异常'), {
         kind: 'response',
         retryable: false,
         code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID',
         statusCode,
+        outputLengthExceeded: true,
+        finishReason,
     });
 }
 

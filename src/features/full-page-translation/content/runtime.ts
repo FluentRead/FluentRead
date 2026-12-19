@@ -1586,8 +1586,8 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
             (siteDependencySet === null || siteDependencySet.has(mutation.attributeName));
         const controlAttributeMutation = mutation.type === 'attributes' &&
             (mutation.attributeName === 'value' || mutation.attributeName === 'placeholder' || mutation.attributeName === 'type' || mutation.attributeName === 'name');
-        // 默认新增观察的三个属性只影响 input；站点显式声明的依赖仍按其规则处理。
-        if (controlAttributeMutation && mutationElement?.localName !== 'input' && !siteAttributeMutation) continue;
+        // 默认新增观察的属性只影响 input/textarea；站点显式声明的依赖仍按其规则处理。
+        if (controlAttributeMutation && !['input', 'textarea'].includes(mutationElement?.localName ?? '') && !siteAttributeMutation) continue;
         if (!siteAttributeMutation && mutation.type === 'attributes' && (mutation.attributeName === 'aria-modal' ||
             (mutation.attributeName === 'open' && mutationElement?.localName === 'dialog'))) {
             enqueueFullPageRescan(session, mutation.target); continue;
@@ -1673,7 +1673,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
 
             // input 的资格影响真实表单值；失去资格不能等待滚动停止再恢复。
             // 保留宿主已改写的 value，并由既有 state 恢复逻辑取消在途结果。
-            if (mutationElement.localName === 'input' && controlAttributeMutation) {
+            if ((mutationElement.localName === 'input' || mutationElement.localName === 'textarea') && controlAttributeMutation) {
                 const target = asHTMLElement(mutationElement);
                 if (target && getTranslationState(target)?.controlValue) {
                     restoreStatefulTargetOutsideScope(session, target, reads);

@@ -48,7 +48,7 @@ import {translate} from '@/src/core/i18n';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import {mountWritingShortcut} from '@/src/features/writing-assistant/shortcutRuntime';
 export async function startContentApp(ctx: ContentScriptContext,
-    capabilities: BrowserCapabilities = browserCapabilities): Promise<void> {
+    capabilities: BrowserCapabilities = browserCapabilities, onMessageHandler?: (handler: ContentRuntimeMessageHandler) => void): Promise<void> {
     if (isRawXmlContentDocument(document) || ctx.isInvalid) return;
     const pageEventController = new AbortController();
     let cleanedUp = false;
@@ -133,7 +133,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         if (paperReadingRequested) { paperReadingRequested = false; startBilingual(); }
     };
     const disposePageFeatures = (): void => {
-        if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.reset(); disposePaperReading(); featureController?.abort(); featureController = null;
+        if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.reset(); hotkeys.triggerArbitrator?.reset(); disposePaperReading(); featureController?.abort(); featureController = null;
         optionalContentFeatures?.dispose(); optionalContentFeatures = null;
         restoreOriginalContent(); cancelAllTranslations();
         activePageFeatureRegistry?.unmountAll(); activePageFeatureRegistry = null;
@@ -163,7 +163,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         const resetHoverKeyboardGesture = mountHoverTranslationContentFeature({
             config, subscribeConfig: createHoverTranslationConfigSubscription(config, subscribeConfig, cancelPendingHoverTranslation),
             constants, document, window, navigator, isSiteDisabled: () => currentPageSiteDisabled,
-            getCenterPoint, handleTranslation, noteBilingualHostGesture, cancelPendingHoverTranslation,
+            getCenterPoint, handleTranslation: (...args) => { if (hotkeys.triggerArbitrator && !hotkeys.triggerArbitrator.tryClaim('hover', {document})) return; return handleTranslation(...args); }, noteBilingualHostGesture, cancelPendingHoverTranslation,
             ...hotkeys.selectionShortcutPorts,
         }, activationController.signal);
         const resetFullPageKeyboardGesture = hotkeys.installFloatingBallHotkey(activationController.signal);
@@ -171,11 +171,11 @@ export async function startContentApp(ctx: ContentScriptContext,
             installWholePageTranslateHotkey(activationController.signal, {
                 isSiteDisabled: () => currentPageSiteDisabled,
                 shouldReserveSelectionShortcut: hotkeys.selectionShortcutPorts.shouldReserveSelectionShortcut,
-                onTriggered: () => { resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); },
+                onTriggered: () => { hotkeys.triggerArbitrator?.noteFired('full-page'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); },
             });
         }
         mountConfiguredQuickTranslation(config, hotkeys, () => currentPageSiteDisabled, activationController.signal,
-            () => { resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle);
+            () => { hotkeys.triggerArbitrator?.noteFired('quick'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle);
         if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') mountWritingShortcut(activationController.signal, {isSiteDisabled: () => currentPageSiteDisabled, mount: () => mountLazyWritingAssistant(ctx), unmount: unmountLazyWritingAssistant, isMounted: isLazyWritingAssistantMounted});
         activePageFeatureRegistry = createContentFeatureRegistry([
             ...createLearningContentFeatures(ctx, config, capabilities),
@@ -244,7 +244,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         disposePageFeatures(); if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.dispose();
         unsubscribeContentConfig?.(); unsubscribeContentConfig = null;
     };
-    runtimeMessages.addListener(runtimeMessageListener);
+    runtimeMessages.addListener(runtimeMessageListener); onMessageHandler?.(runtimeMessageListener);
     syncSiteDisabledReport();
     unsubscribeContentConfig = subscribeConfig(createPageTranslationDisplayModeSync(config, (nextConfig) => {
         siteRules.update(nextConfig);

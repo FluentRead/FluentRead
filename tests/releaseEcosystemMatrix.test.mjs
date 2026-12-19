@@ -248,8 +248,15 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
 
 test('checkEcosystemMatrix supports --require-zotero-updates strict mode', async t => {
     const root = await createMatrixFixture(t);
-    await assert.rejects(checkEcosystemMatrix({root, requireZoteroUpdates: true}), /missing entry for current manifest version/u);
     const zoteroManifest = JSON.parse(await readFile(path.join(root, 'integrations/zotero/manifest.json'), 'utf8'));
+    await writeFile(path.join(root, 'integrations/zotero/updates.json'), JSON.stringify({
+        addons: {
+            [zoteroManifest.applications.zotero.id]: {
+                updates: [],
+            },
+        },
+    }, null, 2));
+    await assert.rejects(checkEcosystemMatrix({root, requireZoteroUpdates: true}), /missing entry for current manifest version/u);
     await writeFile(path.join(root, 'integrations/zotero/updates.json'), JSON.stringify({
         addons: {
             [zoteroManifest.applications.zotero.id]: {

@@ -46,6 +46,11 @@ export interface FullPageDiagnosticTrackerOptions {
     onOpenSettings?: () => void | Promise<void>;
 }
 
+export interface SyncSameLanguageContext {
+    hasUnsettledWork?: boolean;
+    hasModalScope?: boolean;
+}
+
 export interface FullPageDiagnosticTracker {
     markDiscovered(session: FullPageSession): void;
     recordFailure(session: FullPageSession, node: HTMLElement, failure: FullPageFailureDiagnostic): void;
@@ -56,7 +61,9 @@ export interface FullPageDiagnosticTracker {
         busy: boolean,
         completed: number,
         failed: number,
+        context?: SyncSameLanguageContext,
     ): void;
+    resetManualAttemptStreak(): void;
     getLatestFailure(session: FullPageSession): FullPageFailureDiagnostic | undefined;
     clearSession(session: FullPageSession): void;
     notifyNoContentIfEmpty(session: FullPageSession): void;
@@ -65,9 +72,52 @@ export interface FullPageDiagnosticTracker {
 export const FULL_PAGE_NO_CONTENT_NOTICE_KEY = 'full-page-no-content';
 const FULL_PAGE_NO_CONTENT_NOTICE_DURATION_MS = 4500;
 const FULL_PAGE_SAME_LANGUAGE_NOTICE_DURATION_MS = 6500;
+const SAME_LANGUAGE_MANUAL_ATTEMPT_WINDOW_MS = 30_000;
+const SAME_LANGUAGE_MANUAL_ATTEMPT_THRESHOLD = 2;
+const EXISTING_TRANSLATION_CONTENT_SELECTOR = [
+    '.fluent-read-bilingual-content',
+    '.fluent-read-single-slot[data-fr-translation-owned="true"]',
+    '[data-fluent-read-ui="image-translation-bitmap"]',
+    '[data-fluent-read-ui="image-translation"][data-fr-has-translated-images="true"]',
+].join(', ');
 const HOVER_SAME_LANGUAGE_NOTICE_DURATION_MS = 4500;
 const HOVER_SAME_LANGUAGE_SINGLE_COOLDOWN_MS = 3500;
 const HOVER_SAME_LANGUAGE_CONTINUOUS_COOLDOWN_MS = 8000;
+
+function getCurrentSameLanguagePageIdentity(): string {
+    if (typeof window !== 'undefined' && window.location) {
+        const {origin, pathname, search, href} = window.location;
+        if (origin || pathname || search) {
+            return `${origin ?? ''}${pathname ?? ''}${search ?? ''}`;
+        }
+        if (href) return href;
+    }
+    return 'default';
+}
+
+function hasExistingTranslatedContent(
+    session: FullPageSession,
+    completed: number,
+    sameTargetCount: number,
+    excludedCount: number,
+): boolean {
+    if (completed > 0 || session.hasEverTranslated) return true;
+    for (const targets of session.statefulTargetsByAncestor.values()) {
+        for (const target of targets) {
+            if (target.isConnected && getTranslationState(target)?.phase === 'translated') {
+                return true;
+            }
+        }
+    }
+    if (completed === 0 && (sameTargetCount > 0 || excludedCount > 0) && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        try {
+            if (document.querySelector(EXISTING_TRANSLATION_CONTENT_SELECTOR) !== null) return true;
+        } catch {
+            /* 非标准文档环境下忽略兜底选择器探测。 */
+        }
+    }
+    return false;
+}
 
 export type TranslationUnchangedSkipReason = TranslationSkipReason | 'stability' | 'provider-unchanged';
 
@@ -132,6 +182,30 @@ export function createFullPageDiagnosticTracker(
     const sessionsNotifiedNoContentNotice = new WeakSet<FullPageSession>();
     const sessionFailureDiagnostics = new WeakMap<FullPageSession, Map<HTMLElement, FullPageFailureDiagnostic>>();
     const sessionPublishedFailureDiagnostic = new WeakMap<FullPageSession, FullPageFailureDiagnostic>();
+    let manualSameLanguageAttempt: {pageKey: string; count: number; lastAttemptAt: number} | null = null;
+
+    const resetManualAttemptStreak = () => {
+        manualSameLanguageAttempt = null;
+    };
+
+    const recordManualSameLanguageAttempt = (): number => {
+        const now = Date.now();
+        const pageKey = getCurrentSameLanguagePageIdentity();
+        if (
+            !manualSameLanguageAttempt
+            || manualSameLanguageAttempt.pageKey !== pageKey
+            || now - manualSameLanguageAttempt.lastAttemptAt > SAME_LANGUAGE_MANUAL_ATTEMPT_WINDOW_MS
+        ) {
+            manualSameLanguageAttempt = {pageKey, count: 1, lastAttemptAt: now};
+            return 1;
+        }
+        manualSameLanguageAttempt = {
+            pageKey,
+            count: manualSameLanguageAttempt.count + 1,
+            lastAttemptAt: now,
+        };
+        return manualSameLanguageAttempt.count;
+    };
 
     return {
         markDiscovered(session) {
@@ -170,24 +244,38 @@ export function createFullPageDiagnosticTracker(
             const remaining = Math.max(0, (latest.retryAt ?? 0) - Date.now());
             notifyFullPageTranslationDiagnostic({...diagnostic, ...(remaining > 0 ? {retryAfterMs: remaining} : {})});
         },
-        syncSameLanguage(session, isCurrentSession, busy, completed, failed) {
+        syncSameLanguage(session, isCurrentSession, busy, completed, failed, context) {
             if (!isCurrentSession(session) || !session.active) return;
-            if (completed > 0) {
+            const sameTargetCount = session.sameTargetSkippedCount;
+            const excludedCount = session.excludedLanguageSkippedCount;
+            if (hasExistingTranslatedContent(session, completed, sameTargetCount, excludedCount)) {
+                if (completed > 0) session.hasEverTranslated = true;
                 if (getFullPageTranslationDiagnostic()?.code === 'same-target-language') {
                     notifyFullPageTranslationDiagnostic(undefined);
                 }
                 dismissSameLanguageNotice('full-page');
+                resetManualAttemptStreak();
                 return;
             }
-            if (!session.initialRootDiscoveryDone || busy || failed > 0) return;
-            const sameTargetCount = session.sameTargetSkippedCount;
-            const excludedCount = session.excludedLanguageSkippedCount;
+            const hasUnsettledWork = Boolean(context?.hasUnsettledWork)
+                || session.scheduled.size > 0
+                || session.observedCandidates.size > 0
+                || session.activeDiscovery != null
+                || (session.dirtyRoots?.size ?? 0) > 0
+                || session.flushTimer != null
+                || session.mutationFlushTimer != null;
+            const hasModalScope = context?.hasModalScope ?? Boolean(session.modal);
+            if (!session.initialRootDiscoveryDone || busy || hasUnsettledWork || hasModalScope || failed > 0) return;
             if (sameTargetCount <= 0 && excludedCount <= 0) return;
             if (getFullPageTranslationDiagnostic()?.code !== 'same-target-language') {
                 notifyFullPageTranslationDiagnostic(diagnoseFailure(undefined, {reason: 'same-target-language'}));
             }
-            if (session.automatic || session.notifiedSameLanguage) return;
+            if (session.automatic || session.routeDriven || session.notifiedSameLanguage) return;
             if (typeof window !== 'undefined' && window.top && window.top !== window) return;
+            if (session.recordedSameLanguageAttempt) return;
+            session.recordedSameLanguageAttempt = true;
+            const attemptCount = recordManualSameLanguageAttempt();
+            if (attemptCount < SAME_LANGUAGE_MANUAL_ATTEMPT_THRESHOLD) return;
             session.notifiedSameLanguage = true;
             notifySameLanguageSkipped({
                 scene: 'full-page',
@@ -196,13 +284,14 @@ export function createFullPageDiagnosticTracker(
                 uiLanguage: config.uiLanguage,
                 signal: session.shadowEventController?.signal,
                 durationMs: FULL_PAGE_SAME_LANGUAGE_NOTICE_DURATION_MS,
-                bypassCooldown: true,
+                bypassCooldown: false,
                 ...(options.onSwitchTargetLanguage ? {
                     onSwitchTargetLanguage: (nextTargetLanguage) => options.onSwitchTargetLanguage!(session, nextTargetLanguage),
                 } : {}),
                 onOpenSettings: options.onOpenSettings ?? openTranslationSettingsPage,
             });
         },
+        resetManualAttemptStreak,
         getLatestFailure(session) {
             return sessionPublishedFailureDiagnostic.get(session);
         },
@@ -214,6 +303,8 @@ export function createFullPageDiagnosticTracker(
             session.sameTargetSkippedCount = 0;
             session.excludedLanguageSkippedCount = 0;
             session.notifiedSameLanguage = false;
+            session.hasEverTranslated = false;
+            session.recordedSameLanguageAttempt = false;
             if (sessionsNotifiedNoContentNotice.delete(session)) {
                 dismissPageNotice(FULL_PAGE_NO_CONTENT_NOTICE_KEY);
             }
@@ -270,8 +361,20 @@ export function scheduleFullPageProgressPublish(
         const deferred = session.scheduled.size - scheduled.size;
         const busy = work.running > 0 || work.queued > 0;
         const outcomes = getFullPageOutcomeSummary(session);
+        const sameLanguageBusy = busy || outcomes.loading > 0;
+        const hasUnsettledWork = work.offscreen > 0
+            || session.scheduled.size > 0
+            || session.observedCandidates.size > 0
+            || session.activeDiscovery !== null
+            || session.dirtyRoots.size > 0
+            || session.flushTimer !== null
+            || session.mutationFlushTimer !== null;
+        const hasModalScope = Boolean(session.modal);
         diagnostics.syncFailure(session, isCurrentSession);
-        diagnostics.syncSameLanguage(session, isCurrentSession, busy, outcomes.completed, outcomes.failed);
+        diagnostics.syncSameLanguage(session, isCurrentSession, sameLanguageBusy, outcomes.completed, outcomes.failed, {
+            hasUnsettledWork,
+            hasModalScope,
+        });
         if (outcomes.failed === 0 && !busy) session.failedServices.clear();
         const latestFailure = outcomes.failed > 0 ? diagnostics.getLatestFailure(session) : undefined;
         const failureReason = outcomes.failed > 0

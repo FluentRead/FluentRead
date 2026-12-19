@@ -28,6 +28,7 @@ import {
     persistTargetLanguagePatch,
     resetSameLanguageNoticeState,
     resolveTranslationUnchangedSkipReason,
+    scheduleFullPageProgressPublish,
 } from '@/src/features/full-page-translation/content/runtimeDiagnostics';
 import {
     getFullPageTranslationDiagnostic,
@@ -74,12 +75,20 @@ function createMinimalSession(): FullPageSession {
         ...createFullPageQueueState(),
         active: true,
         automatic: false,
+        routeDriven: false,
         initialRootDiscoveryDone: false,
+        hasEverTranslated: false,
         sameTargetSkippedCount: 0,
         excludedLanguageSkippedCount: 0,
+        recordedSameLanguageAttempt: false,
         notifiedSameLanguage: false,
         translationConfig: {targetLanguage: 'en', service: 'microsoft', displayMode: 'bilingual'},
+        modal: null,
         modalDirty: false,
+        dirtyRoots: new Set(),
+        activeDiscovery: null,
+        flushTimer: null,
+        mutationFlushTimer: null,
         shadowEventController: new AbortController(),
         scrollController: {note: vi.fn(), isScrolling: () => false, reset: vi.fn()},
         scheduled: new Map(),
@@ -508,13 +517,14 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
         }
     });
 
-    it('syncSameLanguage 在初扫完成且零译出时发布诊断与可操作提示，产出译文或清空会话后立即撤销', async () => {
+    it('syncSameLanguage 仅在连续手动空译出尝试时弹出提示，保留关闭恢复连击，并在产出译文或路由重置后清零', async () => {
         vi.useFakeTimers();
         try {
             const {window, document} = installDom();
             Object.defineProperty(window, 'setTimeout', {configurable: true, value: globalThis.setTimeout});
             Object.defineProperty(window, 'clearTimeout', {configurable: true, value: globalThis.clearTimeout});
             notifyFullPageTranslationDiagnostic(undefined);
+            resetSameLanguageNoticeState();
 
             const onSwitchTargetLanguage = vi.fn();
             const onOpenSettings = vi.fn();
@@ -536,7 +546,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(getFullPageTranslationDiagnostic()).toBeUndefined();
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
 
-            // 2. 自动会话仅发布诊断，不弹页内通知
+            // 2. 自动会话仅发布诊断，不弹页内通知，也不累计手动尝试次数
             const autoSession = createMinimalSession();
             autoSession.automatic = true;
             autoSession.initialRootDiscoveryDone = true;
@@ -544,7 +554,6 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             tracker.syncSameLanguage(autoSession, () => true, false, 0, 0);
             expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
-            // 重复调用且诊断已存在时不重复发布
             tracker.syncSameLanguage(autoSession, () => true, false, 0, 0);
             expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
             notifyFullPageTranslationDiagnostic(undefined);
@@ -560,27 +569,57 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             Object.defineProperty(window, 'top', {configurable: true, value: window});
             notifyFullPageTranslationDiagnostic(undefined);
 
-            // 4. 手动会话全因同目标语言跳过 -> 发布诊断 + 展示一键切换动作，点击触发回调；重复同步不重弹
-            const manualSession = createMinimalSession();
-            manualSession.initialRootDiscoveryDone = true;
-            manualSession.sameTargetSkippedCount = 4;
-            tracker.syncSameLanguage(manualSession, () => true, false, 0, 0);
+            // 4. 首次手动触发全因同目标语言跳过 -> 仅发布诊断、不弹提示；同会话重复同步不叠加连击
+            const firstManual = createMinimalSession();
+            firstManual.initialRootDiscoveryDone = true;
+            firstManual.sameTargetSkippedCount = 4;
+            tracker.syncSameLanguage(firstManual, () => true, false, 0, 0);
             expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
-            expect(manualSession.notifiedSameLanguage).toBe(true);
+            expect(firstManual.recordedSameLanguageAttempt).toBe(true);
+            expect(firstManual.notifiedSameLanguage).toBe(false);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            tracker.syncSameLanguage(firstManual, () => true, false, 0, 0);
+            expect(firstManual.notifiedSameLanguage).toBe(false);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 模拟用户关闭全文翻译（clearSession）：清空会话字段但保留连续尝试计数
+            tracker.clearSession(firstManual);
+            expect(firstManual.initialRootDiscoveryDone).toBe(false);
+            expect(firstManual.sameTargetSkippedCount).toBe(0);
+            expect(firstManual.excludedLanguageSkippedCount).toBe(0);
+            expect(firstManual.notifiedSameLanguage).toBe(false);
+            expect(firstManual.hasEverTranslated).toBe(false);
+            expect(firstManual.recordedSameLanguageAttempt).toBe(false);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+
+            // 5. 30 秒内第 2 次手动触发 -> 弹出可操作提示，点击触发一键切换；同会话再次同步不重弹
+            const secondManual = createMinimalSession();
+            secondManual.initialRootDiscoveryDone = true;
+            secondManual.sameTargetSkippedCount = 4;
+            tracker.syncSameLanguage(secondManual, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+            expect(secondManual.notifiedSameLanguage).toBe(true);
             const host = document.getElementById('fluent-read-page-notice-host');
             expect(host).not.toBeNull();
             const actionBtn = host?.shadowRoot?.querySelector<HTMLButtonElement>('.notice-action');
             expect(actionBtn).not.toBeNull();
             actionBtn?.click();
-            expect(onSwitchTargetLanguage).toHaveBeenCalledWith(manualSession, 'zh-Hans');
+            expect(onSwitchTargetLanguage).toHaveBeenCalledWith(secondManual, 'zh-Hans');
             vi.advanceTimersByTime(200);
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
 
-            // 已提示过的会话再次触发同步不重弹
-            tracker.syncSameLanguage(manualSession, () => true, false, 0, 0);
+            tracker.syncSameLanguage(secondManual, () => true, false, 0, 0);
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
 
-            // 5. 排除语言跳过 -> 弹出排除提示并提供打开设置按钮
+            // 6. 遵守冷却（不再 bypassCooldown）：冷却期内第 3 次尝试被静默抑制，过冷却后排除语言尝试可正常弹出
+            const cooldownSession = createMinimalSession();
+            cooldownSession.initialRootDiscoveryDone = true;
+            cooldownSession.sameTargetSkippedCount = 2;
+            tracker.syncSameLanguage(cooldownSession, () => true, false, 0, 0);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            vi.advanceTimersByTime(4500);
             const excludedSession = createMinimalSession();
             excludedSession.initialRootDiscoveryDone = true;
             excludedSession.excludedLanguageSkippedCount = 2;
@@ -591,7 +630,8 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(onOpenSettings).toHaveBeenCalledTimes(1);
             vi.advanceTimersByTime(200);
 
-            // 6. 后续滚动产出译文（completed > 0）-> 清除诊断并撤销页内通知
+            // 7. 后续产出译文（completed > 0）-> 标记 hasEverTranslated、清除诊断、撤销通知并重置连击
+            vi.advanceTimersByTime(4500);
             const mixedSession = createMinimalSession();
             mixedSession.initialRootDiscoveryDone = true;
             mixedSession.sameTargetSkippedCount = 2;
@@ -599,6 +639,7 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
             expect(document.getElementById('fluent-read-page-notice-host')).not.toBeNull();
             tracker.syncSameLanguage(mixedSession, () => true, false, 1, 0);
+            expect(mixedSession.hasEverTranslated).toBe(true);
             expect(getFullPageTranslationDiagnostic()).toBeUndefined();
             vi.advanceTimersByTime(200);
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
@@ -606,8 +647,36 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             tracker.syncSameLanguage(mixedSession, () => true, false, 2, 0);
             expect(getFullPageTranslationDiagnostic()).toBeUndefined();
 
-            // 7. clearSession 重置计数/状态并清除同语种诊断与通知；无可选回调的默认 tracker 同样正常
+            // 产出译文重置了连击，下一次手动尝试重新从第 1 次计起（静默不弹）
+            vi.advanceTimersByTime(4500);
+            const afterSuccess = createMinimalSession();
+            afterSuccess.initialRootDiscoveryDone = true;
+            afterSuccess.sameTargetSkippedCount = 2;
+            tracker.syncSameLanguage(afterSuccess, () => true, false, 0, 0);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 8. 超过 30 秒窗口后连击自动过期，新尝试重新从第 1 次计起
+            vi.advanceTimersByTime(31_000);
+            const expiredAttempt = createMinimalSession();
+            expiredAttempt.initialRootDiscoveryDone = true;
+            expiredAttempt.sameTargetSkippedCount = 2;
+            tracker.syncSameLanguage(expiredAttempt, () => true, false, 0, 0);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 9. resetManualAttemptStreak（路由切换）清空连击；默认 tracker 连续 2 次触发可弹并被 clearSession 撤下
             const defaultTracker = createFullPageDiagnosticTracker();
+            const firstDefault = createMinimalSession();
+            firstDefault.initialRootDiscoveryDone = true;
+            firstDefault.sameTargetSkippedCount = 1;
+            defaultTracker.syncSameLanguage(firstDefault, () => true, false, 0, 0);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            defaultTracker.resetManualAttemptStreak();
+            const afterRouteReset = createMinimalSession();
+            afterRouteReset.initialRootDiscoveryDone = true;
+            afterRouteReset.sameTargetSkippedCount = 1;
+            defaultTracker.syncSameLanguage(afterRouteReset, () => true, false, 0, 0);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
             const clearTarget = createMinimalSession();
             clearTarget.initialRootDiscoveryDone = true;
             clearTarget.sameTargetSkippedCount = 1;
@@ -619,10 +688,149 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(clearTarget.sameTargetSkippedCount).toBe(0);
             expect(clearTarget.excludedLanguageSkippedCount).toBe(0);
             expect(clearTarget.notifiedSameLanguage).toBe(false);
+            expect(clearTarget.hasEverTranslated).toBe(false);
+            expect(clearTarget.recordedSameLanguageAttempt).toBe(false);
             expect(getFullPageTranslationDiagnostic()).toBeUndefined();
             vi.advanceTimersByTime(200);
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
         } finally {
+            resetSameLanguageNoticeState();
+            notifyFullPageTranslationDiagnostic(undefined);
+            vi.useRealTimers();
+        }
+    });
+
+    it('syncSameLanguage 屏蔽路由驱动、弹窗作用域、未完成工作、虚拟列表卸载与已有译文场景的误报', async () => {
+        vi.useFakeTimers();
+        try {
+            const {window, document} = installDom();
+            Object.defineProperty(window, 'setTimeout', {configurable: true, value: globalThis.setTimeout});
+            Object.defineProperty(window, 'clearTimeout', {configurable: true, value: globalThis.clearTimeout});
+            notifyFullPageTranslationDiagnostic(undefined);
+            resetSameLanguageNoticeState();
+
+            const tracker = createFullPageDiagnosticTracker();
+            const p1 = document.getElementById('p1')!;
+
+            // 预热连击到 1，确保若无屏蔽保护，下一次手动尝试会直接弹提示
+            const seed = createMinimalSession();
+            seed.initialRootDiscoveryDone = true;
+            seed.sameTargetSkippedCount = 1;
+            tracker.syncSameLanguage(seed, () => true, false, 0, 0);
+            notifyFullPageTranslationDiagnostic(undefined);
+
+            // 1. routeDriven = true（SPA 导航 / X.com 媒体灯箱）：不弹页内通知
+            const routeDrivenSession = createMinimalSession();
+            routeDrivenSession.routeDriven = true;
+            routeDrivenSession.initialRootDiscoveryDone = true;
+            routeDrivenSession.sameTargetSkippedCount = 3;
+            tracker.syncSameLanguage(routeDrivenSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+            expect(routeDrivenSession.notifiedSameLanguage).toBe(false);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            notifyFullPageTranslationDiagnostic(undefined);
+
+            // 2. session.modal !== null：诊断与通知均不触发
+            const modalSession = createMinimalSession();
+            modalSession.initialRootDiscoveryDone = true;
+            modalSession.sameTargetSkippedCount = 2;
+            modalSession.modal = document.createElement('div') as unknown as FullPageSession['modal'];
+            tracker.syncSameLanguage(modalSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 3. 未完成工作（offscreen / scheduled / observedCandidates / activeDiscovery / dirtyRoots / flushTimer / mutationFlushTimer）
+            const unsettledCases: Array<(s: FullPageSession) => void> = [
+                s => s.scheduled.set(p1, {element: p1, kind: 'content', reason: 'test'} as TranslationCandidate),
+                s => s.observedCandidates.set(p1, new Map([[p1, {element: p1, kind: 'content', reason: 'test'} as TranslationCandidate]])),
+                s => { s.activeDiscovery = {root: document.documentElement, steps: (function* () {})()}; },
+                s => s.dirtyRoots.add(document.body),
+                s => { s.flushTimer = 1; },
+                s => { s.mutationFlushTimer = 2; },
+            ];
+            for (const mutate of unsettledCases) {
+                const s = createMinimalSession();
+                s.initialRootDiscoveryDone = true;
+                s.sameTargetSkippedCount = 2;
+                mutate(s);
+                tracker.syncSameLanguage(s, () => true, false, 0, 0);
+                expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+                expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            }
+            const offscreenContextSession = createMinimalSession();
+            offscreenContextSession.initialRootDiscoveryDone = true;
+            offscreenContextSession.sameTargetSkippedCount = 2;
+            tracker.syncSameLanguage(offscreenContextSession, () => true, false, 0, 0, {hasUnsettledWork: true});
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 4. 虚拟列表卸载后 completed 1 -> 0（hasEverTranslated === true）：不触发诊断与通知
+            const virtualizedSession = createMinimalSession();
+            virtualizedSession.initialRootDiscoveryDone = true;
+            virtualizedSession.sameTargetSkippedCount = 2;
+            tracker.syncSameLanguage(virtualizedSession, () => true, false, 1, 0);
+            expect(virtualizedSession.hasEverTranslated).toBe(true);
+            tracker.syncSameLanguage(virtualizedSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+
+            // 5. 页面已存在译文（statefulTargetsByAncestor 含已译节点、双语译文、单语槽、译图覆盖）
+            const statefulSession = createMinimalSession();
+            statefulSession.initialRootDiscoveryDone = true;
+            statefulSession.sameTargetSkippedCount = 2;
+            const attempt = beginTranslation(p1, 'bilingual')!;
+            markTranslationComplete(p1, attempt.state, attempt.generation, false);
+            statefulSession.statefulTargetsByAncestor.set(document.documentElement, new Set([p1]));
+            tracker.syncSameLanguage(statefulSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            restoreAllTranslations();
+
+            for (const markerHtml of [
+                '<span class="fluent-read-bilingual-content">已译</span>',
+                '<span class="fluent-read-single-slot" data-fr-translation-owned="true">已译</span>',
+                '<div data-fluent-read-ui="image-translation-bitmap"></div>',
+                '<div id="fluent-read-image-translation-root" data-fluent-read-ui="image-translation" data-fr-has-translated-images="true"></div>',
+            ]) {
+                const marker = document.createElement('div');
+                marker.innerHTML = markerHtml;
+                document.body.appendChild(marker);
+                const s = createMinimalSession();
+                s.initialRootDiscoveryDone = true;
+                s.sameTargetSkippedCount = 2;
+                tracker.syncSameLanguage(s, () => true, false, 0, 0);
+                expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+                expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+                marker.remove();
+            }
+
+            // 6. scheduleFullPageProgressPublish 把 outcomes.loading > 0 视为忙碌，不误触 syncSameLanguage
+            const loadingSession = createMinimalSession();
+            loadingSession.initialRootDiscoveryDone = true;
+            loadingSession.sameTargetSkippedCount = 2;
+            loadingSession.progressSessionId = 99;
+            loadingSession.progressPublishScheduled = false;
+            loadingSession.failedServices = new Set();
+            loadingSession.outcomes = {
+                snapshot: () => ({loading: 1, completed: 0, failed: 0}),
+                countFailures: () => 0,
+            } as unknown as FullPageSession['outcomes'];
+            const syncSpy = vi.spyOn(tracker, 'syncSameLanguage');
+            scheduleFullPageProgressPublish(loadingSession, () => true, tracker);
+            await Promise.resolve();
+            expect(syncSpy).toHaveBeenCalledWith(
+                loadingSession,
+                expect.any(Function),
+                true,
+                0,
+                0,
+                {hasUnsettledWork: false, hasModalScope: false},
+            );
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+        } finally {
+            restoreAllTranslations();
+            resetSameLanguageNoticeState();
             notifyFullPageTranslationDiagnostic(undefined);
             vi.useRealTimers();
         }
@@ -727,9 +935,15 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
                 releaseSourceStability: vi.fn(),
                 finishProgress: vi.fn(),
             });
+            realSession.routeDriven = true;
+            realSession.hasEverTranslated = true;
+            realSession.recordedSameLanguageAttempt = true;
             realSession.dispose();
             realSession.dispose();
             expect(realSession.active).toBe(false);
+            expect(realSession.routeDriven).toBe(false);
+            expect(realSession.hasEverTranslated).toBe(false);
+            expect(realSession.recordedSameLanguageAttempt).toBe(false);
         } finally {
             resetSameLanguageNoticeState();
             vi.useRealTimers();

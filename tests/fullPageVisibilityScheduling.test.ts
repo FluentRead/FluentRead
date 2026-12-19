@@ -642,6 +642,7 @@ describe("全文翻译可见性锚点", () => {
 
     afterEach(() => {
         restoreOriginalContent();
+        resetFullPageTranslationRouteState();
         runtime.realCore = null;
         vi.clearAllTimers();
         for (const [name, descriptor] of replacedGlobals) {
@@ -10652,6 +10653,14 @@ describe("全文翻译可见性锚点", () => {
         await Promise.resolve();
         expect(runtime.requests).not.toHaveBeenCalled();
         expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
+        expect(document.querySelector<HTMLElement>('#fluent-read-page-notice-host')).toBeNull();
+
+        restoreOriginalContent();
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(500);
+        await Promise.resolve();
+        expect(runtime.requests).not.toHaveBeenCalled();
+        expect(getFullPageTranslationDiagnostic()?.code).toBe('same-target-language');
 
         const noticeHost = document.querySelector<HTMLElement>('#fluent-read-page-notice-host');
         const switchButton = noticeHost?.shadowRoot?.querySelector<HTMLButtonElement>('button.notice-action');
@@ -10681,6 +10690,73 @@ describe("全文翻译可见性锚点", () => {
         expect(runtime.config.to).toBe('zh-Hans');
         expect(runtime.requests).toHaveBeenCalledTimes(1);
         expect(element.textContent).toContain('译:This English article matches the target language.');
+    });
+    it('混合语种页面初扫中尚有离屏英文候选等待可见性时，跳过中文界面文本绝不误报同语种', async () => {
+        Object.defineProperty(document, 'readyState', {configurable: true, value: 'complete'});
+        runtime.config.to = 'zh-Hans';
+        runtime.config.uiLanguage = 'zh-CN';
+        runtime.config.fullPageTranslationMode = 'viewport';
+        runtime.config.eagerTranslationCharacters = 0;
+        runtime.config.display = 1;
+        document.body.innerHTML = '<nav id="chrome">主页</nav><article id="tweet">English post waiting for viewport.</article>';
+        const chrome = document.querySelector<HTMLElement>('#chrome')!;
+        const tweet = document.querySelector<HTMLElement>('#tweet')!;
+        setLayoutBox(chrome, 120, 32);
+        setLayoutBox(tweet, 600, 80);
+        setViewportRect(chrome, 20);
+        setViewportRect(tweet, 20_000);
+        runtime.candidates = [
+            {element: chrome, kind: 'content', reason: 'chinese-chrome'},
+            {element: tweet, kind: 'content', reason: 'english-tweet'},
+        ];
+        runtime.clearlyTargetLanguage.mockImplementation((origin: string) => origin.includes('主页'));
+        runtime.requests.mockImplementation(async origins => origins.map(origin => `译:${origin}`));
+
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(200);
+        await Promise.resolve();
+        // 仅中文界面文本先进入视口并被同步跳过，英文推文仍在等待 IntersectionObserver
+        TestIntersectionObserver.instances[0]!.emit(chrome, true);
+        await vi.advanceTimersByTimeAsync(200);
+        await Promise.resolve();
+        expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+        expect(document.querySelector<HTMLElement>('#fluent-read-page-notice-host')).toBeNull();
+
+        // 英文推文随后进入视口并成功译出，全程无同语种误报
+        TestIntersectionObserver.instances[0]!.emit(tweet, true);
+        await finishScheduledWork();
+        expect(runtime.requests).toHaveBeenCalledTimes(1);
+        expect(tweet.textContent).toContain('译:English post waiting for viewport.');
+        expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+        expect(document.querySelector<HTMLElement>('#fluent-read-page-notice-host')).toBeNull();
+    });
+    it('SPA 路由切换（如媒体灯箱跳转）将活跃会话标为 routeDriven 并重置连击，不再重复弹出同语种提示', async () => {
+        Object.defineProperty(document, 'readyState', {configurable: true, value: 'complete'});
+        runtime.config.to = 'zh-Hans';
+        runtime.config.uiLanguage = 'zh-CN';
+        runtime.config.fullPageTranslationMode = 'all';
+        document.body.innerHTML = '<p id="zh">当前页面已是简体中文内容。</p>';
+        const zh = document.querySelector<HTMLElement>('#zh')!;
+        setLayoutBox(zh, 600, 80);
+        runtime.candidates = [{element: zh, kind: 'content', reason: 'same-language-route'}];
+        runtime.clearlyTargetLanguage.mockReturnValue(true);
+
+        // 首次手动尝试记录 1 次，静默不弹
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(300);
+        await Promise.resolve();
+        expect(document.querySelector<HTMLElement>('#fluent-read-page-notice-host')).toBeNull();
+
+        // 连续两次 SPA 路由切换均不会把同语种提示弹给用户
+        resetFullPageTranslationRouteState();
+        await vi.advanceTimersByTimeAsync(300);
+        await Promise.resolve();
+        expect(document.querySelector<HTMLElement>('#fluent-read-page-notice-host')).toBeNull();
+
+        resetFullPageTranslationRouteState();
+        await vi.advanceTimersByTimeAsync(300);
+        await Promise.resolve();
+        expect(document.querySelector<HTMLElement>('#fluent-read-page-notice-host')).toBeNull();
     });
     it.each([1, 14])('初扫分片先遇到 %i 条导航：给首屏标题让位，久等时先处理已发现项', async count => {
         Object.defineProperty(window, 'innerHeight', {configurable: true, value: 600});

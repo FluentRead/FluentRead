@@ -54,6 +54,7 @@ describe('ankiTemplate', () => {
             '<img src="pic.png" onerror="alert(1)" onclick=\'x()\'>',
             '<a href="javascript:alert(1)">bad</a>',
             '<a href="data:text/html:evil">bad2</a>',
+            '<a href="data:text/html,evil">bad3</a>',
             '<mark class="fr-hl">word</mark>[sound:word.mp3]',
         ].join('');
         const sanitized = sanitizeAnkiRawHtml(raw);

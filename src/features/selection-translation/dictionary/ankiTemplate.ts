@@ -36,7 +36,7 @@ const VALID_FIELD_NAME_RE = /^[a-zA-Z0-9_]+$/;
 const DANGEROUS_BLOCK_TAG_RE = /<(script|style|iframe|object|embed|svg|math)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
 const DANGEROUS_SINGLE_TAG_RE = /<\/?(?:script|style|iframe|object|embed|svg|math)\b[^>]*\/?>/gi;
 const EVENT_HANDLER_ATTR_RE = /\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
-const DANGEROUS_URI_ATTR_RE = /(\s(?:href|src)\s*=\s*)(["']?)\s*(?:javascript|vbscript|data\s*:\s*text\/html):[^"'\s>]*\2/gi;
+const DANGEROUS_URI_ATTR_RE = /(\s(?:href|src)\s*=\s*)(["']?)\s*(?:(?:javascript|vbscript)\s*:|data\s*:\s*text\/html\b)[^"'\s>]*\2/gi;
 
 export function escapeAnkiHtml(value: string): string {
     return value
@@ -70,12 +70,11 @@ function findClosingSectionIndex(template: string, key: string, fromIndex: numbe
 
         if (nextClose === -1) return null;
 
-        let nextOpen = -1;
-        if (nextOpenNormal !== -1 && (nextOpenInverted === -1 || nextOpenNormal < nextOpenInverted)) {
-            nextOpen = nextOpenNormal;
-        } else if (nextOpenInverted !== -1) {
-            nextOpen = nextOpenInverted;
-        }
+        const nextOpen = nextOpenNormal === -1
+            ? nextOpenInverted
+            : nextOpenInverted === -1
+                ? nextOpenNormal
+                : Math.min(nextOpenNormal, nextOpenInverted);
 
         if (nextOpen !== -1 && nextOpen < nextClose) {
             depth += 1;

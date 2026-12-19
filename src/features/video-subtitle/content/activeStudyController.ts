@@ -129,20 +129,37 @@ export function clampSubtitleOffsetMs(offsetMs: number): number {
     return Math.max(-MAX_SUBTITLE_OFFSET_MS, Math.min(MAX_SUBTITLE_OFFSET_MS, Math.round(offsetMs)));
 }
 
-/** 在已按 startMs 排序的字幕列表中查找当前时刻（含偏移）命中的 cue 索引；未命中返回 -1。 */
+function cueContainsTime(cue: VideoSubtitleCue, currentMs: number, offsetMs: number): boolean {
+    const start = cue.startMs + offsetMs;
+    return currentMs >= start && currentMs < start + cue.durationMs;
+}
+
+/** 在已按 startMs 排序的字幕列表中查找当前时刻（含偏移）命中的 cue 索引；先 O(1) 检查提示/相邻项，再回退二分查找；未命中返回 -1。 */
 export function findCueIndexAtTime(
     cues: readonly VideoSubtitleCue[],
     currentMs: number,
     offsetMs = 0,
+    hintIndex = -1,
 ): number {
     if (!Number.isFinite(currentMs) || cues.length === 0) return -1;
-    for (let i = 0; i < cues.length; i += 1) {
-        const cue = cues[i];
-        const start = cue.startMs + offsetMs;
-        const end = start + cue.durationMs;
-        if (currentMs >= start && currentMs < end) return i;
+    if (hintIndex >= 0 && hintIndex < cues.length) {
+        if (cueContainsTime(cues[hintIndex], currentMs, offsetMs)) return hintIndex;
+        const nextIndex = hintIndex + 1;
+        if (nextIndex < cues.length && cueContainsTime(cues[nextIndex], currentMs, offsetMs)) return nextIndex;
     }
-    return -1;
+    let lo = 0;
+    let hi = cues.length - 1;
+    let candidate = -1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        if (cues[mid].startMs + offsetMs <= currentMs) {
+            candidate = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return candidate >= 0 && cueContainsTime(cues[candidate], currentMs, offsetMs) ? candidate : -1;
 }
 
 /**
@@ -157,18 +174,24 @@ export function findSilenceSkipTargetMs(
     leadInPaddingMs = DEFAULT_LEAD_IN_PADDING_MS,
 ): number | null {
     if (!Number.isFinite(currentMs) || cues.length === 0) return null;
-    if (findCueIndexAtTime(cues, currentMs, offsetMs) !== -1) return null;
+    let lo = 0;
+    let hi = cues.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (cues[mid].startMs + offsetMs <= currentMs) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo > 0 && cueContainsTime(cues[lo - 1], currentMs, offsetMs)) return null;
+    if (lo >= cues.length) return null;
     const minSkip = Math.max(0, minimumSkipIntervalMs);
     const padding = Math.max(0, leadInPaddingMs);
-    for (let i = 0; i < cues.length; i += 1) {
-        const nextStart = cues[i].startMs + offsetMs;
-        if (nextStart <= currentMs) continue;
-        const gap = nextStart - currentMs;
-        if (gap < minSkip) return null;
-        const target = Math.max(currentMs, nextStart - padding);
-        return target > currentMs + MIN_SKIP_ADVANCE_MS ? Math.round(target) : null;
-    }
-    return null;
+    const nextStart = cues[lo].startMs + offsetMs;
+    if (nextStart - currentMs < minSkip) return null;
+    const target = Math.max(currentMs, nextStart - padding);
+    return target > currentMs + MIN_SKIP_ADVANCE_MS ? Math.round(target) : null;
 }
 
 /** 判断播放位置是否满足记忆阈值（>= 30s 且未超过 95% 完成度）。 */
@@ -526,7 +549,8 @@ export class ActiveStudyController {
         if (!Number.isFinite(currentMs)) return;
 
         const offset = this.options.subtitleOffsetMs;
-        const activeIndex = findCueIndexAtTime(this.cues, currentMs, offset);
+        const hintIndex = this.trackedCueIndex >= 0 ? this.trackedCueIndex : this.lastCompletedCueIndex;
+        const activeIndex = findCueIndexAtTime(this.cues, currentMs, offset, hintIndex);
 
         if (this.trackedCueIndex >= 0 && this.trackedCueIndex < this.cues.length) {
             const tracked = this.cues[this.trackedCueIndex];

@@ -225,6 +225,8 @@ describe('SubtitleDropOverlay DOM lifecycle & security guard', () => {
         const zone = host.querySelector('.fr-subtitle-drop-zone') as HTMLElement;
         expect(zone.style.width).toBe('640px');
         expect(zone.style.height).toBe('360px');
+        expect(zone.querySelector('.fr-subtitle-drop-icon')).toBeTruthy();
+        expect(zone.querySelector('.fr-subtitle-drop-pill')?.textContent).toBe('SRT · VTT · ASS');
 
         // Re-entering increments depth and reuses existing zone
         fixture.document.dispatchEvent(makeDragEvent('dragenter', {files: [{name: 'a.srt', text: async () => ''}]}));

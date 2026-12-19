@@ -13,6 +13,7 @@ const STANDARD_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/u;
 const PEM_PUBLIC_KEY_HEADER = '-----BEGIN PUBLIC KEY-----';
 const PEM_PUBLIC_KEY_FOOTER = '-----END PUBLIC KEY-----';
 const MAX_SPKI_PUBLIC_KEY_BYTES = 256;
+const textEncoder = new TextEncoder();
 
 export type RulePackSignatureErrorCode =
     | 'crypto-unavailable'
@@ -59,7 +60,11 @@ function decodeBase64OrBase64Url(value: unknown, maxDecodedBytes: number): Uint8
     if (decoded.length > maxDecodedBytes || btoa(decoded) !== padded) {
         return null;
     }
-    return Uint8Array.from(decoded, (char) => char.charCodeAt(0));
+    const bytes = new Uint8Array(decoded.length);
+    for (let i = 0; i < decoded.length; i += 1) {
+        bytes[i] = decoded.charCodeAt(i);
+    }
+    return bytes;
 }
 
 function extractSpkiKeyBytes(rawKey: string): Uint8Array<ArrayBuffer> | null {
@@ -95,7 +100,7 @@ function canonicalizeJsonValue(value: unknown, seen: Set<object>): string | null
         const proto = Object.getPrototypeOf(value);
         if (proto !== Object.prototype && proto !== null) return null;
         const record = value as Record<string, unknown>;
-        const keys = Object.keys(record).sort((left, right) => (left < right ? -1 : 1));
+        const keys = Object.keys(record).sort();
         const entries: string[] = [];
         for (const key of keys) {
             const entryValue = record[key];
@@ -187,7 +192,7 @@ export async function verifyRulePackSignature(
         return {ok: false, code: 'invalid-public-key', reason: 'invalid-public-key'};
     }
     const context = options.signingContext ?? RULE_PACK_SIGNING_CONTEXT;
-    const payloadBytes = new TextEncoder().encode(context + canonicalPayload);
+    const payloadBytes = textEncoder.encode(context + canonicalPayload);
     try {
         const verified = await subtle.verify(
             {name: 'ECDSA', hash: 'SHA-256'},

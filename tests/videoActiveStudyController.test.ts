@@ -116,10 +116,15 @@ describe('activeStudyController pure helpers', () => {
         expect(findCueIndexAtTime(sampleCues, 5000)).toBe(-1);
         expect(findCueIndexAtTime(sampleCues, 1500, 1000)).toBe(-1);
         expect(findCueIndexAtTime(sampleCues, 2500, 1000)).toBe(0);
+        // O(1) hint fast-path (current cue, next cue, last-cue miss -> binary search fallback)
+        expect(findCueIndexAtTime(sampleCues, 1800, 0, 0)).toBe(0);
+        expect(findCueIndexAtTime(sampleCues, 8500, 0, 0)).toBe(1);
+        expect(findCueIndexAtTime(sampleCues, 1500, 0, 2)).toBe(0);
 
         // silence skip
         expect(findSilenceSkipTargetMs([], 1000)).toBeNull();
         expect(findSilenceSkipTargetMs(sampleCues, Number.NaN)).toBeNull();
+        expect(findSilenceSkipTargetMs(sampleCues, 0)).toBeNull(); // before first cue, gap < 1500ms
         expect(findSilenceSkipTargetMs(sampleCues, 1500)).toBeNull(); // inside cue 0
         expect(findSilenceSkipTargetMs(sampleCues, 3500)).toBe(7750); // gap 4500ms >= 1500ms, lead-in 250ms
         expect(findSilenceSkipTargetMs(sampleCues, 7000)).toBeNull(); // gap 1000ms < 1500ms

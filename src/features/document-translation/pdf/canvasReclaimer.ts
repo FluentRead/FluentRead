@@ -113,6 +113,7 @@ export class PdfCanvasReclaimer {
     private readonly tracked = new Map<number, TrackedPageView>();
     private readonly visiblePages = new Set<number>();
     private readonly rerenderRequired = new Set<number>();
+    private retainedCanvasCount = 0;
 
     constructor(options: PdfCanvasReclaimerOptions = {}) {
         this.maxRetainedCanvases = normalizeLimit(options.maxRetainedCanvases, DEFAULT_MAX_RETAINED_CANVASES, 1);
@@ -130,7 +131,11 @@ export class PdfCanvasReclaimer {
         preserveContainerDimensions(view.container, view.cssWidth, view.cssHeight);
         const canvases = view.canvases.filter((canvas): canvas is ReclaimableCanvasLike => canvas !== undefined);
         this.rerenderRequired.delete(view.pageIndex);
-        this.tracked.delete(view.pageIndex);
+        const previous = this.tracked.get(view.pageIndex);
+        if (previous) {
+            this.retainedCanvasCount -= previous.canvases.length;
+            this.tracked.delete(view.pageIndex);
+        }
         if (canvases.length > 0) {
             this.tracked.set(view.pageIndex, {
                 pageIndex: view.pageIndex,
@@ -140,6 +145,7 @@ export class PdfCanvasReclaimer {
                 canvases,
                 onReclaim: view.onReclaim,
             });
+            this.retainedCanvasCount += canvases.length;
         }
         return this.enforceCanvasCap(view.pageIndex);
     }
@@ -157,7 +163,7 @@ export class PdfCanvasReclaimer {
         }
         const reclaimed: number[] = [];
         if (this.visiblePages.size > 0) {
-            for (const pageIndex of [...this.tracked.keys()]) {
+            for (const pageIndex of this.tracked.keys()) {
                 if (this.isWithinViewportBuffer(pageIndex)) continue;
                 this.reclaimPage(pageIndex);
                 reclaimed.push(pageIndex);
@@ -172,6 +178,7 @@ export class PdfCanvasReclaimer {
         const entry = this.tracked.get(pageIndex);
         if (!entry) return false;
         this.tracked.delete(pageIndex);
+        this.retainedCanvasCount -= entry.canvases.length;
         preserveContainerDimensions(entry.container, entry.cssWidth, entry.cssHeight);
         for (const canvas of entry.canvases) {
             reclaimCanvasBackingStore(canvas, {
@@ -195,9 +202,7 @@ export class PdfCanvasReclaimer {
     }
 
     getRetainedCanvasCount(): number {
-        let count = 0;
-        for (const entry of this.tracked.values()) count += entry.canvases.length;
-        return count;
+        return this.retainedCanvasCount;
     }
 
     getTrackedPageIndexes(): number[] {
@@ -206,7 +211,7 @@ export class PdfCanvasReclaimer {
 
     /** 文档切换或组件卸载时回收全部已追踪画布并清空所有状态。 */
     dispose(removeFromDom = false): void {
-        for (const pageIndex of [...this.tracked.keys()]) {
+        for (const pageIndex of this.tracked.keys()) {
             this.reclaimPage(pageIndex, {removeFromDom, markNeedsRerender: false});
         }
         this.visiblePages.clear();
@@ -214,6 +219,7 @@ export class PdfCanvasReclaimer {
     }
 
     private isWithinViewportBuffer(pageIndex: number): boolean {
+        if (this.visiblePages.has(pageIndex)) return true;
         for (const visible of this.visiblePages) {
             if (Math.abs(pageIndex - visible) <= this.viewportBufferPages) return true;
         }
@@ -222,13 +228,11 @@ export class PdfCanvasReclaimer {
 
     private enforceCanvasCap(protectedPageIndex?: number): number[] {
         const reclaimed: number[] = [];
-        let retained = this.getRetainedCanvasCount();
-        if (retained <= this.maxRetainedCanvases) return reclaimed;
-        for (const [pageIndex, entry] of [...this.tracked.entries()]) {
-            if (retained <= this.maxRetainedCanvases) break;
+        if (this.retainedCanvasCount <= this.maxRetainedCanvases) return reclaimed;
+        for (const pageIndex of this.tracked.keys()) {
+            if (this.retainedCanvasCount <= this.maxRetainedCanvases) break;
             if (pageIndex === protectedPageIndex || this.visiblePages.has(pageIndex)) continue;
             this.reclaimPage(pageIndex);
-            retained -= entry.canvases.length;
             reclaimed.push(pageIndex);
         }
         return reclaimed;

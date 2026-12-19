@@ -99,6 +99,7 @@ export interface MinedVideoSentenceCard {
 const DEFAULT_MAX_WIDTH = 1280;
 const DEFAULT_MAX_HEIGHT = 720;
 const DEFAULT_BLACK_BAR_THRESHOLD = 16;
+const MAX_BLACK_BAR_AXIS_SAMPLES = 64;
 const DEFAULT_MIME_TYPE = 'image/jpeg';
 const DEFAULT_QUALITY = 0.86;
 const DEFAULT_PAD_MS = 250;
@@ -129,7 +130,7 @@ function isPixelContent(pixels: Uint8ClampedArray, offset: number, threshold: nu
     return luma > threshold;
 }
 
-/** 扫描 RGBA 像素四边亮度，计算去除黑边（letterbox / pillarbox）后的内容矩形；全黑画面回退整帧。 */
+/** 扫描 RGBA 像素四边亮度，计算去除黑边（letterbox / pillarbox）后的内容矩形；高分辨率帧采用自适应步长采样；全黑画面回退整帧。 */
 export function detectBlackBarCropRect(
     pixels: Uint8ClampedArray,
     width: number,
@@ -139,15 +140,17 @@ export function detectBlackBarCropRect(
     if (width <= 0 || height <= 0 || pixels.length < width * height * 4) {
         return {x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height)};
     }
+    const xStride = Math.max(1, Math.floor(width / MAX_BLACK_BAR_AXIS_SAMPLES));
+    const yStride = Math.max(1, Math.floor(height / MAX_BLACK_BAR_AXIS_SAMPLES));
     const rowHasContent = (y: number): boolean => {
         const rowStart = y * width * 4;
-        for (let x = 0; x < width; x += 1) {
+        for (let x = 0; x < width; x += xStride) {
             if (isPixelContent(pixels, rowStart + x * 4, threshold)) return true;
         }
         return false;
     };
     const colHasContent = (x: number, top: number, bottom: number): boolean => {
-        for (let y = top; y <= bottom; y += 1) {
+        for (let y = top; y <= bottom; y += yStride) {
             if (isPixelContent(pixels, (y * width + x) * 4, threshold)) return true;
         }
         return false;
@@ -174,6 +177,17 @@ export function detectBlackBarCropRect(
     };
 }
 
+function createSizedCanvas(
+    makeCanvas: () => HTMLCanvasElement,
+    width: number,
+    height: number,
+): {canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null} {
+    const canvas = makeCanvas();
+    canvas.width = width;
+    canvas.height = height;
+    return {canvas, ctx: canvas.getContext('2d')};
+}
+
 /** 截取当前视频帧为数据 URL；支持等比缩放与黑边裁切，并在跨域污染或未就绪时优雅降级不抛错。 */
 export function captureVideoFrameSnapshot(
     video: HTMLVideoElement | null,
@@ -191,10 +205,7 @@ export function captureVideoFrameSnapshot(
         options.maxHeight ?? DEFAULT_MAX_HEIGHT,
     );
     const makeCanvas = options.createCanvas ?? (() => document.createElement('canvas'));
-    const canvas = makeCanvas();
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
+    const {canvas, ctx} = createSizedCanvas(makeCanvas, width, height);
     if (!ctx) {
         return {dataUrl: null, width, height, tainted: false, cropped: false, error: 'canvas-context-unavailable'};
     }
@@ -220,10 +231,7 @@ export function captureVideoFrameSnapshot(
                 options.blackBarThreshold ?? DEFAULT_BLACK_BAR_THRESHOLD,
             );
             if (crop.x > 0 || crop.y > 0 || crop.width < width || crop.height < height) {
-                const croppedCanvas = makeCanvas();
-                croppedCanvas.width = crop.width;
-                croppedCanvas.height = crop.height;
-                const croppedCtx = croppedCanvas.getContext('2d');
+                const {canvas: croppedCanvas, ctx: croppedCtx} = createSizedCanvas(makeCanvas, crop.width, crop.height);
                 if (croppedCtx) {
                     croppedCtx.drawImage(canvas, crop.x, crop.y, crop.width, crop.height, 0, 0, crop.width, crop.height);
                     outputCanvas = croppedCanvas;

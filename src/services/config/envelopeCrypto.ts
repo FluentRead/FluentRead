@@ -108,8 +108,8 @@ function assertPassphrase(passphrase: string): void {
 
 function bytesToBase64(bytes: Uint8Array): string {
     let binary = '';
-    for (let i = 0; i < bytes.length; i += 1) {
-        binary += String.fromCharCode(bytes[i]);
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     }
     return btoa(binary);
 }
@@ -124,7 +124,12 @@ function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
 }
 
 async function importPbkdf2KeyMaterial(subtle: SubtleCrypto, passphrase: string): Promise<CryptoKey> {
-    return subtle.importKey('raw', textEncoder.encode(passphrase), 'PBKDF2', false, ['deriveKey', 'deriveBits']);
+    const raw = textEncoder.encode(passphrase);
+    try {
+        return await subtle.importKey('raw', raw, 'PBKDF2', false, ['deriveKey', 'deriveBits']);
+    } finally {
+        raw.fill(0);
+    }
 }
 
 async function deriveAesGcmKey(subtle: SubtleCrypto, passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
@@ -150,20 +155,22 @@ export async function computeKeyFingerprint(passphrase: string): Promise<string>
     return Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function parseEncryptedValuePayload(value: string): EncryptedValuePayload | null {
     try {
-        const parsed = JSON.parse(value) as Partial<EncryptedValuePayload> | null;
+        const parsed = JSON.parse(value);
         if (
-            parsed
-            && typeof parsed === 'object'
-            && !Array.isArray(parsed)
+            isPlainRecord(parsed)
             && parsed.encrypted === true
             && typeof parsed.version === 'number'
             && typeof parsed.alg === 'string'
             && typeof parsed.kdf === 'string'
             && typeof parsed.data === 'string'
         ) {
-            return parsed as EncryptedValuePayload;
+            return parsed as unknown as EncryptedValuePayload;
         }
     } catch {
         // Legacy plaintext values may not be JSON objects.
@@ -173,11 +180,9 @@ export function parseEncryptedValuePayload(value: string): EncryptedValuePayload
 
 export function parseSyncEnvelopeRecord(raw: string): SyncEnvelopeRecord | null {
     try {
-        const parsed = JSON.parse(raw) as Partial<SyncEnvelopeRecord> | null;
+        const parsed = JSON.parse(raw);
         if (
-            parsed
-            && typeof parsed === 'object'
-            && !Array.isArray(parsed)
+            isPlainRecord(parsed)
             && typeof parsed.key === 'string'
             && typeof parsed.value === 'string'
             && typeof parsed.updatedAt === 'number'

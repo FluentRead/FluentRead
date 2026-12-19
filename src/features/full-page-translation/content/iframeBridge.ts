@@ -91,45 +91,61 @@ const VALID_BROADCAST_KINDS: ReadonlySet<string> = new Set<IframeCoordinationBro
     'configChange',
 ]);
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function cloneCoordinationState(state: IframeCoordinationState): IframeCoordinationState {
+    return {
+        active: state.active,
+        targetLanguage: state.targetLanguage,
+        displayMode: state.displayMode,
+        service: state.service,
+        generation: state.generation,
+    };
+}
+
+function notifyListeners(
+    listeners: ReadonlySet<IframeCoordinationListener>,
+    state: IframeCoordinationState,
+    kind: IframeCoordinationEventKind,
+): void {
+    for (const listener of [...listeners]) {
+        listener(cloneCoordinationState(state), kind);
+    }
+}
+
 /** 校验顶层权威翻译状态快照形状，确保不包含凭据且 generation 为非负安全整数。 */
 export function isIframeCoordinationState(value: unknown): value is IframeCoordinationState {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const candidate = value as Record<string, unknown>;
-    return typeof candidate.active === 'boolean'
-        && typeof candidate.targetLanguage === 'string'
-        && candidate.targetLanguage.length > 0
-        && (candidate.displayMode === 'bilingual' || candidate.displayMode === 'single')
-        && typeof candidate.service === 'string'
-        && candidate.service.length > 0
-        && typeof candidate.generation === 'number'
-        && Number.isSafeInteger(candidate.generation)
-        && candidate.generation >= 0;
+    if (!isPlainRecord(value)) return false;
+    return typeof value.active === 'boolean'
+        && typeof value.targetLanguage === 'string'
+        && value.targetLanguage.length > 0
+        && (value.displayMode === 'bilingual' || value.displayMode === 'single')
+        && typeof value.service === 'string'
+        && value.service.length > 0
+        && typeof value.generation === 'number'
+        && Number.isSafeInteger(value.generation)
+        && value.generation >= 0;
 }
 
 /** 校验子 frame 向顶层发出的状态查询消息。 */
 export function isIframeCoordinationStateQuery(value: unknown): value is IframeCoordinationStateQueryMessage {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const record = value as Record<string, unknown>;
-    return record.type === IFRAME_COORDINATION_STATE_QUERY && Object.keys(record).length === 1;
+    return isPlainRecord(value)
+        && value.type === IFRAME_COORDINATION_STATE_QUERY
+        && Object.keys(value).length === 1;
 }
 
 /** 解析并校验同标签页状态广播消息，拒绝未知广播类型或非法状态快照。 */
 export function parseIframeCoordinationBroadcast(value: unknown): IframeCoordinationBroadcastMessage | null {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-    const record = value as Record<string, unknown>;
-    if (record.type !== IFRAME_COORDINATION_BROADCAST) return null;
-    if (typeof record.kind !== 'string' || !VALID_BROADCAST_KINDS.has(record.kind)) return null;
-    if (!isIframeCoordinationState(record.state)) return null;
+    if (!isPlainRecord(value)) return null;
+    if (value.type !== IFRAME_COORDINATION_BROADCAST) return null;
+    if (typeof value.kind !== 'string' || !VALID_BROADCAST_KINDS.has(value.kind)) return null;
+    if (!isIframeCoordinationState(value.state)) return null;
     return {
         type: IFRAME_COORDINATION_BROADCAST,
-        kind: record.kind as IframeCoordinationBroadcastKind,
-        state: {
-            active: record.state.active,
-            targetLanguage: record.state.targetLanguage,
-            displayMode: record.state.displayMode,
-            service: record.state.service,
-            generation: record.state.generation,
-        },
+        kind: value.kind as IframeCoordinationBroadcastKind,
+        state: cloneCoordinationState(value.state),
     };
 }
 
@@ -154,14 +170,14 @@ export function createIframeCoordinationProtocol(
         const listeners = new Set<IframeCoordinationListener>();
         const unsubscribeQuery = options.transport.onQuery((message) => {
             if (disposed || !isIframeCoordinationStateQuery(message)) return undefined;
-            return {...state};
+            return cloneCoordinationState(state);
         });
 
         return {
             role: 'top',
-            getState: () => ({...state}),
+            getState: () => cloneCoordinationState(state),
             publish(kind, patch = {}) {
-                if (disposed) return {...state};
+                if (disposed) return cloneCoordinationState(state);
                 const nextActive = kind === 'translate'
                     ? true
                     : kind === 'restore'
@@ -174,15 +190,13 @@ export function createIframeCoordinationProtocol(
                     service: patch.service ?? state.service,
                     generation: state.generation + 1,
                 };
-                const snapshot = {...state};
+                const snapshot = cloneCoordinationState(state);
                 void Promise.resolve(options.transport.broadcastState({
                     type: IFRAME_COORDINATION_BROADCAST,
                     kind,
                     state: snapshot,
                 })).catch(() => undefined);
-                for (const listener of [...listeners]) {
-                    listener({...snapshot}, kind);
-                }
+                notifyListeners(listeners, snapshot, kind);
                 return snapshot;
             },
             subscribe(listener) {
@@ -206,13 +220,11 @@ export function createIframeCoordinationProtocol(
 
     const applyState = (next: IframeCoordinationState, kind: IframeCoordinationEventKind): IframeCoordinationState => {
         if (lastState !== null && next.generation < lastState.generation) {
-            return {...lastState};
+            return cloneCoordinationState(lastState);
         }
-        lastState = {...next};
-        for (const listener of [...listeners]) {
-            listener({...lastState}, kind);
-        }
-        return {...lastState};
+        lastState = cloneCoordinationState(next);
+        notifyListeners(listeners, lastState, kind);
+        return cloneCoordinationState(lastState);
     };
 
     const unsubscribeBroadcast = eligibility.eligible
@@ -227,7 +239,7 @@ export function createIframeCoordinationProtocol(
     return {
         role: 'subframe',
         getEligibility: () => eligibility,
-        getState: () => (lastState ? {...lastState} : null),
+        getState: () => (lastState ? cloneCoordinationState(lastState) : null),
         async queryState() {
             if (disposed || !eligibility.eligible) return null;
             let raw: unknown;

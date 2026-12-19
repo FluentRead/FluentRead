@@ -26,6 +26,10 @@ export interface SubtitleDropOverlayPorts {
 
 const SUPPORTED_EXTENSIONS = new Set(['srt', 'vtt', 'ass', 'ssa']);
 
+const DEFAULT_DROP_PILL_LABEL = 'SRT · VTT · ASS';
+
+const DROP_ICON_SVG = '<svg class="fr-subtitle-drop-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 14V4m0 0-3.5 3.5M12 4l3.5 3.5"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h4m2 0h4"/></svg>';
+
 const DROP_OVERLAY_STYLE = `
 .fr-subtitle-drop-zone {
   position: fixed;
@@ -34,18 +38,18 @@ const DROP_OVERLAY_STYLE = `
   align-items: center;
   justify-content: center;
   padding: var(--fr-space-4, 16px);
-  border: 2px dashed var(--fr-color-brand, currentColor);
+  border: 2px dashed var(--fr-color-line, currentColor);
   border-radius: var(--fr-radius-lg, 12px);
   background: var(--fr-color-surface, rgba(16, 19, 26, 0.84));
   color: var(--fr-color-text, inherit);
-  font-size: var(--fr-text-sm, 13px);
-  font-weight: 600;
-  line-height: 1.4;
-  text-align: center;
   z-index: 2147483647;
   opacity: 0;
   pointer-events: none;
   transition: opacity 160ms var(--fr-ease-out, ease-out), border-color 160ms var(--fr-ease-out, ease-out);
+}
+.fr-subtitle-drop-zone[data-fr-drop-visible="true"],
+.fr-subtitle-drop-zone:hover {
+  border-color: var(--fr-color-brand, currentColor);
 }
 .fr-subtitle-drop-zone[data-fr-drop-visible="true"] {
   opacity: 1;
@@ -55,13 +59,28 @@ const DROP_OVERLAY_STYLE = `
   outline: 2px solid var(--fr-color-brand, currentColor);
   outline-offset: 2px;
 }
-.fr-subtitle-drop-badge {
-  padding: var(--fr-space-2, 8px) var(--fr-space-3, 12px);
+.fr-subtitle-drop-card {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--fr-space-2, 8px);
+  padding: var(--fr-space-3, 12px) var(--fr-space-4, 16px);
   border: 1px solid var(--fr-color-line, rgba(255, 255, 255, 0.16));
-  border-radius: var(--fr-radius-md, 8px);
+  border-radius: var(--fr-radius-md, 10px);
   background: var(--fr-color-surface-soft, rgba(24, 28, 38, 0.92));
-  font-size: var(--fr-text-sm, 13px);
+}
+.fr-subtitle-drop-icon {
+  display: block;
+  width: 24px;
+  height: 24px;
+  color: var(--fr-color-brand, currentColor);
+}
+.fr-subtitle-drop-pill {
+  font-size: var(--fr-text-xs, 12px);
   font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  color: var(--fr-color-text, inherit);
 }
 @media (prefers-reduced-motion: reduce) {
   .fr-subtitle-drop-zone {
@@ -267,7 +286,7 @@ export class SubtitleDropOverlay {
         this.doc = ports.document ?? document;
         this.win = ports.window ?? window;
         this.isEnabled = ports.isEnabled ?? (() => true);
-        this.label = ports.label ?? 'Drop .srt / .vtt / .ass subtitle file';
+        this.label = ports.label ?? DEFAULT_DROP_PILL_LABEL;
 
         this.doc.addEventListener('dragenter', this.handleDragEnter, true);
         this.doc.addEventListener('dragover', this.handleDragOver, true);
@@ -313,10 +332,15 @@ export class SubtitleDropOverlay {
         zone.setAttribute('aria-label', this.label);
         zone.setAttribute('data-fr-drop-visible', 'false');
 
-        const badge = this.doc.createElement('span');
-        badge.className = 'fr-subtitle-drop-badge';
-        badge.textContent = this.label;
-        zone.appendChild(badge);
+        const card = this.doc.createElement('div');
+        card.className = 'fr-subtitle-drop-card';
+        card.innerHTML = DROP_ICON_SVG;
+
+        const pill = this.doc.createElement('span');
+        pill.className = 'fr-subtitle-drop-pill';
+        pill.textContent = this.label;
+        card.appendChild(pill);
+        zone.appendChild(card);
 
         const root: ParentNode = typeof host.attachShadow === 'function'
             ? host.attachShadow({mode: 'open'})

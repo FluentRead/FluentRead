@@ -145,10 +145,13 @@ describe('PdfCanvasReclaimer', () => {
         expect(reclaimer.needsRerender(1)).toBe(true);
         expect(reclaimer.needsRerender(0)).toBe(false);
 
-        // Re-registering page 1 clears needsRerender
+        // Re-registering page 1 clears needsRerender, and replacing an already-tracked page updates retained count in O(1)
         const freshCanvas1 = createMockCanvas(600, 800);
         reclaimer.registerRendered({pageIndex: 1, canvases: [freshCanvas1]});
         expect(reclaimer.needsRerender(1)).toBe(false);
+        const replacementCanvas1 = createMockCanvas(600, 800);
+        reclaimer.registerRendered({pageIndex: 1, canvases: [replacementCanvas1]});
+        expect(reclaimer.getRetainedCanvasCount()).toBe(4);
 
         // Manually clearing needsRerender works too
         expect(reclaimer.reclaimPage(0)).toBe(true);

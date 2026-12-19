@@ -111,6 +111,10 @@ describe('videoSentenceMining frame snapshot & black-bar crop', () => {
         const letterboxed = makeRgbaFrame(10, 8, {x: 2, y: 1, w: 6, h: 5});
         expect(detectBlackBarCropRect(letterboxed, 10, 8)).toEqual({x: 2, y: 1, width: 6, height: 5});
 
+        // High-resolution frame exercises adaptive stride sampling accurately
+        const hdLetterboxed = makeRgbaFrame(320, 180, {x: 20, y: 18, w: 280, h: 144});
+        expect(detectBlackBarCropRect(hdLetterboxed, 320, 180)).toEqual({x: 20, y: 18, width: 280, height: 144});
+
         const allBlack = makeRgbaFrame(6, 6);
         expect(detectBlackBarCropRect(allBlack, 6, 6)).toEqual({x: 0, y: 0, width: 6, height: 6});
     });

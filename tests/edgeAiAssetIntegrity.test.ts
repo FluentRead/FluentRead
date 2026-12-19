@@ -105,8 +105,13 @@ describe('edge-ai SHA-256 asset integrity verification', () => {
 
         const fromBuffer = await computeSha256Hex(HELLO_BYTES.buffer.slice(0));
         const fromSubView = await computeSha256Hex(subView);
+        const shared = new SharedArrayBuffer(HELLO_BYTES.byteLength);
+        const sharedView = new Uint8Array(shared);
+        sharedView.set(HELLO_BYTES);
+        const fromSharedView = await computeSha256Hex(sharedView);
         expect(fromBuffer).toMatch(/^[0-9a-f]{64}$/);
         expect(fromSubView).toBe(fromBuffer);
+        expect(fromSharedView).toBe(fromBuffer);
     });
 
     it('throws WEBCRYPTO_UNAVAILABLE when crypto.subtle is unavailable', async () => {

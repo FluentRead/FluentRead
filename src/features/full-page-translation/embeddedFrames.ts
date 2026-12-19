@@ -200,6 +200,13 @@ function isTinyDecorativeFrame(dimensions?: {width: number; height: number} | nu
         || dimensions.height < MIN_ELIGIBLE_FRAME_DIMENSIONS.height;
 }
 
+function hasSameOriginSandboxToken(sandboxTokens: readonly string[] | string): boolean {
+    const rawTokens = typeof sandboxTokens === 'string'
+        ? sandboxTokens.trim().split(/\s+/u)
+        : sandboxTokens;
+    return rawTokens.some(token => token.trim().toLowerCase() === 'allow-same-origin');
+}
+
 /** 综合精选白名单与可选通用 opt-in 策略判定子 frame 是否具备同标签页翻译协调资格，自动排除沙箱不透明源、广告、支付及微小装饰 frame。 */
 export function resolveEmbeddedFrameEligibility(
     input: EmbeddedFrameEligibilityInput,
@@ -210,13 +217,8 @@ export function resolveEmbeddedFrameEligibility(
     if (input.frameOrigin === 'null') {
         return {eligible: false, reason: 'opaque-origin'};
     }
-    if (input.sandboxTokens !== undefined && input.sandboxTokens !== null) {
-        const tokens = typeof input.sandboxTokens === 'string'
-            ? input.sandboxTokens.trim().toLowerCase().split(/\s+/u).filter(Boolean)
-            : input.sandboxTokens.map(token => token.trim().toLowerCase()).filter(Boolean);
-        if (!tokens.includes('allow-same-origin')) {
-            return {eligible: false, reason: 'sandboxed-opaque'};
-        }
+    if (input.sandboxTokens !== undefined && input.sandboxTokens !== null && !hasSameOriginSandboxToken(input.sandboxTokens)) {
+        return {eligible: false, reason: 'sandboxed-opaque'};
     }
     const top = httpsURL(input.topUrl);
     const frame = httpsURL(input.frameUrl);

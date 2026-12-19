@@ -113,6 +113,8 @@ describe('envelopeCrypto', () => {
         });
 
         expect(parseEncryptedValuePayload('not-json')).toBeNull();
+        expect(parseEncryptedValuePayload('null')).toBeNull();
+        expect(parseEncryptedValuePayload('123')).toBeNull();
         expect(parseEncryptedValuePayload('[1,2,3]')).toBeNull();
         expect(parseEncryptedValuePayload('{"encrypted":false}')).toBeNull();
 

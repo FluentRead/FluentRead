@@ -65,13 +65,14 @@ export function normalizeSha256Hex(hash: string): string {
     return normalized;
 }
 
-function toDigestBuffer(data: ArrayBuffer | ArrayBufferView): Uint8Array<ArrayBuffer> {
-    if (ArrayBuffer.isView(data)) {
-        const copy = new Uint8Array(data.byteLength);
-        copy.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-        return copy;
+function toDigestSource(data: ArrayBuffer | ArrayBufferView): BufferSource {
+    if (!ArrayBuffer.isView(data)) return data;
+    if (data.buffer instanceof ArrayBuffer) {
+        return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     }
-    return new Uint8Array(data);
+    const copy = new Uint8Array(data.byteLength);
+    copy.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    return copy;
 }
 
 /** 使用 WebCrypto `crypto.subtle.digest('SHA-256', ...)` 计算字节缓冲区的小写十六进制 SHA-256 摘要。 */
@@ -83,7 +84,7 @@ export async function computeSha256Hex(
     if (!cryptoSubtle) {
         throw new Error('WEBCRYPTO_UNAVAILABLE');
     }
-    const digest = await cryptoSubtle.digest('SHA-256', toDigestBuffer(data));
+    const digest = await cryptoSubtle.digest('SHA-256', toDigestSource(data));
     const bytes = new Uint8Array(digest);
     let hex = '';
     for (const byte of bytes) {

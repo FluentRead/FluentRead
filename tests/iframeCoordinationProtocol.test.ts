@@ -144,6 +144,7 @@ describe('iframeBridge same-tab coordination protocol', () => {
         expect(isIframeCoordinationState({...validState, displayMode: 'single', generation: 0})).toBe(true);
         for (const bad of [
             null,
+            'bad',
             [],
             {...validState, active: 'yes'},
             {...validState, targetLanguage: ''},
@@ -169,6 +170,7 @@ describe('iframeBridge same-tab coordination protocol', () => {
         expect(parseIframeCoordinationBroadcast(validBroadcast)).toEqual(validBroadcast);
         for (const bad of [
             null,
+            'bad',
             [],
             {type: 'wrong', kind: 'translate', state: validState},
             {type: IFRAME_COORDINATION_BROADCAST, kind: 'unknown', state: validState},

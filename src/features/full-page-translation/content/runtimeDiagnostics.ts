@@ -85,14 +85,8 @@ const HOVER_SAME_LANGUAGE_SINGLE_COOLDOWN_MS = 3500;
 const HOVER_SAME_LANGUAGE_CONTINUOUS_COOLDOWN_MS = 8000;
 
 function getCurrentSameLanguagePageIdentity(): string {
-    if (typeof window !== 'undefined' && window.location) {
-        const {origin, pathname, search, href} = window.location;
-        if (origin || pathname || search) {
-            return `${origin ?? ''}${pathname ?? ''}${search ?? ''}`;
-        }
-        if (href) return href;
-    }
-    return 'default';
+    const loc = typeof window !== 'undefined' ? window.location : undefined;
+    return loc ? `${loc.origin}${loc.pathname}${loc.search}` : 'default';
 }
 
 function hasExistingTranslatedContent(
@@ -109,14 +103,9 @@ function hasExistingTranslatedContent(
             }
         }
     }
-    if (completed === 0 && (sameTargetCount > 0 || excludedCount > 0) && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
-        try {
-            if (document.querySelector(EXISTING_TRANSLATION_CONTENT_SELECTOR) !== null) return true;
-        } catch {
-            /* 非标准文档环境下忽略兜底选择器探测。 */
-        }
-    }
-    return false;
+    return (sameTargetCount > 0 || excludedCount > 0)
+        && typeof document !== 'undefined'
+        && document.querySelector(EXISTING_TRANSLATION_CONTENT_SELECTOR) !== null;
 }
 
 export type TranslationUnchangedSkipReason = TranslationSkipReason | 'stability' | 'provider-unchanged';
@@ -261,10 +250,10 @@ export function createFullPageDiagnosticTracker(
                 || session.scheduled.size > 0
                 || session.observedCandidates.size > 0
                 || session.activeDiscovery != null
-                || (session.dirtyRoots?.size ?? 0) > 0
+                || session.dirtyRoots.size > 0
                 || session.flushTimer != null
                 || session.mutationFlushTimer != null;
-            const hasModalScope = context?.hasModalScope ?? Boolean(session.modal);
+            const hasModalScope = Boolean(context?.hasModalScope || session.modal);
             if (!session.initialRootDiscoveryDone || busy || hasUnsettledWork || hasModalScope || failed > 0) return;
             if (sameTargetCount <= 0 && excludedCount <= 0) return;
             if (getFullPageTranslationDiagnostic()?.code !== 'same-target-language') {

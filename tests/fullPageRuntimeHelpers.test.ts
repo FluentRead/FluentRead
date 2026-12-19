@@ -713,10 +713,29 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             const p1 = document.getElementById('p1')!;
 
             // 预热连击到 1，确保若无屏蔽保护，下一次手动尝试会直接弹提示
+            Object.defineProperty(window, 'location', {
+                configurable: true,
+                value: {origin: 'https://x.com', pathname: '/eladgil/status/1', search: '?s=20'},
+            });
             const seed = createMinimalSession();
             seed.initialRootDiscoveryDone = true;
             seed.sameTargetSkippedCount = 1;
             tracker.syncSameLanguage(seed, () => true, false, 0, 0);
+            // 同会话二次调用受 recordedSameLanguageAttempt 保护，不重复累加连击
+            tracker.syncSameLanguage(seed, () => true, false, 0, 0);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            notifyFullPageTranslationDiagnostic(undefined);
+
+            // 切换到另一页面 URL 后连击重新从 1 计起，不会因前一页尝试而首触即弹
+            Object.defineProperty(window, 'location', {
+                configurable: true,
+                value: {origin: 'https://x.com', pathname: '/eladgil/status/2', search: ''},
+            });
+            const otherPageSession = createMinimalSession();
+            otherPageSession.initialRootDiscoveryDone = true;
+            otherPageSession.sameTargetSkippedCount = 1;
+            tracker.syncSameLanguage(otherPageSession, () => true, false, 0, 0);
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
             notifyFullPageTranslationDiagnostic(undefined);
 
             // 1. routeDriven = true（SPA 导航 / X.com 媒体灯箱）：不弹页内通知
@@ -730,12 +749,16 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
             notifyFullPageTranslationDiagnostic(undefined);
 
-            // 2. session.modal !== null：诊断与通知均不触发
+            // 2. session.modal !== null 与 context.hasModalScope：诊断与通知均不触发
             const modalSession = createMinimalSession();
             modalSession.initialRootDiscoveryDone = true;
             modalSession.sameTargetSkippedCount = 2;
             modalSession.modal = document.createElement('div') as unknown as FullPageSession['modal'];
             tracker.syncSameLanguage(modalSession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            modalSession.modal = null;
+            tracker.syncSameLanguage(modalSession, () => true, false, 0, 0, {hasModalScope: true});
             expect(getFullPageTranslationDiagnostic()).toBeUndefined();
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
 
@@ -774,17 +797,30 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(getFullPageTranslationDiagnostic()).toBeUndefined();
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
 
-            // 5. 页面已存在译文（statefulTargetsByAncestor 含已译节点、双语译文、单语槽、译图覆盖）
+            // 5. 页面已存在译文（statefulTargetsByAncestor 含未译/已译节点、双语译文、单语槽、译图覆盖、排除语兜底）
             const statefulSession = createMinimalSession();
             statefulSession.initialRootDiscoveryDone = true;
             statefulSession.sameTargetSkippedCount = 2;
+            const untouched = document.createElement('p');
+            document.body.appendChild(untouched);
             const attempt = beginTranslation(p1, 'bilingual')!;
             markTranslationComplete(p1, attempt.state, attempt.generation, false);
-            statefulSession.statefulTargetsByAncestor.set(document.documentElement, new Set([p1]));
+            statefulSession.statefulTargetsByAncestor.set(document.documentElement, new Set([untouched, p1]));
             tracker.syncSameLanguage(statefulSession, () => true, false, 0, 0);
             expect(getFullPageTranslationDiagnostic()).toBeUndefined();
             expect(document.getElementById('fluent-read-page-notice-host')).toBeNull();
+            untouched.remove();
             restoreAllTranslations();
+
+            const excludedMarker = document.createElement('span');
+            excludedMarker.className = 'fluent-read-bilingual-content';
+            document.body.appendChild(excludedMarker);
+            const excludedOnlySession = createMinimalSession();
+            excludedOnlySession.initialRootDiscoveryDone = true;
+            excludedOnlySession.excludedLanguageSkippedCount = 1;
+            tracker.syncSameLanguage(excludedOnlySession, () => true, false, 0, 0);
+            expect(getFullPageTranslationDiagnostic()).toBeUndefined();
+            excludedMarker.remove();
 
             for (const markerHtml of [
                 '<span class="fluent-read-bilingual-content">已译</span>',

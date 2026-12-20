@@ -505,6 +505,9 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     vocabularyBookEnabled: {group: 'tools', label: '单词本', format: formatBoolean},
     vocabularyReencounterEnabled: {group: 'tools', label: '再次遇见收藏表达', format: formatBoolean},
     ...(import.meta.env?.BROWSER === 'userscript' ? {} : {
+        videoSemanticSegmentationEnabled: {group: 'videoSubtitles', label: 'AI 语义断句', format: formatBoolean} satisfies FieldDefinition,
+        videoSemanticSegmentationService: {group: 'videoSubtitles', label: '断句 AI 服务', format: formatService} satisfies FieldDefinition,
+        videoSemanticSegmentationModel: {group: 'videoSubtitles', label: '断句模型编号', format: formatValue} satisfies FieldDefinition,
         personalCorrectionsEnabled: {group: 'tools', label: '个人校订', format: formatBoolean} satisfies FieldDefinition,
     }),
 };

@@ -755,7 +755,14 @@
       "tests/siteAdaptationSignature.test.ts",
       "tests/videoActiveStudyController.test.ts",
       "tests/videoSentenceMining.test.ts",
-      "tests/videoSubtitleDropOverlay.test.ts"
+      "tests/videoSubtitleDropOverlay.test.ts",
+      "tests/videoSemanticBackground.test.ts",
+      "tests/videoSemanticClient.test.ts",
+      "tests/videoSemanticRuntime.test.ts",
+      "tests/videoSemanticSession.test.ts",
+      "tests/videoSemanticSettingsLifecycle.test.ts",
+      "tests/videoSemanticTransport.test.ts",
+      "tests/videoSemanticBoundaries.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

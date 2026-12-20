@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User Guide & FAQ / 使用文档与常见问题
+    url: https://read.thinkstu.com/en/guide/
+    about: Browse setup guides, supported browsers, translation engines, and FAQs / 查阅安装指南、翻译引擎配置与常见问题
+  - name: 中文使用文档
+    url: https://read.thinkstu.com/guide/
+    about: 查阅 FluentRead 简体中文使用手册、站点规则与隐私说明
+  - name: Site Adaptation Guide / 网站适配与自定义规则文档
+    url: https://read.thinkstu.com/en/config/site-adaptation
+    about: Learn how domain preferences, exclusion rules, and custom CSS rules work / 了解域名偏好、排除规则与自定义 CSS 规则
+  - name: GitHub Discussions / 社区讨论
+    url: https://github.com/FluentRead/FluentRead/discussions
+    about: Ask general usage questions, share custom site rules, or discuss ideas / 提问交流、分享站点适配规则或讨论想法

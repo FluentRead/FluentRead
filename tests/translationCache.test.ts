@@ -884,4 +884,114 @@ describe('translation cache definite oversize rejection', () => {
     await statsPromise;
     await expect(translationCacheDb.entries.get('in-flight-touch')).resolves.toMatchObject({lastAccessedAt: 130_500});
   });
+
+  it('chains deferred writes and timer overlaps arriving during a slow IDB write flush without stalling', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    try {
+      const actualTransaction = translationCacheDb.transaction.bind(translationCacheDb);
+      let releaseFirst!: () => void;
+      let firstEntered!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {firstEntered = resolve;});
+      const firstGate = new Promise<void>((resolve) => {releaseFirst = resolve;});
+      vi.spyOn(translationCacheDb, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+        firstEntered();
+        await firstGate;
+        return (actualTransaction as (...a: unknown[]) => Promise<unknown>)(...args);
+      }) as never);
+
+      const p1 = translationCache.setDeferred('slow-1', '译文1', 1_000);
+      await vi.advanceTimersByTimeAsync(120);
+      await firstStarted;
+
+      // 首轮写入阻塞超过 120ms：追加单条写并让新定时器在首轮未结束时到期
+      const p2 = translationCache.setDeferred('slow-2', '译文2', 2_000);
+      await vi.advanceTimersByTimeAsync(120);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // 阻塞期间再积累至 >=64 条并挂起定时器，首轮 finally 必须立即清定时器并续排全部积压
+      const burst = Array.from({length: 64}, (_, i) => ({key: `slow-burst-${i}`, value: `b-${i}`}));
+      const p3 = translationCache.setManyDeferred(burst, 3_000);
+
+      releaseFirst();
+      await expect(p1).resolves.toBe(true);
+      await expect(p2).resolves.toBe(true);
+      await expect(p3).resolves.toBe(true);
+      await expect(translationCacheDb.entries.get('slow-1')).resolves.toMatchObject({translation: '译文1'});
+      await expect(translationCacheDb.entries.get('slow-2')).resolves.toMatchObject({translation: '译文2'});
+      await expect(translationCacheDb.entries.get('slow-burst-63')).resolves.toMatchObject({translation: 'b-63'});
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      await translationCache.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it('chains a deferred write arriving while an in-flight flush is active with an armed timer', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    try {
+      const actualBulkGet = translationCacheDb.entries.bulkGet.bind(translationCacheDb.entries);
+      let releaseFirst!: () => void;
+      let firstEntered!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {firstEntered = resolve;});
+      const firstGate = new Promise<void>((resolve) => {releaseFirst = resolve;});
+      vi.spyOn(translationCacheDb.entries, 'bulkGet').mockImplementationOnce((async (keys: string[]) => {
+        firstEntered();
+        await firstGate;
+        return actualBulkGet(keys);
+      }) as never);
+
+      const p1 = translationCache.setDeferred('armed-1', '译文1', 1_000);
+      await vi.advanceTimersByTimeAsync(120);
+      await firstStarted;
+
+      const p2 = translationCache.setDeferred('armed-2', '译文2', 2_000);
+      expect(vi.getTimerCount()).toBe(1);
+      releaseFirst();
+      await expect(p1).resolves.toBe(true);
+      await expect(p2).resolves.toBe(true);
+      await expect(translationCacheDb.entries.get('armed-2')).resolves.toMatchObject({translation: '译文2'});
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      await translationCache.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it('serializes overlapping timer-triggered touch flushes instead of overwriting inFlightTouchFlush', async () => {
+    await translationCache.set('overlap-touch', '译文', 1_000);
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    try {
+      const actualTransaction = translationCacheDb.transaction.bind(translationCacheDb);
+      let releaseFirst!: () => void;
+      let firstEntered!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {firstEntered = resolve;});
+      const firstGate = new Promise<void>((resolve) => {releaseFirst = resolve;});
+      vi.spyOn(translationCacheDb, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+        firstEntered();
+        await firstGate;
+        return (actualTransaction as (...a: unknown[]) => Promise<unknown>)(...args);
+      }) as never);
+
+      await translationCache.get('overlap-touch', 69_000);
+      await vi.advanceTimersByTimeAsync(TRANSLATION_CACHE_TOUCH_FLUSH_MS);
+      await firstStarted;
+
+      // 首轮仍在进行时再次触发 touch，并推进定时器让回调到期（不得并发启动第二事务覆盖引用）
+      await translationCache.get('overlap-touch', 135_000);
+      await vi.advanceTimersByTimeAsync(TRANSLATION_CACHE_TOUCH_FLUSH_MS);
+
+      // 再次命中保留一个活跃 timer，验证 finally 会清理该 timer 并立即链式刷盘
+      await translationCache.get('overlap-touch', 200_000);
+      expect(vi.getTimerCount()).toBe(1);
+
+      releaseFirst();
+      await vi.waitFor(async () => {
+        await expect(translationCacheDb.entries.get('overlap-touch')).resolves.toMatchObject({lastAccessedAt: 200_000});
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      await translationCache.clear();
+      vi.useRealTimers();
+    }
+  });
 });

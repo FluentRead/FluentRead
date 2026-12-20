@@ -398,7 +398,10 @@ class TranslationCache {
     if (!shouldPersist) return;
     // 同一记录对象的访问时间单调递增，直接覆盖即可；写回时再与库内时间取最大值。
     this.pendingTouches.set(record.key, {createdAt: record.createdAt, lastAccessedAt: record.lastAccessedAt});
-    this.touchFlushTimer ??= setTimeout(() => { void this.flushTouches(); }, TRANSLATION_CACHE_TOUCH_FLUSH_MS);
+    this.touchFlushTimer ??= setTimeout(() => {
+      this.touchFlushTimer = undefined;
+      if (!this.inFlightTouchFlush && this.pendingTouches.size > 0) void this.flushTouches();
+    }, TRANSLATION_CACHE_TOUCH_FLUSH_MS);
   }
 
   /** 淘汰和统计依赖库内 LRU 顺序；进入维护事务前排空在途与待刷访问时间。 */
@@ -435,6 +438,13 @@ class TranslationCache {
         console.warn('[FluentRead] translation cache read failed:', error);
       } finally {
         this.inFlightTouchFlush = undefined;
+        if (this.pendingTouches.size > 0) {
+          if (this.touchFlushTimer !== undefined) {
+            clearTimeout(this.touchFlushTimer);
+            this.touchFlushTimer = undefined;
+          }
+          void this.flushTouches();
+        }
       }
     })();
     this.inFlightTouchFlush = task;
@@ -448,10 +458,8 @@ class TranslationCache {
         await this.inFlightWriteFlush;
         continue;
       }
-      if (this.writeFlushTimer !== undefined) {
-        clearTimeout(this.writeFlushTimer);
-        this.writeFlushTimer = undefined;
-      }
+      clearTimeout(this.writeFlushTimer);
+      this.writeFlushTimer = undefined;
       await this.drainWriteBuffer();
     }
   }
@@ -492,6 +500,13 @@ class TranslationCache {
       } finally {
         this.inFlightWriteFlush = undefined;
         for (const resolve of waiters) resolve(ok);
+        if (this.pendingWrites.size > 0) {
+          if (this.writeFlushTimer !== undefined) {
+            clearTimeout(this.writeFlushTimer);
+            this.writeFlushTimer = undefined;
+          }
+          void this.drainWriteBuffer();
+        }
       }
     })();
     this.inFlightWriteFlush = task;
@@ -552,7 +567,8 @@ class TranslationCache {
         return;
       }
       this.writeFlushTimer ??= setTimeout(() => {
-        if (!this.inFlightWriteFlush) void this.drainWriteBuffer();
+        this.writeFlushTimer = undefined;
+        if (!this.inFlightWriteFlush && this.pendingWrites.size > 0) void this.drainWriteBuffer();
       }, TRANSLATION_CACHE_WRITE_COALESCE_MS);
     });
   }

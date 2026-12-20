@@ -17,17 +17,24 @@ function toSnakeCase(value: string): string {
         .toLowerCase();
 }
 
+function isNormalizedPolicyKey(normalized: string): boolean {
+    return normalized.startsWith('require_')
+        || normalized === 'api_key_recovery_ms'
+        || normalized === 'api_key_rotation_enabled'
+        || normalized === 'configured_credential_services';
+}
+
+/** 判断字段或存储记录名是否属于仅描述安全策略而非秘密的配置键。 */
+export function isPolicyConfigKeyName(key: string): boolean {
+    return isNormalizedPolicyKey(toSnakeCase(key));
+}
+
 /** 识别未知字段中的常见凭据命名；requireApiKey 之类策略字段不属于秘密。 */
 export function isSensitiveConfigKey(key: string): boolean {
     const cached = sensitiveKeyCache.get(key);
     if (cached !== undefined) return cached;
     const normalized = toSnakeCase(key);
-    const result = !(
-        normalized.startsWith('require_')
-        || normalized === 'api_key_recovery_ms'
-        || normalized === 'api_key_rotation_enabled'
-        || normalized === 'configured_credential_services'
-    ) && (
+    const result = !isNormalizedPolicyKey(normalized) && (
         normalized === 'key'
         || normalized === 'token'
         || normalized === 'authorization'

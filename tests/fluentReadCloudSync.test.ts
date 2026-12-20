@@ -1512,4 +1512,279 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         expect(deletedHant.authState).toBe('logged-out');
         expect(server.getCounts().accountDeletedCount).toBe(1);
     });
+
+    it('serializes state writes so concurrent token refresh or auth invalidation cannot be overwritten or resurrect a cleared session', async () => {
+        const server = createFakeCloudServer();
+        const storage = createMemoryStorage();
+        const keyStore = createVaultKeyStore();
+        let cfg: Record<string, unknown> = {...new Config(), theme: 'light'};
+        let forceRefreshOnNextSettingsPut = false;
+        let forceStaleRefreshOnNextQuotaGet = false;
+        let triggerLogoutAfterSettingsPut = false;
+        let triggerInvalidationOnQuotaGet = false;
+        let refreshCount = 0;
+        let activeSync!: ReturnType<typeof createFluentReadCloudSync>;
+
+        const fetchWithRefresh: typeof fetch = async (input, init) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/auth/refresh' && init?.method === 'POST') {
+                refreshCount += 1;
+                if (forceStaleRefreshOnNextQuotaGet) {
+                    forceStaleRefreshOnNextQuotaGet = false;
+                    return new Response(JSON.stringify({
+                        access_token: 'stale-acc',
+                        access_expires_in: 900,
+                        refresh_token: 'stale-ref',
+                        refresh_expires_in: 86_400,
+                        session_id: 'other-sess',
+                    }), {status: 200});
+                }
+                return new Response(JSON.stringify({
+                    access_token: `access-refreshed-${refreshCount}`,
+                    access_expires_in: 900,
+                    refresh_token: `refresh-refreshed-${refreshCount}`,
+                    refresh_expires_in: 86_400,
+                    session_id: 'sess-1',
+                }), {status: 200});
+            }
+            if (url.pathname === '/v1/vault/slots/settings' && init?.method === 'PUT' && forceRefreshOnNextSettingsPut) {
+                forceRefreshOnNextSettingsPut = false;
+                return new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'expired'}}), {status: 401});
+            }
+            if (url.pathname === '/v1/vault/slots/settings' && init?.method === 'PUT' && triggerLogoutAfterSettingsPut) {
+                triggerLogoutAfterSettingsPut = false;
+                const putResponse = await server.fetch(input, init);
+                await activeSync.refreshQuota();
+                return putResponse;
+            }
+            if (url.pathname === '/v1/vault/quota' && init?.method === 'GET' && triggerInvalidationOnQuotaGet) {
+                triggerInvalidationOnQuotaGet = false;
+                await activeSync.refreshQuota();
+                return new Response(JSON.stringify({error: {code: 'SERVER_ERROR', message: 'transient'}}), {status: 500});
+            }
+            return server.fetch(input, init);
+        };
+
+        const sync = createFluentReadCloudSync({
+            storage,
+            keyStore,
+            fetch: fetchWithRefresh,
+            snapshotConfig: async () => structuredClone(cfg),
+            applyConfig: async next => {cfg = structuredClone(next);},
+            hasPrivacyConsent: async () => true,
+            now: () => 1_000,
+        });
+        activeSync = sync;
+
+        await sync.verifyOtp('race@example.com', '123456');
+        await sync.setupVault('race-strong-passphrase-1', 'device');
+
+        // 同步上传 settings 时触发 401 刷新（含服务端轮换 session_id），收尾 updateState 不得丢弃或回写成旧 token
+        cfg = {...cfg, theme: 'dark'};
+        forceRefreshOnNextSettingsPut = true;
+        await sync.syncNow();
+        const afterRefresh = await storage.getItem<{tokens: {accessToken: string; sessionId: string} | null}>(FLUENTREAD_CLOUD_STATE_KEY);
+        expect(afterRefresh?.tokens?.accessToken).toBe('access-refreshed-1');
+
+        // 服务端在刷新时轮换新 session_id（expectedSessionId 仍匹配旧 sess-1），必须正常落盘新 session_id
+        forceStaleRefreshOnNextQuotaGet = true;
+        const rotatedSessionFetch: typeof fetch = async (input, init) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/vault/quota') {
+                const auth = new Headers(init?.headers).get('Authorization');
+                if (auth === 'Bearer access-refreshed-1') {
+                    return new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'expired'}}), {status: 401});
+                }
+            }
+            return fetchWithRefresh(input, init);
+        };
+        const rotatedSync = createFluentReadCloudSync({
+            storage,
+            keyStore,
+            fetch: rotatedSessionFetch,
+            snapshotConfig: async () => structuredClone(cfg),
+            applyConfig: async next => {cfg = structuredClone(next);},
+            hasPrivacyConsent: async () => true,
+            now: () => 1_000,
+        });
+        await rotatedSync.refreshQuota();
+        const afterRotated = await storage.getItem<{tokens: {accessToken: string; sessionId: string} | null}>(FLUENTREAD_CLOUD_STATE_KEY);
+        expect(afterRotated?.tokens?.accessToken).toBe('stale-acc');
+        expect(afterRotated?.tokens?.sessionId).toBe('other-sess');
+
+        let releaseQuotaGate!: () => void;
+        let quotaEntered!: () => void;
+        let logoutClearDone!: () => void;
+        const quotaGateStarted = new Promise<void>(resolve => {quotaEntered = resolve;});
+        const quotaGate = new Promise<void>(resolve => {releaseQuotaGate = resolve;});
+        const logoutClearFinished = new Promise<void>(resolve => {logoutClearDone = resolve;});
+        const origSetForRace = storage.setItem.bind(storage);
+        let gateQuotaSet = true;
+        storage.setItem = async <T>(key: string, value: T) => {
+            if (gateQuotaSet && (value as {quota?: {activeBytes?: number}})?.quota?.activeBytes === 777) {
+                gateQuotaSet = false;
+                quotaEntered();
+                await quotaGate;
+            }
+            return origSetForRace(key, value);
+        };
+        const raceKeyStore = {
+            ...keyStore,
+            async clear() {
+                await keyStore.clear();
+                logoutClearDone();
+            },
+        };
+        let quotaCalls = 0;
+        let concurrentLogout!: Promise<unknown>;
+        const staleCallbackSync = createFluentReadCloudSync({
+            storage,
+            keyStore: raceKeyStore,
+            fetch: async (input, init) => {
+                const url = new URL(String(input));
+                if (url.pathname === '/v1/auth/logout' && init?.method === 'POST') {
+                    return new Response(null, {status: 204});
+                }
+                if (url.pathname === '/v1/auth/refresh' && init?.method === 'POST') {
+                    concurrentLogout = staleCallbackSync.logout();
+                    await logoutClearFinished;
+                    // 等 microtasks 确保 logout 的 saveState 已先排入 stateWriteMutex（state.tokens 仍为 other-sess）
+                    await Promise.resolve();
+                    await Promise.resolve();
+                    return new Response(JSON.stringify({
+                        access_token: 'late-stale-acc',
+                        access_expires_in: 900,
+                        refresh_token: 'late-stale-ref',
+                        refresh_expires_in: 86_400,
+                        session_id: 'other-sess-rotated',
+                    }), {status: 200});
+                }
+                if (url.pathname === '/v1/vault/quota') {
+                    quotaCalls += 1;
+                    if (quotaCalls === 1) {
+                        return new Response(JSON.stringify({
+                            active_bytes: 777,
+                            snapshot_bytes: 0,
+                            total_bytes: 777,
+                            max_storage_bytes: 1_048_576,
+                            max_payload_bytes: 1_048_576,
+                            slot_count: 1,
+                            max_slots: 4,
+                            snapshot_count: 1,
+                            max_snapshots_per_slot: 5,
+                        }), {status: 200});
+                    }
+                    const auth = new Headers(init?.headers).get('Authorization');
+                    if (auth === 'Bearer stale-acc') {
+                        return new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'expired'}}), {status: 401});
+                    }
+                }
+                return server.fetch(input, init);
+            },
+            snapshotConfig: async () => structuredClone(cfg),
+            applyConfig: async next => {cfg = structuredClone(next);},
+            hasPrivacyConsent: async () => true,
+            now: () => 1_000,
+        });
+        const quotaHoldTask = staleCallbackSync.refreshQuota();
+        await quotaGateStarted;
+        const refreshTask = staleCallbackSync.refreshQuota();
+        await logoutClearFinished;
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        releaseQuotaGate();
+        await Promise.all([quotaHoldTask, refreshTask, concurrentLogout]);
+        storage.setItem = origSetForRace;
+        const storedAfterRace = await storage.getItem<{user: unknown; tokens: unknown}>(FLUENTREAD_CLOUD_STATE_KEY);
+        expect(storedAfterRace?.user).toBeNull();
+        expect(storedAfterRace?.tokens).toBeNull();
+
+        // 覆盖 performSyncInternal 两处 updateState 守卫（设置槽落盘前与最终收尾前遭遇并发会话失效），并验证闹钟未重建、syncPhase 保持 error
+        const alarms = createMockAlarms();
+        let failQuotaAuth = false;
+        let inNestedQuota = false;
+        const invalidatingSync = createFluentReadCloudSync({
+            storage,
+            keyStore,
+            alarms,
+            fetch: async (input, init) => {
+                const url = new URL(String(input));
+                if (url.pathname === '/v1/auth/refresh') {
+                    return new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'revoked'}}), {status: 401});
+                }
+                if (failQuotaAuth && url.pathname === '/v1/vault/quota' && init?.method === 'GET') {
+                    return new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'expired'}}), {status: 401});
+                }
+                if (triggerLogoutAfterSettingsPut && url.pathname === '/v1/vault/slots/settings' && init?.method === 'PUT') {
+                    triggerLogoutAfterSettingsPut = false;
+                    const response = await server.fetch(input, init);
+                    failQuotaAuth = true;
+                    await invalidatingSync.refreshQuota();
+                    return response;
+                }
+                if (triggerInvalidationOnQuotaGet && url.pathname === '/v1/vault/quota' && init?.method === 'GET' && !inNestedQuota) {
+                    triggerInvalidationOnQuotaGet = false;
+                    inNestedQuota = true;
+                    failQuotaAuth = true;
+                    await invalidatingSync.refreshQuota();
+                    inNestedQuota = false;
+                    return new Response(JSON.stringify({error: {code: 'SERVER_ERROR', message: 'temp'}}), {status: 500});
+                }
+                return server.fetch(input, init);
+            },
+            snapshotConfig: async () => structuredClone(cfg),
+            applyConfig: async next => {cfg = structuredClone(next);},
+            hasPrivacyConsent: async () => true,
+            now: () => 1_000,
+        });
+        await invalidatingSync.verifyOtp('race@example.com', '123456');
+        await invalidatingSync.unlockVault('race-strong-passphrase-1', 'device');
+        await invalidatingSync.updatePreferences({autoSyncEnabled: true});
+        expect(alarms.active.size).toBe(1);
+
+        // 场景 A：settings PUT 完成后遭遇并发会话失效 -> 两处 updateState 均拒绝复活会话、不重建闹钟、保持 error/logged-out
+        cfg = {...cfg, theme: 'sepia'};
+        triggerLogoutAfterSettingsPut = true;
+        const snapshotA = await invalidatingSync.syncNow();
+        expect(snapshotA.authState).toBe('logged-out');
+        expect(snapshotA.syncState).toBe('error');
+        expect(alarms.active.size).toBe(0);
+        const clearedA = await storage.getItem<{user: unknown; tokens: unknown}>(FLUENTREAD_CLOUD_STATE_KEY);
+        expect(clearedA?.user).toBeNull();
+        expect(clearedA?.tokens).toBeNull();
+
+        // 场景 B：重新登录后在最终 getQuota 期间遭遇并发失效 -> 收尾 updateState 拒绝复活会话、不重建闹钟、保持 error/logged-out
+        failQuotaAuth = false;
+        await invalidatingSync.verifyOtp('race@example.com', '123456');
+        await invalidatingSync.unlockVault('race-strong-passphrase-1', 'device');
+        expect(alarms.active.size).toBe(1);
+        triggerInvalidationOnQuotaGet = true;
+        const snapshotB = await invalidatingSync.syncNow();
+        expect(snapshotB.authState).toBe('logged-out');
+        expect(snapshotB.syncState).toBe('error');
+        expect(alarms.active.size).toBe(0);
+        const clearedB = await storage.getItem<{user: unknown; tokens: unknown}>(FLUENTREAD_CLOUD_STATE_KEY);
+        expect(clearedB?.user).toBeNull();
+        expect(clearedB?.tokens).toBeNull();
+
+        // lockDevice 正常锁定并清理对应明文缓存键
+        failQuotaAuth = false;
+        await invalidatingSync.verifyOtp('race@example.com', '123456');
+        expect((await invalidatingSync.lockDevice()).authState).toBe('locked');
+
+        // stateWriteMutex 在单次 storage.setItem 瞬时失败后不得永久阻塞后续写入
+        const origSetItem = storage.setItem.bind(storage);
+        let failNextSet = true;
+        storage.setItem = async <T>(key: string, value: T) => {
+            if (failNextSet) {
+                failNextSet = false;
+                throw new Error('transient idb write failure');
+            }
+            return origSetItem(key, value);
+        };
+        await expect(invalidatingSync.updatePreferences({autoSyncEnabled: true})).rejects.toThrow('transient idb write failure');
+        expect((await invalidatingSync.updatePreferences({autoSyncEnabled: false})).preferences.autoSyncEnabled).toBe(false);
+        storage.setItem = origSetItem;
+    });
 });

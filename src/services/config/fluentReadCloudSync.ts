@@ -19,6 +19,7 @@ import {
     type LearningSyncBundle,
     type LearningSyncScope,
 } from '@/src/core/config/learningSync';
+import {invalidateDecryptedConfigCache} from '@/src/platform/storage/configEncryption';
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
 import {
     createFluentReadCloudClient,
@@ -381,6 +382,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
     let syncPhase: CloudSyncPhase = 'idle';
     let pendingConflict: PendingSettingsConflict | null = null;
     let syncMutex: Promise<unknown> = Promise.resolve();
+    let stateWriteMutex: Promise<unknown> = Promise.resolve();
+    let authSessionGeneration = 0;
 
     async function ensureState(): Promise<PersistedCloudState> {
         if (!state) {
@@ -390,9 +393,27 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         return state;
     }
 
+    function runStateUpdate<T>(fn: () => Promise<T>): Promise<T> {
+        const next = stateWriteMutex.catch(() => undefined).then(fn);
+        stateWriteMutex = next;
+        return next;
+    }
+
     async function saveState(next: PersistedCloudState): Promise<void> {
-        state = next;
-        await ports.storage.setItem(FLUENTREAD_CLOUD_STATE_KEY, next);
+        return runStateUpdate(async () => {
+            state = next;
+            await ports.storage.setItem(FLUENTREAD_CLOUD_STATE_KEY, next);
+        });
+    }
+
+    function updateState(updater: (latest: PersistedCloudState) => PersistedCloudState | null): Promise<void> {
+        return runStateUpdate(async () => {
+            const latest = await ensureState();
+            const next = updater(latest);
+            if (!next) return;
+            state = next;
+            await ports.storage.setItem(FLUENTREAD_CLOUD_STATE_KEY, next);
+        });
     }
 
     async function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
@@ -404,31 +425,38 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
     const client: FluentReadCloudClient = createFluentReadCloudClient({
         fetch: ports.fetch,
         getBaseUrl: () => state!.apiBaseUrl,
-        getTokens: () => state!.tokens,
-        async onTokensRefreshed(tokens) {
-            const current = await ensureState();
-            await saveState({...current, tokens});
+        getTokens: () => state?.tokens ?? null,
+        async onTokensRefreshed(tokens, expectedSessionId) {
+            await updateState(latest => {
+                if (!latest.user || !latest.tokens || latest.tokens.sessionId !== expectedSessionId) {
+                    return null;
+                }
+                return {...latest, tokens};
+            });
         },
         async onAuthInvalidated() {
-            const current = await ensureState();
+            authSessionGeneration += 1;
             pendingConflict = null;
             await ports.keyStore.clear();
-            const invalidatedState: PersistedCloudState = {
-                ...current,
-                user: null,
-                tokens: null,
-                hasVault: false,
-                vaultId: null,
-                vaultVersion: null,
-                keyWrapVersion: null,
-                metaEtag: null,
-                slots: {},
-                quota: null,
-                lastSyncedAt: null,
-                lastError: {code: 'UNAUTHORIZED', message: '登录会话已过期，请重新登录。'},
-            };
-            await saveState(invalidatedState);
-            await syncAlarmSchedule(invalidatedState);
+            let invalidatedState: PersistedCloudState | undefined;
+            await updateState(latest => {
+                invalidatedState = {
+                    ...latest,
+                    user: null,
+                    tokens: null,
+                    hasVault: false,
+                    vaultId: null,
+                    vaultVersion: null,
+                    keyWrapVersion: null,
+                    metaEtag: null,
+                    slots: {},
+                    quota: null,
+                    lastSyncedAt: null,
+                    lastError: {code: 'UNAUTHORIZED', message: '登录会话已过期，请重新登录。'},
+                };
+                return invalidatedState;
+            });
+            await syncAlarmSchedule(invalidatedState!);
             syncPhase = 'error';
         },
         now,
@@ -950,6 +978,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         if (!current.user || !current.tokens) {
             throw new FluentReadCloudError('UNAUTHORIZED', '请先登录 FluentRead 云同步账号。');
         }
+        const sessionGen = authSessionGeneration;
         syncPhase = 'syncing';
         try {
             let metaResponse;
@@ -1008,6 +1037,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
 
             const nextSlots = {...aligned.slots};
             let latestQuota = aligned.quota;
+            let persistedMidSync = aligned;
 
             const settingsResult = await syncSettingsSlot(aligned, metaResponse.meta, vmkKey);
             if (settingsResult.slotState) nextSlots.settings = settingsResult.slotState;
@@ -1018,14 +1048,14 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 pendingConflict = null;
             }
             if (settingsResult.slotState || settingsResult.quota) {
-                await saveState({
-                    ...aligned,
-                    slots: nextSlots,
-                    quota: latestQuota,
+                await updateState(latest => {
+                    if (authSessionGeneration !== sessionGen || !latest.user || !latest.tokens) return null;
+                    persistedMidSync = {...aligned, tokens: latest.tokens, slots: nextSlots, quota: latestQuota};
+                    return persistedMidSync;
                 });
             }
 
-            const vocabResult = await syncVocabularySlot({...aligned, slots: nextSlots, quota: latestQuota}, metaResponse.meta, vmkKey);
+            const vocabResult = await syncVocabularySlot({...persistedMidSync, slots: nextSlots, quota: latestQuota}, metaResponse.meta, vmkKey);
             if (vocabResult.slotState) nextSlots.vocabulary = vocabResult.slotState;
             if (vocabResult.quota) latestQuota = vocabResult.quota;
 
@@ -1035,15 +1065,28 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 // 配额查询失败不阻断已完成的同步结果。
             }
 
-            const finished: PersistedCloudState = {
+            let finished: PersistedCloudState = {
                 ...aligned,
+                tokens: persistedMidSync.tokens,
                 slots: nextSlots,
                 quota: latestQuota,
                 lastSyncedAt: pendingConflict ? aligned.lastSyncedAt : now(),
                 lastError: null,
             };
+            let committed = false;
+            let latestSnapshot: PersistedCloudState = finished;
+            await updateState(latest => {
+                latestSnapshot = latest;
+                if (authSessionGeneration !== sessionGen || !latest.user || !latest.tokens) return null;
+                committed = true;
+                finished = {...finished, tokens: latest.tokens};
+                latestSnapshot = finished;
+                return finished;
+            });
+            if (!committed) {
+                return buildStatusSnapshot(latestSnapshot);
+            }
             syncPhase = pendingConflict ? 'conflict' : 'synced';
-            await saveState(finished);
             await syncAlarmSchedule(finished);
             return buildStatusSnapshot(finished);
         } catch (error) {
@@ -1052,8 +1095,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             }
             const statusErr = toStatusError(error);
             syncPhase = statusErr.code === 'QUOTA_EXCEEDED' ? 'quota-exceeded' : 'error';
-            const latest = await ensureState();
-            await saveState({...latest, lastError: statusErr});
+            await updateState(latest => ({...latest, lastError: statusErr}));
             throw error;
         }
     }
@@ -1101,6 +1143,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             const nextBaseUrl = apiBaseUrl !== undefined ? normalizeCloudApiBaseUrl(apiBaseUrl) : current.apiBaseUrl;
             if (nextBaseUrl !== current.apiBaseUrl) {
                 await client.logout();
+                authSessionGeneration += 1;
                 pendingConflict = null;
                 syncPhase = 'idle';
                 await ports.keyStore.clear();
@@ -1145,6 +1188,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 if (accountChanged) {
                     await ports.keyStore.clear();
                 }
+                authSessionGeneration += 1;
                 pendingConflict = null;
                 let nextState: PersistedCloudState = {
                     ...current,
@@ -1212,6 +1256,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             return runSerialized(async () => {
                 const current = await ensureState();
                 await client.logout();
+                authSessionGeneration += 1;
                 await ports.keyStore.clear();
                 pendingConflict = null;
                 syncPhase = 'idle';
@@ -1562,6 +1607,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     throw new FluentReadCloudError('UNAUTHORIZED', '请先登录 FluentRead 云同步账号。');
                 }
                 await client.deleteAccount(normalizedOtp);
+                authSessionGeneration += 1;
                 await ports.keyStore.clear();
                 pendingConflict = null;
                 syncPhase = 'idle';
@@ -1579,6 +1625,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             return runSerialized(async () => {
                 const current = await ensureState();
                 await ports.keyStore.lock();
+                invalidateDecryptedConfigCache(`FluentReadConfiguration\0${FLUENTREAD_CLOUD_STATE_KEY}`);
                 pendingConflict = null;
                 syncPhase = 'idle';
                 return buildStatusSnapshot(current);
@@ -1632,6 +1679,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
 
                 if (endpointChanged) {
                     await client.logout();
+                    authSessionGeneration += 1;
                     pendingConflict = null;
                     syncPhase = 'idle';
                     await ports.keyStore.clear();

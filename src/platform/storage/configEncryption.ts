@@ -7,6 +7,7 @@
  */
 
 import {base64ToBytes, bytesToBase64} from '@/src/shared/function/base64';
+import {sha256Hex} from '@/src/shared/function/sha256';
 
 export const FLUENTREAD_CONFIG_ENCRYPTION_KEY = 'FluentReadEncryption' as const;
 export const CONFIG_ENCRYPTION_FORMAT = 'fluentread-config' as const;
@@ -83,7 +84,7 @@ const DEFAULT_TEXT_ENCODER = new TextEncoder();
 const DEFAULT_TEXT_DECODER = new TextDecoder();
 const DERIVED_KEY_CACHE_LIMIT = 16;
 const DECRYPTED_JSON_CACHE_LIMIT = 8;
-const SENSITIVE_DECRYPT_CACHE_AAD_PATTERN = /(?:^|\0)(?:session:|local:credentials$|local:cloudSyncCustomPassphrase:)/u;
+const SENSITIVE_DECRYPT_CACHE_AAD_PATTERN = /(?:^|\0)(?:session:|local:credentials$|local:fluentReadCloudSyncState$|local:cloudSyncCustomPassphrase:)/u;
 const derivedKeyCache = new WeakMap<Crypto, Map<string, Promise<CryptoKey>>>();
 const decryptedJsonCache = new WeakMap<Crypto, Map<string, CachedPlaintextEntry>>();
 
@@ -268,7 +269,14 @@ export async function decryptConfigValue(
     // 非敏感公开配置并发读取时跳过重复解密并返回新解析副本；凭据、会话记录与自定义 E2EE 口令及显式 cacheable=false 跳过明文缓存。
     const cacheable = options.cacheable !== false && !isSensitiveAdditionalData(additionalData);
     const saltSegment = value.version === CONFIG_ENCRYPTION_VERSION ? value.salt : '';
-    const cacheKey = `${value.version}\0${keyMaterial}\0${additionalData}\0${saltSegment}\0${value.iv}\0${value.ciphertext}`;
+    const cacheKey = sha256Hex(JSON.stringify([
+        value.version,
+        keyMaterial,
+        additionalData,
+        saltSegment,
+        value.iv,
+        value.ciphertext,
+    ]));
     const plaintextBucket = cacheable ? getCacheBucket(decryptedJsonCache, runtime.crypto) : null;
     if (plaintextBucket) {
         const cached = plaintextBucket.get(cacheKey);

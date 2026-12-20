@@ -46,7 +46,8 @@ export function createHttpStatusError(response: HttpStatus, label = '请求失�
     });
 }
 
-async function readBoundedStreamText(
+/** 有界读取 ReadableStream 文本，超限、超时或取消时立即终止 reader 并返回 undefined。 */
+export async function readBoundedStreamText(
     body: ReadableStream<Uint8Array>,
     maxBytes: number,
     timeoutMs: number,

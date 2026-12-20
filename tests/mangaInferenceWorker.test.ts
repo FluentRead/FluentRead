@@ -511,12 +511,18 @@ describe('可选缓存 CTD Worker 端口',()=>{
         await send({type:'dispose-seg',requestId:102});await send({type:'dispose-seg',requestId:103});
         expect(session.release).toHaveBeenCalledOnce();await prepareSeg(session);expect(mocks.create).toHaveBeenCalledTimes(2);
     });
-    it('CPU 请求沿原锁后端且使用同串行 create；非Chrome URL只指向同源内置runtime',async()=>{
+    it('CPU 请求沿原锁后端且使用同串行 create；非Chrome URL优先使用 browser.runtime.getURL 并回退同源内置runtime',async()=>{
         vi.stubGlobal('chrome',undefined);Object.assign(scope,{location:{href:'moz-extension://fixture/mangaInferenceWorker.js'}});
         mocks.loadSeg.mockResolvedValue(new ArrayBuffer(1));const session=segSession();mocks.create.mockResolvedValue(session);
         expect(await send({type:'prepare-seg',requestId:100,cpu:true})).toMatchObject({result:true});
         expect(mocks.create.mock.calls[0][1]).toEqual({executionProviders:['wasm'],graphOptimizationLevel:'all'});
         expect((navigator as Navigator&{gpu?:unknown}).gpu).toBeUndefined();
+        await send({type:'dispose-seg',requestId:101});
+        const browserGetUrl=vi.fn((path:string)=>`moz-extension://runtime${path}`);
+        vi.stubGlobal('browser',{runtime:{getURL:browserGetUrl}});
+        mocks.create.mockResolvedValue(segSession());
+        expect(await send({type:'prepare-seg',requestId:102,cpu:true})).toMatchObject({result:true});
+        expect(browserGetUrl).toHaveBeenCalled();
     });
     it.each([
         ['input names',(s:ReturnType<typeof segSession>)=>{s.inputNames=[];}],

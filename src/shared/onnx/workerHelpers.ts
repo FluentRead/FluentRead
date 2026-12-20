@@ -7,12 +7,23 @@
 
 export type WorkerLifecycleError = Error & {retryableWorkerFailure?: true};
 
-/** 解析扩展内置 Worker 脚本或 ONNX 资源地址，无 chrome.runtime 时回退当前全局 location。 */
-export function resolveExtensionAssetUrl(path: string, baseHref = globalThis.location.href): string {
-    const getUrl = (globalThis as typeof globalThis & {
+/** 解析扩展内置 Worker 脚本或 ONNX 资源地址，优先使用 browser.runtime，兼容 chrome.runtime，否则回退当前全局 location。 */
+export function resolveExtensionAssetUrl(
+    path: string,
+    baseHref: string | (() => string) = () => globalThis.location.href,
+): string {
+    const globals = globalThis as typeof globalThis & {
+        browser?: {runtime?: {getURL?: (value: string) => string}};
         chrome?: {runtime?: {getURL?: (value: string) => string}};
-    }).chrome?.runtime?.getURL;
-    return getUrl?.(path) || new URL(path, baseHref).toString();
+    };
+    const browserRuntime = globals.browser?.runtime;
+    const chromeRuntime = globals.chrome?.runtime;
+    const resolved = typeof browserRuntime?.getURL === 'function'
+        ? browserRuntime.getURL(path)
+        : typeof chromeRuntime?.getURL === 'function'
+            ? chromeRuntime.getURL(path)
+            : '';
+    return resolved || new URL(path, typeof baseHref === 'function' ? baseHref() : baseHref).toString();
 }
 
 export function createWorkerLifecycleError(message: string): WorkerLifecycleError {

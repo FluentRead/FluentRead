@@ -11,6 +11,7 @@ import {getSharedModelMirrorPreferences} from '@/src/platform/http/modelDownload
 import {withLocalInferenceBudget} from '@/src/shared/onnx/resources';
 import {sharedLocalModelResidency, type LocalModelResidencyCoordinator} from '@/src/shared/onnx/modelResidency';
 import {isOnnxJspiUnsupportedError} from '@/src/shared/onnx/wasmBinary';
+import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import {MangaModelAssetError, withMangaModelAdmission, type MangaDownloadState} from './mangaOcrAssets';
 import type {MangaOcrPage} from './mangaBubbles';
 import {isImageTextSegmentationSource,type ImageTextSegmentationSource} from './imageTextSegmentation';
@@ -69,7 +70,7 @@ function snapshotMirrorState(): MangaMirrorSyncState {
 }
 
 export function mangaExtensionUrl(path: string): string {
-    return typeof chrome === 'undefined' ? new URL(path, self.location.href).href : chrome.runtime.getURL(path);
+    return resolveExtensionAssetUrl(path, () => self.location.href);
 }
 
 export interface MangaInferenceClientOptions {

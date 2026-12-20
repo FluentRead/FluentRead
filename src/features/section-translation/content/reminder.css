@@ -4,7 +4,7 @@
  * 主要内容：使用 FluentRead 品牌粉色和紧凑按钮行，仅失败时增加简短提示；长文案可换行，触控及键盘焦点可见。
  * 模块边界：仅供 reminder 的 ShadowRoot 使用，不影响宿主页或其他浮层。
  */
-:host { color-scheme: light dark; }
+:host { all:initial!important;display:block!important;position:fixed!important;inset:auto 16px 16px auto!important;width:max-content!important;max-width:calc(100vw - 32px)!important;margin:0!important;padding:0!important;border:0!important;z-index:2147483646!important;transform:none!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;color-scheme:light dark!important; }
 .fr-section-reminder { display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px;max-width:min(320px,calc(100vw - 32px));box-sizing:border-box;border:1px solid #e6e8ee;border-radius:10px;background:#fff;color:#293244;box-shadow:0 4px 14px #1a23341f;font:13px/1.5 system-ui,sans-serif; }
 .fr-section-reminder-text { flex-basis:100%;min-width:0;padding:3px 7px;color:#b32955;overflow-wrap:anywhere; }
 .fr-section-reminder-text[hidden] { display:none; }

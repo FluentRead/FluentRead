@@ -21,9 +21,11 @@ import {
     type FluentReadCloudSlot,
     type VaultMetaPayload,
 } from './types';
+import {cancelResponseReader, cancelUnreadResponseBody, createRuntimeAbortContext} from '@/src/platform/http/runtime';
 import {parseVaultMetaPayload} from './vaultCrypto';
 
 export const FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+export const FLUENTREAD_CLOUD_REQUEST_TIMEOUT_MS = 30_000;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8');
@@ -72,8 +74,9 @@ export interface FluentReadCloudClientPorts {
     fetch: typeof globalThis.fetch;
     getBaseUrl(): string;
     getTokens(): CloudAuthTokens | null;
-    onTokensRefreshed(tokens: CloudAuthTokens): Promise<void> | void;
+    onTokensRefreshed(tokens: CloudAuthTokens, expectedSessionId: string): Promise<void> | void;
     onAuthInvalidated(): Promise<void> | void;
+    timeoutMs?: number;
     now?: () => number;
 }
 
@@ -145,6 +148,7 @@ async function readResponseTextBounded(
     if (contentLengthHeader !== null) {
         const declared = Number(contentLengthHeader);
         if (Number.isFinite(declared) && declared > maxBytes) {
+            cancelUnreadResponseBody(response);
             throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云服务响应体积超过安全上限。', {status: response.status});
         }
     }
@@ -152,19 +156,18 @@ async function readResponseTextBounded(
         const reader = response.body.getReader();
         const chunks: Uint8Array[] = [];
         let total = 0;
-        while (true) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            total += value.byteLength;
-            if (total > maxBytes) {
-                try {
-                    await reader.cancel();
-                } catch {
-                    // 忽略取消底层流时的二次异常，优先报告体积超限错误。
+        try {
+            while (true) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                total += value.byteLength;
+                if (total > maxBytes) {
+                    throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云服务响应体积超过安全上限。', {status: response.status});
                 }
-                throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云服务响应体积超过安全上限。', {status: response.status});
+                chunks.push(value);
             }
-            chunks.push(value);
+        } finally {
+            cancelResponseReader(reader);
         }
         const merged = new Uint8Array(total);
         let offset = 0;
@@ -246,6 +249,7 @@ export interface FluentReadCloudClient {
 
 export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): FluentReadCloudClient {
     const now = ports.now ?? Date.now;
+    const timeoutMs = ports.timeoutMs ?? FLUENTREAD_CLOUD_REQUEST_TIMEOUT_MS;
     let refreshInFlight: Promise<CloudAuthTokens> | null = null;
 
     function buildUrl(path: string, overrideBaseUrl?: string): string {
@@ -254,10 +258,16 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
     }
 
     async function doFetch(url: string, init: RequestInit): Promise<Response> {
+        const abortContext = createRuntimeAbortContext(timeoutMs, init.signal ?? undefined);
         try {
-            return await ports.fetch(url, {...init, redirect: 'error'});
+            return await ports.fetch(url, {...init, redirect: 'error', signal: abortContext.signal});
         } catch {
+            if (abortContext.didTimeout()) {
+                throw new FluentReadCloudError('NETWORK_ERROR', '连接 FluentRead 云同步服务超时，请检查网络或稍后重试。');
+            }
             throw new FluentReadCloudError('NETWORK_ERROR', '无法连接到 FluentRead 云同步服务，请检查网络或服务地址。');
+        } finally {
+            abortContext.cleanup();
         }
     }
 
@@ -268,6 +278,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
             await ports.onAuthInvalidated();
             throw new FluentReadCloudError('UNAUTHORIZED', '登录会话已失效，请重新登录。');
         }
+        const expectedSessionId = current.sessionId;
         const task = (async () => {
             const response = await doFetch(buildUrl('/v1/auth/refresh'), {
                 method: 'POST',
@@ -276,7 +287,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
             });
             if (!response.ok) {
                 const err = await parseErrorResponse(response);
-                if (err.code === 'UNAUTHORIZED') {
+                if (err.code === 'UNAUTHORIZED' && ports.getTokens()?.sessionId === expectedSessionId) {
                     await ports.onAuthInvalidated();
                 }
                 throw err;
@@ -296,7 +307,10 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                 refreshExpiresAt: issuedAt + body.refresh_expires_in * 1000,
                 sessionId: body.session_id,
             };
-            await ports.onTokensRefreshed(refreshed);
+            if (ports.getTokens()?.sessionId !== expectedSessionId) {
+                throw new FluentReadCloudError('UNAUTHORIZED', '登录会话已变更，请重试。');
+            }
+            await ports.onTokensRefreshed(refreshed, expectedSessionId);
             return refreshed;
         })();
         refreshInFlight = task;
@@ -337,7 +351,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
         const retried = await doFetch(buildUrl(path), {...init, headers: retryHeaders});
         if (retried.status === 401) {
             const retriedErr = await parseErrorResponse(retried.clone());
-            if (retriedErr.code !== 'INVALID_OTP') {
+            if (retriedErr.code !== 'INVALID_OTP' && ports.getTokens()?.sessionId === refreshed.sessionId) {
                 await ports.onAuthInvalidated();
             }
         }

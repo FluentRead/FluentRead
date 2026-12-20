@@ -959,11 +959,23 @@ describe('document-translation reencounterRuntime lifecycle, scoping, and explic
         expect(capturedShadow).not.toBeNull();
         expect(capturedShadow!.querySelector('link[href="doc.css"]')).not.toBeNull();
         expect(capturedShadow!.querySelectorAll('style').length).toBeGreaterThanOrEqual(2);
+        for (const type of ['keydown', 'keyup', 'keypress']) {
+            const event = new window.Event(type, {bubbles: true, cancelable: true});
+            const stopSpy = vi.spyOn(event, 'stopPropagation');
+            capturedShadow!.dispatchEvent(event);
+            expect(stopSpy).toHaveBeenCalledOnce();
+        }
         // Removing a stylesheet from head syncs removal in shadow via MutationObserver
         document.head.querySelector('link[href="doc.css"]')!.remove();
         await Promise.resolve();
         rtShadow.dispose();
         expect(capturedShadow!.querySelector('link[href="doc.css"]')).toBeNull();
+        for (const type of ['keydown', 'keyup', 'keypress']) {
+            const event = new window.Event(type, {bubbles: true, cancelable: true});
+            const stopSpy = vi.spyOn(event, 'stopPropagation');
+            capturedShadow!.dispatchEvent(event);
+            expect(stopSpy).not.toHaveBeenCalled();
+        }
 
         // 2. Verify MEDIUM #11 (CSS.highlights scoped strictly to #reader) & HIGH #2 (real scanner rescan keeps panel open!)
         currentEntry = makeEntry({masteryLevel: 2, status: 'learning'});

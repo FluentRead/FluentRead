@@ -881,18 +881,22 @@ function saveSensitivePreference(value: boolean): boolean {
 }
 function handleSensitivePreferenceChange(event: StorageEvent) {
   if (event.storageArea !== localStorage) return;
-  const legacySensitiveAffected = sensitivePreferenceKey !== legacySensitivePreferenceKey
-    && event.key === legacySensitivePreferenceKey
-    && localStorage.getItem(sensitivePreferenceKey) === null;
+  let legacySensitiveAffected = false;
+  if (sensitivePreferenceKey !== legacySensitivePreferenceKey && event.key === legacySensitivePreferenceKey) {
+    try { legacySensitiveAffected = localStorage.getItem(sensitivePreferenceKey) === null; }
+    catch { /* 无法读取已保存选择时保持当前状态。 */ }
+  }
   if (event.key === sensitivePreferenceKey || event.key === null || legacySensitiveAffected) {
     includeSensitive.value = event.newValue === 'true';
     if (hasAutoSyncSupport.value && autoSyncState.value?.enabled) {
       void queueAutoSyncPatch({includeSensitive: includeSensitive.value});
     }
   }
-  const legacyLearningAffected = learningPreferenceKey !== legacyLearningPreferenceKey
-    && event.key === legacyLearningPreferenceKey
-    && localStorage.getItem(learningPreferenceKey) === null;
+  let legacyLearningAffected = false;
+  if (learningPreferenceKey !== legacyLearningPreferenceKey && event.key === legacyLearningPreferenceKey) {
+    try { legacyLearningAffected = localStorage.getItem(learningPreferenceKey) === null; }
+    catch { /* 无法读取学习同步偏好时保持当前状态。 */ }
+  }
   if (event.key === learningPreferenceKey || event.key === null || legacyLearningAffected) {
     loadLearningPreference();
     if (hasAutoSyncSupport.value && autoSyncState.value?.enabled) {

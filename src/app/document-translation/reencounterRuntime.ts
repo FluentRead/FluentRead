@@ -107,6 +107,8 @@ async function defaultMountOverlay(options: DocumentReencounterOverlayMount): Pr
     const container = doc.createElement('div');
     shadow.append(foundation, container);
     const stopStyles = mirrorPageStyles(doc, shadow);
+    const isolateKeyboard = (event: Event) => event.stopPropagation();
+    for (const type of ['keydown', 'keyup', 'keypress']) shadow.addEventListener(type, isolateKeyboard);
     const app: App = createApp(ReencounterPanel as Component, {
         state: options.state,
         open: options.open,
@@ -121,6 +123,7 @@ async function defaultMountOverlay(options: DocumentReencounterOverlayMount): Pr
         dispose() {
             try {app.unmount();} finally {
                 stopStyles();
+                for (const type of ['keydown', 'keyup', 'keypress']) shadow.removeEventListener(type, isolateKeyboard);
                 host.remove();
             }
         },

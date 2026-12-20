@@ -126,6 +126,15 @@ export async function verifyLocalizedExtensionMetadata(directory, manifest) {
     assert(manifest.default_locale === 'en', '扩展安装 metadata 必须提供英文默认语言');
     const action = manifest.manifest_version === 2 ? manifest.browser_action : manifest.action;
     assert(action?.default_title === '__MSG_extensionToolbarTitle__', '工具栏提示必须通过浏览器本地化 metadata 解析');
+    const commandMessageKeys = Object.entries(manifest.commands ?? {})
+        .map(([commandName, commandSpec]) => {
+            const description = commandSpec?.description;
+            assert(typeof description === 'string' && description.trim().length > 0,
+                `快捷键命令 ${commandName} 缺少有效 description`);
+            const match = /^__MSG_([A-Za-z0-9_]+)__$/u.exec(description);
+            assert(match, `快捷键命令 ${commandName} 的 description 必须通过浏览器本地化 metadata 解析`);
+            return {commandName, key: match[1]};
+        });
     const descriptions = JSON.parse(await readFile(path.join(PROJECT_ROOT, 'src/core/i18n/messages/product-descriptions.json'), 'utf8'));
     const toolbarDescriptions = JSON.parse(await readFile(path.join(PROJECT_ROOT, 'src/core/i18n/messages/toolbar-descriptions.json'), 'utf8'));
     const locales = Object.entries(descriptions).map(([language, description]) => ({
@@ -144,6 +153,11 @@ export async function verifyLocalizedExtensionMetadata(directory, manifest) {
             && description.length <= 132 && !/[\r\n]/u.test(description), `${locale} 扩展说明缺失、漂移或超过 132 字符`);
         assert(typeof toolbarDescription === 'string' && toolbarDescription.trim().length > 0 && !/[\r\n]/u.test(toolbarDescription)
             && messages.extensionToolbarTitle?.message === `${name} · ${toolbarDescription}`, `${locale} 工具栏提示缺失、漂移或包含换行`);
+        for (const {commandName, key} of commandMessageKeys) {
+            const commandMessage = messages[key]?.message;
+            assert(typeof commandMessage === 'string' && commandMessage.trim().length > 0 && !/[\r\n]/u.test(commandMessage),
+                `${locale} 快捷键命令 ${commandName} 缺少本地化描述 ${key}`);
+        }
     }
     return actualLocales;
 }

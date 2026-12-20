@@ -29,9 +29,9 @@ describe('native translation sidepanel artifact contract', () => {
     it('registers the assignable translation window shortcut and minimum_chrome_version only on supported builds', () => {
         for (const browser of ['chrome', 'edge', 'firefox'] as const) {
             const manifest = createExtensionManifest({browser, manifestVersion: browser === 'firefox' ? 2 : 3});
-            expect(manifest.commands?.['open-translation-window']).toEqual({description: 'Open translation window'});
+            expect(manifest.commands?.['open-translation-window']).toEqual({description: '__MSG_commandOpenTranslationWindow__'});
             expect(manifest.commands?.['cycle-favorite-translation-services'])
-                .toEqual({description: 'Cycle favorite translation services'});
+                .toEqual({description: '__MSG_commandCycleFavoriteTranslationServices__'});
             const suggestedKeyCount = Object.values(manifest.commands ?? {}).filter(cmd => Boolean(cmd.suggested_key)).length;
             expect(suggestedKeyCount).toBeLessThanOrEqual(4);
             expect(manifest.minimum_chrome_version).toBe(browser === 'firefox' ? undefined : '137');
@@ -1555,10 +1555,16 @@ describe('extension manifest capability contract', () => {
 
     it('keeps the Offscreen page entrypoint target-limited and delegates to the app composition root', () => {
         const html = readFileSync(resolve(PROJECT_ROOT, 'entrypoints/offscreen/index.html'), 'utf8');
+        const sidepanelHtml = readFileSync(resolve(PROJECT_ROOT, 'entrypoints/sidepanel/index.html'), 'utf8');
+        const documentHtml = readFileSync(resolve(PROJECT_ROOT, 'entrypoints/document/index.html'), 'utf8');
         const main = sourceBody('entrypoints/offscreen/main.ts');
-        expect(html).toContain('<meta name="wxt.include" content="[\'chrome\', \'edge\', \'firefox\', \'safari\']">');
+        expect(html).toContain('<meta name="manifest.include" content="[\'chrome\', \'edge\', \'firefox\', \'safari\']">');
+        expect(html).not.toContain('name="wxt.include"');
         expect(html).toContain('<script type="module" src="./main.ts"></script>');
         expect(html).not.toContain('opera');
+        expect(sidepanelHtml).toContain('<meta name="manifest.include" content="[\'chrome\', \'edge\', \'firefox\']" />');
+        expect(sidepanelHtml).not.toContain('name="wxt.include"');
+        expect(documentHtml).not.toContain('manifest.open_in_tab');
         expect(main).toBe(
             "import {startOffscreenApp} from '@/src/app/offscreen/runtime';\n\nstartOffscreenApp();\n",
         );
@@ -1653,6 +1659,22 @@ describe('extension manifest capability contract', () => {
         expect(matches).not.toContain('*://*/*');
         expect(matches.some((match) => match.includes('youtube-nocookie'))).toBe(false);
         expect(matches.every((match) => match.includes('youtube'))).toBe(true);
+    });
+
+    it('在 youtube.com 和 youtube-nocookie.com 的 embed iframe 中预注入 timedtext bridge', () => {
+        const source = sourceBody('entrypoints/youtubeEmbedBridge.content.ts');
+        const matches = [...source.matchAll(/['"](\*:\/\/[^'"]+)['"]/gu)].map((match) => match[1]);
+
+        expect(matches).toEqual([
+            '*://*.youtube.com/embed/*',
+            '*://youtube.com/embed/*',
+            '*://*.youtube-nocookie.com/embed/*',
+            '*://youtube-nocookie.com/embed/*',
+        ]);
+        expect(source).toContain('allFrames: true');
+        expect(source).toContain("runAt: 'document_start'");
+        expect(source).toContain("world: 'MAIN'");
+        expect(matches).not.toContain('*://*/*');
     });
 
     it('网页及扩展 UI 构建组使用远程配置存储，后台和未知入口保留完整运行时', () => {

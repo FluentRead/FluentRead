@@ -1,0 +1,52 @@
+name: Issue auto-triage
+
+on:
+  issues:
+    types: [opened, edited]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Issue number to triage
+        required: true
+        type: string
+      dry_run:
+        description: Run in dry-run mode without applying labels or posting comments
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-triage-${{ github.event.issue.number || inputs.issue_number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    if: github.event_name == 'workflow_dispatch' || github.event.issue.pull_request == null
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Run issue auto-triage
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TRIAGE_EVENT_NAME: ${{ github.event_name }}
+          TRIAGE_ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+          TRIAGE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+        run: |
+          if [ "$TRIAGE_DRY_RUN" = "true" ]; then
+            node scripts/community/triage-issue.mjs --dry-run --json --output triage-result.json
+          else
+            node scripts/community/triage-issue.mjs --apply --json --output triage-result.json
+          fi

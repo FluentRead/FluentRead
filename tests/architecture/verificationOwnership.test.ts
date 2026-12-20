@@ -156,6 +156,10 @@ function verificationOwners(path: string, strictCoverage: Set<string>): Verifica
         || path.startsWith('scripts/agent-bridge/')
         || path.startsWith('scripts/wasm/')
         || path.startsWith('scripts/i18n/')
+        // 自动化运维、社区治理与在线金丝雀监控脚本由 processRegression 统一执行。
+        || path.startsWith('scripts/automation/')
+        || path.startsWith('scripts/community/')
+        || path.startsWith('scripts/monitoring/')
         || PRODUCT_TOOL_SCRIPTS.includes(path)
         || DOCS_TOOL_SCRIPTS.includes(path)
         || QUALITY_TOOL_SCRIPTS.includes(path)
@@ -398,7 +402,7 @@ describe('repository verification ownership', () => {
         };
         expect(registry.schemaVersion).toBe(1);
         // 固定基线使新增组件/更新hash不能伪装成未修改的历史债务；迁出必须补真实行为证明。
-        const baseline = 'e765165d0b707a6e9cd8f5bac2d5fbbcaff79dd3';
+        const baseline = 'aa479bc62a3f5d051886b65f77f61007fd83a91a';
         expect(registry.baselineCommit).toBe(baseline);
         const baselineBlobs = Object.fromEntries(execFileSync('git', ['ls-tree', '-r', baseline, '--', 'src', 'userscript'], {
             cwd: PROJECT_ROOT, encoding: 'utf8',

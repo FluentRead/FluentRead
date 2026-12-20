@@ -515,11 +515,16 @@ describe('加密配置 IndexedDB repository', () => {
         expect(isSensitiveConfigKey('local:credentials')).toBe(true);
         expect(isSensitiveConfigKey('local:webdavBackupConnection')).toBe(true);
         expect(isSensitiveConfigKey('local:githubGistConnection')).toBe(true);
+        expect(isSensitiveConfigKey('local:fluentReadCloudSyncState')).toBe(true);
         expect(isSensitiveConfigKey('session:credentials')).toBe(true);
         expect(isSensitiveConfigKey('local:cloudSyncCustomPassphrase:google-drive')).toBe(true);
         expect(isSensitiveConfigKey('local:customSecretEntry')).toBe(true);
+        expect(isSensitiveConfigKey('local:oauthTokenCache')).toBe(true);
+        expect(isSensitiveConfigKey('local:requireApiKey')).toBe(false);
+        expect(isSensitiveConfigKey('local:apiKeyRecoveryMs')).toBe(false);
         expect(isSensitiveConfigKey('local:config')).toBe(false);
         expect(isSensitiveConfigKey('local:configHistory')).toBe(false);
+        expect(isSensitiveConfigKey('token')).toBe(true);
 
         const decryptSpy = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
         const db = createDatabase();
@@ -529,31 +534,34 @@ describe('加密配置 IndexedDB repository', () => {
         });
 
         await repo.set('local:credentials', {token: {openai: 'sk-never-cached'}});
+        await repo.set('local:fluentReadCloudSyncState', {tokens: {accessToken: 'at', refreshToken: 'rt'}});
         await repo.set('local:config', {to: 'zh-Hans'});
         decryptSpy.mockClear();
 
         // 敏感键连续两次读取均走真实解密，绝不命中明文缓存
         await expect(repo.get('local:credentials')).resolves.toEqual({token: {openai: 'sk-never-cached'}});
         await expect(repo.get('local:credentials')).resolves.toEqual({token: {openai: 'sk-never-cached'}});
-        expect(decryptSpy).toHaveBeenCalledTimes(2);
+        await expect(repo.get('local:fluentReadCloudSyncState')).resolves.toEqual({tokens: {accessToken: 'at', refreshToken: 'rt'}});
+        await expect(repo.get('local:fluentReadCloudSyncState')).resolves.toEqual({tokens: {accessToken: 'at', refreshToken: 'rt'}});
+        expect(decryptSpy).toHaveBeenCalledTimes(4);
 
         // 公开键首次解密后命中明文缓存
         const originalConfigRecord = (await db.records.get('local:config'))!;
         await expect(repo.get('local:config')).resolves.toEqual({to: 'zh-Hans'});
         await expect(repo.get('local:config')).resolves.toEqual({to: 'zh-Hans'});
-        expect(decryptSpy).toHaveBeenCalledTimes(3);
+        expect(decryptSpy).toHaveBeenCalledTimes(5);
 
         // 更新后驱逐旧明文缓存：即使把旧密文放回也必须重新解密
         await repo.set('local:config', {to: 'en'});
         await db.records.put(originalConfigRecord);
         await expect(repo.get('local:config')).resolves.toEqual({to: 'zh-Hans'});
-        expect(decryptSpy).toHaveBeenCalledTimes(4);
+        expect(decryptSpy).toHaveBeenCalledTimes(6);
 
         // 删除后同样驱逐明文缓存
         await repo.remove('local:config');
         await db.records.put(originalConfigRecord);
         await expect(repo.get('local:config')).resolves.toEqual({to: 'zh-Hans'});
-        expect(decryptSpy).toHaveBeenCalledTimes(5);
+        expect(decryptSpy).toHaveBeenCalledTimes(7);
     });
 
     it('createBrowserPersistentKeyMaterialProvider 覆盖 Chrome MV3 chrome.storage.local 回退、损坏槽位 fail closed、校验失败、单飞缓存与竞态恢复', async () => {

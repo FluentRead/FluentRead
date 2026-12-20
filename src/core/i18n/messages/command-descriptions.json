@@ -18,5 +18,25 @@
     "fr-FR": "Traduire ou restaurer la page actuelle",
     "ru-RU": "Перевести или восстановить текущую страницу",
     "es-ES": "Traducir o restaurar la página actual"
+  },
+  "openTranslationWindow": {
+    "zh-CN": "打开翻译窗口",
+    "zh-TW": "開啟翻譯視窗",
+    "en-US": "Open translation window",
+    "ja-JP": "翻訳ウィンドウを開く",
+    "ko-KR": "번역 창 열기",
+    "fr-FR": "Ouvrir la fenêtre de traduction",
+    "ru-RU": "Открыть окно перевода",
+    "es-ES": "Abrir ventana de traducción"
+  },
+  "cycleFavoriteTranslationServices": {
+    "zh-CN": "循环切换常用翻译服务",
+    "zh-TW": "循環切換常用翻譯服務",
+    "en-US": "Cycle favorite translation services",
+    "ja-JP": "お気に入りの翻訳サービスを切り替え",
+    "ko-KR": "즐겨찾는 번역 서비스 전환",
+    "fr-FR": "Alterner entre les services de traduction favoris",
+    "ru-RU": "Переключать избранные сервисы перевода",
+    "es-ES": "Alternar entre los servicios de traducción favoritos"
   }
 }

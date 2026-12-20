@@ -5,7 +5,24 @@
  * 模块边界：只注入 ruleElementPicker.ts 创建的 Shadow Root，不影响宿主页面，也不决定拾取逻辑；宿主元素的固定定位与指针穿透由 TypeScript 以内联 important 样式设置。
  */
 :host {
-    font-family: var(--fr-font-sans);
+    all: initial !important;
+    display: block !important;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    overflow: visible !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    transform: none !important;
+    pointer-events: none !important;
+    z-index: 2147483647 !important;
+    color-scheme: light dark !important;
+    font-family: var(--fr-font-sans) !important;
 }
 
 *,

@@ -43,6 +43,7 @@ import {createConfigBackgroundHandlers} from './configMessageHandlers';
 import {createConfigImageOcrLanguageStorage, installBrowserConfigStorageBroadcast, installBrowserTabBroadcastRuntime} from './configStorageRuntime';
 import {releaseVideoSubtitleOwnerForTab} from '@/src/features/video-subtitle/background/handlers';
 import {createVideoSubtitleBackgroundRuntime} from '@/src/features/video-subtitle/background/runtime';
+import {createVideoSemanticRuntime} from '@/src/features/video-subtitle/background/semanticRuntime';
 import {createLocalModelMessageHandlers} from './localModelMessageRuntime';
 import {installWritingBackgroundRuntime} from './writingRuntime';
 import {installHarnessBackgroundRuntime} from './harnessRuntime';
@@ -123,6 +124,10 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             imageTranslation: () => createLazyBackgroundHandlers<BackgroundRuntimeContext>(IMAGE_TYPES, () => createImageTranslationRuntime(getImageOcrLanguageRepository()) as unknown as readonly BackgroundMessageHandler<BackgroundRuntimeContext>[]),
         })),
         ...createSelectionTtsRuntimeHandlers(capabilities),
+        ...createLazyBackgroundHandlers<BackgroundRuntimeContext>(
+            ['fluentReadSegmentVideoSemantics', 'fluentReadCancelVideoSemantics'],
+            () => createVideoSemanticRuntime(),
+        ),
         ...createLazyBackgroundHandlers<BackgroundRuntimeContext>([MATERIAL_MESSAGE, VOCABULARY_BOOK_CHANGED_MESSAGE, VOCABULARY_BOOK_MESSAGE], () => [
             createBrowserMaterialHandler({ready: configReady, config, vocabularyBook}),
             ...createVocabularyBackgroundHandlers({

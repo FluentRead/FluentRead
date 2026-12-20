@@ -1,0 +1,122 @@
+name: Live canary monitor
+
+on:
+  schedule:
+    # Twice weekly (Monday & Thursday 06:00 UTC) live site & free provider canary check.
+    - cron: '0 6 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Canary execution mode
+        type: choice
+        default: live
+        options:
+          - live
+          - offline
+      targets:
+        description: Comma-separated targets (all, catalog, providers, sites, or specific IDs)
+        type: string
+        default: all
+      dry_run:
+        description: Dry run (skip opening or updating alert issues)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-canary-monitor-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      has_failures: ${{ steps.run_canary.outputs.has_failures }}
+      overall_status: ${{ steps.run_canary.outputs.overall_status }}
+      dry_run: ${{ steps.run_canary.outputs.dry_run }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+      - name: Set up Node.js and dependency cache
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run live site and translation provider canary checks
+        id: run_canary
+        env:
+          CANARY_MODE: ${{ inputs.mode || 'live' }}
+          CANARY_TARGETS: ${{ inputs.targets || 'all' }}
+          CANARY_DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set +e
+          args=(scripts/monitoring/canary-check.mjs --mode "$CANARY_MODE" --targets "$CANARY_TARGETS" --out-dir reports/canary)
+          if [ "$CANARY_DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          node "${args[@]}"
+          exit_code=$?
+          set -e
+
+          if [ -f reports/canary/canary-report.md ]; then
+            cat reports/canary/canary-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ -f reports/canary/canary-report.json ]; then
+            has_failures="$(node -e 'const r = JSON.parse(require("node:fs").readFileSync("reports/canary/canary-report.json", "utf8")); process.stdout.write(String(Boolean(r.summary?.hasFailures)));')"
+            overall_status="$(node -e 'const r = JSON.parse(require("node:fs").readFileSync("reports/canary/canary-report.json", "utf8")); process.stdout.write(String(r.summary?.overallStatus || "unknown"));')"
+          else
+            has_failures="true"
+            overall_status="failed"
+          fi
+
+          echo "has_failures=${has_failures}" >> "$GITHUB_OUTPUT"
+          echo "overall_status=${overall_status}" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${CANARY_DRY_RUN}" >> "$GITHUB_OUTPUT"
+          exit "$exit_code"
+      - name: Upload canary report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-canary-report
+          path: reports/canary/
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: true
+
+  alert:
+    needs: [canary]
+    if: always() && needs.canary.outputs.has_failures == 'true' && needs.canary.outputs.dry_run != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Download canary report artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: live-canary-report
+          path: reports/canary/
+      - name: Open or update deduplicated canary alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/monitoring/canary-check.mjs --from-report reports/canary/canary-report.json --report-issue

@@ -14,7 +14,7 @@ import {
     type CustomProviderHttpResponse,
     type CustomProviderTransport,
 } from '@/src/core/sandbox/customProviderBridge';
-import {createHttpStatusError} from '@/src/platform/http/errors';
+import {createHttpStatusError, readBoundedStreamText} from '@/src/platform/http/errors';
 import {
     abortErrorFromSignal,
     cancelUnreadResponseBody,
@@ -27,13 +27,14 @@ import type {TranslationProviderRequest} from '@/src/services/translation/types'
 
 /** 与沙箱 256 KiB 输入上限配套：解析脚本会同时收到 body 与 json 两份。 */
 export const CUSTOM_SCRIPT_MAX_RESPONSE_CHARS = 100_000;
+const CUSTOM_SCRIPT_MAX_RESPONSE_BYTES = CUSTOM_SCRIPT_MAX_RESPONSE_CHARS * 4;
 const RESPONSE_TOO_LARGE_MESSAGE = '脚本翻译服务响应过大';
 
 interface TransportFailure {
     error?: unknown;
 }
 
-function createTransport(signal: AbortSignal, failure: TransportFailure): CustomProviderTransport {
+function createTransport(signal: AbortSignal, timeoutMs: number, failure: TransportFailure): CustomProviderTransport {
     return async (request: CustomProviderHttpRequest): Promise<CustomProviderHttpResponse> => {
         try {
             const response = await runtimeFetch(request.url, {
@@ -55,8 +56,14 @@ function createTransport(signal: AbortSignal, failure: TransportFailure): Custom
                 cancelUnreadResponseBody(response);
                 throw new Error(RESPONSE_TOO_LARGE_MESSAGE);
             }
-            const body = await response.text();
-            if (body.length > CUSTOM_SCRIPT_MAX_RESPONSE_CHARS) throw new Error(RESPONSE_TOO_LARGE_MESSAGE);
+            const body = response.body
+                ? await readBoundedStreamText(response.body, CUSTOM_SCRIPT_MAX_RESPONSE_BYTES, timeoutMs, signal)
+                : await response.text();
+            if (signal.aborted) {
+                throw abortErrorFromSignal(signal);
+            } else if (body === undefined || body.length > CUSTOM_SCRIPT_MAX_RESPONSE_CHARS) {
+                throw new Error(RESPONSE_TOO_LARGE_MESSAGE);
+            }
             const headers: Record<string, string> = {};
             response.headers.forEach((value, name) => { headers[name] = value; });
             return {status: response.status, headers, body};
@@ -106,7 +113,7 @@ async function customScript(message: TranslationProviderRequest<string>): Promis
                 endpoint: provider.endpoint,
                 ...(apiKey ? {apiKey} : {}),
             },
-            createTransport(abortContext.signal, failure),
+            createTransport(abortContext.signal, timeoutMs, failure),
         );
     } catch (error) {
         throw classifyFailure(error, failure, message.abortSignal, abortContext, timeoutMs);

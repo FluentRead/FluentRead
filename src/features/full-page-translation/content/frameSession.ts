@@ -4,6 +4,7 @@
  * 主要内容：定义不含凭据的会话与当前页字体快照，校验响应及可选 AI 合批整数预算，合并通知的在途读取；字体独立同步，不因字体变化重启翻译，按会话标识与恢复版本决定启动、保留或清理子页面翻译。
  * 模块边界：不访问 browser、DOM 或配置存储；可信消息传输和功能挂载由 content composition root 注入。
  */
+import {isModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {normalizeAiMultiSegmentMaxCharacters, normalizeAiMultiSegmentMaxSegments} from '@/src/core/config/aiMultiSegment';
 import type {TranslationScope} from '@/src/core/translation/public';
@@ -32,7 +33,8 @@ export function isFrameTranslationState(value: unknown): value is FrameTranslati
     const config = state.translationConfig;
     if (!config || typeof config !== 'object') return false;
     return ['service', 'model', 'sourceLanguage', 'targetLanguage'].every(key => typeof config[key as keyof typeof config] === 'string')
-        && ['thinking', 'useCache', 'enableAIContext', 'enableAIMultiSegment'].every(key => typeof config[key as keyof typeof config] === 'boolean')
+        && isModelThinkingPreference(config.thinking)
+        && ['useCache', 'enableAIContext', 'enableAIMultiSegment'].every(key => typeof config[key as keyof typeof config] === 'boolean')
         && (config.enableNativeBatch === undefined || typeof config.enableNativeBatch === 'boolean')
         && (config.aiMultiSegmentMaxSegments === undefined || (Number.isInteger(config.aiMultiSegmentMaxSegments)
             && normalizeAiMultiSegmentMaxSegments(config.aiMultiSegmentMaxSegments) === config.aiMultiSegmentMaxSegments))

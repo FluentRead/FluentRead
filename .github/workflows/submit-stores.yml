@@ -1,0 +1,167 @@
+name: Submit browser stores
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag vX.Y.Z (default: published release tag or package.json version)'
+        required: false
+        default: ''
+        type: string
+      targets:
+        description: 'Comma-separated targets (chrome,edge,firefox,thunderbird)'
+        required: false
+        default: 'chrome,edge,firefox,thunderbird'
+        type: string
+      dry_run:
+        description: 'Validate credentials and release assets without uploading'
+        required: false
+        default: true
+        type: boolean
+      skip_submit_review:
+        description: 'Upload packages as drafts without submitting for review'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: submit-stores-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: store-release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare locked build tools
+        run: |
+          pnpm rebuild esbuild
+          pnpm exec wxt prepare
+      - name: Submit configured store targets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REQUESTED_TARGETS: ${{ inputs.targets }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SKIP_SUBMIT_REVIEW: ${{ inputs.skip_submit_review }}
+          REPO_NAME: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL: ${{ secrets.CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL }}
+          CHROME_SERVICE_ACCOUNT_PRIVATE_KEY: ${{ secrets.CHROME_SERVICE_ACCOUNT_PRIVATE_KEY }}
+          CHROME_EXTENSION_ID: ${{ vars.CHROME_EXTENSION_ID }}
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+          FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
+          FIREFOX_EXTENSION_ID: ${{ vars.FIREFOX_EXTENSION_ID }}
+          THUNDERBIRD_JWT_ISSUER: ${{ secrets.THUNDERBIRD_JWT_ISSUER }}
+          THUNDERBIRD_JWT_SECRET: ${{ secrets.THUNDERBIRD_JWT_SECRET }}
+          THUNDERBIRD_EXTENSION_ID: ${{ vars.THUNDERBIRD_EXTENSION_ID }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$EVENT_RELEASE_TAG}"
+          requested="${REQUESTED_TARGETS:-chrome,edge,firefox,thunderbird}"
+          is_dry_run="false"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${DRY_RUN:-true}" = "true" ]; then
+            is_dry_run="true"
+          fi
+
+          active=()
+          summary_rows=()
+          IFS=',' read -r -a target_list <<< "$requested"
+          for raw_target in "${target_list[@]}"; do
+            target="$(printf '%s' "$raw_target" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+            [ -z "$target" ] && continue
+            case "$target" in
+              chrome)
+                if [ -n "${CHROME_PUBLISHER_ID:-}" ] && [ -n "${CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL:-}" ] && [ -n "${CHROME_SERVICE_ACCOUNT_PRIVATE_KEY:-}" ]; then
+                  active+=("chrome")
+                  summary_rows+=("| chrome | configured | $([ "$is_dry_run" = "true" ] && echo "dry-run" || echo "submit") |")
+                else
+                  summary_rows+=("| chrome | skipped | secrets unset |")
+                fi
+                ;;
+              edge)
+                if [ -n "${EDGE_PRODUCT_ID:-}" ] && [ -n "${EDGE_CLIENT_ID:-}" ] && [ -n "${EDGE_API_KEY:-}" ]; then
+                  active+=("edge")
+                  summary_rows+=("| edge | configured | $([ "$is_dry_run" = "true" ] && echo "dry-run" || echo "submit") |")
+                else
+                  summary_rows+=("| edge | skipped | secrets unset |")
+                fi
+                ;;
+              firefox)
+                if [ -n "${FIREFOX_JWT_ISSUER:-}" ] && [ -n "${FIREFOX_JWT_SECRET:-}" ]; then
+                  active+=("firefox")
+                  summary_rows+=("| firefox | configured | $([ "$is_dry_run" = "true" ] && echo "dry-run" || echo "submit") |")
+                else
+                  summary_rows+=("| firefox | skipped | secrets unset |")
+                fi
+                ;;
+              thunderbird)
+                if [ -n "${THUNDERBIRD_JWT_ISSUER:-}" ] && [ -n "${THUNDERBIRD_JWT_SECRET:-}" ]; then
+                  active+=("thunderbird")
+                  summary_rows+=("| thunderbird | configured | $([ "$is_dry_run" = "true" ] && echo "dry-run" || echo "submit") |")
+                else
+                  summary_rows+=("| thunderbird | skipped | secrets unset |")
+                fi
+                ;;
+              *)
+                echo "Unsupported target: $target" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          {
+            echo "## Browser Store Submission"
+            echo ""
+            echo "- Release tag: \`${tag:-<package.json>}\`"
+            echo "- Dry run: \`${is_dry_run}\`"
+            echo ""
+            echo "| Target | Status | Action |"
+            echo "| --- | --- | --- |"
+            for row in "${summary_rows[@]}"; do
+              echo "$row"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${#active[@]}" -eq 0 ]; then
+            echo "No store targets have complete secrets configured; skipping submission cleanly."
+            exit 0
+          fi
+
+          joined_targets="$(IFS=,; echo "${active[*]}")"
+          args=(
+            scripts/release/submit-stores.mjs
+            --repo "$REPO_NAME"
+            --targets "$joined_targets"
+          )
+          if [ -n "$tag" ]; then
+            args+=(--tag "$tag")
+          fi
+          if [ "$is_dry_run" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          if [ "${SKIP_SUBMIT_REVIEW:-false}" = "true" ]; then
+            args+=(--skip-submit-review)
+          fi
+          node "${args[@]}"

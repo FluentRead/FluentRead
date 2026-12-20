@@ -1297,6 +1297,29 @@ describe('PDF layout analysis on real paper typography', () => {
         const columns = pdfLayoutLines([dense(100), atom('right column line one', 330, 100, 220), ...words('only reading times but also neural', 50, 112, 11), ...words('right column line two has many small gaps', 330, 112, 3), dense(124), atom('right column line three', 330, 124, 220)]);
         expect(columns.filter(line => line.baseline === 112).map(line => line.text)).toEqual(['only reading times but also neural', 'right column line two has many small gaps']);
     });
+    it('separates staggered columns when long lines repeatedly reach each gutter edge on different rows', () => {
+        const edges = [
+            atom('A long line ending near the gutter.', 82, 82, 209),
+            atom('The last line of the first paragraph.', 82, 93, 209),
+            atom('The second column illustrates', 306, 88, 218),
+            atom('when both columns are merged.', 306, 112, 219),
+        ];
+        const line = (baseline: number) => [
+            atom('A short example', 82, 104, 95), atom('shows what', 189, 104, 102),
+            atom('happens on the next page', 306, baseline, 218),
+        ];
+        const rows = pdfLayoutLines([...edges, ...line(100)]).map(row => row.text);
+        expect(rows).toContain('A short example shows what');
+        expect(rows).toContain('happens on the next page');
+        // 同基线的两端对齐正文仍是一行。缺少一侧重复边界或只有数字时也不能拆行。
+        for (const input of [
+            [...edges, ...line(104)], [...edges.slice(1), ...line(100)],
+            [...edges.slice(0, 3), ...line(100)], [...edges.slice(1), atom('Distant row in another text block', 82, 300, 209), ...line(100)],
+            [...edges.map(run => ({...run, text: '1234567890'})), ...line(100)],
+        ]) {
+            expect(pdfLayoutLines(input).map(row => row.text)).toContain('A short example shows what happens on the next page');
+        }
+    });
     it('does not treat short radical strokes as column dividers in an inline mathematical expression', () => {
         const lines = pdfLayoutLines([
             atom('The first factor is greater than or less than', 72, 552.62, 237.07, 9.5),

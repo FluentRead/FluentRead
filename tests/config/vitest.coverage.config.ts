@@ -1563,6 +1563,13 @@ export default defineConfig({
                 'src/features/video-subtitle/content/videoSentenceMining.ts',
                 'src/services/config/envelopeCrypto.ts',
                 'src/services/edge-ai/assetIntegrity.ts',
+                'src/features/settings/ui/VideoSemanticSegmentationSettings.vue',
+                'src/features/video-subtitle/background/semanticRuntime.ts',
+                'src/features/video-subtitle/background/semanticSegmentation.ts',
+                'src/features/video-subtitle/content/semanticClient.ts',
+                'src/features/video-subtitle/content/semanticSession.ts',
+                'src/features/video-subtitle/semanticBoundaries.ts',
+                'src/features/video-subtitle/ui/useSemanticRefinement.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

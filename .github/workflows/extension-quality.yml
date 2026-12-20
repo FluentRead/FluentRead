@@ -423,12 +423,13 @@ jobs:
           restore-keys: |
             fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'userscript/zopfliBuildWorker.cjs', 'userscript/buildGzip.ts', 'userscript/buildCompressionCache.ts') }}-
             fluentread-userscript-${{ runner.os }}-
-      - name: Build Chrome, Firefox and Thunderbird archives and verify generated manifests
+      - name: Build Chrome, Edge, Firefox and Thunderbird archives and verify generated manifests
         run: |
           pnpm zip
+          pnpm zip:edge
           pnpm zip:firefox
           pnpm verify:extension-manifests --require-chrome-archive --require-firefox-archives
-          pnpm verify:store-preflight -- --target chrome --target firefox-amo --out-dir reports/release/preflight
+          pnpm verify:store-preflight -- --target chrome --target edge --target firefox-amo --out-dir reports/release/preflight
           node scripts/thunderbird/package.mjs
           pnpm verify:thunderbird
       - name: Build and verify the userscript

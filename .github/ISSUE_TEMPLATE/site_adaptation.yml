@@ -1,0 +1,64 @@
+name: Site Adaptation / 网站适配反馈
+description: Report layout breaks, untranslated content, elements to exclude, or video subtitle issues on a specific website / 反馈特定网站的排版错乱、漏翻、需排除区域或视频字幕适配问题
+title: "[Site]: "
+labels: ["site-adaptation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请提供具体网页链接和问题类型。如果是需要临时整站关闭翻译，可在扩展弹窗中直接开启「在此网站禁用扩展」。
+        Please include the affected public URL and issue type. To immediately disable translation on a domain, use **Disable extension on this website** in the popup.
+
+  - type: input
+    id: target_url
+    attributes:
+      label: Target URL or Domain / 目标网址或域名
+      description: Provide the exact public page URL (or domain) / 请提供具体的公开网页 URL 或域名
+      placeholder: "https://news.ycombinator.com/item?id=..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: issue_type
+    attributes:
+      label: Issue Type / 适配问题类型
+      description: Select the closest category / 请选择最符合的问题类型
+      options:
+        - Layout break / 排版错乱
+        - Untranslated content / 正文漏翻未翻译
+        - Should exclude (UI, code, handles) / 应排除不应翻译（菜单、代码、用户名等）
+        - Video subtitles / 视频字幕适配
+        - Other / 其他
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Browser & FluentRead Version / 浏览器与扩展版本
+      description: Browser name + FluentRead version / 浏览器名称及 FluentRead 版本号
+      placeholder: "Chrome 137 / FluentRead 0.0.44"
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_behavior
+    attributes:
+      label: Expected Behavior / 预期翻译效果
+      description: Describe which areas should be translated or preserved untouched / 描述哪些区域应当翻译，或哪些区域应当保持原文不被翻译
+      placeholder: |
+        - Main article body should be translated cleanly without overlapping sidebars.
+        - Navigation buttons / usernames should stay untranslated.
+    validations:
+      required: true
+
+  - type: textarea
+    id: selectors
+    attributes:
+      label: CSS Selector or DOM Snippet (Optional) / CSS 选择器或 DOM 片段（可选）
+      description: If you inspected the page or tested a custom rule under Settings → Rules & Tools → Website rules, paste it here / 若已定位选择器或测试了自定义站点规则，可粘贴在此
+      placeholder: |
+        article .post-content
+        nav.top-bar
+    validations:
+      required: false

@@ -1,0 +1,47 @@
+name: Feature Request / 功能建议
+description: Propose a new feature or enhancement for FluentRead / 提出新功能设想或体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Feature Area / 功能模块
+      description: Which part of FluentRead does this relate to? / 该建议属于哪个模块？
+      options:
+        - Webpage Translation & Site Rules / 网页翻译与站点规则
+        - Translation Engines & AI Providers / 翻译引擎与 AI 服务
+        - Video & Meeting Subtitles / 视频与会议字幕
+        - Document Translation (PDF / ePub / Office) / 文档翻译
+        - Image & Manga Translation / 图片与漫画翻译
+        - Dictionary, Vocabulary & Learning / 词典与生词学习
+        - Writing Assistant / 输入框写作助手
+        - UI / UX / Shortcuts & Sync / 界面交互、快捷键与同步
+        - Integrations (Userscript / Zotero / Obsidian / Thunderbird) / 生态集成
+        - Other / 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case / 使用场景与痛点
+      description: What problem are you trying to solve or what workflow would this improve? / 你希望解决什么问题，或改进哪类使用流程？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / 建议方案
+      description: Describe the behavior, setting, or interaction you would like to see / 描述你期望的功能行为或交互方式
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or References (Optional) / 替代方案或参考（可选）
+      description: Any existing workarounds, workflows, or examples / 现有的变通方式或参考案例
+    validations:
+      required: false

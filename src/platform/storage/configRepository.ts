@@ -7,6 +7,7 @@
  */
 
 import Dexie, {type Table} from 'dexie';
+import {isPolicyConfigKeyName, isSensitiveConfigKey as isSensitiveFieldKey} from '@/src/core/config/sensitiveKeys';
 import {bytesToBase64} from '@/src/shared/function/base64';
 import {
     CONFIG_ENCRYPTION_LEGACY_VERSION,
@@ -74,6 +75,7 @@ const SENSITIVE_CONFIG_KEY_EXACT = new Set<string>([
     'local:credentials',
     'local:webdavBackupConnection',
     'local:githubGistConnection',
+    'local:fluentReadCloudSyncState',
 ]);
 
 const SENSITIVE_CONFIG_KEY_PREFIXES = [
@@ -90,7 +92,9 @@ function isSessionKey(key: string): boolean {
 export function isSensitiveConfigKey(key: string): boolean {
     if (SENSITIVE_CONFIG_KEY_EXACT.has(key)) return true;
     if (SENSITIVE_CONFIG_KEY_PREFIXES.some(prefix => key.startsWith(prefix))) return true;
-    return SENSITIVE_CONFIG_KEY_PATTERN.test(key);
+    const recordName = key.slice(key.indexOf(':') + 1);
+    if (isPolicyConfigKeyName(recordName)) return false;
+    return isSensitiveFieldKey(recordName) || SENSITIVE_CONFIG_KEY_PATTERN.test(key);
 }
 
 function readStorageLocalArea(root: unknown): PersistentKeyStorageArea | null {

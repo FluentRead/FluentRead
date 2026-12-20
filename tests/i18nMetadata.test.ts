@@ -102,4 +102,29 @@ describe('localized installation and publication descriptions', () => {
             await expect(verifyLocalizedExtensionMetadata(directory, metadataManifest)).rejects.toThrow('语言集合');
         } finally {rmSync(directory, {recursive: true, force: true});}
     });
+
+    it('accepts localized command descriptions and rejects unlocalized or missing command keys', async () => {
+        const directory = createMetadataFixture();
+        try {
+            const {verifyLocalizedExtensionMetadata} = await metadataVerifier();
+            const expectedLocales = ['en', 'es', 'fr', 'ja', 'ko', 'ru', 'zh_CN', 'zh_TW'];
+            const commands = {
+                'open-translation-window': {description: '__MSG_commandOpenTranslationWindow__'},
+                'cycle-favorite-translation-services': {description: '__MSG_commandCycleFavoriteTranslationServices__'},
+            };
+            expect(await verifyLocalizedExtensionMetadata(directory, {...metadataManifest, commands})).toEqual(expectedLocales);
+            await expect(verifyLocalizedExtensionMetadata(directory, {
+                ...metadataManifest,
+                commands: {'open-translation-window': {description: 'Open translation window'}},
+            })).rejects.toThrow('浏览器本地化 metadata');
+            await expect(verifyLocalizedExtensionMetadata(directory, {
+                ...metadataManifest,
+                commands: {'open-translation-window': {description: ' '}},
+            })).rejects.toThrow('缺少有效 description');
+            await expect(verifyLocalizedExtensionMetadata(directory, {
+                ...metadataManifest,
+                commands: {'open-translation-window': {description: '__MSG_missingCommandKey__'}},
+            })).rejects.toThrow('缺少本地化描述 missingCommandKey');
+        } finally {rmSync(directory, {recursive: true, force: true});}
+    });
 });

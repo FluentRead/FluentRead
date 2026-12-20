@@ -1,0 +1,103 @@
+name: Watch store review status
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'Comma-separated targets (chrome,edge,firefox,thunderbird)'
+        required: false
+        default: 'chrome,edge,firefox,thunderbird'
+        type: string
+      dry_run:
+        description: 'Preview configured targets and webhooks without querying APIs'
+        required: false
+        default: false
+        type: boolean
+      notify_always:
+        description: 'Deliver webhook notification even if no state transition occurred'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-review-watch
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: store-release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Restore previous review watch state
+        uses: actions/cache@v4
+        with:
+          path: reports/release/store-review-state.json
+          key: store-review-state-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            store-review-state-${{ github.ref_name }}-
+      - name: Poll store review status and evaluate transitions
+        env:
+          REQUESTED_TARGETS: ${{ inputs.targets }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          NOTIFY_ALWAYS: ${{ inputs.notify_always }}
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL: ${{ secrets.CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL }}
+          CHROME_SERVICE_ACCOUNT_PRIVATE_KEY: ${{ secrets.CHROME_SERVICE_ACCOUNT_PRIVATE_KEY }}
+          CHROME_EXTENSION_ID: ${{ vars.CHROME_EXTENSION_ID }}
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+          FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
+          FIREFOX_EXTENSION_ID: ${{ vars.FIREFOX_EXTENSION_ID }}
+          THUNDERBIRD_JWT_ISSUER: ${{ secrets.THUNDERBIRD_JWT_ISSUER }}
+          THUNDERBIRD_JWT_SECRET: ${{ secrets.THUNDERBIRD_JWT_SECRET }}
+          THUNDERBIRD_EXTENSION_ID: ${{ vars.THUNDERBIRD_EXTENSION_ID }}
+          STORE_WATCH_WEBHOOK_URL: ${{ secrets.STORE_WATCH_WEBHOOK_URL }}
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          args=(
+            scripts/release/watch-store-review.mjs
+            --skip-unconfigured
+            --state-file reports/release/store-review-state.json
+            --out-file reports/release/store-review-report.json
+            --markdown-file reports/release/store-review-summary.md
+          )
+          if [ -n "${REQUESTED_TARGETS:-}" ]; then
+            args+=(--targets "$REQUESTED_TARGETS")
+          fi
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          if [ "${NOTIFY_ALWAYS:-false}" = "true" ]; then
+            args+=(--notify-always)
+          fi
+          node "${args[@]}"
+          cat reports/release/store-review-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload store review watch report
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-review-watch-report
+          path: |
+            reports/release/store-review-report.json
+            reports/release/store-review-summary.md
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true

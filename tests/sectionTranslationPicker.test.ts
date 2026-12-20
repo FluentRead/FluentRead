@@ -2600,4 +2600,14 @@ describe('editingTarget 输入态与播放器控件边界判定', () => {
         active = videoEl;
         expect(isEditingInPage(eventFor(videoEl), doc)).toBe(false);
     });
+
+    it('选择器样式显式重置 :host 并保留定位、字体与 color-scheme', async () => {
+        const {readFileSync} = await import('node:fs');
+        const css = readFileSync(new URL('../src/features/section-translation/content/picker.css', import.meta.url), 'utf8');
+        expect(css).toMatch(/:host\s*\{[^}]*all:\s*initial\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*position:\s*fixed\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*pointer-events:\s*none\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*color-scheme:\s*dark\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*font-family:[^;]*!important/s);
+    });
 });

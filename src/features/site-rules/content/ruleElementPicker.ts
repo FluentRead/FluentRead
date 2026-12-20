@@ -117,6 +117,35 @@ function createIcon(pathData: string): SVGSVGElement {
     return svg;
 }
 
+const sharedRulePickerStylesheets = new WeakMap<Document, {tokens: CSSStyleSheet; picker: CSSStyleSheet}>();
+
+function adoptSharedRulePickerStylesheets(shadow: ShadowRoot, ownerDocument: Document): boolean {
+    let sheets = sharedRulePickerStylesheets.get(ownerDocument);
+    if (!sheets) {
+        const Ctor = (ownerDocument.defaultView as (Window & {CSSStyleSheet?: typeof CSSStyleSheet}) | null)?.CSSStyleSheet;
+        if (typeof Ctor !== 'function') return false;
+        try {
+            const tokens = new Ctor();
+            if (typeof tokens.replaceSync !== 'function') return false;
+            const picker = new Ctor();
+            tokens.replaceSync(shadowTokensCss);
+            picker.replaceSync(pickerCss);
+            sheets = {tokens, picker};
+            sharedRulePickerStylesheets.set(ownerDocument, sheets);
+        } catch {
+            return false;
+        }
+    }
+    try {
+        const adopted = shadow.adoptedStyleSheets;
+        if (!Array.isArray(adopted)) return false;
+        shadow.adoptedStyleSheets = [...adopted, sheets.tokens, sheets.picker];
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /**
  * 进入拾取模式；已在拾取中时返回现有句柄且不替换回调。
  * 选择后由 onPick 接收补丁，取消（Escape、右键、取消按钮）触发 onCancel；两种结束都会彻底清理。
@@ -133,8 +162,11 @@ export function startRuleElementPicker(options: RuleElementPickerOptions): RuleE
     host.setAttribute('translate', 'no');
     for (const [property, value] of Object.entries(HOST_STYLES)) host.style.setProperty(property, value, 'important');
     const shadow = host.attachShadow({mode: 'closed'});
-    const style = document.createElement('style');
-    style.textContent = `${shadowTokensCss}\n${pickerCss}`;
+    if (!adoptSharedRulePickerStylesheets(shadow, document)) {
+        const style = document.createElement('style');
+        style.textContent = `${shadowTokensCss}\n${pickerCss}`;
+        shadow.appendChild(style);
+    }
     const box = createElement('div', 'fr-rule-picker-box');
     const hint = createElement('div', 'fr-rule-picker-hint is-visible');
     hint.setAttribute('role', 'status');
@@ -165,7 +197,7 @@ export function startRuleElementPicker(options: RuleElementPickerOptions): RuleE
     const cancelButton = iconButton('cancel', 'is-ghost', labels.cancel, ICON_PATHS.cancel);
     actions.append(includeButton, excludeButton, cancelButton);
     panel.append(selectorText, count, actions);
-    shadow.append(style, box, hint, panel);
+    shadow.append(box, hint, panel);
 
     let hovered: Element | null = null;
     let selected: Element | null = null;

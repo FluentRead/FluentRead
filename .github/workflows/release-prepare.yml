@@ -1,0 +1,115 @@
+name: Prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_version:
+        description: 'Target semantic version X.Y.Z (e.g. 0.0.45)'
+        required: true
+        type: string
+      since_tag:
+        description: 'Base git tag/ref for release notes (default: latest v* tag)'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Preview release notes and version bump plan without opening a PR'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-prepare-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Generate release notes and validate version bump
+        env:
+          TARGET_VERSION: ${{ inputs.target_version }}
+          SINCE_TAG: ${{ inputs.since_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          args=(
+            scripts/release/prepare-release.mjs
+            --version "$TARGET_VERSION"
+            --repo "$REPO_NAME"
+            --out-dir reports/release/prepare
+          )
+          if [ -n "$SINCE_TAG" ]; then
+            args+=(--since-tag "$SINCE_TAG")
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          else
+            args+=(--apply)
+          fi
+          node "${args[@]}"
+      - name: Write workflow summary
+        env:
+          TARGET_VERSION: ${{ inputs.target_version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Prepare Release v${TARGET_VERSION}"
+            echo ""
+            echo "- Mode: \`$([ "$DRY_RUN" = "true" ] && echo "dry-run" || echo "apply")\`"
+            echo ""
+            cat reports/release/prepare/github-release-notes.md
+            echo ""
+            cat reports/release/prepare/store-notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload prepared release notes artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-prepare-notes
+          path: reports/release/prepare/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - name: Open release preparation pull request
+        if: inputs.dry_run == false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_VERSION: ${{ inputs.target_version }}
+        run: |
+          set -euo pipefail
+          branch="release/v${TARGET_VERSION}"
+          if git diff --quiet -- package.json; then
+            echo "package.json already matches version ${TARGET_VERSION}; skipping PR creation." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add package.json
+          git commit -m "chore(release): prepare v${TARGET_VERSION}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git push --force origin "HEAD:refs/heads/${branch}"
+          existing_pr="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing_pr" ]; then
+            gh pr edit "$existing_pr" --title "chore(release): prepare v${TARGET_VERSION}" --body-file reports/release/prepare/github-release-notes.md
+          else
+            gh pr create --base main --head "$branch" --title "chore(release): prepare v${TARGET_VERSION}" --body-file reports/release/prepare/github-release-notes.md
+          fi

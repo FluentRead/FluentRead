@@ -1,0 +1,91 @@
+name: Bug Report / 缺陷反馈
+description: Report a bug or unexpected behavior in FluentRead / 报告 FluentRead 的故障或异常行为
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量补充复现信息，帮助维护者更快定位问题。请勿在截图或日志中粘贴个人 API Key、Cookie 或密码。
+        Thanks for reporting! Please provide reproduction details and redact any API keys, tokens, or personal credentials.
+
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser / 浏览器
+      description: Which browser or runtime are you using? / 你使用的浏览器或运行环境？
+      options:
+        - Chrome
+        - Microsoft Edge
+        - Firefox
+        - Safari
+        - Brave / Arc / Other Chromium
+        - Userscript (Tampermonkey / Violentmonkey)
+        - Zotero / Obsidian / Thunderbird Integration
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: FluentRead Version / 扩展版本
+      description: Check the version in FluentRead Settings or browser extensions page / 在扩展设置页或浏览器扩展管理页查看版本号
+      placeholder: "e.g. 0.0.44"
+    validations:
+      required: true
+
+  - type: input
+    id: url
+    attributes:
+      label: Affected URL / 问题页面链接
+      description: Public webpage URL where the issue occurs (or specify "All pages" / "Local PDF") / 出现问题的公开网页链接（或填写“所有网页”/“本地 PDF”）
+      placeholder: "https://example.com/article"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: service
+    attributes:
+      label: Translation Service / 翻译服务
+      description: Which translation engine or AI service was active? / 当前使用的翻译引擎或 AI 服务？
+      options:
+        - Built-in Free Engine (Microsoft / Google)
+        - DeepL / DeepLX
+        - OpenAI / Compatible API
+        - Claude / Gemini / DeepSeek
+        - Local Ollama / LM Studio
+        - On-device / Local Offline Model
+        - Video Subtitles / OCR / Document Translation
+        - Not applicable / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      description: Clear steps to trigger the issue / 请列出触发问题的具体操作步骤
+      placeholder: |
+        1. Open ...
+        2. Click "Translate page" (or press shortcut)
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs Actual Behavior / 预期与实际结果
+      description: What did you expect to happen, and what happened instead? / 你预期的效果是什么？实际发生了什么？
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or Console Logs / 截图或控制台日志（可选）
+      description: Redact API keys and tokens before pasting / 粘贴前请隐藏 API Key 和敏感凭据
+      placeholder: "Paste redacted error messages or drag screenshots here..."
+    validations:
+      required: false

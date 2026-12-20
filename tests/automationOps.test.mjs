@@ -485,8 +485,16 @@ test('Pillar 4 workflows: enforce permissions, timeouts, concurrency, Action ver
 
     // Specific security invariants for dependabot-auto-merge.yml
     const autoMerge = await readFile(path.join(REPO_ROOT, '.github/workflows/dependabot-auto-merge.yml'), 'utf8');
-    assert.match(autoMerge, /github\.actor == 'dependabot\[bot\]'/u);
-    assert.match(autoMerge, /version-update:semver-patch/u);
-    assert.match(autoMerge, /gh pr merge --auto --squash/u);
+    assert.ok(!autoMerge.includes('pull_request_target'), 'dependabot-auto-merge.yml must use workflow_run instead of pull_request_target');
     assert.ok(!autoMerge.includes('actions/checkout'), 'dependabot-auto-merge.yml must not check out untrusted PR head');
+    assert.match(autoMerge, /workflow_run:/u);
+    assert.match(autoMerge, /"Extension quality"/u);
+    assert.match(autoMerge, /"Release packages"/u);
+    assert.match(autoMerge, /"Build and deploy documentation"/u);
+    assert.match(autoMerge, /github\.event\.workflow_run\.event == 'pull_request'/u);
+    assert.match(autoMerge, /github\.event\.workflow_run\.conclusion == 'success'/u);
+    assert.match(autoMerge, /github\.event\.workflow_run\.actor\.login == 'dependabot\[bot\]'/u);
+    assert.match(autoMerge, /semver-patch/u);
+    assert.match(autoMerge, /semver-minor/u);
+    assert.match(autoMerge, /execFileSync\('gh', \['pr', 'merge', '--squash', '--match-head-commit'/u);
 });

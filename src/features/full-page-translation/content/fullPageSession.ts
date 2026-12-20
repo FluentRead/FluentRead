@@ -13,7 +13,7 @@ import type {ModalPrioritySession} from './modalSession';
 import {createFullPageRequestSessionState, disposeFullPageRequestSession, type FullPageRequestSessionState} from './requestSession';
 import type {FullPageTranslationCacheEntry, FullPageTranslationConfigSnapshot} from './translationRequest';
 import type {FullPageLifecycleRetry} from './translationStability';
-import {resetViewportScrollDirections, type FullPageScrollController} from './viewportStability';
+import {cancelQueuedFullPageCommits, resetViewportScrollDirections, type FullPageScrollController} from './viewportStability';
 
 export interface FullPageSession extends FullPageRequestSessionState, ModalPrioritySession, FullPageQueueState {
     dispose(): void;
@@ -198,6 +198,7 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
         session.shadowEventController.abort();
         session.roots.clear();
         clearFullPageQueueState(session);
+        cancelQueuedFullPageCommits();
         resetViewportScrollDirections();
         session.scheduled.clear();
         session.observedCandidates.clear();

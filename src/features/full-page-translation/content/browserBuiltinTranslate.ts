@@ -114,6 +114,28 @@ function extractConfidentDetectedTag(value: unknown): string {
     return detected;
 }
 
+const LANGUAGE_SAMPLE_SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template']);
+
+function collectBuiltinLanguageSample(doc: Document, body: HTMLElement, maxChars: number): string {
+    if (typeof doc.createTreeWalker !== 'function') {
+        return body.textContent!.trim().slice(0, maxChars);
+    }
+    const walker = doc.createTreeWalker(body, 4 /* NodeFilter.SHOW_TEXT */);
+    const parts: string[] = [];
+    let remaining = maxChars;
+    let node: Node | null;
+    while (remaining > 0 && (node = walker.nextNode())) {
+        const text = node.nodeValue!.trim();
+        if (!text) continue;
+        const parent = node.parentElement;
+        if (parent && (LANGUAGE_SAMPLE_SKIP_TAGS.has(parent.localName) || parent.closest('[hidden]'))) continue;
+        const chunk = text.slice(0, remaining);
+        parts.push(chunk);
+        remaining -= chunk.length + 1;
+    }
+    return parts.join(' ').trim().slice(0, maxChars);
+}
+
 /**
  * 为浏览器内置 Translator API 推断页面源语言标签。
  * 优先读取 documentElement.lang，其次尝试已就绪的 LanguageDetector 检测正文样本，
@@ -133,25 +155,27 @@ export async function detectPageSourceLanguageForBuiltin(
         return htmlLang;
     }
 
+    const body = targetDoc?.body;
+    const hasBodyContent = Boolean(body && (body.firstChild || (typeof targetDoc?.createTreeWalker !== 'function' && body.textContent)));
     const detector = detectorApi ?? readLanguageDetectorApi(globalThis);
-    if (detector && typeof detector.availability === 'function' && typeof detector.create === 'function') {
-        const sample = (targetDoc?.body?.innerText ?? targetDoc?.body?.textContent ?? '').trim().slice(0, LANGUAGE_SAMPLE_MAX_CHARS);
-        if (sample) {
-            let instance: {detect(text: string): Promise<unknown>; destroy?: () => void} | undefined;
-            try {
-                const availability = await detector.availability();
-                if (availability === 'available') {
+    if (hasBodyContent && detector && typeof detector.availability === 'function' && typeof detector.create === 'function') {
+        let instance: {detect(text: string): Promise<unknown>; destroy?: () => void} | undefined;
+        try {
+            const availability = await detector.availability();
+            if (availability === 'available') {
+                const sample = collectBuiltinLanguageSample(targetDoc!, body!, LANGUAGE_SAMPLE_MAX_CHARS);
+                if (sample) {
                     instance = await detector.create();
                     const detected = extractConfidentDetectedTag(await instance?.detect(sample));
                     if (detected && baseLanguageCode(detected) !== targetBase) {
                         return detected;
                     }
                 }
-            } catch {
-                // 语言检测异常时静默回退默认源语言，不阻断翻译准备。
-            } finally {
-                safelyDestroy(instance);
             }
+        } catch {
+            // 语言检测异常时静默回退默认源语言，不阻断翻译准备。
+        } finally {
+            safelyDestroy(instance);
         }
     }
 

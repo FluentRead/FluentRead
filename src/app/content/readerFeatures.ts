@@ -154,7 +154,7 @@ export function createReaderContentFeatures(
             disarmSelectionTrigger();
             void Promise.resolve(mountSelectionTranslator(ctx)).then(() => {
                 if (readLazySelectionSignature()) syncMountedSelection({shortcutTriggered, pointerAnchor});
-            });
+            }).catch(() => undefined);
         };
         document.addEventListener('pointerdown', (event) => {
             if (!event.isTrusted) return;

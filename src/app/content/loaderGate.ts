@@ -388,6 +388,14 @@ export async function startContentLoaderGate(
     };
 
     reportSiteDisabled(parkedState.siteDisabled);
+    const dispatchTarget = pageDocument as (GateDocumentLike & {
+        dispatchEvent?: (event: Event) => boolean;
+        defaultView?: {CustomEvent?: typeof CustomEvent};
+    }) | null | undefined;
+    const EventCtor = dispatchTarget?.defaultView?.CustomEvent ?? CustomEvent;
+    if (typeof dispatchTarget?.dispatchEvent === 'function') {
+        dispatchTarget.dispatchEvent(new EventCtor('fluentread-shadow-bridge-dispose'));
+    }
 
     if (storageOnChanged) {
         storageChangedListener = (changes, areaName) => {

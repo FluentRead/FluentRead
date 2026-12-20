@@ -34,6 +34,7 @@ const metadataOwnerRefs = new Set<WeakRef<HTMLElement>>();
 const metadataRefsByOwner = new WeakMap<HTMLElement, WeakRef<HTMLElement>>();
 let enableGeneration = 0;
 let refreshRevision = 0;
+let syncContextObserver: (() => void) | undefined;
 export function isPersonalCorrectionEnabled(): boolean {return config.on === true && config.personalCorrectionsEnabled === true;}
 function personalCorrectionBadgeLabel(): string {
     return translateLegacyText('个人校订', normalizeUiLanguage(config.uiLanguage));
@@ -110,6 +111,7 @@ export function registerPersonalCorrectionResult(node: HTMLElement, state: Trans
         metadataRefsByOwner.set(node, reference);
     }
     metadataOwnerRefs.add(reference);
+    syncContextObserver?.();
     if (state.bilingualReplay) state.bilingualReplay.personalCorrectionId = snapshot.recordId;
     const content = state.bilingualContent;
     if (content) {
@@ -234,15 +236,31 @@ export function watchPersonalCorrectionContext(signal: AbortSignal): () => void 
         });
         if (relevant) invalidateStalePersonalCorrectionContexts();
     });
-    observer.observe(document, {subtree: true, childList: true, characterData: true});
+    let observing = false;
+    const sync = () => {
+        if (metadataOwnerRefs.size > 0 && !observing) {
+            observer.observe(document, {subtree: true, childList: true, characterData: true});
+            observing = true;
+        } else if (metadataOwnerRefs.size === 0 && observing) {
+            observer.disconnect();
+            observing = false;
+        }
+    };
+    syncContextObserver = sync;
+    sync();
     const unsubscribeStates = subscribeTranslationStateChanges((node, state) => {
         if (state && metadata.has(state)) return;
         const reference = metadataRefsByOwner.get(node);
-        if (reference) metadataOwnerRefs.delete(reference);
+        if (reference) {
+            metadataOwnerRefs.delete(reference);
+            sync();
+        }
     });
     const unsubscribeConfig = subscribeConfig(syncPersonalCorrectionLabels);
     document.addEventListener('fluentread-route-change', invalidateStalePersonalCorrectionContexts);
     const dispose = () => {
+        if (syncContextObserver === sync) syncContextObserver = undefined;
+        observing = false;
         observer.disconnect();
         unsubscribeStates();
         unsubscribeConfig();
@@ -322,6 +340,7 @@ export function disableVisiblePersonalCorrections(): void {
         metadata.delete(state);
     }
     metadataOwnerRefs.clear();
+    syncContextObserver?.();
 }
 /** 修改或删除后按 64 条有界批次即时回滚可见个人译文；没有服务底稿的重用单元恢复原文，留给现有翻译入口重译。 */
 export async function refreshVisiblePersonalCorrections(): Promise<void> {

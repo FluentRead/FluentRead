@@ -163,7 +163,7 @@ function syntheticCandidateStructureSignature(
 function capitulationKey(
     owner: HTMLElement,
     path: readonly number[],
-    sourceText: string,
+    normalizedSource: string,
     sourceStructureSignature: string,
     translationInvocationIdentity: string | undefined,
     overflowGenerationIdentity?: string,
@@ -173,13 +173,23 @@ function capitulationKey(
         owner.namespaceURI,
         owner.localName,
         path,
-        sourceText.replace(/[\s\u3000]+/gu, ' ').trim(),
+        normalizedSource,
         isTranslationSourceStructureOverflow(sourceStructureSignature)
             ? [sourceStructureSignature, overflowGenerationIdentity]
             : sourceStructureSignature,
         translationInvocationIdentity ?? '',
         scope ?? 'content',
     ]);
+}
+
+function normalizeCapitulationSource(sourceText: string): string {
+    return sourceText.replace(/[\s\u3000]+/gu, ' ').trim();
+}
+
+function childIndexWithin(child: Node): number {
+    let index = 0;
+    for (let cursor = child.previousSibling; cursor; cursor = cursor.previousSibling) index += 1;
+    return index;
 }
 
 /** 以稳定 mutation 边界而不是短命 owner 作为熔断所有者，使后续同源换代也保持降级。 */
@@ -194,26 +204,39 @@ export function createBilingualRemountCapitulationRegistry(): BilingualRemountCa
         scope: TranslationScope | undefined,
         visit: (boundary: Node, key: string) => boolean,
     ): boolean => {
-        const path: number[] = [];
-        const overflowGenerationIdentity = isTranslationSourceStructureOverflow(sourceStructureSignature)
-            ? getTranslationOverflowGenerationIdentity(owner)
-            : undefined;
+        const normalizedSource = normalizeCapitulationSource(sourceText);
+        let overflowGenerationIdentity: string | undefined;
+        let overflowResolved = false;
+        const chain: Node[] = [];
+        const pathReversed: number[] = [];
         let current: Node = owner;
         let boundary: Node | null = owner.parentNode;
         let depth = 0;
         while (boundary && depth < 128) {
-            const index = Array.from(boundary.childNodes).indexOf(current as ChildNode);
-            path.unshift(index);
-            const key = capitulationKey(
-                owner,
-                path,
-                sourceText,
-                sourceStructureSignature,
-                translationInvocationIdentity,
-                overflowGenerationIdentity,
-                scope,
-            );
-            if (visit(boundary, key)) return true;
+            chain.push(current);
+            if (blockedByBoundary.has(boundary)) {
+                // 仅在祖先确实存在熔断记录时才补算新增段索引并构造键，避免普通候选做全链路 childNodes 拷贝。
+                while (pathReversed.length < chain.length) {
+                    pathReversed.push(childIndexWithin(chain[pathReversed.length]!));
+                }
+                if (!overflowResolved) {
+                    overflowResolved = true;
+                    overflowGenerationIdentity = isTranslationSourceStructureOverflow(sourceStructureSignature)
+                        ? getTranslationOverflowGenerationIdentity(owner)
+                        : undefined;
+                }
+                const path = pathReversed.slice().reverse();
+                const key = capitulationKey(
+                    owner,
+                    path,
+                    normalizedSource,
+                    sourceStructureSignature,
+                    translationInvocationIdentity,
+                    overflowGenerationIdentity,
+                    scope,
+                );
+                if (visit(boundary, key)) return true;
+            }
             current = boundary;
             boundary = boundary.parentNode;
             depth += 1;

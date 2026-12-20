@@ -10,7 +10,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {createTranslationLayoutMeasurements, maxComposedAncestorDepth} from '@/src/core/translation/public';
 import {createTranslationCore} from './helpers/translationCore';
-import {createBilingualRemountPreparationBatch, transferEquivalentBilingualOwners} from '@/src/features/full-page-translation/content/bilingualRemount';
+import {blocksBilingualRemountCandidate, createBilingualRemountCapitulationRegistry, createBilingualRemountPreparationBatch, transferEquivalentBilingualOwners} from '@/src/features/full-page-translation/content/bilingualRemount';
 import {beginTranslation, getTranslationState, markTranslationComplete, restoreAllTranslations,
     restoreTranslation, setBilingualContent} from '@/src/features/full-page-translation/content/state';
 
@@ -329,5 +329,25 @@ describe('批量重挂性能优化的保护边界', () => {
         expect(changed.querySelector('a')!.firstChild).toBe(text);
         expect(text.data).toBe(source(0));
         expect(changed.querySelector('a')!.getAttribute('href')).toBe('/host-link');
+    });
+
+    it('单点熔断后检查无关候选不读取未熔断祖先的 childNodes，且仍精确拦截已熔断节点', () => {
+        const {document} = parseHTML('<html><body><section id="blocked"><p>Blocked</p></section><section id="other"><p>Other</p></section></body></html>');
+        const blockedSection = document.getElementById('blocked')!;
+        const blockedParagraph = blockedSection.querySelector('p')!;
+        const otherSection = document.getElementById('other')!;
+        const otherParagraph = otherSection.querySelector('p')!;
+        const attempt = beginTranslation(blockedParagraph, 'bilingual', 'content', false, 'Blocked', [blockedParagraph.firstChild as Text])!;
+        expect(markTranslationComplete(blockedParagraph, attempt.state, attempt.generation)).toBe(true);
+        const registry = createBilingualRemountCapitulationRegistry();
+        registry.remember(blockedSection, blockedParagraph, attempt.state);
+        registry.remember(document.body, blockedParagraph, attempt.state);
+        restoreTranslation(blockedParagraph);
+
+        const childNodesReads = vi.spyOn(otherSection, 'childNodes', 'get');
+        expect(blocksBilingualRemountCandidate(registry, otherParagraph, 'Other', false, undefined)).toBe(false);
+        expect(childNodesReads).not.toHaveBeenCalled();
+        expect(blocksBilingualRemountCandidate(registry, blockedParagraph, 'Other', false, undefined)).toBe(false);
+        expect(blocksBilingualRemountCandidate(registry, blockedParagraph, 'Blocked', false, undefined)).toBe(true);
     });
 });

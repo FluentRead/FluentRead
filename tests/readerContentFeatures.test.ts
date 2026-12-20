@@ -500,4 +500,37 @@ describe('reading UI registry bindings', () => {
         stop();
         expect(unsubscribe).toHaveBeenCalledOnce();
     });
+
+    it('swallows rejected lazy mountSelectionTranslator without unhandled rejection', async () => {
+        const listeners = new Map<string, Set<(event: Record<string, unknown>) => void>>();
+        let selectedText = '';
+        vi.stubGlobal('window', {
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            getSelection: () => ({toString: () => selectedText, rangeCount: selectedText ? 1 : 0, getRangeAt: () => ({cloneRange: () => ({})})}),
+        });
+        vi.stubGlobal('document', {
+            addEventListener: (type: string, cb: (event: Record<string, unknown>) => void) => {
+                if (!listeners.has(type)) listeners.set(type, new Set());
+                listeners.get(type)!.add(cb);
+            },
+            getElementById: () => null,
+            activeElement: null,
+        });
+        mocks.createMouseSelectionGestureTracker.mockImplementation(() => createMouseSelectionGestureTracker());
+        mocks.createPendingModifierShortcutTracker.mockImplementation(() => createPendingModifierShortcutTracker());
+        mocks.mountSelectionTranslator.mockClear();
+        mocks.mountSelectionTranslator.mockRejectedValueOnce(new Error('context invalidated'));
+        const features = createReaderContentFeatures(ctx, Object.assign(preferences(), {selectionTranslatorMode: 'direct', selectionTranslatorTrigger: 'icon'}));
+        const selection = features.find(f => f.id === 'selection-translator')!;
+        selection.mount({ctx, signal: new AbortController().signal, isCurrent: () => true});
+        for (const cb of [...(listeners.get('pointerdown') ?? [])]) cb({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 10, clientY: 10});
+        for (const cb of [...(listeners.get('mousedown') ?? [])]) cb({isTrusted: true, button: 0, detail: 1, clientX: 10, clientY: 10});
+        for (const cb of [...(listeners.get('pointermove') ?? [])]) cb({isTrusted: true, pointerType: 'mouse', clientX: 110, clientY: 10});
+        selectedText = 'hello';
+        for (const cb of [...(listeners.get('selectionchange') ?? [])]) cb({isTrusted: true});
+        for (const cb of [...(listeners.get('pointerup') ?? [])]) cb({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 110, clientY: 10});
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledOnce();
+    });
 });

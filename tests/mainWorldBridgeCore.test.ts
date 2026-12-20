@@ -4,11 +4,14 @@ import {
     ROUTE_CHANGE_EVENT,
     SHADOW_BRIDGE_DISPOSE_EVENT,
     SHADOW_BRIDGE_ENABLE_EVENT,
+    SHADOW_ROOT_EVENTS_ENABLE_EVENT,
+    SHADOW_ROOT_EVENTS_DISABLE_EVENT,
     SHADOW_BRIDGE_LIFECYCLE_STATE_KEY,
     SHADOW_BRIDGE_STATE_KEY,
     SHADOW_ROOT_EVENT,
     installShadowRouteBridgeCore,
     installShadowRouteBridgeLifecycleCore,
+    retainShadowRootEvents,
     type AttachShadowPort,
     type BridgeEventTarget,
     type BridgeMethodSlot,
@@ -225,12 +228,52 @@ describe('ShadowRoot 与路由 MAIN world bridge core', () => {
             const host = new ElementPort();const seen: Event[] = [];
             host.addEventListener(SHADOW_ROOT_EVENT, event => seen.push(event));
             host.attachShadow({mode: 'open'});host.attachShadow({mode: 'closed'});
+            expect(seen).toHaveLength(0);
+            documentEvents.emit('fluentread-shadow-root-events-enable');
+            host.attachShadow({mode: 'open'});host.attachShadow({mode: 'closed'});
             expect(seen).toHaveLength(1);expect(seen[0]).toBeInstanceOf(CustomEventPort);
             expect(seen[0].bubbles).toBe(true);expect(seen[0].composed).toBe(true);
+            documentEvents.emit('fluentread-shadow-root-events-disable');
+            host.attachShadow({mode: 'open'});
+            expect(seen).toHaveLength(1);
             historyPort.pushState(null, '', '/article');await flush();
             expect(documentEvents.dispatched.map(event => (event as Event).type)).toContain(ROUTE_CHANGE_EVENT);
         } finally {dispose?.();vi.unstubAllGlobals();}
         expect(ElementPort.prototype.attachShadow).toBe(originalAttach);expect(historyPort.pushState).toBe(originalPush);
+    });
+
+    it('retainShadowRootEvents 按消费者引用计数开关事件且在桥停用/恢复间保持状态', () => {
+        const events: string[] = [];
+        const target = {dispatchEvent: (event: Event) => { events.push(event.type); return true; }};
+        const releaseA = retainShadowRootEvents(target);
+        const releaseB = retainShadowRootEvents(target);
+        expect(events).toEqual([SHADOW_ROOT_EVENTS_ENABLE_EVENT]);
+        releaseA();
+        releaseA();
+        expect(events).toEqual([SHADOW_ROOT_EVENTS_ENABLE_EVENT]);
+        releaseB();
+        expect(events).toEqual([SHADOW_ROOT_EVENTS_ENABLE_EVENT, SHADOW_ROOT_EVENTS_DISABLE_EVENT]);
+
+        const fixture = shadowFixture();
+        const receiver = {dispatchEvent: vi.fn()};
+        const disposeLifecycle = installShadowRouteBridgeLifecycleCore({
+            ...fixture.environment,
+            shadowRootEventsEnabled: false,
+        });
+        try {
+            fixture.attach.value.call(receiver, {mode: 'open'});
+            expect(receiver.dispatchEvent).not.toHaveBeenCalled();
+            fixture.documentEvents.emit(SHADOW_ROOT_EVENTS_ENABLE_EVENT);
+            fixture.documentEvents.emit(SHADOW_BRIDGE_DISPOSE_EVENT);
+            fixture.documentEvents.emit(SHADOW_BRIDGE_ENABLE_EVENT);
+            fixture.attach.value.call(receiver, {mode: 'open'});
+            expect(receiver.dispatchEvent).toHaveBeenCalledOnce();
+            fixture.documentEvents.emit(SHADOW_ROOT_EVENTS_DISABLE_EVENT);
+            fixture.attach.value.call(receiver, {mode: 'open'});
+            expect(receiver.dispatchEvent).toHaveBeenCalledOnce();
+        } finally {
+            disposeLifecycle();
+        }
     });
 
     it('透明转发宿主方法的真实参数数量，保留缺参异常及既有包装器语义', () => {

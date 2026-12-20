@@ -38,5 +38,6 @@ export function installShadowAndRouteBridge(): () => void {
         navigationEvents: navigation as unknown as BridgeEventTarget | undefined,
         getHref: () => location.href,
         createEvent: (type, init) => new CustomEvent(type, init),
+        shadowRootEventsEnabled: false,
     });
 }

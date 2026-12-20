@@ -394,8 +394,9 @@ describe('个人校订的网页所有权端口', () => {
         const canceled = new AbortController(); canceled.abort(); watchPersonalCorrectionContext(canceled.signal)();
         expect(construct).not.toHaveBeenCalled();
         const controller = new AbortController(); const dispose = watchPersonalCorrectionContext(controller.signal);
-        expect(observe).toHaveBeenCalledWith(document, {subtree: true, childList: true, characterData: true});
+        expect(observe).not.toHaveBeenCalled();
         const {node, content} = pair(true, 'saved');
+        expect(observe).toHaveBeenCalledWith(document, {subtree: true, childList: true, characterData: true});
         content.setAttribute('data-fr-translation-owned', 'true');
         const record = (target: Node, type: string = 'childList', addedNodes: Node[] = [], removedNodes: Node[] = []) => ({target, type, addedNodes, removedNodes}) as unknown as MutationRecord;
         callback([record(content), record(content.firstChild!, 'characterData')]);
@@ -417,6 +418,11 @@ describe('个人校订的网页所有权端口', () => {
         expect(fixture.restore).not.toHaveBeenCalled(); expect(disconnect).toHaveBeenCalledOnce();
         const second = new AbortController(); watchPersonalCorrectionContext(second.signal); second.abort();
         expect(disconnect).toHaveBeenCalledTimes(2); expect(fixture.lookup).not.toHaveBeenCalled();
+        const overlapA = new AbortController(), overlapB = new AbortController();
+        const disposeA = watchPersonalCorrectionContext(overlapA.signal);
+        const disposeB = watchPersonalCorrectionContext(overlapB.signal);
+        disposeA(); disposeB();
+        expect(disconnect).toHaveBeenCalledTimes(4);
     });
 
     it('局部索引排除无校订和仅租用祖先的外部分支，开放 ShadowRoot 内的移动仍失效', () => {

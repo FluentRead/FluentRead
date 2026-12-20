@@ -4,6 +4,7 @@
  * 主要内容：按约 4ms 或工作检查点预算分帧扫描并取消旧工作，支持将遍历和 MutationObserver 严格限定在可选 scopeRoot 内以隔绝外部界面变更，完成后替换绘制；词条身份、表达与顺序未变时复用匹配索引，每次仍复制最新记录并重扫；复用文档公共规则，仅为缺失规则及命中 Shadow 根装样式，完整释放资源并保留宿主点击。
  * 模块边界：不访问数据库、配置或模型，不截获链接、输入或选区，不记录掌握状态；生命周期和卡片展示由内容挂载器注入。
  */
+import {retainShadowRootEvents} from '@/src/platform/shadow-ui/pageBridgeCore';
 import {createExpressionIndex, type ReencounterEntry} from '../domain/reencounter';
 import {scanReadingExpressionsWork, type ReadingScan, type ReencounterOccurrence} from './readingText';
 import css from '@/src/ui/styles/vocabulary-reencounter.css?inline';
@@ -204,6 +205,7 @@ export function installReencounterScanner(document: Document, callbacks: {
   document.addEventListener('click', click);
   document.addEventListener('scroll', onScroll, {capture: true, passive: true});
   document.addEventListener('fluentread-route-change', schedule);
+  const releaseShadowRootEvents = retainShadowRootEvents(document);
   document.addEventListener('fluentread-open-shadow-root', schedule, true);
   view.addEventListener('resize', schedule, {passive: true});
   // 无条目时也观察正文，随后收藏变更通过 setEntries 更新同一实例。
@@ -239,6 +241,7 @@ export function installReencounterScanner(document: Document, callbacks: {
       document.removeEventListener('scroll', onScroll, true);
       document.removeEventListener('fluentread-route-change', schedule);
       document.removeEventListener('fluentread-open-shadow-root', schedule, true);
+      releaseShadowRootEvents();
       view.removeEventListener('resize', schedule);
       entries = []; indexedTerms = []; index = createExpressionIndex([]);
       clear();

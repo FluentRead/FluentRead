@@ -439,6 +439,50 @@ describe('基于共享 ONNX PaddleOCR 的统一 OCR 运行时', () => {
             'data:image/png;base64,area-2x', 'en', 260, 140, expect.any(AbortSignal), expect.any(Function), undefined, 'image', {skipImageEvidence: true},
         );
         expect(restoredArea).toEqual([{text: 'hi', bbox: {x0: 10, y0: 5, x1: 50, y1: 20}}]);
+
+        // createImageBitmap 可用时：非 SVG 走零编码 ImageBitmap（不调用 toDataURL），结束后 close()；SVG 保持 PNG data URL 回退
+        const mockBitmap = {width: 260, height: 140, close: vi.fn()} as unknown as ImageBitmap;
+        const createImageBitmapSpy = vi.fn(async () => mockBitmap);
+        const toDataURLSpy = vi.fn(() => 'data:image/png;base64,svg-2x');
+        vi.stubGlobal('createImageBitmap', createImageBitmapSpy);
+        vi.stubGlobal('document', {
+            createElement: () => ({
+                width: 0, height: 0,
+                getContext: () => ({fillStyle: '', imageSmoothingEnabled: false, imageSmoothingQuality: '', fillRect: vi.fn(), drawImage: vi.fn()}),
+                toDataURL: toDataURLSpy,
+            }),
+        });
+        mocks.mangaRecognize.mockResolvedValueOnce([{text: 'bm', bbox: {x0: 30, y0: 20, x1: 110, y1: 50}}]);
+        const bitmapArea = await recognizeImage('area-bitmap', 'en', undefined, {profile: 'area'});
+        expect(createImageBitmapSpy).toHaveBeenCalledOnce();
+        expect(toDataURLSpy).not.toHaveBeenCalled();
+        expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
+            'area-bitmap', 'en', 260, 140, expect.any(AbortSignal), expect.any(Function), mockBitmap, 'image', {skipImageEvidence: true},
+        );
+        expect(mockBitmap.close).toHaveBeenCalledOnce();
+        expect(bitmapArea).toEqual([{text: 'bm', bbox: {x0: 10, y0: 5, x1: 50, y1: 20}}]);
+
+        // SVG 即使存在 createImageBitmap 也必须走同步 PNG 栅格化路径
+        mocks.mangaRecognize.mockResolvedValueOnce([{text: 'svg', bbox: {x0: 30, y0: 20, x1: 110, y1: 50}}]);
+        await recognizeImage('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'en', undefined, {profile: 'area'});
+        expect(createImageBitmapSpy).toHaveBeenCalledOnce();
+        expect(toDataURLSpy).toHaveBeenCalledOnce();
+        expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
+            'data:image/png;base64,svg-2x', 'en', 260, 140, expect.any(AbortSignal), expect.any(Function), undefined, 'image', {skipImageEvidence: true},
+        );
+
+        // createImageBitmap 异步等待期间取消仍会抛 AbortError 并关闭新建位图
+        const abortBitmap = {width: 260, height: 140, close: vi.fn()} as unknown as ImageBitmap;
+        const bitmapAbortController = new AbortController();
+        createImageBitmapSpy.mockImplementationOnce(async () => {
+            bitmapAbortController.abort();
+            return abortBitmap;
+        });
+        await expect(recognizeImage('area-bitmap-abort', 'en', bitmapAbortController.signal, {profile: 'area'}))
+            .rejects.toMatchObject({name: 'AbortError'});
+        expect(abortBitmap.close).toHaveBeenCalledOnce();
+
+        vi.stubGlobal('createImageBitmap', undefined);
         vi.stubGlobal('document', undefined);
         await recognizeImage('area-with-evidence', 'en', undefined, {profile: 'area', skipImageEvidence: false});
         expect(mocks.mangaRecognize.mock.calls.at(-1)).toHaveLength(8);

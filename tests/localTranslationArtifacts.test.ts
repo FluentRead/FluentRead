@@ -280,6 +280,13 @@ describe('verified resumable model downloads', () => {
     expect(fetcher).toHaveBeenCalledOnce();
     await removeTranslationArtifact(file);
     expect(await artifactComplete(other)).toBe(true);
+
+    const largeFile: TranslationArtifact = {repo: 'test/large', revision: 'rev', path: 'big.bin', size: MODEL_CHUNK_SIZE * 18, sha256: 'a'.repeat(64)};
+    for (let i = 0; i < 18; i++) entries.set(`${artifactUrl(largeFile)}?fluent-read-part=${i}`, new Response('x'));
+    entries.set(`${artifactUrl(largeFile)}?fluent-read-verified=${largeFile.sha256}`, new Response('{}'));
+    await removeTranslationArtifact(largeFile);
+    expect(entries.has(`${artifactUrl(largeFile)}?fluent-read-verified=${largeFile.sha256}`)).toBe(false);
+    for (let i = 0; i < 18; i++) expect(entries.has(`${artifactUrl(largeFile)}?fluent-read-part=${i}`)).toBe(false);
   });
 
   it('pins the real lightweight and Hunyuan artifacts with content hashes', () => {

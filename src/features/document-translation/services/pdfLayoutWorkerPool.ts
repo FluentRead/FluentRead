@@ -16,6 +16,8 @@ export type PdfPageLayoutResult = ReturnType<typeof analyzePdfPageLayout>;
 export interface PdfStripWorkerInput {
     readonly bytes: Uint8Array;
     readonly options: Omit<StripPdfContentOptions, 'resolveForm'>;
+    /** 仅当调用方放弃 bytes 缓冲所有权且 bytes 占据完整底层 ArrayBuffer 时设为 true 以零拷贝移交。 */
+    readonly transferBytes?: boolean;
 }
 
 export type PdfComputeWorkerRequest =
@@ -88,6 +90,21 @@ function defaultCreatePdfWorker(): PdfWorkerPort | null {
     }
 }
 
+function prepareStripTransfer(input: PdfStripWorkerInput): {
+    payload: PdfStripWorkerInput;
+    transfer: Transferable[];
+    callerBufferTransferred: boolean;
+} {
+    const {bytes, options, transferBytes} = input;
+    const isFullBuffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
+    if (transferBytes === true && isFullBuffer) {
+        return {payload: {bytes, options}, transfer: [bytes.buffer], callerBufferTransferred: true};
+    }
+    // 切片视图或调用方保留所有权时复制为独立完整 ArrayBuffer 再移交，避免意外 detach 调用方缓冲。
+    const owned = bytes.slice();
+    return {payload: {bytes: owned, options}, transfer: [owned.buffer], callerBufferTransferred: false};
+}
+
 interface WorkerSlot {
     readonly worker: PdfWorkerPort;
     busy: boolean;
@@ -98,6 +115,8 @@ interface QueuedTask {
     readonly id: number;
     readonly request: PdfComputeWorkerRequest;
     readonly transfer: Transferable[];
+    readonly callerBufferTransferred: boolean;
+    readonly originalByteLength: number;
     readonly signal?: AbortSignal;
     readonly onAbort?: () => void;
     readonly fallback: () => PdfPageLayoutResult | StripPdfContentResult;
@@ -106,7 +125,7 @@ interface QueuedTask {
 }
 
 /**
- * 创建有界 PDF 纯计算 Worker 池（最多 4 个 Worker）。
+ * 创建有界 PDF 纯计算 Worker 池（最多 4 个 Worker，按并发需求惰性启动）。
  * 在 Node/Vitest 或受限 CSP 无法创建 Worker 时自动透明回退主线程执行，不改变任何计算语义。
  */
 export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions = {}): PdfComputeWorkerPool {
@@ -114,50 +133,43 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
         globalThis.navigator?.hardwareConcurrency ?? 1,
         options.maxWorkers ?? PDF_LAYOUT_MAX_WORKERS,
     );
+    const factory = options.createWorker ?? defaultCreatePdfWorker;
     const slots: WorkerSlot[] = [];
     const inflight = new Map<number, {slot: WorkerSlot; task: QueuedTask}>();
     const queue: QueuedTask[] = [];
     let nextId = 1;
     let disposed = false;
+    let spawnExhausted = false;
 
     const cleanupTask = (task: QueuedTask) => {
         if (task.signal && task.onAbort) task.signal.removeEventListener('abort', task.onAbort);
     };
 
-    const settleFallback = (task: QueuedTask) => {
+    const settleFallback = (task: QueuedTask, forceRejectOnDetached = false) => {
         cleanupTask(task);
+        if (forceRejectOnDetached && task.callerBufferTransferred) {
+            const stripBytes = (task.request as Extract<PdfComputeWorkerRequest, {kind: 'strip'}>).payload.bytes;
+            if (stripBytes.byteLength !== task.originalByteLength) {
+                task.reject(new Error('PDF 计算 Worker 异常退出且输入缓冲已移交'));
+                return;
+            }
+        }
         try { task.resolve(task.fallback()); }
         catch (fallbackError) { task.reject(fallbackError); }
     };
 
-    const dispatch = () => {
-        for (const slot of slots) {
-            if (slot.busy) continue;
-            const task = queue.shift();
-            if (!task) return;
-            slot.busy = true;
-            slot.activeId = task.id;
-            inflight.set(task.id, {slot, task});
-            try {
-                slot.worker.postMessage(task.request, task.transfer);
-            } catch {
-                inflight.delete(task.id);
-                slot.busy = false;
-                slot.activeId = null;
-                settleFallback(task);
-            }
-        }
-    };
-
-    const factory = options.createWorker ?? defaultCreatePdfWorker;
-    for (let index = 0; index < targetCount; index += 1) {
+    const spawnSlot = (): WorkerSlot | null => {
+        if (disposed || spawnExhausted || slots.length >= targetCount) return null;
         let worker: PdfWorkerPort | null = null;
         try {
             worker = factory();
         } catch {
             worker = null;
         }
-        if (!worker) break;
+        if (!worker) {
+            spawnExhausted = true;
+            return null;
+        }
         const slot: WorkerSlot = {worker, busy: false, activeId: null};
         worker.onmessage = (event) => {
             const response = event.data;
@@ -175,14 +187,39 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
             const active = slot.activeId !== null ? inflight.get(slot.activeId) : undefined;
             if (active) {
                 inflight.delete(active.task.id);
-                settleFallback(active.task);
+                settleFallback(active.task, true);
             }
             slot.busy = false;
             slot.activeId = null;
             dispatch();
         };
         slots.push(slot);
-    }
+        return slot;
+    };
+
+    const dispatch = () => {
+        while (queue.length > 0) {
+            const slot = slots.find(candidate => !candidate.busy) ?? spawnSlot();
+            if (!slot) break;
+            const task = queue.shift()!;
+            slot.busy = true;
+            slot.activeId = task.id;
+            inflight.set(task.id, {slot, task});
+            try {
+                slot.worker.postMessage(task.request, task.transfer);
+            } catch {
+                inflight.delete(task.id);
+                slot.busy = false;
+                slot.activeId = null;
+                settleFallback(task, true);
+            }
+        }
+        if (queue.length > 0 && slots.length === 0) {
+            while (queue.length > 0) {
+                settleFallback(queue.shift()!);
+            }
+        }
+    };
 
     const submit = <T extends PdfPageLayoutResult | StripPdfContentResult>(
         kind: 'layout' | 'strip',
@@ -193,13 +230,23 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
         if (signal?.aborted) {
             return Promise.reject(new DOMException('PDF 计算任务已取消', 'AbortError'));
         }
-        if (disposed || slots.length === 0) {
+        if (disposed || (slots.length === 0 && spawnExhausted)) {
             return Promise.resolve().then(fallback);
         }
         const id = nextId++;
-        const request = (kind === 'layout'
-            ? {id, kind: 'layout', payload: payload as PdfLayoutWorkerInput}
-            : {id, kind: 'strip', payload: payload as PdfStripWorkerInput}) as PdfComputeWorkerRequest;
+        let request: PdfComputeWorkerRequest;
+        let transfer: Transferable[] = [];
+        let callerBufferTransferred = false;
+        let originalByteLength = 0;
+        if (kind === 'layout') {
+            request = {id, kind: 'layout', payload: payload as PdfLayoutWorkerInput};
+        } else {
+            const prepared = prepareStripTransfer(payload as PdfStripWorkerInput);
+            request = {id, kind: 'strip', payload: prepared.payload};
+            transfer = prepared.transfer;
+            callerBufferTransferred = prepared.callerBufferTransferred;
+            originalByteLength = (payload as PdfStripWorkerInput).bytes.byteLength;
+        }
         return new Promise<T>((resolve, reject) => {
             let task!: QueuedTask;
             const onAbort = () => {
@@ -213,7 +260,9 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
             task = {
                 id,
                 request,
-                transfer: [],
+                transfer,
+                callerBufferTransferred,
+                originalByteLength,
                 signal,
                 onAbort: signal ? onAbort : undefined,
                 fallback,

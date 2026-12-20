@@ -16,7 +16,7 @@ import {createExtensionPageRuntime, installExtensionPageMessageListener, type Ex
 import {createOffscreenMessageListener} from './messageRouter';
 import {parseSelectionTtsRoute} from '@/src/features/selection-translation/protocol';
 import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
-import {normalizeVideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
+import {LOCAL_MEDIA_BINARY_CHANNEL_NAME, normalizeVideoLocalTranscriptionModel, type LocalMediaBinaryChannelMessage} from '@/src/features/video-subtitle/transcription';
 import {createReadAlongStreamPlayer, createSelectionTtsPlayer, type ReadAlongAudioContextPort} from './ttsPlayback';
 import type {ReadAlongPortEvent} from '@/src/core/messaging/offscreen';
 import type {ChromeTranslationEnvironment} from './translation';
@@ -169,12 +169,43 @@ export function startOffscreenApp(): void {
         )),
         (instance) => instance.dispose(),
     );
+    let closeLocalMediaBootstrap: (() => void) | undefined;
+    const pendingBootstrapPongs: string[] = [];
     const videoTranscription = createLazyLoader<VideoTranscriptionModule>(
-        () => import('@/src/features/video-subtitle/offscreen/transcription'),
+        async () => {
+            const mod = await import('@/src/features/video-subtitle/offscreen/transcription');
+            mod.installLocalMediaBinaryChannel();
+            closeLocalMediaBootstrap?.();
+            return mod;
+        },
         (mod) => {
+            mod.disposeLocalMediaBinaryChannel();
             if ('disposeLocalVideoTranscriber' in mod) mod.disposeLocalVideoTranscriber();
         },
     );
+    if (typeof BroadcastChannel !== 'undefined') {
+        const bootstrapChannel = new BroadcastChannel(LOCAL_MEDIA_BINARY_CHANNEL_NAME);
+        let bootstrapClosed = false;
+        closeLocalMediaBootstrap = () => {
+            if (bootstrapClosed) return;
+            bootstrapClosed = true;
+            bootstrapChannel.onmessage = null;
+            for (const requestId of pendingBootstrapPongs.splice(0)) {
+                try {
+                    bootstrapChannel.postMessage({kind: 'pong', requestId} satisfies LocalMediaBinaryChannelMessage);
+                } catch { /* 发送端已关闭时忽略迟到 pong。 */ }
+            }
+            bootstrapChannel.close();
+        };
+        bootstrapChannel.onmessage = (event: MessageEvent<unknown>) => {
+            const data = event.data as Partial<LocalMediaBinaryChannelMessage> | null;
+            if (!data || data.kind !== 'ping' || typeof data.requestId !== 'string') return;
+            pendingBootstrapPongs.push(data.requestId);
+            void videoTranscription.load().catch(() => {
+                pendingBootstrapPongs.length = 0;
+            });
+        };
+    }
     const videoModelCache = createLazyLoader<VideoModelCacheModule>(() => import('@/src/features/video-subtitle/offscreen/modelCache'));
     const localTts = createLazyLoader<LocalTtsModule>(
         () => import('@/src/features/local-tts/offscreen/tts'),
@@ -370,10 +401,41 @@ export function startOffscreenApp(): void {
                         }],
                     };
                 };
+                const readLocalTranslationOverview = async () => {
+                    const loadedTranslation = localTranslation.getLoaded();
+                    if (loadedTranslation) return loadedTranslation.getLocalTranslationModelStatus();
+                    const {LOCAL_TRANSLATION_MODELS} = await import('@/src/core/config/localTranslation');
+                    const cacheName = 'fluent-read-local-models-v2';
+                    const stateUrl = 'https://fluentread.invalid/local-translation-downloads-v2';
+                    let tasks: import('@/src/core/config/localTranslation').LocalTranslationDownloadState[] = [];
+                    if (typeof caches !== 'undefined' && await caches.has(cacheName).catch(() => false)) {
+                        const cache = await caches.open(cacheName);
+                        const response = await cache.match(stateUrl);
+                        const saved = await response?.json().catch(() => undefined) as {
+                            version?: number;
+                            tasks?: import('@/src/core/config/localTranslation').LocalTranslationDownloadState[];
+                        } | undefined;
+                        if (saved?.version === 2 && Array.isArray(saved.tasks)) {
+                            tasks = saved.tasks.map(({model, phase, downloadedBytes, totalBytes, bytesPerSecond, updatedAt, error}) => ({
+                                model, phase, downloadedBytes, totalBytes, bytesPerSecond, updatedAt,
+                                ...(error ? {error} : {}),
+                            }));
+                        }
+                    }
+                    return {
+                        version: 2 as const,
+                        tasks,
+                        models: LOCAL_TRANSLATION_MODELS.map((item) => ({
+                            model: item.value,
+                            downloaded: tasks.some((task) => task.model === item.value && task.phase === 'ready'),
+                            downloadSizeMb: item.downloadSizeMb,
+                        })),
+                    };
+                };
                 const [hardware, estimate, localTranslationStatus, localOcrStatus, localTtsStatus] = await Promise.all([
                     hardwareProbe.load().then(mod => mod.probeEdgeHardwareCapabilities({forceRefresh})).catch(() => null),
                     readStorageEstimate(),
-                    Promise.resolve().then(() => loadLocalTranslation()).then(mod => mod.getLocalTranslationModelStatus()).catch(() => null),
+                    readLocalTranslationOverview().catch(() => null),
                     readLocalOcrOverview().catch(() => null),
                     readLocalTtsOverview().catch(() => null),
                 ]);
@@ -441,6 +503,7 @@ export function startOffscreenApp(): void {
         localTranslation.dispose();
         localTts.dispose();
         videoTranscription.dispose();
+        closeLocalMediaBootstrap?.();
         videoModelCache.dispose();
         sharedLocalModelResidency.reset();
     }, {once: true});

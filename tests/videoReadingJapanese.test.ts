@@ -16,10 +16,18 @@ describe('Japanese video reading annotation', () => {
         expect(formatJapaneseReadings([token('本', 'ホン'), token('を', 'ヲ', '助詞'), token('読む', 'ヨム', '動詞')])).toBe('hon o yomu');
     });
 
-    it('keeps sokuon across morphological boundaries, including contracted kana', () => {
+    it('keeps sokuon across morphological boundaries, including contracted kana', async () => {
+        const Kuroshiro = (await import('kuroshiro')).default;
+        const spy = vi.spyOn(Kuroshiro.Util, 'kanaToRomaji');
         expect(formatJapaneseReadings([token('座っ', 'スワッ', '動詞'), token('て', 'テ', '助詞', '接続助詞'), token('ください', 'クダサイ', '動詞')])).toBe('suwatte kudasai');
+        // 合并后的 sokuon 单元（スワッテ）与 クダサイ 各转换一次，不再在衔接判定中额外转换 テ
+        expect(spy.mock.calls.map(([input]) => input)).toEqual(['スワッテ', 'クダサイ']);
+        spy.mockRestore();
         expect(formatJapaneseReadings([token('買っ', 'カッ', '動詞'), token('ちゃっ', 'チャッ', '動詞'), token('た', 'タ', '助動詞')])).toBe('katchatta');
         expect(formatJapaneseReadings([token('買っ', 'カッ', '動詞'), token('。', undefined, '記号')])).toBe('kaっ.');
+        expect(formatJapaneseReadings([token('買っ', 'カッ', '動詞'), token('ウィ', 'ウィ', '名詞')])).toBe('kawwi');
+        expect(formatJapaneseReadings([token('買っ', 'カッ', '動詞'), token('あ', 'ア', '感動詞')])).toBe('kaっ a');
+        expect(formatJapaneseReadings([token('買っ', 'カッ', '動詞'), token('っぃ', 'ッィ', '名詞')])).toBe('kaっ ii');
     });
 
     it('joins conjunctions, suffixes and volitional long vowels', () => {

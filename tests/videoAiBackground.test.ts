@@ -5,10 +5,10 @@ import {getVideoAiModelFileUrl, VIDEO_AI_Q4_MODEL_FILES, VIDEO_AI_SMALL_MODEL_FI
 afterEach(() => vi.unstubAllGlobals());
 function installModelKeys(models: string[]) {
     const urls = new Set(models.flatMap(model => (model === 'small' ? VIDEO_AI_SMALL_MODEL_FILES : VIDEO_AI_Q4_MODEL_FILES).map(file => getVideoAiModelFileUrl(model, file))));
-    const keys = vi.fn(async () => [...urls].map(url => new Request(url)));
-    const open = vi.fn(async () => ({keys}));
+    const match = vi.fn(async (url: string) => urls.has(url) ? {body: {cancel: async () => undefined}} : undefined);
+    const open = vi.fn(async () => ({match}));
     vi.stubGlobal('caches', {has: async () => true, open});
-    return {urls, keys, open};
+    return {urls, match, open};
 }
 
 function setup(response: unknown = {success: true, model: 'tiny', text: '', backend: 'wasm'}) {
@@ -289,9 +289,17 @@ describe('video subtitle background ownership', () => {
         expect(storage.set).not.toHaveBeenCalled(); expect(offscreen.send).not.toHaveBeenCalled();
     });
     it('does not erase a later successful download receipt while an older cache-key read is pending', async () => {
-        const {keys} = installModelKeys(['base']);
-        let resolveKeys!: (keys: Request[]) => void;
-        keys.mockReturnValueOnce(new Promise(resolve => {resolveKeys = resolve;}));
+        const {urls, match} = installModelKeys(['base']);
+        let resolveOlder!: () => void;
+        const gate = new Promise<void>(resolve => {resolveOlder = resolve;});
+        let hold = true;
+        match.mockImplementation(async (url: string) => {
+            if (hold) {
+                await gate;
+                return undefined;
+            }
+            return urls.has(url) ? {body: {cancel: async () => undefined}} : undefined;
+        });
         const state: Record<string, unknown> = {fluentReadVideoLocalTranscriptionModels: ['tiny']};
         const {offscreen} = setup();
         const storage = {get: async () => ({...state}), set: vi.fn(async (next: Record<string, unknown>) => {Object.assign(state, next);})};
@@ -300,7 +308,9 @@ describe('video subtitle background ownership', () => {
         const older = status.handle({}, context(1));
         for (let n = 0; n < 8; n++) await Promise.resolve();
         await find(handlers, 'fluentReadPrepareLocalVideoModel').handle({model: 'base'}, context(1));
-        resolveKeys([]); await expect(older).resolves.toMatchObject({models: []});
+        hold = false;
+        resolveOlder();
+        await expect(older).resolves.toMatchObject({models: []});
         expect(state.fluentReadVideoLocalTranscriptionModels).toEqual(['tiny', 'base']);
         expect(storage.set).toHaveBeenCalledOnce();
         await expect(status.handle({}, context(1))).resolves.toMatchObject({models: ['base']});

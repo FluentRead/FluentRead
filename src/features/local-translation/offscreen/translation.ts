@@ -52,10 +52,21 @@ let cancellationGeneration = 0;
 let translationLifetime = new AbortController();
 let activeTranslations = 0;
 let idleDisposeTimer: number | undefined;
+const readyModels = new Map<LocalTranslationModelId, number>();
 let notifyDownloads: ((state: LocalTranslationDownloadSnapshot) => Promise<void>) | undefined;
+function syncReadyModels(snapshot: LocalTranslationDownloadSnapshot): void {
+    for (const task of snapshot.tasks) {
+        if (task.phase === 'ready') readyModels.set(task.model, task.updatedAt);
+        else readyModels.delete(task.model);
+    }
+}
 const downloads = createLocalTranslationDownloadManager({
-    onChange: (state) => notifyDownloads?.(state) || Promise.resolve(),
+    onChange: (state) => {
+        syncReadyModels(state);
+        return notifyDownloads?.(state) || Promise.resolve();
+    },
     beforeRemove: (model) => {
+        readyModels.delete(model);
         if (translationWorkerModel === model) {
             clearIdleDispose();
             terminateWorker(new Error('LOCAL_TRANSLATION_MODEL_REMOVED'));
@@ -259,11 +270,19 @@ export async function translateLocalText(
         const sourceLanguage = resolveLocalTranslationLanguageCode(model, request.sourceLanguage, detectionText);
         const targetLanguage = resolveLocalTranslationLanguageCode(model, request.targetLanguage);
         if (sourceLanguage === targetLanguage) return request.text;
-        const state = await readStatus(signal, lifetime);
-        if (generation !== cancellationGeneration) throw createAbortError();
-        const modelState = state.tasks.find((task) => task.model === model);
-        if (modelState?.phase !== 'ready') {
-            throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+        const cachedUpdatedAt = readyModels.get(model);
+        let updatedAt: number;
+        if (cachedUpdatedAt !== undefined) {
+            updatedAt = cachedUpdatedAt;
+        } else {
+            const state = await readStatus(signal, lifetime);
+            if (generation !== cancellationGeneration) throw createAbortError();
+            syncReadyModels(state);
+            const modelState = state.tasks.find((task) => task.model === model);
+            if (modelState?.phase !== 'ready') {
+                throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+            }
+            updatedAt = modelState.updatedAt;
         }
 
         try {
@@ -279,9 +298,10 @@ export async function translateLocalText(
         } catch (error) {
             if (error instanceof Error && ['LOCAL_TRANSLATION_NOT_DOWNLOADED', 'LOCAL_TRANSLATION_INTEGRITY'].includes(error.message)
                 && generation === cancellationGeneration && !signal?.aborted) {
+                readyModels.delete(model);
                 terminateWorker();
                 // 状态复验不能阻塞请求取消；迟到结果需在管理器内校验原状态版本。
-                void downloads.reconcileUnavailable(model, modelState.updatedAt, error.message === 'LOCAL_TRANSLATION_INTEGRITY' ? 'integrity' : 'missing').catch(() => undefined);
+                void downloads.reconcileUnavailable(model, updatedAt, error.message === 'LOCAL_TRANSLATION_INTEGRITY' ? 'integrity' : 'missing').catch(() => undefined);
             }
             throw error;
         }
@@ -313,13 +333,16 @@ export async function prepareLocalTranslationModel(
     modelValue: unknown,
     options?: LocalTranslationDownloadOptions,
 ): Promise<LocalTranslationDownloadSnapshot> {
-    return options?.preference || options?.mirrorUrl ? downloads.start(modelValue, options) : downloads.start(modelValue);
+    const state = await (options?.preference || options?.mirrorUrl ? downloads.start(modelValue, options) : downloads.start(modelValue));
+    syncReadyModels(state);
+    return state;
 }
 
 export async function getLocalTranslationModelStatus(): Promise<{
     models: Array<{model: LocalTranslationModelId; downloaded: boolean; downloadSizeMb: number}>;
 } & LocalTranslationDownloadSnapshot> {
     const state = await downloads.status();
+    syncReadyModels(state);
     return {
         ...state,
         models: LOCAL_TRANSLATION_MODELS.map((item) => ({
@@ -331,15 +354,20 @@ export async function getLocalTranslationModelStatus(): Promise<{
 }
 
 export async function removeLocalTranslationModel(modelValue: unknown): Promise<void> {
-    await downloads.remove(modelValue);
+    const state = await downloads.remove(modelValue);
+    if (state) syncReadyModels(state);
+    else readyModels.clear();
 }
 
 export async function pauseLocalTranslationModelDownload(modelValue: unknown): Promise<LocalTranslationDownloadSnapshot> {
-    return downloads.pause(modelValue);
+    const state = await downloads.pause(modelValue);
+    syncReadyModels(state);
+    return state;
 }
 
 export function disposeLocalTranslationWorker(): void {
     cancellationGeneration++;
+    readyModels.clear();
     const previousLifetime = translationLifetime;
     translationLifetime = new AbortController();
     previousLifetime.abort();

@@ -187,9 +187,13 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
     const {patch,left,top,sourceWidth,sourceHeight,contentWidth,contentHeight,alpha,protection} = mapping;
     const patchWidth = patch.width, count = patchWidth * patch.height, count2 = count * 2;
     if (output.length !== count * 3) throw new Error('漫画背景修补结果无效');
+    // Float32 最大有限值约 3.4e38，即使千万级元素累加在 Float64（1.8e308）内也永不溢出；
+    // 任意 NaN 或 ±Infinity（含正负无穷相抵产生 NaN）都会使总和变为非有限值，语义与逐项检查严格等价。
+    let finiteSum = 0;
     for (let index = 0; index < output.length; index++) {
-        if (!Number.isFinite(output[index])) throw new Error('漫画背景修补结果无效');
+        finiteSum += output[index];
     }
+    if (!Number.isFinite(finiteSum)) throw new Error('漫画背景修补结果无效');
     const height = pixels.length / (width * 4);
     const rawApplyBoxes = mapping.maskedBoxes ?? maskBoxes(region, width, height);
     const rawApplySpans = mapping.maskedSpans;

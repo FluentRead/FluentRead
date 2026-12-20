@@ -36,6 +36,11 @@ import {
     type StripPdfContentResult,
 } from '../core/pdfContentStrip';
 import {prunePdfResourcesForStream} from './pdf-export/pdfResourcePruner';
+import type {PdfComputeWorkerPool} from './pdfLayoutWorkerPool';
+
+export interface PdfSourceEmbedderOptions {
+    readonly workerPool?: PdfComputeWorkerPool;
+}
 
 export interface PdfBoundingBox {
     left: number;
@@ -358,7 +363,27 @@ export function drawCroppedRegionXObject(
     );
 }
 
-export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDocument) {
+function hasReferencedFormXObject(
+    statements: readonly PdfContentStatement[],
+    resources: PDFDict | undefined,
+): boolean {
+    const xObjects = resources?.lookupMaybe(name('XObject'), PDFDict);
+    if (!xObjects) return false;
+    for (const statement of statements) {
+        if (statement.op !== 'Do') continue;
+        const target = statement.operands[0];
+        if (!target || target.kind !== 'name') continue;
+        const raw = xObjects.lookupMaybe(name(target.text), PDFStream);
+        if (raw && raw.dict.lookupMaybe(name('Subtype'), PDFName) === name('Form')) return true;
+    }
+    return false;
+}
+
+export function createPdfSourceEmbedder(
+    sourcePdf: PDFDocument,
+    outputPdf: PDFDocument,
+    options: PdfSourceEmbedderOptions = {},
+) {
     const copier = PDFObjectCopier.for(sourcePdf.context, outputPdf.context);
     const sourcePages = sourcePdf.getPages();
     const originalCache = new Map<number, EmbeddedSourceForm | null>();
@@ -462,6 +487,55 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
         ...(group ? {Group: copier.copy(group)} : {}),
     });
 
+    const buildStripOptions = (
+        resources: PDFDict | undefined,
+        pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
+        box: PdfBoundingBox,
+        decoded: {bytes: Uint8Array; statements: PdfContentStatement[]},
+        mode: 'erase-inside' | 'keep-inside',
+        targetRects: readonly PdfStripRect[],
+        preservedRects?: readonly PdfStripRect[],
+    ) => ({
+        mode,
+        targetRects,
+        ...(preservedRects !== undefined ? {preservedRects} : {}),
+        toPageMatrix: buildRawToPageMatrix(box, pageData),
+        fontMetrics: getFontMetrics(resources),
+        colorSpaceKinds: getColorSpaceKinds(resources),
+        pretokenizedStatements: decoded.statements,
+    });
+
+    const stripPageContentAsync = async (
+        decoded: {bytes: Uint8Array; statements: PdfContentStatement[]},
+        resources: PDFDict | undefined,
+        pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
+        box: PdfBoundingBox,
+        mode: 'erase-inside' | 'keep-inside',
+        targetRects: readonly PdfStripRect[],
+        preservedRects: readonly PdfStripRect[] | undefined,
+        signal: AbortSignal | undefined,
+    ): Promise<StripPdfContentResult> => {
+        if (signal?.aborted) {
+            throw new DOMException('PDF 内容流剔除已取消', 'AbortError');
+        }
+        const baseOptions = buildStripOptions(resources, pageData, box, decoded, mode, targetRects, preservedRects);
+        // 仅在无 Form XObject 引用（不依赖父级资源 resolveForm）时卸载到 Worker 池；切片移交以保护解码缓存。
+        if (options.workerPool && !hasReferencedFormXObject(decoded.statements, resources)) {
+            try {
+                return await options.workerPool.runStrip(
+                    {bytes: decoded.bytes.slice(), transferBytes: true, options: baseOptions},
+                    signal,
+                );
+            } catch (error) {
+                if (signal?.aborted) throw error;
+            }
+        }
+        return stripPdfContentText(decoded.bytes, {
+            ...baseOptions,
+            resolveForm: buildFormResolver(resources),
+        });
+    };
+
     const embedder = {
         embedOriginalPage(pageNumber: number): EmbeddedSourceForm | undefined {
             if (originalCache.has(pageNumber)) return originalCache.get(pageNumber) ?? undefined;
@@ -504,15 +578,36 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
             const decoded = getDecodedPageContent(pageNumber, streams);
             if (!decoded || !decoded.statements) return {ok: false, pageNumber, box};
             const result = stripPdfContentText(decoded.bytes, {
-                mode: 'erase-inside',
-                targetRects: eraseRects,
-                preservedRects,
-                toPageMatrix: buildRawToPageMatrix(box, pageData),
-                fontMetrics: getFontMetrics(resources),
-                colorSpaceKinds: getColorSpaceKinds(resources),
+                ...buildStripOptions(resources, pageData, box, {bytes: decoded.bytes, statements: decoded.statements}, 'erase-inside', eraseRects, preservedRects),
                 resolveForm: buildFormResolver(resources),
-                pretokenizedStatements: decoded.statements,
             });
+            if (!result.ok) return {ok: false, pageNumber, box};
+            return {ok: true, pageNumber, box, result, resources, group};
+        },
+
+        /** 异步版本：无 Form XObject 引用时通过注入的 Worker 池卸载流剔除，否则在主线程执行 resolveForm。 */
+        async prepareStrippedPageAsync(
+            pageNumber: number,
+            pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
+            eraseRects: readonly PdfStripRect[],
+            preservedRects: readonly PdfStripRect[],
+            signal?: AbortSignal,
+        ): Promise<PreparedStrippedPage | undefined> {
+            const entry = getSourcePageEntry(pageNumber);
+            if (!entry) return undefined;
+            const {streams, resources, group, box} = entry;
+            const decoded = getDecodedPageContent(pageNumber, streams);
+            if (!decoded || !decoded.statements) return {ok: false, pageNumber, box};
+            const result = await stripPageContentAsync(
+                {bytes: decoded.bytes, statements: decoded.statements},
+                resources,
+                pageData,
+                box,
+                'erase-inside',
+                eraseRects,
+                preservedRects,
+                signal,
+            );
             if (!result.ok) return {ok: false, pageNumber, box};
             return {ok: true, pageNumber, box, result, resources, group};
         },
@@ -562,19 +657,44 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
             const decoded = getDecodedPageContent(pageNumber, streams);
             if (!decoded || !decoded.statements) return {ok: false, pageNumber, width: 0, height: 0};
             const result = stripPdfContentText(decoded.bytes, {
-                mode: 'keep-inside',
-                targetRects: [sourceRect],
-                toPageMatrix: buildRawToPageMatrix(box, pageData),
-                fontMetrics: getFontMetrics(resources),
-                colorSpaceKinds: getColorSpaceKinds(resources),
+                ...buildStripOptions(resources, pageData, box, {bytes: decoded.bytes, statements: decoded.statements}, 'keep-inside', [sourceRect]),
                 resolveForm: buildFormResolver(resources),
-                pretokenizedStatements: decoded.statements,
             });
             if (!result.ok) return {ok: false, pageNumber, width: 0, height: 0};
             const rawCrop = displayRectToRawBBox(box, pageData, sourceRect);
             const width = rawCrop.right - rawCrop.left;
             const height = rawCrop.top - rawCrop.bottom;
             if (!(width > 0) || !(height > 0)) return {ok: false, pageNumber, width: 0, height: 0};
+            return {ok: true, pageNumber, rawCrop, width, height, result, resources, group};
+        },
+
+        /** 异步版本：无 Form XObject 引用时通过注入的 Worker 池卸载区域裁切，否则在主线程执行 resolveForm。 */
+        async prepareCroppedRegionAsync(
+            pageNumber: number,
+            pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
+            sourceRect: {x: number; y: number; width: number; height: number},
+            signal?: AbortSignal,
+        ): Promise<PreparedCroppedRegion> {
+            const entry = getSourcePageEntry(pageNumber);
+            if (!entry) return {ok: false, pageNumber, width: 0, height: 0};
+            const {streams, resources, group, box} = entry;
+            const rawCrop = displayRectToRawBBox(box, pageData, sourceRect);
+            const width = rawCrop.right - rawCrop.left;
+            const height = rawCrop.top - rawCrop.bottom;
+            if (!(width > 0) || !(height > 0)) return {ok: false, pageNumber, width: 0, height: 0};
+            const decoded = getDecodedPageContent(pageNumber, streams);
+            if (!decoded || !decoded.statements) return {ok: false, pageNumber, width: 0, height: 0};
+            const result = await stripPageContentAsync(
+                {bytes: decoded.bytes, statements: decoded.statements},
+                resources,
+                pageData,
+                box,
+                'keep-inside',
+                [sourceRect],
+                undefined,
+                signal,
+            );
+            if (!result.ok) return {ok: false, pageNumber, width: 0, height: 0};
             return {ok: true, pageNumber, rawCrop, width, height, result, resources, group};
         },
 

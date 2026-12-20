@@ -141,6 +141,21 @@ describe('core QuickJS sandbox executor', () => {
             limits: {maxInputBytes: 64},
         })).rejects.toMatchObject({code: 'INPUT_TOO_LARGE'});
 
+        // 多字节输入触发精确 UTF-8 字节计数分支：超限拒绝，未超限放行
+        await expect(runQuickJsSandbox({
+            script: 'return x;',
+            params: ['x'],
+            args: ['中文'.repeat(10)],
+            limits: {maxInputBytes: 40},
+        })).rejects.toMatchObject({code: 'INPUT_TOO_LARGE'});
+
+        expect(await runQuickJsSandbox({
+            script: 'return x;',
+            params: ['x'],
+            args: ['中文'],
+            limits: {maxInputBytes: 24},
+        })).toBe('中文');
+
         await expect(runQuickJsSandbox({
             script: 'return "z".repeat(200);',
             params: [],

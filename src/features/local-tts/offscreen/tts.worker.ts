@@ -8,7 +8,7 @@
 import {getErrorMessage as errorMessage} from '@/src/shared/function/guards';
 import type {SpeechCue} from '@/src/core/tts/speechProgress';
 import {isModelCacheSource} from '@/src/platform/http/modelDownloads';
-import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {forceSingleThreadInference, localCooperativePacerOptions, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import {KokoroTTS, env as kokoroEnv} from '@uzen/kokoro-js';
 import {env as kokoroTransformersEnv} from '@huggingface/transformers-kokoro';
@@ -170,7 +170,7 @@ async function createModel(device: LocalTtsDevice): Promise<KokoroTTS> {
     const wasmUrl = resolveOnnxWasmAssetPaths(extensionUrl).wasm;
     return paceLocalInitialization(() => wasm && wasmUrl.split(/[?#]/, 1)[0]!.endsWith('.gz')
         ? withCompressedWasmBinary(wasm, wasmUrl, create)
-        : create(), device === 'webgpu' ? {skipRest: true} : undefined);
+        : create(), localCooperativePacerOptions(device === 'webgpu'));
 }
 
 async function hasUsableWebGpu(): Promise<boolean> {
@@ -443,9 +443,9 @@ async function synthesizeWithModel(
         const stream = model.stream(segment.text, {voice: voice as never, speed, maxChunkLength: segment.maxChunkLength})[Symbol.asyncIterator]();
         try {
             while (true) {
-                const paceOptions = isFirstChunk ? {skipRest: true} : undefined;
+                const paceOptions = isFirstChunk ? {skipRest: true} : localCooperativePacerOptions(false);
                 isFirstChunk = false;
-                // WebGPU 推理不占用主 CPU 预算；WASM 仅首块免休眠以降低 TTFA，后续块保留 70% 节流。
+                // WebGPU 推理不占用主 CPU 预算；WASM 仅首块免休眠以降低 TTFA，后续块按核数协作让出。
                 const next = modelBackend === 'webgpu'
                     ? await stream.next()
                     : await paceLocalInference(() => {
@@ -506,8 +506,17 @@ async function synthesizeWithModel(
     return {audio, samplingRate: samplingRate!, timings};
 }
 
+function isOwnedFullFloat32Buffer(samples: Float32Array): boolean {
+    return samples.buffer instanceof ArrayBuffer
+        && samples.byteOffset === 0
+        && samples.byteLength === samples.buffer.byteLength;
+}
+
 function normalizeStreamPcm(samples: Float32Array | readonly Float32Array[]): Float32Array {
-    const pcm = samples instanceof Float32Array ? samples.slice() : concatAudio(samples);
+    // post() 会以 Transferable 移交 pcm.buffer；独占完整 ArrayBuffer 无需再次复制。
+    const pcm = samples instanceof Float32Array
+        ? (isOwnedFullFloat32Buffer(samples) ? samples : samples.slice())
+        : concatAudio(samples);
     if (pcm.length === 0) throw new Error('本地 TTS 生成了静音音频');
     let invalidSamples = 0;
     let hasSignal = false;
@@ -568,7 +577,8 @@ async function synthesizeStreamWithModel(
     let cursor = 0;
     let chunkIndex = 0;
     const stream = model.stream(text, {voice: voice as never, speed, maxChunkLength: 180})[Symbol.asyncIterator]();
-    const readNext = () => (modelBackend === 'webgpu' ? stream.next() : paceLocalInference(() => stream.next()));
+    const cpuPaceOptions = localCooperativePacerOptions(false);
+    const readNext = () => (modelBackend === 'webgpu' ? stream.next() : paceLocalInference(() => stream.next(), cpuPaceOptions));
 
     interface BufferedStreamChunk {
         readonly pcm: Float32Array;

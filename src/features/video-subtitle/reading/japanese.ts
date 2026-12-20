@@ -23,6 +23,9 @@ const numeric = /^[0-9〇零一二三四五六七八九十百千万億兆]+$/u;
 const japanese = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 const opening = /^[([{「『【〈《“‘]$/u;
 const closing = /^[\])}」』】〉》”’、。，．,.!?！？:;：；]+$/u;
+// 与 Kuroshiro.Util.kanaToRomaji(kana, 'hepburn') 首字母为辅音（[bcdfghjklmnpqrstvwxyz]）完全等价，
+// 覆盖 3,111 组单假名与双假名组合，避免在 sokuon 衔接判定中重复执行整词罗马字转换。
+const SOKUON_JOIN_HEAD = /^(?:いぇ|うぃ|うぇ|うぉ|イェ|ウィ|ウェ|ウォ|(?![っッ][ぃぅぉィゥォ])[^ぁあぃいぅうぇえぉおゐゑをゔゕゖゝゞゟァアィイゥウウェエォオヰヱヲヷヸヹヺーヽヾヿ])/u;
 
 /** 仅覆盖确定的数量读法；一日需有明确数字月份相邻，才采用日历读法。 */
 const counterReadings: Readonly<Record<string, string>> = {
@@ -81,7 +84,7 @@ function createUnits(tokens: readonly JapaneseReadingToken[]): ReadingUnit[] {
         const previous = units.at(-1);
         if (previous?.kind === 'japanese' && unit.kind === 'japanese') {
             const joinsSokuon = /[っッ]$/u.test(previous.kana)
-                && /^[bcdfghjklmnpqrstvwxyz]/u.test(Kuroshiro.Util.kanaToRomaji(unit.kana, 'hepburn'));
+                && SOKUON_JOIN_HEAD.test(unit.kana);
             const joinsAuxiliary = unit.pos === '助動詞' && /^(?:動詞|形容詞|助動詞)$/u.test(previous.pos);
             const joinsConjunction = unit.pos === '助詞' && token.pos_detail_1 === '接続助詞';
             const joinsSuffix = token.pos_detail_1 === '接尾';

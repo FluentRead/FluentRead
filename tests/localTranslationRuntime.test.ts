@@ -1153,4 +1153,52 @@ describe('local translation Offscreen message route', () => {
     expect(signal.aborted).toBe(true);
     resolveTranslation('迟到译文');
   });
+
+  it('reuses cached readyModels updatedAt across hot requests and invalidates on status/pause/remove/dispose', async () => {
+    vi.resetModules();
+    const status = vi.fn(async () => ({version: 2 as const, tasks: [{model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, phase: 'ready' as const, downloadedBytes: 1, totalBytes: 1, bytesPerSecond: 0, updatedAt: 77}]}));
+    const start = vi.fn(async () => ({version: 2 as const, tasks: [{model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, phase: 'ready' as const, downloadedBytes: 1, totalBytes: 1, bytesPerSecond: 0, updatedAt: 88}]}));
+    const pause = vi.fn(async () => ({version: 2 as const, tasks: [{model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, phase: 'paused' as const, downloadedBytes: 1, totalBytes: 1, bytesPerSecond: 0, updatedAt: 89}]}));
+    const remove = vi.fn()
+      .mockResolvedValueOnce({version: 2 as const, tasks: [{model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, phase: 'idle' as const, downloadedBytes: 0, totalBytes: 1, bytesPerSecond: 0, updatedAt: 90}]})
+      .mockResolvedValueOnce(undefined);
+    let emitChange: ((s: any) => Promise<void>) | undefined;
+    vi.doMock('@/src/features/local-translation/offscreen/downloads', () => ({
+      createLocalTranslationDownloadManager: (deps: {onChange?: (s: any) => Promise<void>; beforeRemove?: (m: string) => void}) => {
+        emitChange = deps.onChange;
+        return {status, start, pause, remove, reconcileUnavailable: vi.fn(async () => undefined)};
+      },
+    }));
+    class FakeWorker {
+      onmessage?: (event: any) => void;
+      terminate = vi.fn();
+      postMessage(message: any) {
+        queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: true, result: '你好'}}));
+      }
+    }
+    vi.stubGlobal('Worker', FakeWorker);
+    vi.stubGlobal('window', {setTimeout, clearTimeout, location: {href: 'https://extension.test/offscreen.html'}});
+    const owner = await import('@/src/features/local-translation/offscreen/translation');
+    try {
+      await expect(owner.translateLocalText({model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, text: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh'})).resolves.toBe('你好');
+      await expect(owner.translateLocalText({model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, text: 'World', sourceLanguage: 'en', targetLanguage: 'zh'})).resolves.toBe('你好');
+      expect(status).toHaveBeenCalledTimes(1);
+
+      await owner.pauseLocalTranslationModelDownload(LOCAL_TRANSLATION_MODEL_IDS.opusZhEn);
+      await owner.prepareLocalTranslationModel(LOCAL_TRANSLATION_MODEL_IDS.opusZhEn);
+      await expect(owner.translateLocalText({model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, text: 'Again', sourceLanguage: 'en', targetLanguage: 'zh'})).resolves.toBe('你好');
+      expect(status).toHaveBeenCalledTimes(1);
+
+      await emitChange?.({version: 2, tasks: [{model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, phase: 'paused', downloadedBytes: 0, totalBytes: 1, bytesPerSecond: 0, updatedAt: 91}]});
+      await emitChange?.({version: 2, tasks: [{model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, phase: 'ready', downloadedBytes: 1, totalBytes: 1, bytesPerSecond: 0, updatedAt: 92}]});
+      await owner.removeLocalTranslationModel(LOCAL_TRANSLATION_MODEL_IDS.opusZhEn);
+      await owner.removeLocalTranslationModel(LOCAL_TRANSLATION_MODEL_IDS.opusZhEn);
+      await expect(owner.translateLocalText({model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, text: 'Post', sourceLanguage: 'en', targetLanguage: 'zh'})).resolves.toBe('你好');
+      expect(status).toHaveBeenCalledTimes(2);
+    } finally {
+      owner.disposeLocalTranslationWorker();
+      vi.doUnmock('@/src/features/local-translation/offscreen/downloads');
+      vi.unstubAllGlobals();
+    }
+  });
 });

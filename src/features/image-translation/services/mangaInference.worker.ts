@@ -9,7 +9,7 @@ import * as ort from 'onnxruntime-web/webgpu';
 import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
 import {recordMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
 import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
-import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {forceSingleThreadInference, localCooperativePacerOptions, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, resolveOnnxWasmAssetPaths} from '@/src/shared/onnx/wasmBinary';
 import {createBrowserMangaOcr} from './mangaOcr';
 import {applyMangaPatch, createBrowserMangaInpainter} from './mangaInpainting';
@@ -58,7 +58,7 @@ export function startMangaInferenceWorker(): void {
         const executionProviders = options?.executionProviders?.map(value => typeof value === 'string' ? value : value.name)
             .filter((value): value is 'webgpu' | 'wasm' => value === 'webgpu' || value === 'wasm');
         const skipRest = executionProviders?.includes('webgpu') === true;
-        const result = creating.then(() => paceLocalInitialization(() => create(...args), skipRest ? {skipRest: true} : undefined));
+        const result = creating.then(() => paceLocalInitialization(() => create(...args), localCooperativePacerOptions(skipRest)));
         creating = result.then(() => undefined, () => undefined);
         return result.then(session => {
             if (executionProviders?.length) post({requestId: currentRequestId!, executionProviders});
@@ -106,7 +106,7 @@ export function startMangaInferenceWorker(): void {
         const input=new ort.Tensor('float32',tensor,[1,3,1024,1024]);
         let outputs:ort.InferenceSession.ReturnType|undefined,owned:Uint8Array|undefined,failure:unknown,failed=false;
         try{
-            outputs=await paceLocalInference(()=>{if(signal.aborted)throw abortError();return segmenter!.run({images:input});},segmenterUsesGpu?{skipRest:true}:undefined);
+            outputs=await paceLocalInference(()=>{if(signal.aborted)throw abortError();return segmenter!.run({images:input});},localCooperativePacerOptions(segmenterUsesGpu));
             if(signal.aborted)throw abortError();
             if(Object.keys(outputs).length!==3||!SEG_OUTPUTS.every(([name,shape])=>{const value=outputs![name];return value?.type==='float32'&&shapeIs(value.dims,shape)&&value.data instanceof Float32Array&&value.data.length===shape.reduce<number>((product,dimension)=>product*dimension,1);}))throw new SegmentationProtocolError('图片分割输出无效');
             const data=outputs.seg.data as Float32Array;

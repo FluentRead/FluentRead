@@ -200,18 +200,24 @@ function requestWorkerNow(
   });
 }
 
+type WorkerRetryPayload = {
+  message: Omit<WorkerRequest, 'requestId'>;
+  transfer: Transferable[];
+};
+
 function requestWorkerWithCpuFallback(
   message: Omit<WorkerRequest, 'requestId'> & {type: 'transcribe'},
-  retryMessage: (Omit<WorkerRequest, 'requestId'> & {type: 'transcribe'}) | undefined,
+  retry: (Omit<WorkerRequest, 'requestId'> & {type: 'transcribe'}) | (() => WorkerRetryPayload) | undefined,
   transfer: Transferable[], retryTransfer: Transferable[], timeoutMs: number,
 ): Promise<WorkerResponse & VideoTranscriptionResult>;
 function requestWorkerWithCpuFallback(
-  message: Omit<WorkerRequest, 'requestId'>, retryMessage: Omit<WorkerRequest, 'requestId'> | undefined,
+  message: Omit<WorkerRequest, 'requestId'>,
+  retry: Omit<WorkerRequest, 'requestId'> | (() => WorkerRetryPayload) | undefined,
   transfer: Transferable[], retryTransfer: Transferable[], timeoutMs: number,
 ): Promise<WorkerResponse>;
 async function requestWorkerWithCpuFallback(
   message: Omit<WorkerRequest, 'requestId'>,
-  retryMessage: Omit<WorkerRequest, 'requestId'> | undefined,
+  retry: Omit<WorkerRequest, 'requestId'> | (() => WorkerRetryPayload) | undefined,
   transfer: Transferable[],
   retryTransfer: Transferable[],
   timeoutMs: number,
@@ -238,7 +244,8 @@ async function requestWorkerWithCpuFallback(
       throw error;
     }
     try {
-      return await requestWorker({...retryMessage!, device: 'wasm'}, retryTransfer, remainingMs);
+      const next = typeof retry === 'function' ? retry() : {message: retry!, transfer: retryTransfer};
+      return await requestWorker({...next.message, device: 'wasm'}, next.transfer, remainingMs);
     } catch (retryError) {
       if (isWorkerLifecycleError(retryError)) activeStreamId = '';
       throw retryError;
@@ -460,22 +467,41 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
   const workerAudio = boundedAudio.byteOffset === 0 && boundedAudio.byteLength === boundedAudio.buffer.byteLength
     ? boundedAudio
     : boundedAudio.slice();
-  // 仅当会话仍允许 CPU 回退时才复制独立重试缓冲；粘滞到 WASM 后跳过冗余分配。
   const normalizedModel = normalizeVideoLocalTranscriptionModel(request.model);
-  const retryAudio = preferredDevice === 'wasm' ? undefined : boundedAudio.slice();
+  const canRecreateRetryFromSource = Boolean(request.audioPcm16 || request.audioPcm16Base64);
+  const eagerRetryAudio = preferredDevice === 'wasm' || canRecreateRetryFromSource ? undefined : boundedAudio.slice();
+  const buildRetryPayload = preferredDevice === 'wasm'
+    ? undefined
+    : canRecreateRetryFromSource
+      ? () => {
+        const ownedRetry = request.audioPcm16
+          ? convertPcm16ToWhisperFloat32(request.audioPcm16)
+          : decodePcm16Base64(request.audioPcm16Base64!);
+        return {
+          message: {
+            type: 'transcribe' as const,
+            model: normalizedModel,
+            sourceLanguage: request.sourceLanguage,
+            languageSessionKey: request.streamId,
+            audio: ownedRetry,
+          },
+          transfer: [ownedRetry.buffer],
+        };
+      }
+      : {
+        type: 'transcribe' as const,
+        model: normalizedModel,
+        sourceLanguage: request.sourceLanguage,
+        languageSessionKey: request.streamId,
+        audio: eagerRetryAudio,
+      };
   const response = await requestWorkerWithCpuFallback({
     type: 'transcribe',
     model: normalizedModel,
     sourceLanguage: request.sourceLanguage,
     languageSessionKey: request.streamId,
     audio: workerAudio,
-  }, retryAudio ? {
-    type: 'transcribe',
-    model: normalizedModel,
-    sourceLanguage: request.sourceLanguage,
-    languageSessionKey: request.streamId,
-    audio: retryAudio,
-  } : undefined, [workerAudio.buffer], retryAudio ? [retryAudio.buffer] : [], getVideoLocalTranscriptionWorkerTimeoutMs(request.model));
+  }, buildRetryPayload, [workerAudio.buffer], eagerRetryAudio ? [eagerRetryAudio.buffer] : [], getVideoLocalTranscriptionWorkerTimeoutMs(request.model));
   if (response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
   if (activeStreamId === request.streamId) firstAudioWarmLease = {streamId: request.streamId!, deadlineAt: 0};
   return {

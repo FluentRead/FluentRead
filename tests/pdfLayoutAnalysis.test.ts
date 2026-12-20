@@ -1653,6 +1653,20 @@ describe('PDF layout analysis on real paper typography', () => {
         expect(result.blocks.find(block => block.source.startsWith(intro))).toMatchObject({kind: 'text', preserveSource: false});
         expect(result.blocks.find(block => block.source === section)).toMatchObject({kind: 'heading', preserveSource: false});
     });
+    it('classifies left-aligned affiliation and centered contact lines directly below a byline as metadata', () => {
+        const leftAligned = analyze([
+            atom('An Experimental Study', 50, 100, 190, 19),
+            atom('Ada Example, Ben Sample', 50, 134, 144, 12),
+            atom('Department of Physics', 50, 150, 130, 10),
+        ]);
+        expect(leftAligned.blocks.find(block => block.source.includes('Department of Physics'))).toMatchObject({kind: 'metadata', preserveSource: true});
+        const centered = analyze([
+            atom('An Experimental Study', 50, 100, 190, 19),
+            atom('Ada Example, Ben Sample', 100, 134, 160, 12),
+            atom('ada@example.org', 135, 150, 90, 10),
+        ]);
+        expect(centered.blocks.find(block => block.source.includes('ada@example.org'))).toMatchObject({kind: 'metadata', preserveSource: true});
+    });
     it('leaves bullet glyphs on the page, starts a block at every bullet and translates large text inside slide diagrams', () => {
         const slide = analyze([
             atom('u', 60, 100, 10, 22), atom('Compiler and linker', 75, 100, 200, 22), atom('u', 60, 130, 10, 22), atom('Debugger', 75, 130, 100, 22),

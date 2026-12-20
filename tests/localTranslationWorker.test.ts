@@ -8,9 +8,16 @@ const mocks = vi.hoisted(() => ({pipeline: vi.fn(), threads: vi.fn(), forceSingl
 vi.mock('@huggingface/transformers', () => ({env: mocks.env, pipeline: mocks.pipeline,
     InterruptableStoppingCriteria: class {interrupted = false; interrupt() {this.interrupted = true;}}}));
 vi.mock('@wllama/wllama/esm/index.js', () => ({Wllama: function(...args: unknown[]) {return mocks.engine(...args);}}));
-vi.mock('@/src/shared/onnx/resources', () => ({forceSingleThreadInference: mocks.forceSingleThread, localWasmThreads: mocks.threads,
-    paceLocalInference: (...args: unknown[]) => mocks.paceInference(...args),
-    paceLocalInitialization: (...args: unknown[]) => mocks.paceInit(...args)}));
+vi.mock('@/src/shared/onnx/resources', async () => {
+    const actual = await vi.importActual<typeof import('@/src/shared/onnx/resources')>('@/src/shared/onnx/resources');
+    return {
+        forceSingleThreadInference: mocks.forceSingleThread,
+        localWasmThreads: mocks.threads,
+        localCooperativePacerOptions: actual.localCooperativePacerOptions,
+        paceLocalInference: (...args: unknown[]) => mocks.paceInference(...args),
+        paceLocalInitialization: (...args: unknown[]) => mocks.paceInit(...args),
+    };
+});
 vi.mock('@/src/features/local-translation/offscreen/artifactStore', () => ({getTranslationArtifacts: mocks.artifacts, matchTranslationArtifact: mocks.matchArtifact, translationArtifactBlob: mocks.artifactBlob}));
 vi.mock('@/src/platform/browser/localTranslationSupport', () => ({supportsHunyuanTranslation: mocks.supportsHunyuan, supportsOpusTranslation: mocks.supportsOpus}));
 vi.mock('@/src/shared/onnx/wasmBinary', async () => {
@@ -253,9 +260,9 @@ describe('actual local translation Worker message boundary', () => {
         expect(active.loadModel).toHaveBeenCalledWith([blob], expect.objectContaining({
             n_gpu_layers: mode === 'gpu' ? 99 : 0, n_threads: 1, n_ctx: 2048, n_batch: 512, n_ubatch: 256,
         }));
-        expect(mocks.paceInit).toHaveBeenCalledWith(expect.any(Function), mode === 'cpu' ? undefined : {skipRest: true});
-        if (mode === 'fallback') expect(mocks.paceInit).toHaveBeenLastCalledWith(expect.any(Function), undefined);
-        expect(mocks.paceInference).toHaveBeenCalledWith(expect.any(Function), mode === 'gpu' ? {skipRest: true} : undefined);
+        expect(mocks.paceInit).toHaveBeenCalledWith(expect.any(Function), mode === 'cpu' ? {} : {skipRest: true});
+        if (mode === 'fallback') expect(mocks.paceInit).toHaveBeenLastCalledWith(expect.any(Function), {});
+        expect(mocks.paceInference).toHaveBeenCalledWith(expect.any(Function), mode === 'gpu' ? {skipRest: true} : {});
         expect(active.createChatCompletion).toHaveBeenCalledTimes(2);
         expect(active.createChatCompletion).toHaveBeenCalledWith(expect.objectContaining({
             abortSignal: expect.any(AbortSignal), max_tokens: 96, cache_prompt: true, stream: true,

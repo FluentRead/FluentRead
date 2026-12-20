@@ -70,6 +70,8 @@ describe('safeXml anti-XXE parser and serializer', () => {
         expectCode('<root>&#xD800;</root>', 'invalid-entity');
         expectCode('<root>abcdef</root>', 'size-limit', {maxBytes: 8});
         expectCode('<r>中文测试</r>', 'size-limit', {maxBytes: 12});
+        expect(parseSafeXml('<r>中文</r>', {maxBytes: 13}).name).toBe('r');
+        expect(parseSafeXml('<r>a</r>', {maxBytes: 30}).name).toBe('r');
         expectCode('<a><b><c/></b></a>', 'depth-limit', {maxDepth: 2});
         expectCode('<a><b/><c/></a>', 'node-limit', {maxNodes: 2});
     });

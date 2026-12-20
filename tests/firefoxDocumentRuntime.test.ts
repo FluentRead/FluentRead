@@ -316,7 +316,9 @@ describe('shared offscreen composition through actual message routing', () => {
             synthesizeLocalTtsStream: vi.fn(async () => ({voice: 'fixture', backend: 'wasm', chunks: 1}))};
         const video = {cancelLocalVideoTranscription: vi.fn(async () => {}), removeLocalVideoTranscriptionModel: vi.fn(async () => {}),
             transcribeLocalVideoAudio: vi.fn(async () => ({text: 'Video speech', model: 'tiny'})),
-            prepareLocalVideoTranscriptionModel: vi.fn(async (model: string, options: any) => {options.onProgress?.({loaded: 7, total: 10}); return {model};})};
+            prepareLocalVideoTranscriptionModel: vi.fn(async (model: string, options: any) => {options.onProgress?.({loaded: 7, total: 10}); return {model};}),
+            installLocalMediaBinaryChannel: vi.fn(() => true),
+            disposeLocalMediaBinaryChannel: vi.fn()};
         const downloadOcr = vi.fn(async (_languages: string[], _signal: unknown, progress: (value: any) => void) => progress({loaded: 2, total: 4}));
         const translateChrome = vi.fn(async () => 'Chrome译文'), disposeChrome = vi.fn(), disposeOcr = vi.fn();
         vi.doMock('@/src/features/local-translation/offscreen/translation', () => translation);
@@ -467,6 +469,8 @@ describe('offscreen 本地模型进度通知边界', () => {
             cancelLocalVideoTranscription: vi.fn(async () => undefined),
             removeLocalVideoTranscriptionModel: vi.fn(async () => undefined),
             disposeLocalVideoTranscriber: disposeVideo,
+            installLocalMediaBinaryChannel: vi.fn(() => true),
+            disposeLocalMediaBinaryChannel: vi.fn(),
         };
         vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', manifestVersion: 3}}));
         vi.doMock('@/src/app/offscreen/imageTranslation', () => imageMocks);
@@ -650,6 +654,8 @@ describe('offscreen 本地模型进度通知边界', () => {
             cancelVideoAiModelPrepare,
             getActiveVideoAiModelDownloads,
             disposeLocalVideoTranscriber: vi.fn(),
+            installLocalMediaBinaryChannel: vi.fn(() => true),
+            disposeLocalMediaBinaryChannel: vi.fn(),
         }));
         vi.doMock('@/src/app/offscreen/imageTranslation', () => ({
             configureImageOffscreenBackgroundRuntime: vi.fn(),
@@ -790,6 +796,8 @@ describe('offscreen 本地模型进度通知边界', () => {
                 cancelVideoAiModelPrepare,
                 removeLocalVideoTranscriptionModel: vi.fn(async () => undefined),
                 disposeLocalVideoTranscriber: vi.fn(),
+                installLocalMediaBinaryChannel: vi.fn(() => true),
+                disposeLocalMediaBinaryChannel: vi.fn(),
             };
         });
         const page = new EventTarget();
@@ -1055,7 +1063,8 @@ describe('offscreen 本地模型进度通知边界', () => {
             },
         });
 
-        // Per-collector failure isolation inside collectOverview
+        // Per-collector failure isolation inside collectOverview (load localTranslation first to exercise warm status path)
+        await send('LOCAL_TRANSLATION_STATUS');
         probeHardware.mockRejectedValueOnce(new Error('hw fail'));
         translationStatus.mockRejectedValueOnce(new Error('tr fail'));
         imageMocks.mangaOcrModelStatus.mockRejectedValueOnce(new Error('ocr fail'));
@@ -1076,5 +1085,106 @@ describe('offscreen 本地模型进度通知边界', () => {
         vi.doUnmock('@/src/features/image-translation/services/mangaOcrAssets');
         vi.doUnmock('@/src/features/local-tts/offscreen/modelCache');
         resetMirrorProbeResults();
+    });
+
+    it('keeps localTranslation lazy using CacheStorage snapshots and bootstraps local-media BroadcastChannel on ping', async () => {
+        const translationLoaded = vi.fn();
+        const installChannel = vi.fn(() => true);
+        const disposeChannel = vi.fn();
+        vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', manifestVersion: 3}}));
+        vi.doMock('@/src/platform/browser/edgeHardwareProbe', () => ({probeEdgeHardwareCapabilities: vi.fn(async () => ({webgpu: true, browserTranslationApi: false}))}));
+        vi.doMock('@/src/features/image-translation/services/mangaOcrAssets', () => ({mangaOcrModelStatus: vi.fn(async () => ({ready: false, inpaintingReady: false, segmentationReady: false}))}));
+        vi.doMock('@/src/features/local-tts/offscreen/modelCache', () => ({isLocalTtsModelCached: vi.fn(async () => false)}));
+        vi.doMock('@/src/features/local-translation/offscreen/translation', () => {
+            translationLoaded();
+            return {
+                configureLocalTranslationDownloadNotifications: vi.fn(),
+                disposeLocalTranslationWorker: vi.fn(),
+                prepareLocalTranslationModel: vi.fn(),
+                pauseLocalTranslationModelDownload: vi.fn(),
+                getLocalTranslationModelStatus: vi.fn(),
+                removeLocalTranslationModel: vi.fn(),
+                translateLocalText: vi.fn(),
+            };
+        });
+        let rejectVideoLoad = false;
+        vi.doMock('@/src/features/video-subtitle/offscreen/transcription', async () => {
+            if (rejectVideoLoad) throw new Error('video load failed');
+            return {
+                transcribeLocalVideoAudio: vi.fn(),
+                prepareLocalVideoTranscriptionModel: vi.fn(),
+                cancelLocalVideoTranscription: vi.fn(),
+                removeLocalVideoTranscriptionModel: vi.fn(),
+                disposeLocalVideoTranscriber: vi.fn(),
+                installLocalMediaBinaryChannel: installChannel,
+                disposeLocalMediaBinaryChannel: disposeChannel,
+            };
+        });
+        const channels: Array<{onmessage: ((e: {data: unknown}) => void) | null; postMessage: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>}> = [];
+        class FakeBroadcastChannel {
+            onmessage: ((e: {data: unknown}) => void) | null = null;
+            postMessage = vi.fn();
+            close = vi.fn();
+            constructor() { channels.push(this); }
+        }
+        vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
+        vi.stubGlobal('caches', {
+            has: vi.fn(async () => true),
+            open: vi.fn(async () => ({
+                match: vi.fn(async () => new Response(JSON.stringify({
+                    version: 2,
+                    tasks: [
+                        {model: 'fluentread/opus-zh-en', phase: 'ready', downloadedBytes: 10, totalBytes: 10, bytesPerSecond: 0, updatedAt: 1},
+                        {model: 'fluentread/opus-ja-en', phase: 'error', downloadedBytes: 0, totalBytes: 10, bytesPerSecond: 0, updatedAt: 2, error: 'network'},
+                    ],
+                }))),
+            })),
+        });
+        const page = new EventTarget();
+        vi.stubGlobal('window', page);
+        vi.stubGlobal('self', page);
+        vi.stubGlobal('navigator', {storage: {estimate: vi.fn(async () => ({quota: 100, usage: 10}))}});
+        let listener!: ReturnType<typeof createOffscreenMessageListener>;
+        vi.stubGlobal('chrome', {runtime: {
+            id: 'lazy-tr-bc',
+            getURL: (p: string) => `chrome-extension://id/${p}`,
+            onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
+            sendMessage: (_m: unknown, cb: () => void) => cb(),
+            lastError: undefined,
+        }});
+        (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        const send = (type: string, data: Record<string, unknown> = {}) => new Promise<any>(resolve => {
+            expect(listener({target: 'offscreen', type, ...data}, {id: 'lazy-tr-bc'}, resolve)).toBe(true);
+        });
+        const overview = await send('EDGE_AI_COLLECT_OVERVIEW', {forceRefresh: false});
+        expect(translationLoaded).not.toHaveBeenCalled();
+        expect(overview.overview.localTranslation.tasks).toHaveLength(2);
+        expect(overview.overview.localTranslation.models.find((m: any) => m.model === 'fluentread/opus-zh-en').downloaded).toBe(true);
+
+        // Ignore non-ping messages; ping lazily loads videoTranscription, installs binary channel, replies pong, closes bootstrap
+        channels[0]!.onmessage?.({data: {kind: 'other', requestId: 'x'}});
+        expect(installChannel).not.toHaveBeenCalled();
+        channels[0]!.postMessage.mockImplementationOnce(() => { throw new Error('sender closed'); });
+        channels[0]!.onmessage?.({data: {kind: 'ping', requestId: 'p1'}});
+        channels[0]!.onmessage?.({data: {kind: 'ping', requestId: 'p2'}});
+        await vi.waitFor(() => expect(channels[0]!.close).toHaveBeenCalledOnce());
+        expect(installChannel).toHaveBeenCalledOnce();
+        expect(channels[0]!.postMessage).toHaveBeenCalledTimes(2);
+        page.dispatchEvent(new Event('pagehide'));
+        expect(disposeChannel).toHaveBeenCalledOnce();
+
+        // Also cover bootstrap catch branch when video module import fails
+        vi.resetModules();
+        rejectVideoLoad = true;
+        channels.length = 0;
+        (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        channels[0]!.onmessage?.({data: {kind: 'ping', requestId: 'fail'}});
+        await vi.waitFor(() => expect(channels[0]!.close).not.toHaveBeenCalled());
+        page.dispatchEvent(new Event('pagehide'));
+        expect(channels[0]!.close).toHaveBeenCalledOnce();
+
+        vi.doUnmock('@/src/platform/browser/edgeHardwareProbe');
+        vi.doUnmock('@/src/features/image-translation/services/mangaOcrAssets');
+        vi.doUnmock('@/src/features/local-tts/offscreen/modelCache');
     });
 });

@@ -96,7 +96,7 @@ function backend() {
     const values: Record<string, any> = {};
     const videoKeys = new Set<string>();
     const addVideoKeys = (model: string) => {for (const file of model === 'small' ? VIDEO_AI_SMALL_MODEL_FILES : VIDEO_AI_Q4_MODEL_FILES) videoKeys.add(getVideoAiModelFileUrl(model, file));};
-    vi.stubGlobal('caches', {has: async () => true, open: async () => ({keys: async () => [...videoKeys].map(url => new Request(url))})});
+    vi.stubGlobal('caches', {has: async () => true, open: async () => ({match: async (url: string) => videoKeys.has(url) ? {body: {cancel: async () => undefined}} : undefined})});
     const writes: unknown[] = [];
     const jobs = new Map<string, {done: ReturnType<typeof deferred<any>>; work: Promise<any>; received: number; report: (next: progressModule.DownloadProgress) => void; successResponse: {success: true; model?: VideoPreparationResult['model']}}>();
     const publishTasks = new Set<Promise<unknown>>();

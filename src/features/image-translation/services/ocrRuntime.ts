@@ -9,7 +9,7 @@ import type {NumericEvidenceOcrLine, OcrLine} from '@/src/features/image-transla
 import {assertLocalOcrLanguageSupported, getImageOcrModelLanguages, type ImageOcrLanguageCode} from '@/src/features/image-translation/ocrLanguages';
 import type {DownloadProgress} from '@/src/core/download/progress';
 import type {DocumentOcrLayout} from './documentOcrPostProcess';
-import {hashOcrImageKey, preparePreprocessedOcrInput, restorePreprocessedOcrLines} from './ocrPreprocess';
+import {hashOcrImageKey, preparePreprocessedOcrInput, preparePreprocessedOcrInputAsync, restorePreprocessedOcrLines} from './ocrPreprocess';
 import {mangaOcrRuntime} from './mangaOcr';
 import {loadMangaOcrAssets, MANGA_OCR_MODEL_BYTES} from './mangaOcrAssets';
 import {removeOcrModelFiles} from './ocrModelCache';
@@ -118,9 +118,10 @@ export async function recognizeImage(
 
     // 显式重识别或借用调用方 decodedImage 时使用独立操作身份，不跨调用共享外部图像生命周期。
     const operationKey = options.useCache === false || options.decodedImage ? `${cacheKey}\0fresh:${++uncachedRecognitionSequence}` : cacheKey;
+    const isSvg = /^data:image\/svg\+xml[;,]/iu.test(image);
     const canReuseKnownDimensions = !options.decodedImage
         && options.dimensions !== undefined
-        && !/^data:image\/svg\+xml[;,]/iu.test(image);
+        && !isSvg;
     const views = await sharedRecognition.run(operationKey, async (taskSignal, onProgress) => {
         const source = canReuseKnownDimensions
             ? undefined
@@ -132,14 +133,19 @@ export async function recognizeImage(
             if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth <= 0 || sourceHeight <= 0) {
                 throw new Error('图片尺寸无效');
             }
-            const preprocessed = preparePreprocessedOcrInput(image, source, sourceWidth, sourceHeight, profile, documentLayout);
+            // SVG 需先栅格化为 PNG data URL（避免下游 SVG 分支读取 ImageBitmap 上不存在的 naturalWidth）；普通位图优先走零编码 ImageBitmap。
+            const preprocessed = isSvg
+                ? preparePreprocessedOcrInput(image, source, sourceWidth, sourceHeight, profile, documentLayout)
+                : await preparePreprocessedOcrInputAsync(image, source, sourceWidth, sourceHeight, profile, documentLayout);
             try {
+                if (taskSignal.aborted) throw abortRecognition();
                 const mangaProfile: 'image' | 'document' = profile === 'document' ? 'document' : 'image';
                 const extraOptions = profile === 'document'
                     ? {skipImageEvidence: true, documentLayout}
                     : skipImageEvidence
                         ? {skipImageEvidence: true}
                         : undefined;
+                const recognitionSource = (preprocessed.imageBitmap ?? (preprocessed.plan.needsTransform ? undefined : source)) as HTMLImageElement | undefined;
                 const rawRegions = await mangaOcrRuntime.recognize(
                     preprocessed.image,
                     sourceLanguage,
@@ -149,7 +155,7 @@ export async function recognizeImage(
                     (_stage, percent) => {
                         if (typeof percent === 'number') onProgress(percent);
                     },
-                    preprocessed.plan.needsTransform ? undefined : source,
+                    recognitionSource,
                     mangaProfile,
                     ...(extraOptions ? [extraOptions] : []),
                 );

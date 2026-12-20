@@ -512,9 +512,9 @@ describe('local TTS worker device fallback', () => {
         const wasmScope = await start();
         const response = await send(wasmScope, {requestId: 61, type: 'synthesize', device: 'wasm', text: 'One. Two.'}, 1);
         expect(response.success).toBe(true);
-        expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), undefined);
+        expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {});
         expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({skipRest: true});
-        expect(mocks.paceLocalInference.mock.calls[1][1]).toBeUndefined();
+        expect(mocks.paceLocalInference.mock.calls[1][1]).toEqual({});
         const wav = new DataView(response.audio as ArrayBuffer);
         expect(wav.getInt16(46, true)).toBe(-32768);
         expect(wav.getInt16(48, true)).toBe(32767);
@@ -610,5 +610,31 @@ describe('local TTS worker device fallback', () => {
         const nanScope = await start();
         const nanRes = await send(nanScope, {requestId: 82, type: 'synthesize', text: 'bad', stream: true}, 1);
         expect(nanRes).toMatchObject({requestId: 82, success: false, retryWithCpu: true});
+    });
+
+    it('uses cooperative 16ms pacer cap on >=6 cores and avoids cloning owned full-buffer stream PCM while slicing subarrays', async () => {
+        vi.stubGlobal('navigator', {hardwareConcurrency: 8});
+        const backing = new Float32Array([0.125, 0.25, 0.5, 0.75]);
+        const owned = new Float32Array([0.5, -0.5]);
+        const sub = backing.subarray(1, 3);
+        const ownedBuf = owned.buffer;
+        const subBuf = sub.buffer;
+        const model = modelFrom(async function* () {
+            yield {text: 'First.', audio: {audio: owned, sampling_rate: 24_000}};
+            yield {text: 'Second.', audio: {audio: sub, sampling_rate: 24_000}};
+        });
+        mocks.fromPretrained.mockResolvedValueOnce(model);
+        const workerScope = await start();
+        workerScope.onmessage?.({
+            data: {requestId: 90, type: 'synthesize-stream', device: 'wasm', text: 'First. Second.', voice: 'zf_001', speed: 1, immediateFirstChunk: true},
+        } as MessageEvent);
+        await vi.waitFor(() => expect(workerScope.postMessage).toHaveBeenCalledTimes(3));
+        expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {maxRestMs: 16});
+        expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({maxRestMs: 16});
+        const chunk0 = workerScope.postMessage.mock.calls[0][0] as {pcm: Float32Array};
+        const chunk1 = workerScope.postMessage.mock.calls[1][0] as {pcm: Float32Array};
+        expect(chunk0.pcm.buffer).toBe(ownedBuf);
+        expect(chunk1.pcm.buffer).not.toBe(subBuf);
+        expect(Array.from(chunk1.pcm)).toEqual([0.25, 0.5]);
     });
 });

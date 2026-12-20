@@ -70,8 +70,21 @@ const PREDEFINED_ENTITIES: Readonly<Record<string, string>> = {
     apos: "'",
 };
 
-const NAME_START_RE = /^[A-Za-z_:]/u;
-const NAME_CHAR_RE = /^[A-Za-z0-9_.:-]/u;
+const UTF8_ENCODER = new TextEncoder();
+
+function isNameStartCode(code: number): boolean {
+    return (code >= 65 && code <= 90)
+        || (code >= 97 && code <= 122)
+        || code === 95
+        || code === 58;
+}
+
+function isNameCharCode(code: number): boolean {
+    return isNameStartCode(code)
+        || (code >= 48 && code <= 57)
+        || code === 46
+        || code === 45;
+}
 
 function isWhitespace(char: string | undefined): boolean {
     return char === ' ' || char === '\t' || char === '\r' || char === '\n';
@@ -192,11 +205,11 @@ class SafeXmlParser {
 
     private readName(): string {
         const start = this.pos;
-        if (start >= this.source.length || !NAME_START_RE.test(this.source[start])) {
+        if (start >= this.source.length || !isNameStartCode(this.source.charCodeAt(start))) {
             throw new SafeXmlError('syntax', '预期有效的 XML 名称。', start);
         }
         this.pos += 1;
-        while (this.pos < this.source.length && NAME_CHAR_RE.test(this.source[this.pos])) {
+        while (this.pos < this.source.length && isNameCharCode(this.source.charCodeAt(this.pos))) {
             this.pos += 1;
         }
         return this.source.slice(start, this.pos);
@@ -318,7 +331,8 @@ export function parseSafeXml(xml: string, options: SafeXmlParseOptions = {}): Sa
     const maxDepth = options.maxDepth ?? SAFE_XML_DEFAULTS.maxDepth;
     const maxNodes = options.maxNodes ?? SAFE_XML_DEFAULTS.maxNodes;
     const content = xml.replace(/^\uFEFF/u, '');
-    if (content.length > maxBytes || new TextEncoder().encode(content).length > maxBytes) {
+    if (content.length > maxBytes
+        || (content.length * 3 > maxBytes && UTF8_ENCODER.encode(content).length > maxBytes)) {
         throw new SafeXmlError('size-limit', `XML 文档大小超过上限 ${maxBytes} 字节。`, 0);
     }
     return new SafeXmlParser(content, maxDepth, maxNodes).parseDocument();

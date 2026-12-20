@@ -861,17 +861,28 @@ describe('Worker 协作取消消息协议', () => {
         expect(mocks.initialization).toHaveBeenNthCalledWith(1, expect.any(Function), {skipRest: true});
         expect(mocks.initialization).toHaveBeenNthCalledWith(2, expect.any(Function), {skipRest: true});
 
-        // 纯 WASM 连续创建两次会话：第一次 500ms 后设置 3/7 (~214ms) 冷却，第二次被节拍阻塞
+        // 纯 WASM 在 8 核设备上使用协作让出上限 {maxRestMs: 16}，仅短暂让出而不触发 214ms 长冷却
         const cpuFirst = ort.InferenceSession.create(new Uint8Array(1), {executionProviders: ['wasm']});
         await cpuFirst;
-        expect(mocks.initialization).toHaveBeenNthCalledWith(3, expect.any(Function), undefined);
+        expect(mocks.initialization).toHaveBeenNthCalledWith(3, expect.any(Function), {maxRestMs: 16});
         let secondDone = false;
         const cpuSecond = ort.InferenceSession.create(new Uint8Array(1), {executionProviders: ['wasm']}).then(() => { secondDone = true; });
-        await vi.advanceTimersByTimeAsync(50);
-        expect(secondDone).toBe(false);
-        await vi.advanceTimersByTimeAsync(300);
+        await vi.advanceTimersByTimeAsync(16);
         await cpuSecond;
         expect(secondDone).toBe(true);
+
+        // 低核设备（<6 核）保持保守 70% 节流（{}）与 214ms 冷却
+        await vi.advanceTimersByTimeAsync(16);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 4, gpu: {requestAdapter: vi.fn()}});
+        await ort.InferenceSession.create(new Uint8Array(1), {executionProviders: ['wasm']});
+        expect(mocks.initialization).toHaveBeenNthCalledWith(5, expect.any(Function), {});
+        let lowCoreDone = false;
+        const lowCoreSecond = ort.InferenceSession.create(new Uint8Array(1), {executionProviders: ['wasm']}).then(() => { lowCoreDone = true; });
+        await vi.advanceTimersByTimeAsync(50);
+        expect(lowCoreDone).toBe(false);
+        await vi.advanceTimersByTimeAsync(300);
+        await lowCoreSecond;
+        expect(lowCoreDone).toBe(true);
     });
 
     it('在 Worker 内应用 mirrorState 与 sync-mirror，使自定义镜像、偏好和测速降权真实影响模型下载源顺序', async () => {

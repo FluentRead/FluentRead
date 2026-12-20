@@ -156,7 +156,21 @@ export async function readCachedVideoAiModelState(receipts: unknown): Promise<{
             return;
           }
           const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
-          const urls = new Set((await cache.keys()).map(request => request.url));
+          const candidateUrls = new Set<string>();
+          for (const model of models) {
+            for (const files of getVideoAiModelFileSets(model)) {
+              for (const file of files) candidateUrls.add(getVideoAiModelFileUrl(model, file));
+            }
+          }
+          const urlList = [...candidateUrls];
+          const matches = await Promise.all(urlList.map(url => cache.match(url)));
+          const urls = new Set<string>();
+          for (let index = 0; index < urlList.length; index += 1) {
+            const response = matches[index];
+            if (!response) continue;
+            void response.body?.cancel?.().catch(() => undefined);
+            urls.add(urlList[index]!);
+          }
           finish(() => resolve(models.filter(model => {
             const complete = (files: readonly string[]) => files.every(file => urls.has(getVideoAiModelFileUrl(model, file)));
             return getVideoAiModelFileSets(model).some(complete);

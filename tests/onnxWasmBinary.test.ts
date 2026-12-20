@@ -77,6 +77,10 @@ describe('compressed ONNX WASM loader', () => {
             mjs: 'safari-web-extension://id/fluent-read-ai/ort-wasm-simd-threaded.asyncify.mjs',
             wasm: 'safari-web-extension://id/fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm',
         });
+        expect(resolveOnnxWasmAssetPaths(p => `chrome-extension://id${p}`, {leadingSlash: true, variant: 'jspi'})).toEqual({
+            mjs: 'chrome-extension://id/fluent-read-ai/ort-wasm-simd-threaded.jspi.mjs',
+            wasm: 'chrome-extension://id/fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm',
+        });
     });
 
     it('检测 WebAssembly JSPI 能力并按打包变体在缺少 JSPI 时快速拒绝', () => {
@@ -225,6 +229,21 @@ describe('compressed ONNX WASM loader', () => {
         await expect(loadCompressedWasmBinary('wasm.gz', {fetchImpl, maxAttempts: 1}))
             .rejects.toThrow('ONNX_WASM_BINARY_LOAD_FAILED:wasm.gz');
         expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it('通过 precompileOnnxWasmModule 复用了共享 WebAssembly.Module 编译缓存（原始与 gzip）', async () => {
+        const mod = await import('@/src/shared/onnx/wasmBinary');
+        const fakeModule = {compiled: true} as unknown as WebAssembly.Module;
+        const compileSpy = vi.fn(async () => fakeModule);
+        const compileStreamingSpy = vi.fn(async () => fakeModule);
+        vi.stubGlobal('WebAssembly', {compile: compileSpy, compileStreaming: compileStreamingSpy});
+        const compressed = await gzip(wasmBytes);
+        const fetchImpl = vi.fn(async () => new Response(compressed));
+        await expect(mod.precompileOnnxWasmModule('chrome-extension://test/pre.wasm.gz', {fetchImpl})).resolves.toBe(fakeModule);
+        expect(compileSpy).toHaveBeenCalledOnce();
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(wasmBytes)));
+        await expect(mod.precompileOnnxWasmModule('chrome-extension://test/raw.wasm')).resolves.toBe(fakeModule);
+        expect(compileStreamingSpy).toHaveBeenCalledOnce();
     });
 });
 

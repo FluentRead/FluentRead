@@ -5,6 +5,8 @@
  * 模块边界：只处理 ONNX WASM 资源与底层特性检测，不决定模型、设备、缓存或 Worker 生命周期。
  */
 
+import {compileSharedWasmModule} from './resources';
+
 declare const __FLUENTREAD_ONNX_WASM_VARIANT__: 'jspi' | 'asyncify' | undefined;
 
 export type OnnxWasmVariant = 'jspi' | 'asyncify';
@@ -199,4 +201,21 @@ export async function withCompressedWasmBinary<T>(
             if (backendQueues.get(backend) === queued) backendQueues.delete(backend);
         }
     }
+}
+
+/**
+ * 预编译并缓存共享 ONNX WASM WebAssembly.Module：
+ * - 原始 `.wasm` 走流式 compileStreaming（遵循 Edge 无嵌套 `.gz` 与扩展 CSP `'self' 'wasm-unsafe-eval'`）；
+ * - 旧 `.gz` 资源经 loadCompressedWasmBinary 解压后再编译缓存。
+ * 注：onnxruntime-web 的 `env.wasm` 公开接口仅接受 `wasmBinary`/`wasmPaths`，故不在 `withCompressedWasmBinary` 内重复编译。
+ */
+export function precompileOnnxWasmModule(
+    url: string,
+    options?: CompressedWasmLoadOptions,
+): Promise<WebAssembly.Module> {
+    const isGzip = url.split(/[?#]/, 1)[0]!.endsWith('.gz');
+    return compileSharedWasmModule(
+        url,
+        isGzip ? async () => loadCompressedWasmBinary(url, options) as Promise<BufferSource> : undefined,
+    );
 }

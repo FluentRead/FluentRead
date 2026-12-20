@@ -112,17 +112,75 @@ function baselineWindow(sorted: readonly LayoutLine[], minBaseline: number, maxB
     return result;
 }
 
-function resolveCellDividers(input: PageLayoutInput, tableDividers: readonly Rectangle[]): {
+interface PartitionedPageGraphics {
+    readonly allPaths: PdfGraphicsShape[];
+    readonly images: PdfGraphicsShape[];
+    readonly wrappers: PdfGraphicsShape[];
+    readonly roughFigures: PdfGraphicsShape[];
+    readonly verticalDividerCandidates: PdfGraphicsShape[];
+    readonly horizontalRules: PdfGraphicsShape[];
+    readonly largeFigureCandidates: PdfGraphicsShape[];
+}
+
+function partitionPageGraphics(
+    graphics: readonly PdfGraphicsShape[],
+    width: number,
+    height: number,
+): PartitionedPageGraphics {
+    const allPaths: PdfGraphicsShape[] = [];
+    const images: PdfGraphicsShape[] = [];
+    const wrappers: PdfGraphicsShape[] = [];
+    const roughFigures: PdfGraphicsShape[] = [];
+    const verticalDividerCandidates: PdfGraphicsShape[] = [];
+    const horizontalRules: PdfGraphicsShape[] = [];
+    const largeFigureCandidates: PdfGraphicsShape[] = [];
+    const maxFigureArea = width * height * .94;
+    for (let i = 0; i < graphics.length; i += 1) {
+        const shape = graphics[i];
+        const area = shape.width * shape.height;
+        const largeBox = shape.width >= 24 && shape.height >= 24 && area < maxFigureArea;
+        if (shape.kind === 'path') {
+            allPaths.push(shape);
+            if (shape.width <= 2 && shape.height >= 4) verticalDividerCandidates.push(shape);
+            if (shape.height <= 2) horizontalRules.push(shape);
+            if (largeBox && area >= 900) largeFigureCandidates.push(shape);
+        } else {
+            if (shape.kind === 'image') {
+                images.push(shape);
+                roughFigures.push(shape);
+            } else if (isPageWrapper(shape, width, height)) {
+                wrappers.push(shape);
+            } else {
+                roughFigures.push(shape);
+            }
+            if (largeBox) largeFigureCandidates.push(shape);
+        }
+    }
+    return {
+        allPaths,
+        images,
+        wrappers,
+        roughFigures,
+        verticalDividerCandidates,
+        horizontalRules,
+        largeFigureCandidates,
+    };
+}
+
+function resolveCellDividers(
+    input: PageLayoutInput,
+    tableDividers: readonly Rectangle[],
+    partitioned: PartitionedPageGraphics,
+): {
     verticalDividers: Rectangle[];
     horizontalCellDividers: Rectangle[];
 } {
-    const dividerCandidates = input.graphics.filter(shape => shape.kind === 'path' && shape.width <= 2 && shape.height >= 4);
+    const dividerCandidates = partitioned.verticalDividerCandidates;
     // 只索引细笔画的连接端点；无关路径或重复描边不参与逐项全表扫描。
     const pathEnds = new Map<string, Rectangle[]>();
     const pathStarts = new Map<string, Rectangle[]>();
     const seenPaths = new Set<string>();
-    for (const shape of dividerCandidates.some(shape => shape.width > 0) ? input.graphics : []) {
-        if (shape.kind !== 'path') continue;
+    for (const shape of dividerCandidates.some(shape => shape.width > 0) ? partitioned.allPaths : []) {
         const {x, y, width, height} = shape;
         const index = height <= 1 ? pathStarts : width > 0 && width <= 5 && height >= 4 ? pathEnds : undefined;
         if (!index) continue;
@@ -172,7 +230,7 @@ function resolveCellDividers(input: PageLayoutInput, tableDividers: readonly Rec
             }
             return false;
         };
-        horizontalCellDividers = input.graphics.filter(shape => shape.kind === 'path' && shape.width >= 6 && shape.height <= 2
+        horizontalCellDividers = partitioned.horizontalRules.filter(shape => shape.width >= 6
             && supported(starts, shape.x, shape, false) && supported(ends, right(shape), shape, true));
     }
     return {verticalDividers, horizontalCellDividers};
@@ -255,6 +313,7 @@ function detectRegionsAndMath(
     panelLines: ReadonlyMap<LayoutLine, TextPanel>,
     bulleted: ReadonlySet<LayoutLine>,
     captionedTables: ReadonlyArray<{bounds: Rectangle; dividers: Rectangle[]}>,
+    partitioned: PartitionedPageGraphics,
 ): {
     regions: PdfPreservedRegion[];
     shadedTables: Rectangle[];
@@ -303,10 +362,7 @@ function detectRegionsAndMath(
     };
     const shadedTables = shadedTableRegions(input.graphics, lines, input.width, font);
     const tableBackgrounds = [...shadedTables, ...captionedTables.map(table => table.bounds)];
-    const figureShapes = input.graphics.filter(shape => shape.width >= 24 && shape.height >= 24
-        && (shape.kind !== 'path' || shape.width * shape.height >= 900)
-        && shape.width * shape.height < input.width * input.height * .94
-        && !panelBackgrounds.has(shape)
+    const figureShapes = partitioned.largeFigureCandidates.filter(shape => !panelBackgrounds.has(shape)
         && !(shape.kind !== 'image' && wrappers.some(frame => Math.abs(frame.x - shape.x) <= 1
             && Math.abs(right(frame) - right(shape)) <= 1 && Math.abs(frame.y - shape.y) <= 1 && Math.abs(bottom(frame) - bottom(shape)) <= 1))
         && !tableBackgrounds.some(table => shape.kind === 'path' && shape.x >= table.x - 1
@@ -355,7 +411,7 @@ function detectRegionsAndMath(
         if (labels.length) {figures[index] = union(figure, labels[0]); attachedFigureLabels.add(labels[0]);}
     }
     const tables = [...tableRegions(input.graphics, input.width, figures), ...shadedTables, ...captionedTables.map(table => table.bounds)];
-    const rasterImages = input.graphics.filter(shape => shape.kind === 'image');
+    const rasterImages = partitioned.images;
     const regions: PdfPreservedRegion[] = [
         ...figures.map((box, index) => {
             const rasterShapes = rasterImages.filter(shape => overlaps(box, shape, 1));
@@ -426,8 +482,8 @@ function detectRegionsAndMath(
     }
     const fractionAtomGrid = new PdfSpatialGrid<IndexedFractionAtom>(Math.max(16, font * 3));
     const thinHorizontalRules: PdfGraphicsShape[] = [];
-    for (const shape of input.graphics) {
-        if (shape.kind === 'path' && shape.height <= 1 && shape.width >= font * .5) thinHorizontalRules.push(shape);
+    for (const shape of partitioned.horizontalRules) {
+        if (shape.height <= 1 && shape.width >= font * .5) thinHorizontalRules.push(shape);
     }
     if (thinHorizontalRules.length > 0) {
         for (const line of ordinary) {
@@ -642,21 +698,21 @@ function orderReadingBlocksAndRegions(
 export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayoutBlock[]; preservedRegions: PdfPreservedRegion[]} {
     const borderlessTables = findBorderlessTables(input.atoms, input.graphics, input.width);
     const captionedTables = [...captionedTableGeometry(input.atoms, input.graphics, input.width), ...borderlessTables];
-    const roughFigures = input.graphics.filter(shape => shape.kind === 'image'
-        || (shape.kind === 'form' && !isPageWrapper(shape, input.width, input.height)));
+    const partitionedGraphics = partitionPageGraphics(input.graphics, input.width, input.height);
+    const roughFigures = partitionedGraphics.roughFigures;
     const preliminaryRuleTables = detectRuleTableRegions(input.graphics, input.width, roughFigures);
     const inferredTableDividers = [
         ...sideBySideTableDividers(preliminaryRuleTables),
         ...inferBooktabsColumnDividers(preliminaryRuleTables, input.atoms, input.graphics),
     ];
     const tableDividers = [...captionedTables.flatMap(table => table.dividers), ...inferredTableDividers];
-    const {verticalDividers, horizontalCellDividers} = resolveCellDividers(input, tableDividers);
+    const {verticalDividers, horizontalCellDividers} = resolveCellDividers(input, tableDividers, partitionedGraphics);
 
     // 正文字号按字符数加权取中位数，标题、脚注和页眉不主导版面基准。
     const sized = input.atoms.filter(atom => atom.fontSize >= 6).sort((a, b) => a.fontSize - b.fontSize);
     let remaining = sized.reduce((sum, atom) => sum + atom.text.length, 0) / 2;
     const font = sized.find(atom => (remaining -= atom.text.length) <= 0)?.fontSize ?? 10;
-    const wrappers = input.graphics.filter(shape => isPageWrapper(shape, input.width, input.height));
+    const wrappers = partitionedGraphics.wrappers;
     const panelCandidates = wrappers.length ? findTextPanels(input, font) : [];
     const panelAtoms = new Set<PdfLayoutAtom>();
     const panelLines = new Map<LayoutLine, TextPanel>();
@@ -696,7 +752,7 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         && Math.abs(line.x - table.caption.x) <= 1 && Math.abs(line.y - table.caption.y) <= 1)));
 
     const {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine, attachedFigureLabels, regionGrid, regionOrder} = detectRegionsAndMath(
-        input, lines, font, wrappers, panelBackgrounds, panelLines, bulleted, captionedTables,
+        input, lines, font, wrappers, panelBackgrounds, panelLines, bulleted, captionedTables, partitionedGraphics,
     );
     const linesByBaseline = [...lines].sort((a, b) => a.baseline - b.baseline);
     const vectorFigures = new Set(regions.filter(region => region.kind === 'figure' && isVectorFigureRegion(region, input.graphics)));
@@ -726,8 +782,8 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
 
     const footnotes = new Set<LayoutLine>();
     const footnoteList: LayoutLine[] = [];
-    const separators = input.graphics.filter(shape => shape.kind === 'path' && shape.y >= input.height * .55
-        && shape.width >= font * 2.4 && shape.width <= input.width * .5 && shape.height <= 2);
+    const separators = partitionedGraphics.horizontalRules.filter(shape => shape.y >= input.height * .55
+        && shape.width >= font * 2.4 && shape.width <= input.width * .5);
     for (const line of lines) {
         if (line.fontSize > font * .9 || !readable(line.text)) continue;
         const afterRule = separators.some(rule => line.y >= bottom(rule) - 1 && line.y - bottom(rule) <= font * 2.5
@@ -804,7 +860,7 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         rowEdgesByColumn: Map<string, number[]>;
     }
     const tableEdges = new Map<PdfPreservedRegion, TableEdgeCache>();
-    const allPathGraphics = input.graphics.filter(shape => shape.kind === 'path');
+    const allPathGraphics = partitionedGraphics.allPaths;
     const isNumericTableLine = (other: LayoutLine): boolean => !readable(other.text)
         && ((/\d/u.test(other.text)
             && (!/\p{L}/u.test(other.text.replace(/(\d)[eE]([+\-−]?\d)/gu, '$1$2'))
@@ -934,20 +990,42 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
     };
 
     const drafts: DraftBlock[] = [];
-    const lineDraft = new Map<LayoutLine, DraftBlock>();
+    const lineCount = refinedLines.length;
+    const lineDraftByIndex: Array<DraftBlock | undefined> = new Array(lineCount);
     const panelDrafts = new Map<TextPanel, DraftBlock>();
     let active: DraftBlock[] = [];
     const lineIndexes = new Map(refinedLines.map((line, index) => [line, index]));
+    // 预计算同行左右相邻栏边界，将活跃草稿循环内的同行邻居扫描降为 O(1) 比较。
+    const lineRightPeerLeft = new Float64Array(lineCount);
+    const lineLeftPeerRight = new Float64Array(lineCount);
+    lineRightPeerLeft.fill(Infinity);
+    lineLeftPeerRight.fill(-Infinity);
+    let peerWindowStart = 0;
+    for (let index = 0; index < lineCount; index += 1) {
+        const line = refinedLines[index];
+        const lineLeftBound = line.x - font;
+        const lineRightBound = right(line) + font;
+        while (peerWindowStart < index && line.baseline - refinedLines[peerWindowStart].baseline > 1) {
+            peerWindowStart += 1;
+        }
+        for (let peerIndex = peerWindowStart; peerIndex < lineCount; peerIndex += 1) {
+            if (peerIndex === index) continue;
+            const peer = refinedLines[peerIndex];
+            if (peer.baseline - line.baseline > 1) break;
+            if (peer.x >= lineRightBound && peer.x < lineRightPeerLeft[index]) {
+                lineRightPeerLeft[index] = peer.x;
+            }
+            const peerRight = right(peer);
+            if (peerRight <= lineLeftBound && peerRight > lineLeftPeerRight[index]) {
+                lineLeftPeerRight[index] = peerRight;
+            }
+        }
+    }
     const crossesColumnPeer = (index: number, bounds: Rectangle): boolean => {
         const line = refinedLines[index];
-        if (bounds.x >= line.x - font && right(bounds) <= right(line) + font) return false;
-        for (const direction of [-1, 1]) for (let peerIndex = index + direction; peerIndex >= 0 && peerIndex < refinedLines.length; peerIndex += direction) {
-            const peer = refinedLines[peerIndex];
-            if (Math.abs(peer.baseline - line.baseline) > 1) break;
-            if (peer.x >= right(line) + font && peer.x < right(bounds) - font
-                || right(peer) <= line.x - font && right(peer) > bounds.x + font) return true;
-        }
-        return false;
+        const boundsRight = right(bounds);
+        if (bounds.x >= line.x - font && boundsRight <= right(line) + font) return false;
+        return lineRightPeerLeft[index] < boundsRight - font || lineLeftPeerRight[index] > bounds.x + font;
     };
     const unfinished = (draft: DraftBlock) => draft.kind === 'text' && !draft.region
         && !bulleted.has(draft.lines[0]) && !tocEntries.has(draft.lines[0])
@@ -955,17 +1033,15 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         && !/[.!?:;。！？：；]["')\]}]*$/u.test(draft.lines.at(-1)!.text);
     const bibliographyTail = (text: string) =>
         /^(?:\(\d{4}\)|\d+(?:\s*,\s*\d+)*\s*\(\d{4}\)|\d+\s*\(\d+\)\s*:\s*\d+[–\-—]\d+(?:,\s*\d{4})?|\d+[–\-—]\d+|\d+|\[[\d,\s–\-—]+\])\.?$/u.test(text.trim());
-    const hasInterveningDraft = (draft: DraftBlock, line: LayoutLine): boolean => {
+    const hasInterveningDraft = (draft: DraftBlock, line: LayoutLine, lineMaxPeerEnd: number): boolean => {
         const lastBaseline = draft.lines.at(-1)!.baseline;
         const minPeerBaseline = lastBaseline + 0.5;
-        const maxPeerBaseline = line.baseline - 0.5;
         const span = union(draft.bounds, line);
         const minPeerWidth = Math.min(draft.bounds.width, line.width) * 0.45;
         const fontLimit = Math.max(0.6, line.fontSize * 0.2);
-        for (let idx = lowerBoundBaseline(refinedLines, minPeerBaseline); idx < refinedLines.length; idx += 1) {
+        for (let idx = lowerBoundBaseline(refinedLines, minPeerBaseline); idx < lineMaxPeerEnd; idx += 1) {
             const peer = refinedLines[idx];
-            if (peer.baseline >= maxPeerBaseline) break;
-            const other = peer.baseline > minPeerBaseline ? lineDraft.get(peer) : undefined;
+            const other = peer.baseline > minPeerBaseline ? lineDraftByIndex[idx] : undefined;
             if (!other || other === draft || other.region !== draft.region) continue;
             if (Math.abs(peer.fontSize - line.fontSize) <= fontLimit
                 && peer.width >= minPeerWidth
@@ -993,12 +1069,12 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         const panel = panelLines.get(line);
         if (panel && !region) {
             const draft = panelDrafts.get(panel);
-            if (draft) {draft.lines.push(line); draft.bounds = union(draft.bounds, line); lineDraft.set(line, draft);}
+            if (draft) {draft.lines.push(line); draft.bounds = union(draft.bounds, line); lineDraftByIndex[lineIndex] = draft;}
             else {
                 const next: DraftBlock = {lines: [line], kind: 'text', bounds: line, panel};
                 panelDrafts.set(panel, next);
                 drafts.push(next);
-                lineDraft.set(line, next);
+                lineDraftByIndex[lineIndex] = next;
             }
             continue;
         }
@@ -1006,6 +1082,7 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         const vectorFigure = Boolean(region?.kind === 'figure' && vectorFigures.has(region));
         const isBibTail = !region && kind === 'formula' && bibliographyTail(line.text);
         let selected: DraftBlock | undefined;
+        let lineMaxPeerEnd = -1;
         if (kind !== 'footer' && !/^\(\d+\)\s/u.test(line.text) && !bulleted.has(line) && !tocEntries.has(line)) {
             for (const draft of active) {
                 const last = draft.lines.at(-1)!;
@@ -1046,15 +1123,18 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
                     || (overlap >= Math.min(line.width, last.width) * 0.72 && Math.abs(line.x + line.width / 2 - last.x - last.width / 2) <= font * 2);
                 if (!sameColumn) continue;
                 if (!region && (crossesColumnPeer(lineIndex, draft.bounds) || crossesColumnPeer(lineIndexes.get(last)!, line))) continue;
-                if (!region && hasInterveningDraft(draft, line)) continue;
+                if (!region) {
+                    if (lineMaxPeerEnd < 0) lineMaxPeerEnd = lowerBoundBaseline(refinedLines, line.baseline - 0.5);
+                    if (hasInterveningDraft(draft, line, lineMaxPeerEnd)) continue;
+                }
                 const hangingContinuation = draft.lines.length === 1 && right(last) >= right(line) - 2 && line.x - last.x <= font * 3 && gap <= font * 1.32 * loose;
                 if (/[.!?。！？]["')\]}]*$/u.test(last.text) && !hangingContinuation && (line.x - last.x > font * 0.8 || gap > font * 1.32 * loose)) continue;
                 if ((cjkLine(last.text) || /[.!?。！？]$/u.test(last.text)) && !(hangingContinuation && line.x > last.x + 1) && right(last) < Math.max(right(line), columnRight(last)) - font * 2) continue;
                 if (!selected || selected.lines.at(-1)!.baseline < last.baseline) selected = draft;
             }
         }
-        if (selected) {selected.lines.push(line); selected.bounds = union(selected.bounds, line); lineDraft.set(line, selected);}
-        else {const draft = {lines: [line], kind, region, bounds: line}; drafts.push(draft); active.push(draft); lineDraft.set(line, draft);}
+        if (selected) {selected.lines.push(line); selected.bounds = union(selected.bounds, line); lineDraftByIndex[lineIndex] = selected;}
+        else {const draft = {lines: [line], kind, region, bounds: line}; drafts.push(draft); active.push(draft); lineDraftByIndex[lineIndex] = draft;}
     }
 
     interface IndexedDraft extends Rectangle {

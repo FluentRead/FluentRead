@@ -1343,4 +1343,45 @@ describe('漫画推理协作取消与端口清理', () => {
             resetMirrorProbeResults();
         }
     });
+
+    it('仅在调用方显式声明 transferInputs/transferPixels 时零拷贝转移 segment 与非 owned GPU inpaint 缓冲，并剥离内部标记', async () => {
+        const h = await (async () => {
+            const out = harness();
+            const prep = out.client.prepareTextSegmentation();
+            await flush();
+            out.workers[0].emit({success: true, result: true});
+            await prep;
+            return out;
+        })();
+        // 1. segmentText 默认不转移；显式 transferPixels: true 时转移完整独占 pixels.buffer 并剥离 transferInputs
+        const ownedSeg = inputText();
+        const segPromise = h.client.segmentText(() => ownedSeg, undefined, undefined, {transferPixels: true});
+        await flush();
+        expect(h.workers[0].postMessage).toHaveBeenLastCalledWith(
+            expect.objectContaining({type: 'segment', source: ownedSeg, cpu: false}),
+            [ownedSeg.pixels.buffer],
+        );
+        expect('transferInputs' in h.workers[0].latest).toBe(false);
+        h.workers[0].emit({success: true, result: outputText()});
+        await segPromise;
+
+        // 2. GPU inpaint 默认不转移；显式 transferInputs: true 时仅转移 patch.image.buffer（保留 mask）
+        const patchRetained = {image: new Float32Array(12), mask: new Float32Array(4), width: 2, height: 2};
+        const p1 = h.client.request({type: 'inpaint', patch: patchRetained});
+        await flush();
+        expect(h.workers[0].postMessage.mock.calls.at(-1)![1]).toBeUndefined();
+        h.workers[0].emit({success: true, result: new Float32Array(12)});
+        await p1;
+
+        const patchOwned = {image: new Float32Array(12), mask: new Float32Array(4), width: 2, height: 2};
+        const p2 = h.client.request({type: 'inpaint', patch: patchOwned, transferInputs: true});
+        await flush();
+        expect(h.workers[0].postMessage).toHaveBeenLastCalledWith(
+            expect.objectContaining({type: 'inpaint', cpu: false}),
+            [patchOwned.image.buffer],
+        );
+        expect('transferInputs' in h.workers[0].latest).toBe(false);
+        h.workers[0].emit({success: true, result: new Float32Array(12)});
+        await p2;
+    });
 });

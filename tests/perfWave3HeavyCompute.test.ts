@@ -430,33 +430,44 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         });
         expect(nonErrRes).toEqual({id: 100, ok: false, error: 'raw-layout-error'});
 
-        // Default factory when Worker is undefined & when Worker constructor succeeds
+        // Default factory when Worker is undefined & lazy spawn when Worker constructor succeeds
         vi.stubGlobal('Worker', undefined);
         const noWorkerPool = createPdfComputeWorkerPool();
+        expect(noWorkerPool.size).toBe(0);
+        expect((await noWorkerPool.runLayout({atoms: [], graphics: [], width: 600, height: 800})).blocks).toEqual([]);
         expect(noWorkerPool.size).toBe(0);
         noWorkerPool.dispose();
         vi.stubGlobal('window', {});
         vi.stubGlobal('Worker', class {
-            onmessage = null;
+            onmessage: ((event: MessageEvent<PdfComputeWorkerResponse>) => void) | null = null;
             onerror = null;
-            postMessage = vi.fn();
+            postMessage = vi.fn((req: PdfComputeWorkerRequest) => {
+                queueMicrotask(() => this.onmessage?.({data: handlePdfComputeWorkerRequest(req)} as MessageEvent<PdfComputeWorkerResponse>));
+            });
             terminate = vi.fn();
         });
         const realDefaultPool = createPdfComputeWorkerPool();
+        expect(realDefaultPool.size).toBe(0);
+        expect((await realDefaultPool.runLayout({atoms: [], graphics: [], width: 600, height: 800})).blocks).toEqual([]);
         expect(realDefaultPool.size).toBe(1);
         realDefaultPool.dispose();
 
-        // chrome.runtime.getURL path in extension pages
+        // chrome.runtime.getURL path in extension pages (lazy spawned on first task)
         const createdUrls: unknown[] = [];
         vi.stubGlobal('chrome', {runtime: {getURL: (p: string) => `chrome-extension://ext-id/${p}`}});
         vi.stubGlobal('Worker', class {
-            onmessage = null;
+            onmessage: ((event: MessageEvent<PdfComputeWorkerResponse>) => void) | null = null;
             onerror = null;
-            postMessage = vi.fn();
+            postMessage = vi.fn((req: PdfComputeWorkerRequest) => {
+                queueMicrotask(() => this.onmessage?.({data: handlePdfComputeWorkerRequest(req)} as MessageEvent<PdfComputeWorkerResponse>));
+            });
             terminate = vi.fn();
             constructor(url: unknown) { createdUrls.push(url); }
         });
         const extWorkerPool = createPdfComputeWorkerPool();
+        expect(extWorkerPool.size).toBe(0);
+        expect(createdUrls).toEqual([]);
+        await extWorkerPool.runLayout({atoms: [], graphics: [], width: 600, height: 800});
         expect(extWorkerPool.size).toBe(1);
         expect(createdUrls).toEqual(['chrome-extension://ext-id/pdfLayoutWorker.js']);
         extWorkerPool.dispose();
@@ -470,6 +481,8 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         expect(fallbackPool.size).toBe(0);
         const layoutFallback = await fallbackPool.runLayout({atoms: [], graphics: [], width: 600, height: 800});
         expect(layoutFallback.blocks).toEqual([]);
+        // Subsequent task hits spawnExhausted fast-path immediately
+        expect((await fallbackPool.runLayout({atoms: [], graphics: [], width: 600, height: 800})).blocks).toEqual([]);
         const stripFallback = await fallbackPool.runStrip({
             bytes: new TextEncoder().encode('BT (Hi) Tj ET'),
             options: {
@@ -486,26 +499,34 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         fallbackPool.dispose();
         fallbackPool.dispose();
 
-        // Worker-backed pool with real in-process worker port (exercises queue, concurrency, error fallback, abort, dispose)
+        // Worker-backed pool with real in-process worker port (exercises lazy spawn, transferables, queue, concurrency, error fallback, abort, dispose)
         vi.stubGlobal('navigator', {hardwareConcurrency: 4});
         let workerIndex = 0;
         let failNextPost = false;
         let triggerNextOnError = false;
+        let simulateDetachOnError = false;
         let holdNext = false;
         const heldReplies: Array<() => void> = [];
         const createdPorts: PdfWorkerPort[] = [];
+        const receivedTransfers: Array<{req: PdfComputeWorkerRequest; transfer?: Transferable[]}> = [];
         const makeMockWorker = (): PdfWorkerPort => {
             const idx = workerIndex++;
             const port: PdfWorkerPort = {
                 onmessage: null,
                 onerror: null,
-                postMessage(req: PdfComputeWorkerRequest) {
+                postMessage(req: PdfComputeWorkerRequest, transfer?: Transferable[]) {
+                    receivedTransfers.push({req, transfer});
                     if (failNextPost) {
                         failNextPost = false;
                         throw new Error('postMessage failed');
                     }
                     if (triggerNextOnError) {
                         triggerNextOnError = false;
+                        if (simulateDetachOnError && req.kind === 'strip') {
+                            simulateDetachOnError = false;
+                            // Simulate browser transferring/detaching the backing ArrayBuffer
+                            (req.payload as {bytes: Uint8Array}).bytes = new Uint8Array(0);
+                        }
                         queueMicrotask(() => port.onerror?.({message: `worker ${idx} crashed`}));
                         return;
                     }
@@ -526,12 +547,19 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         };
 
         const pool = createPdfComputeWorkerPool({maxWorkers: 2, createWorker: makeMockWorker});
-        expect(pool.size).toBe(2);
+        expect(pool.size).toBe(0);
 
+        // Single sequential task spawns at most 1 worker
+        const singleLayout = await pool.runLayout({atoms: [], graphics: [], width: 600, height: 800});
+        expect(singleLayout.blocks).toEqual([]);
+        expect(pool.size).toBe(1);
+
+        // Concurrent tasks spawn up to maxWorkers=2; strip transfers a safe copy by default
+        const unownedBytes = new TextEncoder().encode('BT (Hello) Tj ET');
         const [l1, s1] = await Promise.all([
             pool.runLayout({atoms: [], graphics: [], width: 600, height: 800}),
             pool.runStrip({
-                bytes: new TextEncoder().encode('BT (Hello) Tj ET'),
+                bytes: unownedBytes,
                 options: {
                     mode: 'erase-inside',
                     targetRects: [],
@@ -540,8 +568,55 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
                 },
             }),
         ]);
+        expect(pool.size).toBe(2);
         expect(l1.blocks).toEqual([]);
         expect(s1.ok).toBe(true);
+        const unownedPost = receivedTransfers.at(-1)!;
+        expect(unownedPost.transfer).toHaveLength(1);
+        expect(unownedPost.transfer![0]).not.toBe(unownedBytes.buffer);
+        expect(unownedBytes.byteLength).toBeGreaterThan(0);
+
+        // Sliced view with transferBytes: true still copies to a fresh full buffer so caller backing buffer is untouched
+        const backing = new ArrayBuffer(32);
+        const slicedView = new Uint8Array(backing, 4, 16);
+        slicedView.set(new TextEncoder().encode('BT (Slice) Tj ET'));
+        const slicedRes = await pool.runStrip({
+            bytes: slicedView,
+            transferBytes: true,
+            options: {mode: 'erase-inside', targetRects: [], toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
+        });
+        expect(slicedRes.ok).toBe(true);
+        const slicedPost = receivedTransfers.at(-1)!;
+        expect(slicedPost.transfer).toHaveLength(1);
+        expect(slicedPost.transfer![0]).not.toBe(backing);
+
+        // Full-buffer view with transferBytes: true transfers caller's exact ArrayBuffer zero-copy
+        const ownedBytes = new TextEncoder().encode('BT (Owned) Tj ET');
+        const ownedRes = await pool.runStrip({
+            bytes: ownedBytes,
+            transferBytes: true,
+            options: {mode: 'erase-inside', targetRects: [], toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
+        });
+        expect(ownedRes.ok).toBe(true);
+        const ownedPost = receivedTransfers.at(-1)!;
+        expect(ownedPost.transfer).toEqual([ownedBytes.buffer]);
+
+        // If worker crashes after taking ownership of a transferred buffer (detached), reject cleanly instead of corrupt fallback
+        triggerNextOnError = true;
+        simulateDetachOnError = true;
+        await expect(pool.runStrip({
+            bytes: new TextEncoder().encode('BT (Crash) Tj ET'),
+            transferBytes: true,
+            options: {mode: 'erase-inside', targetRects: [], toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
+        })).rejects.toThrow(/移交/u);
+
+        // If worker crashes with transferBytes: true while buffer is still intact (not detached), fallback succeeds
+        triggerNextOnError = true;
+        expect((await pool.runStrip({
+            bytes: new TextEncoder().encode('BT (Intact) Tj ET'),
+            transferBytes: true,
+            options: {mode: 'erase-inside', targetRects: [], toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
+        })).ok).toBe(true);
 
         // postMessage throw -> main-thread fallback
         failNextPost = true;
@@ -551,12 +626,29 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         triggerNextOnError = true;
         expect((await pool.runLayout({atoms: [], graphics: [], width: 500, height: 700})).blocks).toEqual([]);
 
-        // Default createWorker path when Worker & window exist (both success and throw)
+        // Default createWorker path when Worker & window exist (CSP throw falls back on first task)
         vi.stubGlobal('window', {});
         vi.stubGlobal('Worker', class { constructor() { throw new Error('csp'); } });
         const cspPool = createPdfComputeWorkerPool({maxWorkers: 1});
         expect(cspPool.size).toBe(0);
+        expect((await cspPool.runLayout({atoms: [], graphics: [], width: 200, height: 200})).blocks).toEqual([]);
+        expect(cspPool.size).toBe(0);
         cspPool.dispose();
+
+        // Factory returning null on 2nd concurrent spawn keeps using the 1 active worker sequentially
+        let spawned = 0;
+        const singleCapPool = createPdfComputeWorkerPool({
+            maxWorkers: 2,
+            createWorker: () => (spawned++ === 0 ? makeMockWorker() : null as never),
+        });
+        const [capA, capB] = await Promise.all([
+            singleCapPool.runLayout({atoms: [], graphics: [], width: 100, height: 100}),
+            singleCapPool.runLayout({atoms: [], graphics: [], width: 100, height: 100}),
+        ]);
+        expect(capA.blocks).toEqual([]);
+        expect(capB.blocks).toEqual([]);
+        expect(singleCapPool.size).toBe(1);
+        singleCapPool.dispose();
 
         // Fallback error propagation when postMessage throws and fallback also throws
         failNextPost = true;
@@ -1090,5 +1182,70 @@ describe('Wave 2B-3 Heavy Compute: Video local-media Direct Binary Channel & Kur
         });
         expect(rejectingCache.get).toHaveBeenCalled();
         expect(rejectingCache.put).toHaveBeenCalled();
+
+        // Stale dictionary-version IDB eviction, onversionchange close, deferred close with pending ops, and retry after error
+        const deleteDatabase = vi.fn();
+        const closeMock = vi.fn();
+        let capturedVersionChange: (() => void) | undefined;
+        let finishGet!: () => void;
+        const lifecycleDb = {
+            objectStoreNames: {contains: () => true},
+            createObjectStore: vi.fn(),
+            close: closeMock,
+            set onversionchange(fn: (() => void) | undefined) { capturedVersionChange = fn; },
+            get onversionchange() { return capturedVersionChange; },
+            transaction: vi.fn(() => ({
+                objectStore: () => ({
+                    get: () => {
+                        const req: Record<string, unknown> = {};
+                        finishGet = () => { req.result = sample; (req.onsuccess as (() => void) | undefined)?.(); };
+                        return req;
+                    },
+                    put: () => {
+                        const req: Record<string, unknown> = {};
+                        queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
+                        return req;
+                    },
+                }),
+            })),
+        };
+        const databasesSpy = vi.fn(async () => [
+            {name: 'fluentread-kuromoji-dat-old'},
+            {name: 'fluentread-kuromoji-dat-current'},
+            {name: 'unrelated-db'},
+            {name: undefined},
+        ]);
+        const openSpy = vi.fn(() => {
+            const req: Record<string, unknown> = {result: lifecycleDb};
+            queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
+            return req;
+        });
+        vi.stubGlobal('indexedDB', {open: openSpy, databases: databasesSpy, deleteDatabase});
+        const lifecycleCache = createIdbDecompressedDictionaryCache('fluentread-kuromoji-dat-current');
+        const pendingGet = lifecycleCache.get('k');
+        await new Promise((r) => setTimeout(r, 0));
+        // Pending op defers close until the in-flight request resolves
+        lifecycleCache.close?.();
+        expect(closeMock).not.toHaveBeenCalled();
+        finishGet();
+        expect(await pendingGet).toBe(sample);
+        expect(closeMock).toHaveBeenCalledTimes(1);
+        expect(databasesSpy).toHaveBeenCalledOnce();
+        expect(deleteDatabase).toHaveBeenCalledExactlyOnceWith('fluentread-kuromoji-dat-old');
+
+        // Reopen succeeds after close; onversionchange closes connection and clears cached promise
+        await lifecycleCache.put('k', sample);
+        expect(openSpy).toHaveBeenCalledTimes(2);
+        capturedVersionChange?.();
+        expect(closeMock).toHaveBeenCalledTimes(2);
+        // Calling onversionchange again after already closed is a safe no-op
+        capturedVersionChange?.();
+        expect(closeMock).toHaveBeenCalledTimes(2);
+        // Immediate close when idle and databases() rejection safety
+        databasesSpy.mockRejectedValueOnce(new Error('databases blocked'));
+        const rejectingDbListCache = createIdbDecompressedDictionaryCache('fluentread-kuromoji-dat-current');
+        await rejectingDbListCache.put('k', sample);
+        rejectingDbListCache.close?.();
+        expect(closeMock).toHaveBeenCalledTimes(3);
     });
 });

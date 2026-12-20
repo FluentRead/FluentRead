@@ -387,8 +387,11 @@ describe('video AI offscreen queue', () => {
 
     it.each([undefined, 'GPU inference failed'])('retries explicit GPU fallback messages on a fresh worker (%s)', async (error) => {
         installWorker();
+        const sliceSpy = vi.spyOn(Float32Array.prototype, 'slice');
         const pending = transcribeLocalVideoAudio({streamId: 'gpu-message', audioPcm16Base64: audio, model: 'tiny'});
         await tick();
+        expect(sliceSpy).not.toHaveBeenCalled();
+        sliceSpy.mockRestore();
         const first = FakeWorker.instances[0];
         const firstMessage = (first as any).lastMessage;
         const originalAudio = Array.from(firstMessage.audio);
@@ -1036,6 +1039,26 @@ describe('模型预热的有界首音频租期', () => {
         for (const bad of ['éAAAAAAA', '!AAAAAAA', 'éA==', '!A==', 'AAé=', 'AA!=', 'AA==', 'A']) {
             await expect(transcribeLocalVideoAudio({streamId: 'pcm-direct', audioPcm16Base64: bad, model: 'tiny'})).rejects.toThrow();
         }
+        disposeLocalVideoTranscriber();
+    });
+
+    it('lazily converts audioPcm16 on GPU fallback without slicing on healthy auto windows', async () => {
+        installWorker();
+        const sliceSpy = vi.spyOn(Float32Array.prototype, 'slice');
+        const pcm16 = Int16Array.from([16384, -16384, 8192, -8192]);
+        const pending = transcribeLocalVideoAudio({streamId: 'pcm16-retry', audioPcm16: pcm16, model: 'tiny'});
+        await drain();
+        expect(sliceSpy).not.toHaveBeenCalled();
+        sliceSpy.mockRestore();
+        const first = FakeWorker.instances[0]!;
+        const initial = Array.from(first.messages[0].audio as Float32Array);
+        first.reply({requestId: first.messages[0].requestId, success: false, retryWithCpu: true, error: 'gpu fail'});
+        await drain();
+        const retry = FakeWorker.instances[1]!;
+        expect(retry.messages[0].device).toBe('wasm');
+        expect(Array.from(retry.messages[0].audio as Float32Array)).toEqual(initial);
+        retry.reply({requestId: retry.messages[0].requestId, success: true, text: 'retried-pcm16', segments: [], model: 'tiny'});
+        await expect(pending).resolves.toMatchObject({text: 'retried-pcm16'});
         disposeLocalVideoTranscriber();
     });
 });

@@ -84,6 +84,7 @@ const FORBIDDEN_PARAM_NAMES = new Set([
 
 const UNDEFINED_ENVELOPE = '{"defined":false}';
 const DEFINED_ENVELOPE_PREFIX = '{"defined":true,"value":';
+const SANDBOX_UTF8_ENCODER = new TextEncoder();
 
 const SANDBOX_BOOTSTRAP_CODE = `(function(){
 "use strict";
@@ -131,7 +132,8 @@ function serializeSandboxArgs(args: readonly unknown[], maxInputBytes: number): 
     } catch {
         throw new SandboxError('INVALID_INPUT', 'Sandbox arguments must be JSON-serializable');
     }
-    if (new TextEncoder().encode(serialized).byteLength > maxInputBytes) {
+    if (serialized.length > maxInputBytes
+        || (serialized.length * 3 > maxInputBytes && SANDBOX_UTF8_ENCODER.encode(serialized).byteLength > maxInputBytes)) {
         throw new SandboxError('INPUT_TOO_LARGE', 'Sandbox input exceeds byte limit');
     }
     return serialized;

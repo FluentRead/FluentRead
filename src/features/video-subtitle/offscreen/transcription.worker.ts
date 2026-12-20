@@ -4,7 +4,7 @@
  * 主要内容：配置 WASM/WebGPU 和分模块精度、串行复用模型，每窗整体只安排一次 CPU 间歇（WebGPU 跳过人工休眠），每窗检测语言并共享特征与编码，跳过数字静音、恢复裁剪偏移，在退化重试时复用已检出语种及同窗特征/编码张量避免重复语言检测与编码计算，仅对真实 WebGPU 或多线程 WASM 初始化/推理故障标记 CPU 回退。生成计时器协作停止解码；独立 Offscreen owner 的墙钟超时负责终止 Worker，同线程计时器不保证原生算子中的实时中断。
  * 模块边界：只运行模型与 Worker 消息循环，入站先经唯一 Worker 协议校验；不访问页面 DOM、后台消息或共享 Offscreen 业务状态。
  */
-import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {forceSingleThreadInference, localCooperativePacerOptions, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import { env, InterruptableStoppingCriteria, pipeline, Tensor } from '@huggingface/transformers';
 import {
@@ -82,6 +82,8 @@ let webGpuProbePromise: Promise<{available: boolean; info: string}> | null = nul
 let webGpuProbeInfo = '';
 let webGpuDisabled = false;
 let workerTaskQueue: Promise<void> = Promise.resolve();
+const autoLanguageLock = createWhisperAutoLanguageLock();
+let activeLanguageSessionKey = '';
 
 const MAX_WHISPER_AUDIO_SECONDS = 30;
 const ENABLE_VIDEO_WHISPER_WEBGPU = true;
@@ -158,7 +160,7 @@ function initializeOnnxPipeline<T>(createPipeline: () => Promise<T>, skipRest = 
     () => wasm && wasmUrl.split(/[?#]/, 1)[0]!.endsWith('.gz')
       ? withCompressedWasmBinary(wasm, wasmUrl, createPipeline)
       : createPipeline(),
-    skipRest ? {skipRest: true} : undefined,
+    skipRest ? {skipRest: true} : localCooperativePacerOptions(false),
   );
 }
 
@@ -259,6 +261,8 @@ async function getLocalTranscriber(model: unknown): Promise<LocalTranscriber> {
   if (transcriberPromise && transcriberModelId === modelId) return transcriberPromise;
 
   if (transcriberPromise && transcriberModelId !== modelId) {
+    autoLanguageLock.reset();
+    activeLanguageSessionKey = '';
     const previousPromise = transcriberPromise;
     transcriberPromise = null;
     transcriberModelId = '';
@@ -450,7 +454,18 @@ async function transcribeAudioOnce(
 ): Promise<WorkerTranscriptionResult> {
   const transcriber = await getLocalTranscriber(model);
   const inferenceStartedAt = performance.now();
-  const explicitSourceLanguage = forcedLanguageDetection?.language || normalizeWhisperSourceLanguage(request.sourceLanguage);
+  const sessionKey = request.languageSessionKey;
+  if (sessionKey && activeLanguageSessionKey && sessionKey !== activeLanguageSessionKey) {
+    autoLanguageLock.reset(activeLanguageSessionKey);
+  }
+  if (sessionKey) activeLanguageSessionKey = sessionKey;
+  const normalizedExplicitLanguage = normalizeWhisperSourceLanguage(request.sourceLanguage);
+  const lockedLanguage = !normalizedExplicitLanguage && !forcedLanguageDetection
+    ? autoLanguageLock.resolve(sessionKey)
+    : null;
+  const explicitSourceLanguage = forcedLanguageDetection?.language
+    || normalizedExplicitLanguage
+    || lockedLanguage?.language;
   const inferenceTimeoutMs = getVideoLocalTranscriptionInferenceTimeoutMs(model);
   const owned: ReusedWhisperWindow = {encoder: null, processed: null};
   try {
@@ -501,7 +516,7 @@ async function transcribeAudioOnce(
       } finally {
         self.clearTimeout(timeout);
       }
-    }, {skipRest: transcriberBackend === 'webgpu'});
+    }, localCooperativePacerOptions(transcriberBackend === 'webgpu'));
     if (interrupted) {
       const error = new Error(`本地视频 AI 推理超过 ${inferenceTimeoutMs / 1000} 秒`);
       throw transcriberBackend === 'webgpu' ? new WebGpuFallbackError(error) : error;
@@ -510,6 +525,7 @@ async function transcribeAudioOnce(
     if (isDegenerateVideoTranscript(output?.text) || (Array.isArray(output?.chunks)
       && output.chunks.some(chunk => isDegenerateVideoTranscript(chunk?.text)))) {
       if (!retryDegenerate) {
+        autoLanguageLock.reset(sessionKey);
         // 退化重试直接沿用已检出语种与同窗特征/编码张量，不再重复语言检测、STFT 或编码计算。
         const reusable = owned.encoder || owned.processed ? owned : undefined;
         const retried = await transcribeAudioOnce(
@@ -524,7 +540,12 @@ async function transcribeAudioOnce(
         retried.inferenceMs = performance.now() - inferenceStartedAt;
         return retried;
       }
+      autoLanguageLock.reset(sessionKey);
       throw new Error('AI 字幕识别出现异常重复，请确认有人声并重新识别，或尝试其他模型');
+    }
+
+    if (languageDetection) {
+      autoLanguageLock.observe(sessionKey, languageDetection.language, languageDetection.confidence);
     }
 
     const audioDurationMs = boundedAudio.length / 16;
@@ -534,7 +555,12 @@ async function transcribeAudioOnce(
         .filter((segment) => segment.text && segment.endMs > segment.startMs) as LocalVideoTranscriptionSegment[]
       : [];
     const inferenceMs = performance.now() - inferenceStartedAt;
-    const detectionMeta = languageDetection || forcedLanguageDetection;
+    const detectionMeta = languageDetection || forcedLanguageDetection || (lockedLanguage ? {
+      language: lockedLanguage.language,
+      confidence: lockedLanguage.confidence,
+      detectionMs: 0,
+      encoderReuse: false,
+    } : undefined);
     // dispatcher 串行：成功加载后到响应序列化前不会执行 dispose/模型切换，
     // 创建成功路径必定已设置 backend 和双模块 dtype；静音早返另行处理。
     const result = {
@@ -604,6 +630,8 @@ async function transcribeAudio(request: WorkerRequest): Promise<WorkerTranscript
 }
 
 async function disposeTranscriber(): Promise<void> {
+  autoLanguageLock.reset();
+  activeLanguageSessionKey = '';
   const current = transcriberPromise;
   transcriberPromise = null;
   transcriberModelId = '';

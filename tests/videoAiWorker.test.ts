@@ -575,16 +575,16 @@ describe('视频 AI Worker timestamp parser', () => {
         }
         send(30, 'stream-ko');
         for (let index = 0; index < 10 && scope.postMessage.mock.calls.length < 20; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
-        expect(modelCalls).toHaveLength(20);
+        expect(modelCalls).toHaveLength(19);
         expect(modelCalls[0].decoder_input_ids.data[0]).toBe(0n);
-        expect(transcribeCalls.slice(0, 3).map((call) => call.language)).toEqual(['ko', 'ko', 'en']);
+        expect(transcribeCalls.slice(0, 3).map((call) => call.language)).toEqual(['ko', 'ko', 'ko']);
         expect(transcribeCalls.at(-1)?.language).toBe('en');
-        expect(scope.postMessage.mock.calls[2][0]).toMatchObject({detectedLanguage: 'en', languageConfidence: expect.any(Number), encoderReuse: false});
+        expect(scope.postMessage.mock.calls[2][0]).toMatchObject({detectedLanguage: 'ko', languageConfidence: expect.any(Number), languageDetectionMs: 0, encoderReuse: false});
         expect(detectionTensors.every((tensor) => tensor.disposed)).toBe(true);
         vi.unstubAllGlobals();
     });
 
-    it('短窗与低置信度如实回传，后续每窗继续检测；显式中文跳过检测', async () => {
+    it('短窗与低置信度如实回传，连续两窗高置信后锁定语种；显式中文跳过检测', async () => {
         vi.resetModules();
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
@@ -602,11 +602,11 @@ describe('视频 AI Worker timestamp parser', () => {
             scope.onmessage({data: {requestId, type: 'transcribe', model: 'tiny', sourceLanguage: 'auto', languageSessionKey: 'chinese', audio: new Float32Array(64_000).fill(0.04)}});
             await waitForWorkerMessages(scope, requestId);
         }
-        expect(transcriber.model).toHaveBeenCalledTimes(4);
+        expect(transcriber.model).toHaveBeenCalledTimes(3);
         expect(transcriber.mock.calls.map((call: any[]) => call[1].language)).toEqual(['en', 'zh', 'zh', 'zh']);
         scope.onmessage({data: {requestId: 5, type: 'transcribe', model: 'tiny', sourceLanguage: 'zh-Hans', audio: new Float32Array(64_000).fill(0.04)}});
         await waitForWorkerMessages(scope, 5);
-        expect(transcriber.model).toHaveBeenCalledTimes(4);
+        expect(transcriber.model).toHaveBeenCalledTimes(3);
         expect(transcriber.mock.calls.at(-1)[1]).toMatchObject({language: 'zh', task: 'transcribe', no_repeat_ngram_size: 8});
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, text: '我挟天子以令诸侯。'}));
         expect(scope.postMessage.mock.calls[0][0].languageConfidence).toBeLessThan(.8);
@@ -1224,5 +1224,46 @@ describe('视频 AI Worker timestamp parser', () => {
             wasmMocks.resolveWasmPaths.mockReset();
             vi.unstubAllGlobals();
         }
+    });
+
+    it('退化重复与切换模型都会重置自动语种锁，避免沿用错误锁定语种', async () => {
+        vi.resetModules();
+        const scope = createWorkerScope();
+        vi.stubGlobal('self', scope);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 1});
+        webGpuMocks.probeWebGpu.mockResolvedValue({available: false, info: ''});
+        let callIndex = 0;
+        const makeTranscriber = () => {
+            const fn: any = vi.fn(async () => {
+                callIndex += 1;
+                if (callIndex === 3 || callIndex === 4) return {text: 'Repeated phrase. '.repeat(10), chunks: []};
+                return {text: 'ok', chunks: []};
+            });
+            fn.processor = vi.fn(async () => ({input_features: new workerMocks.Tensor('float32', new Float32Array([0]), [1])}));
+            fn.model = vi.fn(async () => ({logits: new workerMocks.Tensor('float32', new Float32Array([0, 9, 0]), [1, 1, 3])}));
+            fn.model.config = {is_multilingual: true, decoder_start_token_id: 0};
+            fn.model.generation_config = {lang_to_id: {'<|en|>': 1, '<|zh|>': 2}};
+            fn.dispose = vi.fn(async () => undefined);
+            return fn;
+        };
+        const tiny = makeTranscriber();
+        const base = makeTranscriber();
+        workerMocks.pipeline.mockReset().mockResolvedValueOnce(tiny).mockResolvedValueOnce(base);
+        (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
+        const audio = new Float32Array(64_000).fill(0.04);
+        scope.onmessage({data: {requestId: 1, type: 'transcribe', model: 'tiny', sourceLanguage: 'auto', languageSessionKey: 's1', audio}});
+        await waitForWorkerMessages(scope, 1);
+        scope.onmessage({data: {requestId: 2, type: 'transcribe', model: 'tiny', sourceLanguage: 'auto', languageSessionKey: 's1', audio}});
+        await waitForWorkerMessages(scope, 2);
+        // Window 3 uses locked 'en', returns degenerate twice -> resets lock and errors
+        scope.onmessage({data: {requestId: 3, type: 'transcribe', model: 'tiny', sourceLanguage: 'auto', languageSessionKey: 's1', audio}});
+        await waitForWorkerMessages(scope, 3);
+        expect(scope.postMessage.mock.calls[2][0].success).toBe(false);
+        expect(tiny.model).toHaveBeenCalledTimes(3);
+        // Model switch resets lock cleanly
+        scope.onmessage({data: {requestId: 4, type: 'transcribe', model: 'base', sourceLanguage: 'auto', languageSessionKey: 's1', audio}});
+        await waitForWorkerMessages(scope, 4);
+        expect(base.model).toHaveBeenCalledTimes(1);
+        vi.unstubAllGlobals();
     });
 });

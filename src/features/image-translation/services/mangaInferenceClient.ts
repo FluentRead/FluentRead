@@ -44,7 +44,7 @@ export interface MangaMirrorSyncState {
 }
 
 export type MangaInferenceProgress = (stage: 'preparing' | 'initializing' | 'recognizing', percent?: number) => void;
-export type MangaInferenceRequest = {type: 'prepare-ocr' | 'recognize' | 'prepare-inpaint' | 'inpaint' | 'apply-patch' | 'dispose-ocr' | 'dispose-inpaint' | 'prepare-seg' | 'segment' | 'dispose-seg' | 'cancel' | 'sync-mirror'; image?: string; bitmap?: ImageBitmap; patch?: MangaPatch; applyPatch?: MangaApplyPatchPayload; profile?: 'manga' | 'image'; imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true; source?:ImageTextSegmentationSource; mirrorState?: MangaMirrorSyncState};
+export type MangaInferenceRequest = {type: 'prepare-ocr' | 'recognize' | 'prepare-inpaint' | 'inpaint' | 'apply-patch' | 'dispose-ocr' | 'dispose-inpaint' | 'prepare-seg' | 'segment' | 'dispose-seg' | 'cancel' | 'sync-mirror'; image?: string; bitmap?: ImageBitmap; patch?: MangaPatch; applyPatch?: MangaApplyPatchPayload; profile?: 'manga' | 'image'; imageDetectionEvidence?:true;mangaParagraphGapEvidence?:true; source?:ImageTextSegmentationSource; mirrorState?: MangaMirrorSyncState; transferInputs?: boolean};
 export type MangaInferenceMessage = MangaInferenceRequest & {requestId: number; cpu: boolean};
 export interface MangaInferenceResponse {requestId: number; stage?: Parameters<MangaInferenceProgress>[0]; percent?: number; executionProviders?: Array<'webgpu' | 'wasm'>; download?: MangaDownloadState | null; success?: boolean; aborted?: boolean; result?: MangaOcrPage | Float32Array | Uint8Array | Uint8ClampedArray | boolean; error?: string; errorKind?:'protocol'|'execution'|'asset'}
 export interface MangaInferenceDiagnostics {
@@ -215,28 +215,33 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             current.onerror = event => { if (worker === current) finish(new Error(event.message || '漫画推理 Worker 已停止'), true); };
             signal?.addEventListener('abort', abort, {once: true});
             watch(message.type.startsWith('dispose') ? 10_000 : cpu || message.type.startsWith('prepare') ? 120_000 : 60_000);
-            // RGBA 原图与未按次物化的 GPU 请求必须保留克隆快照；按次物化的独占输入（识别位图、修补图像张量）、已锁定 CPU 的一次性 inpaint patch.image 或纯计算 apply-patch 缓冲可零拷贝转移。
+            // RGBA 原图与未按次物化的 GPU 请求必须保留克隆快照；仅当调用方通过 materialize 或 transferInputs 显式移交所有权、或已锁定 CPU 一次性 inpaint patch.image、或纯计算 apply-patch 缓冲时零拷贝转移。
+            const isTransferableFullBuffer = (view: ArrayBufferView): view is ArrayBufferView & {buffer: ArrayBuffer} =>
+                view.byteOffset === 0 && view.buffer instanceof ArrayBuffer && view.byteLength === view.buffer.byteLength;
+            const callerOwns = owned || message.transferInputs === true;
             const transferList: Transferable[] = [];
             if (owned && message.bitmap) transferList.push(message.bitmap);
-            if ((owned || cpu)
+            if (callerOwns && message.type === 'segment' && message.source?.pixels instanceof Uint8ClampedArray && isTransferableFullBuffer(message.source.pixels)) {
+                transferList.push(message.source.pixels.buffer);
+            }
+            if ((callerOwns || cpu)
                 && message.type === 'inpaint'
                 && message.patch?.image instanceof Float32Array
-                && message.patch.image.byteOffset === 0
-                && message.patch.image.buffer instanceof ArrayBuffer
-                && message.patch.image.byteLength === message.patch.image.buffer.byteLength) {
+                && isTransferableFullBuffer(message.patch.image)) {
                 transferList.push(message.patch.image.buffer);
             } else if (message.type === 'apply-patch' && message.applyPatch) {
                 const {pixels, output} = message.applyPatch;
                 for (const view of [pixels, output]) {
-                    if (view.byteOffset === 0 && view.buffer instanceof ArrayBuffer && view.byteLength === view.buffer.byteLength) {
+                    if (isTransferableFullBuffer(view)) {
                         transferList.push(view.buffer);
                     }
                 }
             }
             const needsMirror = message.type === 'prepare-ocr' || message.type === 'recognize'
                 || message.type === 'prepare-inpaint' || message.type === 'inpaint';
+            const {transferInputs: _transferInputs, ...wireMessage} = message;
             const payload: MangaInferenceMessage = {
-                ...message,
+                ...wireMessage,
                 ...(needsMirror && !message.mirrorState ? {mirrorState: snapshotMirrorState()} : {}),
                 requestId,
                 cpu,
@@ -323,11 +328,12 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
                 return ready;
             }finally{if(owner===generation)keepSegWarm();}
         },
-        async segmentText(inputFactory:()=>ImageTextSegmentationSource,signal?:AbortSignal,progress?:MangaInferenceProgress):Promise<Uint8Array>{
+        async segmentText(inputFactory:()=>ImageTextSegmentationSource,signal?:AbortSignal,progress?:MangaInferenceProgress,options?:{transferPixels?:boolean}):Promise<Uint8Array>{
             clearSegIdle();
             if(!ports.has('seg'))throw new MangaSegmentationProtocolError('图片分割尚未准备');
             const owner=generation;
-            try{return await admitted(owner,()=>request<Uint8Array>({type:'segment'},signal,progress,inputFactory));}
+            const requestMessage: MangaInferenceRequest = options?.transferPixels ? {type:'segment', transferInputs: true} : {type:'segment'};
+            try{return await admitted(owner,()=>request<Uint8Array>(requestMessage,signal,progress,inputFactory));}
             finally{if(owner===generation)keepSegWarm();}
         },
         async release(kind: 'ocr' | 'inpaint'|'seg') { if(kind==='seg')clearSegIdle();ports.delete(kind); if (worker) await request({type: `dispose-${kind}`});if(kind==='seg')ports.delete(kind); if (!ports.size) { terminate(); cpu = false; } },

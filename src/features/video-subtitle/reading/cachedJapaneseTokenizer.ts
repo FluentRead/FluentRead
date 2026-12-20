@@ -9,12 +9,14 @@ import Tokenizer from '@faanau/kuromoji/src/Tokenizer';
 import {JAPANESE_DICTIONARY_VERSION, readJapaneseDictionaryFile} from './japaneseDictionary';
 import type {BuildTokenizer} from './japaneseTypes';
 
-const DECOMPRESSED_CACHE_DB = `fluentread-kuromoji-dat-${JAPANESE_DICTIONARY_VERSION}`;
+const DECOMPRESSED_CACHE_PREFIX = 'fluentread-kuromoji-dat-';
+const DECOMPRESSED_CACHE_DB = `${DECOMPRESSED_CACHE_PREFIX}${JAPANESE_DICTIONARY_VERSION}`;
 const DECOMPRESSED_CACHE_STORE = 'files';
 
 export interface DecompressedDictionaryCache {
     get(key: string): Promise<ArrayBuffer | null>;
     put(key: string, bytes: ArrayBuffer): Promise<void>;
+    close?(): void;
 }
 
 async function decompressDictionary(bytes: ArrayBuffer): Promise<ArrayBuffer> {
@@ -26,16 +28,52 @@ function normalizeDictionaryKey(url: string): string {
     return `${JAPANESE_DICTIONARY_VERSION}:${url.slice(url.lastIndexOf('/') + 1)}`;
 }
 
-/** 创建基于 IndexedDB 的已解压 Kuromoji `.dat` 缓存；不可用或写入受限时静默回退。 */
+function evictStaleDictionaryDatabases(currentDbName: string): void {
+    if (!currentDbName.startsWith(DECOMPRESSED_CACHE_PREFIX) || typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') {
+        return;
+    }
+    void indexedDB.databases().then((databases) => {
+        for (const info of databases) {
+            if (info.name && info.name.startsWith(DECOMPRESSED_CACHE_PREFIX) && info.name !== currentDbName) {
+                indexedDB.deleteDatabase(info.name);
+            }
+        }
+    }).catch(() => undefined);
+}
+
+/** 创建基于 IndexedDB 的已解压 Kuromoji `.dat` 缓存；不可用或写入受限时静默回退，关闭后释放连接并清理旧版本库。 */
 export function createIdbDecompressedDictionaryCache(dbName: string = DECOMPRESSED_CACHE_DB): DecompressedDictionaryCache {
     let dbPromise: Promise<IDBDatabase | null> | null = null;
+    let openDbInstance: IDBDatabase | null = null;
+    let pendingOps = 0;
+    let closeRequested = false;
+    let evicted = false;
+
+    const closeNow = (): void => {
+        const db = openDbInstance;
+        openDbInstance = null;
+        dbPromise = null;
+        closeRequested = false;
+        db?.close?.();
+    };
+
+    const finishOp = (): void => {
+        pendingOps -= 1;
+        if (closeRequested && pendingOps === 0) closeNow();
+    };
+
     const openDb = (): Promise<IDBDatabase | null> => {
         if (dbPromise) return dbPromise;
         if (typeof indexedDB === 'undefined') {
             dbPromise = Promise.resolve(null);
             return dbPromise;
         }
-        dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+        if (!evicted) {
+            evicted = true;
+            evictStaleDictionaryDatabases(dbName);
+        }
+        let failedSync = false;
+        const opening = new Promise<IDBDatabase | null>((resolve) => {
             try {
                 const request = indexedDB.open(dbName, 1);
                 request.onupgradeneeded = () => {
@@ -44,41 +82,70 @@ export function createIdbDecompressedDictionaryCache(dbName: string = DECOMPRESS
                         db.createObjectStore(DECOMPRESSED_CACHE_STORE);
                     }
                 };
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => resolve(null);
+                request.onsuccess = () => {
+                    const db = request.result;
+                    openDbInstance = db;
+                    db.onversionchange = () => {
+                        if (openDbInstance === db) closeNow();
+                    };
+                    resolve(db);
+                };
+                request.onerror = () => {
+                    dbPromise = null;
+                    resolve(null);
+                };
             } catch {
+                failedSync = true;
                 resolve(null);
             }
         });
-        return dbPromise;
+        dbPromise = failedSync ? null : opening;
+        return opening;
     };
 
     return {
         async get(key: string): Promise<ArrayBuffer | null> {
-            const db = await openDb();
-            if (!db) return null;
-            return new Promise<ArrayBuffer | null>((resolve) => {
-                try {
-                    const req = db.transaction(DECOMPRESSED_CACHE_STORE, 'readonly').objectStore(DECOMPRESSED_CACHE_STORE).get(key);
-                    req.onsuccess = () => resolve(req.result instanceof ArrayBuffer ? req.result : null);
-                    req.onerror = () => resolve(null);
-                } catch {
-                    resolve(null);
-                }
-            });
+            pendingOps += 1;
+            try {
+                const db = await openDb();
+                if (!db) return null;
+                return await new Promise<ArrayBuffer | null>((resolve) => {
+                    try {
+                        const req = db.transaction(DECOMPRESSED_CACHE_STORE, 'readonly').objectStore(DECOMPRESSED_CACHE_STORE).get(key);
+                        req.onsuccess = () => resolve(req.result instanceof ArrayBuffer ? req.result : null);
+                        req.onerror = () => resolve(null);
+                    } catch {
+                        resolve(null);
+                    }
+                });
+            } finally {
+                finishOp();
+            }
         },
         async put(key: string, bytes: ArrayBuffer): Promise<void> {
-            const db = await openDb();
-            if (!db) return;
-            await new Promise<void>((resolve) => {
-                try {
-                    const req = db.transaction(DECOMPRESSED_CACHE_STORE, 'readwrite').objectStore(DECOMPRESSED_CACHE_STORE).put(bytes, key);
-                    req.onsuccess = () => resolve();
-                    req.onerror = () => resolve();
-                } catch {
-                    resolve();
-                }
-            });
+            pendingOps += 1;
+            try {
+                const db = await openDb();
+                if (!db) return;
+                await new Promise<void>((resolve) => {
+                    try {
+                        const req = db.transaction(DECOMPRESSED_CACHE_STORE, 'readwrite').objectStore(DECOMPRESSED_CACHE_STORE).put(bytes, key);
+                        req.onsuccess = () => resolve();
+                        req.onerror = () => resolve();
+                    } catch {
+                        resolve();
+                    }
+                });
+            } finally {
+                finishOp();
+            }
+        },
+        close(): void {
+            if (pendingOps > 0) {
+                closeRequested = true;
+                return;
+            }
+            closeNow();
         },
     };
 }
@@ -103,6 +170,7 @@ export function createCachedJapaneseBuilder(
             void loadEntry(url).then(bytes => done(null, bytes), error => done(error));
         };
         loader.load((error, dictionary) => {
+            decompressedCache.close?.();
             if (error) {callback(error); return;}
             try {callback(null, new Tokenizer(dictionary));}
             catch (failure) {callback(failure instanceof Error ? failure : new Error('Japanese tokenizer failed to initialize'));}

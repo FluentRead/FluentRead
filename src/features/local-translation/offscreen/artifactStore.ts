@@ -165,8 +165,12 @@ export async function invalidateTranslationArtifactReceipt(file: TranslationArti
 export async function removeTranslationArtifact(file: TranslationArtifact): Promise<void> {
     const cache = await openLocalModelCache();
     await cache.delete(receiptKey(file));
-    for (let index = 0; index < Math.ceil(file.size / MODEL_CHUNK_SIZE); index++) {
-        await cache.delete(chunkKey(file, index));
+    const chunkCount = Math.ceil(file.size / MODEL_CHUNK_SIZE);
+    for (let start = 0; start < chunkCount; start += CACHE_BATCH_CONCURRENCY) {
+        const end = Math.min(start + CACHE_BATCH_CONCURRENCY, chunkCount);
+        await Promise.all(
+            Array.from({length: end - start}, (_, offset) => cache.delete(chunkKey(file, start + offset))),
+        );
     }
 }
 

@@ -1865,4 +1865,124 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
         expect(p3PagesText.slice(1).join(' ')).toContain('底部节点');
         expect(p3PagesText.slice(1).join(' ')).not.toContain('顶部节点');
     });
+
+    it('offloads prepareStrippedPageAsync and prepareCroppedRegionAsync to workerPool while keeping Form XObject resolveForm fallback on main thread', async () => {
+        const src = await PDFDocument.create();
+        const helv = await src.embedFont(StandardFonts.Helvetica);
+
+        // Page 1: plain text (no XObject) -> offloaded to workerPool.runStrip
+        const p1 = src.addPage([400, 600]);
+        p1.drawText('WorkerStripMe', {x: 40, y: 520, size: 12, font: helv});
+
+        // Page 2: Form XObject referenced by Do -> stays on main thread (resolveForm fallback)
+        const p2 = src.addPage([400, 600]);
+        const formRef = src.context.register(src.context.flateStream('BT /F1 12 Tf 40 520 Td (InsideForm) Tj ET', {
+            Type: 'XObject', Subtype: 'Form', FormType: 1, BBox: [0, 0, 400, 600],
+            Resources: {Font: {F1: helv.ref}},
+        }));
+        const p2Res = src.context.obj({XObject: {Fm1: formRef}});
+        p2.node.set(PDFName.of('Resources'), p2Res);
+        p2.node.set(PDFName.of('Contents'), src.context.register(src.context.flateStream('/Fm1 Do', {})));
+
+        // Page 3: non-Form Image XObject referenced by Do + invalid operand Do -> still safely offloaded
+        const p3 = src.addPage([400, 600]);
+        const img = await src.embedPng(onePixelPng);
+        const p3Res = src.context.obj({Font: {F1: helv.ref}, XObject: {Im1: img.ref}});
+        p3.node.set(PDFName.of('Resources'), p3Res);
+        p3.node.set(PDFName.of('Contents'), src.context.register(
+            src.context.flateStream('BT /F1 12 Tf 40 520 Td (KeepOrStrip) Tj ET /Im1 Do (bad) Do', {}),
+        ));
+
+        // Page 4: corrupted/unparseable content stream (unmatched FlateDecode)
+        const p4 = src.addPage([400, 600]);
+        p4.node.set(PDFName.of('Contents'), src.context.register(
+            PDFRawStream.of(src.context.obj({Filter: 'FlateDecode'}), new Uint8Array([0xff, 0xff])),
+        ));
+
+        // Page 5: explicit Resources dict with no XObject entry
+        const p5 = src.addPage([400, 600]);
+        p5.node.set(PDFName.of('Resources'), src.context.obj({Font: {F1: helv.ref}}));
+        p5.node.set(PDFName.of('Contents'), src.context.register(
+            src.context.flateStream('BT /F1 12 Tf 40 520 Td (NoXObj) Tj ET', {}),
+        ));
+
+        const loaded = await PDFDocument.load(await src.save());
+        const out = await PDFDocument.create();
+        const runStripSpy = vi.fn(async (input: Parameters<import('@/src/features/document-translation/services/pdfLayoutWorkerPool').PdfComputeWorkerPool['runStrip']>[0]) => {
+            expect(input.transferBytes).toBe(true);
+            const {stripPdfContentText} = await import('@/src/features/document-translation/core/pdfContentStrip');
+            return stripPdfContentText(input.bytes, input.options);
+        });
+        const mockPool: import('@/src/features/document-translation/services/pdfLayoutWorkerPool').PdfComputeWorkerPool = {
+            size: 1,
+            runLayout: vi.fn(),
+            runStrip: runStripSpy,
+            dispose: vi.fn(),
+        };
+
+        const embedder = createPdfSourceEmbedder(loaded, out, {workerPool: mockPool});
+
+        // Page 1 offloads strip & crop; cached decoded.bytes remains intact across multiple calls
+        const stripped1 = await embedder.prepareStrippedPageAsync(1, {}, [{x: 35, y: 65, width: 120, height: 22, blockIndex: 0}], []);
+        expect(stripped1?.ok).toBe(true);
+        expect(stripped1?.result?.strippedCount).toBeGreaterThan(0);
+        expect(runStripSpy).toHaveBeenCalledTimes(1);
+
+        const cropped1 = await embedder.prepareCroppedRegionAsync(1, {}, {x: 35, y: 65, width: 120, height: 22});
+        expect(cropped1.ok).toBe(true);
+        expect(runStripSpy).toHaveBeenCalledTimes(2);
+
+        // Zero-size crop returns ok:false without invoking workerPool
+        expect((await embedder.prepareCroppedRegionAsync(1, {}, {x: 35, y: 65, width: 0, height: 22})).ok).toBe(false);
+        expect(runStripSpy).toHaveBeenCalledTimes(2);
+
+        // Page 2 has Form XObject Do -> bypasses workerPool and strips via main-thread resolveForm
+        const stripped2 = await embedder.prepareStrippedPageAsync(2, {}, [{x: 35, y: 65, width: 120, height: 22, blockIndex: 0}], []);
+        expect(stripped2?.ok).toBe(true);
+        expect(runStripSpy).toHaveBeenCalledTimes(2);
+
+        // Page 3 has Image Do + non-name Do -> offloads to workerPool
+        const stripped3 = await embedder.prepareStrippedPageAsync(3, {}, [{x: 35, y: 65, width: 120, height: 22, blockIndex: 0}], []);
+        expect(stripped3?.ok).toBe(true);
+        expect(runStripSpy).toHaveBeenCalledTimes(3);
+
+        // Page 5 has no XObject dict -> offloads to workerPool
+        const stripped5 = await embedder.prepareStrippedPageAsync(5, {}, [{x: 35, y: 65, width: 120, height: 22, blockIndex: 0}], []);
+        expect(stripped5?.ok).toBe(true);
+        expect(runStripSpy).toHaveBeenCalledTimes(4);
+
+        // Missing page & unparseable stream return undefined / ok:false
+        expect(await embedder.prepareStrippedPageAsync(99, {}, [], [])).toBeUndefined();
+        expect((await embedder.prepareStrippedPageAsync(4, {}, [], []))?.ok).toBe(false);
+        expect((await embedder.prepareCroppedRegionAsync(99, {}, {x: 0, y: 0, width: 10, height: 10})).ok).toBe(false);
+        expect((await embedder.prepareCroppedRegionAsync(4, {}, {x: 0, y: 0, width: 10, height: 10})).ok).toBe(false);
+
+        // Worker error (non-abort) falls back transparently to main-thread stripPdfContentText
+        runStripSpy.mockRejectedValueOnce(new Error('worker crashed'));
+        const fallbackRes = await embedder.prepareStrippedPageAsync(1, {}, [{x: 35, y: 65, width: 120, height: 22, blockIndex: 0}], []);
+        expect(fallbackRes?.ok).toBe(true);
+
+        // Worker returning ok:false propagates ok:false without fallback retry
+        runStripSpy.mockResolvedValueOnce({
+            ok: false, bytes: new Uint8Array(0), strippedCount: 0,
+            strippedBlockIndexes: new Set(), blockColors: new Map(), modifiedForms: new Map(),
+        });
+        expect((await embedder.prepareStrippedPageAsync(1, {}, [], []))?.ok).toBe(false);
+        runStripSpy.mockResolvedValueOnce({
+            ok: false, bytes: new Uint8Array(0), strippedCount: 0,
+            strippedBlockIndexes: new Set(), blockColors: new Map(), modifiedForms: new Map(),
+        });
+        expect((await embedder.prepareCroppedRegionAsync(1, {}, {x: 0, y: 0, width: 10, height: 10})).ok).toBe(false);
+
+        // Abort before start & abort while worker is pending rethrow AbortError
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await expect(embedder.prepareStrippedPageAsync(1, {}, [], [], preAborted.signal)).rejects.toThrow(/取消/u);
+        const midAbort = new AbortController();
+        runStripSpy.mockImplementationOnce(async () => {
+            midAbort.abort();
+            throw new DOMException('cancelled', 'AbortError');
+        });
+        await expect(embedder.prepareCroppedRegionAsync(1, {}, {x: 0, y: 0, width: 10, height: 10}, midAbort.signal)).rejects.toThrow();
+    });
 });

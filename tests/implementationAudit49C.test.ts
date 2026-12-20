@@ -505,7 +505,7 @@ function videoHandlerFixture(initial: string[] = []) {
     const events: unknown[] = [];
     const stateReplies: Array<() => Promise<unknown>> = [];
     const cacheUrls = new Set(['tiny', 'base', 'small'].flatMap(model => (model === 'small' ? VIDEO_AI_SMALL_MODEL_FILES : VIDEO_AI_Q4_MODEL_FILES).map(file => getVideoAiModelFileUrl(model, file))));
-    vi.stubGlobal('caches', {has: async () => true, open: async () => ({keys: async () => [...cacheUrls].map(url => new Request(url))})});
+    vi.stubGlobal('caches', {has: async () => true, open: async () => ({match: async (url: string) => cacheUrls.has(url) ? {body: {cancel: async () => undefined}} : undefined})});
     const storage = {
         get: vi.fn(async (_key: string) => structuredClone(values)),
         set: vi.fn(async (next: Record<string, unknown>) => {

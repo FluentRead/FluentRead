@@ -5,7 +5,7 @@
  * 主要内容：只读取已校验的离线模型；混元按 Worker 生命周期记忆硬件 WebGPU 探测、跳过软件适配器并启用提示词前缀 KV 缓存、流式重复早停、WebGPU 路径跳过人工休眠与批处理调优，按模型 ID 跟踪会话切换；OPUS 保持 CPU 内存池优化并按设备内存做双语 LRU(2) 缓存与长度分组批处理；按输入规模计算动态输出 token 上限、复用同请求内重复分块、支持带外协作取消、仅在多分块/多批间让出事件循环，复用有界线程与计算间歇，失败重建单线程 Worker，分句推理和重复保护约束资源与输出。
  * 模块边界：入站先经 feature 公共协议校验，不下载模型、不读取页面配置；空闲释放、请求取消宽限和最终超时由外层 Worker 生命周期控制。
  */
-import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {forceSingleThreadInference, localCooperativePacerOptions, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {env, InterruptableStoppingCriteria, pipeline} from '@huggingface/transformers';
 import {Wllama} from '@wllama/wllama/esm/index.js';
 import {
@@ -222,7 +222,7 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
     const wasmUrl = resolveOnnxWasmAssetPaths(extensionUrl).wasm;
     const instance = await paceLocalInitialization(() => wasm && wasmUrl.split(/[?#]/, 1)[0]!.endsWith('.gz')
         ? withCompressedWasmBinary(wasm, wasmUrl, create)
-        : create());
+        : create(), localCooperativePacerOptions(false));
     translators.set(repository, instance);
     backend = 'wasm';
     return instance;
@@ -250,7 +250,7 @@ async function getHunyuan(model: string): Promise<Wllama> {
         n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: 1, n_parallel: 1,
         n_gpu_layers: gpu ? 99 : 0, warmup: false, jinja: true,
         cache_idle_slots: false, ctx_shift: false,
-    }), gpu ? {skipRest: true} : undefined);
+    }), localCooperativePacerOptions(gpu));
     try {
         await load(supportsGpu);
         // 能力探测和请求 GPU 层数不证明实际卸载；无执行证据时保持未知。
@@ -333,7 +333,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                                 chunkAbort.abort();
                             }
                         },
-                    }), hunyuanGpu ? {skipRest: true} : undefined);
+                    }), localCooperativePacerOptions(hunyuanGpu));
                 } catch (error) {
                     if (repetitionAborted) throw new Error('LOCAL_TRANSLATION_REPETITION');
                     if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
@@ -386,6 +386,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                 do_sample: false, num_beams: 1,
                 no_repeat_ngram_size: 4, repetition_penalty: 1.1, stopping_criteria: stop,
             };
+            const opusPaceOptions = localCooperativePacerOptions(false);
             const groups = groupOpusChunksByLength(uniqueFirstChunks);
             for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
                 if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
@@ -396,7 +397,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                     const output = await paceLocalInference(() => (engine as Translator)(singleText, {
                         ...baseOpusOptions,
                         max_new_tokens: computeLocalTranslationMaxTokens(singleText, 'opus'),
-                    }));
+                    }), opusPaceOptions);
                     const first = Array.isArray(output) ? output[0] : output;
                     applyOpusTranslation(group.indices[0]!, (first as {translation_text?: string})?.translation_text || '');
                 } else {
@@ -404,7 +405,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                     const batchOutput = await paceLocalInference(() => (engine as Translator)(group.texts, {
                         ...baseOpusOptions,
                         max_new_tokens: batchMaxTokens,
-                    }));
+                    }), opusPaceOptions);
                     if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
                     if (timedOut || stop.interrupted) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
                     if (Array.isArray(batchOutput) && batchOutput.length === group.texts.length) {
@@ -418,7 +419,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                             const single = await paceLocalInference(() => (engine as Translator)(singleText, {
                                 ...baseOpusOptions,
                                 max_new_tokens: computeLocalTranslationMaxTokens(singleText, 'opus'),
-                            }));
+                            }), opusPaceOptions);
                             const first = Array.isArray(single) ? single[0] : single;
                             applyOpusTranslation(group.indices[offset]!, (first as {translation_text?: string})?.translation_text || '');
                         }

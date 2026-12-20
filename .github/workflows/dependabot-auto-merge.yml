@@ -1,56 +1,279 @@
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_run:
+    workflows:
+      - "Extension quality"
+      - "Release packages"
+      - "Build and deploy documentation"
+    types: [completed]
 
 permissions:
   contents: read
 
 concurrency:
-  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: dependabot-auto-merge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
 
 jobs:
   auto-merge:
-    if: github.actor == 'dependabot[bot]'
-    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
+      checks: read
     steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@v2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Enable auto-merge for safe patch or dev minor updates
+      - name: Evaluate Dependabot PR and merge if strictly eligible
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
-          DEPENDENCY_TYPE: ${{ steps.metadata.outputs.dependency-type }}
-          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
-          PACKAGE_ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ACTOR: ${{ github.event.workflow_run.actor.login }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
-          echo "Evaluating Dependabot PR: ecosystem=${PACKAGE_ECOSYSTEM}, update_type=${UPDATE_TYPE}, dependency_type=${DEPENDENCY_TYPE}"
-          case "$DEPENDENCY_NAMES" in
-            *onnxruntime-web*|*pdfjs-dist*|*@huggingface/transformers*|*@wllama/wllama*|*quickjs-emscripten*|*ppu-paddle-ocr*|*@uzen/kokoro-js*)
-              echo "Skipping auto-merge for pinned runtime/WASM dependency: ${DEPENDENCY_NAMES}" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-              ;;
-          esac
-          eligible="false"
-          if [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
-            eligible="true"
-          elif [ "$UPDATE_TYPE" = "version-update:semver-minor" ] && [ "$DEPENDENCY_TYPE" = "direct:development" ]; then
-            eligible="true"
-          fi
-          if [ "$eligible" != "true" ]; then
-            echo "Not eligible for auto-merge (${UPDATE_TYPE} / ${DEPENDENCY_TYPE}); manual review required." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          gh pr review --approve "$PR_URL" --body "Auto-approved eligible Dependabot update (${UPDATE_TYPE}, ${DEPENDENCY_TYPE}); auto-merge will wait for all required CI checks."
-          gh pr merge --auto --squash "$PR_URL"
-          echo "Enabled auto-merge (squash, waiting for required CI checks) for ${PR_URL}." >> "$GITHUB_STEP_SUMMARY"
+          node <<'EOF'
+          'use strict';
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          const EXCLUDED_EXACT = new Set([
+            'onnxruntime-web',
+            'pdfjs-dist',
+            '@wllama/wllama',
+            'ppu-paddle-ocr',
+            '@uzen/kokoro-js',
+            'wxt',
+            'vite',
+            'vite-userscript',
+            'vitepress',
+            'vue',
+            'vue-tsc',
+            'typescript',
+            'element-plus',
+            'vitest',
+          ]);
+
+          const EXCLUDED_PREFIXES = [
+            '@huggingface/transformers',
+            'quickjs-emscripten',
+            '@jitl/quickjs-',
+            '@wxt-dev/',
+            '@vitejs/',
+            '@element-plus/',
+            '@vitest/',
+          ];
+
+          const ALLOWED_FILES = new Set(['package.json', 'pnpm-lock.yaml']);
+          const ALLOWED_CHECK_CONCLUSIONS = new Set(['success', 'skipped', 'neutral']);
+          const SELF_CHECK_NAMES = new Set(['auto-merge', 'Dependabot auto-merge']);
+          const DEP_SECTIONS = ['dependencies', 'devDependencies'];
+
+          function isExcludedPackage(name) {
+            return EXCLUDED_EXACT.has(name) || EXCLUDED_PREFIXES.some((prefix) => name.startsWith(prefix));
+          }
+
+          function stableWithoutDeps(pkg) {
+            const copy = {};
+            for (const key of Object.keys(pkg).sort()) {
+              if (key === 'dependencies' || key === 'devDependencies') continue;
+              copy[key] = pkg[key];
+            }
+            const canonicalize = (value) => {
+              if (Array.isArray(value)) return value.map(canonicalize);
+              if (value && typeof value === 'object') {
+                const out = {};
+                for (const k of Object.keys(value).sort()) out[k] = canonicalize(value[k]);
+                return out;
+              }
+              return value;
+            };
+            return JSON.stringify(canonicalize(copy));
+          }
+
+          function parseVersionSpec(spec) {
+            if (typeof spec !== 'string') return null;
+            const match = /^([~^]?)(\d+)\.(\d+)\.(\d+)$/u.exec(spec);
+            if (!match) return null;
+            return {
+              prefix: match[1],
+              major: Number(match[2]),
+              minor: Number(match[3]),
+              patch: Number(match[4]),
+            };
+          }
+
+          function classifyVersionBump(baseSpec, headSpec) {
+            const base = parseVersionSpec(baseSpec);
+            const head = parseVersionSpec(headSpec);
+            if (!base || !head) return { allowed: false, reason: `non-exact or unsupported range (${baseSpec} -> ${headSpec})` };
+            if (base.prefix !== head.prefix) return { allowed: false, reason: `range prefix changed (${baseSpec} -> ${headSpec})` };
+            if (head.major !== base.major) return { allowed: false, reason: `major change (${baseSpec} -> ${headSpec})` };
+            if (head.minor < base.minor || (head.minor === base.minor && head.patch <= base.patch)) {
+              return { allowed: false, reason: `downgrade or unchanged (${baseSpec} -> ${headSpec})` };
+            }
+            if (head.minor === base.minor && head.patch > base.patch) {
+              return { allowed: true, updateType: 'semver-patch' };
+            }
+            return { allowed: true, updateType: 'semver-minor' };
+          }
+
+          function evaluatePackageJsonDiff(basePkg, headPkg) {
+            if (!basePkg || typeof basePkg !== 'object' || Array.isArray(basePkg)) {
+              return { eligible: false, reason: 'invalid base package.json' };
+            }
+            if (!headPkg || typeof headPkg !== 'object' || Array.isArray(headPkg)) {
+              return { eligible: false, reason: 'invalid head package.json' };
+            }
+            if (stableWithoutDeps(basePkg) !== stableWithoutDeps(headPkg)) {
+              return { eligible: false, reason: 'package.json modified outside dependencies/devDependencies' };
+            }
+            const changes = [];
+            for (const section of DEP_SECTIONS) {
+              const baseDeps = basePkg[section] ?? {};
+              const headDeps = headPkg[section] ?? {};
+              if (typeof baseDeps !== 'object' || baseDeps === null || Array.isArray(baseDeps)
+                  || typeof headDeps !== 'object' || headDeps === null || Array.isArray(headDeps)) {
+                return { eligible: false, reason: `invalid ${section} object` };
+              }
+              const keys = [...new Set([...Object.keys(baseDeps), ...Object.keys(headDeps)])].sort();
+              for (const name of keys) {
+                const inBase = Object.hasOwn(baseDeps, name);
+                const inHead = Object.hasOwn(headDeps, name);
+                if (!inBase || !inHead) {
+                  return { eligible: false, reason: `${section} dependency added or removed: ${name}` };
+                }
+                if (baseDeps[name] === headDeps[name]) continue;
+                if (isExcludedPackage(name)) {
+                  return { eligible: false, reason: `excluded runtime/build dependency: ${name}` };
+                }
+                const classified = classifyVersionBump(baseDeps[name], headDeps[name]);
+                if (!classified.allowed) {
+                  return { eligible: false, reason: `${section}/${name}: ${classified.reason}` };
+                }
+                if (section === 'dependencies' && classified.updateType !== 'semver-patch') {
+                  return { eligible: false, reason: `production dependency minor bump requires manual review: ${name} (${baseDeps[name]} -> ${headDeps[name]})` };
+                }
+                changes.push({ section, name, from: baseDeps[name], to: headDeps[name], updateType: classified.updateType });
+              }
+            }
+            if (changes.length === 0) {
+              return { eligible: false, reason: 'no direct dependency version changes detected in package.json' };
+            }
+            return { eligible: true, changes };
+          }
+
+          function evaluatePullRequest({ repo, headSha, runEvent, runConclusion, runActor, openPrs, checkRuns, combinedStatus, files, basePkg, headPkg }) {
+            if (runEvent !== 'pull_request') return { action: 'skip', reason: `unexpected event: ${runEvent}` };
+            if (runConclusion !== 'success') return { action: 'skip', reason: `workflow_run conclusion: ${runConclusion}` };
+            if (runActor !== 'dependabot[bot]') return { action: 'skip', reason: `unexpected actor: ${runActor}` };
+            if (!/^[0-9a-f]{40}$/u.test(headSha)) return { action: 'skip', reason: `invalid headSha: ${headSha}` };
+
+            const matching = (openPrs ?? []).filter((pr) => pr?.head?.sha === headSha);
+            if (matching.length !== 1) return { action: 'skip', reason: `expected exactly 1 open PR for ${headSha}, found ${matching.length}` };
+            const pr = matching[0];
+            if (pr.draft) return { action: 'skip', reason: `PR #${pr.number} is draft` };
+            if (pr.user?.login !== 'dependabot[bot]') return { action: 'skip', reason: `PR #${pr.number} author is ${pr.user?.login}` };
+            if (pr.head?.repo?.full_name !== repo) return { action: 'skip', reason: `PR #${pr.number} is from a fork (${pr.head?.repo?.full_name})` };
+            if (pr.base?.ref !== 'main') return { action: 'skip', reason: `PR #${pr.number} targets ${pr.base?.ref}, not main` };
+
+            const relevantChecks = (checkRuns ?? []).filter((run) => !SELF_CHECK_NAMES.has(run?.name));
+            if (relevantChecks.length === 0) return { action: 'skip', reason: `PR #${pr.number} has no completed check-runs on ${headSha}` };
+            for (const run of relevantChecks) {
+              if (run.status !== 'completed') return { action: 'skip', reason: `PR #${pr.number} check still ${run.status}: ${run.name}` };
+              if (!ALLOWED_CHECK_CONCLUSIONS.has(run.conclusion)) {
+                return { action: 'skip', reason: `PR #${pr.number} check not green (${run.conclusion}): ${run.name}` };
+              }
+            }
+            if (!relevantChecks.some((run) => run.conclusion === 'success')) {
+              return { action: 'skip', reason: `PR #${pr.number} has zero passing check-runs` };
+            }
+            if (combinedStatus && Array.isArray(combinedStatus.statuses) && combinedStatus.statuses.length > 0 && combinedStatus.state !== 'success') {
+              return { action: 'skip', reason: `PR #${pr.number} commit status is ${combinedStatus.state}` };
+            }
+
+            if (!Array.isArray(files) || files.length === 0) return { action: 'skip', reason: `PR #${pr.number} has no changed files` };
+            if (files.length >= 100) return { action: 'skip', reason: `PR #${pr.number} touches >= 100 files (fail closed)` };
+            for (const file of files) {
+              const filename = file?.filename;
+              if (typeof filename !== 'string' || filename.startsWith('.github/') || !ALLOWED_FILES.has(filename)) {
+                return { action: 'skip', reason: `PR #${pr.number} modifies disallowed path: ${filename}` };
+              }
+            }
+            if (!files.some((file) => file.filename === 'package.json')) {
+              return { action: 'skip', reason: `PR #${pr.number} does not modify package.json (lockfile-only bump requires manual review)` };
+            }
+
+            const diff = evaluatePackageJsonDiff(basePkg, headPkg);
+            if (!diff.eligible) return { action: 'skip', reason: `PR #${pr.number}: ${diff.reason}` };
+            return { action: 'merge', prNumber: pr.number, headSha, changes: diff.changes };
+          }
+
+          function ghJson(endpoint, paginateSlurp = false) {
+            const args = ['api', endpoint];
+            if (paginateSlurp) args.push('--paginate', '--slurp');
+            const out = execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+            return JSON.parse(out);
+          }
+
+          function fetchPackageJson(repo, ref) {
+            const data = ghJson(`repos/${repo}/contents/package.json?ref=${encodeURIComponent(ref)}`);
+            if (!data || data.encoding !== 'base64' || typeof data.content !== 'string') {
+              throw new Error(`Unexpected GitHub contents response for package.json@${ref}`);
+            }
+            return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+          }
+
+          function writeSummary(line) {
+            const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+            if (summaryPath) fs.appendFileSync(summaryPath, `${line}\n`, 'utf8');
+            console.log(line);
+          }
+
+          function main() {
+            const repo = process.env.REPO;
+            const headSha = process.env.HEAD_SHA;
+            const runEvent = process.env.RUN_EVENT;
+            const runConclusion = process.env.RUN_CONCLUSION;
+            const runActor = process.env.RUN_ACTOR;
+
+            const openPrPages = ghJson(`repos/${repo}/pulls?state=open&base=main&per_page=100`, true);
+            const openPrs = openPrPages.flat();
+            const matching = openPrs.filter((pr) => pr?.head?.sha === headSha);
+            if (matching.length !== 1) {
+              writeSummary(`Skipping auto-merge: expected 1 open PR for ${headSha}, found ${matching.length}.`);
+              return;
+            }
+            const pr = matching[0];
+            const checkPages = ghJson(`repos/${repo}/commits/${headSha}/check-runs?per_page=100`, true);
+            const checkRuns = checkPages.flatMap((page) => page.check_runs ?? []);
+            const combinedStatus = ghJson(`repos/${repo}/commits/${headSha}/status`);
+            const files = ghJson(`repos/${repo}/pulls/${pr.number}/files?per_page=100`, true).flat();
+            const basePkg = fetchPackageJson(repo, pr.base.sha);
+            const headPkg = fetchPackageJson(repo, headSha);
+
+            const decision = evaluatePullRequest({
+              repo, headSha, runEvent, runConclusion, runActor,
+              openPrs, checkRuns, combinedStatus, files, basePkg, headPkg,
+            });
+            if (decision.action !== 'merge') {
+              writeSummary(`Skipping auto-merge: ${decision.reason}`);
+              return;
+            }
+            execFileSync('gh', ['pr', 'merge', '--squash', '--match-head-commit', decision.headSha, String(decision.prNumber)], {
+              stdio: 'inherit',
+            });
+            const list = decision.changes.map((c) => `${c.section}/${c.name}: ${c.from} -> ${c.to} (${c.updateType})`).join(', ');
+            writeSummary(`Auto-merged PR #${decision.prNumber} (${decision.headSha.slice(0, 7)}) via squash: ${list}`);
+          }
+
+          if (require.main === module && !process.env.DEPENDABOT_AUTO_MERGE_LIB_ONLY) {
+            main();
+          }
+          module.exports = { isExcludedPackage, classifyVersionBump, evaluatePackageJsonDiff, evaluatePullRequest };
+          EOF

@@ -4,6 +4,7 @@
  * 校验 scripts/release/ecosystem-compatibility.json 与仓库实际源码、清单、工具链和协议版本是否一致。
  * 覆盖全部 8 个分发目标、10 组共享协议/数据结构版本与工具链锁定基线；不构建产物、不执行签名或网络访问。
  */
+import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +12,18 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {validateZoteroUpdatesManifest} from './manifest.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+export const ZOTERO_DRIFT_PATHS = Object.freeze([
+    'integrations/zotero',
+    ':(exclude)integrations/zotero/updates.json',
+    'src/core',
+    'src/features/document-translation',
+    'src/features/information-highlight',
+    'src/platform',
+    'src/providers/translation',
+    'src/services/translation',
+    'src/shared',
+    'src/features/selection-translation/dictionary/archiveTypes.d.ts',
+]);
 export const REQUIRED_TARGETS = [
     'chrome',
     'edge',
@@ -36,6 +49,42 @@ export const REQUIRED_PROTOCOLS = [
     'bilingualArchiveManifest',
 ];
 const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+const RELEASE_DOWNLOAD_TAG_PATTERN = /\/releases\/download\/(v[^/]+)\//u;
+
+function defaultRunGit(args, {cwd}) {
+    return spawnSync('git', args, {cwd, encoding: 'utf8', shell: false, timeout: 10_000});
+}
+
+export function detectZoteroDrift({
+    root = ROOT,
+    zoteroVersion,
+    updatesDoc,
+    addonId,
+    runGit = defaultRunGit,
+} = {}) {
+    if (!zoteroVersion || !addonId || !updatesDoc?.addons?.[addonId]?.updates) return null;
+    const entry = updatesDoc.addons[addonId].updates.find(item => item?.version === zoteroVersion);
+    const tag = entry ? RELEASE_DOWNLOAD_TAG_PATTERN.exec(String(entry.update_link ?? ''))?.[1] : null;
+    if (!tag) return null;
+    const resolved = runGit(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], {cwd: root});
+    if (!resolved || resolved.error || resolved.status !== 0) return null;
+    const diff = runGit(['diff', '--name-only', `${tag}..HEAD`, '--', ...ZOTERO_DRIFT_PATHS], {cwd: root});
+    if (!diff || diff.error || diff.status !== 0) return null;
+    const changedFiles = String(diff.stdout ?? '')
+        .split(/\r?\n/u)
+        .map(line => line.trim())
+        .filter(line => line.length > 0 && line !== 'integrations/zotero/updates.json');
+    if (changedFiles.length === 0) return null;
+    const sampleFiles = changedFiles.slice(0, 5);
+    const message = `Zotero manifest.json#version is still ${zoteroVersion} (released at ${tag}), but ${changedFiles.length} Zotero/shared source file(s) changed since ${tag} (e.g. ${sampleFiles.slice(0, 3).join(', ')}). Bump integrations/zotero/manifest.json#version before releasing to publish a Zotero auto-update.`;
+    return {
+        tag,
+        version: zoteroVersion,
+        changedCount: changedFiles.length,
+        sampleFiles,
+        message,
+    };
+}
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -80,6 +129,7 @@ export async function checkEcosystemMatrix({
     root = ROOT,
     matrixPath = 'scripts/release/ecosystem-compatibility.json',
     requireZoteroUpdates = false,
+    checkZoteroDrift = true,
 } = {}) {
     const matrixBytes = await readFile(path.join(root, matrixPath));
     const matrix = JSON.parse(matrixBytes.toString('utf8'));
@@ -232,6 +282,14 @@ export async function checkEcosystemMatrix({
         requireCurrentVersion: requireZoteroUpdates,
     });
     const zoteroUpdatesCount = zoteroUpdatesDoc.addons[zoteroManifest.applications.zotero.id].updates.length;
+    const zoteroDriftWarning = checkZoteroDrift
+        ? detectZoteroDrift({
+            root,
+            zoteroVersion: zoteroManifest.version,
+            updatesDoc: zoteroUpdatesDoc,
+            addonId: zoteroManifest.applications.zotero.id,
+        })
+        : null;
 
     // Obsidian
     assert(matrix.targets.obsidian.identity === obsidianManifest.id,
@@ -344,6 +402,7 @@ export async function checkEcosystemMatrix({
         targetCount: REQUIRED_TARGETS.length,
         versions: resolvedVersions,
         zoteroUpdatesCount,
+        ...(zoteroDriftWarning ? {zoteroDriftWarning} : {}),
     };
 }
 
@@ -364,6 +423,14 @@ async function main() {
         }
     }
     const result = await checkEcosystemMatrix({root, requireZoteroUpdates});
+    if (result.zoteroDriftWarning) {
+        const safeMessage = result.zoteroDriftWarning.message.replace(/\r?\n/gu, ' ');
+        if (process.env.GITHUB_ACTIONS === 'true') {
+            console.error(`::warning title=Zotero version drift::${safeMessage}`);
+        } else {
+            console.warn(`[ecosystem-matrix] Warning: ${safeMessage}`);
+        }
+    }
     console.log(JSON.stringify(result, null, 2));
 }
 

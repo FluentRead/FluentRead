@@ -116,13 +116,16 @@ describe('developer workflow CLI helpers', () => {
     it('builds dev-verify pipeline steps with compact summary and optional compile gate', () => {
         const baseOptions = parseDevVerifyArgs(['--base', 'HEAD~1']);
         expect(buildDevVerifySteps(baseOptions, '/tmp/verify').map(step => step.id))
-            .toEqual(['audit', 'declarations', 'affected']);
+            .toEqual(['audit', 'declarations', 'registries', 'brand', 'ecosystem', 'affected']);
         const fullOptions = parseDevVerifyArgs(['--files', 'src/core/a.ts', '--compile', '--all-architecture']);
         const steps = buildDevVerifySteps(fullOptions, '/tmp/verify');
-        expect(steps.map(step => step.id)).toEqual(['audit', 'declarations', 'affected', 'compile']);
-        expect(steps[2].args).toContain('--files');
-        expect(steps[2].args).toContain('--all-architecture');
-        expect(steps[2].args).toContain('--summary');
+        expect(steps.map(step => step.id)).toEqual(['audit', 'declarations', 'registries', 'brand', 'ecosystem', 'affected', 'compile']);
+        expect(steps[2].args).toEqual(['scripts/testing/sync-registries.mjs', '--check']);
+        expect(steps[3].args).toEqual(['scripts/verify-brand-copy.mjs']);
+        expect(steps[4].args).toEqual(['scripts/release/check-ecosystem-matrix.mjs']);
+        expect(steps[5].args).toContain('--files');
+        expect(steps[5].args).toContain('--all-architecture');
+        expect(steps[5].args).toContain('--summary');
     });
 
     it('detects missing runtime exports and extra value declarations in paired .d.mts files while ignoring type re-exports', () => {

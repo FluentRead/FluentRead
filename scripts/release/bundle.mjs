@@ -5,6 +5,7 @@ import {lstat, mkdir, readFile, readdir, writeFile} from 'node:fs/promises';
 import {dirname, join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import JSZip from 'jszip';
+import {VERSION_PATTERN} from './manifest.mjs';
 
 export const RELEASE_TARGETS = Object.freeze([
     'chrome', 'edge', 'firefox', 'thunderbird', 'zotero', 'obsidian',
@@ -15,7 +16,7 @@ const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
 const archiveDate = new Date('1980-01-01T00:00:00.000Z');
 
 function version(value, label) {
-    assert(typeof value === 'string' && /^\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.test(value),
+    assert(typeof value === 'string' && VERSION_PATTERN.test(value),
         `${label} must be a valid version safe for an asset filename`);
     return value;
 }
@@ -68,7 +69,57 @@ function archiveBytes(archive) {
         compressionOptions: {level: 9}, platform: 'UNIX'});
 }
 
-async function normalizeArchive(archive) {
+const NORMALIZED_DOS_TIME = 0;
+const NORMALIZED_DOS_DATE = 0x0021; // 1980-01-01
+
+export function isNormalizedZipArchive(bytes) {
+    if (!Buffer.isBuffer(bytes) || bytes.length < 22) return false;
+    let endOffset = -1;
+    for (let offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 65_557); offset -= 1) {
+        if (bytes.readUInt32LE(offset) === 0x06054b50 && offset + 22 + bytes.readUInt16LE(offset + 20) === bytes.length) {
+            endOffset = offset;
+            break;
+        }
+    }
+    if (endOffset < 0) return false;
+    if (bytes.readUInt16LE(endOffset + 4) !== 0 || bytes.readUInt16LE(endOffset + 6) !== 0) return false;
+    if (bytes.readUInt16LE(endOffset + 20) !== 0) return false; // archive comment must be empty
+    const count = bytes.readUInt16LE(endOffset + 10);
+    const centralSize = bytes.readUInt32LE(endOffset + 12);
+    const centralOffset = bytes.readUInt32LE(endOffset + 16);
+    if (bytes.readUInt16LE(endOffset + 8) !== count || count === 0 || count === 0xffff) return false;
+    if (centralSize === 0xffffffff || centralOffset === 0xffffffff || centralOffset + centralSize !== endOffset) return false;
+    let cursor = centralOffset;
+    let previousName = null;
+    for (let index = 0; index < count; index += 1) {
+        if (cursor + 46 > endOffset || bytes.readUInt32LE(cursor) !== 0x02014b50) return false;
+        const versionMadeBy = bytes.readUInt16LE(cursor + 4);
+        const flags = bytes.readUInt16LE(cursor + 8);
+        const method = bytes.readUInt16LE(cursor + 10);
+        const modTime = bytes.readUInt16LE(cursor + 12);
+        const modDate = bytes.readUInt16LE(cursor + 14);
+        const nameLength = bytes.readUInt16LE(cursor + 28);
+        const extraLength = bytes.readUInt16LE(cursor + 30);
+        const commentLength = bytes.readUInt16LE(cursor + 32);
+        const diskNumber = bytes.readUInt16LE(cursor + 34);
+        const externalAttributes = bytes.readUInt32LE(cursor + 38);
+        const nextCursor = cursor + 46 + nameLength + extraLength + commentLength;
+        if (nextCursor > endOffset || diskNumber !== 0) return false;
+        if ((flags & 0x41) !== 0 || commentLength !== 0) return false;
+        if ((versionMadeBy >> 8) !== 3 || method !== 8) return false;
+        if (modTime !== NORMALIZED_DOS_TIME || modDate !== NORMALIZED_DOS_DATE) return false;
+        if ((externalAttributes >>> 16) !== 0o100644) return false;
+        const name = bytes.subarray(cursor + 46, cursor + 46 + nameLength).toString('utf8');
+        if (!name || name.endsWith('/')) return false;
+        if (previousName !== null && !(previousName < name)) return false;
+        previousName = name;
+        cursor = nextCursor;
+    }
+    return cursor === endOffset;
+}
+
+async function normalizeArchive(archive, originalBytes) {
+    if (originalBytes && isNormalizedZipArchive(originalBytes)) return originalBytes;
     const normalized = new JSZip();
     const entries = Object.values(archive.files).filter(entry => !entry.dir)
         .sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
@@ -171,7 +222,7 @@ async function collectTarget(root, target, productVersion, userscriptVersion, ou
         const fileName = `${prefix}-${target}.${extension}`;
         const bytes = await nonemptyFile(join(root, '.output', fileName));
         const archive = await verifyExtensionArchive(bytes, productVersion, ['chrome', 'edge'].includes(target) ? 3 : 2, target);
-        const assets = [asset(target, fileName, productVersion, 'browser-extension', await normalizeArchive(archive))];
+        const assets = [asset(target, fileName, productVersion, 'browser-extension', await normalizeArchive(archive, bytes))];
         if (target === 'firefox') {
             const sourceName = `${prefix}-sources.zip`;
             const sourceBytes = await nonemptyFile(join(root, '.output', sourceName));
@@ -181,7 +232,7 @@ async function collectTarget(root, target, productVersion, userscriptVersion, ou
             for (const input of ['.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'scripts/patches/ppu-paddle-ocr@6.6.0.patch', 'wxt.config.ts']) {
                 await archiveFile(sourceArchive, input, sourceName);
             }
-            assets.push(asset(target, sourceName, productVersion, 'browser-extension-source', await normalizeArchive(sourceArchive)));
+            assets.push(asset(target, sourceName, productVersion, 'browser-extension-source', await normalizeArchive(sourceArchive, sourceBytes)));
         }
         return assets;
     }
@@ -203,7 +254,7 @@ async function collectTarget(root, target, productVersion, userscriptVersion, ou
         try { updateProtocol = new URL(builtManifest.applications?.zotero?.update_url ?? '').protocol; } catch { /* handled by assertion below */ }
         assert.equal(updateProtocol, 'https:', 'Zotero build manifest must declare an HTTPS update_url');
         for (const required of ZOTERO_REQUIRED_FILES) await archiveFile(archive, required, 'Zotero');
-        return [asset(target, `${prefix}-zotero.xpi`, componentVersion, 'zotero-plugin', await normalizeArchive(archive))];
+        return [asset(target, `${prefix}-zotero.xpi`, componentVersion, 'zotero-plugin', await normalizeArchive(archive, bytes))];
     }
 
     if (target.startsWith('userscript')) {

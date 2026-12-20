@@ -307,9 +307,10 @@ async function compressMissesInWorkerPool(
     // LPT 调度：超大 WASM（>= 2 MiB）与 5 轮中型块优先启动，避免尾部拖尾。
     const ordered = [...misses].sort((left, right) => estimateZopfliWeight(right.bytes.length) - estimateZopfliWeight(left.bytes.length));
     const hasHugeMiss = ordered.some(item => item.bytes.length >= HUGE_WASM_THRESHOLD_BYTES);
-    const defaultConcurrency = hasHugeMiss
-        ? DEFAULT_COMPACT_CONCURRENCY
-        : Math.min(Math.max(1, availableParallelism()), MAX_ADAPTIVE_CONCURRENCY);
+    const defaultConcurrency = Math.min(
+        Math.max(1, availableParallelism()),
+        hasHugeMiss ? DEFAULT_COMPACT_CONCURRENCY : MAX_ADAPTIVE_CONCURRENCY,
+    );
     const effectiveConcurrency = concurrencyOverride ?? defaultConcurrency;
     const poolSize = Math.min(Math.max(1, Math.floor(effectiveConcurrency)), ordered.length);
     const workerScript = resolve(root, 'scripts/wasm/zip-deflate-worker.cjs');

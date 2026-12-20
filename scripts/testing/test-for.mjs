@@ -13,7 +13,7 @@
  */
 
 import {spawn} from 'node:child_process';
-import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -24,9 +24,36 @@ import {
     scopedCoverageConfig,
     strictCoveragePaths,
 } from './run-affected-tests.mjs';
+import {classifySourceModule, readBuildOnlyAllowlist} from './sync-registries.mjs';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const COVERAGE_CONFIG = 'tests/config/vitest.coverage.config.ts';
+const OWNERSHIP_TEST = 'tests/architecture/verificationOwnership.test.ts';
+const VUE_OWNERS = 'tests/architecture/vue-verification-owners.json';
+
+function findUnregisteredExecutableTargets(root, targets, strictSet) {
+    const candidates = targets.filter(file =>
+        file.startsWith('src/')
+        && /\.(?:ts|vue)$/u.test(file)
+        && !/\.d(?:\.[^./]+)?\.ts$/u.test(file)
+        && !strictSet.has(file),
+    );
+    if (!candidates.length) return [];
+    const ownershipPath = path.join(root, OWNERSHIP_TEST);
+    const vueOwnersPath = path.join(root, VUE_OWNERS);
+    const allowlist = existsSync(ownershipPath) ? readBuildOnlyAllowlist(readFileSync(ownershipPath, 'utf8')) : new Set();
+    const vueOwners = existsSync(vueOwnersPath)
+        ? new Set(Object.keys(JSON.parse(readFileSync(vueOwnersPath, 'utf8')).components ?? {}))
+        : new Set();
+    return candidates.filter(file => {
+        if (allowlist.has(file)) return false;
+        const abs = path.join(root, file);
+        if (!existsSync(abs)) return false;
+        const info = classifySourceModule(file, readFileSync(abs, 'utf8'));
+        if (file.endsWith('.ts')) return !info.typeOnly && !info.pureBarrel;
+        return !vueOwners.has(file) && !info.declarativeVue;
+    });
+}
 
 export function parseArguments(argv) {
     const options = {targets: [], dryRun: false, coverage: false, includeArch: false, noCache: false, reporter: 'dot', testNamePattern: null, json: false, help: false};
@@ -98,7 +125,15 @@ export function planTestsForPaths(root, rawTargets, options = {}) {
     }
 
     const strictSet = new Set(strictCoveragePaths(readFileSync(path.join(root, COVERAGE_CONFIG), 'utf8')));
-    const coverageFiles = options.coverage ? targets.filter(file => strictSet.has(file)) : [];
+    let coverageFiles = [];
+    if (options.coverage) {
+        const registered = targets.filter(file => strictSet.has(file));
+        const unregistered = findUnregisteredExecutableTargets(root, targets, strictSet);
+        if (unregistered.length) {
+            console.error(`[test-for] 注意：以下可执行源码尚未登记到 ${COVERAGE_CONFIG}，已自动纳入本次严格覆盖检查（请运行 pnpm sync:registries -- --write）：\n  ${unregistered.join('\n  ')}`);
+        }
+        coverageFiles = [...new Set([...registered, ...unregistered])].sort();
+    }
     return {targets, testFiles, coverageFiles};
 }
 
@@ -141,7 +176,7 @@ export async function main(argv = process.argv.slice(2)) {
             if (result.code !== 0 || result.signal) {
                 try {
                     const report = analyzeCoverage(path.join(PROJECT_ROOT, 'coverage', 'affected', 'coverage-final.json'));
-                    if (report.files.length) console.error('\n' + formatCoverageGaps(report, {max: 5}) + '\n');
+                    if (report.files.length) console.error('\n' + formatCoverageGaps(report, {max: 30}) + '\n');
                 } catch {
                     // 保留原始失败原因。
                 }

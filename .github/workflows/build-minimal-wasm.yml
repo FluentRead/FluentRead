@@ -36,90 +36,111 @@ env:
   PINNED_FLATBUFFERS_PY_VERSION: "25.2.10"
 
 jobs:
+  plan-onnx:
+    if: inputs.target == 'all' || inputs.target == 'onnx-jspi' || inputs.target == 'onnx-asyncify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      variants: ${{ steps.select.outputs.variants }}
+    steps:
+      - name: Select ONNX Runtime WASM matrix variants
+        id: select
+        env:
+          INPUT_TARGET: ${{ inputs.target }}
+        run: |
+          case "${INPUT_TARGET}" in
+            all) echo 'variants=["jspi","asyncify"]' >> "$GITHUB_OUTPUT" ;;
+            onnx-jspi) echo 'variants=["jspi"]' >> "$GITHUB_OUTPUT" ;;
+            onnx-asyncify) echo 'variants=["asyncify"]' >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
   build-onnx:
+    needs: plan-onnx
     if: inputs.target == 'all' || inputs.target == 'onnx-jspi' || inputs.target == 'onnx-asyncify'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        variant:
-          - jspi
-          - asyncify
+        variant: ${{ fromJSON(needs.plan-onnx.outputs.variants) }}
     steps:
-      - name: Skip unselected ONNX variant
-        id: guard
-        env:
-          INPUT_TARGET: ${{ inputs.target }}
-          MATRIX_VARIANT: ${{ matrix.variant }}
-        run: |
-          if [[ "${INPUT_TARGET}" == "all" || "${INPUT_TARGET}" == "onnx-${MATRIX_VARIANT}" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Checkout repository
-        if: steps.guard.outputs.run == 'true'
         uses: actions/checkout@v6
         with:
           persist-credentials: false
 
       - name: Set up pnpm
-        if: steps.guard.outputs.run == 'true'
         uses: pnpm/action-setup@v6
 
       - name: Set up Node.js
-        if: steps.guard.outputs.run == 'true'
         uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
 
       - name: Install locked dependencies for stock baseline comparison
-        if: steps.guard.outputs.run == 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Install system build dependencies
-        if: steps.guard.outputs.run == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build python3 python3-pip curl git
 
+      - name: Restore cached Emscripten SDK (${{ env.PINNED_EMSDK_VERSION }})
+        id: emsdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/emsdk
+          key: fluentread-emsdk-${{ runner.os }}-${{ env.PINNED_EMSDK_VERSION }}
+
       - name: Install pinned Emscripten SDK (${{ env.PINNED_EMSDK_VERSION }})
-        if: steps.guard.outputs.run == 'true'
         run: |
-          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "${RUNNER_TEMP}/emsdk"
-          "${RUNNER_TEMP}/emsdk/emsdk" install "${PINNED_EMSDK_VERSION}"
-          "${RUNNER_TEMP}/emsdk/emsdk" activate "${PINNED_EMSDK_VERSION}"
+          if [[ "${EMSDK_CACHE_HIT}" != "true" ]]; then
+            git clone --depth 1 https://github.com/emscripten-core/emsdk.git "${RUNNER_TEMP}/emsdk"
+            "${RUNNER_TEMP}/emsdk/emsdk" install "${PINNED_EMSDK_VERSION}"
+            "${RUNNER_TEMP}/emsdk/emsdk" activate "${PINNED_EMSDK_VERSION}"
+          fi
           echo "${RUNNER_TEMP}/emsdk" >> "$GITHUB_PATH"
           echo "${RUNNER_TEMP}/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
           echo "${RUNNER_TEMP}/emsdk/upstream/bin" >> "$GITHUB_PATH"
+        env:
+          EMSDK_CACHE_HIT: ${{ steps.emsdk-cache.outputs.cache-hit }}
+
+      - name: Restore cached Binaryen (${{ env.PINNED_BINARYEN_TAG }})
+        id: binaryen-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/binaryen-${{ env.PINNED_BINARYEN_TAG }}
+          key: fluentread-binaryen-${{ runner.os }}-${{ env.PINNED_BINARYEN_TAG }}
 
       - name: Install pinned Binaryen (${{ env.PINNED_BINARYEN_TAG }})
-        if: steps.guard.outputs.run == 'true'
+        env:
+          BINARYEN_CACHE_HIT: ${{ steps.binaryen-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          archive="binaryen-${PINNED_BINARYEN_TAG}-x86_64-linux.tar.gz"
-          base_url="https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 120 \
-            --output "${RUNNER_TEMP}/${archive}" \
-            "${base_url}/${archive}"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 60 \
-            --output "${RUNNER_TEMP}/${archive}.sha256" \
-            "${base_url}/${archive}.sha256"
-          expected_sha256="$(awk '{print $1; exit}' "${RUNNER_TEMP}/${archive}.sha256")"
-          if [[ ! "${expected_sha256}" =~ ^[a-f0-9]{64}$ ]]; then
-            echo "Invalid Binaryen SHA-256 digest: ${expected_sha256}" >&2
-            exit 1
+          if [[ "${BINARYEN_CACHE_HIT}" != "true" ]]; then
+            archive="binaryen-${PINNED_BINARYEN_TAG}-x86_64-linux.tar.gz"
+            base_url="https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}"
+            curl --fail --location --retry 3 --connect-timeout 15 --max-time 120 \
+              --output "${RUNNER_TEMP}/${archive}" \
+              "${base_url}/${archive}"
+            curl --fail --location --retry 3 --connect-timeout 15 --max-time 60 \
+              --output "${RUNNER_TEMP}/${archive}.sha256" \
+              "${base_url}/${archive}.sha256"
+            expected_sha256="$(awk '{print $1; exit}' "${RUNNER_TEMP}/${archive}.sha256")"
+            if [[ ! "${expected_sha256}" =~ ^[a-f0-9]{64}$ ]]; then
+              echo "Invalid Binaryen SHA-256 digest: ${expected_sha256}" >&2
+              exit 1
+            fi
+            printf '%s  %s\n' "${expected_sha256}" "${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+            tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
           fi
-          printf '%s  %s\n' "${expected_sha256}" "${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
-          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/binaryen-${PINNED_BINARYEN_TAG}/bin" >> "$GITHUB_PATH"
           wasm-opt --version
 
       - name: Optionally download pinned ONNX models for exact operator extraction
-        if: steps.guard.outputs.run == 'true' && inputs.extract_ops_from_models == true
+        if: inputs.extract_ops_from_models == true
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/onnx-models"
@@ -148,7 +169,6 @@ jobs:
             "https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/decoder_model_merged_quantized.onnx"
 
       - name: Build minimal ONNX Runtime WASM (${{ matrix.variant }})
-        if: steps.guard.outputs.run == 'true'
         env:
           MATRIX_VARIANT: ${{ matrix.variant }}
           EXTRACT_OPS: ${{ inputs.extract_ops_from_models }}
@@ -164,7 +184,6 @@ jobs:
             "${extra_args[@]}"
 
       - name: Verify built ONNX WASM and publish summary
-        if: steps.guard.outputs.run == 'true'
         env:
           MATRIX_VARIANT: ${{ matrix.variant }}
         run: |
@@ -194,7 +213,6 @@ jobs:
           ' "${report_path}"
 
       - name: Upload minimal ONNX WASM artifact (${{ matrix.variant }})
-        if: steps.guard.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: minimal-wasm-onnx-${{ matrix.variant }}
@@ -229,33 +247,55 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build python3 curl git
 
+      - name: Restore cached Emscripten SDK (${{ env.PINNED_EMSDK_VERSION }})
+        id: emsdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/emsdk
+          key: fluentread-emsdk-${{ runner.os }}-${{ env.PINNED_EMSDK_VERSION }}
+
       - name: Install pinned Emscripten SDK (${{ env.PINNED_EMSDK_VERSION }})
+        env:
+          EMSDK_CACHE_HIT: ${{ steps.emsdk-cache.outputs.cache-hit }}
         run: |
-          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "${RUNNER_TEMP}/emsdk"
-          "${RUNNER_TEMP}/emsdk/emsdk" install "${PINNED_EMSDK_VERSION}"
-          "${RUNNER_TEMP}/emsdk/emsdk" activate "${PINNED_EMSDK_VERSION}"
+          if [[ "${EMSDK_CACHE_HIT}" != "true" ]]; then
+            git clone --depth 1 https://github.com/emscripten-core/emsdk.git "${RUNNER_TEMP}/emsdk"
+            "${RUNNER_TEMP}/emsdk/emsdk" install "${PINNED_EMSDK_VERSION}"
+            "${RUNNER_TEMP}/emsdk/emsdk" activate "${PINNED_EMSDK_VERSION}"
+          fi
           echo "${RUNNER_TEMP}/emsdk" >> "$GITHUB_PATH"
           echo "${RUNNER_TEMP}/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
           echo "${RUNNER_TEMP}/emsdk/upstream/bin" >> "$GITHUB_PATH"
 
+      - name: Restore cached Binaryen (${{ env.PINNED_BINARYEN_TAG }})
+        id: binaryen-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/binaryen-${{ env.PINNED_BINARYEN_TAG }}
+          key: fluentread-binaryen-${{ runner.os }}-${{ env.PINNED_BINARYEN_TAG }}
+
       - name: Install pinned Binaryen (${{ env.PINNED_BINARYEN_TAG }})
+        env:
+          BINARYEN_CACHE_HIT: ${{ steps.binaryen-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          archive="binaryen-${PINNED_BINARYEN_TAG}-x86_64-linux.tar.gz"
-          base_url="https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 120 \
-            --output "${RUNNER_TEMP}/${archive}" \
-            "${base_url}/${archive}"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 60 \
-            --output "${RUNNER_TEMP}/${archive}.sha256" \
-            "${base_url}/${archive}.sha256"
-          expected_sha256="$(awk '{print $1; exit}' "${RUNNER_TEMP}/${archive}.sha256")"
-          if [[ ! "${expected_sha256}" =~ ^[a-f0-9]{64}$ ]]; then
-            echo "Invalid Binaryen SHA-256 digest: ${expected_sha256}" >&2
-            exit 1
+          if [[ "${BINARYEN_CACHE_HIT}" != "true" ]]; then
+            archive="binaryen-${PINNED_BINARYEN_TAG}-x86_64-linux.tar.gz"
+            base_url="https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}"
+            curl --fail --location --retry 3 --connect-timeout 15 --max-time 120 \
+              --output "${RUNNER_TEMP}/${archive}" \
+              "${base_url}/${archive}"
+            curl --fail --location --retry 3 --connect-timeout 15 --max-time 60 \
+              --output "${RUNNER_TEMP}/${archive}.sha256" \
+              "${base_url}/${archive}.sha256"
+            expected_sha256="$(awk '{print $1; exit}' "${RUNNER_TEMP}/${archive}.sha256")"
+            if [[ ! "${expected_sha256}" =~ ^[a-f0-9]{64}$ ]]; then
+              echo "Invalid Binaryen SHA-256 digest: ${expected_sha256}" >&2
+              exit 1
+            fi
+            printf '%s  %s\n' "${expected_sha256}" "${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+            tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
           fi
-          printf '%s  %s\n' "${expected_sha256}" "${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
-          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/binaryen-${PINNED_BINARYEN_TAG}/bin" >> "$GITHUB_PATH"
           wasm-opt --version
 

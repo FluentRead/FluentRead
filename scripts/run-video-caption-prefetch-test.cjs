@@ -21,8 +21,16 @@ const {chromium} = createRequire(path.join(runtime, 'caption-prefetch-proof.cjs'
 const helper = require(path.resolve(helperPath));
 fs.mkdirSync(artifacts, {recursive: true});
 const mediaFile = path.join(artifacts, 'fixture.mp4');
-const media = spawnSync(arg('ffmpeg', '/opt/homebrew/bin/ffmpeg'), ['-y', '-f', 'lavfi', '-i', 'color=c=0x123044:s=960x540:r=30',
-  '-t', '30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mediaFile], {encoding: 'utf8'});
+const ffmpegArgs = ['-y', '-f', 'lavfi', '-i', 'color=c=0x123044:s=960x540:r=30',
+  '-t', '30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mediaFile];
+const explicitFfmpeg = arg('ffmpeg');
+const ffmpegCandidates = explicitFfmpeg ? [explicitFfmpeg] : ['ffmpeg', '/opt/homebrew/bin/ffmpeg'];
+let media;
+for (const candidate of ffmpegCandidates) {
+  media = spawnSync(candidate, ffmpegArgs, {encoding: 'utf8', timeout: 30_000});
+  if (media.error?.code !== 'ENOENT') break;
+}
+if (media.error) throw new Error(`ffmpeg failed (${ffmpegCandidates[0]}): ${media.error.message}`);
 assert.equal(media.status, 0, media.stderr);
 const mediaSource = `data:video/mp4;base64,${fs.readFileSync(mediaFile).toString('base64')}`;
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fluentread-caption-prefetch-profile-'));

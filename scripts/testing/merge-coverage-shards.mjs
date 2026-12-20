@@ -12,12 +12,36 @@
  * 模块边界：纯本地离线文件合并与校验脚本，不执行测试、不修改源码、不发起网络请求。
  */
 
-import {mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {analyze as analyzeCoverage, formatText as formatCoverageGaps} from './coverage-gaps.mjs';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const COVERAGE_CONFIG_RELATIVE = 'tests/config/vitest.coverage.config.ts';
+
+function readExpectedCoverageIncludes(root) {
+    const configPath = path.join(root, COVERAGE_CONFIG_RELATIVE);
+    if (!existsSync(configPath)) return null;
+    const source = readFileSync(configPath, 'utf8');
+    // 保持零第三方依赖：quality-coverage-gate job 不执行 pnpm install，仅用 Node 标准库解析字面量清单。
+    const coverageIdx = source.indexOf('coverage:');
+    if (coverageIdx < 0) return null;
+    const includeMatch = source.slice(coverageIdx).match(/\binclude\s*:\s*\[([\s\S]*?)\]/u);
+    if (!includeMatch) {
+        throw new Error(`Unable to parse coverage.include array from ${COVERAGE_CONFIG_RELATIVE}`);
+    }
+    const items = [];
+    for (const match of includeMatch[1].matchAll(/['"]([^'"]+)['"]/gu)) {
+        items.push(match[1].replaceAll('\\', '/'));
+    }
+    return [...new Set(items)];
+}
+
+function normalizeRelative(root, filePath) {
+    const resolved = path.isAbsolute(filePath) ? path.relative(root, filePath) : filePath;
+    return resolved.replaceAll('\\', '/').replace(/^\.\//u, '');
+}
 
 function locKey(loc) {
     if (!loc?.start || !loc?.end) return '';
@@ -212,18 +236,30 @@ export function discoverShardFiles(directory) {
 }
 
 export function parseArgs(argv) {
-    const options = {shardsDir: null, expectedShards: null, outDir: null, enforce100: false};
+    const options = {
+        shardsDir: null,
+        expectedShards: null,
+        outDir: null,
+        enforce100: false,
+        enforceManifest: false,
+        expectedFilesFrom: null,
+    };
     for (let i = 0; i < argv.length; i += 1) {
         const flag = argv[i];
         if (flag === '--enforce-100') {
             options.enforce100 = true;
             continue;
         }
-        if (['--shards-dir', '--expected-shards', '--out'].includes(flag)) {
+        if (flag === '--enforce-manifest') {
+            options.enforceManifest = true;
+            continue;
+        }
+        if (['--shards-dir', '--expected-shards', '--out', '--expected-files-from'].includes(flag)) {
             const value = argv[++i];
             if (!value || value.startsWith('--')) throw new Error(`Missing value for ${flag}`);
             if (flag === '--shards-dir') options.shardsDir = value;
             else if (flag === '--out') options.outDir = value;
+            else if (flag === '--expected-files-from') options.expectedFilesFrom = value;
             else {
                 const parsed = Number(value);
                 if (!Number.isInteger(parsed) || parsed < 1) throw new Error('--expected-shards must be a positive integer');
@@ -234,13 +270,34 @@ export function parseArgs(argv) {
         throw new Error(`Unknown option: ${flag}`);
     }
     if (!options.shardsDir || !options.outDir) {
-        throw new Error('Usage: node scripts/testing/merge-coverage-shards.mjs --shards-dir <dir> --out <dir> [--expected-shards <n>] [--enforce-100]');
+        throw new Error('Usage: node scripts/testing/merge-coverage-shards.mjs --shards-dir <dir> --out <dir> [--expected-shards <n>] [--enforce-100] [--enforce-manifest] [--expected-files-from <plan.json>]');
     }
     return options;
 }
 
-export function runMergeShards({shardsDir, expectedShards = null, outDir, enforce100 = false, root = PROJECT_ROOT}) {
-    const files = discoverShardFiles(path.resolve(root, shardsDir));
+function readExpectedFilesFromPlan(root, planPath) {
+    const resolved = path.resolve(root, planPath);
+    const plan = JSON.parse(readFileSync(resolved, 'utf8'));
+    if (!Array.isArray(plan?.coverageFiles) || plan.coverageFiles.some(item => typeof item !== 'string')) {
+        throw new Error(`Plan file ${planPath} does not contain a valid coverageFiles array`);
+    }
+    return {
+        label: planPath,
+        files: [...new Set(plan.coverageFiles.map(item => normalizeRelative(root, item)))],
+    };
+}
+
+export function runMergeShards({
+    shardsDir,
+    expectedShards = null,
+    outDir,
+    enforce100 = false,
+    enforceManifest = false,
+    expectedFilesFrom = null,
+    root = PROJECT_ROOT,
+}) {
+    const resolvedRoot = path.resolve(root);
+    const files = discoverShardFiles(path.resolve(resolvedRoot, shardsDir));
     if (files.length === 0) throw new Error(`No coverage-final.json shard files found under ${shardsDir}`);
     if (expectedShards !== null && files.length !== expectedShards) {
         throw new Error(`Expected ${expectedShards} coverage shards, found ${files.length}`);
@@ -250,7 +307,30 @@ export function runMergeShards({shardsDir, expectedShards = null, outDir, enforc
     const fileCount = Object.keys(merged).length;
     if (fileCount === 0) throw new Error('Merged coverage map contains zero tracked files');
 
-    const resolvedOut = path.resolve(root, outDir);
+    const expectedChecks = [];
+    if (enforceManifest) {
+        const manifestIncludes = readExpectedCoverageIncludes(resolvedRoot);
+        if (!manifestIncludes || manifestIncludes.length === 0) {
+            throw new Error(`--enforce-manifest requested, but ${COVERAGE_CONFIG_RELATIVE} has no coverage.include entries`);
+        }
+        expectedChecks.push({label: COVERAGE_CONFIG_RELATIVE, files: manifestIncludes});
+    }
+    if (expectedFilesFrom) {
+        expectedChecks.push(readExpectedFilesFromPlan(resolvedRoot, expectedFilesFrom));
+    }
+    if (expectedChecks.length > 0) {
+        const present = new Set(Object.values(merged).map(entry => normalizeRelative(resolvedRoot, entry?.path ?? '')));
+        for (const check of expectedChecks) {
+            const missing = check.files.filter(item => !present.has(item));
+            if (missing.length > 0) {
+                const sample = missing.slice(0, 10).join(', ');
+                const extra = missing.length > 10 ? ` (+${missing.length - 10} more)` : '';
+                throw new Error(`Merged coverage map is missing ${missing.length} file(s) from ${check.label}: ${sample}${extra}`);
+            }
+        }
+    }
+
+    const resolvedOut = path.resolve(resolvedRoot, outDir);
     mkdirSync(resolvedOut, {recursive: true});
     const finalPath = path.join(resolvedOut, 'coverage-final.json');
     const summaryPath = path.join(resolvedOut, 'coverage-summary.json');
@@ -262,7 +342,7 @@ export function runMergeShards({shardsDir, expectedShards = null, outDir, enforc
     const passed = ['statements', 'branches', 'functions', 'lines'].every(
         key => total[key].covered === total[key].total,
     );
-    const report = analyzeCoverage(finalPath, {root, max: 100, context: 0});
+    const report = analyzeCoverage(finalPath, {root: resolvedRoot, max: 100, context: 1});
     return {shards: files.length, fileCount, finalPath, summaryPath, total, passed, report, enforce100};
 }
 

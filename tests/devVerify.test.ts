@@ -13,6 +13,8 @@ describe('dev-verify CLI helpers', () => {
             base: 'origin/main',
             files: null,
             compile: false,
+            mjs: false,
+            full: false,
             allArchitecture: false,
             dryRun: false,
             failFast: true,
@@ -27,6 +29,7 @@ describe('dev-verify CLI helpers', () => {
             '--base', 'HEAD~2',
             '--files', 'src/core/a.ts,src/core/b.ts',
             '--compile',
+            '--mjs',
             '--all-architecture',
             '--dry-run',
             '--continue',
@@ -36,6 +39,8 @@ describe('dev-verify CLI helpers', () => {
             base: 'HEAD~2',
             files: 'src/core/a.ts,src/core/b.ts',
             compile: true,
+            mjs: true,
+            full: false,
             allArchitecture: true,
             dryRun: true,
             failFast: false,
@@ -45,16 +50,20 @@ describe('dev-verify CLI helpers', () => {
             help: false,
         });
 
+        expect(parseArguments(['--full'])).toMatchObject({full: true, mjs: true, compile: true});
         expect(parseArguments(['--help']).help).toBe(true);
         expect(() => parseArguments(['--base'])).toThrow('--base 缺少值');
         expect(() => parseArguments(['--files', '--json'])).toThrow('--files 缺少值');
         expect(() => parseArguments(['--unknown-flag'])).toThrow('未知参数：--unknown-flag');
     });
 
-    it('builds verification steps for base mode, explicit files, all-architecture and compile gate', () => {
+    it('builds verification steps for base mode, explicit files, all-architecture, mjs and compile gate', () => {
         const defaultSteps = buildSteps(parseArguments([]), '/tmp/dev-verify');
-        expect(defaultSteps.map(step => step.id)).toEqual(['audit', 'declarations', 'affected']);
-        expect(defaultSteps[2].args).toEqual([
+        expect(defaultSteps.map(step => step.id)).toEqual(['audit', 'declarations', 'registries', 'brand', 'ecosystem', 'affected']);
+        expect(defaultSteps[2].args).toEqual(['scripts/testing/sync-registries.mjs', '--check']);
+        expect(defaultSteps[3].args).toEqual(['scripts/verify-brand-copy.mjs']);
+        expect(defaultSteps[4].args).toEqual(['scripts/release/check-ecosystem-matrix.mjs']);
+        expect(defaultSteps[5].args).toEqual([
             'scripts/testing/run-affected-tests.mjs',
             '--base', 'origin/main',
             '--report', '/tmp/dev-verify/affected-plan.json',
@@ -63,15 +72,17 @@ describe('dev-verify CLI helpers', () => {
         ]);
 
         const fullSteps = buildSteps(
-            parseArguments(['--files', 'src/core/x.ts', '--all-architecture', '--compile']),
+            parseArguments(['--files', 'src/core/x.ts', '--all-architecture', '--full']),
             '/tmp/dev-verify-2',
         );
-        expect(fullSteps.map(step => step.id)).toEqual(['audit', 'declarations', 'affected', 'compile']);
-        expect(fullSteps[2].args).toContain('--files');
-        expect(fullSteps[2].args).toContain('src/core/x.ts');
-        expect(fullSteps[2].args).toContain('--all-architecture');
-        expect(fullSteps[2].args).not.toContain('--base');
-        expect(fullSteps[3]).toMatchObject({id: 'compile', command: 'pnpm', args: ['compile']});
+        expect(fullSteps.map(step => step.id)).toEqual(['audit', 'declarations', 'registries', 'brand', 'ecosystem', 'affected', 'mjs', 'compile']);
+        expect(fullSteps[5].args).toContain('--files');
+        expect(fullSteps[5].args).toContain('src/core/x.ts');
+        expect(fullSteps[5].args).toContain('--all-architecture');
+        expect(fullSteps[5].args).not.toContain('--base');
+        expect(fullSteps[6].args.slice(0, 2)).toEqual(['--test', '--test-concurrency=1']);
+        expect(fullSteps[6].args.length).toBeGreaterThan(2);
+        expect(fullSteps[7]).toMatchObject({id: 'compile', command: 'pnpm', args: ['compile']});
     });
 
     it('preserves full line-level coverage-gaps output inside failureExcerpt', () => {

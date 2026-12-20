@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {parsePublishArgs, publishRelease, validatePreparedRelease} from '../scripts/release/publish.mjs';
+import {isTransientGhError, parsePublishArgs, publishRelease, publishReleaseAsync, validatePreparedRelease} from '../scripts/release/publish.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const sourceCommit = 'a'.repeat(40);
@@ -370,4 +370,129 @@ test('prerelease publisher rejects manifest prerelease mismatch, remote prerelea
   try {
     assert.throws(() => publishRelease(fLatest.options, {runGh: githubLatest.runGh, env}), /must not become the repository Latest release/);
   } finally {fLatest.cleanup();}
+});
+
+test('ownership error reminds maintainers to preserve the line-1 ownership marker', () => {
+  const f = fixture();
+  const github = fakeGitHub(f, {existing: true});
+  github.release.body = 'Manually edited release notes missing marker';
+  try {
+    assert.throws(
+      () => publishRelease(f.options, {runGh: github.runGh, env}),
+      /line-1 <!-- fluentread-release \{\.\.\.\} -->/u,
+    );
+  } finally {f.cleanup();}
+});
+
+test('mutation retry backs off on transient GitHub errors, handles already_exists after retry, and rejects deterministic 4xx immediately', () => {
+  assert.equal(isTransientGhError({status: 1, stderr: 'HTTP 502 Bad Gateway'}), true);
+  assert.equal(isTransientGhError({status: 1, stderr: 'HTTP 429 secondary rate limit'}), true);
+  assert.equal(isTransientGhError({status: 1, stderr: 'HTTP 403 You have exceeded a secondary rate limit'}), true);
+  assert.equal(isTransientGhError({status: null, signal: 'SIGTERM', stderr: ''}), true);
+  assert.equal(isTransientGhError({status: null, error: Object.assign(new Error('reset'), {code: 'ECONNRESET'}), stderr: ''}), true);
+  assert.equal(isTransientGhError({status: 1, stderr: 'HTTP 403 Resource not accessible by integration'}), false);
+  assert.equal(isTransientGhError({status: 1, stderr: 'HTTP 422 Validation Failed'}), false);
+  assert.equal(isTransientGhError({status: 1, stderr: 'HTTP 404 Not Found'}), false);
+  assert.equal(isTransientGhError({status: 0, stderr: 'HTTP 502'}), false);
+
+  const f = fixture();
+  const github = fakeGitHub(f);
+  const sleeps = [];
+  let createFailures = 1;
+  let uploadFailures = 2;
+  const firstUploadName = f.prepared.assets[0].name;
+  const runGh = (args, options) => {
+    if (args[0] === 'release' && args[1] === 'create' && createFailures > 0) {
+      createFailures -= 1;
+      return {status: 1, stdout: '', stderr: 'HTTP 503 Service Unavailable'};
+    }
+    if (args[0] === 'release' && args[1] === 'upload' && path.basename(args[3]) === firstUploadName) {
+      if (uploadFailures === 2) {
+        uploadFailures -= 1;
+        // Simulate server accepting upload just before socket reset.
+        github.add(f.prepared.assets[0]);
+        return {status: 1, stdout: '', stderr: 'read tcp: connection reset by peer'};
+      }
+      if (uploadFailures === 1) {
+        uploadFailures -= 1;
+        return {status: 1, stdout: '', stderr: 'HTTP 422 Validation Failed: already_exists'};
+      }
+    }
+    return github.runGh(args, options);
+  };
+  try {
+    const result = publishRelease(f.options, {
+      runGh,
+      env,
+      sleepMs: ms => sleeps.push(ms),
+      mutationRetryDelaysMs: [10, 20],
+    });
+    assert.deepEqual(result, {status: 'published', tag: 'v1.2.3', prerelease: false, assets: 4});
+    assert.deepEqual(sleeps, [10, 10]);
+  } finally {f.cleanup();}
+
+  const f403 = fixture();
+  const github403 = fakeGitHub(f403);
+  const sleeps403 = [];
+  let createAttempts = 0;
+  const runGh403 = (args, options) => {
+    if (args[0] === 'release' && args[1] === 'create') {
+      createAttempts += 1;
+      return {status: 1, stdout: '', stderr: 'HTTP 403 Resource not accessible by integration'};
+    }
+    return github403.runGh(args, options);
+  };
+  try {
+    assert.throws(
+      () => publishRelease(f403.options, {runGh: runGh403, env, sleepMs: ms => sleeps403.push(ms), mutationRetryDelaysMs: [10, 20]}),
+      /HTTP 403/u,
+    );
+    assert.equal(createAttempts, 1);
+    assert.deepEqual(sleeps403, []);
+  } finally {f403.cleanup();}
+});
+
+test('publishReleaseAsync uploads missing assets with bounded concurrency and retries transient failures', async () => {
+  const f = fixture();
+  const github = fakeGitHub(f);
+  let activeUploads = 0;
+  let maxConcurrentUploads = 0;
+  let transientOnce = true;
+  const sleeps = [];
+  const runGh = async (args, options) => {
+    if (args[0] === 'release' && args[1] === 'upload') {
+      activeUploads += 1;
+      maxConcurrentUploads = Math.max(maxConcurrentUploads, activeUploads);
+      await new Promise(resolve => setTimeout(resolve, 15));
+      try {
+        if (transientOnce && path.basename(args[3]) === f.prepared.assets[0].name) {
+          transientOnce = false;
+          return {status: 1, stdout: '', stderr: 'HTTP 504 Gateway Timeout'};
+        }
+        return github.runGh(args, options);
+      } finally {
+        activeUploads -= 1;
+      }
+    }
+    return github.runGh(args, options);
+  };
+  try {
+    const result = await publishReleaseAsync(f.options, {
+      runGh,
+      env,
+      sleepMs: async ms => {sleeps.push(ms);},
+      mutationRetryDelaysMs: [5, 10],
+      uploadConcurrency: 2,
+    });
+    assert.deepEqual(result, {status: 'published', tag: 'v1.2.3', prerelease: false, assets: 4});
+    assert.equal(maxConcurrentUploads, 2);
+    assert.deepEqual(sleeps, [5]);
+    const rerun = await publishReleaseAsync(f.options, {
+      runGh,
+      env,
+      sleepMs: async ms => {sleeps.push(ms);},
+      uploadConcurrency: 2,
+    });
+    assert.deepEqual(rerun, {status: 'already-published', tag: 'v1.2.3', prerelease: false});
+  } finally {f.cleanup();}
 });

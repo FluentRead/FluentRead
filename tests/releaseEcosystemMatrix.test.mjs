@@ -7,7 +7,9 @@ import {fileURLToPath} from 'node:url';
 import {
     REQUIRED_PROTOCOLS,
     REQUIRED_TARGETS,
+    ZOTERO_DRIFT_PATHS,
     checkEcosystemMatrix,
+    detectZoteroDrift,
 } from '../scripts/release/check-ecosystem-matrix.mjs';
 import {EXPECTED_TARGETS, finalizeRelease, validateReleaseVersion} from '../scripts/release/manifest.mjs';
 
@@ -198,7 +200,8 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
             pattern: /invalid update_hash/u,
         },
         {
-            name: 'Zotero updates.json missing current manifest version when populated',
+            name: 'Zotero updates.json missing current manifest version when required',
+            requireZoteroUpdates: true,
             mutate: async root => {
                 const file = path.join(root, 'integrations/zotero/updates.json');
                 await writeFile(file, JSON.stringify({
@@ -241,9 +244,42 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
         await t.test(scenario.name, async subtest => {
             const root = await createMatrixFixture(subtest);
             await scenario.mutate(root);
-            await assert.rejects(checkEcosystemMatrix({root}), scenario.pattern);
+            await assert.rejects(
+                checkEcosystemMatrix({root, requireZoteroUpdates: Boolean(scenario.requireZoteroUpdates)}),
+                scenario.pattern,
+            );
         });
     }
+});
+
+test('checkEcosystemMatrix allows bumping Zotero manifest version before release in non-strict mode while enforcing schema and strict mode', async t => {
+    const root = await createMatrixFixture(t);
+    const zoteroManifestPath = path.join(root, 'integrations/zotero/manifest.json');
+    const zoteroManifest = JSON.parse(await readFile(zoteroManifestPath, 'utf8'));
+    zoteroManifest.version = '0.0.45';
+    await writeFile(zoteroManifestPath, `${JSON.stringify(zoteroManifest, null, 2)}\n`);
+    const zoteroId = zoteroManifest.applications.zotero.id;
+    await writeFile(path.join(root, 'integrations/zotero/updates.json'), JSON.stringify({
+        addons: {
+            [zoteroId]: {
+                updates: [{
+                    version: '0.0.40',
+                    update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',
+                    update_hash: `sha256:${'c'.repeat(64)}`,
+                    applications: {
+                        zotero: {
+                            strict_min_version: zoteroManifest.applications.zotero.strict_min_version,
+                            strict_max_version: zoteroManifest.applications.zotero.strict_max_version,
+                        },
+                    },
+                }],
+            },
+        },
+    }, null, 2));
+    const nonStrict = await checkEcosystemMatrix({root});
+    assert.equal(nonStrict.ok, true);
+    assert.equal(nonStrict.versions.zotero, '0.0.45');
+    await assert.rejects(checkEcosystemMatrix({root, requireZoteroUpdates: true}), /missing entry for current manifest version 0\.0\.45/u);
 });
 
 test('checkEcosystemMatrix supports --require-zotero-updates strict mode', async t => {
@@ -318,4 +354,78 @@ test('release manifest embeds compatibilityMatrixSha256 and protocols summary wh
     });
     assert.equal(finalized.compatibilityMatrixSha256, checked.compatibilityMatrixSha256);
     assert.deepEqual(finalized.protocols, checked.protocols);
+});
+
+test('detectZoteroDrift emits a non-blocking warning when sources change after the recorded tag and fails open when tag is missing', () => {
+    const addonId = 'fluentread@fluentread.app';
+    const updatesDoc = {
+        addons: {
+            [addonId]: {
+                updates: [{
+                    version: '0.0.40',
+                    update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',
+                    update_hash: `sha256:${'a'.repeat(64)}`,
+                    applications: {zotero: {strict_min_version: '7.0', strict_max_version: '10.*'}},
+                }],
+            },
+        },
+    };
+    assert.ok(ZOTERO_DRIFT_PATHS.includes('integrations/zotero'));
+    assert.ok(ZOTERO_DRIFT_PATHS.includes(':(exclude)integrations/zotero/updates.json'));
+    for (const root of [
+        'src/core',
+        'src/features/document-translation',
+        'src/features/information-highlight',
+        'src/platform',
+        'src/providers/translation',
+        'src/services/translation',
+        'src/shared',
+        'src/features/selection-translation/dictionary/archiveTypes.d.ts',
+    ]) {
+        assert.ok(ZOTERO_DRIFT_PATHS.includes(root), `missing Zotero drift root: ${root}`);
+    }
+
+    const drift = detectZoteroDrift({
+        zoteroVersion: '0.0.40',
+        updatesDoc,
+        addonId,
+        runGit: args => {
+            if (args[0] === 'rev-parse') return {status: 0, stdout: 'da584a6\n', stderr: ''};
+            assert.equal(args[0], 'diff');
+            assert.equal(args[2], 'v0.0.44..HEAD');
+            return {
+                status: 0,
+                stdout: 'integrations/zotero/updates.json\nsrc/core/glossary/match.ts\nintegrations/zotero/engine.ts\n',
+                stderr: '',
+            };
+        },
+    });
+    assert.equal(drift.tag, 'v0.0.44');
+    assert.equal(drift.changedCount, 2);
+    assert.deepEqual(drift.sampleFiles, ['src/core/glossary/match.ts', 'integrations/zotero/engine.ts']);
+    assert.match(drift.message, /still 0\.0\.40 \(released at v0\.0\.44\)/u);
+
+    const onlyUpdatesJson = detectZoteroDrift({
+        zoteroVersion: '0.0.40',
+        updatesDoc,
+        addonId,
+        runGit: args => ({status: 0, stdout: args[0] === 'rev-parse' ? 'da584a6\n' : 'integrations/zotero/updates.json\n', stderr: ''}),
+    });
+    assert.equal(onlyUpdatesJson, null);
+
+    const missingTag = detectZoteroDrift({
+        zoteroVersion: '0.0.40',
+        updatesDoc,
+        addonId,
+        runGit: () => ({status: 1, stdout: '', stderr: ''}),
+    });
+    assert.equal(missingTag, null);
+
+    const gitError = detectZoteroDrift({
+        zoteroVersion: '0.0.40',
+        updatesDoc,
+        addonId,
+        runGit: args => (args[0] === 'rev-parse' ? {status: 0, stdout: 'da584a6\n'} : {status: null, error: new Error('ENOENT')}),
+    });
+    assert.equal(gitError, null);
 });

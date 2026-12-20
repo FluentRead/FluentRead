@@ -2,7 +2,7 @@
 /** 汇总已验证的各端安装包；校验版本、目标完整性与字节摘要，不构建或发布。 */
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {appendFile, lstat, readFile, readdir, writeFile} from 'node:fs/promises';
+import {appendFile, lstat, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {checkEcosystemMatrix} from './check-ecosystem-matrix.mjs';
@@ -10,8 +10,9 @@ import {checkEcosystemMatrix} from './check-ecosystem-matrix.mjs';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const EXPECTED_TARGETS = ['chrome', 'edge', 'firefox', 'thunderbird', 'zotero', 'obsidian', 'userscript', 'safari'];
 export const ZOTERO_UPDATES_RELATIVE_PATH = 'integrations/zotero/updates.json';
-const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
-const RELEASE_TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-(preview|alpha|beta|rc)\.([1-9]\d*))?$/u;
+export const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+export const RELEASE_TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-(preview|alpha|beta|rc)\.([1-9]\d*))?$/u;
+const VERSION = VERSION_PATTERN;
 const BASENAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const SHA256_HEX = /^[a-f0-9]{64}$/u;
@@ -77,19 +78,23 @@ export function validateZoteroUpdatesManifest(updatesDoc, {
         `Zotero updates.json entry ${item.version} missing applications.zotero strict_min_version/strict_max_version`);
     }
 
-    if (requireCurrentVersion || (expectedVersion !== undefined && updates.length > 0)) {
+    if (requireCurrentVersion || expectedVersion !== undefined) {
         assert(typeof expectedVersion === 'string' && VERSION.test(expectedVersion),
             'Zotero updates validation requires numeric semver expectedVersion');
         const current = updates.find(item => item.version === expectedVersion);
-        assert(current,
-            `Zotero updates.json missing entry for current manifest version ${expectedVersion}`);
-        if (minVersion !== undefined) {
-            assert(current.applications.zotero.strict_min_version === minVersion,
-                `Zotero updates.json strict_min_version drift for ${expectedVersion}: expected ${minVersion}, actual ${current.applications.zotero.strict_min_version}`);
+        if (requireCurrentVersion) {
+            assert(current,
+                `Zotero updates.json missing entry for current manifest version ${expectedVersion}`);
         }
-        if (maxVersion !== undefined) {
-            assert(current.applications.zotero.strict_max_version === maxVersion,
-                `Zotero updates.json strict_max_version drift for ${expectedVersion}: expected ${maxVersion}, actual ${current.applications.zotero.strict_max_version}`);
+        if (current) {
+            if (minVersion !== undefined) {
+                assert(current.applications.zotero.strict_min_version === minVersion,
+                    `Zotero updates.json strict_min_version drift for ${expectedVersion}: expected ${minVersion}, actual ${current.applications.zotero.strict_min_version}`);
+            }
+            if (maxVersion !== undefined) {
+                assert(current.applications.zotero.strict_max_version === maxVersion,
+                    `Zotero updates.json strict_max_version drift for ${expectedVersion}: expected ${maxVersion}, actual ${current.applications.zotero.strict_max_version}`);
+            }
         }
     }
     return updatesDoc;
@@ -207,7 +212,48 @@ export function parseReleaseTag(tag) {
     };
 }
 
-export async function validateReleaseVersion({root = ROOT, tag, verifyMatrix}) {
+export function syncZoteroUpdatesManifest({
+    existingTarget,
+    verifiedUpdates,
+    zoteroManifest,
+    repository = 'FluentRead/FluentRead',
+}) {
+    const addonId = zoteroManifest?.applications?.zotero?.id;
+    assert(typeof addonId === 'string' && addonId.trim().length > 0, 'integrations/zotero/manifest.json missing applications.zotero.id');
+    const currentEntry = verifiedUpdates?.addons?.[addonId]?.updates?.find(item => item.version === zoteroManifest.version);
+    assert(Boolean(currentEntry), `Verified Zotero updates manifest missing entry for ${zoteroManifest.version}`);
+    if (!existingTarget) {
+        return {status: 'updated', merged: verifiedUpdates, warning: null};
+    }
+    validateZoteroUpdatesManifest(existingTarget, {addonId, repository, requireCurrentVersion: false});
+    const existingUpdates = existingTarget.addons[addonId].updates;
+    const existingEntry = existingUpdates.find(item => item.version === currentEntry.version);
+    if (!existingEntry) {
+        const merged = validateZoteroUpdatesManifest({
+            addons: {[addonId]: {updates: [...existingUpdates, currentEntry]}},
+        }, {
+            addonId,
+            expectedVersion: zoteroManifest.version,
+            minVersion: zoteroManifest.applications.zotero.strict_min_version,
+            maxVersion: zoteroManifest.applications.zotero.strict_max_version,
+            repository,
+            requireCurrentVersion: true,
+        });
+        return {status: 'updated', merged, warning: null};
+    }
+    const isIdentical = existingEntry.update_link === currentEntry.update_link
+        && existingEntry.update_hash === currentEntry.update_hash
+        && existingEntry.applications?.zotero?.strict_min_version === currentEntry.applications?.zotero?.strict_min_version
+        && existingEntry.applications?.zotero?.strict_max_version === currentEntry.applications?.zotero?.strict_max_version;
+    if (isIdentical) {
+        return {status: 'unchanged', merged: existingTarget, warning: null};
+    }
+    const candidateTag = /\/releases\/download\/(v[^/]+)\//u.exec(currentEntry.update_link)?.[1] ?? currentEntry.update_link;
+    const warning = `Zotero manifest.json#version ${currentEntry.version} is already published at ${existingEntry.update_link}; preserving integrations/zotero/updates.json verbatim. Bump integrations/zotero/manifest.json#version to publish ${candidateTag} via Zotero auto-update.`;
+    return {status: 'skipped-version-exists', merged: existingTarget, warning};
+}
+
+export async function validateReleaseVersion({root = ROOT, tag, verifyMatrix, onZoteroDrift}) {
     const pkg = await json(path.join(root, 'package.json'));
     assert(VERSION.test(pkg.version), 'Product version must be a numeric X.Y.Z version');
     const parsedTag = parseReleaseTag(tag);
@@ -221,7 +267,10 @@ export async function validateReleaseVersion({root = ROOT, tag, verifyMatrix}) {
     const shouldCheckMatrix = verifyMatrix ?? (path.resolve(root) === path.resolve(ROOT) || existsSync(matrixFile));
     let ecosystem;
     if (shouldCheckMatrix) {
-        const checked = await checkEcosystemMatrix({root});
+        const checked = await checkEcosystemMatrix({root, checkZoteroDrift: typeof onZoteroDrift === 'function'});
+        if (checked.zoteroDriftWarning && typeof onZoteroDrift === 'function') {
+            onZoteroDrift(checked.zoteroDriftWarning);
+        }
         ecosystem = {
             compatibilityMatrixSha256: checked.compatibilityMatrixSha256,
             protocols: checked.protocols,
@@ -306,24 +355,29 @@ export async function finalizeRelease({root = ROOT, directory = path.join(root, 
     ].join('\n');
     await writeFile(path.join(assetsDir, 'release-notes.md'), notes);
 
-    const zoteroManifest = await json(path.join(root, 'integrations/zotero/manifest.json'));
-    const zoteroApp = zoteroManifest.applications?.zotero;
-    const zoteroAsset = assets.find(asset => asset.target === 'zotero');
-    if (zoteroApp?.id && zoteroApp?.strict_min_version && zoteroApp?.strict_max_version && zoteroAsset?.name.endsWith('.xpi')) {
-        const existingUpdatesPath = path.join(root, ZOTERO_UPDATES_RELATIVE_PATH);
-        const existing = existsSync(existingUpdatesPath) ? await json(existingUpdatesPath) : undefined;
-        const zoteroUpdates = buildZoteroUpdatesManifest({
-            existing,
-            addonId: zoteroApp.id,
-            version: zoteroAsset.version,
-            minVersion: zoteroApp.strict_min_version,
-            maxVersion: zoteroApp.strict_max_version,
-            repository,
-            tag,
-            fileName: zoteroAsset.name,
-            sha256: zoteroAsset.sha256,
-        });
-        await writeFile(path.join(directory, 'zotero-updates.json'), `${JSON.stringify(zoteroUpdates, null, 2)}\n`);
+    const zoteroUpdatesOutPath = path.join(directory, 'zotero-updates.json');
+    if (versions.prerelease) {
+        await rm(zoteroUpdatesOutPath, {force: true});
+    } else {
+        const zoteroManifest = await json(path.join(root, 'integrations/zotero/manifest.json'));
+        const zoteroApp = zoteroManifest.applications?.zotero;
+        const zoteroAsset = assets.find(asset => asset.target === 'zotero');
+        if (zoteroApp?.id && zoteroApp?.strict_min_version && zoteroApp?.strict_max_version && zoteroAsset?.name.endsWith('.xpi')) {
+            const existingUpdatesPath = path.join(root, ZOTERO_UPDATES_RELATIVE_PATH);
+            const existing = existsSync(existingUpdatesPath) ? await json(existingUpdatesPath) : undefined;
+            const zoteroUpdates = buildZoteroUpdatesManifest({
+                existing,
+                addonId: zoteroApp.id,
+                version: zoteroAsset.version,
+                minVersion: zoteroApp.strict_min_version,
+                maxVersion: zoteroApp.strict_max_version,
+                repository,
+                tag,
+                fileName: zoteroAsset.name,
+                sha256: zoteroAsset.sha256,
+            });
+            await writeFile(zoteroUpdatesOutPath, `${JSON.stringify(zoteroUpdates, null, 2)}\n`);
+        }
     }
     return manifest;
 }
@@ -352,35 +406,51 @@ async function main() {
                 : undefined;
             assert(!releaseManifest?.prerelease, 'Refusing to sync prerelease Zotero updates into mainline updates.json');
             const outputPath = path.resolve(ROOT, options['--output'] || ZOTERO_UPDATES_RELATIVE_PATH);
-            let merged = verified;
-            if (existsSync(outputPath)) {
-                const zoteroManifest = await json(path.join(ROOT, 'integrations/zotero/manifest.json'));
-                const addonId = zoteroManifest.applications?.zotero?.id;
-                const repository = releaseManifest?.repository ?? 'FluentRead/FluentRead';
-                const currentEntry = verified.addons[addonId].updates.find(item => item.version === zoteroManifest.version);
-                const existingTarget = await json(outputPath);
-                validateZoteroUpdatesManifest(existingTarget, {addonId, repository, requireCurrentVersion: false});
-                const preserved = existingTarget.addons[addonId].updates.filter(item => item.version !== currentEntry.version);
-                merged = validateZoteroUpdatesManifest({
-                    addons: {[addonId]: {updates: [...preserved, currentEntry]}},
-                }, {
-                    addonId,
-                    expectedVersion: zoteroManifest.version,
-                    minVersion: zoteroManifest.applications.zotero.strict_min_version,
-                    maxVersion: zoteroManifest.applications.zotero.strict_max_version,
-                    repository,
-                    requireCurrentVersion: true,
-                });
+            const zoteroManifest = await json(path.join(ROOT, 'integrations/zotero/manifest.json'));
+            const repository = releaseManifest?.repository ?? 'FluentRead/FluentRead';
+            const existingTarget = existsSync(outputPath) ? await json(outputPath) : undefined;
+            const syncResult = syncZoteroUpdatesManifest({
+                existingTarget,
+                verifiedUpdates: verified,
+                zoteroManifest,
+                repository,
+            });
+            if (syncResult.status === 'updated') {
+                await writeFile(outputPath, `${JSON.stringify(syncResult.merged, null, 2)}\n`);
+                console.log(`Synced Zotero updates manifest to ${outputPath}`);
+            } else if (syncResult.status === 'unchanged') {
+                console.log(`Zotero updates manifest already up to date at ${outputPath}`);
+            } else {
+                const safeMessage = syncResult.warning.replace(/\r?\n/gu, ' ');
+                if (process.env.GITHUB_ACTIONS === 'true') {
+                    console.log(`::warning title=Zotero updates.json preserved::${safeMessage}`);
+                } else {
+                    console.warn(`[zotero-updates] Warning: ${safeMessage}`);
+                }
+                if (process.env.GITHUB_STEP_SUMMARY) {
+                    await appendFile(
+                        process.env.GITHUB_STEP_SUMMARY,
+                        `### Zotero updates.json Sync Notice\n\n${safeMessage}\n`,
+                    );
+                }
             }
-            await writeFile(outputPath, `${JSON.stringify(merged, null, 2)}\n`);
-            console.log(`Synced Zotero updates manifest to ${outputPath}`);
         } else {
             console.log(JSON.stringify({ok: true, updatesPath}));
         }
         return;
     }
     const tag = options['--tag'];
-    const versions = await validateReleaseVersion({tag});
+    const onZoteroDrift = options['--check']
+        ? drift => {
+            const safeMessage = drift.message.replace(/\r?\n/gu, ' ');
+            if (process.env.GITHUB_ACTIONS === 'true') {
+                console.error(`::warning title=Zotero version drift::${safeMessage}`);
+            } else {
+                console.warn(`[release-manifest] Warning: ${safeMessage}`);
+            }
+        }
+        : undefined;
+    const versions = await validateReleaseVersion({tag, onZoteroDrift});
     if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `tag=${tag}\nproduct_version=${versions.productVersion}\nprerelease=${versions.prerelease}\n`);
     if (options['--finalize']) {
         const manifest = await finalizeRelease({tag, directory: path.resolve(options['--directory'] || path.join(ROOT, 'reports/release')),

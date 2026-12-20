@@ -67,10 +67,49 @@ function git(root, args) {
         stdio: ['ignore', 'pipe', 'pipe']});
 }
 
-export function changedPaths(root, base) {
+function gitOptional(root, args) {
+    try {
+        return git(root, args).trim();
+    } catch {
+        return null;
+    }
+}
+
+function isGitAncestor(root, ancestor, descendant) {
+    try {
+        execFileSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], {
+            cwd: root,
+            stdio: 'ignore',
+        });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function resolveDiffBase(root, base, env = process.env) {
     if (!base || base.startsWith('-')) throw new Error('必须提供有效的 Git 基线');
     const reference = /^0+$/u.test(base) ? 'HEAD^' : base;
     const resolved = git(root, ['rev-parse', '--verify', `${reference}^{commit}`]).trim();
+    const head = gitOptional(root, ['rev-parse', '--verify', 'HEAD^{commit}']);
+    if (!head || resolved === head) return resolved;
+
+    const parentsLine = gitOptional(root, ['rev-list', '--parents', '-n', '1', head]);
+    const parents = parentsLine ? parentsLine.split(/\s+/u).slice(1) : [];
+    // 仅在 GitHub pull_request 合成合并提交（refs/pull/<n>/merge）上使用 HEAD^1：
+    // 普通 push 末尾包含多提交 + merge commit 时，HEAD^1 会跳过前序提交（如 C0 -> C1 -> M(C1, side) 会漏掉 C1）。
+    if (env?.GITHUB_EVENT_NAME === 'pull_request' && parents.length === 2) {
+        if (isGitAncestor(root, resolved, parents[0])) return parents[0];
+        if (isGitAncestor(root, resolved, parents[1])) {
+            return gitOptional(root, ['merge-base', resolved, head]) || resolved;
+        }
+    }
+    const mergeBase = gitOptional(root, ['merge-base', resolved, head]);
+    return mergeBase || resolved;
+}
+
+export function changedPaths(root, base, env = process.env) {
+    const resolved = resolveDiffBase(root, base, env);
     // 不启用 rename detection，旧路径与新路径都进入图，避免删除的依赖悄悄脱离筛选。
     const changed = git(root, ['diff', '--name-only', '--no-renames', '-z', resolved, '--']).split('\0');
     const untracked = git(root, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0');
@@ -175,6 +214,10 @@ export function selectAffected({
         && changed.some(file => /^tests\/.*\.test\.mjs$/u.test(file))) {
         implicitContractTests.push('tests/processRegression.test.ts');
     }
+    if (scopedSet.has('tests/verifyUserscriptStandaloneBudget.test.ts')
+        && changed.includes('scripts/testing/userscript-size-budget.json')) {
+        implicitContractTests.push('tests/verifyUserscriptStandaloneBudget.test.ts');
+    }
     const testFiles = [...new Set([...alwaysRunArchitecture, ...affectedScopedTests, ...implicitContractTests])].sort();
     const coverageFiles = coveragePaths.filter(file => (changed.includes(file) || coverageAdded.includes(file)) && Object.hasOwn(files, file));
     for (const file of coverageFiles) {
@@ -189,9 +232,19 @@ export function selectAffected({
         coverageFiles: coverageFiles.sort(),
         globalInputs,
         reason: globalInputs.length ? 'shared-test-configuration' : 'changed-dependency-graph',
-        extensionChanged: changed.some(file => /^(?:src|entrypoints|userscript|public|styles|scripts|tests|assets)\//u.test(file)
-            || /^(?:\.nvmrc|package\.json|pnpm-(?:lock|workspace)\.yaml|tsconfig\.json|wxt\.config\.ts|vitest[^/]*\.ts)$/u.test(file)
-            || file === '.github/workflows/extension-quality.yml'),
+        extensionChanged: changed.some(file => {
+            if (file === 'package.json') return !inertGlobalInputs.includes('package.json');
+            return /^(?:src|entrypoints|userscript|public|styles|scripts|tests|assets)\//u.test(file)
+                || /^(?:\.nvmrc|pnpm-(?:lock|workspace)\.yaml|tsconfig\.json|wxt\.config\.ts|vitest[^/]*\.ts)$/u.test(file)
+                || file === '.github/workflows/extension-quality.yml';
+        }),
+        buildChanged: changed.some(file => {
+            if (file === 'package.json') return !inertGlobalInputs.includes('package.json');
+            if (/^(?:tests|scripts\/(?:agent-bridge|quality))\//u.test(file)) return false;
+            return /^(?:src|entrypoints|userscript|public|styles|scripts|assets)\//u.test(file)
+                || /^(?:\.nvmrc|pnpm-(?:lock|workspace)\.yaml|tsconfig\.json|wxt\.config\.ts|vitest[^/]*\.ts)$/u.test(file)
+                || file === '.github/workflows/extension-quality.yml';
+        }),
     };
 }
 
@@ -213,7 +266,7 @@ export function loadWorkspaceFiles(root, extraPaths = []) {
 export function createPlan(root, base, options = {}) {
     const difference = options.explicitFiles
         ? {base: git(root, ['rev-parse', 'HEAD']).trim(), paths: [...new Set(options.explicitFiles)].sort()}
-        : changedPaths(root, base);
+        : changedPaths(root, base, options.env ?? process.env);
     const workspacePaths = listWorkspacePaths(root, difference.paths);
     const existingOnDisk = workspacePaths.filter(file => existsSync(path.join(root, file)));
     const existingOnDiskSet = new Set(existingOnDisk);
@@ -272,7 +325,7 @@ export function createPlan(root, base, options = {}) {
 
 export function scopedCoverageConfig(plan, baseConfigUrl) {
     // V8 插桩下，仓库扫描与大型样本在 CI 中曾耗时超过 Vitest 默认的 5 秒。
-    return `import base from ${JSON.stringify(baseConfigUrl)};\nexport default {...base,test:{...base.test,testTimeout:30_000,include:${JSON.stringify(plan.testFiles)},coverage:{...base.test.coverage,enabled:true,all:true,reportOnFailure:true,include:${JSON.stringify(plan.coverageFiles)},reportsDirectory:'coverage/affected',thresholds:{...base.test.coverage.thresholds,statements:100,branches:100,functions:100,lines:100,perFile:true}}}};\n`;
+    return `import base from ${JSON.stringify(baseConfigUrl)};\nexport default {...base,test:{...base.test,testTimeout:30_000,include:${JSON.stringify(plan.testFiles)},coverage:{...base.test.coverage,enabled:true,all:true,reportOnFailure:true,reporter:['text','json-summary','json'],include:${JSON.stringify(plan.coverageFiles)},reportsDirectory:'coverage/affected',thresholds:{...base.test.coverage.thresholds,statements:100,branches:100,functions:100,lines:100,perFile:true}}}};\n`;
 }
 
 export function testInvocation(plan, configPath, options = {}) {
@@ -308,7 +361,7 @@ function reportCoverageGaps(root, plan) {
         const report = analyzeCoverage(path.join(root, 'coverage', 'affected', 'coverage-final.json'));
         if (!report.files.length) return;
         console.error(`\n[affected-tests] 严格覆盖率缺口：${report.totals.failing} 个文件未达 100%\n`);
-        console.error(formatCoverageGaps(report, {max: 5}));
+        console.error(formatCoverageGaps(report, {max: 30}));
         console.error('');
     } catch {
         // 产物缺失或格式异常不得掩盖原始失败原因。
@@ -350,38 +403,78 @@ export function renderSummary(plan) {
     return lines.join('\n');
 }
 
+function loadValidatedPlan(root, planPath, requestedBase, env = process.env) {
+    const resolvedPath = path.resolve(root, planPath);
+    if (!existsSync(resolvedPath)) {
+        throw new Error(`找不到预生成计划文件：${planPath}`);
+    }
+    const plan = JSON.parse(readFileSync(resolvedPath, 'utf8'));
+    if (!plan || typeof plan !== 'object' || Array.isArray(plan)) {
+        throw new Error(`预生成计划格式无效：${planPath}`);
+    }
+    const isStringArray = value => Array.isArray(value) && value.every(item => typeof item === 'string');
+    if (typeof plan.base !== 'string' || typeof plan.head !== 'string'
+        || !isStringArray(plan.changed) || !isStringArray(plan.testFiles)
+        || !isStringArray(plan.coverageFiles) || !isStringArray(plan.globalInputs)
+        || typeof plan.reason !== 'string' || typeof plan.extensionChanged !== 'boolean'
+        || (plan.buildChanged !== undefined && typeof plan.buildChanged !== 'boolean')) {
+        throw new Error(`预生成计划缺少必需字段或字段类型无效：${planPath}`);
+    }
+    const currentHead = git(root, ['rev-parse', '--verify', 'HEAD^{commit}']).trim();
+    if (plan.head !== currentHead) {
+        throw new Error(`预生成计划 HEAD 不匹配（计划 ${plan.head.slice(0, 7)}，当前 ${currentHead.slice(0, 7)}）`);
+    }
+    if (requestedBase) {
+        const expectedBase = resolveDiffBase(root, requestedBase, env);
+        if (plan.base !== expectedBase) {
+            throw new Error(`预生成计划 base 不匹配（计划 ${plan.base.slice(0, 7)}，期望 ${expectedBase.slice(0, 7)}）`);
+        }
+    }
+    return plan;
+}
+
 export async function main(argv = process.argv.slice(2), env = process.env) {
-    const allowed = new Set(['--base', '--report', '--files', '--reporter', '--plan-only', '--summary', '--all-architecture', '--no-cache', '--help']);
+    const allowed = new Set(['--base', '--report', '--files', '--reporter', '--use-plan', '--plan-only', '--summary', '--all-architecture', '--no-cache', '--help']);
     const options = {};
     for (let index = 0; index < argv.length; index++) {
         const arg = argv[index];
         if (arg === '--') continue;
         if (!allowed.has(arg)) throw new Error(`未知参数：${arg}`);
-        if (arg === '--base' || arg === '--report' || arg === '--files' || arg === '--reporter') {
+        if (arg === '--base' || arg === '--report' || arg === '--files' || arg === '--reporter' || arg === '--use-plan') {
             const value = argv[++index];
             if (!value || value.startsWith('--')) throw new Error(`${arg} 缺少值`);
             options[arg] = value;
         } else options[arg] = true;
     }
     if (options['--help']) {
-        console.log('node scripts/testing/run-affected-tests.mjs [--base <git-ref> | --files <p1,p2>] [--report <json>] [--reporter <name>] [--all-architecture] [--no-cache] [--plan-only] [--summary]');
+        console.log('node scripts/testing/run-affected-tests.mjs [--base <git-ref> | --files <p1,p2> | --use-plan <json>] [--report <json>] [--reporter <name>] [--all-architecture] [--no-cache] [--plan-only] [--summary]');
         return;
+    }
+    if (options['--use-plan'] && (options['--files'] || options['--all-architecture'])) {
+        throw new Error('--use-plan 不能与 --files 或 --all-architecture 同时使用');
     }
     const explicitFiles = options['--files']
         ? options['--files'].split(',').map(item => item.trim().replaceAll('\\', '/').replace(/^\.\//u, '')).filter(Boolean)
         : null;
-    const plan = createPlan(PROJECT_ROOT, options['--base'] ?? env.FLUENTREAD_CI_BASE ?? 'origin/main', {
-        explicitFiles,
-        allArchitecture: Boolean(options['--all-architecture']),
-        noCache: Boolean(options['--no-cache']),
-    });
+    const requestedBase = options['--base'] ?? env.FLUENTREAD_CI_BASE;
+    const plan = options['--use-plan']
+        ? loadValidatedPlan(PROJECT_ROOT, options['--use-plan'], requestedBase, env)
+        : createPlan(PROJECT_ROOT, requestedBase ?? 'origin/main', {
+            explicitFiles,
+            allArchitecture: Boolean(options['--all-architecture']),
+            noCache: Boolean(options['--no-cache']),
+            env,
+        });
     if (options['--report']) {
         const report = path.resolve(PROJECT_ROOT, options['--report']);
         mkdirSync(path.dirname(report), {recursive: true});
         writeFileSync(report, JSON.stringify(plan, null, 2) + '\n');
     }
     console.log(options['--summary'] ? renderSummary(plan) : JSON.stringify(plan, null, 2));
-    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `extension_changed=${plan.extensionChanged}\n`);
+    if (env.GITHUB_OUTPUT) {
+        const buildChanged = plan.buildChanged ?? plan.extensionChanged;
+        appendFileSync(env.GITHUB_OUTPUT, `extension_changed=${plan.extensionChanged}\nbuild_changed=${buildChanged}\n`);
+    }
     if (!options['--plan-only']) await executePlan(PROJECT_ROOT, plan, run, {reporter: options['--reporter'] ?? 'dot'});
 }
 

@@ -474,13 +474,13 @@ export function validateStoreCredentials({targets, env = {}, defaults, statusMod
         const unsupported = targets.filter(target => target !== 'chrome');
         if (!targets.includes('chrome')) {
             errors.push(
-                `wxt submit status (publish-extension@6.2.0) only supports Chrome Web Store API v2; cannot query status for: ${unsupported.join(', ')}`,
+                `wxt submit status (publish-browser-extension@6.2.0 / publish-extension CLI) only supports Chrome Web Store API v2; cannot query status for: ${unsupported.join(', ')}`,
             );
             return {valid: false, errors, warnings, resolved};
         }
         if (unsupported.length > 0) {
             warnings.push(
-                `publish-extension@6.2.0 status only supports Chrome Web Store API v2; skipping status query for: ${unsupported.join(', ')}`,
+                `publish-browser-extension@6.2.0 (publish-extension CLI) status only supports Chrome Web Store API v2; skipping status query for: ${unsupported.join(', ')}`,
             );
         }
     }
@@ -574,7 +574,7 @@ export function validateStoreCredentials({targets, env = {}, defaults, statusMod
                 if (missing.length > 0) {
                     errors.push(`chrome (API v1.1): missing required credentials: ${missing.join(', ')}`);
                 } else {
-                    warnings.push('chrome: using deprecated Chrome Web Store API v1.1 OAuth credentials; migrate to API v2 Service Account before Oct 15, 2026.');
+                    warnings.push('chrome: using deprecated Chrome Web Store API v1.1 OAuth credentials; migrate to API v2 Service Account before Q1 2027 (2026-12-10 new-publisher cutoff, 2027-01-12 deprecation headers, 2027-04-06 acknowledgeDeprecation=true required, 2027-06-30 final shutdown).');
                     resolved.chrome = {
                         apiVersion: 'v1.1',
                         extensionId,
@@ -957,6 +957,12 @@ export function buildWxtSubmitInvocation({
                 childEnv.CHROME_SERVICE_ACCOUNT_PRIVATE_KEY = chrome.serviceAccountPrivateKey;
             }
         } else {
+            // Chrome Web Store API v1 shutdown schedule (developer.chrome.com/docs/webstore/api/migration, Dec 2026):
+            // - 2026-12-10: new-publisher cutoff (403 Forbidden for newly registered publishers)
+            // - 2027-01-12: direct notice + HTTP Deprecation / Sunset headers
+            // - 2027-04-06: acknowledgeDeprecation=true required on all v1 requests
+            // - 2027-06-30: final shutdown (404 Not Found on all v1 publisher endpoints)
+            // Migrate remaining OAuth v1.1 workflows to API v2 Service Account before 2027 Q1.
             if (chrome.publishTarget) args.push('--chrome-publish-target', chrome.publishTarget);
             if (chrome.deployPercentage) args.push('--chrome-deploy-percentage', chrome.deployPercentage);
             if (chrome.reviewExemption) args.push('--chrome-review-exemption', chrome.reviewExemption);

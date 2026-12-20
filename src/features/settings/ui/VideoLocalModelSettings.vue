@@ -644,7 +644,12 @@ watch(() => [mounted.value, revision.value], () => {
   void refreshCacheStats();
 }, {flush: 'sync'});
 onMounted(() => {mounted.value = true;});
-onUnmounted(() => {mounted.value = false;});
+onUnmounted(() => {
+  mounted.value = false;
+  stopObserving?.();
+  stopObserving = undefined;
+  clearActiveTimers();
+});
 </script>
 
 <style scoped>

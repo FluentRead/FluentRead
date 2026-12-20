@@ -772,6 +772,53 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         expect(sendMessage).toHaveBeenCalledTimes(3);
     });
 
+    it('the dedicated remote runtime uses publicConfigProjection directly and falls back to sendMessage on TRUSTED_CONTEXTS errors', async () => {
+        const storageListeners = new Set<(changes: Record<string, {newValue?: unknown}>, areaName: string) => void>();
+        let projected: unknown = {to: 'ja', __fluentConfigRevision: 1};
+        let denyStorage = false;
+        const localGet = vi.fn(async () => {
+            if (denyStorage) throw new Error('TRUSTED_CONTEXTS denied');
+            return projected ? {publicConfigProjection: structuredClone(projected)} : {};
+        });
+        const localSet = vi.fn(async () => undefined);
+        const sendMessage = vi.fn(async () => ({success: true, value: {to: 'fr', __fluentConfigRevision: 2}}));
+        vi.stubGlobal('browser', {
+            runtime: {sendMessage, onMessage: {addListener: () => undefined}},
+            storage: {
+                local: {get: localGet, set: localSet},
+                onChanged: {
+                    addListener: (listener: (changes: Record<string, {newValue?: unknown}>, areaName: string) => void) => storageListeners.add(listener),
+                    removeListener: (listener: (changes: Record<string, {newValue?: unknown}>, areaName: string) => void) => storageListeners.delete(listener),
+                },
+            },
+        });
+        vi.resetModules();
+        const runtime = await import('@/src/platform/storage/remoteConfigStorageRuntime');
+        await expect(runtime.configStorage.getItem('local:config')).resolves.toEqual({to: 'ja', __fluentConfigRevision: 1});
+        expect(sendMessage).not.toHaveBeenCalled();
+
+        const observed: unknown[] = [];
+        const stop = runtime.configStorage.watch('local:config', (next) => observed.push(next));
+        for (const listener of storageListeners) {
+            listener({publicConfigProjection: {newValue: {to: 'de', __fluentConfigRevision: 3}}}, 'local');
+        }
+        expect(observed).toEqual([{to: 'de', __fluentConfigRevision: 3}]);
+        stop();
+        expect(storageListeners.size).toBe(0);
+
+        const stopNonPrimary = runtime.configStorage.watch('local:credentials', () => undefined);
+        expect(storageListeners.size).toBe(0);
+        stopNonPrimary();
+
+        projected = null;
+        await expect(runtime.configStorage.getItem('local:config')).resolves.toEqual({to: 'fr', __fluentConfigRevision: 2});
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+
+        denyStorage = true;
+        await expect(runtime.configStorage.getItem('local:config')).resolves.toEqual({to: 'fr', __fluentConfigRevision: 2});
+        expect(sendMessage).toHaveBeenCalledTimes(2);
+    });
+
     it('a runtime without a browser reports unavailable storage through every public operation', async () => {
         vi.stubGlobal('location', {protocol: 'https:'});
         vi.stubGlobal('browser', undefined);

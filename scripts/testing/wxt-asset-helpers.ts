@@ -11,7 +11,8 @@
  * 模块边界：纯构建期产物校验与静态资产清单模块，不负责 ONNX WASM 变体拼接或浏览器运行时逻辑。
  */
 import fs from 'node:fs';
-import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+import {dirname, resolve} from 'node:path';
 import {createExtensionMetadataLocaleFiles} from '../../src/core/i18n/bundles';
 import {createExtensionUiLanguageBundleFiles} from '../i18n/extensionLanguageBundles';
 import {parseStandardZip, readStandardZipEntry, type StandardZipLayout, type VerifiedStandardZip} from '../wasm/compact-extension-zip';
@@ -272,7 +273,16 @@ export function collectStaticExtensionPublicAssets(projectRoot: string): Extensi
             relativeDest: `pdfjs/standard_fonts/${file}`,
         })),
         {
-            absoluteSrc: resolve(fs.realpathSync(resolve(projectRoot, 'node_modules/ppu-paddle-ocr')), '../ppu-ocv/LICENSE'),
+            // ppu-paddle-ocr and ppu-ocv restrict ./package.json and ./LICENSE in exports;
+            // resolve via entry points through the dependency graph for pnpm/hoisted compatibility.
+            absoluteSrc: resolve(
+                dirname(
+                    createRequire(
+                        createRequire(resolve(projectRoot, 'package.json')).resolve('ppu-paddle-ocr'),
+                    ).resolve('ppu-ocv'),
+                ),
+                'LICENSE',
+            ),
             relativeDest: 'third-party-notices/ppu-ocv-MIT.txt',
         },
         {

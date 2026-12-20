@@ -857,11 +857,14 @@ describe('远程配置 storage port', () => {
         expect(listener).toHaveBeenCalledTimes(1);
     });
 
-    it('准确区分 MV3 worker、Firefox MV2 background page、扩展页面和普通网页', () => {
-        const names = ['location', 'document', 'window', 'browser'] as const;
+    it('准确区分 MV3 worker、独立 Web Worker、Firefox MV2 background page、扩展页面和普通网页', () => {
+        const names = ['location', 'document', 'window', 'browser', 'WorkerGlobalScope', 'ServiceWorkerGlobalScope'] as const;
         const originals = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
         const define = (name: typeof names[number], value: unknown) => {
             Object.defineProperty(globalThis, name, {configurable: true, value});
+        };
+        const matchScope = (matches: boolean) => class {
+            static [Symbol.hasInstance]() { return matches; }
         };
         try {
             define('location', {protocol: 'https:'});
@@ -869,7 +872,22 @@ describe('远程配置 storage port', () => {
 
             define('location', {protocol: 'chrome-extension:'});
             Reflect.deleteProperty(globalThis, 'document');
+            Reflect.deleteProperty(globalThis, 'WorkerGlobalScope');
+            Reflect.deleteProperty(globalThis, 'ServiceWorkerGlobalScope');
             expect(isBackgroundContext()).toBe(true);
+
+            define('WorkerGlobalScope', matchScope(false));
+            expect(isBackgroundContext()).toBe(true);
+
+            define('WorkerGlobalScope', matchScope(true));
+            expect(isBackgroundContext()).toBe(false);
+            define('ServiceWorkerGlobalScope', matchScope(false));
+            expect(isBackgroundContext()).toBe(false);
+            define('ServiceWorkerGlobalScope', matchScope(true));
+            expect(isBackgroundContext()).toBe(true);
+
+            Reflect.deleteProperty(globalThis, 'WorkerGlobalScope');
+            Reflect.deleteProperty(globalThis, 'ServiceWorkerGlobalScope');
 
             const backgroundWindow = {};
             define('location', {protocol: 'moz-extension:'});

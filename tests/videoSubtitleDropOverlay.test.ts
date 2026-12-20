@@ -222,11 +222,19 @@ describe('SubtitleDropOverlay DOM lifecycle & security guard', () => {
         expect(overlay.isVisible()).toBe(true);
         const host = fixture.document.querySelector('.fr-subtitle-drop-host')!;
         expect(host).toBeTruthy();
+        expect(host.parentElement).toBe(fixture.document.documentElement);
+        expect(host.getAttribute('data-theme')).toBe('auto');
+        expect(host.getAttribute('translate')).toBe('no');
         const zone = host.querySelector('.fr-subtitle-drop-zone') as HTMLElement;
         expect(zone.style.width).toBe('640px');
         expect(zone.style.height).toBe('360px');
-        expect(zone.querySelector('.fr-subtitle-drop-icon')).toBeTruthy();
+        const icon = zone.querySelector('.fr-subtitle-drop-icon');
+        expect(icon).toBeTruthy();
+        expect(icon?.querySelectorAll('path, rect').length).toBe(3);
         expect(zone.querySelector('.fr-subtitle-drop-pill')?.textContent).toBe('SRT · VTT · ASS');
+        const fallbackStyle = host.querySelector('style')?.textContent ?? '';
+        expect(fallbackStyle).toContain('all: initial !important');
+        expect(fallbackStyle).toContain('--fr-color-surface');
 
         // Re-entering increments depth and reuses existing zone
         fixture.document.dispatchEvent(makeDragEvent('dragenter', {files: [{name: 'a.srt', text: async () => ''}]}));
@@ -398,5 +406,88 @@ describe('SubtitleDropOverlay DOM lifecycle & security guard', () => {
         expect(globalOverlay.isVisible()).toBe(true);
         globalOverlay.dispose();
         vi.unstubAllGlobals();
+    });
+
+    it('shares constructable CSSStyleSheets across overlays per document and falls back to <style> on unsupported or throwing environments', () => {
+        const makeShadowFixture = (mode: 'ok' | 'non-array' | 'throw') => {
+            const fixture = createDomFixture(false);
+            const shadows: Array<Record<string, unknown>> = [];
+            const origCreate = fixture.document.createElement.bind(fixture.document);
+            fixture.document.createElement = ((tag: string) => {
+                const el = origCreate(tag);
+                if (tag === 'div') {
+                    (el as unknown as {attachShadow: () => HTMLElement}).attachShadow = () => {
+                        const shadow = origCreate('div') as unknown as HTMLElement & Record<string, unknown>;
+                        if (mode === 'ok') {
+                            Object.defineProperty(shadow, 'adoptedStyleSheets', {value: [], writable: true, configurable: true});
+                        } else if (mode === 'non-array') {
+                            Object.defineProperty(shadow, 'adoptedStyleSheets', {value: null, writable: true, configurable: true});
+                        } else {
+                            Object.defineProperty(shadow, 'adoptedStyleSheets', {
+                                get() { throw new Error('readonly adoptedStyleSheets'); },
+                                configurable: true,
+                            });
+                        }
+                        el.appendChild(shadow);
+                        shadows.push(shadow);
+                        return shadow;
+                    };
+                }
+                return el;
+            }) as typeof fixture.document.createElement;
+            return {fixture, shadows};
+        };
+
+        // 1. Shares [tokens, overlay] sheets across repeated mounts in the same document
+        let constructed = 0;
+        class FakeSheet {
+            css = '';
+            constructor() { constructed += 1; }
+            replaceSync(css: string) { this.css = css; }
+        }
+        const ok = makeShadowFixture('ok');
+        Object.defineProperty(ok.fixture.document.defaultView, 'CSSStyleSheet', {value: FakeSheet, configurable: true});
+        const first = new SubtitleDropOverlay({getVideo: () => ok.fixture.video, onLoadSubtitles: vi.fn(), document: ok.fixture.document, window: ok.fixture.window});
+        ok.fixture.document.dispatchEvent(makeDragEvent('dragenter', {types: ['Files']}));
+        first.dispose();
+        const second = new SubtitleDropOverlay({getVideo: () => ok.fixture.video, onLoadSubtitles: vi.fn(), document: ok.fixture.document, window: ok.fixture.window});
+        ok.fixture.document.dispatchEvent(makeDragEvent('dragenter', {types: ['Files']}));
+        expect(constructed).toBe(2);
+        const firstSheets = ok.shadows[0].adoptedStyleSheets as FakeSheet[];
+        const secondSheets = ok.shadows[1].adoptedStyleSheets as FakeSheet[];
+        expect(firstSheets).toHaveLength(2);
+        expect(firstSheets[0].css).toContain('--fr-color-surface');
+        expect(firstSheets[1].css).toContain('all: initial !important');
+        expect(secondSheets[0]).toBe(firstSheets[0]);
+        expect(secondSheets[1]).toBe(firstSheets[1]);
+        expect(ok.fixture.document.querySelector('.fr-subtitle-drop-host style')).toBeNull();
+        second.dispose();
+
+        // 2. Non-array / throwing adoptedStyleSheets fall back to <style>
+        for (const mode of ['non-array', 'throw'] as const) {
+            const degraded = makeShadowFixture(mode);
+            Object.defineProperty(degraded.fixture.document.defaultView, 'CSSStyleSheet', {value: FakeSheet, configurable: true});
+            const instance = new SubtitleDropOverlay({getVideo: () => degraded.fixture.video, onLoadSubtitles: vi.fn(), document: degraded.fixture.document, window: degraded.fixture.window});
+            degraded.fixture.document.dispatchEvent(makeDragEvent('dragenter', {types: ['Files']}));
+            expect(degraded.fixture.document.querySelector('.fr-subtitle-drop-host style')?.textContent).toContain('--fr-color-surface');
+            instance.dispose();
+        }
+
+        // 3. Missing replaceSync, throwing replaceSync, and null defaultView fall back to <style>
+        for (const ctor of [class NoReplace {}, class ThrowReplace { replaceSync() { throw new Error('csp'); } }]) {
+            const degraded = makeShadowFixture('ok');
+            Object.defineProperty(degraded.fixture.document.defaultView, 'CSSStyleSheet', {value: ctor, configurable: true});
+            const instance = new SubtitleDropOverlay({getVideo: () => degraded.fixture.video, onLoadSubtitles: vi.fn(), document: degraded.fixture.document, window: degraded.fixture.window});
+            degraded.fixture.document.dispatchEvent(makeDragEvent('dragenter', {types: ['Files']}));
+            expect(degraded.fixture.document.querySelector('.fr-subtitle-drop-host style')?.textContent).toContain('all: initial !important');
+            instance.dispose();
+        }
+
+        const nullView = makeShadowFixture('ok');
+        Object.defineProperty(nullView.fixture.document, 'defaultView', {value: null, configurable: true});
+        const nullViewOverlay = new SubtitleDropOverlay({getVideo: () => nullView.fixture.video, onLoadSubtitles: vi.fn(), document: nullView.fixture.document, window: nullView.fixture.window});
+        nullView.fixture.document.dispatchEvent(makeDragEvent('dragenter', {types: ['Files']}));
+        expect(nullView.fixture.document.querySelector('.fr-subtitle-drop-host style')?.textContent).toContain('all: initial !important');
+        nullViewOverlay.dispose();
     });
 });

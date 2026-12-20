@@ -7,7 +7,12 @@
 import {startYoutubeTimedTextBridgeApp} from '@/src/app/content/youtubeTimedTextBridge';
 
 export default defineContentScript({
-  matches: ['*://*.youtube.com/embed/*', '*://youtube.com/embed/*'],
+  matches: [
+    '*://*.youtube.com/embed/*',
+    '*://youtube.com/embed/*',
+    '*://*.youtube-nocookie.com/embed/*',
+    '*://youtube-nocookie.com/embed/*',
+  ],
   allFrames: true,
   runAt: 'document_start',
   world: 'MAIN',

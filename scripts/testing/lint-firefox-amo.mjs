@@ -17,7 +17,7 @@ async function executeLinter(executable, args) {
     try {
         stdout = await open(stdoutPath, 'w', 0o600);
         stderr = await open(stderrPath, 'w', 0o600);
-        // addons-linter 10.15 的 CLI 输出 JSON 后立即 process.exit()；POSIX 管道可能只收到
+        // addons-linter 10.14.0（经 web-ext 传递依赖）的 CLI 输出 JSON 后立即 process.exit()；POSIX 管道可能只收到
         // 前 8192 字节。常规文件的 Node stdout 写入为同步行为，完整落盘后再读取，不改规则。
         const status = await new Promise((resolve, reject) => {
             const child = spawn(executable, args, {

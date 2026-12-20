@@ -166,8 +166,14 @@ describe('ArXiv HTML LaTeXML paper overlay', () => {
         expect(handle).toBeDefined();
 
         const host = document.querySelector('[data-fluentread-arxiv-paper-overlay]')!;
+        expect(host.parentElement).toBe(document.documentElement);
+        expect(host.getAttribute('translate')).toBe('no');
         expect(host.getAttribute('data-theme')).toBe('dark');
         const root = (host.shadowRoot ?? host) as unknown as ParentNode;
+        const cssText = root.querySelector('style')?.textContent ?? '';
+        expect(cssText).toContain('all:initial!important');
+        expect(cssText).toContain(':host([data-theme="dark"]){color-scheme:dark!important}');
+        expect(cssText).toContain('.fr-paper-popover,.fr-paper-return-pill{pointer-events:auto}');
 
         const citeLink = document.querySelector<HTMLAnchorElement>('a[href="#bib.bib1"]')!;
         const bareCiteLink = document.querySelector<HTMLAnchorElement>('a[href="#bib.bib2"]')!;

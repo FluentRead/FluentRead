@@ -330,4 +330,99 @@ describe('ruleElementPicker ShadowDOM visual picker', () => {
         expect(isRuleElementPickerActive()).toBe(false);
         expect(onCancel4).not.toHaveBeenCalled();
     });
+
+    it('shares constructable CSSStyleSheets across picks per document and falls back to <style>', () => {
+        let constructed = 0;
+        class FakeSheet {
+            css = '';
+            constructor() { constructed += 1; }
+            replaceSync(css: string) { this.css = css; }
+        }
+        const captured: Array<{adoptedStyleSheets: FakeSheet[]; style: Element | null}> = [];
+        const wrapCreate = (harness: ReturnType<typeof createPickerHarness>, mode: 'ok' | 'non-array' | 'throw') => {
+            const origCreate = harness.document.createElement.bind(harness.document);
+            (harness.document as unknown as Record<string, unknown>).createElement = (tag: string) => {
+                const el = origCreate(tag) as HTMLElement;
+                if (tag === 'fluent-read-rule-picker') {
+                    const origAttach = el.attachShadow.bind(el);
+                    el.attachShadow = (init: ShadowRootInit) => {
+                        const shadow = origAttach(init) as ShadowRoot & {adoptedStyleSheets: FakeSheet[]};
+                        if (mode === 'ok') {
+                            Object.defineProperty(shadow, 'adoptedStyleSheets', {value: [], writable: true, configurable: true});
+                        } else if (mode === 'non-array') {
+                            Object.defineProperty(shadow, 'adoptedStyleSheets', {value: null, writable: true, configurable: true});
+                        } else {
+                            Object.defineProperty(shadow, 'adoptedStyleSheets', {
+                                get() { throw new Error('readonly'); },
+                                configurable: true,
+                            });
+                        }
+                        const origAppend = shadow.append.bind(shadow);
+                        shadow.append = (...nodes: (Node | string)[]) => {
+                            origAppend(...nodes);
+                            captured.push({adoptedStyleSheets: mode === 'ok' ? shadow.adoptedStyleSheets : [], style: shadow.querySelector('style')});
+                        };
+                        return shadow;
+                    };
+                }
+                return el;
+            };
+        };
+
+        // 1. Reuses [tokens, picker] sheets across repeated starts on the same document
+        const reuse = createPickerHarness();
+        wrapCreate(reuse, 'ok');
+        Object.defineProperty(reuse.fakeWindow, 'CSSStyleSheet', {value: FakeSheet, configurable: true});
+        const h1 = startRuleElementPicker({onPick: vi.fn()});
+        h1.dispose();
+        const h2 = startRuleElementPicker({onPick: vi.fn()});
+        h2.dispose();
+        expect(constructed).toBe(2);
+        expect(captured[0].adoptedStyleSheets).toHaveLength(2);
+        expect(captured[0].adoptedStyleSheets[0].css).toContain('--fr-font-sans');
+        expect(captured[0].adoptedStyleSheets[1]).not.toBe(captured[0].adoptedStyleSheets[0]);
+        expect(captured[1].adoptedStyleSheets[0]).toBe(captured[0].adoptedStyleSheets[0]);
+        expect(captured[1].adoptedStyleSheets[1]).toBe(captured[0].adoptedStyleSheets[1]);
+        expect(captured[0].style).toBeNull();
+
+        // 2. Non-array / throwing adoptedStyleSheets fall back to <style>
+        for (const mode of ['non-array', 'throw'] as const) {
+            captured.length = 0;
+            const degraded = createPickerHarness();
+            wrapCreate(degraded, mode);
+            Object.defineProperty(degraded.fakeWindow, 'CSSStyleSheet', {value: FakeSheet, configurable: true});
+            const handle = startRuleElementPicker({onPick: vi.fn()});
+            expect(captured[0].style?.textContent).toContain('--fr-font-sans');
+            handle.dispose();
+        }
+
+        // 3. Missing replaceSync, throwing replaceSync, and null defaultView fall back to <style>
+        for (const ctor of [class NoReplace {}, class ThrowReplace { replaceSync() { throw new Error('csp'); } }]) {
+            captured.length = 0;
+            const degraded = createPickerHarness();
+            wrapCreate(degraded, 'ok');
+            Object.defineProperty(degraded.fakeWindow, 'CSSStyleSheet', {value: ctor, configurable: true});
+            const handle = startRuleElementPicker({onPick: vi.fn()});
+            expect(captured[0].style?.textContent).toContain('--fr-font-sans');
+            handle.dispose();
+        }
+
+        captured.length = 0;
+        const nullView = createPickerHarness();
+        wrapCreate(nullView, 'ok');
+        Object.defineProperty(nullView.document, 'defaultView', {configurable: true, get: () => null});
+        const nullHandle = startRuleElementPicker({onPick: vi.fn()});
+        expect(captured[0].style?.textContent).toContain('--fr-font-sans');
+        nullHandle.dispose();
+    });
+
+    it('resets :host with all:initial !important while preserving layout, color-scheme, and font-family', async () => {
+        const {readFileSync} = await import('node:fs');
+        const css = readFileSync(new URL('../src/features/site-rules/content/ruleElementPicker.css', import.meta.url), 'utf8');
+        expect(css).toMatch(/:host\s*\{[^}]*all:\s*initial\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*position:\s*fixed\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*pointer-events:\s*none\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*color-scheme:\s*light dark\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*font-family:\s*var\(--fr-font-sans\)\s*!important/s);
+    });
 });

@@ -180,6 +180,22 @@ describe('漫画独立 Worker 客户端', () => {
         const getURL = vi.fn(path => `chrome-extension://fixture/${path}`);
         vi.stubGlobal('chrome', {runtime: {getURL}});
         expect(module.mangaExtensionUrl('model.bin')).toBe('chrome-extension://fixture/model.bin');
+        vi.stubGlobal('self', undefined);
+        expect(module.mangaExtensionUrl('model.bin')).toBe('chrome-extension://fixture/model.bin');
+        const browserRuntime = {
+            prefix: 'moz-extension://fixture/',
+            getURL(path: string) { return `${this.prefix}${path}`; },
+        };
+        vi.stubGlobal('browser', {runtime: browserRuntime});
+        expect(module.mangaExtensionUrl('model.bin')).toBe('moz-extension://fixture/model.bin');
+        vi.stubGlobal('self', {location: {href: 'https://extension.test/offscreen/index.html'}});
+        vi.stubGlobal('browser', {runtime: {getURL: () => ''}});
+        expect(module.mangaExtensionUrl('../fallback.js')).toBe('https://extension.test/fallback.js');
+        const {resolveExtensionAssetUrl} = await import('@/src/shared/onnx/workerHelpers');
+        vi.stubGlobal('location', {href: 'https://global.test/offscreen/index.html'});
+        expect(resolveExtensionAssetUrl('../default.js')).toBe('https://global.test/default.js');
+        expect(resolveExtensionAssetUrl('../string.js', 'https://string.test/offscreen/index.html')).toBe('https://string.test/string.js');
+        vi.stubGlobal('browser', undefined);
         const worker = new ControlledWorker();
         const WorkerConstructor = vi.fn(function () { return worker; });
         vi.stubGlobal('Worker', WorkerConstructor);

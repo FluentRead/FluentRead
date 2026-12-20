@@ -682,4 +682,33 @@ describe('automatic video model download through the mounted public UI', () => {
         expect(h.host.querySelector('[data-video-model-cancel="small"]')).not.toBeNull();
         h.stop();
     });
+    it('removes storage, visibilitychange, and focus listeners and clears pending timers on unmount', async () => {
+        vi.useFakeTimers();
+        const viewEvents = [
+            observeViewEventPort(dom.window, 'focus'),
+            observeViewEventPort(dom.document, 'visibilitychange'),
+        ];
+        try {
+            vi.stubGlobal('browser', browser);
+            fixture = backend(); renderedEvents.length = 0;
+            const hungRead = fixture.holdRead('video');
+            const state = Vue.reactive({config: normalizeConfig({videoTranslationEnabled: true, videoLocalModel: 'small'}), active: true});
+            const host = dom.document.createElement('div'); dom.document.body.append(host);
+            const app = Vue.createApp({setup: () => () => Vue.h(VideoLocalModelSettings, {config: state.config, active: state.active, context: state.config})});
+            app.component('el-select', Select); app.component('el-option', Option); app.config.warnHandler = () => {};
+            apps.add(app); app.mount(host);
+            await settle();
+            expect(ports.listeners.size).toBeGreaterThan(0);
+            for (const event of viewEvents) expect(event.active.length).toBeGreaterThan(0);
+            expect(vi.getTimerCount()).toBeGreaterThan(0);
+            app.unmount(); apps.delete(app);
+            expect(ports.listeners.size).toBe(0);
+            for (const event of viewEvents) expect(event.active).toEqual([]);
+            expect(vi.getTimerCount()).toBe(0);
+            hungRead.resolve({success: false});
+            await settle();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

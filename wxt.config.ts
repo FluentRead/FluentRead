@@ -132,8 +132,8 @@ export function createExtensionManifest(
         default_locale: 'en',
         ...(['chrome', 'edge', 'firefox'].includes(env.browser) ? {
             commands: {
-                'open-translation-window': {description: 'Open translation window'},
-                'cycle-favorite-translation-services': {description: 'Cycle favorite translation services'},
+                'open-translation-window': {description: '__MSG_commandOpenTranslationWindow__'},
+                'cycle-favorite-translation-services': {description: '__MSG_commandCycleFavoriteTranslationServices__'},
             },
         } : {}),
         permissions: [
@@ -257,7 +257,7 @@ export default defineConfig({
                 // 提高 Vite 500 kB 默认提示阈值，避免按域合并的共享/懒加载块刷屏告警。
                 chunkSizeWarningLimit: 1250,
                 // 各目标浏览器已在 manifest 明确最低版本（Chrome/Edge 137、Firefox 140、Safari 26）。
-                target: EXTENSION_BROWSER_TARGETS[env.browser] ?? ['es2020', ...EXTENSION_DEFAULT_TARGETS],
+                target: EXTENSION_BROWSER_TARGETS[env.browser] ?? EXTENSION_DEFAULT_TARGETS,
                 // 源码层脱敏之外，生产构建也移除 console 和 debugger。
                 ...(isProductionBuild ? {rolldownOptions: {output: {minify: {mangle: true, compress: {dropConsole: true, dropDebugger: true}}}}} : {}),
                 ...(env.command === 'serve' ? {sourcemap: process.env.FLUENTREAD_DEV_SOURCEMAPS === '1' ? 'inline' as const : false} : {}),

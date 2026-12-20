@@ -447,6 +447,11 @@ describe('page error notice', () => {
         const shadow = host.shadowRoot!;
         expect(shadow.querySelector('.notice-stack')).not.toBeNull();
         expect(noticeCss).toMatch(/\.notice-stack\s*\{[^}]*position:\s*fixed/s);
+        expect(noticeCss).toMatch(/:host\s*\{[^}]*all:\s*initial\s*!important/s);
+        expect(noticeCss).toMatch(/:host\s*\{[^}]*color-scheme:\s*light\s*!important/s);
+        expect(noticeCss).toMatch(/:host\s*\{[^}]*font-family:[^;]*!important/s);
+        expect(noticeCss).toMatch(/:host\(\[data-fr-theme="dark"\]\)\s*\{[^}]*color-scheme:\s*dark\s*!important/s);
+        expect(noticeCss).toMatch(/:host\(\[data-fr-theme="auto"\]\)\s*\{[^}]*color-scheme:\s*dark\s*!important/s);
         expect(notice.getAttribute('role')).toBe('alert');
         expect(notice.textContent).toContain('Failed to fetch');
         expect(notice.classList.contains('is-visible')).toBe(true);

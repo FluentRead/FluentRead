@@ -4,6 +4,7 @@
  * 主要内容：解析 SRT、WebVTT 与 ASS/SSA 字幕为规范化 VideoSubtitleCue 数组；拖入文件时按当前视频包围盒展示隔离样式的拖放区，严格校验 event.isTrusted 拦截宿主页面伪造的合成 drop 事件，并在离开、放下或销毁时完整清理监听与宿主节点。
  * 模块边界：不直接访问全局配置存储或发起网络请求；通过注入回调把解析后的字幕轨交回视频运行时，样式仅消费 --fr-* 令牌且无裸 hex 色值。
  */
+import shadowTokensCss from '@/src/ui/styles/shadow-tokens.css?inline';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
 
 export type DroppedSubtitleFormat = 'srt' | 'vtt' | 'ass';
@@ -28,9 +29,51 @@ const SUPPORTED_EXTENSIONS = new Set(['srt', 'vtt', 'ass', 'ssa']);
 
 const DEFAULT_DROP_PILL_LABEL = 'SRT · VTT · ASS';
 
-const DROP_ICON_SVG = '<svg class="fr-subtitle-drop-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 14V4m0 0-3.5 3.5M12 4l3.5 3.5"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h4m2 0h4"/></svg>';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createDropIconSvg(doc: Document): SVGSVGElement {
+    const svg = doc.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'fr-subtitle-drop-icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '24');
+    svg.setAttribute('height', '24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.75');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const arrow = doc.createElementNS(SVG_NS, 'path');
+    arrow.setAttribute('d', 'M12 14V4m0 0-3.5 3.5M12 4l3.5 3.5');
+    const tray = doc.createElementNS(SVG_NS, 'rect');
+    tray.setAttribute('x', '3');
+    tray.setAttribute('y', '13');
+    tray.setAttribute('width', '18');
+    tray.setAttribute('height', '7');
+    tray.setAttribute('rx', '2');
+    const line = doc.createElementNS(SVG_NS, 'path');
+    line.setAttribute('d', 'M7 16.5h4m2 0h4');
+    svg.append(arrow, tray, line);
+    return svg;
+}
 
 const DROP_OVERLAY_STYLE = `
+:host {
+  all: initial !important;
+  display: block !important;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  z-index: 2147483647 !important;
+  color-scheme: light dark !important;
+  font-family: var(--fr-font-sans, system-ui, sans-serif) !important;
+}
 .fr-subtitle-drop-zone {
   position: fixed;
   box-sizing: border-box;
@@ -270,6 +313,35 @@ function hasDraggedFiles(event: DragEvent): boolean {
     return Array.from(transfer.types || []).includes('Files');
 }
 
+const sharedDropStylesheets = new WeakMap<Document, {tokens: CSSStyleSheet; overlay: CSSStyleSheet}>();
+
+function adoptSharedDropStylesheets(shadow: ShadowRoot, ownerDocument: Document): boolean {
+    let sheets = sharedDropStylesheets.get(ownerDocument);
+    if (!sheets) {
+        const Ctor = (ownerDocument.defaultView as (Window & {CSSStyleSheet?: typeof CSSStyleSheet}) | null)?.CSSStyleSheet;
+        if (typeof Ctor !== 'function') return false;
+        try {
+            const tokens = new Ctor();
+            if (typeof tokens.replaceSync !== 'function') return false;
+            const overlay = new Ctor();
+            tokens.replaceSync(shadowTokensCss);
+            overlay.replaceSync(DROP_OVERLAY_STYLE);
+            sheets = {tokens, overlay};
+            sharedDropStylesheets.set(ownerDocument, sheets);
+        } catch {
+            return false;
+        }
+    }
+    try {
+        const adopted = shadow.adoptedStyleSheets;
+        if (!Array.isArray(adopted)) return false;
+        shadow.adoptedStyleSheets = [...adopted, sheets.tokens, sheets.overlay];
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** 通用视频字幕拖放覆盖层：仅在受信任文件拖放时解析字幕并回调运行时。 */
 export class SubtitleDropOverlay {
     private readonly doc: Document;
@@ -322,9 +394,8 @@ export class SubtitleDropOverlay {
         const host = this.doc.createElement('div');
         host.className = 'fr-subtitle-drop-host';
         host.setAttribute('data-fluent-read-ui', 'true');
-
-        const style = this.doc.createElement('style');
-        style.textContent = DROP_OVERLAY_STYLE;
+        host.setAttribute('data-theme', 'auto');
+        host.setAttribute('translate', 'no');
 
         const zone = this.doc.createElement('div');
         zone.className = 'fr-subtitle-drop-zone';
@@ -334,7 +405,7 @@ export class SubtitleDropOverlay {
 
         const card = this.doc.createElement('div');
         card.className = 'fr-subtitle-drop-card';
-        card.innerHTML = DROP_ICON_SVG;
+        card.appendChild(createDropIconSvg(this.doc));
 
         const pill = this.doc.createElement('span');
         pill.className = 'fr-subtitle-drop-pill';
@@ -342,11 +413,21 @@ export class SubtitleDropOverlay {
         card.appendChild(pill);
         zone.appendChild(card);
 
-        const root: ParentNode = typeof host.attachShadow === 'function'
-            ? host.attachShadow({mode: 'open'})
-            : host;
-        root.append(style, zone);
-        (this.doc.body ?? this.doc.documentElement).appendChild(host);
+        if (typeof host.attachShadow === 'function') {
+            const shadow = host.attachShadow({mode: 'open'});
+            if (adoptSharedDropStylesheets(shadow, this.doc)) {
+                shadow.append(zone);
+            } else {
+                const style = this.doc.createElement('style');
+                style.textContent = `${shadowTokensCss}\n${DROP_OVERLAY_STYLE}`;
+                shadow.append(style, zone);
+            }
+        } else {
+            const style = this.doc.createElement('style');
+            style.textContent = `${shadowTokensCss}\n${DROP_OVERLAY_STYLE}`;
+            host.append(style, zone);
+        }
+        this.doc.documentElement.appendChild(host);
 
         this.host = host;
         this.zone = zone;

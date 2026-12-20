@@ -57,6 +57,8 @@ export function createExtensionMetadataLocaleFiles(): Array<{relativeDest: strin
                 extensionToolbarTitle: {message: `${name} · ${toolbarDescriptions[language]}`},
                 commandOpenPopup: {message: commandDescriptions.openPopup[language]},
                 commandTogglePageTranslation: {message: commandDescriptions.togglePageTranslation[language]},
+                commandOpenTranslationWindow: {message: commandDescriptions.openTranslationWindow[language]},
+                commandCycleFavoriteTranslationServices: {message: commandDescriptions.cycleFavoriteTranslationServices[language]},
             }),
         };
     });

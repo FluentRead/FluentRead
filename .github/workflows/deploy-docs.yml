@@ -100,7 +100,9 @@ jobs:
         env:
           WXT_SITE_RULES_PUBLIC_KEY: ${{ vars.WXT_SITE_RULES_PUBLIC_KEY }}
           FLUENTREAD_SITE_RULES_PRIVATE_KEY: ${{ secrets.FLUENTREAD_SITE_RULES_PRIVATE_KEY }}
-        run: node scripts/site-translation/sign-official-site-rules.mjs docs/.vitepress/dist/site-rules/v1/official.json "$GITHUB_RUN_NUMBER" 0.0.42
+        run: |
+          APP_VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')"
+          node scripts/site-translation/sign-official-site-rules.mjs docs/.vitepress/dist/site-rules/v1/official.json "$GITHUB_RUN_NUMBER" "$APP_VERSION"
       - name: Upload website
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v4

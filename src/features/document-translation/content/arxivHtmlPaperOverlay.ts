@@ -30,6 +30,7 @@ import {createPaperSymbolHighlightController} from '../ui/paperSymbolHighlight';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HOST_ATTRIBUTE = 'data-fluentread-arxiv-paper-overlay';
 const ENTITY_BIND_ATTRIBUTE = 'data-fr-paper-entity-id';
+const ARXIV_HOST_RESET_CSS = ':host{all:initial!important;display:block!important;position:fixed!important;inset:0!important;width:0!important;height:0!important;margin:0!important;padding:0!important;border:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483646!important;color-scheme:light!important;font-family:var(--fr-font-sans,system-ui,sans-serif)!important}:host([data-theme="dark"]){color-scheme:dark!important}*,*::before,*::after{box-sizing:border-box}.fr-paper-popover,.fr-paper-return-pill{pointer-events:auto}';
 const HOVER_OPEN_DELAY_MS = 180;
 const HOVER_CLOSE_DELAY_MS = 180;
 const MAX_PARAGRAPHS = 400;
@@ -293,15 +294,16 @@ export function mountArxivHtmlPaperOverlay(
     const host = document.createElement('div');
     host.setAttribute(HOST_ATTRIBUTE, 'true');
     host.setAttribute('data-fluent-read-ui', 'true');
+    host.setAttribute('translate', 'no');
     if (isDarkHostPage(document)) host.setAttribute('data-theme', 'dark');
     const shadow = host.attachShadow({mode: 'open'});
     const styleEl = document.createElement('style');
-    styleEl.textContent = `${shadowTokensCss}\n${paperPopoverCss}`;
+    styleEl.textContent = `${ARXIV_HOST_RESET_CSS}\n${shadowTokensCss}\n${paperPopoverCss}`;
     shadow.appendChild(styleEl);
 
     const container = document.createElement('div');
     shadow.appendChild(container);
-    document.body.appendChild(host);
+    document.documentElement.appendChild(host);
 
     let activeEntity: PaperEntityEntry | undefined;
     let activeAnchorRect: {left: number; top: number; width: number; height: number} | undefined;

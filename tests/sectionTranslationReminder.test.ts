@@ -108,4 +108,13 @@ describe('记忆区域提醒', () => {
         render(); click('.fr-section-reminder-action'); click('.fr-section-reminder-close'); done(); await flush();
         expect(dismiss).toHaveBeenCalledOnce();
     });
+
+    it('宿主样式显式重置 all:initial 并保留定位与 color-scheme', async () => {
+        const {readFileSync} = await import('node:fs');
+        const css = readFileSync(new URL('../src/features/section-translation/content/reminder.css', import.meta.url), 'utf8');
+        expect(css).toMatch(/:host\s*\{[^}]*all:\s*initial\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*position:\s*fixed\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*pointer-events:\s*auto\s*!important/s);
+        expect(css).toMatch(/:host\s*\{[^}]*color-scheme:\s*light dark\s*!important/s);
+    });
 });

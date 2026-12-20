@@ -3,7 +3,7 @@
  *
  * 文件职责：为共享配置 store 提供统一持久化端口，在后台连接加密 IndexedDB，在扩展页面与 content 上下文通过受控 runtime 消息代理读取和订阅。
  * 主要内容：声明配置记录键、主记录存在时的 IndexedDB 直接短路、带加密清理标记的后台旧 storage 原子迁移与验证、会话随机密钥材料与旧 Firefox 内存降级、可选原子条件写与多键提交、隔离异常的 watch 通知，以及能在并发回读中保留变更意图的非后台只读适配器。
- * 模块边界：本文件不理解 Config 字段、不决定凭据授权、不选择真实浏览器运行上下文；configStorageRuntime 负责装配 WXT legacy storage、后台 repository 或远程 runtime，userscript 构建在该边界替换为 GM storage。
+ * 模块边界：本文件不理解 Config 字段、不决定凭据授权、不引入 Dexie 运行时依赖；仅承载纯存储端口与公开配置投影适配器，configStorageRuntime 负责装配 WXT legacy storage 与后台 repository，remoteConfigStorageRuntime 只装配远程读取与投影端口，userscript 构建在该边界替换为 GM storage。
  * 旧值读取：后台端口只为凭据键在写入前读取旧值，其他键不再额外解密。
  */
 
@@ -30,6 +30,62 @@ export interface PublicConfigProjectionPort {
     get(): Promise<Record<string, unknown> | null>;
     set(value: Record<string, unknown>): Promise<void>;
     watch?(callback: (nextValue: Record<string, unknown> | null) => void): () => void;
+}
+
+interface BrowserStorageAreaLike {
+    get(key: string): Promise<Record<string, unknown> | undefined>;
+    set(items: Record<string, unknown>): Promise<void>;
+}
+
+interface BrowserStorageChangedEventLike {
+    addListener(listener: (changes: Record<string, {newValue?: unknown}>, areaName: string) => void): void;
+    removeListener(listener: (changes: Record<string, {newValue?: unknown}>, areaName: string) => void): void;
+}
+
+export function createBrowserPublicConfigProjectionPort(
+    area?: BrowserStorageAreaLike,
+    onChanged?: BrowserStorageChangedEventLike,
+): PublicConfigProjectionPort | undefined {
+    let localArea: BrowserStorageAreaLike | undefined = area;
+    let changedEvent: BrowserStorageChangedEventLike | undefined = onChanged;
+    if ((!localArea || !changedEvent) && typeof browser !== 'undefined') {
+        try {
+            localArea ??= browser.storage?.local as unknown as BrowserStorageAreaLike | undefined;
+            changedEvent ??= browser.storage?.onChanged as unknown as BrowserStorageChangedEventLike | undefined;
+        } catch {
+            if (!localArea) return undefined;
+        }
+    }
+    if (!localArea || typeof localArea.get !== 'function' || typeof localArea.set !== 'function') {
+        return undefined;
+    }
+    return {
+        async get() {
+            const record = await localArea.get(PUBLIC_CONFIG_PROJECTION_STORAGE_KEY);
+            const value = record?.[PUBLIC_CONFIG_PROJECTION_STORAGE_KEY];
+            return value && typeof value === 'object' && !Array.isArray(value)
+                ? value as Record<string, unknown>
+                : null;
+        },
+        async set(value) {
+            await localArea.set({[PUBLIC_CONFIG_PROJECTION_STORAGE_KEY]: value});
+        },
+        ...(changedEvent && typeof changedEvent.addListener === 'function' ? {
+            watch(callback: (nextValue: Record<string, unknown> | null) => void) {
+                const listener = (changes: Record<string, {newValue?: unknown}>, areaName: string) => {
+                    if (areaName !== 'local' || !Object.prototype.hasOwnProperty.call(changes, PUBLIC_CONFIG_PROJECTION_STORAGE_KEY)) {
+                        return;
+                    }
+                    const nextValue = changes[PUBLIC_CONFIG_PROJECTION_STORAGE_KEY]?.newValue;
+                    callback(nextValue && typeof nextValue === 'object' && !Array.isArray(nextValue)
+                        ? nextValue as Record<string, unknown>
+                        : null);
+                };
+                changedEvent.addListener(listener);
+                return () => changedEvent.removeListener(listener);
+            },
+        } : {}),
+    };
 }
 
 export type ConfigIndexedDbKey = typeof CONFIG_INDEXED_DB_KEYS[number];

@@ -29,7 +29,7 @@ env:
 
 jobs:
   plan-and-audit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
       extension_changed: ${{ steps.plan.outputs.extension_changed }}
@@ -110,7 +110,7 @@ jobs:
 
   affected-tests:
     needs: plan-and-audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # A single-worker sample completed 210 of 447 files in 32 minutes; reserve time for affected tests and coverage.
     timeout-minutes: 55
     steps:
@@ -150,7 +150,7 @@ jobs:
   typecheck:
     needs: plan-and-audit
     if: needs.plan-and-audit.outputs.extension_changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout tested commit
@@ -183,7 +183,7 @@ jobs:
   build-and-verify:
     needs: plan-and-audit
     if: needs.plan-and-audit.outputs.extension_changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Checkout tested commit
@@ -210,12 +210,13 @@ jobs:
           key: fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-${{ github.sha }}
           restore-keys: |
             fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-
-      - name: Build Chrome, Firefox and Thunderbird archives and verify generated manifests
+      - name: Build Chrome, Edge, Firefox and Thunderbird archives and verify generated manifests
         run: |
           pnpm zip
+          pnpm zip:edge
           pnpm zip:firefox
           pnpm verify:extension-manifests --require-chrome-archive --require-firefox-archives
-          pnpm verify:store-preflight -- --target chrome --target firefox-amo --out-dir reports/release/preflight
+          pnpm verify:store-preflight -- --target chrome --target edge --target firefox-amo --out-dir reports/release/preflight
           node scripts/thunderbird/package.mjs
           pnpm verify:thunderbird
       - name: Build and verify the userscript
@@ -237,7 +238,7 @@ jobs:
   zotero:
     needs: plan-and-audit
     if: needs.plan-and-audit.outputs.zotero_changed == 'true' || needs.plan-and-audit.outputs.extension_changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: Checkout tested commit
@@ -266,7 +267,7 @@ jobs:
   obsidian:
     needs: plan-and-audit
     if: needs.plan-and-audit.outputs.obsidian_changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout tested commit

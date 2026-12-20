@@ -133,7 +133,12 @@ describe('YouTube 内嵌字幕组合根', () => {
         const runtimeEntry = (await import('../entrypoints/videoSubtitleFrame.content')).default;
         const bridge = (await import('../entrypoints/youtubeEmbedBridge.content')).default;
         const topBridge = (await import('../entrypoints/youtubeBridge.content')).default;
-        const matches = ['*://*.youtube.com/embed/*', '*://youtube.com/embed/*'];
+        const matches = [
+            '*://*.youtube.com/embed/*',
+            '*://youtube.com/embed/*',
+            '*://*.youtube-nocookie.com/embed/*',
+            '*://youtube-nocookie.com/embed/*',
+        ];
         expect(bootstrapEntry.matches).toEqual([
             '*://*.youtube.com/embed/*',
             '*://youtube.com/embed/*',

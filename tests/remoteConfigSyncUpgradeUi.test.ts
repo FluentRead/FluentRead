@@ -632,6 +632,34 @@ describe('RemoteConfigSync upgraded E2EE, learning sync, and auto-sync UI & clie
         await click(driveHost, '[data-testid="cloud-include-sensitive"]');
         expect(storage.get('fluentread-cloud-backup-include-sensitive:google-drive')).toBe('false');
         expect(storage.get('fluentread-cloud-backup-include-sensitive')).toBe('true');
+
+        // Legacy storage events ignore throwing localStorage.getItem without crashing or mutating state
+        const throwingStorage = {
+            getItem: () => { throw new Error('storage blocked'); },
+            setItem: (key: string, value: string) => storage.set(key, value),
+        };
+        vi.stubGlobal('localStorage', throwingStorage);
+        const legacySensitiveEvent = new dom.window.Event('storage');
+        Object.assign(legacySensitiveEvent, {storageArea: throwingStorage, key: 'fluentread-cloud-backup-include-sensitive', newValue: 'true'});
+        const legacyLearningEvent = new dom.window.Event('storage');
+        Object.assign(legacyLearningEvent, {storageArea: throwingStorage, key: 'fluentread-cloud-backup-learning-scope', newValue: JSON.stringify({includeVocabulary: true})});
+        dom.window.dispatchEvent(legacySensitiveEvent);
+        dom.window.dispatchEvent(legacyLearningEvent);
+        await settle();
+        expect(driveHost.querySelector('[data-testid="cloud-include-sensitive"]')?.getAttribute('aria-checked')).toBe('false');
+        expect(driveHost.querySelector('[data-testid="cloud-include-learning"]')?.getAttribute('aria-checked')).toBe('false');
+
+        // When per-provider key is absent, legacy sensitive storage event updates state cleanly
+        const normalStorage = {
+            getItem: (key: string) => storage.get(key) ?? null,
+            setItem: (key: string, value: string) => storage.set(key, value),
+        };
+        vi.stubGlobal('localStorage', normalStorage);
+        storage.delete('fluentread-cloud-backup-include-sensitive:google-drive');
+        Object.assign(legacySensitiveEvent, {storageArea: normalStorage});
+        dom.window.dispatchEvent(legacySensitiveEvent);
+        await settle();
+        expect(driveHost.querySelector('[data-testid="cloud-include-sensitive"]')?.getAttribute('aria-checked')).toBe('true');
     });
 
     it('clears sensitive passphrase drafts and detaches storage listener on KeepAlive deactivation, and suppresses late error statusUpdated after unmount', async () => {

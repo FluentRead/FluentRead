@@ -11,6 +11,7 @@ import {recordMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
 import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
 import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, resolveOnnxWasmAssetPaths} from '@/src/shared/onnx/wasmBinary';
+import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import {createBrowserMangaOcr} from './mangaOcr';
 import {applyMangaPatch, createBrowserMangaInpainter} from './mangaInpainting';
 import type {MangaInferenceMessage, MangaInferenceResponse, MangaMirrorSyncState} from './mangaInferenceClient';
@@ -89,7 +90,7 @@ export function startMangaInferenceWorker(): void {
         catch(error){throw new SegmentationProtocolError(error instanceof Error?error.message:String(error),{cause:error});}
         if(!bytes)return false;
         progress('initializing');ort.env.wasm.numThreads=localWasmThreads();
-        const url=(path:string)=>typeof chrome==='undefined'?new URL(path,self.location.href).href:chrome.runtime.getURL(path);
+        const url=(path:string)=>resolveExtensionAssetUrl(path,()=>self.location.href);
         configureOnnxWasmBackend(ort.env.wasm,resolveOnnxWasmAssetPaths(url,{leadingSlash:true}));
         const usesGpu=!cpu&&Boolean((navigator as Navigator&{gpu?:unknown}).gpu);
         const created=await ort.InferenceSession.create(bytes,{executionProviders:usesGpu?['webgpu','wasm']:['wasm'],graphOptimizationLevel:'all'});

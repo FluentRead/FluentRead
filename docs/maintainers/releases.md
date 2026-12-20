@@ -21,7 +21,7 @@
 
 Zotero、Obsidian、油猴版本目前独立维护。根版本标签表示整组产物的快照，不会将所有组件强行改成同一版本。如需让插件自身识别更新，发版前应显式更新相应 manifest 或 `userscriptVersion`。
 
-此流程发布 GitHub 下载附件。Chrome Web Store、Edge Add-ons、Firefox AMO 和 Apple App Store 的账号认证、审核与分发需要各自接入。本流程发布统一独立版 `.user.js` 安装脚本，不自动改写托管资源。Zotero 的 `updates.json` 也不会在此流程中自动启用。
+此流程发布 GitHub 下载附件。Chrome Web Store、Edge Add-ons、Firefox AMO 和 Apple App Store 的账号认证、审核与分发需要各自接入。本流程发布统一独立版 `.user.js` 安装脚本，不自动改写托管资源。对于正式版（非 prerelease）标签，`release-packages.yml` 会校验并在发布完成后将 `integrations/zotero/updates.json` 同步回 `main`（若直接推送 `main` 受阻，会重新拉取 `origin/main` 并重放 `updates.json` 变更重试，仍受阻时回退推送 `chore/zotero-updates-<tag>` 分支并在 Step Summary 提示）；预览版标签会跳过生成与同步 `zotero-updates.json`。注意：Zotero 客户端仅在 `integrations/zotero/manifest.json#version` 递增时才会识别到新版本更新。
 
 ## 本地打包
 
@@ -66,8 +66,12 @@ pnpm lint:firefox:amo --linter /tmp/fluentread-amo-tools/node_modules/.bin/addon
 
 ## 发版步骤
 
-1. 在正常 PR 中更新根 `package.json.version`，按需更新独立组件版本，合入 `main`。
-2. 获取最新 `main`，核对提交，然后创建并推送对应标签。例如版本已更新至 `0.0.44` 时：
+1. 在正常 PR 中更新根 `package.json.version`，按需更新独立组件版本（如 `integrations/zotero/manifest.json#version`），合入 `main`。
+2. 推送标签前先完成预检：
+   - 确认目标 `origin/main` 提交已通过 `pnpm verify:ecosystem-matrix` 与 `node scripts/release/manifest.mjs --check --tag vX.Y.Z`；
+   - 确认远端不存在同名标签（`git ls-remote origin refs/tags/vX.Y.Z`），**不要依赖本地旧标签或执行 `git push --tags`**；
+   - 确认该精确 `HEAD` 提交已有通过的 6 分片 `quality-coverage-gate` 演练（通过 `Release packages` 的 `workflow_dispatch` 或定时演练确认），避免在合并 `main` 后才暴露四维 100% 覆盖率缺口导致被迫移动标签。
+3. 获取最新 `main`，核对提交，然后创建并推送对应标签。例如版本已更新至 `0.0.44` 时：
 
 ```sh
 git fetch origin
@@ -75,8 +79,9 @@ git tag -a v0.0.44 origin/main -m 'FluentRead 0.0.44'
 git push origin refs/tags/v0.0.44
 ```
 
-3. 在 Actions 查看 `Release packages`。测试及所有构建成功后，流程先创建草稿并上传全部附件，再发布完整 Release；途中失败保留草稿，不提前公开残缺版本。
-4. 从 Release 下载全部附件，使用 `shasum -a 256 -c SHA256SUMS.txt`（Linux 也可用 `sha256sum -c`）校验。
+4. 在 Actions 查看 `Release packages`。测试及所有构建成功后，流程先创建草稿并上传全部附件（遇到瞬时 5xx / 限流 / 网络错误会执行有界指数退避重试，并并发上传附件），再发布完整 Release；途中失败保留草稿，不提前公开残缺版本。
+5. 若手动编辑双语 Release 说明，**必须原样保留第 1 行的 `<!-- fluentread-release {...} -->` 归属标记注释**，否则后续幂等重跑校验会被拒绝。
+6. 从 Release 下载全部附件，使用 `shasum -a 256 -c SHA256SUMS.txt`（Linux 也可用 `sha256sum -c`）校验；正式版发布后执行 `git fetch origin main && git merge --ff-only origin/main` 同步 bot 回写的 `integrations/zotero/updates.json`。
 
 不要移动已经发布的标签。重跑会核对相同来源、附件名称、字节大小和摘要：完整且一致的公开版本直接成功，不覆盖公开附件；同一构建的未完成草稿仅补齐缺失附件。若重新构建产生不同字节，或存在其他来源的同名 Release，流程失败并要求维护者检查，避免静默替换已分发内容。
 
@@ -119,7 +124,7 @@ pnpm release:stores:status
 
 在 Actions 手动运行 `Release packages`，或等待每日凌晨 `main` 自动巡检（`cron: '0 19 * * *'`），会使用所选 ref 的版本做完整测试、6 分片并行严格覆盖率汇总（`scripts/testing/merge-coverage-shards.mjs`，未达 100% 时直接输出行级缺口）、构建与汇总，生成保留三天的 `release-packages` 下载附件，**不会创建或发布 Release**。修改此流水线、发布脚本或其测试的 PR，也会执行各端打包演练与发布夹具测试；PR 中不运行完整覆盖率，由现有 `Extension quality` 执行受影响测试门禁。
 
-实际推送标签、定时巡检及手动演练会通过 6 分片并行运行全套确定性 Vitest 并汇总校验四维 100% 严格覆盖率（含 Zotero 和发布夹具测试）。发布阶段对 GitHub API 写后即读的瞬时最终一致性延迟执行有界指数退避重试，遇到非自有草稿或摘要不符仍立即拒绝。构建包括现有清单、脚本、集成验证及 Edge 包逐文件比较。这些不替代真实浏览器、商店审核或 Apple 原生签名验收。
+实际推送标签、定时巡检及手动演练会通过 6 分片并行运行全套确定性 Vitest 并汇总校验四维 100% 严格覆盖率（含 Zotero 和发布夹具测试）。发布阶段对 GitHub API 写后即读的瞬时最终一致性延迟以及瞬时写失败（5xx / 限流 / 网络超时）执行有界指数退避重试，并发上传附件，遇到非自有草稿或摘要不符仍立即拒绝。构建包括现有清单、脚本、集成验证及 Edge 包逐文件比较。这些不替代真实浏览器、商店审核或 Apple 原生签名验收。
 
 本地定向验证发布脚本（标签需与当前源码版本一致）：
 
@@ -127,12 +132,12 @@ pnpm release:stores:status
 pnpm verify:ecosystem-matrix
 node --test --test-concurrency=1 tests/release*.test.mjs
 node scripts/release/manifest.mjs --check --tag v0.0.44
-pnpm verify:store-preflight -- --target chrome --target firefox-amo --target safari --out-dir reports/release/preflight
+pnpm verify:store-preflight -- --target chrome --target edge --target firefox-amo --target safari --out-dir reports/release/preflight
 ```
 
 ## 生态兼容矩阵、商店审核预检与移动/Safari 交付边界
 
-- **统一生态兼容矩阵**：`scripts/release/ecosystem-compatibility.json` 记录锁定工具链（`.nvmrc`、`package.json`、`wxt`）、9 组共享协议/数据结构版本，以及全部 8 个分发目标（Chrome、Edge、Firefox、Safari、Thunderbird、统一独立版油猴脚本、Zotero、Obsidian）的版本源、身份标识、宿主最低版本、ONNX WASM 变体与未签名边界。`pnpm verify:ecosystem-matrix` 逐项对照实时源码和清单，`manifest.mjs --check` 与 `--finalize` 同步校验并将 `compatibilityMatrixSha256` 与 `protocols` 摘要写入 `release-manifest.json`。
+- **统一生态兼容矩阵**：`scripts/release/ecosystem-compatibility.json` 记录锁定工具链（`.nvmrc`、`package.json`、`wxt`）、12 组共享协议/数据结构版本，以及全部 8 个分发目标（Chrome、Edge、Firefox、Safari、Thunderbird、统一独立版油猴脚本、Zotero、Obsidian）的版本源、身份标识、宿主最低版本、ONNX WASM 变体与未签名边界。`pnpm verify:ecosystem-matrix` 逐项对照实时源码和清单，`manifest.mjs --check` 与 `--finalize` 同步校验并将 `compatibilityMatrixSha256` 与 `protocols` 摘要写入 `release-manifest.json`。
 - **多商店审核预检**：`scripts/release/store-disclosures.json` 维护全部扩展权限与 `PRIVACY.md` 章节的映射及 Firefox AMO 已记录告警边界。`pnpm verify:store-preflight` 校验 Chrome / Edge / Firefox AMO / Safari 构建产物并生成 `<target>-preflight.json` 与 `<target>-review-notes.md`；预检不执行商店上传或签名。
 - **Firefox Android 运行时就绪与真机边界**：后台已对缺失 `windows` / `commands` / `sidebarAction` / `contextMenus` / `downloads` / `tabs.captureVisibleTab` 与部分 `browserAction` 接口做好防护，并保留 `FIREFOX_ANDROID_MIN_VERSION = '142.0'` 就绪门槛；遵循 2026-10-27 的桌面 140 / Android 142 内置数据同意边界，未完成真机验收前 `gecko_android` 仍保持未声明（`androidManifestDeclared: false`），Thunderbird 打包器也显式剔除 `gecko_android`。`pnpm test:mobile:ui` 在隔离非抢焦点桌面浏览器中校验移动端视口、零横向溢出与 `>=44px` 触控目标，但不替代真实 Android 设备验收。
 - **Safari 工程校验与签名分层**：`scripts/safari/container/` 提供支持 8 种语言（`en`/`zh-Hans`/`zh-Hant`/`ja`/`ko`/`es`/`fr`/`ru`）的原生容器引导页与符合 Apple ITMS-91053 的 `PrivacyInfo.xcprivacy`；`scripts/safari/xcode-project.mjs` 与 `pnpm safari:verify-project` 同时兼容传统 `project.pbxproj` 与新版 macOS `project.xcproj`，支持在 Linux/macOS 跨平台静态校验 bundle ID、deployment target、营销/构建版本号、App Store 元数据（`LSApplicationCategoryType` 与 `ITSAppUsesNonExemptEncryption`）、高清容器图标同步、内嵌扩展 `buildSha256`、macOS 沙盒与 `network.client` entitlements 及 `PrivacyInfo.xcprivacy` 注册；macOS 本地可用 `pnpm safari:package --bundle-id <ID> --build-number <N> --build-unsigned` 执行无签名 `xcodebuild` 验证（明确报告 `signed: false, notarized: false`），并由维护者使用 `pnpm safari:signing-preflight` 分类核对本机 Apple Developer `TEAM_ID`、签名证书（区分 `Apple Distribution` / `Developer ID Application`）、公证工具、导出 `ExportOptions-{macos,ios}.plist` 并获取完整归档/导出/`ditto`+`notarytool`+`stapler`+`spctl` 命令。CI 仅执行无签名验证，不持有 Apple 凭据。

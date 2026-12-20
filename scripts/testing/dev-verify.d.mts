@@ -2,6 +2,8 @@ export interface DevVerifyOptions {
     base: string;
     files: string | null;
     compile: boolean;
+    mjs: boolean;
+    full: boolean;
     allArchitecture: boolean;
     dryRun: boolean;
     failFast: boolean;

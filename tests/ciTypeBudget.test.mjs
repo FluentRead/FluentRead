@@ -98,6 +98,34 @@ test('workflow uses the helper for complete compile and leaves global 4 GiB sett
     assert.match(release,/--sync-zotero-updates reports\/release\/zotero-updates\.json/u);
     const helper=readFileSync('scripts/testing/run-ci-typecheck.mjs','utf8');
     assert.match(helper,/\['-v', 'pnpm', 'compile'\]/u);
+    // Phase 2 CI efficiency & safety contracts
+    assert.match(extension,/FLUENTREAD_TEST_MAX_WORKERS:\s*2/u);
+    assert.match(extension,/--use-plan coverage\/affected-plan\/plan\.json/u);
+    assert.match(extension,/\.wxt\/zip-wasm-deflate/u);
+    assert.match(extension,/\.wxt\/cache\/dep-graph-v1\.json/u);
+    assert.match(extension,/actions\/cache\/save@v4/u);
+    assert.doesNotMatch(extension,/verified-extension-archives/u);
+    assert.doesNotMatch(extension,/tests\/architecture\/agentRuleEnforcement\.test\.ts --reporter=dot/u);
+    assert.match(extension,/build_changed: \$\{\{ steps\.plan\.outputs\.build_changed \}\}/u);
+    assert.match(extension,/build-and-verify:\n\s+needs: plan-and-audit\n\s+if: needs\.plan-and-audit\.outputs\.build_changed == 'true'/u);
+    assert.match(extension,/if: needs\.plan-and-audit\.outputs\.zotero_changed == 'true'\n/u);
+    assert.match(extension,/affected-coverage-gate:/u);
+    assert.match(extension,/--expected-files-from coverage\/affected-plan\/plan\.json/u);
+    assert.match(extension,/grep -Eq .* <<< "\$diff_files"/u);
+    assert.match(release,/scripts\/testing\/shard-tests\.mjs/u);
+    assert.match(release,/--enforce-manifest/u);
+    assert.match(release,/group: \[browsers, edge, integrations, userscripts, safari\]/u);
+    assert.match(release,/\.wxt\/zip-wasm-deflate/u);
+    assert.match(release,/\.wxt\/cache\/userscript-gzip/u);
+    assert.match(release,/\.wxt\/cache\/extension\.tsbuildinfo/u);
+    assert.match(release,/skip_scheduled:/u);
+    assert.match(release,/per_page=100/u);
+    assert.match(release,/prerelease:/u);
+    assert.match(release,/group: release-coverage-\$\{\{ github\.ref \}\}\n\s+cancel-in-progress: true/u);
+    assert.match(release,/group: release-publish-\$\{\{ github\.ref \}\}\n\s+cancel-in-progress: false/u);
+    assert.doesNotMatch(release,/retention-days: 1\b/u);
+    assert.match(deployDocs,/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/u);
+    assert.doesNotMatch(deployDocs,/brand-taglines\.json/u);
 });
 test('only accepted budget starts complete compile with child-only heap and preserves exact exit', async () => {
     const callerEnv={...env,NODE_OPTIONS:'--max-old-space-size=4096'};let calls=0;

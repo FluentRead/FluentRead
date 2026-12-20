@@ -11,19 +11,30 @@
  */
 
 import {spawn} from 'node:child_process';
-import {createWriteStream, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {createWriteStream, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const CONCURRENT_PREFLIGHT_IDS = new Set(['audit', 'declarations', 'registries', 'brand', 'ecosystem']);
+
+function listMjsContractTests(root = PROJECT_ROOT) {
+    const testsDir = path.join(root, 'tests');
+    return readdirSync(testsDir)
+        .filter(name => name.endsWith('.test.mjs'))
+        .sort()
+        .map(name => path.posix.join('tests', name));
+}
 
 export function parseArguments(argv) {
     const options = {
         base: 'origin/main',
         files: null,
         compile: false,
+        mjs: false,
+        full: false,
         allArchitecture: false,
         dryRun: false,
         failFast: true,
@@ -37,6 +48,8 @@ export function parseArguments(argv) {
         if (arg === '--') continue;
         if (arg === '--help') return {...options, help: true};
         if (arg === '--compile') {options.compile = true; continue;}
+        if (arg === '--mjs') {options.mjs = true; continue;}
+        if (arg === '--full') {options.full = true; options.mjs = true; options.compile = true; continue;}
         if (arg === '--all-architecture') {options.allArchitecture = true; continue;}
         if (arg === '--dry-run') {options.dryRun = true; continue;}
         if (arg === '--continue') {options.continueOnError = true; options.failFast = false; continue;}
@@ -67,9 +80,16 @@ export function buildSteps(options, artifactsDir) {
     const steps = [
         {id: 'audit', label: '测试矩阵与禁令审计', command: process.execPath, args: ['scripts/testing/audit-test-suite.mjs']},
         {id: 'declarations', label: '手写 .d.mts 声明检查', command: process.execPath, args: ['scripts/testing/check-module-declarations.mjs']},
+        {id: 'registries', label: '测试矩阵与覆盖率清单同步检查', command: process.execPath, args: ['scripts/testing/sync-registries.mjs', '--check']},
+        {id: 'brand', label: '多语品牌文案一致性检查', command: process.execPath, args: ['scripts/verify-brand-copy.mjs']},
+        {id: 'ecosystem', label: '生态兼容矩阵检查', command: process.execPath, args: ['scripts/release/check-ecosystem-matrix.mjs']},
         {id: 'affected', label: '受影响测试与改动覆盖', command: process.execPath, args: affectedArgs},
     ];
-    if (options.compile) {
+    if (options.mjs || options.full) {
+        const mjsFiles = listMjsContractTests();
+        steps.push({id: 'mjs', label: '原生桥接与发布夹具契约 (node:test)', command: process.execPath, args: ['--test', '--test-concurrency=1', ...mjsFiles]});
+    }
+    if (options.compile || options.full) {
         const pnpmCommand = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
         steps.push({id: 'compile', label: 'TypeScript/Vue 增量类型检查', command: pnpmCommand, args: ['compile']});
     }
@@ -110,7 +130,7 @@ function runCaptured(step, cwd, logPath) {
     });
 }
 
-const GENERAL_FAILURE_LINE = /(?:FAIL|AssertionError|Error:|✗|缺口|退出码|TS\d{4}|重复测试名|未归类|缺少导出|多余声明|禁止提交|覆盖率忽略|已归类但文件不存在|同时出现在|缺少 skip:)/u;
+const GENERAL_FAILURE_LINE = /(?:FAIL|AssertionError|Error:|✗|缺口|退出码|TS\d{4}|重复测试名|未归类|缺少导出|多余声明|禁止提交|覆盖率忽略|已归类但文件不存在|同时出现在|缺少 skip:|DRIFT DETECTED)/u;
 const COVERAGE_GAP_LINE = /^(?:覆盖率产物：|文件：.+未达 100%|门禁：|\s*语句\s+\d+\/\d+\s+分支\s+|\s*\[\d+\]\s+\S+:\d+|\s*\d+\s*│|\s*…还有\s+\d+\s+处)/u;
 const COVERAGE_GAP_START = /(?:\[affected-tests\]\s*严格覆盖率缺口|^覆盖率产物：)/u;
 
@@ -148,7 +168,7 @@ function formatDuration(ms) {
 export async function main(argv = process.argv.slice(2)) {
     const options = parseArguments(argv);
     if (options.help) {
-        console.log('用法: pnpm verify:dev [-- --base <git-ref> | --files <p1,p2>] [--compile] [--all-architecture] [--continue] [--dry-run] [--artifacts-dir <dir>] [--json]');
+        console.log('用法: pnpm verify:dev [-- --base <git-ref> | --files <p1,p2>] [--compile] [--mjs] [--full] [--all-architecture] [--continue] [--dry-run] [--artifacts-dir <dir>] [--json]');
         return;
     }
     const stamp = new Date().toISOString().replace(/[:.]/gu, '-');
@@ -163,15 +183,16 @@ export async function main(argv = process.argv.slice(2)) {
     mkdirSync(artifactsDir, {recursive: true});
     const started = performance.now();
     const results = [];
-    // audit 与 declarations 均为纯只读静态检查，可并发执行并按原顺序汇总结果。
+    // 纯只读静态检查全部并发执行，按原顺序汇总结果。
     let startIndex = 0;
-    if (steps.length >= 2 && steps[0].id === 'audit' && steps[1].id === 'declarations') {
-        const [auditResult, declarationsResult] = await Promise.all([
-            runCaptured(steps[0], PROJECT_ROOT, path.join(artifactsDir, `${steps[0].id}.log`)),
-            runCaptured(steps[1], PROJECT_ROOT, path.join(artifactsDir, `${steps[1].id}.log`)),
-        ]);
-        results.push(auditResult, declarationsResult);
-        startIndex = 2;
+    while (startIndex < steps.length && CONCURRENT_PREFLIGHT_IDS.has(steps[startIndex].id)) {
+        startIndex += 1;
+    }
+    if (startIndex > 0) {
+        const preflightResults = await Promise.all(
+            steps.slice(0, startIndex).map(step => runCaptured(step, PROJECT_ROOT, path.join(artifactsDir, `${step.id}.log`))),
+        );
+        results.push(...preflightResults);
     }
     const preflightFailed = results.some(result => result.status !== 'passed');
     if (!preflightFailed || !options.failFast) {

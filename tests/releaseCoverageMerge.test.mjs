@@ -143,3 +143,70 @@ test('aligns entries by source location when shard statement/branch IDs differ',
     assert.equal(summary.total.functions.pct, 100);
     assert.equal(summary.total.lines.pct, 100);
 });
+
+test('enforces manifest completeness only when opted in and supports expectedFilesFrom for scoped merges', () => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'fluentread-merge-manifest-'));
+    try {
+        const fileA = path.join(temp, 'src/a.ts');
+        const fileB = path.join(temp, 'src/b.ts');
+        mkdirSync(path.dirname(fileA), {recursive: true});
+        writeFileSync(fileA, 'export const a = (ok) => (ok ? 1 : 0);\n', 'utf8');
+        writeFileSync(fileB, 'export const b = () => 2;\n', 'utf8');
+
+        const configDir = path.join(temp, 'tests/config');
+        mkdirSync(configDir, {recursive: true});
+        writeFileSync(path.join(configDir, 'vitest.coverage.config.ts'), [
+            'export default {',
+            '  test: {',
+            '    coverage: {',
+            "      include: ['src/a.ts', 'src/b.ts'],",
+            '    },',
+            '  },',
+            '};',
+        ].join('\n'), 'utf8');
+
+        const s1Dir = path.join(temp, 'shards/shard-1');
+        mkdirSync(s1Dir, {recursive: true});
+        writeFileSync(path.join(s1Dir, 'coverage-final.json'), JSON.stringify({
+            [fileA]: makeFileEntry(fileA, {s: {'0': 1, '1': 1}, f: {'0': 1}, b: {'0': [1, 0]}}),
+        }));
+
+        // Opt-in full manifest check rejects missing src/b.ts.
+        assert.throws(() => runMergeShards({
+            shardsDir: 'shards',
+            expectedShards: 1,
+            outDir: 'merged',
+            enforce100: true,
+            enforceManifest: true,
+            root: temp,
+        }), /missing 1 file\(s\) from tests\/config\/vitest\.coverage\.config\.ts: src\/b\.ts/u);
+
+        // Scoped merge via plan.json passes completeness for src/a.ts and attaches root-relative paths + source context.
+        const planPath = path.join(temp, 'plan.json');
+        writeFileSync(planPath, JSON.stringify({coverageFiles: ['src/a.ts']}));
+        const scoped = runMergeShards({
+            shardsDir: 'shards',
+            expectedShards: 1,
+            outDir: 'merged',
+            enforce100: true,
+            expectedFilesFrom: 'plan.json',
+            root: temp,
+        });
+        assert.equal(scoped.passed, false);
+        assert.equal(scoped.report.files[0].file, 'src/a.ts');
+        assert.ok(scoped.report.files[0].gaps[0].source.length >= 1);
+
+        // Missing file listed in plan.json fails loudly.
+        writeFileSync(planPath, JSON.stringify({coverageFiles: ['src/a.ts', 'src/b.ts']}));
+        assert.throws(() => runMergeShards({
+            shardsDir: 'shards',
+            expectedShards: 1,
+            outDir: 'merged',
+            enforce100: true,
+            expectedFilesFrom: 'plan.json',
+            root: temp,
+        }), /missing 1 file\(s\) from plan\.json: src\/b\.ts/u);
+    } finally {
+        rmSync(temp, {recursive: true, force: true});
+    }
+});

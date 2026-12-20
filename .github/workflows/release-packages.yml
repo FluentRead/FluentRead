@@ -41,9 +41,14 @@ jobs:
     if: github.event_name != 'push' || github.event.deleted == false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
       source_commit: ${{ steps.source.outputs.commit }}
+      skip_scheduled: ${{ steps.schedule_guard.outputs.skip }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -69,8 +74,31 @@ jobs:
       - name: Record exact tested source
         id: source
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Skip unchanged scheduled rehearsal
+        id: schedule_guard
+        env:
+          RELEASE_EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_FILE: release-packages.yml
+        run: |
+          if [ "$RELEASE_EVENT" != "schedule" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head_sha="$(git rev-parse HEAD)"
+          if already_ok="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?head_sha=${head_sha}&status=completed&per_page=100" \
+            --jq '.workflow_runs | map(select(.conclusion == "success" and (.event == "schedule" or .event == "workflow_dispatch" or .event == "push"))) | length' 2>/dev/null)"; then
+            if [ "${already_ok:-0}" -gt 0 ]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              printf '### Scheduled Rehearsal Skipped\n\n`%s` already has a successful full `release-packages.yml` run.\n' "$head_sha" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
 
   quality:
+    if: needs.plan.outputs.skip_scheduled != 'true'
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -78,7 +106,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
-          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
@@ -90,6 +117,13 @@ jobs:
         run: |
           pnpm rebuild esbuild
           pnpm exec wxt prepare
+      - name: Restore verified typecheck cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .wxt/cache/extension.tsbuildinfo
+          key: fluentread-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json') }}-${{ needs.plan.outputs.source_commit }}
+          restore-keys: |
+            fluentread-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json') }}-
       - name: Audit and check types
         run: |
           pnpm test:audit
@@ -99,10 +133,13 @@ jobs:
         run: node --test --test-concurrency=1 tests/release*.test.mjs
 
   quality-coverage:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.plan.outputs.skip_scheduled != 'true'
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    concurrency:
+      group: release-coverage-${{ github.ref }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -129,26 +166,31 @@ jobs:
       - name: Install audit tools
         uses: ./.github/actions/install-ripgrep
       - name: Run sharded deterministic tests with V8 coverage
-        run: >
-          pnpm exec vitest run
-          --config tests/config/vitest.coverage.config.ts
-          --shard=${{ matrix.shard }}/6
-          --coverage.reportsDirectory=coverage/shard-${{ matrix.shard }}
-          --coverage.reporter=json
-          --coverage.thresholds.statements=0
-          --coverage.thresholds.branches=0
-          --coverage.thresholds.functions=0
-          --coverage.thresholds.lines=0
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          mapfile -t SHARD_FILES < <(node scripts/testing/shard-tests.mjs --shard "$SHARD_INDEX" --total 6)
+          test "${#SHARD_FILES[@]}" -gt 0
+          pnpm exec vitest run \
+            --config tests/config/vitest.coverage.config.ts \
+            --coverage.reportsDirectory="coverage/shard-${SHARD_INDEX}" \
+            --coverage.reporter=json \
+            --coverage.thresholds.statements=0 \
+            --coverage.thresholds.branches=0 \
+            --coverage.thresholds.functions=0 \
+            --coverage.thresholds.lines=0 \
+            "${SHARD_FILES[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: release-coverage-shard-${{ matrix.shard }}
           path: coverage/shard-${{ matrix.shard }}/coverage-final.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
           overwrite: true
 
   quality-coverage-gate:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.plan.outputs.skip_scheduled != 'true'
     needs: [plan, quality-coverage]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -165,21 +207,21 @@ jobs:
           pattern: release-coverage-shard-*
           path: coverage/shards/
       - name: Merge sharded coverage and enforce 100% global thresholds
-        run: node scripts/testing/merge-coverage-shards.mjs --shards-dir coverage/shards --expected-shards 6 --out coverage/merged --enforce-100
+        run: node scripts/testing/merge-coverage-shards.mjs --shards-dir coverage/shards --expected-shards 6 --out coverage/merged --enforce-100 --enforce-manifest
 
   build:
+    if: needs.plan.outputs.skip_scheduled != 'true'
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        group: [browsers, integrations, userscripts, safari]
+        group: [browsers, edge, integrations, userscripts, safari]
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
-          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
@@ -191,6 +233,40 @@ jobs:
         run: |
           pnpm rebuild esbuild
           pnpm exec wxt prepare
+      - name: Restore verified ZIP Zopfli cache
+        if: matrix.group == 'browsers' || matrix.group == 'edge'
+        uses: actions/cache/restore@v4
+        with:
+          path: .wxt/zip-wasm-deflate
+          key: fluentread-zip-wasm-deflate-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/wasm/compact-extension-zip.ts', 'scripts/wasm/zip-deflate-worker.cjs') }}-${{ needs.plan.outputs.source_commit }}
+          restore-keys: |
+            fluentread-zip-wasm-deflate-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/wasm/compact-extension-zip.ts', 'scripts/wasm/zip-deflate-worker.cjs') }}-
+            fluentread-zip-wasm-deflate-${{ runner.os }}-
+      - name: Restore verified userscript gzip cache
+        if: matrix.group == 'userscripts'
+        uses: actions/cache/restore@v4
+        with:
+          path: .wxt/cache/userscript-gzip
+          key: fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'userscript/zopfliBuildWorker.cjs', 'userscript/buildGzip.ts', 'userscript/buildCompressionCache.ts') }}-${{ needs.plan.outputs.source_commit }}
+          restore-keys: |
+            fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'userscript/zopfliBuildWorker.cjs', 'userscript/buildGzip.ts', 'userscript/buildCompressionCache.ts') }}-
+            fluentread-userscript-${{ runner.os }}-
+      - name: Restore Zotero typecheck cache
+        if: matrix.group == 'integrations'
+        uses: actions/cache/restore@v4
+        with:
+          path: .wxt/cache/zotero.tsbuildinfo
+          key: fluentread-zotero-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/zotero/tsconfig.json') }}-${{ needs.plan.outputs.source_commit }}
+          restore-keys: |
+            fluentread-zotero-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/zotero/tsconfig.json') }}-
+      - name: Restore Obsidian typecheck cache
+        if: matrix.group == 'integrations'
+        uses: actions/cache/restore@v4
+        with:
+          path: .wxt/cache/obsidian.tsbuildinfo
+          key: fluentread-obsidian-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/obsidian/tsconfig.json') }}-${{ needs.plan.outputs.source_commit }}
+          restore-keys: |
+            fluentread-obsidian-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/obsidian/tsconfig.json') }}-
       - name: Build and verify distribution packages
         env:
           RELEASE_GROUP: ${{ matrix.group }}
@@ -199,15 +275,19 @@ jobs:
           case "$RELEASE_GROUP" in
             browsers)
               pnpm zip
-              pnpm zip:edge
               pnpm zip:firefox
               node scripts/testing/verify-extension-manifests.mjs --require-chrome-archive --require-firefox-archives
-              node scripts/release/store-review-preflight.mjs --target chrome --target edge --target firefox-amo --out-dir reports/release/preflight
+              node scripts/release/store-review-preflight.mjs --target chrome --target firefox-amo --out-dir reports/release/preflight
               node scripts/thunderbird/package.mjs
               pnpm verify:thunderbird
-              for target in chrome edge firefox thunderbird; do
+              for target in chrome firefox thunderbird; do
                 node scripts/release/bundle.mjs --target "$target"
               done
+              ;;
+            edge)
+              pnpm zip:edge
+              node scripts/release/store-review-preflight.mjs --target edge --out-dir reports/release/preflight
+              node scripts/release/bundle.mjs --target edge
               ;;
             integrations)
               pnpm test:zotero
@@ -235,11 +315,11 @@ jobs:
           name: release-build-${{ matrix.group }}
           path: reports/release/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
           overwrite: true
 
   assemble:
-    if: always() && needs.plan.result == 'success' && needs.quality.result == 'success' && needs.build.result == 'success' && (needs.quality-coverage-gate.result == 'success' || (github.event_name == 'pull_request' && needs.quality-coverage-gate.result == 'skipped'))
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.skip_scheduled != 'true' && needs.quality.result == 'success' && needs.build.result == 'success' && (needs.quality-coverage-gate.result == 'success' || (github.event_name == 'pull_request' && needs.quality-coverage-gate.result == 'skipped'))
     needs: [plan, quality, quality-coverage-gate, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -260,9 +340,12 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.plan.outputs.source_commit }}
+          RELEASE_PRERELEASE: ${{ needs.plan.outputs.prerelease }}
         run: |
           node scripts/release/manifest.mjs --finalize --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT"
-          node scripts/release/manifest.mjs --verify-zotero-updates reports/release/zotero-updates.json --manifest reports/release/assets/release-manifest.json
+          if [ "$RELEASE_PRERELEASE" != "true" ]; then
+            node scripts/release/manifest.mjs --verify-zotero-updates reports/release/zotero-updates.json --manifest reports/release/assets/release-manifest.json
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-packages
@@ -270,7 +353,8 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - if: needs.plan.outputs.prerelease != 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: zotero-updates-manifest
           path: reports/release/zotero-updates.json
@@ -279,10 +363,13 @@ jobs:
           overwrite: true
 
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.plan.outputs.skip_scheduled != 'true'
     needs: [plan, quality, quality-coverage-gate, assemble]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
     # Only this job can write; build steps never receive a publishing token.
     permissions:
       contents: write
@@ -299,11 +386,13 @@ jobs:
         with:
           name: release-packages
           path: reports/release/assets/
-      - uses: actions/download-artifact@v4
+      - if: needs.plan.outputs.prerelease != 'true'
+        uses: actions/download-artifact@v4
         with:
           name: zotero-updates-manifest
           path: reports/release/
       - name: Verify generated Zotero updates manifest matches prepared release assets
+        if: needs.plan.outputs.prerelease != 'true'
         run: node scripts/release/manifest.mjs --verify-zotero-updates reports/release/zotero-updates.json --manifest reports/release/assets/release-manifest.json
       - name: Confirm remote tag still identifies the tested mainline commit
         env:
@@ -319,33 +408,45 @@ jobs:
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
         run: node scripts/release/publish.mjs --tag "$RELEASE_TAG" --assets-dir reports/release/assets
       - name: Sync verified Zotero updates.json back to mainline
+        if: needs.plan.outputs.prerelease != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           if [[ "$RELEASE_TAG" == *-* ]]; then
             echo "Skipping integrations/zotero/updates.json mainline sync for prerelease ${RELEASE_TAG}."
             exit 0
           fi
-          git checkout -B main refs/remotes/origin/main
-          node scripts/release/manifest.mjs --sync-zotero-updates reports/release/zotero-updates.json --manifest reports/release/assets/release-manifest.json
-          node scripts/release/check-ecosystem-matrix.mjs --require-zotero-updates
-          if git diff --quiet -- integrations/zotero/updates.json; then
-            echo "integrations/zotero/updates.json is already up to date."
-            exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add integrations/zotero/updates.json
-          git commit -m "chore(zotero): update updates.json for ${RELEASE_TAG}"
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          if git push origin HEAD:refs/heads/main; then
-            echo "Synced integrations/zotero/updates.json to main for ${RELEASE_TAG}."
-          else
+          synced=0
+          for attempt in 1 2; do
+            git fetch --force origin refs/heads/main:refs/remotes/origin/main
+            git checkout -B main refs/remotes/origin/main
+            node scripts/release/manifest.mjs --sync-zotero-updates reports/release/zotero-updates.json --manifest reports/release/assets/release-manifest.json
+            node scripts/release/check-ecosystem-matrix.mjs --require-zotero-updates
+            if git diff --quiet -- integrations/zotero/updates.json; then
+              echo "integrations/zotero/updates.json is already up to date."
+              synced=1
+              break
+            fi
+            git add integrations/zotero/updates.json
+            git commit -m "chore(zotero): update updates.json for ${RELEASE_TAG}"
+            if git push origin HEAD:refs/heads/main; then
+              echo "Synced integrations/zotero/updates.json to main for ${RELEASE_TAG} (attempt ${attempt})."
+              synced=1
+              break
+            fi
+            echo "::warning::Attempt ${attempt} to push integrations/zotero/updates.json to main failed; re-fetching and retrying."
+          done
+          if [ "$synced" -ne 1 ]; then
             fallback_branch="chore/zotero-updates-${RELEASE_TAG}"
             git push --force origin "HEAD:refs/heads/${fallback_branch}"
-            printf '### Zotero updates.json Sync Notice\n\nDirect push to `main` was blocked (likely branch protection). Synced manifest pushed to `%s`; open a PR to merge `integrations/zotero/updates.json`.\n' "${fallback_branch}" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Zotero updates.json Sync Pending::Direct push to main failed after 2 attempts. Pushed ${fallback_branch}; open a PR to merge integrations/zotero/updates.json."
+            printf '### Zotero updates.json Sync Notice\n\nDirect push to `main` failed after 2 attempts (likely branch protection or concurrent push). Synced manifest pushed to `%s`.\n\nOpen a PR with:\n```bash\ngh pr create --repo %s --base main --head %s --title "chore(zotero): update updates.json for %s" --body "Automated Zotero updates manifest sync for %s."\n```\n' "${fallback_branch}" "${REPO}" "${fallback_branch}" "${RELEASE_TAG}" "${RELEASE_TAG}" >> "$GITHUB_STEP_SUMMARY"
           fi

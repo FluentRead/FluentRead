@@ -183,8 +183,9 @@ export function analyze(coveragePath, options = {}) {
     const passed = {statements: 0, branches: 0, functions: 0, lines: 0};
     const requirements = {statements: 0, branches: 0, functions: 0, lines: 0};
     let scoped = 0;
+    const root = options.root ? path.resolve(options.root) : PROJECT_ROOT;
     for (const total of entries) {
-        const relativePath = path.relative(PROJECT_ROOT, total.path).split(path.sep).join('/');
+        const relativePath = path.relative(root, total.path).split(path.sep).join('/');
         if (options.file && !relativePath.includes(options.file)) continue;
         scoped += 1;
         const summary = summarizeFile(total);
@@ -199,7 +200,7 @@ export function analyze(coveragePath, options = {}) {
     }
     files.sort((left, right) => right.gaps.length - left.gaps.length);
     // 产物在仓库外（例如临时目录）时相对路径会退化成大量 ../，直接保留绝对路径便于定位。
-    const shownPath = path.relative(PROJECT_ROOT, coveragePath).split(path.sep).join('/');
+    const shownPath = path.relative(root, coveragePath).split(path.sep).join('/');
     return {coveragePath: shownPath.startsWith('..') ? coveragePath : shownPath, files,
         totals: {files: scoped, failing: files.length, passed, requirements}};
 }

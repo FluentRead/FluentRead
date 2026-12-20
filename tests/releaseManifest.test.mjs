@@ -236,16 +236,24 @@ test('finalizeRelease generates and verifies Zotero updates.json preserving prio
         addons: {[addonId]: {updates: [{...priorEntry, update_link: 'http://insecure.example/a.xpi'}]}},
     }, {addonId, expectedVersion: '1.0.0'}), /invalid update_link/);
 
-    // Prerelease tag produces verifiable preview zotero-updates.json while stable validator rejects prerelease URLs.
+    // Prerelease tag skips generating zotero-updates.json (and removes any stale copy),
+    // while direct builder/validator helpers still enforce prerelease URL rules.
     const prereleaseManifest = await finalizeRelease({...options, tag: 'v1.2.3-preview.1'});
-    const prereleaseVerified = await verifyZoteroUpdatesAgainstRelease({
-        root: options.root,
-        updatesPath: generatedPath,
-        releaseManifestPath: path.join(options.directory, 'assets/release-manifest.json'),
-    });
     assert.equal(prereleaseManifest.prerelease, true);
-    assert.match(prereleaseVerified.addons[addonId].updates[1].update_link, /\/v1\.2\.3-preview\.1\//);
-    assert.throws(() => validateZoteroUpdatesManifest(prereleaseVerified, {
+    await assert.rejects(readFile(generatedPath, 'utf8'), {code: 'ENOENT'});
+    const prereleaseUpdates = buildZoteroUpdatesManifest({
+        existing: generated,
+        addonId,
+        version: '1.1.0',
+        minVersion: '7.0',
+        maxVersion: '10.*',
+        repository: options.repository,
+        tag: 'v1.2.3-preview.1',
+        fileName: zoteroAsset.name,
+        sha256: zoteroAsset.sha256,
+    });
+    assert.match(prereleaseUpdates.addons[addonId].updates[1].update_link, /\/v1\.2\.3-preview\.1\//);
+    assert.throws(() => validateZoteroUpdatesManifest(prereleaseUpdates, {
         addonId,
         expectedVersion: '1.1.0',
     }), /invalid update_link/);

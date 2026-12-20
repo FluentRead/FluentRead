@@ -6,7 +6,7 @@ import {dirname, join} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import JSZip from 'jszip';
-import {bundleRelease, parseBundleArgs, RELEASE_TARGETS} from '../scripts/release/bundle.mjs';
+import {bundleRelease, isNormalizedZipArchive, parseBundleArgs, RELEASE_TARGETS} from '../scripts/release/bundle.mjs';
 
 const productVersion = '0.0.40';
 const userscriptVersion = '2.0.2';
@@ -380,4 +380,72 @@ test('invalid CLI input exits with a concise error before examining build output
     assert.equal(result.status, 1);
     assert.match(result.stderr, /^\[release-bundle\] Unsupported release target: docker\s*$/u);
     assert.equal(result.stdout, '');
+});
+
+test('already-normalized deterministic ZIP/XPI archives bypass recompression while non-normalized archives are rewritten', async t => {
+    const root = await fixture(t);
+    const deterministicDate = new Date('1980-01-01T00:00:00.000Z');
+    const buildDeterministic = async (files, {streamFiles = false, comment = '', unixPermissions = 0o100644, date = deterministicDate, reverse = false} = {}) => {
+        const archive = new JSZip();
+        if (comment) archive.comment = comment;
+        const entries = Object.entries(files).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+        if (reverse) entries.reverse();
+        for (const [name, content] of entries) {
+            archive.file(name, typeof content === 'object' ? JSON.stringify(content) : content, {
+                date, createFolders: false, unixPermissions,
+            });
+        }
+        if (!streamFiles) {
+            return archive.generateAsync({type: 'nodebuffer', platform: 'UNIX', compression: 'DEFLATE', compressionOptions: {level: 9}});
+        }
+        const chunks = [];
+        await new Promise((resolve, reject) => {
+            const stream = archive.generateNodeStream({type: 'nodebuffer', streamFiles: true, platform: 'UNIX', compression: 'DEFLATE', compressionOptions: {level: 9}});
+            stream.on('data', chunk => chunks.push(chunk));
+            stream.on('end', resolve);
+            stream.on('error', reject);
+        });
+        return Buffer.concat(chunks);
+    };
+
+    const thunderbirdFiles = {
+        'background.js': "console.log('tb-det');",
+        'content-scripts/chunks/content.esm.js': 'export {};',
+        'content-scripts/content.css': '.fr{}',
+        'content-scripts/content.js': 'import("./chunks/content.esm.js");',
+        'icon/16.png': 'png16',
+        'icon/32.png': 'png32',
+        'manifest.json': thunderbirdManifest(),
+    };
+    const tbBytes = await buildDeterministic(thunderbirdFiles, {streamFiles: true});
+    assert.equal(isNormalizedZipArchive(tbBytes), true);
+    assert.equal(isNormalizedZipArchive(await buildDeterministic(thunderbirdFiles, {comment: 'meta'})), false);
+    assert.equal(isNormalizedZipArchive(await buildDeterministic(thunderbirdFiles, {unixPermissions: 0o100755})), false);
+    assert.equal(isNormalizedZipArchive(await buildDeterministic(thunderbirdFiles, {date: new Date('2024-01-01T00:00:00.000Z')})), false);
+    assert.equal(isNormalizedZipArchive(await buildDeterministic(thunderbirdFiles, {reverse: true})), false);
+    assert.equal(isNormalizedZipArchive(Buffer.from('not-a-zip')), false);
+
+    await write(root, `.output/${prefix}-thunderbird.xpi`, tbBytes);
+    const zoteroManifest = zoteroManifestFixture();
+    const zoteroBytes = await buildDeterministic({
+        'LICENSE': 'GPL-3.0',
+        'THIRD-PARTY-NOTICES.md': '# Notices',
+        'bootstrap.js': 'function startup() {}',
+        'content/native.js': 'globalThis.FluentReadZotero = {};',
+        'content/pdfjs/pdf.worker.min.mjs': '/* worker */',
+        'content/workspace.css': 'body{}',
+        'content/workspace.html': '<!doctype html><script src="workspace.js"></script>',
+        'content/workspace.js': 'console.log("workspace");',
+        'manifest.json': zoteroManifest,
+    });
+    assert.equal(isNormalizedZipArchive(zoteroBytes), true);
+    await write(root, 'integrations/zotero/dist/fluentread-zotero.xpi', zoteroBytes);
+
+    const bundled = await bundleRelease({root, targets: ['thunderbird', 'zotero']});
+    assert.equal(Buffer.compare(await readFile(bundled.assets.find(a => a.target === 'thunderbird').path), tbBytes), 0);
+    assert.equal(Buffer.compare(await readFile(bundled.assets.find(a => a.target === 'zotero').path), zoteroBytes), 0);
+
+    // Version regex matches manifest.mjs strict X.Y.Z contract.
+    await write(root, 'package.json', {version: '1.2', userscriptVersion});
+    await assert.rejects(bundleRelease({root, targets: ['safari']}), /valid version/u);
 });

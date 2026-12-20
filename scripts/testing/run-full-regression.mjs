@@ -591,12 +591,26 @@ function forwardSignal(child, signal) {
     }
 }
 
+const DEFAULT_STEP_TIMEOUT_MS = 45 * 60 * 1000;
+const STEP_KILL_GRACE_MS = 5000;
+
+function resolveStepTimeoutMs(currentStep, runtime) {
+    if (Number.isInteger(currentStep.timeoutMs) && currentStep.timeoutMs > 0) return currentStep.timeoutMs;
+    const fromEnv = Number(runtime.env?.FLUENTREAD_REGRESSION_STEP_TIMEOUT_MS);
+    if (Number.isInteger(fromEnv) && fromEnv > 0) return fromEnv;
+    return DEFAULT_STEP_TIMEOUT_MS;
+}
+
 async function runStep(currentStep, runtime, interruption) {
     const descriptor = fs.openSync(currentStep.logPath, 'wx');
     const started = Date.now();
     currentStep.startedAt = new Date(started).toISOString();
     currentStep.status = 'running';
     let spawnError;
+    let timeoutTimer;
+    let killTimer;
+    let timedOut = false;
+    const stepTimeoutMs = resolveStepTimeoutMs(currentStep, runtime);
     try {
         if (!runtime.outputError) runtime.stdout.write(`\n[regression] ${currentStep.label || currentStep.id} -> ${currentStep.command} ${currentStep.args.join(' ')}\n`);
         const child = spawn(currentStep.command, currentStep.args, {
@@ -607,6 +621,14 @@ async function runStep(currentStep, runtime, interruption) {
             detached: process.platform !== 'win32',
         });
         runtime.child = child;
+        timeoutTimer = setTimeout(() => {
+            timedOut = true;
+            currentStep.timedOut = true;
+            forwardSignal(child, 'SIGTERM');
+            killTimer = setTimeout(() => forwardSignal(child, 'SIGKILL'), STEP_KILL_GRACE_MS);
+            killTimer.unref?.();
+        }, stepTimeoutMs);
+        timeoutTimer.unref?.();
         const copyOutput = (destination) => (chunk) => {
             try {
                 fs.writeSync(descriptor, chunk);
@@ -624,13 +646,16 @@ async function runStep(currentStep, runtime, interruption) {
         });
         Object.assign(currentStep, result);
         currentStep.status = interruption.signal ? 'interrupted' :
-            (result.exitCode === 0 && !spawnError && !runtime.outputError ? 'passed' : 'failed');
-        if (spawnError) currentStep.error = spawnError.message;
+            (result.exitCode === 0 && !spawnError && !runtime.outputError && !timedOut ? 'passed' : 'failed');
+        if (timedOut) currentStep.error = `步骤超时（>${stepTimeoutMs}ms），已发送终止信号`;
+        else if (spawnError) currentStep.error = spawnError.message;
         else if (runtime.outputError) currentStep.error = runtime.outputError;
     } catch (error) {
         currentStep.status = interruption.signal ? 'interrupted' : 'failed';
         currentStep.error = error instanceof Error ? error.message : String(error);
     } finally {
+        clearTimeout(timeoutTimer);
+        clearTimeout(killTimer);
         runtime.child = null;
         currentStep.finishedAt = new Date().toISOString();
         currentStep.durationMs = Date.now() - started;

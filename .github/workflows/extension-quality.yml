@@ -3,8 +3,24 @@ name: Extension quality
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'docs/config/**'
+      - 'docs/maintainers/releases.md'
+      - 'docs/maintainers/dropbox-sync-guide.md'
+      - 'docs/maintainers/onedrive-sync-guide.md'
+      - 'docs/maintainers/README.md'
+      - '.github/FUNDING.yml'
+      - '.github/copilot-instructions.md'
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/config/**'
+      - 'docs/maintainers/releases.md'
+      - 'docs/maintainers/dropbox-sync-guide.md'
+      - 'docs/maintainers/onedrive-sync-guide.md'
+      - 'docs/maintainers/README.md'
+      - '.github/FUNDING.yml'
+      - '.github/copilot-instructions.md'
   workflow_dispatch:
     inputs:
       base:
@@ -29,12 +45,16 @@ env:
 
 jobs:
   plan-and-audit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
       extension_changed: ${{ steps.plan.outputs.extension_changed }}
+      build_changed: ${{ steps.plan.outputs.build_changed }}
       zotero_changed: ${{ steps.zotero_scope.outputs.zotero_changed }}
       obsidian_changed: ${{ steps.obsidian_scope.outputs.obsidian_changed }}
+      affected_shards: ${{ steps.shard_plan.outputs.shards }}
+      affected_shard_count: ${{ steps.shard_plan.outputs.count }}
+      affected_has_coverage: ${{ steps.shard_plan.outputs.has_coverage }}
     steps:
       - name: Checkout tested commit and diff history
         uses: actions/checkout@v6
@@ -54,6 +74,14 @@ jobs:
         run: |
           pnpm rebuild esbuild
           pnpm exec wxt prepare
+      - name: Restore dependency graph cache
+        id: dep-graph-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .wxt/cache/dep-graph-v1.json
+          key: fluentread-dep-graph-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/testing/dependency-graph.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            fluentread-dep-graph-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/testing/dependency-graph.mjs') }}-
       - name: Audit test registration, declarations, brand copy and ecosystem compatibility matrix
         run: |
           pnpm test:audit
@@ -61,48 +89,87 @@ jobs:
           pnpm verify:declarations
           pnpm verify:brand
           pnpm verify:ecosystem-matrix
-          node scripts/testing/run-resource-safe.mjs -- ./node_modules/.bin/vitest run tests/architecture/agentRuleEnforcement.test.ts --reporter=dot
       - name: Check native bridge and verification fixture contracts
         run: node scripts/testing/run-resource-safe.mjs -- node --test --test-concurrency=1 tests/*.test.mjs
       - name: Plan affected test and build scope
         id: plan
         run: node scripts/testing/run-affected-tests.mjs --plan-only --report coverage/affected-plan/plan.json --summary
+      - name: Decide whether to shard full-suite affected test runs
+        id: shard_plan
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const plan = JSON.parse(fs.readFileSync("coverage/affected-plan/plan.json", "utf8"));
+            const sharded = Array.isArray(plan.globalInputs) && plan.globalInputs.length > 0 && plan.testFiles.length >= 400;
+            const shards = sharded ? [1, 2, 3, 4, 5, 6] : [1];
+            const hasCoverage = Array.isArray(plan.coverageFiles) && plan.coverageFiles.length > 0;
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `shards=${JSON.stringify(shards)}\ncount=${shards.length}\nhas_coverage=${hasCoverage}\n`);
+          '
+      - name: Upload affected test plan for reuse
+        uses: actions/upload-artifact@v4
+        with:
+          name: affected-plan
+          path: coverage/affected-plan/plan.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Save dependency graph cache on mainline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.dep-graph-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .wxt/cache/dep-graph-v1.json
+          key: ${{ steps.dep-graph-cache.outputs.cache-primary-key }}
       - name: Detect Zotero integration scope
         id: zotero_scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          base="${FLUENTREAD_CI_BASE:-HEAD^}"
-          if [[ "$base" == -* ]]; then
-            echo "zotero_changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [[ "$EVENT_NAME" == "pull_request" ]] && git rev-parse --verify "HEAD^2^{commit}" >/dev/null 2>&1; then
+            diff_files="$(git diff --name-only --no-renames HEAD^1 HEAD --)"
+          else
+            base="${FLUENTREAD_CI_BASE:-HEAD^}"
+            if [[ "$base" == -* ]]; then
+              echo "zotero_changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$base" =~ ^0+$ ]]; then
+              base="HEAD^"
+            fi
+            if ! resolved="$(git rev-parse --verify "${base}^{commit}" 2>/dev/null)"; then
+              echo "zotero_changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            merge_base="$(git merge-base "$resolved" HEAD 2>/dev/null || echo "$resolved")"
+            diff_files="$(git diff --name-only --no-renames "$merge_base" HEAD --)"
           fi
-          if [[ "$base" =~ ^0+$ ]]; then
-            base="HEAD^"
-          fi
-          if ! resolved="$(git rev-parse --verify "${base}^{commit}" 2>/dev/null)"; then
-            echo "zotero_changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git diff --name-only --no-renames "$resolved" -- | grep -Eq '^(integrations/zotero/|tests/config/vitest\.zotero\.config\.ts$|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$|tsconfig\.json$|\.github/workflows/extension-quality\.yml$)'; then
+          if grep -Eq '^(integrations/zotero/|tests/config/vitest\.zotero\.config\.ts$|src/core/|src/features/document-translation/|src/features/information-highlight/|src/features/selection-translation/dictionary/archiveTypes\.d\.ts$|src/platform/|src/providers/translation/|src/services/translation/|src/shared/|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$|tsconfig\.json$|\.github/workflows/extension-quality\.yml$)' <<< "$diff_files"; then
             echo "zotero_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "zotero_changed=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Detect Obsidian integration scope
         id: obsidian_scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          base="${FLUENTREAD_CI_BASE:-HEAD^}"
-          if [[ "$base" == -* ]]; then
-            echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [[ "$EVENT_NAME" == "pull_request" ]] && git rev-parse --verify "HEAD^2^{commit}" >/dev/null 2>&1; then
+            diff_files="$(git diff --name-only --no-renames HEAD^1 HEAD --)"
+          else
+            base="${FLUENTREAD_CI_BASE:-HEAD^}"
+            if [[ "$base" == -* ]]; then
+              echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$base" =~ ^0+$ ]]; then
+              base="HEAD^"
+            fi
+            if ! resolved="$(git rev-parse --verify "${base}^{commit}" 2>/dev/null)"; then
+              echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            merge_base="$(git merge-base "$resolved" HEAD 2>/dev/null || echo "$resolved")"
+            diff_files="$(git diff --name-only --no-renames "$merge_base" HEAD --)"
           fi
-          if [[ "$base" =~ ^0+$ ]]; then
-            base="HEAD^"
-          fi
-          if ! resolved="$(git rev-parse --verify "${base}^{commit}" 2>/dev/null)"; then
-            echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git diff --name-only --no-renames "$resolved" -- | grep -Eq '^(integrations/obsidian/|src/features/document-translation/|src/providers/translation/microsoftTransport\.ts$|src/core/language/catalog\.ts$|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$|tsconfig\.json$|\.github/workflows/extension-quality\.yml$)'; then
+          if grep -Eq '^(integrations/obsidian/|src/features/document-translation/|src/providers/translation/microsoftTransport\.ts$|src/core/language/catalog\.ts$|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$|tsconfig\.json$|\.github/workflows/extension-quality\.yml$)' <<< "$diff_files"; then
             echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "obsidian_changed=false" >> "$GITHUB_OUTPUT"
@@ -110,9 +177,16 @@ jobs:
 
   affected-tests:
     needs: plan-and-audit
-    runs-on: ubuntu-latest
-    # A single-worker sample completed 210 of 447 files in 32 minutes; reserve time for affected tests and coverage.
+    runs-on: ubuntu-24.04
+    # Two workers match release-packages.yml on GitHub-hosted Ubuntu 4-vCPU runners.
     timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan-and-audit.outputs.affected_shards) }}
+    env:
+      FLUENTREAD_TEST_MAX_WORKERS: 2
+      FLUENTREAD_TEST_CONCURRENCY: 1
     steps:
       - name: Checkout tested commit and diff history
         uses: actions/checkout@v6
@@ -132,12 +206,70 @@ jobs:
         run: |
           pnpm rebuild esbuild
           pnpm exec wxt prepare
+      - name: Download precomputed affected test plan
+        uses: actions/download-artifact@v4
+        with:
+          name: affected-plan
+          path: coverage/affected-plan/
       - name: Install audit tools
         uses: ./.github/actions/install-ripgrep
       - name: Run architecture gates, affected behavior and changed strict coverage once
-        run: node scripts/testing/run-resource-safe.mjs -- node scripts/testing/run-affected-tests.mjs --report coverage/affected-plan/plan.json --summary
+        if: needs.plan-and-audit.outputs.affected_shard_count == '1'
+        run: node scripts/testing/run-resource-safe.mjs -- node scripts/testing/run-affected-tests.mjs --use-plan coverage/affected-plan/plan.json --summary
+      - name: Run sharded full-suite tests for global-input change
+        if: needs.plan-and-audit.outputs.affected_shard_count != '1'
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ needs.plan-and-audit.outputs.affected_shard_count }}
+        run: |
+          set -euo pipefail
+          cfg="coverage/affected-plan/vitest.affected-shard.config.mjs"
+          trap 'rm -f "$cfg"' EXIT
+          has_cov="$(node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const plan = JSON.parse(fs.readFileSync("coverage/affected-plan/plan.json", "utf8"));
+            const shard = Number(process.env.SHARD_INDEX);
+            const total = Number(process.env.SHARD_COUNT);
+            const weighted = plan.testFiles.map(file => ({file, bytes: fs.statSync(file).size}))
+              .sort((a, b) => b.bytes - a.bytes || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+            const buckets = Array.from({length: total}, () => ({weight: 0, files: []}));
+            for (const item of weighted) {
+              buckets.sort((a, b) => a.weight - b.weight);
+              buckets[0].files.push(item.file);
+              buckets[0].weight += item.bytes;
+            }
+            const files = buckets[shard - 1].files.sort();
+            const cov = Array.isArray(plan.coverageFiles) ? plan.coverageFiles : [];
+            const baseUrl = path.resolve("tests/config/vitest.coverage.config.ts");
+            if (cov.length > 0) {
+              const source = `import base from ${JSON.stringify(baseUrl)};\nexport default {...base,test:{...base.test,testTimeout:30_000,include:${JSON.stringify(files)},coverage:{...base.test.coverage,enabled:true,all:true,reportOnFailure:true,include:${JSON.stringify(cov)},reportsDirectory:${JSON.stringify("coverage/affected-shard-" + shard)},reporter:["json"],thresholds:{statements:0,branches:0,functions:0,lines:0}}}};\n`;
+              fs.writeFileSync("coverage/affected-plan/vitest.affected-shard.config.mjs", source);
+              process.stdout.write("true");
+            } else {
+              fs.writeFileSync("coverage/affected-plan/shard-files.txt", files.join("\n") + "\n");
+              process.stdout.write("false");
+            }
+          ')"
+          if [ "$has_cov" = "true" ]; then
+            node scripts/testing/run-resource-safe.mjs -- pnpm exec vitest run --reporter=dot --config "$cfg"
+          else
+            mapfile -t SHARD_FILES < coverage/affected-plan/shard-files.txt
+            rm -f coverage/affected-plan/shard-files.txt
+            test "${#SHARD_FILES[@]}" -gt 0
+            node scripts/testing/run-resource-safe.mjs -- pnpm exec vitest run --reporter=dot "${SHARD_FILES[@]}"
+          fi
+      - name: Upload sharded affected coverage map
+        if: needs.plan-and-audit.outputs.affected_shard_count != '1' && needs.plan-and-audit.outputs.affected_has_coverage == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: affected-coverage-shard-${{ matrix.shard }}
+          path: coverage/affected-shard-${{ matrix.shard }}/coverage-final.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       - name: Preserve affected test plan and coverage evidence
-        if: always()
+        if: always() && needs.plan-and-audit.outputs.affected_shard_count == '1'
         uses: actions/upload-artifact@v4
         with:
           name: affected-test-evidence
@@ -147,10 +279,35 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  affected-coverage-gate:
+    if: needs.plan-and-audit.outputs.affected_shard_count != '1' && needs.plan-and-audit.outputs.affected_has_coverage == 'true'
+    needs: [plan-and-audit, affected-tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          name: affected-plan
+          path: coverage/affected-plan/
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: affected-coverage-shard-*
+          path: coverage/shards/
+      - name: Merge sharded affected coverage and enforce 100% thresholds
+        env:
+          SHARD_COUNT: ${{ needs.plan-and-audit.outputs.affected_shard_count }}
+        run: node scripts/testing/merge-coverage-shards.mjs --shards-dir coverage/shards --expected-shards "$SHARD_COUNT" --out coverage/merged --enforce-100 --expected-files-from coverage/affected-plan/plan.json
+
   typecheck:
     needs: plan-and-audit
     if: needs.plan-and-audit.outputs.extension_changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout tested commit
@@ -171,19 +328,26 @@ jobs:
           pnpm rebuild esbuild
           pnpm exec wxt prepare
       - name: Restore verified typecheck cache
-        uses: actions/cache@v4
+        id: typecheck-cache
+        uses: actions/cache/restore@v4
         with:
           path: .wxt/cache/extension.tsbuildinfo
-          key: fluentread-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-${{ github.sha }}
+          key: fluentread-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json') }}-${{ github.sha }}
           restore-keys: |
-            fluentread-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-
+            fluentread-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json') }}-
       - name: Check extension and shared Vue types
         run: node scripts/testing/run-ci-typecheck.mjs
+      - name: Save verified typecheck cache on mainline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.typecheck-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .wxt/cache/extension.tsbuildinfo
+          key: ${{ steps.typecheck-cache.outputs.cache-primary-key }}
 
   build-and-verify:
     needs: plan-and-audit
-    if: needs.plan-and-audit.outputs.extension_changed == 'true'
-    runs-on: ubuntu-latest
+    if: needs.plan-and-audit.outputs.build_changed == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Checkout tested commit
@@ -203,13 +367,24 @@ jobs:
         run: |
           pnpm rebuild esbuild
           pnpm exec wxt prepare
+      - name: Restore verified ZIP Zopfli cache
+        id: zip-wasm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .wxt/zip-wasm-deflate
+          key: fluentread-zip-wasm-deflate-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/wasm/compact-extension-zip.ts', 'scripts/wasm/zip-deflate-worker.cjs') }}-${{ github.sha }}
+          restore-keys: |
+            fluentread-zip-wasm-deflate-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/wasm/compact-extension-zip.ts', 'scripts/wasm/zip-deflate-worker.cjs') }}-
+            fluentread-zip-wasm-deflate-${{ runner.os }}-
       - name: Restore verified userscript gzip cache
-        uses: actions/cache@v4
+        id: userscript-cache
+        uses: actions/cache/restore@v4
         with:
           path: .wxt/cache/userscript-gzip
-          key: fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-${{ github.sha }}
+          key: fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'userscript/zopfliBuildWorker.cjs', 'userscript/buildGzip.ts', 'userscript/buildCompressionCache.ts') }}-${{ github.sha }}
           restore-keys: |
-            fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-
+            fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'userscript/zopfliBuildWorker.cjs', 'userscript/buildGzip.ts', 'userscript/buildCompressionCache.ts') }}-
+            fluentread-userscript-${{ runner.os }}-
       - name: Build Chrome, Firefox and Thunderbird archives and verify generated manifests
         run: |
           pnpm zip
@@ -222,22 +397,31 @@ jobs:
         run: |
           pnpm build:userscript
           node scripts/verify-userscript-build.mjs
-      - name: Preserve verified extension archives
-        if: success()
+      - name: Save verified ZIP Zopfli cache on mainline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.zip-wasm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .wxt/zip-wasm-deflate
+          key: ${{ steps.zip-wasm-cache.outputs.cache-primary-key }}
+      - name: Save verified userscript gzip cache on mainline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.userscript-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .wxt/cache/userscript-gzip
+          key: ${{ steps.userscript-cache.outputs.cache-primary-key }}
+      - name: Preserve store preflight diagnostics on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: verified-extension-archives
-          path: |
-            .output/*.zip
-            .output/*.xpi
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
+          name: store-preflight-diagnostics
+          path: reports/release/preflight
+          if-no-files-found: ignore
+          retention-days: 3
 
   zotero:
     needs: plan-and-audit
-    if: needs.plan-and-audit.outputs.zotero_changed == 'true' || needs.plan-and-audit.outputs.extension_changed == 'true'
-    runs-on: ubuntu-latest
+    if: needs.plan-and-audit.outputs.zotero_changed == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: Checkout tested commit
@@ -257,16 +441,30 @@ jobs:
         run: |
           pnpm rebuild esbuild
           pnpm exec wxt prepare
+      - name: Restore Zotero typecheck cache
+        id: zotero-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .wxt/cache/zotero.tsbuildinfo
+          key: fluentread-zotero-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/zotero/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            fluentread-zotero-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/zotero/tsconfig.json') }}-
       - name: Test, build and verify the Zotero integration
         run: |
           pnpm test:zotero
           pnpm build:zotero
           pnpm verify:zotero
+      - name: Save Zotero typecheck cache on mainline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.zotero-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .wxt/cache/zotero.tsbuildinfo
+          key: ${{ steps.zotero-cache.outputs.cache-primary-key }}
 
   obsidian:
     needs: plan-and-audit
     if: needs.plan-and-audit.outputs.obsidian_changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout tested commit
@@ -286,8 +484,22 @@ jobs:
         run: |
           pnpm rebuild esbuild
           pnpm exec wxt prepare
+      - name: Restore Obsidian typecheck cache
+        id: obsidian-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .wxt/cache/obsidian.tsbuildinfo
+          key: fluentread-obsidian-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/obsidian/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            fluentread-obsidian-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/obsidian/tsconfig.json') }}-
       - name: Typecheck and build the Obsidian integration
         run: |
           pnpm build:obsidian
           test -s integrations/obsidian/dist/main.js
           test -s integrations/obsidian/dist/manifest.json
+      - name: Save Obsidian typecheck cache on mainline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.obsidian-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .wxt/cache/obsidian.tsbuildinfo
+          key: ${{ steps.obsidian-cache.outputs.cache-primary-key }}

@@ -330,7 +330,13 @@ export function analyzeRegistries(projectRoot, options = {}) {
 
     const coverageStale = [];
     for (const entry of seenCoverage) {
-        const existsOnDisk = existsSync(path.join(root, entry)) && statSync(path.join(root, entry)).isFile();
+        const fullPath = path.join(root, entry);
+        let existsOnDisk = false;
+        try {
+            existsOnDisk = statSync(fullPath).isFile();
+        } catch {
+            existsOnDisk = false;
+        }
         if (!existsOnDisk) {
             coverageStale.push(entry);
             continue;

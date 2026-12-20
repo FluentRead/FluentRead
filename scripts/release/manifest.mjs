@@ -2,7 +2,7 @@
 /** 汇总已验证的各端安装包；校验版本、目标完整性与字节摘要，不构建或发布。 */
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {appendFile, lstat, readFile, readdir, writeFile} from 'node:fs/promises';
+import {appendFile, lstat, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {checkEcosystemMatrix} from './check-ecosystem-matrix.mjs';
@@ -10,8 +10,9 @@ import {checkEcosystemMatrix} from './check-ecosystem-matrix.mjs';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const EXPECTED_TARGETS = ['chrome', 'edge', 'firefox', 'thunderbird', 'zotero', 'obsidian', 'userscript', 'safari'];
 export const ZOTERO_UPDATES_RELATIVE_PATH = 'integrations/zotero/updates.json';
-const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
-const RELEASE_TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-(preview|alpha|beta|rc)\.([1-9]\d*))?$/u;
+export const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+export const RELEASE_TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-(preview|alpha|beta|rc)\.([1-9]\d*))?$/u;
+const VERSION = VERSION_PATTERN;
 const BASENAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const SHA256_HEX = /^[a-f0-9]{64}$/u;
@@ -77,19 +78,23 @@ export function validateZoteroUpdatesManifest(updatesDoc, {
         `Zotero updates.json entry ${item.version} missing applications.zotero strict_min_version/strict_max_version`);
     }
 
-    if (requireCurrentVersion || (expectedVersion !== undefined && updates.length > 0)) {
+    if (requireCurrentVersion || expectedVersion !== undefined) {
         assert(typeof expectedVersion === 'string' && VERSION.test(expectedVersion),
             'Zotero updates validation requires numeric semver expectedVersion');
         const current = updates.find(item => item.version === expectedVersion);
-        assert(current,
-            `Zotero updates.json missing entry for current manifest version ${expectedVersion}`);
-        if (minVersion !== undefined) {
-            assert(current.applications.zotero.strict_min_version === minVersion,
-                `Zotero updates.json strict_min_version drift for ${expectedVersion}: expected ${minVersion}, actual ${current.applications.zotero.strict_min_version}`);
+        if (requireCurrentVersion) {
+            assert(current,
+                `Zotero updates.json missing entry for current manifest version ${expectedVersion}`);
         }
-        if (maxVersion !== undefined) {
-            assert(current.applications.zotero.strict_max_version === maxVersion,
-                `Zotero updates.json strict_max_version drift for ${expectedVersion}: expected ${maxVersion}, actual ${current.applications.zotero.strict_max_version}`);
+        if (current) {
+            if (minVersion !== undefined) {
+                assert(current.applications.zotero.strict_min_version === minVersion,
+                    `Zotero updates.json strict_min_version drift for ${expectedVersion}: expected ${minVersion}, actual ${current.applications.zotero.strict_min_version}`);
+            }
+            if (maxVersion !== undefined) {
+                assert(current.applications.zotero.strict_max_version === maxVersion,
+                    `Zotero updates.json strict_max_version drift for ${expectedVersion}: expected ${maxVersion}, actual ${current.applications.zotero.strict_max_version}`);
+            }
         }
     }
     return updatesDoc;
@@ -306,24 +311,29 @@ export async function finalizeRelease({root = ROOT, directory = path.join(root, 
     ].join('\n');
     await writeFile(path.join(assetsDir, 'release-notes.md'), notes);
 
-    const zoteroManifest = await json(path.join(root, 'integrations/zotero/manifest.json'));
-    const zoteroApp = zoteroManifest.applications?.zotero;
-    const zoteroAsset = assets.find(asset => asset.target === 'zotero');
-    if (zoteroApp?.id && zoteroApp?.strict_min_version && zoteroApp?.strict_max_version && zoteroAsset?.name.endsWith('.xpi')) {
-        const existingUpdatesPath = path.join(root, ZOTERO_UPDATES_RELATIVE_PATH);
-        const existing = existsSync(existingUpdatesPath) ? await json(existingUpdatesPath) : undefined;
-        const zoteroUpdates = buildZoteroUpdatesManifest({
-            existing,
-            addonId: zoteroApp.id,
-            version: zoteroAsset.version,
-            minVersion: zoteroApp.strict_min_version,
-            maxVersion: zoteroApp.strict_max_version,
-            repository,
-            tag,
-            fileName: zoteroAsset.name,
-            sha256: zoteroAsset.sha256,
-        });
-        await writeFile(path.join(directory, 'zotero-updates.json'), `${JSON.stringify(zoteroUpdates, null, 2)}\n`);
+    const zoteroUpdatesOutPath = path.join(directory, 'zotero-updates.json');
+    if (versions.prerelease) {
+        await rm(zoteroUpdatesOutPath, {force: true});
+    } else {
+        const zoteroManifest = await json(path.join(root, 'integrations/zotero/manifest.json'));
+        const zoteroApp = zoteroManifest.applications?.zotero;
+        const zoteroAsset = assets.find(asset => asset.target === 'zotero');
+        if (zoteroApp?.id && zoteroApp?.strict_min_version && zoteroApp?.strict_max_version && zoteroAsset?.name.endsWith('.xpi')) {
+            const existingUpdatesPath = path.join(root, ZOTERO_UPDATES_RELATIVE_PATH);
+            const existing = existsSync(existingUpdatesPath) ? await json(existingUpdatesPath) : undefined;
+            const zoteroUpdates = buildZoteroUpdatesManifest({
+                existing,
+                addonId: zoteroApp.id,
+                version: zoteroAsset.version,
+                minVersion: zoteroApp.strict_min_version,
+                maxVersion: zoteroApp.strict_max_version,
+                repository,
+                tag,
+                fileName: zoteroAsset.name,
+                sha256: zoteroAsset.sha256,
+            });
+            await writeFile(zoteroUpdatesOutPath, `${JSON.stringify(zoteroUpdates, null, 2)}\n`);
+        }
     }
     return manifest;
 }

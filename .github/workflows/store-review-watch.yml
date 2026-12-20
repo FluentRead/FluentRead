@@ -34,14 +34,14 @@ jobs:
     timeout-minutes: 10
     environment: store-release
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - name: Restore previous review watch state
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: reports/release/store-review-state.json
           key: store-review-state-${{ github.ref_name }}-${{ github.run_id }}
@@ -92,7 +92,7 @@ jobs:
           node "${args[@]}"
           cat reports/release/store-review-summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload store review watch report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: store-review-watch-report
           path: |

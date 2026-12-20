@@ -37,11 +37,11 @@ jobs:
       tag: ${{ steps.run.outputs.tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - name: Prepare release inputs and generate announcements
@@ -101,7 +101,7 @@ jobs:
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
       - name: Upload announcement drafts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-announcements
           path: reports/release/announcements/*.md
@@ -120,7 +120,7 @@ jobs:
       discussions: write
     steps:
       - name: Download announcement drafts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-announcements
           path: reports/release/announcements

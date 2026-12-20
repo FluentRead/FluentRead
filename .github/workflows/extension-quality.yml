@@ -37,14 +37,14 @@ jobs:
       obsidian_changed: ${{ steps.obsidian_scope.outputs.obsidian_changed }}
     steps:
       - name: Checkout tested commit and diff history
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -115,14 +115,14 @@ jobs:
     timeout-minutes: 55
     steps:
       - name: Checkout tested commit and diff history
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -138,7 +138,7 @@ jobs:
         run: node scripts/testing/run-resource-safe.mjs -- node scripts/testing/run-affected-tests.mjs --report coverage/affected-plan/plan.json --summary
       - name: Preserve affected test plan and coverage evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: affected-test-evidence
           path: |
@@ -154,13 +154,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout tested commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -171,7 +171,7 @@ jobs:
           pnpm rebuild esbuild
           pnpm exec wxt prepare
       - name: Restore verified typecheck cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .wxt/cache/extension.tsbuildinfo
           key: fluentread-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-${{ github.sha }}
@@ -187,13 +187,13 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Checkout tested commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -204,7 +204,7 @@ jobs:
           pnpm rebuild esbuild
           pnpm exec wxt prepare
       - name: Restore verified userscript gzip cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .wxt/cache/userscript-gzip
           key: fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-${{ github.sha }}
@@ -224,7 +224,7 @@ jobs:
           node scripts/verify-userscript-build.mjs
       - name: Preserve verified extension archives
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: verified-extension-archives
           path: |
@@ -241,13 +241,13 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout tested commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -270,13 +270,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout tested commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm

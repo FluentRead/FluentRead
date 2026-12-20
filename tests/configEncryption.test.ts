@@ -374,6 +374,7 @@ describe('配置 AES-GCM 加密', () => {
 
         for (const sensitiveAad of [
             'FluentReadConfiguration\0local:credentials',
+            'FluentReadConfiguration\0local:fluentReadCloudSyncState',
             'FluentReadConfiguration\0session:credentials',
             'FluentReadConfiguration\0local:cloudSyncCustomPassphrase:webdav',
         ]) {

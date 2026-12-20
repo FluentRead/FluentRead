@@ -109,12 +109,53 @@ describe('脚本翻译 provider 适配器', () => {
         expect(String((error as Error).message)).not.toContain('secret-body');
     });
 
-    it('拒绝超过上限的响应，无论大小来自 Content-Length 还是实际正文', async () => {
+    it('拒绝超过上限的响应，无论大小来自 Content-Length 还是实际正文（含 chunked 流截断、取消与无 body 回退）', async () => {
         setRuntimeFetch(fetchMock);
         fetchMock.mockResolvedValueOnce(new Response('x', {headers: {'Content-Length': String(CUSTOM_SCRIPT_MAX_RESPONSE_CHARS + 1)}}));
         await expect(customScript(request())).rejects.toThrow('脚本翻译服务响应过大');
         fetchMock.mockResolvedValueOnce(new Response('x'.repeat(CUSTOM_SCRIPT_MAX_RESPONSE_CHARS + 1)));
         await expect(customScript(request())).rejects.toThrow('脚本翻译服务响应过大');
+
+        // 无 Content-Length 的 chunked 流超过 4x 字符字节上限时提前取消底层流
+        let cancelled = false;
+        let pulled = 0;
+        const encoder = new TextEncoder();
+        const oversizedStream = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                pulled += 1;
+                controller.enqueue(encoder.encode('x'.repeat(120_000)));
+            },
+            cancel() {
+                cancelled = true;
+            },
+        });
+        fetchMock.mockResolvedValueOnce(new Response(oversizedStream, {status: 200}));
+        await expect(customScript(request())).rejects.toThrow('脚本翻译服务响应过大');
+        expect(cancelled).toBe(true);
+        expect(pulled).toBeLessThan(6);
+
+        // 流式读取期间触发取消时保留 AbortError，不误报响应过大
+        const controller = new AbortController();
+        const abortingStream = new ReadableStream<Uint8Array>({
+            start() {
+                setTimeout(() => controller.abort(), 5);
+            },
+            pull() {
+                return new Promise(() => undefined);
+            },
+        });
+        fetchMock.mockResolvedValueOnce(new Response(abortingStream, {status: 200}));
+        await expect(customScript(request({abortSignal: controller.signal}))).rejects.toMatchObject({name: 'AbortError'});
+
+        // 无 body 的最小 Response 对象回退至 response.text()
+        fetchMock.mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            headers: new Headers({'Content-Type': 'application/json'}),
+            body: null,
+            text: async () => JSON.stringify({translations: ['你好']}),
+        } as unknown as Response);
+        await expect(customScript(request())).resolves.toBe('你好');
     });
 
     it('传输失败保留原始错误；非 Error 抛出被归一为稳定文案', async () => {

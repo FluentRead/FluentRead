@@ -619,4 +619,124 @@ describe('fluentReadCloudBridge & background handler', () => {
         });
         await expect(emptyResponseBridge.getStatus()).rejects.toMatchObject({code: 'SERVER_ERROR'});
     });
+
+    it('enforces request timeout, cancels oversized bodies non-blockingly, and guards session changes during refresh', async () => {
+        vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+        try {
+            let capturedSignal: AbortSignal | undefined;
+            const hangingClient = createFluentReadCloudClient({
+                fetch: (_url, init) => new Promise<Response>((_resolve, reject) => {
+                    capturedSignal = init?.signal ?? undefined;
+                    capturedSignal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), {once: true});
+                }),
+                getBaseUrl: () => 'http://127.0.0.1:8787',
+                getTokens: () => null,
+                onTokensRefreshed: () => undefined,
+                onAuthInvalidated: () => undefined,
+                timeoutMs: 25,
+            });
+            const healthPromise = hangingClient.requestOtp('timeout@example.com');
+            const assertion = expect(healthPromise).rejects.toMatchObject({
+                code: 'NETWORK_ERROR',
+                message: expect.stringContaining('超时'),
+            });
+            await vi.advanceTimersByTimeAsync(25);
+            await assertion;
+            expect(capturedSignal?.aborted).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+
+        // Content-Length 超限应在抛错前取消未读响应体；chunked 超限不等待挂起的 reader.cancel()
+        let contentLengthCancelled = false;
+        let chunkedCancelCalled = false;
+        const fetchMock = vi.fn<typeof fetch>();
+        let tokens: CloudAuthTokens | null = {
+            accessToken: 'acc-1',
+            accessExpiresAt: 10_000_000,
+            refreshToken: 'ref-1',
+            refreshExpiresAt: 20_000_000,
+            sessionId: 'sess-1',
+        };
+        const onTokensRefreshed = vi.fn((next: CloudAuthTokens) => { tokens = next; });
+        const onAuthInvalidated = vi.fn(() => { tokens = null; });
+        const client = createFluentReadCloudClient({
+            fetch: fetchMock,
+            getBaseUrl: () => 'http://127.0.0.1:8787',
+            getTokens: () => tokens,
+            onTokensRefreshed,
+            onAuthInvalidated,
+            now: () => 1_000_000,
+        });
+
+        const declaredStream = new ReadableStream<Uint8Array>({
+            cancel() { contentLengthCancelled = true; },
+        });
+        fetchMock.mockResolvedValueOnce(new Response(declaredStream, {
+            status: 200,
+            headers: {'Content-Length': String(FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES + 1)},
+        }));
+        await expect(client.getQuota()).rejects.toMatchObject({code: 'PAYLOAD_TOO_LARGE'});
+        expect(contentLengthCancelled).toBe(true);
+
+        const hangingCancelStream = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                controller.enqueue(new Uint8Array(FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES + 1));
+            },
+            cancel() {
+                chunkedCancelCalled = true;
+                return new Promise(() => undefined);
+            },
+        });
+        fetchMock.mockResolvedValueOnce(new Response(hangingCancelStream, {status: 200}));
+        await expect(client.getQuota()).rejects.toMatchObject({code: 'PAYLOAD_TOO_LARGE'});
+        expect(chunkedCancelCalled).toBe(true);
+
+        // 刷新返回 401 时若会话已被切换，不得调用 onAuthInvalidated 误清当前新会话
+        fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'UNAUTHORIZED', message: 'expired'}}, 401));
+        fetchMock.mockImplementationOnce(async () => {
+            tokens = {...tokens!, sessionId: 'sess-2', accessToken: 'acc-2'};
+            return jsonResponse({error: {code: 'UNAUTHORIZED', message: 'old revoked'}}, 401);
+        });
+        await expect(client.getQuota()).rejects.toMatchObject({code: 'UNAUTHORIZED'});
+        expect(onAuthInvalidated).not.toHaveBeenCalled();
+
+        // 刷新成功返回时若会话已退出或切换，不得调用 onTokensRefreshed 回写旧会话
+        fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'UNAUTHORIZED', message: 'expired'}}, 401));
+        fetchMock.mockImplementationOnce(async () => {
+            tokens = null;
+            return jsonResponse({
+                access_token: 'acc-stale',
+                access_expires_in: 900,
+                refresh_token: 'ref-stale',
+                refresh_expires_in: 86_400,
+                session_id: 'sess-2',
+            });
+        });
+        await expect(client.getQuota()).rejects.toMatchObject({code: 'UNAUTHORIZED'});
+        expect(onTokensRefreshed).not.toHaveBeenCalled();
+
+        // 刷新成功后重试仍 401，但会话在重试途中已切换时不得误清当前新会话
+        tokens = {
+            accessToken: 'acc-old',
+            accessExpiresAt: 10_000_000,
+            refreshToken: 'ref-old',
+            refreshExpiresAt: 20_000_000,
+            sessionId: 'sess-3',
+        };
+        fetchMock.mockResolvedValueOnce(jsonResponse({error: {code: 'UNAUTHORIZED', message: 'expired'}}, 401));
+        fetchMock.mockResolvedValueOnce(jsonResponse({
+            access_token: 'acc-refreshed',
+            access_expires_in: 900,
+            refresh_token: 'ref-refreshed',
+            refresh_expires_in: 86_400,
+            session_id: 'sess-3',
+        }));
+        fetchMock.mockImplementationOnce(async () => {
+            tokens = {...tokens!, sessionId: 'sess-4', accessToken: 'acc-new'};
+            return jsonResponse({error: {code: 'UNAUTHORIZED', message: 'stale retry 401'}}, 401);
+        });
+        await expect(client.getQuota()).rejects.toMatchObject({code: 'UNAUTHORIZED'});
+        expect(onAuthInvalidated).not.toHaveBeenCalled();
+    });
 });

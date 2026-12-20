@@ -192,8 +192,8 @@ importers:
   .:
     dependencies:
       '@ctrl/tinycolor':
-        specifier: 3.6.1
-        version: 3.6.1
+        specifier: 4.3.2
+        version: 4.3.2
       '@deeplx/core':
         specifier: 0.3.1
         version: 0.3.1
@@ -550,6 +550,10 @@ packages:
   '@ctrl/tinycolor@3.6.1':
     resolution: {integrity: sha512-SITSV6aIXsuVNV3f3O0f2n/cgyEDWoSqtZMYiAmcsYHydcKrOz3gUxB/iXd/Qf08+IZX4KpgNbvUdMBmWz+kcA==}
     engines: {node: '>=10'}
+
+  '@ctrl/tinycolor@4.3.2':
+    resolution: {integrity: sha512-2UDbkHfMvSXVPLkj7VEwS9NMtu/miOOwkHGn7loA8zxUROlwpJF1UYqXfaIHIaHD4o5a80ouir6QyXbimLk9fg==}
+    engines: {node: '>=14'}
 
   '@deeplx/core@0.3.1':
     resolution: {integrity: sha512-L//c4VrCEF7TKCcW+KIVvzeqK86hMpOcEOndoRAzZkNApq4XAc7UoA22vhgzIRyPaYDPr/1d62MDm1F/5PkVzA==}
@@ -5167,6 +5171,8 @@ snapshots:
       w3c-keyname: 2.2.8
 
   '@ctrl/tinycolor@3.6.1': {}
+
+  '@ctrl/tinycolor@4.3.2': {}
 
   '@deeplx/core@0.3.1':
     dependencies:

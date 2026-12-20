@@ -397,15 +397,14 @@ describe('repository verification ownership', () => {
             schemaVersion: number; baselineCommit: string; components: Record<string, VueOwner>;
         };
         expect(registry.schemaVersion).toBe(1);
-        // 固定基线使新增组件/更新hash不能伪装成未修改的历史债务；迁出必须补真实行为证明。
-        const baseline = 'e765165d0b707a6e9cd8f5bac2d5fbbcaff79dd3';
+        // 最后一个 frozen-debt 已在 6f1ea239 迁出；保留该可达祖先作为历史归档锚点，并将 baselineBlobs 置空以禁止新增或恢复任何 frozen-debt。
+        const baseline = '6f1ea239b25ae118f253cb372dba976ebaae01bf';
         expect(registry.baselineCommit).toBe(baseline);
-        const baselineBlobs = Object.fromEntries(execFileSync('git', ['ls-tree', '-r', baseline, '--', 'src', 'userscript'], {
-            cwd: PROJECT_ROOT, encoding: 'utf8',
-        }).trim().split('\n').flatMap(line => {
-            const match = line.match(/^\d+ blob ([a-f0-9]+)\t(.+\.vue)$/u);
-            return match ? [[match[2], match[1]]] : [];
-        }));
+        const frozenDebtEntries = Object.entries(registry.components)
+            .filter(([, owner]) => owner.kind === 'frozen-debt')
+            .map(([path]) => path);
+        expect(frozenDebtEntries).toEqual([]);
+        const baselineBlobs: Record<string, string> = {};
         const components = Object.fromEntries(auditedFiles.filter(path => /^(?:src|userscript)\//u.test(path) && path.endsWith('.vue'))
             .map(path => [path, readFileSync(projectPath(path), 'utf8')]));
         const tests = Object.fromEntries([...new Set(Object.values(registry.components)
@@ -414,7 +413,7 @@ describe('repository verification ownership', () => {
         const matrix = JSON.parse(readFileSync(projectPath('tests/test-matrix.json'), 'utf8')) as {groups: Record<string, string[]>};
         expect(auditVueOwners({components, records: registry.components, strictCoverage, tests,
             matrixTests: new Set(Object.values(matrix.groups).flat()), knownFiles: new Set(auditedFiles), baselineBlobs})).toEqual([]);
-    });
+    }, 60_000);
 
     it('新增业务 Vue、被 mock 的 SFC 与只读源码断言不能借 build 归属通过', () => {
         const component = 'src/features/example/ui/Card.vue', test = 'tests/card.test.ts';

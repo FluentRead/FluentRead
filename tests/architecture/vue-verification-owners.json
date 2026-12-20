@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineCommit": "e765165d0b707a6e9cd8f5bac2d5fbbcaff79dd3",
+  "baselineCommit": "6f1ea239b25ae118f253cb372dba976ebaae01bf",
   "policy": "严格覆盖优先；非严格Vue需真实组件消费者。无状态展示逐项审查；存量缺口按固定历史源码冻结，既非行为owner也非覆盖证明。",
   "components": {
     "src/app/document-translation/DocumentApp.vue": {

@@ -9,7 +9,7 @@
  * 4. 在调用本地 ./node_modules/.bin/wxt submit 之前校验全部所需凭据，秘钥仅通过子进程环境变量传递且绝不打印；
  * 5. 默认在 finally 中清理 reports/release/store-submit-<tag>-<pid>-* 临时目录。
  */
-import {createHash} from 'node:crypto';
+import {createHash, createHmac, createSign, randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {lstat, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
@@ -19,12 +19,16 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseReleaseTag} from './manifest.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-export const SUPPORTED_STORE_TARGETS = Object.freeze(['chrome', 'edge', 'firefox']);
+export const SUPPORTED_STORE_TARGETS = Object.freeze(['chrome', 'edge', 'firefox', 'thunderbird']);
 export const DEFAULT_REPOSITORY = 'FluentRead/FluentRead';
+export const DEFAULT_FIREFOX_AMO_API_BASE = 'https://addons.mozilla.org/api/v5';
+export const DEFAULT_THUNDERBIRD_ATN_API_BASE = 'https://addons.thunderbird.net/api/v5';
+export const DEFAULT_EDGE_ADDONS_API_BASE = 'https://api.addons.microsoftedge.microsoft.com/v1';
+export const DEFAULT_CHROME_WEBSTORE_API_BASE = 'https://chromewebstore.googleapis.com/v2';
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const SHA256_LINE_PATTERN = /^([a-f0-9]{64}) {2}([A-Za-z0-9][A-Za-z0-9._-]*)$/u;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-const STORE_ENV_PREFIXES = ['CHROME_', 'EDGE_', 'FIREFOX_', 'OPERA_'];
+const STORE_ENV_PREFIXES = ['CHROME_', 'EDGE_', 'FIREFOX_', 'THUNDERBIRD_', 'OPERA_'];
 
 export const SECRET_ENV_KEYS = Object.freeze([
     'CHROME_SERVICE_ACCOUNT_PRIVATE_KEY',
@@ -33,6 +37,7 @@ export const SECRET_ENV_KEYS = Object.freeze([
     'CHROME_REFRESH_TOKEN',
     'EDGE_API_KEY',
     'FIREFOX_JWT_SECRET',
+    'THUNDERBIRD_JWT_SECRET',
     'OPERA_SESSION_ID',
     'GH_TOKEN',
     'GITHUB_TOKEN',
@@ -57,6 +62,10 @@ const TARGET_CREDENTIAL_SIGNALS = Object.freeze({
     firefox: [
         'FIREFOX_JWT_ISSUER',
         'FIREFOX_JWT_SECRET',
+    ],
+    thunderbird: [
+        'THUNDERBIRD_JWT_ISSUER',
+        'THUNDERBIRD_JWT_SECRET',
     ],
 });
 
@@ -247,13 +256,20 @@ export async function loadStoreEnv({
         loadedEnvFile = resolved;
     } else {
         for (const candidate of getDefaultEnvSearchPaths({root, homeDir})) {
-            if (existsSync(candidate)) {
-                const info = await lstat(candidate);
-                assert(info.isFile(), `Env file must be a regular file: ${candidate}`);
-                fileValues = parseEnvContent(await readFile(candidate, 'utf8'));
-                loadedEnvFile = candidate;
-                break;
+            let info;
+            try {
+                if (!existsSync(candidate)) continue;
+                info = await lstat(candidate);
+            } catch (error) {
+                if (error && (error.code === 'EPERM' || error.code === 'EACCES' || error.code === 'ENOENT')) {
+                    continue;
+                }
+                throw error;
             }
+            assert(info.isFile(), `Env file must be a regular file: ${candidate}`);
+            fileValues = parseEnvContent(await readFile(candidate, 'utf8'));
+            loadedEnvFile = candidate;
+            break;
         }
     }
 
@@ -368,7 +384,7 @@ export function parseStoreSubmitArgs(argv) {
             opts.tag = value;
         } else if (arg === '--targets') {
             const parsedTargets = value.split(',').map(item => item.trim().toLowerCase()).filter(Boolean);
-            assert(parsedTargets.length > 0, '--targets must list at least one target (chrome, edge, firefox)');
+            assert(parsedTargets.length > 0, `--targets must list at least one target (${SUPPORTED_STORE_TARGETS.join(', ')})`);
             for (const target of parsedTargets) {
                 assert(SUPPORTED_STORE_TARGETS.includes(target),
                     `Unsupported store target "${target}". Expected subset of: ${SUPPORTED_STORE_TARGETS.join(', ')}`);
@@ -425,19 +441,24 @@ export async function loadEcosystemStoreDefaults({root = ROOT} = {}) {
     const matrix = JSON.parse(await readFile(matrixPath, 'utf8'));
     const chromeIdentity = matrix?.targets?.chrome?.identity;
     const firefoxIdentity = matrix?.targets?.firefox?.identity;
+    const thunderbirdIdentity = matrix?.targets?.thunderbird?.identity;
     const firefoxAndroidDeclared = Boolean(matrix?.targets?.firefox?.androidManifestDeclared);
     const firefoxMinGecko = matrix?.targets?.firefox?.minHost?.gecko ?? '140.0';
+    const thunderbirdMinGecko = matrix?.targets?.thunderbird?.minHost?.gecko ?? '140.0';
     const nvmrc = matrix?.toolchain?.nvmrc ?? '22.23.4';
     const pnpmEngine = matrix?.toolchain?.pnpmEngine ?? '>=12.18.0';
 
     assert(nonEmptyString(chromeIdentity), 'ecosystem-compatibility.json is missing targets.chrome.identity');
     assert(nonEmptyString(firefoxIdentity), 'ecosystem-compatibility.json is missing targets.firefox.identity');
+    assert(nonEmptyString(thunderbirdIdentity), 'ecosystem-compatibility.json is missing targets.thunderbird.identity');
 
     return {
         chromeExtensionId: chromeIdentity,
         firefoxExtensionId: firefoxIdentity,
+        thunderbirdExtensionId: thunderbirdIdentity,
         firefoxAndroidDeclared,
         firefoxMinGecko,
+        thunderbirdMinGecko,
         nvmrc,
         pnpmEngine,
     };
@@ -625,6 +646,45 @@ export function validateStoreCredentials({targets, env = {}, defaults, statusMod
                     compatibility,
                 };
             }
+        } else if (target === 'thunderbird') {
+            const extensionId = nonEmptyString(env.THUNDERBIRD_EXTENSION_ID)
+                ? env.THUNDERBIRD_EXTENSION_ID.trim()
+                : defaults.thunderbirdExtensionId;
+            const jwtIssuer = nonEmptyString(env.THUNDERBIRD_JWT_ISSUER) ? env.THUNDERBIRD_JWT_ISSUER.trim() : '';
+            const jwtSecret = nonEmptyString(env.THUNDERBIRD_JWT_SECRET) ? env.THUNDERBIRD_JWT_SECRET.trim() : '';
+            const channel = nonEmptyString(env.THUNDERBIRD_CHANNEL) ? env.THUNDERBIRD_CHANNEL.trim() : 'listed';
+            const apiBaseUrl = nonEmptyString(env.THUNDERBIRD_API_BASE_URL)
+                ? env.THUNDERBIRD_API_BASE_URL.trim().replace(/\/+$/u, '')
+                : DEFAULT_THUNDERBIRD_ATN_API_BASE;
+
+            const missing = [];
+            if (!nonEmptyString(extensionId)) missing.push('THUNDERBIRD_EXTENSION_ID');
+            if (!jwtIssuer) missing.push('THUNDERBIRD_JWT_ISSUER');
+            if (!jwtSecret) missing.push('THUNDERBIRD_JWT_SECRET');
+            if (missing.length > 0) {
+                errors.push(`thunderbird: missing required credentials: ${missing.join(', ')}`);
+            }
+            if (channel !== 'listed' && channel !== 'unlisted') {
+                errors.push(`thunderbird: invalid THUNDERBIRD_CHANNEL "${channel}" (expected "listed" or "unlisted")`);
+            }
+            try {
+                const parsedUrl = new URL(apiBaseUrl);
+                if (parsedUrl.protocol !== 'https:') {
+                    errors.push(`thunderbird: THUNDERBIRD_API_BASE_URL must use https:// (got ${parsedUrl.protocol})`);
+                }
+            } catch {
+                errors.push(`thunderbird: invalid THUNDERBIRD_API_BASE_URL "${apiBaseUrl}"`);
+            }
+
+            if (missing.length === 0 && !errors.some(msg => msg.startsWith('thunderbird:'))) {
+                resolved.thunderbird = {
+                    extensionId,
+                    jwtIssuer,
+                    jwtSecret,
+                    channel,
+                    apiBaseUrl,
+                };
+            }
         }
     }
 
@@ -643,6 +703,9 @@ export function getRequiredReleaseFiles(productVersion, targets) {
     if (targets.includes('firefox')) {
         files.push(`fluent-read-${productVersion}-firefox.zip`);
         files.push(`fluent-read-${productVersion}-sources.zip`);
+    }
+    if (targets.includes('thunderbird')) {
+        files.push(`fluent-read-${productVersion}-thunderbird.xpi`);
     }
     return files;
 }
@@ -731,6 +794,9 @@ export async function verifyDownloadedReleaseAssets({
         zipChecks.push({target: 'firefox', fileName: `fluent-read-${expectedProductVersion}-firefox.zip`});
         zipChecks.push({target: 'firefox', fileName: `fluent-read-${expectedProductVersion}-sources.zip`});
     }
+    if (targets.includes('thunderbird')) {
+        zipChecks.push({target: 'thunderbird', fileName: `fluent-read-${expectedProductVersion}-thunderbird.xpi`});
+    }
 
     for (const {target, fileName} of zipChecks) {
         const entry = assetMap.get(fileName);
@@ -751,6 +817,9 @@ export async function verifyDownloadedReleaseAssets({
     if (targets.includes('firefox')) {
         files.firefoxZip = path.join(downloadDir, `fluent-read-${expectedProductVersion}-firefox.zip`);
         files.firefoxSourcesZip = path.join(downloadDir, `fluent-read-${expectedProductVersion}-sources.zip`);
+    }
+    if (targets.includes('thunderbird')) {
+        files.thunderbirdXpi = path.join(downloadDir, `fluent-read-${expectedProductVersion}-thunderbird.xpi`);
     }
 
     return {
@@ -943,6 +1012,362 @@ export function buildWxtSubmitInvocation({
     return {command, args, env: childEnv};
 }
 
+function base64UrlEncode(input) {
+    return Buffer.from(input).toString('base64url');
+}
+
+/**
+ * Create an HS256 JWT token compatible with Mozilla AMO / Thunderbird ATN v5 API.
+ */
+export function createAmoJwtToken({
+    issuer,
+    secret,
+    nowSeconds = Math.floor(Date.now() / 1000),
+    ttlSeconds = 300,
+    jti = randomBytes(16).toString('hex'),
+}) {
+    assert(nonEmptyString(issuer), 'AMO/ATN JWT issuer is required');
+    assert(nonEmptyString(secret), 'AMO/ATN JWT secret is required');
+    assert(Number.isFinite(ttlSeconds) && ttlSeconds > 0 && ttlSeconds <= 300,
+        'AMO/ATN JWT ttlSeconds must be between 1 and 300');
+    const header = base64UrlEncode(JSON.stringify({alg: 'HS256', typ: 'JWT'}));
+    const payload = base64UrlEncode(JSON.stringify({
+        iss: issuer.trim(),
+        jti,
+        iat: nowSeconds,
+        exp: nowSeconds + Math.floor(ttlSeconds),
+    }));
+    const signingInput = `${header}.${payload}`;
+    const signature = createHmac('sha256', secret.trim()).update(signingInput).digest('base64url');
+    return `${signingInput}.${signature}`;
+}
+
+function createGoogleServiceAccountJwt({clientEmail, privateKey, scope, nowSeconds = Math.floor(Date.now() / 1000)}) {
+    const header = base64UrlEncode(JSON.stringify({alg: 'RS256', typ: 'JWT'}));
+    const payload = base64UrlEncode(JSON.stringify({
+        iss: clientEmail,
+        scope,
+        aud: 'https://oauth2.googleapis.com/token',
+        iat: nowSeconds,
+        exp: nowSeconds + 3600,
+    }));
+    const signingInput = `${header}.${payload}`;
+    const signer = createSign('RSA-SHA256');
+    signer.update(signingInput);
+    signer.end();
+    const signature = signer.sign(privateKey).toString('base64url');
+    return `${signingInput}.${signature}`;
+}
+
+export function normalizeStoreReviewState(rawStatus) {
+    const normalized = String(rawStatus ?? '').trim().toLowerCase();
+    if (!normalized) return 'unknown';
+    if (['published', 'public', 'approved', 'succeeded', 'complete', 'completed', 'active'].includes(normalized)) {
+        return 'published';
+    }
+    if (['rejected', 'disabled', 'failed', 'taken_down', 'takedown'].includes(normalized)) {
+        return 'rejected';
+    }
+    if (['action_required', 'needs_attention', 'cancelled', 'canceled', 'suspended'].includes(normalized)) {
+        return 'action_required';
+    }
+    if (['pending', 'pending_review', 'in_review', 'inprogress', 'in_progress', 'awaiting_review', 'nominated', 'unreviewed', 'submitted'].includes(normalized)) {
+        return 'pending';
+    }
+    if (['draft', 'incomplete', 'staged', 'ready_to_publish'].includes(normalized)) {
+        return 'draft';
+    }
+    return 'unknown';
+}
+
+export async function submitThunderbirdAtn({
+    credentials,
+    xpiPath,
+    productVersion,
+    dryRun = false,
+    skipSubmitReview = false,
+    approvalNotes,
+    fetchImpl = globalThis.fetch,
+    maxPollAttempts = 20,
+    pollIntervalMs = 2000,
+    sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+} = {}) {
+    assert(credentials && nonEmptyString(credentials.extensionId) && nonEmptyString(credentials.jwtIssuer) && nonEmptyString(credentials.jwtSecret),
+        'Missing validated Thunderbird ATN credentials');
+    assert(nonEmptyString(xpiPath) && existsSync(xpiPath), `Thunderbird XPI file not found: ${xpiPath}`);
+    const info = await lstat(xpiPath);
+    assert(info.isFile() && info.size > 0, `Thunderbird XPI must be a non-empty regular file: ${xpiPath}`);
+
+    const apiBaseUrl = (credentials.apiBaseUrl || DEFAULT_THUNDERBIRD_ATN_API_BASE).replace(/\/+$/u, '');
+    const encodedAddonId = encodeURIComponent(credentials.extensionId);
+    const uploadEndpoint = `${apiBaseUrl}/addons/upload/`;
+    const versionEndpoint = `${apiBaseUrl}/addons/addon/${encodedAddonId}/versions/`;
+    const channel = credentials.channel || 'listed';
+    const token = createAmoJwtToken({issuer: credentials.jwtIssuer, secret: credentials.jwtSecret});
+
+    if (dryRun) {
+        return {
+            target: 'thunderbird',
+            dryRun: true,
+            skipSubmitReview: Boolean(skipSubmitReview),
+            extensionId: credentials.extensionId,
+            productVersion: productVersion ?? null,
+            channel,
+            xpiPath,
+            uploadEndpoint,
+            versionEndpoint,
+            submitted: false,
+        };
+    }
+
+    assert(typeof fetchImpl === 'function', 'fetch implementation is required for Thunderbird ATN upload');
+    const xpiBytes = await readFile(xpiPath);
+    const form = new FormData();
+    form.append('upload', new Blob([xpiBytes], {type: 'application/x-xpinstall'}), path.basename(xpiPath));
+    form.append('channel', channel);
+
+    const uploadResponse = await fetchImpl(uploadEndpoint, {
+        method: 'POST',
+        headers: {Authorization: `JWT ${token}`},
+        body: form,
+    });
+    if (!uploadResponse.ok) {
+        const detail = await uploadResponse.text().catch(() => '');
+        throw new Error(`Thunderbird ATN upload failed (${uploadResponse.status}): ${detail.slice(0, 300)}`);
+    }
+    const uploadData = await uploadResponse.json();
+    const uploadUuid = uploadData?.uuid;
+    assert(nonEmptyString(uploadUuid), 'Thunderbird ATN upload response did not include an upload uuid');
+
+    let validation = uploadData;
+    for (let attempt = 0; attempt < maxPollAttempts && !validation.processed; attempt += 1) {
+        if (pollIntervalMs > 0) await sleep(pollIntervalMs);
+        const pollToken = createAmoJwtToken({issuer: credentials.jwtIssuer, secret: credentials.jwtSecret});
+        const pollResponse = await fetchImpl(`${uploadEndpoint}${encodeURIComponent(uploadUuid)}/`, {
+            method: 'GET',
+            headers: {Authorization: `JWT ${pollToken}`},
+        });
+        if (!pollResponse.ok) {
+            const detail = await pollResponse.text().catch(() => '');
+            throw new Error(`Thunderbird ATN validation poll failed (${pollResponse.status}): ${detail.slice(0, 300)}`);
+        }
+        validation = await pollResponse.json();
+    }
+
+    assert(validation.processed === true, `Thunderbird ATN upload ${uploadUuid} did not finish processing in time`);
+    assert(validation.valid === true, `Thunderbird ATN validation failed for upload ${uploadUuid}`);
+
+    if (skipSubmitReview) {
+        return {
+            target: 'thunderbird',
+            dryRun: false,
+            skipSubmitReview: true,
+            extensionId: credentials.extensionId,
+            productVersion: productVersion ?? null,
+            channel,
+            uploadUuid,
+            submitted: false,
+        };
+    }
+
+    const versionToken = createAmoJwtToken({issuer: credentials.jwtIssuer, secret: credentials.jwtSecret});
+    const versionPayload = {
+        upload: uploadUuid,
+        compatibility: ['thunderbird'],
+        ...(nonEmptyString(approvalNotes) ? {approval_notes: approvalNotes.trim()} : {}),
+    };
+    const versionResponse = await fetchImpl(versionEndpoint, {
+        method: 'POST',
+        headers: {
+            Authorization: `JWT ${versionToken}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(versionPayload),
+    });
+    if (!versionResponse.ok) {
+        const detail = await versionResponse.text().catch(() => '');
+        throw new Error(`Thunderbird ATN version submission failed (${versionResponse.status}): ${detail.slice(0, 300)}`);
+    }
+    const createdVersion = await versionResponse.json();
+    return {
+        target: 'thunderbird',
+        dryRun: false,
+        skipSubmitReview: false,
+        extensionId: credentials.extensionId,
+        productVersion: productVersion ?? createdVersion?.version ?? null,
+        channel,
+        uploadUuid,
+        versionId: createdVersion?.id ?? null,
+        submitted: true,
+    };
+}
+
+/**
+ * Query latest review/publication status for Firefox AMO or Thunderbird ATN via v5 JWT API.
+ */
+export async function queryAmoAddonStatus({
+    target = 'firefox',
+    extensionId,
+    jwtIssuer,
+    jwtSecret,
+    apiBaseUrl,
+    fetchImpl = globalThis.fetch,
+} = {}) {
+    assert(target === 'firefox' || target === 'thunderbird', `Unsupported AMO/ATN target: ${target}`);
+    assert(nonEmptyString(extensionId), `${target}: extensionId is required`);
+    assert(nonEmptyString(jwtIssuer) && nonEmptyString(jwtSecret), `${target}: JWT issuer and secret are required`);
+    assert(typeof fetchImpl === 'function', `${target}: fetch implementation is required`);
+
+    const resolvedBase = (apiBaseUrl || (target === 'thunderbird' ? DEFAULT_THUNDERBIRD_ATN_API_BASE : DEFAULT_FIREFOX_AMO_API_BASE)).replace(/\/+$/u, '');
+    const token = createAmoJwtToken({issuer: jwtIssuer, secret: jwtSecret});
+    const url = `${resolvedBase}/addons/addon/${encodeURIComponent(extensionId)}/versions/?page_size=1`;
+    const response = await fetchImpl(url, {
+        method: 'GET',
+        headers: {
+            Authorization: `JWT ${token}`,
+            Accept: 'application/json',
+        },
+    });
+    if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(`${target} status query failed (${response.status}): ${detail.slice(0, 240)}`);
+    }
+    const data = await response.json();
+    const latest = Array.isArray(data?.results) ? data.results[0] : data;
+    const rawStatus = latest?.file?.status ?? latest?.status ?? 'unknown';
+    return {
+        target,
+        extensionId,
+        version: latest?.version ?? null,
+        channel: latest?.channel ?? null,
+        rawStatus: String(rawStatus),
+        state: normalizeStoreReviewState(rawStatus),
+        reviewedAt: latest?.reviewed ?? null,
+        url: latest?.edit_url ?? latest?.url ?? null,
+    };
+}
+
+/**
+ * Query Edge Add-ons Partner Center v1.1 submission or operation status.
+ */
+export async function queryEdgeSubmissionStatus({
+    productId,
+    clientId,
+    apiKey,
+    operationId,
+    apiBaseUrl = DEFAULT_EDGE_ADDONS_API_BASE,
+    fetchImpl = globalThis.fetch,
+} = {}) {
+    assert(nonEmptyString(productId) && nonEmptyString(clientId) && nonEmptyString(apiKey),
+        'edge: productId, clientId, and apiKey are required');
+    assert(typeof fetchImpl === 'function', 'edge: fetch implementation is required');
+
+    const base = apiBaseUrl.replace(/\/+$/u, '');
+    const encodedProduct = encodeURIComponent(productId);
+    const url = nonEmptyString(operationId)
+        ? `${base}/products/${encodedProduct}/submissions/operations/${encodeURIComponent(operationId.trim())}`
+        : `${base}/products/${encodedProduct}/submissions/draft/package/operations/latest`;
+
+    const response = await fetchImpl(url, {
+        method: 'GET',
+        headers: {
+            Authorization: `ApiKey ${apiKey}`,
+            'X-ClientID': clientId,
+            Accept: 'application/json',
+        },
+    });
+    if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(`edge status query failed (${response.status}): ${detail.slice(0, 240)}`);
+    }
+    const data = await response.json();
+    const rawStatus = data?.status ?? data?.submissionStatus ?? 'unknown';
+    return {
+        target: 'edge',
+        extensionId: productId,
+        version: data?.version ?? data?.packageVersion ?? null,
+        rawStatus: String(rawStatus),
+        state: normalizeStoreReviewState(rawStatus),
+        message: data?.message ?? null,
+        operationId: data?.id ?? operationId ?? null,
+    };
+}
+
+/**
+ * Query Chrome Web Store API v2 item review/publication status.
+ */
+export async function queryChromeStoreStatus({
+    extensionId,
+    publisherId,
+    serviceAccountAccessToken,
+    serviceAccountClientEmail,
+    serviceAccountPrivateKey,
+    apiBaseUrl = DEFAULT_CHROME_WEBSTORE_API_BASE,
+    fetchImpl = globalThis.fetch,
+} = {}) {
+    assert(nonEmptyString(extensionId) && nonEmptyString(publisherId),
+        'chrome: extensionId and publisherId are required');
+    assert(typeof fetchImpl === 'function', 'chrome: fetch implementation is required');
+
+    let bearerToken = nonEmptyString(serviceAccountAccessToken) ? serviceAccountAccessToken.trim() : '';
+    if (!bearerToken) {
+        assert(nonEmptyString(serviceAccountClientEmail) && nonEmptyString(serviceAccountPrivateKey),
+            'chrome: serviceAccountAccessToken or serviceAccountClientEmail + serviceAccountPrivateKey required');
+        const assertion = createGoogleServiceAccountJwt({
+            clientEmail: serviceAccountClientEmail.trim(),
+            privateKey: normalizePrivateKey(serviceAccountPrivateKey),
+            scope: 'https://www.googleapis.com/auth/chromewebstore',
+        });
+        const tokenResp = await fetchImpl('https://oauth2.googleapis.com/token', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: new URLSearchParams({
+                grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+                assertion,
+            }).toString(),
+        });
+        if (!tokenResp.ok) {
+            const detail = await tokenResp.text().catch(() => '');
+            throw new Error(`chrome OAuth token exchange failed (${tokenResp.status}): ${detail.slice(0, 240)}`);
+        }
+        const tokenJson = await tokenResp.json();
+        bearerToken = tokenJson?.access_token ?? '';
+        assert(nonEmptyString(bearerToken), 'chrome OAuth token exchange returned empty access_token');
+    }
+
+    const base = apiBaseUrl.replace(/\/+$/u, '');
+    const url = `${base}/publishers/${encodeURIComponent(publisherId)}/items/${encodeURIComponent(extensionId)}:fetchStatus`;
+    const response = await fetchImpl(url, {
+        method: 'GET',
+        headers: {
+            Authorization: `Bearer ${bearerToken}`,
+            Accept: 'application/json',
+        },
+    });
+    if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(`chrome status query failed (${response.status}): ${detail.slice(0, 240)}`);
+    }
+    const data = await response.json();
+    const submittedState = data?.submittedItemRevisionStatus?.state;
+    const publishedState = data?.publishedItemRevisionStatus?.state;
+    const rawStatus = submittedState ?? publishedState ?? data?.state ?? 'unknown';
+    const submittedVersion = data?.submittedItemRevisionStatus?.distributionChannels?.[0]?.crxVersion
+        ?? data?.publishedItemRevisionStatus?.distributionChannels?.[0]?.crxVersion
+        ?? data?.crxVersion
+        ?? null;
+    return {
+        target: 'chrome',
+        extensionId,
+        publisherId,
+        version: submittedVersion,
+        rawStatus: String(rawStatus),
+        state: normalizeStoreReviewState(rawStatus),
+        takenDown: Boolean(data?.takenDown),
+        warned: Boolean(data?.warned),
+    };
+}
+
 function defaultSpawn(command, args, options) {
     return spawnSync(command, args, {
         shell: false,
@@ -956,6 +1381,7 @@ export async function runStoreSubmission(rawOptions = {}, {
     homeDir = os.homedir(),
     processEnv = process.env,
     runCommand = defaultSpawn,
+    fetchImpl = globalThis.fetch,
     log = message => console.log(message),
     warn = message => console.warn(message),
 } = {}) {
@@ -1101,25 +1527,42 @@ export async function runStoreSubmission(rawOptions = {}, {
                 });
             }
 
-            const invocation = buildWxtSubmitInvocation({
-                root,
-                baseEnv: processEnv,
-                targets: selectedTargets,
-                credentials: credentialCheck.resolved,
-                files: verified.files,
-                firefoxAmoMetadataPath,
-                dryRun: opts.dryRun,
-                skipSubmitReview: opts.skipSubmitReview,
-                statusMode: false,
-            });
-            log(`[store-submit] Running: ${redactSecrets(`${invocation.command} ${invocation.args.join(' ')}`, secretValues)}`);
-            const submitResult = runCommand(invocation.command, invocation.args, {
-                cwd: root,
-                env: invocation.env,
-            });
-            if (submitResult?.error) throw submitResult.error;
-            assert(submitResult && submitResult.status === 0,
-                `wxt submit failed with exit code ${submitResult?.status ?? 'unknown'}`);
+            const wxtTargets = selectedTargets.filter(target => target !== 'thunderbird');
+            let invocation = null;
+            if (wxtTargets.length > 0) {
+                invocation = buildWxtSubmitInvocation({
+                    root,
+                    baseEnv: processEnv,
+                    targets: wxtTargets,
+                    credentials: credentialCheck.resolved,
+                    files: verified.files,
+                    firefoxAmoMetadataPath,
+                    dryRun: opts.dryRun,
+                    skipSubmitReview: opts.skipSubmitReview,
+                    statusMode: false,
+                });
+                log(`[store-submit] Running: ${redactSecrets(`${invocation.command} ${invocation.args.join(' ')}`, secretValues)}`);
+                const submitResult = runCommand(invocation.command, invocation.args, {
+                    cwd: root,
+                    env: invocation.env,
+                });
+                if (submitResult?.error) throw submitResult.error;
+                assert(submitResult && submitResult.status === 0,
+                    `wxt submit failed with exit code ${submitResult?.status ?? 'unknown'}`);
+            }
+
+            let thunderbirdResult = null;
+            if (selectedTargets.includes('thunderbird')) {
+                log(`[store-submit] Submitting Thunderbird ATN (${credentialCheck.resolved.thunderbird.extensionId})${opts.dryRun ? ' [dry-run]' : ''}`);
+                thunderbirdResult = await submitThunderbirdAtn({
+                    credentials: credentialCheck.resolved.thunderbird,
+                    xpiPath: verified.files.thunderbirdXpi,
+                    productVersion: resolvedTag.productVersion,
+                    dryRun: opts.dryRun,
+                    skipSubmitReview: opts.skipSubmitReview,
+                    fetchImpl,
+                });
+            }
 
             return {
                 mode: 'submit',
@@ -1131,8 +1574,9 @@ export async function runStoreSubmission(rawOptions = {}, {
                 envFile: loaded.envFile,
                 downloadDir: opts.keepDownloads ? downloadDir : null,
                 digests: verified.digests,
-                command: invocation.command,
-                args: invocation.args,
+                command: invocation?.command ?? null,
+                args: invocation?.args ?? [],
+                ...(thunderbirdResult ? {thunderbird: thunderbirdResult} : {}),
             };
         } finally {
             if (opts.keepDownloads) {
@@ -1153,7 +1597,7 @@ export function formatUsage() {
         '',
         'Options:',
         '  --tag <vX.Y.Z>              Release tag to download and submit (default: v<package.json#version>)',
-        '  --targets <list>            Comma-separated subset of: chrome,edge,firefox (default: all configured targets)',
+        '  --targets <list>            Comma-separated subset of: chrome,edge,firefox,thunderbird (default: all configured targets)',
         '  --env-file <path>           Credentials env file (default: ~/.config/fluentread/store-submit.env, then .env.submit)',
         '  --dry-run                   Validate store auth without uploading ZIPs or submitting for review',
         '  --skip-submit-review        Upload ZIPs as drafts without submitting for store review',

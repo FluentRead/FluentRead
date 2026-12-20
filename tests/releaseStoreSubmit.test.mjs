@@ -7,17 +7,22 @@ import path from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {
+    SUPPORTED_STORE_TARGETS,
     buildWxtSubmitInvocation,
     collectSecretValues,
+    createAmoJwtToken,
     detectConfiguredTargets,
     loadEcosystemStoreDefaults,
     loadStoreEnv,
+    normalizeStoreReviewState,
     parseEnvContent,
     parseStoreSubmitArgs,
     prepareFirefoxAmoMetadata,
+    queryAmoAddonStatus,
     redactSecrets,
     resolveReleaseTag,
     runStoreSubmission,
+    submitThunderbirdAtn,
     validateStoreCredentials,
     verifyDownloadedReleaseAssets,
 } from '../scripts/release/submit-stores.mjs';
@@ -747,4 +752,179 @@ test('redactSecrets masks PEM private keys and all secret env values in logs and
     if (existsSync(path.join(root, 'reports/release'))) {
         assert.deepEqual(await readdir(path.join(root, 'reports/release')), []);
     }
+});
+
+test('thunderbird ATN target supports credentials, ecosystem defaults, JWT signing, secret redaction, and XPI submission', async t => {
+    assert.ok(SUPPORTED_STORE_TARGETS.includes('thunderbird'));
+
+    const defaults = await loadEcosystemStoreDefaults({root: REPO_ROOT});
+    assert.equal(defaults.thunderbirdExtensionId, '{a3fb7e32-c9a3-4211-90e0-197710bae017}');
+
+    // detectConfiguredTargets ignores pre-filled THUNDERBIRD_EXTENSION_ID alone
+    assert.deepEqual(detectConfiguredTargets({
+        THUNDERBIRD_EXTENSION_ID: defaults.thunderbirdExtensionId,
+    }), []);
+    assert.deepEqual(detectConfiguredTargets({
+        THUNDERBIRD_JWT_ISSUER: 'user:tb:1',
+        THUNDERBIRD_JWT_SECRET: 'tb-secret-123',
+    }), ['thunderbird']);
+
+    // validateStoreCredentials validates thunderbird credentials and defaults extension ID
+    const tbValid = validateStoreCredentials({
+        targets: ['thunderbird'],
+        defaults,
+        env: {
+            THUNDERBIRD_JWT_ISSUER: 'user:tb:1',
+            THUNDERBIRD_JWT_SECRET: 'SUPER_SECRET_TB_JWT_KEY',
+        },
+    });
+    assert.equal(tbValid.valid, true, tbValid.errors.join('; '));
+    assert.equal(tbValid.resolved.thunderbird.extensionId, '{a3fb7e32-c9a3-4211-90e0-197710bae017}');
+    assert.equal(tbValid.resolved.thunderbird.channel, 'listed');
+    assert.equal(tbValid.resolved.thunderbird.apiBaseUrl, 'https://addons.thunderbird.net/api/v5');
+
+    const tbInvalid = validateStoreCredentials({
+        targets: ['thunderbird'],
+        defaults,
+        env: {
+            THUNDERBIRD_JWT_ISSUER: 'user:tb:1',
+            THUNDERBIRD_CHANNEL: 'beta',
+            THUNDERBIRD_API_BASE_URL: 'http://insecure.thunderbird.net/api/v5',
+        },
+    });
+    assert.equal(tbInvalid.valid, false);
+    assert.ok(tbInvalid.errors.some(e => e.includes('THUNDERBIRD_JWT_SECRET')));
+    assert.ok(tbInvalid.errors.some(e => e.includes('invalid THUNDERBIRD_CHANNEL')));
+    assert.ok(tbInvalid.errors.some(e => e.includes('must use https://')));
+
+    // Secret redaction includes THUNDERBIRD_JWT_SECRET
+    const secrets = collectSecretValues({THUNDERBIRD_JWT_SECRET: 'SUPER_SECRET_TB_JWT_KEY'});
+    assert.equal(redactSecrets('failed with SUPER_SECRET_TB_JWT_KEY', secrets), 'failed with [REDACTED]');
+
+    // HS256 JWT creation produces standard 3-segment JWT
+    const jwt = createAmoJwtToken({issuer: 'user:tb:1', secret: 'SUPER_SECRET_TB_JWT_KEY', nowSeconds: 1700000000, ttlSeconds: 120, jti: 'fixed-jti'});
+    const [headerB64, payloadB64, sigB64] = jwt.split('.');
+    assert.ok(headerB64 && payloadB64 && sigB64);
+    assert.deepEqual(JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')), {alg: 'HS256', typ: 'JWT'});
+    assert.deepEqual(JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')), {
+        iss: 'user:tb:1',
+        jti: 'fixed-jti',
+        iat: 1700000000,
+        exp: 1700000120,
+    });
+
+    // Dry-run and live mocked ATN upload/poll/submit
+    const {tmp, root, homeDir} = await createRepoFixture(t);
+    const xpiPath = path.join(tmp, 'fluent-read-0.0.44-thunderbird.xpi');
+    const xpiBytes = Buffer.from('PK\x03\x04thunderbird-0.0.44');
+    await writeFile(xpiPath, xpiBytes);
+
+    const dryAtn = await submitThunderbirdAtn({
+        credentials: tbValid.resolved.thunderbird,
+        xpiPath,
+        productVersion: '0.0.44',
+        dryRun: true,
+        fetchImpl: async () => {
+            throw new Error('must not call fetch in dry-run');
+        },
+    });
+    assert.equal(dryAtn.dryRun, true);
+    assert.equal(dryAtn.submitted, false);
+    assert.ok(dryAtn.versionEndpoint.includes(encodeURIComponent('{a3fb7e32-c9a3-4211-90e0-197710bae017}')));
+
+    let pollCount = 0;
+    const liveAtn = await submitThunderbirdAtn({
+        credentials: tbValid.resolved.thunderbird,
+        xpiPath,
+        productVersion: '0.0.44',
+        dryRun: false,
+        pollIntervalMs: 0,
+        fetchImpl: async (url, init) => {
+            assert.ok(init.headers.Authorization.startsWith('JWT '));
+            if (init.method === 'POST' && url.endsWith('/addons/upload/')) {
+                return {ok: true, status: 201, json: async () => ({uuid: 'upload-uuid-1', processed: false, valid: false})};
+            }
+            if (init.method === 'GET' && url.includes('/addons/upload/upload-uuid-1/')) {
+                pollCount += 1;
+                return {ok: true, status: 200, json: async () => ({uuid: 'upload-uuid-1', processed: true, valid: true})};
+            }
+            if (init.method === 'POST' && url.endsWith('/versions/')) {
+                const body = JSON.parse(init.body);
+                assert.equal(body.upload, 'upload-uuid-1');
+                assert.deepEqual(body.compatibility, ['thunderbird']);
+                return {ok: true, status: 201, json: async () => ({id: 98765, version: '0.0.44'})};
+            }
+            throw new Error(`Unexpected ATN request: ${init.method} ${url}`);
+        },
+    });
+    assert.equal(pollCount, 1);
+    assert.equal(liveAtn.submitted, true);
+    assert.equal(liveAtn.versionId, 98765);
+
+    // queryAmoAddonStatus works for thunderbird and normalizes state
+    const atnStatus = await queryAmoAddonStatus({
+        target: 'thunderbird',
+        extensionId: defaults.thunderbirdExtensionId,
+        jwtIssuer: 'user:tb:1',
+        jwtSecret: 'SUPER_SECRET_TB_JWT_KEY',
+        fetchImpl: async url => {
+            assert.ok(url.startsWith('https://addons.thunderbird.net/api/v5/addons/addon/'));
+            return {ok: true, status: 200, json: async () => ({results: [{version: '0.0.44', file: {status: 'public'}}]})};
+        },
+    });
+    assert.equal(atnStatus.state, 'published');
+    assert.equal(normalizeStoreReviewState('awaiting_review'), 'pending');
+
+    // runStoreSubmission with --targets thunderbird downloads .xpi, verifies SHA-256, and runs ATN submission without spawning wxt
+    const {writeFileSync} = await import('node:fs');
+    const commands = [];
+    const tbSummary = await runStoreSubmission({
+        tag: 'v0.0.44',
+        targets: ['thunderbird'],
+        dryRun: true,
+    }, {
+        root,
+        homeDir,
+        processEnv: {
+            THUNDERBIRD_JWT_ISSUER: 'user:tb:1',
+            THUNDERBIRD_JWT_SECRET: 'SUPER_SECRET_TB_JWT_KEY',
+        },
+        log: () => {},
+        warn: () => {},
+        runCommand: (command, args) => {
+            commands.push({command, args});
+            if (command === 'gh') {
+                const dir = args[args.indexOf('--dir') + 1];
+                writeFileSync(path.join(dir, 'fluent-read-0.0.44-thunderbird.xpi'), xpiBytes);
+                const manifest = {
+                    schemaVersion: 1,
+                    workflow: 'automatic-release-packages',
+                    repository: 'FluentRead/FluentRead',
+                    tag: 'v0.0.44',
+                    productVersion: '0.0.44',
+                    prerelease: false,
+                    sourceCommit: 'd'.repeat(40),
+                    assets: [{
+                        name: 'fluent-read-0.0.44-thunderbird.xpi',
+                        target: 'thunderbird',
+                        version: '0.0.44',
+                        bytes: xpiBytes.length,
+                        sha256: sha256(xpiBytes),
+                    }],
+                };
+                const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+                writeFileSync(path.join(dir, 'release-manifest.json'), manifestBytes);
+                writeFileSync(path.join(dir, 'SHA256SUMS.txt'), [
+                    `${sha256(xpiBytes)}  fluent-read-0.0.44-thunderbird.xpi`,
+                    `${sha256(manifestBytes)}  release-manifest.json`,
+                ].join('\n') + '\n');
+            }
+            return {status: 0};
+        },
+    });
+    assert.equal(commands.length, 1, 'only gh download should run when targeting thunderbird alone (no wxt submit)');
+    assert.equal(commands[0].command, 'gh');
+    assert.ok(commands[0].args.includes('fluent-read-0.0.44-thunderbird.xpi'));
+    assert.equal(tbSummary.thunderbird.dryRun, true);
+    assert.equal(tbSummary.command, null);
 });

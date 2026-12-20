@@ -126,6 +126,11 @@ test('workflow uses the helper for complete compile and leaves global 4 GiB sett
     assert.doesNotMatch(release,/retention-days: 1\b/u);
     assert.match(deployDocs,/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/u);
     assert.doesNotMatch(deployDocs,/brand-taglines\.json/u);
+    // Skip-safe required check contracts (no paths-ignore deadlock)
+    assert.doesNotMatch(extension,/^\s*paths-ignore:/mu);
+    assert.match(extension,/\bdetect-inert:\n[\s\S]*?pull-requests: read[\s\S]*?length\) >= 300[\s\S]*?commits \| length\) >= 250[\s\S]*?-ge 300/u);
+    assert.match(extension,/\bplan-and-audit:\n\s+needs: detect-inert\n\s+if: needs\.detect-inert\.outputs\.skip_ci != 'true'/u);
+    assert.match(extension,/\bci-gate:\n\s+name: CI gate\n\s+if: always\(\)\n\s+needs:\n\s+- detect-inert\n\s+- plan-and-audit\n\s+- affected-tests\n\s+- affected-coverage-gate\n\s+- typecheck\n\s+- build-and-verify\n\s+- zotero\n\s+- obsidian\b/u);
 });
 test('only accepted budget starts complete compile with child-only heap and preserves exact exit', async () => {
     const callerEnv={...env,NODE_OPTIONS:'--max-old-space-size=4096'};let calls=0;

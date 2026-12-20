@@ -7,7 +7,9 @@ import {fileURLToPath} from 'node:url';
 import {
     REQUIRED_PROTOCOLS,
     REQUIRED_TARGETS,
+    ZOTERO_DRIFT_PATHS,
     checkEcosystemMatrix,
+    detectZoteroDrift,
 } from '../scripts/release/check-ecosystem-matrix.mjs';
 import {EXPECTED_TARGETS, finalizeRelease, validateReleaseVersion} from '../scripts/release/manifest.mjs';
 
@@ -352,4 +354,78 @@ test('release manifest embeds compatibilityMatrixSha256 and protocols summary wh
     });
     assert.equal(finalized.compatibilityMatrixSha256, checked.compatibilityMatrixSha256);
     assert.deepEqual(finalized.protocols, checked.protocols);
+});
+
+test('detectZoteroDrift emits a non-blocking warning when sources change after the recorded tag and fails open when tag is missing', () => {
+    const addonId = 'fluentread@fluentread.app';
+    const updatesDoc = {
+        addons: {
+            [addonId]: {
+                updates: [{
+                    version: '0.0.40',
+                    update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',
+                    update_hash: `sha256:${'a'.repeat(64)}`,
+                    applications: {zotero: {strict_min_version: '7.0', strict_max_version: '10.*'}},
+                }],
+            },
+        },
+    };
+    assert.ok(ZOTERO_DRIFT_PATHS.includes('integrations/zotero'));
+    assert.ok(ZOTERO_DRIFT_PATHS.includes(':(exclude)integrations/zotero/updates.json'));
+    for (const root of [
+        'src/core',
+        'src/features/document-translation',
+        'src/features/information-highlight',
+        'src/platform',
+        'src/providers/translation',
+        'src/services/translation',
+        'src/shared',
+        'src/features/selection-translation/dictionary/archiveTypes.d.ts',
+    ]) {
+        assert.ok(ZOTERO_DRIFT_PATHS.includes(root), `missing Zotero drift root: ${root}`);
+    }
+
+    const drift = detectZoteroDrift({
+        zoteroVersion: '0.0.40',
+        updatesDoc,
+        addonId,
+        runGit: args => {
+            if (args[0] === 'rev-parse') return {status: 0, stdout: 'da584a6\n', stderr: ''};
+            assert.equal(args[0], 'diff');
+            assert.equal(args[2], 'v0.0.44..HEAD');
+            return {
+                status: 0,
+                stdout: 'integrations/zotero/updates.json\nsrc/core/glossary/match.ts\nintegrations/zotero/engine.ts\n',
+                stderr: '',
+            };
+        },
+    });
+    assert.equal(drift.tag, 'v0.0.44');
+    assert.equal(drift.changedCount, 2);
+    assert.deepEqual(drift.sampleFiles, ['src/core/glossary/match.ts', 'integrations/zotero/engine.ts']);
+    assert.match(drift.message, /still 0\.0\.40 \(released at v0\.0\.44\)/u);
+
+    const onlyUpdatesJson = detectZoteroDrift({
+        zoteroVersion: '0.0.40',
+        updatesDoc,
+        addonId,
+        runGit: args => ({status: 0, stdout: args[0] === 'rev-parse' ? 'da584a6\n' : 'integrations/zotero/updates.json\n', stderr: ''}),
+    });
+    assert.equal(onlyUpdatesJson, null);
+
+    const missingTag = detectZoteroDrift({
+        zoteroVersion: '0.0.40',
+        updatesDoc,
+        addonId,
+        runGit: () => ({status: 1, stdout: '', stderr: ''}),
+    });
+    assert.equal(missingTag, null);
+
+    const gitError = detectZoteroDrift({
+        zoteroVersion: '0.0.40',
+        updatesDoc,
+        addonId,
+        runGit: args => (args[0] === 'rev-parse' ? {status: 0, stdout: 'da584a6\n'} : {status: null, error: new Error('ENOENT')}),
+    });
+    assert.equal(gitError, null);
 });

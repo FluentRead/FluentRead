@@ -3,24 +3,8 @@ name: Extension quality
 on:
   pull_request:
     branches: [main]
-    paths-ignore:
-      - 'docs/config/**'
-      - 'docs/maintainers/releases.md'
-      - 'docs/maintainers/dropbox-sync-guide.md'
-      - 'docs/maintainers/onedrive-sync-guide.md'
-      - 'docs/maintainers/README.md'
-      - '.github/FUNDING.yml'
-      - '.github/copilot-instructions.md'
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/config/**'
-      - 'docs/maintainers/releases.md'
-      - 'docs/maintainers/dropbox-sync-guide.md'
-      - 'docs/maintainers/onedrive-sync-guide.md'
-      - 'docs/maintainers/README.md'
-      - '.github/FUNDING.yml'
-      - '.github/copilot-instructions.md'
   workflow_dispatch:
     inputs:
       base:
@@ -44,7 +28,61 @@ env:
   FLUENTREAD_CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base || 'HEAD^' }}
 
 jobs:
+  detect-inert:
+    name: Detect CI scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      skip_ci: ${{ steps.check.outputs.skip_ci }}
+    steps:
+      - name: Check whether only inert docs/metadata changed
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          inert_re='^(docs/config/|docs/maintainers/(releases|dropbox-sync-guide|onedrive-sync-guide|README)\.md$|\.github/(FUNDING\.yml|copilot-instructions\.md)$)'
+          files=""
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_NUMBER" ]]; then
+            if ! files="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" --paginate --jq '.[].filename' 2>/dev/null)"; then
+              echo "skip_ci=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE_SHA" && ! "$BEFORE_SHA" =~ ^0+$ ]]; then
+            if ! files="$(gh api "repos/${REPO}/compare/${BEFORE_SHA}...${AFTER_SHA}" --jq 'if (.files | length) >= 300 or (.commits | length) >= 250 then "__OVERFLOW__" else (.files[].filename) end' 2>/dev/null)"; then
+              echo "skip_ci=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if grep -qx '__OVERFLOW__' <<< "$files"; then
+              echo "skip_ci=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "skip_ci=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "${files//[[:space:]]/}" ]] || [[ "$(wc -l <<< "$files")" -ge 300 ]]; then
+            echo "skip_ci=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if grep -Eqv "$inert_re" <<< "$files"; then
+            echo "skip_ci=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip_ci=true" >> "$GITHUB_OUTPUT"
+            echo "Only inert docs/metadata files changed; skipping heavy CI jobs." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   plan-and-audit:
+    needs: detect-inert
+    if: needs.detect-inert.outputs.skip_ci != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -503,3 +541,56 @@ jobs:
         with:
           path: .wxt/cache/obsidian.tsbuildinfo
           key: ${{ steps.obsidian-cache.outputs.cache-primary-key }}
+
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs:
+      - detect-inert
+      - plan-and-audit
+      - affected-tests
+      - affected-coverage-gate
+      - typecheck
+      - build-and-verify
+      - zotero
+      - obsidian
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Evaluate required CI job results
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          SKIP_CI: ${{ needs.detect-inert.outputs.skip_ci }}
+        run: |
+          node -e '
+            const needs = JSON.parse(process.env.NEEDS_JSON);
+            const skipCi = process.env.SKIP_CI === "true";
+            const failures = [];
+            if (needs["detect-inert"]?.result !== "success") {
+              failures.push(`detect-inert=${needs["detect-inert"]?.result ?? "missing"}`);
+            } else if (skipCi) {
+              for (const [job, info] of Object.entries(needs)) {
+                if (job !== "detect-inert" && info.result !== "skipped") {
+                  failures.push(`${job}=${info.result} (expected skipped)`);
+                }
+              }
+            } else {
+              for (const required of ["plan-and-audit", "affected-tests"]) {
+                if (needs[required]?.result !== "success") {
+                  failures.push(`${required}=${needs[required]?.result ?? "missing"} (expected success)`);
+                }
+              }
+              for (const [job, info] of Object.entries(needs)) {
+                if (job !== "detect-inert" && info.result !== "success" && info.result !== "skipped") {
+                  failures.push(`${job}=${info.result}`);
+                }
+              }
+            }
+            if (failures.length) {
+              console.error("CI gate failed:", failures.join(", "));
+              process.exit(1);
+            }
+            console.log(skipCi
+              ? "CI gate passed (inert docs/metadata change skipped heavy jobs)."
+              : "CI gate passed (all required jobs succeeded or were skipped).");
+          '

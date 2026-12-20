@@ -9,6 +9,7 @@ import {
     EXPECTED_TARGETS,
     buildZoteroUpdatesManifest,
     finalizeRelease,
+    syncZoteroUpdatesManifest,
     validateReleaseVersion,
     validateZoteroUpdatesManifest,
     verifyZoteroUpdatesAgainstRelease,
@@ -277,4 +278,144 @@ test('finalizeRelease generates and verifies Zotero updates.json preserving prio
         sha256: zoteroAsset.sha256,
     });
     assert.deepEqual(mergedExisting.addons[addonId].updates.map(item => item.version), ['0.9.0', '1.0.0', '1.1.0']);
+});
+
+test('syncZoteroUpdatesManifest appends new versions, treats identical reruns as unchanged, and preserves existing version entries verbatim on conflict', async t => {
+    const addonId = 'fluentread@fluentread.app';
+    const zoteroManifest = {
+        version: '0.0.40',
+        applications: {zotero: {id: addonId, strict_min_version: '7.0', strict_max_version: '10.*'}},
+    };
+    const v44Entry = {
+        version: '0.0.40',
+        update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',
+        update_hash: `sha256:${'1'.repeat(64)}`,
+        applications: {zotero: {strict_min_version: '7.0', strict_max_version: '10.*'}},
+    };
+    const v45Entry = {
+        version: '0.0.40',
+        update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.45/fluent-read-0.0.45-zotero.xpi',
+        update_hash: `sha256:${'2'.repeat(64)}`,
+        applications: {zotero: {strict_min_version: '7.0', strict_max_version: '10.*'}},
+    };
+    const existingDoc = {addons: {[addonId]: {updates: [v44Entry]}}};
+
+    // (a) Absent target -> updated
+    const fresh = syncZoteroUpdatesManifest({
+        existingTarget: undefined,
+        verifiedUpdates: {addons: {[addonId]: {updates: [v45Entry]}}},
+        zoteroManifest,
+    });
+    assert.equal(fresh.status, 'updated');
+    assert.equal(fresh.warning, null);
+
+    // (b) New bumped Zotero version -> appends while preserving historical entry
+    const bumpedManifest = {...zoteroManifest, version: '0.0.45'};
+    const bumpedEntry = {
+        version: '0.0.45',
+        update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.45/fluent-read-0.0.45-zotero.xpi',
+        update_hash: `sha256:${'3'.repeat(64)}`,
+        applications: {zotero: {strict_min_version: '7.0', strict_max_version: '10.*'}},
+    };
+    const appended = syncZoteroUpdatesManifest({
+        existingTarget: existingDoc,
+        verifiedUpdates: {addons: {[addonId]: {updates: [bumpedEntry]}}},
+        zoteroManifest: bumpedManifest,
+    });
+    assert.equal(appended.status, 'updated');
+    assert.deepEqual(appended.merged.addons[addonId].updates, [v44Entry, bumpedEntry]);
+
+    // (c) Identical rerun -> unchanged
+    const unchanged = syncZoteroUpdatesManifest({
+        existingTarget: existingDoc,
+        verifiedUpdates: {addons: {[addonId]: {updates: [v44Entry]}}},
+        zoteroManifest,
+    });
+    assert.equal(unchanged.status, 'unchanged');
+    assert.equal(unchanged.warning, null);
+
+    // (d) Same version pointing to a different release tag/hash -> preserve verbatim + warning
+    const skipped = syncZoteroUpdatesManifest({
+        existingTarget: existingDoc,
+        verifiedUpdates: {addons: {[addonId]: {updates: [v45Entry]}}},
+        zoteroManifest,
+    });
+    assert.equal(skipped.status, 'skipped-version-exists');
+    assert.deepEqual(skipped.merged, existingDoc);
+    assert.match(skipped.warning, /0\.0\.40 is already published at .*v0\.0\.44/u);
+    assert.match(skipped.warning, /Bump integrations\/zotero\/manifest\.json#version to publish v0\.0\.45/u);
+
+    // (e) CLI preserves exact file bytes (including formatting), exits 0, emits Actions warning & step summary
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'fluentread-zotero-sync-cli-'));
+    t.after(() => rm(tempDir, {recursive: true, force: true}));
+    const liveManifest = JSON.parse(await readFile(new URL('../integrations/zotero/manifest.json', import.meta.url), 'utf8'));
+    const liveId = liveManifest.applications.zotero.id;
+    const liveExisting = {
+        addons: {
+            [liveId]: {
+                updates: [{
+                    version: liveManifest.version,
+                    update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',
+                    update_hash: `sha256:${'4'.repeat(64)}`,
+                    applications: {
+                        zotero: {
+                            strict_min_version: liveManifest.applications.zotero.strict_min_version,
+                            strict_max_version: liveManifest.applications.zotero.strict_max_version,
+                        },
+                    },
+                }],
+            },
+        },
+    };
+    const originalRaw = `${JSON.stringify(liveExisting, null, 4)}\n`;
+    const outputFile = path.join(tempDir, 'updates.json');
+    const candidateFile = path.join(tempDir, 'candidate-updates.json');
+    const releaseManifestFile = path.join(tempDir, 'release-manifest.json');
+    const summaryFile = path.join(tempDir, 'summary.md');
+    await writeFile(outputFile, originalRaw);
+    const candidateHash = '5'.repeat(64);
+    await writeFile(candidateFile, JSON.stringify({
+        addons: {
+            [liveId]: {
+                updates: [{
+                    version: liveManifest.version,
+                    update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.45/fluent-read-0.0.45-zotero.xpi',
+                    update_hash: `sha256:${candidateHash}`,
+                    applications: {
+                        zotero: {
+                            strict_min_version: liveManifest.applications.zotero.strict_min_version,
+                            strict_max_version: liveManifest.applications.zotero.strict_max_version,
+                        },
+                    },
+                }],
+            },
+        },
+    }));
+    await writeFile(releaseManifestFile, JSON.stringify({
+        repository: 'FluentRead/FluentRead',
+        tag: 'v0.0.45',
+        prerelease: false,
+        assets: [{
+            target: 'zotero',
+            name: 'fluent-read-0.0.45-zotero.xpi',
+            version: liveManifest.version,
+            sha256: candidateHash,
+        }],
+    }));
+    const stdout = execFileSync(
+        process.execPath,
+        [
+            path.resolve(new URL('../scripts/release/manifest.mjs', import.meta.url).pathname),
+            '--sync-zotero-updates', candidateFile,
+            '--manifest', releaseManifestFile,
+            '--output', outputFile,
+        ],
+        {
+            encoding: 'utf8',
+            env: {...process.env, GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summaryFile},
+        },
+    );
+    assert.match(stdout, /::warning title=Zotero updates\.json preserved::/u);
+    assert.equal(await readFile(outputFile, 'utf8'), originalRaw);
+    assert.match(await readFile(summaryFile, 'utf8'), /Bump integrations\/zotero\/manifest\.json#version to publish v0\.0\.45/u);
 });

@@ -21,7 +21,7 @@
 
 Zotero、Obsidian、油猴版本目前独立维护。根版本标签表示整组产物的快照，不会将所有组件强行改成同一版本。如需让插件自身识别更新，发版前应显式更新相应 manifest 或 `userscriptVersion`。
 
-此流程发布 GitHub 下载附件。Chrome Web Store、Edge Add-ons、Firefox AMO 和 Apple App Store 的账号认证、审核与分发需要各自接入。本流程发布统一独立版 `.user.js` 安装脚本，不自动改写托管资源。对于正式版（非 prerelease）标签，`release-packages.yml` 会校验并在发布完成后将 `integrations/zotero/updates.json` 同步回 `main`（若直接推送 `main` 受阻，会重新拉取 `origin/main` 并重放 `updates.json` 变更重试，仍受阻时回退推送 `chore/zotero-updates-<tag>` 分支并在 Step Summary 提示）；预览版标签会跳过生成与同步 `zotero-updates.json`。注意：Zotero 客户端仅在 `integrations/zotero/manifest.json#version` 递增时才会识别到新版本更新。
+此流程发布 GitHub 下载附件。Chrome Web Store、Edge Add-ons、Firefox AMO 和 Apple App Store 的账号认证、审核与分发需要各自接入。本流程发布统一独立版 `.user.js` 安装脚本，不自动改写托管资源。对于正式版（非 prerelease）标签，`release-packages.yml` 会校验候选 `zotero-updates.json` 并在发布完成后同步 `integrations/zotero/updates.json` 回 `main`（遵循**不覆盖已发布版本**策略：若 `integrations/zotero/manifest.json#version` 在 `updates.json` 中已绑定其他 tag/摘要，会原样保留历史条目、跳过写入与提交并输出告警；若直接推送 `main` 受阻，会重新拉取 `origin/main` 并重放 `updates.json` 变更重试，仍受阻时回退推送 `chore/zotero-updates-<tag>` 分支并在 Step Summary 提示）；预览版标签会跳过生成与同步 `zotero-updates.json`。`check-ecosystem-matrix.mjs` 与 `manifest.mjs --check` 在本地存在对应 release tag 时还会对 Zotero 及共享源码变动输出非阻塞漂移告警（不改变退出码）。注意：Zotero 客户端仅在 `integrations/zotero/manifest.json#version` 递增时才会识别到新版本更新。
 
 ## 本地打包
 

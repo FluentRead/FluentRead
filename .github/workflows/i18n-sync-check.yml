@@ -1,0 +1,124 @@
+name: i18n incremental sync check
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/core/i18n/**'
+      - 'scripts/i18n/**'
+      - '.github/workflows/i18n-sync-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/core/i18n/**'
+      - 'scripts/i18n/**'
+      - '.github/workflows/i18n-sync-check.yml'
+  workflow_dispatch:
+    inputs:
+      canonical:
+        description: Canonical locale to compare against (zh-CN or en-US)
+        default: 'zh-CN'
+        required: true
+      strict:
+        description: Fail workflow when missing or mismatched i18n keys are found
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: i18n-sync-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-i18n:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      has_issues: ${{ steps.audit.outputs.has_issues }}
+      total_issues: ${{ steps.audit.outputs.total_issues }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Audit i18n message catalogs
+        id: audit
+        env:
+          I18N_CANONICAL: ${{ inputs.canonical || 'zh-CN' }}
+          I18N_STRICT: ${{ github.event_name == 'workflow_dispatch' && (inputs.strict == true && '1' || '0') || '1' }}
+        run: |
+          mkdir -p reports/i18n
+          args=(
+            scripts/i18n/check-i18n-sync.mjs
+            --canonical "$I18N_CANONICAL"
+            --report-json reports/i18n/sync-report.json
+            --report-md reports/i18n/sync-report.md
+            --write-todo reports/i18n/translation-todo.json
+          )
+          if [ "$I18N_STRICT" = "1" ]; then
+            args+=(--strict)
+          fi
+          set +e
+          node "${args[@]}"
+          exit_code=$?
+          set -e
+          cat reports/i18n/sync-report.md >> "$GITHUB_STEP_SUMMARY"
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync("reports/i18n/sync-report.json", "utf8"));
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `has_issues=${report.hasIssues ? "true" : "false"}\n`);
+            fs.appendFileSync(out, `total_issues=${report.totals.totalIssues}\n`);
+          '
+          exit "$exit_code"
+      - name: Upload i18n sync report and translation todo pack
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: i18n-sync-report
+          path: |
+            reports/i18n/sync-report.json
+            reports/i18n/sync-report.md
+            reports/i18n/translation-todo.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  comment-pr:
+    needs: check-i18n
+    if: >-
+      always()
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && needs.check-i18n.outputs.has_issues == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Download i18n sync report
+        uses: actions/download-artifact@v4
+        with:
+          name: i18n-sync-report
+          path: reports/i18n
+      - name: Post or update PR comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ ! -s reports/i18n/sync-report.md ]; then
+            exit 0
+          fi
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate --jq '.[] | select(.body | contains("<!-- fluentread-i18n-sync -->")) | .id' | head -n 1)"
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" -F body=@reports/i18n/sync-report.md > /dev/null
+          else
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file reports/i18n/sync-report.md
+          fi

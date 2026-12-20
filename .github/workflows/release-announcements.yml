@@ -1,0 +1,157 @@
+name: Generate release announcements
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.0.44); defaults to package.json version
+        required: false
+        default: ''
+      notes_file:
+        description: Optional path to a local release notes markdown file in repo
+        required: false
+        default: ''
+      create_discussion:
+        description: Publish github-discussion.md to GitHub Discussions when enabled
+        type: boolean
+        default: false
+      dry_run:
+        description: Generate announcements in dry-run mode without publishing Discussions
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-announcements-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.run.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Prepare release inputs and generate announcements
+        id: run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_NOTES_FILE: ${{ inputs.notes_file }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+        run: |
+          mkdir -p reports/release/announcements reports/release/inputs
+          tag="${EVENT_TAG:-$INPUT_TAG}"
+          if [ -z "$tag" ]; then
+            tag="v$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')"
+          fi
+          notes_path=""
+          manifest_path=""
+          if [ -n "$INPUT_NOTES_FILE" ] && [ -f "$INPUT_NOTES_FILE" ]; then
+            notes_path="$INPUT_NOTES_FILE"
+          elif [ "$EVENT_NAME" = "release" ] || [ -n "$INPUT_TAG" ]; then
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > reports/release/inputs/release-notes.md 2>/dev/null; then
+              notes_path="reports/release/inputs/release-notes.md"
+            fi
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'release-manifest.json' --dir reports/release/inputs 2>/dev/null; then
+              if [ -f reports/release/inputs/release-manifest.json ]; then
+                manifest_path="reports/release/inputs/release-manifest.json"
+              fi
+            fi
+          fi
+          args=(
+            scripts/release/generate-announcements.mjs
+            --tag "$tag"
+            --repo "$GITHUB_REPOSITORY"
+            --out-dir reports/release/announcements
+          )
+          if [ -n "$notes_path" ]; then
+            args+=(--notes "$notes_path")
+          fi
+          if [ -n "$manifest_path" ]; then
+            args+=(--manifest "$manifest_path")
+          fi
+          if [ "$INPUT_DRY_RUN" = "1" ]; then
+            args+=(--dry-run)
+          fi
+          node "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -f reports/release/announcements/community-notice.md ]; then
+            {
+              echo ""
+              echo "### Community Notice Preview"
+              echo '```text'
+              cat reports/release/announcements/community-notice.md
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+      - name: Upload announcement drafts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-announcements
+          path: reports/release/announcements/*.md
+          if-no-files-found: ignore
+          retention-days: 30
+
+  publish-discussion:
+    needs: generate
+    if: >-
+      (inputs.create_discussion == true || vars.FLUENTREAD_ENABLE_RELEASE_DISCUSSION == 'true')
+      && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      discussions: write
+    steps:
+      - name: Download announcement drafts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-announcements
+          path: reports/release/announcements
+      - name: Create GitHub Discussion announcement
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.generate.outputs.tag }}
+          DISCUSSION_CATEGORY: ${{ vars.FLUENTREAD_DISCUSSION_CATEGORY || 'Announcements' }}
+        run: |
+          body_file="reports/release/announcements/github-discussion.md"
+          if [ ! -s "$body_file" ]; then
+            echo "Missing github-discussion.md draft; skipping Discussion creation." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          owner="${GITHUB_REPOSITORY%%/*}"
+          name="${GITHUB_REPOSITORY#*/}"
+          repo_meta="$(gh api graphql \
+            -f query='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id discussionCategories(first: 20) { nodes { id name } } } }' \
+            -F owner="$owner" \
+            -F name="$name")"
+          repo_id="$(printf '%s' "$repo_meta" | node -e 'const d = JSON.parse(require("node:fs").readFileSync(0, "utf8")); process.stdout.write(d.data?.repository?.id || "");')"
+          cat_id="$(printf '%s' "$repo_meta" | node -e 'const d = JSON.parse(require("node:fs").readFileSync(0, "utf8")); const target = (process.env.DISCUSSION_CATEGORY || "Announcements").toLowerCase(); const nodes = d.data?.repository?.discussionCategories?.nodes || []; const match = nodes.find(n => n.name.toLowerCase() === target) || nodes[0]; process.stdout.write(match?.id || "");')"
+          if [ -z "$repo_id" ] || [ -z "$cat_id" ]; then
+            echo "GitHub Discussions not enabled or category not found; skipping." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          title="FluentRead ${RELEASE_TAG} Release Announcement"
+          gh api graphql \
+            -f query='mutation($repoId: ID!, $catId: ID!, $title: String!, $body: String!) { createDiscussion(input: {repositoryId: $repoId, categoryId: $catId, title: $title, body: $body}) { discussion { url } } }' \
+            -F repoId="$repo_id" \
+            -F catId="$cat_id" \
+            -F title="$title" \
+            -F body=@"$body_file" >> "$GITHUB_STEP_SUMMARY"

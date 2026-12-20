@@ -1,0 +1,79 @@
+name: Update README contributors
+
+on:
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Refresh locally and report diff without opening a PR
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-contributors
+  cancel-in-progress: false
+
+jobs:
+  update-contributors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Refresh README contributor avatars
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm docs:contributors
+      - name: Open or update pull request when contributors changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+        run: |
+          if git diff --quiet -- README.md misc/README_ZH.md; then
+            echo "README contributors are already up to date." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$DRY_RUN" = "1" ]; then
+            echo "Dry run enabled; contributors changed in README.md / misc/README_ZH.md (PR skipped)." >> "$GITHUB_STEP_SUMMARY"
+            git diff --stat -- README.md misc/README_ZH.md >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="chore/update-readme-contributors"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add README.md misc/README_ZH.md
+          git commit -m "docs(readme): refresh contributor avatars"
+          auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="Authorization: Basic ${auth_header}" \
+            git push --force origin "HEAD:refs/heads/${branch}"
+          body_file="$(mktemp)"
+          trap 'rm -f "$body_file"' EXIT
+          cat <<'EOF' > "$body_file"
+          Automated weekly refresh of contributor avatars in `README.md` and `misc/README_ZH.md` via `pnpm docs:contributors`.
+          EOF
+          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --repo "$GITHUB_REPOSITORY" --title "docs(readme): refresh contributor avatars" --body-file "$body_file"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "docs(readme): refresh contributor avatars" --body-file "$body_file"
+          fi
+          echo "Updated contributor refresh PR on branch \`${branch}\`." >> "$GITHUB_STEP_SUMMARY"

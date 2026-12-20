@@ -6,6 +6,7 @@
  * 模块边界：仅负责会话级 DOM/Window 事件接线与动画帧取消，不执行候选翻译或修改翻译状态表。
  */
 
+import {retainShadowRootEvents} from '@/src/platform/shadow-ui/pageBridgeCore';
 import type {FullPageSession} from './fullPageSession';
 import {noteFullPageScroll} from './fullPageQueue';
 import {isElementNode} from './mutationObservation';
@@ -26,6 +27,8 @@ export function attachFullPageSessionEvents(
 ): void {
     const signal = session.shadowEventController.signal;
     const isActive = () => session.active && callbacks.isCurrentSession(session);
+    const releaseShadowRootEvents = retainShadowRootEvents(document);
+    signal.addEventListener('abort', releaseShadowRootEvents, {once: true});
 
     document.addEventListener('fluentread-open-shadow-root', (event) => {
         if (!isActive()) return;

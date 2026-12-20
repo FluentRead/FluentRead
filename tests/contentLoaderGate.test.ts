@@ -915,4 +915,31 @@ describe('content loader gatekeeper: boot, parking, wake-up, message forwarding 
         });
         expect(loadRuntime).not.toHaveBeenCalled();
     });
+
+    it('dispatches fluentread-shadow-bridge-dispose when entering parked state on disabled page', async () => {
+        const dispatched: string[] = [];
+        class FakeCustomEvent {
+            constructor(public readonly type: string) {}
+        }
+        const fbDisabled = createFakeBrowser({
+            localGet: async () => ({publicConfigProjection: {on: false}}),
+        });
+        const loadRuntime = vi.fn(async () => ({startContentApp: vi.fn()}));
+        await startContentLoaderGate(createFakeContext().ctx, undefined, {
+            document: {
+                contentType: 'text/html',
+                documentElement: null,
+                defaultView: {CustomEvent: FakeCustomEvent},
+                dispatchEvent: (event: Event) => {
+                    dispatched.push(event.type);
+                    return true;
+                },
+            } as never,
+            window: createFakeWindow('https://example.com/'),
+            browser: fbDisabled.browser,
+            loadRuntime,
+        });
+        expect(dispatched).toEqual(['fluentread-shadow-bridge-dispose']);
+        expect(loadRuntime).not.toHaveBeenCalled();
+    });
 });

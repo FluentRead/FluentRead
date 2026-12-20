@@ -34,6 +34,7 @@ import {
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import type { ShadowRootContentScriptUi } from 'wxt/utils/content-script-ui/shadow-root';
 import {createVueShadowUi, type VueShadowMount} from '@/src/platform/shadow-ui';
+import {getFullscreenElement, onFullscreenChange} from '@/src/platform/dom/fullscreen';
 import {createAnchoredPopup} from './anchoredPopup';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {dismissPageNotice, showPageNotice} from '@/src/features/page-notice/public';
@@ -283,9 +284,9 @@ function openPopup(event: MouseEvent): void {
 /** 仅视频全屏时隐藏 Shadow 内的组件容器；宿主的 display 被基础样式锁定。 */
 function subscribeFullscreenVisibility(ui: ShadowRootContentScriptUi<VueShadowMount>): () => void {
     const syncVisibility = () => {
-        const fullscreenElement = document.fullscreenElement;
+        const fullscreenElement = getFullscreenElement(document);
         const isVideoFullscreen = fullscreenElement != null
-            && (fullscreenElement.matches('video') || fullscreenElement.querySelector('video') !== null);
+            && (fullscreenElement.tagName === 'VIDEO' || fullscreenElement.matches('video') || fullscreenElement.querySelector('video') !== null);
         if (isVideoFullscreen) {
             closePopup();
             ui.uiContainer.style.setProperty('display', 'none', 'important');
@@ -293,10 +294,10 @@ function subscribeFullscreenVisibility(ui: ShadowRootContentScriptUi<VueShadowMo
             ui.uiContainer.style.removeProperty('display');
         }
     };
-    document.addEventListener('fullscreenchange', syncVisibility, true);
+    const removeListener = onFullscreenChange(document, syncVisibility, true);
     syncVisibility();
     return () => {
-        document.removeEventListener('fullscreenchange', syncVisibility, true);
+        removeListener();
         ui.uiContainer.style.removeProperty('display');
     };
 }

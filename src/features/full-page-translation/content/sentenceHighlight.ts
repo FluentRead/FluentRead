@@ -262,16 +262,22 @@ export function installBilingualSentenceHighlight(document: Document): () => voi
             if (wrappers.length !== 1) return clear();
             collecting = {wrapper: ownerWrapper, source: textCollector(owner, 100_000)};
             pending = point;
-            // 收集期间也观察，避免跨帧使用已经变更或脱离页面的节点。
-            // document 的观察不穿透 Shadow DOM；同时观察每层实际根及其宿主祖先。
-            const options = {subtree: true, childList: true, characterData: true, attributes: true};
-            let ancestor: Node = owner;
-            while (true) {
+            // 仅观察当前段落子树（带属性过滤）与祖先链自身结构/显隐属性，避免整文档无过滤 subtree 唤醒。
+            const ownerOptions: MutationObserverInit = {
+                subtree: true, childList: true, characterData: true, attributes: true,
+                attributeFilter: ['style', 'class', 'hidden', 'inert', 'aria-hidden', 'translate', 'contenteditable', 'data-fr-translation-owned', 'data-fr-bilingual-sentence-formula'],
+            };
+            const ancestorOptions: MutationObserverInit = {
+                childList: true, attributes: true,
+                attributeFilter: ['style', 'class', 'hidden', 'inert', 'aria-hidden', 'translate'],
+            };
+            ownerAncestors.push(owner);
+            observer.observe(owner, ownerOptions);
+            let ancestor: Node | null = owner.parentNode;
+            while (ancestor) {
                 ownerAncestors.push(ancestor);
-                const root = ancestor.getRootNode();
-                observer.observe(root, options);
-                if (root === document) break;
-                ancestor = (root as ShadowRoot).host;
+                observer.observe(ancestor, ancestor.nodeType === 1 ? ancestorOptions : {childList: true});
+                ancestor = ancestor.parentNode ?? (ancestor.nodeType === 11 ? (ancestor as ShadowRoot).host : null);
             }
         }
         if (collecting) {

@@ -10,6 +10,8 @@ export const SHADOW_ROOT_EVENT = 'fluentread-open-shadow-root';
 export const ROUTE_CHANGE_EVENT = 'fluentread-route-change';
 export const SHADOW_BRIDGE_DISPOSE_EVENT = 'fluentread-shadow-bridge-dispose';
 export const SHADOW_BRIDGE_ENABLE_EVENT = 'fluentread-shadow-bridge-enable';
+export const SHADOW_ROOT_EVENTS_ENABLE_EVENT = 'fluentread-shadow-root-events-enable';
+export const SHADOW_ROOT_EVENTS_DISABLE_EVENT = 'fluentread-shadow-root-events-disable';
 export const SHADOW_BRIDGE_STATE_KEY = '__fluentReadShadowBridgeState__';
 export const SHADOW_BRIDGE_LIFECYCLE_STATE_KEY = '__fluentReadShadowBridgeLifecycleState__';
 
@@ -46,11 +48,40 @@ export interface ShadowRouteBridgeEnvironment {
     readonly navigationEvents?: BridgeEventTarget;
     readonly getHref: () => string;
     readonly createEvent: (type: string, init?: Record<string, unknown>) => unknown;
+    readonly shadowRootEventsEnabled?: boolean;
+}
+
+const shadowRootEventConsumers = new WeakMap<object, number>();
+
+function dispatchShadowRootEvent(target: Pick<EventTarget, 'dispatchEvent'>, type: string): void {
+    const view = (target as {defaultView?: {CustomEvent?: typeof CustomEvent}}).defaultView;
+    const EventCtor = view?.CustomEvent ?? CustomEvent;
+    target.dispatchEvent(new EventCtor(type));
+}
+
+/** Reference-counts isolated-world consumers of fluentread-open-shadow-root so MAIN world stays silent when unused. */
+export function retainShadowRootEvents(target: Pick<EventTarget, 'dispatchEvent'>): () => void {
+    const count = shadowRootEventConsumers.get(target) ?? 0;
+    shadowRootEventConsumers.set(target, count + 1);
+    if (count === 0) dispatchShadowRootEvent(target, SHADOW_ROOT_EVENTS_ENABLE_EVENT);
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        const next = shadowRootEventConsumers.get(target)! - 1;
+        if (next <= 0) {
+            shadowRootEventConsumers.delete(target);
+            dispatchShadowRootEvent(target, SHADOW_ROOT_EVENTS_DISABLE_EVENT);
+        } else {
+            shadowRootEventConsumers.set(target, next);
+        }
+    };
 }
 
 interface ShadowRouteBridgeState {
     readonly owner: symbol;
     readonly dispose: () => void;
+    readonly setShadowRootEventsEnabled: (enabled: boolean) => void;
 }
 
 interface ShadowRouteBridgeLifecycleState {
@@ -104,6 +135,10 @@ export function installShadowRouteBridgeCore(environment: ShadowRouteBridgeEnvir
     const originalReplaceState = environment.replaceState.get();
     let previousHref = environment.getHref();
     let disposed = false;
+    let emitShadowRootEvents = environment.shadowRootEventsEnabled ?? true;
+    const setShadowRootEventsEnabled = (enabled: boolean) => {
+        emitShadowRootEvents = enabled;
+    };
     const dispatchRouteChange = () => {
         if (disposed) return;
         const href = environment.getHref();
@@ -115,7 +150,7 @@ export function installShadowRouteBridgeCore(environment: ShadowRouteBridgeEnvir
         const root = Reflect.apply(originalAttachShadow, this, arguments);
         // 原生调用只读取一次 Web IDL 参数；通知失败不能把成功创建的 root 变成异常。
         try {
-            if (!disposed && (root as {mode?: string})?.mode === 'open') {
+            if (!disposed && emitShadowRootEvents && (root as {mode?: string})?.mode === 'open') {
                 this.dispatchEvent(environment.createEvent(SHADOW_ROOT_EVENT, {
                     bubbles: true,
                     composed: true,
@@ -161,7 +196,7 @@ export function installShadowRouteBridgeCore(environment: ShadowRouteBridgeEnvir
     // navigate 在提交前触发，保存同页滚动状态也会触发；只读取提交后的 URL，
     // 并与 history/hash/popstate 共用去重，避免误废弃仍属于当前页面的请求。
     environment.navigationEvents?.addEventListener('currententrychange', dispatchRouteChange);
-    environment.stateHost[SHADOW_BRIDGE_STATE_KEY] = {owner, dispose};
+    environment.stateHost[SHADOW_BRIDGE_STATE_KEY] = {owner, dispose, setShadowRootEventsEnabled};
     environment.documentEvents.addEventListener(SHADOW_BRIDGE_DISPOSE_EVENT, dispose);
     return dispose;
 }
@@ -172,23 +207,36 @@ export function installShadowRouteBridgeLifecycleCore(environment: ShadowRouteBr
     previous?.dispose?.();
 
     const owner = Symbol('fluentread-shadow-bridge-lifecycle');
-    let disposeBridge = installShadowRouteBridgeCore(environment);
+    let shadowRootEventsEnabled = environment.shadowRootEventsEnabled ?? true;
+    const install = () => installShadowRouteBridgeCore({...environment, shadowRootEventsEnabled});
+    let disposeBridge = install();
     const disable = () => disposeBridge();
     const enable = () => {
         if (environment.stateHost[SHADOW_BRIDGE_STATE_KEY]) return;
-        disposeBridge = installShadowRouteBridgeCore(environment);
+        disposeBridge = install();
     };
+    const setShadowEvents = (enabled: boolean) => {
+        shadowRootEventsEnabled = enabled;
+        const current = environment.stateHost[SHADOW_BRIDGE_STATE_KEY] as ShadowRouteBridgeState | undefined;
+        current?.setShadowRootEventsEnabled(enabled);
+    };
+    const enableShadowEvents = () => setShadowEvents(true);
+    const disableShadowEvents = () => setShadowEvents(false);
     const dispose = () => {
         const current = environment.stateHost[SHADOW_BRIDGE_LIFECYCLE_STATE_KEY] as ShadowRouteBridgeLifecycleState | undefined;
         if (current?.owner !== owner) return;
         environment.documentEvents.removeEventListener(SHADOW_BRIDGE_DISPOSE_EVENT, disable);
         environment.documentEvents.removeEventListener(SHADOW_BRIDGE_ENABLE_EVENT, enable);
+        environment.documentEvents.removeEventListener(SHADOW_ROOT_EVENTS_ENABLE_EVENT, enableShadowEvents);
+        environment.documentEvents.removeEventListener(SHADOW_ROOT_EVENTS_DISABLE_EVENT, disableShadowEvents);
         disposeBridge();
         clearBridgeState(environment.stateHost, SHADOW_BRIDGE_LIFECYCLE_STATE_KEY);
     };
 
     environment.documentEvents.addEventListener(SHADOW_BRIDGE_DISPOSE_EVENT, disable);
     environment.documentEvents.addEventListener(SHADOW_BRIDGE_ENABLE_EVENT, enable);
+    environment.documentEvents.addEventListener(SHADOW_ROOT_EVENTS_ENABLE_EVENT, enableShadowEvents);
+    environment.documentEvents.addEventListener(SHADOW_ROOT_EVENTS_DISABLE_EVENT, disableShadowEvents);
     environment.stateHost[SHADOW_BRIDGE_LIFECYCLE_STATE_KEY] = {owner, dispose};
     return dispose;
 }

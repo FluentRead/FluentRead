@@ -37,6 +37,7 @@ import {
     restoreTranslation,
     setBilingualContent,
     setBilingualLifecycleExternalManager,
+    syncTranslationLayoutObservers,
     setRenderedStyleAttribute,
     setRetryWrapper,
     setSingleTextSlotHosts,
@@ -1483,6 +1484,7 @@ describe('state 观察根迁移、宿主边界与 overflow 交接', () => {
             expect(wrapper.parentNode).toBe(owner);
             expect(attempt.state.controller.signal.aborted).toBe(false);
             externallyManaged = false;
+            syncTranslationLayoutObservers();
             source.data += ' after handoff';
             owner.setAttribute('title', 'host source title after handoff');
             await flushObservers();
@@ -1492,6 +1494,48 @@ describe('state 观察根迁移、宿主边界与 overflow 交接', () => {
             expect(owner.firstChild).toBe(source);
             expect(source.data.endsWith('Host update after handoff')).toBe(true);
         } finally { setBilingualLifecycleExternalManager(undefined); restoreTranslation(owner); }
+    });
+
+    it('外部 manager 已接管时新建布局观察器保持暂停，交还后才开始观察', () => {
+        const {document, window} = parseHTML('<html><body><p>Managed</p></body></html>');
+        const owner = document.querySelector<HTMLElement>('p')!;
+        const observe = vi.spyOn(window.MutationObserver.prototype, 'observe');
+        setBilingualLifecycleExternalManager(() => true);
+        try {
+            commit(owner);
+            expect(observe).not.toHaveBeenCalled();
+            setBilingualLifecycleExternalManager(undefined);
+            expect(observe).toHaveBeenCalledOnce();
+        } finally {
+            setBilingualLifecycleExternalManager(undefined);
+            restoreTranslation(owner);
+            observe.mockRestore();
+        }
+    });
+
+    it('syncTranslationLayoutObservers 安全清理已回收的 WeakRef', () => {
+        const {document, window} = parseHTML('<html><body><p>Collectible</p></body></html>');
+        const owner = document.querySelector<HTMLElement>('p')!;
+        const disconnect = vi.spyOn(window.MutationObserver.prototype, 'disconnect');
+        const OriginalWeakRef = globalThis.WeakRef;
+        vi.stubGlobal('WeakRef', class<T extends object> {
+            constructor(private readonly value: T) {}
+            deref(): T | undefined {
+                return 'observer' in (this.value as object) ? undefined : this.value;
+            }
+        });
+        try {
+            commit(owner);
+            disconnect.mockClear();
+            setBilingualLifecycleExternalManager(() => true);
+            syncTranslationLayoutObservers();
+            expect(disconnect).not.toHaveBeenCalled();
+        } finally {
+            setBilingualLifecycleExternalManager(undefined);
+            restoreTranslation(owner);
+            vi.stubGlobal('WeakRef', OriginalWeakRef);
+            disconnect.mockRestore();
+        }
     });
 });
 
@@ -2357,7 +2401,7 @@ describe('公共 state 入口的跨 document 与 manager 根交还边界', () =>
                 artifactAttached: wrapper.parentNode === owner, sameText: owner.firstChild === source, value: source.data,
                 oldHeight: ancestor.style.height, disconnects: disconnect.mock.calls.length})
                 .toEqual({active: false, aborted: true, artifactAttached: false, sameText: true,
-                    value: 'Host changed after root handoff', oldHeight: '24px', disconnects: 2});
+                    value: 'Host changed after root handoff', oldHeight: '24px', disconnects: 3});
         } finally { setBilingualLifecycleExternalManager(undefined); restoreTranslation(owner); disconnect.mockRestore(); }
     });
 
@@ -2399,7 +2443,7 @@ describe('公共 state 入口的跨 document 与 manager 根交还边界', () =>
             const listeners = add.mock.calls.filter(([type]) => type === 'resize');
             expect(listeners).toHaveLength(2);
             listeners.forEach(([, listener]) => expect(remove).toHaveBeenCalledWith('resize', listener));
-            expect(disconnect).toHaveBeenCalledTimes(2);
+            expect(disconnect).toHaveBeenCalledTimes(3);
         } finally {
             setBilingualLifecycleExternalManager(undefined); restoreTranslation(owner);
             view.restore(); disconnect.mockRestore();

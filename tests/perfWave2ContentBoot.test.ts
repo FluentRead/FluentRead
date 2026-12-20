@@ -390,11 +390,20 @@ describe('Wave 2B–3: Lazy full-page-translation & wholePageBarPublic facades',
         let barLoads = 0;
         const store = {
             on: true,
+            to: 'zh-Hans',
             wholePageTranslateEnabled: true,
             wholePageTranslateHotkey: 'Alt+Shift+T',
             customWholePageTranslateHotkey: '',
+            wholePageTranslateBarVisibility: 'mode-only' as 'mode-only' | 'always' | 'off',
+            wholePageTranslateEngine: 'browser-builtin',
+            wholePageTranslateFallback: 'prompt',
         };
-        vi.doMock('@/src/services/config/store', () => ({config: store}));
+        const configListeners = new Set<() => void>();
+        const subscribeConfigMock = (listener: () => void) => {
+            configListeners.add(listener);
+            return () => { configListeners.delete(listener); };
+        };
+        vi.doMock('@/src/services/config/store', () => ({config: store, subscribeConfig: subscribeConfigMock}));
         vi.doMock('@/src/features/full-page-translation/content/wholePageTranslateBar', () => {
             barLoads += 1;
             return barMock;
@@ -408,6 +417,23 @@ describe('Wave 2B–3: Lazy full-page-translation & wholePageBarPublic facades',
         expect(barPub.isWholePageTranslateBarMounted()).toBe(false);
         barPub.unmountWholePageTranslateBar();
         expect(barLoads).toBe(0);
+
+        // mode-only idle mount keeps wholePageTranslateBar unimported while marking controller mounted
+        await barPub.mountWholePageTranslateBar({isInvalid: false} as never);
+        expect(barPub.isWholePageTranslateBarMounted()).toBe(true);
+        for (const listener of [...configListeners]) listener();
+        expect(barLoads).toBe(0);
+        // External state visibility transition loads lazily without re-entering sync
+        const barState = await import('@/src/features/full-page-translation/content/wholePageTranslateState');
+        barState.syncWholePageBarState(
+            {active: true, sessionId: 9},
+            {sessionId: 9},
+            {on: true, to: 'zh-Hans', wholePageTranslateBarVisibility: 'always'},
+        );
+        await Promise.resolve();
+        barPub.unmountWholePageTranslateBar();
+        expect(barPub.isWholePageTranslateBarMounted()).toBe(false);
+        barLoads = 0;
 
         // Hotkey ignores untrusted, repeat, disabled, typing, reserved, and non-matching keys with 0 bar imports
         const controller = new AbortController();
@@ -433,37 +459,63 @@ describe('Wave 2B–3: Lazy full-page-translation & wholePageBarPublic facades',
         fireKey({key: 'X', code: 'KeyX'});
         expect(barLoads).toBe(0);
 
-        // Fresh cold triggerWholePageReplaceTranslation & cold non-stale mountWholePageTranslateBar
+        // Fresh cold triggerWholePageReplaceTranslation & cold non-stale mountWholePageTranslateBar when visible
         await expect(barPub.triggerWholePageReplaceTranslation()).resolves.toBe(true);
         expect(barLoads).toBe(1);
         expect(barMock.triggerWholePageReplaceTranslation).toHaveBeenCalledOnce();
 
         vi.resetModules();
         barMock.mountWholePageTranslateBar.mockClear();
-        vi.doMock('@/src/services/config/store', () => ({config: store}));
+        const alwaysStore = {...store, wholePageTranslateBarVisibility: 'always' as const};
+        const activeProgressMock = {
+            getFullPageTranslationProgress: () => ({active: true, sessionId: 1}),
+            subscribeFullPageTranslationProgress: () => () => undefined,
+        };
+        vi.doMock('@/src/services/config/store', () => ({config: alwaysStore, subscribeConfig: subscribeConfigMock}));
+        vi.doMock('@/src/features/full-page-translation/progress', () => activeProgressMock);
         vi.doMock('@/src/features/full-page-translation/content/wholePageTranslateBar', () => barMock);
         const barPub2 = await import('@/src/features/full-page-translation/ui/wholePageBarPublic');
         await barPub2.mountWholePageTranslateBar({isInvalid: false} as never);
         expect(barMock.mountWholePageTranslateBar).toHaveBeenCalledOnce();
+        await barPub2.mountWholePageTranslateBar({isInvalid: false} as never);
+        expect(barMock.mountWholePageTranslateBar).toHaveBeenCalledTimes(2);
 
-        // Stale mount cancelled by unmount before resolution
+        // Stale mount cancelled by unmount before resolution (also exercises concurrent loadingBar reuse)
         vi.resetModules();
         barMock.mountWholePageTranslateBar.mockClear();
-        vi.doMock('@/src/services/config/store', () => ({config: store}));
+        vi.doMock('@/src/services/config/store', () => ({config: alwaysStore, subscribeConfig: subscribeConfigMock}));
+        vi.doMock('@/src/features/full-page-translation/progress', () => activeProgressMock);
         vi.doMock('@/src/features/full-page-translation/content/wholePageTranslateBar', () => barMock);
         const barPub3 = await import('@/src/features/full-page-translation/ui/wholePageBarPublic');
         const staleMount = barPub3.mountWholePageTranslateBar({isInvalid: false} as never);
         const dupMount = barPub3.mountWholePageTranslateBar({isInvalid: false} as never);
+        const dupTrigger = barPub3.triggerWholePageReplaceTranslation();
         barPub3.unmountWholePageTranslateBar();
-        await Promise.all([staleMount, dupMount]);
+        await Promise.all([staleMount, dupMount, dupTrigger]);
         expect(barMock.mountWholePageTranslateBar).not.toHaveBeenCalled();
+
+        // mount -> unmount -> mount while import is still pending must mount the new generation
+        vi.resetModules();
+        barMock.mountWholePageTranslateBar.mockClear();
+        vi.doMock('@/src/services/config/store', () => ({config: alwaysStore, subscribeConfig: subscribeConfigMock}));
+        vi.doMock('@/src/features/full-page-translation/progress', () => activeProgressMock);
+        vi.doMock('@/src/features/full-page-translation/content/wholePageTranslateBar', () => barMock);
+        const barPub4 = await import('@/src/features/full-page-translation/ui/wholePageBarPublic');
+        const firstCtx = {isInvalid: false, id: 'first'} as never;
+        const secondCtx = {isInvalid: false, id: 'second'} as never;
+        const firstMount = barPub4.mountWholePageTranslateBar(firstCtx);
+        barPub4.unmountWholePageTranslateBar();
+        const secondMount = barPub4.mountWholePageTranslateBar(secondCtx);
+        await Promise.all([firstMount, secondMount]);
+        expect(barMock.mountWholePageTranslateBar).toHaveBeenCalledOnce();
+        expect(barMock.mountWholePageTranslateBar).toHaveBeenCalledWith(secondCtx);
 
         // Matching hotkey triggers once loaded synchronously
         fireKey({});
         expect(onTriggered).toHaveBeenCalledOnce();
-        expect(barMock.triggerWholePageReplaceTranslation).toHaveBeenCalledTimes(2);
+        expect(barMock.triggerWholePageReplaceTranslation).toHaveBeenCalledTimes(3);
         await barPub.mountWholePageTranslateBar({isInvalid: false} as never);
-        expect(barMock.mountWholePageTranslateBar).toHaveBeenCalledOnce();
+        expect(barMock.mountWholePageTranslateBar).toHaveBeenCalledTimes(2);
         expect(barPub.isWholePageTranslateBarMounted()).toBe(true);
         expect(barPub.triggerWholePageReplaceTranslation()).toBe(true);
         barPub.unmountWholePageTranslateBar();

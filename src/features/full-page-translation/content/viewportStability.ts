@@ -4,6 +4,7 @@
  * 主要内容：局部变化只补偿同一滚动面上方的内容并在面内命中，全量恢复按已知 owner 保护各滚动面上沿；同步只读捕获共享祖先与几何，写入后复验滚动面并重新测量，按实际滚动响应有界校正缩放单位与取整，另提供滚动空闲门控。
  * 模块边界：本文件只管理可逆的浏览器视口状态与延迟回调，具体重启目标仍由全文 runtime 决定。
  */
+import {createAbortError} from '@/src/shared/function/abort';
 import {getComposedParent, maxComposedAncestorDepth} from '@/src/core/translation/public';
 import {createSynchronousDomReadCache, getActiveDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import type {FullPageScrollDirection} from './fullPagePriority';
@@ -316,6 +317,7 @@ interface QueuedFullPageCommit {
     readonly node: Node;
     readonly prepare?: () => void;
     readonly run: () => void;
+    readonly cancel: (reason: Error) => void;
     readonly wrapBatch?: <T>(run: () => T) => T;
 }
 
@@ -326,6 +328,19 @@ export interface FullPageTwoPhaseCommit<P, T> {
 
 let queuedFullPageCommits: QueuedFullPageCommit[] = [];
 let commitFlushScheduled = false;
+let cancelScheduledCommitFlush: (() => void) | null = null;
+
+/** 取消尚未执行的全文提交批次并释放挂起 DOM 节点与计时器，避免恢复/卸载后继续测量锚点。 */
+export function cancelQueuedFullPageCommits(): void {
+    cancelScheduledCommitFlush?.();
+    cancelScheduledCommitFlush = null;
+    commitFlushScheduled = false;
+    if (queuedFullPageCommits.length === 0) return;
+    const cancelled = queuedFullPageCommits;
+    queuedFullPageCommits = [];
+    const reason = createAbortError('全文翻译提交已取消');
+    for (const item of cancelled) item.cancel(reason);
+}
 
 function scheduleFullPageCommitFlush(): void {
     if (commitFlushScheduled) return;
@@ -334,22 +349,34 @@ function scheduleFullPageCommitFlush(): void {
     if (useRaf) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         let flushed = false;
+        const cancelTimers = () => {
+            flushed = true;
+            clearTimeout(timer);
+            window.cancelAnimationFrame?.(frame);
+        };
         const flushOnce = (fromRaf: boolean) => {
             if (flushed) return;
             flushed = true;
+            cancelScheduledCommitFlush = null;
             if (fromRaf) clearTimeout(timer);
             else window.cancelAnimationFrame?.(frame);
             flushFullPageCommitBatch();
         };
         const frame = window.requestAnimationFrame(() => flushOnce(true));
         timer = setTimeout(() => flushOnce(false), FULL_PAGE_COMMIT_RAF_FALLBACK_MS);
+        cancelScheduledCommitFlush = cancelTimers;
     } else {
-        setTimeout(flushFullPageCommitBatch, 0);
+        const timer = setTimeout(() => {
+            cancelScheduledCommitFlush = null;
+            flushFullPageCommitBatch();
+        }, 0);
+        cancelScheduledCommitFlush = () => clearTimeout(timer);
     }
 }
 
 function flushFullPageCommitBatch(): void {
     commitFlushScheduled = false;
+    cancelScheduledCommitFlush = null;
     const batch = queuedFullPageCommits.splice(0, MAX_FULL_PAGE_COMMIT_BATCH_SIZE);
     const wrapBatch = batch.find((item) => item.wrapBatch)?.wrapBatch;
     withFullPageViewportAnchor(() => {
@@ -381,6 +408,7 @@ export function runInFullPageCommitBatch<T, P = undefined>(
             queuedFullPageCommits.push({
                 node,
                 ...(wrapBatch ? {wrapBatch} : {}),
+                cancel: reject,
                 run: () => {
                     try { resolve(run()); }
                     catch (error) { reject(error); }
@@ -392,6 +420,7 @@ export function runInFullPageCommitBatch<T, P = undefined>(
             queuedFullPageCommits.push({
                 node,
                 ...(wrapBatch ? {wrapBatch} : {}),
+                cancel: reject,
                 prepare: () => {
                     try { prepared = run.prepare(); }
                     catch (error) {

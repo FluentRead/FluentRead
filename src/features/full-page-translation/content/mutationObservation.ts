@@ -4,7 +4,7 @@
  * 主要内容：按既有 matches/tagName/style 契约识别元素，保留 ShadowRoot 的宿主观察目标并按宿主连接性释放失效根；保留通用保护、话题标签 rel、按钮标签及资格、产物完整性属性，合并网站依赖；复杂选择器取消属性过滤，识别同值无操作变更并校验合成段身份标记，按断言批量判定增删节点，按检查点去重同节点同属性的变化，按树包含关系合并扫描根，并以会话队列分片复验结构变化涉及的 owner。
  * 模块边界：仅生成选项、读取传入节点的树关系并按注入时钟消费根队列，不创建观察器，仅消费注入的时钟与调度端口、不读取全局 DOM、配置或页面会话；标记核验只接收最小状态，不反向依赖翻译状态实现。
  */
-import {getSiteAdapterAttributeFilter} from '@/src/core/site-adaptation/compiler';
+import {getSiteAdapterAttributeFilter, getSiteAdapterHasScopeAnchors} from '@/src/core/site-adaptation/compiler';
 import type {TranslationSiteAdapter} from '@/src/core/translation/types';
 
 export function isElementNode(node: Node | null | undefined): node is Element {
@@ -108,6 +108,33 @@ export function createTranslationMutationObserverOptions(adapters: readonly Tran
         attributes: true, attributeOldValue: true,
         ...(attributeFilter === null ? {} : {attributeFilter}),
     };
+}
+
+export interface SiteMutationMetadata {
+    readonly observerOptions: MutationObserverInit;
+    readonly siteAttributes: ReturnType<typeof getSiteAdapterAttributeFilter>;
+    readonly siteDependencySet: ReadonlySet<string> | null;
+    readonly hasScopeAnchors: ReturnType<typeof getSiteAdapterHasScopeAnchors> | null;
+    readonly siteChildListAdapters: readonly TranslationSiteAdapter[];
+}
+
+const siteMutationMetadataCache = new WeakMap<readonly TranslationSiteAdapter[], SiteMutationMetadata>();
+
+/** 按不可变 adapters 数组引用缓存观察器选项与属性依赖集合，避免每次 MutationObserver 回调重复解析。 */
+export function getCachedSiteMutationMetadata(adapters: readonly TranslationSiteAdapter[]): SiteMutationMetadata {
+    const cached = siteMutationMetadataCache.get(adapters);
+    if (cached) return cached;
+    const siteAttributes = getSiteAdapterAttributeFilter(adapters);
+    const siteDependencies = getSiteAdapterAttributeFilter(adapters, [], true);
+    const metadata: SiteMutationMetadata = {
+        observerOptions: createTranslationMutationObserverOptions(adapters),
+        siteAttributes,
+        siteDependencySet: siteDependencies ? new Set(siteDependencies) : null,
+        hasScopeAnchors: siteAttributes === null ? getSiteAdapterHasScopeAnchors(adapters) : null,
+        siteChildListAdapters: adapters.filter(adapter => adapter.childListRescanRoot),
+    };
+    siteMutationMetadataCache.set(adapters, metadata);
+    return metadata;
 }
 
 /**

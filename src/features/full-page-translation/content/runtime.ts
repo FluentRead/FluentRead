@@ -78,6 +78,7 @@ import {
     setBilingualSkeletonRefreshHandler,
     setRenderedStyleAttribute,
     setRetryWrapper,
+    syncTranslationLayoutObservers,
     type TranslationState,
 } from "@/src/features/full-page-translation/content/state";
 import {
@@ -129,8 +130,8 @@ import {enqueueDeferredVisibilityBinding, flushDeferredVisibilityBindingForKey, 
 import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {createHoverRemountDispatch} from './hoverRemountDispatch';
 import {personalCorrectionIsCurrent, registerPersonalCorrectionResult} from './personalCorrections';
-import {getSiteAdapterAttributeFilter, getSiteAdapterHasScopeAnchors, resolveSiteAttributeMutationRoots} from '@/src/core/site-adaptation/compiler';
-import {createScopeRevalidationRegistry, isElementNode, isNoopMutationRecord, asHTMLElement, mutationTargetElement, isConnectedMutationRoot, createMutationRescanSelector, createTranslationAttributeMutationFilter, createTranslationMutationObserverOptions, mutationRootContains as nodeContains, collapseMutationRescanRoot as broadRescanRoot} from './mutationObservation';
+import {resolveSiteAttributeMutationRoots} from '@/src/core/site-adaptation/compiler';
+import {createScopeRevalidationRegistry, isElementNode, isNoopMutationRecord, asHTMLElement, mutationTargetElement, isConnectedMutationRoot, createMutationRescanSelector, createTranslationAttributeMutationFilter, getCachedSiteMutationMetadata, mutationRootContains as nodeContains, collapseMutationRescanRoot as broadRescanRoot} from './mutationObservation';
 import {isWithinTranslationModal, mayChangeTranslationModal} from './modalPriority';
 import {refreshModalSession} from './modalSession';
 import {createAttributeMutationBatch, createNonlocalAttributeRevalidation} from './attributeMutationBatch';
@@ -1228,7 +1229,7 @@ function observeFullPageRoot(session: FullPageSession, root: Node): void {
     if (!isConnectedMutationRoot(root) || session.roots.has(root)) return;
     session.roots.add(root);
     session.modalDirty = true;
-    session.mutationObserver.observe(root, createTranslationMutationObserverOptions(getCurrentTranslationCore(session.scope).adapters));
+    session.mutationObserver.observe(root, getCachedSiteMutationMetadata(getCurrentTranslationCore(session.scope).adapters).observerOptions);
 }
 
 /** 路由切换刷新所有活树的属性依赖；卸载组件后断开旧 ShadowRoot，避免会话强引用累积。 */
@@ -1246,7 +1247,7 @@ function refreshFullPageObservationRoots(session: FullPageSession, refreshOption
     // 卸载组件而丢掉同一任务内活页面上的正文/保护变化。只换属性选项无需断开。
     const pending = removed ? session.mutationObserver.takeRecords() : [];
     if (removed) session.mutationObserver.disconnect();
-    const options = createTranslationMutationObserverOptions(getCurrentTranslationCore(session.scope).adapters);
+    const options = getCachedSiteMutationMetadata(getCurrentTranslationCore(session.scope).adapters).observerOptions;
     session.roots.forEach(root => session.mutationObserver.observe(root, options));
     if (pending.length) processFullPageMutations(session, pending);
 }
@@ -1490,17 +1491,16 @@ function resolveStatefulMutationTargets(
     session: FullPageSession,
     element: Element,
 ): HTMLElement[] {
-    const targets = new Set<HTMLElement>();
     const direct = resolveStatefulMutationTarget(element);
-    if (direct) targets.add(direct);
     const descendants = session.statefulTargetsByAncestor.get(element);
-    if (descendants) {
-        for (const target of Array.from(descendants)) {
-            if (getTranslationState(target)) targets.add(target);
-            else unregisterSessionStatefulTarget(session, target);
-        }
+    if (!descendants) return direct ? [direct] : [];
+    const targets: HTMLElement[] = direct ? [direct] : [];
+    for (const target of descendants) {
+        if (target === direct) continue;
+        if (getTranslationState(target)) targets.push(target);
+        else unregisterSessionStatefulTarget(session, target);
     }
-    return [...targets];
+    return targets;
 }
 
 /** 结构或属性关系变化后，先取消已不在正文范围内的旧候选，再扫描新候选。 */
@@ -1519,11 +1519,7 @@ function restoreStatefulTargetOutsideScope(session: FullPageSession, target: HTM
 function processFullPageMutations(session: FullPageSession, mutations: readonly MutationRecord[]): void {
     if (!session.active || fullPageSession !== session) return;
     const core = getCurrentTranslationCore(session.scope);
-    const siteAttributes = getSiteAdapterAttributeFilter(core.adapters);
-    // :has 等关系选择器优先收敛到提取出的安全祖先锚点；不可穷举或涉及兄弟组合器时保守回退整文档。
-    const siteDependencies = getSiteAdapterAttributeFilter(core.adapters, [], true);
-    const siteDependencySet = siteDependencies ? new Set(siteDependencies) : null;
-    const hasScopeAnchors = siteAttributes === null ? getSiteAdapterHasScopeAnchors(core.adapters) : null;
+    const {siteAttributes, siteDependencySet, hasScopeAnchors, siteChildListAdapters} = getCachedSiteMutationMetadata(core.adapters);
     // materialize 较宽行内段时，每个被移动来源节点都可能排入一条 childList 记录。
     // 精确快照在本次回调内稳定，因此每个 loading generation 只校验一次，
     // 避免进行 O(records) 次克隆。
@@ -1562,7 +1558,6 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
             attributeBatch.invalidate();
         },
     };
-    const siteChildListAdapters = core.adapters.filter(adapter => adapter.childListRescanRoot);
     const siteChildListRoots = siteChildListAdapters.length ? new WeakSet<Element>() : null;
     const adapterScopeRoots = new Set<Element>();
     for (const mutation of mutations) {
@@ -1770,6 +1765,7 @@ function stopFullPageSession(): void {
     fullPageSession = null; diagnosticTracker.clearSession(session);
     releaseSessionDiscoveryReadCache(session);
     session.dispose();
+    syncTranslationLayoutObservers();
 }
 export function invalidateFullPageTranslationSessionCache(): void { if (fullPageSession?.active) invalidateFullPageRequestSessionCache(fullPageSession); }
 /** 新路由取消旧请求并重扫当前 DOM；旧页面的熔断和无需变更判定不能压住新页面。 */
@@ -1838,6 +1834,7 @@ export function autoTranslateEnglishPage(invocation: PageTranslationInvocation =
     try { session = createFullPageSession(root, settings, progressSessionId); }
     catch (error) { finishFullPageTranslationProgress(progressSessionId); throw error; }
     fullPageSession = session;
+    syncTranslationLayoutObservers();
     // 标题不在正文候选范围内（<head> 属硬裁剪标签），单独随会话翻译并跟随 SPA 改写；
     // 高级设置可关闭，关闭后标签页保持原标题。
     if (config.pageTitleTranslationEnabled !== false) startFullPageTitleTranslation(session.translationConfig);

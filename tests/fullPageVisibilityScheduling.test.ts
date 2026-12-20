@@ -1732,7 +1732,7 @@ describe("全文翻译可见性锚点", () => {
                 ownerSetCopies,
                 trailingAndBoundaryTimers: timer.mock.calls.filter(([, delay]) => delay === 500).length,
                 clearedTimers: clearTimer.mock.calls.length,
-            }).toEqual({ownerSetCopies: 1, trailingAndBoundaryTimers: 240, clearedTimers: 0});
+            }).toEqual({ownerSetCopies: 0, trailingAndBoundaryTimers: 240, clearedTimers: 0});
             expect(owners.map(getTranslationState)).toEqual(states);
         } finally {
             timer.mockRestore(); clearTimer.mockRestore(); copy.mockRestore();

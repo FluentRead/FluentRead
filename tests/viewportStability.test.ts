@@ -5,6 +5,7 @@ import {
     createFullPageScrollController,
     noteViewportScrollDirection,
     resetViewportScrollDirections,
+    cancelQueuedFullPageCommits,
     runInFullPageCommitBatch,
     withFullPageViewportAnchor,
     withFullPageRestorationAnchors,
@@ -943,6 +944,27 @@ describe('全文翻译视口稳定性', () => {
         const hiddenRun = runInFullPageCommitBatch(nodes[0], () => 'hidden-ok');
         await vi.advanceTimersByTimeAsync(0);
         expect(await hiddenRun).toBe('hidden-ok');
+
+        // 取消空队列为安全空操作
+        cancelQueuedFullPageCommits();
+        // 取消后台定时器批次：拒绝为 AbortError 且不再执行回调
+        const hiddenCallback = vi.fn(() => 'never');
+        const cancelledHidden = runInFullPageCommitBatch(nodes[0], hiddenCallback);
+        cancelQueuedFullPageCommits();
+        await expect(cancelledHidden).rejects.toMatchObject({name: 'AbortError'});
+        await vi.advanceTimersByTimeAsync(32);
+        expect(hiddenCallback).not.toHaveBeenCalled();
+
+        // 取消前台 rAF 批次：同时取消 rAF 与兜底定时器并拒绝全部待提交项
+        Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'});
+        const rafCallback = vi.fn(() => 'never-raf');
+        const cancelledRaf = runInFullPageCommitBatch(nodes[0], {prepare: () => 1, apply: rafCallback});
+        cancelQueuedFullPageCommits();
+        await expect(cancelledRaf).rejects.toMatchObject({name: 'AbortError'});
+        await vi.advanceTimersByTimeAsync(32);
+        expect(rafCallback).not.toHaveBeenCalled();
+        // 重复取消安全幂等
+        cancelQueuedFullPageCommits();
     });
 
     it('内部滚动容器向上滚动插入双语译文时锚定中下部阅读位置，消除向下回跳且页首不回弹（#1571）', () => {

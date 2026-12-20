@@ -23,7 +23,7 @@ import {cloneTranslationElementInert} from '@/src/core/translation/inertClone';
 import {getInlineCodeClass, inlineCodeNodesAreAllowed} from '@/src/core/translation/inlineCodeProtocol';
 import {isIdentifierLikeText, isTranslationTextNodeProtected} from "@/src/core/translation/text";
 import {clearTranslationFailedHost} from "@/src/features/full-page-translation/core/hostMarkers";
-import {resetViewportScrollDirections, withFullPageRestorationAnchors} from './viewportStability';
+import {cancelQueuedFullPageCommits, resetViewportScrollDirections, withFullPageRestorationAnchors} from './viewportStability';
 import {allMutationNodesMatch} from './mutationObservation';
 import {disableBilingualRenderingContainment} from './renderingContainment';
 import {isPreparedManpageParagraph} from '@/src/core/translation/manpage';
@@ -190,6 +190,10 @@ interface TranslationLayoutRootObserver {
     observer: MutationObserver;
     owners: Set<WeakRef<HTMLElement>>;
     releaseResizeListener: () => void;
+    target: Node;
+    options: MutationObserverInit;
+    paused: boolean;
+    ref: WeakRef<TranslationLayoutRootObserver>;
 }
 
 export interface TranslationState {
@@ -305,6 +309,7 @@ function synchronizeTranslationLayoutMeasurements(measurements: TranslationLayou
     layoutMeasurementVersions.set(measurements, layoutStyleVersion);
 }
 const layoutObserversByRoot = new WeakMap<TranslationLayoutObserverRoot, TranslationLayoutRootObserver>();
+const layoutObserverEntries = new Set<WeakRef<TranslationLayoutRootObserver>>();
 const pendingLayoutRefreshes = new Set<HTMLElement>();
 let layoutRefreshBatchScheduled = false;
 let bilingualOwnerRemountHandler: ((mutations: readonly MutationRecord[]) => void) | undefined;
@@ -357,9 +362,29 @@ export function setBilingualArtifactCapitulationHandler(
     bilingualArtifactCapitulationHandler = handler;
 }
 
+/** 外部全文会话接管期间暂停独立布局观察器的 MutationObserver，交还后恢复观察以消除双份全文档记录。 */
+export function syncTranslationLayoutObservers(): void {
+    const external = Boolean(bilingualLifecycleExternallyManaged?.());
+    for (const ref of layoutObserverEntries) {
+        const entry = ref.deref();
+        if (!entry) {
+            layoutObserverEntries.delete(ref);
+            continue;
+        }
+        if (external && !entry.paused) {
+            entry.observer.disconnect();
+            entry.paused = true;
+        } else if (!external && entry.paused) {
+            entry.observer.observe(entry.target, entry.options);
+            entry.paused = false;
+        }
+    }
+}
+
 export function setBilingualLifecycleExternalManager(handler: (() => boolean) | undefined): void {
     const hadManager = bilingualLifecycleExternallyManaged !== undefined;
     bilingualLifecycleExternallyManaged = handler;
+    syncTranslationLayoutObservers();
     // 接管期间旧根的 records 不属于独立管理器；明确交还时重登记当前根并释放旧租约。
     if (hadManager && !handler?.()) {
         activeNodeRefs.forEach((ref) => {
@@ -1746,14 +1771,16 @@ function createTranslationLayoutRootObserver(root: TranslationLayoutObserverRoot
         getCurrentTranslationCore().adapters.filter(adapter => adapter.forceTranslate?.length),
         ["style", "class", "id", ...SOURCE_STRUCTURE_ATTRIBUTES],
     );
-    observer.observe(target, {
+    const options: MutationObserverInit = {
         childList: true,
         subtree: true,
         attributes: true,
         attributeOldValue: true,
         ...(attributeFilter ? {attributeFilter} : {}),
         characterData: true,
-    });
+    };
+    const paused = Boolean(bilingualLifecycleExternallyManaged?.());
+    if (!paused) observer.observe(target, options);
     // 只在有活动译文时响应真实窗口尺寸变化；合并到 rAF 帧内按共享截断批处理复核，并在全部弱引用失活后自解绑。
     const view = document.defaultView;
     let resizeFrame: number | undefined;
@@ -1764,6 +1791,7 @@ function createTranslationLayoutRootObserver(root: TranslationLayoutObserverRoot
         }
         view?.removeEventListener("resize", handleResize);
     };
+    let entry!: TranslationLayoutRootObserver;
     const runResizeRefresh = (flushImmediately: boolean) => {
         const liveOwners: HTMLElement[] = [];
         owners.forEach((ref) => {
@@ -1777,6 +1805,7 @@ function createTranslationLayoutRootObserver(root: TranslationLayoutObserverRoot
         if (owners.size === 0) {
             observer.disconnect();
             releaseResizeListener();
+            layoutObserverEntries.delete(entry.ref);
             layoutObserversByRoot.delete(root);
             return;
         }
@@ -1799,7 +1828,9 @@ function createTranslationLayoutRootObserver(root: TranslationLayoutObserverRoot
         runResizeRefresh(false);
     };
     view?.addEventListener("resize", handleResize);
-    return {observer, owners, releaseResizeListener};
+    entry = {observer, owners, releaseResizeListener, target, options, paused, ref: undefined as unknown as WeakRef<TranslationLayoutRootObserver>};
+    entry.ref = new WeakRef(entry);
+    return entry;
 }
 
 function retainTranslationLayoutRoot(owner: HTMLElement, root: TranslationLayoutObserverRoot): void {
@@ -1808,6 +1839,7 @@ function retainTranslationLayoutRoot(owner: HTMLElement, root: TranslationLayout
         observerState = createTranslationLayoutRootObserver(root);
         if (!observerState) return;
         layoutObserversByRoot.set(root, observerState);
+        layoutObserverEntries.add(observerState.ref);
     }
     observerState.owners.add(trackActiveNode(owner));
 }
@@ -1825,6 +1857,7 @@ function releaseTranslationLayoutRoot(owner: HTMLElement, root: TranslationLayou
     }
     observerState.observer.disconnect();
     observerState.releaseResizeListener();
+    layoutObserverEntries.delete(observerState.ref);
     layoutObserversByRoot.delete(root);
 }
 
@@ -2549,5 +2582,6 @@ export function restoreAllTranslations(): void {
     const nodes: HTMLElement[] = [];
     forEachActiveNode((node) => nodes.push(node));
     withFullPageRestorationAnchors(() => nodes.forEach((node) => restoreTranslation(node)), nodes);
+    cancelQueuedFullPageCommits();
     resetViewportScrollDirections();
 }

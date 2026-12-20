@@ -576,18 +576,38 @@ describe('browser built-in translation detection and language pack preparation',
         expect(await detectPageSourceLanguageForBuiltin('zh-Hans', sampleDoc)).toBe('ja');
         expect(destroyOk).toHaveBeenCalledOnce();
 
-        // innerText 存在时优先读取 innerText；destroy 抛错静默忽略
-        const innerTextDoc = {
+        // 缺少 createTreeWalker 时回退 textContent，且不触发 body.innerText 同步布局；destroy 抛错静默忽略
+        const innerTextGetter = vi.fn(() => 'SHOULD_NOT_READ');
+        const fallbackDoc = {
             documentElement: {lang: ''},
-            body: {innerText: 'Guten Tag Welt', textContent: ''},
+            body: Object.defineProperty({textContent: 'Guten Tag Welt'}, 'innerText', {get: innerTextGetter}),
         } as unknown as Document;
-        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', innerTextDoc, {
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', fallbackDoc, {
             availability: async () => 'available',
             create: async () => ({
                 detect: async () => [{detectedLanguage: 'de', confidence: 0.95}],
                 destroy: () => { throw new Error('destroy boom'); },
             }),
         })).toBe('de');
+        expect(innerTextGetter).not.toHaveBeenCalled();
+
+        // 真实 DOM 下优先使用有界 TreeWalker 并跳过 script/style/hidden 与纯空白文本，不触碰 body.innerText
+        const filteredDoc = parseHTML('<html><body><script>ignore script</script><style>ignore style</style><p hidden>ignore hidden</p><p>   </p><p>Bonjour monde</p></body></html>').document as unknown as Document;
+        const detectSpy = vi.fn(async () => [{detectedLanguage: 'fr', confidence: 0.99}]);
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', filteredDoc, {
+            availability: async () => 'available',
+            create: async () => ({detect: detectSpy}),
+        })).toBe('fr');
+        expect(detectSpy).toHaveBeenCalledWith('Bonjour monde');
+
+        // 仅含脚本/隐藏节点时样本为空，不创建 detector 实例
+        const emptySampleDoc = parseHTML('<html><body><script>ignore</script></body></html>').document as unknown as Document;
+        const createEmpty = vi.fn();
+        expect(await detectPageSourceLanguageForBuiltin('zh-Hans', emptySampleDoc, {
+            availability: async () => 'available',
+            create: createEmpty,
+        })).toBe('en');
+        expect(createEmpty).not.toHaveBeenCalled();
 
         // availability !== 'available' -> 不调用 create
         const createNever = vi.fn();

@@ -1,0 +1,86 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 6
+    labels:
+      - "dependencies"
+      - "automated"
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      dev-tooling-minor-patch:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+      production-minor-patch:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+        exclude-patterns:
+          - "onnxruntime-web"
+          - "pdfjs-dist"
+          - "@huggingface/transformers*"
+          - "@wllama/wllama"
+          - "quickjs-emscripten-core"
+          - "@jitl/quickjs-wasmfile-release-sync"
+          - "ppu-paddle-ocr"
+          - "@uzen/kokoro-js"
+    ignore:
+      # Exclude pinned runtime/WASM and core framework packages from automatic major upgrades.
+      - dependency-name: "onnxruntime-web"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "pdfjs-dist"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@huggingface/transformers"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@huggingface/transformers-kokoro"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@wllama/wllama"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "quickjs-emscripten-core"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@jitl/quickjs-wasmfile-release-sync"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "ppu-paddle-ocr"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@uzen/kokoro-js"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "wxt"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "vite"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "vite-userscript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "vue"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "element-plus"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "github-actions"
+      - "automated"
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

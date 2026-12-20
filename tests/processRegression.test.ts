@@ -22,6 +22,9 @@ const nativeGroups = [
     'tests/safariContainerUi.test.mjs',
     'tests/releaseStorePreflight.test.mjs',
     'tests/releaseStoreSubmit.test.mjs',
+    'tests/releasePrepare.test.mjs',
+    'tests/releaseStoreWatch.test.mjs',
+    'tests/releaseChannels.test.mjs',
   ], arguments: ['--test-concurrency=1']},
   {name: 'agent bridge', files: ['tests/agentBridge.test.mjs', 'tests/fluentreadMcpServer.test.mjs'], arguments: []},
   {name: 'CI type budget', files: ['tests/ciTypeBudget.test.mjs'], arguments: []},
@@ -34,6 +37,12 @@ const nativeGroups = [
   ], arguments: ['--test-concurrency=1']},
   {name: 'document HTTP evidence', files: ['tests/documentLiveHttpEvidence.test.mjs'], arguments: []},
   {name: 'chatgpt plan bridge', files: ['tests/chatgptPlanBridge.test.mjs'], arguments: []},
+  {name: 'live canary monitoring', files: ['tests/liveCanaryMonitor.test.mjs'], arguments: ['--test-concurrency=1']},
+  {name: 'community triage and store reviews', files: [
+    'tests/communityIssueTriage.test.mjs',
+    'tests/communityStoreReviews.test.mjs',
+  ], arguments: ['--test-concurrency=1']},
+  {name: 'automation ops (assets, i18n, announcements, workflows)', files: ['tests/automationOps.test.mjs'], arguments: ['--test-concurrency=1']},
 ];
 const childTimeoutMs = 60_000, cleanupTimeoutMs = 5_000;
 type Exit = {code: number | null; signal: NodeJS.Signals | null};

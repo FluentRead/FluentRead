@@ -1,0 +1,159 @@
+name: Refresh UI and docs assets
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/app/popup/**'
+      - 'src/app/options/**'
+      - 'src/features/settings/ui/**'
+      - 'src/features/translation-center/ui/**'
+      - 'src/features/document-translation/**'
+      - 'src/features/selection-translation/**'
+      - 'src/features/reading-card/**'
+      - 'src/ui/**'
+      - 'src/core/i18n/messages/brand-taglines.json'
+      - 'src/core/i18n/messages/product-descriptions.json'
+      - 'assets/brand/**'
+      - 'public/icon/**'
+      - 'docs/maintainers/marketing/**'
+      - 'docs/.vitepress/theme/guide-ui.json'
+      - 'docs/public/screenshots/**'
+      - 'scripts/capture-docs-ui.cjs'
+      - 'scripts/capture-product-assets.cjs'
+      - 'scripts/build-product-assets.cjs'
+      - 'scripts/automation/check-ui-asset-drift.mjs'
+      - '.github/workflows/refresh-ui-assets.yml'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Git base ref or SHA for drift detection
+        default: 'HEAD^'
+        required: true
+      strict:
+        description: Fail job if UI/docs asset drift or manifest errors are detected
+        type: boolean
+        default: false
+      create_pr:
+        description: Open or update an automated UI asset refresh tracking PR when drift is detected
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-ui-assets-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      has_drift: ${{ steps.drift.outputs.has_drift }}
+      status: ${{ steps.drift.outputs.status }}
+      targets: ${{ steps.drift.outputs.targets }}
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Detect UI and docs asset drift
+        id: drift
+        env:
+          DRIFT_BASE: ${{ github.event.before || inputs.base || 'HEAD^' }}
+          DRIFT_STRICT: ${{ inputs.strict == true && '1' || '0' }}
+        run: |
+          mkdir -p reports/automation
+          args=(
+            scripts/automation/check-ui-asset-drift.mjs
+            --dry-run
+            --base "$DRIFT_BASE"
+            --report-json reports/automation/ui-asset-drift.json
+            --report-md reports/automation/ui-asset-drift.md
+          )
+          if [ "$DRIFT_STRICT" = "1" ]; then
+            args+=(--strict)
+          fi
+          set +e
+          node "${args[@]}"
+          exit_code=$?
+          set -e
+          cat reports/automation/ui-asset-drift.md >> "$GITHUB_STEP_SUMMARY"
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync("reports/automation/ui-asset-drift.json", "utf8"));
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `has_drift=${report.hasDrift ? "true" : "false"}\n`);
+            fs.appendFileSync(out, `status=${report.status}\n`);
+            fs.appendFileSync(out, `targets=${(report.affectedTargetIds || []).join(",")}\n`);
+          '
+          exit "$exit_code"
+      - name: Upload drift report artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-asset-drift-report
+          path: |
+            reports/automation/ui-asset-drift.json
+            reports/automation/ui-asset-drift.md
+          if-no-files-found: ignore
+          retention-days: 14
+
+  open-refresh-pr:
+    needs: check-drift
+    if: >-
+      needs.check-drift.outputs.has_drift == 'true'
+      && (inputs.create_pr == true || vars.FLUENTREAD_ENABLE_ASSET_REFRESH_PR == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Download drift report
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-asset-drift-report
+          path: reports/automation
+      - name: Create or update asset refresh PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BASE_BRANCH: ${{ github.ref_name }}
+          DRIFT_TARGETS: ${{ needs.check-drift.outputs.targets }}
+        run: |
+          branch="chore/refresh-ui-assets"
+          mkdir -p docs/maintainers/marketing
+          cp reports/automation/ui-asset-drift.md docs/maintainers/marketing/last-drift-report.md
+          if git diff --quiet -- docs/maintainers/marketing/last-drift-report.md; then
+            echo "No changes to drift report; skipping PR update." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add docs/maintainers/marketing/last-drift-report.md
+          git commit -m "chore(assets): record UI asset drift report"
+          auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="Authorization: Basic ${auth_header}" \
+            git push --force origin "HEAD:refs/heads/${branch}"
+          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          title="chore(assets): refresh UI & docs screenshots (${DRIFT_TARGETS:-manifest})"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file reports/automation/ui-asset-drift.md
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE_BRANCH" --head "$branch" --title "$title" --body-file reports/automation/ui-asset-drift.md
+          fi

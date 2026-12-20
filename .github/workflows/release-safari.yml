@@ -1,0 +1,115 @@
+name: Release Safari App Store
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target Apple platform(s)'
+        required: false
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - macos
+          - ios
+      channel:
+        description: 'Distribution channel'
+        required: false
+        default: 'testflight'
+        type: choice
+        options:
+          - testflight
+          - appstore
+      bundle_id:
+        description: 'App bundle identifier'
+        required: false
+        default: 'com.fluentread.app'
+        type: string
+      dry_run:
+        description: 'Run Safari preflight and command preview without uploading'
+        required: false
+        default: true
+        type: boolean
+      validate_only:
+        description: 'Run xcrun altool --validate-app instead of --upload-app'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-safari-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  safari:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    environment: store-release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare locked build tools
+        run: |
+          pnpm rebuild esbuild
+          pnpm exec wxt prepare
+      - name: Build and verify Safari Web Extension
+        run: |
+          pnpm build:safari
+          pnpm safari:verify
+      - name: Run Safari App Store preflight / upload
+        env:
+          SAFARI_PLATFORM: ${{ inputs.platform }}
+          SAFARI_CHANNEL: ${{ inputs.channel }}
+          SAFARI_BUNDLE_ID: ${{ inputs.bundle_id }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          VALIDATE_ONLY: ${{ inputs.validate_only }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_PRIVATE_KEY: ${{ secrets.ASC_API_PRIVATE_KEY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p reports/release/safari
+          args=(
+            scripts/release/safari-appstore.mjs
+            --platform "${SAFARI_PLATFORM:-both}"
+            --channel "${SAFARI_CHANNEL:-testflight}"
+            --json
+          )
+          if [ -n "${SAFARI_BUNDLE_ID:-}" ]; then
+            args+=(--bundle-id "$SAFARI_BUNDLE_ID")
+          fi
+          if [ "${VALIDATE_ONLY:-true}" = "true" ]; then
+            args+=(--validate-only)
+          fi
+          if [ "${DRY_RUN:-true}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          node "${args[@]}" > reports/release/safari/appstore-report.json
+          {
+            echo "## Safari App Store Release (${SAFARI_CHANNEL:-testflight})"
+            echo ""
+            echo "- Platform: \`${SAFARI_PLATFORM:-both}\`"
+            echo "- Dry run: \`${DRY_RUN:-true}\`"
+            echo "- Validate only: \`${VALIDATE_ONLY:-true}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Safari App Store report
+        uses: actions/upload-artifact@v4
+        with:
+          name: safari-appstore-report
+          path: reports/release/safari/appstore-report.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true

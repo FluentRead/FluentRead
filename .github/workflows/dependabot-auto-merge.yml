@@ -1,0 +1,56 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Enable auto-merge for safe patch or dev minor updates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          DEPENDENCY_TYPE: ${{ steps.metadata.outputs.dependency-type }}
+          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
+          PACKAGE_ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+        run: |
+          echo "Evaluating Dependabot PR: ecosystem=${PACKAGE_ECOSYSTEM}, update_type=${UPDATE_TYPE}, dependency_type=${DEPENDENCY_TYPE}"
+          case "$DEPENDENCY_NAMES" in
+            *onnxruntime-web*|*pdfjs-dist*|*@huggingface/transformers*|*@wllama/wllama*|*quickjs-emscripten*|*ppu-paddle-ocr*|*@uzen/kokoro-js*)
+              echo "Skipping auto-merge for pinned runtime/WASM dependency: ${DEPENDENCY_NAMES}" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+              ;;
+          esac
+          eligible="false"
+          if [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
+            eligible="true"
+          elif [ "$UPDATE_TYPE" = "version-update:semver-minor" ] && [ "$DEPENDENCY_TYPE" = "direct:development" ]; then
+            eligible="true"
+          fi
+          if [ "$eligible" != "true" ]; then
+            echo "Not eligible for auto-merge (${UPDATE_TYPE} / ${DEPENDENCY_TYPE}); manual review required." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh pr review --approve "$PR_URL" --body "Auto-approved eligible Dependabot update (${UPDATE_TYPE}, ${DEPENDENCY_TYPE}); auto-merge will wait for all required CI checks."
+          gh pr merge --auto --squash "$PR_URL"
+          echo "Enabled auto-merge (squash, waiting for required CI checks) for ${PR_URL}." >> "$GITHUB_STEP_SUMMARY"

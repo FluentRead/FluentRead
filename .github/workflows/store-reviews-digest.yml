@@ -1,0 +1,75 @@
+name: Store reviews digest
+
+on:
+  schedule:
+    # Every Monday at 02:00 UTC (10:00 CST)
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Lookback window in days (1-365)
+        required: false
+        default: '7'
+        type: string
+      dry_run:
+        description: Run in dry-run mode without publishing a GitHub issue or webhook
+        required: false
+        default: true
+        type: boolean
+      publish_issue:
+        description: Open or update the weekly digest GitHub issue when not in dry-run mode
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: store-reviews-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Generate multi-store reviews digest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          REVIEWS_EVENT_NAME: ${{ github.event_name }}
+          REVIEWS_DAYS: ${{ inputs.days || '7' }}
+          REVIEWS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+          REVIEWS_PUBLISH_ISSUE: ${{ github.event_name == 'schedule' || inputs.publish_issue }}
+          CHROME_REVIEWS_ENDPOINT: ${{ vars.CHROME_REVIEWS_ENDPOINT }}
+        run: |
+          mkdir -p artifacts/store-reviews-digest
+          if [ "$REVIEWS_DRY_RUN" = "true" ]; then
+            node scripts/community/store-reviews-digest.mjs \
+              --dry-run \
+              --step-summary \
+              --out-md artifacts/store-reviews-digest/digest.md \
+              --out-json artifacts/store-reviews-digest/digest.json
+          else
+            node scripts/community/store-reviews-digest.mjs \
+              --apply \
+              --step-summary \
+              --out-md artifacts/store-reviews-digest/digest.md \
+              --out-json artifacts/store-reviews-digest/digest.json
+          fi
+      - name: Upload reviews digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-reviews-digest
+          path: artifacts/store-reviews-digest/
+          retention-days: 30

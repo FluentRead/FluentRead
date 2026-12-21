@@ -338,7 +338,9 @@ export class ModelUsageRepository {
         }
     }
 
-    private async applyRollupsAndMaintenance(insertedEvents: readonly StoredModelUsageEvent[]): Promise<void> {
+    private async applyRollupsAndMaintenance(
+        insertedEvents: readonly StoredModelUsageEvent[],
+    ): Promise<{estimatedEvents: number; lastRetentionPruneAt?: number}> {
         const {events, hourly, daily} = this.database;
         if (insertedEvents.length > 0) {
             const {hourlyDeltas, dailyDeltas} = preFoldRollupDeltas(insertedEvents);
@@ -361,24 +363,32 @@ export class ModelUsageRepository {
         const currentCount = this.estimatedEvents === null
             ? await events.count()
             : this.estimatedEvents + insertedEvents.length;
+        let nextEstimatedEvents = currentCount;
         if (currentCount > this.maxStoredEvents) {
             const exactCount = await events.count();
             const overflow = exactCount - this.maxStoredEvents;
             if (overflow > 0) {
                 const expired = await events.orderBy('[t+id]').limit(overflow).primaryKeys();
                 await events.bulkDelete(expired);
-                this.estimatedEvents = exactCount - expired.length;
+                nextEstimatedEvents = exactCount - expired.length;
             } else {
-                this.estimatedEvents = exactCount;
+                nextEstimatedEvents = exactCount;
             }
-        } else {
-            this.estimatedEvents = currentCount;
         }
 
         const now = this.now();
+        let nextLastRetentionPruneAt: number | undefined;
         if (now - this.lastRetentionPruneAt >= this.retentionPruneIntervalMs) {
             await this.deleteExpiredRollups(now);
-            this.lastRetentionPruneAt = now;
+            nextLastRetentionPruneAt = now;
+        }
+        return {estimatedEvents: nextEstimatedEvents, lastRetentionPruneAt: nextLastRetentionPruneAt};
+    }
+
+    private applyMaintenanceState(staged: {estimatedEvents: number; lastRetentionPruneAt?: number}): void {
+        this.estimatedEvents = staged.estimatedEvents;
+        if (staged.lastRetentionPruneAt !== undefined) {
+            this.lastRetentionPruneAt = staged.lastRetentionPruneAt;
         }
     }
 
@@ -391,14 +401,14 @@ export class ModelUsageRepository {
         ]);
     }
 
-    private commitSingleCandidates(
+    private async commitSingleCandidates(
         candidates: readonly StoredModelUsageEvent[],
         expectedGeneration: number,
     ): Promise<number> {
         const {events, hourly, daily} = this.database;
-        return this.database.transaction('rw', events, hourly, daily, async () => {
+        const result = await this.database.transaction('rw', events, hourly, daily, async () => {
             const existing = await events.bulkGet(candidates.map((event) => event.id));
-            if (expectedGeneration !== this.usageGeneration) return 0;
+            if (expectedGeneration !== this.usageGeneration) return null;
             const pendingStored: StoredModelUsageEvent[] = [];
             candidates.forEach((event, index) => {
                 const storedCompact = existing[index];
@@ -413,9 +423,12 @@ export class ModelUsageRepository {
             if (pendingStored.length > 0) {
                 await events.bulkAdd(pendingStored.map(packModelUsageEvent));
             }
-            await this.applyRollupsAndMaintenance(pendingStored);
-            return pendingStored.length;
+            const maintenance = await this.applyRollupsAndMaintenance(pendingStored);
+            return {inserted: pendingStored.length, maintenance};
         });
+        if (!result) return 0;
+        this.applyMaintenanceState(result.maintenance);
+        return result.inserted;
     }
 
     private async commitWriteBatch(batch: readonly PendingModelUsageWrite[]): Promise<void> {
@@ -457,7 +470,7 @@ export class ModelUsageRepository {
 
         const {events, hourly, daily} = this.database;
         try {
-            const perItemInserted = await this.database.transaction('rw', events, hourly, daily, async () => {
+            const {counts: perItemInserted, maintenance} = await this.database.transaction('rw', events, hourly, daily, async () => {
                 const allIds = [...mergedById.keys()];
                 const existingRecords = await events.bulkGet(allIds);
                 const storedById = new Map<string, StoredModelUsageEvent>();
@@ -492,9 +505,10 @@ export class ModelUsageRepository {
                     counts.push(inserted);
                 }
                 if (pendingAll.length > 0) await events.bulkAdd(pendingAll.map(packModelUsageEvent));
-                await this.applyRollupsAndMaintenance(pendingAll);
-                return counts;
+                const stagedMaintenance = await this.applyRollupsAndMaintenance(pendingAll);
+                return {counts, maintenance: stagedMaintenance};
             });
+            this.applyMaintenanceState(maintenance);
             safeItems.forEach((item, index) => item.resolve(perItemInserted[index]!));
         } catch {
             for (const item of safeItems) {

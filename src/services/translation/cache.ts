@@ -316,8 +316,7 @@ class TranslationCache {
     this.keyRevisions.delete(key);
     this.keyRevisions.set(key, this.contentRevision);
     if (this.keyRevisions.size > 512) {
-      this.keyRevisions.clear();
-      this.pruneRevision += 1;
+      this.keyRevisions.delete(this.keyRevisions.keys().next().value!);
     }
   }
 

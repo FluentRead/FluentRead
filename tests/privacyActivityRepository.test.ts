@@ -95,18 +95,48 @@ describe('privacy activity repository', () => {
 
     it('handles storage load, save and clear failures with warnings and provides default singleton wiring', async () => {
         const warn = vi.fn();
+        const failingSave = vi.fn(async () => {throw new Error('save failed');});
         const failing = createPrivacyActivityRepository({
             storage: {
                 load: async () => {throw new Error('load failed');},
-                save: async () => {throw new Error('save failed');},
+                save: failingSave,
                 remove: async () => {throw new Error('remove failed');},
             },
             warn,
         });
 
         await failing.record({action: 'masked', serviceId: 'google', hitCount: 1});
+        expect(failingSave).not.toHaveBeenCalled();
+        await expect(failing.getSnapshot()).resolves.toMatchObject({stats: {totalEvents: 0}});
         await failing.clear();
         expect(warn).toHaveBeenCalledTimes(3);
+
+        // 瞬时加载失败后不锁定空态：后续读取/写入重试成功并保留既有历史
+        let failFirstLoad = true;
+        const storedHistory = {
+            stats: {totalEvents: 1, maskedEvents: 1, blockedEvents: 0, capacityExceededEvents: 0, restoreFailedEvents: 0, imageBlockedEvents: 0, totalHits: 2, categoryCounts: {email: 2}},
+            records: [],
+        };
+        const retrySave = vi.fn(async (_snapshot: {stats: {totalEvents: number}}) => undefined);
+        const retrying = createPrivacyActivityRepository({
+            storage: {
+                load: async () => {
+                    if (failFirstLoad) {
+                        failFirstLoad = false;
+                        throw new Error('transient load failed');
+                    }
+                    return storedHistory;
+                },
+                save: retrySave,
+            },
+            warn,
+        });
+        await retrying.record({action: 'masked', serviceId: 'google', hitCount: 1});
+        expect(retrySave).not.toHaveBeenCalled();
+        expect((await retrying.getSnapshot()).stats.totalEvents).toBe(1);
+        await retrying.record({action: 'masked', serviceId: 'google', hitCount: 1});
+        expect(retrySave).toHaveBeenCalledOnce();
+        expect(retrySave.mock.calls[0]![0].stats.totalEvents).toBe(2);
 
         const defaultWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         storageMock.getItem.mockResolvedValueOnce(null);

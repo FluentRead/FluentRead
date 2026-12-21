@@ -964,4 +964,33 @@ describe('free pool availability waits keep global attempt capacity usable', () 
         expect(transports).toBe(0);
         expect(vi.getTimerCount()).toBe(0);
     });
+
+    it('瞬时持久化读取失败后允许重试且在确认加载前不覆写历史冷却记录', async () => {
+        let failFirst = true;
+        const load = vi.fn(async () => {
+            if (failFirst) {
+                failFirst = false;
+                throw new Error('storage read failed');
+            }
+            return [{
+                identity: 'persisted-cooldown',
+                retryAt: Date.now() + 60_000,
+                failures: 1,
+                category: 'rate-limit' as const,
+            }];
+        });
+        const save = vi.fn(async () => undefined);
+        const run = createFreeFallbackRunner(2, {random: () => 0, persistence: {load, save}});
+
+        // 首次加载失败：不抛错、不覆写存储
+        const transientFail = candidate('temp-fail', vi.fn().mockRejectedValue(failure(429)));
+        await expect(run([transientFail], ownerOptions)).rejects.toThrow('HTTP 429');
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(save).not.toHaveBeenCalled();
+
+        // 下次调用自动重试加载并恢复既有冷却记录
+        const snapshot = await run.getHealthSnapshot();
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(snapshot.some(item => item.identity === 'persisted-cooldown')).toBe(true);
+    });
 });

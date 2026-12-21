@@ -535,3 +535,28 @@ it('releases a large discarded chunk before an uncooperative stream reaches EOF'
   });
   expect(stdout.trim()).toBe('released-before-eof');
 }, 15_000);
+
+it('bounds non-streaming 200 OK JSON reads and falls back cleanly on oversized or body-less clones', async () => {
+  const oversizedText = JSON.stringify({choices: [{message: {content: 'a'.repeat(4 * 1024 * 1024 + 32)}}]});
+  const oversized = new Response(oversizedText, {status: 200, headers: {'content-type': 'application/json'}});
+  setRuntimeFetch(async () => oversized);
+  await translateOpenAICompatible(request(), execution(async call => {
+    const response = await call.fetch('https://fixture.invalid/v1/chat/completions', {signal: call.signal});
+    expect(response).toBe(oversized);
+    return 'ok';
+  }));
+
+  const bodyless = {
+    ok: true,
+    status: 200,
+    headers: new Headers({'content-type': 'application/json'}),
+    body: null,
+    text: async () => JSON.stringify({choices: [{message: {content: 'bodyless-ok'}, finish_reason: 'stop'}]}),
+  } as unknown as Response;
+  setRuntimeFetch(async () => bodyless);
+  await translateOpenAICompatible(request(), execution(async call => {
+    const response = await call.fetch('https://fixture.invalid/v1/chat/completions', {signal: call.signal});
+    expect(await response.json()).toMatchObject({choices: [{message: {content: 'bodyless-ok'}}]});
+    return 'ok';
+  }));
+});

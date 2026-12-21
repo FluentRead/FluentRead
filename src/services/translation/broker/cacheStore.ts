@@ -322,7 +322,16 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         });
     }
 
+    function getPageSummaryCache(key: string): PageSummaryResult | undefined {
+        const value = pageSummaryCache.get(key);
+        if (!value) return undefined;
+        pageSummaryCache.delete(key);
+        pageSummaryCache.set(key, value);
+        return value;
+    }
+
     function cachePageSummary(key: string, value: PageSummaryResult): void {
+        pageSummaryCache.delete(key);
         if (pageSummaryCache.size >= PAGE_SUMMARY_CACHE_SIZE) {
             const oldestKey = pageSummaryCache.keys().next().value!;
             pageSummaryCache.delete(oldestKey);
@@ -505,6 +514,7 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         pendingCloudConfigSuffix,
         buildBatchItemCacheKey,
         buildPageSummaryCacheKey,
+        getPageSummaryCache,
         cachePageSummary,
         readCacheWithPendingValue,
         readCacheBatchWithPendingValues,

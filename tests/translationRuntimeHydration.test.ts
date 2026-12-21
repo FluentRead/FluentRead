@@ -199,4 +199,82 @@ describe('实际 Vite 翻译组合根的统计可达性', () => {
             expect(chunks.map(chunk => chunk.code).join('\n')).toContain('similarly-named-owner');
         } finally { rmSync(fixture, {recursive: true, force: true}); }
     }, 30_000);
+
+    it('快照订阅对纯引用相等变更跳过 JSON.stringify，对等值克隆保留快照，并在调度字段变更时更新冻结调度配置', async () => {
+        const listeners: Array<(value: Config) => void> = [];
+        const cfg = Object.assign(new Config(), {
+            on: true,
+            service: 'freeTranslation',
+            from: 'en',
+            to: 'zh-Hans',
+            useCache: false,
+            maxConcurrentTranslations: 2,
+            translationRequestsPerSecond: 0,
+            translationRequestsPerMinute: 0,
+        });
+        vi.doMock('@/src/services/config/store', () => ({
+            config: cfg,
+            configReady: Promise.resolve(),
+            subscribeConfig: (listener: (value: Config) => void) => {
+                listeners.push(listener);
+                return () => undefined;
+            },
+        }));
+        vi.doMock('@/src/providers/translation/registry', () => ({translationProviderRegistry: {}}));
+        vi.doMock('@/src/services/translation/cache', () => ({
+            buildTranslationCacheKey: JSON.stringify,
+            translationCache: {setLimits: vi.fn(async () => undefined), get: vi.fn(), set: vi.fn(), clear: vi.fn(), cleanup: vi.fn(), getStats: vi.fn()},
+        }));
+        const runtime = await import('@/src/app/translation/runtime');
+        const stringifySpy = vi.spyOn(JSON, 'stringify');
+        const initialSnapshot = runtime.getConfigSnapshot();
+        expect(Object.isFrozen(initialSnapshot)).toBe(true);
+        expect(runtime.computeTranslationSnapshotFingerprint(cfg)).toBeTypeOf('string');
+        stringifySpy.mockClear();
+
+        // count++ 等无关 UI 字段变化时所有 50 个字段引用均 Object.is 相等，必须跳过 JSON.stringify
+        cfg.count += 1;
+        for (const listener of listeners) listener(cfg);
+        expect(stringifySpy).not.toHaveBeenCalled();
+        expect(runtime.getConfigSnapshot()).toBe(initialSnapshot);
+
+        // #1691 基于 WeakMap 对象引用 ID 生成指纹：替换数组引用亦不调用 JSON.stringify，且会重建快照
+        cfg.disabledTranslationServices = [...cfg.disabledTranslationServices];
+        for (const listener of listeners) listener(cfg);
+        expect(stringifySpy).not.toHaveBeenCalled();
+        const rebuiltAfterClone = runtime.getConfigSnapshot();
+        expect(rebuiltAfterClone).not.toBe(initialSnapshot);
+
+        // 真正变更翻译字段时失效并重建快照
+        cfg.to = 'en';
+        for (const listener of listeners) listener(cfg);
+        expect(runtime.getConfigSnapshot()).not.toBe(rebuiltAfterClone);
+
+        // 调度器接收冻结配置且字段变更后会刷新（以真实并发槽验证 2 -> 4）
+        let releaseOne!: () => void;
+        let releaseTwo!: () => void;
+        let started = 0;
+        const t1 = runtime.translationRequestScheduler.scheduleAttempt(() => {
+            started += 1;
+            return new Promise<void>(resolve => {releaseOne = resolve;});
+        }, {countConcurrency: true});
+        const t2 = runtime.translationRequestScheduler.scheduleAttempt(() => {
+            started += 1;
+            return new Promise<void>(resolve => {releaseTwo = resolve;});
+        }, {countConcurrency: true});
+        const t3 = runtime.translationRequestScheduler.scheduleAttempt(async () => {
+            started += 1;
+        }, {countConcurrency: true});
+        await Promise.resolve();
+        expect(started).toBe(2);
+        cfg.maxConcurrentTranslations = 4;
+        const t4 = runtime.translationRequestScheduler.scheduleAttempt(async () => {
+            started += 1;
+        }, {countConcurrency: true});
+        await Promise.resolve();
+        releaseOne();
+        releaseTwo();
+        await Promise.all([t1, t2, t3, t4]);
+        expect(started).toBe(4);
+    });
 });

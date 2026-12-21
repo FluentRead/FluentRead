@@ -403,6 +403,8 @@ export class TranslationStatsRepository {
         const shouldPruneRetention = now - this.lastRetentionPruneAt >= this.retentionPruneIntervalMs;
         const {requests, hourly, daily, routeHourly, routeDaily} = this.database;
 
+        let nextEstimatedRequests = this.estimatedRequests;
+        let nextLastRetentionPruneAt = this.lastRetentionPruneAt;
         await this.database.transaction('rw', [requests, hourly, daily, routeHourly, routeDaily] as Table[], async () => {
             await requests.bulkPut(compactRequests);
 
@@ -468,20 +470,22 @@ export class TranslationStatsRepository {
                 if (overflow > 0) {
                     const expired = await requests.orderBy('[t+id]').limit(overflow).primaryKeys();
                     await requests.bulkDelete(expired);
-                    this.estimatedRequests = exactCount - expired.length;
+                    nextEstimatedRequests = exactCount - expired.length;
                 } else {
-                    this.estimatedRequests = exactCount;
+                    nextEstimatedRequests = exactCount;
                 }
             } else {
-                this.estimatedRequests = currentCount;
+                nextEstimatedRequests = currentCount;
             }
 
             // Step 3: 按节流间隔清理超过 48h 的小时桶与超过 90d 的日桶。
             if (shouldPruneRetention) {
                 await this.deleteExpiredRollups(now);
-                this.lastRetentionPruneAt = now;
+                nextLastRetentionPruneAt = now;
             }
         });
+        this.estimatedRequests = nextEstimatedRequests;
+        this.lastRetentionPruneAt = nextLastRetentionPruneAt;
     }
 
     private async deleteExpiredRollups(now: number): Promise<void> {

@@ -75,7 +75,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
 
         const key = cacheStore.buildPageSummaryCacheKey(execution, pageContext, modelOverride);
         if (useCache) {
-            const cached = cacheStore.pageSummaryCache.get(key);
+            const cached = cacheStore.getPageSummaryCache(key);
             if (cached) return cached;
         }
 

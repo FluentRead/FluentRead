@@ -146,7 +146,7 @@ async function boundedStorage<T>(request: Promise<T>, limitMs = 1000, signal?: A
     let onAbort!: () => void;
     try {
         return await Promise.race([
-            request.catch(() => undefined),
+            request,
             new Promise<undefined>((resolve, reject) => {
                 timer = setTimeout(() => resolve(undefined), Math.max(0, limitMs));
                 onAbort = () => reject(abortErrorFromSignal(signal!));
@@ -167,6 +167,7 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
     let hedgeActive = false;
     let hedgeCredit = 1;
     let loaded: Promise<void> | undefined;
+    let healthLoaded = false;
     let saving: Promise<void> | undefined;
     let pendingSave: readonly PersistedFreeHealth[] | undefined;
     let lastSuccessPersistAt = -Infinity;
@@ -189,8 +190,21 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
     }
 
     async function loadHealth(): Promise<void> {
+        if (healthLoaded) return;
         loaded ??= (async () => {
-            const entries = await boundedStorage(Promise.resolve().then(() => dependencies.persistence!.load()));
+            const outcome = await boundedStorage(
+                Promise.resolve().then(() => dependencies.persistence!.load()).then(
+                    value => ({ok: true as const, value}),
+                    () => ({ok: false as const, value: undefined}),
+                ),
+            );
+            if (!outcome?.ok) {
+                // 瞬时读取故障或超时不锁定空状态，允许后续重试并避免覆写历史记录。
+                loaded = undefined;
+                return;
+            }
+            const entries = outcome.value;
+            healthLoaded = true;
             if (!Array.isArray(entries)) return;
             for (const entry of entries.slice(0, 128)) {
                 if (!entry || typeof entry !== 'object') continue;
@@ -219,7 +233,7 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
 
     function persistHealth(immediate = true, now = Date.now()): void {
         const persistence = dependencies.persistence;
-        if (!persistence) return;
+        if (!persistence || !healthLoaded) return;
         // 连续健康成功只更新平滑性能指标；按无定时器节流窗口落盘，避免整页 60 段触发 60 次 storage.local 写入。
         if (!immediate && now >= lastSuccessPersistAt && now - lastSuccessPersistAt < SUCCESS_PERSIST_MIN_INTERVAL_MS) return;
         lastSuccessPersistAt = now;

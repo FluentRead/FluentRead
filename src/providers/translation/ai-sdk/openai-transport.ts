@@ -19,8 +19,8 @@ import {
   type ResolvedOpenAICompatibleEndpoint,
 } from './endpoints';
 import {LlmTransportError} from './transport-errors';
-import {createImageInputHttpError} from '@/src/platform/http/errors';
-import {cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
+import {createImageInputHttpError, readBoundedStreamText} from '@/src/platform/http/errors';
+import {cancelResponseReader, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import {boundErrorResponse, OPENAI_ERROR_BODY_LIMIT} from './boundedErrorResponse';
 import {TranslationRequestCooldownError, type TranslationRequestLease} from '@/src/services/translation/requestScheduler';
 import {TRANSLATION_COMPACT_BATCH, TRANSLATION_STREAM_OBSERVER} from '@/src/services/translation/types';
@@ -206,8 +206,7 @@ async function readOpenAISseStream(
     if (tail) pushDecoded(tail);
     if (pendingParts.length > 0) consumeEventLine(pendingParts.join(''));
   } finally {
-    try { await reader.cancel(); } catch { /* 保留原始流错误。 */ }
-    finally { reader.releaseLock(); }
+    cancelResponseReader(reader);
   }
   if (!sawEvent) {
     throw new LlmTransportError('流式翻译响应未包含有效事件。', {kind: 'response', retryable: false});
@@ -272,6 +271,9 @@ function sanitizeUsageForAiSdk(value: unknown): Record<string, unknown> | undefi
   return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
+const MAX_OPENAI_TEXT_RESPONSE_BYTES = 4 * 1024 * 1024;
+const OPENAI_TEXT_READ_TIMEOUT_MS = 30_000;
+
 async function normalizeSuccessfulTextResponse(
   response: Response,
   onTextDelta?: (delta: string) => void,
@@ -284,7 +286,13 @@ async function normalizeSuccessfulTextResponse(
 
   let rawText: string;
   try {
-    rawText = await response.text();
+    if (response.body) {
+      const text = await readBoundedStreamText(response.body, MAX_OPENAI_TEXT_RESPONSE_BYTES, OPENAI_TEXT_READ_TIMEOUT_MS);
+      if (text === undefined) return {response};
+      rawText = text;
+    } else {
+      rawText = await response.text();
+    }
   } catch {
     return {response};
   }

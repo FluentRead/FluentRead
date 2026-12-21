@@ -129,6 +129,7 @@ import FieldHelp from './components/FieldHelp.vue'
 import TranslationStylePreview from './components/TranslationStylePreview.vue'
 import TranslationColorField from './components/TranslationColorField.vue'
 import '@/src/ui/styles/translation-display.css'
+import '@/src/ui/styles/bilingual-sentence-highlight-preview.css'
 const props = defineProps<{config: Config}>()
 const {t} = useUiI18n()
 const pageTheme = ref<'light' | 'dark'>('light')

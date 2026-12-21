@@ -531,7 +531,7 @@ import {
   requestConfigPatch,
   subscribeConfig,
 } from '@/src/services/config/store';
-import { Setting } from '@element-plus/icons-vue';
+import { Coffee, Setting } from '@element-plus/icons-vue';
 import {normalizeConfig, type Config} from '@/src/core/config/model';
 import {createApiKeyCheckRevision} from '@/src/core/config/apiKeyCheckIdentity';
 import {resolveUiLanguageFromLocale, type UiLanguage} from '@/src/core/i18n';

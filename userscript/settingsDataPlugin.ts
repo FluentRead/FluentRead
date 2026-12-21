@@ -10,7 +10,7 @@ import {gunzipSync} from 'node:zlib';
 import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
 import {encodeUserscriptDataCompact, encodeUserscriptData} from './buildDataEncoding';
 import ts from 'typescript';
-import {normalizePath, type Plugin} from 'vite';
+import {normalizePath, type Plugin} from 'vite-userscript';
 
 type Json = string | number | boolean | null | Json[] | {[key: string]: Json};
 

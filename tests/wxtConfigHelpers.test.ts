@@ -41,7 +41,7 @@ describe('wxt.config extracted helpers', () => {
         expect(wxtConfig.isFastZipEnabled).toBe(assetHelpers.isFastZipEnabled);
         expect(wxtConfig.pruneSafariDisallowedPublicAssets).toBe(assetHelpers.pruneSafariDisallowedPublicAssets);
         expect(wxtConfig.safariAboutImagesStubBuildPlugin).toBe(assetHelpers.safariAboutImagesStubBuildPlugin);
-        expect(wxtConfig.aiSdkGatewayStubBuildPlugin).toBe(viteHelpers.aiSdkGatewayStubBuildPlugin);
+        expect(wxtConfig.disabledFluentReadCloudRuntimeStubBuildPlugin).toBe(viteHelpers.disabledFluentReadCloudRuntimeStubBuildPlugin);
         expect(wxtConfig.remoteConfigStorageBuildPlugin).toBe(viteHelpers.remoteConfigStorageBuildPlugin);
         expect(wxtConfig.extendRemoteConfigBuildConfig).toBe(viteHelpers.extendRemoteConfigBuildConfig);
         expect(wxtConfig.subframePageContextBuildPlugin).toBe(viteHelpers.subframePageContextBuildPlugin);
@@ -427,6 +427,25 @@ describe('wxt.config extracted helpers', () => {
         expect(choose('/app/src/core/i18n/messages/zh-CN.ts')).toBe('zh-cn-catalog');
         expect(choose(String.raw`C:\app\src\core\i18n\messages\settings-copy\zh-CN.json`)).toBe('zh-cn-catalog');
         expect(choose('/app/src/core/i18n/messages/pdfWorkspace.ts')).toBeUndefined();
+        for (const excluded of [
+            '/app/src/core/i18n/messages/siteRulesWorkspace.ts',
+            '/app/src/core/i18n/messages/glossaryWorkspace.ts',
+            '/app/src/core/i18n/messages/fluentreadCloud.ts',
+            '/app/src/core/i18n/messages/learningCenter.ts',
+            '/app/src/core/i18n/messages/settingsUxPolish.ts',
+            '/app/src/core/i18n/messages/thunderbirdPopup.ts',
+            '/app/src/core/i18n/messages/onboarding.ts',
+            '/app/src/core/i18n/messages/pdf-workspace/en-US.json',
+            '/app/src/core/i18n/messages/site-rules-workspace/ja-JP.json',
+            '/app/src/core/i18n/messages/glossary-workspace/ko-KR.json',
+            '/app/src/core/i18n/messages/fluentread-cloud/en-US.json',
+            '/app/src/core/i18n/messages/learning-center/ru-RU.json',
+            '/app/src/core/i18n/messages/settings-ux-polish/fr-FR.json',
+            '/app/src/core/i18n/messages/image-ocr/es-ES.json',
+            '/app/src/core/i18n/messages/thunderbird-popup/en-US.json',
+        ]) {
+            expect(choose(excluded), excluded).toBeUndefined();
+        }
         expect(choose('/app/src/core/i18n/index.ts')).toBeUndefined();
         expect(choose('/app/node_modules/@pdf-lib/fontkit/dist/fontkit.es.js')).toBe('pdf-export');
         expect(choose('\0fluentread-kokoro-stub:empty')).toBe('vendor-ai');
@@ -529,21 +548,19 @@ describe('wxt.config extracted helpers', () => {
         expect(tldtsPlugin.transform.handler('export const other = "x";', tldtsId)).toBeNull();
         expect(tldtsPlugin.transform.handler('export const labelText = "orgcom";', '/app/src/other.ts')).toBeNull();
 
-        const gatewayPlugin = viteHelpers.aiSdkGatewayStubBuildPlugin();
-        expect(gatewayPlugin.name).toBe('fluentread-ai-sdk-gateway-stub');
-        const resolvedGateway = gatewayPlugin.resolveId('@ai-sdk/gateway', '/app/node_modules/.pnpm/ai@7.0.165/node_modules/ai/dist/index.js');
-        expect(resolvedGateway).toBe('\0fluentread-ai-sdk-gateway-stub');
-        expect(gatewayPlugin.resolveId('@ai-sdk/gateway', '/app/node_modules/ai/dist/index.js')).toBe('\0fluentread-ai-sdk-gateway-stub');
-        expect(gatewayPlugin.resolveId('@ai-sdk/gateway', '/app/node_modules/some-pkg/src/ai/index.js')).toBeNull();
-        expect(gatewayPlugin.resolveId('@ai-sdk/gateway', '/app/src/app/background/runtime.ts')).toBeNull();
-        expect(gatewayPlugin.resolveId('ai', '/app/node_modules/ai/dist/index.js')).toBeNull();
-        const stubCode = gatewayPlugin.load(resolvedGateway!);
-        expect(stubCode).toContain('GatewayError');
-        expect(stubCode).toContain('GatewayAuthenticationError');
-        expect(stubCode).toContain('createGateway');
-        expect(stubCode).toContain('specificationVersion: "v4"');
-        expect(stubCode).toContain('gateway');
-        expect(gatewayPlugin.load('\0other')).toBeNull();
+        const cloudStubPlugin = viteHelpers.disabledFluentReadCloudRuntimeStubBuildPlugin();
+        expect(cloudStubPlugin.name).toBe('fluentread-disabled-fluentread-cloud-runtime-stub');
+        const resolvedCloud = cloudStubPlugin.resolveId('@/src/app/background/fluentReadCloudRuntime', '/app/src/app/background/configMessageHandlers.ts');
+        expect(resolvedCloud).toBe('\0fluentread-disabled-fluentread-cloud-runtime-stub');
+        expect(cloudStubPlugin.resolveId('./fluentReadCloudRuntime', '/app/src/app/background/configMessageHandlers.ts')).toBe('\0fluentread-disabled-fluentread-cloud-runtime-stub');
+        expect(cloudStubPlugin.resolveId('./fluentReadCloudRuntime.ts?v=1', '/app/src/app/background/configMessageHandlers.ts')).toBe('\0fluentread-disabled-fluentread-cloud-runtime-stub');
+        expect(cloudStubPlugin.resolveId('./otherRuntime', '/app/src/app/background/configMessageHandlers.ts')).toBeNull();
+        expect(cloudStubPlugin.resolveId('./fluentReadCloudRuntime', '\0virtual')).toBeNull();
+        expect(cloudStubPlugin.resolveId('@/src/app/background/googleDriveSyncRuntime')).toBeNull();
+        const stubCode = cloudStubPlugin.load(resolvedCloud!);
+        expect(stubCode).toContain('export function createFluentReadCloudRuntime()');
+        expect(stubCode).toContain('UNAVAILABLE');
+        expect(cloudStubPlugin.load('\0other')).toBeNull();
     });
 
     it('共享内容脚本 ESM 构建组正确分组、改写 ENTRYPOINT/Shadow CSS 并重建各入口 CSS 与轻量 classic 加载器', () => {

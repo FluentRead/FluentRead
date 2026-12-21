@@ -100,7 +100,7 @@ beforeEach(async()=>{
   })
   vi.doMock('@/src/platform/browser/capabilities',()=>({browserCapabilities:fixture.capabilities}))
   vi.doMock('@/src/platform/browser/translationSidepanel',()=>({canOpenTranslationSidepanel:()=>fixture.capabilities.sidepanel===true,openTranslationSidepanel:openSidepanel}))
-  vi.doMock('@element-plus/icons-vue',()=>({Setting:{render:()=>null}}))
+  vi.doMock('@element-plus/icons-vue',()=>({Coffee:{render:()=>null},Setting:{render:()=>null}}))
   // 动画和 Element Plus 定位属于展示端口；真实业务 SFC 由正常 Vite 模块加载并保留源码映射。
   vi.doMock('@/src/ui/components/UiTooltip.vue',()=>({__esModule:true,default:{inheritAttrs:false,setup:(_:unknown,{slots,expose}:any)=>{expose({onClose(){},hide(){}});return()=>slots.default?.()}}}))
   vi.doMock('@/src/app/popup/PopupDrawer',()=>({__esModule:true,default:{setup:(_:unknown,{attrs,slots}:any)=>()=>attrs.modelValue||attrs['model-value']?runtime.h(runtime.Teleport,{to:'body'},runtime.h('div',{class:'popup-drawer-modal'},runtime.h('div',{...attrs,class:['drawer-port',attrs.class]},runtime.h('div',{class:'el-drawer__body'},slots.default?.())))):null}}))

@@ -388,10 +388,37 @@ function formatEntryToastLabel(entry: ModifiedSettingEntry): string {
 
 const overview = computed(() => buildModifiedSettingsOverview(props.configSnapshot));
 const formatDiffValue = (value: string): string => localizeConfigDiffValue(value, t, translateLegacy);
+const localizedOverview = computed(() => {
+  const valueCache = new Map<string, string>();
+  const translateCached = (raw: string): string => {
+    const cached = valueCache.get(raw);
+    if (cached !== undefined) return cached;
+    const translated = formatDiffValue(raw);
+    valueCache.set(raw, translated);
+    return translated;
+  };
+  const groupLabels = new Map<ConfigDiffGroupId, string>();
+  const itemsByKey = new Map<string, DisplayModifiedItem>();
+  for (const group of overview.value.groups) {
+    groupLabels.set(group.id, translateLegacy(group.label));
+    for (const entry of group.items) {
+      const diff = buildModifiedDiffPresentation(entry.before, entry.after, translateCached, entry.diffSegments);
+      const beforeText = diff.mode === 'scalar' ? diff.before : translateCached(entry.before);
+      itemsByKey.set(entry.key, {
+        entry,
+        contextLabel: entry.contextLabel ? translateLegacy(entry.contextLabel) : undefined,
+        displayTitle: entry.shortLabel ? translateLegacy(entry.shortLabel) : translateLegacy(entry.label),
+        beforeText,
+        diff,
+      });
+    }
+  }
+  return {translateCached, groupLabels, itemsByKey};
+});
 const searchScoped = computed(() => filterModifiedSettingsGroups(overview.value.groups, {
   query: searchQuery.value,
   groupId: 'all',
-  translate: formatDiffValue,
+  translate: localizedOverview.value.translateCached,
 }));
 const searchMatchedTotal = computed(() => searchScoped.value.matchedCount);
 const categoryTabs = computed(() => {
@@ -400,30 +427,26 @@ const categoryTabs = computed(() => {
   );
   return overview.value.groups.map(group => ({
     id: group.id,
-    label: translateLegacy(group.label),
+    label: localizedOverview.value.groupLabels.get(group.id)!,
     count: counts.get(group.id) ?? 0,
   }));
 });
-const filtered = computed(() => filterModifiedSettingsGroups(overview.value.groups, {
-  query: searchQuery.value,
-  groupId: selectedGroupId.value,
-  translate: formatDiffValue,
-}));
+const filtered = computed(() => {
+  const groups = selectedGroupId.value === 'all'
+    ? searchScoped.value.groups
+    : searchScoped.value.groups.filter(group => group.id === selectedGroupId.value);
+  return {
+    groups,
+    matchedCount: selectedGroupId.value === 'all'
+      ? searchScoped.value.matchedCount
+      : groups.reduce((total, group) => total + group.items.length, 0),
+  };
+});
 const displayGroups = computed<readonly DisplayModifiedGroup[]>(() =>
   filtered.value.groups.map(group => ({
     id: group.id,
     label: group.label,
-    items: group.items.map(entry => {
-      const diff = buildModifiedDiffPresentation(entry.before, entry.after, formatDiffValue, entry.diffSegments);
-      const beforeText = diff.mode === 'scalar' ? diff.before : formatDiffValue(entry.before);
-      return {
-        entry,
-        contextLabel: entry.contextLabel ? translateLegacy(entry.contextLabel) : undefined,
-        displayTitle: entry.shortLabel ? translateLegacy(entry.shortLabel) : translateLegacy(entry.label),
-        beforeText,
-        diff,
-      };
-    }),
+    items: group.items.map(entry => localizedOverview.value.itemsByKey.get(entry.key)!),
   })),
 );
 const hasActiveFilter = computed(() => selectedGroupId.value !== 'all' || searchQuery.value.trim().length > 0);

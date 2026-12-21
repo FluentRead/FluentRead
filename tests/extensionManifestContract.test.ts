@@ -1774,6 +1774,10 @@ describe('extension manifest capability contract', () => {
         expect(choose('/app/node_modules/tldts-core/dist/es6/index.js')).toBe('domain-parser');
         expect(choose('/app/src/core/i18n/messages/zh-CN.ts')).toBe('zh-cn-catalog');
         expect(choose(String.raw`C:\app\src\core\i18n\messages\settings-copy\zh-CN.json`)).toBe('zh-cn-catalog');
+        expect(choose('/app/src/core/i18n/messages/siteRulesWorkspace.ts')).toBeUndefined();
+        expect(choose('/app/src/core/i18n/messages/learning-center/en-US.json')).toBeUndefined();
+        expect(choose('/app/src/core/i18n/messages/fluentreadCloud.ts')).toBeUndefined();
+        expect(choose('/app/src/core/i18n/messages/image-ocr/ja-JP.json')).toBeUndefined();
         expect(choose('/app/node_modules/vue-router/index.js')).toBeUndefined();
         expect(choose('/app/src/core/i18n/index.ts')).toBeUndefined();
         const explicit: InlineConfig = {build: {rolldownOptions: {output: [{codeSplitting: false}, {}]}}};

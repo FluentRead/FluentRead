@@ -1035,7 +1035,9 @@ describe('options UI composition architecture', () => {
     }
     expect(preview).toContain('class="fluent-read-bilingual-content"')
     expect(preview).toContain(':data-bilingual-highlight-enabled="String(highlightEnabled)"')
-    expect(source('src/ui/styles/bilingual-sentence-highlight.css')).toContain('.is-sentence-highlighted')
+    expect(source('src/ui/styles/bilingual-sentence-highlight-preview.css')).toContain('.is-sentence-highlighted')
+    expect(source('src/ui/styles/bilingual-sentence-highlight.css')).not.toContain('.is-sentence-highlighted')
+    expect(source('src/ui/styles/bilingual-sentence-highlight.css')).not.toContain('.bilingual-highlight-preview')
     expect(colorField).toContain('role="radiogroup"')
     expect(colorField).toContain('normalizeTranslationColor(value ?? \'\')')
     expect(pageStylesInstaller).toContain("import translationDisplayStyles from '@/src/ui/styles/translation-display.css?inline'")

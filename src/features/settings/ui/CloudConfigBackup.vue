@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/CloudConfigBackup.vue
 文件职责：作为 FluentRead 多供应商云同步（Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV、FluentRead 云及按构建开启的 OneDrive）的克制统一入口中心，提供零抖动卡片切换与动态隐私安全说明。
-主要内容：展示现代圆角方砖（Squircle）样式的 6 列均衡供应商网格，每张卡片内置居中柔彩底徽章与多色品牌识别 SVG（Google Drive 四色丝带、Dropbox 蓝钻、GitHub Octocat、青翠浏览器同步、靛蓝琥珀 WebDAV、天蓝双云 OneDrive、玫红加锁 FluentRead 云）、右上角状态圆点、完整不截断标题与单行状态副标；将零知识端到端加密的 FluentRead 云与其他多供应商统一呈现；Safari 隐藏依赖浏览器 OAuth 的供应商并默认选中 WebDAV，完整能力标签与简介收敛至悬停气泡；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；静态导入全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建编译期裁剪全部同步面板，持久化上次选择并在忙碌时锁定切换。
+主要内容：展示现代圆角方砖（Squircle）样式的 6 列均衡供应商网格，每张卡片内置居中柔彩底徽章与多色品牌识别 SVG（Google Drive 四色丝带、Dropbox 蓝钻、GitHub Octocat、青翠浏览器同步、靛蓝琥珀 WebDAV、天蓝双云 OneDrive、玫红加锁 FluentRead 云）、右上角状态圆点、完整不截断标题与单行状态副标；将零知识端到端加密的 FluentRead 云与其他多供应商统一呈现；Safari 隐藏依赖浏览器 OAuth 的供应商并默认选中 WebDAV，完整能力标签与简介收敛至悬停气泡；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；按需异步加载全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建编译期裁剪全部同步面板，持久化上次选择并在忙碌时锁定切换。
 模块边界：只持有供应商选择、最近观测状态缓存与忙碌锁状态；各供应商凭据、OAuth 授权、零知识保险库与同步事务均由独立包装组件及后台客户端执行。
 -->
 <template>
@@ -174,7 +174,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, onUnmounted, reactive, ref, watch, type Component} from 'vue';
+import {computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch, type Component} from 'vue';
 import browser from 'webextension-polyfill';
 import {ElAlert, ElTooltip} from 'element-plus';
 import 'element-plus/es/components/alert/style/css';
@@ -187,13 +187,13 @@ import {FLUENTREAD_CLOUD_SYNC_ENABLED, type CloudSyncStatusSnapshot} from '@/src
 import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import {useUiI18n} from '@/src/ui/i18n';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
-import FluentReadCloudSync from './FluentReadCloudSync.vue';
-import GoogleDriveSync from './GoogleDriveSync.vue';
-import WebDavBackup from './WebDavBackup.vue';
-import OneDriveSync from './OneDriveSync.vue';
-import DropboxSync from './DropboxSync.vue';
-import GitHubGistSync from './GitHubGistSync.vue';
-import BrowserSyncBackup from './BrowserSyncBackup.vue';
+const FluentReadCloudSync = defineAsyncComponent(() => import('./FluentReadCloudSync.vue').then(module => module.default));
+const GoogleDriveSync = defineAsyncComponent(() => import('./GoogleDriveSync.vue').then(module => module.default));
+const WebDavBackup = defineAsyncComponent(() => import('./WebDavBackup.vue').then(module => module.default));
+const OneDriveSync = defineAsyncComponent(() => import('./OneDriveSync.vue').then(module => module.default));
+const DropboxSync = defineAsyncComponent(() => import('./DropboxSync.vue').then(module => module.default));
+const GitHubGistSync = defineAsyncComponent(() => import('./GitHubGistSync.vue').then(module => module.default));
+const BrowserSyncBackup = defineAsyncComponent(() => import('./BrowserSyncBackup.vue').then(module => module.default));
 
 declare const __FLUENTREAD_ONEDRIVE_CLIENT_ID__: string | undefined;
 

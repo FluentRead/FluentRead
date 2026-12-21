@@ -521,7 +521,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {computed, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import {
   EDGE_AI_CLEAR_ALL_MESSAGE,
@@ -548,7 +548,7 @@ const CLEAR_CONFIRM_TIMEOUT_MS = 8000;
 const props = withDefaults(defineProps<{active?: boolean}>(), {active: true});
 const {t} = useUiI18n();
 
-const snapshot = ref<EdgeResourceHubSnapshot | null>(null);
+const snapshot = shallowRef<EdgeResourceHubSnapshot | null>(null);
 const loading = ref(false);
 const clearing = ref(false);
 const hwDetailsOpen = ref(false);

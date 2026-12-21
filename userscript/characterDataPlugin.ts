@@ -9,7 +9,7 @@ import {resolve} from 'node:path';
 import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
 import {encodeUserscriptData, encodeUserscriptDataCompact} from './buildDataEncoding';
 import ts from 'typescript';
-import {normalizePath, type Plugin} from 'vite';
+import {normalizePath, type Plugin} from 'vite-userscript';
 
 /** 只处理两份权威纯数据表；数据文件出现逻辑时拒绝构建，避免把代码当成压缩资源。 */
 export function createUserscriptCharacterDataCompressionPlugin(root: string, enabled = true, standalone = false): Plugin {

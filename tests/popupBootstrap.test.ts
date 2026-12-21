@@ -547,7 +547,7 @@ describe('Popup fresh configuration bootstrap', () => {
         expect(ports.mainLoaded).not.toHaveBeenCalled(); expect(ports.ensureBundle).not.toHaveBeenCalled();
         expect(ports.font).toHaveBeenCalledWith('system'); expect(ports.createApp).toHaveBeenCalledWith({kind: 'onboarding'});
         expect(ports.plugin).toHaveBeenCalledWith({documentRoot: document.body, documentTitleKey: 'metadata.popupTitle'});
-        expect(ports.use).toHaveBeenCalledWith({kind: 'i18n'}); expect(ports.component).toHaveBeenCalledWith('Coffee', {kind: 'coffee'});
+        expect(ports.use).toHaveBeenCalledWith({kind: 'i18n'}); expect(ports.component).not.toHaveBeenCalled();
         expect(ports.mount).toHaveBeenCalledWith('#owned');
     });
     it.each(['loading', 'blocked'] as const)('rejects resolved configuration with %s hydration before importing a root or preparing assets', async hydration => {

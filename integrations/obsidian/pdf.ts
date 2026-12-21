@@ -5,13 +5,12 @@
  * 模块边界：不直接发送翻译请求、不写 vault；原生 PDF.js 异步调用由所属任务销毁，晚到导入不能在卸载后重新分配 worker。
  */
 import type {DocumentSegment} from '../../src/features/document-translation/core/document';
+import type {PdfTextItem, PdfTextStyle} from '../../src/features/document-translation/services/binaryShared';
 import {
     pdfTextAtoms,
     pdfTextBlocks,
     pdfTextLines,
-    type PdfTextItem,
-    type PdfTextStyle,
-} from '../../src/features/document-translation/services/binary';
+} from '../../src/features/document-translation/services/pdfParse';
 
 let workerUrl: string | null = null;
 let workerLifetime = 0;

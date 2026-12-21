@@ -966,8 +966,9 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         const radio = host.querySelector<HTMLInputElement>('[data-testid="cloud-method-browser-sync"]')!;
         radio.checked = true;
         radio.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
-        await Vue.nextTick();
-        await Promise.resolve();
+        await vi.waitFor(() => {
+            expect(resolveSlowStatus).toBeTypeOf('function');
+        });
 
         // While browser-sync status refresh is still pending, provider tiles must NOT lock or dim
         expect(host.querySelector('.cloud-provider-card.is-disabled')).toBeNull();

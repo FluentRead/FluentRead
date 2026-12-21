@@ -233,7 +233,9 @@ describe('Safari MV2 运行时发布就绪契约', () => {
         // Safari hides Google Drive and ignores any stale saved google-drive value.
         localStorageStub.setItem('fluentread-cloud-backup-method', 'google-drive');
         const safariMount = await mountCloud();
-        expect(safariMount.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(safariMount.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
+        });
         expect(safariMount.host.querySelector('[data-testid="stub-google-drive"]')).toBeNull();
         expect(safariMount.host.querySelector('[data-testid="cloud-method-google-drive"]')).toBeNull();
         safariMount.unmount();
@@ -244,18 +246,24 @@ describe('Safari MV2 运行时发布就绪契约', () => {
         vi.stubEnv('MANIFEST_VERSION', '3');
         localStorageStub.clear();
         const chromeFirst = await mountCloud();
-        expect(chromeFirst.host.querySelector('[data-testid="stub-google-drive"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(chromeFirst.host.querySelector('[data-testid="stub-google-drive"]')).not.toBeNull();
+        });
         const webdavRadio = chromeFirst.host.querySelector('[data-testid="cloud-method-webdav"]') as HTMLInputElement;
         expect(webdavRadio).not.toBeNull();
         webdavRadio.checked = true;
         webdavRadio.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
         await nextTick();
-        expect(chromeFirst.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(chromeFirst.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
+        });
         expect(localStorageStub.getItem('fluentread-cloud-backup-method')).toBe('webdav');
         chromeFirst.unmount();
 
         const chromeSecond = await mountCloud();
-        expect(chromeSecond.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(chromeSecond.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
+        });
         chromeSecond.unmount();
 
         vi.doUnmock('@/src/ui/i18n');

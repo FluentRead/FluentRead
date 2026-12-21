@@ -9,7 +9,7 @@ import {readFileSync, realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
 import {encodeUserscriptDataCompact} from './buildDataEncoding';
-import {normalizePath, type Plugin} from 'vite';
+import {normalizePath, type Plugin} from 'vite-userscript';
 
 /** 扩展出口沿用原模块；只处理没有 query 或虚拟前缀的精确物理路径。 */
 export function createUserscriptAboutImagesCompressionPlugin(root: string, enabled = false, standalone = false): Plugin {

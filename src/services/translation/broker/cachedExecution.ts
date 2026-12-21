@@ -35,7 +35,7 @@ import {
     type PageSummaryResult,
     type TranslationRequestExecution,
 } from './protocol';
-import type {createBrokerCacheStore, PendingPageSummary} from './cacheStore';
+import type {createBrokerCacheStore} from './cacheStore';
 import type {createBrokerProviderTransport} from './providerTransport';
 import type {createBrokerRecoveryPipeline} from './recoveryPipeline';
 
@@ -81,117 +81,72 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
 
         const summaryTimeoutMs = normalizeDeadlineTimeoutMs(requestTimeoutMs as number);
         // 摘要跨取消归属引用计数共享：任一等待者取消或超时都释放自身计数，最后一个活跃等待者离开才中止底层摘要。
-        const pendingKey = `${buildPendingRequestKey(key, summaryTimeoutMs, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${cacheStore.pendingIdentitySuffix(execution, modelOverride, false)}`;
-        const existing = cacheStore.pendingPageSummaries.get(pendingKey);
-        if (existing) return existing.join(requestDeadline, execution.abortSignal);
-
-        const sharedController = new AbortController();
-        const sharedExecution: TranslationRequestExecution = {
-            ...execution,
-            ownershipKey: undefined,
-            abortSignal: sharedController.signal,
-        };
-        let activeWaiters = 0;
-        let settled = false;
-        let sharedPromise: Promise<PageSummaryResult> | null = null;
-        let entry!: PendingPageSummary;
-
-        const detachPending = () => {
-            if (cacheStore.pendingPageSummaries.get(pendingKey) === entry) {
-                cacheStore.pendingPageSummaries.delete(pendingKey);
-            }
-        };
-
-        const runSharedSummary = async (): Promise<PageSummaryResult> => {
-            const fallback: PageSummaryResult = {context: pageContext, summarized: false};
-            try {
-                // 步骤 1：先读持久缓存，覆盖 MV3 service worker 重启后的重复摘要。
-                if (useCache) {
-                    const persisted = await cacheStore.readCacheWithPendingValue(requestGeneration, key);
-                    throwIfRequestAborted(sharedController.signal);
-                    if (persisted !== null) {
-                        const cachedSummary: PageSummaryResult = {context: persisted, summarized: true};
-                        if (requestGeneration === cacheStore.getCacheGeneration()) cacheStore.cachePageSummary(key, cachedSummary);
-                        return cachedSummary;
-                    }
-                }
-
-                // 步骤 2：缓存未命中时生成短摘要，失败时回退到原始上下文。
-                const result = await providerTransport.callProviderWithinDeadline(
-                    sharedExecution,
-                    attachTranslationProviderConfig({
-                        origin: '',
-                        context: '',
-                        pageContext: '',
-                        summaryPrompt: deps.promptBuilder.buildPageSummaryPrompt(pageContext),
-                        summarySystemPrompt: deps.promptBuilder.buildPageSummarySystemPrompt(),
-                        serviceOverride: execution.service,
-                        sourceLanguage: execution.sourceLanguage,
-                        targetLanguage: execution.targetLanguage,
-                        modelOverride,
-                        thinkingOverride: execution.thinking,
-                        requestTimeoutMs: summaryTimeoutMs,
-                    }, execution.config),
-                );
-                const summary = typeof result === 'string' ? result.trim().slice(0, PAGE_SUMMARY_LIMIT) : '';
-                const summarized: PageSummaryResult = summary
-                    ? {context: `Page summary (AI-generated reference):\n${summary}`, summarized: true}
-                    : fallback;
-                if (useCache && requestGeneration === cacheStore.getCacheGeneration()) cacheStore.cachePageSummary(key, summarized);
-                if (useCache && summarized.summarized) await cacheStore.persistCacheWrite(requestGeneration, key, summarized.context);
-                return summarized;
-            } catch (error) {
-                if (sharedController.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
-                    throw error;
-                }
-                if (error instanceof PrivacyProtectionError) throw error;
-                warn('[FluentRead] page context summary failed; using extracted context:', error);
-                // 超时只是本次摘要预算耗尽，不能把原上下文当成成功摘要缓存，否则同 key 无法重试。
-                if (!(error instanceof TranslationProviderDeadlineError)
-                    && useCache
-                    && requestGeneration === cacheStore.getCacheGeneration()) {
-                    cacheStore.cachePageSummary(key, fallback);
-                }
-                return fallback;
-            } finally {
-                settled = true;
-                detachPending();
-            }
-        };
-
-        entry = {
-            async join(callerDeadline: number, callerSignal?: AbortSignal): Promise<PageSummaryResult> {
-                throwIfRequestAborted(callerSignal);
-                let released = false;
-                const release = () => {
-                    if (released) return;
-                    released = true;
-                    callerSignal?.removeEventListener('abort', release);
-                    activeWaiters -= 1;
-                    if (!settled && activeWaiters === 0) {
-                        settled = true;
-                        detachPending();
-                        sharedController.abort();
-                    }
+        const pendingKey = `${buildPendingRequestKey(key, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${cacheStore.pendingIdentitySuffix(execution, modelOverride)}`;
+        return cacheStore.joinRefCountedPending(
+            cacheStore.pendingPageSummaries,
+            pendingKey,
+            requestDeadline,
+            execution.abortSignal,
+            undefined,
+            async (sharedSignal): Promise<PageSummaryResult> => {
+                const sharedExecution: TranslationRequestExecution = {
+                    ...execution,
+                    ownershipKey: undefined,
+                    abortSignal: sharedSignal,
                 };
-                activeWaiters += 1;
-                callerSignal?.addEventListener('abort', release, {once: true});
+                const fallback: PageSummaryResult = {context: pageContext, summarized: false};
                 try {
-                    return await runWithinDeadline(() => {
-                        if (!sharedPromise) {
-                            cacheStore.pendingPageSummaries.set(pendingKey, entry);
-                            sharedPromise = runSharedSummary();
-                            void sharedPromise.catch(() => undefined);
+                    // 步骤 1：先读持久缓存，覆盖 MV3 service worker 重启后的重复摘要。
+                    if (useCache) {
+                        const persisted = await cacheStore.readCacheWithPendingValue(requestGeneration, key);
+                        throwIfRequestAborted(sharedSignal);
+                        if (persisted !== null) {
+                            const cachedSummary: PageSummaryResult = {context: persisted, summarized: true};
+                            if (requestGeneration === cacheStore.getCacheGeneration()) cacheStore.cachePageSummary(key, cachedSummary);
+                            return cachedSummary;
                         }
-                        return sharedPromise;
-                    }, callerDeadline, now, callerSignal);
-                } finally {
-                    release();
+                    }
+
+                    // 步骤 2：缓存未命中时生成短摘要，失败时回退到原始上下文。
+                    const result = await providerTransport.callProviderWithinDeadline(
+                        sharedExecution,
+                        attachTranslationProviderConfig({
+                            origin: '',
+                            context: '',
+                            pageContext: '',
+                            summaryPrompt: deps.promptBuilder.buildPageSummaryPrompt(pageContext),
+                            summarySystemPrompt: deps.promptBuilder.buildPageSummarySystemPrompt(),
+                            serviceOverride: execution.service,
+                            sourceLanguage: execution.sourceLanguage,
+                            targetLanguage: execution.targetLanguage,
+                            modelOverride,
+                            thinkingOverride: execution.thinking,
+                            requestTimeoutMs: summaryTimeoutMs,
+                        }, execution.config),
+                    );
+                    const summary = typeof result === 'string' ? result.trim().slice(0, PAGE_SUMMARY_LIMIT) : '';
+                    const summarized: PageSummaryResult = summary
+                        ? {context: `Page summary (AI-generated reference):\n${summary}`, summarized: true}
+                        : fallback;
+                    if (useCache && requestGeneration === cacheStore.getCacheGeneration()) cacheStore.cachePageSummary(key, summarized);
+                    if (useCache && summarized.summarized) await cacheStore.persistCacheWrite(requestGeneration, key, summarized.context);
+                    return summarized;
+                } catch (error) {
+                    if (sharedSignal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+                        throw error;
+                    }
+                    if (error instanceof PrivacyProtectionError) throw error;
+                    warn('[FluentRead] page context summary failed; using extracted context:', error);
+                    // 超时只是本次摘要预算耗尽，不能把原上下文当成成功摘要缓存，否则同 key 无法重试。
+                    if (!(error instanceof TranslationProviderDeadlineError)
+                        && useCache
+                        && requestGeneration === cacheStore.getCacheGeneration()) {
+                        cacheStore.cachePageSummary(key, fallback);
+                    }
+                    return fallback;
                 }
             },
-        };
-
-        return entry.join(requestDeadline, execution.abortSignal);
+        );
     }
 
     async function translateSingleWithCache(
@@ -203,7 +158,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
         useCache: boolean,
         requestGeneration: number,
         requestDeadline: number,
-        pendingBudgetMs: number,
+        _pendingBudgetMs: number,
         recoverSharedDeadline = true,
     ): Promise<string> {
         const key = buildCacheKey(
@@ -220,65 +175,109 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
         );
         const imageInput = getTranslationImageInput(message);
         const imageSuffix = imageInput ? `:image:${sha256Hex(imageInput)}` : '';
-        const pendingKey = `${buildPendingRequestKey(key, pendingBudgetMs, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${imageSuffix}${cacheStore.pendingIdentitySuffix(execution, message.modelOverride)}${cacheStore.pendingAnonymousConfigSuffix(execution)}${cacheStore.pendingCloudConfigSuffix(execution)}${recoverSharedDeadline ? '' : `:recovery-deadline:${requestDeadline}ms`}`;
-        const existing = cacheStore.pendingTranslations.get(pendingKey);
-        // 共享的是 provider 工作；每个等待者仍需保留自己的取消和截止边界。
-        if (existing) {
-            execution.trace.shared = true;
-            try {
-                return await runWithinDeadline(() => existing, requestDeadline, now, execution.abortSignal);
-            } catch (error) {
-                // 仅恢复早于自身截止时间的共享 transport 超时；普通失败和自身取消仍原样返回。
-                if (!recoverSharedDeadline || !(error instanceof TranslationProviderDeadlineError) || now() >= requestDeadline) throw error;
-                // 恢复轮按原绝对截止时间去重；相同等待者共享一次重发，仍最多恢复一轮。
-                execution.trace.shared = false;
-                return translateSingleWithCache(execution, message, context, pageContext, cachePageContext, useCache,
-                    requestGeneration, requestDeadline, pendingBudgetMs, false);
-            }
-        }
-
-        const request = useCache ? (async () => {
-            // 步骤 1：先读持久缓存；未命中后只发起一次 provider 请求。
-            const cached = await runWithinDeadline(
-                () => cacheStore.readCacheWithPendingValue(requestGeneration, key),
+        const pendingKey = `${buildPendingRequestKey(key, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${imageSuffix}${cacheStore.pendingIdentitySuffix(execution, message.modelOverride)}${cacheStore.pendingAnonymousConfigSuffix(execution)}${cacheStore.pendingCloudConfigSuffix(execution)}${recoverSharedDeadline ? '' : `:recovery-deadline:${requestDeadline}ms`}`;
+        let joinedShared = false;
+        try {
+            return await cacheStore.joinRefCountedPending(
+                cacheStore.pendingTranslations,
+                pendingKey,
                 requestDeadline,
-                now,
                 execution.abortSignal,
+                () => {
+                    joinedShared = true;
+                    execution.trace.shared = true;
+                },
+                (sharedSignal) => {
+                    const sharedExecution: TranslationRequestExecution = {
+                        ...execution,
+                        ownershipKey: undefined,
+                        abortSignal: sharedSignal,
+                    };
+                    if (!useCache) {
+                        return recoveryPipeline.callSingleProviderWithContextRecovery(
+                            sharedExecution,
+                            message,
+                            context,
+                            pageContext,
+                            requestDeadline,
+                        );
+                    }
+                    return (async () => {
+                        // 步骤 1：先读持久缓存；未命中后只发起一次 provider 请求。
+                        const cached = await runWithinDeadline(
+                            () => cacheStore.readCacheWithPendingValue(requestGeneration, key),
+                            requestDeadline,
+                            now,
+                            sharedSignal,
+                        );
+                        let leakedPageContext = false;
+                        if (cached !== null) {
+                            getRemainingDeadlineMs(requestDeadline, now);
+                            // 缓存中的软重合可能是已经经过无上下文复验的合法译名；
+                            // 只用明确边界/长复制信号否定旧缓存，避免每次都重译。
+                            leakedPageContext = recoveryPipeline.isDefiniteRecoveryPageContextLeak(
+                                sharedExecution,
+                                message.origin,
+                                cached,
+                                pageContext,
+                                message.modelOverride,
+                            );
+                            if (isCacheableSingleResult(sharedExecution, message, cached) && !leakedPageContext) {
+                                sharedExecution.trace.cachedSegments = 1;
+                                return cached;
+                            }
+                        }
+
+                        const result = leakedPageContext
+                            ? await recoveryPipeline.callSingleProviderWithoutPageContext(sharedExecution, message, requestDeadline, pageContext)
+                            : await recoveryPipeline.callSingleProviderWithContextRecovery(sharedExecution, message, context, pageContext, requestDeadline);
+                        if (isCacheableSingleResult(sharedExecution, message, result)) {
+                            await cacheStore.persistCacheWrite(requestGeneration, key, result);
+                        }
+                        return result;
+                    })();
+                },
             );
-            let leakedPageContext = false;
-            if (cached !== null) {
-                getRemainingDeadlineMs(requestDeadline, now);
-                // 缓存中的软重合可能是已经经过无上下文复验的合法译名；
-                // 只用明确边界/长复制信号否定旧缓存，避免每次都重译。
-                leakedPageContext = recoveryPipeline.isDefiniteRecoveryPageContextLeak(
+        } catch (error) {
+            // 仅恢复早于自身截止时间的共享 transport 超时；普通失败和自身取消仍原样返回。
+            if (!joinedShared || !recoverSharedDeadline || !(error instanceof TranslationProviderDeadlineError) || now() >= requestDeadline) throw error;
+            // 恢复轮按原绝对截止时间去重；相同等待者共享一次重发，仍最多恢复一轮。
+            execution.trace.shared = false;
+            return translateSingleWithCache(execution, message, context, pageContext, cachePageContext, useCache,
+                requestGeneration, requestDeadline, _pendingBudgetMs, false);
+        }
+    }
+
+    function recordSingleMirror(mirrors: Map<string, string | null>, origin: string, value: string): void {
+        const existing = mirrors.get(origin);
+        mirrors.set(origin, existing === undefined || existing === value ? value : null);
+    }
+
+    function appendSingleMirrorWrites(
+        execution: TranslationRequestExecution,
+        mirrors: Map<string, string | null>,
+        context: string,
+        resolveSingleCachePageContext: (origin: string) => string,
+        subtitleContext: string | undefined,
+        modelOverride: string | undefined,
+        entriesToWrite: Array<{key: string; value: string}>,
+    ): void {
+        for (const [origin, value] of mirrors) {
+            if (value === null) continue;
+            entriesToWrite.push({
+                key: buildCacheKey(
                     execution,
-                    message.origin,
-                    cached,
-                    pageContext,
-                    message.modelOverride,
-                );
-                if (isCacheableSingleResult(execution, message, cached) && !leakedPageContext) {
-                    execution.trace.cachedSegments = 1;
-                    return cached;
-                }
-            }
-
-            const result = leakedPageContext
-                ? await recoveryPipeline.callSingleProviderWithoutPageContext(execution, message, requestDeadline, pageContext)
-                : await recoveryPipeline.callSingleProviderWithContextRecovery(execution, message, context, pageContext, requestDeadline);
-            if (isCacheableSingleResult(execution, message, result)) {
-                await cacheStore.persistCacheWrite(requestGeneration, key, result);
-            }
-            return result;
-        })() : recoveryPipeline.callSingleProviderWithContextRecovery(
-            execution,
-            message,
-            context,
-            pageContext,
-            requestDeadline,
-        );
-
-        return cacheStore.trackPending(cacheStore.pendingTranslations, pendingKey, request);
+                    origin,
+                    context,
+                    resolveSingleCachePageContext(origin),
+                    'single',
+                    modelOverride,
+                    undefined,
+                    subtitleContext,
+                ),
+                value,
+            });
+        }
     }
 
     async function translateBatchWithCache(
@@ -291,7 +290,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
         useCache: boolean,
         requestGeneration: number,
         requestDeadline: number,
-        pendingBudgetMs: number,
+        _pendingBudgetMs: number,
         recoverSharedDeadline = true,
     ): Promise<string[]> {
         const imageContext = import.meta.env.BROWSER !== 'userscript' && usesImageTextContext(execution, message);
@@ -299,36 +298,26 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
             : message.aiMultiSegment === true && !supportsNativeTranslationBatch(execution.service)
             ? 'ai-multi-segment'
             : 'batch';
-        const batchKey = buildCacheKey(
-            execution,
-            message.origin,
-            context,
-            cachePageContext,
-            cacheMode,
-            message.modelOverride,
-            undefined,
-            message.subtitleContext,
-            imageContext ? getImageLabelSlots(message) : undefined,
-        );
-        // 完整批次指纹仅用于 image-context-v1；AI 多段改为单段/邻段摘要缓存，不把整批结构绑死在每一段上。
+        const needsBatchKey = !useCache || cacheMode === 'image-context-v1';
+        const batchKey = needsBatchKey
+            ? buildCacheKey(
+                execution,
+                message.origin,
+                context,
+                cachePageContext,
+                cacheMode,
+                message.modelOverride,
+                undefined,
+                message.subtitleContext,
+                imageContext ? getImageLabelSlots(message) : undefined,
+            )
+            : '';
+        // 完整批次指纹仅用于 image-context-v1；普通批次和 AI 多段复用分项键生成 pending 身份，省去整批二次散列。
         const batchFingerprint = cacheMode === 'image-context-v1' ? sha256Hex(batchKey) : '';
-        const pendingKey = `${buildPendingRequestKey(batchKey, pendingBudgetMs, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${cacheStore.pendingIdentitySuffix(execution, message.modelOverride)}${cacheStore.pendingAnonymousConfigSuffix(execution)}${cacheStore.pendingCloudConfigSuffix(execution)}${import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true ? ':document-batch' : ''}${recoverSharedDeadline ? '' : `:recovery-deadline:${requestDeadline}ms`}`;
-        const existing = cacheStore.pendingBatches.get(pendingKey);
-        if (existing) {
-            execution.trace.shared = true;
-            try {
-                return await runWithinDeadline(() => existing, requestDeadline, now, execution.abortSignal);
-            } catch (error) {
-                // 仅恢复早于自身截止时间的共享 transport 超时；普通失败和自身取消仍原样返回。
-                if (!recoverSharedDeadline || !(error instanceof TranslationProviderDeadlineError) || now() >= requestDeadline) throw error;
-                // 恢复轮按原绝对截止时间去重；相同等待者共享一次重发，仍最多恢复一轮。
-                execution.trace.shared = false;
-                return translateBatchWithCache(execution, message, context, pageContext, cachePageContext,
-                    resolveSingleCachePageContext, useCache, requestGeneration, requestDeadline, pendingBudgetMs, false);
-            }
-        }
-
-        const request = useCache ? (async () => {
+        const neighborDependentIndexes = new Set<number>();
+        let itemKeys: string[] | undefined;
+        let batchPendingIdentity = batchKey;
+        if (useCache) {
             const keyByOrigin = cacheMode === 'batch' ? new Map<string, string>() : undefined;
             const originCounts = cacheMode === 'ai-multi-segment' ? new Map<string, number>() : undefined;
             if (originCounts) {
@@ -336,9 +325,8 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                     originCounts.set(origin, (originCounts.get(origin) ?? 0) + 1);
                 }
             }
-            const neighborDependentIndexes = new Set<number>();
             const seenNeighborIdentities = cacheMode === 'ai-multi-segment' ? new Map<string, number>() : undefined;
-            const itemKeys = message.origin.map((origin, index) => {
+            itemKeys = message.origin.map((origin, index) => {
                 if (keyByOrigin) {
                     const existingKey = keyByOrigin.get(origin);
                     if (existingKey !== undefined) return existingKey;
@@ -365,190 +353,227 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                 keyByOrigin?.set(origin, built);
                 return built;
             });
-            // 步骤 1：分项批量读取缓存，单次 IndexedDB 事务读取全部未命中热层的键。
-            const cached = await runWithinDeadline(
-                () => cacheStore.readCacheBatchWithPendingValues(requestGeneration, itemKeys),
+            if (!needsBatchKey) {
+                batchPendingIdentity = itemKeys.map(itemKey => `${itemKey.length}:${itemKey}`).join(',');
+            }
+        }
+        const pendingKey = `${buildPendingRequestKey(batchPendingIdentity, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${cacheStore.pendingIdentitySuffix(execution, message.modelOverride)}${cacheStore.pendingAnonymousConfigSuffix(execution)}${cacheStore.pendingCloudConfigSuffix(execution)}${import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true ? ':document-batch' : ''}${recoverSharedDeadline ? '' : `:recovery-deadline:${requestDeadline}ms`}`;
+        let joinedShared = false;
+        try {
+            return await cacheStore.joinRefCountedPending(
+                cacheStore.pendingBatches,
+                pendingKey,
                 requestDeadline,
-                now,
                 execution.abortSignal,
-            );
-            const leakedCachedIndexes = new Set<number>();
-            const validatedCached = cached.map((value, index) => {
-                if (!hasTranslationContent(message.origin[index] ?? '')) return message.origin[index] ?? '';
-                if (value === null || !isCacheableResult(message.origin[index]!, value, execution)) return null;
-                if (!recoveryPipeline.isDefiniteRecoveryPageContextLeak(
-                    execution,
-                    message.origin[index]!,
-                    value,
-                    pageContext,
-                    message.modelOverride,
-                )) return value;
-                leakedCachedIndexes.add(index);
-                return null;
-            });
-            const missingIndexes = validatedCached
-                .map((value, index) => value === null ? index : -1)
-                .filter((index) => index >= 0);
-
-            if (missingIndexes.length === 0) {
-                getRemainingDeadlineMs(requestDeadline, now);
-                execution.trace.cachedSegments = message.origin.length;
-                if (execution.segmentObserver) {
-                    validatedCached.forEach((value, index) => {
-                        execution.segmentObserver!(index, value as string);
-                    });
-                }
-                return validatedCached as string[];
-            }
-
-            if (execution.segmentObserver) {
-                validatedCached.forEach((value, index) => {
-                    if (value !== null) execution.segmentObserver!(index, value);
-                });
-            }
-
-            const missingEntries = missingIndexes.map((index) => ({index, origin: message.origin[index]}));
-            const normalMissingIndexes = missingIndexes.filter((index) => !leakedCachedIndexes.has(index));
-            const needsFullContextBatch = normalMissingIndexes.length > 0 && (
-                cacheMode === 'image-context-v1'
-                || (cacheMode === 'ai-multi-segment' && normalMissingIndexes.some((index) => neighborDependentIndexes.has(index)))
-            );
-            if (needsFullContextBatch) {
-                // 同图语境与短/重复多义片段的邻段本身就是翻译输入，命中缺失时仍按完整原批次重算。
-                const translated = await recoveryPipeline.callBatchProviderWithContextRecovery(
-                    execution,
-                    message,
-                    context,
-                    pageContext,
-                    requestDeadline,
-                );
-                const entriesToWrite: Array<{key: string; value: string}> = [];
-                // AI 多段写入时同步为批内无歧义的独立段落补充 single 缓存，供单段悬浮复用而不破坏多段邻段隔离。
-                const singleMirrors = cacheMode === 'ai-multi-segment' ? new Map<string, string | null>() : undefined;
-                translated.forEach((value, index) => {
-                    const origin = message.origin[index];
-                    if (isCacheableResult(origin, value, execution)) {
-                        entriesToWrite.push({key: itemKeys[index]!, value});
-                        if (singleMirrors) {
-                            const existing = singleMirrors.get(origin);
-                            singleMirrors.set(origin, existing === undefined || existing === value ? value : null);
-                        }
-                    }
-                });
-                if (singleMirrors) {
-                    for (const [origin, value] of singleMirrors) {
-                        if (value === null) continue;
-                        entriesToWrite.push({
-                            key: buildCacheKey(
-                                execution,
-                                origin,
-                                context,
-                                resolveSingleCachePageContext(origin),
-                                'single',
-                                message.modelOverride,
-                                undefined,
-                                message.subtitleContext,
-                            ),
-                            value,
-                        });
-                    }
-                }
-                await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
-                return translated;
-            }
-            // 只有逐项补齐时缓存结果才会被使用；AI 合批整包重算不计入缓存命中。
-            execution.trace.cachedSegments = message.origin.length - missingIndexes.length;
-            const translatedByKey = new Map<string, string>();
-            const groups = [
-                {
-                    entries: missingEntries.filter(({index}) => !leakedCachedIndexes.has(index)),
-                    startWithoutPageContext: false,
+                () => {
+                    joinedShared = true;
+                    execution.trace.shared = true;
                 },
-                {
-                    entries: missingEntries.filter(({index}) => leakedCachedIndexes.has(index)),
-                    startWithoutPageContext: true,
-                },
-            ];
-            for (const group of groups) {
-                if (group.entries.length === 0) continue;
-                const uniqueEntries = [...new Map(group.entries.map(({origin, index}) => [
-                    itemKeys[index],
-                    origin,
-                ])).entries()];
-                const uniqueOrigins = uniqueEntries.map(([, origin]) => origin);
-                const emittedSubsets = new Set<number>();
-                const groupExecution = execution.segmentObserver
-                    ? {
+                (sharedSignal) => {
+                    const sharedExecution: TranslationRequestExecution = {
                         ...execution,
-                        segmentObserver: (subsetIndex: number, text: string) => {
-                            const key = uniqueEntries[subsetIndex]![0];
-                            emittedSubsets.add(subsetIndex);
-                            for (const {index} of group.entries) {
-                                if (itemKeys[index] === key) execution.segmentObserver!(index, text);
+                        ownershipKey: undefined,
+                        abortSignal: sharedSignal,
+                    };
+                    if (!useCache) {
+                        return recoveryPipeline.callBatchProviderWithContextRecovery(
+                            sharedExecution,
+                            message,
+                            context,
+                            pageContext,
+                            requestDeadline,
+                        );
+                    }
+                    const resolvedItemKeys = itemKeys!;
+                    return (async () => {
+                        // 步骤 1：分项批量读取缓存，单次 IndexedDB 事务读取全部未命中热层的键。
+                        const cached = await runWithinDeadline(
+                            () => cacheStore.readCacheBatchWithPendingValues(requestGeneration, resolvedItemKeys),
+                            requestDeadline,
+                            now,
+                            sharedSignal,
+                        );
+                        const leakedCachedIndexes = new Set<number>();
+                        const validatedCached = cached.map((value, index) => {
+                            if (!hasTranslationContent(message.origin[index] ?? '')) return message.origin[index] ?? '';
+                            if (value === null || !isCacheableResult(message.origin[index]!, value, sharedExecution)) return null;
+                            if (!recoveryPipeline.isDefiniteRecoveryPageContextLeak(
+                                sharedExecution,
+                                message.origin[index]!,
+                                value,
+                                pageContext,
+                                message.modelOverride,
+                            )) return value;
+                            leakedCachedIndexes.add(index);
+                            return null;
+                        });
+                        const missingIndexes = validatedCached
+                            .map((value, index) => value === null ? index : -1)
+                            .filter((index) => index >= 0);
+
+                        if (missingIndexes.length === 0) {
+                            getRemainingDeadlineMs(requestDeadline, now);
+                            sharedExecution.trace.cachedSegments = message.origin.length;
+                            if (sharedExecution.segmentObserver) {
+                                validatedCached.forEach((value, index) => {
+                                    sharedExecution.segmentObserver!(index, value as string);
+                                });
                             }
-                        },
-                    }
-                    : execution;
-                const translated = await recoveryPipeline.callBatchProviderWithContextRecovery(
-                    groupExecution,
-                    {...message, origin: uniqueOrigins},
-                    context,
-                    pageContext,
-                    requestDeadline,
-                    group.startWithoutPageContext,
-                );
-                uniqueEntries.forEach(([key], index) => {
-                    translatedByKey.set(key, translated[index]);
-                    if (execution.segmentObserver && !emittedSubsets.has(index)) {
-                        for (const entry of group.entries) {
-                            if (itemKeys[entry.index] === key) execution.segmentObserver(entry.index, translated[index]);
+                            return validatedCached as string[];
                         }
-                    }
-                });
-            }
 
-            // 步骤 2：按原请求顺序回填结果，并合并单次事务写入有效译文。
-            const result = [...validatedCached] as Array<string | null>;
-            const entriesToWrite: Array<{key: string; value: string}> = [];
-            const singleMirrors: Array<{origin: string; value: string}> = [];
-            const writtenKeys = new Set<string>();
-            missingEntries.forEach(({index, origin}) => {
-                const itemKey = itemKeys[index]!;
-                const value = translatedByKey.get(itemKey);
-                result[index] = value as string;
-                if (!writtenKeys.has(itemKey) && isCacheableResult(origin, value, execution)) {
-                    writtenKeys.add(itemKey);
-                    entriesToWrite.push({key: itemKey, value});
-                    if (cacheMode === 'ai-multi-segment') singleMirrors.push({origin, value});
-                }
-            });
-            for (const {origin, value} of singleMirrors) {
-                entriesToWrite.push({
-                    key: buildCacheKey(
-                        execution,
-                        origin,
-                        context,
-                        resolveSingleCachePageContext(origin),
-                        'single',
-                        message.modelOverride,
-                        undefined,
-                        message.subtitleContext,
-                    ),
-                    value,
-                });
-            }
+                        if (sharedExecution.segmentObserver) {
+                            validatedCached.forEach((value, index) => {
+                                if (value !== null) sharedExecution.segmentObserver!(index, value);
+                            });
+                        }
 
-            await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
-            return result as string[];
-        })() : recoveryPipeline.callBatchProviderWithContextRecovery(
-            execution,
-            message,
-            context,
-            pageContext,
-            requestDeadline,
-        );
+                        const missingEntries = missingIndexes.map((index) => ({index, origin: message.origin[index]}));
+                        const normalMissingIndexes = missingIndexes.filter((index) => !leakedCachedIndexes.has(index));
+                        if (cacheMode === 'image-context-v1' && normalMissingIndexes.length > 0) {
+                            // 同图语境的邻槽本身就是 HTML 翻译输入，命中缺失时仍按完整原批次重算。
+                            const translated = await recoveryPipeline.callBatchProviderWithContextRecovery(
+                                sharedExecution,
+                                message,
+                                context,
+                                pageContext,
+                                requestDeadline,
+                            );
+                            const entriesToWrite: Array<{key: string; value: string}> = [];
+                            translated.forEach((value, index) => {
+                                if (isCacheableResult(message.origin[index], value, sharedExecution)) {
+                                    entriesToWrite.push({key: resolvedItemKeys[index]!, value});
+                                }
+                            });
+                            await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
+                            return translated;
+                        }
+                        sharedExecution.trace.cachedSegments = message.origin.length - missingIndexes.length;
+                        const translatedByKey = new Map<string, string>();
+                        const needsNeighborWindow = cacheMode === 'ai-multi-segment'
+                            && normalMissingIndexes.some((index) => neighborDependentIndexes.has(index));
+                        const handledLeakedIndexes = new Set<number>();
+                        if (needsNeighborWindow) {
+                            // 仅携带未命中多义/重复槽位所需的最小相邻窗口，既保留语境消歧又复用其余已命中段落。
+                            const normalMissingSet = new Set(normalMissingIndexes);
+                            const windowIndexSet = new Set<number>(normalMissingIndexes);
+                            for (const index of normalMissingIndexes) {
+                                if (!neighborDependentIndexes.has(index)) continue;
+                                if (index - 1 >= 0) windowIndexSet.add(index - 1);
+                                if (index + 1 < message.origin.length) windowIndexSet.add(index + 1);
+                            }
+                            const windowIndexes = [...windowIndexSet].sort((a, b) => a - b);
+                            const emittedWindowSubsets = new Set<number>();
+                            const windowExecution = sharedExecution.segmentObserver
+                                ? {
+                                    ...sharedExecution,
+                                    segmentObserver: (subsetIndex: number, text: string) => {
+                                        const originalIndex = windowIndexes[subsetIndex]!;
+                                        if (!normalMissingSet.has(originalIndex)) return;
+                                        emittedWindowSubsets.add(subsetIndex);
+                                        sharedExecution.segmentObserver!(originalIndex, text);
+                                    },
+                                }
+                                : sharedExecution;
+                            const windowOrigins = windowIndexes.map((index) => message.origin[index]!);
+                            const windowTranslated = await recoveryPipeline.callBatchProviderWithContextRecovery(
+                                windowExecution,
+                                windowIndexes.length === message.origin.length ? message : {...message, origin: windowOrigins},
+                                context,
+                                pageContext,
+                                requestDeadline,
+                            );
+                            windowIndexes.forEach((originalIndex, subsetIndex) => {
+                                const isLeakedNeighbor = leakedCachedIndexes.has(originalIndex);
+                                if (!normalMissingSet.has(originalIndex) && !isLeakedNeighbor) return;
+                                const value = windowTranslated[subsetIndex]!;
+                                translatedByKey.set(resolvedItemKeys[originalIndex]!, value);
+                                if (isLeakedNeighbor) handledLeakedIndexes.add(originalIndex);
+                                if (sharedExecution.segmentObserver && !emittedWindowSubsets.has(subsetIndex)) {
+                                    sharedExecution.segmentObserver(originalIndex, value);
+                                }
+                            });
+                        }
+                        const groups = [
+                            {
+                                entries: needsNeighborWindow ? [] : missingEntries.filter(({index}) => !leakedCachedIndexes.has(index)),
+                                startWithoutPageContext: false,
+                            },
+                            {
+                                entries: missingEntries.filter(({index}) => leakedCachedIndexes.has(index) && !handledLeakedIndexes.has(index)),
+                                startWithoutPageContext: true,
+                            },
+                        ];
+                        for (const group of groups) {
+                            if (group.entries.length === 0) continue;
+                            const uniqueEntries = [...new Map(group.entries.map(({origin, index}) => [
+                                resolvedItemKeys[index],
+                                origin,
+                            ])).entries()];
+                            const uniqueOrigins = uniqueEntries.map(([, origin]) => origin);
+                            const emittedSubsets = new Set<number>();
+                            const groupExecution = sharedExecution.segmentObserver
+                                ? {
+                                    ...sharedExecution,
+                                    segmentObserver: (subsetIndex: number, text: string) => {
+                                        const key = uniqueEntries[subsetIndex]![0];
+                                        emittedSubsets.add(subsetIndex);
+                                        for (const {index} of group.entries) {
+                                            if (resolvedItemKeys[index] === key) sharedExecution.segmentObserver!(index, text);
+                                        }
+                                    },
+                                }
+                                : sharedExecution;
+                            const translated = await recoveryPipeline.callBatchProviderWithContextRecovery(
+                                groupExecution,
+                                {...message, origin: uniqueOrigins},
+                                context,
+                                pageContext,
+                                requestDeadline,
+                                group.startWithoutPageContext,
+                            );
+                            uniqueEntries.forEach(([key], index) => {
+                                translatedByKey.set(key, translated[index]);
+                                if (sharedExecution.segmentObserver && !emittedSubsets.has(index)) {
+                                    for (const entry of group.entries) {
+                                        if (resolvedItemKeys[entry.index] === key) sharedExecution.segmentObserver(entry.index, translated[index]);
+                                    }
+                                }
+                            });
+                        }
 
-        return cacheStore.trackPending(cacheStore.pendingBatches, pendingKey, request);
+                        // 步骤 2：按原请求顺序回填结果，并合并单次事务写入有效译文。
+                        const result = [...validatedCached] as Array<string | null>;
+                        const entriesToWrite: Array<{key: string; value: string}> = [];
+                        const singleMirrors = cacheMode === 'ai-multi-segment' ? new Map<string, string | null>() : undefined;
+                        const writtenKeys = new Set<string>();
+                        missingEntries.forEach(({index, origin}) => {
+                            const itemKey = resolvedItemKeys[index]!;
+                            const value = translatedByKey.get(itemKey);
+                            result[index] = value as string;
+                            if (!writtenKeys.has(itemKey) && isCacheableResult(origin, value, sharedExecution)) {
+                                writtenKeys.add(itemKey);
+                                entriesToWrite.push({key: itemKey, value});
+                                if (singleMirrors) recordSingleMirror(singleMirrors, origin, value);
+                            }
+                        });
+                        if (singleMirrors) {
+                            appendSingleMirrorWrites(sharedExecution, singleMirrors, context, resolveSingleCachePageContext, message.subtitleContext, message.modelOverride, entriesToWrite);
+                        }
+
+                        await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
+                        return result as string[];
+                    })();
+                },
+            );
+        } catch (error) {
+            // 仅恢复早于自身截止时间的共享 transport 超时；普通失败和自身取消仍原样返回。
+            if (!joinedShared || !recoverSharedDeadline || !(error instanceof TranslationProviderDeadlineError) || now() >= requestDeadline) throw error;
+            // 恢复轮按原绝对截止时间去重；相同等待者共享一次重发，仍最多恢复一轮。
+            execution.trace.shared = false;
+            return translateBatchWithCache(execution, message, context, pageContext, cachePageContext,
+                resolveSingleCachePageContext, useCache, requestGeneration, requestDeadline, _pendingBudgetMs, false);
+        }
     }
 
     return {

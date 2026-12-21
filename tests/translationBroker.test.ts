@@ -930,14 +930,14 @@ describe('translation broker', () => {
         expect(mocks.service).toHaveBeenCalledOnce();
     });
 
-    it('行内代码首个独立请求取消时不终止后续不同所有者请求或缓存其迟到结果', async () => {
+    it('行内代码首个独立请求取消时不终止后续不同所有者请求并共享单次上游调用', async () => {
         const {source, translated} = inlineCodeFixture();
         const request = {origin: source, enableAIContext: false, validateInlineCodeTranslation: true};
-        const first = deferred<string>(), second = deferred<string>();
+        const first = deferred<string>();
         const signals: AbortSignal[] = [];
         mocks.service.mockImplementation((message: {abortSignal: AbortSignal}) => {
             signals.push(message.abortSignal);
-            return signals.length === 1 ? first.promise : second.promise;
+            return first.promise;
         });
         const ownerController = new AbortController(), followerController = new AbortController();
         const owner = translateWithCache(attachTranslationRequestControl({...request}, {
@@ -948,15 +948,12 @@ describe('translation broker', () => {
         const follower = translateWithCache(attachTranslationRequestControl({...request}, {
             signal: followerController.signal, ownershipKey: 'inline-cache-second',
         }));
-        await vi.waitFor(() => expect(mocks.service).toHaveBeenCalledTimes(2));
+        await flushMicrotasks();
+        expect(mocks.service).toHaveBeenCalledTimes(1);
         ownerController.abort();
         expect(await ownerOutcome).toMatchObject({name: 'AbortError'});
-        expect(signals[0]!.aborted).toBe(true);
-        expect(signals[1]!.aborted).toBe(false);
+        expect(signals[0]!.aborted).toBe(false);
         first.resolve(translated);
-        await flushMicrotasks();
-        expect(mocks.cacheSet).not.toHaveBeenCalled();
-        second.resolve(translated);
         await expect(follower).resolves.toBe(translated);
         expect(mocks.cacheSet).toHaveBeenCalledOnce();
         expect(followerController.signal.aborted).toBe(false);
@@ -1561,16 +1558,14 @@ describe('translation broker', () => {
         expect(mocks.cacheSet).not.toHaveBeenCalled();
     });
 
-    it('内部取消会中止自己的 provider，且所有权不会劫持同缓存身份的普通调用方', async () => {
+    it('内部取消仅释放自己的引用计数，不中止同缓存身份的其他共享调用方', async () => {
         mocks.config.useCache = false;
         const controlledProvider = deferred<string>();
         let controlledSignal: AbortSignal | undefined;
-        mocks.service
-            .mockImplementationOnce((message: {abortSignal?: AbortSignal}) => {
-                controlledSignal = message.abortSignal;
-                return controlledProvider.promise;
-            })
-            .mockResolvedValueOnce('普通译文');
+        mocks.service.mockImplementationOnce((message: {abortSignal?: AbortSignal}) => {
+            controlledSignal = message.abortSignal;
+            return controlledProvider.promise;
+        });
         const controller = new AbortController();
         const controlled = translateWithCache(attachTranslationRequestControl({
             origin: 'Owned pending',
@@ -1587,18 +1582,18 @@ describe('translation broker', () => {
             useCache: false,
             requestTimeoutMs: 5_000,
         });
-        await vi.waitFor(() => expect(mocks.service).toHaveBeenCalledTimes(2));
-        await expect(ordinary).resolves.toBe('普通译文');
+        await flushMicrotasks();
+        expect(mocks.service).toHaveBeenCalledTimes(1);
 
         controller.abort();
         await expect(controlled).rejects.toMatchObject({name: 'AbortError'});
-        expect(controlledSignal?.aborted).toBe(true);
+        expect(controlledSignal?.aborted).toBe(false);
+
+        controlledProvider.resolve('共享译文');
+        await expect(ordinary).resolves.toBe('共享译文');
         const identities = translationCacheIdentities();
         expect(identities).toHaveLength(2);
         expect(identities[0]).toEqual(identities[1]);
-
-        controlledProvider.resolve('迟到译文');
-        await flushMicrotasks();
     });
 
     it('内部取消在配置水合或缓存读取阶段也立即释放且不启动 provider', async () => {
@@ -1788,9 +1783,9 @@ describe('translation broker', () => {
         await expect(hung).resolves.toBeUndefined();
     });
 
-    it('关闭缓存不会合并模型或 deadline 不同的请求，也不与缓存请求共享 pending', async () => {
+    it('关闭缓存仍隔离不同模型与缓存开关，同时合并仅 deadline 不同的同模型请求', async () => {
         vi.spyOn(Date, 'now').mockReturnValue(0);
-        const requests = Array.from({length: 4}, () => deferred<string>());
+        const requests = Array.from({length: 3}, () => deferred<string>());
         requests.forEach(({promise}) => mocks.service.mockImplementationOnce(() => promise));
 
         const outcomes = [
@@ -1800,9 +1795,9 @@ describe('translation broker', () => {
             translateWithCache({origin: 'Full identity', modelOverride: 'model-a', useCache: true, requestTimeoutMs: 2_000}),
         ];
         await flushMicrotasks();
-        expect(mocks.service).toHaveBeenCalledTimes(4);
+        expect(mocks.service).toHaveBeenCalledTimes(3);
         requests.forEach((request, index) => request.resolve(`译文 ${index}`));
-        await expect(Promise.all(outcomes)).resolves.toEqual(['译文 0', '译文 1', '译文 2', '译文 3']);
+        await expect(Promise.all(outcomes)).resolves.toEqual(['译文 0', '译文 1', '译文 0', '译文 2']);
         expect(mocks.cacheGet).toHaveBeenCalled();
         expect(mocks.cacheSet).toHaveBeenCalledOnce();
     });
@@ -1956,47 +1951,41 @@ describe('translation broker', () => {
             ]);
     });
 
-    it('只合并超时预算完全相同的并发请求，不混用不同 deadline', async () => {
-        // provider 会扣除摘要阶段已经消耗的毫秒；冻结时钟后只验证 timeout identity 本身。
+    it('超时预算不同的并发请求共享单次上游调用并各自保留截止边界', async () => {
+        // provider 会扣除摘要阶段已经消耗的毫秒；冻结时钟后只验证不同预算的并发合并。
         vi.spyOn(Date, 'now').mockReturnValue(0);
-        const firstWave = [deferred<string>(), deferred<string>()];
-        mocks.service
-            .mockImplementationOnce(() => firstWave[0].promise)
-            .mockImplementationOnce(() => firstWave[1].promise);
+        const firstWave = deferred<string>();
+        mocks.service.mockImplementationOnce(() => firstWave.promise);
 
-        // 步骤 1：先短后长；过去按秒取整会错误共享同一个 pending Promise。
+        // 步骤 1：先短后长，共享同一次上游请求。
         const shortFirst = translateWithCache({origin: 'Timeout identity A', requestTimeoutMs: 1_001});
         const longSecond = translateWithCache({origin: 'Timeout identity A', requestTimeoutMs: 1_999});
         await flushMicrotasks();
-        expect(mocks.service).toHaveBeenCalledTimes(2);
-        expect(mocks.service.mock.calls.map(([message]) => message.requestTimeoutMs)).toEqual([1_001, 1_999]);
-        firstWave[0].resolve('短预算译文');
-        firstWave[1].resolve('长预算译文');
-        await expect(Promise.all([shortFirst, longSecond])).resolves.toEqual(['短预算译文', '长预算译文']);
+        expect(mocks.service).toHaveBeenCalledTimes(1);
+        expect(mocks.service.mock.calls.map(([message]) => message.requestTimeoutMs)).toEqual([1_001]);
+        firstWave.resolve('共享译文 A');
+        await expect(Promise.all([shortFirst, longSecond])).resolves.toEqual(['共享译文 A', '共享译文 A']);
 
         await clearTranslationCache();
         mocks.service.mockClear();
-        const secondWave = [deferred<string>(), deferred<string>()];
-        mocks.service
-            .mockImplementationOnce(() => secondWave[0].promise)
-            .mockImplementationOnce(() => secondWave[1].promise);
+        const secondWave = deferred<string>();
+        mocks.service.mockImplementationOnce(() => secondWave.promise);
 
-        // 步骤 2：再验证相反顺序，避免较短 deadline 被较长请求放宽。
+        // 步骤 2：相反顺序（先长后短）同样共享单次上游请求。
         const longFirst = translateWithCache({origin: 'Timeout identity B', requestTimeoutMs: 1_999});
         const shortSecond = translateWithCache({origin: 'Timeout identity B', requestTimeoutMs: 1_001});
         await flushMicrotasks();
-        expect(mocks.service).toHaveBeenCalledTimes(2);
-        expect(mocks.service.mock.calls.map(([message]) => message.requestTimeoutMs)).toEqual([1_999, 1_001]);
-        secondWave[0].resolve('长预算译文');
-        secondWave[1].resolve('短预算译文');
-        await expect(Promise.all([longFirst, shortSecond])).resolves.toEqual(['长预算译文', '短预算译文']);
+        expect(mocks.service).toHaveBeenCalledTimes(1);
+        expect(mocks.service.mock.calls.map(([message]) => message.requestTimeoutMs)).toEqual([1_999]);
+        secondWave.resolve('共享译文 B');
+        await expect(Promise.all([longFirst, shortSecond])).resolves.toEqual(['共享译文 B', '共享译文 B']);
 
         await clearTranslationCache();
         mocks.service.mockClear();
         const sameBudget = deferred<string>();
         mocks.service.mockImplementationOnce(() => sameBudget.promise);
 
-        // 步骤 3：完全相同的归一化预算仍应共享 provider 工作。
+        // 步骤 3：完全相同的归一化预算仍共享 provider 工作。
         const sameFirst = translateWithCache({origin: 'Timeout identity C', requestTimeoutMs: 1_999.9});
         const sameSecond = translateWithCache({origin: 'Timeout identity C', requestTimeoutMs: 1_999.1});
         await flushMicrotasks();

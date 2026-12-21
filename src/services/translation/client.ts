@@ -369,7 +369,7 @@ async function requestWithRetry<T>(
   cancellable: boolean,
 ): Promise<T> {
   const service = message.serviceOverride!;
-  const {signal, queueSession = getDefaultTranslationQueueSession()} = options;
+  const {signal, queueSession = getDefaultTranslationQueueSession(), priority} = options;
   const aiSdkService = servicesType.isAiSdk(service);
   let deadlineAt: number | undefined;
   let retry: Parameters<typeof enqueueTranslation>[3];
@@ -384,7 +384,7 @@ async function requestWithRetry<T>(
           ...message,
           requestTimeoutMs: Math.max(1_000, remaining - TRANSLATION_RESPONSE_GRACE_MS),
         }, remaining, signal, lease, cancellable));
-      }, queueSession, signal, retry);
+      }, queueSession, signal, retry, priority);
     } catch (error) {
       if (isAbortError(error) || error instanceof TranslationQueueCancelledError
         || retryCount >= policy.maxRetries || deadlineAt === undefined
@@ -560,9 +560,10 @@ export async function translateText(origin: string, context: string = document.t
   throwIfAborted(signal);
   const {newlyRegisteredId, ...pageContextWire} = buildPageContextWireFields(pageContext);
 
+  const priority: TranslationRequestPriority = options.priority ?? 'interactive';
   const result = await sendMessageWithPageContextRecovery({
     ...fields,
-    ...(selectedService === services.localTranslation ? {priority: options.priority ?? 'interactive'} : {}),
+    priority,
     context,
     ...pageContextWire,
     origin,
@@ -573,7 +574,7 @@ export async function translateText(origin: string, context: string = document.t
       && options.sourceLanguageDetectionText?.trim()
       ? {sourceLanguageDetectionText: options.sourceLanguageDetectionText}
       : {}),
-  }, pageContext, newlyRegisteredId, timeout, options, retryPolicy, response => {
+  }, pageContext, newlyRegisteredId, timeout, {...options, priority}, retryPolicy, response => {
     const text = unwrapTranslationResponse<string>(response);
     // 槽包保留真实响应，由调用方解析并回退。
     return !text && options.validateTranslationSlots !== true && options.validateInlineCodeTranslation !== true
@@ -629,15 +630,17 @@ export async function translateTextBatch(
   );
   throwIfAborted(signal);
   const {newlyRegisteredId, ...pageContextWire} = buildPageContextWireFields(pageContext);
+  const priority: TranslationRequestPriority = options.priority ?? 'batch';
 
   const result = await sendMessageWithPageContextRecovery({
     ...fields,
+    priority,
     context,
     ...pageContextWire,
     origin: pendingOrigins,
     ...(import.meta.env.BROWSER !== 'userscript' && options.documentBatch === true ? {documentBatch: true} : {}),
     ...(options.aiMultiSegment === true ? {aiMultiSegment: true} : {}),
-  }, pageContext, newlyRegisteredId, timeout, options, retryPolicy, response => {
+  }, pageContext, newlyRegisteredId, timeout, {...options, priority}, retryPolicy, response => {
     const result = unwrapTranslationResponse<string[]>(response);
 
     if (!Array.isArray(result)
@@ -655,56 +658,19 @@ export async function translateTextBatch(
   return result;
 }
 
-/**
- * 经持久 chrome.runtime.Port 发起流式 AI 多段批量翻译：每完成一段即触发 onSegment，
- * Port 不可用时自动透明降级到 translateTextBatch。
- */
-export async function translateTextBatchStreaming(
-  origins: string[],
-  context: string = document.title,
-  options: TranslateOptions = {},
-  onSegment?: (index: number, translation: string) => void,
+function sendStreamingPortRequest(
+  port: StreamPortLike,
+  payload: TranslationRequestMessage,
+  timeout: number,
+  signal: AbortSignal | undefined,
+  lease: TranslationQueueLease,
+  pendingIndexes: readonly number[],
+  copiedOrigins: readonly string[],
+  onSegment: (index: number, translation: string) => void,
 ): Promise<string[]> {
-  const port = getOrCreateTranslationStreamPort();
-  if (!port || !onSegment || origins.length === 0) {
-    return translateTextBatch(origins, context, options);
-  }
-  const copiedOrigins = [...origins];
-  const opts = {...options};
-  const {signal, skipLanguageDetection = false} = opts;
-  const {fields, timeout, excludedLanguages} = captureTextRequest(opts, true);
-  const {serviceOverride: selectedService, modelOverride: selectedModel, targetLanguage} = fields;
   throwIfAborted(signal);
-
-  const pendingIndexes = copiedOrigins.flatMap((origin, index) => (
-    skipLanguageDetection || !shouldSkipTranslationForTarget(origin, targetLanguage, excludedLanguages) ? [index] : []
-  ));
-  if (pendingIndexes.length === 0) {
-    copiedOrigins.forEach((text, index) => onSegment(index, text));
-    return copiedOrigins;
-  }
-  assertTranslationCredentials(selectedService, selectedModel);
-  const pendingOrigins = pendingIndexes.map(index => copiedOrigins[index]!);
-  const pageContext = await resolvePageContext(
-    opts.pageContext,
-    selectedService,
-    selectedModel,
-    opts.enableAIContext,
-    signal,
-  );
-  throwIfAborted(signal);
-  const {newlyRegisteredId, ...pageContextWire} = buildPageContextWireFields(pageContext);
   const requestId = createTranslationClientRequestId();
-  const payload: TranslationRequestMessage = {
-    ...fields,
-    context,
-    ...pageContextWire,
-    origin: pendingOrigins,
-    aiMultiSegment: true,
-    requestTimeoutMs: Math.max(1_000, timeout - TRANSLATION_RESPONSE_GRACE_MS),
-  };
-
-  const streamResult = await new Promise<string[]>((resolve, reject) => {
+  const settlement = new Promise<string[]>((resolve, reject) => {
     const finish = (cb: () => void) => {
       clearTimeout(timer);
       activeStreamRequests.delete(requestId);
@@ -726,7 +692,7 @@ export async function translateTextBatchStreaming(
         if (originalIndex !== undefined) onSegment(originalIndex, text);
       },
       resolve: (value) => finish(() => {
-        if (!Array.isArray(value) || value.length !== pendingOrigins.length
+        if (!Array.isArray(value) || value.length !== pendingIndexes.length
           || value.some(item => typeof item !== 'string')) {
           reject(new Error('批量翻译返回格式异常'));
           return;
@@ -739,7 +705,92 @@ export async function translateTextBatchStreaming(
     });
     port.postMessage({type: 'translate', requestId, message: payload});
   });
-  markPageContextRegistered(pageContext, newlyRegisteredId);
+  lease.holdUntil(settlement);
+  return settlement;
+}
+
+/**
+ * 经持久 chrome.runtime.Port 发起流式 AI 多段批量翻译：每完成一段即触发 onSegment，
+ * Port 不可用时自动透明降级到 translateTextBatch。
+ */
+export async function translateTextBatchStreaming(
+  origins: string[],
+  context: string = document.title,
+  options: TranslateOptions = {},
+  onSegment?: (index: number, translation: string) => void,
+): Promise<string[]> {
+  const port = getOrCreateTranslationStreamPort();
+  if (!port || !onSegment || origins.length === 0) {
+    return translateTextBatch(origins, context, options);
+  }
+  const copiedOrigins = [...origins];
+  const opts = {...options};
+  const {signal, skipLanguageDetection = false, queueSession = getDefaultTranslationQueueSession()} = opts;
+  const {fields, timeout, excludedLanguages} = captureTextRequest(opts, true);
+  const {serviceOverride: selectedService, modelOverride: selectedModel, targetLanguage} = fields;
+  const priority: TranslationRequestPriority = opts.priority ?? 'batch';
+  throwIfAborted(signal);
+
+  const pendingIndexes = copiedOrigins.flatMap((origin, index) => (
+    skipLanguageDetection || !shouldSkipTranslationForTarget(origin, targetLanguage, excludedLanguages) ? [index] : []
+  ));
+  if (pendingIndexes.length === 0) {
+    copiedOrigins.forEach((text, index) => onSegment(index, text));
+    return copiedOrigins;
+  }
+  assertTranslationCredentials(selectedService, selectedModel);
+  const pendingOrigins = pendingIndexes.map(index => copiedOrigins[index]!);
+  const pageContext = await resolvePageContext(
+    opts.pageContext,
+    selectedService,
+    selectedModel,
+    opts.enableAIContext,
+    signal,
+  );
+  throwIfAborted(signal);
+  const {newlyRegisteredId, ...pageContextWire} = buildPageContextWireFields(pageContext);
+  const basePayload: TranslationRequestMessage = {
+    ...fields,
+    priority,
+    context,
+    ...pageContextWire,
+    origin: pendingOrigins,
+    aiMultiSegment: true,
+    requestTimeoutMs: Math.max(1_000, timeout - TRANSLATION_RESPONSE_GRACE_MS),
+  };
+
+  let streamResult: string[];
+  try {
+    streamResult = await enqueueTranslation(
+      lease => sendStreamingPortRequest(port, basePayload, timeout, signal, lease, pendingIndexes, copiedOrigins, onSegment),
+      queueSession,
+      signal,
+      undefined,
+      priority,
+    );
+    markPageContextRegistered(pageContext, newlyRegisteredId);
+  } catch (error) {
+    if (!pageContext || !basePayload.pageContextId || basePayload.pageContext || !isUnknownPageContextError(error)) {
+      throw error;
+    }
+    // Service Worker 重启淘汰内存表后随流式请求附带 pageContext + pageContextId 单次重发并重新登记。
+    getDocumentPageContextIds().delete(pageContext);
+    const refreshedId = sha256Hex(pageContext).slice(0, 16);
+    const recoveryPayload: TranslationRequestMessage = {
+      ...basePayload,
+      pageContext,
+      pageContextId: refreshedId,
+    };
+    const activePort = getOrCreateTranslationStreamPort() ?? port;
+    streamResult = await enqueueTranslation(
+      lease => sendStreamingPortRequest(activePort, recoveryPayload, timeout, signal, lease, pendingIndexes, copiedOrigins, onSegment),
+      queueSession,
+      signal,
+      undefined,
+      priority,
+    );
+    markPageContextRegistered(pageContext, refreshedId);
+  }
   scheduleTranslationCountSave();
   return streamResult;
 }
@@ -778,13 +829,15 @@ export async function translateVideoText(
   const useCache = config.useCache;
   const pageContext = await resolvePageContext(undefined, service, model, undefined, signal);
   throwIfAborted(signal);
+  const {newlyRegisteredId, ...pageContextWire} = buildPageContextWireFields(pageContext);
   const retryPolicy = getTranslationRetryPolicy({}, service);
   const subtitleContext = contextOptions?.subtitleContext?.trim().slice(0, SUBTITLE_CONTEXT_LIMIT);
   const discourseContext = contextOptions?.discourseContext?.trim().slice(0, 2400);
-  const result = await requestWithRetry({
+  const result = await sendMessageWithPageContextRecovery({
     ...glossary,
+    priority: 'interactive',
     context: `视频字幕：${typeof document === 'undefined' ? '' : document.title}`,
-    pageContext,
+    ...pageContextWire,
     origin,
     enableNativeBatch,
     useCache,
@@ -795,7 +848,7 @@ export async function translateVideoText(
     targetLanguage: languages.targetLanguage,
     ...(subtitleContext ? {subtitleContext} : {}),
     ...(discourseContext ? {discourseContext} : {}),
-  }, timeout, {signal}, retryPolicy, unwrapTranslationResponse<string>, true);
+  }, pageContext, newlyRegisteredId, timeout, {signal, priority: 'interactive'}, retryPolicy, unwrapTranslationResponse<string>, true);
   // 视频字幕是高频短文本；成功后才记账，并合并为低频写入。
   scheduleVideoCountSave();
   return result;

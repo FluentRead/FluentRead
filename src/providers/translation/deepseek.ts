@@ -18,7 +18,7 @@ import { appendOptionalBearer } from './auth';
 import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest, type TranslationProviderConfigSnapshot} from '@/src/services/translation/types';
-import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest} from './aiHttp';
+import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, parseOpenAiChatSse, readSseEvents, resolveTranslationStreamObserver} from './aiHttp';
 import {normalizeDeepSeekResponsesUsage, normalizeOpenAICompatibleUsage} from './usage';
 import {buildOpenAIApiEndpoint, isIncompleteResponsesApiPayload, readResponsesApiText} from './responses-api';
 
@@ -27,6 +27,42 @@ function useResponsesApi(current: TranslationProviderConfigSnapshot) {
     const apiType = current.deepseekApiType;
     if (apiType === 'responses') return true;
     return false;
+}
+
+async function parseDeepSeekResponsesSse(
+    response: Response,
+    signal: AbortSignal,
+    onTextDelta: (delta: string) => void,
+    configuredModel: string,
+) {
+    const textParts: string[] = [];
+    let actualModel = configuredModel;
+    let finalResponse: any;
+    await readSseEvents(response, signal, (payload, eventName) => {
+        let parsed: any;
+        try { parsed = JSON.parse(payload); } catch { return; }
+        const kind = parsed?.type || eventName;
+        if (kind === 'response.output_text.delta' && typeof parsed.delta === 'string' && parsed.delta) {
+            textParts.push(parsed.delta);
+            onTextDelta(parsed.delta);
+            return;
+        }
+        if ((kind === 'response.completed' || kind === 'response.incomplete' || kind === 'response.failed') && parsed.response) {
+            finalResponse = parsed.response;
+            if (typeof finalResponse.model === 'string' && finalResponse.model.trim()) actualModel = finalResponse.model;
+        }
+    });
+    if (finalResponse && isIncompleteResponsesApiPayload(finalResponse)) {
+        if (finalResponse.incomplete_details?.reason === 'max_output_tokens') {
+            throw createCompactBatchTruncatedError(response.status, 'max_output_tokens');
+        }
+        throw Object.assign(new Error('DeepSeek Responses 未完整完成，已拒绝部分输出'), {
+            kind: 'response', retryable: false, statusCode: response.status,
+        });
+    }
+    const text = textParts.length > 0 ? textParts.join('') : readResponsesApiText(finalResponse);
+    if (!text.trim()) throw new Error('DeepSeek 返回数据格式异常：缺少 Responses API 输出文本');
+    return {text, usage: normalizeDeepSeekResponsesUsage(finalResponse?.usage, actualModel)};
 }
 
 async function deepseek(message: TranslationProviderRequest<string>) {
@@ -40,7 +76,9 @@ async function deepseek(message: TranslationProviderRequest<string>) {
     const isResponses = useResponsesApi(current);
     const url = buildDeepSeekEndpoint(endpoint, isResponses);
     const configuredModel = getCurrentModel({serviceOverride: service, modelOverride: message.modelOverride, current});
-    const templateParams = buildAiTemplateInput(message, message.origin, service, current);
+    const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
+    const stream = Boolean(resolveTranslationStreamObserver(message, current));
+    const templateParams = {...buildAiTemplateInput(message, message.origin, service, current), stream};
     const body = isResponses
         ? deepseekResponsesMsgTemplate(templateParams)
         : deepseekMsgTemplate(templateParams);
@@ -63,7 +101,6 @@ async function deepseek(message: TranslationProviderRequest<string>) {
                 : normalizeOpenAICompatibleUsage(result?.usage, actualModel)
         ),
         parseResult: (result, status) => {
-            const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
             // 兼容省略 status 的旧代理；显式非完成状态或错误不能作为部分译文成功返回。
             if (isResponses && isIncompleteResponsesApiPayload(result)) {
                 const maxOutputTokens = result?.incomplete_details?.reason === 'max_output_tokens';
@@ -83,6 +120,9 @@ async function deepseek(message: TranslationProviderRequest<string>) {
                 ? extractResponsesContent(result, compactBatch)
                 : extractChatContent(result, compactBatch);
         },
+        parseSse: (resp, signal, onTextDelta) => isResponses
+            ? parseDeepSeekResponsesSse(resp, signal, onTextDelta, configuredModel)
+            : parseOpenAiChatSse(resp, signal, onTextDelta, configuredModel, normalizeOpenAICompatibleUsage, 'DeepSeek 返回数据格式异常：缺少 choices[0].message.content'),
     });
 }
 

@@ -46,6 +46,8 @@ export interface TranslationRequestSchedulerTaskOptions {
     signal?: AbortSignal;
     deadlineAt?: number;
     identity?: TranslationRequestIdentity;
+    /** 调度优先级：interactive 优先于 batch，连续派发 4 个交互任务后为 batch 预留一个防饿死槽位。 */
+    priority?: 'interactive' | 'batch';
     /** 外层调用的速率开关；broker SDK 由真实 scheduleAttempt 计速率。 */
     countRate?: boolean;
     /** SDK 逻辑等待不占槽；缺省保持旧并发语义。 */
@@ -58,6 +60,7 @@ export interface TranslationRequestAttemptOptions {
     signal?: AbortSignal;
     deadlineAt?: number;
     identity?: TranslationRequestIdentity;
+    priority?: 'interactive' | 'batch';
 }
 
 export interface TranslationRequestDispatchGate {
@@ -104,6 +107,7 @@ interface Cooldown {
 }
 
 const COOLDOWN_RECOVERY_WINDOW_MS = 60_000;
+const MAX_CONSECUTIVE_INTERACTIVE = 4;
 
 interface BucketLimit {
     concurrency: number;
@@ -136,6 +140,7 @@ interface PendingRequest<T> {
     readonly identity?: TranslationRequestIdentity;
     readonly scope: string;
     readonly attemptOnly: boolean;
+    readonly priority: 'interactive' | 'batch';
     readonly countRate: boolean;
     readonly countConcurrency: boolean;
     readonly laneFlag: number;
@@ -146,6 +151,7 @@ interface PendingRequest<T> {
     inQueue: boolean;
     deque?: BucketDeque;
     dequeSlot?: number;
+    primaryKey?: string;
     activeKeys?: readonly string[];
     removeAbortListener?: () => void;
     lease?: TranslationRequestLease;
@@ -233,6 +239,7 @@ export function createTranslationRequestScheduler(
     const cooldowns = new Map<string, Cooldown>();
     const activeRequests = new Set<PendingRequest<unknown>>();
     const deques = new Map<string, BucketDeque>();
+    const interactiveStreak = new Map<string, number>();
     const unbucketed: PendingRequest<unknown>[] = [];
     const deadlineHeap = new DeadlineMinHeap();
     /** 仅登记同时携带 quotaScope 与 deadlineAt 的等待项，避免冷却检查扫描普通条目。 */
@@ -456,7 +463,7 @@ export function createTranslationRequestScheduler(
         return `${primary}\u0001${entry.scope}\u0001${entry.laneFlag}`;
     }
 
-    function pushToDeque(entry: PendingRequest<unknown>, key: string): void {
+    function pushToDeque(entry: PendingRequest<unknown>, key: string, primaryKey: string): void {
         let deque = deques.get(key);
         if (!deque) {
             deque = {key, items: [], head: 0};
@@ -464,6 +471,7 @@ export function createTranslationRequestScheduler(
         }
         entry.deque = deque;
         entry.dequeSlot = deque.items.length;
+        entry.primaryKey = primaryKey;
         entry.inQueue = true;
         deque.items.push(entry);
     }
@@ -505,6 +513,7 @@ export function createTranslationRequestScheduler(
         }
         entry.deque = undefined;
         entry.dequeSlot = undefined;
+        entry.primaryKey = undefined;
         if (entry.scope && entry.deadlineAt !== undefined) {
             const set = scopedDeadlines.get(entry.scope)!;
             set.delete(entry);
@@ -526,7 +535,7 @@ export function createTranslationRequestScheduler(
         live.sort((a, b) => a.order - b.order);
         for (const entry of live) {
             const keys = keysFor(entry.identity, config);
-            pushToDeque(entry, dequeKeyFor(entry, keys));
+            pushToDeque(entry, dequeKeyFor(entry, keys), keys[0]!);
         }
     }
 
@@ -628,7 +637,7 @@ export function createTranslationRequestScheduler(
     }
 
     function insertCandidate(candidates: PendingRequest<unknown>[], entry: PendingRequest<unknown>): void {
-        // 按 order 降序插入，pop() O(1) 取出最小 order；活跃 deque 数通常为 1~5。
+        // 按 order 降序插入，保持同优先级严格 FIFO；活跃 deque 数通常为 1~5。
         let i = candidates.length;
         candidates.push(entry);
         const order = entry.order;
@@ -637,6 +646,27 @@ export function createTranslationRequestScheduler(
             i -= 1;
         }
         candidates[i] = entry;
+    }
+
+    function takeNextCandidate(
+        candidates: PendingRequest<unknown>[],
+        streaks: ReadonlyMap<string, number>,
+    ): PendingRequest<unknown> {
+        // insertCandidate 维持 order 降序，末尾即最早入队候选；仅同 bucket 优先级胜出时覆盖。
+        let bestIndex = candidates.length - 1;
+        for (let i = candidates.length - 2; i >= 0; i -= 1) {
+            const candidate = candidates[i]!;
+            const best = candidates[bestIndex]!;
+            if (candidate.priority === best.priority) continue;
+            const batchItem = candidate.priority === 'batch' ? candidate : best;
+            const interactiveItem = candidate.priority === 'interactive' ? candidate : best;
+            if (batchItem.primaryKey !== interactiveItem.primaryKey) continue;
+            const winner = (streaks.get(interactiveItem.primaryKey!) ?? 0) >= MAX_CONSECUTIVE_INTERACTIVE
+                ? batchItem
+                : interactiveItem;
+            if (winner === candidate) bestIndex = i;
+        }
+        return candidates.splice(bestIndex, 1)[0]!;
     }
 
     function syncConfig(config: TranslationRequestSchedulerConfig, current: number): void {
@@ -708,7 +738,7 @@ export function createTranslationRequestScheduler(
                     for (const entry of incoming) {
                         if (entry.settled || !entry.inQueue) continue;
                         const keys = keysFor(entry.identity, config);
-                        pushToDeque(entry, dequeKeyFor(entry, keys));
+                        pushToDeque(entry, dequeKeyFor(entry, keys), keys[0]!);
                     }
                 }
                 rejectExpiredDeadlines(current);
@@ -726,9 +756,10 @@ export function createTranslationRequestScheduler(
                 }
 
                 while (candidates.length > 0) {
-                    const entry = candidates.pop()!;
+                    const entry = takeNextCandidate(candidates, interactiveStreak);
                     if (entry.settled || !entry.inQueue) continue;
                     const deque = entry.deque!;
+                    const primaryKey = entry.primaryKey!;
                     const scope = entry.scope;
                     const cooldown = cooldowns.get(scope);
                     if (cooldown) {
@@ -755,7 +786,16 @@ export function createTranslationRequestScheduler(
                         }
                         continue;
                     }
+                    const batchWaiting = entry.priority === 'interactive' && candidates.some(
+                        candidate => !candidate.settled && candidate.inQueue
+                            && candidate.priority === 'batch' && candidate.primaryKey === primaryKey,
+                    );
                     detach(entry);
+                    if (batchWaiting) {
+                        interactiveStreak.set(primaryKey, (interactiveStreak.get(primaryKey) ?? 0) + 1);
+                    } else {
+                        interactiveStreak.delete(primaryKey);
+                    }
                     if (cooldown && entry.countRate) cooldown.probe = entry;
                     if (entry.countConcurrency) {
                         entry.activeKeys = keys;
@@ -818,8 +858,8 @@ export function createTranslationRequestScheduler(
         });
     }
 
-    function makeLaneFlag(attemptOnly: boolean, countConcurrency: boolean, countRate: boolean): number {
-        return (attemptOnly ? 4 : 0) | (countConcurrency ? 2 : 0) | (countRate ? 1 : 0);
+    function makeLaneFlag(attemptOnly: boolean, isInteractive: boolean, countConcurrency: boolean, countRate: boolean): number {
+        return (attemptOnly ? 8 : 0) | (isInteractive ? 4 : 0) | (countConcurrency ? 2 : 0) | (countRate ? 1 : 0);
     }
 
     return {
@@ -884,6 +924,7 @@ export function createTranslationRequestScheduler(
         schedule: <T>(task: (lease: TranslationRequestLease) => Promise<T>, options: TranslationRequestSchedulerTaskOptions = {}) => {
             const countConcurrency = options.countConcurrency !== false;
             const countRate = options.countRate !== false;
+            const priority = options.priority === 'interactive' ? 'interactive' : 'batch';
             return enqueue({
                 task,
                 signal: options.signal,
@@ -891,9 +932,10 @@ export function createTranslationRequestScheduler(
                 identity: options.identity,
                 scope: clean(options.identity?.quotaScope),
                 attemptOnly: false,
+                priority,
                 countConcurrency,
                 countRate,
-                laneFlag: makeLaneFlag(false, countConcurrency, countRate),
+                laneFlag: makeLaneFlag(false, priority === 'interactive', countConcurrency, countRate),
                 order: ++nextOrder,
                 resolve: undefined as never,
                 reject: undefined as never,
@@ -903,6 +945,7 @@ export function createTranslationRequestScheduler(
         },
         scheduleAttempt: <T>(task: (lease: TranslationRequestLease) => Promise<T>, options: TranslationRequestAttemptOptions = {}) => {
             const countConcurrency = options.countConcurrency === true;
+            const priority = options.priority === 'interactive' ? 'interactive' : 'batch';
             return enqueue({
                 task: async lease => task(lease),
                 signal: options.signal,
@@ -910,9 +953,10 @@ export function createTranslationRequestScheduler(
                 identity: options.identity,
                 scope: clean(options.identity?.quotaScope),
                 attemptOnly: true,
+                priority,
                 countConcurrency,
                 countRate: true,
-                laneFlag: makeLaneFlag(true, countConcurrency, true),
+                laneFlag: makeLaneFlag(true, priority === 'interactive', countConcurrency, true),
                 order: ++nextOrder,
                 resolve: undefined as never,
                 reject: undefined as never,

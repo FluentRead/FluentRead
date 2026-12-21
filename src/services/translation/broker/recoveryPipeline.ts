@@ -26,6 +26,7 @@ import {hasTranslationContent} from '@/src/core/translation/result';
 import {isNativeBatchResponseError, validateNativeBatchResults} from '@/src/core/translation/nativeBatch';
 import {isDefinitePageContextLeak, isLikelyPageContextLeak} from '@/src/core/translation/prompts';
 import {defaultOption, services} from '@/src/core/config/catalog';
+import {normalizeMaxConcurrentTranslations} from '@/src/core/config/scheduling';
 import {
     AI_MULTI_SEGMENT_REPAIR_FAILED,
     AIContextRecoveryResponseError,
@@ -38,12 +39,48 @@ import {
     requireBatchResult,
     requireSingleResult,
     requireTranslationContent,
+    throwIfRequestAborted,
     usesImageTextContext,
     type TranslationRequestExecution,
 } from './protocol';
 
 const COMPACT_BATCH_FALLBACK_MS = 5 * 60_000;
 const COMPACT_BATCH_FALLBACK_LIMIT = 64;
+const MAX_RECOVERY_CONCURRENCY = 8;
+
+async function mapWithBoundedConcurrency<T, R>(
+    items: readonly T[],
+    maxConcurrency: number,
+    abortSignal: AbortSignal | undefined,
+    worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+    throwIfRequestAborted(abortSignal);
+    const results = new Array<R>(items.length);
+    const limit = Math.min(items.length, Math.max(1, Math.min(MAX_RECOVERY_CONCURRENCY, maxConcurrency)));
+    let nextIndex = 0;
+    let failed = false;
+    let firstError: unknown;
+    const runWorker = async () => {
+        while (!failed) {
+            const index = nextIndex;
+            if (index >= items.length) return;
+            nextIndex += 1;
+            try {
+                results[index] = await worker(items[index]!, index);
+            } catch (error) {
+                if (!failed) {
+                    failed = true;
+                    firstError = error;
+                }
+                return;
+            }
+        }
+    };
+    await Promise.all(Array.from({length: limit}, () => runWorker()));
+    if (failed) throw firstError;
+    throwIfRequestAborted(abortSignal);
+    return results;
+}
 
 type IdentityPolicy = Pick<
     ReturnType<typeof createTranslationIdentityPolicy>,
@@ -415,7 +452,7 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
             }
         }
         if (nativeBatch && !execution.nativeBatchEnabled) {
-            // 显式数组继续原子返回；关闭合批只改变上游请求形态，不提前发布或缓存任何槽。
+            // 显式数组继续原子返回；按既有契约（translationBroker.test.ts:5815/5825/5897）逐槽串行，避免空结果/取消/超时后放大上游请求。
             const translated: string[] = [];
             for (const origin of message.origin) {
                 const single = {...message, origin, enableNativeBatch: false};
@@ -436,14 +473,22 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
             );
         }
         if (execution.compositeMember && !supportsTranslationBatch(execution.service)) {
-            // 单条协议的成员逐段执行，仍只在整批校验成功后发布组合批次缓存。
-            const translated: string[] = [];
-            for (const origin of message.origin) {
-                const single = {...message, origin};
-                translated.push(startWithoutPageContext
-                    ? await callSingleProviderWithoutPageContext(execution, single, requestDeadline, pageContext)
-                    : await callSingleProviderWithContextRecovery(execution, single, context, pageContext, requestDeadline));
-            }
+            // 单条协议的成员有界并发执行，仍只在整批校验成功后发布组合批次缓存。
+            const serviceLimit = execution.config.serviceRequestLimits?.[execution.service]?.enabled
+                ? execution.config.serviceRequestLimits[execution.service]?.limits.maxConcurrentTranslations
+                : undefined;
+            const recoveryConcurrency = normalizeMaxConcurrentTranslations(serviceLimit ?? MAX_RECOVERY_CONCURRENCY);
+            const translated = await mapWithBoundedConcurrency(
+                message.origin,
+                recoveryConcurrency,
+                execution.abortSignal,
+                (origin) => {
+                    const single = {...message, origin};
+                    return startWithoutPageContext
+                        ? callSingleProviderWithoutPageContext(execution, single, requestDeadline, pageContext)
+                        : callSingleProviderWithContextRecovery(execution, single, context, pageContext, requestDeadline);
+                },
+            );
             return requireBatchResult(translated, message.origin.length);
         }
         const nativeOrigins = nativeBatch ? [...message.origin] : message.origin;
@@ -462,7 +507,7 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
             results = nativeBatch ? validateNativeBatchResults(nativeOrigins, result)
                 : requireBatchResult(result, message.origin.length);
         } catch (error) {
-            // 网络、鉴权与限流沿现有失败链路返回；只有响应结构损坏才允许拆批，逐段恢复避免首槽超时或取消时放大上游请求。
+            // 网络、鉴权与限流沿现有失败链路返回；只有响应结构损坏才允许拆批，按既有契约（translationBroker.test.ts:5922/5945）逐段恢复避免首槽超时或取消时放大上游请求。
             if (!nativeBatch || !isNativeBatchResponseError(error)) throw error;
             const recovered: string[] = [];
             for (const origin of nativeOrigins) {

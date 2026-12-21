@@ -86,12 +86,16 @@ describe('translation cache identity', () => {
     await expect(translationCache.get(currentKey, 3_000)).resolves.toBe('網路設定');
   });
 
-  it('falls back to UTF-16 byte estimation when TextEncoder is unavailable', async () => {
+  it('counts exact UTF-8 bytes even when TextEncoder is unavailable', async () => {
     vi.stubGlobal('TextEncoder', undefined);
-    const translation = 'x'.repeat(Math.floor(TRANSLATION_CACHE_MAX_ENTRY_BYTES / 2));
-
-    await expect(translationCache.set('fallback-byte-size', translation, 1_000)).resolves.toBe(false);
-    await expect(translationCacheDb.entries.get('fallback-byte-size')).resolves.toBeUndefined();
+    const asciiValue = 'x'.repeat(Math.floor(TRANSLATION_CACHE_MAX_ENTRY_BYTES / 2));
+    await expect(translationCache.set('fallback-byte-size', asciiValue, 1_000)).resolves.toBe(true);
+    await expect(translationCacheDb.entries.get('fallback-byte-size')).resolves.toMatchObject({
+      byteSize: 'fallback-byte-size'.length + asciiValue.length,
+    });
+    const oversizedValue = 'x'.repeat(TRANSLATION_CACHE_MAX_ENTRY_BYTES);
+    await expect(translationCache.set('fallback-oversized', oversizedValue, 1_000)).resolves.toBe(false);
+    await expect(translationCacheDb.entries.get('fallback-oversized')).resolves.toBeUndefined();
   });
 });
 
@@ -680,15 +684,14 @@ describe('translation cache definite oversize rejection', () => {
   it.each([
     ['ordinary key', `v3:${'a'.repeat(64)}`],
     ['large key', 'k'.repeat(TRANSLATION_CACHE_MAX_ENTRY_BYTES - 1)],
-  ])('counts an exact-limit %s but skips encoding its MAX+1 replacement', async (_label, key) => {
+  ])('counts an exact-limit %s without TextEncoder.encode allocation and rejects MAX+1 replacement', async (_label, key) => {
     const value = 'x'.repeat(TRANSLATION_CACHE_MAX_ENTRY_BYTES - key.length);
     const encode = vi.spyOn(TextEncoder.prototype, 'encode');
 
     await expect(translationCache.set(key, value, 1_000)).resolves.toBe(true);
-    expect(encode).toHaveBeenCalledTimes(2);
+    expect(encode).not.toHaveBeenCalled();
     const before = await translationCacheDb.entries.get(key);
     expect(before).toMatchObject({translation: value, byteSize: TRANSLATION_CACHE_MAX_ENTRY_BYTES});
-    encode.mockClear();
 
     await expect(translationCache.set(key, `${value}x`, 2_000)).resolves.toBe(false);
     await expect(translationCacheDb.entries.get(key)).resolves.toEqual(before);
@@ -703,7 +706,7 @@ describe('translation cache definite oversize rejection', () => {
     ['lone high surrogate', '\ud800', 3],
     ['lone low surrogate', '\udc00', 3],
     ['valid surrogate pair', '\ud83d\ude42', 4],
-  ] as const)('keeps native byte accounting for %s with an inconclusive unit bound', async (_label, unit, unitBytes) => {
+  ] as const)('keeps exact UTF-8 byte accounting for %s without TextEncoder.encode allocation', async (_label, unit, unitBytes) => {
     const key = `v3:${'a'.repeat(64)}`;
     const value = unit.repeat(Math.floor((TRANSLATION_CACHE_MAX_ENTRY_BYTES - key.length) / unitBytes) + 1);
     expect(key.length + value.length).toBeLessThan(TRANSLATION_CACHE_MAX_ENTRY_BYTES);
@@ -714,19 +717,18 @@ describe('translation cache definite oversize rejection', () => {
     await expect(translationCache.set(key, value, 1_000)).resolves.toBe(false);
     await expect(translationCacheDb.entries.count()).resolves.toBe(0);
     await expect(translationCache.getStats(1_000)).resolves.toMatchObject({bytes: 0, entries: 0});
-    expect(encode).toHaveBeenCalledTimes(2);
+    expect(encode).not.toHaveBeenCalled();
   });
 
-  it('keeps the old UTF-16 fallback limit when TextEncoder is unavailable', async () => {
+  it('keeps exact UTF-8 byte limit when TextEncoder is unavailable', async () => {
     vi.stubGlobal('TextEncoder', undefined);
     const key = 'f';
-    const value = 'x'.repeat(TRANSLATION_CACHE_MAX_ENTRY_BYTES / 2 - key.length);
+    const value = 'x'.repeat(TRANSLATION_CACHE_MAX_ENTRY_BYTES - key.length);
 
     await expect(translationCache.set(key, value, 1_000)).resolves.toBe(true);
     const before = await translationCacheDb.entries.get(key);
     expect(before?.byteSize).toBe(TRANSLATION_CACHE_MAX_ENTRY_BYTES);
     await expect(translationCache.set(key, `${value}x`, 2_000)).resolves.toBe(false);
-    await expect(translationCache.set(key, 'x'.repeat(TRANSLATION_CACHE_MAX_ENTRY_BYTES), 2_000)).resolves.toBe(false);
     await expect(translationCacheDb.entries.get(key)).resolves.toEqual(before);
     await expect(translationCache.getStats(2_000)).resolves.toMatchObject({
       bytes: TRANSLATION_CACHE_MAX_ENTRY_BYTES, entries: 1,
@@ -779,32 +781,29 @@ describe('translation cache definite oversize rejection', () => {
     }
   });
 
-  it('retains non-string coercion and original coercion error identity on the native path', async () => {
+  it('retains non-string coercion and original coercion error identity without TextEncoder.encode', async () => {
     const convert = vi.fn(() => 'x'.repeat(TRANSLATION_CACHE_MAX_ENTRY_BYTES));
     const value = {toString: convert} as unknown as string;
     const encode = vi.spyOn(TextEncoder.prototype, 'encode');
     await expect(translationCache.set('coercion', value, 1_000)).resolves.toBe(false);
     expect(convert).toHaveBeenCalledOnce();
-    expect(encode).toHaveBeenCalledTimes(2);
+    expect(encode).not.toHaveBeenCalled();
 
     const failure = new Error('coercion failed');
     const fail = vi.fn(() => {throw failure;});
-    encode.mockClear();
     await expect(translationCache.set({toString: fail} as unknown as string, 'value', 1_000)).rejects.toBe(failure);
     expect(fail).toHaveBeenCalledOnce();
-    expect(encode).toHaveBeenCalledOnce();
+    expect(encode).not.toHaveBeenCalled();
     await expect(translationCacheDb.entries.count()).resolves.toBe(0);
   });
 
-  it('keeps a normal encoder failure but safely rejects a definitely oversized primitive without encoding', async () => {
-    const failure = new RangeError('controlled encoding allocation failure');
-    const encode = vi.spyOn(TextEncoder.prototype, 'encode').mockImplementation(() => {throw failure;});
-
-    await expect(translationCache.set('ordinary', 'value', 1_000)).rejects.toBe(failure);
-    expect(encode).toHaveBeenCalledOnce();
-    encode.mockClear();
+  it('rejects oversized entries and measures exact 2-byte UTF-8 units without TextEncoder.encode', async () => {
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    const key = 'latin-2b';
+    const latin = 'é'.repeat(16);
+    await expect(translationCache.set(key, latin, 1_000)).resolves.toBe(true);
+    await expect(translationCacheDb.entries.get(key)).resolves.toMatchObject({byteSize: key.length + latin.length * 2});
     await expect(translationCache.set('oversized', 'x'.repeat(TRANSLATION_CACHE_MAX_ENTRY_BYTES), 1_000)).resolves.toBe(false);
-    await expect(translationCacheDb.entries.count()).resolves.toBe(0);
     expect(encode).not.toHaveBeenCalled();
   });
 

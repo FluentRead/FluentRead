@@ -851,22 +851,18 @@ describe('cache key glossary resolution', () => {
         const allTerms = [{source: 'unrelated', target: '此条不该发送'}, {source: 'agent', target: '智能体'}];
         await expect(h.request({origin})).resolves.toEqual(['智能体', '译文:no match', '此条不该发送']);
         const rows = keyResolutionRows(h, start, origin, allTerms);
-        expect(rows.map(row => row.identity.sourceText)).toEqual([origin, ...origin]);
-        expect(rows[0].identity).toMatchObject({glossaryTerms: allTerms, glossaryProtection: {version: 1,
-            entries: [{source: 'unrelated', target: '此条不该发送', caseSensitive: false}, {source: 'agent', target: '智能体', caseSensitive: false}]}});
-        expect(rows[1].identity).toMatchObject({glossaryTerms: [{source: 'agent', target: '智能体'}]});
-        expect(rows[2].identity).not.toHaveProperty('glossaryTerms');
-        expect(rows[2].identity).not.toHaveProperty('glossaryProtection');
-        expect(rows[3].identity).toMatchObject({glossaryTerms: [{source: 'unrelated', target: '此条不该发送'}]});
+        // 普通批次跳过整批 batchKey 散列；各分项键直接命中 broker 预置缓存（0 次额外全库扫描）。
+        expect(rows.map(row => row.identity.sourceText)).toEqual(origin);
+        expect(rows[0].identity).toMatchObject({glossaryTerms: [{source: 'agent', target: '智能体'}]});
+        expect(rows[1].identity).not.toHaveProperty('glossaryTerms');
+        expect(rows[1].identity).not.toHaveProperty('glossaryProtection');
+        expect(rows[2].identity).toMatchObject({glossaryTerms: [{source: 'unrelated', target: '此条不该发送'}]});
         expect(h.provider).toHaveBeenCalledTimes(2);
         expect(h.calls.slice(1).map(call => call.message.sourceLanguageDetectionText)).toEqual(['no match\nunrelated', 'no match\nunrelated']);
         expect(h.calls.slice(1).map(call => String(call.message.origin))).not.toContain('agent');
-        // 整批键直接命中 broker 预置缓存（0 次额外扫描）；各分项首次解析各 1 次并供后续保护复用。
         expect(rows[0].events).toHaveLength(0);
-        expect(rows[2].events).toHaveLength(1);
-        expect(rows[2].events[0]).toMatchObject({text: 'no match', terms: []});
-        expect([rows[1], rows[3]].map(row => row.events.length)).toEqual([1, 1]);
-        expect([rows[1], rows[3]].map(row => row.events[0].api)).toEqual(['resolveGlossaryEntries', 'resolveGlossaryEntries']);
+        expect(rows[1].events).toHaveLength(0);
+        expect(rows[2].events).toHaveLength(0);
     });
 
     it.each([

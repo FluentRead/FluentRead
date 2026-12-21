@@ -492,4 +492,26 @@ describe('translation queue', () => {
       '翻译队列任务已结束，无法继续占用并发槽',
     );
   });
+
+  it('interactive 优先于 batch 派发，连续 4 个交互任务后为 batch 预留防饿死槽位', async () => {
+    mockConfig.maxConcurrentTranslations = 1;
+    const blocker = deferred<void>();
+    const order: string[] = [];
+    const active = enqueueTranslation(async () => {
+      order.push('blocker');
+      await blocker.promise;
+    }, undefined, undefined, undefined, 'batch');
+    const jobs = [
+      enqueueTranslation(async () => { order.push('b1'); }, undefined, undefined, undefined, 'batch'),
+      enqueueTranslation(async () => { order.push('b2'); }, undefined, undefined, undefined, 'batch'),
+      enqueueTranslation(async () => { order.push('i1'); }, undefined, undefined, undefined, 'interactive'),
+      enqueueTranslation(async () => { order.push('i2'); }, undefined, undefined, undefined, 'interactive'),
+      enqueueTranslation(async () => { order.push('i3'); }, undefined, undefined, undefined, 'interactive'),
+      enqueueTranslation(async () => { order.push('i4'); }, undefined, undefined, undefined, 'interactive'),
+      enqueueTranslation(async () => { order.push('i5'); }, undefined, undefined, undefined, 'interactive'),
+    ];
+    blocker.resolve();
+    await Promise.all([active, ...jobs]);
+    expect(order).toEqual(['blocker', 'i1', 'i2', 'i3', 'i4', 'b1', 'i5', 'b2']);
+  });
 });

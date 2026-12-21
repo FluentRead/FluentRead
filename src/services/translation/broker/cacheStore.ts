@@ -24,6 +24,7 @@ import {normalizeTranslationMaxRetries} from '@/src/core/config/scheduling';
 import {isDoubaoSeedTranslationModel} from '@/src/core/config/doubaoSeedTranslation';
 import {sha256Hex} from '@/src/shared/function/sha256';
 import {
+    requestAbortError,
     runWithinDeadline,
     type PageSummaryResult,
     type TranslationRequestExecution,
@@ -39,9 +40,11 @@ interface PendingCacheValue {
     readonly value: string;
 }
 
-export interface PendingPageSummary {
-    join(requestDeadline: number, signal?: AbortSignal): Promise<PageSummaryResult>;
+export interface PendingSharedEntry<T> {
+    join(callerDeadline: number, callerSignal?: AbortSignal): Promise<T>;
 }
+
+export type PendingPageSummary = PendingSharedEntry<PageSummaryResult>;
 
 const PAGE_SUMMARY_CACHE_SIZE = 8;
 
@@ -58,8 +61,8 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
     const {deps, now, warn, identity} = options;
     const {getSelectedModel, getEffectiveRequestModel, getProviderEndpoint, buildCacheKey} = identity;
 
-    const pendingTranslations = new Map<string, Promise<string>>();
-    const pendingBatches = new Map<string, Promise<string[]>>();
+    const pendingTranslations = new Map<string, PendingSharedEntry<string>>();
+    const pendingBatches = new Map<string, PendingSharedEntry<string[]>>();
     const pageSummaryCache = new Map<string, PageSummaryResult>();
     const pendingPageSummaries = new Map<string, PendingPageSummary>();
     const pendingCacheWrites = new Map<Promise<unknown>, number>();
@@ -84,14 +87,67 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         }
     }
 
-    /** 成功和失败均只撤销仍归属本请求的在途记录，不删除 clear 换代后登记的新请求。 */
-    function trackPending<T>(pending: Map<string, Promise<T>>, key: string, request: Promise<T>): Promise<T> {
-        pending.set(key, request);
-        const release = () => {
-            if (pending.get(key) === request) pending.delete(key);
+    /** 跨调用方/跨标签引用计数共享在途请求；任一等待者取消或超时不影响其他等待者，仅当全部活跃等待者离开才中止上游并释放 pending。 */
+    function joinRefCountedPending<T>(
+        pending: Map<string, PendingSharedEntry<T>>,
+        key: string,
+        callerDeadline: number,
+        callerSignal: AbortSignal | undefined,
+        onJoinShared: (() => void) | undefined,
+        start: (sharedSignal: AbortSignal) => Promise<T>,
+    ): Promise<T> {
+        const existing = pending.get(key);
+        if (existing) {
+            onJoinShared?.();
+            return existing.join(callerDeadline, callerSignal);
+        }
+        const sharedController = new AbortController();
+        let activeWaiters = 0;
+        let settled = false;
+        let sharedPromise: Promise<T> | null = null;
+        let entry!: PendingSharedEntry<T>;
+
+        const detachPending = () => {
+            if (pending.get(key) === entry) pending.delete(key);
         };
-        void request.then(release, release);
-        return request;
+
+        entry = {
+            async join(deadline: number, signal?: AbortSignal): Promise<T> {
+                if (signal?.aborted) throw requestAbortError();
+                let released = false;
+                const release = (abortedByCaller: boolean) => {
+                    if (released) return;
+                    released = true;
+                    signal?.removeEventListener('abort', onAbort);
+                    activeWaiters -= 1;
+                    if (!settled && activeWaiters === 0) {
+                        settled = true;
+                        detachPending();
+                        if (abortedByCaller) sharedController.abort();
+                    }
+                };
+                const onAbort = () => release(true);
+                activeWaiters += 1;
+                signal?.addEventListener('abort', onAbort, {once: true});
+                try {
+                    return await runWithinDeadline(() => {
+                        if (!sharedPromise) {
+                            pending.set(key, entry);
+                            sharedPromise = start(sharedController.signal).finally(() => {
+                                settled = true;
+                                detachPending();
+                            });
+                            void sharedPromise.catch(() => undefined);
+                        }
+                        return sharedPromise;
+                    }, deadline, now, signal);
+                } finally {
+                    release(false);
+                }
+            },
+        };
+
+        return entry.join(callerDeadline, callerSignal);
     }
 
     /** 同一冻结配置派生 transport 的实际 key 与 pending 的有效 key 集合；摘要不进入成功缓存身份。 */
@@ -122,9 +178,7 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
     function pendingIdentitySuffix(
         execution: TranslationRequestExecution,
         modelOverride?: string,
-        includeOwnership = true,
     ): string {
-        const ownershipKey = includeOwnership ? execution.ownershipKey : undefined;
         const {config: current, service} = execution;
         const sdk = deps.serviceTypes.isAiSdk(service) && !(service === services.doubao
             && isDoubaoSeedTranslationModel(currentConfiguredModel(current, service, modelOverride)));
@@ -143,8 +197,7 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
                 privacySuffixCache.set(cacheOwner, privacySuffix);
             }
         }
-        return (ownershipKey ? `:owner:${ownershipKey.length}:${ownershipKey}` : '')
-            + privacySuffix
+        return privacySuffix
             + `:quota:${quotaDigest(execution, getEffectiveRequestModel(current, service, modelOverride))}`
             + (sdk ? `:sdk-retries:${retries}` : '');
     }
@@ -285,24 +338,6 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         return deps.cache.get(key);
     }
 
-    async function writeCacheIfCurrent(generation: number, key: string, value: string): Promise<void> {
-        if (generation !== cacheGeneration) return;
-
-        // 缓存写可能因 IndexedDB 事务排队超过响应宽限期。先公开本次已经验证过的值，
-        // 让同 key 的紧随请求复用；持久化失败、完成或 clear 换代后再精确撤销。
-        const pendingValue: PendingCacheValue = {generation, value};
-        const deferred = (deps.cache as DeferredCachePort).setDeferred;
-        const write = Promise.resolve().then(() => deferred ? deferred.call(deps.cache, key, value) : deps.cache.set(key, value));
-        pendingCacheValues.set(key, pendingValue);
-        pendingCacheWrites.set(write, generation);
-        try {
-            await write;
-        } finally {
-            pendingCacheWrites.delete(write);
-            if (pendingCacheValues.get(key) === pendingValue) pendingCacheValues.delete(key);
-        }
-    }
-
     function readCacheBatchWithPendingValues(generation: number, keys: readonly string[]): Promise<Array<string | null>> {
         if (!deps.cache.getMany) {
             const reads = new Map<string, Promise<string | null>>();
@@ -344,35 +379,48 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         });
     }
 
-    async function writeCacheBatchIfCurrent(
+    function trackCacheWrite(
         generation: number,
-        entries: readonly {key: string; value: string}[],
+        pendingEntries: readonly {key: string; pendingValue: PendingCacheValue}[],
+        invoke: () => Promise<unknown>,
     ): Promise<void> {
-        if (generation !== cacheGeneration) return;
-        const pendingEntries = entries.map(({key, value}) => ({key, pendingValue: {generation, value} as PendingCacheValue}));
-        const deferredMany = (deps.cache as DeferredCachePort).setManyDeferred;
-        const write: Promise<unknown> = Promise.resolve().then<unknown>(() => (
-            deferredMany ? deferredMany.call(deps.cache, entries) : deps.cache.setMany!(entries)
-        ));
+        let rawWrite: Promise<unknown>;
+        try {
+            rawWrite = Promise.resolve(invoke());
+        } catch (error) {
+            rawWrite = Promise.reject(error);
+        }
+        const write = rawWrite.then(
+            () => undefined,
+            (error) => { throw error; },
+        );
         for (const {key, pendingValue} of pendingEntries) {
             pendingCacheValues.set(key, pendingValue);
         }
         pendingCacheWrites.set(write, generation);
-        try {
-            await write;
-        } finally {
+        const cleanup = () => {
             pendingCacheWrites.delete(write);
             for (const {key, pendingValue} of pendingEntries) {
                 if (pendingCacheValues.get(key) === pendingValue) pendingCacheValues.delete(key);
             }
-        }
+        };
+        return write.finally(cleanup);
     }
 
     async function persistCacheWrite(generation: number, key: string, value: string): Promise<void> {
-        // MV3 service worker 可能在消息 Promise 完成后立即挂起；成功响应前必须持有写入，
-        // 但只等待有限宽限期；迟到写仍留在 pendingCacheWrites 中供 clear 严格排空。
+        if (generation !== cacheGeneration) return;
+        const deferred = (deps.cache as DeferredCachePort).setDeferred;
+        const pendingEntries = [{key, pendingValue: {generation, value} as PendingCacheValue}];
+        if (deferred) {
+            // 延迟写回已同步写入 L1 内存并登记到 pendingCacheValues / pendingCacheWrites；
+            // 不再阻塞等待 120ms 合并定时器，clear 屏障仍会严格排空所有迟到写入。
+            const write = trackCacheWrite(generation, pendingEntries, () => deferred.call(deps.cache, key, value));
+            void write.catch((error) => warn('[FluentRead] translation cache write failed:', error));
+            return;
+        }
+        // 非延迟缓存端口沿用有界持久化等待，防止 MV3 service worker 在写入完成前挂起。
         await waitForBoundedPersistence(
-            Promise.resolve().then(() => writeCacheIfCurrent(generation, key, value)),
+            trackCacheWrite(generation, pendingEntries, () => deps.cache.set(key, value)),
             {
                 graceMs: deps.persistenceGraceMs,
                 onFailure: (error) => warn('[FluentRead] translation cache write failed:', error),
@@ -385,12 +433,20 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         generation: number,
         entries: readonly {key: string; value: string}[],
     ): Promise<void> {
-        if (entries.length <= 1 || !deps.cache.setMany) {
+        if (entries.length === 0 || generation !== cacheGeneration) return;
+        if (entries.length === 1 || (!deps.cache.setMany && !(deps.cache as DeferredCachePort).setManyDeferred)) {
             await Promise.all(entries.map(({key, value}) => persistCacheWrite(generation, key, value)));
             return;
         }
+        const deferredMany = (deps.cache as DeferredCachePort).setManyDeferred;
+        const pendingEntries = entries.map(({key, value}) => ({key, pendingValue: {generation, value} as PendingCacheValue}));
+        if (deferredMany) {
+            const write = trackCacheWrite(generation, pendingEntries, () => deferredMany.call(deps.cache, entries));
+            void write.catch((error) => warn('[FluentRead] translation cache write failed:', error));
+            return;
+        }
         await waitForBoundedPersistence(
-            Promise.resolve().then(() => writeCacheBatchIfCurrent(generation, entries)),
+            trackCacheWrite(generation, pendingEntries, () => deps.cache.setMany!(entries)),
             {
                 graceMs: deps.persistenceGraceMs,
                 onFailure: (error) => warn('[FluentRead] translation cache write failed:', error),
@@ -442,7 +498,7 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         pendingPageSummaries,
         getCacheGeneration,
         waitForCacheClearBarrier,
-        trackPending,
+        joinRefCountedPending,
         quotaDigest,
         pendingIdentitySuffix,
         pendingAnonymousConfigSuffix,

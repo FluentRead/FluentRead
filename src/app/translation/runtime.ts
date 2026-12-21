@@ -37,23 +37,39 @@ const cachePolicy = createTranslationCachePolicyBinding({
     warn: (error) => console.warn('[FluentRead] translation cache policy failed:', error),
 });
 
-/** 后台所有翻译入口共用的 scheduler；provider attempt 与 broker 请求使用同一 bucket 历史。 */
+/** 后台所有翻译入口共用的 scheduler；传入冻结快照以启用 requestScheduler 的 O(1) 引用签名备忘。 */
 export const translationRequestScheduler = createTranslationRequestScheduler(
-    () => config,
+    getConfigSnapshot,
 );
 
 let cachedConfigSnapshot: TranslationProviderConfigSnapshot | undefined;
-let cachedConfigSnapshotFingerprint: string | undefined;
+let cachedConfigSnapshotFields: unknown[] | undefined;
+const snapshotObjectIds = new WeakMap<object, number>();
+let nextSnapshotObjectId = 1;
 
-/** 仅投影翻译执行与缓存身份实际消费的配置字段；count 与纯 UI 变更不使冻结快照及下游 WeakMap 失效。 */
-export function computeTranslationSnapshotFingerprint(source: typeof config): string {
-    return JSON.stringify([
+function getSnapshotFieldId(value: unknown): string {
+    if (value !== null && typeof value === 'object') {
+        let id = snapshotObjectIds.get(value);
+        if (id === undefined) {
+            id = nextSnapshotObjectId++;
+            snapshotObjectIds.set(value, id);
+        }
+        return `o:${id}`;
+    }
+    return `${typeof value}:${String(value)}`;
+}
+
+function readTranslationSnapshotFields(source: typeof config): unknown[] {
+    return [
         source.service,
         source.from,
         source.to,
         source.useCache,
         source.enableAIContext,
         source.aiRequestTimeoutMs,
+        source.maxConcurrentTranslations,
+        source.translationRequestsPerSecond,
+        source.translationRequestsPerMinute,
         source.freeTranslationOrder,
         source.freeTranslationMode,
         source.freeTranslationTimeoutMs,
@@ -98,21 +114,33 @@ export function computeTranslationSnapshotFingerprint(source: typeof config): st
         source.tencentSecretId,
         source.tencentSecretKey,
         source.myMemoryEmail,
-    ]);
+    ];
+}
+
+function areSnapshotFieldsEqual(left: readonly unknown[], right: readonly unknown[]): boolean {
+    for (let index = 0; index < left.length; index += 1) {
+        if (!Object.is(left[index], right[index])) return false;
+    }
+    return true;
+}
+
+/** 仅投影翻译执行、调度与缓存身份实际消费的配置字段；基于 WeakMap 对象引用 ID 生成指纹，避免 count++ 触发 JSON.stringify(glossaryLibraries)。 */
+export function computeTranslationSnapshotFingerprint(source: typeof config): string {
+    return readTranslationSnapshotFields(source).map(getSnapshotFieldId).join('|');
 }
 
 subscribeConfig((nextConfig) => {
-    if (!cachedConfigSnapshot) return;
-    const nextFingerprint = computeTranslationSnapshotFingerprint(nextConfig);
-    if (nextFingerprint === cachedConfigSnapshotFingerprint) return;
+    if (!cachedConfigSnapshot || !cachedConfigSnapshotFields) return;
+    const nextFields = readTranslationSnapshotFields(nextConfig);
+    if (areSnapshotFieldsEqual(cachedConfigSnapshotFields, nextFields)) return;
     cachedConfigSnapshot = undefined;
-    cachedConfigSnapshotFingerprint = undefined;
+    cachedConfigSnapshotFields = undefined;
 });
 
 export function getConfigSnapshot(): TranslationProviderConfigSnapshot {
     if (!cachedConfigSnapshot) {
         cachedConfigSnapshot = createTranslationProviderConfigSnapshot(config);
-        cachedConfigSnapshotFingerprint = computeTranslationSnapshotFingerprint(config);
+        cachedConfigSnapshotFields = readTranslationSnapshotFields(config);
     }
     return cachedConfigSnapshot;
 }

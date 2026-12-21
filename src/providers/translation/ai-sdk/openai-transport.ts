@@ -144,19 +144,18 @@ function buildNormalizedTextResponse(
   return {response: normalizedResponse, body: rawBody};
 }
 
-/** 逐块读取 OpenAI 兼容 SSE 响应，立即推送 delta 文本，并在结束时返回与非流式一致的归一响应体。 */
 async function readOpenAISseStream(
   response: Response,
   onTextDelta: (delta: string) => void,
 ): Promise<{response: Response; body: OpenAICompatibleResponseBody}> {
   if (!response.body) throw new LlmTransportError('流式翻译响应缺少数据体。', {kind: 'response', retryable: false});
   const reader = response.body.getReader();
-  let buffer = '';
-  let content = '';
+  const pendingParts: string[] = [];
+  const contentParts: string[] = [];
+  const refusalParts: string[] = [];
   let finishReason: unknown = null;
   let usage: unknown;
   let model: unknown;
-  let refusal: unknown;
   let sawEvent = false;
   const consumeEventLine = (rawLine: string) => {
     const trimmed = rawLine.trim();
@@ -172,27 +171,40 @@ async function readOpenAISseStream(
     if (!choice) return;
     if (choice.finish_reason != null) finishReason = choice.finish_reason;
     if (typeof choice.delta?.refusal === 'string' && choice.delta.refusal) {
-      refusal = `${typeof refusal === 'string' ? refusal : ''}${choice.delta.refusal}`;
+      refusalParts.push(choice.delta.refusal);
     }
     if (typeof choice.delta?.content === 'string' && choice.delta.content) {
-      content += choice.delta.content;
+      contentParts.push(choice.delta.content);
       onTextDelta(choice.delta.content);
     }
+  };
+  const pushDecoded = (text: string) => {
+    let cursor = 0;
+    let newlineIdx = text.indexOf('\n', cursor);
+    while (newlineIdx !== -1) {
+      const segment = text.slice(cursor, newlineIdx);
+      if (pendingParts.length > 0) {
+        pendingParts.push(segment);
+        const complete = pendingParts.join('');
+        pendingParts.length = 0;
+        consumeEventLine(complete);
+      } else {
+        consumeEventLine(segment);
+      }
+      cursor = newlineIdx + 1;
+      newlineIdx = text.indexOf('\n', cursor);
+    }
+    if (cursor < text.length) pendingParts.push(text.slice(cursor));
   };
   try {
     for (;;) {
       const {done, value} = await reader.read();
       if (done) break;
-      buffer += SSE_TEXT_DECODER.decode(value, {stream: true});
-      let newlineIdx = buffer.indexOf('\n');
-      while (newlineIdx !== -1) {
-        consumeEventLine(buffer.slice(0, newlineIdx));
-        buffer = buffer.slice(newlineIdx + 1);
-        newlineIdx = buffer.indexOf('\n');
-      }
+      pushDecoded(SSE_TEXT_DECODER.decode(value, {stream: true}));
     }
-    buffer += SSE_TEXT_DECODER.decode();
-    if (buffer.trim()) consumeEventLine(buffer);
+    const tail = SSE_TEXT_DECODER.decode();
+    if (tail) pushDecoded(tail);
+    if (pendingParts.length > 0) consumeEventLine(pendingParts.join(''));
   } finally {
     try { await reader.cancel(); } catch { /* 保留原始流错误。 */ }
     finally { reader.releaseLock(); }
@@ -200,11 +212,13 @@ async function readOpenAISseStream(
   if (!sawEvent) {
     throw new LlmTransportError('流式翻译响应未包含有效事件。', {kind: 'response', retryable: false});
   }
+  const content = contentParts.join('');
+  const refusal = refusalParts.length > 0 ? refusalParts.join('') : undefined;
   const rawBody: OpenAICompatibleResponseBody = {
     model,
     usage,
     choices: [{
-      message: {content, ...(typeof refusal === 'string' ? {refusal} : {})},
+      message: {content, ...(refusal !== undefined ? {refusal} : {})},
       finish_reason: finishReason,
     }],
   };
@@ -268,18 +282,28 @@ async function normalizeSuccessfulTextResponse(
     return readOpenAISseStream(response, onTextDelta);
   }
 
+  let rawText: string;
   try {
-    const body = await response.clone().json() as OpenAICompatibleResponseBody;
+    rawText = await response.text();
+  } catch {
+    return {response};
+  }
+  try {
+    const body = JSON.parse(rawText) as OpenAICompatibleResponseBody;
     const choice = body?.choices?.[0];
     const content = choice?.message?.content;
     const finishReason = choice?.finish_reason;
-    if (typeof content !== 'string') return {response, body};
-
-    // 克隆已读完且下游改读重建响应，原始 tee 分支不会再被消费；立即丢弃其缓存。
-    cancelUnreadResponseBody(response);
+    if (typeof content !== 'string') {
+      return {
+        response: new Response(rawText, {status: response.status, statusText: response.statusText, headers: response.headers}),
+        body,
+      };
+    }
     return buildNormalizedTextResponse(response, content, finishReason, body.usage, body.model, body);
   } catch {
-    return {response};
+    return {
+      response: new Response(rawText, {status: response.status, statusText: response.statusText, headers: response.headers}),
+    };
   }
 }
 
@@ -547,25 +571,46 @@ export async function translateOpenAICompatible(
     return translateSingle({...request, requestTimeoutMs: requestBudget}, service, request.origin, current, execution);
   }
 
-  // AI 服务很少接收批量消息，但图片翻译会提供这类输入。每次仅允许一个上游请求在途，
-  // 避免单个后台队列租约绕过 FluentRead 的并发上限。
-  const translations: string[] = [];
+  // 仅当调用方挂载了带 quotaScope 的后台调度器时才启用有界并发（2），
+  // 让并发上限仍由调度器统一裁决；无调度器的直调保持严格顺序和绝对截止时间检查。
+  const schedulerContext = getTranslationRequestScheduler(request);
+  const concurrency = schedulerContext?.identity?.quotaScope ? Math.min(2, request.origin.length) : 1;
+  const translations = new Array<string>(request.origin.length);
   const deadline = Date.now() + requestBudget;
-  for (const origin of request.origin) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      throw new LlmTransportError('当前翻译服务请求超时，请稍后重试。', {
-        kind: 'timeout',
-        retryable: true,
-      });
+  let nextIndex = 0;
+  let failed = false;
+  let firstError: unknown;
+  const recordFailure = (error: unknown) => {
+    if (!failed) { failed = true; firstError = error; }
+  };
+  const worker = async (): Promise<void> => {
+    while (!failed) {
+      const index = nextIndex++;
+      if (index >= request.origin.length) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        const timeoutError = new LlmTransportError('当前翻译服务请求超时，请稍后重试。', {
+          kind: 'timeout',
+          retryable: true,
+        });
+        recordFailure(timeoutError);
+        throw timeoutError;
+      }
+      try {
+        translations[index] = await translateSingle(
+          {...request, requestTimeoutMs: remaining},
+          service,
+          request.origin[index]!,
+          current,
+          execution,
+        );
+      } catch (error) {
+        recordFailure(error);
+        throw error;
+      }
     }
-    translations.push(await translateSingle(
-      {...request, requestTimeoutMs: remaining},
-      service,
-      origin,
-      current,
-      execution,
-    ));
-  }
+  };
+  await Promise.allSettled(Array.from({length: concurrency}, () => worker()));
+  if (failed) throw firstError;
   return translations;
 }

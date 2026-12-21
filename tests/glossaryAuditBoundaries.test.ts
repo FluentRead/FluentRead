@@ -208,4 +208,50 @@ describe('术语库审计的实际服务消费者', () => {
         expect(h.provider.mock.calls.length).toBe(calls);
         expect(h.cacheSet).toHaveBeenCalled();
     });
+
+    it('restoreSlot 覆盖透传、本地字面校验、单条/批量术语恢复与跨槽占位符拦截', () => {
+        const emptyCurrent = {
+            ...createTranslationProviderConfigSnapshot(new Config()),
+            glossaryMatchContext: {sourceLanguage: 'en', targetLanguage: 'zh-Hans', glossaryIds: null},
+        };
+        const passSingle = prepareGlossaryRequest({origin: 'plain text'}, emptyCurrent);
+        expect(passSingle.restoreSlot(0, '纯文本')).toBe('纯文本');
+        const passBatch = prepareGlossaryRequest({origin: ['one', 'two']}, emptyCurrent);
+        expect(passBatch.restoreSlot(1, '二')).toBe('二');
+        expect(() => passBatch.restoreSlot(2, '二')).toThrow();
+
+        const localCurrent = {
+            ...createTranslationProviderConfigSnapshot({...new Config(), service: 'localTranslation'}),
+            glossaryMatchContext: {sourceLanguage: 'en', targetLanguage: 'zh-Hans', glossaryIds: null, preserveCommonWebTerms: true},
+        };
+        const localReq = prepareGlossaryRequest({origin: 'Learn Python today', serviceOverride: 'localTranslation'}, localCurrent);
+        expect(localReq.restoreSlot(0, '今天学习 Python')).toBe('今天学习 Python');
+        expect(() => localReq.restoreSlot(1, '今天学习 Python')).toThrow();
+
+        const termConfig = new Config();
+        termConfig.glossaryEnabled = true;
+        termConfig.glossaryLibraries = [library([
+            term('Agent', '智能体'),
+            term('Router', '路由器'),
+        ])];
+        const termCurrent = {
+            ...createTranslationProviderConfigSnapshot(termConfig),
+            glossaryTerms: [
+                {source: 'Agent', target: '智能体'},
+                {source: 'Router', target: '路由器'},
+            ],
+            glossaryMatchContext: {sourceLanguage: 'en', targetLanguage: 'zh-Hans', glossaryIds: null},
+        };
+        const protectedSingle = prepareGlossaryRequest({origin: 'Agent works'}, termCurrent);
+        expect(protectedSingle.restoreSlot(0, protectedSingle.message.origin)).toBe('智能体 works');
+
+        const protectedBatch = prepareGlossaryRequest({origin: ['Agent works', 'Router stops']}, termCurrent);
+        const [m0, m1] = protectedBatch.message.origin as string[];
+        const token1 = m1!.match(/__FRTERM_[a-zA-Z0-9_]+__/u)![0]!;
+        expect(protectedBatch.restoreSlot(0, m0)).toBe('智能体 works');
+        expect(protectedBatch.restoreSlot(1, m1)).toBe('路由器 stops');
+        expect(() => protectedBatch.restoreSlot(0, `${m0} ${token1}`)).toThrow();
+        expect(() => protectedBatch.restoreSlot(-1, m0)).toThrow();
+        expect(() => protectedBatch.restoreSlot(2, m0)).toThrow();
+    });
 });

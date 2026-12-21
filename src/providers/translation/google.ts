@@ -372,7 +372,7 @@ async function translateGoogleList(
 }
 
 async function executeGoogleTexts(texts: readonly string[], fromLang: string, toLang: string, signal: AbortSignal,
-    deadline = Date.now() + GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS, imageContext: ImageContextInput = false): Promise<string[]> {
+    deadline = Date.now() + GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS, imageContext: ImageContextInput = false, preferHtml = false): Promise<string[]> {
     const providers: GoogleProvider[] = [
         {name: '浏览器批量接口', endpoint: GOOGLE_TRANSLATE_HTML_URL, baseWeight: 1.2,
             translate: timeout => translateGoogleHtml(texts, fromLang, toLang, timeout, signal, imageContext)},
@@ -388,7 +388,18 @@ async function executeGoogleTexts(texts: readonly string[], fromLang: string, to
     const structuralFailures: boolean[] = [];
     const ranked = prioritizeGoogleProviders(providers, ++googleSelectionSequence % GOOGLE_EXPLORATION_INTERVAL === 0);
     // 只有 HTML 入口消费同图邻文；先尝试它，仍尊重共享冷却和限流，再沿原排序回退。
-    if (import.meta.env.BROWSER !== 'userscript' && imageContext) ranked.sort((a, b) => Number(b.endpoint === GOOGLE_TRANSLATE_HTML_URL) - Number(a.endpoint === GOOGLE_TRANSLATE_HTML_URL));
+    if (import.meta.env.BROWSER !== 'userscript' && imageContext) {
+        ranked.sort((a, b) => Number(b.endpoint === GOOGLE_TRANSLATE_HTML_URL) - Number(a.endpoint === GOOGLE_TRANSLATE_HTML_URL));
+    } else if (preferHtml) {
+        const now = Date.now();
+        ranked.sort((a, b) => {
+            const stateA = getEndpointHealth(a.endpoint), stateB = getEndpointHealth(b.endpoint);
+            const unavailableA = stateA.retryAt > now || stateA.probing;
+            const unavailableB = stateB.retryAt > now || stateB.probing;
+            return Number(unavailableA) - Number(unavailableB)
+                || Number(b.endpoint === GOOGLE_TRANSLATE_HTML_URL) - Number(a.endpoint === GOOGLE_TRANSLATE_HTML_URL);
+        });
+    }
     for (let index = 0; index < ranked.length; index++) {
         const provider = ranked[index]!;
         if (signal.aborted) throw abortErrorFromSignal(signal);
@@ -623,17 +634,24 @@ export async function translateGoogleTexts(texts: readonly string[], fromLang: s
             }))).flat();
         }
         if (!enableNativeBatch) {
-            // 共享 HTTP 限流仍有效；关闭收集窗后每段独立发送，完整结果才交给调用方。
-            const translated: string[] = [];
-            for (const text of texts) {
-                if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
-                if (!hasTranslationContent(text)) translated.push(text);
-                else {
-                    const transport = executeGoogleTexts([text], googleLanguage(fromLang), googleLanguage(toLang), controller.signal, deadlineAt);
+            // 共享 HTTP 限流仍有效；关闭收集窗后按网关上限双路并发独立发送，完整结果才交给调用方。
+            if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
+            const translated = [...texts];
+            const entries = texts.flatMap((text, index) => hasTranslationContent(text) ? [{index, text}] : []);
+            let nextIndex = 0;
+            const worker = async (): Promise<void> => {
+                while (nextIndex < entries.length) {
+                    const entry = entries[nextIndex++]!;
+                    const transport = executeGoogleTexts([entry.text], googleLanguage(fromLang), googleLanguage(toLang), controller.signal, deadlineAt, false, true);
                     lease?.holdUntil(transport);
-                    translated.push((await transport)[0]!);
+                    const single = await new Promise<string[]>((resolve, reject) => {
+                        const remove = subscribeAbort(() => reject(abortErrorFromSignal(controller.signal)));
+                        void transport.then(value => {remove(); resolve(value);}, error => {remove(); reject(error);});
+                    });
+                    translated[entry.index] = single[0]!;
                 }
-            }
+            };
+            await Promise.all(Array.from({length: Math.min(2, entries.length)}, () => worker()));
             return translated;
         }
         const requests = texts.map(text => enqueueGoogleText(text, googleLanguage(fromLang), googleLanguage(toLang),

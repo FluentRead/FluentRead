@@ -762,7 +762,8 @@
       "tests/videoSemanticSession.test.ts",
       "tests/videoSemanticSettingsLifecycle.test.ts",
       "tests/videoSemanticTransport.test.ts",
-      "tests/videoSemanticBoundaries.test.ts"
+      "tests/videoSemanticBoundaries.test.ts",
+      "tests/batch2ProvidersAndStreaming.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

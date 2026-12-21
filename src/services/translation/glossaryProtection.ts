@@ -56,13 +56,29 @@ export function prepareGlossaryRequest(message: TranslationRequestMessage, curre
     const plan = summary ? {entries: [], automatic: []} : getGlossaryProtectionPlan(current, message.origin);
     if (!plan.entries.length && (summary || !hasEmojiLiterals(message.origin))) return {message: documentContext
         ? attachTranslationProviderConfig({...message}, current) : message,
-        restore: (result: unknown) => validateDocumentTranslationResult(current, message.origin, result, targetLanguage)};
+        restore: (result: unknown) => validateDocumentTranslationResult(current, message.origin, result, targetLanguage),
+        restoreSlot(index: number, result: unknown) {
+            if (!Array.isArray(message.origin)) {
+                return validateDocumentTranslationResult(current, message.origin, result, targetLanguage);
+            }
+            if (!Number.isInteger(index) || index < 0 || index >= message.origin.length) {
+                throw new GlossaryPlaceholderError();
+            }
+            return validateDocumentTranslationResult(current, message.origin[index]!, result, targetLanguage);
+        }};
     // Small local models can translate “Python” but corrupt long __FRTERM_ identifiers.
     // Keep ordinary technical terms in context and verify them before caching the result.
     if (plan.automatic.length && (message.serviceOverride || current.service) === services.localTranslation
         && !hasEmojiLiterals(message.origin)) {
         const restore = prepareLiteralValidation(message, current, false);
-        if (restore) return {message, restore};
+        if (restore) return {
+            message,
+            restore,
+            restoreSlot(index: number, result: unknown) {
+                if (index !== 0) throw new GlossaryPlaceholderError();
+                return restore(result);
+            },
+        };
     }
     const originals = Array.isArray(message.origin) ? message.origin : [message.origin];
     const packets = originals.map((text, index) => {
@@ -82,6 +98,16 @@ export function prepareGlossaryRequest(message: TranslationRequestMessage, curre
             }};
     });
     const tokens = Object.freeze(packets.flatMap(packet => packet.tokens));
+    const ownTokenSets = packets.map(packet => new Set(packet.tokens));
+    const restoreSinglePacket = (index: number, value: unknown) => {
+        const own = ownTokenSets[index]!;
+        if (typeof value === 'string' && tokens.length > own.size
+            && value.includes('__FRTERM_')
+            && tokens.some(token => !own.has(token) && value.includes(token))) {
+            throw new GlossaryPlaceholderError();
+        }
+        return packets[index]!.restore(value);
+    };
     const providerConfig = Object.freeze({...current, glossaryProtectedTokens: Object.freeze([...(current.glossaryProtectedTokens ?? []), ...tokens])});
     return {
         message: attachTranslationProviderConfig({...message,
@@ -92,12 +118,16 @@ export function prepareGlossaryRequest(message: TranslationRequestMessage, curre
             result = validateDocumentTranslationResult(current, message.origin, result, targetLanguage, tokens);
             if (!Array.isArray(message.origin)) return packets[0].restore(result);
             if (!Array.isArray(result) || result.length !== packets.length) throw new GlossaryPlaceholderError();
-            return result.map((value, index) => {
-                if (typeof value === 'string' && tokens.some(token => !packets[index].tokens.includes(token) && value.includes(token))) {
-                    throw new GlossaryPlaceholderError();
-                }
-                return packets[index].restore(value);
-            });
+            return result.map((value, index) => restoreSinglePacket(index, value));
+        },
+        restoreSlot(index: number, result: unknown) {
+            if (!Array.isArray(message.origin)) {
+                const validated = validateDocumentTranslationResult(current, message.origin, result, targetLanguage, tokens);
+                return packets[0].restore(validated);
+            }
+            if (!Number.isInteger(index) || index < 0 || index >= packets.length) throw new GlossaryPlaceholderError();
+            const validated = validateDocumentTranslationResult(current, message.origin[index]!, result, targetLanguage, tokens);
+            return restoreSinglePacket(index, validated);
         },
     };
 }

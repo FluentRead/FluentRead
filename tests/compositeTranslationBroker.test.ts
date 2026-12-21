@@ -640,4 +640,47 @@ describe('组合翻译真实 broker 接入', () => {
             routes: ['google-web'], routeAttempts: [{route: 'google-web', outcome: 'cancelled', durationMs: 3, chars: sourceText.length}]});
         expect(h.cacheStore.size).toBe(0);
     });
+
+    it('单条协议成员有界并发执行，失败或取消后不再启动后续未开始槽', async () => {
+        const h = setup([services.claude]);
+        h.config.token.claude = 'fixture-claude';
+        h.config.serviceRequestLimits = {
+            claude: {enabled: true, limits: {maxConcurrentTranslations: 2, translationRequestsPerSecond: 0, translationRequestsPerMinute: 0}},
+        };
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const started: string[] = [];
+        h.providers.claude = vi.fn(async message => {
+            const origin = String(message.origin);
+            started.push(origin);
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, origin === 's1' ? 15 : 5));
+            inFlight -= 1;
+            if (origin === 's0') throw Object.assign(new Error('slot boom'), {retryable: false});
+            if (origin === 's1') throw Object.assign(new Error('secondary boom'), {retryable: false});
+            return `译文：${origin}`;
+        });
+        await expect(h.broker.translateWithCache({origin: ['s0', 's1', 's2', 's3'], useCache: false}))
+            .rejects.toThrow('slot boom');
+        expect(maxInFlight).toBe(2);
+        expect(started.length).toBeLessThan(4);
+
+        h.config.serviceRequestLimits = {
+            claude: {enabled: true, limits: {maxConcurrentTranslations: 1, translationRequestsPerSecond: 0, translationRequestsPerMinute: 0}},
+        };
+        const controller = new AbortController();
+        let seen = 0;
+        h.providers.claude = vi.fn(async message => {
+            seen += 1;
+            if (seen === 1) controller.abort();
+            await new Promise(resolve => setTimeout(resolve, 5));
+            return `译文：${String(message.origin)}`;
+        });
+        await expect(h.broker.translateWithCache(attachTranslationRequestControl(
+            {origin: ['a0', 'a1', 'a2', 'a3'], useCache: false},
+            {signal: controller.signal, ownershipKey: 'composite-bounded-abort'},
+        ))).rejects.toMatchObject({name: 'AbortError'});
+        expect(seen).toBe(1);
+    });
 });

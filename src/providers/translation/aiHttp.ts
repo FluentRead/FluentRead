@@ -15,11 +15,22 @@ import {
     reportTranslationModelUsage,
     reportTranslationModelUsageFailure,
 } from '@/src/services/translation/requestSnapshot';
-import type {
-    TranslationModelUsageObservation,
-    TranslationProviderConfigSnapshot,
-    TranslationProviderRequest,
+import {
+    TRANSLATION_COMPACT_BATCH,
+    TRANSLATION_STREAM_OBSERVER,
+    type TranslationModelUsageObservation,
+    type TranslationProviderConfigSnapshot,
+    type TranslationProviderRequest,
 } from '@/src/services/translation/types';
+
+import {
+    parseOpenAiChatSse as parseOpenAiChatSseImpl,
+    readSseEvents,
+    readSseJsonEvents,
+    type AiSseResult,
+} from './aiSse';
+
+export {readSseEvents, readSseJsonEvents, type AiSseResult};
 
 export interface AiJsonRequestOptions<TResult = any> {
     readonly message: TranslationProviderRequest<string>;
@@ -31,6 +42,35 @@ export interface AiJsonRequestOptions<TResult = any> {
     readonly resolveUsage: (result: TResult, actualModel: string) => TranslationModelUsageObservation;
     readonly resolveActualModel?: (result: TResult, configuredModel: string) => string;
     readonly parseResult: (result: TResult, status: number) => string;
+    readonly parseSse?: (
+        response: Response,
+        signal: AbortSignal,
+        onTextDelta: (delta: string) => void,
+    ) => Promise<AiSseResult>;
+}
+
+/** 仅在纯文本紧凑批次且调用方显式挂接观察器时启用供应商 SSE 流式传输。 */
+export function resolveTranslationStreamObserver(
+    message: TranslationProviderRequest<string>,
+    current: TranslationProviderConfigSnapshot,
+): ((delta: string) => void) | undefined {
+    return current[TRANSLATION_COMPACT_BATCH] === true && !getTranslationImageInput(message)
+        ? message[TRANSLATION_STREAM_OBSERVER]
+        : undefined;
+}
+
+/** 解析 OpenAI 兼容 Chat Completions SSE 响应（供 DeepSeek Chat、通义千问、智谱复用）。 */
+export function parseOpenAiChatSse(
+    response: Response,
+    signal: AbortSignal,
+    onTextDelta: (delta: string) => void,
+    configuredModel: string,
+    resolveUsage: (usage: unknown, actualModel: string) => TranslationModelUsageObservation,
+    emptyErrorMessage: string,
+): Promise<AiSseResult> {
+    return parseOpenAiChatSseImpl(
+        response, signal, onTextDelta, configuredModel, resolveUsage, emptyErrorMessage, createCompactBatchTruncatedError,
+    );
 }
 
 /** 统一组装各原生/OpenAI 兼容 AI 提示词模板共用的请求上下文参数。 */
@@ -108,6 +148,22 @@ export async function executeAiJsonRequest<TResult = any>(
                 : createHttpStatusError(resp, httpErrorLabel);
             cancelUnreadResponseBody(resp);
             throw error;
+        }
+
+        const streamObserver = resolveTranslationStreamObserver(message, current);
+        if (streamObserver && options.parseSse
+            && resp.headers?.get('content-type')?.toLowerCase().includes('text/event-stream')) {
+            const streamed = await options.parseSse(resp, abortContext.signal, streamObserver);
+            if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal);
+            attemptReported = true;
+            reportTranslationModelUsage(message, {
+                ...streamed.usage,
+                startedAt,
+                durationMs: Math.max(0, Date.now() - startedAt),
+                outcome: 'success',
+                statusCode: resp.status,
+            });
+            return streamed.text;
         }
 
         const result = await readJsonResponse<TResult>(resp, invalidJsonMessage, abortContext.signal);

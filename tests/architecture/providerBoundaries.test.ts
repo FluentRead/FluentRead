@@ -19,6 +19,7 @@ const EXPECTED_PROVIDER_FILES = [
     'ai-sdk/openai-transport.ts',
     'ai-sdk/transport-errors.ts',
     'aiHttp.ts',
+    'aiSse.ts',
     'aliyun-translation.ts',
     'auth.ts',
     'azure-openai.ts',

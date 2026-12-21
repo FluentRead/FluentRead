@@ -14,9 +14,50 @@ import {appendOptionalHeader, resolveGeminiEndpoint} from './auth';
 import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
-import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest} from './aiHttp';
+import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, resolveTranslationStreamObserver} from './aiHttp';
+import {readSseJsonEvents} from './aiSse';
 import {normalizeGeminiUsage} from './usage';
 
+function extractGeminiCandidateText(candidate: any): string {
+    const parts = candidate?.content?.parts;
+    return Array.isArray(parts)
+        ? parts.filter((part: unknown): part is {text: string} => Boolean(
+            part && typeof part === 'object' && typeof (part as {text?: unknown}).text === 'string'
+                && (part as {thought?: unknown}).thought !== true,
+        )).map((part: {text: string}) => part.text).join('')
+        : '';
+}
+
+async function parseGeminiSse(
+    response: Response,
+    signal: AbortSignal,
+    onTextDelta: (delta: string) => void,
+    configuredModel: string,
+    compactBatch: boolean,
+) {
+    const textParts: string[] = [];
+    let actualModel = configuredModel;
+    let usageMetadata: unknown;
+    let finishReason: unknown;
+    await readSseJsonEvents(response, signal, (parsed) => {
+        if (typeof parsed?.modelVersion === 'string' && parsed.modelVersion.trim()) actualModel = parsed.modelVersion;
+        if (parsed?.usageMetadata != null) usageMetadata = parsed.usageMetadata;
+        const candidate = parsed?.candidates?.[0];
+        if (!candidate) return;
+        if (candidate.finishReason !== undefined) finishReason = candidate.finishReason;
+        const delta = extractGeminiCandidateText(candidate);
+        if (delta) {
+            textParts.push(delta);
+            onTextDelta(delta);
+        }
+    });
+    if (compactBatch && finishReason === 'MAX_TOKENS') {
+        throw createCompactBatchTruncatedError(response.status, 'MAX_TOKENS');
+    }
+    const text = textParts.join('');
+    if (!text.trim()) throw new Error('Gemini 返回数据格式异常：缺少文本内容');
+    return {text, usage: normalizeGeminiUsage(usageMetadata, actualModel)};
+}
 
 async function gemini(message: TranslationProviderRequest<string>) {
     const current = requireTranslationProviderConfig(message);
@@ -27,9 +68,13 @@ async function gemini(message: TranslationProviderRequest<string>) {
         message.modelOverride || current.model[service],
         current.customModel[service],
     );
+    const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
+    const stream = Boolean(resolveTranslationStreamObserver(message, current));
     const {url, usesOfficialEndpoint} = resolveGeminiEndpoint({
         rawProxy: current.proxy[service],
-        officialUrl: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        officialUrl: stream
+            ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
+            : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         model,
         apiKey: current.token[service] || '',
     });
@@ -63,19 +108,14 @@ async function gemini(message: TranslationProviderRequest<string>) {
         resolveUsage: (result, actualModel) => normalizeGeminiUsage(result?.usageMetadata, actualModel),
         parseResult: (result, status) => {
             const candidate = result?.candidates?.[0];
-            if (current[TRANSLATION_COMPACT_BATCH] === true && candidate?.finishReason === 'MAX_TOKENS') {
+            if (compactBatch && candidate?.finishReason === 'MAX_TOKENS') {
                 throw createCompactBatchTruncatedError(status, 'MAX_TOKENS');
             }
-            const parts = candidate?.content?.parts;
-            const translatedText = Array.isArray(parts)
-                ? parts.filter((part: unknown): part is {text: string} => Boolean(
-                    part && typeof part === 'object' && typeof (part as {text?: unknown}).text === 'string'
-                        && (part as {thought?: unknown}).thought !== true,
-                )).map((part: {text: string}) => part.text).join('')
-                : '';
+            const translatedText = extractGeminiCandidateText(candidate);
             if (!translatedText.trim()) throw new Error('Gemini 返回数据格式异常：缺少文本内容');
             return translatedText;
         },
+        parseSse: (resp, signal, onTextDelta) => parseGeminiSse(resp, signal, onTextDelta, model, compactBatch),
     });
 }
 

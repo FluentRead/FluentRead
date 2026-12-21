@@ -212,6 +212,7 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                                 message: providerMessage,
                                 config: execution.config,
                                 restore: (result: unknown) => result,
+                                restoreSlot: (_index: number, result: unknown) => result,
                                 dispose() {},
                             }
                             : preparePrivacyRequest(providerMessage, execution.config, observePrivacy);
@@ -236,11 +237,12 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                                     let sawStreamDelta = false;
                                     const parser = createIncrementalJsonlSegmentParser(sources.length, (index, rawText) => {
                                         try {
-                                            const restoredSlot = privacy.restore(protectedRequest.restore([
-                                                ...Array.from({length: sources.length}, (_, slot) => (slot === index ? rawText : '')),
-                                            ]));
-                                            if (Array.isArray(restoredSlot) && typeof restoredSlot[index] === 'string' && restoredSlot[index]!) {
-                                                segmentObserver(index, restoredSlot[index]!);
+                                            const restoredSlot = privacy.restoreSlot(
+                                                index,
+                                                protectedRequest.restoreSlot(index, rawText),
+                                            );
+                                            if (typeof restoredSlot === 'string' && restoredSlot) {
+                                                segmentObserver(index, restoredSlot);
                                             }
                                         } catch {
                                             // 单槽占位符或隐私恢复异常时跳过提前推送，交由完整结果校验统一处理或回退。
@@ -313,6 +315,7 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                 signal: execution.abortSignal,
                 deadlineAt: providerDeadline,
                 identity: identityScope,
+                priority: message.priority,
                 countRate: !isAiSdk && (!isOnDevice || hasExplicitLimit),
                 countConcurrency: !isAiSdk,
             });

@@ -14,7 +14,7 @@ import {appendOptionalBearer, resolveHttpProxyUrl} from './auth';
 import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
-import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest} from './aiHttp';
+import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, parseOpenAiChatSse, resolveTranslationStreamObserver} from './aiHttp';
 import {normalizeOpenAICompatibleUsage} from './usage';
 
 // 文档：https://help.aliyun.com/zh/dashscope/developer-reference/tongyi-thousand-questions-metering-and-billing
@@ -35,9 +35,11 @@ async function tongyi(message: TranslationProviderRequest<string>) {
         : urls[services.tongyi];
     const url = resolveHttpProxyUrl(current.proxy[service], officialUrl, '通义千问代理地址');
 
+    const stream = !configuredModel.startsWith('qwen-mt') && Boolean(resolveTranslationStreamObserver(message, current));
     const body = tongyiMsgTemplate({
         ...buildAiTemplateInput(message, message.origin, service, current),
         sourceLanguage: message.sourceLanguage,
+        stream,
     });
 
     return executeAiJsonRequest({
@@ -64,6 +66,9 @@ async function tongyi(message: TranslationProviderRequest<string>) {
             }
             return translatedText;
         },
+        parseSse: (resp, signal, onTextDelta) => parseOpenAiChatSse(
+            resp, signal, onTextDelta, configuredModel, normalizeOpenAICompatibleUsage, '通义千问返回数据格式异常：缺少文本内容',
+        ),
     });
 }
 

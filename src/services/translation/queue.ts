@@ -16,6 +16,9 @@ import {normalizeMaxConcurrentTranslations} from '@/src/core/config/model';
 import {createTranslationAbortError as createQueueAbortError} from './errors';
 
 const COMPACTION_HEAD_THRESHOLD = 1024;
+const MAX_CONSECUTIVE_INTERACTIVE = 4;
+
+export type TranslationQueuePriority = 'interactive' | 'batch';
 
 export interface TranslationQueueSession {
   readonly generation: number;
@@ -33,9 +36,16 @@ type TranslationQueueSessionState =
   | {cancelled: false}
   | {cancelled: true; cancellationError: TranslationQueueCancelledError};
 
+interface LaneDeque {
+  items: Array<PendingTranslation | undefined>;
+  head: number;
+  count: number;
+}
+
 interface PendingTranslation {
   session: TranslationQueueSession;
-  /** 在 pendingTranslations 中的槽位；压缩队列时统一平移，保证取消是 O(1) 定位。 */
+  readonly priority: TranslationQueuePriority;
+  /** 在对应优先级队列中的槽位；压缩队列时统一平移，保证取消是 O(1) 定位。 */
   slot: number | undefined;
   delayTimer?: ReturnType<typeof setTimeout>;
   expiryTimer?: ReturnType<typeof setTimeout>;
@@ -54,9 +64,9 @@ export class TranslationQueueCancelledError extends Error {
 }
 
 let activeTranslations = 0;
-let pendingTranslations: Array<PendingTranslation | undefined> = [];
-let pendingHead = 0;
-let pendingCount = 0;
+const interactiveQueue: LaneDeque = {items: [], head: 0, count: 0};
+const batchQueue: LaneDeque = {items: [], head: 0, count: 0};
+let consecutiveInteractive = 0;
 let queueGeneration = 0;
 const sessionStates = new WeakMap<TranslationQueueSession, TranslationQueueSessionState>();
 /**
@@ -64,6 +74,10 @@ const sessionStates = new WeakMap<TranslationQueueSession, TranslationQueueSessi
  * 抖动会连续取消数百个会话；若每次取消都线性扫描整条队列，整页取消就是 O(N²)。
  */
 const pendingBySession = new Map<TranslationQueueSession, Set<PendingTranslation>>();
+
+function queueFor(priority: TranslationQueuePriority): LaneDeque {
+  return priority === 'interactive' ? interactiveQueue : batchQueue;
+}
 
 function sessionPendingEntries(session: TranslationQueueSession): Set<PendingTranslation> {
   let entries = pendingBySession.get(session);
@@ -91,16 +105,23 @@ function forgetPendingTranslation(entry: PendingTranslation): void {
  */
 function detachPendingTranslation(entry: PendingTranslation): void {
   if (entry.slot !== undefined) {
-    pendingTranslations[entry.slot] = undefined;
-    pendingCount -= 1;
+    const lane = queueFor(entry.priority);
+    lane.items[entry.slot] = undefined;
+    lane.count -= 1;
   }
   forgetPendingTranslation(entry);
 }
 
+function resetLane(lane: LaneDeque): void {
+  lane.items = [];
+  lane.head = 0;
+  lane.count = 0;
+}
+
 function resetPendingQueue(): void {
-  pendingTranslations = [];
-  pendingHead = 0;
-  pendingCount = 0;
+  resetLane(interactiveQueue);
+  resetLane(batchQueue);
+  consecutiveInteractive = 0;
   pendingBySession.clear();
 }
 
@@ -132,35 +153,48 @@ function getSessionCancellationError(session: TranslationQueueSession): Translat
   return null;
 }
 
-function compactPendingQueue(force = false): void {
+function compactLane(lane: LaneDeque, force = false): void {
   // 队列已排空时无条件回收，取消整页候选后不再保留数千个空槽。
-  if (pendingCount === 0) {
-    if (pendingTranslations.length > 0 || pendingHead > 0) resetPendingQueue();
+  if (lane.count === 0) {
+    if (lane.items.length > 0 || lane.head > 0) resetLane(lane);
     return;
   }
-  if (pendingHead === 0) return;
-  if (force || (pendingHead >= COMPACTION_HEAD_THRESHOLD && pendingHead * 2 >= pendingTranslations.length)) {
-    const offset = pendingHead;
-    pendingTranslations = pendingTranslations.slice(offset);
-    pendingHead = 0;
-    for (const entry of pendingTranslations) if (entry) entry.slot! -= offset;
+  if (lane.head === 0) return;
+  if (force || (lane.head >= COMPACTION_HEAD_THRESHOLD && lane.head * 2 >= lane.items.length)) {
+    const offset = lane.head;
+    lane.items = lane.items.slice(offset);
+    lane.head = 0;
+    for (const entry of lane.items) if (entry) entry.slot! -= offset;
   }
 }
 
-function dequeuePendingTranslation(): PendingTranslation | undefined {
-  while (pendingHead < pendingTranslations.length) {
-    const entry = pendingTranslations[pendingHead];
-    pendingTranslations[pendingHead] = undefined;
-    pendingHead += 1;
+function compactPendingQueue(force = false): void {
+  compactLane(interactiveQueue, force);
+  compactLane(batchQueue, force);
+}
+
+function dequeueFromLane(lane: LaneDeque): PendingTranslation | undefined {
+  while (lane.head < lane.items.length) {
+    const entry = lane.items[lane.head];
+    lane.items[lane.head] = undefined;
+    lane.head += 1;
     if (entry) {
-      pendingCount -= 1;
+      lane.count -= 1;
       forgetPendingTranslation(entry);
+      compactLane(lane);
+      return entry;
     }
-    compactPendingQueue();
-    if (entry) return entry;
   }
-  compactPendingQueue(true);
   return undefined;
+}
+
+function dequeuePendingTranslation(): PendingTranslation | undefined {
+  if (interactiveQueue.count > 0 && (batchQueue.count === 0 || consecutiveInteractive < MAX_CONSECUTIVE_INTERACTIVE)) {
+    consecutiveInteractive = batchQueue.count > 0 ? consecutiveInteractive + 1 : 0;
+    return dequeueFromLane(interactiveQueue);
+  }
+  consecutiveInteractive = 0;
+  return dequeueFromLane(batchQueue);
 }
 
 function processQueue(): void {
@@ -216,12 +250,15 @@ export function cancelTranslationQueueSession(session: TranslationQueueSession, 
  * @param translationTask 翻译任务函数，需要返回 Promise
  * @param session 可选的取消会话；默认使用当前全局队列 generation
  * @param signal 仅负责本条等待项的取消；出队后交由任务自己的传输取消逻辑处理
+ * @param retry 可选延迟重试信息
+ * @param priority 调度优先级；interactive 优先于 batch，连续派发 4 个交互任务后为 batch 预留一个防饿死槽位
  */
 export function enqueueTranslation<T>(
   translationTask: (lease: TranslationQueueLease) => Promise<T>,
   session: TranslationQueueSession = defaultSession,
   signal?: AbortSignal,
   retry?: {delayMs: number; deadlineAt: number; error: unknown},
+  priority: TranslationQueuePriority = 'batch',
 ): Promise<T> {
   try {
     const cancellationError = getSessionCancellationError(session);
@@ -234,6 +271,7 @@ export function enqueueTranslation<T>(
   return new Promise<T>((resolve, reject) => {
     const entry: PendingTranslation = {
       session,
+      priority,
       slot: undefined,
       cancel: (error) => {
         entry.slot = undefined;
@@ -271,9 +309,10 @@ export function enqueueTranslation<T>(
 
     const submit = () => {
       entry.delayTimer = undefined;
-      entry.slot = pendingTranslations.length;
-      pendingTranslations.push(entry);
-      pendingCount += 1;
+      const lane = queueFor(entry.priority);
+      entry.slot = lane.items.length;
+      lane.items.push(entry);
+      lane.count += 1;
       processQueue();
     };
     sessionPendingEntries(session).add(entry);

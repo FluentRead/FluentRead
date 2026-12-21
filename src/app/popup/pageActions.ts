@@ -473,6 +473,34 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     } catch {if (task.current()) ports.notice('无法读取当前网站，请重试', 'error')}
     finally {task.finish()}
   }
+  async function setAutoTranslateMode(mode: 'default' | 'always' | 'never', scopePattern?: string) {
+    if (mode === 'always') return setAlways(true, scopePattern)
+    if (mode === 'never') return setNeverAutoTranslate(true, scopePattern)
+    const task = beginRule(false, false, scopePattern);if (!task) return
+    try {
+      const tabId = await target(task.validating);if (tabId === undefined || !task.validating()) return
+      const cfg = ports.config(), pattern = task.pattern
+      if (disabled()) {ports.notice(`当前已在 ${task.domain} 禁用扩展，请先恢复扩展`);return}
+      const alwaysList = normalizeAlwaysTranslateDomains(cfg.alwaysTranslateDomains)
+      const neverList = normalizeNeverAutoTranslateDomains(cfg.neverAutoTranslateDomains)
+      const nextAlways = alwaysList.filter(item => item !== pattern)
+      const nextNever = neverList.filter(item => item !== pattern)
+      const patch: PopupSiteRulePatch = {}
+      if (nextAlways.length !== alwaysList.length) patch.alwaysTranslateDomains = nextAlways
+      if (nextNever.length !== neverList.length) patch.neverAutoTranslateDomains = nextNever
+      if (patch.alwaysTranslateDomains === undefined && patch.neverAutoTranslateDomains === undefined) return
+      const saved = await saveRulePatch(
+        patch,
+        pattern,
+        task,
+        () => !normalizeAlwaysTranslateDomains(ports.config().alwaysTranslateDomains).includes(pattern)
+          && !normalizeNeverAutoTranslateDomains(ports.config().neverAutoTranslateDomains).includes(pattern),
+      )
+      if (!saved) return
+      ports.notice(`已恢复 ${pattern} 的默认自动翻译规则`)
+    } catch {if (task.current()) ports.notice('无法读取当前网站，请重试', 'error')}
+    finally {task.finish()}
+  }
   /** 广播不能自行建立文档身份；向当前顶层文档只读复验，且不清 busy 或转移页面操作。 */
   function probeCurrentDocument(token: string, response: {isTranslated?: unknown; toolbarStatus?: unknown}) {
     const phase = typeof response.toolbarStatus === 'string' && ['idle', 'translating', 'translated', 'error'].includes(response.toolbarStatus) ? response.toolbarStatus : 'unknown'
@@ -513,5 +541,5 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (!documentToken || incomingToken !== documentToken) {probeCurrentDocument(incomingToken, response);return}
     stateSequence += 1;state.translated = response.isTranslated === true;ports.onStatus?.(response)
   }
-  return {hydrate, toggle, retry, receiveStatus, section, toggleHighlight, setAlways, setNeverAutoTranslate, setDisabled, invalidate}
+  return {hydrate, toggle, retry, receiveStatus, section, toggleHighlight, setAlways, setNeverAutoTranslate, setAutoTranslateMode, setDisabled, invalidate}
 }

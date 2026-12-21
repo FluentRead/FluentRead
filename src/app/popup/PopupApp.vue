@@ -903,14 +903,18 @@ const exactNeverAutoTranslated = computed(() => (
 const exactAlwaysPaused = computed(() => (
   currentSiteSupported.value && currentSiteExtensionDisabled.value && Boolean(currentSiteAutoState.value?.shouldAutoTranslate)
 ));
-const scopeAlwaysTranslated = computed(() => {
-  if (!currentSiteSupported.value || currentSiteExtensionDisabled.value) return false;
-  if (selectedSiteScope.value === 'wildcard' && currentSiteWildcardDomain.value) {
-    const pattern = currentSiteWildcardDomain.value;
-    return (config.value.autoTranslate || normalizedAlwaysPatterns.value.includes(pattern))
-      && !normalizedNeverPatterns.value.includes(pattern);
-  }
-  return Boolean(currentSiteAutoState.value?.shouldAutoTranslate);
+const scopeOwnAutoTranslateMode = computed<'default' | 'always' | 'never'>(() => {
+  if (!currentSiteSupported.value) return 'default';
+  const pattern = currentSiteTargetPattern.value;
+  if (normalizedNeverPatterns.value.includes(pattern)) return 'never';
+  if (normalizedAlwaysPatterns.value.includes(pattern)) return 'always';
+  return 'default';
+});
+const currentSiteEffectiveTone = computed<'disabled' | 'excluded' | 'active' | 'neutral'>(() => {
+  if (currentSiteExtensionDisabled.value) return 'disabled';
+  if (currentSiteAutoState.value?.reason === 'excluded-by-rule') return 'excluded';
+  if (currentSiteAutoState.value?.shouldAutoTranslate) return 'active';
+  return 'neutral';
 });
 const scopeNeverAutoTranslated = computed(() => {
   if (!currentSiteSupported.value || currentSiteExtensionDisabled.value) return false;
@@ -1204,6 +1208,7 @@ const {hydrate: hydrateCurrentSite, toggle: togglePageTranslation, section: star
   toggleHighlight: togglePageInformationHighlight,
   setAlways: setCurrentSiteAlwaysTranslated,
   setNeverAutoTranslate: setCurrentSiteNeverAutoTranslated,
+  setAutoTranslateMode: setCurrentSiteAutoTranslateMode,
   setDisabled: setCurrentSiteExtensionDisabled} = pageActions;
 watch(pageContext.revision, () => {
   const wasSameLanguageEmptySession = pageDiagnostic.value?.code === 'same-target-language'
@@ -1248,12 +1253,12 @@ const pageButtons = computed(() => {
     exactDisabled: (value: boolean) => {if (owns()) return setCurrentSiteExtensionDisabled(value, exactDomain)},
     always: (value: boolean) => {if (owns()) return setCurrentSiteAlwaysTranslated(value, targetPattern)},
     never: (value: boolean) => {if (owns()) return setCurrentSiteNeverAutoTranslated(value, targetPattern)},
+    autoTranslateMode: (mode: 'default' | 'always' | 'never') => {if (owns()) return setCurrentSiteAutoTranslateMode(mode, targetPattern)},
     disabled: (value: boolean) => {if (owns()) return setCurrentSiteExtensionDisabled(value, targetPattern)}};
 });
 const siteRuleDrawerModel = computed(() => {
   const buttons = pageButtons.value;
-  const nextAlways = !scopeAlwaysTranslated.value;
-  const nextNever = !scopeNeverAutoTranslated.value;
+  const currentMode = scopeOwnAutoTranslateMode.value;
   const nextDisabled = !scopeExtensionDisabled.value;
   return {
     domain: currentSiteTargetPattern.value,
@@ -1261,21 +1266,22 @@ const siteRuleDrawerModel = computed(() => {
     wildcardDomain: currentSiteWildcardDomain.value,
     scope: selectedSiteScope.value,
     supported: currentSiteSupported.value,
-    alwaysTranslated: scopeAlwaysTranslated.value,
-    neverAutoTranslated: scopeNeverAutoTranslated.value,
+    autoTranslateMode: currentMode,
     alwaysPaused: scopeAlwaysPaused.value,
     extensionDisabled: scopeExtensionDisabled.value,
     autoTranslate: config.value.autoTranslate,
     translating: translating.value,
     saving: pageState.savingRule,
     effectiveHint: currentSiteEffectiveHint.value,
+    effectiveTone: currentSiteEffectiveTone.value,
     switchLabel: currentSiteSwitchLabel.value,
     neverSwitchLabel: currentSiteNeverSwitchLabel.value,
     extensionSwitchLabel: currentSiteExtensionSwitchLabel.value,
     selectExact: () => {if (!pageState.savingRule) setSelectedSiteScope('exact')},
     selectWildcard: () => {if (!pageState.savingRule) setSelectedSiteScope('wildcard')},
-    toggleAlways: () => buttons.always(nextAlways),
-    toggleNever: () => buttons.never(nextNever),
+    selectAutoDefault: () => {if (currentMode !== 'default') return buttons.autoTranslateMode('default')},
+    selectAutoAlways: () => {if (currentMode !== 'always') return buttons.autoTranslateMode('always')},
+    selectAutoNever: () => {if (currentMode !== 'never') return buttons.autoTranslateMode('never')},
     toggleDisabled: () => buttons.disabled(nextDisabled),
   };
 });

@@ -1,7 +1,7 @@
 <!--
  @file src/app/popup/PopupSecondaryDrawerContent.vue
  文件职责：承载 Popup 抽屉中除翻译服务列表外的次级功能面板（悬停快捷预览、划词模式、图片与圈选开关、全局显示模式、当前网站规则与作用域），实现主弹窗次级面板按需懒加载。
- 主要内容：按 activeDrawer 切换五类次级抽屉内容并透传父级绑定的受控动作回调与能力开关状态，保留原有无障碍角色、测试标识、快捷键预览与站点仅译文覆盖提示；当前网站规则抽屉提供精确域名与 *.子域通配作用域切换以及始终翻译、不自动翻译、禁用扩展三个全宽开关。
+ 主要内容：按 activeDrawer 切换五类次级抽屉内容并透传父级绑定的受控动作回调与能力开关状态，保留原有无障碍角色、测试标识、快捷键预览与站点仅译文覆盖提示；当前网站规则抽屉采用无边框状态行、嵌入式作用范围分段器、默认/始终翻译/不自动翻译三态分段控制和细线分隔禁用开关。
  模块边界：本组件属于 app/popup 次级抽屉视图层，不直接持有配置草稿、不发起配置持久化，也不接管抽屉容器生命周期或视口定位。
 -->
 <template>
@@ -59,114 +59,136 @@
     <p
       v-if="siteRule.effectiveHint"
       class="site-rule-drawer-status"
+      :class="`is-${siteRule.effectiveTone}`"
       data-testid="site-rule-effective-hint"
       role="status"
       data-i18n-ignore
     >
-      {{ siteRule.effectiveHint }}
+      <i aria-hidden="true" />
+      <span>{{ siteRule.effectiveHint }}</span>
     </p>
 
-    <div
-      v-if="siteRule.wildcardDomain"
-      class="site-rule-drawer-scope"
-      role="group"
-      data-setting="site-rule-scope"
-      :aria-label="translateLegacy('规则作用范围')"
-    >
-      <button
-        type="button"
-        class="site-rule-drawer-scope-option"
-        :class="{ active: siteRule.scope === 'exact' }"
-        data-scope-option="exact"
-        :aria-pressed="siteRule.scope === 'exact'"
-        :disabled="siteRule.saving"
-        :title="`${translateLegacy('仅此域名')} ${siteRule.exactDomain}`"
-        :onClick="siteRule.selectExact"
+    <div class="site-rule-drawer-section">
+      <span class="site-rule-drawer-label">{{ translateLegacy('规则作用范围') }}</span>
+      <div
+        v-if="siteRule.wildcardDomain"
+        class="site-rule-drawer-scope"
+        role="group"
+        data-setting="site-rule-scope"
+        :aria-label="translateLegacy('规则作用范围')"
       >
+        <button
+          type="button"
+          class="site-rule-drawer-scope-option"
+          :class="{ active: siteRule.scope === 'exact' }"
+          data-scope-option="exact"
+          :aria-pressed="siteRule.scope === 'exact'"
+          :aria-description="translateLegacy('仅应用于当前域名，不影响其他子域名')"
+          :disabled="siteRule.saving"
+          :title="`${translateLegacy('仅此域名')} ${siteRule.exactDomain}`"
+          :onClick="siteRule.selectExact"
+        >
+          <span>{{ translateLegacy('仅此域名') }}</span>
+          <code data-i18n-ignore>{{ siteRule.exactDomain }}</code>
+        </button>
+        <button
+          type="button"
+          class="site-rule-drawer-scope-option"
+          :class="{ active: siteRule.scope === 'wildcard' }"
+          data-scope-option="wildcard"
+          :aria-pressed="siteRule.scope === 'wildcard'"
+          :aria-description="translateLegacy('应用于此网站及其子域名，跳转后按新网站规则执行')"
+          :disabled="siteRule.saving"
+          :title="`${translateLegacy('含所有子域名')} ${siteRule.wildcardDomain}`"
+          :onClick="siteRule.selectWildcard"
+        >
+          <span>{{ translateLegacy('含所有子域名') }}</span>
+          <code data-i18n-ignore>{{ siteRule.wildcardDomain }}</code>
+        </button>
+      </div>
+      <p v-else-if="siteRule.exactDomain" class="site-rule-drawer-host" data-i18n-ignore>
         <span>{{ translateLegacy('仅此域名') }}</span>
-        <code data-i18n-ignore>{{ siteRule.exactDomain }}</code>
-      </button>
-      <button
-        type="button"
-        class="site-rule-drawer-scope-option"
-        :class="{ active: siteRule.scope === 'wildcard' }"
-        data-scope-option="wildcard"
-        :aria-pressed="siteRule.scope === 'wildcard'"
-        :disabled="siteRule.saving"
-        :title="`${translateLegacy('含所有子域名')} ${siteRule.wildcardDomain}`"
-        :onClick="siteRule.selectWildcard"
-      >
-        <span>{{ translateLegacy('含所有子域名') }}</span>
-        <code data-i18n-ignore>{{ siteRule.wildcardDomain }}</code>
-      </button>
+        <code>{{ siteRule.exactDomain }}</code>
+      </p>
     </div>
-    <p v-else-if="siteRule.exactDomain" class="site-rule-drawer-host" data-i18n-ignore>
-      <span>{{ translateLegacy('仅此域名') }}</span>
-      <code>{{ siteRule.exactDomain }}</code>
-    </p>
 
-    <div class="site-rule-drawer-list">
-      <button
-        class="site-rule-drawer-item"
-        :class="{ enabled: siteRule.alwaysTranslated }"
-        type="button"
-        role="switch"
-        data-testid="drawer-always-translate-site"
-        :data-site-domain="siteRule.domain"
-        :aria-checked="siteRule.alwaysTranslated"
-        :aria-label="siteRule.switchLabel"
-        :aria-busy="siteRule.saving"
-        :disabled="!siteRule.supported || siteRule.translating || siteRule.saving || siteRule.extensionDisabled"
-        :onClick="siteRule.toggleAlways"
+    <div class="site-rule-drawer-section" :class="{ 'is-dimmed': siteRule.extensionDisabled }">
+      <span class="site-rule-drawer-label">{{ wt('prefs.autoTranslateLabel') }}</span>
+      <div
+        class="site-rule-drawer-autotranslate"
+        role="group"
+        data-testid="drawer-auto-translate-group"
+        :aria-label="`${wt('prefs.autoTranslateLabel')} ${siteRule.domain}`"
       >
-        <span class="site-rule-drawer-item-copy">
-          <strong>{{ siteRule.alwaysPaused ? translateLegacy('自动翻译已暂停') : translateLegacy('始终翻译') }}</strong>
-          <small>{{ siteRule.scope === 'wildcard' ? translateLegacy('应用于此网站及其子域名，跳转后按新网站规则执行') : translateLegacy('仅应用于当前域名，不影响其他子域名') }}</small>
-        </span>
-        <span class="switch compact" :aria-checked="siteRule.alwaysTranslated" aria-hidden="true"><i /></span>
-      </button>
-
-      <button
-        class="site-rule-drawer-item site-rule-drawer-item-never"
-        :class="{ enabled: siteRule.neverAutoTranslated }"
-        type="button"
-        role="switch"
-        data-testid="drawer-never-auto-translate-site"
-        data-setting="never-auto-translate-site"
-        :data-site-domain="siteRule.domain"
-        :aria-checked="siteRule.neverAutoTranslated"
-        :aria-label="siteRule.neverSwitchLabel"
-        :aria-busy="siteRule.saving"
-        :disabled="!siteRule.supported || siteRule.translating || siteRule.saving || siteRule.extensionDisabled"
-        :onClick="siteRule.toggleNever"
-      >
-        <span class="site-rule-drawer-item-copy">
-          <strong>{{ siteRule.neverAutoTranslated ? translateLegacy('已排除自动翻译') : translateLegacy('不自动翻译') }}</strong>
-          <small>{{ translateLegacy('排除自动翻译后仍可手动翻译此网站') }}</small>
-        </span>
-        <span class="switch compact" :aria-checked="siteRule.neverAutoTranslated" aria-hidden="true"><i /></span>
-      </button>
-
-      <button
-        class="site-rule-drawer-item site-rule-drawer-item-disable"
-        :class="{ enabled: siteRule.extensionDisabled }"
-        type="button"
-        role="switch"
-        data-testid="drawer-disable-extension-site"
-        :data-site-domain="siteRule.domain"
-        :aria-checked="siteRule.extensionDisabled"
-        :aria-label="siteRule.extensionSwitchLabel"
-        :aria-busy="siteRule.saving"
-        :disabled="!siteRule.supported || siteRule.saving"
-        :onClick="siteRule.toggleDisabled"
-      >
-        <span class="site-rule-drawer-item-copy">
-          <strong>{{ siteRule.extensionDisabled ? translateLegacy('已禁用扩展') : translateLegacy('在此网站禁用扩展') }}</strong>
-          <small>{{ translateLegacy('禁用优先于自动翻译') }}</small>
-        </span>
-        <span class="switch compact" :aria-checked="siteRule.extensionDisabled" aria-hidden="true"><i /></span>
-      </button>
+        <button
+          type="button"
+          class="site-rule-drawer-segment is-neutral"
+          :class="{ active: siteRule.autoTranslateMode === 'default' }"
+          data-testid="drawer-auto-translate-default"
+          data-auto-translate-option="default"
+          :data-site-domain="siteRule.domain"
+          :aria-pressed="siteRule.autoTranslateMode === 'default'"
+          :aria-busy="siteRule.saving"
+          :disabled="!siteRule.supported || siteRule.translating || siteRule.saving || siteRule.extensionDisabled"
+          :onClick="siteRule.selectAutoDefault"
+        >
+          {{ wt('prefs.autoTranslateDefault') }}
+        </button>
+        <button
+          type="button"
+          class="site-rule-drawer-segment is-brand"
+          :class="{ active: siteRule.autoTranslateMode === 'always' }"
+          data-testid="drawer-always-translate-site"
+          data-auto-translate-option="always"
+          :data-site-domain="siteRule.domain"
+          :aria-pressed="siteRule.autoTranslateMode === 'always'"
+          :aria-label="siteRule.switchLabel"
+          :aria-busy="siteRule.saving"
+          :disabled="!siteRule.supported || siteRule.translating || siteRule.saving || siteRule.extensionDisabled"
+          :onClick="siteRule.selectAutoAlways"
+        >
+          {{ wt('prefs.autoTranslateAlways') }}
+        </button>
+        <button
+          type="button"
+          class="site-rule-drawer-segment is-warning"
+          :class="{ active: siteRule.autoTranslateMode === 'never' }"
+          data-testid="drawer-never-auto-translate-site"
+          data-setting="never-auto-translate-site"
+          data-auto-translate-option="never"
+          :data-site-domain="siteRule.domain"
+          :aria-pressed="siteRule.autoTranslateMode === 'never'"
+          :aria-label="siteRule.neverSwitchLabel"
+          :aria-busy="siteRule.saving"
+          :disabled="!siteRule.supported || siteRule.translating || siteRule.saving || siteRule.extensionDisabled"
+          :onClick="siteRule.selectAutoNever"
+        >
+          {{ translateLegacy('不自动翻译') }}
+        </button>
+      </div>
+      <p v-if="siteRule.alwaysPaused" class="site-rule-drawer-caption">{{ translateLegacy('自动翻译已暂停') }}</p>
+      <p v-else-if="siteRule.autoTranslateMode === 'never'" class="site-rule-drawer-caption">{{ translateLegacy('排除自动翻译后仍可手动翻译此网站') }}</p>
     </div>
+
+    <button
+      class="site-rule-drawer-disable-row"
+      :class="{ enabled: siteRule.extensionDisabled }"
+      type="button"
+      role="switch"
+      data-testid="drawer-disable-extension-site"
+      :data-site-domain="siteRule.domain"
+      :aria-checked="siteRule.extensionDisabled"
+      :aria-label="siteRule.extensionSwitchLabel"
+      :aria-busy="siteRule.saving"
+      :disabled="!siteRule.supported || siteRule.saving"
+      :onClick="siteRule.toggleDisabled"
+    >
+      <span class="site-rule-drawer-item-copy">
+        <strong>{{ siteRule.extensionDisabled ? translateLegacy('已禁用扩展') : translateLegacy('在此网站禁用扩展') }}</strong>
+        <small>{{ translateLegacy('禁用优先于自动翻译') }}</small>
+      </span>
+      <span class="switch compact" :aria-checked="siteRule.extensionDisabled" aria-hidden="true"><i /></span>
+    </button>
   </div>
 
   <div v-else class="drawer-content">
@@ -183,6 +205,7 @@
 <script lang="ts" setup>
 import type {Config} from '@/src/core/config/model';
 import type {QuickTranslationProfile} from '@/src/core/config/quickTranslation';
+import {getSiteRulesWorkspaceMessage, type SiteRulesWorkspaceMessageKey} from '@/src/core/i18n/messages/siteRulesWorkspace';
 import {useUiI18n} from '@/src/ui/i18n';
 
 export interface PopupDrawerChoiceItem<TValue = string | number> {
@@ -204,21 +227,22 @@ export interface PopupSiteRuleDrawerModel {
   readonly wildcardDomain: string | null;
   readonly scope: 'exact' | 'wildcard';
   readonly supported: boolean;
-  readonly alwaysTranslated: boolean;
-  readonly neverAutoTranslated: boolean;
+  readonly autoTranslateMode: 'default' | 'always' | 'never';
   readonly alwaysPaused: boolean;
   readonly extensionDisabled: boolean;
   readonly autoTranslate: boolean;
   readonly translating: boolean;
   readonly saving: boolean;
   readonly effectiveHint: string;
+  readonly effectiveTone: 'disabled' | 'excluded' | 'active' | 'neutral';
   readonly switchLabel: string;
   readonly neverSwitchLabel: string;
   readonly extensionSwitchLabel: string;
   readonly selectExact: () => void;
   readonly selectWildcard: () => void;
-  readonly toggleAlways: () => void | Promise<void>;
-  readonly toggleNever: () => void | Promise<void>;
+  readonly selectAutoDefault: () => void | Promise<void>;
+  readonly selectAutoAlways: () => void | Promise<void>;
+  readonly selectAutoNever: () => void | Promise<void>;
   readonly toggleDisabled: () => void | Promise<void>;
 }
 
@@ -240,5 +264,6 @@ defineProps<{
   onOpenSiteSettings: () => void | Promise<void>;
 }>();
 
-const {t, translateLegacy} = useUiI18n();
+const {language, t, translateLegacy} = useUiI18n();
+const wt = (key: SiteRulesWorkspaceMessageKey) => getSiteRulesWorkspaceMessage(language?.value, key);
 </script>

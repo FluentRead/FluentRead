@@ -480,6 +480,61 @@ describe('Popup 站点规则与即时翻译',()=>{
     f9.persistRule.mockRejectedValueOnce(new Error('save failed'))
     await f9.actions.setAlways(false,'cdk.linux.do')
     expect(f9.notice).toHaveBeenLastCalledWith('未能保存 cdk.linux.do 的网站设置，请重试','error')
+
+    // 10. setAutoTranslateMode 全分支覆盖（always/never/default 原子清除、幂等无操作、禁用守卫、失活/失效、保存与读取失败）
+    const f10=setup()
+    await f10.actions.setAutoTranslateMode('always','example.com')
+    expect(f10.cfg.alwaysTranslateDomains).toEqual(['example.com'])
+    await f10.actions.setAutoTranslateMode('never','example.com')
+    expect(f10.cfg.alwaysTranslateDomains).toEqual([])
+    expect(f10.cfg.neverAutoTranslateDomains).toEqual(['example.com'])
+    await f10.actions.setAutoTranslateMode('default','example.com')
+    expect(f10.cfg.alwaysTranslateDomains).toEqual([])
+    expect(f10.cfg.neverAutoTranslateDomains).toEqual([])
+    expect(f10.notice).toHaveBeenLastCalledWith('已恢复 example.com 的默认自动翻译规则')
+
+    // 已为 default 时再次设置 default 不触发多余持久化
+    f10.persistRule.mockClear()
+    await f10.actions.setAutoTranslateMode('default','example.com')
+    expect(f10.persistRule).not.toHaveBeenCalled()
+
+    // 同时存在 always 与 never 脏数据时一次原子清除，保存失败不报成功
+    f10.cfg.alwaysTranslateDomains=['example.com']
+    f10.cfg.neverAutoTranslateDomains=['example.com']
+    f10.persistRule.mockRejectedValueOnce(new Error('save failed'))
+    await f10.actions.setAutoTranslateMode('default','example.com')
+    expect(f10.notice).toHaveBeenLastCalledWith('未能保存 example.com 的网站设置，请重试','error')
+
+    // 站点已禁用时阻止切换为 default 并提示先恢复扩展
+    f10.cfg.disabledExtensionDomains=['example.com']
+    await f10.actions.setAutoTranslateMode('default','example.com')
+    expect(f10.notice).toHaveBeenLastCalledWith('当前已在 example.com 禁用扩展，请先恢复扩展')
+    f10.cfg.disabledExtensionDomains=[]
+
+    // getTab 失败（活跃提示、失活静默）、等待期间失效与面板失活守卫
+    f10.getTab.mockRejectedValueOnce(new Error('tab gone'))
+    await f10.actions.setAutoTranslateMode('default','example.com')
+    expect(f10.notice).toHaveBeenLastCalledWith('无法读取当前网站，请重试','error')
+
+    const pendingDefaultTab=deferred<PopupActiveTab>()
+    f10.getTab.mockReturnValueOnce(pendingDefaultTab.promise)
+    const runDefaultInvalidated=f10.actions.setAutoTranslateMode('default','example.com')
+    await settle()
+    f10.actions.invalidate()
+    pendingDefaultTab.resolve({id:7,url:'https://example.com/a'})
+    await runDefaultInvalidated
+
+    const pendingDefaultErr=deferred<PopupActiveTab>()
+    f10.getTab.mockReturnValueOnce(pendingDefaultErr.promise)
+    f10.notice.mockClear()
+    const runDefaultErr=f10.actions.setAutoTranslateMode('default','example.com')
+    await settle()
+    f10.setActive(false)
+    pendingDefaultErr.reject(new Error('late tab error'))
+    await runDefaultErr
+    expect(f10.notice).not.toHaveBeenCalled()
+
+    await f10.actions.setAutoTranslateMode('default','example.com')
   })
 })
 

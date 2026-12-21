@@ -1029,25 +1029,37 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     expect(state.config.neverAutoTranslateDomains).toEqual([])
     expect(document.querySelector('[data-setting="always-translate-site"]')?.getAttribute('aria-checked')).toBe('true')
 
-    // 打开底部 siteRule 抽屉 -> 展示生效提示、作用域切换和三个开关
+    // 打开底部 siteRule 抽屉 -> 展示生效提示、作用域切换和三态自动翻译分段器
     eventOf(button('site-rule-more'))();await waitForAsyncSelector('[data-testid="site-rule-drawer"]')
     expect(state.drawerVisible).toBe(true)
     expect(state.activeDrawer).toBe('siteRule')
     expect(document.querySelector('[data-scope-option="exact"]')?.getAttribute('aria-pressed')).toBe('true')
     expect(document.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('*.linux.do')
+    // exact 作用域自身规则为 default（不把 *.linux.do 混显示为 exact 始终翻译）
+    expect(button('drawer-auto-translate-default').getAttribute('aria-pressed')).toBe('true')
+    expect(button('drawer-always-translate-site').getAttribute('aria-pressed')).toBe('false')
+    expect(button('drawer-never-auto-translate-site').getAttribute('aria-pressed')).toBe('false')
 
     // 抽屉精确作用域下点击「不自动翻译」-> 写入 cdk.linux.do 到 neverAutoTranslateDomains，保留 *.linux.do
     eventOf(button('drawer-never-auto-translate-site'))();await drain()
     expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
     expect(state.config.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
-    expect(button('drawer-never-auto-translate-site').getAttribute('aria-checked')).toBe('true')
+    expect(button('drawer-never-auto-translate-site').getAttribute('aria-pressed')).toBe('true')
     expect(document.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('cdk.linux.do')
 
-    // 切到 *.linux.do 作用域 -> 关闭始终翻译移除 *.linux.do
+    // 精确作用域点击「默认」-> 清除 cdk.linux.do 排除项，恢复 *.linux.do 生效
+    eventOf(button('drawer-auto-translate-default'))();await drain()
+    expect(state.config.neverAutoTranslateDomains).toEqual([])
+    expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(button('drawer-auto-translate-default').getAttribute('aria-pressed')).toBe('true')
+
+    // 切到 *.linux.do 作用域 -> 看到始终翻译已选中，点击「默认」移除 *.linux.do
     eventOf(document.querySelector('[data-scope-option="wildcard"]')!)();await drain()
     expect(document.querySelector('[data-scope-option="wildcard"]')?.getAttribute('aria-pressed')).toBe('true')
-    eventOf(button('drawer-always-translate-site'))();await drain()
+    expect(button('drawer-always-translate-site').getAttribute('aria-pressed')).toBe('true')
+    eventOf(button('drawer-auto-translate-default'))();await drain()
     expect(state.config.alwaysTranslateDomains).toEqual([])
+    expect(button('drawer-auto-translate-default').getAttribute('aria-pressed')).toBe('true')
   })
   it('站点保存失败回读权威配置且不展示卡片底部提示行，不能声称保存或启动翻译',async()=>{
     await mount();const commit=deferred();patches.mockReturnValueOnce(commit.promise);eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain();expect(commands()).toHaveLength(0)

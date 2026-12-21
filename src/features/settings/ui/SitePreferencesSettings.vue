@@ -70,7 +70,7 @@
       <div class="preference-add-meta">
         <label
           class="preference-wildcard-toggle"
-          :class="{'is-disabled': saving || (Boolean(input.trim()) && !canIncludeSubdomains)}"
+          :class="{'is-checked': includeSubdomains, 'is-disabled': saving || (Boolean(input.trim()) && !canIncludeSubdomains)}"
           :title="wt('prefs.includeSubdomainsHint')"
         >
           <input
@@ -112,7 +112,7 @@
             :key="option.id"
             type="button"
             class="filter-chip"
-            :class="{'is-active': activeFilter === option.id}"
+            :class="{'is-active': activeFilter === option.id, 'is-empty': option.count === 0}"
             :aria-pressed="activeFilter === option.id"
             @click="activeFilter = option.id"
           >
@@ -131,42 +131,55 @@
           :class="{'is-site-disabled': row.extensionDisabled}"
           :data-site-preference="row.domain"
         >
-          <div class="preference-domain">
-            <span class="domain-icon"><UiIcon name="globe" :size="16" /></span>
-            <div class="domain-copy">
-              <div class="domain-title-row">
-                <strong data-i18n-ignore>{{ row.domain }}</strong>
-                <span
-                  class="rule-badge scope-badge"
-                  :class="isWildcardSitePattern(row.domain) ? 'is-info' : ''"
-                  :data-site-scope="isWildcardSitePattern(row.domain) ? 'wildcard' : 'exact'"
-                >
-                  {{ wt(isWildcardSitePattern(row.domain) ? 'prefs.scopeWildcard' : 'prefs.scopeExact') }}
-                </span>
-              </div>
-              <div v-if="settings.on" class="domain-notes">
-                <span
-                  v-if="row.extensionDisabled && (row.alwaysTranslate || row.neverAutoTranslate || row.floatingBallHidden || row.translationOnly || row.informationHighlight !== 'default')"
-                  class="rule-badge is-warning"
-                >
-                  {{ tr('已禁用扩展，其他偏好暂不生效') }}
-                </span>
-                <template v-else-if="!row.extensionDisabled">
-                  <span v-if="row.neverAutoTranslate" class="rule-badge is-warning">
-                    {{ wt('prefs.neverAutoNote') }}
+          <div class="preference-row-header">
+            <div class="preference-domain">
+              <span class="domain-icon"><UiIcon name="globe" :size="16" /></span>
+              <div class="domain-copy">
+                <div class="domain-title-row">
+                  <strong data-i18n-ignore>{{ row.domain }}</strong>
+                  <span
+                    class="rule-badge scope-badge"
+                    :class="isWildcardSitePattern(row.domain) ? 'is-info' : ''"
+                    :data-site-scope="isWildcardSitePattern(row.domain) ? 'wildcard' : 'exact'"
+                  >
+                    {{ wt(isWildcardSitePattern(row.domain) ? 'prefs.scopeWildcard' : 'prefs.scopeExact') }}
                   </span>
-                  <span v-else-if="settings.autoTranslate && !row.alwaysTranslate" class="rule-badge is-info">
-                    {{ tr('自动翻译 · 全局开启') }}
+                </div>
+                <div v-if="settings.on" class="domain-notes">
+                  <span
+                    v-if="row.extensionDisabled && (row.alwaysTranslate || row.neverAutoTranslate || row.floatingBallHidden || row.translationOnly || row.informationHighlight !== 'default')"
+                    class="rule-badge is-warning"
+                  >
+                    {{ tr('已禁用扩展，其他偏好暂不生效') }}
                   </span>
-                  <span v-if="settings.disableFloatingBall && !row.floatingBallHidden" class="rule-badge">
-                    {{ tr('悬浮球') }} · {{ tr('已隐藏 · 全局设置') }}
-                  </span>
-                  <span v-if="settings.informationHighlight?.enabled && row.informationHighlight === 'default'" class="rule-badge is-info">
-                    {{ wt('prefs.highlightGlobalOn') }}
-                  </span>
-                </template>
+                  <template v-else-if="!row.extensionDisabled">
+                    <span v-if="row.neverAutoTranslate" class="rule-badge is-warning">
+                      {{ wt('prefs.neverAutoNote') }}
+                    </span>
+                    <span v-else-if="settings.autoTranslate && !row.alwaysTranslate" class="rule-badge is-info">
+                      {{ tr('自动翻译 · 全局开启') }}
+                    </span>
+                    <span v-if="settings.disableFloatingBall && !row.floatingBallHidden" class="rule-badge">
+                      {{ tr('悬浮球') }} · {{ tr('已隐藏 · 全局设置') }}
+                    </span>
+                    <span v-if="settings.informationHighlight?.enabled && row.informationHighlight === 'default'" class="rule-badge is-info">
+                      {{ wt('prefs.highlightGlobalOn') }}
+                    </span>
+                  </template>
+                </div>
               </div>
             </div>
+            <button
+              type="button"
+              class="rule-danger-ghost preference-remove"
+              :disabled="saving"
+              :aria-label="`${tr('移除网站偏好')} ${row.domain}`"
+              :title="tr('移除')"
+              @click="remove(row)"
+            >
+              <UiIcon name="trash" :size="14" />
+              <span>{{ tr('移除') }}</span>
+            </button>
           </div>
 
           <div class="preference-options">
@@ -187,6 +200,7 @@
                 class="preference-tristate-option"
                 :class="{
                   'is-active': autoTranslateMode(row) === mode.value,
+                  'is-neutral-tone': mode.value === 'default',
                   'is-warning-tone': mode.value === 'never',
                 }"
                 :disabled="saving"
@@ -198,51 +212,53 @@
                 {{ mode.label }}
               </button>
             </div>
-            <label
-              class="preference-chip is-danger-tone"
-              :class="{'is-active': row.extensionDisabled}"
-              :title="wt('prefs.disabledTip')"
-            >
-              <input
-                type="checkbox"
-                :checked="row.extensionDisabled"
-                :disabled="saving"
-                :aria-label="`${tr('禁用扩展')} ${row.domain}`"
-                @change="change(row, 'extensionDisabled', $event)"
-              />
-              <UiIcon name="ban" :size="13" />
-              <span>{{ tr('禁用扩展') }}</span>
-            </label>
-            <label
-              class="preference-chip"
-              :class="{'is-active': row.floatingBallHidden, 'is-dimmed': row.extensionDisabled}"
-              :title="wt('prefs.hiddenTip')"
-            >
-              <input
-                type="checkbox"
-                :checked="row.floatingBallHidden"
-                :disabled="saving"
-                :aria-label="`${tr('隐藏悬浮球')} ${row.domain}`"
-                @change="change(row, 'floatingBallHidden', $event)"
-              />
-              <UiIcon name="eye-off" :size="13" />
-              <span>{{ tr('隐藏悬浮球') }}</span>
-            </label>
-            <label
-              class="preference-chip"
-              :class="{'is-active': row.translationOnly, 'is-dimmed': row.extensionDisabled}"
-              :title="wt('prefs.singleTip')"
-            >
-              <input
-                type="checkbox"
-                :checked="row.translationOnly"
-                :disabled="saving"
-                :aria-label="`${tr('仅显示译文')} ${row.domain}`"
-                @change="change(row, 'translationOnly', $event)"
-              />
-              <UiIcon name="file-text" :size="13" />
-              <span>{{ tr('仅显示译文') }}</span>
-            </label>
+            <div class="preference-chip-cluster">
+              <label
+                class="preference-chip is-danger-tone"
+                :class="{'is-active': row.extensionDisabled}"
+                :title="wt('prefs.disabledTip')"
+              >
+                <input
+                  type="checkbox"
+                  :checked="row.extensionDisabled"
+                  :disabled="saving"
+                  :aria-label="`${tr('禁用扩展')} ${row.domain}`"
+                  @change="change(row, 'extensionDisabled', $event)"
+                />
+                <UiIcon name="ban" :size="13" />
+                <span>{{ tr('禁用扩展') }}</span>
+              </label>
+              <label
+                class="preference-chip"
+                :class="{'is-active': row.floatingBallHidden, 'is-dimmed': row.extensionDisabled}"
+                :title="wt('prefs.hiddenTip')"
+              >
+                <input
+                  type="checkbox"
+                  :checked="row.floatingBallHidden"
+                  :disabled="saving"
+                  :aria-label="`${tr('隐藏悬浮球')} ${row.domain}`"
+                  @change="change(row, 'floatingBallHidden', $event)"
+                />
+                <UiIcon name="eye-off" :size="13" />
+                <span>{{ tr('隐藏悬浮球') }}</span>
+              </label>
+              <label
+                class="preference-chip"
+                :class="{'is-active': row.translationOnly, 'is-dimmed': row.extensionDisabled}"
+                :title="wt('prefs.singleTip')"
+              >
+                <input
+                  type="checkbox"
+                  :checked="row.translationOnly"
+                  :disabled="saving"
+                  :aria-label="`${tr('仅显示译文')} ${row.domain}`"
+                  @change="change(row, 'translationOnly', $event)"
+                />
+                <UiIcon name="file-text" :size="13" />
+                <span>{{ tr('仅显示译文') }}</span>
+              </label>
+            </div>
             <div
               class="preference-tristate"
               :class="{'is-dimmed': row.extensionDisabled}"
@@ -258,7 +274,11 @@
                 :key="mode.value"
                 type="button"
                 class="preference-tristate-option"
-                :class="{'is-active': row.informationHighlight === mode.value}"
+                :class="{
+                  'is-active': row.informationHighlight === mode.value,
+                  'is-neutral-tone': mode.value === 'default',
+                  'is-muted-tone': mode.value === 'disabled',
+                }"
                 :disabled="saving"
                 :aria-pressed="row.informationHighlight === mode.value"
                 :aria-label="`${wt('prefs.highlightLabel')} ${mode.label} ${row.domain}`"
@@ -268,17 +288,6 @@
                 {{ mode.label }}
               </button>
             </div>
-            <button
-              type="button"
-              class="rule-danger-ghost preference-remove"
-              :disabled="saving"
-              :aria-label="`${tr('移除网站偏好')} ${row.domain}`"
-              :title="tr('移除')"
-              @click="remove(row)"
-            >
-              <UiIcon name="trash" :size="14" />
-              <span>{{ tr('移除') }}</span>
-            </button>
           </div>
         </article>
       </div>
@@ -582,11 +591,16 @@ async function undoRemove() {
   margin: 0;
 }
 
+.preference-add .rule-primary {
+  min-height: var(--fr-control-min-height, 38px);
+  padding: 0 16px;
+}
+
 .preference-add-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 16px;
+  gap: 8px 14px;
   margin-top: var(--fr-space-2, 8px);
 }
 
@@ -594,11 +608,23 @@ async function undoRemove() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--surface-soft);
   color: var(--ink);
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
   user-select: none;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+
+.preference-wildcard-toggle.is-checked {
+  border-color: var(--fr-color-brand-border);
+  background: var(--brand-soft);
+  color: var(--brand-strong);
 }
 
 .preference-wildcard-toggle.is-disabled {
@@ -633,11 +659,8 @@ async function undoRemove() {
 }
 
 .preference-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--fr-space-3, 12px);
+  display: grid;
+  gap: 10px;
   margin-top: var(--fr-space-4, 16px);
   padding-top: var(--fr-space-4, 16px);
   border-top: 1px solid var(--line);
@@ -645,8 +668,8 @@ async function undoRemove() {
 
 .preference-search {
   margin: 0;
-  flex: 1 1 220px;
-  max-width: 340px;
+  width: 100%;
+  max-width: 320px;
 }
 
 .search-input-shell {
@@ -690,6 +713,10 @@ async function undoRemove() {
   font-size: var(--fr-text-sm, 12px);
 }
 
+.filter-chip.is-empty:not(.is-active) {
+  opacity: 0.68;
+}
+
 .filter-chip.is-active {
   border-color: var(--fr-color-brand-border);
   background: var(--brand-soft);
@@ -711,11 +738,9 @@ async function undoRemove() {
 }
 
 .preference-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--fr-space-4, 16px);
-  padding: var(--fr-space-3, 12px) var(--fr-space-4, 16px);
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line);
   transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
@@ -732,8 +757,17 @@ async function undoRemove() {
   color: var(--muted);
 }
 
+.preference-row-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
 .preference-domain {
   display: flex;
+  flex: 1 1 auto;
   gap: 10px;
   align-items: center;
   min-width: 0;
@@ -755,6 +789,7 @@ async function undoRemove() {
   display: grid;
   gap: 4px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .domain-title-row {
@@ -766,9 +801,11 @@ async function undoRemove() {
 }
 
 .domain-copy strong {
-  overflow-wrap: anywhere;
-  font-size: var(--fr-text-base, 13px);
+  word-break: normal;
+  overflow-wrap: break-word;
+  font-size: var(--fr-text-md, 14px);
   font-weight: 600;
+  line-height: 1.35;
   color: var(--ink);
 }
 
@@ -787,9 +824,17 @@ async function undoRemove() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-shrink: 0;
+  justify-content: flex-start;
+  gap: 8px 10px;
+  padding-left: 40px;
+  min-width: 0;
+}
+
+.preference-chip-cluster {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .preference-chip {
@@ -896,6 +941,26 @@ async function undoRemove() {
   font-weight: 600;
 }
 
+.preference-tristate-option.is-neutral-tone.is-active {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--fr-shadow-xs, 0 1px 2px rgba(23, 32, 51, 0.06));
+  font-weight: 600;
+}
+
+:global(:root.dark) .preference-tristate-option.is-neutral-tone.is-active {
+  border-color: color-mix(in srgb, var(--ink) 14%, var(--line));
+  background: var(--fr-surface-elevated, var(--surface));
+}
+
+.preference-tristate-option.is-muted-tone.is-active {
+  border-color: var(--fr-color-line-strong, var(--line));
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 600;
+}
+
 .preference-tristate-option.is-warning-tone.is-active {
   border-color: color-mix(in srgb, var(--fr-warning) 36%, var(--line));
   background: var(--fr-warning-soft);
@@ -903,8 +968,9 @@ async function undoRemove() {
 }
 
 .preference-remove {
-  min-height: 32px;
-  padding: 4px 8px;
+  flex: none;
+  min-height: 30px;
+  padding: 4px 10px;
 }
 
 .preference-undo {
@@ -920,23 +986,18 @@ async function undoRemove() {
   margin: 0;
 }
 
-@media (max-width: 1120px) {
-  .preference-row {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .preference-options {
-    justify-content: flex-start;
-  }
-}
-
 @media (max-width: 650px) {
   .preference-add {
     grid-template-columns: minmax(0, 1fr);
   }
   .preference-search {
     max-width: none;
+  }
+  .preference-row-header {
+    align-items: flex-start;
+  }
+  .preference-options {
+    padding-left: 0;
   }
 }
 </style>

@@ -128,14 +128,16 @@ export async function createImageTextSegmentationInputAsync(
         && typeof ImageData !== 'undefined'
     ) {
         let bitmap: ImageBitmap | undefined;
+        let canvas: OffscreenCanvas | undefined;
         try {
-            const imageData = new ImageData(new Uint8ClampedArray(pixels), width, height);
+            const isFullBuffer = pixels.byteOffset === 0 && pixels.buffer instanceof ArrayBuffer && pixels.byteLength === pixels.buffer.byteLength;
+            const imageData = new ImageData(isFullBuffer ? pixels as Uint8ClampedArray<ArrayBuffer> : new Uint8ClampedArray(pixels), width, height);
             bitmap = await createImageBitmap(imageData, {
                 resizeWidth: size.width,
                 resizeHeight: size.height,
                 resizeQuality: 'high',
             });
-            const canvas = new OffscreenCanvas(size.width, size.height);
+            canvas = new OffscreenCanvas(size.width, size.height);
             const ctx = canvas.getContext('2d');
             if (ctx) {
                 ctx.fillStyle = '#ffffff';
@@ -162,6 +164,7 @@ export async function createImageTextSegmentationInputAsync(
         } catch {
             // 浏览器环境不支持 resize 选项或离屏画布回读时，回退至确定性 JS 路径。
         } finally {
+            if (canvas) { canvas.width = 0; canvas.height = 0; }
             bitmap?.close?.();
         }
     }

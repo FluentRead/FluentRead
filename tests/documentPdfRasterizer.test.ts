@@ -617,6 +617,68 @@ describe('PDF searchable raster metadata', () => {
         }
     });
 
+    it('revokes already-decoded figure ObjectURLs when signal aborts before decoding a subsequent figure', async () => {
+        const origCreateObjectURL = URL.createObjectURL;
+        const origRevokeObjectURL = URL.revokeObjectURL;
+        let urlCounter = 0;
+        const createdUrls: string[] = [];
+        const revokedUrls: string[] = [];
+        URL.createObjectURL = vi.fn(() => {
+            const url = `blob:abort-fig-${++urlCounter}`;
+            createdUrls.push(url);
+            return url;
+        });
+        URL.revokeObjectURL = vi.fn((url: string) => { revokedUrls.push(url); });
+        const controller = new AbortController();
+        const OrigImage = globalThis.Image;
+        vi.stubGlobal('Image', class {
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            srcValue = '';
+            set src(value: string) {
+                this.srcValue = value;
+                if (value) {
+                    queueMicrotask(() => {
+                        this.onload?.();
+                        controller.abort();
+                    });
+                }
+            }
+            get src() { return this.srcValue; }
+        });
+        try {
+            const figureRegion = {kind: 'region' as const, id: 'fig-1', pageNumber: 1, role: 'figure', segmentIndexes: [],
+                sourceRect: {x: 20, y: 30, width: 200, height: 150}};
+            const gen = renderPdfReadingPages({
+                ...input(),
+                signal: controller.signal,
+                measureText: (value: string) => value.length * 10,
+                plan: {pageNumber: 1, hasTranslation: true, entries: [figureRegion]},
+                pdfFigureImages: {
+                    '1:fig-1': {
+                        key: '1:fig-1', pageNumber: 1, regionId: 'fig-1',
+                        rect: {x: 20, y: 30, width: 200, height: 150},
+                        bytes: new Uint8Array([137, 80, 78, 71]), format: 'png', width: 200, height: 150,
+                        lines: [],
+                    },
+                    '1:fig-2': {
+                        key: '1:fig-2', pageNumber: 1, regionId: 'fig-2',
+                        rect: {x: 20, y: 200, width: 100, height: 100},
+                        bytes: new Uint8Array([137, 80, 78, 71]), format: 'png', width: 100, height: 100,
+                        lines: [],
+                    },
+                },
+            });
+            await expect(gen[Symbol.asyncIterator]().next()).rejects.toThrow();
+            expect(createdUrls).toEqual(['blob:abort-fig-1']);
+            expect(revokedUrls).toEqual(['blob:abort-fig-1']);
+        } finally {
+            vi.stubGlobal('Image', OrigImage);
+            URL.createObjectURL = origCreateObjectURL;
+            URL.revokeObjectURL = origRevokeObjectURL;
+        }
+    });
+
     it('supports top ascender nudge, vertical textAngle, and aligned minFontSize/minScaleX in rasterizePdfBlockPatch', async () => {
         const verticalPatch = await rasterizePdfBlockPatch({
             text: '纵轴标签🚀',

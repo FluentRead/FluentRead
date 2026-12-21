@@ -973,11 +973,13 @@ export function applyVideoDisplayState(container: HTMLElement): void {
   }
 }
 
+let cachedVideoSubtitleStyleText: string | undefined;
+
 /** 同一份播放器样式可供顶层页面与课程字幕 Shadow Root 使用。 */
 export function createVideoSubtitleStyle(ownerDocument: Document = document): HTMLStyleElement {
   const style = ownerDocument.createElement('style');
   style.id = 'fluent-read-video-subtitle-style';
-  style.textContent = buildVideoSubtitleStyleText({
+  cachedVideoSubtitleStyleText ??= buildVideoSubtitleStyleText({
     aiCaptionContainerId: VIDEO_AI_CAPTION_CONTAINER_ID,
     captionSegmentClass: VIDEO_CAPTION_SEGMENT_SELECTOR.slice(1),
     translationLayerId: VIDEO_TRANSLATION_LAYER_ID,
@@ -1008,6 +1010,7 @@ export function createVideoSubtitleStyle(ownerDocument: Document = document): HT
     fallbackVisibleAttribute: VIDEO_FALLBACK_VISIBLE_ATTRIBUTE,
     translationMenuId: VIDEO_TRANSLATION_MENU_ID,
   });
+  style.textContent = cachedVideoSubtitleStyleText;
   return style;
 }
 

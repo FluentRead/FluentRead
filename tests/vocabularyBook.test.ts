@@ -1052,4 +1052,139 @@ describe('JSON export and import', () => {
     expect(entry?.contexts[0]).not.toHaveProperty('injected');
     await expect(repository.getReviewLogs(entry!.id)).resolves.toEqual([]);
   });
+
+  it('uses index pre-filtering and compares reordered keys, translations, contexts, and optional sources deterministically', async () => {
+    await repository.upsert({
+      sourceLanguage: 'en',
+      term: 'orbit',
+      targetLanguage: 'zh-CN',
+      translation: '轨道',
+      context: {
+        text: 'Earth orbit',
+        sourceUrl: 'https://example.com/orbit',
+        video: { platform: 'youtube', startMs: 100, endMs: 500 },
+        document: { fingerprint: 'fp-1', page: 2, section: '1.1' },
+      },
+    }, NOW);
+    expect(await repository.list({ dueOnly: true, now: NOW - 1 })).toHaveLength(0);
+    expect(await repository.list({ dueOnly: true, now: NOW + 10_000 })).toHaveLength(1);
+    expect(await repository.list({ dueOnly: true, now: NOW + 10_000, status: 'learning' })).toHaveLength(0);
+    expect(await repository.list({ dueOnly: true, now: NOW + 10_000, sourceLanguage: 'ja' })).toHaveLength(0);
+    expect(await repository.list({ status: 'new' })).toHaveLength(1);
+    expect(await repository.list({ sourceLanguage: 'en' })).toHaveLength(1);
+    expect(await repository.list({ status: [] })).toHaveLength(0);
+
+    // Reordered keys produce identical entry -> skipped (no spurious update)
+    const exported = await repository.exportData();
+    const reordered = {
+      ...exported,
+      entries: exported.entries.map((e) => ({
+        schemaVersion: e.schemaVersion,
+        lapseCount: e.lapseCount,
+        reviewCount: e.reviewCount,
+        lastReviewedAt: e.lastReviewedAt,
+        nextReviewAt: e.nextReviewAt,
+        status: e.status,
+        masteryLevel: e.masteryLevel,
+        encounterCount: e.encounterCount,
+        lastSeenAt: e.lastSeenAt,
+        updatedAt: e.updatedAt,
+        createdAt: e.createdAt,
+        contexts: e.contexts,
+        partOfSpeech: e.partOfSpeech,
+        phonetic: e.phonetic,
+        translations: e.translations,
+        normalizedTerm: e.normalizedTerm,
+        term: e.term,
+        sourceLanguage: e.sourceLanguage,
+        identityKey: e.identityKey,
+        id: e.id,
+      })),
+    };
+    expect((await repository.importData(reordered, NOW + 10)).skipped).toBe(1);
+
+    // Same entry updatedAt (NOW+100) with newer child translation (NOW+50 > NOW) -> hits line 134
+    const timedSaved = await repository.upsert({
+      sourceLanguage: 'en',
+      term: 'quasar',
+      targetLanguage: 'zh-CN',
+      translation: '旧译',
+      context: { text: 'Quasar jet', sourceUrl: 'https://example.com/quasar' },
+    }, NOW);
+    // Bump entry.updatedAt to NOW+100 via note update while leaving translation.updatedAt at NOW and context.capturedAt at NOW
+    await repository.updateNote(timedSaved.id, 'note', NOW + 100);
+    const timedExported = await repository.exportData();
+    const timedEntry = timedExported.entries.find((e) => e.id === timedSaved.id)!;
+    const diffTranslationSameEntryTime = {
+      ...timedExported,
+      entries: [{
+        ...timedEntry,
+        updatedAt: NOW,
+        translations: { 'zh-cn': { text: '新译', updatedAt: NOW + 50 } },
+      }],
+    };
+    expect((await repository.importData(diffTranslationSameEntryTime, NOW + 120)).updated).toBe(1);
+
+    // Same entry updatedAt (NOW+100) with extra translation language key -> hits line 129
+    const afterQuasar = (await repository.exportData()).entries.find((e) => e.id === timedSaved.id)!;
+    const extraLangSameEntryTime = {
+      ...timedExported,
+      entries: [{
+        ...afterQuasar,
+        updatedAt: NOW,
+        translations: { ...afterQuasar.translations, ja: { text: 'クエーサー', updatedAt: NOW + 60 } },
+      }],
+    };
+    expect((await repository.importData(extraLangSameEntryTime, NOW + 125)).updated).toBe(1);
+
+    // Fill 8 plain contexts (MAX_CONTEXTS) so newer incoming context with optional video keeps length 8 and hits line 122
+    const videoSaved = await repository.upsert({
+      sourceLanguage: 'en',
+      term: 'nebula',
+      targetLanguage: 'zh-CN',
+      translation: '星云',
+      context: { text: 'Deep space nebula 0', sourceUrl: 'https://example.com/nebula' },
+    }, NOW);
+    for (let i = 1; i < 8; i += 1) {
+      await repository.upsert({
+        sourceLanguage: 'en',
+        term: 'nebula',
+        targetLanguage: 'zh-CN',
+        translation: '星云',
+        context: { text: `Deep space nebula ${i}`, sourceUrl: 'https://example.com/nebula' },
+      }, NOW + i);
+    }
+    await repository.updateNote(videoSaved.id, 'note', NOW + 100);
+    const videoExported = await repository.exportData();
+    const videoEntry = videoExported.entries.find((e) => e.id === videoSaved.id)!;
+    expect(videoEntry.contexts).toHaveLength(8);
+    const withVideoSameEntryTime = {
+      ...videoExported,
+      entries: [{
+        ...videoEntry,
+        updatedAt: NOW,
+        contexts: [{
+          text: 'Deep space nebula video',
+          sourceUrl: 'https://example.com/nebula',
+          capturedAt: NOW + 1,
+          video: { platform: 'youtube' as const, startMs: 10, endMs: 20 },
+        }],
+      }],
+    };
+    expect((await repository.importData(withVideoSameEntryTime, NOW + 130)).updated).toBe(1);
+
+    // Same entry updatedAt (NOW+100) with extra context increasing length -> hits line 136
+    const extraCtxSameEntryTime = {
+      ...timedExported,
+      entries: [{
+        ...afterQuasar,
+        updatedAt: NOW,
+        contexts: [
+          ...afterQuasar.contexts,
+          { text: 'Second quasar context', sourceUrl: 'https://example.com/quasar', capturedAt: NOW + 10 },
+        ],
+      }],
+    };
+    expect((await repository.importData(extraCtxSameEntryTime, NOW + 140)).updated).toBe(1);
+  });
 });

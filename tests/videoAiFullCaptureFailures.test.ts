@@ -1735,4 +1735,46 @@ describe('完整 AI 字幕的有界窗口生产', () => {
     expect(copies.mock.results.every(result => result.value.pcm.length === 0)).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('无新增稳定字幕的静音或仅 partial 窗口跳过 onCuesProgress 重建', async () => {
+    vi.useFakeTimers();
+    installCustomAudioWindow();
+    const onPreview = vi.fn();
+    const onComplete = vi.fn(async () => undefined);
+    const controller = makeInjectedController({
+      audio: speechAudio(30_000),
+      onComplete,
+      onCuesProgress: onPreview,
+      onError: vi.fn(),
+      transcribe: async chunk => chunk.sequence === 1
+        ? {text: 'First spoken window.', segments: [{startMs: 0, endMs: 900, text: 'First spoken window.'}]}
+        : {text: '', segments: []},
+    });
+    // Exercise partial cue branch (does not mark stable cues dirty)
+    (controller as unknown as {absorbCues: (cues: Array<Record<string, unknown>>) => void}).absorbCues([
+      {cueId: 'partial-only', text: 'partial', startMs: 0, endMs: 100, partial: true},
+    ]);
+    expect(controller.start()).toBe(true);
+    await tick(30);
+    await settleYieldedWindows(controller);
+    expect(controller.getPhase()).toBe('ready');
+    expect(onPreview).toHaveBeenCalledTimes(1);
+
+    // Exercise dirty flag set by whitespace-only cue yielding empty stableCues
+    const emptyPreview = vi.fn();
+    const emptyController = makeInjectedController({
+      audio: speechAudio(20_000),
+      onComplete: vi.fn(async () => undefined),
+      onCuesProgress: emptyPreview,
+      onError: vi.fn(),
+      transcribe: async () => ({text: '', segments: []}),
+    });
+    expect(emptyController.start()).toBe(true);
+    (emptyController as unknown as {absorbCues: (cues: Array<Record<string, unknown>>) => void}).absorbCues([
+      {cueId: 'ws-only', text: '   ', startMs: 0, endMs: 500, partial: false},
+    ]);
+    await tick(30);
+    await settleYieldedWindows(emptyController);
+    expect(emptyPreview).not.toHaveBeenCalled();
+  });
 });

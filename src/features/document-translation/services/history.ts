@@ -648,6 +648,46 @@ export function createDocumentHistory(
         generationRequest.onsuccess = complete;
     };
     const loadChecked: DocumentHistory['loadChecked'] = id => guarded<Awaited<ReturnType<DocumentHistory['loadChecked']>>>({status: 'unavailable'}, async signal => {
+        const database = await open(signal);
+        signal.throwIfAborted();
+        const snapshot = await new Promise<{record: StoredDocumentHistoryRecord | null; payload: StoredDocumentHistoryPayload | null; generation: string}>((resolve, reject) => {
+            const transaction = database.transaction([STORE, META, PAYLOADS], 'readonly');
+            const recordRequest = transaction.objectStore(STORE).get(id);
+            const generationRequest = transaction.objectStore(META).get(GENERATION);
+            const payloadRequest = transaction.objectStore(PAYLOADS).get(id);
+            const fail = (error: unknown) => {
+                signal.removeEventListener('abort', abort);
+                reject(error);
+            };
+            const abort = () => {
+                try {transaction.abort();} catch { /* 已完成事务无需撤销。 */ }
+            };
+            recordRequest.onerror = () => fail(recordRequest.error);
+            generationRequest.onerror = () => fail(generationRequest.error);
+            payloadRequest.onerror = () => fail(payloadRequest.error);
+            signal.addEventListener('abort', abort, {once: true});
+            transaction.oncomplete = () => {
+                signal.removeEventListener('abort', abort);
+                const generation = generationRequest.result?.value;
+                if (typeof generation !== 'string' || !generation.startsWith('g:')) {
+                    reject(new Error('Invalid history generation'));
+                    return;
+                }
+                resolve({
+                    record: (recordRequest.result as StoredDocumentHistoryRecord | undefined) ?? null,
+                    payload: (payloadRequest.result as StoredDocumentHistoryPayload | undefined) ?? null,
+                    generation,
+                });
+            };
+            transaction.onabort = () => fail(transaction.error);
+        });
+        if (!snapshot.record || documentHistoryVersion(snapshot.record as DocumentHistoryRecord) !== 'legacy') {
+            return {
+                status: 'ok',
+                record: snapshot.record ? hydrateDocumentHistoryRecord(snapshot.record, snapshot.payload) : null,
+                version: snapshot.record ? snapshot.record.storageVersion! : snapshot.generation,
+            };
+        }
         let result: Awaited<ReturnType<DocumentHistory['loadChecked']>> = {status: 'unavailable'};
         await write(signal, (target, meta, payloads) => {
             const payloadRequest = payloads.get(id);

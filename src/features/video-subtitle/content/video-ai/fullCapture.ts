@@ -172,7 +172,7 @@ function splitAudioIntoBlocks(audio: Float32Array): Float32Array[] {
   if (audio.length <= FAST_AUDIO_BLOCK_SAMPLES) return [audio];
   const blocks: Float32Array[] = [];
   for (let offset = 0; offset < audio.length; offset += FAST_AUDIO_BLOCK_SAMPLES) {
-    blocks.push(audio.slice(offset, Math.min(audio.length, offset + FAST_AUDIO_BLOCK_SAMPLES)));
+    blocks.push(audio.subarray(offset, Math.min(audio.length, offset + FAST_AUDIO_BLOCK_SAMPLES)));
   }
   return blocks;
 }
@@ -271,6 +271,7 @@ export class VideoAiFullCaptureController {
   private fullTranscriptionChain: Promise<void> | null = null;
   private readonly fullTranscriptionStabilizer = new VideoAiTranscriptStabilizer({mode: 'complete'});
   private readonly fullCuesById = new Map<string, VideoAiStabilizedCue>();
+  private fullStableCuesDirty = false;
   private fullTranscriptionError: Error | null = null;
   private fullCaptureFinished = false;
   private fullNextWindowStartMs = 0;
@@ -948,6 +949,7 @@ export class VideoAiFullCaptureController {
     for (const cue of incoming) {
       const normalized = { ...cue, availableAtMs: 0, translationAvailableAtMs: 0 } as VideoAiStabilizedCue;
       this.fullCuesById.set(normalized.cueId!, normalized);
+      if (!normalized.partial) this.fullStableCuesDirty = true;
     }
   }
 
@@ -1162,7 +1164,8 @@ export class VideoAiFullCaptureController {
         segments,
       });
       this.absorbCues(cues);
-      if (this.options.onCuesProgress) {
+      if (this.options.onCuesProgress && this.fullStableCuesDirty) {
+        this.fullStableCuesDirty = false;
         const stableCues = normalizeVideoAiSubtitleTimeline(consolidateVideoAiFullCues((mergeVideoAiSubtitleCues([
           ...this.fullCuesById.values(),
           ]) as VideoAiStabilizedCue[]).filter(cue => !cue.partial).map(cue => ({...cue})))) as VideoAiStabilizedCue[];
@@ -1191,6 +1194,7 @@ export class VideoAiFullCaptureController {
     this.fullTranscriptionChain = null;
     this.fullTranscriptionStabilizer.reset();
     this.fullCuesById.clear();
+    this.fullStableCuesDirty = false;
     this.fullTranscriptionError = null;
     this.fullCaptureFinished = false;
     this.fullNextWindowStartMs = 0;

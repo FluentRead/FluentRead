@@ -3,7 +3,7 @@
  * 可选分割的真实纯像素端口回归：固定 RGB/白底、低通与补齐、先量化再投影、H8/两像素支持、共享资源预算和释放。
  * 字面颜色与离散边界是独立控制，不加载模型或把人工支持当作产品擦除许可。
  */
-import {describe,expect,it} from 'vitest';
+import {describe,expect,it,vi} from 'vitest';
 import {createImageTextSegmentationInput as input,createImageTextSegmentationSupport as support} from '@/src/features/image-translation/services/imageTextSegmentation';
 const SIDE=1024,PLANE=SIDE*SIDE;
 const box={x0:20,y0:20,x1:24,y1:24},observation={left:12,top:12,width:20,height:20};
@@ -84,5 +84,35 @@ describe('ImageTextSegmentation：固定像素协议',()=>{
         const evidence=support(new Uint8Array(PLANE),1,1),source={x0:0,y0:0,x1:1,y1:1},obs={left:0,top:0,width:1,height:1};
         for(let i=0;i<15;i++)expect(evidence.forBox(source,obs)).toBeTypeOf('function');
         expect(evidence.forBox(source,obs)).toBeUndefined();
+    });
+    it('异步缩放对切片视图执行拷贝并总在 finally 中归零 OffscreenCanvas 尺寸', async () => {
+        const {createImageTextSegmentationInputAsync} = await import('@/src/features/image-translation/services/imageTextSegmentation');
+        const createdCanvases: Array<{width: number; height: number}> = [];
+        const close = vi.fn();
+        vi.stubGlobal('ImageData', class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => ({close})));
+        vi.stubGlobal('OffscreenCanvas', class {
+            constructor(public width: number, public height: number) { createdCanvases.push(this); }
+            getContext() {
+                return {
+                    fillStyle: '',
+                    fillRect: vi.fn(),
+                    drawImage: vi.fn(),
+                    getImageData: (_x: number, _y: number, w: number, h: number) => ({data: new Uint8ClampedArray(w * h * 4).fill(255)}),
+                };
+            }
+        });
+        try {
+            const backing = new ArrayBuffer(100);
+            const sliced = new Uint8ClampedArray(backing, 8, 4 * 4 * 4).fill(255);
+            const output = await createImageTextSegmentationInputAsync(sliced, 4, 4);
+            expect(output[0]).toBeCloseTo(1, 5);
+            expect(close).toHaveBeenCalledOnce();
+            expect(createdCanvases).toHaveLength(1);
+            expect(createdCanvases[0]!.width).toBe(0);
+            expect(createdCanvases[0]!.height).toBe(0);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });

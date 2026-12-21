@@ -230,16 +230,31 @@ async function writeVerifiedReceipt(cache: Cache, file: TranslationArtifact, sig
     abortIfNeeded(signal);
 }
 
+function formatHex(bytes: Uint8Array): string {
+    return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
+}
+
 async function verifyArtifact(file: TranslationArtifact, signal: AbortSignal): Promise<void> {
     const cache = await openLocalModelCache();
-    const digest = sha256.create();
-    for (let index = 0; index < Math.ceil(file.size / MODEL_CHUNK_SIZE); index++) {
+    let hash: string;
+    if (file.size <= MODEL_CHUNK_SIZE && typeof crypto !== 'undefined' && typeof crypto.subtle?.digest === 'function') {
         abortIfNeeded(signal);
-        const part = await cache.match(chunkKey(file, index));
+        const part = await cache.match(chunkKey(file, 0));
         if (!part) throw new Error('LOCAL_TRANSLATION_INTEGRITY');
-        digest.update(new Uint8Array(await part.arrayBuffer()));
+        const bytes = await part.arrayBuffer();
+        abortIfNeeded(signal);
+        hash = formatHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+    } else {
+        const digest = sha256.create();
+        for (let index = 0; index < Math.ceil(file.size / MODEL_CHUNK_SIZE); index++) {
+            abortIfNeeded(signal);
+            const part = await cache.match(chunkKey(file, index));
+            if (!part) throw new Error('LOCAL_TRANSLATION_INTEGRITY');
+            digest.update(new Uint8Array(await part.arrayBuffer()));
+        }
+        hash = formatSha256(digest);
     }
-    if (formatSha256(digest) !== file.sha256) {
+    if (hash !== file.sha256) {
         await removeTranslationArtifact(file);
         throw new Error('LOCAL_TRANSLATION_INTEGRITY');
     }

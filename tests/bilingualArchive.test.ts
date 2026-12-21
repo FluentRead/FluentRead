@@ -578,4 +578,38 @@ describe('document bilingual archive export/restore & 8-language i18n', () => {
             }
         }
     });
+
+    it('stripActiveArchiveHtml single-pass scanner handles unclosed declarations/tags, false closes, quotes, META CSP, and literal <', () => {
+        expect(stripActiveArchiveHtml('<?xml version="1.0"')).toBe('');
+        expect(stripActiveArchiveHtml('<!doctype html')).toBe('');
+        expect(stripActiveArchiveHtml('ok<script>alert(1)</scriptx>still</script>done')).toBe('okdone');
+        expect(stripActiveArchiveHtml('ok<script>unclosed')).toBe('ok');
+        expect(stripActiveArchiveHtml('ok<script')).toBe('ok');
+        expect(stripActiveArchiveHtml('ok<base href="https://evil.test"')).toBe('ok');
+        expect(stripActiveArchiveHtml('ok<p unclosed')).toBe('ok<p unclosed');
+        expect(stripActiveArchiveHtml('<META HTTP-EQUIV="Content-Security-Policy" content="default-src *"><p disabled data-x="a>b" data-y=\'open>txt')).not.toMatch(/meta/iu);
+        expect(stripActiveArchiveHtml('<div class="safe" checked data-v=plain href="vbscript:evil"/><p>a < 5</p>'))
+            .toBe('<div class="safe" checked data-v=plain href="#"/><p>a < 5</p>');
+        expect(stripActiveArchiveHtml('<p onclick=bad() data-a="ok">text</p>')).toBe('<p data-a="ok">text</p>');
+        expect(stripActiveArchiveHtml('<p data-k=val>x</p>')).toBe('<p data-k=val>x</p>');
+        expect(stripActiveArchiveHtml('<p data-q="unterminated')).toBe('<p data-q="unterminated');
+        expect(stripActiveArchiveHtml('<p>1 <2 and </p>')).toBe('<p>1 <2 and </p>');
+        expect(stripActiveArchiveHtml('<span data-u=\'unclosed')).toBe('<span data-u=\'unclosed');
+        expect(stripActiveArchiveHtml('<img src="data:text/html,<script>" alt="ok">')).toBe('<img src="#" alt="ok">');
+        expect(stripActiveArchiveHtml('<p data-z = "a" onfocus = "x" >ok</p>')).toBe('<p data-z= "a">ok</p>');
+        expect(stripActiveArchiveHtml('<p data-a = "unclosed"')).toBe('<p data-a = "unclosed"');
+        expect(stripActiveArchiveHtml('<p data-q="abc"  >ok</p>')).toBe('<p data-q="abc">ok</p>');
+        expect(stripActiveArchiveHtml('a<script>1</script  >b<script>2</scriptx')).toBe('ab');
+        expect(stripActiveArchiveHtml('a<script>1</script')).toBe('a');
+        expect(stripActiveArchiveHtml('abc<')).toBe('abc<');
+        expect(stripActiveArchiveHtml('<?foo?><!comment><p>hi</p>')).toBe('<?foo?><!comment><p>hi</p>');
+        // Slash-separated attribute XSS vectors and void <embed>
+        expect(stripActiveArchiveHtml('<img/onerror=alert(1)>')).toBe('<img>');
+        expect(stripActiveArchiveHtml('<svg/onload=alert(1)>')).toBe('<svg>');
+        expect(stripActiveArchiveHtml('<a/href=javascript:alert(1)>link</a>')).toBe('<a href="#">link</a>');
+        expect(stripActiveArchiveHtml('<img/src="https://ok.test/a.png"/onerror="alert(1)"/>')).toBe('<img src="https://ok.test/a.png"/>');
+        expect(stripActiveArchiveHtml('<img/>')).toBe('<img/>');
+        expect(stripActiveArchiveHtml('<div //>ok</div>')).toBe('<div/>ok</div>');
+        expect(stripActiveArchiveHtml('<embed src="evil.swf"><p>kept</p>')).toBe('<p>kept</p>');
+    });
 });

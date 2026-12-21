@@ -268,23 +268,20 @@ export async function decryptConfigValue(
     // 每次 AES-GCM 写入都生成随机 IV（v2 还包含随机盐）；完整密文元组唯一确定明文，
     // 非敏感公开配置并发读取时跳过重复解密并返回新解析副本；凭据、会话记录与自定义 E2EE 口令及显式 cacheable=false 跳过明文缓存。
     const cacheable = options.cacheable !== false && !isSensitiveAdditionalData(additionalData);
-    const saltSegment = value.version === CONFIG_ENCRYPTION_VERSION ? value.salt : '';
-    const cacheKey = sha256Hex(JSON.stringify([
-        value.version,
-        keyMaterial,
-        additionalData,
-        saltSegment,
-        value.iv,
-        value.ciphertext,
-    ]));
-    const plaintextBucket = cacheable ? getCacheBucket(decryptedJsonCache, runtime.crypto) : null;
-    if (plaintextBucket) {
-        const cached = plaintextBucket.get(cacheKey);
+    let cache: {bucket: Map<string, CachedPlaintextEntry>; key: string} | null = null;
+    if (cacheable) {
+        const bucket = getCacheBucket(decryptedJsonCache, runtime.crypto);
+        const saltSegment = value.version === CONFIG_ENCRYPTION_VERSION ? value.salt : '';
+        const key = sha256Hex(
+            `${value.version}\0${keyMaterial.length}\0${keyMaterial}\0${additionalData.length}\0${additionalData}\0${saltSegment.length}\0${saltSegment}\0${value.iv}\0${value.ciphertext.length}\0${value.ciphertext}`,
+        );
+        const cached = bucket.get(key);
         if (cached !== undefined) {
-            plaintextBucket.delete(cacheKey);
-            plaintextBucket.set(cacheKey, cached);
+            bucket.delete(key);
+            bucket.set(key, cached);
             return JSON.parse(cached.json);
         }
+        cache = {bucket, key};
     }
     let plaintext: ArrayBuffer;
     if (value.version === CONFIG_ENCRYPTION_LEGACY_VERSION) {
@@ -327,11 +324,11 @@ export async function decryptConfigValue(
     const decoded = runtime.decoder.decode(plaintext);
     try {
         const parsed = JSON.parse(decoded);
-        if (plaintextBucket) {
-            if (plaintextBucket.size >= DECRYPTED_JSON_CACHE_LIMIT) {
-                plaintextBucket.delete(plaintextBucket.keys().next().value!);
+        if (cache) {
+            if (cache.bucket.size >= DECRYPTED_JSON_CACHE_LIMIT) {
+                cache.bucket.delete(cache.bucket.keys().next().value!);
             }
-            plaintextBucket.set(cacheKey, {additionalData, json: decoded});
+            cache.bucket.set(cache.key, {additionalData, json: decoded});
         }
         return parsed;
     } catch {

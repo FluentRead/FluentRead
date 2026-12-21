@@ -353,4 +353,25 @@ describe('可选离线 CTD 模型',()=>{
         newGate.resolve(response(MANGA_INPAINT_ASSET.bytes));
         await newTask;
     });
+
+    it('已带校验收据头且尺寸匹配的缓存热读跳过 SHA-256 复算，尺寸不符或无头仍强制校验', async () => {
+        const cachedEntries = new Map<string, Response>();
+        cache.put.mockImplementation(async (url: string, res: Response) => { cachedEntries.set(url, res); });
+        cache.match.mockImplementation(async (url: string) => cachedEntries.get(url));
+        // Cold download hashes once and writes X-FluentRead-Verified-Sha256 receipt header
+        await loadMangaInpaintAsset();
+        expect(crypto.subtle.digest).toHaveBeenCalledTimes(1);
+        vi.mocked(crypto.subtle.digest).mockClear();
+        // Warm read with matching receipt header + byteLength skips SHA-256 completely
+        const warm = await loadMangaInpaintAsset();
+        expect(warm.byteLength).toBe(MANGA_INPAINT_ASSET.bytes);
+        expect(crypto.subtle.digest).not.toHaveBeenCalled();
+        // Mismatched byteLength with matching receipt header must still enter full verification and re-download
+        const badUrl = [...cachedEntries.keys()][0]!;
+        cachedEntries.set(badUrl, new Response(buffer(MANGA_INPAINT_ASSET.bytes - 1), {
+            headers: {'X-FluentRead-Verified-Sha256': MANGA_INPAINT_ASSET.sha256},
+        }));
+        await loadMangaInpaintAsset();
+        expect(crypto.subtle.digest).toHaveBeenCalled();
+    });
 });

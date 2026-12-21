@@ -810,4 +810,9 @@ describe('personal correction client and scoped runtime', () => {
         expect(lookupPersonalCorrection(deepFrozenState, query(`${baseTokens} two`)).exact?.id).toBe(uuid(3));
         expect(lookupPersonalCorrection(deepFrozenState, query(`${baseTokens} two`)).exact?.id).toBe(uuid(3));
     });
+
+    it('rejects PersonalCorrectionRepository.readCached outside background writeOwner', async () => {
+        const repo = new PersonalCorrectionRepository({...mocked.storage, writeOwner: false} as ConfigStoragePort);
+        await expect(repo.readCached()).rejects.toThrow('后台读取');
+    });
 });

@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
     buildSlotAad,
     buildSlotKdfInfo,
@@ -808,5 +808,65 @@ describe('vaultKeyStore retention modes (device / session / none)', () => {
         await createVaultKeyStore({indexedDB: failingCommitIdb('onerror', new Error('tx err'))}).store({mode: 'device', binding, vmkKey});
         await createVaultKeyStore({indexedDB: failingCommitIdb('onabort', null)}).store({mode: 'device', binding, vmkKey});
         await createVaultKeyStore({indexedDB: failingCommitIdb('onabort', new Error('tx abort'))}).store({mode: 'device', binding, vmkKey});
+
+        // Batch 4: subarray copy in vaultCrypto.toOwnedBufferView + canonical base64 rejection
+        const {sha256Hex, decodeBase64} = await import('@/src/platform/fluentread-cloud/vaultCrypto');
+        const fullBuf = new Uint8Array([9, 1, 2, 3, 4, 9]);
+        expect(await sha256Hex(fullBuf.subarray(1, 5))).toBe(await sha256Hex(new Uint8Array([1, 2, 3, 4])));
+        expect(() => decodeBase64('YWJ=')).toThrow();
+        expect(() => decodeBase64('YR==')).toThrow();
+        expect(() => decodeBase64('a')).toThrow();
+        expect(() => decodeBase64('YQ==', 2)).toThrow();
+
+        // Batch 4: vaultKeyStore caches IDB connection and evicts cleanly on onclose / onversionchange / stale close
+        const openCalls = {count: 0};
+        let lastDb: {close: () => void; onclose?: (() => void) | null; onversionchange?: (() => void) | null} | null = null;
+        const cachedIdb = {
+            open() {
+                openCalls.count += 1;
+                const req: Record<string, unknown> = {onsuccess: null, onerror: null, onupgradeneeded: null};
+                queueMicrotask(() => {
+                    const db = {
+                        close: vi.fn(),
+                        onclose: null as (() => void) | null,
+                        onversionchange: null as (() => void) | null,
+                        objectStoreNames: {contains: () => true},
+                        transaction() {
+                            const tx: Record<string, unknown> = {
+                                oncomplete: null, onerror: null, onabort: null,
+                                objectStore: () => ({
+                                    get: () => {
+                                        const r: Record<string, unknown> = {result: undefined, onsuccess: null, onerror: null};
+                                        queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.());
+                                        return r;
+                                    },
+                                }),
+                            };
+                            return tx;
+                        },
+                    };
+                    lastDb = db;
+                    req.result = db;
+                    (req.onsuccess as (() => void) | undefined)?.();
+                });
+                return req;
+            },
+        } as unknown as IDBFactory;
+        const cachedStore = createVaultKeyStore({indexedDB: cachedIdb});
+        await cachedStore.load();
+        await cachedStore.load();
+        expect(openCalls.count).toBe(1);
+        const firstDb = lastDb!;
+        firstDb.onversionchange?.();
+        expect(firstDb.close).toHaveBeenCalledOnce();
+        await cachedStore.load();
+        expect(openCalls.count).toBe(2);
+        // Firing stale onclose from firstDb must not evict the new connection
+        firstDb.onclose?.();
+        await cachedStore.load();
+        expect(openCalls.count).toBe(2);
+        lastDb!.onclose?.();
+        await cachedStore.load();
+        expect(openCalls.count).toBe(3);
     });
 });

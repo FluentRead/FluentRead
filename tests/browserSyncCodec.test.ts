@@ -275,4 +275,37 @@ describe('浏览器原生同步编解码器 (browserSyncCodec)', () => {
             process.off('unhandledRejection', onUnhandled);
         }
     });
+
+    it('covers zero-alloc utf8ByteLength code points, subarray buffer views, and precomputedSha256', async () => {
+        const {utf8ByteLength} = await import('@/src/core/config/browserSyncCodec');
+        const samples = ['ascii', 'café', '中文', '😀', '\ud800', '\udc00', '\ud800x'];
+        const encoder = new TextEncoder();
+        for (const sample of samples) {
+            expect(utf8ByteLength(sample)).toBe(encoder.encode(sample).byteLength);
+        }
+
+        // Subarray slice triggers owned-buffer copy path in toOwnedBufferView
+        const backed = new Uint8Array([0, 1, 2, 3, 4, 5]);
+        const sub = backed.subarray(1, 5);
+        const fullDigest = await sha256Hex(new Uint8Array([1, 2, 3, 4]));
+        expect(await sha256Hex(sub)).toBe(fullDigest);
+
+        // Valid precomputedSha256 skips re-hashing while invalid format falls back cleanly
+        const content = 'precomputed-payload';
+        const expectedSha = await sha256Hex(encoder.encode(content));
+        const fast = await encodeBrowserSyncPayload(content, {
+            revision: 'r-pre',
+            modifiedTime: '2026-12-04T12:00:00.000Z',
+            compressionStream: null,
+            precomputedSha256: expectedSha,
+        });
+        expect(fast.manifest.sha256).toBe(expectedSha);
+        const fallback = await encodeBrowserSyncPayload(content, {
+            revision: 'r-bad-pre',
+            modifiedTime: '2026-12-04T12:00:00.000Z',
+            compressionStream: null,
+            precomputedSha256: 'not-a-sha',
+        });
+        expect(fallback.manifest.sha256).toBe(expectedSha);
+    });
 });

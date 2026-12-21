@@ -570,13 +570,17 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
     it('keeps obsolete history migration in memory on get/set-only ports until an explicit history action', async () => {
         const raw = configstoreAuditHistory();
         Object.assign(raw.entries[0].config, {count: 9});
-        const {store, port, records} = await configstoreAuditLoad({owner: true, records: {'local:configHistory': raw}});
+        const {store, port, records} = await configstoreAuditLoad({
+            owner: true,
+            records: {'local:configHistory': raw},
+            configurePort: p => {delete (p as Partial<ConfigStoragePort>).setItems;},
+        });
         await store.configHistoryReady;
         expect(store.getConfigHistorySnapshot().entries[0].config).not.toHaveProperty('count');
         expect(port.setItem).not.toHaveBeenCalled();
         expect(records.get('local:configHistory')).toEqual(raw);
         await store.applyConfigHistoryAction('undo');
-        expect(port.setItem).toHaveBeenCalledOnce();
+        expect(vi.mocked(port.setItem).mock.calls.filter(([key]) => key === 'local:configHistory')).toHaveLength(1);
         expect((records.get('local:configHistory') as ConfigHistoryState).entries[0].config).not.toHaveProperty('count');
     });
 
@@ -645,17 +649,38 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
         }});records.set('local:configHistory',raw);await store.configHistoryReady;expect(reads).toBe(3);expect(store.getConfigHistorySnapshot()).toEqual(newer);expect(port.setItemIfUnchanged).toHaveBeenCalledOnce();
     });
 
+    const readNormalizedHistory = (records: Map<string, unknown>): ConfigHistoryState => {
+        const index = records.get('local:configHistory:index') as {schemaVersion: number; entries: Array<{version: number; savedAt: string}>; cursor: number; nextVersion: number} | undefined;
+        if (!index) return records.get('local:configHistory') as ConfigHistoryState;
+        return {
+            schemaVersion: 1,
+            cursor: index.cursor,
+            nextVersion: index.nextVersion,
+            entries: index.entries.map(meta => ({
+                version: meta.version,
+                savedAt: meta.savedAt,
+                config: records.get(`local:configHistory:v:${meta.version}`) as ConfigHistoryState['entries'][number]['config'],
+            })),
+        };
+    };
+
     it('ignores invalid, duplicate and stale external history while a real cursor write is pending', async () => {
         const history = configstoreAuditHistory();
         const gate = configstoreAuditDeferred<void>(), started = configstoreAuditDeferred<void>();
         configstoreAuditCleanups.push(() => gate.resolve());
-        const {store, port, records, emit} = await configstoreAuditLoad({owner: true, initial: {to: 'fr'}, records: {'local:configHistory': history}});
+        const {store, port, emit} = await configstoreAuditLoad({owner: true, initial: {to: 'fr'}, records: {'local:configHistory': history}});
         await store.configHistoryReady;
         const listener = vi.fn(); configstoreAuditCleanups.push(store.subscribeConfigHistory(listener));
         emit('local:configHistory', null); emit('local:configHistory', history);
         expect(listener).toHaveBeenCalledTimes(1);
-        vi.mocked(port.setItem).mockImplementationOnce(async (key, value) => {
-            started.resolve(); await gate.promise; records.set(key, structuredClone(value));
+        const origSetItems = vi.mocked(port.setItems!).getMockImplementation()!;
+        let intercepted = false;
+        vi.mocked(port.setItems!).mockImplementation(async (entries, removals) => {
+            if (!intercepted && entries.has('local:configHistory:index')) {
+                intercepted = true;
+                started.resolve(); await gate.promise;
+            }
+            await origSetItems(entries, removals);
         });
         const undo = store.applyConfigHistoryAction('undo'); await started.promise;
         emit('local:configHistory', {...history, cursor: 0});
@@ -670,7 +695,15 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
         configstoreAuditCleanups.push(() => gate.resolve());
         const {store, port} = await configstoreAuditLoad({owner: true, initial: {to: 'fr'}, records: {'local:configHistory': configstoreAuditHistory()}});
         await store.configHistoryReady;
-        vi.mocked(port.setItem).mockImplementationOnce(async () => {started.resolve(); await gate.promise; throw new Error('history disk failed');});
+        const origSetItems = vi.mocked(port.setItems!).getMockImplementation()!;
+        let intercepted = false;
+        vi.mocked(port.setItems!).mockImplementation(async (entries, removals) => {
+            if (!intercepted && entries.has('local:configHistory:index')) {
+                intercepted = true;
+                started.resolve(); await gate.promise; throw new Error('history disk failed');
+            }
+            await origSetItems(entries, removals);
+        });
         const first = store.applyConfigHistoryAction('undo').catch(error => error);
         await started.promise;
         let finished = false;
@@ -688,20 +721,33 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
         configstoreAuditCleanups.push(() => gate.resolve());
         const {store, port, records} = await configstoreAuditLoad({owner: true, initial: {to: 'fr'}, records: {'local:configHistory': configstoreAuditHistory()}});
         await store.configHistoryReady;
-        const original = vi.mocked(port.setItem).getMockImplementation()!;
-        vi.mocked(port.setItem).mockImplementationOnce(async (key, value) => {started.resolve(); await gate.promise; await original(key, value);});
+        const original = vi.mocked(port.setItems!).getMockImplementation()!;
+        let intercepted = false;
+        vi.mocked(port.setItems!).mockImplementation(async (entries, removals) => {
+            if (!intercepted && entries.has('local:configHistory:index')) {
+                intercepted = true;
+                started.resolve(); await gate.promise;
+            }
+            await original(entries, removals);
+        });
         const old = store.applyConfigHistoryAction('undo'); await started.promise;
         const next = store.applyConfigHistoryAction('restore', 10);
         await new Promise(resolve => setImmediate(resolve));
         gate.resolve(); await Promise.all([old, next]);
         const final = store.getConfigHistorySnapshot();
         expect(final.entries[final.cursor].config.to).toBe('en');
-        expect((records.get('local:configHistory') as ConfigHistoryState).entries.at(-1)?.config.to).toBe('en');
+        expect(readNormalizedHistory(records).entries.at(-1)?.config.to).toBe('en');
+        expect(records.has('local:configHistory')).toBe(false);
     });
     it('a failed old cursor write cannot clear a newer queued history write',async()=>{
         const {store,port}=await configstoreAuditLoad({owner:true,initial:{to:'fr'},records:{'local:configHistory':configstoreAuditHistory()}});await store.configHistoryReady;
         const gate=configstoreAuditDeferred<void>(),started=configstoreAuditDeferred<void>();configstoreAuditCleanups.push(()=>gate.resolve());
-        vi.mocked(port.setItem).mockImplementationOnce(async()=>{started.resolve();await gate.promise;throw Error('old history write failed');});
+        const origSetItems=vi.mocked(port.setItems!).getMockImplementation()!;
+        let intercepted=false;
+        vi.mocked(port.setItems!).mockImplementation(async(entries,removals)=>{
+            if(!intercepted&&entries.has('local:configHistory:index')){intercepted=true;started.resolve();await gate.promise;throw Error('old history write failed');}
+            await origSetItems(entries,removals);
+        });
         const first=store.applyConfigHistoryAction('undo').catch(error=>error);await started.promise;const next=store.applyConfigHistoryAction('restore',10);await new Promise(resolve=>setImmediate(resolve));gate.resolve();
         expect(await first).toBeInstanceOf(Error);await next;const history=store.getConfigHistorySnapshot();expect(history.entries[history.cursor].config.to).toBe('en');
     });
@@ -710,7 +756,8 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
         const {store, records} = await configstoreAuditLoad({owner: true, initial: {to: 'fr'}, records: {'local:configHistory': configstoreAuditHistory()}});
         await store.configHistoryReady;
         await Promise.all([store.applyConfigHistoryAction('restore', 10), store.applyConfigHistoryAction('restore', 11)]);
-        expect((records.get('local:configHistory') as ConfigHistoryState).entries.at(-1)?.config.to).toBe('ja');
+        expect(readNormalizedHistory(records).entries.at(-1)?.config.to).toBe('ja');
+        expect(records.has('local:configHistory')).toBe(false);
     });
 
     it('same-content cursor races drop an obsolete history queue entry before the disk starts', async () => {
@@ -720,7 +767,7 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
         await store.configHistoryReady;
         await Promise.all([store.applyConfigHistoryAction('undo'), store.applyConfigHistoryAction('restore', 10)]);
         expect(store.getConfigHistorySnapshot().cursor).toBe(2);
-        expect(vi.mocked(port.setItem).mock.calls.filter(([key]) => key === 'local:configHistory')).toHaveLength(1);
+        expect(vi.mocked(port.setItems!).mock.calls.filter(([entries]) => entries.has('local:configHistory:index'))).toHaveLength(1);
     });
 
     it('deduplicates equal restored snapshots and keeps no-op history operations stable', async () => {
@@ -730,7 +777,7 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
         await store.applyConfigHistoryAction('redo');
         await store.requestConfigHistoryAction('restore');
         await store.applyConfigHistoryAction('restore', 10);
-        expect(vi.mocked(port.setItem).mock.calls.filter(([key]) => key === 'local:configHistory')).toHaveLength(0);
+        expect(vi.mocked(port.setItems!).mock.calls.filter(([entries]) => entries.has('local:configHistory:index'))).toHaveLength(0);
         expect(store.getConfigHistorySnapshot().cursor).toBe(2);
     });
 
@@ -742,6 +789,7 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
         await store.saveConfig({...store.config, to: 'fr'}, {recordHistory: true});
         await vi.advanceTimersByTimeAsync(349);
         expect(records.has('local:configHistory')).toBe(false);
+        expect(records.has('local:configHistory:index')).toBe(false);
         await vi.advanceTimersByTimeAsync(1); await store.flushConfigHistory();
         expect(store.getConfigHistorySnapshot().entries.map(entry => entry.config.to)).toEqual(['en', 'fr']);
     });
@@ -757,10 +805,16 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
         configstoreAuditCleanups.push(() => {firstGate.resolve(); secondGate.resolve();});
         const {store, port} = await configstoreAuditLoad({owner: true});
         await store.configHistoryReady; vi.useFakeTimers();
-        const original = vi.mocked(port.setItem).getMockImplementation()!;
-        vi.mocked(port.setItem)
-            .mockImplementationOnce(async (key, value) => {firstStarted.resolve(); await firstGate.promise; await original(key, value);})
-            .mockImplementationOnce(async (key, value) => {secondStarted.resolve(); await secondGate.promise; await original(key, value);});
+        const original = vi.mocked(port.setItems!).getMockImplementation()!;
+        let historyWrites = 0;
+        vi.mocked(port.setItems!).mockImplementation(async (entries, removals) => {
+            if (entries.has('local:configHistory:index')) {
+                historyWrites += 1;
+                if (historyWrites === 1) {firstStarted.resolve(); await firstGate.promise;}
+                else if (historyWrites === 2) {secondStarted.resolve(); await secondGate.promise;}
+            }
+            await original(entries, removals);
+        });
         await store.saveConfig({...store.config, to: 'ja'}, {recordHistory: true});
         await vi.advanceTimersByTimeAsync(350); await firstStarted.promise;
         let finished = false; const flush = store.flushConfigHistory().then(() => {finished = true;});
@@ -778,7 +832,15 @@ describe('configstoreAudit lazy history and persistence recovery', () => {
         await store.configHistoryReady; vi.useFakeTimers();
         const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         configstoreAuditCleanups.push(() => errorLog.mockRestore());
-        vi.mocked(port.setItem).mockImplementationOnce(async () => {started.resolve(); await gate.promise; throw new Error('debounce disk failed');});
+        const original = vi.mocked(port.setItems!).getMockImplementation()!;
+        let intercepted = false;
+        vi.mocked(port.setItems!).mockImplementation(async (entries, removals) => {
+            if (!intercepted && entries.has('local:configHistory:index')) {
+                intercepted = true;
+                started.resolve(); await gate.promise; throw new Error('debounce disk failed');
+            }
+            await original(entries, removals);
+        });
         await store.saveConfig({...store.config, to: 'ja'}, {recordHistory: true});
         await vi.advanceTimersByTimeAsync(350); await started.promise;
         await store.saveConfig({...store.config, to: 'fr'}, {recordHistory: true});
@@ -1197,5 +1259,159 @@ describe('configstoreAudit persistence timing and permissions', () => {
         expect((await repository!.get<Config>('local:config'))!.to).toBe('fr');
         expect(store.config.to).toBe('fr');
         expect((await repository!.get<Config>('local:credentials'))).not.toBeNull();
+    });
+
+    it('covers normalized v2 history index parsing, eviction, external index watch, corrupt legacy cleanup, and recovery', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        configstoreAuditCleanups.push(() => { warn.mockRestore(); errorLog.mockRestore(); });
+
+        // Boot from v2 index with corrupt entry + missing cursor/nextVersion fallbacks
+        const {store, port, records, emit} = await configstoreAuditLoad({
+            owner: true,
+            records: {
+                'local:configHistory:v:2': normalizeConfig({to: 'fr'}),
+                'local:configHistory:index': {
+                    schemaVersion: 2,
+                    entries: [{bad: true}, {version: 2, savedAt: '2026-10-01T00:00:00Z'}],
+                },
+            },
+        });
+        await store.configHistoryReady;
+        expect(store.getConfigHistorySnapshot().entries).toMatchObject([{version: 2, config: {to: 'fr'}}]);
+
+        // Append 10 more snapshots to trigger eviction beyond limit 10
+        for (let i = 0; i < 10; i += 1) {
+            await store.saveConfig({...store.config, to: `lang-${i}`}, {recordHistory: true, immediateHistory: true});
+        }
+        expect(store.getConfigHistorySnapshot().entries).toHaveLength(10);
+        expect(records.has('local:configHistory:v:2')).toBe(false);
+
+        // External index watch: invalid ignored, valid reuses cached entry & skips missing row
+        emit('local:configHistory:index', {schemaVersion: 99, entries: []});
+        emit('local:configHistory:index', {schemaVersion: 2, entries: [{bad: true}]});
+        records.set('local:configHistory:v:88', normalizeConfig({to: 'ko'}));
+        emit('local:configHistory:index', {
+            schemaVersion: 2,
+            entries: [
+                {version: 12, savedAt: 'cached'},
+                {version: 50, savedAt: 'missing'},
+                {version: 88, savedAt: 'ext-88'},
+            ],
+            cursor: 2,
+            nextVersion: 89,
+        });
+        await vi.waitFor(() => expect(store.getConfigHistorySnapshot().entries.at(-1)?.version).toBe(88));
+        // External v2 index whose referenced row is missing leaves current state intact
+        emit('local:configHistory:index', {
+            schemaVersion: 2,
+            entries: [{version: 777, savedAt: 'absent'}],
+            cursor: 0,
+            nextVersion: 778,
+        });
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(store.getConfigHistorySnapshot().entries.at(-1)?.version).toBe(88);
+
+        // External index watch read error warns safely
+        vi.mocked(port.getItem).mockRejectedValueOnce(new Error('history idx boom'));
+        emit('local:configHistory:index', {schemaVersion: 2, entries: [{version: 91, savedAt: 'err'}], cursor: 0, nextVersion: 92});
+        await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[FluentRead] 配置历史索引变更读取失败'));
+
+        // All-missing version rows fall back to legacy/baseline
+        const allMissing = await configstoreAuditLoad({
+            owner: true,
+            records: {
+                'local:configHistory:index': {schemaVersion: 2, entries: [{version: 7, savedAt: 'gone'}], cursor: 0, nextVersion: 8},
+            },
+        });
+        await allMissing.store.configHistoryReady;
+        expect(allMissing.store.getConfigHistorySnapshot().entries).toHaveLength(1);
+        expect(allMissing.store.getConfigHistorySnapshot().entries[0]?.version).toBe(10);
+
+        // Corrupt non-null legacy row marked for atomic removal on next write
+        const corruptLegacy = await configstoreAuditLoad({
+            owner: true,
+            records: {'local:configHistory': {schemaVersion: -1}},
+        });
+        await corruptLegacy.store.configHistoryReady;
+        await corruptLegacy.store.saveConfig({...corruptLegacy.store.config, to: 'de'}, {recordHistory: true, immediateHistory: true});
+        expect(corruptLegacy.records.has('local:configHistory')).toBe(false);
+        expect(corruptLegacy.records.has('local:configHistory:index')).toBe(true);
+
+        // Recovery after initialReadFailed when v2 index exists
+        const rec = await configstoreAuditLoad({
+            owner: true,
+            records: {
+                'local:configHistory:v:4': normalizeConfig({to: 'ja'}),
+                'local:configHistory:index': {schemaVersion: 2, entries: [{version: 4, savedAt: 's4'}], cursor: 0, nextVersion: 5},
+            },
+            configurePort: p => {
+                const orig = vi.mocked(p.getItem).getMockImplementation()!;
+                let failOnce = true;
+                vi.mocked(p.getItem).mockImplementation(async key => {
+                    if (failOnce && key === 'local:configHistory:index') { failOnce = false; throw new Error('hist boot fail'); }
+                    return orig(key);
+                });
+            },
+        });
+        await rec.store.configHistoryReady;
+        await rec.store.saveConfig({...rec.store.config, to: 'es'}, {recordHistory: true, immediateHistory: true});
+        expect(rec.store.getConfigHistorySnapshot().entries.map(e => e.version)).toEqual([4, 5]);
+    });
+
+    it('keeps cached count operations intact when merge adds nothing and caps appended operations at 1024', async () => {
+        const {
+            createConfigAuthorityState,
+            getPersistedCountOperations,
+            mergeCompletedCountOperations,
+        } = await import('@/src/services/config/authorityState');
+        const {port} = await configstoreAuditLoad({owner: true});
+        const state = createConfigAuthorityState({
+            storage: port,
+            trustedContext: true,
+            client: () => ({} as never),
+            history: () => ({} as never),
+        });
+        const ops = Array.from({length: 1024}, (_, idx) => ({id: `op-${String(idx).padStart(4, '0')}`, delta: 1, count: idx + 1}));
+        mergeCompletedCountOperations(state, ops, 1024);
+        const first = getPersistedCountOperations(state);
+        expect(first).toHaveLength(1024);
+        // Merge only operations above maximumCount -> changed === false, cached array reference preserved
+        mergeCompletedCountOperations(state, [{id: 'op-future', delta: 1, count: 9999}], 1024);
+        expect(getPersistedCountOperations(state)).toBe(first);
+        // Appending one more operation slices cleanly to keep the newest 1024 entries
+        const appended = getPersistedCountOperations(state, {id: 'op-1024', delta: 1, count: 1025});
+        expect(appended).toHaveLength(1024);
+        expect(appended[0]?.id).toBe('op-0001');
+        expect(appended.at(-1)?.id).toBe('op-1024');
+    });
+
+    it('recovers incrementConfigCount after a rejected saveConfig and settles untrusted concurrent initialization after retry limit', async () => {
+        // authorityPersistence:221 — state.writeQueue rejected by failed saveConfig, then incrementConfigCount continues cleanly
+        const {store, port} = await configstoreAuditLoad({owner: true});
+        await store.configReady;
+        vi.mocked(port.setItems!).mockRejectedValueOnce(new Error('save boom'));
+        await expect(store.saveConfig({...store.config, to: 'de'})).rejects.toThrow('save boom');
+        await expect(store.incrementConfigCount(1)).resolves.toBe(1);
+
+        // authoritySync:446-447 — untrusted context seeing concurrent local:config updates on both attempt 0 and attempt 1
+        const untrusted = await configstoreAuditLoad({
+            trusted: false,
+            owner: false,
+            configurePort: (p, _records, emit) => {
+                let reads = 0;
+                const origGet = vi.mocked(p.getItem).getMockImplementation()!;
+                vi.mocked(p.getItem).mockImplementation(async key => {
+                    const value = await origGet(key);
+                    if (key === 'local:config' && reads < 4) {
+                        reads += 1;
+                        emit('local:config', {...normalizeConfig({to: reads < 4 ? 'ja' : 'ko'}), __fluentConfigRevision: 10 + reads});
+                    }
+                    return value;
+                });
+            },
+        });
+        await untrusted.store.configReady;
+        expect(untrusted.store.config.to).toBe('ko');
     });
 });

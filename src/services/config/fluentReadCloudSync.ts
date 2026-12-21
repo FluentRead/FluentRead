@@ -635,6 +635,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         revision: number;
         ifMatch?: string;
         ifNoneMatch?: '*';
+        preSerialized?: {jsonText: string; plaintextSha256: string};
     }): Promise<{slotState: PersistedSlotState; quota: CloudQuotaStatus}> {
         const encrypted = await encryptSlotPayload({
             userId: params.current.user!.id,
@@ -646,6 +647,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             vmkKey: params.vmkKey,
             maxPayloadBytes: params.current.quota?.maxPayloadBytes,
             runtime: ports.cryptoRuntime,
+            preSerialized: params.preSerialized,
         });
         const uploaded = await client.putSlot('settings', {
             envelope: encrypted.envelope,
@@ -675,7 +677,9 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
     ): Promise<{slotState?: PersistedSlotState; quota?: CloudQuotaStatus; conflict?: PendingSettingsConflict; unchanged?: boolean}> {
         const localFull = toDriveSyncConfig(await ports.snapshotConfig());
         const localProjected = projectDriveSyncConfig(localFull, current.preferences.includeCredentials);
-        const localSha = await sha256Hex(JSON.stringify(localProjected), ports.cryptoRuntime);
+        const localJson = JSON.stringify(localProjected);
+        const localSha = await sha256Hex(localJson, ports.cryptoRuntime);
+        const localPreSerialized = {jsonText: localJson, plaintextSha256: localSha};
         const prevSlot = current.slots.settings;
         const remoteMetaSlot = meta.slots?.find(entry => entry.slot === 'settings');
 
@@ -688,6 +692,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 payload: localProjected,
                 revision: 1,
                 ifNoneMatch: '*',
+                preSerialized: localPreSerialized,
             });
             return uploaded;
         }
@@ -718,6 +723,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     payload: localProjected,
                     revision: prevSlot.revision + 1,
                     ifMatch: prevSlot.etag,
+                    preSerialized: localPreSerialized,
                 });
             } catch (error) {
                 if (!(error instanceof FluentReadCloudError) || error.code !== 'PRECONDITION_FAILED') {
@@ -736,6 +742,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 payload: localProjected,
                 revision: 1,
                 ifNoneMatch: '*',
+                preSerialized: localPreSerialized,
             });
         }
 
@@ -834,6 +841,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         revision: number;
         ifMatch?: string;
         ifNoneMatch?: '*';
+        preSerialized?: {jsonText: string; plaintextSha256: string};
     }): Promise<{slotState: PersistedSlotState; quota: CloudQuotaStatus}> {
         const encrypted = await encryptSlotPayload({
             userId: params.current.user!.id,
@@ -845,6 +853,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             vmkKey: params.vmkKey,
             maxPayloadBytes: params.current.quota?.maxPayloadBytes,
             runtime: ports.cryptoRuntime,
+            preSerialized: params.preSerialized,
         });
         const uploaded = await client.putSlot('vocabulary', {
             envelope: encrypted.envelope,
@@ -874,7 +883,11 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         if (!current.preferences.syncVocabulary || !ports.learning) return {};
         const vocabScope = vocabularyScopeFor(current.preferences);
         const localBundle = await ports.learning.captureLocal(vocabScope);
-        const localSha = localBundle ? await sha256Hex(JSON.stringify(localBundle), ports.cryptoRuntime) : null;
+        const localJson = localBundle ? JSON.stringify(localBundle) : null;
+        const localSha = localJson !== null ? await sha256Hex(localJson, ports.cryptoRuntime) : null;
+        const localPreSerialized = localJson !== null && localSha !== null
+            ? {jsonText: localJson, plaintextSha256: localSha}
+            : undefined;
         const prevSlot = current.slots.vocabulary;
         const remoteMetaSlot = meta.slots?.find(entry => entry.slot === 'vocabulary');
 
@@ -887,6 +900,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 bundle: localBundle,
                 revision: 1,
                 ifNoneMatch: '*',
+                preSerialized: localPreSerialized,
             });
         }
 
@@ -907,6 +921,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     bundle: localBundle,
                     revision: prevSlot.revision + 1,
                     ifMatch: prevSlot.etag,
+                    preSerialized: localPreSerialized,
                 });
             } catch (error) {
                 if (!(error instanceof FluentReadCloudError) || error.code !== 'PRECONDITION_FAILED') {
@@ -926,6 +941,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 bundle: localBundle,
                 revision: 1,
                 ifNoneMatch: '*',
+                preSerialized: localPreSerialized,
             });
         }
 
@@ -944,7 +960,8 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         const remoteBundle = validateLearningSyncBundle(decrypted.payload);
         const remoteSha = await sha256Hex(JSON.stringify(remoteBundle), ports.cryptoRuntime);
         const {merged} = ports.learning.preview(vocabScope, localBundle, remoteBundle);
-        const mergedSha = await sha256Hex(JSON.stringify(merged), ports.cryptoRuntime);
+        const mergedJson = JSON.stringify(merged);
+        const mergedSha = await sha256Hex(mergedJson, ports.cryptoRuntime);
 
         if (mergedSha !== localSha) {
             await ports.learning.applyLocal('merge', vocabScope, remoteBundle, merged);
@@ -968,6 +985,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             bundle: merged,
             revision: remoteRes.revision + 1,
             ifMatch: remoteRes.etag,
+            preSerialized: {jsonText: mergedJson, plaintextSha256: mergedSha},
         });
     }
 

@@ -5,8 +5,8 @@
  * 模块边界：属于纯匹配算法，不读取配置、不构建提示词、不进行翻译后的字符串替换；输出实际命中的条目与不重叠范围，供本地预览和请求保护共用。
  */
 import {isAsciiText} from '@/src/shared/text/ascii';
-import {cleanGlossaryText, normalizeGlossaryDomain, normalizeGlossaryIds, normalizeGlossaryLanguage,
-    normalizeGlossaryLibraries, type GlossaryEntry, type GlossaryLibrary} from './model';
+import {cleanGlossaryText, isDeeplyFrozenGlossaryLibraries, normalizeGlossaryDomain, normalizeGlossaryIds,
+    normalizeGlossaryLanguage, normalizeGlossaryLibraries, type GlossaryEntry, type GlossaryLibrary} from './model';
 
 export interface GlossaryTerm { source: string; target: string }
 export interface GlossaryConflict {
@@ -165,12 +165,17 @@ function domainMatchesHost(domains: readonly string[], pageHost: string | null):
     });
 }
 
-function getScopeReasonPrepared(library: GlossaryLibrary, context: PreparedScopeContext):
-    'disabled' | 'selection' | 'source' | 'target' | 'website' | 'empty' | 'eligible' {
+function getScopeReasonPrepared(
+    library: GlossaryLibrary,
+    context: PreparedScopeContext,
+    alreadyNormalized = false,
+): 'disabled' | 'selection' | 'source' | 'target' | 'website' | 'empty' | 'eligible' {
     if (!library.enabled) return 'disabled';
     if (context.selected && !context.selected.has(library.id)) return 'selection';
-    if (context.source && !languageMatches(normalizeGlossaryLanguage(library.sourceLanguage), context.source)) return 'source';
-    if (!languageMatches(normalizeGlossaryLanguage(library.targetLanguage), context.target)) return 'target';
+    const sourceRule = alreadyNormalized ? library.sourceLanguage : normalizeGlossaryLanguage(library.sourceLanguage);
+    if (context.source && !languageMatches(sourceRule, context.source)) return 'source';
+    const targetRule = alreadyNormalized ? library.targetLanguage : normalizeGlossaryLanguage(library.targetLanguage);
+    if (!languageMatches(targetRule, context.target)) return 'target';
     if (!domainMatchesHost(library.domains, context.pageHost)) return 'website';
     return library.entries.length ? 'eligible' : 'empty';
 }
@@ -598,13 +603,23 @@ function getCachedEntryMatcher(entries: readonly {source: string; caseSensitive:
     return matcher;
 }
 
+function findOccupiedInsertIndex(occupied: readonly GlossaryRange[], start: number): number {
+    let low = 0;
+    let high = occupied.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (occupied[mid]!.end <= start) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
 function selectLongestNonOverlappingMatches<T extends {source: string}>(
-    textLength: number,
     hits: ReadonlyMap<number, readonly number[]>,
     orderedIds: readonly number[],
     getEntry: (id: number) => T,
 ): Array<{start: number; end: number; entry: T}> {
-    const used = new Uint8Array(textLength);
+    const occupied: GlossaryRange[] = [];
     const matches: {start: number; end: number; entry: T}[] = [];
     for (const id of orderedIds) {
         const ranges = hits.get(id)!;
@@ -612,15 +627,9 @@ function selectLongestNonOverlappingMatches<T extends {source: string}>(
         for (let i = 0; i < ranges.length; i += 2) {
             const start = ranges[i]!;
             const end = ranges[i + 1]!;
-            let blocked = false;
-            for (let index = end - 1; index >= start; index -= 1) {
-                if (used[index]) {
-                    blocked = true;
-                    break;
-                }
-            }
-            if (blocked) continue;
-            used.fill(1, start, end);
+            const index = findOccupiedInsertIndex(occupied, start);
+            if (index < occupied.length && occupied[index]!.start < end) continue;
+            occupied.splice(index, 0, {start, end});
             matches.push({start, end, entry});
         }
     }
@@ -636,44 +645,42 @@ export function findGlossaryMatches<T extends {source: string; target: string; c
         const hits = collectMultiMatches(prepared, matcher);
         if (!hits.size) return [];
         const matchedIds = [...hits.keys()].sort((a, b) => entries[b]!.source.length - entries[a]!.source.length || a - b);
-        return selectLongestNonOverlappingMatches(text.length, hits, matchedIds, id => entries[id]!);
+        return selectLongestNonOverlappingMatches(hits, matchedIds, id => entries[id]!);
     }
     const ordered = entries.length > 1 ? [...entries].sort((a, b) => b.source.length - a.source.length) : entries;
-    const used = new Uint8Array(text.length);
+    const occupied: GlossaryRange[] = [];
     const matches: {start: number; end: number; entry: T}[] = [];
     for (const entry of ordered) {
         scanGlossaryRanges(prepared, entry.source, entry.caseSensitive, range => {
-            for (let index = range.end - 1; index >= range.start; index -= 1) {
-                if (used[index]) return index + 1;
+            const index = findOccupiedInsertIndex(occupied, range.start);
+            if (index < occupied.length && occupied[index]!.start < range.end) {
+                return occupied[index]!.end;
             }
-            used.fill(1, range.start, range.end);
+            occupied.splice(index, 0, range);
             matches.push({...range, entry});
         });
     }
     return matches.length > 1 ? matches.sort((a, b) => a.start - b.start) : matches;
 }
 
-function isDeeplyFrozenLibraries(libraries: readonly GlossaryLibrary[]): boolean {
-    return Object.isFrozen(libraries) && libraries.every(library =>
-        Object.isFrozen(library)
-        && Array.isArray(library.domains) && Object.isFrozen(library.domains)
-        && Array.isArray(library.entries) && Object.isFrozen(library.entries)
-        && library.entries.every(entry => Object.isFrozen(entry)),
-    );
-}
-
 function buildLibraryMirror(libraries: readonly GlossaryLibrary[]): unknown[] {
     const mirror: unknown[] = [libraries.length];
     for (let i = 0; i < libraries.length; i += 1) {
         const lib = libraries[i];
-        const domains = Array.isArray(lib?.domains) ? lib.domains : [];
-        const entries = Array.isArray(lib?.entries) ? lib.entries : [];
-        mirror.push(lib?.id, lib?.enabled, lib?.sourceLanguage, lib?.targetLanguage, domains.length);
-        for (let d = 0; d < domains.length; d += 1) mirror.push(domains[d]);
-        mirror.push(entries.length);
-        for (let e = 0; e < entries.length; e += 1) {
-            const entry = entries[e];
-            mirror.push(entry?.id, entry?.source, entry?.target, entry?.caseSensitive);
+        const domains = Array.isArray(lib?.domains) ? lib.domains : undefined;
+        const entries = Array.isArray(lib?.entries) ? lib.entries : undefined;
+        const domainsLen = domains ? domains.length : 0;
+        const entriesLen = entries ? entries.length : 0;
+        mirror.push(lib?.id, lib?.enabled, lib?.sourceLanguage, lib?.targetLanguage, domainsLen);
+        if (domains) {
+            for (let d = 0; d < domainsLen; d += 1) mirror.push(domains[d]);
+        }
+        mirror.push(entriesLen);
+        if (entries) {
+            for (let e = 0; e < entriesLen; e += 1) {
+                const entry = entries[e];
+                mirror.push(entry?.id, entry?.source, entry?.target, entry?.caseSensitive);
+            }
         }
     }
     return mirror;
@@ -684,19 +691,25 @@ function mirrorMatchesLibraries(mirror: readonly unknown[], libraries: readonly 
     if (mirror[cursor++] !== libraries.length) return false;
     for (let i = 0; i < libraries.length; i += 1) {
         const lib = libraries[i];
-        const domains = Array.isArray(lib?.domains) ? lib.domains : [];
-        const entries = Array.isArray(lib?.entries) ? lib.entries : [];
+        const domains = Array.isArray(lib?.domains) ? lib.domains : undefined;
+        const entries = Array.isArray(lib?.entries) ? lib.entries : undefined;
+        const domainsLen = domains ? domains.length : 0;
+        const entriesLen = entries ? entries.length : 0;
         if (mirror[cursor++] !== lib?.id || mirror[cursor++] !== lib?.enabled
             || mirror[cursor++] !== lib?.sourceLanguage || mirror[cursor++] !== lib?.targetLanguage
-            || mirror[cursor++] !== domains.length) return false;
-        for (let d = 0; d < domains.length; d += 1) {
-            if (mirror[cursor++] !== domains[d]) return false;
+            || mirror[cursor++] !== domainsLen) return false;
+        if (domains) {
+            for (let d = 0; d < domainsLen; d += 1) {
+                if (mirror[cursor++] !== domains[d]) return false;
+            }
         }
-        if (mirror[cursor++] !== entries.length) return false;
-        for (let e = 0; e < entries.length; e += 1) {
-            const entry = entries[e];
-            if (mirror[cursor++] !== entry?.id || mirror[cursor++] !== entry?.source
-                || mirror[cursor++] !== entry?.target || mirror[cursor++] !== entry?.caseSensitive) return false;
+        if (mirror[cursor++] !== entriesLen) return false;
+        if (entries) {
+            for (let e = 0; e < entriesLen; e += 1) {
+                const entry = entries[e];
+                if (mirror[cursor++] !== entry?.id || mirror[cursor++] !== entry?.source
+                    || mirror[cursor++] !== entry?.target || mirror[cursor++] !== entry?.caseSensitive) return false;
+            }
         }
     }
     return true;
@@ -708,7 +721,7 @@ function getCachedLibraryState(libraries: readonly GlossaryLibrary[]): CachedLib
         return cached;
     }
     const normalized = normalizeGlossaryLibraries(libraries);
-    const frozen = isDeeplyFrozenLibraries(libraries);
+    const frozen = isDeeplyFrozenGlossaryLibraries(libraries);
     const mirror = frozen ? [] : buildLibraryMirror(libraries);
     const state: CachedLibraryState = {frozen, mirror, normalized, scopeMatchers: new Map()};
     cachedLibraryStates.set(libraries, state);
@@ -752,7 +765,7 @@ export function resolveGlossaryEntries(libraries: readonly GlossaryLibrary[], co
     const eligibleIndices: number[] = [];
     for (let i = 0; i < libraryState.normalized.length; i += 1) {
         const library = libraryState.normalized[i]!;
-        if (getScopeReasonPrepared(library, scope) === 'eligible') {
+        if (getScopeReasonPrepared(library, scope, true) === 'eligible') {
             eligibleLibraries.push(library);
             eligibleIndices.push(i);
         }
@@ -822,7 +835,6 @@ export function resolveGlossaryEntries(libraries: readonly GlossaryLibrary[], co
         if (!survivingIds.length) continue;
         survivingIds.sort((a, b) => candidatesById.get(b)!.source.length - candidatesById.get(a)!.source.length || a - b);
         const selected = selectLongestNonOverlappingMatches(
-            preparedTexts[t]!.text.length,
             hits,
             survivingIds,
             id => candidatesById.get(id)!,

@@ -13,6 +13,7 @@ export class DictionaryRepository extends Dexie {
     dictionaries!: Table<DictionaryMetadata, string>;
     entries!: Table<StoredEntry, number>;
     resources!: Table<StoredResource, [string, string]>;
+    private readonly metadataCache = new Map<string, DictionaryMetadata>();
     constructor(name = 'fluentread-offline-dictionaries-v1') {
         super(name);
         this.version(1).stores({dictionaries: '&id', entries: '++id,[dictionaryId+key],dictionaryId', resources: '[dictionaryId+path],dictionaryId'});
@@ -26,7 +27,8 @@ export class DictionaryRepository extends Dexie {
             for (let at = 0; at < dictionary.resources.length; at += 100) await this.resources.bulkPut(dictionary.resources.slice(at, at + 100).map(item => ({...item, dictionaryId: id})));
             await this.dictionaries.put(metadata);
         });
-        return metadata;
+        this.metadataCache.set(id, metadata);
+        return {...metadata};
     }
     async remove(id: string): Promise<void> {
         await this.transaction('rw', this.dictionaries, this.entries, this.resources, async () => {
@@ -34,11 +36,16 @@ export class DictionaryRepository extends Dexie {
             await this.resources.where('dictionaryId').equals(id).delete();
             await this.dictionaries.delete(id);
         });
+        this.metadataCache.delete(id);
     }
     async lookup(id: string, key: string): Promise<{metadata: DictionaryMetadata; entries: StoredEntry[]}> {
-        const metadata = await this.dictionaries.get(id);
-        if (!metadata) throw new Error('Local dictionary is not installed on this device');
+        let metadata = this.metadataCache.get(id);
+        if (!metadata) {
+            metadata = await this.dictionaries.get(id);
+            if (!metadata) throw new Error('Local dictionary is not installed on this device');
+            this.metadataCache.set(id, metadata);
+        }
         const entries = await this.entries.where('[dictionaryId+key]').equals([id, key]).limit(8).toArray();
-        return {metadata, entries};
+        return {metadata: {...metadata}, entries};
     }
 }

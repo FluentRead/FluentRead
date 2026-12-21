@@ -114,7 +114,72 @@ function bytesToBase64(bytes: Uint8Array): string {
     return btoa(binary);
 }
 
+const ENVELOPE_CACHE_MAX = 16;
+const ENVELOPE_CACHE_TTL_MS = 10 * 60_000;
+const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/u;
+const PAD2_RE = /[AQgw]==$/u;
+const PAD1_RE = /[AEIMQUYcgkosw048]=$/u;
+
+interface EnvelopeCacheBucket {
+    readonly pepper: Uint8Array<ArrayBuffer>;
+    readonly fingerprints: Map<string, {value: string; expiresAt: number}>;
+    readonly keys: Map<string, {value: CryptoKey; expiresAt: number}>;
+}
+
+const envelopeCaches = new WeakMap<SubtleCrypto, EnvelopeCacheBucket>();
+
+function getEnvelopeCacheBucket(cryptoApi: Crypto): EnvelopeCacheBucket {
+    let bucket = envelopeCaches.get(cryptoApi.subtle);
+    if (!bucket) {
+        const pepper = cryptoApi.getRandomValues(new Uint8Array(new ArrayBuffer(32)));
+        bucket = {pepper, fingerprints: new Map(), keys: new Map()};
+        envelopeCaches.set(cryptoApi.subtle, bucket);
+    }
+    return bucket;
+}
+
+function setBoundedCache<T>(map: Map<string, {value: T; expiresAt: number}>, tag: string, value: T, now: number): void {
+    if (map.size >= ENVELOPE_CACHE_MAX) {
+        map.delete(map.keys().next().value!);
+    }
+    map.set(tag, {value, expiresAt: now + ENVELOPE_CACHE_TTL_MS});
+}
+
+async function computeCacheTag(
+    cryptoApi: Crypto,
+    bucket: EnvelopeCacheBucket,
+    passphrase: string,
+    salt: Uint8Array<ArrayBuffer>,
+): Promise<string> {
+    const passBytes = textEncoder.encode(passphrase);
+    const input = new Uint8Array(new ArrayBuffer(bucket.pepper.byteLength + salt.byteLength + passBytes.byteLength));
+    input.set(bucket.pepper, 0);
+    input.set(salt, bucket.pepper.byteLength);
+    input.set(passBytes, bucket.pepper.byteLength + salt.byteLength);
+    passBytes.fill(0);
+    try {
+        const digest = await cryptoApi.subtle.digest('SHA-256', input);
+        return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    } finally {
+        input.fill(0);
+    }
+}
+
+/** 清除当前会话内存中的信封派生密钥与指纹缓存。 */
+export function clearEnvelopeCryptoCache(): void {
+    const subtle = globalThis.crypto?.subtle;
+    if (subtle) envelopeCaches.delete(subtle);
+}
+
 function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+    if (
+        base64.length === 0
+        || base64.length % 4 !== 0
+        || !BASE64_RE.test(base64)
+        || (base64.endsWith('==') ? !PAD2_RE.test(base64) : base64.endsWith('=') && !PAD1_RE.test(base64))
+    ) {
+        throw new EnvelopeCryptoError('Invalid base64 encoding', 'decrypt-failed');
+    }
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
@@ -132,27 +197,51 @@ async function importPbkdf2KeyMaterial(subtle: SubtleCrypto, passphrase: string)
     }
 }
 
-async function deriveAesGcmKey(subtle: SubtleCrypto, passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
-    const material = await importPbkdf2KeyMaterial(subtle, passphrase);
-    return subtle.deriveKey(
+async function deriveAesGcmKey(cryptoApi: Crypto, passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+    const bucket = getEnvelopeCacheBucket(cryptoApi);
+    const tag = await computeCacheTag(cryptoApi, bucket, passphrase, salt);
+    const now = Date.now();
+    const cached = bucket.keys.get(tag);
+    if (cached && cached.expiresAt > now) {
+        bucket.keys.delete(tag);
+        bucket.keys.set(tag, cached);
+        return cached.value;
+    }
+    if (cached) bucket.keys.delete(tag);
+    const material = await importPbkdf2KeyMaterial(cryptoApi.subtle, passphrase);
+    const key = await cryptoApi.subtle.deriveKey(
         {name: 'PBKDF2', salt, iterations: ENVELOPE_CRYPTO_ITERATIONS, hash: 'SHA-256'},
         material,
         {name: ENVELOPE_CRYPTO_ALG, length: 256},
         false,
         ['encrypt', 'decrypt'],
     );
+    setBoundedCache(bucket.keys, tag, key, now);
+    return key;
 }
 
 export async function computeKeyFingerprint(passphrase: string): Promise<string> {
     assertPassphrase(passphrase);
-    const {subtle} = requireCrypto();
-    const material = await importPbkdf2KeyMaterial(subtle, passphrase);
-    const bits = await subtle.deriveBits(
+    const cryptoApi = requireCrypto();
+    const bucket = getEnvelopeCacheBucket(cryptoApi);
+    const tag = await computeCacheTag(cryptoApi, bucket, passphrase, FINGERPRINT_DOMAIN_SALT);
+    const now = Date.now();
+    const cached = bucket.fingerprints.get(tag);
+    if (cached && cached.expiresAt > now) {
+        bucket.fingerprints.delete(tag);
+        bucket.fingerprints.set(tag, cached);
+        return cached.value;
+    }
+    if (cached) bucket.fingerprints.delete(tag);
+    const material = await importPbkdf2KeyMaterial(cryptoApi.subtle, passphrase);
+    const bits = await cryptoApi.subtle.deriveBits(
         {name: 'PBKDF2', salt: FINGERPRINT_DOMAIN_SALT, iterations: ENVELOPE_CRYPTO_ITERATIONS, hash: 'SHA-256'},
         material,
         128,
     );
-    return Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const fingerprint = Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    setBoundedCache(bucket.fingerprints, tag, fingerprint, now);
+    return fingerprint;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -239,7 +328,7 @@ export async function encryptEnvelopeValue(
     const cryptoApi = requireCrypto();
     const salt = cryptoApi.getRandomValues(new Uint8Array(ENVELOPE_CRYPTO_SALT_BYTES));
     const iv = cryptoApi.getRandomValues(new Uint8Array(ENVELOPE_CRYPTO_IV_BYTES));
-    const key = await deriveAesGcmKey(cryptoApi.subtle, passphrase, salt);
+    const key = await deriveAesGcmKey(cryptoApi, passphrase, salt);
     const encrypted = await cryptoApi.subtle.encrypt(
         {name: ENVELOPE_CRYPTO_ALG, iv},
         key,
@@ -280,7 +369,7 @@ export async function decryptEnvelopeValue(
     }
     const cryptoApi = requireCrypto();
     try {
-        const key = await deriveAesGcmKey(cryptoApi.subtle, passphrase, base64ToBytes(envelope.salt));
+        const key = await deriveAesGcmKey(cryptoApi, passphrase, base64ToBytes(envelope.salt));
         const decrypted = await cryptoApi.subtle.decrypt(
             {name: ENVELOPE_CRYPTO_ALG, iv: base64ToBytes(envelope.iv)},
             key,

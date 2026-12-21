@@ -106,7 +106,11 @@ describe('explicit configuration application ownership', () => {
         app.subscribeConfigHistory(healthy);
         await app.configHistoryReady;
         await expect(app.saveConfig({...app.config, to: 'ja'}, {recordHistory: true, immediateHistory: true})).resolves.toBeUndefined();
-        expect((records.get('local:configHistory') as {entries: Array<{config: {to: string}}>}).entries.at(-1)?.config.to).toBe('ja');
+        const index = records.get('local:configHistory:index') as {schemaVersion: number; entries: Array<{version: number; savedAt: string}>; cursor: number; nextVersion: number};
+        expect(index.schemaVersion).toBe(2);
+        expect(records.has('local:configHistory')).toBe(false);
+        const latestVersion = index.entries.at(-1)!.version;
+        expect((records.get(`local:configHistory:v:${latestVersion}`) as {to: string}).to).toBe('ja');
         expect(healthy).toHaveBeenCalled();
         expect(() => app.subscribeConfigHistory(() => {throw new Error('initial history view failed');})()).not.toThrow();
     });

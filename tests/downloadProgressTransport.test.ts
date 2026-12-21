@@ -268,4 +268,38 @@ describe('download progress subscription', () => {
         stop();
         expect(events.listeners.size).toBe(0);
     });
+
+    it('backs off stalled content progress polls and resets immediately when progress or transfer metadata advances', async () => {
+        vi.useFakeTimers();
+        let reply: unknown = {success: true, progress: {loaded: 10, total: 100, transfer: {source: 'modelscope', state: 'receiving', attempt: 1, attempts: 3}}};
+        const send = vi.fn(async () => reply);
+        const listener = vi.fn();
+        const stop = watchContentDownloadProgress('video-model:small', listener, send);
+        await settle();
+        expect(send).toHaveBeenCalledTimes(1);
+        // 6 unchanged polls at 500ms each (streak 1..6)
+        for (let i = 0; i < 6; i += 1) {
+            await vi.advanceTimersByTimeAsync(500);
+        }
+        expect(send).toHaveBeenCalledTimes(7);
+        // Next delay backs off to 1000ms, then 2000ms, then 4000ms cap
+        await vi.advanceTimersByTimeAsync(999);
+        expect(send).toHaveBeenCalledTimes(7);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(send).toHaveBeenCalledTimes(8);
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(send).toHaveBeenCalledTimes(8);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(send).toHaveBeenCalledTimes(9);
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(send).toHaveBeenCalledTimes(10);
+        // Advance progress -> resets delay back to 500ms immediately
+        reply = {success: true, progress: {loaded: 20, total: 100}};
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(send).toHaveBeenCalledTimes(11);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(send).toHaveBeenCalledTimes(12);
+        stop();
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

@@ -730,4 +730,286 @@ describe('Wave 0+1 Heavy Compute: Video Whisper Language Lock & Resampler Scratc
         expect(sameRate1.length).toBe(480);
         expect(sameRate2.length).toBe(960);
     });
+
+    it('Batch 4: covers assertArchiveSafetyFromBytes, readArchiveEntryTextFromBytes, pako fallback, and Office/EPUB JSZip fallbacks', async () => {
+        const {
+            assertArchiveSafetyFromBytes,
+            readArchiveEntryTextFromBytes,
+            spliceDocumentArchiveAsync,
+        } = await import('@/src/features/document-translation/services/archive');
+        const archiveMod = await import('@/src/features/document-translation/services/archive');
+        const {renderPptx, renderXlsx, parsePptx, parseXlsx} = await import('@/src/features/document-translation/services/officeBinary');
+        const {renderEpub, parseEpub} = await import('@/src/features/document-translation/services/epubBinary');
+        const JSZipMod = (await import('jszip')).default;
+
+        // Malformed / empty archive -> false / null
+        const bad = new Uint8Array([1, 2, 3, 4]);
+        expect(assertArchiveSafetyFromBytes(bad, 'DOCX')).toBe(false);
+        expect(await readArchiveEntryTextFromBytes(bad, 'a.xml')).toBeNull();
+        expect(await spliceDocumentArchiveAsync(bad, new Map())).toBeNull();
+
+        // Valid standard archive with STORE and DEFLATE entries
+        const zip = new JSZipMod();
+        zip.file('plain.txt', 'hello-store', {compression: 'STORE'});
+        zip.file('xml/part.xml', '<root>hello-deflate</root>', {compression: 'DEFLATE'});
+        const stdBytes = await zip.generateAsync({type: 'uint8array'});
+        expect(assertArchiveSafetyFromBytes(stdBytes, 'DOCX')).toBe(true);
+        expect(await readArchiveEntryTextFromBytes(stdBytes, 'plain.txt')).toBe('hello-store');
+        expect(await readArchiveEntryTextFromBytes(stdBytes, 'xml/part.xml')).toBe('<root>hello-deflate</root>');
+        expect(await readArchiveEntryTextFromBytes(stdBytes, 'missing.xml')).toBeNull();
+
+        // DecompressionStream absent -> null fallback
+        const origDecomp = globalThis.DecompressionStream;
+        const origComp = globalThis.CompressionStream;
+        try {
+            vi.stubGlobal('DecompressionStream', undefined);
+            expect(await readArchiveEntryTextFromBytes(stdBytes, 'xml/part.xml')).toBeNull();
+            // CompressionStream absent -> pako deflateRaw fallback in spliceDocumentArchiveAsync
+            vi.stubGlobal('CompressionStream', undefined);
+            const fallbackBytes = await spliceDocumentArchiveAsync(
+                stdBytes,
+                new Map([
+                    ['xml/part.xml', {data: '<root>pako</root>', compression: 'DEFLATE'}],
+                    ['plain.txt', {data: new TextEncoder().encode('s'), compression: 'STORE'}],
+                ]),
+            );
+            expect(fallbackBytes).not.toBeNull();
+            const reopened = await JSZipMod.loadAsync(fallbackBytes!);
+            expect(await reopened.file('xml/part.xml')!.async('string')).toBe('<root>pako</root>');
+            expect(await reopened.file('plain.txt')!.async('string')).toBe('s');
+        } finally {
+            vi.stubGlobal('DecompressionStream', origDecomp);
+            vi.stubGlobal('CompressionStream', origComp);
+        }
+
+        // Abort inside spliceDocumentArchiveAsync
+        const aborter = new AbortController();
+        aborter.abort(new Error('splice-cancelled'));
+        await expect(spliceDocumentArchiveAsync(stdBytes, new Map(), {}, {signal: aborter.signal})).rejects.toThrow('splice-cancelled');
+
+        // Safety limits: oversized entry, entry count limit, oversized total, zip-bomb ratio
+        const fakeOversized = stdBytes.slice();
+        const cdStart = new DataView(fakeOversized.buffer).getUint32(fakeOversized.length - 6, true);
+        // Set uncompressedSize of first CD entry above ARCHIVE_TEXT_ENTRY_BYTES_LIMIT (64 MiB + 1)
+        new DataView(fakeOversized.buffer).setUint32(cdStart + 24, 65 * 1024 * 1024, true);
+        expect(() => assertArchiveSafetyFromBytes(fakeOversized, 'DOCX')).toThrow('单个内容项过大');
+
+        // Corrupt entry count in EOCD > 12_000 -> parse fails or throws entry limit
+        const encrypted = stdBytes.slice();
+        new DataView(encrypted.buffer).setUint16(cdStart + 8, 0x0801, true);
+        expect(assertArchiveSafetyFromBytes(encrypted, 'DOCX')).toBe(false);
+        expect(await readArchiveEntryTextFromBytes(encrypted, 'plain.txt')).toBeNull();
+
+        // Bad local header offset -> readArchiveEntryTextFromBytes returns null
+        const badLocal = stdBytes.slice();
+        new DataView(badLocal.buffer).setUint32(cdStart + 42, badLocal.length, true);
+        expect(await readArchiveEntryTextFromBytes(badLocal, 'plain.txt')).toBeNull();
+
+        // Unknown compression method (99) -> readArchiveEntryTextFromBytes returns null
+        const badMethod = stdBytes.slice();
+        new DataView(badMethod.buffer).setUint16(cdStart + 10, 99, true);
+        expect(await readArchiveEntryTextFromBytes(badMethod, 'plain.txt')).toBeNull();
+
+        // Compressed ratio check (> 64 MiB total with tiny compressed archive) using media entries (< 250 MiB each)
+        const ratioZip = new JSZipMod();
+        ratioZip.file('media/a.bin', new Uint8Array(10));
+        const ratioBytes = await ratioZip.generateAsync({type: 'uint8array'});
+        const rCd = new DataView(ratioBytes.buffer).getUint32(ratioBytes.length - 6, true);
+        new DataView(ratioBytes.buffer).setUint32(rCd + 24, 100 * 1024 * 1024, true);
+        expect(() => assertArchiveSafetyFromBytes(ratioBytes, 'DOCX')).toThrow('压缩比异常过高');
+
+        // PPTX & XLSX JSZip fallback branches when assertArchiveSafetyFromBytes returns false
+        const pptxZip = new JSZipMod()
+            .file('[Content_Types].xml', '<Types/>')
+            .file('ppt/presentation.xml', '<p:presentation/>')
+            .file('ppt/slides/slide1.xml', '<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide Hello</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>');
+        const pptxDoc = await parsePptx('deck.pptx', await pptxZip.generateAsync({type: 'uint8array'}));
+        const xlsxZip = new JSZipMod()
+            .file('[Content_Types].xml', '<Types/>')
+            .file('xl/workbook.xml', '<workbook><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>')
+            .file('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>')
+            .file('xl/sharedStrings.xml', '<sst count="1" uniqueCount="1"><si><t>Cell Hello</t></si></sst>')
+            .file('xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>');
+        const xlsxDoc = await parseXlsx('book.xlsx', await xlsxZip.generateAsync({type: 'uint8array'}));
+        const bypass = vi.spyOn(archiveMod, 'assertArchiveSafetyFromBytes').mockReturnValue(false);
+        try {
+            const pptxOut = await renderPptx(pptxDoc, ['幻灯片你好'], 'translated', {});
+            expect(await (await JSZipMod.loadAsync(pptxOut)).file('ppt/slides/slide1.xml')!.async('string')).toContain('幻灯片你好');
+            const xlsxOut = await renderXlsx(xlsxDoc, ['单元格你好'], 'translated', {});
+            expect(await (await JSZipMod.loadAsync(xlsxOut)).file('xl/sharedStrings.xml')!.async('string')).toContain('单元格你好');
+
+            // EPUB fallback with missing opf & nav/ncx
+            const epubZip = new JSZipMod()
+                .file('mimetype', 'application/epub+zip', {compression: 'STORE'})
+                .file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+                .file('OPS/book.opf', '<package version="3.0"><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>')
+                .file('OPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><nav><ol><li><a href="c1.xhtml#h1">One</a></li></ol></nav></body></html>')
+                .file('OPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1 id="h1">One</h1><p>Body text</p></body></html>');
+            const epubDoc = await parseEpub('book.epub', await epubZip.generateAsync({type: 'uint8array'}));
+            const epubOut = await renderEpub(epubDoc, ['第一', '正文'], 'translated', {});
+            const reopenedEpub = await JSZipMod.loadAsync(epubOut);
+            expect(await reopenedEpub.file('OPS/c1.xhtml')!.async('string')).toContain('正文');
+        } finally {
+            bypass.mockRestore();
+        }
+
+        // Entry-count limit (> 12_000) via compact raw central directory
+        const makeCdZip = (entries: Array<{name: string; uncompressedSize: number}>): Uint8Array => {
+            const enc = new TextEncoder();
+            const rawEntries = entries.map(e => ({...e, rawName: enc.encode(e.name)}));
+            const cdLen = rawEntries.reduce((n, e) => n + 46 + e.rawName.length, 0);
+            const out = new Uint8Array(cdLen + 22);
+            const view = new DataView(out.buffer);
+            let off = 0;
+            for (const e of rawEntries) {
+                view.setUint32(off, 0x02014b50, true);
+                view.setUint16(off + 8, 0x800, true);
+                view.setUint32(off + 24, e.uncompressedSize, true);
+                view.setUint16(off + 28, e.rawName.length, true);
+                out.set(e.rawName, off + 46);
+                off += 46 + e.rawName.length;
+            }
+            view.setUint32(off, 0x06054b50, true);
+            view.setUint16(off + 8, rawEntries.length, true);
+            view.setUint16(off + 10, rawEntries.length, true);
+            view.setUint32(off + 12, cdLen, true);
+            view.setUint32(off + 16, 0, true);
+            return out;
+        };
+        expect(() => assertArchiveSafetyFromBytes(
+            makeCdZip(Array.from({length: 12_001}, (_, i) => ({name: `f${i}`, uncompressedSize: 0}))),
+            'DOCX',
+        )).toThrow('包含过多压缩项');
+        expect(() => assertArchiveSafetyFromBytes(
+            makeCdZip([
+                {name: 'media/1.bin', uncompressedSize: 220 * 1024 * 1024},
+                {name: 'media/2.bin', uncompressedSize: 220 * 1024 * 1024},
+                {name: 'media/3.bin', uncompressedSize: 220 * 1024 * 1024},
+            ]),
+            'DOCX',
+        )).toThrow('解压后内容过大');
+
+        // Streaming zip-bomb ratio rejection inside readArchiveEntryTextFromBytes (>16 MiB inflated, >100x ratio)
+        const bombZip = new JSZipMod();
+        bombZip.file('bomb.xml', new Uint8Array(17 * 1024 * 1024), {compression: 'DEFLATE', compressionOptions: {level: 1}});
+        const bombBytes = await bombZip.generateAsync({type: 'uint8array'});
+        await expect(readArchiveEntryTextFromBytes(bombBytes, 'bomb.xml')).rejects.toThrow('压缩项实际解压内容过大');
+
+        // Truncated compressedSize -> readArchiveEntryTextFromBytes returns null
+        const truncatedEntry = stdBytes.slice();
+        new DataView(truncatedEntry.buffer).setUint32(cdStart + 20, truncatedEntry.length, true);
+        expect(await readArchiveEntryTextFromBytes(truncatedEntry, 'plain.txt')).toBeNull();
+
+        // Mid-splice abort inside spliceDocumentArchiveAsync Promise.all map (covers line 554 on second entry)
+        const midAbort = new AbortController();
+        const midMap = new Map([
+            ['xml/part.xml', {data: '<root>abort-1</root>', compression: 'DEFLATE' as const}],
+            ['xml/part2.xml', {data: '<root>abort-2</root>', compression: 'DEFLATE' as const}],
+        ]);
+        const origBlob = globalThis.Blob;
+        class AbortingBlob extends origBlob {
+            constructor(parts?: BlobPart[], opts?: BlobPropertyBag) {
+                super(parts, opts);
+                if (!midAbort.signal.aborted) midAbort.abort(new Error('mid-async-abort'));
+            }
+        }
+        vi.stubGlobal('Blob', AbortingBlob);
+        try {
+            await expect(spliceDocumentArchiveAsync(stdBytes, midMap, {}, {signal: midAbort.signal})).rejects.toThrow('mid-async-abort');
+        } finally {
+            vi.stubGlobal('Blob', origBlob);
+        }
+
+        // STORE entry exceeding ARCHIVE_TEXT_ENTRY_BYTES_LIMIT (64 MiB + 1)
+        const hugeLen = 64 * 1024 * 1024 + 1;
+        const hugeName = new TextEncoder().encode('huge.txt');
+        const hugeArchive = new Uint8Array(30 + hugeName.length + hugeLen + 46 + hugeName.length + 22);
+        const hv = new DataView(hugeArchive.buffer);
+        hv.setUint32(0, 0x04034b50, true);
+        hv.setUint16(6, 0x800, true);
+        hv.setUint32(18, hugeLen, true);
+        hv.setUint32(22, hugeLen, true);
+        hv.setUint16(26, hugeName.length, true);
+        hugeArchive.set(hugeName, 30);
+        const hCdOff = 30 + hugeName.length + hugeLen;
+        hv.setUint32(hCdOff, 0x02014b50, true);
+        hv.setUint16(hCdOff + 8, 0x800, true);
+        hv.setUint32(hCdOff + 20, hugeLen, true);
+        hv.setUint32(hCdOff + 24, hugeLen, true);
+        hv.setUint16(hCdOff + 28, hugeName.length, true);
+        hugeArchive.set(hugeName, hCdOff + 46);
+        const hEocd = hCdOff + 46 + hugeName.length;
+        hv.setUint32(hEocd, 0x06054b50, true);
+        hv.setUint16(hEocd + 8, 1, true);
+        hv.setUint16(hEocd + 10, 1, true);
+        hv.setUint32(hEocd + 12, 46 + hugeName.length, true);
+        hv.setUint32(hEocd + 16, hCdOff, true);
+        await expect(readArchiveEntryTextFromBytes(hugeArchive, 'huge.txt')).rejects.toThrow('压缩项实际解压内容过大');
+
+        // Rejecting reader.cancel inside finally handlers (covers archive.ts:289,358)
+        const readerProto = Object.getPrototypeOf(new ReadableStream<Uint8Array>().getReader()) as {cancel: () => Promise<void>};
+        const cancelSpy = vi.spyOn(readerProto, 'cancel').mockRejectedValue(new Error('cancel rejected'));
+        try {
+            expect(await readArchiveEntryTextFromBytes(stdBytes, 'xml/part.xml')).toBe('<root>hello-deflate</root>');
+            const res = await spliceDocumentArchiveAsync(
+                stdBytes,
+                new Map([['xml/part.xml', {data: '<root>cancel-safe</root>', compression: 'DEFLATE'}]]),
+            );
+            expect(res).not.toBeNull();
+        } finally {
+            cancelSpy.mockRestore();
+        }
+
+        // renderPptx/renderXlsx/renderDocx/renderEpub JSZip fallback when canSplice is true but spliceDocumentArchiveAsync returns null
+        const {renderDocx, parseDocx} = await import('@/src/features/document-translation/services/docxBinary');
+        const docxZip = new JSZipMod()
+            .file('[Content_Types].xml', '<Types/>')
+            .file('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Docx Hello</w:t></w:r></w:p></w:body></w:document>');
+        const docxDoc = await parseDocx('sample.docx', await docxZip.generateAsync({type: 'uint8array'}));
+        const epubBytesForFallback = await new JSZipMod()
+            .file('mimetype', 'application/epub+zip', {compression: 'STORE'})
+            .file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+            .file('OPS/book.opf', '<package version="3.0"><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>')
+            .file('OPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Body text</p></body></html>')
+            .generateAsync({type: 'uint8array'});
+        const epubDocForFallback = await parseEpub('sample.epub', epubBytesForFallback);
+        const nullSplice = vi.spyOn(archiveMod, 'spliceDocumentArchiveAsync').mockResolvedValue(null);
+        try {
+            const pptxOut2 = await renderPptx(pptxDoc, ['回退幻灯片'], 'translated', {});
+            expect(await (await JSZipMod.loadAsync(pptxOut2)).file('ppt/slides/slide1.xml')!.async('string')).toContain('回退幻灯片');
+            const xlsxOut2 = await renderXlsx(xlsxDoc, ['回退单元格'], 'translated', {});
+            expect(await (await JSZipMod.loadAsync(xlsxOut2)).file('xl/sharedStrings.xml')!.async('string')).toContain('回退单元格');
+            const docxOut2 = await renderDocx(docxDoc, ['回退正文'], 'translated', {});
+            expect(await (await JSZipMod.loadAsync(docxOut2)).file('word/document.xml')!.async('string')).toContain('回退正文');
+            const epubOut2 = await renderEpub(epubDocForFallback, ['回退章节'], 'translated', {});
+            expect(await (await JSZipMod.loadAsync(epubOut2)).file('OPS/c1.xhtml')!.async('string')).toContain('回退章节');
+        } finally {
+            nullSplice.mockRestore();
+        }
+
+        // epubBinary.ts:58,186 — renderEpub JSZip fallback when container.xml is absent
+        const noContainerBytes = await new JSZipMod()
+            .file('mimetype', 'application/epub+zip', {compression: 'STORE'})
+            .file('OPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Body text</p></body></html>')
+            .generateAsync({type: 'uint8array'});
+        const bypassNoContainer = vi.spyOn(archiveMod, 'assertArchiveSafetyFromBytes').mockReturnValue(false);
+        try {
+            const noContainerOut = await renderEpub(
+                {...epubDocForFallback, binary: {kind: 'epub', bytes: noContainerBytes, chapters: epubDocForFallback.binary!.kind === 'epub' ? epubDocForFallback.binary!.chapters : []}},
+                ['无容器译文'],
+                'translated',
+                {},
+            );
+            expect(await (await JSZipMod.loadAsync(noContainerOut)).file('OPS/c1.xhtml')!.async('string')).toContain('无容器译文');
+        } finally {
+            bypassNoContainer.mockRestore();
+        }
+
+        // epubBinary.ts:63,103 — parseEpub when container.xml references a missing OPF entry
+        const missingOpfBytes = await new JSZipMod()
+            .file('mimetype', 'application/epub+zip', {compression: 'STORE'})
+            .file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/missing.opf"/></rootfiles></container>')
+            .generateAsync({type: 'uint8array'});
+        await expect(parseEpub('missing-opf.epub', missingOpfBytes)).rejects.toThrow('找不到内容清单 OPF');
+    });
 });

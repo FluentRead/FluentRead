@@ -55,7 +55,17 @@ export function cleanGlossaryText(value: unknown): string {
 
 function boundedText(value: unknown, length: number): string {
     // 必须先做 NFC：一个显示字符可由四个分解码点组成，提前按原始长度截断会悄悄丢掉有效术语。
-    return Array.from(cleanGlossaryText(value).slice(0, length * 2)).slice(0, length).join('');
+    const cleaned = cleanGlossaryText(value);
+    const limit = Math.min(cleaned.length, length * 2);
+    let end = 0;
+    let count = 0;
+    while (end < limit && count < length) {
+        const code = cleaned.charCodeAt(end);
+        end += code >= 0xd800 && code <= 0xdbff && end + 1 < limit
+            && cleaned.charCodeAt(end + 1) >= 0xdc00 && cleaned.charCodeAt(end + 1) <= 0xdfff ? 2 : 1;
+        count += 1;
+    }
+    return cleaned.slice(0, end);
 }
 
 export function normalizeGlossaryLanguage(value: unknown): string {
@@ -163,16 +173,41 @@ export function normalizeGlossaryIds(
         && ID_PATTERN.test(id) && (!known || known.has(id))))].slice(0, GLOSSARY_LIMITS.libraries);
 }
 
+export function isDeeplyFrozenGlossaryLibraries(libraries: readonly GlossaryLibrary[]): boolean {
+    return Object.isFrozen(libraries) && libraries.every(library =>
+        Object.isFrozen(library)
+        && Array.isArray(library.domains) && Object.isFrozen(library.domains)
+        && Array.isArray(library.entries) && Object.isFrozen(library.entries)
+        && library.entries.every(entry => Object.isFrozen(entry)),
+    );
+}
+
+const frozenRevisionCache = new WeakMap<readonly GlossaryLibrary[], string>();
+
 /** 忽略库名称和条目标识等展示信息，但保留顺序及全部作用域；保证长任务不会混用变更前后的词表。 */
 export function buildGlossaryRevision(
     libraries: readonly GlossaryLibrary[] | undefined,
     enabled: boolean | undefined,
 ): string {
     if (!enabled) return 'glossary-v1:disabled';
-    const semantic = normalizeGlossaryLibraries(libraries).map((library) => ({
-        id: library.id, enabled: library.enabled, sourceLanguage: library.sourceLanguage,
-        targetLanguage: library.targetLanguage, domains: library.domains,
-        entries: library.entries.map(({source, target, caseSensitive}) => ({source, target, caseSensitive})),
-    }));
-    return `glossary-v1:${sha256Hex(JSON.stringify(semantic))}`;
+    const canCache = Array.isArray(libraries) && isDeeplyFrozenGlossaryLibraries(libraries);
+    if (canCache) {
+        const cached = frozenRevisionCache.get(libraries);
+        if (cached !== undefined) return cached;
+    }
+    const normalized = normalizeGlossaryLibraries(libraries);
+    const parts: string[] = ['['];
+    for (let i = 0; i < normalized.length; i += 1) {
+        if (i > 0) parts.push(',');
+        const library = normalized[i]!;
+        parts.push(JSON.stringify({
+            id: library.id, enabled: library.enabled, sourceLanguage: library.sourceLanguage,
+            targetLanguage: library.targetLanguage, domains: library.domains,
+            entries: library.entries.map(({source, target, caseSensitive}) => ({source, target, caseSensitive})),
+        }));
+    }
+    parts.push(']');
+    const revision = `glossary-v1:${sha256Hex(parts.join(''))}`;
+    if (canCache) frozenRevisionCache.set(libraries, revision);
+    return revision;
 }

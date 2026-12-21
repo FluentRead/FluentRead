@@ -834,4 +834,17 @@ describe('术语库高频匹配缓存与 Unicode 快速预筛边界', () => {
         expect(resolveGlossary(mutableLibs, context({text: 'extra', pageUrl: 'https://docs.example.com/a'})).terms)
             .toEqual([{source: 'extra', target: '额外'}]);
     });
+
+    it('buildGlossaryRevision 对深度冻结词库复用 WeakMap 缓存且保持哈希完全一致', () => {
+        const frozenEntry = Object.freeze(entry('API', '接口'));
+        const frozenLib = Object.freeze({
+            ...library({id: 'f1', domains: Object.freeze(['example.com']) as unknown as string[], entries: Object.freeze([frozenEntry]) as unknown as ReturnType<typeof entry>[]}),
+        });
+        const frozenLibs = Object.freeze([frozenLib]);
+        const rev1 = buildGlossaryRevision(frozenLibs, true);
+        const rev2 = buildGlossaryRevision(frozenLibs, true);
+        expect(rev2).toBe(rev1);
+        expect(rev1).toBe(buildGlossaryRevision([frozenLib], true));
+        expect(buildGlossaryRevision(frozenLibs, false)).toBe('glossary-v1:disabled');
+    });
 });

@@ -416,4 +416,66 @@ describe('envelopeCrypto', () => {
         })).rejects.toMatchObject({code: 'conflict'});
         expect(disconnect).toHaveBeenCalledTimes(2);
     });
+
+    it('covers envelopeCrypto cache hit/expiry/LRU eviction, clearEnvelopeCryptoCache, and canonical base64 rejection', async () => {
+        const {clearEnvelopeCryptoCache} = await import('@/src/services/config/envelopeCrypto');
+        clearEnvelopeCryptoCache();
+        let nowMs = 2_000_000;
+        vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+        const deriveBitsSpy = vi.spyOn(crypto.subtle, 'deriveBits').mockResolvedValue(new Uint8Array(16).buffer);
+        const deriveKeySpy = vi.spyOn(crypto.subtle, 'deriveKey').mockResolvedValue({} as CryptoKey);
+        const importSpy = vi.spyOn(crypto.subtle, 'importKey').mockResolvedValue({} as CryptoKey);
+        try {
+            await computeKeyFingerprint(PASS_A);
+            await computeKeyFingerprint(PASS_A);
+            expect(deriveBitsSpy).toHaveBeenCalledTimes(1);
+
+            nowMs += 11 * 60_000;
+            await computeKeyFingerprint(PASS_A);
+            expect(deriveBitsSpy).toHaveBeenCalledTimes(2);
+
+            for (let i = 0; i < 16; i += 1) {
+                await computeKeyFingerprint(`${PASS_A}-${i}`);
+            }
+            expect(deriveBitsSpy).toHaveBeenCalledTimes(18);
+            // Trigger expired derived key branch via encrypt + decrypt with same salt
+            const encSpy = vi.spyOn(crypto.subtle, 'encrypt').mockResolvedValue(new Uint8Array(24).buffer);
+            const decSpy = vi.spyOn(crypto.subtle, 'decrypt').mockResolvedValue(new TextEncoder().encode('ok').buffer);
+            const envJson = await encryptEnvelopeValue('ok', PASS_A);
+            await decryptEnvelopeValue(envJson, PASS_A);
+            expect(deriveKeySpy).toHaveBeenCalledTimes(1);
+            nowMs += 11 * 60_000;
+            await decryptEnvelopeValue(envJson, PASS_A);
+            expect(deriveKeySpy).toHaveBeenCalledTimes(2);
+            clearEnvelopeCryptoCache();
+            encSpy.mockRestore();
+            decSpy.mockRestore();
+        } finally {
+            deriveBitsSpy.mockRestore();
+            deriveKeySpy.mockRestore();
+            importSpy.mockRestore();
+            vi.restoreAllMocks();
+        }
+
+        // Canonical base64 rejection (length % 4, pad-2, pad-1)
+        const mkEnv = (salt: string) => JSON.stringify({
+            encrypted: true,
+            version: ENVELOPE_CRYPTO_VERSION,
+            alg: ENVELOPE_CRYPTO_ALG,
+            kdf: ENVELOPE_CRYPTO_KDF,
+            iterations: ENVELOPE_CRYPTO_ITERATIONS,
+            salt,
+            iv: 'AAAAAAAAAAAAAAAA',
+            data: 'AAAAAAAAAAAAAAAAAAAAAAAA',
+        });
+        await expect(decryptEnvelopeValue(mkEnv('a'), PASS_A)).rejects.toMatchObject({code: 'decrypt-failed'});
+        await expect(decryptEnvelopeValue(mkEnv('YR=='), PASS_A)).rejects.toMatchObject({code: 'decrypt-failed'});
+        await expect(decryptEnvelopeValue(mkEnv('YWJ='), PASS_A)).rejects.toMatchObject({code: 'decrypt-failed'});
+        vi.stubGlobal('crypto', undefined);
+        try {
+            expect(() => clearEnvelopeCryptoCache()).not.toThrow();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
 });

@@ -78,4 +78,61 @@ describe('Google Drive 本机认证加密', () => {
             message: '云端备份由更新版本的 FluentRead 创建，请先升级扩展后再同步。',
         });
     });
+
+    it('会话密钥缓存命中、过期失效、16 条 LRU 淘汰、clearDriveKeyCache 与规范 Base64 校验', async () => {
+        const {clearDriveKeyCache} = await import('@/src/platform/google-drive/encryption');
+        clearDriveKeyCache();
+        let nowMs = 1_000_000;
+        vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+        const fakeKey = {} as CryptoKey;
+        const deriveSpy = vi.spyOn(crypto.subtle, 'deriveKey').mockResolvedValue(fakeKey);
+        const importSpy = vi.spyOn(crypto.subtle, 'importKey').mockResolvedValue({} as CryptoKey);
+        try {
+            const salt0 = new Uint8Array(16).fill(0);
+            const first = await deriveDriveEncryptionKey(password, {salt: salt0});
+            const second = await deriveDriveEncryptionKey(password, {salt: salt0});
+            expect(first.key).toBe(second.key);
+            expect(deriveSpy).toHaveBeenCalledTimes(1);
+
+            // 过期后重新派生
+            nowMs += 11 * 60_000;
+            await deriveDriveEncryptionKey(password, {salt: salt0});
+            expect(deriveSpy).toHaveBeenCalledTimes(2);
+
+            // 填满 16 条触发 LRU 淘汰最旧条目
+            for (let i = 1; i <= 16; i += 1) {
+                await deriveDriveEncryptionKey(password, {salt: new Uint8Array(16).fill(i)});
+            }
+            expect(deriveSpy).toHaveBeenCalledTimes(18);
+            // salt0 已被淘汰，重新调用会再次派生
+            await deriveDriveEncryptionKey(password, {salt: salt0});
+            expect(deriveSpy).toHaveBeenCalledTimes(19);
+
+            // clearDriveKeyCache 后立即失效
+            clearDriveKeyCache();
+            await deriveDriveEncryptionKey(password, {salt: salt0});
+            expect(deriveSpy).toHaveBeenCalledTimes(20);
+        } finally {
+            deriveSpy.mockRestore();
+            importSpy.mockRestore();
+            vi.restoreAllMocks();
+        }
+        // 非规范 1-pad 与非法 salt
+        const badPad1 = JSON.stringify({
+            format: DRIVE_ENCRYPTION_FORMAT,
+            version: 1,
+            kdf: 'PBKDF2-SHA256',
+            iterations: DRIVE_ENCRYPTION_ITERATIONS,
+            cipher: 'AES-256-GCM',
+            salt: 'YWJ=',
+            iv: 'AAAAAAAAAAAAAAAA',
+            ciphertext: 'AAAAAAAAAAAAAAAAAAAAAA==',
+        });
+        await expect(decryptDriveConfig(badPad1, password)).rejects.toThrow('编码无效');
+        await expect(deriveDriveEncryptionKey(password, {salt: new Uint8Array(8)})).rejects.toThrow('盐长度');
+        await expect(deriveDriveEncryptionKey(password, {salt: 'not-bytes' as unknown as Uint8Array<ArrayBuffer>})).rejects.toThrow('盐长度');
+        await expect(deriveDriveEncryptionKey(password, {keyMode: 'invalid' as unknown as 'app'})).rejects.toThrow('加密口令模式');
+        vi.stubGlobal('crypto', undefined);
+        expect(() => clearDriveKeyCache()).not.toThrow();
+    });
 });

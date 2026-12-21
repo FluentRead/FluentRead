@@ -34,6 +34,10 @@ export interface BrowserSyncApiOptions {
     maxDecompressedBytes?: number;
 }
 
+export interface BrowserSyncWriteOptions {
+    verifyIntegrity?: boolean;
+}
+
 const CORRUPT_VERSION_PREFIX = 'corrupt:';
 
 function isWriteRateLimitError(error: unknown): boolean {
@@ -168,7 +172,12 @@ export function createBrowserSyncApi(options: BrowserSyncApiOptions = {}) {
         };
     }
 
-    async function write(session: BrowserSyncSession, content: string, previous: CloudSyncFile | null): Promise<CloudSyncFile> {
+    async function write(
+        session: BrowserSyncSession,
+        content: string,
+        previous: CloudSyncFile | null,
+        writeOptions?: BrowserSyncWriteOptions,
+    ): Promise<CloudSyncFile> {
         assertEncryptedEnvelope(content);
         if (previous && (previous.id !== BROWSER_SYNC_FILE_ID || !canMutateCloudFile(previous))) {
             throw new BrowserSyncError('version', '浏览器同步备份缺少有效的条件版本号，已阻止覆盖。');
@@ -221,11 +230,26 @@ export function createBrowserSyncApi(options: BrowserSyncApiOptions = {}) {
             });
         }
 
-        const verified = await read(session);
-        if (!verified || verified.file.version !== revision || verified.content !== content) {
+        if (writeOptions?.verifyIntegrity) {
+            const verified = await read(session);
+            if (!verified || verified.file.version !== revision || verified.content !== content) {
+                throw new BrowserSyncError('conflict', '浏览器同步写入后核验不一致，可能已被其他设备并发修改。');
+            }
+            return verified.file;
+        }
+        const readBackItems = await readItems(session);
+        const expectedEntries = Object.entries(encoded.items);
+        const matchesWritten = expectedEntries.every(([key, value]) => readBackItems[key] === value)
+            && collectStaleBrowserSyncChunkKeys(Object.keys(readBackItems), encoded.chunkCount).length === 0;
+        if (!matchesWritten) {
             throw new BrowserSyncError('conflict', '浏览器同步写入后核验不一致，可能已被其他设备并发修改。');
         }
-        return verified.file;
+        return {
+            id: BROWSER_SYNC_FILE_ID,
+            version: revision,
+            modifiedTime,
+            conditionalVersion: true,
+        };
     }
 
     async function remove(session: BrowserSyncSession, previous: CloudSyncFile): Promise<void> {

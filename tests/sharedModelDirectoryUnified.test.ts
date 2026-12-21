@@ -565,4 +565,82 @@ describe('local-translation artifactStore shared model directory integration', (
         expect(fetcher).toHaveBeenCalledOnce();
         expect(await artifactComplete(artifact)).toBe(true);
     });
+
+    it('trusts matching lastModified receipt outside 1s window, re-verifies on verifyIntegrity/mtime mismatch, and tolerates missing/invalid lastModified', async () => {
+        const bytes = new TextEncoder().encode('verified-shared-bytes');
+        const storedFiles = new Map<string, {bytes: Uint8Array; lastModified: number}>();
+        let failPostWriteGetFile = false;
+        const makeDir = (prefix = ''): FileSystemDirectoryHandle => ({
+            kind: 'directory',
+            name: prefix || 'root',
+            queryPermission: async () => 'granted',
+            getDirectoryHandle: async (name: string) => makeDir(`${prefix}${name}/`),
+            getFileHandle: async (name: string, options?: {create?: boolean}) => {
+                const key = `${prefix}${name}`;
+                if (!storedFiles.has(key) && !options?.create) throw new DOMException('missing', 'NotFoundError');
+                return {
+                    kind: 'file',
+                    name,
+                    getFile: async () => {
+                        if (failPostWriteGetFile && name === 'model.onnx') throw new Error('stat unavailable');
+                        const item = storedFiles.get(key) ?? {bytes: new Uint8Array(), lastModified: 0};
+                        return new File([new Uint8Array(item.bytes)], name, {lastModified: item.lastModified});
+                    },
+                    createWritable: async () => {
+                        const chunks: Uint8Array[] = [];
+                        return {
+                            write: async (val: string | Uint8Array) => { chunks.push(typeof val === 'string' ? new TextEncoder().encode(val) : val.slice()); },
+                            close: async () => {
+                                const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+                                let at = 0;
+                                for (const c of chunks) { out.set(c, at); at += c.length; }
+                                storedFiles.set(key, {bytes: out, lastModified: Date.now() - 5_000});
+                            },
+                            abort: async () => undefined,
+                        };
+                    },
+                } as unknown as FileSystemFileHandle;
+            },
+            removeEntry: async (name: string) => { storedFiles.delete(`${prefix}${name}`); },
+        } as unknown as FileSystemDirectoryHandle);
+
+        const cache = createSharedModelNamespaceCache(makeDir(), {
+            resolveIdentity: () => ({namespace: 'ocr', modelId: 'm', revision: 'r', file: 'model.onnx', folder: 'm'}),
+        });
+        await cache.put('https://example.test/model.onnx', new Response(bytes, {headers: {'Content-Length': String(bytes.byteLength)}}));
+        const modelKey = 'FluentRead/ocr/m/r/model.onnx';
+        const metaKey = `${modelKey}.fluentread.json`;
+        const oldMtime = storedFiles.get(modelKey)!.lastModified;
+        // Same-length tamper with unchanged >1s-old lastModified: warm receipt skips SHA-256 unless verifyIntegrity is requested
+        storedFiles.set(modelKey, {bytes: new TextEncoder().encode('TAMPERED-shared-bytes'), lastModified: oldMtime});
+        expect(await (await cache.match('https://example.test/model.onnx'))!.text()).toBe('TAMPERED-shared-bytes');
+        // Manual verifyIntegrity re-hashes and rejects/removes metadata
+        await expect((await cache.match('https://example.test/model.onnx', {verifyIntegrity: true}))!.text()).rejects.toThrow('校验失败');
+        expect(storedFiles.has(metaKey)).toBe(false);
+
+        // Rewrite with updated mtime mismatch triggers re-hash automatically
+        await cache.put('https://example.test/model.onnx', new Response(bytes, {headers: {'Content-Length': String(bytes.byteLength)}}));
+        storedFiles.set(modelKey, {bytes: new TextEncoder().encode('TAMPERED-shared-bytes'), lastModified: Date.now()});
+        await expect((await cache.match('https://example.test/model.onnx'))!.text()).rejects.toThrow('校验失败');
+
+        // Invalid negative lastModified rejects metadata cleanly
+        storedFiles.set(metaKey, {bytes: new TextEncoder().encode(JSON.stringify({
+            schema: 1, namespace: 'ocr', modelId: 'm', revision: 'r', file: 'model.onnx', bytes: bytes.byteLength, sha256: 'a'.repeat(64), lastModified: -1,
+        })), lastModified: oldMtime});
+        expect(await cache.match('https://example.test/model.onnx')).toBeUndefined();
+
+        // getFile failure after write still writes valid metadata without lastModified
+        failPostWriteGetFile = true;
+        await cache.put('https://example.test/model.onnx', new Response(bytes, {headers: {'Content-Length': String(bytes.byteLength)}}));
+        failPostWriteGetFile = false;
+        const savedMeta = JSON.parse(new TextDecoder().decode(storedFiles.get(metaKey)!.bytes)) as {lastModified?: number};
+        expect(savedMeta.lastModified).toBeUndefined();
+
+        // Receipt with lastModified: 0 must not skip full SHA-256 verification
+        storedFiles.set(metaKey, {bytes: new TextEncoder().encode(JSON.stringify({
+            schema: 1, namespace: 'ocr', modelId: 'm', revision: 'r', file: 'model.onnx', bytes: bytes.byteLength, sha256: 'a'.repeat(64), lastModified: 0,
+        })), lastModified: oldMtime});
+        storedFiles.set(modelKey, {bytes: new TextEncoder().encode('TAMPERED-shared-bytes'), lastModified: 0});
+        await expect((await cache.match('https://example.test/model.onnx'))!.text()).rejects.toThrow('校验失败');
+    });
 });

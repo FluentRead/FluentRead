@@ -377,14 +377,13 @@ describe('QuickPanel reactive auto-save & interaction flows', () => {
         vi.stubGlobal('window', sharedDom.window);
         vi.stubGlobal('document', sharedDom.parsed.document);
 
-        const hostName = href.startsWith('http') ? new URL(href).hostname : null;
         setUserscriptPageStateBridge({
             readPageState: () => ({
-                domain: hostName,
+                domain: href.startsWith('http') ? 'example.com' : null,
                 uiLanguage: config.uiLanguage,
                 paused: config.on === false,
-                siteDisabled: Boolean(hostName && config.disabledExtensionDomains.includes(hostName)),
-                alwaysTranslateSite: Boolean(hostName && config.alwaysTranslateDomains.includes(hostName)),
+                siteDisabled: config.disabledExtensionDomains.includes('example.com'),
+                alwaysTranslateSite: config.alwaysTranslateDomains.includes('example.com'),
                 floatingBallDisabledOnSite: false,
                 floatingBallHiddenForPage: false,
                 floatingBallDisabledGlobally: false,
@@ -460,15 +459,15 @@ describe('QuickPanel reactive auto-save & interaction flows', () => {
         await settle();
         expect(ctx.onOpenOptions).toHaveBeenCalledWith({section: 'settings-translation-center'});
 
-        // Site rules are mutually aware (enabling disable clears always-translate for exact host)
+        // Site rules are mutually aware (enabling disable clears always-translate)
         ctx.host.querySelector<HTMLButtonElement>('[data-testid="qp-always-translate-site"]')?.click();
         await settle();
-        expect(ctx.config.alwaysTranslateDomains).toContain('docs.example.com');
+        expect(ctx.config.alwaysTranslateDomains).toContain('example.com');
 
         ctx.host.querySelector<HTMLButtonElement>('[data-testid="qp-disable-site"]')?.click();
         await settle();
-        expect(ctx.config.disabledExtensionDomains).toContain('docs.example.com');
-        expect(ctx.config.alwaysTranslateDomains).not.toContain('docs.example.com');
+        expect(ctx.config.disabledExtensionDomains).toContain('example.com');
+        expect(ctx.config.alwaysTranslateDomains).not.toContain('example.com');
 
         // Quick feature toggles save immediately
         ctx.host.querySelector<HTMLButtonElement>('[data-testid="qp-toggle-hover"]')?.click();
@@ -495,28 +494,6 @@ describe('QuickPanel reactive auto-save & interaction flows', () => {
         ctx.host.querySelector<HTMLButtonElement>('[data-testid="qp-toggle-pause"]')?.click();
         await settle();
         expect(ctx.config.on).toBe(false);
-    });
-
-    it('excludes current subdomain via neverAutoTranslateDomains without removing wildcard alwaysTranslate rule', async () => {
-        const ctx = await mountQuickPanel(
-            {
-                alwaysTranslateDomains: ['*.linux.do'],
-                neverAutoTranslateDomains: [],
-            },
-            {href: 'https://cdk.linux.do/redeem'},
-        );
-        const alwaysBtn = ctx.host.querySelector<HTMLButtonElement>('[data-testid="qp-always-translate-site"]')!;
-        expect(alwaysBtn.getAttribute('aria-checked')).toBe('true');
-        alwaysBtn.click();
-        await settle();
-        expect(ctx.config.alwaysTranslateDomains).toEqual(['*.linux.do']);
-        expect(ctx.config.neverAutoTranslateDomains).toEqual(['cdk.linux.do']);
-        expect(alwaysBtn.getAttribute('aria-checked')).toBe('false');
-        alwaysBtn.click();
-        await settle();
-        expect(ctx.config.alwaysTranslateDomains).toEqual(['*.linux.do']);
-        expect(ctx.config.neverAutoTranslateDomains).toEqual([]);
-        expect(alwaysBtn.getAttribute('aria-checked')).toBe('true');
     });
 
     it('opens inline searchable service picker, handles layered Escape, and jumps to Full Options with initialService when setup is needed', async () => {

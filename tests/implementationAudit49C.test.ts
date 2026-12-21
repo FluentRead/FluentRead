@@ -1194,10 +1194,10 @@ describe('audit49C single-site preferences public preview', () => {
     });
     it('rejects malformed or non-HTTP input while retaining sorted multi-site listing', () => {
         for (const value of ['', '://', 'file:///fixture', 'javascript:alert(1)']) expect(previewSitePreferences(value, basePreferences)).toBeNull();
-        expect(listSitePreferences(basePreferences).map(row => row.domain)).toEqual(['blocked.com', 'docs.example.com']);
+        expect(listSitePreferences(basePreferences).map(row => row.domain)).toEqual(['blocked.com', 'example.com']);
     });
     it('avoids sorting all site rows for a bounded one-site preview and records the same output', () => {
-        const domains = Array.from({length: 512}, (_, index) => `*.site${511 - index}.com`);
+        const domains = Array.from({length: 512}, (_, index) => `site${511 - index}.com`);
         const config = {...basePreferences, alwaysTranslateDomains: domains, disabledExtensionDomains: domains.slice(0, 256), floatingBallDisabledDomains: domains.slice(256)};
         const original = String.prototype.localeCompare; let comparisons = 0;
         const outputs: unknown[] = []; const start = performance.now();
@@ -1215,25 +1215,8 @@ describe('audit49C single-site preferences public preview', () => {
             elapsedMs: performance.now() - start, output: outputs, outputSHA256,
             }, null, 2));
         }
-        const expectedSingle = {
-            url: 'https://docs.site7.com/article',
-            domain: 'site7.com',
-            hostname: 'docs.site7.com',
-            extension: 'enabled',
-            disabledMatchedRule: null,
-            translation: 'site',
-            neverAutoTranslate: false,
-            autoTranslateMatchedRule: '*.site7.com',
-            autoTranslateExcludedByRule: null,
-            floatingBall: 'hidden-site',
-            floatingBallMatchedRule: '*.site7.com',
-            display: 'bilingual',
-            displayMatchedRule: null,
-            informationHighlight: 'manual',
-            informationHighlightMatchedRule: null,
-        };
-        expect(outputs[0]).toEqual(expectedSingle);
-        expect(outputSHA256).toBe(createHash('sha256').update(JSON.stringify(Array.from({length: 12}, () => expectedSingle))).digest('hex'));
+        expect(outputs[0]).toEqual({url: 'https://docs.site7.com/article', domain: 'site7.com', extension: 'enabled', display: 'bilingual', translation: 'site', floatingBall: 'hidden-site', informationHighlight: 'manual'});
+        expect(outputSHA256).toBe('1797f58bed0f59165a574d45ca9d3828f624c36b845049d43d0c81bc1c6a1d79');
         expect(comparisons).toBe(0);
     });
 });

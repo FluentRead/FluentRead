@@ -31,7 +31,7 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import {config as initialConfig, subscribeConfig, requestConfigPatch} from '@/src/services/config/store';
-import {isExtensionDisabledOnSite, normalizeSiteHostname} from '@/src/core/site-rules/domain';
+import {getSiteBaseDomain, isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
 import {useUiI18n} from '@/src/ui/i18n';
 import {isWritingEligibleUrl, isWritingPage, type WritingIntent, type WritingSiteId} from '@/src/core/config/writing';
 import {
@@ -134,7 +134,7 @@ const richMediaProtected = computed(() => Boolean(snapshot.value && hasRichMedia
 const plainTextOutput = computed(() => isPlainTextWritingSite(snapshot.value?.site));
 const activeSite = computed<WritingSiteId | undefined>(() => snapshot.value?.site ?? undefined);
 const hasSelection = computed(() => Boolean(snapshot.value?.selectedText?.trim()));
-const canHideOnSite = computed(() => Boolean(normalizeSiteHostname(location.href)));
+const canHideOnSite = computed(() => Boolean(getSiteBaseDomain(location.href)));
 
 type Entry = {host: HTMLElement; button: HTMLButtonElement; action: HTMLElement; abort: AbortController};
 const entries = new Map<HTMLElement, Entry>();
@@ -264,7 +264,7 @@ function visible(element: HTMLElement): boolean {
 
 async function hideOnSite() {
   if (saving.value) return;
-  const domain = normalizeSiteHostname(location.href);
+  const domain = getSiteBaseDomain(location.href);
   if (!domain) {
     writingEntrySaveFailure.value = true;
     surfaceError.value = t('inputWriting.input.errorGeneric');

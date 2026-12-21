@@ -214,8 +214,6 @@ describe('configuration transfer helpers', () => {
       system_role: {openai: 'Custom system prompt'},
       user_role: {openai: 'Custom user prompt: {{text}}'},
       alwaysTranslateDomains: ['example.com'],
-      neverAutoTranslateDomains: ['cdk.linux.do'],
-      sitePreferencesSchemaVersion: 1,
       count: 99,
       persistCredentials: true,
       __fluentConfigRevision: 42,
@@ -241,8 +239,6 @@ describe('configuration transfer helpers', () => {
     expect(exported.system_role).toEqual(source.system_role)
     expect(exported.user_role).toEqual(source.user_role)
     expect(exported.alwaysTranslateDomains).toEqual(['example.com'])
-    expect(exported.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
-    expect(exported.sitePreferencesSchemaVersion).toBe(1)
     expect(exported).not.toHaveProperty('persistCredentials')
     expect(exported).not.toHaveProperty('count')
     expect(exported).not.toHaveProperty('__fluentConfigRevision')
@@ -685,35 +681,18 @@ describe('configuration transfer helpers', () => {
     expect(prepared.proxy).toEqual({openai: proxy})
   })
 
-  it('preserves always-translate and never-auto-translate site rules through export/import and migrates legacy v0 exports once', () => {
-    // 旧版导出（无 sitePreferencesSchemaVersion）在归一化导出与导入时一次性迁移为 *.eTLD+1。
-    const legacyExported = prepareConfigForExport({
+  it('preserves always-translate site rules through export and normalized import', () => {
+    const exported = prepareConfigForExport({
       ...validConfig,
       alwaysTranslateDomains: ['https://docs.example.com/guide', 'EXAMPLE.COM', 'news.bbc.co.uk'],
       disabledExtensionDomains: ['https://app.example.net/settings', 'EXAMPLE.NET'],
     })
 
-    expect(legacyExported.sitePreferencesSchemaVersion).toBe(1)
-    expect(legacyExported.alwaysTranslateDomains).toEqual(['*.example.com', '*.bbc.co.uk'])
-    expect(legacyExported.disabledExtensionDomains).toEqual(['*.example.net'])
-    expect(isConfigImportValid(legacyExported)).toBe(true)
-    expect(normalizeConfig(legacyExported).alwaysTranslateDomains).toEqual(['*.example.com', '*.bbc.co.uk'])
-    expect(normalizeConfig(legacyExported).disabledExtensionDomains).toEqual(['*.example.net'])
-
-    // 新版导出（sitePreferencesSchemaVersion: 1）保留精确主机、子域通配与排除自动翻译名单。
-    const v1Exported = prepareConfigForExport({
-      ...validConfig,
-      sitePreferencesSchemaVersion: 1,
-      alwaysTranslateDomains: ['https://linux.do/', '*.example.com'],
-      neverAutoTranslateDomains: ['https://cdk.linux.do/'],
-      disabledExtensionDomains: ['app.example.net'],
-    })
-    const v1Imported = prepareConfigForImport(v1Exported, normalizeConfig(validConfig))
-    expect(v1Exported.alwaysTranslateDomains).toEqual(['linux.do', '*.example.com'])
-    expect(v1Exported.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
-    expect(v1Imported.alwaysTranslateDomains).toEqual(['linux.do', '*.example.com'])
-    expect(v1Imported.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
-    expect(v1Imported.disabledExtensionDomains).toEqual(['app.example.net'])
+    // 完整导出在写出前已归一化为可注册主域名，重新导入保持同一结果。
+    expect(exported.alwaysTranslateDomains).toEqual(['example.com', 'bbc.co.uk'])
+    expect(isConfigImportValid(exported)).toBe(true)
+    expect(normalizeConfig(exported).alwaysTranslateDomains).toEqual(['example.com', 'bbc.co.uk'])
+    expect(normalizeConfig(exported).disabledExtensionDomains).toEqual(['example.net'])
   })
 
   it('导出和导入保留 API Key 恢复策略，但不把它当作凭据', () => {

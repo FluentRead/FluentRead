@@ -118,7 +118,6 @@ const NON_RESETTABLE_FIELDS: ReadonlySet<string> = new Set([
   'sectionTranslationRules',
   'siteAdaptation',
   'alwaysTranslateDomains',
-  'neverAutoTranslateDomains',
   'disabledExtensionDomains',
   'translationOnlyDomains',
   'floatingBallDisabledDomains',
@@ -229,7 +228,6 @@ const TRUNCATED_SERVICE_ARRAY_FIELDS: ReadonlySet<string> = new Set([
 ]);
 const TRUNCATED_PLAIN_ARRAY_FIELDS: ReadonlySet<string> = new Set([
   'alwaysTranslateDomains',
-  'neverAutoTranslateDomains',
   'disabledExtensionDomains',
   'translationOnlyDomains',
   'floatingBallDisabledDomains',

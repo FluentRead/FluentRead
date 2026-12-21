@@ -477,13 +477,12 @@ describe('site adaptation settings persistence and editor behavior', () => {
         expect(summarizeRuleHosts(['a.com'], 2)).toEqual({visible: ['a.com'], overflowCount: 0, overflowText: ''});
 
         const prefRows = [
-            {domain: 'a.com', alwaysTranslate: true, neverAutoTranslate: false, extensionDisabled: false, floatingBallHidden: false, translationOnly: true, informationHighlight: 'enabled' as const},
-            {domain: 'b.com', alwaysTranslate: false, neverAutoTranslate: true, extensionDisabled: true, floatingBallHidden: true, translationOnly: false, informationHighlight: 'disabled' as const},
+            {domain: 'a.com', alwaysTranslate: true, extensionDisabled: false, floatingBallHidden: false, translationOnly: true, informationHighlight: 'enabled' as const},
+            {domain: 'b.com', alwaysTranslate: false, extensionDisabled: true, floatingBallHidden: true, translationOnly: false, informationHighlight: 'disabled' as const},
         ];
-        expect(summarizeSitePreferences(prefRows)).toEqual({all: 2, always: 1, never: 1, disabled: 1, hidden: 1, single: 1, highlightOn: 1, highlightOff: 1});
+        expect(summarizeSitePreferences(prefRows)).toEqual({all: 2, always: 1, disabled: 1, hidden: 1, single: 1, highlightOn: 1, highlightOff: 1});
         expect(filterSitePreferences(prefRows, '', 'all')).toHaveLength(2);
         expect(filterSitePreferences(prefRows, '', 'always').map((row) => row.domain)).toEqual(['a.com']);
-        expect(filterSitePreferences(prefRows, '', 'never').map((row) => row.domain)).toEqual(['b.com']);
         expect(filterSitePreferences(prefRows, '', 'disabled').map((row) => row.domain)).toEqual(['b.com']);
         expect(filterSitePreferences(prefRows, '', 'hidden').map((row) => row.domain)).toEqual(['b.com']);
         expect(filterSitePreferences(prefRows, '', 'single').map((row) => row.domain)).toEqual(['a.com']);

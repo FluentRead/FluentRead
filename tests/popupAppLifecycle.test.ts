@@ -999,67 +999,13 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     expect(always.getAttribute('aria-checked')).toBe('false');expect(always.textContent).toContain('自动翻译已暂停');expect(always.getAttribute('title')).toContain('恢复扩展后继续自动翻译');expect(always.getAttribute('aria-description')).toContain('子域名');expect(disabled.getAttribute('title')).toContain('禁用优先于自动翻译')
     eventOf(disabled)();await drain();expect(state.config.alwaysTranslateDomains).toEqual(['example.com']);expect(state.config.disabledExtensionDomains).toEqual([]);expect(document.querySelector('[data-setting="always-translate-site"]')!.getAttribute('aria-checked')).toBe('true')
   })
-  it('禁用按钮可中断在途翻译，规则保存期间锁定主卡片两个开关并在完成后不展示卡片底部提示行',async()=>{
+  it('禁用按钮可中断在途翻译，规则保存期间锁定两个开关并在完成后不展示卡片底部提示行',async()=>{
     await mount();const reply=deferred(),commit=deferred();send.mockReturnValueOnce(reply.promise);const pending=eventOf(button('page-translation'))();await drain()
     const disabled=document.querySelector('[data-setting="disable-extension-site"]')!;expect(disabled.hasAttribute('disabled')).toBe(false);patches.mockReturnValueOnce(commit.promise);eventOf(disabled)();await drain()
     expect(state.pageState.busy).toBe(false);expect(state.pageState.savingRule).toBe(true);expect(document.querySelectorAll('.site-rule-saving')).toHaveLength(2);expect(state.notice).toBe('');expect(patches).toHaveBeenCalledWith(expect.objectContaining({disabledExtensionDomains:['example.com']}))
     for(const element of document.querySelectorAll('.site-rule-button')) {expect(element.hasAttribute('disabled')).toBe(true);expect(element.getAttribute('aria-busy')).toBe('true')}
     reply.resolve({status:'success',isTranslated:true});await pending;await drain();expect(state.pageTranslated).toBe(false);commit.resolve(undefined);await drain()
     expect(state.pageState.savingRule).toBe(false);expect(state.notice).toBe('');expect(document.querySelector('.notice')).toBeNull();expect(document.querySelector('[data-setting="disable-extension-site"]')?.textContent).toContain('已禁用扩展')
-  })
-  it('子域名页面主卡片保持双开关一键精确排除，高级作用域与不自动翻译在底部 siteRule 抽屉中操作',async()=>{
-    config.alwaysTranslateDomains=['*.linux.do'];config.neverAutoTranslateDomains=[]
-    getTab.mockResolvedValue([{id:7,windowId:3,url:'https://cdk.linux.do/redeem'}])
-    await mount()
-    expect(state.currentSiteDomain).toBe('cdk.linux.do')
-    expect(document.querySelectorAll('.site-rule-row [role="switch"]')).toHaveLength(2)
-    expect(document.querySelector('.site-rule-row [data-setting="site-rule-scope"]')).toBeNull()
-    expect(document.querySelector('[data-setting="always-translate-site"]')?.getAttribute('aria-checked')).toBe('true')
-
-    // 主卡片一键关闭始终翻译 -> 写入 cdk.linux.do 到 neverAutoTranslateDomains，保留 *.linux.do
-    eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain()
-    expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
-    expect(state.config.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
-    expect(document.querySelector('[data-setting="always-translate-site"]')?.getAttribute('aria-checked')).toBe('false')
-    expect(document.querySelector('[data-setting="always-translate-site"]')?.textContent).toContain('已排除自动翻译')
-
-    // 再次点击主卡片开关 -> 恢复精确排除，不重复写入 cdk.linux.do
-    eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain()
-    expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
-    expect(state.config.neverAutoTranslateDomains).toEqual([])
-    expect(document.querySelector('[data-setting="always-translate-site"]')?.getAttribute('aria-checked')).toBe('true')
-
-    // 打开底部 siteRule 抽屉 -> 展示生效提示、作用域切换和三态自动翻译分段器
-    eventOf(button('site-rule-more'))();await waitForAsyncSelector('[data-testid="site-rule-drawer"]')
-    expect(state.drawerVisible).toBe(true)
-    expect(state.activeDrawer).toBe('siteRule')
-    expect(document.querySelector('[data-scope-option="exact"]')?.getAttribute('aria-pressed')).toBe('true')
-    expect(document.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('*.linux.do')
-    // exact 作用域自身规则为 default（不把 *.linux.do 混显示为 exact 始终翻译）
-    expect(button('drawer-auto-translate-default').getAttribute('aria-pressed')).toBe('true')
-    expect(button('drawer-always-translate-site').getAttribute('aria-pressed')).toBe('false')
-    expect(button('drawer-never-auto-translate-site').getAttribute('aria-pressed')).toBe('false')
-
-    // 抽屉精确作用域下点击「不自动翻译」-> 写入 cdk.linux.do 到 neverAutoTranslateDomains，保留 *.linux.do
-    eventOf(button('drawer-never-auto-translate-site'))();await drain()
-    expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
-    expect(state.config.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
-    expect(button('drawer-never-auto-translate-site').getAttribute('aria-pressed')).toBe('true')
-    expect(document.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('cdk.linux.do')
-
-    // 精确作用域点击「默认」-> 清除 cdk.linux.do 排除项，恢复 *.linux.do 生效
-    eventOf(button('drawer-auto-translate-default'))();await drain()
-    expect(state.config.neverAutoTranslateDomains).toEqual([])
-    expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
-    expect(button('drawer-auto-translate-default').getAttribute('aria-pressed')).toBe('true')
-
-    // 切到 *.linux.do 作用域 -> 看到始终翻译已选中，点击「默认」移除 *.linux.do
-    eventOf(document.querySelector('[data-scope-option="wildcard"]')!)();await drain()
-    expect(document.querySelector('[data-scope-option="wildcard"]')?.getAttribute('aria-pressed')).toBe('true')
-    expect(button('drawer-always-translate-site').getAttribute('aria-pressed')).toBe('true')
-    eventOf(button('drawer-auto-translate-default'))();await drain()
-    expect(state.config.alwaysTranslateDomains).toEqual([])
-    expect(button('drawer-auto-translate-default').getAttribute('aria-pressed')).toBe('true')
   })
   it('站点保存失败回读权威配置且不展示卡片底部提示行，不能声称保存或启动翻译',async()=>{
     await mount();const commit=deferred();patches.mockReturnValueOnce(commit.promise);eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain();expect(commands()).toHaveLength(0)

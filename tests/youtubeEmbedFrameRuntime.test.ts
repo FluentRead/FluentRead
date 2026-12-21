@@ -86,7 +86,7 @@ describe('YouTube 内嵌字幕组合根', () => {
         expect(ports.language).toHaveBeenLastCalledWith('zh-CN'); expect(ports.mount).toHaveBeenCalledOnce();
     });
     it('关闭、站点禁用及恢复释放或重建同一挂载，并同步关闭MAIN桥', async () => {
-        ports.config.disabledExtensionDomains = ['*.youtube.com']; await startYoutubeEmbedContentApp(ctx());
+        ports.config.disabledExtensionDomains = ['youtube.com']; await startYoutubeEmbedContentApp(ctx());
         expect(ports.mount).not.toHaveBeenCalled(); expect(ports.bridge).toHaveBeenLastCalledWith(document, false);
         ports.config.disabledExtensionDomains = []; changed(); expect(ports.mount).toHaveBeenCalledOnce();
         ports.config.on = false; changed(); expect(ports.unmount).toHaveBeenCalledOnce(); expect(ports.bridge).toHaveBeenLastCalledWith(document, false);

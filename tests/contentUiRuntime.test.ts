@@ -292,7 +292,7 @@ describe('悬浮球 content runtime', () => {
     expect(canHideOnSite).toBe(true);
     await onHide('site', {isTrusted: true});
     expect(mocks.requestConfigPatch).toHaveBeenLastCalledWith(
-      {floatingBallDisabledDomains: ['other.net', 'docs.example.com']}, expect.any(Function),
+      {floatingBallDisabledDomains: ['other.net', 'example.com']}, expect.any(Function),
     );
     expect(runtime.isFloatingBallAllowedOnPage()).toBe(false);
     await onHide('global', {isTrusted: true});
@@ -429,7 +429,7 @@ describe('悬浮球 content runtime', () => {
     const staleProgress = mocks.subscribeFullPageTranslationProgress.mock.calls[0][0];
     const staleStatus = mocks.subscribeTranslationToolbarStatus.mock.calls[0][0];
     if (reason === 'setting') mocks.config.disableFloatingBall = true;
-    else mocks.config.floatingBallDisabledDomains = ['*.example.com'];
+    else mocks.config.floatingBallDisabledDomains = ['example.com'];
     runtime.unmountFloatingBall();
     await runtime.mountFloatingBall();
     expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
@@ -457,7 +457,7 @@ describe('悬浮球 content runtime', () => {
     mocks.createVueShadowUi.mockReturnValue(deferred.promise);
     const runtime = await import('@/src/features/floating-ball/content/runtime');
     const request = runtime.mountFloatingBall({} as never);
-    mocks.config.floatingBallDisabledDomains = ['*.example.com'];
+    mocks.config.floatingBallDisabledDomains = ['example.com'];
     const stale = ui(); deferred.resolve(stale);
     await expect(request).resolves.toBeNull();
     expect(stale.remove).toHaveBeenCalledOnce();
@@ -549,7 +549,7 @@ describe('悬浮球 content runtime', () => {
   it('站点在悬浮球禁用名单中时不挂载，移出名单后恢复', async () => {
     const originalLocation = Reflect.get(globalThis, 'location');
     Reflect.set(globalThis, 'location', {href: 'https://mail.example.com/inbox'});
-    mocks.config.floatingBallDisabledDomains = ['*.example.com'];
+    mocks.config.floatingBallDisabledDomains = ['example.com'];
     const mountedUi = ui({toggleTranslation: vi.fn()});
     mocks.createVueShadowUi.mockResolvedValue(mountedUi);
     const runtime = await import('@/src/features/floating-ball/content/runtime');
@@ -600,7 +600,7 @@ describe('悬浮球 content runtime', () => {
     // 3-scope hide works in userscript (site & global persist via requestConfigPatch)
     await onHide('site', {isTrusted: true});
     expect(mocks.requestConfigPatch).toHaveBeenCalledWith(
-      {floatingBallDisabledDomains: ['docs.example.com']}, expect.any(Function),
+      {floatingBallDisabledDomains: ['example.com']}, expect.any(Function),
     );
     await onHide('global', {isTrusted: true});
     expect(mocks.requestConfigPatch).toHaveBeenCalledWith(
@@ -1123,8 +1123,8 @@ describe('悬浮球 content runtime', () => {
     consoleError.mockRestore();
 
     // 站点列入 translationOnlyDomains 时锁定为仅译文并阻止写入
-    mocks.config.translationOnlyDomains = ['*.example.com'];
-    onConfigChange({...mocks.config, translationOnlyDomains: ['*.example.com']});
+    mocks.config.translationOnlyDomains = ['example.com'];
+    onConfigChange({...mocks.config, translationOnlyDomains: ['example.com']});
     expect(props.displayMode).toEqual({mode: 'single', locked: true});
     mocks.requestConfigPatch.mockClear();
     props.onDisplayModeToggle({isTrusted: true});

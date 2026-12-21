@@ -59,5 +59,5 @@ export {
     normalizeSelectionTranslatorDelay,
 } from './model/interactionDefaults';
 export {migrateModelIdentifier} from './model/modelMigration';
-export {Config, CURRENT_SITE_PREFERENCES_SCHEMA_VERSION} from './model/configClass';
+export {Config} from './model/configClass';
 export {normalizeConfig} from './model/normalizeConfig';

@@ -39,18 +39,28 @@ import {normalizeUiLanguage} from '@/src/core/i18n/language';
 import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {normalizeSiteAdaptationSettings} from '@/src/core/site-adaptation/schema';
 import {
-    migrateLegacySiteDomains,
     normalizeAlwaysTranslateDomains,
     normalizeDisabledExtensionDomains,
-    normalizeNeverAutoTranslateDomains,
     normalizeSiteDomains,
 } from '@/src/core/site-rules/domain';
 import {normalizeStringList} from './clone';
-import {CURRENT_SITE_PREFERENCES_SCHEMA_VERSION, shouldMigrateLegacySitePreferences, type Config} from './configClass';
+import type {Config} from './configClass';
 import {isSupportedTranslationService} from './providerNormalization';
 
 export function normalizeConfigLanguage(value: unknown): string {
     return typeof value === 'string' ? normalizeChineseLanguageCode(value) : '';
+}
+
+/**
+ * 兼容曾保存旧版网站偏好 schema v1（含 `*.example.com` 通配项）的配置：
+ * 仅当原始输入显式携带 `sitePreferencesSchemaVersion === 1` 时剥离前导 `*.`，
+ * 再交给既有 eTLD+1 域名归一化函数，避免已有网站规则在降级加载时被静默丢弃。
+ */
+export function stripLegacyWildcardSiteDomains(source: Partial<Config>, domains: unknown): unknown {
+    if ((source as {sitePreferencesSchemaVersion?: unknown}).sitePreferencesSchemaVersion !== 1 || !Array.isArray(domains)) {
+        return domains;
+    }
+    return domains.map((item) => (typeof item === 'string' ? item.trim().replace(/^\*\./u, '') : item));
 }
 
 export function normalizeAppearanceAndReadingConfig(normalized: Config, source: Partial<Config>): void {
@@ -95,24 +105,21 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     normalized.eagerTranslationCharacters = normalizeEagerTranslationCharacters(source.eagerTranslationCharacters);
     normalized.longParagraphLineBreakEnabled = source.longParagraphLineBreakEnabled === true;
     normalized.translationBeforeOriginal = source.translationBeforeOriginal === true;
-    const migrateLegacySiteRules = shouldMigrateLegacySitePreferences(source);
-    normalized.alwaysTranslateDomains = migrateLegacySiteRules
-        ? migrateLegacySiteDomains(source.alwaysTranslateDomains)
-        : normalizeAlwaysTranslateDomains(source.alwaysTranslateDomains);
-    normalized.neverAutoTranslateDomains = normalizeNeverAutoTranslateDomains(source.neverAutoTranslateDomains);
-    normalized.disabledExtensionDomains = migrateLegacySiteRules
-        ? migrateLegacySiteDomains(source.disabledExtensionDomains)
-        : normalizeDisabledExtensionDomains(source.disabledExtensionDomains);
-    normalized.translationOnlyDomains = migrateLegacySiteRules
-        ? migrateLegacySiteDomains(source.translationOnlyDomains)
-        : normalizeSiteDomains(source.translationOnlyDomains);
-    normalized.informationHighlightEnabledDomains = migrateLegacySiteRules
-        ? migrateLegacySiteDomains(source.informationHighlightEnabledDomains)
-        : normalizeSiteDomains(source.informationHighlightEnabledDomains);
-    normalized.informationHighlightDisabledDomains = migrateLegacySiteRules
-        ? migrateLegacySiteDomains(source.informationHighlightDisabledDomains)
-        : normalizeSiteDomains(source.informationHighlightDisabledDomains);
-    normalized.sitePreferencesSchemaVersion = CURRENT_SITE_PREFERENCES_SCHEMA_VERSION;
+    normalized.alwaysTranslateDomains = normalizeAlwaysTranslateDomains(
+        stripLegacyWildcardSiteDomains(source, source.alwaysTranslateDomains),
+    );
+    normalized.disabledExtensionDomains = normalizeDisabledExtensionDomains(
+        stripLegacyWildcardSiteDomains(source, source.disabledExtensionDomains),
+    );
+    normalized.translationOnlyDomains = normalizeSiteDomains(
+        stripLegacyWildcardSiteDomains(source, source.translationOnlyDomains),
+    );
+    normalized.informationHighlightEnabledDomains = normalizeSiteDomains(
+        stripLegacyWildcardSiteDomains(source, source.informationHighlightEnabledDomains),
+    );
+    normalized.informationHighlightDisabledDomains = normalizeSiteDomains(
+        stripLegacyWildcardSiteDomains(source, source.informationHighlightDisabledDomains),
+    );
     normalized.siteAdaptation = normalizeSiteAdaptationSettings(source.siteAdaptation);
     normalized.shareCard = normalizeShareCardPreferences(source.shareCard);
     normalized.interfaceSkin = normalizeInterfaceSkin(source.interfaceSkin);

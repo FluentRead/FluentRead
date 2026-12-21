@@ -622,13 +622,10 @@ import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailabilit
 import {getMissingCredentialMessage} from '@/src/core/config/validation';
 import {parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {
-  findBestSiteRuleMatch,
+  getSiteBaseDomain,
+  isAlwaysTranslateSite,
   isExtensionDisabledOnSite,
-  normalizeAlwaysTranslateDomains,
-  normalizeDisabledExtensionDomains,
-  normalizeNeverAutoTranslateDomains,
-  normalizeSiteHostname,
-  resolveSiteAutoTranslateState,
+  normalizeSiteDomains,
 } from '@/src/core/site-rules/domain';
 import {subscribeFullPageTranslationProgress} from '@/src/features/full-page-translation/public';
 import {config as runtimeConfig, configReady, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
@@ -665,7 +662,7 @@ const pickerSearchInput = shallowRef<HTMLInputElement | null>(null);
 
 const draft = reactive<Config>(normalizeConfig(runtimeConfig));
 const pageState = reactive({
-  domain: (typeof window !== 'undefined' ? normalizeSiteHostname(window.location.href) : '') || null,
+  domain: getSiteBaseDomain(typeof window !== 'undefined' ? window.location.href : ''),
   fullPageActive: false,
 });
 
@@ -735,21 +732,14 @@ function syncFromRuntime(): void {
     pageState.domain = snapshot.domain;
     pageState.fullPageActive = snapshot.fullPageActive;
   } else if (typeof window !== 'undefined') {
-    pageState.domain = normalizeSiteHostname(window.location.href) || null;
+    pageState.domain = getSiteBaseDomain(window.location.href);
   }
 }
 
 const isPaused = computed(() => draft.on === false);
 const currentHref = () => (typeof window !== 'undefined' ? window.location.href : '');
-const currentSiteTarget = () => currentHref() || pageState.domain || '';
-const isSiteDisabled = computed(() => Boolean(pageState.domain) && isExtensionDisabledOnSite(currentSiteTarget(), draft.disabledExtensionDomains));
-const isAlwaysTranslateCurrentSite = computed(() => Boolean(pageState.domain) && resolveSiteAutoTranslateState(currentSiteTarget(), {
-  on: true,
-  autoTranslate: draft.autoTranslate === true,
-  alwaysTranslateDomains: draft.alwaysTranslateDomains,
-  neverAutoTranslateDomains: draft.neverAutoTranslateDomains,
-  disabledExtensionDomains: [],
-}).shouldAutoTranslate);
+const isSiteDisabled = computed(() => Boolean(pageState.domain) && isExtensionDisabledOnSite(currentHref(), draft.disabledExtensionDomains));
+const isAlwaysTranslateCurrentSite = computed(() => Boolean(pageState.domain) && isAlwaysTranslateSite(currentHref(), draft.alwaysTranslateDomains));
 
 const statusKind = computed<'active' | 'paused' | 'disabled'>(() => (
   isPaused.value ? 'paused' : isSiteDisabled.value ? 'disabled' : 'active'
@@ -1070,53 +1060,25 @@ async function toggleDisplayMode(): Promise<void> {
 async function toggleAlwaysTranslateSite(): Promise<void> {
   const domain = pageState.domain;
   if (!domain || isSiteDisabled.value || isPaused.value) return;
-  const target = currentSiteTarget();
-  const alwaysList = normalizeAlwaysTranslateDomains(draft.alwaysTranslateDomains);
-  const neverList = normalizeNeverAutoTranslateDomains(draft.neverAutoTranslateDomains);
-  const disabledList = normalizeDisabledExtensionDomains(draft.disabledExtensionDomains);
+  const alwaysList = normalizeSiteDomains(draft.alwaysTranslateDomains);
+  const disabledList = normalizeSiteDomains(draft.disabledExtensionDomains);
   if (isAlwaysTranslateCurrentSite.value) {
-    const nextAlways = alwaysList.filter((item) => item !== domain);
-    const stillAuto = resolveSiteAutoTranslateState(target, {
-      on: true,
-      autoTranslate: draft.autoTranslate === true,
-      alwaysTranslateDomains: nextAlways,
-      neverAutoTranslateDomains: neverList,
-      disabledExtensionDomains: [],
-    }).shouldAutoTranslate;
-    const patch: Partial<Config> = {};
-    if (nextAlways.length !== alwaysList.length) patch.alwaysTranslateDomains = nextAlways;
-    if (stillAuto) {
-      patch.neverAutoTranslateDomains = neverList.includes(domain) ? neverList : [...neverList, domain];
-    }
-    if (Object.keys(patch).length > 0) await applyPatch(patch);
+    await applyPatch({alwaysTranslateDomains: alwaysList.filter((item) => item !== domain)});
   } else {
-    const nextNever = neverList.filter((item) => item !== domain);
-    const autoAfterUnexclude = resolveSiteAutoTranslateState(target, {
-      on: true,
-      autoTranslate: draft.autoTranslate === true,
-      alwaysTranslateDomains: alwaysList,
-      neverAutoTranslateDomains: nextNever,
-      disabledExtensionDomains: [],
-    }).shouldAutoTranslate;
-    const patch: Partial<Config> = {
+    await applyPatch({
+      alwaysTranslateDomains: [...alwaysList, domain],
       disabledExtensionDomains: disabledList.filter((item) => item !== domain),
-    };
-    if (nextNever.length !== neverList.length) patch.neverAutoTranslateDomains = nextNever;
-    if (!autoAfterUnexclude) {
-      patch.alwaysTranslateDomains = alwaysList.includes(domain) ? alwaysList : [...alwaysList, domain];
-    }
-    await applyPatch(patch);
+    });
   }
 }
 
 async function toggleDisableSite(): Promise<void> {
   const domain = pageState.domain;
   if (!domain || isPaused.value) return;
-  const disabledList = normalizeDisabledExtensionDomains(draft.disabledExtensionDomains);
-  const alwaysList = normalizeAlwaysTranslateDomains(draft.alwaysTranslateDomains);
-  const matched = findBestSiteRuleMatch(currentSiteTarget(), disabledList);
-  if (matched) {
-    await applyPatch({disabledExtensionDomains: disabledList.filter((item) => item !== matched.pattern)});
+  const disabledList = normalizeSiteDomains(draft.disabledExtensionDomains);
+  const alwaysList = normalizeSiteDomains(draft.alwaysTranslateDomains);
+  if (isSiteDisabled.value) {
+    await applyPatch({disabledExtensionDomains: disabledList.filter((item) => item !== domain)});
   } else {
     await applyPatch({
       disabledExtensionDomains: [...disabledList, domain],

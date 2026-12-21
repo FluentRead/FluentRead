@@ -42,18 +42,17 @@
             inputmode="url"
             autocomplete="off"
             spellcheck="false"
-            placeholder="https://docs.example.com/article · *.example.com"
+            placeholder="https://docs.example.com/article"
             :disabled="saving"
-            :aria-invalid="Boolean(error) || inputInvalid"
+            :aria-invalid="Boolean(error)"
             aria-describedby="site-preference-feedback"
-            @input="handleRuleInput"
+            @input="error = ''"
           />
         </label>
         <label class="rule-field">
           <span>{{ tr('初始偏好') }}</span>
           <UiSelect :aria-label="tr('初始偏好')" v-model="initialPreference" :disabled="saving">
             <el-option value="always" :label="tr('始终翻译')" />
-            <el-option value="never" :label="wt('prefs.autoTranslateNever')" />
             <el-option value="disabled" :label="tr('禁用扩展')" />
             <el-option value="hidden" :label="tr('隐藏悬浮球')" />
             <el-option value="single" :label="tr('仅显示译文')" />
@@ -67,30 +66,10 @@
         </button>
       </form>
 
-      <div class="preference-add-meta">
-        <label
-          class="preference-wildcard-toggle"
-          :class="{'is-checked': includeSubdomains, 'is-disabled': saving || (Boolean(input.trim()) && !canIncludeSubdomains)}"
-          :title="wt('prefs.includeSubdomainsHint')"
-        >
-          <input
-            type="checkbox"
-            data-testid="site-preference-include-subdomains"
-            :checked="includeSubdomains"
-            :disabled="saving || (Boolean(input.trim()) && !canIncludeSubdomains)"
-            @change="handleToggleIncludeSubdomains"
-          />
-          <span>{{ wt('prefs.includeSubdomains') }}</span>
-        </label>
-
-        <p v-if="normalized" class="rule-hint preference-preview" data-domain-preview>
-          <span>{{ tr('将保存为') }}</span>
-          <code class="rule-code-chip" data-i18n-ignore>{{ normalized }}</code>
-        </p>
-        <p v-else-if="inputInvalid" class="rule-hint preference-invalid-hint" data-testid="site-preference-invalid-hint">
-          {{ wt('prefs.invalidPatternHint') }}
-        </p>
-      </div>
+      <p v-if="normalized" class="rule-hint preference-preview" data-domain-preview>
+        <span>{{ tr('将保存为') }}</span>
+        <code class="rule-code-chip" data-i18n-ignore>{{ normalized }}</code>
+      </p>
 
       <div id="site-preference-feedback" aria-live="polite">
         <p v-if="error" class="rule-error" role="alert">{{ tr(error) }}</p>
@@ -135,28 +114,16 @@
             <div class="preference-domain">
               <span class="domain-icon"><UiIcon name="globe" :size="16" /></span>
               <div class="domain-copy">
-                <div class="domain-title-row">
-                  <strong data-i18n-ignore>{{ row.domain }}</strong>
-                  <span
-                    class="rule-badge scope-badge"
-                    :class="isWildcardSitePattern(row.domain) ? 'is-info' : ''"
-                    :data-site-scope="isWildcardSitePattern(row.domain) ? 'wildcard' : 'exact'"
-                  >
-                    {{ wt(isWildcardSitePattern(row.domain) ? 'prefs.scopeWildcard' : 'prefs.scopeExact') }}
-                  </span>
-                </div>
+                <strong data-i18n-ignore>{{ row.domain }}</strong>
                 <div v-if="settings.on" class="domain-notes">
                   <span
-                    v-if="row.extensionDisabled && (row.alwaysTranslate || row.neverAutoTranslate || row.floatingBallHidden || row.translationOnly || row.informationHighlight !== 'default')"
+                    v-if="row.extensionDisabled && (row.alwaysTranslate || row.floatingBallHidden || row.translationOnly || row.informationHighlight !== 'default')"
                     class="rule-badge is-warning"
                   >
                     {{ tr('已禁用扩展，其他偏好暂不生效') }}
                   </span>
                   <template v-else-if="!row.extensionDisabled">
-                    <span v-if="row.neverAutoTranslate" class="rule-badge is-warning">
-                      {{ wt('prefs.neverAutoNote') }}
-                    </span>
-                    <span v-else-if="settings.autoTranslate && !row.alwaysTranslate" class="rule-badge is-info">
+                    <span v-if="settings.autoTranslate && !row.alwaysTranslate" class="rule-badge is-info">
                       {{ tr('自动翻译 · 全局开启') }}
                     </span>
                     <span v-if="settings.disableFloatingBall && !row.floatingBallHidden" class="rule-badge">
@@ -183,82 +150,66 @@
           </div>
 
           <div class="preference-options">
-            <div
-              class="preference-tristate"
-              :class="{'is-dimmed': row.extensionDisabled}"
-              role="group"
-              :aria-label="`${wt('prefs.autoTranslateLabel')} ${row.domain}`"
-              :title="wt('prefs.autoTranslateTip')"
-              :data-site-autotranslate="row.domain"
-              :data-site-autotranslate-state="autoTranslateMode(row)"
+            <label
+              class="preference-chip"
+              :class="{'is-active': row.alwaysTranslate, 'is-dimmed': row.extensionDisabled}"
+              :title="wt('prefs.alwaysTip')"
             >
-              <span class="preference-tristate-label">{{ wt('prefs.autoTranslateLabel') }}</span>
-              <button
-                v-for="mode in autoTranslateModes"
-                :key="mode.value"
-                type="button"
-                class="preference-tristate-option"
-                :class="{
-                  'is-active': autoTranslateMode(row) === mode.value,
-                  'is-neutral-tone': mode.value === 'default',
-                  'is-warning-tone': mode.value === 'never',
-                }"
+              <input
+                type="checkbox"
+                :checked="row.alwaysTranslate"
                 :disabled="saving"
-                :aria-pressed="autoTranslateMode(row) === mode.value"
-                :aria-label="`${wt('prefs.autoTranslateLabel')} ${mode.label} ${row.domain}`"
-                :data-site-autotranslate-option="mode.value"
-                @click="changeAutoTranslate(row, mode.value)"
-              >
-                {{ mode.label }}
-              </button>
-            </div>
-            <div class="preference-chip-cluster">
-              <label
-                class="preference-chip is-danger-tone"
-                :class="{'is-active': row.extensionDisabled}"
-                :title="wt('prefs.disabledTip')"
-              >
-                <input
-                  type="checkbox"
-                  :checked="row.extensionDisabled"
-                  :disabled="saving"
-                  :aria-label="`${tr('禁用扩展')} ${row.domain}`"
-                  @change="change(row, 'extensionDisabled', $event)"
-                />
-                <UiIcon name="ban" :size="13" />
-                <span>{{ tr('禁用扩展') }}</span>
-              </label>
-              <label
-                class="preference-chip"
-                :class="{'is-active': row.floatingBallHidden, 'is-dimmed': row.extensionDisabled}"
-                :title="wt('prefs.hiddenTip')"
-              >
-                <input
-                  type="checkbox"
-                  :checked="row.floatingBallHidden"
-                  :disabled="saving"
-                  :aria-label="`${tr('隐藏悬浮球')} ${row.domain}`"
-                  @change="change(row, 'floatingBallHidden', $event)"
-                />
-                <UiIcon name="eye-off" :size="13" />
-                <span>{{ tr('隐藏悬浮球') }}</span>
-              </label>
-              <label
-                class="preference-chip"
-                :class="{'is-active': row.translationOnly, 'is-dimmed': row.extensionDisabled}"
-                :title="wt('prefs.singleTip')"
-              >
-                <input
-                  type="checkbox"
-                  :checked="row.translationOnly"
-                  :disabled="saving"
-                  :aria-label="`${tr('仅显示译文')} ${row.domain}`"
-                  @change="change(row, 'translationOnly', $event)"
-                />
-                <UiIcon name="file-text" :size="13" />
-                <span>{{ tr('仅显示译文') }}</span>
-              </label>
-            </div>
+                :aria-label="`${tr('始终翻译')} ${row.domain}`"
+                @change="change(row, 'alwaysTranslate', $event)"
+              />
+              <UiIcon name="sparkles" :size="13" />
+              <span>{{ tr('始终翻译') }}</span>
+            </label>
+            <label
+              class="preference-chip is-danger-tone"
+              :class="{'is-active': row.extensionDisabled}"
+              :title="wt('prefs.disabledTip')"
+            >
+              <input
+                type="checkbox"
+                :checked="row.extensionDisabled"
+                :disabled="saving"
+                :aria-label="`${tr('禁用扩展')} ${row.domain}`"
+                @change="change(row, 'extensionDisabled', $event)"
+              />
+              <UiIcon name="ban" :size="13" />
+              <span>{{ tr('禁用扩展') }}</span>
+            </label>
+            <label
+              class="preference-chip"
+              :class="{'is-active': row.floatingBallHidden, 'is-dimmed': row.extensionDisabled}"
+              :title="wt('prefs.hiddenTip')"
+            >
+              <input
+                type="checkbox"
+                :checked="row.floatingBallHidden"
+                :disabled="saving"
+                :aria-label="`${tr('隐藏悬浮球')} ${row.domain}`"
+                @change="change(row, 'floatingBallHidden', $event)"
+              />
+              <UiIcon name="eye-off" :size="13" />
+              <span>{{ tr('隐藏悬浮球') }}</span>
+            </label>
+            <label
+              class="preference-chip"
+              :class="{'is-active': row.translationOnly, 'is-dimmed': row.extensionDisabled}"
+              :title="wt('prefs.singleTip')"
+            >
+              <input
+                type="checkbox"
+                :checked="row.translationOnly"
+                :disabled="saving"
+                :aria-label="`${tr('仅显示译文')} ${row.domain}`"
+                @change="change(row, 'translationOnly', $event)"
+              />
+              <UiIcon name="file-text" :size="13" />
+              <span>{{ tr('仅显示译文') }}</span>
+            </label>
             <div
               class="preference-tristate"
               :class="{'is-dimmed': row.extensionDisabled}"
@@ -316,7 +267,7 @@ import {computed, ref} from 'vue';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import UiSelect from '@/src/ui/components/UiSelect.vue';
 import FieldHelp from './components/FieldHelp.vue';
-import {isWildcardSitePattern, normalizeSiteRulePattern} from '@/src/core/site-rules/domain';
+import {getSiteBaseDomain} from '@/src/core/site-rules/domain';
 import {getSiteRulesWorkspaceMessage, type SiteRulesWorkspaceMessageKey} from '@/src/core/i18n/messages/siteRulesWorkspace';
 import {useUiI18n} from '@/src/ui/i18n';
 import {
@@ -329,8 +280,6 @@ import {
 } from '../model/sitePreferences';
 import {filterSitePreferences, summarizeSitePreferences, type SitePreferenceFilterId} from '../model/siteRuleWorkspace';
 
-type SiteAutoTranslatePreference = 'default' | 'always' | 'never';
-
 const props = defineProps<{
   settings: SitePreferences;
   savePreferences: (patch: Partial<SitePreferenceLists> & {autoTranslate?: boolean}) => Promise<void>;
@@ -342,7 +291,6 @@ const wt = (key: SiteRulesWorkspaceMessageKey, values?: Readonly<Record<string, 
   getSiteRulesWorkspaceMessage(i18n.language?.value, key, values);
 
 const input = ref('');
-const includeSubdomains = ref(false);
 const initialPreference = ref('always');
 const search = ref('');
 const activeFilter = ref<SitePreferenceFilterId>('all');
@@ -356,17 +304,11 @@ const summary = computed(() => summarizeSitePreferences(rows.value));
 const filterOptions = computed(() => [
   {id: 'all' as const, label: wt('prefs.filterAll'), count: summary.value.all},
   {id: 'always' as const, label: tr('始终翻译'), count: summary.value.always},
-  {id: 'never' as const, label: wt('prefs.filterNever'), count: summary.value.never},
   {id: 'disabled' as const, label: tr('禁用扩展'), count: summary.value.disabled},
   {id: 'hidden' as const, label: tr('隐藏悬浮球'), count: summary.value.hidden},
   {id: 'single' as const, label: tr('仅显示译文'), count: summary.value.single},
   {id: 'highlight-on' as const, label: wt('prefs.highlightOn'), count: summary.value.highlightOn},
   {id: 'highlight-off' as const, label: wt('prefs.highlightOff'), count: summary.value.highlightOff},
-]);
-const autoTranslateModes = computed<Array<{value: SiteAutoTranslatePreference; label: string}>>(() => [
-  {value: 'default', label: wt('prefs.autoTranslateDefault')},
-  {value: 'always', label: wt('prefs.autoTranslateAlways')},
-  {value: 'never', label: wt('prefs.autoTranslateNever')},
 ]);
 const highlightModes = computed<Array<{value: SiteInformationHighlightPreference; label: string}>>(() => [
   {value: 'default', label: wt('prefs.highlightDefault')},
@@ -374,49 +316,7 @@ const highlightModes = computed<Array<{value: SiteInformationHighlightPreference
   {value: 'disabled', label: wt('prefs.highlightOffShort')},
 ]);
 const visibleRows = computed(() => filterSitePreferences(rows.value, search.value, activeFilter.value));
-
-const rawNormalized = computed(() => normalizeSiteRulePattern(input.value));
-const canIncludeSubdomains = computed(() => {
-  const raw = rawNormalized.value;
-  if (!raw) return false;
-  if (raw.startsWith('*.')) return true;
-  return Boolean(normalizeSiteRulePattern(`*.${raw}`));
-});
-const normalized = computed(() => {
-  const raw = rawNormalized.value;
-  if (!raw) return '';
-  if (includeSubdomains.value) {
-    if (raw.startsWith('*.')) return raw;
-    return normalizeSiteRulePattern(`*.${raw}`) || raw;
-  }
-  return raw;
-});
-const inputInvalid = computed(() => Boolean(input.value.trim()) && !normalized.value);
-
-function handleRuleInput() {
-  error.value = '';
-  const stripped = input.value.trim().replace(/^https?:\/\//iu, '');
-  if (stripped.startsWith('*.')) {
-    includeSubdomains.value = true;
-  }
-}
-
-function handleToggleIncludeSubdomains(event: Event) {
-  const checked = (event.target as HTMLInputElement).checked;
-  includeSubdomains.value = checked;
-  if (!checked) {
-    const trimmed = input.value.trim();
-    if (/^(?:https?:\/\/)?\*\./iu.test(trimmed)) {
-      input.value = trimmed.replace(/^((?:https?:\/\/)?)\*\./iu, '$1');
-    }
-  }
-}
-
-function autoTranslateMode(row: SitePreferenceRow): SiteAutoTranslatePreference {
-  if (row.neverAutoTranslate) return 'never';
-  if (row.alwaysTranslate) return 'always';
-  return 'default';
-}
+const normalized = computed(() => getSiteBaseDomain(input.value));
 
 async function commit(patch: Partial<SitePreferenceLists> & {autoTranslate?: boolean}): Promise<boolean> {
   if (saving.value) return false;
@@ -438,7 +338,7 @@ async function commit(patch: Partial<SitePreferenceLists> & {autoTranslate?: boo
 async function addSite() {
   const domain = normalized.value;
   if (!domain) {
-    error.value = '请输入有效的域名、*.子域通配或 HTTP(S) 网址';
+    error.value = '请输入有效的域名或 HTTP(S) 网址';
     return;
   }
   const existing = rows.value.find((row) => row.domain === domain);
@@ -456,7 +356,6 @@ async function addSite() {
     }
     const row = {
       alwaysTranslate: existing?.alwaysTranslate ?? false,
-      neverAutoTranslate: existing?.neverAutoTranslate ?? false,
       extensionDisabled: existing?.extensionDisabled ?? false,
       floatingBallHidden: existing?.floatingBallHidden ?? false,
       translationOnly: existing?.translationOnly ?? false,
@@ -465,32 +364,6 @@ async function addSite() {
     const patch = updateSitePreference(props.settings, domain, row)!;
     if (await commit(patch)) {
       input.value = '';
-      includeSubdomains.value = false;
-      search.value = '';
-      activeFilter.value = 'all';
-    }
-    return;
-  }
-  if (initialPreference.value === 'always' || initialPreference.value === 'never') {
-    const targetMode: SiteAutoTranslatePreference = initialPreference.value;
-    if (existing && autoTranslateMode(existing) === targetMode) {
-      error.value = '该网站已有此偏好，可在下方直接调整';
-      activeFilter.value = 'all';
-      search.value = domain;
-      return;
-    }
-    const row = {
-      alwaysTranslate: targetMode === 'always',
-      neverAutoTranslate: targetMode === 'never',
-      extensionDisabled: existing?.extensionDisabled ?? false,
-      floatingBallHidden: existing?.floatingBallHidden ?? false,
-      translationOnly: existing?.translationOnly ?? false,
-      informationHighlight: existing?.informationHighlight ?? 'default',
-    };
-    const patch = updateSitePreference(props.settings, domain, row)!;
-    if (await commit(patch)) {
-      input.value = '';
-      includeSubdomains.value = false;
       search.value = '';
       activeFilter.value = 'all';
     }
@@ -500,7 +373,9 @@ async function addSite() {
     ? 'extensionDisabled'
     : initialPreference.value === 'hidden'
       ? 'floatingBallHidden'
-      : 'translationOnly';
+      : initialPreference.value === 'single'
+        ? 'translationOnly'
+        : 'alwaysTranslate';
   if (existing?.[field]) {
     error.value = '该网站已有此偏好，可在下方直接调整';
     activeFilter.value = 'all';
@@ -508,8 +383,8 @@ async function addSite() {
     return;
   }
   const row = {
+    ...existing,
     alwaysTranslate: existing?.alwaysTranslate ?? false,
-    neverAutoTranslate: existing?.neverAutoTranslate ?? false,
     extensionDisabled: existing?.extensionDisabled ?? false,
     floatingBallHidden: existing?.floatingBallHidden ?? false,
     translationOnly: existing?.translationOnly ?? false,
@@ -519,20 +394,9 @@ async function addSite() {
   const patch = updateSitePreference(props.settings, domain, row)!;
   if (await commit(patch)) {
     input.value = '';
-    includeSubdomains.value = false;
     search.value = '';
     activeFilter.value = 'all';
   }
-}
-
-async function changeAutoTranslate(row: SitePreferenceRow, mode: SiteAutoTranslatePreference) {
-  if (autoTranslateMode(row) === mode) return;
-  const patch = updateSitePreference(props.settings, row.domain, {
-    ...row,
-    alwaysTranslate: mode === 'always',
-    neverAutoTranslate: mode === 'never',
-  })!;
-  await commit(patch);
 }
 
 async function changeHighlight(row: SitePreferenceRow, mode: SiteInformationHighlightPreference) {
@@ -543,11 +407,11 @@ async function changeHighlight(row: SitePreferenceRow, mode: SiteInformationHigh
 
 async function change(
   row: SitePreferenceRow,
-  field: 'extensionDisabled' | 'floatingBallHidden' | 'translationOnly',
+  field: 'alwaysTranslate' | 'extensionDisabled' | 'floatingBallHidden' | 'translationOnly',
   event: Event,
 ) {
   const inputElement = event.target as HTMLInputElement;
-  // 行来自 listSitePreferences，规则模式已通过相同规则规范化。
+  // 行来自 listSitePreferences，域名已通过相同规则规范化。
   const patch = updateSitePreference(props.settings, row.domain, {...row, [field]: inputElement.checked})!;
   if (!await commit(patch)) inputElement.checked = row[field];
 }
@@ -561,11 +425,9 @@ async function undoRemove() {
   if (!removed.value) return;
   // 撤销只补回被移除的偏好，不覆盖之后从弹窗添加的同站偏好。
   const current = rows.value.find((row) => row.domain === removed.value!.domain);
-  const hasCurrentAuto = current?.alwaysTranslate === true || current?.neverAutoTranslate === true;
   const row = {
     ...removed.value,
-    alwaysTranslate: hasCurrentAuto ? current!.alwaysTranslate : removed.value.alwaysTranslate,
-    neverAutoTranslate: hasCurrentAuto ? current!.neverAutoTranslate : removed.value.neverAutoTranslate,
+    alwaysTranslate: removed.value.alwaysTranslate || current?.alwaysTranslate === true,
     extensionDisabled: removed.value.extensionDisabled || current?.extensionDisabled === true,
     floatingBallHidden: removed.value.floatingBallHidden || current?.floatingBallHidden === true,
     translationOnly: removed.value.translationOnly || current?.translationOnly === true,
@@ -596,62 +458,11 @@ async function undoRemove() {
   padding: 0 16px;
 }
 
-.preference-add-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  margin-top: var(--fr-space-2, 8px);
-}
-
-.preference-wildcard-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 3px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--fr-radius-full, 9999px);
-  background: var(--surface-soft);
-  color: var(--ink);
-  font-size: var(--fr-text-sm, 12px);
-  font-weight: 500;
-  cursor: pointer;
-  user-select: none;
-  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
-}
-
-.preference-wildcard-toggle.is-checked {
-  border-color: var(--fr-color-brand-border);
-  background: var(--brand-soft);
-  color: var(--brand-strong);
-}
-
-.preference-wildcard-toggle.is-disabled {
-  color: var(--muted);
-  cursor: not-allowed;
-  opacity: 0.68;
-}
-
-.preference-wildcard-toggle input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--brand);
-  cursor: inherit;
-}
-
 .preference-preview {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0;
-}
-
-.preference-invalid-hint {
-  margin: 0;
-  color: var(--fr-warning);
 }
 
 .preference-saved {
@@ -659,8 +470,11 @@ async function undoRemove() {
 }
 
 .preference-toolbar {
-  display: grid;
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fr-space-3, 12px);
   margin-top: var(--fr-space-4, 16px);
   padding-top: var(--fr-space-4, 16px);
   border-top: 1px solid var(--line);
@@ -668,8 +482,8 @@ async function undoRemove() {
 
 .preference-search {
   margin: 0;
-  width: 100%;
-  max-width: 320px;
+  flex: 1 1 220px;
+  max-width: 340px;
 }
 
 .search-input-shell {
@@ -792,14 +606,6 @@ async function undoRemove() {
   flex: 1 1 auto;
 }
 
-.domain-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
 .domain-copy strong {
   word-break: normal;
   overflow-wrap: break-word;
@@ -807,11 +613,6 @@ async function undoRemove() {
   font-weight: 600;
   line-height: 1.35;
   color: var(--ink);
-}
-
-.scope-badge {
-  flex: none;
-  font-size: var(--fr-text-xs, 11px);
 }
 
 .domain-notes {
@@ -825,16 +626,9 @@ async function undoRemove() {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px 10px;
+  gap: 8px;
   padding-left: 40px;
   min-width: 0;
-}
-
-.preference-chip-cluster {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
 }
 
 .preference-chip {
@@ -959,12 +753,6 @@ async function undoRemove() {
   background: var(--surface);
   color: var(--muted);
   font-weight: 600;
-}
-
-.preference-tristate-option.is-warning-tone.is-active {
-  border-color: color-mix(in srgb, var(--fr-warning) 36%, var(--line));
-  background: var(--fr-warning-soft);
-  color: var(--fr-warning);
 }
 
 .preference-remove {

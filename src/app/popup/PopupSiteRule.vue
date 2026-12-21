@@ -1,83 +1,34 @@
 <!--
  * @file src/app/popup/PopupSiteRule.vue
- * 文件职责：渲染 Popup 的当前网站规则模块，使该区域既能保持默认嵌套视觉，也能作为独立模块参与用户布局排序。
- * 主要内容：提供精确域名与 *.子域通配的紧凑作用域切换，展示始终翻译、不自动翻译和禁用扩展三个开关及生效来源说明，用悬停与无障碍说明交代网站范围及禁用优先级；保存期间独占规则，禁用可中断在途翻译，操作意图绑定当前页面、配置、作用域和活跃会话。
- * 模块边界：组件不读取标签页、不修改配置、不发送浏览器消息；域名解析、状态计算、保存与即时页面通知仍由 PopupApp 负责。
+ * 文件职责：渲染 Popup 的当前网站规则模块，使该区域既能保持默认单行嵌套视觉，也能作为独立模块参与用户布局排序。
+ * 主要内容：严格以单行紧凑布局展示始终翻译此网站与在此网站禁用扩展两个开关，保留精确域名一键智能切换（受通配或全局覆盖时自动写入精确排除、再次点击恢复），并在独立模块或触控模式下提供更多规则抽屉入口；保存期间独占规则，禁用可中断在途翻译，操作意图绑定当前页面、配置与活跃会话。
+ * 模块边界：组件不读取标签页、不修改配置、不发送浏览器消息；域名解析、状态计算、保存、抽屉展示与即时页面通知均由 PopupApp 负责。
 -->
 <template>
-  <div class="site-rule-row" data-popup-module="siteRule" :title="!props.supported ? t('popup.unsupportedPage') : undefined">
-    <div
-      v-if="props.supported && props.wildcardDomain"
-      class="site-rule-scope"
-      role="group"
-      data-setting="site-rule-scope"
-      :aria-label="translateLegacy('规则作用范围')"
-    >
-      <button
-        type="button"
-        class="site-rule-scope-option"
-        :class="{ active: selectedScope === 'exact' }"
-        data-scope-option="exact"
-        :aria-pressed="selectedScope === 'exact'"
-        :disabled="props.saving"
-        :title="`${translateLegacy('仅此域名')} ${exactTarget}`"
-        :onClick="actions.scopeExact"
-      >
-        <span>{{ translateLegacy('仅此域名') }}</span>
-        <code data-i18n-ignore>{{ exactTarget }}</code>
-      </button>
-      <button
-        type="button"
-        class="site-rule-scope-option"
-        :class="{ active: selectedScope === 'wildcard' }"
-        data-scope-option="wildcard"
-        :aria-pressed="selectedScope === 'wildcard'"
-        :disabled="props.saving"
-        :title="`${translateLegacy('含所有子域名')} ${props.wildcardDomain}`"
-        :onClick="actions.scopeWildcard"
-      >
-        <span>{{ translateLegacy('含所有子域名') }}</span>
-        <code data-i18n-ignore>{{ props.wildcardDomain }}</code>
-      </button>
-    </div>
-
+  <div
+    class="site-rule-row"
+    :class="{ 'is-standalone': props.standalone, 'has-more': props.supported }"
+    data-popup-module="siteRule"
+    :title="!props.supported ? t('popup.unsupportedPage') : undefined"
+  >
     <div class="site-rule-actions">
       <button
         class="site-rule-button"
-        :class="{ enabled: props.alwaysTranslated, 'global-enabled': globalAutoEffective }"
+        :class="{ enabled: effectiveAlways, 'global-enabled': globalAutoEffective && !props.extensionDisabled, 'is-excluded': Boolean(props.neverAutoTranslated) && !props.extensionDisabled }"
         data-setting="always-translate-site"
         :data-site-domain="props.domain"
-        :data-enabled="props.alwaysTranslated"
+        :data-enabled="effectiveAlways"
         type="button"
         role="switch"
-        :aria-checked="props.alwaysTranslated"
+        :aria-checked="effectiveAlways"
         :aria-label="props.switchLabel"
         :aria-description="siteScopeHint"
         :aria-busy="props.saving"
         :title="`${props.switchLabel} · ${siteScopeHint}`"
-        :disabled="!props.supported || props.translating || props.saving || globalAutoEffective || props.extensionDisabled"
+        :disabled="!props.supported || props.translating || props.saving || props.extensionDisabled"
         :onClick="actions.always"
       >
-        <span>{{ props.alwaysPaused ? '自动翻译已暂停' : globalAutoEffective ? '全局自动翻译' : props.alwaysTranslated ? '始终翻译已开启' : '始终翻译此网站' }}</span>
-        <i aria-hidden="true" :class="{'site-rule-saving': props.saving}" />
-      </button>
-      <button
-        class="site-rule-button site-never-rule-button"
-        :class="{ enabled: Boolean(props.neverAutoTranslated) }"
-        data-setting="never-auto-translate-site"
-        :data-site-domain="props.domain"
-        :data-enabled="Boolean(props.neverAutoTranslated)"
-        type="button"
-        role="switch"
-        :aria-checked="Boolean(props.neverAutoTranslated)"
-        :aria-label="neverSwitchLabel"
-        :aria-description="`${siteScopeHint}；${translateLegacy('排除自动翻译后仍可手动翻译此网站')}`"
-        :aria-busy="props.saving"
-        :title="`${neverSwitchLabel} · ${siteScopeHint}`"
-        :disabled="!props.supported || props.translating || props.saving || props.extensionDisabled"
-        :onClick="actions.never"
-      >
-        <span>{{ props.neverAutoTranslated ? translateLegacy('已排除自动翻译') : translateLegacy('不自动翻译') }}</span>
+        <span>{{ alwaysButtonLabel }}</span>
         <i aria-hidden="true" :class="{'site-rule-saving': props.saving}" />
       </button>
       <button
@@ -100,21 +51,29 @@
         <i aria-hidden="true" :class="{'site-rule-saving': props.saving}" />
       </button>
     </div>
-
-    <p
-      v-if="props.supported && props.effectiveHint"
-      class="site-rule-effective-hint"
-      data-testid="site-rule-effective-hint"
-      data-i18n-ignore
+    <button
+      v-if="props.supported"
+      class="site-rule-more-button"
+      type="button"
+      data-testid="site-rule-more"
+      aria-haspopup="dialog"
+      :aria-label="translateLegacy('更多网站规则选项')"
+      :title="translateLegacy('作用域与规则')"
+      :disabled="props.saving"
+      :onClick="actions.more"
     >
-      {{ props.effectiveHint }}
-    </p>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+        <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+        <circle cx="5.5" cy="4.5" r="1.25" fill="currentColor" stroke="none" />
+        <circle cx="10.5" cy="8" r="1.25" fill="currentColor" stroke="none" />
+        <circle cx="6.5" cy="11.5" r="1.25" fill="currentColor" stroke="none" />
+      </svg>
+    </button>
   </div>
 </template>
 
 <script lang="ts" setup>
 import {computed} from 'vue';
-import {isWildcardSitePattern} from '@/src/core/site-rules/subframeDomain';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {useUiI18n} from '@/src/ui/i18n';
 const {t, translateLegacy} = useUiI18n();
@@ -122,9 +81,7 @@ const props = withDefaults(defineProps<{
   active?: boolean
   context?: unknown
   domain: string
-  exactDomain?: string
-  wildcardDomain?: string | null
-  scope?: 'exact' | 'wildcard'
+  standalone?: boolean
   supported: boolean
   alwaysTranslated: boolean
   neverAutoTranslated?: boolean
@@ -134,37 +91,28 @@ const props = withDefaults(defineProps<{
   translating: boolean
   saving?: boolean
   switchLabel: string
-  neverSwitchLabel?: string
   extensionSwitchLabel: string
-  effectiveHint?: string
-}>(), {active: true, scope: 'exact', neverAutoTranslated: false});
+}>(), {active: true, standalone: false, neverAutoTranslated: false});
 
 const emit = defineEmits<{
   'set-always-translated': [enabled: boolean]
-  'set-never-auto-translated': [enabled: boolean]
   'set-extension-disabled': [enabled: boolean]
-  'set-scope': [scope: 'exact' | 'wildcard']
+  'open-details': []
 }>();
-const selectedScope = computed<'exact' | 'wildcard'>(() => (
-  props.scope === 'wildcard' && props.wildcardDomain ? 'wildcard' : 'exact'
-));
-const exactTarget = computed(() => props.exactDomain || props.domain);
 const globalAutoEffective = computed(() => props.autoTranslate && !props.neverAutoTranslated);
-const neverSwitchLabel = computed(() => props.neverSwitchLabel || (
-  props.supported
-    ? props.neverAutoTranslated
-      ? `取消 ${props.domain} 的不自动翻译`
-      : `在 ${props.domain} 不自动翻译`
-    : '不自动翻译当前网站（当前页面不可用）'
-));
+const effectiveAlways = computed(() => !props.extensionDisabled && (props.alwaysTranslated || globalAutoEffective.value));
+const alwaysButtonLabel = computed(() => {
+  if (props.alwaysPaused) return '自动翻译已暂停';
+  if (props.neverAutoTranslated && !props.extensionDisabled) return translateLegacy('已排除自动翻译');
+  if (globalAutoEffective.value && !props.extensionDisabled) return '全局自动翻译';
+  if (props.alwaysTranslated && !props.extensionDisabled) return '始终翻译已开启';
+  return '始终翻译此网站';
+});
 const {capture} = useSettingsActionContext(
   () => props.active && props.supported,
   () => [
     props.context,
     props.domain,
-    props.exactDomain,
-    props.wildcardDomain,
-    selectedScope.value,
     props.alwaysTranslated,
     props.neverAutoTranslated,
     props.alwaysPaused,
@@ -174,35 +122,22 @@ const {capture} = useSettingsActionContext(
     props.saving,
   ],
 );
-const siteScopeHint = computed(() => translateLegacy(
-  selectedScope.value === 'wildcard' || isWildcardSitePattern(props.domain)
-    ? '应用于此网站及其子域名，跳转后按新网站规则执行'
-    : '仅应用于当前域名，不影响其他子域名',
-));
+const siteScopeHint = computed(() => translateLegacy('仅应用于当前域名，不影响其他子域名'));
 const actions = computed(() => {
   const current = capture();
-  const always = !props.alwaysTranslated;
-  const never = !props.neverAutoTranslated;
+  const always = !effectiveAlways.value;
   const disabled = !props.extensionDisabled;
   return {
     always: () => {
-      if (current() && !props.translating && !props.saving && !globalAutoEffective.value && !props.extensionDisabled) {
-        emit('set-always-translated', always);
-      }
-    },
-    never: () => {
       if (current() && !props.translating && !props.saving && !props.extensionDisabled) {
-        emit('set-never-auto-translated', never);
+        emit('set-always-translated', always);
       }
     },
     disabled: () => {
       if (current() && !props.saving) emit('set-extension-disabled', disabled);
     },
-    scopeExact: () => {
-      if (current() && !props.saving && selectedScope.value !== 'exact') emit('set-scope', 'exact');
-    },
-    scopeWildcard: () => {
-      if (current() && !props.saving && props.wildcardDomain && selectedScope.value !== 'wildcard') emit('set-scope', 'wildcard');
+    more: () => {
+      if (current() && !props.saving) emit('open-details');
     },
   };
 });

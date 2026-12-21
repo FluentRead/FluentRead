@@ -960,15 +960,56 @@ describe('Wave 0+1 Heavy Compute: Video Whisper Language Lock & Resampler Scratc
             cancelSpy.mockRestore();
         }
 
-        // renderPptx/renderXlsx JSZip fallback when canSplice is true but spliceDocumentArchiveAsync returns null (officeBinary.ts:231,300)
+        // renderPptx/renderXlsx/renderDocx/renderEpub JSZip fallback when canSplice is true but spliceDocumentArchiveAsync returns null
+        const {renderDocx, parseDocx} = await import('@/src/features/document-translation/services/docxBinary');
+        const docxZip = new JSZipMod()
+            .file('[Content_Types].xml', '<Types/>')
+            .file('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Docx Hello</w:t></w:r></w:p></w:body></w:document>');
+        const docxDoc = await parseDocx('sample.docx', await docxZip.generateAsync({type: 'uint8array'}));
+        const epubBytesForFallback = await new JSZipMod()
+            .file('mimetype', 'application/epub+zip', {compression: 'STORE'})
+            .file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+            .file('OPS/book.opf', '<package version="3.0"><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>')
+            .file('OPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Body text</p></body></html>')
+            .generateAsync({type: 'uint8array'});
+        const epubDocForFallback = await parseEpub('sample.epub', epubBytesForFallback);
         const nullSplice = vi.spyOn(archiveMod, 'spliceDocumentArchiveAsync').mockResolvedValue(null);
         try {
             const pptxOut2 = await renderPptx(pptxDoc, ['回退幻灯片'], 'translated', {});
             expect(await (await JSZipMod.loadAsync(pptxOut2)).file('ppt/slides/slide1.xml')!.async('string')).toContain('回退幻灯片');
             const xlsxOut2 = await renderXlsx(xlsxDoc, ['回退单元格'], 'translated', {});
             expect(await (await JSZipMod.loadAsync(xlsxOut2)).file('xl/sharedStrings.xml')!.async('string')).toContain('回退单元格');
+            const docxOut2 = await renderDocx(docxDoc, ['回退正文'], 'translated', {});
+            expect(await (await JSZipMod.loadAsync(docxOut2)).file('word/document.xml')!.async('string')).toContain('回退正文');
+            const epubOut2 = await renderEpub(epubDocForFallback, ['回退章节'], 'translated', {});
+            expect(await (await JSZipMod.loadAsync(epubOut2)).file('OPS/c1.xhtml')!.async('string')).toContain('回退章节');
         } finally {
             nullSplice.mockRestore();
         }
+
+        // epubBinary.ts:58,186 — renderEpub JSZip fallback when container.xml is absent
+        const noContainerBytes = await new JSZipMod()
+            .file('mimetype', 'application/epub+zip', {compression: 'STORE'})
+            .file('OPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Body text</p></body></html>')
+            .generateAsync({type: 'uint8array'});
+        const bypassNoContainer = vi.spyOn(archiveMod, 'assertArchiveSafetyFromBytes').mockReturnValue(false);
+        try {
+            const noContainerOut = await renderEpub(
+                {...epubDocForFallback, binary: {kind: 'epub', bytes: noContainerBytes, chapters: epubDocForFallback.binary!.kind === 'epub' ? epubDocForFallback.binary!.chapters : []}},
+                ['无容器译文'],
+                'translated',
+                {},
+            );
+            expect(await (await JSZipMod.loadAsync(noContainerOut)).file('OPS/c1.xhtml')!.async('string')).toContain('无容器译文');
+        } finally {
+            bypassNoContainer.mockRestore();
+        }
+
+        // epubBinary.ts:63,103 — parseEpub when container.xml references a missing OPF entry
+        const missingOpfBytes = await new JSZipMod()
+            .file('mimetype', 'application/epub+zip', {compression: 'STORE'})
+            .file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/missing.opf"/></rootfiles></container>')
+            .generateAsync({type: 'uint8array'});
+        await expect(parseEpub('missing-opf.epub', missingOpfBytes)).rejects.toThrow('找不到内容清单 OPF');
     });
 });

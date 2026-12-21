@@ -552,7 +552,6 @@ describe('options UI composition architecture', () => {
       .map(([, drawer, section]) => [drawer, section]))).toEqual({
       services: 'settings-services', hover: 'settings-translation',
       selection: 'settings-selection', appearance: 'settings-interface', image: 'settings-image-translation',
-      siteRule: 'settings-sites',
     })
     const popupTemplate = popup.match(/^<template>([\s\S]*?)^<\/template>/mu)?.[1]
     expect(popupTemplate).toBeDefined()

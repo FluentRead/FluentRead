@@ -195,26 +195,16 @@ export function userRoleFactory(): IMapping {
     return {...DEFAULT_USER_ROLES};
 }
 
-export const CURRENT_SITE_PREFERENCES_SCHEMA_VERSION = 1;
-
-/** 仅缺少或低于当前网站偏好模式版本号的旧配置需要把裸域一次性迁移为 `*.domain`。 */
-export function shouldMigrateLegacySitePreferences(source: Partial<Config>): boolean {
-    const version = source.sitePreferencesSchemaVersion;
-    return !(typeof version === 'number' && Number.isSafeInteger(version) && version >= CURRENT_SITE_PREFERENCES_SCHEMA_VERSION);
-}
-
 export class Config {
     on: boolean; // 是否开启
     uiLanguage: UiLanguage; // 扩展界面语言，不影响网页翻译的目标语言
     uiLanguageSetupCompleted: boolean; // 是否已完成首次 Popup 的界面语言选择
     autoTranslate: boolean; // 是否即时翻译
-    alwaysTranslateDomains: string[]; // 始终自动翻译的站点规则（精确主机或 *.子域通配）
-    neverAutoTranslateDomains: string[]; // 排除自动翻译的站点规则（仅阻断自动翻译，保留手动翻译与扩展能力）
-    disabledExtensionDomains: string[]; // 禁用扩展的站点规则（精确主机或 *.子域通配）
-    translationOnlyDomains: string[]; // 仅显示译文的站点规则；其他网站继续沿用全局 display
-    informationHighlightEnabledDomains: string[]; // 自动开启智能高亮的站点规则（精确主机或 *.子域通配）
-    informationHighlightDisabledDomains: string[]; // 自动关闭智能高亮的站点规则（精确主机或 *.子域通配）
-    sitePreferencesSchemaVersion: number; // 网站偏好规则格式版本号（1 起区分精确主机与 *.通配）
+    alwaysTranslateDomains: string[]; // 始终自动翻译的可注册域名（eTLD+1）
+    disabledExtensionDomains: string[]; // 禁用扩展的可注册域名（eTLD+1）
+    translationOnlyDomains: string[]; // 仅显示译文的网站；其他网站继续沿用全局 display
+    informationHighlightEnabledDomains: string[]; // 自动开启智能高亮的可注册域名（eTLD+1）
+    informationHighlightDisabledDomains: string[]; // 自动关闭智能高亮的可注册域名（eTLD+1）
     siteAdaptation: SiteAdaptationSettings; // 网站内容范围、保护区域及本地 JSON 适配规则
     from: string;
     to: string;
@@ -472,12 +462,10 @@ export class Config {
         this.uiLanguageSetupCompleted = false;
         this.autoTranslate = false;
         this.alwaysTranslateDomains = [];
-        this.neverAutoTranslateDomains = [];
         this.disabledExtensionDomains = [];
         this.translationOnlyDomains = [];
         this.informationHighlightEnabledDomains = [];
         this.informationHighlightDisabledDomains = [];
-        this.sitePreferencesSchemaVersion = CURRENT_SITE_PREFERENCES_SCHEMA_VERSION;
         this.siteAdaptation = normalizeSiteAdaptationSettings(undefined);
         this.from = defaultOption.from;
         this.to = defaultOption.to;

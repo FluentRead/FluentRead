@@ -679,7 +679,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
 
     it('首页进入产品页时站点正文适配使旧会话失效后自动重启，不要求手动恢复', async () => {
         Object.assign(page, {location: {href: 'https://www.producthunt.com/'}});
-        mocks.config.alwaysTranslateDomains = ['*.producthunt.com'];
+        mocks.config.alwaysTranslateDomains = ['producthunt.com'];
         const {startContentApp} = await import('@/src/app/content/runtime');
         const starting = startContentApp(context as never); ready(); await starting;
         expect(mocks.autoTranslate).toHaveBeenCalledOnce();
@@ -691,16 +691,6 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(mocks.restoreOriginal).toHaveBeenCalledOnce();
         expect(mocks.autoTranslate).toHaveBeenCalledTimes(2);
         expect(mocks.fullPageActive).toBe(true);
-    });
-
-    it('通配自动翻译命中主站时排除子域不自动触发翻译，仍保持扩展运行', async () => {
-        Object.assign(page, {location: {href: 'https://cdk.linux.do/redeem'}});
-        mocks.config.alwaysTranslateDomains = ['*.linux.do'];
-        (mocks.config as {neverAutoTranslateDomains?: string[]}).neverAutoTranslateDomains = ['cdk.linux.do'];
-        const {startContentApp} = await import('@/src/app/content/runtime');
-        const starting = startContentApp(context as never); ready(); await starting;
-        expect(mocks.autoTranslate).not.toHaveBeenCalled();
-        delete (mocks.config as {neverAutoTranslateDomains?: string[]}).neverAutoTranslateDomains;
     });
 
     it('进入禁用页面立即清理，离开后复验名单并恢复自动翻译', async () => {

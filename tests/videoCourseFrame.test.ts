@@ -67,7 +67,7 @@ describe('edX 课程 frame 组合根', () => {
             expect.stringContaining('00:00:00.300 --> 00:00:01.300\nSource\n译文'), 'text/vtt;charset=utf-8');
         ports.config.videoTranslationEnabled = false; changed(); expect(ports.unmount).toHaveBeenCalledOnce();
         ports.config.videoTranslationEnabled = true; ports.config.on = false; changed();
-        ports.config.on = true; ports.config.disabledExtensionDomains = ['*.edx.org']; changed(); expect(ports.mount).toHaveBeenCalledOnce();
+        ports.config.on = true; ports.config.disabledExtensionDomains = ['edx.org']; changed(); expect(ports.mount).toHaveBeenCalledOnce();
         ports.config.disabledExtensionDomains = []; ports.suspended = true; ports.actions!.suspend(); changed();
         ports.suspended = false; ports.actions!.resume(); expect(ports.mount).toHaveBeenCalledTimes(2);
         ports.actions!.dispose(); expect(ports.unmount).toHaveBeenCalledTimes(2); expect(ports.listeners.size).toBe(0);

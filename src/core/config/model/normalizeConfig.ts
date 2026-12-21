@@ -21,6 +21,8 @@ const RETIRED_OR_INTERNAL_CONFIG_KEYS = new Set<string>([
     'xGrokAutoTranslateEnabled',
     'translationStatus',
     'disableAnimations',
+    'neverAutoTranslateDomains',
+    'sitePreferencesSchemaVersion',
     // __fluentConfigRevision 只用于 storage 的写入顺序判断，不能进入运行时
     // 配置或历史快照，否则默认配置与同值的页面快照会因内部字段不同而无法去重。
     '__fluentConfigRevision',

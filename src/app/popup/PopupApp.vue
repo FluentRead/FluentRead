@@ -268,44 +268,12 @@
       />
 
       <div class="translation-meta">
-        <UiTooltip
+        <PopupSiteRule
           v-if="siteModuleNestedInTranslation && isSiteModuleVisible"
-          :ref="setSiteRuleTooltip"
-          :trigger="['hover', 'focus']"
-          :trigger-keys="[]"
-          :disabled="!popupContext.active.value || !currentSiteSupported || drawerVisible || donationVisible"
-          :show-after="450"
-          :hide-after="0"
-          :persistent="false"
-          :enterable="true"
-          :show-arrow="true"
-          placement="top-start"
-          effect="light"
-          popper-class="popup-site-rule-tooltip"
-        >
-          <template #content>
-            <span class="popup-site-rule-tooltip-content" data-testid="site-rule-tooltip" data-i18n-ignore>
-              <span class="popup-site-rule-tooltip-copy">
-                <code class="popup-site-rule-tooltip-host">{{ currentSiteDomain }}</code>
-                <small v-if="currentSiteEffectiveHint" class="popup-site-rule-tooltip-status">{{ currentSiteEffectiveHint }}</small>
-              </span>
-              <button
-                class="popup-site-rule-tooltip-action"
-                type="button"
-                data-testid="site-rule-open-drawer"
-                :disabled="pageState.savingRule"
-                :onClick="openSiteRuleDrawer"
-              >{{ translateLegacy('作用域与规则') }}</button>
-            </span>
-          </template>
-          <PopupSiteRule
-            v-bind="siteRuleModuleProps"
-            :standalone="false"
-            :onSetAlwaysTranslated="pageButtons.exactAlways"
-            :onSetExtensionDisabled="pageButtons.exactDisabled"
-            :onOpenDetails="openSiteRuleDrawer"
-          />
-        </UiTooltip>
+          v-bind="siteRuleModuleProps"
+          :onSetAlwaysTranslated="pageButtons.always"
+          :onSetExtensionDisabled="pageButtons.disabled"
+        />
         <div v-else-if="isThunderbird" class="thunderbird-auto-translate-row" data-i18n-ignore>
           <button
             class="site-rule-button thunderbird-auto-translate-button"
@@ -401,10 +369,8 @@
     <PopupSiteRule
       v-else-if="moduleId === 'siteRule' && !siteModuleNestedInTranslation"
       v-bind="siteRuleModuleProps"
-      :standalone="true"
-      :onSetAlwaysTranslated="pageButtons.exactAlways"
-      :onSetExtensionDisabled="pageButtons.exactDisabled"
-      :onOpenDetails="openSiteRuleDrawer"
+      :onSetAlwaysTranslated="pageButtons.always"
+      :onSetExtensionDisabled="pageButtons.disabled"
     />
 
     <section
@@ -476,7 +442,7 @@
       :close-on-press-escape="false"
       modal-class="popup-drawer-modal"
       class="popup-drawer"
-      :class="{ 'popup-quick-drawer': ['hover', 'selection', 'image'].includes(activeDrawer), 'popup-site-rule-drawer': activeDrawer === 'siteRule', 'popup-services-drawer': activeDrawer === 'services' }"
+      :class="{ 'popup-quick-drawer': ['hover', 'selection', 'image'].includes(activeDrawer), 'popup-services-drawer': activeDrawer === 'services' }"
     >
       <div ref="drawerSurface" class="drawer-surface">
         <div class="drawer-handle" />
@@ -512,7 +478,6 @@
         :area-translation-supported="browserCapabilities.areaTranslation"
         :current-site-translation-only="currentSiteTranslationOnly"
         :drawer-actions="drawerActions"
-        :site-rule="siteRuleDrawerModel"
         :on-open-site-settings="popupActions.siteSettings"
       />
 
@@ -577,19 +542,13 @@ import {
   type InterfaceSkin,
   type PopupQuickFeatureId,
 } from '@/src/core/config/interfaceAppearance';
-import {
-  findBestSiteRuleMatch,
-  normalizeAlwaysTranslateDomains,
-  normalizeDisabledExtensionDomains,
-  normalizeNeverAutoTranslateDomains,
-  resolveSiteAutoTranslateState,
-  resolveSiteTranslationDisplay,
-} from '@/src/core/site-rules/subframeDomain';
+import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/subframeDomain';
 import {createPopupPageActions, isSafariSiteAccessDiagnostic, type PopupPageState, type PopupSiteRulePatch} from './pageActions';
 import {createPopupTabSource} from './sourceTab';
 import {createPopupPageFontActions, type PopupPageFontState} from './pageFontActions';
 import {
   buildOptionsPageUrl,
+  buildPopupSiteSwitchLabels,
   formatPageTranslationButtonLabel,
   formatPageTranslationHotkey,
   readBrowserUiLocale as readBrowserUiLocaleFromEnv,
@@ -622,7 +581,7 @@ import {
   isTranslationServiceAvailable,
 } from '@/src/services/translation/capabilities';
 
-type DrawerName = 'services' | 'hover' | 'selection' | 'appearance' | 'image' | 'siteRule';
+type DrawerName = 'services' | 'hover' | 'selection' | 'appearance' | 'image';
 type SettingsSection = 'settings-selection' | 'settings-general' | 'settings-interface' | 'settings-image-translation' | 'settings-area-translation' | 'settings-translation' | 'settings-services' | 'settings-sites' | 'settings-video' | 'settings-vocabulary';
 interface PopupQuickFeatureViewModel {
   id: PopupQuickFeatureId;
@@ -646,7 +605,6 @@ const PopupSecondaryDrawerContent = defineAsyncComponent(() => import('./PopupSe
 const brandTooltip = ref<UiTooltipInstance>();
 const disabledStatusTooltip = ref<UiTooltipInstance>();
 const languageSwapTooltip = ref<UiTooltipInstance>();
-const siteRuleTooltip = ref<UiTooltipInstance>();
 const informationHighlightTooltip = ref<UiTooltipInstance>();
 const pageFontTooltip = ref<UiTooltipInstance>();
 const pageFontEntry = shallowRef<HTMLButtonElement>();
@@ -656,7 +614,6 @@ const diagnosticNoticeRef = shallowRef<{closeDetails?: (event?: Event) => boolea
 // 翻译卡片在模块顺序的 v-for 中，函数 ref 保留唯一实例，避免 Vue 将普通 ref 收集为数组。
 const setDisabledStatusTooltip = (tooltip: unknown) => {disabledStatusTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setLanguageSwapTooltip = (tooltip: unknown) => {languageSwapTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
-const setSiteRuleTooltip = (tooltip: unknown) => {siteRuleTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setInformationHighlightTooltip = (tooltip: unknown) => {informationHighlightTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setPageFontTooltip = (tooltip: unknown) => {pageFontTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setPageFontEntry = (element: unknown) => {pageFontEntry.value = element ? element as HTMLButtonElement : undefined;};
@@ -712,7 +669,6 @@ const pageState = reactive<PopupPageState>({
   tabId: null,
   url: '',
   domain: '',
-  wildcardDomain: null,
   translated: false,
   busy: false,
   savingRule: false,
@@ -723,9 +679,7 @@ const pageState = reactive<PopupPageState>({
 });
 const {busy: translating, translated: pageTranslated, tabId: currentTabId, domain: currentSiteDomain} = toRefs(pageState);
 const currentPdfSource = computed(() => getPdfSourceUrl(pageState.url));
-const currentSiteTranslationOnly = computed(() => Boolean(
-  pageState.domain && findBestSiteRuleMatch(pageState.url || pageState.domain, config.value.translationOnlyDomains),
-));
+const currentSiteTranslationOnly = computed(() => Boolean(pageState.domain && config.value.translationOnlyDomains?.includes(pageState.domain)));
 const currentPageDisplay = computed(() => resolveSiteTranslationDisplay(config.value, pageState.url));
 const pageTranslationLabel = computed(() => t(currentPdfSource.value ? 'document.pdfReading.openReader' : pageTranslated.value ? 'popup.restoreCurrentPage' : 'popup.translateCurrentPage'));
 const clearingCache = ref(false);
@@ -761,7 +715,6 @@ const drawerSettingsSection: Record<DrawerName, SettingsSection> = {
   selection: 'settings-selection',
   appearance: 'settings-interface',
   image: 'settings-image-translation',
-  siteRule: 'settings-sites',
 };
 const sendConfigMessage = browser.runtime.sendMessage.bind(browser.runtime);
 const persistConfigPatch = (value: unknown) => requestConfigPatch(value, sendConfigMessage);
@@ -860,103 +813,12 @@ const informationHighlightEntryVisible = computed(() => !isThunderbird && !curre
 const pageFontEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && /^(?:https?|file):/u.test(pageState.url));
 const translationToolCount = computed(() => 1 + (informationHighlightEntryVisible.value ? 1 : 0) + (pageFontEntryVisible.value ? 1 : 0));
 const currentSiteSupported = computed(() => !isThunderbird && currentTabId.value !== null && Boolean(currentSiteDomain.value));
-const selectedSiteScope = ref<'exact' | 'wildcard'>('exact');
-watch(() => [pageState.tabId, pageState.domain, pageState.wildcardDomain], () => {
-  selectedSiteScope.value = 'exact';
-}, {flush: 'sync'});
-function setSelectedSiteScope(scope: 'exact' | 'wildcard') {
-  selectedSiteScope.value = scope === 'wildcard' && pageState.wildcardDomain ? 'wildcard' : 'exact';
-}
-const currentSiteWildcardDomain = computed(() => pageState.wildcardDomain ?? null);
-const currentSiteTargetPattern = computed(() => (
-  selectedSiteScope.value === 'wildcard' && currentSiteWildcardDomain.value
-    ? currentSiteWildcardDomain.value
-    : currentSiteDomain.value
-));
-const currentSiteTargetInput = computed(() => pageState.url || currentSiteDomain.value);
-const normalizedAlwaysPatterns = computed(() => normalizeAlwaysTranslateDomains(config.value.alwaysTranslateDomains));
-const normalizedNeverPatterns = computed(() => normalizeNeverAutoTranslateDomains(config.value.neverAutoTranslateDomains));
-const normalizedDisabledPatterns = computed(() => normalizeDisabledExtensionDomains(config.value.disabledExtensionDomains));
-const currentSiteDisabledMatch = computed(() => (
-  currentSiteSupported.value
-    ? findBestSiteRuleMatch(currentSiteTargetInput.value, normalizedDisabledPatterns.value)
-    : null
-));
-const currentSiteExtensionDisabled = computed(() => Boolean(currentSiteDisabledMatch.value));
-const currentSiteAutoState = computed(() => (
-  currentSiteSupported.value
-    ? resolveSiteAutoTranslateState(currentSiteTargetInput.value, {
-        on: true,
-        autoTranslate: config.value.autoTranslate,
-        alwaysTranslateDomains: normalizedAlwaysPatterns.value,
-        neverAutoTranslateDomains: normalizedNeverPatterns.value,
-        disabledExtensionDomains: [],
-      })
-    : null
-));
-const exactAlwaysTranslated = computed(() => (
-  currentSiteSupported.value && !currentSiteExtensionDisabled.value && Boolean(currentSiteAutoState.value?.shouldAutoTranslate)
-));
-const exactNeverAutoTranslated = computed(() => (
-  currentSiteSupported.value && !currentSiteExtensionDisabled.value && currentSiteAutoState.value?.reason === 'excluded-by-rule'
-));
-const exactAlwaysPaused = computed(() => (
-  currentSiteSupported.value && currentSiteExtensionDisabled.value && Boolean(currentSiteAutoState.value?.shouldAutoTranslate)
-));
-const scopeOwnAutoTranslateMode = computed<'default' | 'always' | 'never'>(() => {
-  if (!currentSiteSupported.value) return 'default';
-  const pattern = currentSiteTargetPattern.value;
-  if (normalizedNeverPatterns.value.includes(pattern)) return 'never';
-  if (normalizedAlwaysPatterns.value.includes(pattern)) return 'always';
-  return 'default';
-});
-const currentSiteEffectiveTone = computed<'disabled' | 'excluded' | 'active' | 'neutral'>(() => {
-  if (currentSiteExtensionDisabled.value) return 'disabled';
-  if (currentSiteAutoState.value?.reason === 'excluded-by-rule') return 'excluded';
-  if (currentSiteAutoState.value?.shouldAutoTranslate) return 'active';
-  return 'neutral';
-});
-const scopeNeverAutoTranslated = computed(() => {
-  if (!currentSiteSupported.value || currentSiteExtensionDisabled.value) return false;
-  if (selectedSiteScope.value === 'wildcard' && currentSiteWildcardDomain.value) {
-    return normalizedNeverPatterns.value.includes(currentSiteWildcardDomain.value);
-  }
-  return currentSiteAutoState.value?.reason === 'excluded-by-rule';
-});
-const scopeExtensionDisabled = computed(() => {
-  if (!currentSiteSupported.value) return false;
-  if (selectedSiteScope.value === 'wildcard' && currentSiteWildcardDomain.value) {
-    return normalizedDisabledPatterns.value.includes(currentSiteWildcardDomain.value);
-  }
-  return currentSiteExtensionDisabled.value;
-});
-const scopeAlwaysPaused = computed(() => {
-  if (!currentSiteSupported.value || !currentSiteExtensionDisabled.value) return false;
-  if (selectedSiteScope.value === 'wildcard' && currentSiteWildcardDomain.value) {
-    const pattern = currentSiteWildcardDomain.value;
-    return (config.value.autoTranslate || normalizedAlwaysPatterns.value.includes(pattern))
-      && !normalizedNeverPatterns.value.includes(pattern);
-  }
-  return Boolean(currentSiteAutoState.value?.shouldAutoTranslate);
-});
-const currentSiteEffectiveHint = computed(() => {
-  if (!currentSiteSupported.value) return '';
-  if (currentSiteDisabledMatch.value) {
-    return `${translateLegacy('此网站已禁用扩展')} · ${currentSiteDisabledMatch.value.pattern}`;
-  }
-  const state = currentSiteAutoState.value;
-  if (!state) return '';
-  if (state.reason === 'excluded-by-rule' && state.matchedPattern) {
-    return `${translateLegacy('已排除自动翻译')} · ${state.matchedPattern} · ${translateLegacy('按需手动翻译')}`;
-  }
-  if (state.reason === 'matched-by-rule' && state.matchedPattern) {
-    return `${translateLegacy('自动翻译 · 网站偏好')} · ${state.matchedPattern}`;
-  }
-  if (state.reason === 'global') {
-    return translateLegacy('自动翻译 · 全局开启');
-  }
-  return '';
-});
+const currentSiteRuleEnabled = computed(() => currentSiteSupported.value
+  && (config.value.alwaysTranslateDomains ?? []).includes(currentSiteDomain.value));
+const currentSiteExtensionDisabled = computed(() => currentSiteSupported.value
+  && (config.value.disabledExtensionDomains ?? []).includes(currentSiteDomain.value));
+const currentSiteAlwaysTranslated = computed(() => currentSiteSupported.value && !currentSiteExtensionDisabled.value
+  && (config.value.autoTranslate || currentSiteRuleEnabled.value));
 const isSiteModuleVisible = computed(() => config.value.interfaceVisibility.popupSiteRule && !isThunderbird);
 const pageTranslationHotkey = computed(() => isThunderbird
   ? ''
@@ -1002,49 +864,28 @@ const popupUsesContentHeight = computed(() => interfaceSkinUsesContentHeight(act
   || !config.value.interfaceVisibility.popupSiteRule
   || !config.value.interfaceVisibility.popupFooter
   || Object.values(config.value.popupQuickFeatureVisibility).some((visible) => !visible));
-const exactSiteSwitchLabel = computed(() => currentSiteSupported.value
-  ? currentSiteExtensionDisabled.value
-    ? `${currentSiteDomain.value} 已禁用扩展，无法开启始终翻译 · ${exactAlwaysPaused.value ? '恢复扩展后继续自动翻译' : '请先恢复扩展'}`
-    : config.value.autoTranslate && !exactNeverAutoTranslated.value
-    ? `所有网站自动翻译已开启，${currentSiteDomain.value} 会自动翻译`
-    : `始终翻译 ${currentSiteDomain.value}`
-  : '始终翻译当前网站（当前页面不可用）');
-const exactSiteExtensionSwitchLabel = computed(() => currentSiteSupported.value
-  ? currentSiteExtensionDisabled.value
-    ? `恢复 ${currentSiteDisabledMatch.value?.pattern || currentSiteDomain.value} 的扩展`
-    : `在 ${currentSiteDomain.value} 禁用扩展`
-  : '在此网站禁用扩展（当前页面不可用）');
-const currentSiteSwitchLabel = computed(() => currentSiteSupported.value
-  ? currentSiteExtensionDisabled.value
-    ? `${currentSiteTargetPattern.value} 已禁用扩展，无法开启始终翻译 · ${scopeAlwaysPaused.value ? '恢复扩展后继续自动翻译' : '请先恢复扩展'}`
-    : config.value.autoTranslate && !scopeNeverAutoTranslated.value
-    ? `所有网站自动翻译已开启，${currentSiteTargetPattern.value} 会自动翻译`
-    : `始终翻译 ${currentSiteTargetPattern.value}`
-  : '始终翻译当前网站（当前页面不可用）');
-const currentSiteNeverSwitchLabel = computed(() => currentSiteSupported.value
-  ? scopeNeverAutoTranslated.value
-    ? `取消 ${currentSiteTargetPattern.value} 的不自动翻译`
-    : `在 ${currentSiteTargetPattern.value} 不自动翻译`
-  : '不自动翻译当前网站（当前页面不可用）');
-const currentSiteExtensionSwitchLabel = computed(() => currentSiteSupported.value
-  ? scopeExtensionDisabled.value
-    ? `恢复 ${currentSiteDisabledMatch.value?.pattern || currentSiteTargetPattern.value} 的扩展`
-    : `在 ${currentSiteTargetPattern.value} 禁用扩展`
-  : '在此网站禁用扩展（当前页面不可用）');
+const siteSwitchLabels = computed(() => buildPopupSiteSwitchLabels({
+  supported: currentSiteSupported.value,
+  domain: currentSiteDomain.value,
+  extensionDisabled: currentSiteExtensionDisabled.value,
+  autoTranslate: config.value.autoTranslate,
+  siteRuleEnabled: currentSiteRuleEnabled.value,
+}));
+const currentSiteSwitchLabel = computed(() => siteSwitchLabels.value.alwaysLabel);
+const currentSiteExtensionSwitchLabel = computed(() => siteSwitchLabels.value.disableLabel);
 const siteRuleModuleProps = computed(() => ({
   active: popupContext.active.value,
   context: pageContext.revision.value,
   domain: currentSiteDomain.value,
   supported: currentSiteSupported.value,
-  alwaysTranslated: exactAlwaysTranslated.value,
-  neverAutoTranslated: exactNeverAutoTranslated.value,
-  alwaysPaused: exactAlwaysPaused.value,
+  alwaysTranslated: currentSiteAlwaysTranslated.value,
+  alwaysPaused: currentSiteExtensionDisabled.value && (config.value.autoTranslate || currentSiteRuleEnabled.value),
   extensionDisabled: currentSiteExtensionDisabled.value,
   autoTranslate: config.value.autoTranslate,
   translating: translating.value,
   saving: pageState.savingRule,
-  switchLabel: exactSiteSwitchLabel.value,
-  extensionSwitchLabel: exactSiteExtensionSwitchLabel.value,
+  switchLabel: currentSiteSwitchLabel.value,
+  extensionSwitchLabel: currentSiteExtensionSwitchLabel.value,
 }));
 const styleLabel = computed(() => options.styles.find((item: any) => item.value === config.value.style)?.label || '默认样式');
 const defaultHoverHotkey = computed(() => resolveConfiguredHotkey(config.value.hotkey, config.value.customHotkey));
@@ -1126,7 +967,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
 };});
 const visiblePopupQuickFeatures = computed(() => visiblePopupQuickFeatureIds.value
   .map((featureId) => popupQuickFeatureViewModels.value[featureId]));
-const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译', siteRule: translateLegacy('当前网站规则') }[activeDrawer.value]));
+const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译' }[activeDrawer.value]));
 const selectionModes = [
   { value: 'bilingual', label: '双语显示' },
   { value: 'translation-only', label: '仅译文' },
@@ -1139,8 +980,7 @@ const popupContext = useSettingsActionContext(() => hydrated.value && !showLangu
 // 权威计数同步会重新分配配置中的对象；比较实际值与安全连接指纹，不能因此撤销当前诊断。
 const pageConfigurationIdentity = computed(() => JSON.stringify([config.value.on, config.value.service,
   config.value.from, config.value.to, config.value.display, config.value.model[config.value.service],
-  config.value.customModel[config.value.service], config.value.disabledExtensionDomains.join(','),
-  config.value.alwaysTranslateDomains.join(','), config.value.neverAutoTranslateDomains.join(','),
+  config.value.customModel[config.value.service], config.value.disabledExtensionDomains.join(','), config.value.alwaysTranslateDomains.join(','),
   config.value.autoTranslate, credentialWarning.value, createApiKeyCheckRevision(config.value, config.value.service)]));
 const pageContext = useSettingsActionContext(() => popupContext.active.value, () => [pageConfigurationIdentity.value]);
 const isSafari = computed(() => browserCapabilities.browser === 'safari');
@@ -1206,10 +1046,7 @@ const pageActions = createPopupPageActions({state: pageState, config: () => conf
   notice: (message, type) => {if (isThunderbird && type === 'error') showNotice(message, 'error');}, close: closePopupSurface, translate: t, thunderbird: isThunderbird});
 const {hydrate: hydrateCurrentSite, toggle: togglePageTranslation, section: startSectionTranslation,
   toggleHighlight: togglePageInformationHighlight,
-  setAlways: setCurrentSiteAlwaysTranslated,
-  setNeverAutoTranslate: setCurrentSiteNeverAutoTranslated,
-  setAutoTranslateMode: setCurrentSiteAutoTranslateMode,
-  setDisabled: setCurrentSiteExtensionDisabled} = pageActions;
+  setAlways: setCurrentSiteAlwaysTranslated, setDisabled: setCurrentSiteExtensionDisabled} = pageActions;
 watch(pageContext.revision, () => {
   const wasSameLanguageEmptySession = pageDiagnostic.value?.code === 'same-target-language'
     && pageTranslated.value && pageResultStatus.value === 'idle' && !pageState.busy;
@@ -1218,7 +1055,7 @@ watch(pageContext.revision, () => {
   else if (wasSameLanguageEmptySession) void togglePageTranslation();
 }, {flush: 'sync'});
 const pageRenderRevision = ref(0);
-watch(() => [pageState.tabId, pageState.url, pageState.translated, pageState.busy, pageState.savingRule, pageState.highlightEnabled, pageState.highlightSupported, pageState.highlightBusy, selectedSiteScope.value], () => {pageRenderRevision.value += 1}, {flush: 'sync'});
+watch(() => [pageState.tabId, pageState.url, pageState.translated, pageState.busy, pageState.savingRule, pageState.highlightEnabled, pageState.highlightSupported, pageState.highlightBusy], () => {pageRenderRevision.value += 1}, {flush: 'sync'});
 const {
   safariFreePool,
   safariFreePoolNoticeVisible,
@@ -1245,45 +1082,12 @@ const {
 });
 defineExpose({freePoolAccess, freePoolError});
 const pageButtons = computed(() => {
-  const current = pageContext.capture(), version = pageRenderRevision.value, exactDomain = currentSiteDomain.value, targetPattern = currentSiteTargetPattern.value;
+  const current = pageContext.capture(), version = pageRenderRevision.value;
   const owns = () => current() && version === pageRenderRevision.value;
   return {toggle: () => {if (owns()) return runPageWithFreePoolAccess('toggle')}, section: () => {if (owns()) return runPageWithFreePoolAccess('section')},
     highlight: () => {if (owns()) return togglePageInformationHighlight()},
-    exactAlways: (value: boolean) => {if (owns()) return setCurrentSiteAlwaysTranslated(value, exactDomain)},
-    exactDisabled: (value: boolean) => {if (owns()) return setCurrentSiteExtensionDisabled(value, exactDomain)},
-    always: (value: boolean) => {if (owns()) return setCurrentSiteAlwaysTranslated(value, targetPattern)},
-    never: (value: boolean) => {if (owns()) return setCurrentSiteNeverAutoTranslated(value, targetPattern)},
-    autoTranslateMode: (mode: 'default' | 'always' | 'never') => {if (owns()) return setCurrentSiteAutoTranslateMode(mode, targetPattern)},
-    disabled: (value: boolean) => {if (owns()) return setCurrentSiteExtensionDisabled(value, targetPattern)}};
-});
-const siteRuleDrawerModel = computed(() => {
-  const buttons = pageButtons.value;
-  const currentMode = scopeOwnAutoTranslateMode.value;
-  const nextDisabled = !scopeExtensionDisabled.value;
-  return {
-    domain: currentSiteTargetPattern.value,
-    exactDomain: currentSiteDomain.value,
-    wildcardDomain: currentSiteWildcardDomain.value,
-    scope: selectedSiteScope.value,
-    supported: currentSiteSupported.value,
-    autoTranslateMode: currentMode,
-    alwaysPaused: scopeAlwaysPaused.value,
-    extensionDisabled: scopeExtensionDisabled.value,
-    autoTranslate: config.value.autoTranslate,
-    translating: translating.value,
-    saving: pageState.savingRule,
-    effectiveHint: currentSiteEffectiveHint.value,
-    effectiveTone: currentSiteEffectiveTone.value,
-    switchLabel: currentSiteSwitchLabel.value,
-    neverSwitchLabel: currentSiteNeverSwitchLabel.value,
-    extensionSwitchLabel: currentSiteExtensionSwitchLabel.value,
-    selectExact: () => {if (!pageState.savingRule) setSelectedSiteScope('exact')},
-    selectWildcard: () => {if (!pageState.savingRule) setSelectedSiteScope('wildcard')},
-    selectAutoDefault: () => {if (currentMode !== 'default') return buttons.autoTranslateMode('default')},
-    selectAutoAlways: () => {if (currentMode !== 'always') return buttons.autoTranslateMode('always')},
-    selectAutoNever: () => {if (currentMode !== 'never') return buttons.autoTranslateMode('never')},
-    toggleDisabled: () => buttons.disabled(nextDisabled),
-  };
+    always: (value: boolean) => {if (owns()) return setCurrentSiteAlwaysTranslated(value)},
+    disabled: (value: boolean) => {if (owns()) return setCurrentSiteExtensionDisabled(value)}};
 });
 const donationRevision = ref(0);
 watch(donationVisible, () => {donationRevision.value += 1}, {flush: 'sync'});
@@ -1469,8 +1273,7 @@ watch([drawerVisible, drawerSurface, popupContext.active], ([visible, surface, a
     onHeightExpand: () => servicesPanel.value?.revealFocusedSearch?.(drawerContext.capture()),
   });
 }, {flush: 'sync'});
-watch(() => config.value.on, enabled => {if (!enabled && activeDrawer.value !== 'services' && activeDrawer.value !== 'siteRule') drawerVisible.value = false}, {flush: 'sync'});
-watch(currentSiteSupported, supported => {if (!supported && activeDrawer.value === 'siteRule') drawerVisible.value = false}, {flush: 'sync'});
+watch(() => config.value.on, enabled => {if (!enabled && activeDrawer.value !== 'services') drawerVisible.value = false}, {flush: 'sync'});
 watch(cacheContext.active, enabled => {
   if (!enabled) {
     const controller = cacheController;
@@ -1587,7 +1390,7 @@ const handlePopupKeydown = createPopupKeydownHandler({
   closeDrawer: () => drawerActions.value.close(),
   closeDiagnosticDetails: (event) => Boolean(diagnosticNoticeRef.value?.closeDetails?.(event)),
   closeTooltips: () => {
-    for (const tooltip of [brandTooltip, disabledStatusTooltip, languageSwapTooltip, siteRuleTooltip, informationHighlightTooltip, pageFontTooltip, displayModeTooltip]) {
+    for (const tooltip of [brandTooltip, disabledStatusTooltip, languageSwapTooltip, informationHighlightTooltip, pageFontTooltip, displayModeTooltip]) {
       tooltip.value?.onClose();
       tooltip.value?.hide();
     }
@@ -1768,14 +1571,7 @@ function showNotice(message: string, type: 'error' = 'error') {
 }
 
 // 配置订阅是内容功能的唯一状态来源；避免无 revision 的广播晚到后覆盖新快照。
-function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services' && name !== 'siteRule')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;}
-function openSiteRuleDrawer() {
-  if (!popupContext.active.value || !currentSiteSupported.value || pageState.savingRule) return;
-  siteRuleTooltip.value?.onClose();
-  siteRuleTooltip.value?.hide();
-  selectedSiteScope.value = 'exact';
-  openDrawer('siteRule');
-}
+function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;}
 async function openOptions(section?: SettingsSection, target?: string, service?: string, repairSource = false) {
   if (!popupContext.active.value) return;
   const current = popupContext.capture();

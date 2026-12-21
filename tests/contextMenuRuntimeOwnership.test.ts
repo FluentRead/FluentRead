@@ -383,7 +383,7 @@ describe('右键菜单原生写入的异步归属', () => {
     });
 
     it('轻量动作实时按顶层网站配置恢复禁用站点，图片入口隐藏且不等页面查询', async () => {
-        await start();state.config.disabledExtensionDomains = ['*.example.com'];
+        await start();state.config.disabledExtensionDomains = ['example.com'];
         const click = api.contextMenus.onClicked.addListener.mock.calls[0][0];
         click({menuItemId:'fluent-read:selection:translateSelection',pageUrl:'https://sub.example.com/'},{id:9,url:'https://sub.example.com/'});await settle();
         expect(state.action).toHaveBeenCalledWith('toggleSite',9,expect.any(Object),expect.any(Object),false);expect(api.tabs.sendMessage).not.toHaveBeenCalled();

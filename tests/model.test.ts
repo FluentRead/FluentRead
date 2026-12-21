@@ -1283,7 +1283,7 @@ describe('悬浮球进阶外观配置', () => {
         expect(normalizeConfig({floatingBallSettingsEntryVisible: 'no'}).floatingBallSettingsEntryVisible).toBe(true);
     });
 
-    it('禁用悬浮球网站兼容旧版迁移并在新版保留精确主机与通配模式', () => {
+    it('禁用悬浮球网站统一归并为可注册域名并去重', () => {
         expect(normalizeConfig({
             floatingBallDisabledDomains: [
                 'https://mail.example.com/inbox',
@@ -1292,17 +1292,7 @@ describe('悬浮球进阶外观配置', () => {
                 42,
                 'news.bbc.co.uk',
             ],
-        }).floatingBallDisabledDomains).toEqual(['*.example.com', '*.bbc.co.uk']);
-        expect(normalizeConfig({
-            sitePreferencesSchemaVersion: 1,
-            floatingBallDisabledDomains: [
-                'https://mail.example.com/inbox',
-                'MAIL.EXAMPLE.COM',
-                '*.bbc.co.uk',
-                'not a domain',
-                42,
-            ],
-        }).floatingBallDisabledDomains).toEqual(['mail.example.com', '*.bbc.co.uk']);
+        }).floatingBallDisabledDomains).toEqual(['example.com', 'bbc.co.uk']);
         expect(normalizeConfig({floatingBallDisabledDomains: 'example.com'}).floatingBallDisabledDomains).toEqual([]);
     });
 });

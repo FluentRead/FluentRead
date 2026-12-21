@@ -3622,62 +3622,16 @@ describe('统一配置存储', () => {
             alwaysTranslateDomains: [
                 'https://news.bbc.co.uk/world',
                 'BBC.CO.UK',
-                '*.team.github.io',
                 'https://docs.team.github.io/guide',
             ],
-            neverAutoTranslateDomains: ['https://cdk.linux.do/'],
         }, {recordHistory: true, immediateHistory: true});
 
-        expect(configStore.config.alwaysTranslateDomains).toEqual(['news.bbc.co.uk', 'bbc.co.uk', '*.team.github.io', 'docs.team.github.io']);
-        expect(configStore.config.neverAutoTranslateDomains).toEqual(['cdk.linux.do']);
+        expect(configStore.config.alwaysTranslateDomains).toEqual(['bbc.co.uk', 'team.github.io']);
         expect(configStore.getConfigHistorySnapshot().entries.at(-1)?.config.alwaysTranslateDomains)
-            .toEqual(['news.bbc.co.uk', 'bbc.co.uk', '*.team.github.io', 'docs.team.github.io']);
-        expect(configStore.getConfigHistorySnapshot().entries.at(-1)?.config.neverAutoTranslateDomains)
-            .toEqual(['cdk.linux.do']);
+            .toEqual(['bbc.co.uk', 'team.github.io']);
 
         await configStore.applyConfigHistoryAction('undo');
         expect(configStore.config.alwaysTranslateDomains).toEqual([]);
-        expect(configStore.config.neverAutoTranslateDomains).toEqual([]);
-    });
-
-    it('旧版缺少 sitePreferencesSchemaVersion 的配置幂等迁移为 *.domain，新版配置保留精确子域且拒绝补丁降级', () => {
-        const legacy = normalizeConfig({
-            alwaysTranslateDomains: ['linux.do', 'https://docs.example.com/a', '*.already.org', 'localhost', '127.0.0.1'],
-            disabledExtensionDomains: ['blocked.com'],
-            translationOnlyDomains: ['single.net'],
-            floatingBallDisabledDomains: ['ball.org'],
-            informationHighlightEnabledDomains: ['hl-on.com'],
-            informationHighlightDisabledDomains: ['hl-off.com'],
-            writing: {disabledDomains: ['write.dev']} as never,
-        });
-        expect(legacy.sitePreferencesSchemaVersion).toBe(1);
-        expect(legacy.alwaysTranslateDomains).toEqual(['*.linux.do', '*.example.com', '*.already.org', 'localhost', '127.0.0.1']);
-        expect(legacy.disabledExtensionDomains).toEqual(['*.blocked.com']);
-        expect(legacy.translationOnlyDomains).toEqual(['*.single.net']);
-        expect(legacy.floatingBallDisabledDomains).toEqual(['*.ball.org']);
-        expect(legacy.informationHighlightEnabledDomains).toEqual(['*.hl-on.com']);
-        expect(legacy.informationHighlightDisabledDomains).toEqual(['*.hl-off.com']);
-        expect(legacy.writing.disabledDomains).toEqual(['*.write.dev']);
-        expect(legacy.neverAutoTranslateDomains).toEqual([]);
-
-        // 再次归一化保持幂等，并且新版精确主机不会被错误升级为通配。
-        const modern = normalizeConfig({
-            ...legacy,
-            alwaysTranslateDomains: ['linux.do', '*.linux.do'],
-            neverAutoTranslateDomains: ['https://cdk.linux.do/'],
-        });
-        expect(modern.alwaysTranslateDomains).toEqual(['linux.do', '*.linux.do']);
-        expect(modern.neverAutoTranslateDomains).toEqual(['cdk.linux.do']);
-        expect(normalizeConfig(modern).alwaysTranslateDomains).toEqual(['linux.do', '*.linux.do']);
-
-        const patch = createConfigPatch(
-            {alwaysTranslateDomains: ['linux.do'], neverAutoTranslateDomains: ['cdk.linux.do'], sitePreferencesSchemaVersion: 0},
-            modern,
-            false,
-            new Set(Object.keys(modern)),
-        );
-        expect(patch).toEqual({alwaysTranslateDomains: ['linux.do']});
-        expect(patch).not.toHaveProperty('sitePreferencesSchemaVersion');
     });
 
     it('配置历史操作优先通过后台消息传递，后台不可用时安全回退', async () => {
@@ -4056,5 +4010,39 @@ describe('native video ASR configuration boundaries', () => {
         for (const value of [undefined, null, '', 'unknown', {}, 1]) {
             expect(normalizeConfig({videoTranscriptionProvider: value}).videoTranscriptionProvider).toBe('browser');
         }
+    });
+});
+
+describe('legacy sitePreferencesSchemaVersion v1 downgrade safety', () => {
+    it('heals *.example.com wildcard entries to eTLD+1 base domains when schema version is 1 and ignores neverAutoTranslateDomains', () => {
+        const normalized = normalizeConfig({
+            sitePreferencesSchemaVersion: 1,
+            alwaysTranslateDomains: ['*.producthunt.com', '21.130.196.33', 'docs.github.com', null],
+            disabledExtensionDomains: ['*.woa.com'],
+            translationOnlyDomains: ['*.docs.example.com'],
+            informationHighlightEnabledDomains: ['*.news.ycombinator.com'],
+            informationHighlightDisabledDomains: ['*.sub.mozilla.org'],
+            floatingBallDisabledDomains: ['*.github.com'],
+            neverAutoTranslateDomains: ['cdk.linux.do'],
+        } as unknown as Partial<Config>);
+
+        expect(normalized.alwaysTranslateDomains).toEqual(['producthunt.com', '21.130.196.33', 'github.com']);
+        expect(normalized.disabledExtensionDomains).toEqual(['woa.com']);
+        expect(normalized.translationOnlyDomains).toEqual(['example.com']);
+        expect(normalized.informationHighlightEnabledDomains).toEqual(['ycombinator.com']);
+        expect(normalized.informationHighlightDisabledDomains).toEqual(['mozilla.org']);
+        expect(normalized.floatingBallDisabledDomains).toEqual(['github.com']);
+        expect(normalized).not.toHaveProperty('neverAutoTranslateDomains');
+        expect(normalized).not.toHaveProperty('sitePreferencesSchemaVersion');
+
+        // Without schema version 1, wildcard strings remain invalid and are dropped as before.
+        const unversioned = normalizeConfig({
+            alwaysTranslateDomains: ['*.producthunt.com', 'example.com'],
+        });
+        expect(unversioned.alwaysTranslateDomains).toEqual(['example.com']);
+
+        // Schema version 1 with omitted/non-array domain lists stays safe and defaults to empty arrays.
+        const partialV1 = normalizeConfig({sitePreferencesSchemaVersion: 1} as unknown as Partial<Config>);
+        expect(partialV1.alwaysTranslateDomains).toEqual([]);
     });
 });

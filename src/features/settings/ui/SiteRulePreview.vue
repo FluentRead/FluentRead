@@ -54,8 +54,7 @@
           <div class="preview-target">
             <UiIcon name="globe" :size="15" />
             <span class="preview-domain" data-i18n-ignore>{{ preferences.url }}</span>
-            <span v-if="preferences.hostname" class="rule-code-chip" data-testid="preview-hostname" data-i18n-ignore>{{ preferences.hostname }}</span>
-            <span v-else-if="preferences.domain" class="rule-code-chip" data-i18n-ignore>{{ preferences.domain }}</span>
+            <span v-if="preferences.domain" class="rule-code-chip" data-i18n-ignore>{{ preferences.domain }}</span>
           </div>
 
           <div class="preview-states">
@@ -65,27 +64,14 @@
                 <span>{{ tr('扩展功能') }}</span>
               </span>
               <strong>{{ tr(extensionLabels[preferences.extension]) }}</strong>
-              <small v-if="preferences.disabledMatchedRule" class="preview-state-rule" data-preview-matched-rule="disabled" data-i18n-ignore>
-                {{ wt('preview.matchedRule', {rule: preferences.disabledMatchedRule}) }}
-              </small>
             </article>
 
-            <article
-              class="preview-state-card"
-              :class="preferences.neverAutoTranslate ? 'is-warning' : preferences.translation === 'global' || preferences.translation === 'site' ? 'is-brand' : 'is-neutral'"
-            >
+            <article class="preview-state-card" :class="preferences.translation === 'global' || preferences.translation === 'site' ? 'is-brand' : 'is-neutral'">
               <span class="state-head">
-                <UiIcon :name="preferences.neverAutoTranslate ? 'ban' : preferences.translation === 'manual' ? 'translate' : 'sparkles'" :size="14" />
+                <UiIcon :name="preferences.translation === 'manual' ? 'translate' : 'sparkles'" :size="14" />
                 <span>{{ tr('网页翻译') }}</span>
               </span>
-              <strong v-if="preferences.neverAutoTranslate" data-testid="preview-excluded-status">{{ wt('preview.excludedAutoTranslate') }}</strong>
-              <strong v-else>{{ tr(translationLabels[preferences.translation]) }}</strong>
-              <small v-if="preferences.autoTranslateExcludedByRule" class="preview-state-rule" data-preview-matched-rule="never" data-i18n-ignore>
-                {{ wt('preview.excludedByRule', {rule: preferences.autoTranslateExcludedByRule}) }}
-              </small>
-              <small v-else-if="preferences.autoTranslateMatchedRule" class="preview-state-rule" data-preview-matched-rule="always" data-i18n-ignore>
-                {{ wt('preview.matchedRule', {rule: preferences.autoTranslateMatchedRule}) }}
-              </small>
+              <strong>{{ tr(translationLabels[preferences.translation]) }}</strong>
             </article>
 
             <article class="preview-state-card is-neutral">
@@ -94,9 +80,6 @@
                 <span>{{ tr('译文显示') }}</span>
               </span>
               <strong>{{ tr(preferences.display === 'single' ? '仅显示译文' : '双语对照') }}</strong>
-              <small v-if="preferences.displayMatchedRule" class="preview-state-rule" data-preview-matched-rule="display" data-i18n-ignore>
-                {{ wt('preview.matchedRule', {rule: preferences.displayMatchedRule}) }}
-              </small>
             </article>
 
             <article class="preview-state-card" :class="preferences.floatingBall === 'visible' ? 'is-success' : 'is-neutral'">
@@ -105,9 +88,6 @@
                 <span>{{ tr('悬浮球') }}</span>
               </span>
               <strong>{{ tr(ballLabels[preferences.floatingBall]) }}</strong>
-              <small v-if="preferences.floatingBallMatchedRule" class="preview-state-rule" data-preview-matched-rule="floatingBall" data-i18n-ignore>
-                {{ wt('preview.matchedRule', {rule: preferences.floatingBallMatchedRule}) }}
-              </small>
             </article>
           </div>
 
@@ -327,14 +307,6 @@ const ballLabels = {
   color: var(--ink);
   font-size: var(--fr-text-base, 13px);
   line-height: 1.5;
-}
-
-.preview-state-rule {
-  color: var(--muted);
-  font-family: var(--fr-font-mono);
-  font-size: var(--fr-text-xs, 11px);
-  line-height: 1.4;
-  overflow-wrap: anywhere;
 }
 
 .preview-adaptation {

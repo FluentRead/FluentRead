@@ -59,7 +59,7 @@ describe('网页翻译配置捕获与词库摘要复用', () => {
     });
     it('按当前网址冻结网站显示模式，其他网站继承全局且单次快捷方案覆盖仍有效', () => {
         vi.stubGlobal('location', {href: 'https://docs.example.com/article'});
-        fixture.config.translationOnlyDomains = ['*.example.com'];
+        fixture.config.translationOnlyDomains = ['example.com'];
         const saved = captureFullPageTranslationConfig();
         expect(saved.displayMode).toBe('single'); expect(saved.displayModeOverridden).toBeUndefined();
         expect(captureFullPageTranslationConfig({displayMode: 'bilingual'})).toMatchObject({displayMode: 'bilingual', displayModeOverridden: true});

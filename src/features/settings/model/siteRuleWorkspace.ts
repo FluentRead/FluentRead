@@ -9,7 +9,7 @@ import type {SiteRuleCatalogItem} from './siteAdaptationEditor';
 import type {SitePreferenceRow} from './sitePreferences';
 
 export type SiteRuleFilterId = 'custom' | 'builtin' | 'disabled' | 'all';
-export type SitePreferenceFilterId = 'all' | 'always' | 'never' | 'disabled' | 'hidden' | 'single' | 'highlight-on' | 'highlight-off';
+export type SitePreferenceFilterId = 'all' | 'always' | 'disabled' | 'hidden' | 'single' | 'highlight-on' | 'highlight-off';
 
 export interface IndexedSiteRuleCatalogItem extends SiteRuleCatalogItem {
     mode: 'augment' | 'focus';
@@ -42,7 +42,6 @@ export interface PaginatedSlice<T> {
 export interface SitePreferenceSummary {
     all: number;
     always: number;
-    never: number;
     disabled: number;
     hidden: number;
     single: number;
@@ -141,7 +140,6 @@ export function summarizeRuleHosts(hosts: readonly string[], maxVisible = 2): Si
 /** 单趟统计网站偏好各维度的生效网站数量。 */
 export function summarizeSitePreferences(rows: readonly SitePreferenceRow[]): SitePreferenceSummary {
     let always = 0;
-    let never = 0;
     let disabled = 0;
     let hidden = 0;
     let single = 0;
@@ -149,14 +147,13 @@ export function summarizeSitePreferences(rows: readonly SitePreferenceRow[]): Si
     let highlightOff = 0;
     for (const row of rows) {
         if (row.alwaysTranslate) always += 1;
-        if (row.neverAutoTranslate) never += 1;
         if (row.extensionDisabled) disabled += 1;
         if (row.floatingBallHidden) hidden += 1;
         if (row.translationOnly) single += 1;
         if (row.informationHighlight === 'enabled') highlightOn += 1;
         if (row.informationHighlight === 'disabled') highlightOff += 1;
     }
-    return {all: rows.length, always, never, disabled, hidden, single, highlightOn, highlightOff};
+    return {all: rows.length, always, disabled, hidden, single, highlightOn, highlightOff};
 }
 
 /** 按关键词与偏好维度筛选网站偏好列表。 */
@@ -169,7 +166,6 @@ export function filterSitePreferences(
     return rows.filter((row) => {
         if (term && !row.domain.includes(term)) return false;
         if (filter === 'always') return row.alwaysTranslate;
-        if (filter === 'never') return row.neverAutoTranslate;
         if (filter === 'disabled') return row.extensionDisabled;
         if (filter === 'hidden') return row.floatingBallHidden;
         if (filter === 'single') return row.translationOnly;

@@ -9,14 +9,11 @@ import {installShadowAndRouteBridge} from '@/src/platform/shadow-ui/pageBridge';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {
-    findBestSiteRuleMatch,
+    getSiteBaseDomain,
+    isAlwaysTranslateSite,
     isExtensionDisabledOnSite,
     isFloatingBallDisabledOnSite,
-    matchSiteRuleSpecificity,
-    normalizeDisabledExtensionDomains,
-    normalizeFloatingBallDisabledDomains,
-    normalizeSiteHostname,
-    resolveSiteAutoTranslateState,
+    normalizeSiteDomains,
 } from '@/src/core/site-rules/domain';
 import {waitForContentDocument} from '@/src/app/content/pageLifecycle';
 import {getUserscriptFunction} from './api';
@@ -179,16 +176,10 @@ async function bootstrap(): Promise<void> {
 
     const readPageState = () => {
         const href = currentHref();
-        const domain = normalizeSiteHostname(href) || null;
+        const domain = getSiteBaseDomain(href);
         const paused = configModule.config.on === false;
         const siteDisabled = Boolean(domain) && isExtensionDisabledOnSite(href, configModule.config.disabledExtensionDomains);
-        const alwaysTranslateSite = Boolean(domain) && resolveSiteAutoTranslateState(href, {
-            on: true,
-            autoTranslate: configModule.config.autoTranslate === true,
-            alwaysTranslateDomains: configModule.config.alwaysTranslateDomains,
-            neverAutoTranslateDomains: configModule.config.neverAutoTranslateDomains,
-            disabledExtensionDomains: [],
-        }).shouldAutoTranslate;
+        const alwaysTranslateSite = Boolean(domain) && isAlwaysTranslateSite(href, configModule.config.alwaysTranslateDomains);
         const floatingBallDisabledOnSite = Boolean(domain) && isFloatingBallDisabledOnSite(href, configModule.config.floatingBallDisabledDomains);
         const floatingBallHiddenForPage = typeof isFloatingBallHidden === 'function' && isFloatingBallHidden();
         const fullPageActive = translationModule.isFullPageTranslationActive();
@@ -323,9 +314,8 @@ async function bootstrap(): Promise<void> {
         const patch: Record<string, unknown> = {};
         if (state.floatingBallDisabledGlobally) patch.disableFloatingBall = false;
         if (state.domain && state.floatingBallDisabledOnSite) {
-            const href = currentHref();
-            patch.floatingBallDisabledDomains = normalizeFloatingBallDisabledDomains(configModule.config.floatingBallDisabledDomains)
-                .filter((item) => matchSiteRuleSpecificity(href, item) === 0);
+            patch.floatingBallDisabledDomains = normalizeSiteDomains(configModule.config.floatingBallDisabledDomains)
+                .filter((item) => item !== state.domain);
         }
         if (Object.keys(patch).length > 0 && typeof patchStoreConfig === 'function') {
             await patchStoreConfig(patch);
@@ -496,15 +486,12 @@ async function bootstrap(): Promise<void> {
             toggleSiteDisabled: () => {
                 const state = readPageState();
                 if (!state.domain) return;
-                const href = currentHref();
                 const revision = ++siteToggleRevision;
-                const current = normalizeDisabledExtensionDomains(configModule.config.disabledExtensionDomains);
-                const matched = findBestSiteRuleMatch(href, current);
-                const nextDisabled = matched === null;
-                const targetPattern = matched ? matched.pattern : state.domain;
+                const current = normalizeSiteDomains(configModule.config.disabledExtensionDomains);
+                const nextDisabled = !state.siteDisabled;
                 const nextDomains = nextDisabled
-                    ? [...current, targetPattern]
-                    : current.filter((item) => item !== targetPattern);
+                    ? [...current, state.domain]
+                    : current.filter((item) => item !== state.domain);
                 void configModule.requestConfigPatch({disabledExtensionDomains: nextDomains})
                     .then(() => {
                         if (revision !== siteToggleRevision || ctx.isInvalid) return;
@@ -513,7 +500,7 @@ async function bootstrap(): Promise<void> {
                             translate(
                                 nextDisabled ? 'userscript.siteDisabledFeedback' : 'userscript.siteEnabledFeedback',
                                 uiLanguage(),
-                                {domain: targetPattern},
+                                {domain: state.domain},
                             ),
                             'success',
                             'userscript-site-toggle',

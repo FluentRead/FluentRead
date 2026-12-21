@@ -337,19 +337,6 @@
   background: var(--skin-surface-soft);
 }
 
-:root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .site-rule-more-button {
-  border: var(--skin-tag-border, 1px solid var(--skin-line));
-  border-radius: var(--skin-tag-radius, min(var(--skin-control-radius, 6px), 8px));
-  color: var(--skin-muted);
-  background: var(--skin-tag-bg, var(--skin-panel-bg, var(--skin-surface)));
-}
-
-:root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .site-rule-more-button:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--skin-brand) 42%, var(--skin-line));
-  color: var(--skin-brand-strong);
-  background: var(--skin-brand-soft);
-}
-
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .display-mode-button,
 .popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-tools > * {
   border: var(--skin-control-border, 1px solid transparent);

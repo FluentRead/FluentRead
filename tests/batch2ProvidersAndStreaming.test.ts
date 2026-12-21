@@ -479,7 +479,8 @@ describe('Batch 2 openai-transport single-pass read, SSE chunk buffer & schedule
             encoded.slice(0, splitAt),
             encoded.slice(splitAt),
             new TextEncoder().encode('乙"}}]}\n'),
-            new TextEncoder().encode('data: {"choices":[{"delta":{"content":"丙"},"finish_reason":"stop"}]}'),
+            new TextEncoder().encode('data: {"choices":[{"delta":{"content":"丙"},"finish_reason":"stop"}]}\ndata: '),
+            new Uint8Array([0xe4]),
         ]));
         const deltas: string[] = [];
         const streamRes = await translateOpenAICompatible(

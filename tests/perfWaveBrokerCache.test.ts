@@ -18,7 +18,7 @@ import {
 } from '@/src/services/translation/cache';
 import {createTranslationBroker} from '@/src/services/translation/broker';
 import {TRANSLATION_SEGMENT_OBSERVER, TRANSLATION_STREAM_OBSERVER} from '@/src/services/translation/types';
-import {createTranslationProviderConfigSnapshot, attachTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
+import {createTranslationProviderConfigSnapshot, attachTranslationProviderConfig, markImageTextBatch} from '@/src/services/translation/requestSnapshot';
 import {servicesType} from '@/src/core/config/catalog';
 import {createConfigAuthority} from '@/src/services/config/authority';
 import {CONFIG_COUNT_STORAGE_KEY, CONFIG_HISTORY_SANITIZED_MARKER_KEY} from '@/src/services/config/authorityState';
@@ -1392,6 +1392,40 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
                 : '安全中文译文';
         });
         await nwBroker.translateWithCache({origin: [longP0, 'tiny', longP2, dupLeakedP8, dupLeakedP8], pageContext: pageCtx, aiMultiSegment: true});
+
+        // Cover image-context-v1 uncacheable slot branch (cachedExecution.ts:444)
+        const imgCacheWrites: Array<{key: string; value: string}> = [];
+        const imgBroker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => createTranslationProviderConfigSnapshot(normalizeConfig({
+                service: 'google', from: 'en', to: 'zh-Hans', useCache: true, nativeBatchTranslationEnabled: {google: true},
+            })),
+            providers: {
+                google: vi.fn(async (req: {origin: string | string[]}) => (
+                    Array.isArray(req.origin) ? req.origin.map((s) => (s.trim() ? '第二行。' : s)) : '第二行。'
+                )),
+            },
+            cache: {
+                get: async () => null,
+                set: async (key, value) => { imgCacheWrites.push({key, value}); return true; },
+                getMany: async (keys) => keys.map(() => null),
+                setMany: async (entries) => { imgCacheWrites.push(...entries); return entries.length; },
+                clear: async () => undefined,
+                cleanup: async () => undefined,
+            },
+            serviceTypes: servicesType,
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: '', baseURL: ''}), aiSdkTransportProfile: 'test'},
+            promptBuilder: {buildPageSummaryPrompt: (p) => p, buildPageSummarySystemPrompt: () => 's'},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+            resolveConfiguredModel: () => '',
+            buildTranslationCacheKey,
+        });
+        await expect(imgBroker.translateWithCache(markImageTextBatch({
+            origin: ['   ', 'Second line.'],
+        }))).resolves.toEqual(['   ', '第二行。']);
+        expect(imgCacheWrites).toHaveLength(1);
+        expect(imgCacheWrites[0]!.value).toBe('第二行。');
 
         // cacheStore.ts: pre-aborted waiter joining an in-flight ref-counted entry rejects immediately without aborting leader
         const {createBrokerCacheStore} = await import('@/src/services/translation/broker/cacheStore');

@@ -2009,6 +2009,21 @@ describe('document-only mixed free-pool batching', () => {
         expect(microsoftMock.mock.calls.map(call => call[0])).toEqual([originals]);
     });
 
+    it('a document native group returning an injected slot marker is rejected before unpacking and falls back cleanly', async () => {
+        mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree'];
+        const originals = sources(4);
+        microsoftMock.mockImplementationOnce(async (texts: string[]) => {
+            const values = valid(texts);
+            values[1] = serializeTranslationSlots(texts).starts[0]!;
+            return values;
+        }).mockImplementation(async (texts: string[]) => valid(texts));
+        officialMock.mockImplementation(async (_id, request) => `译:${request.origin}`);
+        await expect(settle(freeTranslation(withProviderSnapshot({origin: originals, documentBatch: true}, mockConfig))))
+            .resolves.toEqual(valid(originals));
+        expect(microsoftMock.mock.calls.map(call => call[0])).toEqual([originals, ...originals.slice(1).map(source => [source])]);
+        expect(officialMock.mock.calls.map(call => call[1].origin)).toEqual([originals[0]]);
+    });
+
     it.each([true, false])('document Google owner arrays follow document intent independently of global native preference %s', async enabled => {
         mockConfig.freeTranslationOrder = ['google', 'alibabaFree'];
         mockConfig.nativeBatchTranslationEnabled = {google: enabled};

@@ -1150,6 +1150,48 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         expect(await blockBroker.translateWithCache(blockMsg)).toEqual(['甲', '乙']);
         expect(blockStreamed).toEqual([[0, '甲'], [1, '乙']]);
 
+        // Direct providerTransport invocation without abortSignal (covers providerTransport.ts:167)
+        const {createBrokerProviderTransport} = await import('@/src/services/translation/broker/providerTransport');
+        const {createTranslationRequestScheduler} = await import('@/src/services/translation/requestScheduler');
+        const {createTranslationProviderConfigSnapshot} = await import('@/src/services/translation/requestSnapshot');
+        const transport = createBrokerProviderTransport({
+            deps: {
+                ready: Promise.resolve(),
+                getConfig: () => blockCfg,
+                providers: {openai: async () => 'direct-ok'},
+                cache: {get: async () => null, set: async () => true, clear: async () => {}, cleanup: async () => {}},
+                serviceTypes: servicesType,
+                endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://fixture.invalid/v1'}), aiSdkTransportProfile: 'fixture'},
+                promptBuilder: {buildPageSummaryPrompt: text => text, buildPageSummarySystemPrompt: () => 'fixture'},
+                getMissingCredentialMessage: () => null,
+                getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+                resolveConfiguredModel,
+                buildTranslationCacheKey: identity => JSON.stringify(identity),
+            },
+            now: () => Date.now(),
+            requestScheduler: createTranslationRequestScheduler(() => blockCfg),
+            identity: {getSelectedModel: () => 'gpt-4o', getEffectiveRequestModel: () => 'gpt-4o'},
+            quotaDigest: () => 'q',
+            telemetry: {
+                collectRouteAttempt: () => undefined,
+                addUpstreamElapsed: () => undefined,
+                persistModelUsage: async () => undefined,
+            } as never,
+        });
+        const snap = createTranslationProviderConfigSnapshot(blockCfg);
+        expect(await transport.callProviderWithinDeadline({
+            config: snap,
+            service: 'openai',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            enableAIContext: false,
+            nativeBatchEnabled: false,
+            thinking: false,
+            subtitleContextEnabled: false,
+            acceptUnchangedResult: false,
+            trace: {upstreamCalls: 0, upstreamElapsedMs: 0, shared: false, routeAttempts: [], privacyActivityGeneration: 0},
+        } as never, {origin: 'hello', requestTimeoutMs: 5_000})).toBe('direct-ok');
+
         // 2. Client streaming unknown-pageContextId recovery + translateVideoText pageContextId reuse
         vi.resetModules();
         const {Config} = await import('@/src/core/config/model');

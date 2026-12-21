@@ -14,7 +14,8 @@ import {appendOptionalHeader, resolveGeminiEndpoint} from './auth';
 import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
-import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, readSseEvents, resolveTranslationStreamObserver} from './aiHttp';
+import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, resolveTranslationStreamObserver} from './aiHttp';
+import {readSseJsonEvents} from './aiSse';
 import {normalizeGeminiUsage} from './usage';
 
 function extractGeminiCandidateText(candidate: any): string {
@@ -38,9 +39,7 @@ async function parseGeminiSse(
     let actualModel = configuredModel;
     let usageMetadata: unknown;
     let finishReason: unknown;
-    await readSseEvents(response, signal, (payload) => {
-        let parsed: any;
-        try { parsed = JSON.parse(payload); } catch { return; }
+    await readSseJsonEvents(response, signal, (parsed) => {
         if (typeof parsed?.modelVersion === 'string' && parsed.modelVersion.trim()) actualModel = parsed.modelVersion;
         if (parsed?.usageMetadata != null) usageMetadata = parsed.usageMetadata;
         const candidate = parsed?.candidates?.[0];

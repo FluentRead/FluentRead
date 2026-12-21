@@ -959,10 +959,11 @@ describe('translation request scheduler', () => {
             scheduler.schedule(async () => { order.push('i3'); }, {identity: {service: 'svc'}, priority: 'interactive'}),
             scheduler.schedule(async () => { order.push('i4'); }, {identity: {service: 'svc'}, priority: 'interactive'}),
             scheduler.schedule(async () => { order.push('i5'); }, {identity: {service: 'svc'}, priority: 'interactive'}),
+            scheduler.schedule(async () => { order.push('b3'); }, {identity: {service: 'svc'}, priority: 'batch'}),
         ];
         blocker.resolve();
         await Promise.all([active, ...jobs]);
-        expect(order).toEqual(['blocker', 'i1', 'i2', 'i3', 'i4', 'b1', 'i5', 'b2']);
+        expect(order).toEqual(['blocker', 'i1', 'i2', 'i3', 'i4', 'b1', 'i5', 'b2', 'b3']);
     });
 
     it('跨 bucket 保持 FIFO 且 scheduleAttempt 支持 interactive 优先级', async () => {
@@ -989,6 +990,21 @@ describe('translation request scheduler', () => {
         blocker.resolve();
         await Promise.all([active, ...jobs]);
         expect(order).toEqual(['blocker', 'b-inter', 'a-attempt-inter', 'a-batch']);
+
+        // Enqueue interactive before batch in same bucket (exercises candidate=batch, best=interactive ternary orientation)
+        const blocker2 = deferred<void>();
+        const order2: string[] = [];
+        const active2 = scheduler.schedule(async () => {
+            order2.push('hold');
+            await blocker2.promise;
+        }, {identity: {service: 'a'}});
+        const pair = [
+            scheduler.schedule(async () => { order2.push('i-first'); }, {identity: {service: 'a'}, priority: 'interactive'}),
+            scheduler.schedule(async () => { order2.push('b-second'); }, {identity: {service: 'a'}, priority: 'batch'}),
+        ];
+        blocker2.resolve();
+        await Promise.all([active2, ...pair]);
+        expect(order2).toEqual(['hold', 'i-first', 'b-second']);
     });
 
 });

@@ -448,8 +448,11 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                             await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
                             return translated;
                         }
+                        sharedExecution.trace.cachedSegments = message.origin.length - missingIndexes.length;
+                        const translatedByKey = new Map<string, string>();
                         const needsNeighborWindow = cacheMode === 'ai-multi-segment'
                             && normalMissingIndexes.some((index) => neighborDependentIndexes.has(index));
+                        const handledLeakedIndexes = new Set<number>();
                         if (needsNeighborWindow) {
                             // 仅携带未命中多义/重复槽位所需的最小相邻窗口，既保留语境消歧又复用其余已命中段落。
                             const normalMissingSet = new Set(normalMissingIndexes);
@@ -480,66 +483,24 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                                 pageContext,
                                 requestDeadline,
                             );
-                            const result = [...validatedCached] as Array<string | null>;
-                            const entriesToWrite: Array<{key: string; value: string}> = [];
-                            const singleMirrors = new Map<string, string | null>();
-                            const handledLeakedIndexes = new Set<number>();
                             windowIndexes.forEach((originalIndex, subsetIndex) => {
                                 const isLeakedNeighbor = leakedCachedIndexes.has(originalIndex);
                                 if (!normalMissingSet.has(originalIndex) && !isLeakedNeighbor) return;
                                 const value = windowTranslated[subsetIndex]!;
-                                result[originalIndex] = value;
+                                translatedByKey.set(resolvedItemKeys[originalIndex]!, value);
                                 if (isLeakedNeighbor) handledLeakedIndexes.add(originalIndex);
                                 if (sharedExecution.segmentObserver && !emittedWindowSubsets.has(subsetIndex)) {
                                     sharedExecution.segmentObserver(originalIndex, value);
                                 }
-                                const origin = message.origin[originalIndex]!;
-                                if (isCacheableResult(origin, value, sharedExecution)) {
-                                    entriesToWrite.push({key: resolvedItemKeys[originalIndex]!, value});
-                                    recordSingleMirror(singleMirrors, origin, value);
-                                }
                             });
-                            const remainingLeakedEntries = missingEntries.filter(
-                                ({index}) => leakedCachedIndexes.has(index) && !handledLeakedIndexes.has(index),
-                            );
-                            if (remainingLeakedEntries.length > 0) {
-                                const leakedUnique = [...new Map(remainingLeakedEntries.map(({origin, index}) => [resolvedItemKeys[index], origin])).entries()];
-                                const leakedTranslated = await recoveryPipeline.callBatchProviderWithContextRecovery(
-                                    sharedExecution,
-                                    {...message, origin: leakedUnique.map(([, origin]) => origin)},
-                                    context,
-                                    pageContext,
-                                    requestDeadline,
-                                    true,
-                                );
-                                const leakedByKey = new Map<string, string>();
-                                leakedUnique.forEach(([key], idx) => leakedByKey.set(key, leakedTranslated[idx]!));
-                                const writtenLeaked = new Set<string>();
-                                remainingLeakedEntries.forEach(({index, origin}) => {
-                                    const itemKey = resolvedItemKeys[index]!;
-                                    const value = leakedByKey.get(itemKey)!;
-                                    result[index] = value;
-                                    if (!writtenLeaked.has(itemKey) && isCacheableResult(origin, value, sharedExecution)) {
-                                        writtenLeaked.add(itemKey);
-                                        entriesToWrite.push({key: itemKey, value});
-                                        recordSingleMirror(singleMirrors, origin, value);
-                                    }
-                                });
-                            }
-                            sharedExecution.trace.cachedSegments = message.origin.length - missingIndexes.length;
-                            appendSingleMirrorWrites(sharedExecution, singleMirrors, context, resolveSingleCachePageContext, message.subtitleContext, message.modelOverride, entriesToWrite);
-                            await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
-                            return result as string[];
                         }
-                        sharedExecution.trace.cachedSegments = message.origin.length - missingIndexes.length;
-                        const translatedByKey = new Map<string, string>();
                         const groups = [
                             {
-                                entries: missingEntries.filter(({index}) => !leakedCachedIndexes.has(index)),
+                                entries: needsNeighborWindow ? [] : missingEntries.filter(({index}) => !leakedCachedIndexes.has(index)),
                                 startWithoutPageContext: false,
                             },
                             {
-                                entries: missingEntries.filter(({index}) => leakedCachedIndexes.has(index)),
+                                entries: missingEntries.filter(({index}) => leakedCachedIndexes.has(index) && !handledLeakedIndexes.has(index)),
                                 startWithoutPageContext: true,
                             },
                         ];

@@ -1570,6 +1570,7 @@ export default defineConfig({
                 'src/features/video-subtitle/content/semanticSession.ts',
                 'src/features/video-subtitle/semanticBoundaries.ts',
                 'src/features/video-subtitle/ui/useSemanticRefinement.ts',
+                'src/providers/translation/aiSse.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

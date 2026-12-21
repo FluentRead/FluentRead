@@ -655,9 +655,10 @@ describe('组合翻译真实 broker 接入', () => {
             started.push(origin);
             inFlight += 1;
             maxInFlight = Math.max(maxInFlight, inFlight);
-            await new Promise(resolve => setTimeout(resolve, 10));
+            await new Promise(resolve => setTimeout(resolve, origin === 's1' ? 15 : 5));
             inFlight -= 1;
             if (origin === 's0') throw Object.assign(new Error('slot boom'), {retryable: false});
+            if (origin === 's1') throw Object.assign(new Error('secondary boom'), {retryable: false});
             return `译文：${origin}`;
         });
         await expect(h.broker.translateWithCache({origin: ['s0', 's1', 's2', 's3'], useCache: false}))

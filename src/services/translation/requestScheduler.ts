@@ -652,20 +652,15 @@ export function createTranslationRequestScheduler(
         candidates: PendingRequest<unknown>[],
         streaks: ReadonlyMap<string, number>,
     ): PendingRequest<unknown> {
-        let bestIndex = 0;
-        for (let i = 1; i < candidates.length; i += 1) {
+        // insertCandidate 维持 order 降序，末尾即最早入队候选；仅同 bucket 优先级胜出时覆盖。
+        let bestIndex = candidates.length - 1;
+        for (let i = candidates.length - 2; i >= 0; i -= 1) {
             const candidate = candidates[i]!;
             const best = candidates[bestIndex]!;
-            if (candidate.priority === best.priority) {
-                if (candidate.order < best.order) bestIndex = i;
-                continue;
-            }
+            if (candidate.priority === best.priority) continue;
             const batchItem = candidate.priority === 'batch' ? candidate : best;
             const interactiveItem = candidate.priority === 'interactive' ? candidate : best;
-            if (batchItem.primaryKey !== interactiveItem.primaryKey) {
-                if (candidate.order < best.order) bestIndex = i;
-                continue;
-            }
+            if (batchItem.primaryKey !== interactiveItem.primaryKey) continue;
             const winner = (streaks.get(interactiveItem.primaryKey!) ?? 0) >= MAX_CONSECUTIVE_INTERACTIVE
                 ? batchItem
                 : interactiveItem;

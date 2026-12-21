@@ -917,7 +917,9 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         let throwOnPost = false;
         const mockPort = {
             postMessage: vi.fn((msg: {type: string; requestId: string}) => {
-                if (throwOnPost && msg.type === 'cancel') throw new Error('closed');
+                if (throwOnPost && (msg.type === 'cancel' || (msg as {message?: {origin?: string[]}}).message?.origin?.[0] === 'SyncThrow')) {
+                    throw new Error('port closed');
+                }
                 void msg;
             }),
             onMessage: {addListener: (fn: (ev: unknown) => void) => { clientPortMsg = fn; }},
@@ -1014,6 +1016,41 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         vi.stubEnv('BROWSER', 'userscript');
         expect(await cMod.translateTextBatchStreaming(['U1'], 'T', {skipLanguageDetection: true}, () => undefined)).toEqual(['FB:U1']);
         vi.unstubAllEnvs();
+
+        // Empty origins or missing callback bypass port entirely and fall back to translateTextBatch
+        expect(await cMod.translateTextBatchStreaming([], 'T', {skipLanguageDetection: true}, () => undefined)).toEqual([]);
+
+        // Synchronous postMessage throw cleans up timer and active request
+        throwOnPost = true;
+        await expect(cMod.translateTextBatchStreaming(['SyncThrow'], 'T', {skipLanguageDetection: true}, () => undefined))
+            .rejects.toThrow('port closed');
+        throwOnPost = false;
+
+        // Queued request reconnects onto a fresh port when old port disconnects while waiting for concurrency slot
+        clientCfg.maxConcurrentTranslations = 1;
+        const firstQueuedP = cMod.translateTextBatchStreaming(['Q1'], 'T', {skipLanguageDetection: true}, () => undefined);
+        const secondQueuedP = cMod.translateTextBatchStreaming(['Q2'], 'T', {skipLanguageDetection: true}, () => undefined);
+        await new Promise((r) => setTimeout(r, 10));
+        const q1Req = mockPort.postMessage.mock.calls.at(-1)![0] as {requestId: string};
+        clientPortDisc!();
+        await expect(firstQueuedP).rejects.toThrow('流式翻译通道已断开');
+        await new Promise((r) => setTimeout(r, 10));
+        const q2Req = mockPort.postMessage.mock.calls.at(-1)![0] as {requestId: string};
+        expect(q2Req.requestId).not.toBe(q1Req.requestId);
+        clientPortMsg!({type: 'done', requestId: q2Req.requestId, result: ['重连成功']});
+        await expect(secondQueuedP).resolves.toEqual(['重连成功']);
+
+        // If connect becomes unavailable while queued after disconnect, sendStreamingPortRequest rejects cleanly without deadlocking queue
+        const holdP = cMod.translateTextBatchStreaming(['Hold'], 'T', {skipLanguageDetection: true}, () => undefined);
+        const unavailableP = cMod.translateTextBatchStreaming(['NoPort'], 'T', {skipLanguageDetection: true}, () => undefined);
+        await new Promise((r) => setTimeout(r, 10));
+        hasConnect = false;
+        clientPortDisc!();
+        await expect(holdP).rejects.toThrow('流式翻译通道已断开');
+        await expect(unavailableP).rejects.toThrow('翻译流式通道不可用');
+        hasConnect = true;
+        clientCfg.maxConcurrentTranslations = 0;
+
         vi.doUnmock('webextension-polyfill');
         vi.doUnmock('@/src/services/config/store');
         vi.doUnmock('@/src/platform/storage/credentialContext');
@@ -1211,7 +1248,6 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         let portMsgListener: ((event: unknown) => void) | undefined;
         let portDisconnected: (() => void) | undefined;
         let failFirstIdOnlyStream = true;
-        let allowConnect = true;
         const fakePort = {
             postMessage(raw: Record<string, unknown>) {
                 if (raw.type === 'translate') {
@@ -1232,7 +1268,6 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
                                     code: 'TRANSLATION_PAGE_CONTEXT_UNKNOWN',
                                 },
                             });
-                            allowConnect = false;
                             portDisconnected?.();
                             return;
                         }
@@ -1248,9 +1283,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         vi.doMock('webextension-polyfill', () => ({
             default: {
                 runtime: {
-                    get connect() {
-                        return allowConnect ? () => fakePort : undefined;
-                    },
+                    connect: () => fakePort,
                     sendMessage: vi.fn(async (msg: Record<string, unknown>) => {
                         videoMessages.push(msg);
                         return `V:${String(msg.origin)}`;

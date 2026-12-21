@@ -659,7 +659,6 @@ export async function translateTextBatch(
 }
 
 function sendStreamingPortRequest(
-  port: StreamPortLike,
   payload: TranslationRequestMessage,
   timeout: number,
   signal: AbortSignal | undefined,
@@ -669,6 +668,10 @@ function sendStreamingPortRequest(
   onSegment: (index: number, translation: string) => void,
 ): Promise<string[]> {
   throwIfAborted(signal);
+  const activePort = getOrCreateTranslationStreamPort();
+  if (!activePort) {
+    return Promise.reject(new Error('翻译流式通道不可用'));
+  }
   const requestId = createTranslationClientRequestId();
   const settlement = new Promise<string[]>((resolve, reject) => {
     const finish = (cb: () => void) => {
@@ -678,11 +681,11 @@ function sendStreamingPortRequest(
       cb();
     };
     const onAbort = () => finish(() => {
-      try { port.postMessage({type: 'cancel', requestId}); } catch { /* 通道已关闭。 */ }
+      try { activePort.postMessage({type: 'cancel', requestId}); } catch { /* 通道已关闭。 */ }
       reject(createAbortError());
     });
     const timer = setTimeout(() => finish(() => {
-      try { port.postMessage({type: 'cancel', requestId}); } catch { /* 通道已关闭。 */ }
+      try { activePort.postMessage({type: 'cancel', requestId}); } catch { /* 通道已关闭。 */ }
       reject(new Error('翻译请求超时'));
     }), timeout);
     signal?.addEventListener('abort', onAbort, {once: true});
@@ -703,7 +706,11 @@ function sendStreamingPortRequest(
       }),
       reject: (error) => finish(() => reject(error)),
     });
-    port.postMessage({type: 'translate', requestId, message: payload});
+    try {
+      activePort.postMessage({type: 'translate', requestId, message: payload});
+    } catch (error) {
+      finish(() => reject(error));
+    }
   });
   lease.holdUntil(settlement);
   return settlement;
@@ -719,8 +726,10 @@ export async function translateTextBatchStreaming(
   options: TranslateOptions = {},
   onSegment?: (index: number, translation: string) => void,
 ): Promise<string[]> {
-  const port = getOrCreateTranslationStreamPort();
-  if (!port || !onSegment || origins.length === 0) {
+  if (!onSegment || origins.length === 0) {
+    return translateTextBatch(origins, context, options);
+  }
+  if (!getOrCreateTranslationStreamPort()) {
     return translateTextBatch(origins, context, options);
   }
   const copiedOrigins = [...origins];
@@ -762,7 +771,7 @@ export async function translateTextBatchStreaming(
   let streamResult: string[];
   try {
     streamResult = await enqueueTranslation(
-      lease => sendStreamingPortRequest(port, basePayload, timeout, signal, lease, pendingIndexes, copiedOrigins, onSegment),
+      lease => sendStreamingPortRequest(basePayload, timeout, signal, lease, pendingIndexes, copiedOrigins, onSegment),
       queueSession,
       signal,
       undefined,
@@ -781,9 +790,8 @@ export async function translateTextBatchStreaming(
       pageContext,
       pageContextId: refreshedId,
     };
-    const activePort = getOrCreateTranslationStreamPort() ?? port;
     streamResult = await enqueueTranslation(
-      lease => sendStreamingPortRequest(activePort, recoveryPayload, timeout, signal, lease, pendingIndexes, copiedOrigins, onSegment),
+      lease => sendStreamingPortRequest(recoveryPayload, timeout, signal, lease, pendingIndexes, copiedOrigins, onSegment),
       queueSession,
       signal,
       undefined,

@@ -672,7 +672,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
         current: PersistedCloudState,
         meta: VaultMetaPayload,
         vmkKey: CryptoKey,
-    ): Promise<{slotState?: PersistedSlotState; quota?: CloudQuotaStatus; conflict?: PendingSettingsConflict}> {
+    ): Promise<{slotState?: PersistedSlotState; quota?: CloudQuotaStatus; conflict?: PendingSettingsConflict; unchanged?: boolean}> {
         const localFull = toDriveSyncConfig(await ports.snapshotConfig());
         const localProjected = projectDriveSyncConfig(localFull, current.preferences.includeCredentials);
         const localSha = await sha256Hex(JSON.stringify(localProjected), ports.cryptoRuntime);
@@ -704,6 +704,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                     ...prevSlot,
                     syncedAt: now(),
                 },
+                unchanged: true,
             };
         }
 
@@ -1047,7 +1048,7 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             } else {
                 pendingConflict = null;
             }
-            if (settingsResult.slotState || settingsResult.quota) {
+            if ((settingsResult.slotState && !settingsResult.unchanged) || settingsResult.quota) {
                 await updateState(latest => {
                     if (authSessionGeneration !== sessionGen || !latest.user || !latest.tokens) return null;
                     persistedMidSync = {...aligned, tokens: latest.tokens, slots: nextSlots, quota: latestQuota};
@@ -1059,10 +1060,12 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
             if (vocabResult.slotState) nextSlots.vocabulary = vocabResult.slotState;
             if (vocabResult.quota) latestQuota = vocabResult.quota;
 
-            try {
-                latestQuota = await client.getQuota();
-            } catch {
-                // 配额查询失败不阻断已完成的同步结果。
+            if (!settingsResult.quota && !vocabResult.quota) {
+                try {
+                    latestQuota = await client.getQuota();
+                } catch {
+                    // 配额查询失败不阻断已完成的同步结果。
+                }
             }
 
             let finished: PersistedCloudState = {

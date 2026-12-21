@@ -93,7 +93,7 @@ export function isSensitiveConfigKey(key: string): boolean {
     if (SENSITIVE_CONFIG_KEY_EXACT.has(key)) return true;
     if (SENSITIVE_CONFIG_KEY_PREFIXES.some(prefix => key.startsWith(prefix))) return true;
     const recordName = key.slice(key.indexOf(':') + 1);
-    if (isPolicyConfigKeyName(recordName)) return false;
+    if (!recordName.includes(':') && isPolicyConfigKeyName(recordName)) return false;
     return isSensitiveFieldKey(recordName) || SENSITIVE_CONFIG_KEY_PATTERN.test(key);
 }
 
@@ -282,7 +282,7 @@ export class EncryptedConfigRepository {
     }
 
     async has(key: string): Promise<boolean> {
-        return (await this.database.records.get(key)) !== undefined;
+        return (await this.database.records.where(':id').equals(key).count()) > 0;
     }
 
     async get<T>(key: string): Promise<T | null> {

@@ -49,6 +49,7 @@ export function createPrivacyActivityRepository(
 
     let generation = 0;
     let cached: PrivacyActivitySnapshot | null = null;
+    let loaded = false;
     let queue: Promise<void> = Promise.resolve();
 
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -57,15 +58,16 @@ export function createPrivacyActivityRepository(
         return run;
     }
 
-    async function ensureLoaded(): Promise<PrivacyActivitySnapshot> {
-        if (cached) return cached;
+    async function ensureLoaded(): Promise<PrivacyActivitySnapshot | null> {
+        if (loaded && cached) return cached;
         try {
             cached = normalizePrivacyActivitySnapshot(await port.load());
+            loaded = true;
+            return cached;
         } catch (error) {
             warn('[FluentRead] privacy activity load failed:', error);
-            cached = createEmptyPrivacyActivitySnapshot();
+            return null;
         }
-        return cached;
     }
 
     return {
@@ -76,7 +78,7 @@ export function createPrivacyActivityRepository(
             return enqueue(async () => {
                 if (eventGeneration !== generation) return;
                 const current = await ensureLoaded();
-                if (eventGeneration !== generation) return;
+                if (!current || eventGeneration !== generation) return;
                 const next = appendPrivacyActivityRecord(current, event, now);
                 cached = next;
                 try {
@@ -88,7 +90,7 @@ export function createPrivacyActivityRepository(
         },
         getSnapshot(): Promise<PrivacyActivitySnapshot> {
             return enqueue(async () => {
-                const current = await ensureLoaded();
+                const current = await ensureLoaded() ?? createEmptyPrivacyActivitySnapshot();
                 return {
                     stats: {
                         ...current.stats,
@@ -109,6 +111,7 @@ export function createPrivacyActivityRepository(
                 if (clearedGeneration !== generation) return;
                 const empty = createEmptyPrivacyActivitySnapshot();
                 cached = empty;
+                loaded = true;
                 try {
                     if (port.remove) await port.remove();
                     else await port.save(empty);

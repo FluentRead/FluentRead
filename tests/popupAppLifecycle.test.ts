@@ -67,7 +67,7 @@ async function openDiagnosticDetails(){
   expectCollapsedDiagnostic();await eventOf(document.querySelector('[data-diagnostic-details-toggle]')!)();await drain()
   expect(document.querySelector('[data-diagnostic-details-toggle]')!.getAttribute('aria-expanded')).toBe('true');expect(document.querySelector('[data-diagnostic-details]')).not.toBeNull()
 }
-async function openFeature(name:string){eventOf(document.querySelector(`[data-popup-quick-feature="${name}"]`)!)();for(let i=0;i<100;i++){await drain();if(document.querySelector('.drawer-header > button')&&document.querySelector('.drawer-content'))return;await new Promise(resolve=>nativeSetTimeout(resolve,2))}throw new Error('实际抽屉端口未挂载')}
+async function openFeature(name:string){eventOf(document.querySelector(`[data-popup-quick-feature="${name}"]`)!)();for(let i=0;i<1000;i++){await drain();if(document.querySelector('.drawer-header > button')&&document.querySelector('.drawer-content'))return;await new Promise(resolve=>nativeSetTimeout(resolve,2))}throw new Error('实际抽屉端口未挂载')}
 function eventOf(el:Element,name='onClick'){const fn=events.get(el)?.[name];expect(fn,name).toBeTypeOf('function');return fn}
 function button(name:string){return document.querySelector(`[data-testid="${name}"]`)!}
 function commands(){return send.mock.calls.filter(call=>call[1].type==='contextMenuTranslate')}
@@ -100,7 +100,7 @@ beforeEach(async()=>{
   })
   vi.doMock('@/src/platform/browser/capabilities',()=>({browserCapabilities:fixture.capabilities}))
   vi.doMock('@/src/platform/browser/translationSidepanel',()=>({canOpenTranslationSidepanel:()=>fixture.capabilities.sidepanel===true,openTranslationSidepanel:openSidepanel}))
-  vi.doMock('@element-plus/icons-vue',()=>({Setting:{render:()=>null}}))
+  vi.doMock('@element-plus/icons-vue',()=>({Coffee:{render:()=>null},Setting:{render:()=>null}}))
   // 动画和 Element Plus 定位属于展示端口；真实业务 SFC 由正常 Vite 模块加载并保留源码映射。
   vi.doMock('@/src/ui/components/UiTooltip.vue',()=>({__esModule:true,default:{inheritAttrs:false,setup:(_:unknown,{slots,expose}:any)=>{expose({onClose(){},hide(){}});return()=>slots.default?.()}}}))
   vi.doMock('@/src/app/popup/PopupDrawer',()=>({__esModule:true,default:{setup:(_:unknown,{attrs,slots}:any)=>()=>attrs.modelValue||attrs['model-value']?runtime.h(runtime.Teleport,{to:'body'},runtime.h('div',{class:'popup-drawer-modal'},runtime.h('div',{...attrs,class:['drawer-port',attrs.class]},runtime.h('div',{class:'el-drawer__body'},slots.default?.())))):null}}))

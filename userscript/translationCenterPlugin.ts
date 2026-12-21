@@ -7,7 +7,7 @@
 import {resolve} from 'node:path';
 import {parse} from 'vue/compiler-sfc';
 import ts from 'typescript';
-import {normalizePath, type Plugin} from 'vite';
+import {normalizePath, type Plugin} from 'vite-userscript';
 
 export function createUserscriptTranslationCenterPlugin(root: string): Plugin {
     const target = normalizePath(resolve(root, 'src/features/translation-center/ui/TranslationCenter.vue'));

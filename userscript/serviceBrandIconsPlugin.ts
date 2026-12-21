@@ -9,7 +9,7 @@ import {readFileSync, realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
 import {encodeUserscriptDataCompact} from './buildDataEncoding';
-import {normalizePath, type Plugin} from 'vite';
+import {normalizePath, type Plugin} from 'vite-userscript';
 
 const allowedAttributes = new Set(['d', 'clip-rule', 'fill-rule', 'opacity', 'fill-opacity']);
 const pathPattern = /^[MmLlHhVvCcSsQqTtAaZzEe0-9.,+\-\s]+$/u;

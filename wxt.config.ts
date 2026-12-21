@@ -2,9 +2,10 @@ import fs from 'fs';
 import {resolve} from 'path';
 import {transformSync} from 'esbuild';
 import vue from '@vitejs/plugin-vue';
-import type {PluginOption} from 'vite';
+import {loadEnv, type PluginOption} from 'vite';
 import {defineConfig, type ConfigEnv, type UserManifest} from 'wxt';
 import {resolveBrowserCapabilities} from './src/platform/browser/capabilities';
+import {resolveFluentReadCloudEnabled} from './src/platform/fluentread-cloud/types';
 import {sharedOnnxBuildPlugin, sharedOnnxDist} from './scripts/wasm/manga-onnx-build';
 import {entitiesSlimBuildPlugin} from './scripts/wasm/entities-slim-build';
 import {kokoroPhonemizerBuildPlugin} from './scripts/wasm/kokoro-phonemizer-build';
@@ -44,11 +45,11 @@ import {
     SAFARI_HOST_PERMISSIONS,
 } from './scripts/testing/wxt-manifest-helpers';
 import {
-    aiSdkGatewayStubBuildPlugin,
     attachRolldownTransformFilters,
     configureContentScriptVuePlugin,
     configureExtensionUiChunks,
     configureSharedContentScriptBuild,
+    disabledFluentReadCloudRuntimeStubBuildPlugin,
     extendExtensionSharedContentBridgeConfig,
     extendRemoteConfigBuildConfig,
     extendScopedChineseCatalogBuildConfig,
@@ -95,7 +96,7 @@ export {
     isFastZipEnabled,
     pruneSafariDisallowedPublicAssets,
     safariAboutImagesStubBuildPlugin,
-    aiSdkGatewayStubBuildPlugin,
+    disabledFluentReadCloudRuntimeStubBuildPlugin,
     remoteConfigStorageBuildPlugin,
     extendRemoteConfigBuildConfig,
     subframePageContextBuildPlugin,
@@ -187,7 +188,6 @@ function getBuildStaticSetup() {
                 kokoroTransformersBuildPlugin(),
                 transformersV3SlimBuildPlugin(),
                 kokoroPhonemizerBuildPlugin(),
-                aiSdkGatewayStubBuildPlugin(),
                 wllamaExtensionWorker(),
                 escapeExtensionNoncharacters(),
             ],
@@ -246,6 +246,9 @@ export default defineConfig({
             plugins: [
                 ...staticSetup.plugins,
                 ...(env.browser !== 'firefox' ? [nonFirefoxThunderbirdStubBuildPlugin()] : []),
+                ...(!resolveFluentReadCloudEnabled({...loadEnv(env.mode, __dirname, 'VITE_'), ...process.env})
+                    ? [disabledFluentReadCloudRuntimeStubBuildPlugin()]
+                    : []),
                 ...(env.browser === 'safari' ? [safariAboutImagesStubBuildPlugin()] : []),
                 vue(),
             ],

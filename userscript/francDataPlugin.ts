@@ -11,7 +11,7 @@ import {dirname, resolve} from 'node:path';
 import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
 import {encodeUserscriptDataCompact} from './buildDataEncoding';
 import ts from 'typescript';
-import {normalizePath, type Plugin} from 'vite';
+import {normalizePath, type Plugin} from 'vite-userscript';
 
 /** 只编码一个锁定生成模块；结构或版本漂移时拒绝构建，禁止把可执行逻辑当成压缩数据。 */
 export function createUserscriptFrancDataCompressionPlugin(root: string, enabled = false, compact = false, standalone = false): Plugin {

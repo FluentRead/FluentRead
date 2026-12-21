@@ -8,7 +8,7 @@ import {resolve} from 'node:path';
 import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
 import {encodeUserscriptDataCompact, encodeUserscriptData} from './buildDataEncoding';
 import ts from 'typescript';
-import {normalizePath, type Plugin} from 'vite';
+import {normalizePath, type Plugin} from 'vite-userscript';
 
 const MIN_STANDALONE_CSS_WORKER_BYTES = 4096;
 

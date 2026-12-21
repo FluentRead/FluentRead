@@ -473,7 +473,9 @@ describe('CloudConfigBackup provider switcher integration', () => {
         expect(providerOrder).toEqual(['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']);
         expect(host.querySelector('[data-testid="cloud-method-fluentread-cloud"]')).toBeNull();
         expect(host.querySelector('[data-testid="fluentread-cloud-sync"]')).toBeNull();
-        expect(host.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(host.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
+        });
         expect(mocks.sendMessage.mock.calls.some(([msg]) => (msg as {type?: string} | undefined)?.type === 'fluentReadCloudSync')).toBe(false);
     });
 
@@ -494,7 +496,9 @@ describe('CloudConfigBackup provider switcher integration', () => {
         expect(host.querySelector('[data-testid="cloud-provider-tooltip-fluentread-cloud"]')?.textContent).toContain('官方提供或自建后端，端到端加密同步');
         expect(host.querySelector('[data-testid="cloud-status-dot-fluentread-cloud"]')?.className).toContain('is-setup-needed');
         expect(host.querySelector('[data-testid="cloud-status-pill-fluentread-cloud"]')?.textContent).toBe('未登录');
-        expect(host.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(host.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
+        });
 
         // Mounting on Google Drive must never call refreshQuota
         expect(mocks.sendMessage.mock.calls.some(([msg]) => (msg as {action?: string} | undefined)?.action === 'refreshQuota')).toBe(false);
@@ -509,11 +513,15 @@ describe('CloudConfigBackup provider switcher integration', () => {
         };
 
         await selectProvider('webdav');
-        expect(host.querySelector('[data-testid="webdav-stub"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(host.querySelector('[data-testid="webdav-stub"]')).not.toBeNull();
+        });
         expect(storage.get('fluentread-cloud-backup-method')).toBe('webdav');
 
         await selectProvider('fluentread-cloud');
-        expect(host.querySelector('[data-testid="fluentread-cloud-sync"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(host.querySelector('[data-testid="fluentread-cloud-sync"]')).not.toBeNull();
+        });
         expect(storage.get('fluentread-cloud-backup-method')).toBe('fluentread-cloud');
 
         // Dedicated truthful privacy shield (never reuses Google Drive's wordbook-exclusion bullet)
@@ -534,12 +542,16 @@ describe('CloudConfigBackup provider switcher integration', () => {
         storage.set('fluentread-cloud-backup-method', 'fluentread-cloud');
         const {host: dynamicHost} = mountHost(() => Vue.h(CloudConfigBackup, {fluentReadCloudEnabled: dynamicEnabled.value}));
         await settle();
-        expect(dynamicHost.querySelector('[data-testid="fluentread-cloud-sync"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(dynamicHost.querySelector('[data-testid="fluentread-cloud-sync"]')).not.toBeNull();
+        });
         dynamicEnabled.value = false;
         await settle();
         expect(dynamicHost.querySelector('[data-testid="cloud-method-fluentread-cloud"]')).toBeNull();
         expect(dynamicHost.querySelector('[data-testid="fluentread-cloud-sync"]')).toBeNull();
-        expect(dynamicHost.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(dynamicHost.querySelector('[data-testid="google-drive-stub"]')).not.toBeNull();
+        });
     });
 });
 

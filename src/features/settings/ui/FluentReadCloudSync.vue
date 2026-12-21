@@ -879,7 +879,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch} from 'vue';
+import {computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import {ElAlert, ElInput, ElSwitch, ElTooltip} from 'element-plus';
 import 'element-plus/es/components/alert/style/css';
@@ -951,7 +951,7 @@ function tc(key: FluentReadCloudMessageKey, params?: Record<string, string | num
 
 const effectiveAnimated = computed(() => props.animated);
 
-const status = ref<CloudSyncStatusSnapshot | null>(props.initialStatus ?? null);
+const status = shallowRef<CloudSyncStatusSnapshot | null>(props.initialStatus ?? null);
 const busy = ref(false);
 const syncing = ref(false);
 const errorMessage = ref('');

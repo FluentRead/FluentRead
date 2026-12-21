@@ -81,7 +81,7 @@ import {computed, ref, watch} from 'vue'
 import {useUiI18n} from '@/src/ui/i18n'
 import {normalizeSentenceHighlightStyle, getSentenceHighlightAppearanceStyle, type SentenceHighlightStyle, type SentenceHighlightAppearance} from '@/src/core/config/sentenceHighlight'
 import {resolveTranslationFontFamily} from '@/src/core/translation/font'
-import '@/src/ui/styles/bilingual-sentence-highlight.css'
+import '@/src/ui/styles/bilingual-sentence-highlight-preview.css'
 import SegmentedControl from './SegmentedControl.vue'
 
 type PreviewPageTheme = 'light' | 'dark'

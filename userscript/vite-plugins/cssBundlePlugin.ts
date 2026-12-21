@@ -39,6 +39,7 @@ export function classifyUserscriptCssTier(id: string, root: string): 'page' | 'o
         || rel === 'src/ui/styles/dialogs.css'
         || rel === 'src/ui/styles/feedback.css'
         || rel === 'src/ui/styles/interface-skins.css'
+        || rel === 'src/ui/styles/bilingual-sentence-highlight-preview.css'
         || rel.startsWith('src/ui/styles/interface-skins/')
         || /^src\/ui\/components\/(?:UiSelect|GlossaryLibrarySelect|FeatureEnableCard|UiLanguageSelector|UiLanguageOnboarding|CustomHotkeyInput|TranslationLoadingPreview)\.vue$/u.test(rel)
     ) {

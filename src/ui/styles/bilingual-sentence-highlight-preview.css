@@ -1,0 +1,46 @@
+/**
+ * @file src/ui/styles/bilingual-sentence-highlight-preview.css
+ * 文件职责：提供设置页双语逐句高亮交互预览与色卡的专用样式，避免将未加 fr-/fluent- 前缀的预览选择器注入宿主网页。
+ * 主要内容：八种预设在 .bilingual-highlight-preview 容器内的高亮底色与下划线预览规则。
+ * 模块边界：仅由设置页预览组件导入，不进入 content script 的 pageStyles.ts 注入清单。
+ */
+.bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="rose"] .is-sentence-highlighted {
+  background-color: rgba(239, 71, 118, .20);
+  text-decoration: underline rgba(239, 71, 118, .72);
+  text-decoration-thickness: 1px;
+}
+.bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="mint"] .is-sentence-highlighted {
+  background-color: rgba(45, 182, 153, .20);
+  text-decoration: underline rgba(35, 160, 135, .80);
+  text-decoration-thickness: 1px;
+}
+.bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="sky"] .is-sentence-highlighted {
+  background-color: rgba(83, 151, 235, .22);
+  text-decoration: underline rgba(83, 151, 235, .85);
+  text-decoration-thickness: 1px;
+}
+.bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="underline"] .is-sentence-highlighted {
+  background-color: transparent;
+  text-decoration: underline rgba(130, 116, 224, .90);
+  text-decoration-thickness: 2px;
+}
+.bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="amber"] .is-sentence-highlighted {
+  background-color: rgba(245, 178, 65, .23);
+  text-decoration: underline rgba(202, 133, 26, .85);
+  text-decoration-thickness: 1px;
+}
+.bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="lavender"] .is-sentence-highlighted {
+  background-color: rgba(167, 139, 250, .22);
+  text-decoration: underline rgba(139, 111, 219, .85);
+  text-decoration-thickness: 1px;
+}
+.bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="slate"] .is-sentence-highlighted {
+  background-color: rgba(148, 163, 184, .18);
+  text-decoration: underline rgba(120, 138, 160, .85);
+  text-decoration-thickness: 1px;
+}
+.bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="dotted"] .is-sentence-highlighted {
+  background-color: transparent;
+  text-decoration: underline dotted rgba(83, 151, 235, .90);
+  text-decoration-thickness: 2px;
+}

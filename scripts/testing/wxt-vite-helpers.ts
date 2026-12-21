@@ -60,7 +60,7 @@ const NON_CONTENT_SCRIPT_PLUGIN_NAMES = new Set([
     'fluentread-pdfjs-modern',
     'fluentread-pdflib-standard-fonts-slim',
     'fluentread-pdflib-pako-dedup',
-    'fluentread-ai-sdk-gateway-stub',
+    'fluentread-disabled-fluentread-cloud-runtime-stub',
     'wllama-static-extension-worker',
     'fluentread-pinned-pdfjs-bidi',
     'fluentread-dictionary-script-wasm',
@@ -150,9 +150,9 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
         resolveId: {id: /^phonemizer$/},
         load: {id: /^\0fluentread-kokoro-phonemizer$/},
     },
-    'fluentread-ai-sdk-gateway-stub': {
-        resolveId: {id: /^@ai-sdk\/gateway$/},
-        load: {id: /^\0fluentread-ai-sdk-gateway-stub$/},
+    'fluentread-disabled-fluentread-cloud-runtime-stub': {
+        resolveId: {id: /(?:[\\/]src[\\/]app[\\/]background[\\/]fluentReadCloudRuntime(?:\.ts)?$|^\.\/fluentReadCloudRuntime(?:\.ts)?$)/},
+        load: {id: /^\0fluentread-disabled-fluentread-cloud-runtime-stub$/},
     },
     'fluentread-non-firefox-thunderbird-stub': {
         resolveId: {id: /(?:[\\/]src[\\/](?:app[\\/]background[\\/]thunderbirdMessageRuntime|core[\\/]i18n[\\/]messages[\\/]thunderbirdPopup)(?:\.ts)?$|^\.)/},
@@ -195,41 +195,36 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
 };
 
 /**
- * Vercel AI SDK（ai@7）无条件静态导入 @ai-sdk/gateway 以支持字符串模型 ID 路由，
- * 而 FluentRead 始终传入显式 LanguageModel 实例，永不走 Vercel AI Gateway；
- * 在后台等非内容脚本构建中以极简显式抛错桩替代之，避免将 76 KB+ 网关逻辑与 schema 打入 background.js。
+ * v0.0.44 默认关闭 FluentRead 云同步（除非显式配置 VITE_FLUENTREAD_CLOUD_ENABLED=true/1），
+ * 在关闭构建中将后台 fluentReadCloudRuntime 替换为零依赖空桩，避免把 fluentReadCloudSync / vaultCrypto / pako 打入 background.js。
  */
-export function aiSdkGatewayStubBuildPlugin() {
-    const virtualId = '\0fluentread-ai-sdk-gateway-stub';
-    const aiSdkImporter = /[\\/]node_modules[\\/]ai[\\/]/u;
+export function disabledFluentReadCloudRuntimeStubBuildPlugin() {
+    const runtimePattern = /[\\/]src[\\/]app[\\/]background[\\/]fluentReadCloudRuntime(?:\.ts)?$/u;
+    const virtualRuntimeId = '\0fluentread-disabled-fluentread-cloud-runtime-stub';
     return {
-        name: 'fluentread-ai-sdk-gateway-stub',
+        name: 'fluentread-disabled-fluentread-cloud-runtime-stub',
         enforce: 'pre' as const,
         resolveId(source: string, importer?: string) {
-            if (source === '@ai-sdk/gateway' && importer && aiSdkImporter.test(importer)) {
-                return virtualId;
+            const cleanSource = source.split('?', 1)[0] ?? source;
+            if (runtimePattern.test(cleanSource)) return virtualRuntimeId;
+            if (cleanSource.startsWith('.') && importer && !importer.startsWith('\0')) {
+                const cleanImporter = importer.split('?', 1)[0] ?? importer;
+                const resolved = resolve(cleanImporter, '..', cleanSource);
+                if (runtimePattern.test(resolved)) return virtualRuntimeId;
             }
             return null;
         },
         load(id: string) {
-            if (id !== virtualId) return null;
+            if (id !== virtualRuntimeId) return null;
             return [
-                'export class GatewayError extends Error { static isInstance() { return false; } }',
-                'export class GatewayAuthenticationError extends GatewayError { static isInstance() { return false; } }',
-                'const unsupported = () => { throw new Error("FluentRead does not use @ai-sdk/gateway; pass an explicit LanguageModel instance."); };',
-                'export const createGateway = unsupported;',
-                'export const gateway = Object.assign(unsupported, {',
-                '    specificationVersion: "v4",',
-                '    languageModel: unsupported,',
-                '    embeddingModel: unsupported,',
-                '    textEmbeddingModel: unsupported,',
-                '    imageModel: unsupported,',
-                '    transcriptionModel: unsupported,',
-                '    speechModel: unsupported,',
-                '    rerankingModel: unsupported,',
-                '    videoModel: unsupported,',
-                '    speechTranslationModel: unsupported,',
-                '});',
+                'export function createFluentReadCloudRuntime() {',
+                '    return {',
+                '        type: "fluentReadCloudSync",',
+                '        async handle() {',
+                '            return {success: false, code: "UNAVAILABLE", error: "FluentRead 云同步暂未开放。"};',
+                '        },',
+                '    };',
+                '}',
             ].join('\n');
         },
     };
@@ -1883,7 +1878,7 @@ export function configureExtensionUiChunks(entrypoints: readonly {type: string; 
                 {name: 'vendor-element-plus', priority: 32, test: /[\\/]node_modules[\\/](?:element-plus|@element-plus[\\/][^\\/]+)[\\/]/u},
                 {name: 'vue-runtime', priority: 30, test: /[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]/u},
                 {name: 'domain-parser', priority: 30, test: /[\\/]node_modules[\\/](?:tldts|tldts-core)[\\/]/u},
-                {name: 'zh-cn-catalog', priority: 30, test: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/](?!pdfWorkspace(?:\.[jt]s)?$)|fluentread-compact-zh-cn)/u},
+                {name: 'zh-cn-catalog', priority: 30, test: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/](?!(?:pdfWorkspace|siteRulesWorkspace|glossaryWorkspace|fluentreadCloud|learningCenter|settingsUxPolish|thunderbirdPopup|onboarding)(?:\.[jt]s)?$|(?:pdf-workspace|site-rules-workspace|glossary-workspace|fluentread-cloud|learning-center|settings-ux-polish|image-ocr|thunderbird-popup)[\\/])|fluentread-compact-zh-cn)/u},
                 {name: 'pdf-export', priority: 30, test: /[\\/]node_modules[\\/](?:pdf-lib|@pdf-lib[\\/][^\\/]+)[\\/]/u},
                 {name: 'pdf-reader', priority: 30, test: /[\\/]node_modules[\\/]pdfjs-dist[\\/](?!.*\?url$)(?!build[\\/]pdf\.worker\.min\.mjs$)/u},
                 {name: 'vendor-ai', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@huggingface[\\/][^\\/]+|onnxruntime-web|onnxruntime-common)[\\/]|fluentread-(?:shared-onnx|kokoro-|transformers-v3-slim))/u},

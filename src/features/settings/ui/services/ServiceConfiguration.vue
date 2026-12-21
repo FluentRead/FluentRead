@@ -1822,8 +1822,26 @@ function confirmDeleteScriptProvider(): void {
 }
 
 watch(() => active.value ? [config.value, service.value, config.value.from, config.value.to, createApiKeyCheckRevision(config.value, service.value),
-  isCompositeService.value ? JSON.stringify([compositeProvider.value, compositeProvider.value?.services.map(member => [member, createApiKeyCheckRevision(config.value, member)])]) : '',
-  scriptProvider.value ? JSON.stringify(scriptProvider.value) : '',
+  ...(isCompositeService.value && compositeProvider.value
+    ? [
+        compositeProvider.value.id,
+        compositeProvider.value.name,
+        compositeProvider.value.strategy,
+        compositeProvider.value.timeoutMs,
+        compositeProvider.value.services.length,
+        ...compositeProvider.value.services.flatMap(member => [member, createApiKeyCheckRevision(config.value, member)]),
+      ]
+    : ['']),
+  ...(scriptProvider.value
+    ? [
+        scriptProvider.value.id,
+        scriptProvider.value.name,
+        scriptProvider.value.endpoint,
+        scriptProvider.value.buildRequestScript,
+        scriptProvider.value.parseResponseScript,
+        scriptProvider.value.timeoutMs,
+      ]
+    : ['']),
   config.value.ak, config.value.sk, config.value.appid, config.value.key, config.value.secret?.[service.value],
   config.value.apiKeyRotationEnabled?.[service.value], compute.value.requireApiKey,
   ...(service.value === services.freeTranslation ? [config.value.myMemoryEmail, config.value.freeTranslationTimeoutMs] : [])] : null,

@@ -4172,8 +4172,6 @@ function clearConfirmation(): void {
 
 let pendingTranslationBatch: DocumentTranslationUpdate[] = [];
 let pendingTranslationById = new Map<number, string>();
-let pendingCompletedDelta = 0;
-let pendingEditDirty = false;
 let translationFlushRaf: number | undefined;
 let translationFlushTimer: ReturnType<typeof setTimeout> | undefined;
 let translationBatchOwnerId: number | null = null;
@@ -4194,8 +4192,6 @@ function discardPendingTranslationBatch(): void {
   cancelScheduledTranslationFlush();
   pendingTranslationBatch = [];
   pendingTranslationById.clear();
-  pendingCompletedDelta = 0;
-  pendingEditDirty = false;
   pendingRichSegmentIds.clear();
   translationBatchOwnerId = null;
   translationBatchRequestId = 0;
@@ -4207,18 +4203,12 @@ function flushTranslationBatch(): void {
   const ownerId = translationBatchOwnerId;
   const batchRequestId = translationBatchRequestId;
   const batch = pendingTranslationBatch;
-  const completedDelta = pendingCompletedDelta;
-  const editDirty = pendingEditDirty;
   pendingTranslationBatch = [];
   pendingTranslationById.clear();
-  pendingCompletedDelta = 0;
-  pendingEditDirty = false;
   translationBatchOwnerId = null;
   translationBatchRequestId = 0;
   if ((ownerId !== null && ownerId !== activeDocumentId.value) || (batchRequestId !== 0 && batchRequestId !== translationRequestId)) return;
   setDocumentTranslationBatch(batch);
-  if (completedDelta !== 0) liveCompletedSegments.value += completedDelta;
-  if (editDirty) editRevision.value += 1;
   if (activeTask.value && batch.some(entry => entry.translation.trim())) activeTask.value.translatedAt = Date.now();
   scheduleHistorySave();
   scheduleRichPreview();
@@ -4234,11 +4224,11 @@ function enqueueTranslationSegment(id: number, translation: string, requestId: n
   const previous = pendingTranslationById.has(id)
     ? pendingTranslationById.get(id)!
     : (toRaw(translatedSegments.value)[id] ?? '');
-  pendingCompletedDelta += Number(Boolean(translation.trim())) - Number(Boolean(previous.trim()));
+  liveCompletedSegments.value += Number(Boolean(translation.trim())) - Number(Boolean(previous.trim()));
   pendingTranslationById.set(id, translation);
   pendingTranslationBatch.push({id, translation});
   if (richPreviewDocument.value) pendingRichSegmentIds.add(id);
-  pendingEditDirty = true;
+  editRevision.value += 1;
   if (translationFlushRaf === undefined && translationFlushTimer === undefined) {
     const hidden = window.document?.visibilityState === 'hidden';
     if (!hidden && typeof window.requestAnimationFrame === 'function') {

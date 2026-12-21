@@ -157,6 +157,9 @@ export const siteRuleTextRows: readonly Row[] = [
   ['含所有子域名', 'All subdomains', '全サブドメイン', '모든 하위 도메인', 'Tous les sous-domaines', 'Все поддомены', 'Todos los subdominios'],
   ['仅应用于当前域名，不影响其他子域名', 'Applies only to this exact host without affecting other subdomains.', '現在のホストのみに適用され、他のサブドメインには影響しません。', '현재 호스트에만 적용되며 다른 하위 도메인에는 영향을 주지 않습니다.', 'S’applique uniquement à cet hôte exact sans affecter les autres sous-domaines.', 'Применяется только к этому хосту и не затрагивает другие поддомены.', 'Se aplica solo a este host exacto sin afectar a otros subdominios.'],
   ['排除自动翻译后仍可手动翻译此网站', 'Excluding auto-translation still allows manual translation on this site.', '自動翻訳を除外しても、このサイトを手動で翻訳できます。', '자동 번역을 제외해도 이 사이트에서 수동 번역은 계속 사용할 수 있습니다.', 'L’exclusion de la traduction automatique n’empêche pas la traduction manuelle sur ce site.', 'Исключение из автоперевода не мешает переводить этот сайт вручную.', 'Excluir la traducción automática sigue permitiendo traducir este sitio manualmente.'],
+  ['当前网站规则', 'Current site rules', '現在のサイトルール', '현재 사이트 규칙', 'Règles du site actuel', 'Правила текущего сайта', 'Reglas del sitio actual'],
+  ['作用域与规则', 'Scope & rules', '範囲とルール', '범위 및 규칙', 'Portée et règles', 'Область и правила', 'Ámbito y reglas'],
+  ['更多网站规则选项', 'More site rule options', 'その他のサイトルール設定', '추가 사이트 규칙 옵션', 'Plus d’options de règle du site', 'Дополнительные правила сайта', 'Más opciones de reglas del sitio'],
 ];
 const siteRuleZhTWText: Readonly<Record<string, string>> = {
   "仅显示译文网站": "僅顯示譯文網站",
@@ -338,6 +341,9 @@ const siteRuleZhTWText: Readonly<Record<string, string>> = {
   "仅应用于当前域名，不影响其他子域名": "僅應用於目前網域，不影響其他子網域",
   "排除自动翻译后仍可手动翻译此网站": "排除自動翻譯後仍可手動翻譯此網站",
   "请输入有效的域名、*.子域通配或 HTTP(S) 网址": "請輸入有效的網域、*.子域萬用或 HTTP(S) 網址",
+  "当前网站规则": "目前網站規則",
+  "作用域与规则": "作用範圍與規則",
+  "更多网站规则选项": "更多網站規則選項",
 };
 const columns = {'en-US': 1, 'ja-JP': 2, 'ko-KR': 3, 'fr-FR': 4, 'ru-RU': 5, 'es-ES': 6} as const;
 export function createSiteRuleText(language: RegisteredUiLanguage): Readonly<Record<string, string>> {

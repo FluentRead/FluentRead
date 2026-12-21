@@ -1,7 +1,7 @@
 /**
  * @file tests/popupModularHelpers.test.ts
- * 文件职责：验证从 PopupApp.vue 拆出的纯展示格式化辅助模块、抽屉视口订阅器、弹窗键盘处理器以及 popup.css 零裸色值与渐进式披露样式守卫。
- * 主要内容：对 popupPresentation.ts 和 usePopupDrawerViewport.ts 的全部导出函数执行四维 100% 分支覆盖测试，包括浏览器语言回退、平台快捷键格式化、语言互换决策、站点开关文案、选项页 URL 构建、抽屉视口扩展回调与清理、Escape 优先级链、赞赏对话框 Tab 焦点闭环以及 popup.css 零裸 hex 与 >=11px 字体门禁。
+ * 文件职责：验证从 PopupApp.vue 拆出的纯展示格式化辅助模块、抽屉视口订阅器、弹窗键盘处理器以及 popup.css 零裸色值与布局防溢出守卫。
+ * 主要内容：对 popupPresentation.ts 和 usePopupDrawerViewport.ts 的全部导出函数执行四维 100% 分支覆盖测试，包括浏览器语言回退、平台快捷键格式化、语言互换决策、站点开关文案、选项页 URL 构建、抽屉视口扩展回调与清理、Escape 优先级链、赞赏对话框 Tab 焦点闭环以及 popup.css 零裸 hex、>=11px 字体、无折叠栏和站点行防溢出门禁。
  * 模块边界：纯单元测试与静态样式契约校验，不启动真实浏览器或发起网络请求。
  */
 import {readFileSync} from 'node:fs';
@@ -11,18 +11,14 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
     buildOptionsPageUrl,
     buildPopupSiteSwitchLabels,
-    countActiveQuickFeatures,
     formatPageTranslationButtonLabel,
     formatPageTranslationHotkey,
-    POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY,
     readBrowserUiLocale,
-    readPopupQuickFeaturesExpanded,
     resolveLanguageSwapDecision,
     resolveRestoredHoverShortcut,
     sliceVisibleAssignedProviders,
     splitHotkeyPreviewKeys,
     UI_TO_PRIMARY_TARGET_LANGUAGE,
-    writePopupQuickFeaturesExpanded,
 } from '@/src/app/popup/popupPresentation';
 import {
     createPopupKeydownHandler,
@@ -58,7 +54,7 @@ describe('popupPresentation 纯展示与路由辅助函数', () => {
         expect(formatPageTranslationButtonLabel('Restore', 'Ctrl+Alt+Shift+Arrowright', 'en-US')).toBe('Restore');
     });
 
-    it('切分圈选快捷键贴片、切片已分配服务头像并统计活跃快捷功能', () => {
+    it('切分圈选快捷键贴片与切片已分配服务头像', () => {
         expect(splitHotkeyPreviewKeys('Shift+Z')).toEqual(['Shift', 'Z']);
         expect(splitHotkeyPreviewKeys('Ctrl+Shift++')).toEqual(['Ctrl', 'Shift', '+']);
 
@@ -66,13 +62,6 @@ describe('popupPresentation 纯展示与路由辅助函数', () => {
         expect(sliceVisibleAssignedProviders(['a', 'b', 'c', 'd'])).toEqual({visible: ['a', 'b', 'c', 'd'], overflow: 0});
         expect(sliceVisibleAssignedProviders(['a', 'b', 'c', 'd', 'e'])).toEqual({visible: ['a', 'b', 'c'], overflow: 2});
         expect(sliceVisibleAssignedProviders(['a', 'b'], 1)).toEqual({visible: ['a'], overflow: 1});
-
-        expect(countActiveQuickFeatures([
-            {showStatus: true, active: true},
-            {showStatus: true, active: false},
-            {showStatus: false, active: true},
-            {showStatus: true, active: true},
-        ])).toBe(2);
     });
 
     it('处理源目标语言互换、auto 主备目标切换与英文界面备选目标记忆', () => {
@@ -310,8 +299,8 @@ describe('usePopupDrawerViewport 抽屉视口与键盘处理器', () => {
     });
 });
 
-describe('popup.css 设计系统与渐进式披露守卫', () => {
-    it('popup.css 保持零裸 hex、零 <11px 字号、零 transition: all，并声明渐进式披露样式', () => {
+describe('popup.css 设计系统与防溢出布局守卫', () => {
+    it('popup.css 保持零裸 hex、零 <11px 字号、零 transition: all、无快捷功能栏折叠样式并保留站点行防溢出守卫', () => {
         const css = readFileSync(resolve(process.cwd(), 'src/app/popup/popup.css'), 'utf8');
         const withoutComments = css.replace(/\/\*[\s\S]*?\*\//gu, '');
         const withoutVars = withoutComments.replace(/--[\w-]+\s*:[^;}]+/gu, '');
@@ -320,35 +309,10 @@ describe('popup.css 设计系统与渐进式披露守卫', () => {
         expect(withoutComments).not.toMatch(/font-size:\s*(?:[0-9]|10|[0-9]+\.[0-9]+)px\b/iu);
         expect(withoutComments).not.toMatch(/transition\s*:\s*all\b/iu);
         expect(withoutComments).not.toContain('border-radius: 999px');
-        expect(withoutComments).toContain('.features-disclosure-toggle');
-        expect(withoutComments).toContain('.features-disclosure-toggle:focus-visible');
-        expect(withoutComments).toContain('.features-disclosure-count');
-    });
-
-    it('持久化读写快捷功能区折叠偏好，默认展开并对不可用/异常存储优雅回退', () => {
-        expect(readPopupQuickFeaturesExpanded(undefined)).toBe(true);
-        expect(readPopupQuickFeaturesExpanded(null)).toBe(true);
-        writePopupQuickFeaturesExpanded(false, undefined);
-        writePopupQuickFeaturesExpanded(true, null);
-
-        const store = new Map<string, string>();
-        const memoryStorage = {
-            getItem: (key: string) => store.get(key) ?? null,
-            setItem: (key: string, value: string) => { store.set(key, value); },
-        };
-        expect(readPopupQuickFeaturesExpanded(memoryStorage)).toBe(true);
-        writePopupQuickFeaturesExpanded(false, memoryStorage);
-        expect(store.get(POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY)).toBe('false');
-        expect(readPopupQuickFeaturesExpanded(memoryStorage)).toBe(false);
-        writePopupQuickFeaturesExpanded(true, memoryStorage);
-        expect(store.get(POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY)).toBe('true');
-        expect(readPopupQuickFeaturesExpanded(memoryStorage)).toBe(true);
-
-        const brokenStorage = {
-            getItem: () => { throw new Error('denied'); },
-            setItem: () => { throw new Error('quota'); },
-        };
-        expect(readPopupQuickFeaturesExpanded(brokenStorage)).toBe(true);
-        expect(() => writePopupQuickFeaturesExpanded(false, brokenStorage)).not.toThrow();
+        expect(withoutComments).not.toContain('.features-disclosure-toggle');
+        expect(withoutComments).not.toContain('.features-disclosure-count');
+        expect(withoutComments).toMatch(/\.site-rule-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/u);
+        expect(withoutComments).toMatch(/\.site-rule-row\s*\{[^}]*overflow:\s*hidden/u);
+        expect(withoutComments).toContain('.default-skin .site-rule-actions { display: grid; grid-template-columns: minmax(0, 9fr) minmax(0, 10fr); }');
     });
 });

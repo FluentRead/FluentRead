@@ -1,7 +1,7 @@
 /**
  * @file src/app/popup/popupPresentation.ts
  * 文件职责：抽离 Popup 主界面的纯展示格式化、语言互换决策、快捷键预览拆分、站点开关文案与选项页链接拼装逻辑，减轻 PopupApp.vue 单体复杂度并保证全分支可测。
- * 主要内容：导出浏览器界面语言探测、全文快捷键平台符号化与紧凑按钮标题拼装、圈选按键切分、已分配服务图标溢出切片、源目标语言互换与主备目标切换算法、当前站点规则无障碍文案、悬停默认快捷键恢复、设置页跳转 URL 构建以及快捷功能活跃数统计函数。
+ * 主要内容：导出浏览器界面语言探测、全文快捷键平台符号化与紧凑按钮标题拼装、圈选按键切分、已分配服务图标溢出切片、源目标语言互换与主备目标切换算法、当前站点规则无障碍文案、悬停默认快捷键恢复以及设置页跳转 URL 构建函数。
  * 模块边界：仅包含无副作用的纯函数与静态映射，不持有 Vue 响应式状态、不访问浏览器扩展存储或发消息；响应式绑定与副作用保留在 PopupApp.vue 中。
  */
 import type {UiLanguage} from '@/src/core/i18n';
@@ -155,39 +155,4 @@ export function buildOptionsPageUrl(
     }
     const search = query.toString();
     return `${baseOptionsUrl}${search ? `?${search}` : ''}#${params.section}`;
-}
-
-export function countActiveQuickFeatures(
-    features: ReadonlyArray<{showStatus: boolean; active?: boolean}>,
-): number {
-    let activeCount = 0;
-    for (const feature of features) {
-        if (feature.showStatus && feature.active) activeCount += 1;
-    }
-    return activeCount;
-}
-
-export const POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY = 'fluentread.popup.quickFeaturesExpanded';
-
-export function readPopupQuickFeaturesExpanded(
-    storage?: Pick<Storage, 'getItem'> | null,
-): boolean {
-    if (!storage) return true;
-    try {
-        return storage.getItem(POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY) !== 'false';
-    } catch {
-        return true;
-    }
-}
-
-export function writePopupQuickFeaturesExpanded(
-    expanded: boolean,
-    storage?: Pick<Storage, 'setItem'> | null,
-): void {
-    if (!storage) return;
-    try {
-        storage.setItem(POPUP_QUICK_FEATURES_EXPANDED_STORAGE_KEY, expanded ? 'true' : 'false');
-    } catch {
-        // 受限上下文或隐私模式写入失败时静默回退，不阻塞弹窗交互。
-    }
 }

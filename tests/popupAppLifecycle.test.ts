@@ -999,34 +999,54 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     expect(always.getAttribute('aria-checked')).toBe('false');expect(always.textContent).toContain('自动翻译已暂停');expect(always.getAttribute('title')).toContain('恢复扩展后继续自动翻译');expect(always.getAttribute('aria-description')).toContain('子域名');expect(disabled.getAttribute('title')).toContain('禁用优先于自动翻译')
     eventOf(disabled)();await drain();expect(state.config.alwaysTranslateDomains).toEqual(['example.com']);expect(state.config.disabledExtensionDomains).toEqual([]);expect(document.querySelector('[data-setting="always-translate-site"]')!.getAttribute('aria-checked')).toBe('true')
   })
-  it('禁用按钮可中断在途翻译，规则保存期间锁定三个开关并在完成后不展示卡片底部提示行',async()=>{
+  it('禁用按钮可中断在途翻译，规则保存期间锁定主卡片两个开关并在完成后不展示卡片底部提示行',async()=>{
     await mount();const reply=deferred(),commit=deferred();send.mockReturnValueOnce(reply.promise);const pending=eventOf(button('page-translation'))();await drain()
     const disabled=document.querySelector('[data-setting="disable-extension-site"]')!;expect(disabled.hasAttribute('disabled')).toBe(false);patches.mockReturnValueOnce(commit.promise);eventOf(disabled)();await drain()
-    expect(state.pageState.busy).toBe(false);expect(state.pageState.savingRule).toBe(true);expect(document.querySelectorAll('.site-rule-saving')).toHaveLength(3);expect(state.notice).toBe('');expect(patches).toHaveBeenCalledWith(expect.objectContaining({disabledExtensionDomains:['example.com']}))
+    expect(state.pageState.busy).toBe(false);expect(state.pageState.savingRule).toBe(true);expect(document.querySelectorAll('.site-rule-saving')).toHaveLength(2);expect(state.notice).toBe('');expect(patches).toHaveBeenCalledWith(expect.objectContaining({disabledExtensionDomains:['example.com']}))
     for(const element of document.querySelectorAll('.site-rule-button')) {expect(element.hasAttribute('disabled')).toBe(true);expect(element.getAttribute('aria-busy')).toBe('true')}
     reply.resolve({status:'success',isTranslated:true});await pending;await drain();expect(state.pageTranslated).toBe(false);commit.resolve(undefined);await drain()
     expect(state.pageState.savingRule).toBe(false);expect(state.notice).toBe('');expect(document.querySelector('.notice')).toBeNull();expect(document.querySelector('[data-setting="disable-extension-site"]')?.textContent).toContain('已禁用扩展')
   })
-  it('子域名页面默认选中精确作用域，支持排除自动翻译而不删除 *.linux.do，也可切到通配作用域关闭',async()=>{
+  it('子域名页面主卡片保持双开关一键精确排除，高级作用域与不自动翻译在底部 siteRule 抽屉中操作',async()=>{
     config.alwaysTranslateDomains=['*.linux.do'];config.neverAutoTranslateDomains=[]
     getTab.mockResolvedValue([{id:7,windowId:3,url:'https://cdk.linux.do/redeem'}])
     await mount()
     expect(state.currentSiteDomain).toBe('cdk.linux.do')
-    expect(document.querySelector('[data-scope-option="exact"]')?.getAttribute('aria-pressed')).toBe('true')
-    expect(document.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('*.linux.do')
+    expect(document.querySelectorAll('.site-rule-row [role="switch"]')).toHaveLength(2)
+    expect(document.querySelector('.site-rule-row [data-setting="site-rule-scope"]')).toBeNull()
     expect(document.querySelector('[data-setting="always-translate-site"]')?.getAttribute('aria-checked')).toBe('true')
 
-    // 精确作用域下点击「不自动翻译」-> 写入 cdk.linux.do 到 neverAutoTranslateDomains，保留 *.linux.do
-    eventOf(document.querySelector('[data-setting="never-auto-translate-site"]')!)();await drain()
+    // 主卡片一键关闭始终翻译 -> 写入 cdk.linux.do 到 neverAutoTranslateDomains，保留 *.linux.do
+    eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain()
     expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
     expect(state.config.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
-    expect(document.querySelector('[data-setting="never-auto-translate-site"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelector('[data-setting="always-translate-site"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(document.querySelector('[data-setting="always-translate-site"]')?.textContent).toContain('已排除自动翻译')
+
+    // 再次点击主卡片开关 -> 恢复精确排除，不重复写入 cdk.linux.do
+    eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain()
+    expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(state.config.neverAutoTranslateDomains).toEqual([])
+    expect(document.querySelector('[data-setting="always-translate-site"]')?.getAttribute('aria-checked')).toBe('true')
+
+    // 打开底部 siteRule 抽屉 -> 展示生效提示、作用域切换和三个开关
+    eventOf(button('site-rule-more'))();await waitForAsyncSelector('[data-testid="site-rule-drawer"]')
+    expect(state.drawerVisible).toBe(true)
+    expect(state.activeDrawer).toBe('siteRule')
+    expect(document.querySelector('[data-scope-option="exact"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('*.linux.do')
+
+    // 抽屉精确作用域下点击「不自动翻译」-> 写入 cdk.linux.do 到 neverAutoTranslateDomains，保留 *.linux.do
+    eventOf(button('drawer-never-auto-translate-site'))();await drain()
+    expect(state.config.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(state.config.neverAutoTranslateDomains).toEqual(['cdk.linux.do'])
+    expect(button('drawer-never-auto-translate-site').getAttribute('aria-checked')).toBe('true')
     expect(document.querySelector('[data-testid="site-rule-effective-hint"]')?.textContent).toContain('cdk.linux.do')
 
     // 切到 *.linux.do 作用域 -> 关闭始终翻译移除 *.linux.do
     eventOf(document.querySelector('[data-scope-option="wildcard"]')!)();await drain()
     expect(document.querySelector('[data-scope-option="wildcard"]')?.getAttribute('aria-pressed')).toBe('true')
-    eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain()
+    eventOf(button('drawer-always-translate-site'))();await drain()
     expect(state.config.alwaysTranslateDomains).toEqual([])
   })
   it('站点保存失败回读权威配置且不展示卡片底部提示行，不能声称保存或启动翻译',async()=>{
@@ -1746,9 +1766,8 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(send).toHaveBeenCalledWith(7,{type:'contextMenuTranslate',action:'restore'},{frameId:0})
     expect(state.pageTranslated).toBe(false)
   })
-  it('快捷功能区支持渐进式折叠与展开、持久记住折叠偏好并展示活跃计数，不触发多余配置持久化',async()=>{
-    const key='fluentread.popup.quickFeaturesExpanded'
-    const backing=new Map<string,string>()
+  it('快捷功能区直接展示 2x2 网格且不渲染折叠标题栏，即使存在旧折叠缓存也始终展开',async()=>{
+    const backing=new Map<string,string>([['fluentread.popup.quickFeaturesExpanded','false']])
     vi.stubGlobal('localStorage',{
       getItem:(k:string)=>backing.has(k)?backing.get(k)!:null,
       setItem:(k:string,v:string)=>{backing.set(k,String(v))},
@@ -1756,28 +1775,13 @@ describe('Popup 快捷键提示与能力边界',()=>{
     })
     await mount();patches.mockClear()
     const section=document.querySelector<HTMLElement>('[data-popup-module="quickFeatures"]')!
-    const toggle=button('popup-quick-features-toggle')
-    const grid=document.getElementById('popup-quick-features-grid')!
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(toggle.getAttribute('aria-controls')).toBe('popup-quick-features-grid')
+    const grid=section.querySelector<HTMLElement>('.feature-grid')!
+    expect(document.querySelector('[data-testid="popup-quick-features-toggle"]')).toBeNull()
+    expect(document.querySelector('.features-disclosure-toggle')).toBeNull()
+    expect(document.querySelector('.features-disclosure-count')).toBeNull()
     expect(section.classList.contains('is-collapsed')).toBe(false)
-    expect(toggle.querySelector('.features-disclosure-count')?.textContent).toMatch(/^\d+\/\d+$/u)
+    expect(grid.style.display).not.toBe('none')
     expect(grid.querySelectorAll('.feature-card').length).toBeGreaterThan(0)
-    eventOf(toggle)();await drain()
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(section.classList.contains('is-collapsed')).toBe(true)
-    expect(grid.style.display).toBe('none')
-    expect(backing.get(key)).toBe('false')
-    expect(patches).not.toHaveBeenCalled()
-    // 重开 Popup 后仍记住用户折叠偏好，不写入配置补丁。
-    app.unmount();await mount();patches.mockClear()
-    expect(button('popup-quick-features-toggle').getAttribute('aria-expanded')).toBe('false')
-    expect(document.querySelector<HTMLElement>('[data-popup-module="quickFeatures"]')!.classList.contains('is-collapsed')).toBe(true)
-    eventOf(button('popup-quick-features-toggle'))();await drain()
-    expect(button('popup-quick-features-toggle').getAttribute('aria-expanded')).toBe('true')
-    expect(document.querySelector<HTMLElement>('[data-popup-module="quickFeatures"]')!.classList.contains('is-collapsed')).toBe(false)
-    expect(document.getElementById('popup-quick-features-grid')!.style.display).not.toBe('none')
-    expect(backing.get(key)).toBe('true')
     expect(patches).not.toHaveBeenCalled()
   })
 })

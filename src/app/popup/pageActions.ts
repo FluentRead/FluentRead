@@ -413,7 +413,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
           neverAutoTranslateDomains: nextNever,
           disabledExtensionDomains: [],
         }).shouldAutoTranslate
-        const needAlways = !cfg.autoTranslate || !autoAfterUnexclude
+        const needAlways = !autoAfterUnexclude || (nextNever.length === neverList.length && !cfg.autoTranslate)
         const nextAlways = needAlways
           ? (alwaysList.includes(pattern) ? alwaysList : [...alwaysList, pattern])
           : alwaysList

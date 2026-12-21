@@ -268,14 +268,44 @@
       />
 
       <div class="translation-meta">
-        <PopupSiteRule
-        v-if="siteModuleNestedInTranslation && isSiteModuleVisible"
-        v-bind="siteRuleModuleProps"
-        :onSetAlwaysTranslated="pageButtons.always"
-        :onSetNeverAutoTranslated="pageButtons.never"
-        :onSetExtensionDisabled="pageButtons.disabled"
-        :onSetScope="setSelectedSiteScope"
-        />
+        <UiTooltip
+          v-if="siteModuleNestedInTranslation && isSiteModuleVisible"
+          :ref="setSiteRuleTooltip"
+          :trigger="['hover', 'focus']"
+          :trigger-keys="[]"
+          :disabled="!popupContext.active.value || !currentSiteSupported || drawerVisible || donationVisible"
+          :show-after="450"
+          :hide-after="0"
+          :persistent="false"
+          :enterable="true"
+          :show-arrow="true"
+          placement="top-start"
+          effect="light"
+          popper-class="popup-site-rule-tooltip"
+        >
+          <template #content>
+            <span class="popup-site-rule-tooltip-content" data-testid="site-rule-tooltip" data-i18n-ignore>
+              <span class="popup-site-rule-tooltip-copy">
+                <code class="popup-site-rule-tooltip-host">{{ currentSiteDomain }}</code>
+                <small v-if="currentSiteEffectiveHint" class="popup-site-rule-tooltip-status">{{ currentSiteEffectiveHint }}</small>
+              </span>
+              <button
+                class="popup-site-rule-tooltip-action"
+                type="button"
+                data-testid="site-rule-open-drawer"
+                :disabled="pageState.savingRule"
+                :onClick="openSiteRuleDrawer"
+              >{{ translateLegacy('作用域与规则') }}</button>
+            </span>
+          </template>
+          <PopupSiteRule
+            v-bind="siteRuleModuleProps"
+            :standalone="false"
+            :onSetAlwaysTranslated="pageButtons.exactAlways"
+            :onSetExtensionDisabled="pageButtons.exactDisabled"
+            :onOpenDetails="openSiteRuleDrawer"
+          />
+        </UiTooltip>
         <div v-else-if="isThunderbird" class="thunderbird-auto-translate-row" data-i18n-ignore>
           <button
             class="site-rule-button thunderbird-auto-translate-button"
@@ -371,36 +401,18 @@
     <PopupSiteRule
       v-else-if="moduleId === 'siteRule' && !siteModuleNestedInTranslation"
       v-bind="siteRuleModuleProps"
-      :onSetAlwaysTranslated="pageButtons.always"
-      :onSetNeverAutoTranslated="pageButtons.never"
-      :onSetExtensionDisabled="pageButtons.disabled"
-      :onSetScope="setSelectedSiteScope"
+      :standalone="true"
+      :onSetAlwaysTranslated="pageButtons.exactAlways"
+      :onSetExtensionDisabled="pageButtons.exactDisabled"
+      :onOpenDetails="openSiteRuleDrawer"
     />
 
     <section
       v-else-if="moduleId === 'quickFeatures'"
       class="features"
-      :class="{ 'is-collapsed': !quickFeaturesExpanded }"
       data-popup-module="quickFeatures"
     >
-      <button
-        class="features-disclosure-toggle"
-        type="button"
-        data-testid="popup-quick-features-toggle"
-        data-i18n-ignore
-        :aria-expanded="quickFeaturesExpanded"
-        aria-controls="popup-quick-features-grid"
-        @click="toggleQuickFeaturesExpanded"
-      >
-        <span class="features-disclosure-title">
-          <span>{{ t('settings.interface.popupLayout.modules.quickFeatures.label') }}</span>
-          <span class="features-disclosure-count">{{ activeQuickFeatureCount }}/{{ visiblePopupQuickFeatures.length }}</span>
-        </span>
-        <svg class="features-disclosure-chevron" :class="{ 'is-expanded': quickFeaturesExpanded }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m4 6 4 4 4-4" />
-        </svg>
-      </button>
-      <div id="popup-quick-features-grid" v-show="quickFeaturesExpanded" class="feature-grid">
+      <div class="feature-grid">
         <button
           v-for="feature in visiblePopupQuickFeatures"
           :key="feature.id"
@@ -464,7 +476,7 @@
       :close-on-press-escape="false"
       modal-class="popup-drawer-modal"
       class="popup-drawer"
-      :class="{ 'popup-quick-drawer': ['hover', 'selection', 'image'].includes(activeDrawer), 'popup-services-drawer': activeDrawer === 'services' }"
+      :class="{ 'popup-quick-drawer': ['hover', 'selection', 'image'].includes(activeDrawer), 'popup-site-rule-drawer': activeDrawer === 'siteRule', 'popup-services-drawer': activeDrawer === 'services' }"
     >
       <div ref="drawerSurface" class="drawer-surface">
         <div class="drawer-handle" />
@@ -500,6 +512,7 @@
         :area-translation-supported="browserCapabilities.areaTranslation"
         :current-site-translation-only="currentSiteTranslationOnly"
         :drawer-actions="drawerActions"
+        :site-rule="siteRuleDrawerModel"
         :on-open-site-settings="popupActions.siteSettings"
       />
 
@@ -577,16 +590,13 @@ import {createPopupTabSource} from './sourceTab';
 import {createPopupPageFontActions, type PopupPageFontState} from './pageFontActions';
 import {
   buildOptionsPageUrl,
-  countActiveQuickFeatures,
   formatPageTranslationButtonLabel,
   formatPageTranslationHotkey,
   readBrowserUiLocale as readBrowserUiLocaleFromEnv,
-  readPopupQuickFeaturesExpanded,
   resolveLanguageSwapDecision,
   resolveRestoredHoverShortcut,
   sliceVisibleAssignedProviders,
   splitHotkeyPreviewKeys,
-  writePopupQuickFeaturesExpanded,
 } from './popupPresentation';
 import {createPopupKeydownHandler, observePopupDrawerViewport} from './usePopupDrawerViewport';
 import {getEmbeddedPopupTabId, closePopupSurface} from './embedded';
@@ -612,7 +622,7 @@ import {
   isTranslationServiceAvailable,
 } from '@/src/services/translation/capabilities';
 
-type DrawerName = 'services' | 'hover' | 'selection' | 'appearance' | 'image';
+type DrawerName = 'services' | 'hover' | 'selection' | 'appearance' | 'image' | 'siteRule';
 type SettingsSection = 'settings-selection' | 'settings-general' | 'settings-interface' | 'settings-image-translation' | 'settings-area-translation' | 'settings-translation' | 'settings-services' | 'settings-sites' | 'settings-video' | 'settings-vocabulary';
 interface PopupQuickFeatureViewModel {
   id: PopupQuickFeatureId;
@@ -636,6 +646,7 @@ const PopupSecondaryDrawerContent = defineAsyncComponent(() => import('./PopupSe
 const brandTooltip = ref<UiTooltipInstance>();
 const disabledStatusTooltip = ref<UiTooltipInstance>();
 const languageSwapTooltip = ref<UiTooltipInstance>();
+const siteRuleTooltip = ref<UiTooltipInstance>();
 const informationHighlightTooltip = ref<UiTooltipInstance>();
 const pageFontTooltip = ref<UiTooltipInstance>();
 const pageFontEntry = shallowRef<HTMLButtonElement>();
@@ -645,6 +656,7 @@ const diagnosticNoticeRef = shallowRef<{closeDetails?: (event?: Event) => boolea
 // 翻译卡片在模块顺序的 v-for 中，函数 ref 保留唯一实例，避免 Vue 将普通 ref 收集为数组。
 const setDisabledStatusTooltip = (tooltip: unknown) => {disabledStatusTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setLanguageSwapTooltip = (tooltip: unknown) => {languageSwapTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
+const setSiteRuleTooltip = (tooltip: unknown) => {siteRuleTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setInformationHighlightTooltip = (tooltip: unknown) => {informationHighlightTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setPageFontTooltip = (tooltip: unknown) => {pageFontTooltip.value = tooltip ? tooltip as UiTooltipInstance : undefined;};
 const setPageFontEntry = (element: unknown) => {pageFontEntry.value = element ? element as HTMLButtonElement : undefined;};
@@ -690,18 +702,6 @@ const version = browser.runtime.getManifest().version;
 // composition root 已等待配置服务；首次渲染直接使用完整快照，不能先暴露默认布局。
 const config = ref(normalizeConfig(runtimeConfig));
 const onboardingLanguage = ref<UiLanguage>('zh-CN');
-function getPopupLocalStorage(): Storage | null {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage : null;
-  } catch {
-    return null;
-  }
-}
-const quickFeaturesExpanded = ref(readPopupQuickFeaturesExpanded(getPopupLocalStorage()));
-function toggleQuickFeaturesExpanded() {
-  quickFeaturesExpanded.value = !quickFeaturesExpanded.value;
-  writePopupQuickFeaturesExpanded(quickFeaturesExpanded.value, getPopupLocalStorage());
-}
 const drawerVisible = ref(false);
 const drawerMounted = ref(false);
 const drawerSurface = shallowRef<HTMLElement | null>(null);
@@ -761,6 +761,7 @@ const drawerSettingsSection: Record<DrawerName, SettingsSection> = {
   selection: 'settings-selection',
   appearance: 'settings-interface',
   image: 'settings-image-translation',
+  siteRule: 'settings-sites',
 };
 const sendConfigMessage = browser.runtime.sendMessage.bind(browser.runtime);
 const persistConfigPatch = (value: unknown) => requestConfigPatch(value, sendConfigMessage);
@@ -893,6 +894,15 @@ const currentSiteAutoState = computed(() => (
       })
     : null
 ));
+const exactAlwaysTranslated = computed(() => (
+  currentSiteSupported.value && !currentSiteExtensionDisabled.value && Boolean(currentSiteAutoState.value?.shouldAutoTranslate)
+));
+const exactNeverAutoTranslated = computed(() => (
+  currentSiteSupported.value && !currentSiteExtensionDisabled.value && currentSiteAutoState.value?.reason === 'excluded-by-rule'
+));
+const exactAlwaysPaused = computed(() => (
+  currentSiteSupported.value && currentSiteExtensionDisabled.value && Boolean(currentSiteAutoState.value?.shouldAutoTranslate)
+));
 const scopeAlwaysTranslated = computed(() => {
   if (!currentSiteSupported.value || currentSiteExtensionDisabled.value) return false;
   if (selectedSiteScope.value === 'wildcard' && currentSiteWildcardDomain.value) {
@@ -985,10 +995,21 @@ const activeInterfaceSkin = ref<InterfaceSkin>(
 );
 const popupUsesContentHeight = computed(() => interfaceSkinUsesContentHeight(activeInterfaceSkin.value)
   || !config.value.interfaceVisibility.popupQuickFeatures
-  || !quickFeaturesExpanded.value
   || !config.value.interfaceVisibility.popupSiteRule
   || !config.value.interfaceVisibility.popupFooter
   || Object.values(config.value.popupQuickFeatureVisibility).some((visible) => !visible));
+const exactSiteSwitchLabel = computed(() => currentSiteSupported.value
+  ? currentSiteExtensionDisabled.value
+    ? `${currentSiteDomain.value} 已禁用扩展，无法开启始终翻译 · ${exactAlwaysPaused.value ? '恢复扩展后继续自动翻译' : '请先恢复扩展'}`
+    : config.value.autoTranslate && !exactNeverAutoTranslated.value
+    ? `所有网站自动翻译已开启，${currentSiteDomain.value} 会自动翻译`
+    : `始终翻译 ${currentSiteDomain.value}`
+  : '始终翻译当前网站（当前页面不可用）');
+const exactSiteExtensionSwitchLabel = computed(() => currentSiteSupported.value
+  ? currentSiteExtensionDisabled.value
+    ? `恢复 ${currentSiteDisabledMatch.value?.pattern || currentSiteDomain.value} 的扩展`
+    : `在 ${currentSiteDomain.value} 禁用扩展`
+  : '在此网站禁用扩展（当前页面不可用）');
 const currentSiteSwitchLabel = computed(() => currentSiteSupported.value
   ? currentSiteExtensionDisabled.value
     ? `${currentSiteTargetPattern.value} 已禁用扩展，无法开启始终翻译 · ${scopeAlwaysPaused.value ? '恢复扩展后继续自动翻译' : '请先恢复扩展'}`
@@ -1009,22 +1030,17 @@ const currentSiteExtensionSwitchLabel = computed(() => currentSiteSupported.valu
 const siteRuleModuleProps = computed(() => ({
   active: popupContext.active.value,
   context: pageContext.revision.value,
-  domain: currentSiteTargetPattern.value,
-  exactDomain: currentSiteDomain.value,
-  wildcardDomain: currentSiteWildcardDomain.value,
-  scope: selectedSiteScope.value,
+  domain: currentSiteDomain.value,
   supported: currentSiteSupported.value,
-  alwaysTranslated: scopeAlwaysTranslated.value,
-  neverAutoTranslated: scopeNeverAutoTranslated.value,
-  alwaysPaused: scopeAlwaysPaused.value,
-  extensionDisabled: scopeExtensionDisabled.value,
+  alwaysTranslated: exactAlwaysTranslated.value,
+  neverAutoTranslated: exactNeverAutoTranslated.value,
+  alwaysPaused: exactAlwaysPaused.value,
+  extensionDisabled: currentSiteExtensionDisabled.value,
   autoTranslate: config.value.autoTranslate,
   translating: translating.value,
   saving: pageState.savingRule,
-  switchLabel: currentSiteSwitchLabel.value,
-  neverSwitchLabel: currentSiteNeverSwitchLabel.value,
-  extensionSwitchLabel: currentSiteExtensionSwitchLabel.value,
-  effectiveHint: currentSiteEffectiveHint.value,
+  switchLabel: exactSiteSwitchLabel.value,
+  extensionSwitchLabel: exactSiteExtensionSwitchLabel.value,
 }));
 const styleLabel = computed(() => options.styles.find((item: any) => item.value === config.value.style)?.label || '默认样式');
 const defaultHoverHotkey = computed(() => resolveConfiguredHotkey(config.value.hotkey, config.value.customHotkey));
@@ -1106,8 +1122,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
 };});
 const visiblePopupQuickFeatures = computed(() => visiblePopupQuickFeatureIds.value
   .map((featureId) => popupQuickFeatureViewModels.value[featureId]));
-const activeQuickFeatureCount = computed(() => countActiveQuickFeatures(visiblePopupQuickFeatures.value));
-const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译' }[activeDrawer.value]));
+const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译', siteRule: translateLegacy('当前网站规则') }[activeDrawer.value]));
 const selectionModes = [
   { value: 'bilingual', label: '双语显示' },
   { value: 'translation-only', label: '仅译文' },
@@ -1225,13 +1240,44 @@ const {
 });
 defineExpose({freePoolAccess, freePoolError});
 const pageButtons = computed(() => {
-  const current = pageContext.capture(), version = pageRenderRevision.value, targetPattern = currentSiteTargetPattern.value;
+  const current = pageContext.capture(), version = pageRenderRevision.value, exactDomain = currentSiteDomain.value, targetPattern = currentSiteTargetPattern.value;
   const owns = () => current() && version === pageRenderRevision.value;
   return {toggle: () => {if (owns()) return runPageWithFreePoolAccess('toggle')}, section: () => {if (owns()) return runPageWithFreePoolAccess('section')},
     highlight: () => {if (owns()) return togglePageInformationHighlight()},
+    exactAlways: (value: boolean) => {if (owns()) return setCurrentSiteAlwaysTranslated(value, exactDomain)},
+    exactDisabled: (value: boolean) => {if (owns()) return setCurrentSiteExtensionDisabled(value, exactDomain)},
     always: (value: boolean) => {if (owns()) return setCurrentSiteAlwaysTranslated(value, targetPattern)},
     never: (value: boolean) => {if (owns()) return setCurrentSiteNeverAutoTranslated(value, targetPattern)},
     disabled: (value: boolean) => {if (owns()) return setCurrentSiteExtensionDisabled(value, targetPattern)}};
+});
+const siteRuleDrawerModel = computed(() => {
+  const buttons = pageButtons.value;
+  const nextAlways = !scopeAlwaysTranslated.value;
+  const nextNever = !scopeNeverAutoTranslated.value;
+  const nextDisabled = !scopeExtensionDisabled.value;
+  return {
+    domain: currentSiteTargetPattern.value,
+    exactDomain: currentSiteDomain.value,
+    wildcardDomain: currentSiteWildcardDomain.value,
+    scope: selectedSiteScope.value,
+    supported: currentSiteSupported.value,
+    alwaysTranslated: scopeAlwaysTranslated.value,
+    neverAutoTranslated: scopeNeverAutoTranslated.value,
+    alwaysPaused: scopeAlwaysPaused.value,
+    extensionDisabled: scopeExtensionDisabled.value,
+    autoTranslate: config.value.autoTranslate,
+    translating: translating.value,
+    saving: pageState.savingRule,
+    effectiveHint: currentSiteEffectiveHint.value,
+    switchLabel: currentSiteSwitchLabel.value,
+    neverSwitchLabel: currentSiteNeverSwitchLabel.value,
+    extensionSwitchLabel: currentSiteExtensionSwitchLabel.value,
+    selectExact: () => {if (!pageState.savingRule) setSelectedSiteScope('exact')},
+    selectWildcard: () => {if (!pageState.savingRule) setSelectedSiteScope('wildcard')},
+    toggleAlways: () => buttons.always(nextAlways),
+    toggleNever: () => buttons.never(nextNever),
+    toggleDisabled: () => buttons.disabled(nextDisabled),
+  };
 });
 const donationRevision = ref(0);
 watch(donationVisible, () => {donationRevision.value += 1}, {flush: 'sync'});
@@ -1417,7 +1463,8 @@ watch([drawerVisible, drawerSurface, popupContext.active], ([visible, surface, a
     onHeightExpand: () => servicesPanel.value?.revealFocusedSearch?.(drawerContext.capture()),
   });
 }, {flush: 'sync'});
-watch(() => config.value.on, enabled => {if (!enabled && activeDrawer.value !== 'services') drawerVisible.value = false}, {flush: 'sync'});
+watch(() => config.value.on, enabled => {if (!enabled && activeDrawer.value !== 'services' && activeDrawer.value !== 'siteRule') drawerVisible.value = false}, {flush: 'sync'});
+watch(currentSiteSupported, supported => {if (!supported && activeDrawer.value === 'siteRule') drawerVisible.value = false}, {flush: 'sync'});
 watch(cacheContext.active, enabled => {
   if (!enabled) {
     const controller = cacheController;
@@ -1534,7 +1581,7 @@ const handlePopupKeydown = createPopupKeydownHandler({
   closeDrawer: () => drawerActions.value.close(),
   closeDiagnosticDetails: (event) => Boolean(diagnosticNoticeRef.value?.closeDetails?.(event)),
   closeTooltips: () => {
-    for (const tooltip of [brandTooltip, disabledStatusTooltip, languageSwapTooltip, informationHighlightTooltip, pageFontTooltip, displayModeTooltip]) {
+    for (const tooltip of [brandTooltip, disabledStatusTooltip, languageSwapTooltip, siteRuleTooltip, informationHighlightTooltip, pageFontTooltip, displayModeTooltip]) {
       tooltip.value?.onClose();
       tooltip.value?.hide();
     }
@@ -1715,7 +1762,14 @@ function showNotice(message: string, type: 'error' = 'error') {
 }
 
 // 配置订阅是内容功能的唯一状态来源；避免无 revision 的广播晚到后覆盖新快照。
-function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;}
+function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services' && name !== 'siteRule')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;}
+function openSiteRuleDrawer() {
+  if (!popupContext.active.value || !currentSiteSupported.value || pageState.savingRule) return;
+  siteRuleTooltip.value?.onClose();
+  siteRuleTooltip.value?.hide();
+  selectedSiteScope.value = 'exact';
+  openDrawer('siteRule');
+}
 async function openOptions(section?: SettingsSection, target?: string, service?: string, repairSource = false) {
   if (!popupContext.active.value) return;
   const current = popupContext.capture();

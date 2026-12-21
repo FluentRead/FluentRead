@@ -446,6 +446,18 @@ describe('Popup 站点规则与即时翻译',()=>{
     expect(f8.cfg.alwaysTranslateDomains).toEqual([])
     expect(f8.persistRule).toHaveBeenLastCalledWith({neverAutoTranslateDomains:[]})
 
+    // 8b. 通配 *.linux.do 开启且子域被精确排除时，setAlways(true, 'cdk.linux.do') 仅移出排除项，不重复写入精确 always
+    const f8b=setup()
+    f8b.cfg.autoTranslate=false
+    f8b.cfg.alwaysTranslateDomains=['*.linux.do']
+    f8b.cfg.neverAutoTranslateDomains=['cdk.linux.do']
+    f8b.getTab.mockResolvedValue({id:7,url:'https://cdk.linux.do/claim'})
+    await f8b.actions.hydrate()
+    await f8b.actions.setAlways(true,'cdk.linux.do')
+    expect(f8b.cfg.neverAutoTranslateDomains).toEqual([])
+    expect(f8b.cfg.alwaysTranslateDomains).toEqual(['*.linux.do'])
+    expect(f8b.persistRule).toHaveBeenLastCalledWith({neverAutoTranslateDomains:[]})
+
     // 9. setAlways(false) 在同时存在 *.linux.do 与精确 cdk.linux.do 时，移出精确 always 并写入 never；以及两路保存失败回退
     const f9=setup()
     f9.cfg.autoTranslate=false

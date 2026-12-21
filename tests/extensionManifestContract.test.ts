@@ -217,6 +217,46 @@ describe('frame UI CSS artifact contract', () => {
         expect(() => verifyFrameUiStyles(manifest, files, scripts, browser)).not.toThrow();
     });
 
+    it('零请求懒加载 CSS 模式校验分块自注册完整性并拒绝空键、重复键、空样式或残留静态资产', async () => {
+        const {verifyFrameUiStyles} = await verifier();
+        const makeLazyFixture = (version: 2 | 3 = 3): FrameFixture => {
+            const base = fixture(version);
+            base.files = base.files.filter(file => file !== cssFile('content') && file !== cssFile('neteaseMailFrame'));
+            base.manifest.web_accessible_resources = base.manifest.web_accessible_resources.filter(rule =>
+                typeof rule === 'string'
+                    ? rule !== cssFile('content') && rule !== cssFile('neteaseMailFrame')
+                    : !rule.resources?.includes(cssFile('content')) && !rule.resources?.includes(cssFile('neteaseMailFrame')),
+            );
+            const lazyLoader = '(()=>{/* WXT Shadow Root Reset */(globalThis.__FLUENTREAD_CONTENT_UI_CSS__??={}).x={reset:"/* WXT Shadow Root Reset */",loadCss:()=>Promise.resolve("")};})();';
+            base.scripts[jsFile('content')] = lazyLoader;
+            base.scripts[jsFile('neteaseMailFrame')] = lazyLoader;
+            base.scripts['content-scripts/chunks/FloatingBall.js'] = 'export const a=1;\n;(globalThis.__FLUENTREAD_LAZY_CSS__??=new Map()).set("FloatingBall-abc.css",".fr-ball{color:red}");\n';
+            return base;
+        };
+
+        const okChrome = makeLazyFixture(3);
+        expect(() => verifyFrameUiStyles(okChrome.manifest, okChrome.files, okChrome.scripts, 'Chrome')).not.toThrow();
+        const okFirefox = makeLazyFixture(2);
+        expect(() => verifyFrameUiStyles(okFirefox.manifest, okFirefox.files, okFirefox.scripts, 'Firefox')).not.toThrow();
+
+        const badCases: Array<(f: FrameFixture) => void> = [
+            f => { f.files.push(cssFile('content')); },
+            f => { f.manifest.web_accessible_resources.push({resources: [cssFile('content')], matches: ['<all_urls>'], use_dynamic_url: false}); },
+            f => { f.scripts[jsFile('content')] += ';q.runtime.getURL("/content-scripts/content.css");'; },
+            f => { f.scripts['content-scripts/chunks/FloatingBall.js'] = 'export const a=1;'; },
+            f => { f.scripts['content-scripts/chunks/FloatingBall.js'] = ';(globalThis.__FLUENTREAD_LAZY_CSS__??=new Map()).set("",".fr-ball{color:red}");'; },
+            f => { f.scripts['content-scripts/chunks/FloatingBall.js'] = ';(globalThis.__FLUENTREAD_LAZY_CSS__??=new Map()).set("FloatingBall-abc.css","   ");'; },
+            f => { f.scripts['content-scripts/chunks/Other.js'] = ';(globalThis.__FLUENTREAD_LAZY_CSS__??=new Map()).set("FloatingBall-abc.css",".other{color:blue}");'; },
+            f => { f.scripts['content-scripts/chunks/FloatingBall.js'] += ';const f="assets/cs-foo.css";'; },
+            f => { f.scripts['content-scripts/chunks/FloatingBall.js'] = ';(globalThis.__FLUENTREAD_LAZY_CSS__??=new Map()).set(bad,1);'; },
+        ];
+        for (const mutate of badCases) {
+            const bad = makeLazyFixture(3);
+            mutate(bad);
+            expect(() => verifyFrameUiStyles(bad.manifest, bad.files, bad.scripts, 'Edge')).toThrow();
+        }
+    });
+
     it('不依赖压缩变量、引号或声明顺序，MV3 资源 scope 按集合比较', async () => {
         const {verifyFrameUiStyles} = await verifier();
         const {manifest, files, scripts} = fixture();
@@ -1717,6 +1757,7 @@ describe('extension manifest capability contract', () => {
             'vendor-jszip',
             'vendor-pako',
             'vendor-noble',
+            'vendor-element-plus',
             'vue-runtime',
             'domain-parser',
             'zh-cn-catalog',

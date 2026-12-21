@@ -449,6 +449,39 @@ export function verifySharedContentScriptChunks(manifest, files, scripts, browse
     }
 }
 
+const LAZY_CSS_PREFIX = 'globalThis.__FLUENTREAD_LAZY_CSS__??=new Map()';
+const LAZY_CSS_BLOCK_PATTERN = /\(globalThis\.__FLUENTREAD_LAZY_CSS__\?\?=new Map\(\)\)((?:\.set\("(?:\\.|[^"\\])*","(?:\\.|[^"\\])*"\))+);/gu;
+const LAZY_CSS_ENTRY_PATTERN = /\.set\(("(?:\\.|[^"\\])*"),("(?:\\.|[^"\\])*")\)/gu;
+
+function verifyLazyContentScriptCss(scripts, browser) {
+    const chunkEntries = Object.entries(scripts).filter(([file]) => /^content-scripts\/chunks\/[^/]+\.js$/u.test(file));
+    const seenKeys = new Set();
+    let registrationCount = 0;
+    for (const [chunkFile, source] of chunkEntries) {
+        assert(typeof source === 'string', `${browser} 缺少共享内容脚本 chunk 源码：${chunkFile}`);
+        assert(!/assets\/cs-[^"'`\s]*\.css/u.test(source), `${browser} 共享内容脚本 chunk 残留中间 CSS 路径（${chunkFile}）`);
+        if (!source.includes(LAZY_CSS_PREFIX)) continue;
+        LAZY_CSS_BLOCK_PATTERN.lastIndex = 0;
+        let matchedBlock = false;
+        for (const blockMatch of source.matchAll(LAZY_CSS_BLOCK_PATTERN)) {
+            matchedBlock = true;
+            for (const entryMatch of blockMatch[1].matchAll(LAZY_CSS_ENTRY_PATTERN)) {
+                const key = JSON.parse(entryMatch[1]);
+                const value = JSON.parse(entryMatch[2]);
+                assert(typeof key === 'string' && key.length > 0 && key.endsWith('.css'),
+                    `${browser} 懒加载 Shadow UI CSS 键名非法（${chunkFile}）`);
+                assert(!seenKeys.has(key), `${browser} 懒加载 Shadow UI CSS 键名重复：${key}（${chunkFile}）`);
+                assert(typeof value === 'string' && value.trim().length > 0,
+                    `${browser} 懒加载 Shadow UI CSS 内容为空：${key}（${chunkFile}）`);
+                seenKeys.add(key);
+                registrationCount += 1;
+            }
+        }
+        assert(matchedBlock, `${browser} 懒加载 Shadow UI CSS 注册格式非法（${chunkFile}）`);
+    }
+    assert(registrationCount > 0, `${browser} 缺少任何懒加载 Shadow UI CSS 注册`);
+}
+
 /** 校验实际入口的 Shadow UI CSS 依赖；无 UI 的共用 frame 不应生成或公开多余样式。 */
 export function verifyFrameUiStyles(manifest, files, scripts, browser) {
     verifySharedFrameEntrypoint(manifest, files, browser);
@@ -463,6 +496,7 @@ export function verifyFrameUiStyles(manifest, files, scripts, browser) {
         {name: 'content', matches: ['<all_urls>'], allFrames: false, aboutBlank: false, runAt: 'document_start'},
         {name: 'neteaseMailFrame', matches: NETEASE_FRAME_MATCHES, allFrames: true, aboutBlank: true, runAt: 'document_end'},
     ];
+    let verifiedLazyCss = false;
     for (const {name, matches, allFrames, aboutBlank, runAt} of expected) {
         const js = `content-scripts/${name}.js`;
         const css = `content-scripts/${name}.css`;
@@ -474,15 +508,28 @@ export function verifyFrameUiStyles(manifest, files, scripts, browser) {
             && entry[0].match_origin_as_fallback !== true && entry[0].run_at === runAt,
         `${browser} ${name} UI 入口注入范围或时机变化`);
         assert(!entry[0].css?.length, `${browser} ${name} UI CSS 不应改为页面自动注入`);
-        assert(files.includes(js) && files.includes(css), `${browser} 缺少 ${name} UI 脚本或 CSS 文件`);
+        assert(files.includes(js), `${browser} 缺少 ${name} UI 脚本文件`);
         const source = scripts[js];
-        assert(typeof source === 'string' && source.includes('WXT Shadow Root Reset')
-            && source.includes('Failed to load styles @'), `${browser} ${name} 缺少 WXT UI CSS 加载器`);
+        assert(typeof source === 'string' && source.includes('WXT Shadow Root Reset'),
+            `${browser} ${name} 缺少 WXT UI CSS 加载器`);
         // 只依赖 WXT 的稳定 API 名和资源字面量，不依赖压缩后的函数或变量名。
         const urls = [...source.matchAll(/\.getURL\s*\(\s*(["'`])(\/?content-scripts\/[^"'`\s]+\.css)\1\s*\)/gu)]
             .map(match => match[2].replace(/^\//u, ''));
         const literals = [...source.matchAll(/(["'`])(\/?content-scripts\/[^"'`\s]+\.css)\1/gu)]
             .map(match => match[2].replace(/^\//u, ''));
+        if (source.includes('loadCss:()=>Promise.resolve("")')) {
+            assert(!files.includes(css), `${browser} ${name} 零请求懒加载 CSS 模式不应残留 ${css}`);
+            assert(urls.length === 0 && literals.length === 0,
+                `${browser} ${name} 零请求懒加载 CSS 模式不应保留静态 CSS URL`);
+            assert(cssRules(css).length === 0, `${browser} ${name} 不应为未产出的 ${css} 暴露可访问资源`);
+            if (!verifiedLazyCss) {
+                verifyLazyContentScriptCss(scripts, browser);
+                verifiedLazyCss = true;
+            }
+            continue;
+        }
+        assert(files.includes(css), `${browser} 缺少 ${name} UI 脚本或 CSS 文件`);
+        assert(source.includes('Failed to load styles @'), `${browser} ${name} 缺少 WXT UI CSS 加载器`);
         assert(urls.length > 0 && urls.every(url => url === css)
             && literals.length > 0 && literals.every(url => url === css), `${browser} ${name} WXT CSS URL 错误或缺失`);
         const rules = cssRules(css);

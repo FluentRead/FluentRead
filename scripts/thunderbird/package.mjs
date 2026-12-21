@@ -16,7 +16,6 @@ const PRUNED_BROWSER_FILES = ['sidepanel.html', 'offscreen.html'];
 const REQUIRED_RUNTIME_ASSETS = [
     'content-scripts/content.js',
     'content-scripts/chunks/content.esm.js',
-    'content-scripts/content.css',
     'icon/16.png',
     'icon/32.png',
     'popup.html',
@@ -217,6 +216,7 @@ export async function verifyThunderbirdOutput(options = {}) {
     for (const asset of REQUIRED_RUNTIME_ASSETS) {
         await assertNonEmptyFile(thunderbirdDir, asset);
     }
+    await assertContentUiStyles(thunderbirdDir);
 
     const dirFiles = await listFiles(thunderbirdDir);
     const dirFileSet = new Set(dirFiles);
@@ -264,6 +264,20 @@ export async function verifyThunderbirdOutput(options = {}) {
     };
 }
 
+async function assertContentUiStyles(directory) {
+    const loaderSource = await readFile(path.join(directory, 'content-scripts/content.js'), 'utf8');
+    if (loaderSource.includes('loadCss:()=>Promise.resolve("")')) {
+        const chunkDir = path.join(directory, 'content-scripts/chunks');
+        const chunkFiles = (await readdir(chunkDir)).filter(name => name.endsWith('.js'));
+        for (const name of chunkFiles) {
+            const source = await readFile(path.join(chunkDir, name), 'utf8');
+            if (source.includes('globalThis.__FLUENTREAD_LAZY_CSS__??=new Map()')) return;
+        }
+        throw new Error('Thunderbird 缺少懒加载 Shadow UI CSS 注册分块');
+    }
+    await assertNonEmptyFile(directory, 'content-scripts/content.css');
+}
+
 export async function packageThunderbirdExtension(options = {}) {
     const outputDir = options.outputDir ? path.resolve(options.outputDir) : path.join(root, '.output');
     const firefoxDir = options.firefoxDir ? path.resolve(options.firefoxDir) : path.join(outputDir, 'firefox-mv2');
@@ -275,6 +289,7 @@ export async function packageThunderbirdExtension(options = {}) {
     for (const asset of REQUIRED_RUNTIME_ASSETS) {
         await assertNonEmptyFile(firefoxDir, asset);
     }
+    await assertContentUiStyles(firefoxDir);
 
     await rm(thunderbirdDir, {recursive: true, force: true});
     await mkdir(path.dirname(thunderbirdDir), {recursive: true});

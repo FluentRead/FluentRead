@@ -18,6 +18,7 @@ import {
     hasContentEditableMarker,
     isForeignTranslationBoundary,
     isHardPruneTag,
+    isAccessibleSplitHeadingLine,
     isHiddenTranslationElement,
     isIconFontElement,
     isTextInNestedTranslationTooltip,
@@ -467,6 +468,10 @@ export function createTranslationSourceSnapshot(
                 shouldOmitFromTranslation?.(element) || (!formula && isHardPruneTag(element))) {
                 clonedElement.remove();
                 continue;
+            }
+            // 浏览器用布局分行，HTML 里的 span 之间可能没有空格；只给脱离页面的请求骨架补词界。
+            if (isAccessibleSplitHeadingLine(element) && clonedElement.previousElementSibling) {
+                clonedElement.before(clonedElement.ownerDocument.createTextNode(' '));
             }
             if (formula) continue;
             if (element.localName === 'a') {

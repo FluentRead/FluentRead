@@ -348,10 +348,39 @@ function isIconFontFamily(fontFamily: string): boolean {
     return lastCheckedIsIconFont;
 }
 
+/** 识别读屏全文副本配合可见分行的原生标题，保留真正隐藏的辅助文字。 */
+export function hasAccessibleSplitHeading(element: Element | null): boolean {
+    if (!element || !/^h[1-6]$/u.test(getElementTagName(element)) ||
+        element.childElementCount < 3 || element.childElementCount > 12) return false;
+    const copy = element.firstElementChild;
+    // 双语译文可能设置为在原文前展示，识别时略过插件自己的直接子元素。
+    const first = copy && isExtensionElementSelf(copy) ? copy.nextElementSibling : copy;
+    if (!first?.matches('span.visually-hidden, span.sr-only') ||
+        first.childElementCount !== 0 || !first.textContent?.trim()) return false;
+    let lines = 0;
+    for (const node of element.childNodes) {
+        if (node.nodeType === 3 && node.textContent?.trim()) return false;
+        if (node.nodeType !== 1) continue;
+        const child = node as Element;
+        if (child === first || isExtensionElementSelf(child)) continue;
+        if (!child.matches('span[aria-hidden="true"]')) return false;
+        // 仅译文会把原 Text 移入自有槽，复验标题时仍按该行的原有结构识别。
+        const slot = child.firstElementChild;
+        if (slot && (child.childElementCount !== 1 ||
+            !slot.matches('span.fluent-read-single-slot[data-fr-translation-owned="true"]'))) return false;
+        lines++;
+    }
+    return lines >= 2;
+}
+
+export function isAccessibleSplitHeadingLine(element: Element): boolean {
+    return element.matches('span[aria-hidden="true"]') && hasAccessibleSplitHeading(element.parentElement);
+}
+
 function computePresentationProtection(element: Element): 'hidden' | 'icon-font' | undefined {
     const htmlElement = element as HTMLElement;
     if (htmlElement.hidden || htmlElement.inert || element.hasAttribute('inert')) return 'hidden';
-    if (element.getAttribute('aria-hidden') === 'true') return 'hidden';
+    if (element.getAttribute('aria-hidden') === 'true' && !isAccessibleSplitHeadingLine(element)) return 'hidden';
     if (element.classList.contains('sr-only') || element.classList.contains('visually-hidden')) return 'hidden';
 
     const style = getCachedComputedStyle(element);

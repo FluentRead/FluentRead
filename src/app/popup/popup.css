@@ -943,7 +943,8 @@ footer > button { justify-self: end; }
 }
 .popup-site-rule-tooltip-action:hover:not(:disabled) { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 16%, var(--surface)); }
 .popup-site-rule-tooltip-action:disabled { opacity: .55; cursor: default; }
-:root.dark :is(.popup-brand-tooltip, .translation-tool-tooltip, .popup-site-rule-tooltip).el-popper {
+:root.dark :is(.popup-brand-tooltip, .translation-tool-tooltip).el-popper,
+:root.dark .popup-site-rule-tooltip.el-popper {
   border-color: var(--fr-color-line-strong);
   background: var(--fr-surface-elevated);
   box-shadow: var(--fr-shadow-md);

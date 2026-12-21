@@ -210,14 +210,32 @@ export function buildTranslationCacheKey(identity: TranslationCacheIdentity): st
   return memoizeCacheKey(payload);
 }
 
-// 每次写缓存都要量两个字符串。可用性仍按调用时检查（无痕/精简环境可能没有
-// TextEncoder），但实例本身可复用，不必为此反复构造。
-let byteSizeEncoder: TextEncoder | undefined;
-
+/** 无分配计算精确 UTF-8 字节数（与 TextEncoder.encode 对 ASCII/多字节/代理对/孤立代理替换 U+FFFD 及非字符串强转的结果一致）。 */
 function getByteSize(value: string): number {
-  if (typeof TextEncoder === 'undefined') return value.length * 2;
-  byteSizeEncoder ??= new TextEncoder();
-  return byteSizeEncoder.encode(value).byteLength;
+  const text = typeof value === 'string' ? value : String(value);
+  let bytes = 0;
+  const length = text.length;
+  for (let index = 0; index < length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (index + 1 < length) {
+        const next = text.charCodeAt(index + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          index += 1;
+          continue;
+        }
+      }
+      bytes += 3;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 interface TranslationCacheTotals {

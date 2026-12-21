@@ -17,6 +17,7 @@ import {
     translationCacheDb,
 } from '@/src/services/translation/cache';
 import {createTranslationBroker} from '@/src/services/translation/broker';
+import {TRANSLATION_SEGMENT_OBSERVER, TRANSLATION_STREAM_OBSERVER} from '@/src/services/translation/types';
 import {createTranslationProviderConfigSnapshot, attachTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {servicesType} from '@/src/core/config/catalog';
 import {createConfigAuthority} from '@/src/services/config/authority';
@@ -1129,5 +1130,375 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
         releaseTx2();
         await Promise.all([firstInFlight, flushInFlight, timerWhileInFlight, capWhileInFlight, flushAfter]);
         txSpy2.mockRestore();
+    });
+
+    it('Batch 2 covers snapshot fingerprint IDs, stable prefix overflow, slot glossary seeding, deferred failure handling, neighbor window partial reuse, and getMany revision race', async () => {
+        // 1. runtime.ts: computeTranslationSnapshotFingerprint uses WeakMap object IDs (0 JSON.stringify)
+        vi.resetModules();
+        const mockRuntimeConfig = normalizeConfig({service: 'openai', to: 'zh-Hans', count: 0});
+        vi.doMock('@/src/providers/translation/registry', () => ({translationProviderRegistry: {}}));
+        vi.doMock('@/src/services/config/store', () => ({
+            config: mockRuntimeConfig,
+            configReady: Promise.resolve(),
+            subscribeConfig: () => () => undefined,
+        }));
+        const rt = await import('@/src/app/translation/runtime');
+        const fp1 = rt.computeTranslationSnapshotFingerprint(mockRuntimeConfig);
+        const fp2 = rt.computeTranslationSnapshotFingerprint(mockRuntimeConfig);
+        expect(fp1).toBe(fp2);
+        const nextModelMap = {...mockRuntimeConfig.model, openai: 'gpt-4o'};
+        mockRuntimeConfig.model = nextModelMap;
+        expect(rt.computeTranslationSnapshotFingerprint(mockRuntimeConfig)).not.toBe(fp1);
+        vi.doUnmock('@/src/providers/translation/registry');
+        vi.doUnmock('@/src/services/config/store');
+        vi.resetModules();
+
+        // 2. broker.ts: stable basePageContext prefix across varying discourseContext lengths + overflow variants
+        const baseCtx = 'A'.repeat(4_000);
+        const seenContexts: string[] = [];
+        const {broker: ctxBroker, provider: ctxProvider} = createBrokerHarness({enableAIContext: true});
+        ctxProvider.mockImplementation(async (req: {origin: string | string[]; pageContext?: string; summaryPrompt?: string}) => {
+            if (req.summaryPrompt) return '';
+            seenContexts.push(req.pageContext ?? '');
+            return `译:${req.origin}`;
+        });
+        await ctxBroker.translateWithCache({origin: 'Line 1', pageContext: baseCtx, discourseContext: 'd'.repeat(100), glossaryContext: 'document', useCache: false});
+        await ctxBroker.translateWithCache({origin: 'Line 2', pageContext: baseCtx, discourseContext: 'd'.repeat(2_000), glossaryContext: 'document', useCache: false});
+        expect(seenContexts[0]!.startsWith('A'.repeat(1_600) + '\n')).toBe(true);
+        expect(seenContexts[1]!.startsWith('A'.repeat(1_600) + '\n')).toBe(true);
+        await ctxBroker.translateWithCache({origin: 'Line 3', pageContext: baseCtx, subtitleContext: 's'.repeat(1_000), glossaryContext: 'document', useCache: false});
+        expect(seenContexts[2]!.length).toBeLessThanOrEqual(4_000);
+        expect(seenContexts[2]).toContain('</subtitle_context>');
+        await ctxBroker.translateWithCache({origin: 'Line 4', pageContext: baseCtx, discourseContext: 'd'.repeat(3_000), subtitleContext: 's'.repeat(1_000), mangaContext: true, glossaryContext: 'document', useCache: false});
+        expect(seenContexts[3]!.length).toBeLessThanOrEqual(4_000);
+
+        // 3. broker.ts: per-item glossary seeding handles slot-protocol array element + zero-match element
+        const {serializeTranslationSlots} = await import('@/src/core/translation/slotProtocol');
+        const slotItem = serializeTranslationSlots(['Agent alpha', 'Plain beta']).payload;
+        const glCfg = normalizeConfig({
+            service: 'microsoft',
+            from: 'en',
+            to: 'zh-Hans',
+            useCache: true,
+            glossaryEnabled: true,
+            glossaryLibraries: [{
+                id: 'g-batch',
+                name: 'Batch',
+                enabled: true,
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                domains: [],
+                entries: [{id: 'e1', source: 'Agent', target: '智能体', caseSensitive: false}],
+            }],
+        });
+        const glStore = new Map<string, string>();
+        const glBroker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => createTranslationProviderConfigSnapshot(glCfg),
+            providers: {
+                microsoft: vi.fn(async (req: {origin: string | string[]}) => (
+                    Array.isArray(req.origin) ? req.origin.map((t) => `译:${t}`) : `译:${req.origin}`
+                )),
+            },
+            cache: {
+                get: async (k) => glStore.get(k) ?? null,
+                set: async (k, v) => { glStore.set(k, v); return true; },
+                getMany: async (keys) => keys.map((k) => glStore.get(k) ?? null),
+                setMany: async (entries) => { for (const e of entries) glStore.set(e.key, e.value); return entries.length; },
+                clear: async () => { glStore.clear(); },
+                cleanup: async () => undefined,
+            },
+            serviceTypes: servicesType,
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://api.openai.com/v1', baseURL: 'https://api.openai.com/v1'}), aiSdkTransportProfile: 'test'},
+            promptBuilder: {buildPageSummaryPrompt: (p) => p, buildPageSummarySystemPrompt: () => 's'},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+            resolveConfiguredModel: () => '',
+            buildTranslationCacheKey,
+        });
+        await expect(glBroker.translateWithCache({origin: [slotItem, 'No match here']})).resolves.toHaveLength(2);
+
+        // 4. cacheStore.ts: deferred sync throw + async rejection + batch deferred async rejection warn without crashing caller
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const failDefBroker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => createTranslationProviderConfigSnapshot(normalizeConfig({
+                service: 'openai', from: 'en', to: 'zh-Hans', useCache: true, token: {openai: 'sk-test'}, model: {openai: 'gpt-4o-mini'},
+            })),
+            providers: {
+                openai: vi.fn(async (req: {origin: string | string[]}) => {
+                    const raw = String(req.origin);
+                    if (raw.trim().startsWith('[')) {
+                        const items = JSON.parse(raw) as [number, string][];
+                        return JSON.stringify(items.map(([i, t]) => [i, `译:${t}`]));
+                    }
+                    return `译:${raw}`;
+                }) as never,
+            },
+            cache: {
+                get: async () => null,
+                set: async () => true,
+                getMany: async (keys) => keys.map(() => null),
+                setMany: async () => 0,
+                clear: async () => undefined,
+                cleanup: async () => undefined,
+                // @ts-expect-error deferred write hooks supported by real translationCache
+                setDeferred: () => { throw new Error('sync-deferred-boom'); },
+                setManyDeferred: async () => { throw new Error('async-batch-deferred-boom'); },
+            },
+            serviceTypes: servicesType,
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://api.openai.com/v1', baseURL: 'https://api.openai.com/v1'}), aiSdkTransportProfile: 'test'},
+            promptBuilder: {buildPageSummaryPrompt: (p) => p, buildPageSummarySystemPrompt: () => 's'},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+            resolveConfiguredModel: (m) => m || 'gpt-4o-mini',
+            buildTranslationCacheKey,
+        });
+        await expect(failDefBroker.translateWithCache({origin: 'Single sync throw'})).resolves.toBe('译:Single sync throw');
+        await expect(failDefBroker.translateWithCache({origin: ['Batch one paragraph long enough for standalone.', 'Batch two paragraph long enough for standalone.'], aiMultiSegment: true}))
+            .resolves.toEqual(['译:Batch one paragraph long enough for standalone.', '译:Batch two paragraph long enough for standalone.']);
+        await new Promise((r) => setTimeout(r, 10));
+        expect(warnSpy).toHaveBeenCalled();
+        warnSpy.mockRestore();
+
+        // 5. cachedExecution.ts: neighbor window partial hit reuses cached paragraphs + handles non-adjacent leaked slot + segmentObserver
+        const nwStore = new Map<string, string>();
+        const nwProvider = vi.fn(async (req: {origin: string | string[]; pageContext?: string; summaryPrompt?: string; [key: symbol]: unknown}) => {
+            if (req.summaryPrompt) return 'Tech summary about systems.';
+            const raw = String(req.origin);
+            if (raw.trim().startsWith('[')) {
+                const items = JSON.parse(raw) as unknown[];
+                const texts = items.map((entry) => (Array.isArray(entry) ? String(entry[1]) : String(entry)));
+                const onDelta = req[TRANSLATION_STREAM_OBSERVER] as ((d: string) => void) | undefined;
+                if (onDelta) {
+                    const out = texts.map((t, i) => `{"i":${i},"t":${JSON.stringify(req.pageContext ? `译:${t}` : `无上下文:${t}`)}}`).join('\n');
+                    onDelta(out + '\n');
+                    return out;
+                }
+                return JSON.stringify(texts.map((t, i) => [i, req.pageContext ? `译:${t}` : `无上下文:${t}`]));
+            }
+            return req.pageContext ? `译:${raw}` : `无上下文:${raw}`;
+        });
+        const nwBroker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => createTranslationProviderConfigSnapshot(normalizeConfig({
+                service: 'openai', from: 'en', to: 'zh-Hans', useCache: true, enableAIContext: true, token: {openai: 'sk-test'}, model: {openai: 'gpt-4o-mini'},
+            })),
+            providers: {openai: nwProvider as never},
+            cache: {
+                get: async (k) => nwStore.get(k) ?? null,
+                set: async (k, v) => { nwStore.set(k, v); return true; },
+                getMany: async (keys) => keys.map((k) => nwStore.get(k) ?? null),
+                setMany: async (entries) => { for (const e of entries) nwStore.set(e.key, e.value); return entries.length; },
+                clear: async () => { nwStore.clear(); },
+                cleanup: async () => undefined,
+            },
+            serviceTypes: servicesType,
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://api.openai.com/v1', baseURL: 'https://api.openai.com/v1'}), aiSdkTransportProfile: 'test'},
+            promptBuilder: {buildPageSummaryPrompt: (p) => `Summary: ${p}`, buildPageSummarySystemPrompt: () => 'Summarize'},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+            resolveConfiguredModel: (m) => m || 'gpt-4o-mini',
+            buildTranslationCacheKey,
+        });
+        const longP0 = 'Paragraph zero long enough to stay completely standalone in cache.';
+        const longP1 = 'Paragraph one long enough to stay completely standalone in cache.';
+        const longP2 = 'Paragraph two long enough to stay completely standalone in cache.';
+        const longP3 = 'Paragraph three long enough to stay completely standalone in cache.';
+        const longP4 = 'Paragraph four long enough to stay completely standalone in cache.';
+        const longP5 = 'Paragraph five long enough to stay completely standalone in cache.';
+        const pageCtx = 'Tech summary about systems. '.repeat(20);
+        // Prime cache for P0..P4
+        await nwBroker.translateWithCache({origin: [longP0, longP1, longP2, longP3, longP4], pageContext: pageCtx, aiMultiSegment: true});
+        // Poison P4's cached value with a definite webpage_context leak
+        for (const [k, v] of nwStore) {
+            if (v.includes(longP4)) nwStore.set(k, '<webpage_context>leaked</webpage_context>');
+        }
+        nwProvider.mockClear();
+        const observed: Array<[number, string]> = [];
+        // Replace index 1 with short word 'bank' (neighbor-dependent) while P0, P2, P3 are cached hits and P4 is non-adjacent leaked!
+        const res = await nwBroker.translateWithCache({
+            origin: [longP0, 'bank', longP2, longP3, longP4],
+            pageContext: pageCtx,
+            aiMultiSegment: true,
+            [TRANSLATION_SEGMENT_OBSERVER]: (index: number, text: string) => observed.push([index, text]),
+        } as never);
+        expect(res[0]).toBe(`译:${longP0}`);
+        expect(res[1]).toBe('译:bank');
+        expect(res[2]).toBe(`译:${longP2}`);
+        expect(res[3]).toBe(`译:${longP3}`);
+        expect(res[4]).toBe(`无上下文:${longP4}`);
+        // Only window [0, 1, 2] + leaked [4] were sent; P3 was NOT re-translated!
+        expect(nwProvider).toHaveBeenCalledTimes(2);
+        expect(nwProvider.mock.calls[0]![0].origin).not.toContain(longP3);
+        expect(observed.some(([idx]) => idx === 1)).toBe(true);
+
+        // Normal full-hit + partial-miss non-window with segmentObserver (non-stream fallback)
+        const hitObs: Array<[number, string]> = [];
+        await nwBroker.translateWithCache({
+            origin: [longP0, longP2],
+            pageContext: pageCtx,
+            aiMultiSegment: true,
+            [TRANSLATION_SEGMENT_OBSERVER]: (index: number, text: string) => hitObs.push([index, text]),
+        } as never);
+        expect(hitObs).toEqual([[0, `译:${longP0}`], [1, `译:${longP2}`]]);
+
+        const partialObs: Array<[number, string]> = [];
+        nwProvider.mockImplementationOnce(async (req: {origin: string | string[]}) => {
+            const raw = String(req.origin);
+            return raw.trim().startsWith('[')
+                ? JSON.stringify((JSON.parse(raw) as [number, string][]).map(([i, t]) => [i, `译:${t}`]))
+                : `译:${raw}`;
+        });
+        await nwBroker.translateWithCache({
+            origin: [longP0, longP5],
+            pageContext: pageCtx,
+            aiMultiSegment: true,
+            [TRANSLATION_SEGMENT_OBSERVER]: (index: number, text: string) => partialObs.push([index, text]),
+        } as never);
+        expect(partialObs).toEqual([[0, `译:${longP0}`], [1, `译:${longP5}`]]);
+
+        // Window non-stream fallback with segmentObserver (covers !emittedWindowSubsets & !neighborDependentIndexes continue)
+        const longP6 = 'Paragraph six long enough to stay completely standalone in cache.';
+        const fallbackObs: Array<[number, string]> = [];
+        nwProvider.mockImplementationOnce(async (req: {origin: string | string[]}) => {
+            const items = JSON.parse(String(req.origin)) as unknown[];
+            return items
+                .map((entry, i) => `{"i":${i},"t":${JSON.stringify(`译:${Array.isArray(entry) ? entry[1] : entry}`)}}`)
+                .join('\n');
+        });
+        await nwBroker.translateWithCache({
+            origin: [longP0, 'tiny', longP2, longP3, longP6],
+            pageContext: pageCtx,
+            aiMultiSegment: true,
+            [TRANSLATION_SEGMENT_OBSERVER]: (index: number, text: string) => fallbackObs.push([index, text]),
+        } as never);
+        expect(fallbackObs.some(([idx, text]) => idx === 1 && text === '译:tiny')).toBe(true);
+
+        // Cover non-cacheable / duplicate branches in needsNeighborWindow & remainingLeakedEntries (cachedExecution.ts 497 & 522)
+        const dupLeakedP8 = 'Paragraph eight long enough to remain standalone and test duplicate leaked recovery.';
+        nwProvider.mockImplementationOnce(async () => '第八段安全中文译文');
+        await nwBroker.translateWithCache({origin: [longP0, dupLeakedP8], pageContext: pageCtx, aiMultiSegment: true});
+        for (const [k, v] of nwStore) {
+            if (v === '第八段安全中文译文') nwStore.set(k, '<webpage_context>leaked</webpage_context>');
+        }
+        nwProvider.mockImplementationOnce(async (req: {origin: string | string[]}) => {
+            const items = JSON.parse(String(req.origin)) as unknown[];
+            return items.map((_entry, i) => `{"i":${i},"t":"窗口中文译文${i}"}`).join('\n');
+        }).mockImplementationOnce(async (req: {origin: string | string[]}) => {
+            const raw = String(req.origin);
+            return raw.trim().startsWith('[')
+                ? JSON.stringify((JSON.parse(raw) as unknown[]).map((_entry, i) => [i, `安全中文译文${i}`]))
+                : '安全中文译文';
+        });
+        await nwBroker.translateWithCache({origin: [longP0, 'tiny', longP2, dupLeakedP8, dupLeakedP8], pageContext: pageCtx, aiMultiSegment: true});
+
+        // cacheStore.ts: pre-aborted waiter joining an in-flight ref-counted entry rejects immediately without aborting leader
+        const {createBrokerCacheStore} = await import('@/src/services/translation/broker/cacheStore');
+        const {createTranslationIdentityPolicy} = await import('@/src/services/translation/requestIdentity');
+        const directIdentity = createTranslationIdentityPolicy({
+            resolveConfiguredModel: () => '',
+            serviceTypes: servicesType,
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://api.openai.com/v1', baseURL: 'https://api.openai.com/v1'}), aiSdkTransportProfile: 'test'},
+            buildTranslationCacheKey,
+        });
+        const directCacheStore = createBrokerCacheStore({
+            deps: {
+                ready: Promise.resolve(),
+                getConfig: () => createTranslationProviderConfigSnapshot(glCfg),
+                providers: {},
+                cache: {get: async () => null, set: async () => true, clear: async () => undefined, cleanup: async () => undefined},
+                serviceTypes: servicesType,
+                endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://api.openai.com/v1', baseURL: 'https://api.openai.com/v1'}), aiSdkTransportProfile: 'test'},
+                promptBuilder: {buildPageSummaryPrompt: (p) => p, buildPageSummarySystemPrompt: () => 's'},
+                getMissingCredentialMessage: () => null,
+                getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+                resolveConfiguredModel: () => '',
+                buildTranslationCacheKey,
+            },
+            now: () => Date.now(),
+            warn: () => undefined,
+            identity: directIdentity,
+        });
+        const preAbortedCtrl = new AbortController();
+        preAbortedCtrl.abort();
+        await expect(directCacheStore.joinRefCountedPending(
+            directCacheStore.pendingTranslations,
+            'pre-abort-direct',
+            Date.now() + 5_000,
+            preAbortedCtrl.signal,
+            undefined,
+            async () => 'never',
+        )).rejects.toMatchObject({name: 'AbortError'});
+
+        // broker.ts: rejected ready promise settles silently without unhandled rejection
+        const rejectedReady = Promise.reject(new Error('ready-boom'));
+        createTranslationBroker({
+            ready: rejectedReady,
+            getConfig: () => createTranslationProviderConfigSnapshot(glCfg),
+            providers: {},
+            cache: {get: async () => null, set: async () => true, clear: async () => undefined, cleanup: async () => undefined},
+            serviceTypes: servicesType,
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://api.openai.com/v1', baseURL: 'https://api.openai.com/v1'}), aiSdkTransportProfile: 'test'},
+            promptBuilder: {buildPageSummaryPrompt: (p) => p, buildPageSummarySystemPrompt: () => 's'},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+            resolveConfiguredModel: () => '',
+            buildTranslationCacheKey,
+        });
+        await rejectedReady.catch(() => undefined);
+
+        // 6. cache.ts: getMany skips promoting a key whose keyRevision changed while bulkGet was in-flight
+        await translationCache.clear();
+        const raceKey = 'rev-race-key';
+        await translationCacheDb.entries.put({
+            key: raceKey, translation: 'db-old', createdAt: 1_000, lastAccessedAt: 1_000, expiresAt: 999_999_999_999, byteSize: raceKey.length + 6,
+        });
+        const realBulkGet = translationCacheDb.entries.bulkGet.bind(translationCacheDb.entries);
+        vi.spyOn(translationCacheDb.entries, 'bulkGet').mockImplementationOnce((async (keys: string[]) => {
+            const rows = await realBulkGet(keys);
+            await translationCache.setDeferred(raceKey, 'new-val', 2_000);
+            return rows;
+        }) as never);
+        expect(await translationCache.getMany([raceKey], 2_000)).toEqual([null]);
+        await translationCache.clear();
+
+        // 7. protocol.ts: reject invalid markupMode/priority and cover getSingleSlotProtocol non-array & nonce mismatch branches
+        const {validatePublicTranslationRequest, getSingleSlotProtocol} = await import('@/src/services/translation/broker/protocol');
+        expect(() => validatePublicTranslationRequest({origin: 'x', markupMode: 'bad' as never})).toThrow(TypeError);
+        expect(() => validatePublicTranslationRequest({origin: 'x', priority: 'urgent' as never})).toThrow(TypeError);
+        expect(getSingleSlotProtocol({origin: 'plain', validateTranslationSlots: true})).toBeNull();
+        expect(getSingleSlotProtocol({origin: serializeTranslationSlots(['a'], 'custom').payload, validateTranslationSlots: true})).toBeNull();
+
+        // 8. runtime.ts: cover recordPrivacyActivity on extension and non-extension protocols
+        const recordPrivacy = vi.fn(async () => undefined);
+        vi.resetModules();
+        vi.stubGlobal('location', {protocol: 'chrome-extension:'});
+        const privRtCfg = normalizeConfig({
+            service: 'openai', from: 'en', to: 'zh-Hans', useCache: false,
+            token: {openai: 'sk-test'}, model: {openai: 'gpt-4o-mini'},
+            privacyProtection: {enabled: true, mode: 'mask', categories: ['email']},
+        });
+        vi.doMock('@/src/providers/translation/registry', () => ({
+            translationProviderRegistry: {openai: vi.fn(async (req: {origin: string}) => `译:${req.origin}`)},
+        }));
+        vi.doMock('@/src/services/config/store', () => ({
+            config: privRtCfg,
+            configReady: Promise.resolve(),
+            subscribeConfig: () => () => undefined,
+        }));
+        vi.doMock('@/src/platform/storage/privacyActivityRepository', () => ({
+            getPrivacyActivityRepository: () => ({captureGeneration: () => 3, record: recordPrivacy}),
+        }));
+        const privRt = await import('@/src/app/translation/runtime');
+        await expect(privRt.translateWithCache({origin: 'Contact alice@example.com'})).resolves.toBe('译:Contact alice@example.com');
+        expect(recordPrivacy).toHaveBeenCalled();
+        vi.stubGlobal('location', {protocol: 'https:'});
+        await expect(privRt.translateWithCache({origin: 'Contact bob@example.com'})).resolves.toBe('译:Contact bob@example.com');
+        vi.unstubAllGlobals();
+        vi.doUnmock('@/src/providers/translation/registry');
+        vi.doUnmock('@/src/services/config/store');
+        vi.doUnmock('@/src/platform/storage/privacyActivityRepository');
+        vi.resetModules();
     });
 });

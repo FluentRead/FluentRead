@@ -396,4 +396,30 @@ describe('translation broker privacy enforcement', () => {
       .rejects.toMatchObject({code: 'PRIVACY_IMAGE_BLOCKED'});
     expect(warn).toHaveBeenCalled();
   });
+
+  it('restoreSlot validates single and batch slots without allocating full arrays or leaking cross-slot tokens', () => {
+    const offConfig = new Config();
+    const offPacket = preparePrivacyRequest({origin: ['A', 'B']}, createTranslationProviderConfigSnapshot(offConfig));
+    expect(offPacket.restoreSlot(1, 'TB')).toBe('TB');
+    offPacket.dispose();
+
+    const snapshot = createTranslationProviderConfigSnapshot(current());
+    const single = preparePrivacyRequest({origin: 'Mail demo@example.test'}, snapshot);
+    const singleToken = (single.message.origin as string).match(/__FRP_[A-Z0-9_]+__/u)![0]!;
+    expect(single.restoreSlot(0, `邮件 ${singleToken}`)).toBe('邮件 demo@example.test');
+    expect(() => single.restoreSlot(1, `邮件 ${singleToken}`)).toThrowError(expect.objectContaining({code: 'PRIVACY_RESTORE_FAILED'}));
+    single.dispose();
+
+    const batch = preparePrivacyRequest({origin: ['Alpha a@example.test', 'Beta b@example.test']}, snapshot);
+    const [masked0, masked1] = batch.message.origin as string[];
+    const tok0 = masked0!.match(/__FRP_[A-Z0-9_]+__/u)![0]!;
+    const tok1 = masked1!.match(/__FRP_[A-Z0-9_]+__/u)![0]!;
+    expect(batch.restoreSlot(0, `甲 ${tok0}`)).toBe('甲 a@example.test');
+    expect(batch.restoreSlot(1, `乙 ${tok1}`)).toBe('乙 b@example.test');
+    expect(() => batch.restoreSlot(0, `甲 ${tok1}`)).toThrowError(expect.objectContaining({code: 'PRIVACY_RESTORE_FAILED'}));
+    expect(() => batch.restoreSlot(-1, `甲 ${tok0}`)).toThrowError(expect.objectContaining({code: 'PRIVACY_RESTORE_FAILED'}));
+    expect(() => batch.restoreSlot(2, `甲 ${tok0}`)).toThrowError(expect.objectContaining({code: 'PRIVACY_RESTORE_FAILED'}));
+    expect(() => batch.restoreSlot(0.5, `甲 ${tok0}`)).toThrowError(expect.objectContaining({code: 'PRIVACY_RESTORE_FAILED'}));
+    batch.dispose();
+  });
 });

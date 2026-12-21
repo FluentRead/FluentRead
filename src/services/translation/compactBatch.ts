@@ -78,10 +78,12 @@ export function createIncrementalJsonlSegmentParser(
 ): IncrementalJsonlSegmentParser {
     const results = new Array<string | undefined>(count);
     let seenCount = 0;
-    let fullText = '';
-    let buffer = '';
+    const fullChunks: string[] = [];
+    const pendingParts: string[] = [];
+    let pendingLen = 0;
     let inThinkBlock = false;
     let checkedLeadingThink = false;
+    let thinkTail = '';
 
     const consumeLine = (rawLine: string) => {
         const segment = parseJsonlSegmentLine(rawLine, count);
@@ -91,51 +93,82 @@ export function createIncrementalJsonlSegmentParser(
         onSegment?.(segment.index, segment.text);
     };
 
-    const drainLines = () => {
+    const emitLinesFrom = (chunk: string) => {
+        let start = 0;
+        let newlineIdx = chunk.indexOf('\n');
+        while (newlineIdx !== -1) {
+            const slice = chunk.slice(start, newlineIdx);
+            if (pendingParts.length > 0) {
+                if (slice) pendingParts.push(slice);
+                consumeLine(pendingParts.join(''));
+                pendingParts.length = 0;
+                pendingLen = 0;
+            } else {
+                consumeLine(slice);
+            }
+            start = newlineIdx + 1;
+            newlineIdx = chunk.indexOf('\n', start);
+        }
+        if (start < chunk.length) {
+            const tail = chunk.slice(start);
+            pendingParts.push(tail);
+            pendingLen += tail.length;
+        }
+    };
+
+    const processChunk = (delta: string) => {
+        let text = delta;
         if (!checkedLeadingThink) {
-            const trimmedStart = buffer.trimStart();
+            pendingParts.push(text);
+            pendingLen += text.length;
+            const combined = pendingParts.length === 1 ? pendingParts[0]! : pendingParts.join('');
+            const trimmedStart = combined.trimStart();
             if (trimmedStart.length < 7 && '<think>'.startsWith(trimmedStart.toLowerCase())) return;
             checkedLeadingThink = true;
+            pendingParts.length = 0;
+            pendingLen = 0;
             if (trimmedStart.toLowerCase().startsWith('<think>')) {
                 inThinkBlock = true;
-                buffer = trimmedStart.slice(7);
+                thinkTail = '';
+                text = trimmedStart.slice(7);
+            } else {
+                emitLinesFrom(combined);
+                return;
             }
         }
         if (inThinkBlock) {
-            const closeIdx = buffer.toLowerCase().indexOf('</think>');
+            const scan = thinkTail ? thinkTail + text : text;
+            const closeIdx = scan.toLowerCase().indexOf('</think>');
             if (closeIdx === -1) {
-                // 保留末尾 7 字符以防 </think> 跨 chunk 切分。
-                if (buffer.length > 7) buffer = buffer.slice(-7);
+                // 保留末尾 7 字符以防 </think> 跨 chunk 切分，避免缓存整段思考过程。
+                thinkTail = scan.length > 7 ? scan.slice(-7) : scan;
                 return;
             }
-            buffer = buffer.slice(closeIdx + 8);
+            thinkTail = '';
             inThinkBlock = false;
+            text = scan.slice(closeIdx + 8);
+            if (!text) return;
         }
-        let newlineIdx = buffer.indexOf('\n');
-        while (newlineIdx !== -1) {
-            const line = buffer.slice(0, newlineIdx);
-            buffer = buffer.slice(newlineIdx + 1);
-            consumeLine(line);
-            newlineIdx = buffer.indexOf('\n');
-        }
+        emitLinesFrom(text);
     };
 
     return {
         push(delta: string) {
             if (!delta) return;
-            fullText += delta;
-            buffer += delta;
-            drainLines();
+            fullChunks.push(delta);
+            processChunk(delta);
         },
         finish(): string[] {
-            if (buffer.trim() && !inThinkBlock) {
-                consumeLine(buffer);
-                buffer = '';
+            if (pendingLen > 0 && !inThinkBlock) {
+                const tail = pendingParts.length === 1 ? pendingParts[0]! : pendingParts.join('');
+                pendingParts.length = 0;
+                pendingLen = 0;
+                if (tail.trim()) consumeLine(tail);
             }
             if (seenCount === count) {
                 return results as string[];
             }
-            const parsed = parseCompactBatch(fullText, count);
+            const parsed = parseCompactBatch(fullChunks.join(''), count);
             for (let index = 0; index < parsed.length; index += 1) {
                 onSegment?.(index, parsed[index]!);
             }

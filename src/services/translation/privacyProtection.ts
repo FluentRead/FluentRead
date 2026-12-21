@@ -60,7 +60,7 @@ export function preparePrivacyRequest<T extends TranslationRequestMessage>(
     current: TranslationProviderConfigSnapshot,
     onActivity?: PrivacyActivityObserver,
 ) {
-    if (!current.privacyProtection?.enabled) return {message, config: current, restore: (result: unknown) => result, dispose() {}};
+    if (!current.privacyProtection?.enabled) return {message, config: current, restore: (result: unknown) => result, restoreSlot: (_index: number, result: unknown) => result, dispose() {}};
     const service = message.serviceOverride || current.service;
     if (getTranslationImageInput(message) && !isPrivacyImageInputAllowed(message)) {
         emitSafely(onActivity, {action: 'image-blocked', serviceId: service, hitCount: 1});
@@ -160,6 +160,16 @@ export function preparePrivacyRequest<T extends TranslationRequestMessage>(
                     }
                     throw error;
                 }
+            },
+            restoreSlot(index: number, result: unknown): unknown {
+                if (!Array.isArray(message.origin)) {
+                    if (index !== 0) throw new PrivacyProtectionError('PRIVACY_RESTORE_FAILED');
+                    return session.restore(result, packets[0], summary);
+                }
+                if (!Number.isInteger(index) || index < 0 || index >= packets.length) {
+                    throw new PrivacyProtectionError('PRIVACY_RESTORE_FAILED');
+                }
+                return session.restore(result, packets[index]!);
             },
             dispose() {
                 reportSession('masked');

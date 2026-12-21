@@ -12,19 +12,11 @@ import {resolveConfiguredModel, services} from "@/src/core/config/catalog";
 import {commonMsgTemplate} from '@/src/services/translation/templates';
 import {stripTranslationReasoning as contentPostHandler} from '@/src/core/translation/prompts';
 import {isApiKeyRequired} from "@/src/core/config/validation";
-import {createHttpStatusError, createImageInputHttpError, readJsonResponse} from '@/src/platform/http/errors';
-import {abortErrorFromSignal, cancelUnreadResponseBody, createRuntimeAbortContext, runtimeFetch} from '@/src/platform/http/runtime';
-import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
-import {
-    requireTranslationProviderConfig,
-    observeTranslationHttpResponse,
-    reportTranslationModelUsage,
-    reportTranslationModelUsageFailure,
-    getTranslationImageInput,
-} from '@/src/services/translation/requestSnapshot';
+import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
+import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
 import {resolveHttpProxyUrl, signZhipuJwt} from './auth';
-import {createCompactBatchTruncatedError} from './aiHttp';
+import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, parseOpenAiChatSse, resolveTranslationStreamObserver} from './aiHttp';
 import {normalizeOpenAICompatibleUsage} from './usage';
 
 // 文档参考：https://open.bigmodel.cn/dev/api#nosdk
@@ -47,86 +39,44 @@ async function zhipu(message: TranslationProviderRequest<string>) {
     if (secret) headers.append('Authorization', `Bearer ${secret}`);
 
     const url = resolveHttpProxyUrl(current.proxy?.[service], urls[services.zhipu], '智谱代理地址');
+    const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
+    const stream = Boolean(resolveTranslationStreamObserver(message, current));
     const body = commonMsgTemplate({
-        origin: message.origin,
-        context: message.pageContext,
-        subtitleContext: message.subtitleContext,
-        prompt: message.summaryPrompt,
-        systemPrompt: message.summarySystemPrompt,
-        serviceOverride: service,
-        targetLanguage: message.targetLanguage,
-        modelOverride: message.modelOverride,
-        current,
-        thinkingOverride: message.thinkingOverride,
-        imageInput: getTranslationImageInput(message),
+        ...buildAiTemplateInput(message, message.origin, service, current),
+        stream,
     });
-    const timeoutMs = typeof message.requestTimeoutMs === 'number' && Number.isFinite(message.requestTimeoutMs)
-        ? Math.max(1, Math.floor(message.requestTimeoutMs)) : normalizeAiRequestTimeoutMs(current.aiRequestTimeoutMs);
-    const abortContext = createRuntimeAbortContext(timeoutMs, message.abortSignal);
-    const startedAt = Date.now();
-    let attemptReported = false;
-    try {
-        // 发起 fetch 请求
-        const resp = await runtimeFetch(url, {
+
+    return executeAiJsonRequest({
+        message,
+        current,
+        configuredModel,
+        httpErrorLabel: '翻译失败',
+        invalidJsonMessage: '智谱返回的不是有效 JSON',
+        fetch: (abortSignal) => runtimeFetch(url, {
             method: method.POST,
-            headers: headers,
+            headers,
             body,
-            signal: abortContext.signal,
-        });
-        observeTranslationHttpResponse(message, resp);
-        if (!resp.ok) {
-            reportTranslationModelUsageFailure(message, undefined, startedAt, configuredModel, resp.status);
-            attemptReported = true;
-            const error = getTranslationImageInput(message) ? await createImageInputHttpError(resp, '翻译失败') : createHttpStatusError(resp, '翻译失败');
-            cancelUnreadResponseBody(resp);
-            throw error;
-        }
-        const result = await readJsonResponse<any>(resp, '智谱返回的不是有效 JSON', abortContext.signal);
-        if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal);
-        const actualModel = typeof result?.model === 'string' && result.model.trim()
-            ? result.model
-            : configuredModel;
-        const choice = result?.choices?.[0];
-        const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
-        if (compactBatch && choice?.finish_reason === 'length') {
-            const error = createCompactBatchTruncatedError(resp.status, 'length');
-            attemptReported = true;
-            reportTranslationModelUsage(message, {
-                ...normalizeOpenAICompatibleUsage(result?.usage, actualModel),
-                startedAt,
-                durationMs: Math.max(0, Date.now() - startedAt),
-                outcome: 'error',
-                statusCode: resp.status,
-            });
-            throw error;
-        }
-        const rawText = choice?.message?.content;
-        const translatedText = typeof rawText === 'string'
-            ? (!compactBatch && /<think>/i.test(rawText) ? contentPostHandler(rawText) : rawText)
-            : '';
-        if (!translatedText.trim()) {
-            throw new Error('智谱返回数据格式异常：缺少文本内容');
-        }
-        reportTranslationModelUsage(message, {
-            ...normalizeOpenAICompatibleUsage(result?.usage, actualModel),
-            startedAt,
-            durationMs: Math.max(0, Date.now() - startedAt),
-            outcome: 'success',
-            statusCode: resp.status,
-        });
-        attemptReported = true;
-        return translatedText;
-    } catch (error) {
-        const failure = abortContext.didTimeout()
-            ? Object.assign(new Error('当前翻译服务请求超时，请稍后重试。'), {name: 'TimeoutError', kind: 'timeout', retryable: true})
-            : error;
-        if (!attemptReported) {
-            reportTranslationModelUsageFailure(message, failure, startedAt, configuredModel);
-        }
-        throw failure;
-    } finally {
-        abortContext.cleanup();
-    }
+            signal: abortSignal,
+        }),
+        resolveUsage: (result, actualModel) => normalizeOpenAICompatibleUsage(result?.usage, actualModel),
+        parseResult: (result, status) => {
+            const choice = result?.choices?.[0];
+            if (compactBatch && choice?.finish_reason === 'length') {
+                throw createCompactBatchTruncatedError(status, 'length');
+            }
+            const rawText = choice?.message?.content;
+            const translatedText = typeof rawText === 'string'
+                ? (!compactBatch && /<think>/i.test(rawText) ? contentPostHandler(rawText) : rawText)
+                : '';
+            if (!translatedText.trim()) {
+                throw new Error('智谱返回数据格式异常：缺少文本内容');
+            }
+            return translatedText;
+        },
+        parseSse: (resp, signal, onTextDelta) => parseOpenAiChatSse(
+            resp, signal, onTextDelta, configuredModel, normalizeOpenAICompatibleUsage, '智谱返回数据格式异常：缺少文本内容',
+        ),
+    });
 }
 
 export default zhipu;

@@ -939,6 +939,58 @@ describe('translation request scheduler', () => {
         await active;
     });
 
+    it('interactive 优先于 batch，连续 4 个交互任务后为同 bucket batch 预留防饿死槽位', async () => {
+        const scheduler = createTranslationRequestScheduler(() => ({
+            maxConcurrentTranslations: 1,
+            translationRequestsPerSecond: 0,
+            translationRequestsPerMinute: 0,
+        }));
+        const blocker = deferred<void>();
+        const order: string[] = [];
+        const active = scheduler.schedule(async () => {
+            order.push('blocker');
+            await blocker.promise;
+        }, {identity: {service: 'svc'}, priority: 'batch'});
+        const jobs = [
+            scheduler.schedule(async () => { order.push('b1'); }, {identity: {service: 'svc'}, priority: 'batch'}),
+            scheduler.schedule(async () => { order.push('b2'); }, {identity: {service: 'svc'}, priority: 'batch'}),
+            scheduler.schedule(async () => { order.push('i1'); }, {identity: {service: 'svc'}, priority: 'interactive'}),
+            scheduler.schedule(async () => { order.push('i2'); }, {identity: {service: 'svc'}, priority: 'interactive'}),
+            scheduler.schedule(async () => { order.push('i3'); }, {identity: {service: 'svc'}, priority: 'interactive'}),
+            scheduler.schedule(async () => { order.push('i4'); }, {identity: {service: 'svc'}, priority: 'interactive'}),
+            scheduler.schedule(async () => { order.push('i5'); }, {identity: {service: 'svc'}, priority: 'interactive'}),
+        ];
+        blocker.resolve();
+        await Promise.all([active, ...jobs]);
+        expect(order).toEqual(['blocker', 'i1', 'i2', 'i3', 'i4', 'b1', 'i5', 'b2']);
+    });
+
+    it('跨 bucket 保持 FIFO 且 scheduleAttempt 支持 interactive 优先级', async () => {
+        const scheduler = createTranslationRequestScheduler(() => ({
+            maxConcurrentTranslations: 1,
+            translationRequestsPerSecond: 0,
+            translationRequestsPerMinute: 0,
+            serviceRequestLimits: {
+                a: {enabled: true, limits: {maxConcurrentTranslations: 1, translationRequestsPerSecond: 0, translationRequestsPerMinute: 0}},
+                b: {enabled: true, limits: {maxConcurrentTranslations: 1, translationRequestsPerSecond: 0, translationRequestsPerMinute: 0}},
+            },
+        }));
+        const blocker = deferred<void>();
+        const order: string[] = [];
+        const active = scheduler.schedule(async () => {
+            order.push('blocker');
+            await blocker.promise;
+        }, {identity: {service: 'a'}});
+        const jobs = [
+            scheduler.schedule(async () => { order.push('a-batch'); }, {identity: {service: 'a'}, priority: 'batch'}),
+            scheduler.schedule(async () => { order.push('b-inter'); }, {identity: {service: 'b'}, priority: 'interactive'}),
+            scheduler.scheduleAttempt(async () => { order.push('a-attempt-inter'); }, {identity: {service: 'a'}, countConcurrency: true, priority: 'interactive'}),
+        ];
+        blocker.resolve();
+        await Promise.all([active, ...jobs]);
+        expect(order).toEqual(['blocker', 'b-inter', 'a-attempt-inter', 'a-batch']);
+    });
+
 });
 
 function schedulerForLeaseTest(

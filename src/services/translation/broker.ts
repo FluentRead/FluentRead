@@ -62,7 +62,7 @@ import {escapePageContextDelimiters} from '@/src/core/translation/prompts';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 import {buildPageSummaryReference} from '@/src/core/translation/pageSummaryReference';
 import {discourseCacheIdentity} from './context/discourse';
-import {createGlossaryRevisionMemoizer, resolveGlossaryEntries} from '@/src/core/glossary';
+import {createGlossaryRevisionMemoizer, findGlossaryMatches, resolveGlossaryEntries} from '@/src/core/glossary';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
@@ -415,6 +415,26 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
         }, current));
         if (supportsGlossary && resolvedGlossaryEntries.length) {
             seedSnapshotGlossaryEntries(current, message.origin, resolvedGlossaryEntries);
+            if (Array.isArray(message.origin)) {
+                const seenItems = new Set<string>();
+                for (const item of message.origin) {
+                    if (seenItems.has(item)) continue;
+                    seenItems.add(item);
+                    const sourceTexts = getTranslationGlossarySourceText(item);
+                    const texts = Array.isArray(sourceTexts) ? sourceTexts : [sourceTexts];
+                    const matched = new Set<typeof resolvedGlossaryEntries[number]>();
+                    for (const text of texts) {
+                        for (const match of findGlossaryMatches(text.normalize('NFC'), resolvedGlossaryEntries)) {
+                            matched.add(match.entry);
+                        }
+                    }
+                    seedSnapshotGlossaryEntries(
+                        current,
+                        item,
+                        matched.size ? resolvedGlossaryEntries.filter(entry => matched.has(entry)) : [],
+                    );
+                }
+            }
         }
         const smartRoutingPlan = smartRoutingEligible
             ? resolveSmartRoutingPlan({
@@ -626,17 +646,34 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
         const safeCacheDiscourse = escapePageContextDelimiters(discourseCacheIdentity(discourse));
         const safeSubtitleContext = escapePageContextDelimiters(subtitleContext);
         const mangaContext = !imageInput && isAIContextEnabled(execution, message.modelOverride) && message.mangaContext === true;
+        const MAX_PAGE_CONTEXT_CHARS = 4_000;
+        const STABLE_BASE_CONTEXT_CAP = 1_600;
         const formatPageContext = (basePageContext: string, discourseValue: string): string => {
-            const references = [
-                discourseValue ? `<discourse_evidence>\n${discourseValue}\n</discourse_evidence>` : '',
+            const fixedTags = [
                 mangaContext ? '<manga_context />' : '',
                 safeSubtitleContext ? `<subtitle_context>\n${safeSubtitleContext}\n</subtitle_context>` : '',
-            ].filter(Boolean).join('\n');
-            return !safeSubtitleContext && !mangaContext && discourseValue
-                ? `${basePageContext.slice(0, Math.max(0, 4000 - discourseValue.length - 48))}\n<discourse_evidence>\n${discourseValue}\n</discourse_evidence>`.slice(0, 4000)
-                : references ? [basePageContext.slice(0, Math.max(0, 4000 - references.length - 1)), references]
-                    .filter(Boolean).join('\n').slice(0, 4000)
-                : basePageContext;
+            ].filter(Boolean);
+            const discourseTag = discourseValue ? `<discourse_evidence>\n${discourseValue}\n</discourse_evidence>` : '';
+            if (!discourseTag && fixedTags.length === 0) return basePageContext;
+            const fullReferences = [discourseTag, ...fixedTags].filter(Boolean).join('\n');
+            if (!basePageContext) return fullReferences.slice(0, MAX_PAGE_CONTEXT_CHARS);
+            if (basePageContext.length + 1 + fullReferences.length <= MAX_PAGE_CONTEXT_CHARS) {
+                return `${basePageContext}\n${fullReferences}`;
+            }
+            // 溢出时固定裁剪基础摘要上限（与 discourseValue.length 无关），保持跨批前缀缓存逐字节稳定。
+            const fixedRefsText = fixedTags.join('\n');
+            const fixedRefsBudget = fixedRefsText ? fixedRefsText.length + 1 : 0;
+            const stableBase = basePageContext.slice(
+                0,
+                Math.min(STABLE_BASE_CONTEXT_CAP, Math.max(0, MAX_PAGE_CONTEXT_CHARS - fixedRefsBudget - 1)),
+            );
+            const prefix = `${stableBase}\n`;
+            const remaining = MAX_PAGE_CONTEXT_CHARS - prefix.length - fixedRefsBudget;
+            const boundedDiscourse = discourseValue
+                ? `<discourse_evidence>\n${discourseValue.slice(0, Math.max(0, remaining - '<discourse_evidence>\n\n</discourse_evidence>'.length))}\n</discourse_evidence>`
+                : '';
+            const refs = [boundedDiscourse, fixedRefsText].filter(Boolean).join('\n');
+            return `${prefix}${refs}`.slice(0, MAX_PAGE_CONTEXT_CHARS);
         };
         const pageContext = formatPageContext(safePageContext, safeDiscourse);
         const cachePageContext = safeCacheDiscourse === safeDiscourse

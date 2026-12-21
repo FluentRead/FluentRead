@@ -23,6 +23,7 @@ export type PromptBlock = CacheablePromptBlock | DynamicPromptBlock;
 export interface OrderedPromptBlocksInput {
     readonly staticRules?: readonly (string | null | undefined)[];
     readonly pageContext?: string | null;
+    readonly dynamicContext?: string | null;
     readonly dynamicRules?: readonly (string | null | undefined)[];
     readonly glossaryBlock?: string | null;
     readonly userTask?: string | null;
@@ -48,7 +49,7 @@ export function joinPromptBlocks(blocks: readonly PromptBlock[]): string {
 
 /**
  * 按缓存稳定性构造有序提示词块：
- * [页面级静态规则] -> [页面级稳定上下文] -> [单批动态标记/占位保护规则] -> [当前命中术语] -> [已替换变量的任务正文]。
+ * [页面级静态规则] -> [页面级稳定上下文] -> [每批动态参考上下文] -> [单批动态标记/占位保护规则] -> [当前命中术语] -> [已替换变量的任务正文]。
  */
 export function buildOrderedPromptBlocks(input: OrderedPromptBlocksInput): PromptBlock[] {
     const blocks: PromptBlock[] = [];
@@ -57,6 +58,9 @@ export function buildOrderedPromptBlocks(input: OrderedPromptBlocksInput): Promp
 
     const pageContextText = joinPromptSections(input.pageContext);
     if (pageContextText) blocks.push({text: pageContextText, cache: true});
+
+    const dynamicContextText = joinPromptSections(input.dynamicContext);
+    if (dynamicContextText) blocks.push({text: dynamicContextText, cache: false});
 
     const dynamicRulesText = joinPromptSections(...(input.dynamicRules ?? []));
     if (dynamicRulesText) blocks.push({text: dynamicRulesText, cache: false});

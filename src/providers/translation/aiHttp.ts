@@ -15,11 +15,18 @@ import {
     reportTranslationModelUsage,
     reportTranslationModelUsageFailure,
 } from '@/src/services/translation/requestSnapshot';
-import type {
-    TranslationModelUsageObservation,
-    TranslationProviderConfigSnapshot,
-    TranslationProviderRequest,
+import {
+    TRANSLATION_COMPACT_BATCH,
+    TRANSLATION_STREAM_OBSERVER,
+    type TranslationModelUsageObservation,
+    type TranslationProviderConfigSnapshot,
+    type TranslationProviderRequest,
 } from '@/src/services/translation/types';
+
+export interface AiSseResult {
+    readonly text: string;
+    readonly usage: TranslationModelUsageObservation;
+}
 
 export interface AiJsonRequestOptions<TResult = any> {
     readonly message: TranslationProviderRequest<string>;
@@ -31,6 +38,121 @@ export interface AiJsonRequestOptions<TResult = any> {
     readonly resolveUsage: (result: TResult, actualModel: string) => TranslationModelUsageObservation;
     readonly resolveActualModel?: (result: TResult, configuredModel: string) => string;
     readonly parseResult: (result: TResult, status: number) => string;
+    readonly parseSse?: (
+        response: Response,
+        signal: AbortSignal,
+        onTextDelta: (delta: string) => void,
+    ) => Promise<AiSseResult>;
+}
+
+const SSE_DECODER = new TextDecoder();
+
+/** 仅在纯文本紧凑批次且调用方显式挂接观察器时启用供应商 SSE 流式传输。 */
+export function resolveTranslationStreamObserver(
+    message: TranslationProviderRequest<string>,
+    current: TranslationProviderConfigSnapshot,
+): ((delta: string) => void) | undefined {
+    return current[TRANSLATION_COMPACT_BATCH] === true && !getTranslationImageInput(message)
+        ? message[TRANSLATION_STREAM_OBSERVER]
+        : undefined;
+}
+
+/** O(L) 分块行缓冲解析 SSE 数据事件，避免重复拼接与切片不断增长的字符串。 */
+export async function readSseEvents(
+    response: Response,
+    signal: AbortSignal,
+    onEvent: (payload: string, eventName: string) => void,
+): Promise<void> {
+    if (!response.body) throw new Error('流式翻译响应缺少数据体。');
+    const reader = response.body.getReader();
+    const pendingParts: string[] = [];
+    let eventName = '';
+    const consumeLine = (rawLine: string) => {
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+        if (!line) {
+            eventName = '';
+            return;
+        }
+        if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+            return;
+        }
+        if (!line.startsWith('data:')) return;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') return;
+        onEvent(payload, eventName);
+    };
+    const pushDecoded = (text: string) => {
+        let cursor = 0;
+        let newlineIdx = text.indexOf('\n', cursor);
+        while (newlineIdx !== -1) {
+            const segment = text.slice(cursor, newlineIdx);
+            if (pendingParts.length > 0) {
+                pendingParts.push(segment);
+                const complete = pendingParts.join('');
+                pendingParts.length = 0;
+                consumeLine(complete);
+            } else {
+                consumeLine(segment);
+            }
+            cursor = newlineIdx + 1;
+            newlineIdx = text.indexOf('\n', cursor);
+        }
+        if (cursor < text.length) pendingParts.push(text.slice(cursor));
+    };
+    try {
+        for (;;) {
+            if (signal.aborted) throw abortErrorFromSignal(signal);
+            const {done, value} = await reader.read();
+            if (done) break;
+            pushDecoded(SSE_DECODER.decode(value, {stream: true}));
+        }
+        const tail = SSE_DECODER.decode();
+        if (tail) pushDecoded(tail);
+        if (pendingParts.length > 0) consumeLine(pendingParts.join(''));
+        if (signal.aborted) throw abortErrorFromSignal(signal);
+    } finally {
+        try { await reader.cancel(); } catch { /* 保留原始流错误。 */ }
+        finally { reader.releaseLock(); }
+    }
+}
+
+/** 解析 OpenAI 兼容 Chat Completions SSE 响应（供 DeepSeek Chat、通义千问、智谱复用）。 */
+export async function parseOpenAiChatSse(
+    response: Response,
+    signal: AbortSignal,
+    onTextDelta: (delta: string) => void,
+    configuredModel: string,
+    resolveUsage: (usage: unknown, actualModel: string) => TranslationModelUsageObservation,
+    emptyErrorMessage: string,
+): Promise<AiSseResult> {
+    const contentParts: string[] = [];
+    let actualModel = configuredModel;
+    let usageRaw: unknown;
+    let finishReason: unknown;
+    let sawEvent = false;
+    await readSseEvents(response, signal, (payload) => {
+        let parsed: {
+            model?: unknown;
+            usage?: unknown;
+            choices?: Array<{delta?: {content?: unknown}; finish_reason?: unknown}>;
+        };
+        try { parsed = JSON.parse(payload); } catch { return; }
+        sawEvent = true;
+        if (typeof parsed.model === 'string' && parsed.model.trim()) actualModel = parsed.model;
+        if (parsed.usage != null) usageRaw = parsed.usage;
+        const choice = parsed.choices?.[0];
+        if (!choice) return;
+        if (choice.finish_reason != null) finishReason = choice.finish_reason;
+        if (typeof choice.delta?.content === 'string' && choice.delta.content) {
+            contentParts.push(choice.delta.content);
+            onTextDelta(choice.delta.content);
+        }
+    });
+    if (finishReason === 'length') throw createCompactBatchTruncatedError(response.status, 'length');
+    const text = contentParts.join('');
+    if (!sawEvent || !text.trim()) throw new Error(emptyErrorMessage);
+    return {text, usage: resolveUsage(usageRaw, actualModel)};
 }
 
 /** 统一组装各原生/OpenAI 兼容 AI 提示词模板共用的请求上下文参数。 */
@@ -108,6 +230,22 @@ export async function executeAiJsonRequest<TResult = any>(
                 : createHttpStatusError(resp, httpErrorLabel);
             cancelUnreadResponseBody(resp);
             throw error;
+        }
+
+        const streamObserver = resolveTranslationStreamObserver(message, current);
+        if (streamObserver && options.parseSse
+            && resp.headers?.get('content-type')?.toLowerCase().includes('text/event-stream')) {
+            const streamed = await options.parseSse(resp, abortContext.signal, streamObserver);
+            if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal);
+            attemptReported = true;
+            reportTranslationModelUsage(message, {
+                ...streamed.usage,
+                startedAt,
+                durationMs: Math.max(0, Date.now() - startedAt),
+                outcome: 'success',
+                statusCode: resp.status,
+            });
+            return streamed.text;
         }
 
         const result = await readJsonResponse<TResult>(resp, invalidJsonMessage, abortContext.signal);

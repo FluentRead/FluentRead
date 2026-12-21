@@ -18,7 +18,7 @@ import {
     getTranslationImageInput,
     isImageTextBatch,
 } from '../requestSnapshot';
-import {normalizeDeadlineTimeoutMs, TranslationProviderDeadlineError} from '../requestDeadline';
+import {TranslationProviderDeadlineError} from '../requestDeadline';
 import {createTranslationAbortError} from '../errors';
 import type {TranslationRequestIdentityContext} from '../requestIdentity';
 import {isGlossaryOnlyResult, shouldKeepCommonWebTermLabel} from '../glossaryProtection';
@@ -294,9 +294,7 @@ export function resolveEmptyTranslationOrigin(origin: string | string[]): string
 
 export function buildPendingRequestKey(
     cacheKey: string,
-    requestTimeoutMs: number,
     requestGeneration: number,
 ): string {
-    const normalizedTimeoutMs = normalizeDeadlineTimeoutMs(requestTimeoutMs);
-    return `${cacheKey}:generation:${requestGeneration}:timeout:${normalizedTimeoutMs}ms`;
+    return `${cacheKey}:generation:${requestGeneration}`;
 }

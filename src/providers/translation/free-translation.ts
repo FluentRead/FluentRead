@@ -222,6 +222,14 @@ function isNativeFreeBatchEnabledFor(id: string, current: TranslationProviderCon
         || ((id === 'microsoft' || id === 'google') && isNativeTranslationBatchEnabled(id, current.nativeBatchTranslationEnabled));
 }
 
+const INJECTED_SLOT_MARKER_RE = /___FLUENTREAD_[a-z0-9_-]+_\d+_(?:BEGIN|END)___/iu;
+
+function hasInjectedSlotMarker(source: string, translated: string): boolean {
+    if (!translated.includes('___FLUENTREAD_')) return false;
+    const match = translated.match(INJECTED_SLOT_MARKER_RE);
+    return Boolean(match && !source.includes(match[0]));
+}
+
 function validateFreeGroupSlot(
     source: string, rawValue: unknown, message: TranslationProviderRequest<string>,
 ): string {
@@ -520,6 +528,7 @@ function candidatesFor(
     text: string, message: PreparedRequest, attemptTimeoutMs: number, groupSources?: readonly string[],
     scalarProviders?: Set<string>, coherentImageBatch = false, salvaged?: Map<number, string>,
     mixedGroupBatch = false, imageLabelSlots?: readonly number[],
+    nativeResults?: Map<string, string[]>,
 ): {
     candidates: FreeFallbackCandidate[];
     routeByIdentity: Map<string, string>;
@@ -581,9 +590,18 @@ function candidatesFor(
                 if (groupSources && canUseNativeGroup
                     && !(mixedGroupBatch && scalarProviders?.has(provider.id))) {
                     const nativeId = provider.id as NativeFreeBatchProviderId;
+                    if (nativeResults) {
+                        return translateNativeProviderTexts(nativeId, request, groupSources, lease).then(values => {
+                            if (values.some((value, idx) => hasInjectedSlotMarker(groupSources[idx]!, value))) {
+                                throw new InvalidFreeGroupResultError();
+                            }
+                            const token = `fr-native-batch:${nativeResults.size + 1}`;
+                            nativeResults.set(token, values);
+                            return token;
+                        });
+                    }
                     const translate = () => translateNativeProviderGroup(nativeId, request, groupSources, lease);
-                    return mixedGroupBatch
-                        ? runDocumentFreeNativeCandidate(nativeId, signal, scalarProviders!, translate) : translate();
+                    return runDocumentFreeNativeCandidate(nativeId, signal, scalarProviders!, translate);
                 }
                 if (mixedGroupBatch && groupSources) {
                     return translateProviderText(provider.id, {...request, origin: groupSources[0]!, enableNativeBatch: false}, lease).then(result => {
@@ -602,6 +620,7 @@ async function translatePreparedText(
     text: string, message: PreparedRequest, groupSources?: readonly string[],
     scalarProviders?: Set<string>, coherentImageBatch = false, salvaged?: Map<number, string>,
     mixedGroupBatch = false, imageLabelSlots?: readonly number[],
+    nativeResults?: Map<string, string[]>,
 ): Promise<string> {
     const current = requireTranslationProviderConfig(message);
     const scalarBeforeAttempt = mixedGroupBatch ? new Set(scalarProviders) : undefined;
@@ -612,6 +631,7 @@ async function translatePreparedText(
         : baseTimeoutMs;
     const {candidates, routeByIdentity, preferGoogleContext} = candidatesFor(
         text, message, timeoutMs, groupSources, scalarProviders, coherentImageBatch, salvaged, mixedGroupBatch, imageLabelSlots,
+        nativeResults,
     );
     return runFallback(candidates, {
         signal: message.abortSignal,
@@ -634,15 +654,14 @@ async function translatePreparedText(
 
 interface FreeSlotGroup { indexes: number[]; sources: string[]; characters: number; }
 
-/** 判断免费池批量策略：高槽位批次（>8 槽）全原生池直走原生组，含原生线路的混合池启用原生合批+标量自动回退；小批（<=8 槽）保留多线路并行标量路径。 */
+/** 判断免费池批量策略：高槽位批次（>8 槽）全原生池直走原生组，含原生线路的混合池启用原生合批+标量自动回退；小批（<=8 槽）保持既有标量路径以保留单线路并发间隔与取消语义。 */
 function resolveFreeBatchGroupMode(length: number, message: FrozenRequest): 'native-only' | 'mixed-native' | 'scalar' {
     if (length <= FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS) return 'scalar';
     const current = requireTranslationProviderConfig(message);
     const enabled = enabledFreeProviders(current);
     const nativeCount = enabled.filter(id => isNativeFreeBatchEnabledFor(id, current)).length;
     if (nativeCount === 0) return 'scalar';
-    if (nativeCount === enabled.length) return 'native-only';
-    return 'mixed-native';
+    return nativeCount === enabled.length ? 'native-only' : 'mixed-native';
 }
 
 function groupFreeSlots(
@@ -891,10 +910,9 @@ async function translateFreeBatch(
             const group = groups[index]!;
             try {
                 if (grouped) {
-                    const packet = serializeTranslationSlots(group.sources);
-                    const translated = await translatePreparedText(packet.payload, batchMessage, group.sources);
-                    // 每个 candidate 已严格验证同一 packet；这里仅按原始索引回填。
-                    const values = parseTranslationSlots(packet, translated)!;
+                    const nativeResults = new Map<string, string[]>();
+                    const winnerToken = await translatePreparedText('', batchMessage, group.sources, undefined, false, undefined, false, undefined, nativeResults);
+                    const values = nativeResults.get(winnerToken)!;
                     group.indexes.forEach((slot, ordinal) => { translations[slot] = values[ordinal]!; });
                 } else {
                     translations[group.indexes[0]!] = await translatePreparedText(group.sources[0]!, batchMessage);

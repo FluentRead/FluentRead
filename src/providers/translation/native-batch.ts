@@ -11,6 +11,7 @@ import {
     NATIVE_BATCH_MAX_ITEMS,
     validateNativeBatchResults,
     NativeBatchResponseError,
+    type NativeBatchExecutionOptions,
 } from '@/src/core/translation/nativeBatch';
 import {abortErrorFromSignal, cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 import {hasTranslationContent} from '@/src/core/translation/result';
@@ -18,6 +19,25 @@ import {hasTranslationContent} from '@/src/core/translation/result';
 interface NativeBatchEntry {
     readonly index: number;
     readonly origin: string;
+}
+
+function estimateUtf8Bytes(text: string): number {
+    let bytes = 0;
+    for (let i = 0; i < text.length; i += 1) {
+        const code = text.charCodeAt(i);
+        if (code <= 0x7f) bytes += 1;
+        else if (code <= 0x7ff) bytes += 2;
+        else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+            const next = text.charCodeAt(i + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                bytes += 4;
+                i += 1;
+            } else {
+                bytes += 3;
+            }
+        } else bytes += 3;
+    }
+    return bytes;
 }
 
 /** JSON 语法损坏可拆批；读取中断、网络与取消不能冒充结构错误放大请求。 */
@@ -53,34 +73,65 @@ export async function translateNativeTextBatch(
     signal?: AbortSignal,
     invalidResponseMessage?: string,
     enableNativeBatch = true,
+    options?: NativeBatchExecutionOptions,
 ): Promise<string | string[]> {
     throwIfNativeBatchAborted(signal);
+    const maxItems = options?.maxItems ?? NATIVE_BATCH_MAX_ITEMS;
+    const maxCharacters = options?.maxCharacters ?? NATIVE_BATCH_MAX_CHARACTERS;
+    const maxBytes = options?.maxBytes;
+    const maxConcurrency = Math.max(1, Math.floor(options?.maxConcurrency ?? 1));
     const single = typeof origin === 'string';
     const origins = single ? [origin] : Array.from(origin);
     const result = [...origins];
     const groups: NativeBatchEntry[][] = [];
     let group: NativeBatchEntry[] = [];
     let characters = 0;
+    let byteCount = 0;
     for (const [index, text] of origins.entries()) {
         if (!hasTranslationContent(text)) continue;
-        if (group.length > 0 && (!enableNativeBatch || group.length >= NATIVE_BATCH_MAX_ITEMS
-            || characters + text.length > NATIVE_BATCH_MAX_CHARACTERS)) {
+        const itemBytes = maxBytes !== undefined ? estimateUtf8Bytes(text) : 0;
+        if (group.length > 0 && (!enableNativeBatch || group.length >= maxItems
+            || characters + text.length > maxCharacters
+            || (maxBytes !== undefined && byteCount + itemBytes > maxBytes))) {
             groups.push(group);
             group = [];
             characters = 0;
+            byteCount = 0;
         }
         group.push({index, origin: text});
         characters += text.length;
+        byteCount += itemBytes;
     }
     if (group.length > 0) groups.push(group);
 
-    for (const entries of groups) {
-        throwIfNativeBatchAborted(signal);
-        const sources = entries.map(entry => entry.origin);
-        const translated = await translateGroup(sources);
-        throwIfNativeBatchAborted(signal);
-        const validated = validateNativeBatchResults(sources, translated, invalidResponseMessage);
-        entries.forEach((entry, index) => { result[entry.index] = validated[index]; });
+    let nextIndex = 0;
+    let firstError: unknown;
+    let hasError = false;
+    const worker = async (): Promise<void> => {
+        while (!hasError) {
+            const groupIndex = nextIndex++;
+            if (groupIndex >= groups.length) return;
+            const entries = groups[groupIndex]!;
+            const sources = entries.map(entry => entry.origin);
+            try {
+                throwIfNativeBatchAborted(signal);
+                const translated = await translateGroup(sources);
+                throwIfNativeBatchAborted(signal);
+                const validated = validateNativeBatchResults(sources, translated, invalidResponseMessage);
+                entries.forEach((entry, index) => { result[entry.index] = validated[index]; });
+            } catch (error) {
+                if (!hasError) {
+                    hasError = true;
+                    firstError = error;
+                }
+                throw error;
+            }
+        }
+    };
+    if (groups.length > 0) {
+        const workerCount = Math.min(maxConcurrency, groups.length);
+        await Promise.allSettled(Array.from({length: workerCount}, () => worker()));
+        if (hasError) throw firstError;
     }
     throwIfNativeBatchAborted(signal);
     return single ? result[0] : result;

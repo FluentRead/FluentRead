@@ -714,8 +714,8 @@ describe('translation efficiency and cost optimizations', () => {
             promptBuilder: {buildPageSummaryPrompt: (text) => text, buildPageSummarySystemPrompt: () => 'summary'},
         });
         await batchBroker.translateWithCache({origin: ['Repeat me.', 'Repeat me.', 'Repeat me.', 'Unique one.', 'Repeat me.', 'Unique two.']});
-        // 1 次 batchKey + 3 次唯一 itemKey（而非 6 次 itemKey），端点解析与批量项数无关（只按配置快照解析）。
-        expect(cacheKeySpy).toHaveBeenCalledTimes(4);
+        // 跳过冗余整批 batchKey 散列：仅 3 次唯一 itemKey（而非 1+3=4 次或 6 次），端点解析与批量项数无关（只按配置快照解析）。
+        expect(cacheKeySpy).toHaveBeenCalledTimes(3);
         expect(endpointSpy.mock.calls.length).toBeLessThanOrEqual(2);
     });
 

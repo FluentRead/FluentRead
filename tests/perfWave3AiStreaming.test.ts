@@ -1070,4 +1070,183 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         vi.resetModules();
         warnSpy.mockRestore();
     });
+
+    it('Batch 2: compactBatch 跨 chunk 行缓冲、streaming 未知 pageContextId 恢复与视频字幕 pageContextId 复用', async () => {
+        // 1. compactBatch split-chunk lines (including empty slice right before \n and split </think>)
+        const emitted: Array<[number, string]> = [];
+        const parser = createIncrementalJsonlSegmentParser(2, (i, t) => emitted.push([i, t]));
+        parser.push('<th');
+        parser.push('ink>long reasoning ');
+        parser.push('still thinking </th');
+        parser.push('ink>');
+        parser.push('{"i":0,"t":"Split');
+        parser.push(' line"}\n');
+        parser.push('{"i":1,"t":"Sec');
+        parser.push('ond"}');
+        parser.push('\n');
+        expect(parser.finish()).toEqual(['Split line', 'Second']);
+        expect(emitted).toEqual([[0, 'Split line'], [1, 'Second']]);
+
+        // Single partial chunk and multi-chunk without newline flushed in finish()
+        const emitted2: Array<[number, string]> = [];
+        const parser2 = createIncrementalJsonlSegmentParser(1, (i, t) => emitted2.push([i, t]));
+        parser2.push('{"i":0,"t":"NoThink"}');
+        expect(parser2.finish()).toEqual(['NoThink']);
+        expect(emitted2).toEqual([[0, 'NoThink']]);
+
+        const emitted3: Array<[number, string]> = [];
+        const parser3 = createIncrementalJsonlSegmentParser(1, (i, t) => emitted3.push([i, t]));
+        parser3.push('{"i":0,');
+        parser3.push('"t":"MultiPart"}');
+        expect(parser3.finish()).toEqual(['MultiPart']);
+        expect(emitted3).toEqual([[0, 'MultiPart']]);
+
+        // Whitespace-only trailing chunk after complete lines is ignored cleanly
+        const parser4 = createIncrementalJsonlSegmentParser(1);
+        parser4.push('{"i":0,"t":"Trimmed"}\n   ');
+        expect(parser4.finish()).toEqual(['Trimmed']);
+
+        // Clean privacy block-mode preflight bypass with streaming compact batch (covers providerTransport.ts restoreSlot bypass)
+        const {createTranslationBroker} = await import('@/src/services/translation/broker');
+        const {
+            TRANSLATION_SEGMENT_OBSERVER: freshSegObs,
+            TRANSLATION_STREAM_OBSERVER: freshStreamObs,
+        } = await import('@/src/services/translation/types');
+        const {servicesType, resolveConfiguredModel} = await import('@/src/core/config/catalog');
+        const {Config: BlockConfig} = await import('@/src/core/config/model');
+        const blockCfg = Object.assign(new BlockConfig(), {
+            service: 'openai',
+            from: 'en',
+            to: 'zh-Hans',
+            useCache: false,
+            privacyProtection: {enabled: true, mode: 'block' as const, categories: ['email' as const]},
+        });
+        blockCfg.model.openai = 'gpt-4o';
+        const blockBroker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => blockCfg,
+            providers: {
+                openai: async (req) => {
+                    const obs = (req as unknown as Record<PropertyKey, unknown>)[freshStreamObs] as ((delta: string) => void) | undefined;
+                    obs?.('{"i":0,"t":"甲"}\n{"i":1,"t":"乙"}\n');
+                    return '{"i":0,"t":"甲"}\n{"i":1,"t":"乙"}';
+                },
+            },
+            cache: {get: async () => null, set: async () => true, clear: async () => {}, cleanup: async () => {}},
+            serviceTypes: servicesType,
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://fixture.invalid/v1'}), aiSdkTransportProfile: 'fixture'},
+            promptBuilder: {buildPageSummaryPrompt: text => text, buildPageSummarySystemPrompt: () => 'fixture'},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+            resolveConfiguredModel,
+            buildTranslationCacheKey: identity => JSON.stringify(identity),
+            logger: {warn: vi.fn()},
+        });
+        const blockStreamed: Array<[number, string]> = [];
+        const blockMsg = {origin: ['Clean alpha text.', 'Clean beta text.'], aiMultiSegment: true, useCache: false};
+        Object.defineProperty(blockMsg, freshSegObs, {
+            value: (index: number, text: string) => blockStreamed.push([index, text]),
+        });
+        expect(await blockBroker.translateWithCache(blockMsg)).toEqual(['甲', '乙']);
+        expect(blockStreamed).toEqual([[0, '甲'], [1, '乙']]);
+
+        // 2. Client streaming unknown-pageContextId recovery + translateVideoText pageContextId reuse
+        vi.resetModules();
+        const {Config} = await import('@/src/core/config/model');
+        const mockCfg = new Config();
+        mockCfg.service = 'openai';
+        mockCfg.videoService = 'openai';
+        mockCfg.model.openai = 'gpt-4o';
+        mockCfg.maxConcurrentTranslations = 1;
+        mockCfg.enableAIContext = true;
+        mockCfg.useCache = true;
+        mockCfg.from = 'en';
+        mockCfg.to = 'zh-Hans';
+        const longCtx = 'Video and page context '.repeat(20);
+        const expectedId = sha256Hex(longCtx).slice(0, 16);
+        const videoMessages: Array<Record<string, unknown>> = [];
+        const portPayloads: Array<Record<string, unknown>> = [];
+        let portMsgListener: ((event: unknown) => void) | undefined;
+        let portDisconnected: (() => void) | undefined;
+        let failFirstIdOnlyStream = true;
+        let allowConnect = true;
+        const fakePort = {
+            postMessage(raw: Record<string, unknown>) {
+                if (raw.type === 'translate') {
+                    const msg = raw.message as Record<string, unknown>;
+                    portPayloads.push(msg);
+                    queueMicrotask(() => {
+                        if (failFirstIdOnlyStream && msg.pageContextId && !msg.pageContext) {
+                            failFirstIdOnlyStream = false;
+                            const listener = portMsgListener;
+                            listener?.({
+                                type: 'error',
+                                requestId: raw.requestId,
+                                error: {
+                                    marker: 'fluentread-translation-error-v1',
+                                    message: 'unknown ctx',
+                                    kind: 'bad-request',
+                                    retryable: true,
+                                    code: 'TRANSLATION_PAGE_CONTEXT_UNKNOWN',
+                                },
+                            });
+                            allowConnect = false;
+                            portDisconnected?.();
+                            return;
+                        }
+                        const origins = msg.origin as string[];
+                        origins.forEach((text, i) => portMsgListener?.({type: 'segment', requestId: raw.requestId, index: i, text: `S:${text}`}));
+                        portMsgListener?.({type: 'done', requestId: raw.requestId, result: origins.map(t => `S:${t}`)});
+                    });
+                }
+            },
+            onMessage: {addListener(fn: (event: unknown) => void) { portMsgListener = fn; }},
+            onDisconnect: {addListener(fn: () => void) { portDisconnected = fn; }},
+        };
+        vi.doMock('webextension-polyfill', () => ({
+            default: {
+                runtime: {
+                    get connect() {
+                        return allowConnect ? () => fakePort : undefined;
+                    },
+                    sendMessage: vi.fn(async (msg: Record<string, unknown>) => {
+                        videoMessages.push(msg);
+                        return `V:${String(msg.origin)}`;
+                    }),
+                },
+            },
+        }));
+        vi.doMock('@/src/services/config/store', () => ({
+            config: mockCfg,
+            requestConfigCountIncrement: vi.fn(async () => 1),
+        }));
+        vi.doMock('@/src/services/translation/context', () => ({
+            getPageTranslationContext: vi.fn(async () => longCtx),
+        }));
+        vi.doMock('@/src/platform/storage/credentialContext', () => ({
+            isTrustedCredentialStorageContext: () => false,
+        }));
+        const cMod = await import('@/src/services/translation/client');
+        cMod.resetRegisteredPageContextIdsForTesting();
+        // First video call piggybacks pageContext + pageContextId; second sends ONLY pageContextId!
+        expect(await cMod.translateVideoText('Hello subtitle')).toBe('V:Hello subtitle');
+        expect(await cMod.translateVideoText('Second subtitle')).toBe('V:Second subtitle');
+        expect(videoMessages[0]).toMatchObject({priority: 'interactive', pageContext: longCtx, pageContextId: expectedId});
+        expect(videoMessages[1]?.pageContext).toBeUndefined();
+        expect(videoMessages[1]?.pageContextId).toBe(expectedId);
+        // Streaming call hits stale SW memory (pageContextId only), recovers with full pageContext + pageContextId!
+        const streamed: Array<[number, string]> = [];
+        expect(await cMod.translateTextBatchStreaming(['P1', 'P2'], 'T', {skipLanguageDetection: true}, (i, t) => streamed.push([i, t])))
+            .toEqual(['S:P1', 'S:P2']);
+        expect(portPayloads[0]?.pageContext).toBeUndefined();
+        expect(portPayloads[0]?.pageContextId).toBe(expectedId);
+        expect(portPayloads[1]).toMatchObject({pageContext: longCtx, pageContextId: expectedId, priority: 'batch'});
+        expect(streamed).toEqual([[0, 'S:P1'], [1, 'S:P2']]);
+        portDisconnected?.();
+        vi.doUnmock('webextension-polyfill');
+        vi.doUnmock('@/src/services/config/store');
+        vi.doUnmock('@/src/services/translation/context');
+        vi.doUnmock('@/src/platform/storage/credentialContext');
+        vi.resetModules();
+    });
 });

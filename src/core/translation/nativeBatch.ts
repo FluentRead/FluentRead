@@ -11,6 +11,21 @@ import {hasTranslationContent} from './result';
 export const NATIVE_BATCH_MAX_ITEMS = 32;
 export const NATIVE_BATCH_MAX_CHARACTERS = 4_000;
 
+export interface NativeBatchExecutionOptions {
+    readonly maxItems?: number;
+    readonly maxCharacters?: number;
+    /** Maximum UTF-8 byte sum across serialized strings in one group (conservative guard for byte-limited APIs). */
+    readonly maxBytes?: number;
+    /** Maximum concurrent chunk calls; defaults to 1 to preserve strict sequential cancellation semantics. */
+    readonly maxConcurrency?: number;
+}
+
+export const NATIVE_BATCH_PROVIDER_LIMITS = {
+    deepl: {maxItems: 50, maxCharacters: 128_000, maxBytes: 128 * 1024, maxConcurrency: 2},
+    googleCloudTranslation: {maxItems: 128, maxCharacters: 30_000, maxConcurrency: 2},
+    azureTranslator: {maxItems: 1_000, maxCharacters: 50_000, maxConcurrency: 2},
+} as const satisfies Record<string, NativeBatchExecutionOptions>;
+
 export class NativeBatchResponseError extends Error {
     readonly kind = 'response';
     readonly code = 'NATIVE_BATCH_RESPONSE_INVALID';

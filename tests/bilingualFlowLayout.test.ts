@@ -160,3 +160,29 @@ describe('bilingual intrinsic flow layout', () => {
         expect(base).not.toMatch(/white-space\s*:/u);
     });
 });
+
+it('给带装饰标记的短标签留出横排译文宽度', () => {
+    const {node, content} = fixture('<p id="owner" style="display:inline-flex"><span aria-hidden="true"></span>Competitive advantage</p>');
+    content.textContent = '竞争优势';
+    prepareBilingualFlowLayout(node, content);
+    expect(content.style.getPropertyValue('contain')).toBeFalsy();
+    expect(content.style.getPropertyValue('flex-shrink')).toBe('0');
+});
+
+it.each([
+    ['A'.repeat(49), '短标签'],
+    ['Short label', '译'.repeat(33)],
+])('过长的原文或译文继续隔离固有宽度', (source, translation) => {
+    const {node, content} = fixture(`<p id="owner" style="display:inline-flex"><span aria-hidden="true"></span>${source}</p>`);
+    content.textContent = translation;
+    prepareBilingualFlowLayout(node, content);
+    expectIntrinsicIsolation(content);
+    expect(content.style.getPropertyValue('flex-shrink')).toBeFalsy();
+});
+
+it('有文字的辅助标记继续走原有布局', () => {
+    const {node, content} = fixture('<p id="owner" style="display:inline-flex"><span aria-hidden="true">icon</span>Label</p>');
+    content.textContent = '标签';
+    prepareBilingualFlowLayout(node, content);
+    expectIntrinsicIsolation(content);
+});

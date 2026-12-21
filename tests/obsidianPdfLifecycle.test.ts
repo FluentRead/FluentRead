@@ -6,7 +6,7 @@ const ports = vi.hoisted(() => ({
     apiStarted: vi.fn(), workerStarted: vi.fn(),
     options: {workerSrc: ''}, getDocument: vi.fn(),
 }));
-vi.mock('../src/features/document-translation/services/binary', () => ({
+vi.mock('../src/features/document-translation/services/pdfParse', () => ({
     pdfTextAtoms: (items: Array<{str: string}>) => items,
     pdfTextLines: (items: Array<{str: string}>) => items,
     pdfTextBlocks: (items: Array<{str: string}>) => items.map(({str}, index) => ({source: str, fontWeight: index ? 400 : 700})),

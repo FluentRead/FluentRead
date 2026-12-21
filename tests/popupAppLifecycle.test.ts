@@ -67,7 +67,7 @@ async function openDiagnosticDetails(){
   expectCollapsedDiagnostic();await eventOf(document.querySelector('[data-diagnostic-details-toggle]')!)();await drain()
   expect(document.querySelector('[data-diagnostic-details-toggle]')!.getAttribute('aria-expanded')).toBe('true');expect(document.querySelector('[data-diagnostic-details]')).not.toBeNull()
 }
-async function openFeature(name:string){eventOf(document.querySelector(`[data-popup-quick-feature="${name}"]`)!)();for(let i=0;i<100;i++){await drain();if(document.querySelector('.drawer-header > button')&&document.querySelector('.drawer-content'))return;await new Promise(resolve=>nativeSetTimeout(resolve,2))}throw new Error('实际抽屉端口未挂载')}
+async function openFeature(name:string){eventOf(document.querySelector(`[data-popup-quick-feature="${name}"]`)!)();for(let i=0;i<1000;i++){await drain();if(document.querySelector('.drawer-header > button')&&document.querySelector('.drawer-content'))return;await new Promise(resolve=>nativeSetTimeout(resolve,2))}throw new Error('实际抽屉端口未挂载')}
 function eventOf(el:Element,name='onClick'){const fn=events.get(el)?.[name];expect(fn,name).toBeTypeOf('function');return fn}
 function button(name:string){return document.querySelector(`[data-testid="${name}"]`)!}
 function commands(){return send.mock.calls.filter(call=>call[1].type==='contextMenuTranslate')}

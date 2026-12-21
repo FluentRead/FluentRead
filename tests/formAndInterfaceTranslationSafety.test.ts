@@ -538,3 +538,536 @@ describe('interface-control auto-single-translation fallback in bilingual mode',
         expect(styledBtn.getAttribute('style')).toBe('color: red');
     });
 });
+
+describe('flex/grid-blockified labels, compact UI region symmetry, and tight-clip single fallback', () => {
+    type MockStyle = Record<string, unknown>;
+
+    function createStyledFixture(
+        bodyHTML: string,
+        styleOverrides: Record<string, Partial<CSSStyleDeclaration> & {properties?: Record<string, string>}> = {},
+        options: {
+            scope?: 'content' | 'all';
+            includeSidebarRegions?: boolean;
+            omitStyleIds?: string[];
+            rects?: Record<string, Partial<DOMRect>>;
+            metrics?: Record<string, {clientHeight: number; scrollHeight: number}>;
+        } = {},
+    ) {
+        const {document, window} = parseHTML(`<!doctype html><html><head></head><body>${bodyHTML}</body></html>`);
+        const omitSet = new Set(options.omitStyleIds ?? []);
+        const buildStyle = (element: Element): CSSStyleDeclaration | undefined => {
+            if (omitSet.has(element.id)) return undefined;
+            const override = styleOverrides[element.id] ?? {};
+            const properties = override.properties ?? {};
+            const tag = element.tagName;
+            const inlineDisplay = (element as HTMLElement).style?.display;
+            const display = override.display ?? element.getAttribute('data-display') ??
+                (inlineDisplay || (['SPAN', 'A', 'EM', 'STRONG', 'LABEL', 'B', 'I'].includes(tag) ? 'inline' : 'block'));
+            const style: MockStyle = {
+                display,
+                visibility: 'visible',
+                fontFamily: 'system-ui',
+                overflow: '',
+                overflowX: '',
+                overflowY: '',
+                whiteSpace: '',
+                textOverflow: '',
+                maxHeight: '',
+                height: '',
+                lineHeight: '',
+                fontSize: '',
+                boxSizing: '',
+                paddingTop: '',
+                paddingBottom: '',
+                borderTopWidth: '',
+                borderBottomWidth: '',
+                position: '',
+                webkitLineClamp: '',
+                ...override,
+                getPropertyValue: (name: string) => properties[name] ?? '',
+            };
+            delete (style as Record<string, unknown>).properties;
+            return style as unknown as CSSStyleDeclaration;
+        };
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: buildStyle,
+        });
+        for (const [id, metric] of Object.entries(options.metrics ?? {})) {
+            const el = document.getElementById(id)!;
+            Object.defineProperty(el, 'clientHeight', {configurable: true, get: () => metric.clientHeight});
+            Object.defineProperty(el, 'scrollHeight', {configurable: true, get: () => metric.scrollHeight});
+        }
+        for (const [id, rect] of Object.entries(options.rects ?? {})) {
+            const el = document.getElementById(id)!;
+            Object.defineProperty(el, 'getBoundingClientRect', {
+                configurable: true,
+                value: () => ({top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}), ...rect}),
+            });
+        }
+        const core = new TranslationCandidateCore({
+            url: new URL('https://example.test/primer-controls'),
+            scope: options.scope ?? 'content',
+            includeSidebarRegions: options.includeSidebarRegions === true,
+        });
+        return {document, window, core, buildStyle};
+    }
+
+    it('ignores flex/grid-blockified inline children in control-label checks without changing hasReadableBlockChild', async () => {
+        const {hasReadableBlockChild} = await import('@/src/core/translation/layout');
+        const {createTranslationTextProtectionCache} = await import('@/src/core/translation/public');
+        const {document} = createStyledFixture(`
+            <main>
+                <a id="tab-a" class="UnderlineNav-item" href="#code"><span id="tab-span">Code</span></a>
+                <a id="nested-flex-a" class="UnderlineNav-item" href="#prs"><span id="nested-flex-span">Pull requests</span></a>
+                <a id="grid-a" href="#grid"><strong id="grid-strong">Overview</strong></a>
+                <a id="prose-span-a" href="#prose"><span id="prose-span"><p>Paragraph inside span</p></span></a>
+                <a id="div-child-a" href="#div"><div id="div-child">Block child</div></a>
+                <a id="block-parent-a" href="#block"><span id="block-parent-span">Not flex parent</span></a>
+                <a id="wide-a" href="#wide"><span>Base</span></a>
+            </main>
+        `, {
+            'tab-a': {display: 'flex'},
+            'tab-span': {display: 'block'},
+            'nested-flex-a': {display: 'flex'},
+            'nested-flex-span': {display: 'flex'},
+            'grid-a': {display: 'inline-grid'},
+            'grid-strong': {display: 'block'},
+            'prose-span-a': {display: 'inline-flex'},
+            'prose-span': {display: 'block'},
+            'div-child-a': {display: 'flex'},
+            'div-child': {display: 'block'},
+            'block-parent-a': {display: 'block'},
+            'block-parent-span': {display: 'block'},
+            'wide-a': {display: 'flex'},
+        });
+        const wideA = document.getElementById('wide-a')!;
+        for (let i = 0; i < 129; i += 1) wideA.appendChild(document.createElement('span'));
+
+        const cache = createTranslationTextProtectionCache();
+        // Default hasReadableBlockChild still treats blockified spans as readable block children.
+        expect(hasReadableBlockChild(document.getElementById('tab-a')!, undefined, cache)).toBe(true);
+        // Control-label check uses an isolated cache and exempts flex/grid-blockified inline labels.
+        expect(classifyGenericCandidate(document.getElementById('tab-a')!, undefined, false, cache)).toEqual({
+            kind: 'control', reason: 'generic-control',
+        });
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('tab-a')!)).toBe(true);
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('nested-flex-a')!)).toBe(true);
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('grid-a')!)).toBe(true);
+        // Prose descendants, non-inline div children, non-flex parents, and over-wide probes still fail label surface.
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('prose-span-a')!)).toBe(false);
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('div-child-a')!)).toBe(false);
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('block-parent-a')!)).toBe(false);
+        expect(shouldUseSingleTranslationInBilingualMode(wideA)).toBe(false);
+    });
+
+    it('keeps compact UI region controls consistent with classifyGenericCandidate and yields inner labels to compact anchors', async () => {
+        const {maxComposedAncestorDepth} = await import('@/src/core/translation/public');
+        const {document, core} = createStyledFixture(`
+            <nav aria-label="Repository">
+                <ul>
+                    <li class="d-inline-flex"><a id="nav-tab" class="UnderlineNav-item" href="#code"><span id="nav-tab-span">Code</span></a></li>
+                    <li><a id="nav-deep-a" href="#issues"><span id="nav-deep-wrap"><span id="nav-deep-span">Issues</span></span></a></li>
+                    <li><a id="nav-tabindex-a" href="#pin"><span id="nav-tabindex-span" tabindex="0">Pin</span></a></li>
+                    <li><a id="nav-mixed-a" href="#mixed"><button id="nav-inner-btn">Star</button><span id="nav-mixed-span">Fork</span></a></li>
+                    <li><a id="nav-excluded-a" href="#excluded"><span id="nav-excluded-span">Excluded</span></a></li>
+                    <li><a id="nav-prose-a" href="#long"><span id="nav-prose-a-span">Long sentence inside anchor.</span></a></li>
+                </ul>
+                <div><span id="nav-div-span">Export</span></div>
+                <p><span id="nav-p-span">Short note</span></p>
+                <p><a id="nav-p-link" href="#doc"><span id="nav-p-link-span">Doc</span></a></p>
+                <article><a id="nav-art-a" href="#art"><span id="nav-art-span">Entry</span></a></article>
+                <div id="nav-too-deep-host"></div>
+                <div id="nav-nested-nav-host"><nav id="inner-nav"><span id="inner-nav-span">Sub</span></nav></div>
+            </nav>
+            <div role="tablist">
+                <a id="tablist-a" href="#tab"><span id="tablist-span">Actions</span></a>
+            </div>
+        `, {
+            'nav-tab': {display: 'flex'},
+            'nav-tab-span': {display: 'block'},
+            'nav-deep-a': {display: 'flex'},
+            'nav-deep-wrap': {display: 'flex'},
+            'nav-deep-span': {display: 'block'},
+            'nav-tabindex-a': {display: 'flex'},
+            'nav-tabindex-span': {display: 'block'},
+            'nav-mixed-a': {display: 'flex'},
+            'nav-mixed-span': {display: 'block'},
+            'nav-excluded-a': {display: 'flex'},
+            'nav-excluded-span': {display: 'block'},
+            'nav-prose-a': {display: 'flex'},
+            'nav-prose-a-span': {display: 'block'},
+            'nav-div-span': {display: 'block'},
+            'nav-p-span': {display: 'block'},
+            'nav-p-link': {display: 'flex'},
+            'nav-p-link-span': {display: 'block'},
+            'nav-art-a': {display: 'flex'},
+            'nav-art-span': {display: 'block'},
+            'inner-nav-span': {display: 'block'},
+            'tablist-a': {display: 'flex'},
+            'tablist-span': {display: 'block'},
+        }, {scope: 'content', includeSidebarRegions: true});
+
+        // Build a subtree deeper than maxComposedAncestorDepth inside <nav>.
+        let cursor: HTMLElement = document.getElementById('nav-too-deep-host')! as HTMLElement;
+        const deepAnchor = document.createElement('a');
+        deepAnchor.href = '#deep';
+        cursor.appendChild(deepAnchor);
+        cursor = deepAnchor;
+        for (let i = 0; i <= maxComposedAncestorDepth; i += 1) {
+            const next = document.createElement('div');
+            cursor.appendChild(next);
+            cursor = next;
+        }
+        const deepSpan = document.createElement('span');
+        deepSpan.id = 'nav-too-deep-span';
+        deepSpan.setAttribute('data-display', 'block');
+        deepSpan.textContent = 'Deep';
+        cursor.appendChild(deepSpan);
+
+        const navTab = document.getElementById('nav-tab')!;
+        const navTabSpan = document.getElementById('nav-tab-span')!;
+        const classifyNav = (el: Element, shouldStayOriginal?: (element: Element) => boolean) =>
+            classifyGenericCandidate(el, shouldStayOriginal, false, undefined, undefined, 'content', {includeSidebarRegions: true});
+        expect(shouldUseSingleTranslationInBilingualMode(navTabSpan)).toBe(true);
+        expect(shouldUseSingleTranslationInBilingualMode(navTab)).toBe(true);
+        expect(classifyNav(navTabSpan)).toBeNull();
+        expect(classifyNav(navTab)).toEqual({kind: 'control', reason: 'generic-control'});
+
+        // Nested span yields to outer anchor; non-anchor nav div stays control.
+        expect(classifyNav(document.getElementById('nav-deep-span')!)).toBeNull();
+        expect(classifyNav(document.getElementById('nav-deep-wrap')!)).toBeNull();
+        expect(classifyNav(document.getElementById('nav-deep-a')!)).toEqual({kind: 'control', reason: 'generic-control'});
+        expect(classifyNav(document.getElementById('nav-div-span')!)).toEqual({kind: 'control', reason: 'generic-control'});
+        expect(classifyNav(document.getElementById('tablist-span')!)).toBeNull();
+        expect(classifyNav(document.getElementById('tablist-a')!)).toEqual({kind: 'control', reason: 'generic-control'});
+
+        // Prose ancestors block compact UI control in both helpers.
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('nav-p-span')!)).toBe(false);
+        expect(classifyNav(document.getElementById('nav-p-span')!)).toEqual({kind: 'content', reason: 'generic-readable-block'});
+        expect(classifyNav(document.getElementById('nav-p-link-span')!)).toEqual({kind: 'content', reason: 'generic-readable-block'});
+
+        // Nested button prevents yielding; tabindex=0 keeps its own interactive slot; excluded anchor is skipped.
+        expect(classifyNav(document.getElementById('nav-mixed-span')!)).toEqual({kind: 'control', reason: 'generic-control'});
+        expect(classifyNav(document.getElementById('nav-tabindex-span')!)).toEqual({kind: 'control', reason: 'generic-control'});
+        expect(classifyNav(
+            document.getElementById('nav-excluded-span')!,
+            (el) => el.id === 'nav-excluded-a',
+        )).toBeNull();
+        // Over-depth stop and article stop return null anchor owner cleanly.
+        expect(classifyNav(deepSpan)).toBeNull();
+        expect(classifyNav(document.getElementById('nav-art-span')!)).toEqual({kind: 'content', reason: 'generic-readable-block'});
+        // Nested <nav> stops anchor walk cleanly and keeps inner label as control.
+        expect(classifyNav(document.getElementById('inner-nav-span')!)).toEqual({kind: 'control', reason: 'generic-control'});
+        expect(classifyNav(document.getElementById('nav-prose-a-span')!)).toEqual({kind: 'content', reason: 'generic-readable-block'});
+
+        // Discovery picks nav-tab (control), not nav-tab-span (content).
+        const discovered = core.discover(document);
+        expect(discovered.find((item) => item.element.id === 'nav-tab')?.kind).toBe('control');
+        expect(discovered.find((item) => item.element.id === 'nav-tab-span')).toBeUndefined();
+
+        // Scope 'all' matches the same yielding contract for nav anchors.
+        const allCore = createStyledFixture(`
+            <nav aria-label="Repository">
+                <ul>
+                    <li class="d-inline-flex"><a id="nav-tab" class="UnderlineNav-item" href="#code"><span id="nav-tab-span">Code</span></a></li>
+                </ul>
+            </nav>
+        `, {
+            'nav-tab': {display: 'flex'},
+            'nav-tab-span': {display: 'block'},
+        }, {scope: 'all', includeSidebarRegions: true});
+        expect(allCore.core.discover(allCore.document).find((item) => item.element.id === 'nav-tab')?.kind).toBe('control');
+        expect(allCore.core.discover(allCore.document).find((item) => item.element.id === 'nav-tab-span')).toBeUndefined();
+    });
+
+    it('detects compact single-translation candidates pre-render while preserving headings, prose, and line-clamp cards', async () => {
+        const {isCompactSingleTranslationCandidate} = await import('@/src/core/translation/public');
+        const {document} = createStyledFixture(`
+            <main>
+                <h2 id="heading-nowrap">Heading</h2>
+                <p id="prose-p">Short paragraph</p>
+                <button id="prose-btn">First full sentence in a button card. Second full sentence stays bilingual.</button>
+                <div id="missing-style">Missing style</div>
+                <div id="clamped-card">Clamped card text</div>
+                <div id="clamped-kebab">Clamped kebab</div>
+                <div id="unclamped-zero">Not clamped</div>
+                <div id="long-label">${'Word '.repeat(16).trim()}</div>
+                <p><a id="link-in-p" href="#p"><span id="span-in-p">Rust</span></a></p>
+                <div id="nowrap-ovx">Latest commit</div>
+                <div id="nowrap-ovy">Branch badge</div>
+                <div id="nowrap-ellipsis">Release title</div>
+                <div id="pre-ov">Pre clipped</div>
+                <div id="nowrap-visible">Not clipped</div>
+                <div id="maxh-tight">Compact chip</div>
+                <div id="maxh-border-box">Border box chip</div>
+                <div id="maxh-tall">Tall container</div>
+                <div id="maxh-none">Unbounded</div>
+                <div id="inline-h-tight" style="height: 32px">Inline height btn</div>
+                <div id="inline-blocksize-tight" style="block-size: 28px">Block size btn</div>
+                <div id="inline-h-auto" style="height: auto">Auto height</div>
+                <div id="inline-h-zero" style="height: 0px">Zero height</div>
+                <div id="inline-h-tall" style="height: 100px">Tall inline height</div>
+                <div id="sheet-h-only">Sheet height only</div>
+                <span id="badge-self">Latest</span>
+                <div id="flex-row"><span id="badge-in-flex">Public</span><label id="label-long-nowrap">${'Badge '.repeat(8).trim()}</label></div>
+                <div id="inline-flex-row"><a id="row-link" href="#r">Tags</a></div>
+                <a id="prc-btn" data-component="Button" href="#fork"><span id="prc-btn-span">Fork</span></a>
+                <a id="nav-flex-a" href="#code"><span id="nav-flex-span">Code</span></a>
+                <a id="nav-pre-a" href="#pre"><span id="nav-pre-span">Branches</span></a>
+                <a id="nav-maxh-a" href="#maxh"><span id="nav-maxh-span">Tags</span></a>
+                <li><a id="lang-a" href="#rust"><span id="lang-span">Rust</span></a></li>
+                <a id="plain-flex-a" href="#plain"><span id="plain-flex-span">Normal</span></a>
+                <a id="inline-a" href="#inline"><span id="inline-a-span">Inline</span></a>
+                <a id="no-style-a" href="#nostyle"><span id="no-style-a-span">No style</span></a>
+                <a id="prose-child-a" data-component="Button" href="#pc"><span id="prose-child-span">Label</span><p>Card body</p></a>
+                <div id="block-tag-in-a-wrap"><a id="block-tag-in-a" data-component="Button" href="#bt"><div id="block-tag-child">Label</div></a></div>
+                <div id="plain-div-wrap"><span id="span-in-plain-div">Normal</span></div>
+                <div id="block-plain-div">Plain div</div>
+                <div id="empty-surface">   </div>
+                <div id="commit-msg-76">feat: add dedicated virtual displays for AI agents with click-in takeover ok.</div>
+                <div id="maxh-long-76">feat: add dedicated virtual displays for AI agents with click-in takeover ok.</div>
+                <div id="inline-h-long-76" style="height: 28px">feat: add dedicated virtual displays for AI agents with click-in takeover ok.</div>
+                <p id="long-p-76">feat: add dedicated virtual displays for AI agents with click-in takeover ok.</p>
+                <article id="long-article-76">feat: add dedicated virtual displays for AI agents with click-in takeover ok.</article>
+                <div id="long-clamped-76">feat: add dedicated virtual displays for AI agents with click-in takeover ok.</div>
+                <span id="long-nowrap-badge">feat: add dedicated virtual displays for AI agents with click-in takeover ok</span>
+            </main>
+        `, {
+            'heading-nowrap': {whiteSpace: 'nowrap', overflow: 'hidden'},
+            'prose-p': {whiteSpace: 'nowrap', overflow: 'hidden'},
+            'prose-btn': {whiteSpace: 'nowrap', overflow: 'hidden'},
+            'clamped-card': {overflowY: 'hidden', maxHeight: '28px', webkitLineClamp: '2'},
+            'clamped-kebab': {overflowY: 'hidden', maxHeight: '28px', properties: {'line-clamp': '2'}},
+            'unclamped-zero': {whiteSpace: 'nowrap', overflowX: 'hidden', webkitLineClamp: '0', properties: {'-webkit-line-clamp': 'none'}},
+            'long-label': {whiteSpace: 'nowrap', overflow: 'hidden'},
+            'link-in-p': {display: 'inline-flex', whiteSpace: 'nowrap'},
+            'span-in-p': {display: 'block'},
+            'nowrap-ovx': {whiteSpace: 'nowrap', overflowX: 'hidden'},
+            'nowrap-ovy': {whiteSpace: 'nowrap', overflowY: 'clip'},
+            'nowrap-ellipsis': {whiteSpace: 'nowrap', textOverflow: 'ellipsis'},
+            'pre-ov': {whiteSpace: 'pre', overflow: 'hidden'},
+            'nowrap-visible': {whiteSpace: 'nowrap', overflow: 'visible', display: 'block'},
+            'maxh-tight': {overflowY: 'hidden', maxHeight: '28px', lineHeight: '20px'},
+            'maxh-border-box': {
+                overflowY: 'hidden', maxHeight: '44px', boxSizing: 'border-box',
+                paddingTop: '6px', paddingBottom: '6px', borderTopWidth: '1px', borderBottomWidth: '1px', fontSize: '14px',
+            },
+            'maxh-tall': {overflowY: 'hidden', maxHeight: '80px', lineHeight: '20px'},
+            'maxh-none': {overflowY: 'hidden', maxHeight: 'none', lineHeight: '20px'},
+            'inline-h-tight': {overflowY: 'hidden', height: '32px'},
+            'inline-blocksize-tight': {overflowY: 'clip', height: '28px', lineHeight: '20px'},
+            'inline-h-auto': {overflowY: 'hidden', height: 'auto'},
+            'inline-h-zero': {overflowY: 'hidden', height: '0px'},
+            'inline-h-tall': {overflowY: 'hidden', height: '100px', lineHeight: '20px'},
+            'sheet-h-only': {overflowY: 'hidden', height: '32px'},
+            'badge-self': {display: 'inline-block', whiteSpace: 'nowrap'},
+            'flex-row': {display: 'flex'},
+            'badge-in-flex': {display: 'block', whiteSpace: 'nowrap'},
+            'label-long-nowrap': {display: 'block', whiteSpace: 'nowrap'},
+            'inline-flex-row': {display: 'inline-flex'},
+            'row-link': {display: 'inline', whiteSpace: 'nowrap'},
+            'prc-btn': {display: 'inline-flex'},
+            'prc-btn-span': {display: 'block'},
+            'nav-flex-a': {display: 'flex', whiteSpace: 'nowrap'},
+            'nav-flex-span': {display: 'block'},
+            'nav-pre-a': {display: 'inline-flex', whiteSpace: 'pre'},
+            'nav-pre-span': {display: 'block'},
+            'nav-maxh-a': {display: 'inline-flex', overflowY: 'hidden', maxHeight: '28px', lineHeight: '20px'},
+            'nav-maxh-span': {display: 'block'},
+            'lang-a': {display: 'inline-flex', whiteSpace: 'nowrap'},
+            'lang-span': {display: 'block'},
+            'plain-flex-a': {display: 'inline-flex', whiteSpace: 'normal'},
+            'plain-flex-span': {display: 'block'},
+            'inline-a': {display: 'inline', whiteSpace: 'nowrap'},
+            'inline-a-span': {display: 'inline'},
+            'no-style-a-span': {display: 'inline'},
+            'prose-child-a': {display: 'inline-flex'},
+            'prose-child-span': {display: 'block'},
+            'block-tag-in-a': {display: 'inline-flex'},
+            'block-tag-child': {display: 'block'},
+            'empty-surface': {whiteSpace: 'nowrap', overflow: 'hidden'},
+            'commit-msg-76': {whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden', height: '21px'},
+            'maxh-long-76': {maxHeight: '28px', overflowY: 'hidden', lineHeight: '20px'},
+            'inline-h-long-76': {overflowY: 'hidden', height: '28px', lineHeight: '20px'},
+            'long-p-76': {whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden'},
+            'long-article-76': {whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden'},
+            'long-clamped-76': {overflowY: 'hidden', maxHeight: '28px', webkitLineClamp: '2'},
+            'long-nowrap-badge': {display: 'inline-block', whiteSpace: 'nowrap'},
+        }, {omitStyleIds: ['missing-style', 'no-style-a']});
+
+        const check = (id: string) => isCompactSingleTranslationCandidate(document.getElementById(id)!);
+        for (const id of [
+            'unclamped-zero', 'long-label', 'commit-msg-76', 'maxh-long-76', 'inline-h-long-76',
+            'nowrap-ovx', 'nowrap-ovy', 'nowrap-ellipsis', 'pre-ov',
+            'maxh-tight', 'maxh-border-box', 'inline-h-tight', 'inline-blocksize-tight',
+            'badge-self', 'badge-in-flex', 'row-link',
+            'prc-btn-span', 'nav-flex-span', 'nav-pre-span', 'nav-maxh-span', 'lang-span',
+        ]) {
+            expect(check(id), id).toBe(true);
+        }
+        for (const id of [
+            'heading-nowrap', 'prose-p', 'prose-btn', 'missing-style', 'clamped-card', 'clamped-kebab',
+            'empty-surface', 'long-p-76', 'long-article-76', 'long-clamped-76', 'long-nowrap-badge',
+            'link-in-p', 'span-in-p', 'nowrap-visible', 'maxh-tall', 'maxh-none',
+            'inline-h-auto', 'inline-h-zero', 'inline-h-tall', 'sheet-h-only', 'label-long-nowrap',
+            'plain-flex-span', 'inline-a-span', 'no-style-a-span', 'prose-child-span',
+            'block-tag-child', 'span-in-plain-div', 'block-plain-div',
+        ]) {
+            expect(check(id), id).toBe(false);
+        }
+        const detachedNowrap = document.createElement('span');
+        detachedNowrap.id = 'detached-nowrap';
+        detachedNowrap.setAttribute('data-display', 'inline-block');
+        detachedNowrap.style.whiteSpace = 'nowrap';
+        detachedNowrap.textContent = 'Detached';
+        // Detached node without parent exercises parentDisplay fallback cleanly.
+        expect(isCompactSingleTranslationCandidate(detachedNowrap)).toBe(false);
+        // Attach style override directly on element via inline display & mock getComputedStyle.
+        const win = document.defaultView!;
+        const origGet = win.getComputedStyle;
+        Object.defineProperty(win, 'getComputedStyle', {
+            configurable: true,
+            value: (el: Element) => el.id === 'detached-nowrap'
+                ? ({display: 'inline-block', whiteSpace: 'nowrap', getPropertyValue: () => ''} as unknown as CSSStyleDeclaration)
+                : origGet(el),
+        });
+        expect(isCompactSingleTranslationCandidate(detachedNowrap)).toBe(true);
+        const blockWrap = document.createElement('div');
+        const inlineNowrapInBlock = document.createElement('span');
+        inlineNowrapInBlock.id = 'inline-nowrap-in-block';
+        inlineNowrapInBlock.textContent = 'Plain nowrap';
+        blockWrap.appendChild(inlineNowrapInBlock);
+        document.body.appendChild(blockWrap);
+        Object.defineProperty(win, 'getComputedStyle', {
+            configurable: true,
+            value: (el: Element) => el.id === 'inline-nowrap-in-block'
+                ? ({display: 'inline', whiteSpace: 'nowrap', getPropertyValue: () => ''} as unknown as CSSStyleDeclaration)
+                : origGet(el),
+        });
+        expect(isCompactSingleTranslationCandidate(inlineNowrapInBlock)).toBe(false);
+    });
+
+    it('detects post-render tight bilingual clipping while ignoring extension artifacts, line-clamp, scroll, and positioned boundaries', async () => {
+        const {createTranslationLayoutMeasurements, hasTightBilingualClip} = await import('@/src/core/translation/public');
+        const {document, buildStyle} = createStyledFixture(`
+            <main>
+                <h2 id="clip-heading">Heading</h2>
+                <p id="clip-p">Short</p>
+                <div id="clip-long-76">feat: add dedicated virtual displays for AI agents with click-in takeover ok.</div>
+                <div id="clip-empty">   </div>
+                <div id="clip-self" class="fixed-div-btn">Save<span class="fluent-read-bilingual-content" data-fr-translation-owned="true">保存</span></div>
+                <div id="clip-self-class-only">Edit<span class="fluent-read-loading">加载中</span><span class="fluent-read-retry-wrapper">重试</span></div>
+                <div id="clip-parent"><span id="clip-child"><span class="fluent-read-source-line" data-fr-translation-segment="true">Settings<span class="fluent-read-bilingual-content" data-fr-translation-owned="true">设置</span></span></span></div>
+                <div id="clip-rect-top"><span id="clip-rect-top-child">Top clip</span></div>
+                <div id="clip-rect-bottom"><span id="clip-rect-bottom-child">Bottom clip</span></div>
+                <div id="clip-zero-ch-no-rect">Detached</div>
+                <div id="clip-zero-ch-rect">Rect clipped</div>
+                <div id="clip-zero-ch-no-height">No height</div>
+                <div id="clip-tall">Tall</div>
+                <div id="clip-clamped"><span id="clip-clamped-child">Clamped</span></div>
+                <div id="clip-scroll"><span id="clip-scroll-child">Scroll</span></div>
+                <div id="clip-abs"><span id="clip-abs-child">Absolute</span></div>
+                <div id="clip-missing-parent"><span id="clip-missing-child">No parent style</span></div>
+                <div id="clip-no-overflow">Normal</div>
+                <div id="clip-d5"><div id="clip-d4"><div id="clip-d3"><div id="clip-d2"><div id="clip-d1"><span id="clip-d0">Too deep</span></div></div></div></div></div>
+            </main>
+        `, {
+            'clip-heading': {overflowY: 'hidden', height: '24px'},
+            'clip-p': {overflowY: 'hidden', height: '24px'},
+            'clip-long-76': {overflowY: 'hidden', height: '24px', lineHeight: '20px'},
+            'clip-empty': {overflowY: 'hidden', height: '24px', lineHeight: '20px'},
+            'clip-self': {overflowY: 'hidden', height: '32px', lineHeight: '20px'},
+            'clip-self-class-only': {overflow: 'clip', height: '30px', lineHeight: '20px'},
+            'clip-parent': {display: 'flex', overflowY: 'hidden', height: '28px', lineHeight: '20px'},
+            'clip-child': {display: 'block'},
+            'clip-rect-top': {overflowY: 'hidden', height: '28px', lineHeight: '20px'},
+            'clip-rect-top-child': {display: 'block'},
+            'clip-rect-bottom': {overflowY: 'hidden', height: '28px', lineHeight: '20px'},
+            'clip-rect-bottom-child': {display: 'block'},
+            'clip-zero-ch-no-rect': {overflowY: 'hidden', height: '28px', boxSizing: 'border-box', paddingTop: '2px'},
+            'clip-zero-ch-rect': {overflowY: 'hidden', height: '28px', lineHeight: '20px'},
+            'clip-zero-ch-no-height': {overflowY: 'hidden'},
+            'clip-tall': {overflowY: 'hidden', height: '120px', lineHeight: '20px'},
+            'clip-clamped': {overflowY: 'hidden', height: '28px', webkitLineClamp: '2'},
+            'clip-clamped-child': {display: 'block'},
+            'clip-scroll': {overflowY: 'auto', height: '28px'},
+            'clip-scroll-child': {display: 'block'},
+            'clip-abs': {overflowY: 'hidden', height: '28px', position: 'absolute'},
+            'clip-abs-child': {display: 'block'},
+            'clip-missing-child': {display: 'block'},
+            'clip-d5': {overflowY: 'hidden', height: '28px', lineHeight: '20px'},
+        }, {
+            omitStyleIds: ['clip-missing-parent'],
+            metrics: {
+                'clip-heading': {clientHeight: 24, scrollHeight: 50},
+                'clip-p': {clientHeight: 24, scrollHeight: 50},
+                'clip-long-76': {clientHeight: 24, scrollHeight: 58},
+                'clip-empty': {clientHeight: 24, scrollHeight: 58},
+                'clip-self': {clientHeight: 30, scrollHeight: 44},
+                'clip-self-class-only': {clientHeight: 30, scrollHeight: 48},
+                'clip-parent': {clientHeight: 28, scrollHeight: 58},
+                'clip-rect-top': {clientHeight: 28, scrollHeight: 28},
+                'clip-rect-bottom': {clientHeight: 28, scrollHeight: 28},
+                'clip-zero-ch-no-rect': {clientHeight: 0, scrollHeight: 44},
+                'clip-zero-ch-rect': {clientHeight: 0, scrollHeight: 0},
+                'clip-zero-ch-no-height': {clientHeight: 0, scrollHeight: 44},
+                'clip-tall': {clientHeight: 120, scrollHeight: 160},
+                'clip-clamped': {clientHeight: 28, scrollHeight: 60},
+                'clip-scroll': {clientHeight: 28, scrollHeight: 60},
+                'clip-abs': {clientHeight: 28, scrollHeight: 60},
+                'clip-d5': {clientHeight: 28, scrollHeight: 60},
+            },
+            rects: {
+                'clip-rect-top': {top: 10, bottom: 38, height: 28},
+                'clip-rect-top-child': {top: 2, bottom: 38, height: 36},
+                'clip-rect-bottom': {top: 10, bottom: 38, height: 28},
+                'clip-rect-bottom-child': {top: 10, bottom: 56, height: 46},
+                'clip-zero-ch-rect': {top: 0, bottom: 28, height: 28},
+            },
+        });
+
+        const get = (id: string) => document.getElementById(id)! as HTMLElement;
+        get('clip-self').appendChild(document.createTextNode(''));
+        expect(hasTightBilingualClip(get('clip-long-76'))).toBe(true);
+        expect(hasTightBilingualClip(get('clip-self'))).toBe(true);
+        expect(hasTightBilingualClip(get('clip-self-class-only'))).toBe(true);
+        expect(hasTightBilingualClip(get('clip-child'))).toBe(true);
+        expect(hasTightBilingualClip(get('clip-rect-top-child'))).toBe(true);
+        expect(hasTightBilingualClip(get('clip-rect-bottom-child'))).toBe(true);
+
+        // With explicit TranslationLayoutMeasurements context.
+        const measurements = createTranslationLayoutMeasurements();
+        expect(hasTightBilingualClip(get('clip-child'), measurements)).toBe(true);
+
+        // Custom measurements covering zero clientHeight + positive rect overflow (child clipped by parent).
+        const clipRectOwner = get('clip-zero-ch-rect');
+        expect(hasTightBilingualClip(clipRectOwner, {
+            style: (el) => buildStyle(el) as unknown as ReturnType<typeof measurements.style>,
+            rect: () => ({top: 0, bottom: 48, left: 0, right: 80, width: 80, height: 48, x: 0, y: 0, toJSON: () => ({})} as DOMRect),
+        })).toBe(false);
+        expect(hasTightBilingualClip(get('clip-zero-ch-no-rect'), {
+            style: (el) => buildStyle(el) as unknown as ReturnType<typeof measurements.style>,
+            rect: () => undefined,
+        })).toBe(false);
+
+        // Detached/throwing getBoundingClientRect degrades safely.
+        Object.defineProperty(get('clip-zero-ch-no-rect'), 'getBoundingClientRect', {
+            configurable: true,
+            value: () => { throw new Error('no layout'); },
+        });
+        expect(hasTightBilingualClip(get('clip-zero-ch-no-rect'))).toBe(false);
+
+        // Exclusions and stop boundaries.
+        for (const id of [
+            'clip-heading', 'clip-p', 'clip-empty', 'clip-zero-ch-no-height',
+            'clip-tall', 'clip-clamped-child', 'clip-scroll-child', 'clip-abs-child',
+            'clip-missing-child', 'clip-no-overflow', 'clip-d0',
+        ]) {
+            expect(hasTightBilingualClip(get(id)), id).toBe(false);
+        }
+        // documentElement/body stop cleanly.
+        expect(hasTightBilingualClip(document.body as HTMLElement)).toBe(false);
+    });
+});
+

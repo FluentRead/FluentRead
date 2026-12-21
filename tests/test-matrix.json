@@ -425,6 +425,8 @@
       "tests/fullPageModalPriority.test.ts",
       "tests/fullPagePriority.test.ts",
       "tests/modalProgressHint.test.ts",
+      "tests/compactOriginalTooltip.test.ts",
+      "tests/compactControlBilingualFallback.test.ts",
       "tests/uiLanguageBundles.test.ts",
       "tests/localTtsBackground.test.ts",
       "tests/localTtsModelCache.test.ts",

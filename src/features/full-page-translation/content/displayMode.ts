@@ -1,29 +1,77 @@
 /**
  * @file src/features/full-page-translation/content/displayMode.ts
  * 文件职责：复用已提交的原译文槽即时切换网页双语、仅译文、上下顺序与原文字体对齐，保留宿主原文身份与恢复能力。
- * 主要内容：复验来源及现有工件后，仅替换扩展自己的双语容器或闭合 Shadow 文本槽；普通网页优先应用网站仅译文偏好，沿用冻结的语言与样式，明确同步当前译文位置与原文字体对齐开关，单语顺序变化仅更新重放偏好，字体对齐切换触发原位重绘并撤下旧尺寸隔离，同值回声不遍历页面；模式切换跳过显式快捷方案，校订更新可原位重绘当前模式。
+ * 主要内容：复验来源及现有工件后，仅替换扩展自己的双语容器或闭合 Shadow 文本槽；普通网页优先应用网站仅译文偏好，沿用冻结的语言与样式，明确同步当前译文位置与原文字体对齐开关，单语顺序变化仅更新重放偏好，字体对齐切换触发原位重绘并撤下旧尺寸隔离，同值回声不遍历页面；模式切换跳过显式快捷方案，校订更新可原位重绘当前模式；紧凑单译文 owner 始终保持单译文，并与交互控件一起按请求的展示模式登记原文提示；双语工件在同批截断复核后若仍被紧裁切则原位降级为紧凑单译文。
  * 模块边界：不请求 provider、不修改会话配置、不创建消息或订阅；content 现有配置订阅与 runtime 提交入口调用本模块。
  */
 import {applyTranslationsToSnapshot, buildSingleTranslationSlots, collectLiveTranslationTextSlots, createTranslationSourceSnapshot,
-    getCurrentTranslationCore} from '@/src/core/translation/public';
+    getCurrentTranslationCore, hasTightBilingualClip, isCompactSingleTranslationCandidate, type TranslationCandidate,
+    type TranslationTextProtectionOptions} from '@/src/core/translation/public';
 import {config} from '@/src/services/config/store';
 import {resolveSiteTranslationDisplay, type SiteTranslationDisplayConfig} from '@/src/core/site-rules/domain';
 import {refreshBilingualTranslationSkeleton} from './bilingualReplay';
-import {appendBilingualTranslation, appendSingleTranslationSlots, withBilingualRenderCommitBatch} from './renderer';
+import {cleanupCompactOriginalTooltip, hideCompactOriginalTooltip, registerCompactOriginalTooltip,
+    unregisterCompactOriginalTooltip} from './compactOriginalTooltip';
+import {appendBilingualTranslation, appendSingleTranslationSlots, runAfterBilingualRenderCommit,
+    withBilingualRenderCommitBatch} from './renderer';
 import {getTranslationOwnersWithin, getTranslationState, releaseDocumentBilingualRenderingContainment, resetTranslationPresentation,
-    setBilingualContent, setLiveTranslationSourceSnapshot, setRenderedStyleAttribute, setSingleTextSlotHosts,
-    type TranslationState} from './state';
+    setBilingualContent, setCompactOriginalTooltipLifecycle, setCompactSingle, setLiveTranslationSourceSnapshot, setRenderedStyleAttribute,
+    setSingleTextSlotHosts, type TranslationState} from './state';
 import {getTranslationStateProtectionBoundary, getTranslationTextProtectionOptions,
     isTranslationArtifactCurrent, statefulSourceAndTextSlotsAreCurrent} from './translationStability';
 import {withFullPageViewportAnchor} from './viewportStability';
 
-/** 请求与显示解耦：显式模式覆盖默认沿用本次请求，顶部翻译条主动切换时允许原位覆盖。 */
-export function syncTranslationDisplayMode(node: HTMLElement, state: TranslationState, display: number, refresh = false,
-    translationBeforeOriginal?: boolean, forceOverride = false): boolean {
+type TranslationDisplayMode = 'single' | 'bilingual';
+type TightBilingualClipMeasurements = Parameters<typeof hasTightBilingualClip>[1];
+
+// 原文提示只由本模块登记；状态层经注入钩子在换代、恢复、丢弃与全量恢复时注销和清理，避免依赖 UI 配置。
+setCompactOriginalTooltipLifecycle({
+    unregister: unregisterCompactOriginalTooltip,
+    hide: hideCompactOriginalTooltip,
+    cleanup: cleanupCompactOriginalTooltip,
+});
+
+/**
+ * 惰性读取原文：按钮型 input 读取属性原值，紧凑正文沿用重放来源，交互控件读取翻译前的 Text 原值
+ * （按 DOM 顺序直接拼接以保持宿主自身的词间空白），均缺失时回退请求原文；空白折叠后为空即不提示。
+ */
+function readCompactOriginalText(state: TranslationState): string | null {
+    const raw = state.controlValue ? state.controlValue.original
+        : state.compactSingle && state.bilingualReplay ? state.bilingualReplay.sources.join(' ')
+            : state.originalTextValues.length > 0 ? state.originalTextValues.map(({value}) => value).join('')
+                : state.sourceText;
+    const text = raw.replace(/[\s\u3000]+/gu, ' ').trim();
+    return text || null;
+}
+
+/**
+ * 按请求的展示模式维护原文提示：仅已提交的交互控件或紧凑单译文正文在双语请求下登记，
+ * 其余情况（仅译文、加载/失败、已脱离）一律注销。读取时复验状态仍是登记时的同一代。
+ */
+export function syncCompactOriginalTooltip(node: HTMLElement, requestedMode: TranslationDisplayMode): void {
+    const state = getTranslationState(node);
+    if (!state || state.phase !== 'translated' || !node.isConnected || requestedMode !== 'bilingual' ||
+        (state.kind !== 'control' && !state.compactSingle)) {
+        unregisterCompactOriginalTooltip(node);
+        return;
+    }
+    registerCompactOriginalTooltip(node, () => getTranslationState(node) === state ? readCompactOriginalText(state) : null);
+}
+
+/**
+ * 渲染前的紧凑单译文判定：双语请求中受单行截断、紧凑高度裁切或位于 flex/grid 按钮链接内的整块短标签
+ * 改用单译文槽，避免双语行撑破或被宿主裁掉；合成行内段、手动分块与控件保持请求的展示模式。
+ */
+export function resolveCandidateDisplayMode(candidate: TranslationCandidate, displayMode: TranslationDisplayMode,
+    protectionOptions?: TranslationTextProtectionOptions, shouldStayOriginal?: (element: Element) => boolean): TranslationDisplayMode {
+    return displayMode === 'bilingual' && candidate.kind === 'content' && !candidate.nodes?.length && !candidate.manualChunk &&
+        isCompactSingleTranslationCandidate(candidate.element, protectionOptions, shouldStayOriginal) ? 'single' : displayMode;
+}
+
+/** 按目标模式复用已提交的原译文槽重绘当前工件；不触碰原文提示登记。 */
+function presentTranslationDisplayMode(node: HTMLElement, state: TranslationState, mode: TranslationDisplayMode,
+    refresh: boolean, translationBeforeOriginal?: boolean): boolean {
     const replay = state.bilingualReplay;
-    const requestedMode = display === 0 ? 'single' : 'bilingual';
-    // 显式快捷方案只约束显示模式；全局上下顺序与字体对齐仍应能应用于其现有结果，顶部条主动切换时放行。
-    const mode = replay?.displayModeOverridden && !forceOverride ? state.mode : requestedMode;
     const orderChanged = translationBeforeOriginal !== undefined && Boolean(replay?.translationBeforeOriginal) !== translationBeforeOriginal;
     if (!node.isConnected || state.kind !== 'content' || state.phase !== 'translated' || !replay ||
         (!refresh && state.mode === mode && !orderChanged)) return false;
@@ -63,12 +111,49 @@ export function syncTranslationDisplayMode(node: HTMLElement, state: Translation
         }
         setRenderedStyleAttribute(node);
     }, [node]);
+    // 重新挂出的双语译文在截断复核与渲染隔离完成后再检查紧裁切，必要时降级为紧凑单译文。
+    if (mode === 'bilingual') runAfterBilingualRenderCommit(() => reconcileTightBilingualClip(node));
     return true;
 }
 
-/** 校订底稿更新只重绘当前模式，显式快捷方案的模式与请求身份保持不变。 */
+/**
+ * 请求与显示解耦：显式模式覆盖默认沿用本次请求，顶部翻译条主动切换时允许原位覆盖。
+ * 紧凑单译文 owner 始终保持单译文；请求的展示模式只决定是否为其（及交互控件）登记原文提示。
+ */
+export function syncTranslationDisplayMode(node: HTMLElement, state: TranslationState, display: number, refresh = false,
+    translationBeforeOriginal?: boolean, forceOverride = false): boolean {
+    // 显式快捷方案只约束显示模式；全局上下顺序与字体对齐仍应能应用于其现有结果，顶部条主动切换时放行。
+    // 紧凑单译文只会在双语请求下产生，因此其被冻结的展示模式就是双语。
+    const requestedMode: TranslationDisplayMode = state.bilingualReplay?.displayModeOverridden && !forceOverride
+        ? (state.compactSingle ? 'bilingual' : state.mode)
+        : display === 0 ? 'single' : 'bilingual';
+    const presented = presentTranslationDisplayMode(node, state, state.compactSingle ? 'single' : requestedMode,
+        refresh, translationBeforeOriginal);
+    if (state.kind === 'control' || state.compactSingle) syncCompactOriginalTooltip(node, requestedMode);
+    return presented;
+}
+
+/** 校订底稿更新只重绘当前模式，显式快捷方案的模式、请求身份与原文提示登记保持不变。 */
 export function refreshTranslationPresentation(node: HTMLElement, state: TranslationState): boolean {
-    return syncTranslationDisplayMode(node, state, state.mode === 'single' ? 0 : 1, true);
+    return presentTranslationDisplayMode(node, state, state.mode, true);
+}
+
+/**
+ * 双语提交后的紧裁切回退：外部样式表把短标签固定在单行高度并裁掉双语内容时，
+ * 原位改用紧凑单译文并释放布局租约；无法重绘时撤销标记，保持现有双语工件。
+ */
+export function reconcileTightBilingualClip(node: HTMLElement, measurements?: TightBilingualClipMeasurements): boolean {
+    const state = getTranslationState(node);
+    if (!state || state.phase !== 'translated' || state.mode !== 'bilingual' || state.kind !== 'content' ||
+        state.compactSingle || !state.bilingualReplay || !node.isConnected || !hasTightBilingualClip(node, measurements)) return false;
+    setCompactSingle(node);
+    if (!presentTranslationDisplayMode(node, state, 'single', false)) {
+        state.compactSingle = undefined;
+        return false;
+    }
+    // 仅当前显示为双语时才会进入此处，因此请求的展示模式就是双语。
+    syncCompactOriginalTooltip(node, 'bilingual');
+    return true;
 }
 
 let cachedSiteDisplayHref: string | undefined;

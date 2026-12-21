@@ -20,7 +20,8 @@ import {
     sanitizeConfigHistoryCredentials,
     type ConfigCredentials,
 } from '@/src/core/config/credentials';
-import {getStoredConfigRevision, isConfigRecord, parseStoredConfig, serializeConfig} from './schema';
+import {toPublicConfig} from './history';
+import {CONFIG_REVISION_FIELD, getStoredConfigRevision, isConfigRecord, parseStoredConfig, serializeConfig} from './schema';
 import {
     CONFIG_COUNT_STORAGE_KEY,
     CONFIG_HISTORY_SANITIZED_MARKER_KEY,
@@ -251,19 +252,20 @@ async function migrateTrustedConfigStorage(
     }
     if (sessionCredentials !== null) await state.storage.removeItem(SESSION_CREDENTIALS_STORAGE_KEY);
 
-    const nextStoredConfig = createStoredConfigRecord(state, normalized, state.persistedConfigRevision);
+    const publicConfig = toPublicConfig(normalized) as unknown as Record<string, unknown>;
+    const nextStoredConfig = createStoredConfigRecord(state, normalized, state.persistedConfigRevision, undefined, publicConfig);
     const storedNeedsMigration = !isConfigRecord(storedValue)
         || typeof storedValue === 'string'
         || serializeConfig(storedValue) !== serializeConfig(nextStoredConfig);
     if (storedNeedsMigration) {
         const migratedRevision = state.persistedConfigRevision + 1;
         if (!Number.isSafeInteger(migratedRevision)) throw new RangeError('配置迁移 revision 超过安全整数范围');
-        await state.storage.setItem(CONFIG_STORAGE_KEY, createStoredConfigRecord(state, normalized, migratedRevision));
+        await state.storage.setItem(CONFIG_STORAGE_KEY, {...nextStoredConfig, [CONFIG_REVISION_FIELD]: migratedRevision});
         state.persistedConfigRevision = Math.max(state.persistedConfigRevision, migratedRevision);
     }
     rememberCommittedConfig(state, normalized);
     state.lastPersistedSerialized = serialized;
-    syncPublicConfigProjection(state, normalized, state.persistedConfigRevision);
+    syncPublicConfigProjection(state, state.persistedConfigRevision, publicConfig);
     registerCredentialWatch(state);
 }
 

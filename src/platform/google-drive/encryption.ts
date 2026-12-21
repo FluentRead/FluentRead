@@ -122,6 +122,61 @@ export function evaluatePassphraseStrength(value: string): PassphraseStrength {
     return 'weak';
 }
 
+const CANONICAL_PAD2_RE = /[AQgw]==$/u;
+const CANONICAL_PAD1_RE = /[AEIMQUYcgkosw048]=$/u;
+const BASE64_BODY_RE = /^[A-Za-z0-9+/]+={0,2}$/u;
+const DERIVED_KEY_CACHE_MAX = 16;
+const DERIVED_KEY_CACHE_TTL_MS = 10 * 60_000;
+
+interface CachedDriveKeyEntry {
+    readonly key: CryptoKey;
+    readonly expiresAt: number;
+}
+
+interface DriveKeyCacheBucket {
+    readonly pepper: Uint8Array<ArrayBuffer>;
+    readonly entries: Map<string, CachedDriveKeyEntry>;
+}
+
+const driveKeyCaches = new WeakMap<SubtleCrypto, DriveKeyCacheBucket>();
+const utf8Encoder = new TextEncoder();
+
+function getDriveKeyCacheBucket(cryptoApi: Crypto): DriveKeyCacheBucket {
+    let bucket = driveKeyCaches.get(cryptoApi.subtle);
+    if (!bucket) {
+        const pepper = cryptoApi.getRandomValues(new Uint8Array(new ArrayBuffer(32)));
+        bucket = {pepper, entries: new Map()};
+        driveKeyCaches.set(cryptoApi.subtle, bucket);
+    }
+    return bucket;
+}
+
+async function computeDerivedKeyCacheTag(
+    cryptoApi: Crypto,
+    bucket: DriveKeyCacheBucket,
+    kdfMaterial: string,
+    salt: Uint8Array<ArrayBuffer>,
+): Promise<string> {
+    const materialBytes = utf8Encoder.encode(kdfMaterial);
+    const input = new Uint8Array(new ArrayBuffer(bucket.pepper.byteLength + salt.byteLength + materialBytes.byteLength));
+    input.set(bucket.pepper, 0);
+    input.set(salt, bucket.pepper.byteLength);
+    input.set(materialBytes, bucket.pepper.byteLength + salt.byteLength);
+    materialBytes.fill(0);
+    try {
+        const digest = await cryptoApi.subtle.digest('SHA-256', input);
+        return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    } finally {
+        input.fill(0);
+    }
+}
+
+/** 清除当前会话内存中的不可导出派生密钥缓存（用于锁定、退出、过期或口令变更）。 */
+export function clearDriveKeyCache(): void {
+    const subtle = globalThis.crypto?.subtle;
+    if (subtle) driveKeyCaches.delete(subtle);
+}
+
 function encode(bytes: Uint8Array): string {
     let binary = '';
     for (let offset = 0; offset < bytes.length; offset += 32_768) {
@@ -131,15 +186,24 @@ function encode(bytes: Uint8Array): string {
 }
 
 function decode(value: unknown, expectedLength?: number): Uint8Array<ArrayBuffer> {
-    if (typeof value !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/u.test(value)) throw new DriveEncryptionError('云端密文编码无效', 'corrupted');
-    let bytes: Uint8Array<ArrayBuffer>;
-    try {
-        bytes = Uint8Array.from(atob(value), char => char.charCodeAt(0));
-    } catch {
+    if (
+        typeof value !== 'string'
+        || value.length === 0
+        || value.length % 4 !== 0
+        || !BASE64_BODY_RE.test(value)
+        || (value.endsWith('==') ? !CANONICAL_PAD2_RE.test(value) : value.endsWith('=') && !CANONICAL_PAD1_RE.test(value))
+    ) {
         throw new DriveEncryptionError('云端密文编码无效', 'corrupted');
     }
-    if (encode(bytes) !== value || (expectedLength !== undefined && bytes.length !== expectedLength)) {
+    const padLength = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+    const decodedLength = (value.length / 4) * 3 - padLength;
+    if (expectedLength !== undefined && decodedLength !== expectedLength) {
         throw new DriveEncryptionError('云端密文编码无效', 'corrupted');
+    }
+    const binary = atob(value);
+    const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+    for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
     }
     return bytes;
 }
@@ -150,11 +214,33 @@ function runtime(): Crypto {
 }
 
 async function deriveKey(crypto: Crypto, passphraseMaterial: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
-    const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphraseMaterial), 'PBKDF2', false, ['deriveKey']);
-    return crypto.subtle.deriveKey(
+    const bucket = getDriveKeyCacheBucket(crypto);
+    const tag = await computeDerivedKeyCacheTag(crypto, bucket, passphraseMaterial, salt);
+    const now = Date.now();
+    const cached = bucket.entries.get(tag);
+    if (cached && cached.expiresAt > now) {
+        bucket.entries.delete(tag);
+        bucket.entries.set(tag, cached);
+        return cached.key;
+    }
+    if (cached) bucket.entries.delete(tag);
+    const materialBytes = utf8Encoder.encode(passphraseMaterial);
+    let material: CryptoKey;
+    try {
+        material = await crypto.subtle.importKey('raw', materialBytes, 'PBKDF2', false, ['deriveKey']);
+    } finally {
+        materialBytes.fill(0);
+    }
+    const derived = await crypto.subtle.deriveKey(
         {name: 'PBKDF2', hash: 'SHA-256', iterations: DRIVE_ENCRYPTION_ITERATIONS, salt},
         material, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt'],
     );
+    if (bucket.entries.size >= DERIVED_KEY_CACHE_MAX) {
+        const oldestKey = bucket.entries.keys().next().value!;
+        bucket.entries.delete(oldestKey);
+    }
+    bucket.entries.set(tag, {key: derived, expiresAt: now + DERIVED_KEY_CACHE_TTL_MS});
+    return derived;
 }
 
 function parseEnvelope(content: string): {envelope: DriveEncryptedEnvelope; metadata: DriveEnvelopeMetadata; aad: Uint8Array<ArrayBuffer>} {
@@ -282,7 +368,12 @@ async function decryptCiphertext(
     catch {throw new DriveEncryptionError('解密后的配置不是有效 JSON', 'corrupted');}
 }
 
-async function decrypt(content: string, passphrase: string, maxPlaintextBytes: number, options?: DriveDecryptOptions): Promise<unknown> {
+async function decryptWithKey(
+    content: string,
+    passphrase: string,
+    maxPlaintextBytes: number,
+    options?: DriveDecryptOptions,
+): Promise<{value: unknown; derivedKey: DerivedDriveEncryptionKey | null}> {
     validateDrivePassphrase(passphrase);
     const {envelope, metadata, aad} = parseEnvelope(content);
     if (options?.expectedKeyMode && options.expectedKeyMode !== metadata.keyMode) {
@@ -301,7 +392,21 @@ async function decrypt(content: string, passphrase: string, maxPlaintextBytes: n
     // v3 使用应用绑定口令材料；v1 与历史 v2 保持原有派生材料以确保 100% 兼容。
     const kdfMaterial = metadata.version === 3 ? composeCustomPassphraseMaterial(passphrase) : passphrase;
     const key = await deriveKey(crypto, kdfMaterial, salt);
-    return decryptCiphertext(crypto, key, iv, aad, ciphertext, maxPlaintextBytes);
+    const value = await decryptCiphertext(crypto, key, iv, aad, ciphertext, maxPlaintextBytes);
+    const derivedKey: DerivedDriveEncryptionKey | null = metadata.version === 2
+        ? null
+        : Object.freeze({
+            key,
+            salt,
+            saltBase64: envelope.salt,
+            keyMode: metadata.keyMode,
+            version: metadata.version,
+        });
+    return {value, derivedKey};
+}
+
+async function decrypt(content: string, passphrase: string, maxPlaintextBytes: number, options?: DriveDecryptOptions): Promise<unknown> {
+    return (await decryptWithKey(content, passphrase, maxPlaintextBytes, options)).value;
 }
 
 export function encryptDriveConfig(value: unknown, passphrase: string, options?: DriveEncryptOptions): Promise<string> {
@@ -312,6 +417,22 @@ export function decryptDriveConfig(content: string, passphrase: string, options?
 }
 export function decryptDrivePreview(content: string, passphrase: string, options?: DriveDecryptOptions): Promise<unknown> {
     return decrypt(content, passphrase, GOOGLE_DRIVE_MAX_PREVIEW_BYTES, options);
+}
+/** 解密云端配置并返回其不可导出的派生密钥（v1/v3），供同一事务内以全新随机 IV 复用。 */
+export function openDriveConfig(
+    content: string,
+    passphrase: string,
+    options?: DriveDecryptOptions,
+): Promise<{value: unknown; derivedKey: DerivedDriveEncryptionKey | null}> {
+    return decryptWithKey(content, passphrase, GOOGLE_DRIVE_MAX_CONFIG_BYTES, options);
+}
+/** 解密预览事务并返回其不可导出的派生密钥（v1/v3），供 MV3 唤醒后直接复用且使用全新随机 IV。 */
+export function openDrivePreview(
+    content: string,
+    passphrase: string,
+    options?: DriveDecryptOptions,
+): Promise<{value: unknown; derivedKey: DerivedDriveEncryptionKey | null}> {
+    return decryptWithKey(content, passphrase, GOOGLE_DRIVE_MAX_PREVIEW_BYTES, options);
 }
 /** 使用事务内预派生的不可导出密钥加密云端配置，每次调用均使用全新 96-bit 随机 IV。 */
 export async function encryptDriveConfigWithKey(value: unknown, derivedKey: DerivedDriveEncryptionKey): Promise<string> {

@@ -638,10 +638,12 @@ async function archiveExportDocument(extension: 'epub' | 'docx'): Promise<Parsed
 }
 
 it.each(['epub', 'docx'] as const)('documentbinaryAudit stops a pending %s export ZIP load before late completion and permits a real retry', async extension => {
+    const archiveMod = await import('@/src/features/document-translation/services/archive');
     const document = await archiveExportDocument(extension);
     const bytes = document.binary!.bytes;
     const lateZip = await JSZip.loadAsync(bytes);
     const encodeArchive = vi.spyOn(lateZip, 'generateInternalStream');
+    const bypass = vi.spyOn(archiveMod, 'assertArchiveSafetyFromBytes').mockReturnValueOnce(false);
     const pending = deferred<JSZip>();
     const load = vi.spyOn(JSZip, 'loadAsync').mockReturnValueOnce(pending.promise);
     const controller = new AbortController(), reason = new Error('export ZIP load stopped');
@@ -662,6 +664,7 @@ it.each(['epub', 'docx'] as const)('documentbinaryAudit stops a pending %s expor
     expect(encodeArchive).not.toHaveBeenCalled();
     expect(progress).not.toHaveBeenCalled();
     load.mockRestore();
+    bypass.mockRestore();
     const retry = await createDocumentDownload(document, translations, 'bilingual');
     const reopened = await JSZip.loadAsync(retry.data as Uint8Array);
     const path = extension === 'epub' ? 'OPS/ch.xhtml' : 'word/document.xml';
@@ -670,7 +673,9 @@ it.each(['epub', 'docx'] as const)('documentbinaryAudit stops a pending %s expor
 });
 
 it.each(['epub', 'docx'] as const)('documentbinaryAudit consumes a late %s export ZIP rejection after cancellation', async extension => {
+    const archiveMod = await import('@/src/features/document-translation/services/archive');
     const document = await archiveExportDocument(extension);
+    const bypass = vi.spyOn(archiveMod, 'assertArchiveSafetyFromBytes').mockReturnValueOnce(false);
     const pending = deferred<JSZip>();
     const load = vi.spyOn(JSZip, 'loadAsync').mockReturnValueOnce(pending.promise);
     const controller = new AbortController(), reason = new Error('cancel before ZIP rejection');
@@ -691,6 +696,7 @@ it.each(['epub', 'docx'] as const)('documentbinaryAudit consumes a late %s expor
         expect(progress).not.toHaveBeenCalled();
         expect(unhandled).not.toHaveBeenCalled();
     } finally {
+        bypass.mockRestore();
         process.removeListener('unhandledRejection', unhandled);
     }
 });

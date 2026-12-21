@@ -152,15 +152,23 @@ export interface SessionKeyMaterialProviderOptions {
     logger?: Pick<Console, 'warn'>;
 }
 
+const UTF8_ENCODER = new TextEncoder();
+
 function comparable(value: unknown): string {
     return JSON.stringify(value);
+}
+
+function getConfigRevisionFast(value: unknown): number {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return 0;
+    const rev = (value as {__fluentConfigRevision?: unknown}).__fluentConfigRevision;
+    return typeof rev === 'number' && Number.isSafeInteger(rev) && rev > 0 ? rev : 0;
 }
 
 async function configValueDigest(value: unknown): Promise<string> {
     if (!globalThis.crypto?.subtle) throw new Error('当前浏览器不支持配置迁移校验');
     const digest = new Uint8Array(await globalThis.crypto.subtle.digest(
         'SHA-256',
-        new TextEncoder().encode(comparable(value)),
+        UTF8_ENCODER.encode(comparable(value)),
     ));
     return [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -522,13 +530,36 @@ export function createRemoteConfigStorage(
 ): ConfigStoragePort {
     const listeners = new Map<string, Set<ConfigStorageListener>>();
     const values = new Map<string, unknown>();
+    let lastPrimaryComparable: {ref: unknown; serialized: string} | null = null;
     const latestReadRequests = new Map<string, Promise<SettledConfigStorageRead>>();
     const pendingNotificationKeys = new Set<string>();
     const publicProjection = options.publicProjection;
     let stopProjectionWatch: (() => void) | null = null;
 
-    const emitKeyChange = (key: string, value: unknown, previous: unknown) => {
+    const getPrimaryComparable = (value: unknown): string => {
+        if (lastPrimaryComparable && lastPrimaryComparable.ref === value) return lastPrimaryComparable.serialized;
+        const serialized = comparable(value);
+        return serialized;
+    };
+
+    const setCachedValue = (key: string, value: unknown, knownSerialized?: string) => {
         values.set(key, value);
+        if (key === CONFIG_PRIMARY_INDEXED_DB_KEY) {
+            lastPrimaryComparable = knownSerialized !== undefined ? {ref: value, serialized: knownSerialized} : null;
+        }
+    };
+
+    const primaryValuesEqual = (previous: unknown, next: unknown): {equal: boolean; nextSerialized?: string} => {
+        if (Object.is(previous, next)) return {equal: true};
+        const previousRev = getConfigRevisionFast(previous);
+        const nextRev = getConfigRevisionFast(next);
+        if (previousRev > 0 && nextRev > 0 && previousRev !== nextRev) return {equal: false};
+        const nextSerialized = comparable(next);
+        return {equal: getPrimaryComparable(previous) === nextSerialized, nextSerialized};
+    };
+
+    const emitKeyChange = (key: string, value: unknown, previous: unknown, knownSerialized?: string) => {
+        setCachedValue(key, value, knownSerialized);
         listeners.get(key)?.forEach(listener => {
             try {listener(value, previous);}
             catch (error) {console.warn('[FluentRead] 配置存储订阅通知失败', error);}
@@ -540,7 +571,15 @@ export function createRemoteConfigStorage(
         stopProjectionWatch = publicProjection.watch((nextProjection) => {
             if (!isProjectionRecord(nextProjection)) return;
             const previous = values.get(CONFIG_PRIMARY_INDEXED_DB_KEY);
-            if (previous !== undefined && comparable(previous) === comparable(nextProjection)) return;
+            if (previous !== undefined) {
+                const check = primaryValuesEqual(previous, nextProjection);
+                if (check.equal) {
+                    setCachedValue(CONFIG_PRIMARY_INDEXED_DB_KEY, nextProjection, check.nextSerialized);
+                    return;
+                }
+                emitKeyChange(CONFIG_PRIMARY_INDEXED_DB_KEY, nextProjection, previous, check.nextSerialized);
+                return;
+            }
             emitKeyChange(CONFIG_PRIMARY_INDEXED_DB_KEY, nextProjection, previous);
         });
     };
@@ -593,13 +632,19 @@ export function createRemoteConfigStorage(
         if (stable.owner) {
             const shouldNotify = pendingNotificationKeys.delete(key);
             if (shouldNotify) {
-                if (previous === undefined || comparable(previous) !== comparable(value)) {
+                if (previous === undefined) {
+                    emitKeyChange(key, value, previous);
+                } else if (key === CONFIG_PRIMARY_INDEXED_DB_KEY) {
+                    const check = primaryValuesEqual(previous, value);
+                    if (!check.equal) emitKeyChange(key, value, previous, check.nextSerialized);
+                    else setCachedValue(key, value, check.nextSerialized);
+                } else if (comparable(previous) !== comparable(value)) {
                     emitKeyChange(key, value, previous);
                 } else {
-                    values.set(key, value);
+                    setCachedValue(key, value);
                 }
             } else {
-                values.set(key, value);
+                setCachedValue(key, value);
             }
         }
         return value as T | null;

@@ -833,4 +833,77 @@ describe('Google pending authorization ownership', () => {
         expect(identity.clearAllCachedAuthTokens).toHaveBeenCalledTimes(clears);
         expect(identity.removeCachedAuthToken).toHaveBeenCalledTimes(1);
     });
+
+    it('covers v2 preview derivedKey fallback, commit-time custom-passphrase guards, and learning captureLocal fallback', async () => {
+        const {commitRemoteSync, prepareRemoteSync} = await import('@/src/services/config/remoteConfigSyncOperations');
+        const {DRIVE_ENCRYPTION_FORMAT, DRIVE_ENCRYPTION_ITERATIONS} = await import('@/src/platform/google-drive/encryption');
+        const {proof} = await import('@/src/services/config/remoteConfigSyncTypes');
+
+        // 1. requireCustomPassphrase toggled on between prepare and commit (624-625)
+        const f1 = fixture();
+        const p1 = await f1.service.prepare(password, 1, 'c1', false);
+        await expect(createGoogleDriveSync({...f1.ports, requireCustomPassphrase: true}).commit(p1.id, password, 'upload', {}, 1, 'c1')).rejects.toThrow('自定义端到端');
+
+        // 2. requireCustomPassphraseForSensitive toggled on between prepare and commit (627-628)
+        const f2 = fixture();
+        const p2 = await f2.service.prepare(password, 1, 'c2', true);
+        await expect(createGoogleDriveSync({...f2.ports, requireCustomPassphraseForSensitive: true}).commit(p2.id, password, 'upload', {}, 1, 'c2')).rejects.toThrow('自定义端到端');
+
+        // 3. Learning port lacking optional captureSnapshot falls back to captureLocal (646:b1)
+        const f3 = fixture();
+        const scope = {includeVocabulary: true, includeVocabularyContext: false, includePersonalCorrections: false, includeReadingMaterials: false};
+        const emptyBundle = {format: 'fluentread-learning-sync' as const, version: 1 as const};
+        const {buildLearningSyncDiff} = await import('@/src/core/config/learningSync');
+        const captureLocal = vi.fn(async () => emptyBundle);
+        f3.ports.learning = {
+            captureLocal,
+            preview: vi.fn(() => buildLearningSyncDiff(scope, emptyBundle, null)),
+            selectCloudBundle: vi.fn(() => null),
+            validateApply: vi.fn(async () => undefined),
+            applyLocal: vi.fn(async () => undefined),
+        };
+        const rt3: Parameters<typeof prepareRemoteSync>[0] = {ports: f3.ports, pending: null, preparedTabId: null, preparations: new Set(), queue: Promise.resolve()};
+        const p3 = await prepareRemoteSync(rt3, password, 1, 'c3', false, new AbortController().signal, {learningScope: scope});
+        await commitRemoteSync(rt3, p3.id, password, 'upload', {});
+        expect(captureLocal).toHaveBeenCalledTimes(2);
+
+        // 4. Legacy v2 preview envelope yields derivedKey: null and falls back to encryptDriveConfig on commit (470:b1 & 525:b1)
+        const customPass = 'custom-legacy-v2-passphrase';
+        const f4 = fixture();
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const aad = new TextEncoder().encode('fluentread-drive-encrypted:2:custom:PBKDF2:SHA-256:600000:AES-256-GCM');
+        const mat = await crypto.subtle.importKey('raw', new TextEncoder().encode(customPass), 'PBKDF2', false, ['deriveKey']);
+        const v2Key = await crypto.subtle.deriveKey({name: 'PBKDF2', hash: 'SHA-256', iterations: DRIVE_ENCRYPTION_ITERATIONS, salt}, mat, {name: 'AES-GCM', length: 256}, false, ['encrypt']);
+        const previewId = 'v2-preview-id';
+        const previewProof = await proof(previewId, customPass, 'custom');
+        const previewBody = {
+            preview: {id: previewId, account: {id: 'fixture-account-a', email: 'tester@fixture.invalid'}, hasRemote: false, includeSensitive: false, remoteIncludesSensitive: false, hasBaseline: false, keyMode: 'custom' as const, changes: [], expiresAt: f4.ports.now() + 60_000},
+            local: f4.local,
+            proof: previewProof,
+        };
+        const enc = await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: aad, tagLength: 128}, v2Key, new TextEncoder().encode(JSON.stringify(previewBody)));
+        const toB64 = (buf: Uint8Array) => btoa(String.fromCharCode(...buf));
+        f4.state = {
+            version: 1,
+            connected: true,
+            accountId: 'fixture-account-a',
+            baseline: '',
+            lastSyncedAt: null,
+            prepared: {
+                id: previewId,
+                expiresAt: f4.ports.now() + 60_000,
+                content: JSON.stringify({format: DRIVE_ENCRYPTION_FORMAT, version: 2, keyMode: 'custom', kdf: 'PBKDF2-SHA256', iterations: DRIVE_ENCRYPTION_ITERATIONS, cipher: 'AES-256-GCM', salt: toB64(salt), iv: toB64(iv), ciphertext: toB64(new Uint8Array(enc))}),
+                tabId: 1,
+                clientId: 'c4',
+                accountId: 'a',
+                format: 2,
+                scope: 'settings',
+                keyMode: 'custom',
+                remote: null,
+            },
+        };
+        await createGoogleDriveSync(f4.ports).commit(previewId, customPass, 'upload', {}, 1, 'c4', {keyMode: 'custom'});
+        expect(f4.ports.api.write).toHaveBeenCalledOnce();
+    }, 15_000);
 });

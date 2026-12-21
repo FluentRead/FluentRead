@@ -49,6 +49,7 @@ export interface ConfigAuthorityState {
     readonly listeners: Set<ConfigListener>;
     readonly completedCountOperations: Map<string, {delta: number; count: number}>;
     readonly activeCountOperations: Map<string, {delta: number; promise: Promise<number>}>;
+    cachedCountOperations: PersistedCountOperation[] | null;
     readonly configReady: Promise<void>;
     resolveReady: () => void;
     rejectReady: (error: unknown) => void;
@@ -92,6 +93,7 @@ export function createConfigAuthorityState(dependencies: ConfigAuthorityDependen
         listeners: new Set<ConfigListener>(),
         completedCountOperations: new Map(),
         activeCountOperations: new Map(),
+        cachedCountOperations: null,
         configReady,
         resolveReady,
         rejectReady,
@@ -145,11 +147,14 @@ export function mergeCompletedCountOperations(
     operations: readonly PersistedCountOperation[],
     maximumCount: number,
 ): void {
+    let changed = false;
     for (const operation of operations) {
         if (operation.count <= maximumCount) {
             state.completedCountOperations.set(operation.id, {delta: operation.delta, count: operation.count});
+            changed = true;
         }
     }
+    if (changed) state.cachedCountOperations = null;
 }
 
 export function replaceCompletedCountOperations(
@@ -158,30 +163,44 @@ export function replaceCompletedCountOperations(
     maximumCount: number,
 ): void {
     state.completedCountOperations.clear();
+    const cached: PersistedCountOperation[] = [];
     for (const operation of operations) {
         if (operation.count <= maximumCount) {
             state.completedCountOperations.set(operation.id, {delta: operation.delta, count: operation.count});
+            cached.push(operation);
         }
     }
+    state.cachedCountOperations = cached.slice(-CONFIG_COUNT_OPERATION_CACHE_LIMIT);
 }
 
 export function getPersistedCountOperations(
     state: ConfigAuthorityState,
     nextOperation?: PersistedCountOperation,
 ): PersistedCountOperation[] {
-    const operations = [...state.completedCountOperations].map(([id, value]) => ({id, ...value}));
-    if (nextOperation) {
-        // 唯一调用方已在水合前后检查完成日志；进入此处的新操作 ID 尚未提交。
-        operations.push(nextOperation);
+    let operations = state.cachedCountOperations;
+    if (!operations) {
+        operations = [...state.completedCountOperations].map(([id, value]) => ({id, ...value}))
+            .slice(-CONFIG_COUNT_OPERATION_CACHE_LIMIT);
+        state.cachedCountOperations = operations;
     }
-    return operations.slice(-CONFIG_COUNT_OPERATION_CACHE_LIMIT);
+    if (!nextOperation) return operations;
+    // 唯一调用方已在水合前后检查完成日志；进入此处的新操作 ID 尚未提交。
+    return operations.length >= CONFIG_COUNT_OPERATION_CACHE_LIMIT
+        ? [...operations.slice(-(CONFIG_COUNT_OPERATION_CACHE_LIMIT - 1)), nextOperation]
+        : [...operations, nextOperation];
+}
+
+/** 从已脱敏公开对象构造带 revision 的公开投影，避免重复 normalizeConfig。 */
+export function buildPublicConfigProjectionFromPublic(
+    publicConfig: Record<string, unknown>,
+    revision: number,
+): Record<string, unknown> {
+    return revision > 0 ? {...publicConfig, [CONFIG_REVISION_FIELD]: revision} : {...publicConfig};
 }
 
 /** 构造严格脱敏的公开配置投影：经 toPublicConfig 移除所有凭据字段，仅保留非敏感公开配置及 revision。 */
 export function buildPublicConfigProjection(config: Config, revision: number): Record<string, unknown> {
-    const projection: Record<string, unknown> = {...(toPublicConfig(config) as unknown as Record<string, unknown>)};
-    if (revision > 0) projection[CONFIG_REVISION_FIELD] = revision;
-    return projection;
+    return buildPublicConfigProjectionFromPublic(toPublicConfig(config) as unknown as Record<string, unknown>, revision);
 }
 
 export function createStoredConfigRecord(
@@ -189,9 +208,10 @@ export function createStoredConfigRecord(
     nextConfig: Config,
     revision: number,
     countOperations = getPersistedCountOperations(state),
+    publicConfig: Record<string, unknown> = toPublicConfig(nextConfig) as unknown as Record<string, unknown>,
 ): Record<string, unknown> {
     return {
-        ...toPublicConfig(nextConfig),
+        ...publicConfig,
         [CONFIG_REVISION_FIELD]: revision,
         ...(state.trustedCredentialStorageContext && countOperations.length > 0
             ? {[CONFIG_COUNT_OPERATIONS_FIELD]: countOperations}

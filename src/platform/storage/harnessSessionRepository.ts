@@ -47,7 +47,7 @@ function validLimit(value: unknown): number {
 }
 
 function cloneSession(session: StoredHarnessSession): HarnessSession {
-    const {oldestTurnAt: _oldestTurnAt, ...publicSession} = structuredClone(session);
+    const {oldestTurnAt: _oldestTurnAt, ...publicSession} = session;
     return publicSession;
 }
 
@@ -104,17 +104,23 @@ export class HarnessSessionRepository implements HarnessSessionStore {
     private async cleanExpired(now = this.now()): Promise<number> {
         const cutoff = now - 30 * 24 * 60 * 60 * 1000;
         const all = await this.database.sessions.where('oldestTurnAt').belowOrEqual(cutoff).toArray();
+        const toDelete: string[] = [];
+        const toPut: StoredHarnessSession[] = [];
         let removed = 0;
         for (const original of all) {
             const cleaned = cleanSession(original, now);
             if (!cleaned.session) {
-                await this.database.sessions.delete(original.id);
+                toDelete.push(original.id);
                 removed += cleaned.removed || 1;
             } else if (cleaned.removed > 0) {
-                await this.database.sessions.put(cleaned.session);
+                toPut.push(cleaned.session);
                 removed += cleaned.removed;
             }
         }
+        await Promise.all([
+            toDelete.length > 0 ? this.database.sessions.bulkDelete(toDelete) : undefined,
+            toPut.length > 0 ? this.database.sessions.bulkPut(toPut) : undefined,
+        ]);
         this.lastPruneAt = now;
         return removed;
     }
@@ -230,15 +236,28 @@ export class HarnessSessionRepository implements HarnessSessionStore {
         await this.database.transaction('rw', this.database.sessions, async () => {
             const sessions = await this.database.sessions.toArray();
             const now = this.now();
+            const toDelete: string[] = [];
+            const toPut: StoredHarnessSession[] = [];
             for (const original of sessions) {
                 const cleaned = cleanSession(original, now);
                 if (!cleaned.session) {
-                    await this.database.sessions.delete(original.id);
+                    toDelete.push(original.id);
                     continue;
                 }
-                const turns = cleaned.session.turns.map(turn => turn.status === 'streaming' ? {...turn, status: 'stopped' as const} : turn);
-                await this.database.sessions.put({...cleaned.session, turns, oldestTurnAt: turns.reduce((oldest, turn) => Math.min(oldest, turn.createdAt), Number.MAX_SAFE_INTEGER)});
+                let stoppedAny = false;
+                const turns = cleaned.session.turns.map(turn => {
+                    if (turn.status !== 'streaming') return turn;
+                    stoppedAny = true;
+                    return {...turn, status: 'stopped' as const};
+                });
+                if (cleaned.removed > 0 || stoppedAny) {
+                    toPut.push({...cleaned.session, turns});
+                }
             }
+            await Promise.all([
+                toDelete.length > 0 ? this.database.sessions.bulkDelete(toDelete) : undefined,
+                toPut.length > 0 ? this.database.sessions.bulkPut(toPut) : undefined,
+            ]);
             this.lastPruneAt = now;
         });
     }

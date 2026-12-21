@@ -54,6 +54,7 @@ export interface BrowserSyncEncodeOptions {
     revision: string;
     modifiedTime: string;
     compressionStream?: typeof CompressionStream | null;
+    precomputedSha256?: string;
 }
 
 export interface BrowserSyncDecodeOptions {
@@ -67,12 +68,43 @@ const CHUNK_KEY_PATTERN = /^fluentreadSync:c:(0|[1-9]\d*)$/u;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]*$/u;
 
+function toOwnedBufferView(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+    if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+        return bytes as Uint8Array<ArrayBuffer>;
+    }
+    const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
+    copy.set(bytes);
+    return copy;
+}
+
 export function browserSyncChunkKey(index: number): string {
     return `${BROWSER_SYNC_CHUNK_PREFIX}${index}`;
 }
 
 export function utf8ByteLength(value: string): number {
-    return textEncoder.encode(value).byteLength;
+    let bytes = 0;
+    const length = value.length;
+    for (let index = 0; index < length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code < 0x80) {
+            bytes += 1;
+        } else if (code < 0x800) {
+            bytes += 2;
+        } else if (code >= 0xd800 && code <= 0xdbff) {
+            if (index + 1 < length) {
+                const next = value.charCodeAt(index + 1);
+                if (next >= 0xdc00 && next <= 0xdfff) {
+                    bytes += 4;
+                    index += 1;
+                    continue;
+                }
+            }
+            bytes += 3;
+        } else {
+            bytes += 3;
+        }
+    }
+    return bytes;
 }
 
 /** 按 Chrome/Firefox storage.sync 规则计算单项占用：key UTF-8 字节数 + JSON 序列化值字节数。 */
@@ -104,9 +136,8 @@ export function decodeBase64UrlToBytes(encoded: string): Uint8Array {
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+    const view = toOwnedBufferView(bytes);
+    const digest = await crypto.subtle.digest('SHA-256', view);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -161,9 +192,7 @@ async function compressPayloadBytes(
     }
     const stream = new Ctor('gzip');
     const writer = stream.writable.getWriter();
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const writePromise = writer.write(copy).then(() => writer.close()).catch(() => undefined);
+    const writePromise = writer.write(toOwnedBufferView(bytes)).then(() => writer.close()).catch(() => undefined);
     try {
         const compressed = await readStreamWithLimit(
             stream.readable as ReadableStream<Uint8Array>,
@@ -198,9 +227,7 @@ async function decompressPayloadBytes(
     }
     const stream = new Ctor('gzip');
     const writer = stream.writable.getWriter();
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const writePromise = writer.write(copy).then(() => writer.close()).catch(() => undefined);
+    const writePromise = writer.write(toOwnedBufferView(bytes)).then(() => writer.close()).catch(() => undefined);
     try {
         const result = await readStreamWithLimit(
             stream.readable as ReadableStream<Uint8Array>,
@@ -227,7 +254,9 @@ export async function encodeBrowserSyncPayload(
     if (rawBytes.byteLength === 0) {
         throw new BrowserSyncCodecError('corrupt', '浏览器同步内容不能为空。');
     }
-    const sha256 = await sha256Hex(rawBytes);
+    const sha256 = options.precomputedSha256 && SHA256_PATTERN.test(options.precomputedSha256)
+        ? options.precomputedSha256
+        : await sha256Hex(rawBytes);
     const compressed = await compressPayloadBytes(rawBytes, options.compressionStream);
     const encoded = encodeBytesToBase64Url(compressed.bytes);
 

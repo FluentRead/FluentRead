@@ -14,6 +14,7 @@ import {
     type PersonalCorrectionStore,
 } from '@/src/core/personal-corrections/public';
 export const PERSONAL_CORRECTION_STORAGE_KEY = 'local:personalCorrections' as const;
+const UTF8_ENCODER = new TextEncoder();
 function deepFreeze<T>(value: T): T {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) {
@@ -78,10 +79,18 @@ export class PersonalCorrectionRepository implements PersonalCorrectionStore {
         if (this.storage.writeOwner !== true || !this.storage.setItemIfUnchanged) throw new PersonalCorrectionError('个人校订存储不支持原子提交');
         this.invalidateCache();
         const valid = validateCorrectionSnapshot(value);
-        const bytes = () => new TextEncoder().encode(JSON.stringify(valid)).length;
+        const baseBytes = UTF8_ENCODER.encode(JSON.stringify({...valid, undo: []})).byteLength;
+        const undoBytes = valid.undo.map(item => UTF8_ENCODER.encode(JSON.stringify(item)).byteLength);
+        let totalBytes = baseBytes;
+        for (let i = 0; i < undoBytes.length; i += 1) totalBytes += undoBytes[i]! + (i > 0 ? 1 : 0);
         // 撤销保留受容量约束；优先移除较旧撤销，不让完整删除因附加快照挤满而失败。
-        while (bytes() > PERSONAL_CORRECTION_BYTES_LIMIT && valid.undo.length > 1) valid.undo.shift();
-        if (bytes() > PERSONAL_CORRECTION_BYTES_LIMIT) throw new PersonalCorrectionError('个人校订已达到 4 MiB，请先删除不需要的内容');
+        let dropCount = 0;
+        while (totalBytes > PERSONAL_CORRECTION_BYTES_LIMIT && valid.undo.length - dropCount > 1) {
+            totalBytes -= undoBytes[dropCount]! + 1;
+            dropCount += 1;
+        }
+        if (dropCount > 0) valid.undo.splice(0, dropCount);
+        if (totalBytes > PERSONAL_CORRECTION_BYTES_LIMIT) throw new PersonalCorrectionError('个人校订已达到 4 MiB，请先删除不需要的内容');
         this.writingDepth += 1;
         try {
             const committed = await this.storage.setItemIfUnchanged(PERSONAL_CORRECTION_STORAGE_KEY, expected, valid);

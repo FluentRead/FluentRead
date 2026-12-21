@@ -8,7 +8,13 @@ import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {stripDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
 import {analyzeDocxInlineParagraph, renderDocxInlineRuns} from '../core/docxInline';
 import type JSZip from 'jszip';
-import {generateDocumentArchive, preserveStoredDocumentEntries, spliceDocumentArchive, type SpliceArchiveEntry} from './archive';
+import {
+    assertArchiveSafetyFromBytes,
+    generateDocumentArchive,
+    preserveStoredDocumentEntries,
+    spliceDocumentArchiveAsync,
+    type SpliceArchiveEntry,
+} from './archive';
 import {
     getDocumentFormatLabel,
     getDocxPartLabel as docxPartTitle,
@@ -219,11 +225,8 @@ export async function renderDocx(
     options: CreateDocumentDownloadOptions,
 ): Promise<Uint8Array> {
     if (document.binary?.kind !== 'docx') throw new Error('DOCX 文档状态无效，请重新打开文件');
-    const {default: JSZip} = await import('jszip');
     options.signal?.throwIfAborted();
-    const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
-    options.signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'DOCX', document.binary.bytes.byteLength);
+    const canSplice = assertArchiveSafetyFromBytes(document.binary.bytes, 'DOCX');
     const yieldIfNeeded = createTimeSlicer();
     const replacements = new Map<string, SpliceArchiveEntry>();
     for (const part of document.binary.parts) {
@@ -231,12 +234,19 @@ export async function renderDocx(
         options.signal?.throwIfAborted();
         replacements.set(part.path, {data: await renderDocxPart(document, part, translations, mode), compression: 'DEFLATE'});
     }
-    const spliced = spliceDocumentArchive(document.binary.bytes, replacements, {
-        mimeType: getDocumentMimeType('docx'),
-        compressionLevel: 3,
-    }, {signal: options.signal, onProgress: options.onArchiveProgress});
-    if (spliced) return spliced;
+    if (canSplice) {
+        const spliced = await spliceDocumentArchiveAsync(document.binary.bytes, replacements, {
+            mimeType: getDocumentMimeType('docx'),
+            compressionLevel: 3,
+        }, {signal: options.signal, onProgress: options.onArchiveProgress});
+        if (spliced) return spliced;
+    }
 
+    const {default: JSZip} = await import('jszip');
+    options.signal?.throwIfAborted();
+    const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
+    options.signal?.throwIfAborted();
+    assertArchiveSafety(zip, 'DOCX', document.binary.bytes.byteLength);
     preserveStoredDocumentEntries(zip, document.binary.bytes, new Set(replacements.keys()));
     for (const [path, entry] of replacements) {
         zip.file(path, entry.data, {createFolders: false});

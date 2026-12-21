@@ -17,14 +17,14 @@ import {
     sanitizeConfigHistoryCredentials,
     type ConfigCredentials,
 } from '@/src/core/config/credentials';
-import {toRestorableConfig} from './history';
+import {toPublicConfig, toRestorableConfig} from './history';
 import {serializeConfig} from './schema';
 import {parseConfigCountIncrement, parseConfigCountOperationId} from './count';
 import {
     CONFIG_COUNT_STORAGE_KEY,
     applyConfig,
     assertConfigStorageWritesAllowed,
-    buildPublicConfigProjection,
+    buildPublicConfigProjectionFromPublic,
     createStoredConfigRecord,
     getPersistedCountOperations,
     notifyListeners,
@@ -36,11 +36,12 @@ import {
 /** 异步同步脱敏公开配置投影到 storage.local，不参与 count++ 高频路径，也不阻塞权威写入。 */
 export function syncPublicConfigProjection(
     state: ConfigAuthorityState,
-    config: Config,
-    revision = state.persistedConfigRevision,
+    revision: number,
+    publicConfig: Record<string, unknown>,
 ): void {
     if (!state.storage.writePublicProjection) return;
-    void Promise.resolve(state.storage.writePublicProjection(buildPublicConfigProjection(config, revision)))
+    const projection = buildPublicConfigProjectionFromPublic(publicConfig, revision);
+    void Promise.resolve(state.storage.writePublicProjection(projection))
         .catch(error => console.warn('[FluentRead] 公开配置投影同步失败', error));
 }
 
@@ -80,31 +81,33 @@ async function writeConfigPayloadToStorage(
     nextConfig: Config,
     storedRevision: number,
 ): Promise<void> {
+    const publicConfig = toPublicConfig(nextConfig) as unknown as Record<string, unknown>;
     if (!state.trustedCredentialStorageContext) {
         // 扩展 content script 只能持久化公开配置，不能访问专用凭据记录。
         // 兜底写入前，toPublicConfig 会移除凭据。
-        await state.storage.setItem(CONFIG_STORAGE_KEY, createStoredConfigRecord(state, nextConfig, storedRevision));
+        await state.storage.setItem(CONFIG_STORAGE_KEY, createStoredConfigRecord(state, nextConfig, storedRevision, undefined, publicConfig));
         state.persistedConfigRevision = Math.max(state.persistedConfigRevision, storedRevision);
         return;
     }
 
     const credentials = extractConfigCredentials(nextConfig);
+    const storedRecord = createStoredConfigRecord(state, nextConfig, storedRevision, undefined, publicConfig);
     if (state.storage.setItems) {
         const entries = new Map<string, unknown>([
             [LOCAL_CREDENTIALS_STORAGE_KEY, credentials],
-            [CONFIG_STORAGE_KEY, createStoredConfigRecord(state, nextConfig, storedRevision)],
+            [CONFIG_STORAGE_KEY, storedRecord],
         ]);
+        // 原子多键事务提交成功即确保持久性；仅在非原子回退与旧凭据迁移路径保留读回校验。
         await state.storage.setItems(entries, [SESSION_CREDENTIALS_STORAGE_KEY]);
-        await verifyStoredCredentials(state, credentials);
         state.persistedConfigRevision = Math.max(state.persistedConfigRevision, storedRevision);
-        syncPublicConfigProjection(state, nextConfig, state.persistedConfigRevision);
+        syncPublicConfigProjection(state, state.persistedConfigRevision, publicConfig);
         return;
     }
 
     await writeAndVerifyCredentials(state, credentials);
-    await state.storage.setItem(CONFIG_STORAGE_KEY, createStoredConfigRecord(state, nextConfig, storedRevision));
+    await state.storage.setItem(CONFIG_STORAGE_KEY, storedRecord);
     state.persistedConfigRevision = Math.max(state.persistedConfigRevision, storedRevision);
-    syncPublicConfigProjection(state, nextConfig, state.persistedConfigRevision);
+    syncPublicConfigProjection(state, state.persistedConfigRevision, publicConfig);
     // session:credentials 仅是上一版的兼容来源。持久记录和公开配置
     // 均成功后再删除，任何中断都至少保留一份可恢复凭据。
     await state.storage.removeItem(SESSION_CREDENTIALS_STORAGE_KEY);

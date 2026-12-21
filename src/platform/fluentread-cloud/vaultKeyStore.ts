@@ -77,12 +77,9 @@ interface SessionWrappedVmkRecord extends VaultKeyBinding {
 }
 
 function buildSessionWrapAad(binding: VaultKeyBinding): Uint8Array<ArrayBuffer> {
-    const encoded = textEncoder.encode(
+    return textEncoder.encode(
         `fr-session-wrap|v2|${binding.userId}|${binding.vaultId}|${binding.vaultVersion}|${binding.keyWrapVersion}`,
     );
-    const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
-    out.set(encoded);
-    return out;
 }
 
 function isValidBinding<T extends Partial<VaultKeyBinding>>(value: T): value is T & VaultKeyBinding {
@@ -100,12 +97,25 @@ function matchesBinding(entry: VaultKeyBinding, expected?: Partial<VaultKeyBindi
     return true;
 }
 
-function openIdbStore(
+const idbConnectionCaches = new WeakMap<IDBFactory, Map<string, Promise<IDBDatabase>>>();
+
+function getCachedIdbConnection(
     idbFactory: IDBFactory,
     dbName: string,
     storeName: string,
 ): Promise<IDBDatabase> {
-    return new Promise((resolve, reject) => {
+    let factoryCache = idbConnectionCaches.get(idbFactory);
+    if (!factoryCache) {
+        factoryCache = new Map();
+        idbConnectionCaches.set(idbFactory, factoryCache);
+    }
+    const cacheKey = `${dbName}\0${storeName}`;
+    const existing = factoryCache.get(cacheKey);
+    if (existing) return existing;
+    const evict = () => {
+        if (factoryCache!.get(cacheKey) === opened) factoryCache!.delete(cacheKey);
+    };
+    const opened = new Promise<IDBDatabase>((resolve, reject) => {
         const request = idbFactory.open(dbName, 1);
         request.onupgradeneeded = () => {
             const db = request.result;
@@ -113,9 +123,22 @@ function openIdbStore(
                 db.createObjectStore(storeName, {keyPath: 'id'});
             }
         };
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error ?? new Error('无法打开密钥保险库'));
+        request.onsuccess = () => {
+            const db = request.result;
+            db.onclose = evict;
+            db.onversionchange = () => {
+                db.close();
+                evict();
+            };
+            resolve(db);
+        };
+        request.onerror = () => {
+            evict();
+            reject(request.error ?? new Error('无法打开密钥保险库'));
+        };
     });
+    factoryCache.set(cacheKey, opened);
+    return opened;
 }
 
 async function withIdbStore<T>(
@@ -126,11 +149,10 @@ async function withIdbStore<T>(
     run: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<{ok: true; value: T} | {ok: false; value: null}> {
     if (!idbFactory) return {ok: false, value: null};
-    let db: IDBDatabase | null = null;
     try {
-        db = await openIdbStore(idbFactory, dbName, storeName);
+        const db = await getCachedIdbConnection(idbFactory, dbName, storeName);
         const value = await new Promise<T>((resolve, reject) => {
-            const tx = db!.transaction(storeName, mode);
+            const tx = db.transaction(storeName, mode);
             const request = run(tx.objectStore(storeName));
             if (mode === 'readwrite') {
                 let result!: T;
@@ -147,8 +169,6 @@ async function withIdbStore<T>(
         return {ok: true, value};
     } catch {
         return {ok: false, value: null};
-    } finally {
-        db?.close();
     }
 }
 

@@ -5,7 +5,13 @@
  * 模块边界：仅承担 PPTX/XLSX 二进制解析与导出，XML 节点解析委托 core/pptxXml 与 core/xlsxXml，压缩包安全校验复用 binaryShared。
  */
 import type JSZip from 'jszip';
-import {generateDocumentArchive, preserveStoredDocumentEntries} from './archive';
+import {
+    assertArchiveSafetyFromBytes,
+    generateDocumentArchive,
+    preserveStoredDocumentEntries,
+    spliceDocumentArchiveAsync,
+    type SpliceArchiveEntry,
+} from './archive';
 import {
     getDocumentFormatLabel,
     getDocumentMimeType,
@@ -206,19 +212,33 @@ export async function renderPptx(
     options: CreateDocumentDownloadOptions,
 ): Promise<Uint8Array> {
     if (document.binary?.kind !== 'pptx') throw new Error('PPTX 文档状态无效，请重新打开文件');
-    const {default: JSZip} = await import('jszip');
     options.signal?.throwIfAborted();
-    const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
-    options.signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'PPTX', document.binary.bytes.byteLength);
+    const canSplice = assertArchiveSafetyFromBytes(document.binary.bytes, 'PPTX');
     const {renderPptxPartXml} = await import('../core/pptxXml');
-    preserveStoredDocumentEntries(zip, document.binary.bytes, new Set(document.binary.parts.map(part => part.path)));
+    const replacements = new Map<string, SpliceArchiveEntry>();
     const yieldIfNeeded = createTimeSlicer();
     for (const part of document.binary.parts) {
         await yieldIfNeeded();
         options.signal?.throwIfAborted();
         const updated = renderPptxPartXml(part.source, part.paragraphSegments, document.segments, translations, mode);
-        zip.file(part.path, updated, {createFolders: false});
+        replacements.set(part.path, {data: updated, compression: 'DEFLATE'});
+    }
+    if (canSplice) {
+        const spliced = await spliceDocumentArchiveAsync(document.binary.bytes, replacements, {
+            mimeType: getDocumentMimeType('pptx'),
+            compressionLevel: 3,
+        }, {signal: options.signal, onProgress: options.onArchiveProgress});
+        if (spliced) return spliced;
+    }
+
+    const {default: JSZip} = await import('jszip');
+    options.signal?.throwIfAborted();
+    const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
+    options.signal?.throwIfAborted();
+    assertArchiveSafety(zip, 'PPTX', document.binary.bytes.byteLength);
+    preserveStoredDocumentEntries(zip, document.binary.bytes, new Set(replacements.keys()));
+    for (const [path, entry] of replacements) {
+        zip.file(path, entry.data, {createFolders: false});
     }
     return generateDocumentArchive(zip, {
         mimeType: getDocumentMimeType('pptx'),
@@ -234,11 +254,8 @@ export async function renderXlsx(
     options: CreateDocumentDownloadOptions,
 ): Promise<Uint8Array> {
     if (document.binary?.kind !== 'xlsx') throw new Error('XLSX 文档状态无效，请重新打开文件');
-    const {default: JSZip} = await import('jszip');
     options.signal?.throwIfAborted();
-    const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
-    options.signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'XLSX', document.binary.bytes.byteLength);
+    const canSplice = assertArchiveSafetyFromBytes(document.binary.bytes, 'XLSX');
     const {appendXlsxSharedStringsXml, parseXlsxSharedStrings, renderXlsxWorksheetXml} = await import('../core/xlsxXml');
     const sharedStringsSource = document.binary.sharedStringsSource;
     const sharedStrings = sharedStringsSource ? parseXlsxSharedStrings(sharedStringsSource) : [];
@@ -253,7 +270,7 @@ export async function renderXlsx(
         return index;
     };
 
-    const changedPaths = new Set<string>();
+    const replacements = new Map<string, SpliceArchiveEntry>();
     const yieldIfNeeded = createTimeSlicer();
     for (const sheet of document.binary.sheets) {
         await yieldIfNeeded();
@@ -268,16 +285,30 @@ export async function renderXlsx(
             appendSharedString,
         );
         if (updated !== sheet.source) {
-            zip.file(sheet.path, updated, {createFolders: false});
-            changedPaths.add(sheet.path);
+            replacements.set(sheet.path, {data: updated, compression: 'DEFLATE'});
         }
     }
     if (appendedStrings.length > 0 && document.binary.sharedStringsPath && sharedStringsSource !== undefined) {
         const updatedShared = appendXlsxSharedStringsXml(sharedStringsSource, appendedStrings, sharedStrings.length);
-        zip.file(document.binary.sharedStringsPath, updatedShared, {createFolders: false});
-        changedPaths.add(document.binary.sharedStringsPath);
+        replacements.set(document.binary.sharedStringsPath, {data: updatedShared, compression: 'DEFLATE'});
     }
-    preserveStoredDocumentEntries(zip, document.binary.bytes, changedPaths);
+    if (canSplice) {
+        const spliced = await spliceDocumentArchiveAsync(document.binary.bytes, replacements, {
+            mimeType: getDocumentMimeType('xlsx'),
+            compressionLevel: 3,
+        }, {signal: options.signal, onProgress: options.onArchiveProgress});
+        if (spliced) return spliced;
+    }
+
+    const {default: JSZip} = await import('jszip');
+    options.signal?.throwIfAborted();
+    const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
+    options.signal?.throwIfAborted();
+    assertArchiveSafety(zip, 'XLSX', document.binary.bytes.byteLength);
+    preserveStoredDocumentEntries(zip, document.binary.bytes, new Set(replacements.keys()));
+    for (const [path, entry] of replacements) {
+        zip.file(path, entry.data, {createFolders: false});
+    }
     return generateDocumentArchive(zip, {
         mimeType: getDocumentMimeType('xlsx'),
         compression: 'DEFLATE',

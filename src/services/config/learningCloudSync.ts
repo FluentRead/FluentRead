@@ -52,8 +52,15 @@ export interface LearningCloudSyncPorts {
     now?: () => number;
 }
 
+export interface LearningSyncLocalSnapshot {
+    vocabulary?: VocabularyBookExport;
+    personalCorrections?: Awaited<ReturnType<PersonalCorrectionStore['read']>>;
+    materials?: MaterialBackup;
+}
+
 export interface LearningCloudSyncService {
     captureLocal(scope: LearningSyncScope): Promise<LearningSyncBundle | null>;
+    captureSnapshot?(scope: LearningSyncScope): Promise<{bundle: LearningSyncBundle | null; snapshot: LearningSyncLocalSnapshot}>;
     preview(scope: LearningSyncScope, local: LearningSyncBundle | null, remote: LearningSyncBundle | null): {
         merged: LearningSyncBundle;
         summary: LearningSyncPreviewSummary;
@@ -70,12 +77,14 @@ export interface LearningCloudSyncService {
         scope: LearningSyncScope,
         remote: LearningSyncBundle | null,
         merged: LearningSyncBundle | null,
+        snapshot?: LearningSyncLocalSnapshot,
     ): Promise<void>;
     applyLocal(
         direction: 'upload' | 'download' | 'merge',
         scope: LearningSyncScope,
         remote: LearningSyncBundle | null,
         merged: LearningSyncBundle | null,
+        snapshot?: LearningSyncLocalSnapshot,
     ): Promise<void>;
 }
 
@@ -207,8 +216,9 @@ function toMaterialRecord(item: LearningSyncReadingMaterial, existing?: Material
 export function createLearningCloudSync(ports: LearningCloudSyncPorts): LearningCloudSyncService {
     const now = ports.now ?? Date.now;
 
-    async function captureLocal(scope: LearningSyncScope): Promise<LearningSyncBundle | null> {
-        if (!hasAnyLearningSyncScope(scope)) return null;
+    async function captureSnapshot(scope: LearningSyncScope): Promise<{bundle: LearningSyncBundle | null; snapshot: LearningSyncLocalSnapshot}> {
+        const snapshot: LearningSyncLocalSnapshot = {};
+        if (!hasAnyLearningSyncScope(scope)) return {bundle: null, snapshot};
         const bundle: LearningSyncBundle = {
             format: LEARNING_SYNC_FORMAT,
             version: LEARNING_SYNC_VERSION,
@@ -218,6 +228,7 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
                 includePrivateContext: scope.includeVocabularyContext,
                 now: now(),
             });
+            snapshot.vocabulary = exported;
             if (exported.entries.length > LEARNING_SYNC_MAX_VOCABULARY) {
                 throw new LearningSyncError('本机单词本超出 5000 条同步上限，请清理后再同步');
             }
@@ -264,17 +275,23 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
             };
         }
         if (scope.includePersonalCorrections) {
-            const {value} = await ports.personalCorrections.read();
-            bundle.personalCorrections = structuredClone(value.state);
+            const readResult = await ports.personalCorrections.read();
+            snapshot.personalCorrections = readResult;
+            bundle.personalCorrections = structuredClone(readResult.value.state);
         }
         if (scope.includeReadingMaterials) {
             const exported = await ports.materials.exportData(now());
+            snapshot.materials = exported;
             const sorted = [...exported.materials].sort((a, b) => b.lastReadAt - a.lastReadAt || a.identityKey.localeCompare(b.identityKey));
             bundle.readingMaterials = sorted
                 .slice(0, LEARNING_SYNC_MAX_MATERIALS)
                 .map(projectMaterialRecord);
         }
-        return validateLearningSyncBundle(bundle);
+        return {bundle: validateLearningSyncBundle(bundle), snapshot};
+    }
+
+    async function captureLocal(scope: LearningSyncScope): Promise<LearningSyncBundle | null> {
+        return (await captureSnapshot(scope)).bundle;
     }
 
     function preview(scope: LearningSyncScope, local: LearningSyncBundle | null, remote: LearningSyncBundle | null) {
@@ -308,9 +325,14 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
         return hasLearningBundleContent(next) ? validateLearningSyncBundle(next) : null;
     }
 
-    async function applyPersonalCorrections(incoming: NonNullable<LearningSyncBundle['personalCorrections']>): Promise<void> {
+    async function applyPersonalCorrections(
+        incoming: NonNullable<LearningSyncBundle['personalCorrections']>,
+        initialSnapshot?: LearningSyncLocalSnapshot['personalCorrections'],
+    ): Promise<void> {
         for (let attempt = 0; attempt < 2; attempt++) {
-            const {value, expected} = await ports.personalCorrections.read();
+            const {value, expected} = attempt === 0 && initialSnapshot
+                ? initialSnapshot
+                : await ports.personalCorrections.read();
             const merged = mergeLearningPersonalCorrections(value.state, incoming).merged;
             const cleanEntries = merged.entries.map(({updatedAt: _updatedAt, ...rest}) => rest);
             const committed = await ports.personalCorrections.write(expected, {
@@ -333,12 +355,13 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
         scope: LearningSyncScope,
         remote: LearningSyncBundle | null,
         merged: LearningSyncBundle | null,
+        snapshot?: LearningSyncLocalSnapshot,
     ): Promise<void> {
         if (direction === 'upload' || !hasAnyLearningSyncScope(scope)) return;
         const source = direction === 'merge' ? merged : remote;
         if (!source) return;
         if (scope.includeVocabulary && source.vocabulary) {
-            const existing = await ports.vocabulary.exportData({includePrivateContext: false, now: now()});
+            const existing = snapshot?.vocabulary ?? await ports.vocabulary.exportData({includePrivateContext: false, now: now()});
             const keys = new Set(existing.entries.map(entry => entry.identityKey));
             for (const entry of source.vocabulary.entries) keys.add(entry.identityKey);
             if (keys.size > LEARNING_SYNC_MAX_VOCABULARY) {
@@ -346,7 +369,7 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
             }
         }
         if (scope.includePersonalCorrections && source.personalCorrections) {
-            const {value} = await ports.personalCorrections.read();
+            const {value} = snapshot?.personalCorrections ?? await ports.personalCorrections.read();
             const projectIds = new Set([
                 ...value.state.projects.map(project => project.id),
                 ...source.personalCorrections.projects.map(project => project.id),
@@ -379,7 +402,7 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
             }
         }
         if (scope.includeReadingMaterials && source.readingMaterials) {
-            const existing = await ports.materials.exportData(now());
+            const existing = snapshot?.materials ?? await ports.materials.exportData(now());
             const keys = new Set(existing.materials.map(item => item.identityKey));
             for (const item of source.readingMaterials) keys.add(item.identityKey);
             if (keys.size > MATERIAL_REPO_MAX_RECORDS) {
@@ -393,13 +416,14 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
         scope: LearningSyncScope,
         remote: LearningSyncBundle | null,
         merged: LearningSyncBundle | null,
+        snapshot?: LearningSyncLocalSnapshot,
     ): Promise<void> {
         if (direction === 'upload' || !hasAnyLearningSyncScope(scope)) return;
         const source = direction === 'merge' ? merged : remote;
         if (!source) return;
         const timestamp = now();
         if (scope.includePersonalCorrections && source.personalCorrections) {
-            await applyPersonalCorrections(source.personalCorrections);
+            await applyPersonalCorrections(source.personalCorrections, snapshot?.personalCorrections);
         }
         if (scope.includeVocabulary && source.vocabulary) {
             const includeContext = scope.includeVocabularyContext;
@@ -425,7 +449,7 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
             }, timestamp);
         }
         if (scope.includeReadingMaterials && source.readingMaterials) {
-            const existing = await ports.materials.exportData(timestamp);
+            const existing = snapshot?.materials ?? await ports.materials.exportData(timestamp);
             const existingByIdentity = new Map(existing.materials.map(item => [item.identityKey, item]));
             const materials = source.readingMaterials.map(item => toMaterialRecord(item, existingByIdentity.get(item.identityKey)));
             await ports.materials.importData({
@@ -437,5 +461,5 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
         }
     }
 
-    return {captureLocal, preview, selectCloudBundle, validateApply, applyLocal};
+    return {captureLocal, captureSnapshot, preview, selectCloudBundle, validateApply, applyLocal};
 }

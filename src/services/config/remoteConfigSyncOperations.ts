@@ -23,14 +23,19 @@ import {
     type LearningSyncBundle,
     type LearningSyncScope,
 } from '@/src/core/config/learningSync';
+import {GOOGLE_DRIVE_APPLICATION_PASSPHRASE} from '@/src/platform/google-drive/constants';
 import {
-    decryptDrivePreview,
+    clearDriveKeyCache,
     deriveDriveEncryptionKey,
     DriveEncryptionError,
     encryptDriveConfig,
     encryptDriveConfigWithKey,
     encryptDrivePreviewWithKey,
+    inspectDriveEncryptedEnvelope,
+    openDriveConfig,
+    openDrivePreview,
     validateDrivePassphrase,
+    type DerivedDriveEncryptionKey,
     type DriveEncryptionKeyMode,
 } from '@/src/platform/google-drive/encryption';
 import {
@@ -41,10 +46,12 @@ import {
     type CloudSyncSession as DriveSession,
 } from '@/src/core/config/cloudSync';
 import {
+    clearEnvelopeCryptoCache,
     parseSyncEnvelopeRecord,
     rotateEnvelopePassphrase,
     type SyncEnvelopeRecord,
 } from './envelopeCrypto';
+import type {LearningSyncLocalSnapshot} from './learningCloudSync';
 import {
     decryptRemotePayload,
     emptyState,
@@ -72,6 +79,8 @@ export async function finishRemoteSyncSession<Session extends DriveSession>(
     const {ports} = runtime;
     runtime.pending = null;
     runtime.preparedTabId = null;
+    clearDriveKeyCache();
+    clearEnvelopeCryptoCache();
     let state: DriveSyncState | undefined;
     try {
         state = readState(await ports.readState());
@@ -251,6 +260,27 @@ async function resolvePrepareBaseline<Session extends DriveSession>(
     return null;
 }
 
+async function decryptRemoteWithKey(
+    content: string,
+    targetKeyMode: DriveEncryptionKeyMode,
+    passphrase: string,
+    legacyPassphrase?: string,
+): Promise<{payload: unknown; remoteKeyMode: DriveEncryptionKeyMode; remoteEnvelopeVersion: 1 | 2 | 3; derivedKey: DerivedDriveEncryptionKey | null}> {
+    const metadata = inspectDriveEncryptedEnvelope(content);
+    if (metadata.keyMode === 'custom') {
+        if (targetKeyMode !== 'custom') {
+            throw new DriveEncryptionError('云端备份使用自定义端到端加密口令保护，请先输入同步口令。', 'passphrase-required');
+        }
+        const opened = await openDriveConfig(content, passphrase, {expectedKeyMode: 'custom'});
+        return {payload: opened.value, remoteKeyMode: 'custom', remoteEnvelopeVersion: metadata.version, derivedKey: opened.derivedKey};
+    }
+    const decryptPassphrase = targetKeyMode === 'custom'
+        ? (legacyPassphrase ?? GOOGLE_DRIVE_APPLICATION_PASSPHRASE)
+        : passphrase;
+    const opened = await openDriveConfig(content, decryptPassphrase, {expectedKeyMode: 'app'});
+    return {payload: opened.value, remoteKeyMode: 'app', remoteEnvelopeVersion: metadata.version, derivedKey: opened.derivedKey};
+}
+
 async function persistPreparedPreview<Session extends DriveSession>(
     runtime: RemoteSyncRuntime<Session>,
     state: DriveSyncState,
@@ -264,8 +294,9 @@ async function persistPreparedPreview<Session extends DriveSession>(
     clientId: string | undefined,
     sessionVersion: string | undefined,
     signal: AbortSignal,
+    reusedDerivedKey?: DerivedDriveEncryptionKey | null,
 ): Promise<DriveSyncPreview> {
-    const derivedKey = await deriveDriveEncryptionKey(passphrase, {keyMode: targetKeyMode});
+    const derivedKey = reusedDerivedKey ?? await deriveDriveEncryptionKey(passphrase, {keyMode: targetKeyMode});
     signal.throwIfAborted();
     const previewProof = await proof(preview.id, passphrase, targetKeyMode);
     runtime.pending = {...pendingSync, proof: previewProof, derivedKey};
@@ -324,7 +355,7 @@ export async function prepareRemoteSync<Session extends DriveSession>(
     signal.throwIfAborted();
     const remote = await waitForReadOnly(ports.api.read(session, signal), signal);
     signal.throwIfAborted();
-    const decryptedRemote = remote ? await decryptRemotePayload(remote.content, targetKeyMode, passphrase, options?.legacyPassphrase) : null;
+    const decryptedRemote = remote ? await decryptRemoteWithKey(remote.content, targetKeyMode, passphrase, options?.legacyPassphrase) : null;
     const remoteSnapshot = decryptedRemote ? parseDriveSyncSnapshot(decryptedRemote.payload) : null;
     const remoteKeyMode = decryptedRemote?.remoteKeyMode ?? null;
     const remoteEnvelopeVersion = decryptedRemote?.remoteEnvelopeVersion ?? null;
@@ -364,6 +395,7 @@ export async function prepareRemoteSync<Session extends DriveSession>(
         changes: diff?.changes ?? [],
         expiresAt: ports.now() + 10 * 60_000,
     };
+    const reusableDerivedKey = !encryptionUpgradeNeeded ? decryptedRemote?.derivedKey : undefined;
     return persistPreparedPreview(
         runtime, state, session.account.id, preview,
         {
@@ -373,6 +405,7 @@ export async function prepareRemoteSync<Session extends DriveSession>(
             mergedLearning: learningPreview?.merged ?? null,
         },
         passphrase, targetKeyMode, includeSensitive, tabId, clientId, ports.sessionVersion?.(session), signal,
+        reusableDerivedKey,
     );
 }
 
@@ -384,7 +417,8 @@ async function restorePendingFromPrepared<Session extends DriveSession>(
     options?: RemoteSyncCommitOptions,
 ): Promise<PendingRemoteSync> {
     const prepared = state.prepared!;
-    const restored = await decryptDrivePreview(prepared.content, passphrase, {expectedKeyMode: targetKeyMode}) as {
+    const opened = await openDrivePreview(prepared.content, passphrase, {expectedKeyMode: targetKeyMode});
+    const restored = opened.value as {
         preview: DriveSyncPreview;
         local: DriveSyncConfig;
         proof: string;
@@ -433,6 +467,7 @@ async function restorePendingFromPrepared<Session extends DriveSession>(
         localLearning,
         remoteLearning,
         mergedLearning,
+        ...(opened.derivedKey ? {derivedKey: opened.derivedKey} : {}),
     };
 }
 
@@ -464,6 +499,7 @@ async function persistAndApplyCommit<Session extends DriveSession>(
     direction: DriveSyncDirection,
     passphrase: string,
     targetKeyMode: DriveEncryptionKeyMode,
+    learningSnapshot?: LearningSyncLocalSnapshot,
 ): Promise<DriveSyncStatus> {
     const {ports} = runtime;
     const cloudConfig = projectDriveSyncConfig(next, current.preview.includeSensitive);
@@ -482,11 +518,14 @@ async function persistAndApplyCommit<Session extends DriveSession>(
         || !driveValuesEqual(cloudConfig, current.remoteConfig)
         || learningChanged
         || encryptionChanged;
-    const content = direction === 'download' || !remoteChanged
-        ? current.remote!.content
-        : current.derivedKey
-            ? await encryptDriveConfigWithKey(driveSyncPayload(next, current.preview.includeSensitive, nextCloudLearning), current.derivedKey)
-            : await encryptDriveConfig(driveSyncPayload(next, current.preview.includeSensitive, nextCloudLearning), passphrase, {keyMode: targetKeyMode});
+    let content: string;
+    if (direction === 'download' || !remoteChanged) {
+        content = current.remote!.content;
+    } else if (current.derivedKey) {
+        content = await encryptDriveConfigWithKey(driveSyncPayload(next, current.preview.includeSensitive, nextCloudLearning), current.derivedKey);
+    } else {
+        content = await encryptDriveConfig(driveSyncPayload(next, current.preview.includeSensitive, nextCloudLearning), passphrase, {keyMode: targetKeyMode});
+    }
     if (!sameRemote(await ports.api.read(session), current.remote)) {
         throw new CloudSyncError('云端配置已变化，请重新生成同步预览。');
     }
@@ -522,7 +561,7 @@ async function persistAndApplyCommit<Session extends DriveSession>(
     }
     if (ports.learning && hasAnyLearningSyncScope(current.learningScope) && direction !== 'upload') {
         try {
-            await ports.learning.applyLocal(direction, current.learningScope, current.remoteLearning, current.mergedLearning);
+            await ports.learning.applyLocal(direction, current.learningScope, current.remoteLearning, current.mergedLearning, learningSnapshot);
         } catch (learningError) {
             if (localChanged) {
                 try {
@@ -603,17 +642,21 @@ export async function commitRemoteSync<Session extends DriveSession>(
     if (!driveValuesEqual(await ports.snapshot(), current.originalLocal)) {
         throw new CloudSyncError('本机配置已变化，请重新生成同步预览。');
     }
+    let learningSnapshot: LearningSyncLocalSnapshot | undefined;
     if (ports.learning && hasAnyLearningSyncScope(current.learningScope)) {
-        const freshLocalLearning = await ports.learning.captureLocal(current.learningScope);
-        if (!driveValuesEqual(freshLocalLearning, current.localLearning)) {
+        const captured = ports.learning.captureSnapshot
+            ? await ports.learning.captureSnapshot(current.learningScope)
+            : {bundle: await ports.learning.captureLocal(current.learningScope), snapshot: undefined};
+        learningSnapshot = captured.snapshot;
+        if (!driveValuesEqual(captured.bundle, current.localLearning)) {
             throw new CloudSyncError('本机学习数据已变化，请重新生成同步预览。');
         }
     }
     const next = resolveCommitTargetConfig(current, direction, choices);
     if (ports.learning && hasAnyLearningSyncScope(current.learningScope) && direction !== 'upload') {
-        await ports.learning.validateApply(direction, current.learningScope, current.remoteLearning, current.mergedLearning);
+        await ports.learning.validateApply(direction, current.learningScope, current.remoteLearning, current.mergedLearning, learningSnapshot);
     }
-    return persistAndApplyCommit(runtime, session, current, next, direction, passphrase, targetKeyMode);
+    return persistAndApplyCommit(runtime, session, current, next, direction, passphrase, targetKeyMode, learningSnapshot);
 }
 
 export interface RotateRemoteEnvelopeOptions {

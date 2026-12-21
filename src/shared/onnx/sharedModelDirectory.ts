@@ -45,6 +45,7 @@ export interface SharedModelEntryMetadata {
   file: string;
   bytes: number;
   sha256: string;
+  lastModified?: number;
 }
 
 export interface SharedModelNamespaceSummary {
@@ -60,8 +61,13 @@ export interface SharedModelDirectoryInventory {
   namespaces: Record<SharedModelNamespace, SharedModelNamespaceSummary>;
 }
 
+export interface SharedModelMatchOptions {
+  /** 显式重新执行完整流式 SHA-256 校验（默认在收据匹配且超出 1s 文件系统时间戳窗口时免重算）。 */
+  verifyIntegrity?: boolean;
+}
+
 export interface SharedModelNamespaceCache {
-  match(request: RequestInfo | URL): Promise<Response | undefined>;
+  match(request: RequestInfo | URL, options?: SharedModelMatchOptions): Promise<Response | undefined>;
   put(request: RequestInfo | URL, response: Response): Promise<void>;
   putWithProgress(request: RequestInfo | URL, response: Response, onProgress?: (loaded: number, total?: number) => void): Promise<void>;
 }
@@ -273,7 +279,8 @@ async function readMetadata(
       || metadata.bytes! <= 0
       || metadata.bytes! > maxBytes
       || typeof metadata.sha256 !== 'string'
-      || !/^[a-f0-9]{64}$/u.test(metadata.sha256)) {
+      || !/^[a-f0-9]{64}$/u.test(metadata.sha256)
+      || (metadata.lastModified !== undefined && (!Number.isFinite(metadata.lastModified) || metadata.lastModified < 0))) {
       return undefined;
     }
     return metadata as SharedModelEntryMetadata;
@@ -281,6 +288,16 @@ async function readMetadata(
     if (isMissingFile(error) || error instanceof SyntaxError) return undefined;
     throw error;
   }
+}
+
+const RECEIPT_MTIME_GRANULARITY_MS = 1_000;
+
+function canTrustWarmReceipt(file: File, metadata: SharedModelEntryMetadata, options?: SharedModelMatchOptions): boolean {
+  if (options?.verifyIntegrity) return false;
+  if (metadata.lastModified === undefined || metadata.lastModified <= 0) return false;
+  if (file.lastModified !== metadata.lastModified) return false;
+  // 仿照 git racily-clean 规则：写入后 1s 内仍重做完整哈希，避免粗粒度 mtime 漏检同秒篡改。
+  return Date.now() - metadata.lastModified >= RECEIPT_MTIME_GRANULARITY_MS;
 }
 
 function verifiedResponse(
@@ -344,7 +361,7 @@ export function createSharedModelNamespaceCache(
   const canRead = () => readPermission ||= queryDirectoryPermission(handle, 'read');
   const canWrite = () => writePermission ||= queryDirectoryPermission(handle, 'readwrite');
 
-  const match = async (request: RequestInfo | URL): Promise<Response | undefined> => {
+  const match = async (request: RequestInfo | URL, matchOptions?: SharedModelMatchOptions): Promise<Response | undefined> => {
     const identity = options.resolveIdentity(request);
     if (!identity || !isValidIdentity(identity) || await canRead() !== 'granted') return undefined;
     const maxBytes = identity.maxBytes ?? defaultMaxBytes;
@@ -355,6 +372,11 @@ export function createSharedModelNamespaceCache(
       const fileHandle = await directory.getFileHandle(name);
       const file = await fileHandle.getFile();
       if (!file.size || file.size !== metadata.bytes) return undefined;
+      if (canTrustWarmReceipt(file, metadata, matchOptions)) {
+        return new Response(file.stream(), {
+          headers: {'Content-Type': 'application/octet-stream', 'Content-Length': String(file.size)},
+        });
+      }
       return verifiedResponse(file, metadata, async () => {
         if (await canWrite() !== 'granted') return;
         await directory.removeEntry(`${name}${METADATA_SUFFIX}`).catch(() => undefined);
@@ -406,6 +428,10 @@ export function createSharedModelNamespaceCache(
       await writable.abort().catch(() => undefined);
       throw error;
     }
+    const writtenFile = await fileHandle.getFile().catch(() => undefined);
+    const lastModified = writtenFile && Number.isFinite(writtenFile.lastModified) && writtenFile.lastModified > 0
+      ? writtenFile.lastModified
+      : undefined;
     const metadata: SharedModelEntryMetadata = {
       schema: 1,
       namespace: identity.namespace,
@@ -414,6 +440,7 @@ export function createSharedModelNamespaceCache(
       file: identity.file,
       bytes: loaded,
       sha256: bytesToHex(hash.digest()),
+      ...(lastModified !== undefined ? {lastModified} : {}),
     };
     const metadataHandle = await directory.getFileHandle(`${name}${METADATA_SUFFIX}`, {create: true});
     await writeText(metadataHandle, JSON.stringify(metadata));

@@ -119,16 +119,171 @@ function escapeMultilineHtml(value: string): string {
     return escapeHtml(value).replace(/\r\n?|\n/gu, '<br>');
 }
 
-/** 剥离宿主 HTML 中的全部可执行脚本、危险嵌入式标签、刷新/CSP 覆盖头、内联事件处理器与危险伪协议。 */
+const DANGEROUS_PAIRED_TAGS = new Set(['script', 'iframe', 'object', 'form', 'applet']);
+const DANGEROUS_VOID_TAGS = new Set(['base', 'embed']);
+const DANGEROUS_URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
+const DANGEROUS_URL_SCHEME_RE = /^\s*(?:javascript:|vbscript:|data:text\/html)/iu;
+const META_BLOCKED_HTTP_EQUIV_RE = /^(?:refresh|content-security-policy)$/iu;
+const EVENT_HANDLER_ATTR_RE = /^on[a-z]+$/iu;
+
+function isAsciiLetter(code: number): boolean {
+    return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isTagNameChar(code: number): boolean {
+    return isAsciiLetter(code) || (code >= 48 && code <= 57) || code === 45 || code === 58 || code === 95;
+}
+
+function isHtmlSpace(code: number): boolean {
+    return code === 32 || code === 9 || code === 10 || code === 12 || code === 13;
+}
+
+function isAttrSeparator(code: number): boolean {
+    return isHtmlSpace(code) || code === 47;
+}
+
+function findTagEnd(html: string, from: number): number {
+    let quote = 0;
+    for (let i = from; i < html.length; i += 1) {
+        const code = html.charCodeAt(i);
+        if (quote) {
+            if (code === quote) quote = 0;
+        } else if (code === 34 || code === 39) {
+            quote = code;
+        } else if (code === 62) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+function findDangerousCloseEnd(html: string, lowerHtml: string, tagName: string, from: number): number {
+    const needle = `</${tagName}`;
+    let searchFrom = from;
+    while (searchFrom < html.length) {
+        const idx = lowerHtml.indexOf(needle, searchFrom);
+        if (idx === -1) return html.length;
+        let cursor = idx + needle.length;
+        while (cursor < html.length && isHtmlSpace(html.charCodeAt(cursor))) cursor += 1;
+        if (cursor < html.length && html.charCodeAt(cursor) === 62) return cursor + 1;
+        searchFrom = idx + needle.length;
+    }
+    return html.length;
+}
+
+function sanitizeOpenTag(tagName: string, attrsSource: string, selfClosing: boolean): string {
+    let dropMeta = false;
+    const keptAttrs: string[] = [];
+    let i = 0;
+    const len = attrsSource.length;
+    while (i < len) {
+        while (i < len && isAttrSeparator(attrsSource.charCodeAt(i))) i += 1;
+        if (i >= len) break;
+        const nameStart = i;
+        while (i < len && !isAttrSeparator(attrsSource.charCodeAt(i)) && attrsSource.charCodeAt(i) !== 61) i += 1;
+        const rawName = attrsSource.slice(nameStart, i);
+        const lowerName = rawName.toLowerCase();
+        while (i < len && isHtmlSpace(attrsSource.charCodeAt(i))) i += 1;
+        let rawValue = '';
+        let unquotedValue = '';
+        if (i < len && attrsSource.charCodeAt(i) === 61) {
+            const eqStart = i;
+            i += 1;
+            while (i < len && isHtmlSpace(attrsSource.charCodeAt(i))) i += 1;
+            if (i < len && (attrsSource.charCodeAt(i) === 34 || attrsSource.charCodeAt(i) === 39)) {
+                const quote = attrsSource.charCodeAt(i);
+                const valStart = i + 1;
+                const close = attrsSource.indexOf(String.fromCharCode(quote), valStart);
+                unquotedValue = attrsSource.slice(valStart, close);
+                i = close + 1;
+                rawValue = attrsSource.slice(eqStart, i);
+            } else {
+                const valStart = i;
+                while (i < len && !isHtmlSpace(attrsSource.charCodeAt(i))) i += 1;
+                unquotedValue = attrsSource.slice(valStart, i);
+                rawValue = attrsSource.slice(eqStart, i);
+            }
+        }
+        if (EVENT_HANDLER_ATTR_RE.test(lowerName)) continue;
+        if (tagName.toLowerCase() === 'meta' && lowerName === 'http-equiv' && META_BLOCKED_HTTP_EQUIV_RE.test(unquotedValue.trim())) {
+            dropMeta = true;
+            break;
+        }
+        if (DANGEROUS_URL_ATTRS.has(lowerName) && DANGEROUS_URL_SCHEME_RE.test(unquotedValue)) {
+            keptAttrs.push(` ${rawName}="#"`);
+            continue;
+        }
+        keptAttrs.push(` ${rawName}${rawValue}`);
+    }
+    if (dropMeta) return '';
+    return `<${tagName}${keptAttrs.join('')}${selfClosing ? '/>' : '>'}`;
+}
+
+/** 单遍 O(N) 剥离宿主 HTML 中的全部可执行脚本、危险嵌入式标签、刷新/CSP 覆盖头、内联事件处理器与危险伪协议。 */
 export function stripActiveArchiveHtml(html: string): string {
-    return html
-        .replace(/<\?xml[\s\S]*?\?>/giu, '')
-        .replace(/<!doctype[\s\S]*?>/giu, '')
-        .replace(/<(?:script|iframe|object|embed|form|applet)\b[\s\S]*?<\/(?:script|iframe|object|embed|form|applet)\s*>/giu, '')
-        .replace(/<(?:script|iframe|object|embed|form|applet|base)\b[^>]*\/?\s*>/giu, '')
-        .replace(/<meta\b[^>]*http-equiv\s*=\s*(?:["']?)(?:refresh|content-security-policy)[^>]*>/giu, '')
-        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/giu, '')
-        .replace(/(\b(?:href|src|action|formaction|xlink:href)\s*=\s*)(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/giu, '$1"#"');
+    const out: string[] = [];
+    let lowerHtml: string | undefined;
+    const len = html.length;
+    let i = 0;
+    while (i < len) {
+        const lt = html.indexOf('<', i);
+        if (lt === -1) {
+            out.push(html.slice(i));
+            break;
+        }
+        if (lt > i) out.push(html.slice(i, lt));
+        const next = lt + 1 < len ? html.charCodeAt(lt + 1) : 0;
+        if (next === 63) {
+            lowerHtml ??= html.toLowerCase();
+            if (lowerHtml.startsWith('<?xml', lt)) {
+                const end = html.indexOf('?>', lt + 5);
+                i = end === -1 ? len : end + 2;
+                continue;
+            }
+        } else if (next === 33) {
+            lowerHtml ??= html.toLowerCase();
+            if (lowerHtml.startsWith('<!doctype', lt)) {
+                const end = html.indexOf('>', lt + 9);
+                i = end === -1 ? len : end + 1;
+                continue;
+            }
+        } else if (isAsciiLetter(next)) {
+            let nameEnd = lt + 2;
+            while (nameEnd < len && isTagNameChar(html.charCodeAt(nameEnd))) nameEnd += 1;
+            const rawTag = html.slice(lt + 1, nameEnd);
+            const tagName = rawTag.toLowerCase();
+            const tagEnd = findTagEnd(html, nameEnd);
+            if (tagEnd === -1) {
+                if (DANGEROUS_PAIRED_TAGS.has(tagName) || DANGEROUS_VOID_TAGS.has(tagName)) break;
+                out.push(html.slice(lt));
+                break;
+            }
+            let innerEnd = tagEnd;
+            while (innerEnd > nameEnd && isHtmlSpace(html.charCodeAt(innerEnd - 1))) innerEnd -= 1;
+            const selfClosing = innerEnd > nameEnd && html.charCodeAt(innerEnd - 1) === 47;
+            if (selfClosing) innerEnd -= 1;
+            if (DANGEROUS_VOID_TAGS.has(tagName)) {
+                i = tagEnd + 1;
+                continue;
+            }
+            if (DANGEROUS_PAIRED_TAGS.has(tagName)) {
+                if (selfClosing) {
+                    i = tagEnd + 1;
+                } else {
+                    lowerHtml ??= html.toLowerCase();
+                    i = findDangerousCloseEnd(html, lowerHtml, tagName, tagEnd + 1);
+                }
+                continue;
+            }
+            const attrsSource = html.slice(nameEnd, innerEnd);
+            out.push(sanitizeOpenTag(rawTag, attrsSource, selfClosing));
+            i = tagEnd + 1;
+            continue;
+        }
+        out.push('<');
+        i = lt + 1;
+    }
+    return out.join('');
 }
 
 /** 生成零脚本三态切换、纸面阅读排版、亮暗自适应与打印优化的内联 CSS。 */

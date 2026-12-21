@@ -315,5 +315,20 @@ describe('浏览器原生同步 Auth 与 API 协议', () => {
         await expect(
             createBrowserSyncApi({decompressionStream: abortDecompressForDelete}).readForDelete(recoverySession, abortForDelete.signal),
         ).rejects.toMatchObject({name: 'AbortError'});
+
+        // 显式 verifyIntegrity: true 执行完整读回解压与 SHA-256 校验（成功与并发覆写冲突）
+        const {storage: integrityStorage, data: integrityData} = createMemorySyncStorage();
+        const integritySession = await createBrowserSyncAuth({storage: integrityStorage}).open();
+        const verifiedFile = await api.write(integritySession, smallEnvelope, null, {verifyIntegrity: true});
+        expect(verifiedFile).toMatchObject({id: BROWSER_SYNC_FILE_ID, conditionalVersion: true});
+
+        const racingVerifyStorage: BrowserSyncStorageArea = {
+            ...integrityStorage,
+            set: vi.fn(async () => { integrityData.clear(); }),
+        };
+        const racingVerifySession = await createBrowserSyncAuth({storage: racingVerifyStorage}).open();
+        await expect(
+            api.write(racingVerifySession, smallEnvelope, verifiedFile, {verifyIntegrity: true}),
+        ).rejects.toMatchObject({code: 'conflict'});
     });
 });

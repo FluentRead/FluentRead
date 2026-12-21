@@ -6,7 +6,16 @@
  */
 import type JSZip from 'jszip';
 import {deflateRaw} from 'pako';
-import {isArchiveMediaEntry} from './binaryShared';
+import {
+    ARCHIVE_ENTRY_LIMIT,
+    ARCHIVE_MAX_COMPRESSION_RATIO,
+    ARCHIVE_MEDIA_ENTRY_BYTES_LIMIT,
+    ARCHIVE_RATIO_CHECK_MIN_BYTES,
+    ARCHIVE_STREAM_RATIO_CHECK_MIN_BYTES,
+    ARCHIVE_TEXT_ENTRY_BYTES_LIMIT,
+    ARCHIVE_TOTAL_BYTES_LIMIT,
+    isArchiveMediaEntry,
+} from './binaryShared';
 
 export interface DocumentArchiveControls {
     signal?: AbortSignal;
@@ -174,12 +183,17 @@ export function preserveStoredDocumentEntries(zip: JSZip, bytes: Uint8Array, cha
     }
 }
 
-function spliceArchiveChunks(
+interface SplicePlan {
+    readonly existingByName: Map<string, {entry: ParsedCentralEntry; dataStart: number}>;
+    readonly orderedNames: string[];
+}
+
+function prepareSplicePlan(
     source: Uint8Array,
     replacements: ReadonlyMap<string, SpliceArchiveEntry>,
     options: SpliceDocumentArchiveOptions,
     controls: DocumentArchiveControls,
-): {chunks: Uint8Array[]; length: number} | null {
+): SplicePlan | null {
     if (controls.signal?.aborted) throw controls.signal.reason;
     const parsed = parseCentralDirectoryEntries(source);
     if (!parsed || parsed.length === 0) return null;
@@ -212,97 +226,212 @@ function spliceArchiveChunks(
             orderedNames.unshift(options.firstEntryName);
         }
     }
+    return {existingByName, orderedNames};
+}
 
+/** 在跳过 JSZip.loadAsync 前按中央目录复核压缩项上限、单文件上限与压缩比；ZIP64/加密/畸形时返回 false 交由 JSZip。 */
+export function assertArchiveSafetyFromBytes(
+    bytes: Uint8Array,
+    label: 'ePub' | 'DOCX' | 'PPTX' | 'XLSX',
+): boolean {
+    const entries = parseCentralDirectoryEntries(bytes);
+    if (!entries || entries.length === 0) return false;
+    if (entries.length > ARCHIVE_ENTRY_LIMIT) {
+        throw new Error(`${label} 文件包含过多压缩项，已停止解析`);
+    }
+    const seen = new Set<string>();
+    let totalBytes = 0;
+    for (const entry of entries) {
+        if (seen.has(entry.name) || entry.hasZip64Field || (entry.flags & 0x1) !== 0) return false;
+        seen.add(entry.name);
+        const entryLimit = isArchiveMediaEntry(entry.name) ? ARCHIVE_MEDIA_ENTRY_BYTES_LIMIT : ARCHIVE_TEXT_ENTRY_BYTES_LIMIT;
+        if (entry.uncompressedSize > entryLimit) {
+            throw new Error(`${label} 文件中的单个内容项过大，已停止解析`);
+        }
+        totalBytes += entry.uncompressedSize;
+    }
+    if (totalBytes > ARCHIVE_TOTAL_BYTES_LIMIT) {
+        throw new Error(`${label} 文件解压后内容过大，已停止解析`);
+    }
+    if (
+        bytes.byteLength > 0
+        && totalBytes > ARCHIVE_RATIO_CHECK_MIN_BYTES
+        && totalBytes / bytes.byteLength > ARCHIVE_MAX_COMPRESSION_RATIO
+    ) {
+        throw new Error(`${label} 文件压缩比异常过高，已停止解析`);
+    }
+    return true;
+}
+
+async function readStreamBytesBounded(
+    stream: ReadableStream<Uint8Array>,
+    compressedSize: number,
+    signal?: AbortSignal,
+): Promise<Uint8Array> {
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        while (true) {
+            signal?.throwIfAborted();
+            const {done, value} = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            const exceedsRatio = compressedSize > 0
+                && total > ARCHIVE_STREAM_RATIO_CHECK_MIN_BYTES
+                && total / compressedSize > ARCHIVE_MAX_COMPRESSION_RATIO;
+            if (total > ARCHIVE_TEXT_ENTRY_BYTES_LIMIT || exceedsRatio) {
+                throw new Error('压缩项实际解压内容过大，已停止解析');
+            }
+            chunks.push(value);
+        }
+    } finally {
+        void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+    }
+    const output = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        output.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return output;
+}
+
+/** 无需 JSZip.loadAsync 直接读取标准 ZIP 内单个文本条目（受同样解压大小与压缩比保护）；不支持或缺失时返回 null。 */
+export async function readArchiveEntryTextFromBytes(
+    source: Uint8Array,
+    path: string,
+    signal?: AbortSignal,
+): Promise<string | null> {
+    signal?.throwIfAborted();
+    const entries = parseCentralDirectoryEntries(source);
+    if (!entries || entries.length === 0) return null;
+    const matched = entries.filter(entry => entry.name === path);
+    if (matched.length !== 1) return null;
+    const entry = matched[0]!;
+    if (entry.hasZip64Field || (entry.flags & 0x1) !== 0) return null;
+    const view = new DataView(source.buffer, source.byteOffset, source.byteLength);
+    if (entry.localHeaderOffset + 30 > source.length || view.getUint32(entry.localHeaderOffset, true) !== 0x04034b50) return null;
+    const localNameLen = view.getUint16(entry.localHeaderOffset + 26, true);
+    const localExtraLen = view.getUint16(entry.localHeaderOffset + 28, true);
+    const dataStart = entry.localHeaderOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart + entry.compressedSize > source.length) return null;
+    const slice = source.subarray(dataStart, dataStart + entry.compressedSize);
+    const decoder = new TextDecoder('utf-8', {ignoreBOM: true});
+    if (entry.method === 0) {
+        if (slice.byteLength > ARCHIVE_TEXT_ENTRY_BYTES_LIMIT) {
+            throw new Error('压缩项实际解压内容过大，已停止解析');
+        }
+        return decoder.decode(slice);
+    }
+    if (entry.method === 8 && typeof DecompressionStream === 'function') {
+        const stream = new Blob([slice as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        const inflated = await readStreamBytesBounded(stream, entry.compressedSize, signal);
+        return decoder.decode(inflated);
+    }
+    return null;
+}
+
+async function compressDeflateRawAsync(
+    rawBytes: Uint8Array,
+    level: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9,
+    signal?: AbortSignal,
+): Promise<Uint8Array> {
+    if (typeof CompressionStream !== 'function') {
+        return deflateRaw(rawBytes, {level});
+    }
+    signal?.throwIfAborted();
+    const stream = new Blob([rawBytes as BlobPart]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        while (true) {
+            signal?.throwIfAborted();
+            const {done, value} = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            total += value.byteLength;
+        }
+    } finally {
+        void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+    }
+    const compressed = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        compressed.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return compressed;
+}
+
+interface PreparedEntryData {
+    readonly rawName: Uint8Array;
+    readonly flags: number;
+    readonly method: number;
+    readonly dosTime: number;
+    readonly dosDate: number;
+    readonly entryCrc: number;
+    readonly compressed: Uint8Array;
+    readonly uncompressedSize: number;
+    readonly internalAttrs: number;
+    readonly externalAttrs: number;
+}
+
+function finalizeSplicedChunks(
+    prepared: readonly PreparedEntryData[],
+    controls: DocumentArchiveControls,
+): {chunks: Uint8Array[]; length: number} {
     const chunks: Uint8Array[] = [];
     const centralChunks: Uint8Array[] = [];
     let offset = 0;
     let centralSize = 0;
-    const level = options.compressionLevel ?? 3;
-    const total = orderedNames.length;
+    const total = prepared.length;
 
     for (let index = 0; index < total; index += 1) {
         if (controls.signal?.aborted) throw controls.signal.reason;
-        const name = orderedNames[index]!;
-        const replacement = replacements.get(name);
-        const existing = existingByName.get(name);
-
-        let rawName: Uint8Array;
-        let flags: number;
-        let method: number;
-        let dosTime: number;
-        let dosDate: number;
-        let entryCrc: number;
-        let compressed: Uint8Array;
-        let uncompressedSize: number;
-        let internalAttrs: number;
-        let externalAttrs: number;
-
-        if (replacement) {
-            rawName = existing ? existing.entry.rawName : UTF8_ENCODER.encode(name);
-            const rawBytes = typeof replacement.data === 'string' ? UTF8_ENCODER.encode(replacement.data) : replacement.data;
-            uncompressedSize = rawBytes.byteLength;
-            entryCrc = crc32(rawBytes);
-            const store = replacement.compression === 'STORE';
-            method = store ? 0 : 8;
-            compressed = store ? rawBytes : deflateRaw(rawBytes, {level});
-            flags = 0x800;
-            dosTime = existing?.entry.dosTime ?? 0;
-            dosDate = existing?.entry.dosDate ?? 0x0021;
-            internalAttrs = existing?.entry.internalAttrs ?? 0;
-            externalAttrs = existing?.entry.externalAttrs ?? 0;
-        } else {
-            const entry = existing!.entry;
-            rawName = entry.rawName;
-            flags = entry.flags & ~0x8;
-            method = entry.method;
-            dosTime = entry.dosTime;
-            dosDate = entry.dosDate;
-            entryCrc = entry.crc32;
-            compressed = source.subarray(existing!.dataStart, existing!.dataStart + entry.compressedSize);
-            uncompressedSize = entry.uncompressedSize;
-            internalAttrs = entry.internalAttrs;
-            externalAttrs = entry.externalAttrs;
-        }
-
+        const item = prepared[index]!;
         const localOffset = offset;
-        const localHeader = new Uint8Array(30 + rawName.byteLength);
+        const localHeader = new Uint8Array(30 + item.rawName.byteLength);
         const lhView = new DataView(localHeader.buffer);
         lhView.setUint32(0, 0x04034b50, true);
         lhView.setUint16(4, 20, true);
-        lhView.setUint16(6, flags, true);
-        lhView.setUint16(8, method, true);
-        lhView.setUint16(10, dosTime, true);
-        lhView.setUint16(12, dosDate, true);
-        lhView.setUint32(14, entryCrc, true);
-        lhView.setUint32(18, compressed.byteLength, true);
-        lhView.setUint32(22, uncompressedSize, true);
-        lhView.setUint16(26, rawName.byteLength, true);
+        lhView.setUint16(6, item.flags, true);
+        lhView.setUint16(8, item.method, true);
+        lhView.setUint16(10, item.dosTime, true);
+        lhView.setUint16(12, item.dosDate, true);
+        lhView.setUint32(14, item.entryCrc, true);
+        lhView.setUint32(18, item.compressed.byteLength, true);
+        lhView.setUint32(22, item.uncompressedSize, true);
+        lhView.setUint16(26, item.rawName.byteLength, true);
         lhView.setUint16(28, 0, true);
-        localHeader.set(rawName, 30);
+        localHeader.set(item.rawName, 30);
 
-        chunks.push(localHeader, compressed);
-        offset += localHeader.byteLength + compressed.byteLength;
+        chunks.push(localHeader, item.compressed);
+        offset += localHeader.byteLength + item.compressed.byteLength;
 
-        const centralHeader = new Uint8Array(46 + rawName.byteLength);
+        const centralHeader = new Uint8Array(46 + item.rawName.byteLength);
         const cdView = new DataView(centralHeader.buffer);
         cdView.setUint32(0, 0x02014b50, true);
         cdView.setUint16(4, 20, true);
         cdView.setUint16(6, 20, true);
-        cdView.setUint16(8, flags, true);
-        cdView.setUint16(10, method, true);
-        cdView.setUint16(12, dosTime, true);
-        cdView.setUint16(14, dosDate, true);
-        cdView.setUint32(16, entryCrc, true);
-        cdView.setUint32(20, compressed.byteLength, true);
-        cdView.setUint32(24, uncompressedSize, true);
-        cdView.setUint16(28, rawName.byteLength, true);
+        cdView.setUint16(8, item.flags, true);
+        cdView.setUint16(10, item.method, true);
+        cdView.setUint16(12, item.dosTime, true);
+        cdView.setUint16(14, item.dosDate, true);
+        cdView.setUint32(16, item.entryCrc, true);
+        cdView.setUint32(20, item.compressed.byteLength, true);
+        cdView.setUint32(24, item.uncompressedSize, true);
+        cdView.setUint16(28, item.rawName.byteLength, true);
         cdView.setUint16(30, 0, true);
         cdView.setUint16(32, 0, true);
         cdView.setUint16(34, 0, true);
-        cdView.setUint16(36, internalAttrs, true);
-        cdView.setUint32(38, externalAttrs, true);
+        cdView.setUint16(36, item.internalAttrs, true);
+        cdView.setUint32(38, item.externalAttrs, true);
         cdView.setUint32(42, localOffset, true);
-        centralHeader.set(rawName, 46);
+        centralHeader.set(item.rawName, 46);
 
         centralChunks.push(centralHeader);
         centralSize += centralHeader.byteLength;
@@ -328,6 +457,77 @@ function spliceArchiveChunks(
     return {chunks, length: offset + centralSize + 22};
 }
 
+function buildEntryFromExisting(source: Uint8Array, existing: {entry: ParsedCentralEntry; dataStart: number}): PreparedEntryData {
+    const entry = existing.entry;
+    return {
+        rawName: entry.rawName,
+        flags: entry.flags & ~0x8,
+        method: entry.method,
+        dosTime: entry.dosTime,
+        dosDate: entry.dosDate,
+        entryCrc: entry.crc32,
+        compressed: source.subarray(existing.dataStart, existing.dataStart + entry.compressedSize),
+        uncompressedSize: entry.uncompressedSize,
+        internalAttrs: entry.internalAttrs,
+        externalAttrs: entry.externalAttrs,
+    };
+}
+
+function buildEntryMeta(
+    name: string,
+    replacement: SpliceArchiveEntry,
+    existing: {entry: ParsedCentralEntry; dataStart: number} | undefined,
+    rawBytes: Uint8Array,
+    compressed: Uint8Array,
+): PreparedEntryData {
+    return {
+        rawName: existing ? existing.entry.rawName : UTF8_ENCODER.encode(name),
+        flags: 0x800,
+        method: replacement.compression === 'STORE' ? 0 : 8,
+        dosTime: existing?.entry.dosTime ?? 0,
+        dosDate: existing?.entry.dosDate ?? 0x0021,
+        entryCrc: crc32(rawBytes),
+        compressed,
+        uncompressedSize: rawBytes.byteLength,
+        internalAttrs: existing?.entry.internalAttrs ?? 0,
+        externalAttrs: existing?.entry.externalAttrs ?? 0,
+    };
+}
+
+function mergeSplicedChunks(spliced: {chunks: Uint8Array[]; length: number}): Uint8Array {
+    const output = new Uint8Array(spliced.length);
+    let cursor = 0;
+    for (const chunk of spliced.chunks) {
+        output.set(chunk, cursor);
+        cursor += chunk.byteLength;
+    }
+    return output;
+}
+
+function spliceArchiveChunks(
+    source: Uint8Array,
+    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
+    options: SpliceDocumentArchiveOptions,
+    controls: DocumentArchiveControls,
+): {chunks: Uint8Array[]; length: number} | null {
+    const plan = prepareSplicePlan(source, replacements, options, controls);
+    if (!plan) return null;
+    const level = options.compressionLevel ?? 3;
+    const prepared: PreparedEntryData[] = [];
+    for (const name of plan.orderedNames) {
+        const replacement = replacements.get(name);
+        const existing = plan.existingByName.get(name);
+        if (replacement) {
+            const rawBytes = typeof replacement.data === 'string' ? UTF8_ENCODER.encode(replacement.data) : replacement.data;
+            const compressed = replacement.compression === 'STORE' ? rawBytes : deflateRaw(rawBytes, {level});
+            prepared.push(buildEntryMeta(name, replacement, existing, rawBytes, compressed));
+        } else {
+            prepared.push(buildEntryFromExisting(source, existing!));
+        }
+    }
+    return finalizeSplicedChunks(prepared, controls);
+}
+
 /** 原始 ZIP 中央目录零拷贝透传拼接：仅重压缩被修改的条目，未修改条目（含 DEFLATE/STORE 媒体）直接按字节切片透传。 */
 export function spliceDocumentArchive(
     source: Uint8Array,
@@ -336,14 +536,31 @@ export function spliceDocumentArchive(
     controls: DocumentArchiveControls = {},
 ): Uint8Array | null {
     const spliced = spliceArchiveChunks(source, replacements, options, controls);
-    if (!spliced) return null;
-    const output = new Uint8Array(spliced.length);
-    let cursor = 0;
-    for (const chunk of spliced.chunks) {
-        output.set(chunk, cursor);
-        cursor += chunk.byteLength;
-    }
-    return output;
+    return spliced ? mergeSplicedChunks(spliced) : null;
+}
+
+/** 异步原生 CompressionStream('deflate-raw') 拼接（无原生流时自动回退 pako），避免阻塞主线程且显著加速大 XML 导出。 */
+export async function spliceDocumentArchiveAsync(
+    source: Uint8Array,
+    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
+    options: SpliceDocumentArchiveOptions = {},
+    controls: DocumentArchiveControls = {},
+): Promise<Uint8Array | null> {
+    const plan = prepareSplicePlan(source, replacements, options, controls);
+    if (!plan) return null;
+    const level = options.compressionLevel ?? 3;
+    const prepared = await Promise.all(plan.orderedNames.map(async (name) => {
+        if (controls.signal?.aborted) throw controls.signal.reason;
+        const replacement = replacements.get(name);
+        const existing = plan.existingByName.get(name);
+        if (!replacement) return buildEntryFromExisting(source, existing!);
+        const rawBytes = typeof replacement.data === 'string' ? UTF8_ENCODER.encode(replacement.data) : replacement.data;
+        const compressed = replacement.compression === 'STORE'
+            ? rawBytes
+            : await compressDeflateRawAsync(rawBytes, level, controls.signal);
+        return buildEntryMeta(name, replacement, existing, rawBytes, compressed);
+    }));
+    return mergeSplicedChunks(finalizeSplicedChunks(prepared, controls));
 }
 
 /** 原始 ZIP 中央目录透传直接封装为 Blob，避免大文件打包结束时的连续内存合并。 */

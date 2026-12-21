@@ -579,4 +579,28 @@ describe('verified resumable model downloads', () => {
     await expect(artifactComplete(file)).resolves.toBe(false);
     expect(openFlaky).toHaveBeenCalledTimes(2);
   });
+
+  it('rejects multi-chunk verifyArtifact when a previously recorded chunk disappears before verification', async () => {
+    const bytes = new Uint8Array(MODEL_CHUNK_SIZE + 1).fill(9);
+    const file = fileFor(bytes);
+    const url = artifactUrl(file);
+    const entries = new Map<string, Response>();
+    const cache = {
+      match: vi.fn(async (key: string) => {
+        if (key === `${url}?fluent-read-part=1` && entries.has(`${url}?fluent-read-part=0`)) return undefined;
+        return entries.get(key)?.clone();
+      }),
+      put: vi.fn(async (key: string, value: Response) => { entries.set(key, value); }),
+      delete: vi.fn(async (key: string) => entries.delete(key)),
+      keys: vi.fn(async () => [...entries.keys()].map((key) => new Request(key))),
+    };
+    entries.set(`${url}?fluent-read-part=0`, new Response(bytes.subarray(0, MODEL_CHUNK_SIZE), {headers: {'Content-Length': String(MODEL_CHUNK_SIZE)}}));
+    vi.stubGlobal('caches', {open: vi.fn(async () => cache)});
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes.subarray(MODEL_CHUNK_SIZE), {
+      status: 206,
+      headers: {'Content-Range': `bytes ${MODEL_CHUNK_SIZE}-${bytes.byteLength - 1}/${bytes.byteLength}`},
+    })));
+    await expect(downloadTranslationArtifact(file, new AbortController().signal, () => undefined))
+      .rejects.toThrow('LOCAL_TRANSLATION_INTEGRITY');
+  });
 });

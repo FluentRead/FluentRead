@@ -27,7 +27,64 @@ import {
 } from './store';
 
 export const CONFIG_AUTO_BACKUP_STORAGE_KEY = 'local:configAutoBackups' as const;
+export const CONFIG_AUTO_BACKUP_INDEX_KEY = 'local:configAutoBackups:index' as const;
+const CONFIG_AUTO_BACKUP_VERSION_PREFIX = 'local:configAutoBackups:v:' as const;
+const CONFIG_AUTO_BACKUP_INDEX_SCHEMA_VERSION = 2 as const;
 export const CONFIG_AUTO_BACKUP_RESTORE_MESSAGE = 'configAutoBackupRestore' as const;
+
+export function configAutoBackupVersionKey(version: number): string {
+    return `${CONFIG_AUTO_BACKUP_VERSION_PREFIX}${version}`;
+}
+
+interface ConfigAutoBackupIndexMeta {
+    version: number;
+    savedAt: string;
+}
+
+interface ConfigAutoBackupIndexRecord {
+    schemaVersion: typeof CONFIG_AUTO_BACKUP_INDEX_SCHEMA_VERSION;
+    entries: ConfigAutoBackupIndexMeta[];
+    nextVersion: number;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseAutoBackupIndex(value: unknown): ConfigAutoBackupIndexRecord | null {
+    if (!isPlainRecord(value) || value.schemaVersion !== CONFIG_AUTO_BACKUP_INDEX_SCHEMA_VERSION || !Array.isArray(value.entries)) {
+        return null;
+    }
+    const entries: ConfigAutoBackupIndexMeta[] = [];
+    for (const item of value.entries) {
+        if (!isPlainRecord(item)
+            || typeof item.version !== 'number'
+            || !Number.isSafeInteger(item.version)
+            || item.version < 1
+            || typeof item.savedAt !== 'string') continue;
+        entries.push({version: item.version, savedAt: item.savedAt});
+    }
+    if (entries.length === 0) return null;
+    const maxVersion = entries.reduce((max, entry) => Math.max(max, entry.version), 0);
+    const rawNextVersion = typeof value.nextVersion === 'number'
+        && Number.isSafeInteger(value.nextVersion)
+        && value.nextVersion >= 1
+        ? value.nextVersion
+        : maxVersion + 1;
+    return {
+        schemaVersion: CONFIG_AUTO_BACKUP_INDEX_SCHEMA_VERSION,
+        entries,
+        nextVersion: Math.max(rawNextVersion, maxVersion + 1),
+    };
+}
+
+function buildAutoBackupIndex(state: ConfigAutoBackupState): ConfigAutoBackupIndexRecord {
+    return {
+        schemaVersion: CONFIG_AUTO_BACKUP_INDEX_SCHEMA_VERSION,
+        entries: state.entries.map(entry => ({version: entry.version, savedAt: entry.savedAt})),
+        nextVersion: state.nextVersion,
+    };
+}
 
 export interface CaptureConfigAutoBackupOptions {
     config?: unknown;
@@ -50,15 +107,18 @@ type ConfigAutoBackupMessageSender = (message: {
     version: number;
 }) => Promise<ConfigAutoBackupMessageResponse>;
 
+const supportsNormalized = typeof storage.setItems === 'function' && typeof storage.removeItem === 'function';
 const listeners = new Set<ConfigAutoBackupListener>();
 let backupState: ConfigAutoBackupState;
 let initialized = false;
 let initialReadFailed = false;
 let lastSerialized = '';
 let storedChangeRevision = 0;
-let pendingWrite: {serialized: string; revision: number} | undefined;
+let pendingWrite: {serialized: string; indexSerialized: string; revision: number} | undefined;
 let writeQueue: Promise<void> = Promise.resolve();
 let captureQueue: Promise<void> = Promise.resolve();
+let persistedVersions = new Set<number>();
+let hasLegacyRecord = false;
 
 function cloneNormalizedAutoBackups(value: ConfigAutoBackupState): ConfigAutoBackupState {
     return {
@@ -83,13 +143,28 @@ function notifyListeners(): void {
     listeners.forEach((listener) => notifyListener(listener, cloneNormalizedAutoBackups(current)));
 }
 
-function setBackupState(nextState: ConfigAutoBackupState, notify = true): void {
-    const next = cloneNormalizedAutoBackups(nextState);
-    const serialized = serializeConfigAutoBackups(next);
+function setBackupState(nextState: ConfigAutoBackupState, notify = true, knownSerialized?: string): void {
+    const serialized = knownSerialized ?? serializeConfigAutoBackups(nextState);
     const changed = serialized !== lastSerialized;
-    backupState = next;
+    backupState = nextState;
     lastSerialized = serialized;
     if (notify && changed) notifyListeners();
+}
+
+async function loadNormalizedBackups(index: ConfigAutoBackupIndexRecord): Promise<ConfigAutoBackupState | null> {
+    const cachedByVersion = new Map(backupState ? backupState.entries.map(entry => [entry.version, entry.config]) : []);
+    const rawEntries = await Promise.all(index.entries.map(async meta => {
+        const cached = cachedByVersion.get(meta.version);
+        if (cached) return {version: meta.version, savedAt: meta.savedAt, config: cached};
+        const stored = await storage.getItem<unknown>(configAutoBackupVersionKey(meta.version));
+        if (stored === null || stored === undefined) return null;
+        return {version: meta.version, savedAt: meta.savedAt, config: stored};
+    }));
+    return parseConfigAutoBackups({
+        schemaVersion: 1,
+        entries: rawEntries.filter(entry => entry !== null),
+        nextVersion: index.nextVersion,
+    });
 }
 
 function handleStoredBackupsChange(value: unknown): void {
@@ -100,26 +175,71 @@ function handleStoredBackupsChange(value: unknown): void {
     // GM setItem 完成后会回声通知旧写入。已有不同的外部 watch 时，
     // 不能让该回声或 await 后的内存安装撤销较新的观察结果。
     if (pendingWrite?.serialized === serialized) {
-        if (pendingWrite.revision === storedChangeRevision) setBackupState(parsed);
+        if (pendingWrite.revision === storedChangeRevision) {
+            setBackupState(parsed, true, serialized);
+        }
         return;
     }
     storedChangeRevision += 1;
+    hasLegacyRecord = true;
+    persistedVersions.clear();
     if (serialized === lastSerialized) return;
-    setBackupState(parsed);
+    setBackupState(parsed, true, serialized);
+}
+
+function handleStoredIndexChange(value: unknown): void {
+    const index = parseAutoBackupIndex(value);
+    if (!index) return;
+    const indexSerialized = JSON.stringify(index);
+    if (pendingWrite?.indexSerialized === indexSerialized) return;
+    const expectedRevision = storedChangeRevision + 1;
+    storedChangeRevision = expectedRevision;
+    void loadNormalizedBackups(index).then(parsed => {
+        if (!parsed || storedChangeRevision !== expectedRevision) return;
+        initialReadFailed = false;
+        hasLegacyRecord = false;
+        persistedVersions = new Set(parsed.entries.map(entry => entry.version));
+        setBackupState(parsed);
+    }).catch(() => {
+        console.warn('[FluentRead] 自动配置备份索引变更读取失败');
+    });
 }
 
 storage.watch(CONFIG_AUTO_BACKUP_STORAGE_KEY, handleStoredBackupsChange);
+if (supportsNormalized) storage.watch(CONFIG_AUTO_BACKUP_INDEX_KEY, handleStoredIndexChange);
 
 async function persistBackupState(nextState: ConfigAutoBackupState): Promise<void> {
     const next = cloneNormalizedAutoBackups(nextState);
+    const serialized = serializeConfigAutoBackups(next);
+    const indexRecord = buildAutoBackupIndex(next);
+    const indexSerialized = supportsNormalized ? JSON.stringify(indexRecord) : '';
     writeQueue = writeQueue
         .catch(() => undefined)
         .then(async () => {
             const revision = storedChangeRevision;
-            pendingWrite = {serialized: serializeConfigAutoBackups(next), revision};
+            pendingWrite = {serialized, indexSerialized, revision};
             try {
-                await storage.setItem<ConfigAutoBackupState>(CONFIG_AUTO_BACKUP_STORAGE_KEY, next);
-                if (revision === storedChangeRevision) setBackupState(next);
+                if (supportsNormalized) {
+                    const nextVersions = new Set(next.entries.map(entry => entry.version));
+                    const entries = new Map<string, unknown>();
+                    for (const entry of next.entries) {
+                        if (!persistedVersions.has(entry.version)) {
+                            entries.set(configAutoBackupVersionKey(entry.version), entry.config);
+                        }
+                    }
+                    entries.set(CONFIG_AUTO_BACKUP_INDEX_KEY, indexRecord);
+                    const removeKeys: string[] = [];
+                    for (const version of persistedVersions) {
+                        if (!nextVersions.has(version)) removeKeys.push(configAutoBackupVersionKey(version));
+                    }
+                    if (hasLegacyRecord) removeKeys.push(CONFIG_AUTO_BACKUP_STORAGE_KEY);
+                    await storage.setItems!(entries, removeKeys);
+                    persistedVersions = nextVersions;
+                    hasLegacyRecord = false;
+                } else {
+                    await storage.setItem<ConfigAutoBackupState>(CONFIG_AUTO_BACKUP_STORAGE_KEY, next);
+                }
+                if (revision === storedChangeRevision) setBackupState(next, true, serialized);
             } finally {
                 pendingWrite = undefined;
             }
@@ -127,26 +247,45 @@ async function persistBackupState(nextState: ConfigAutoBackupState): Promise<voi
     await writeQueue;
 }
 
+async function readPersistedBackups(): Promise<{parsed: ConfigAutoBackupState | null; rawLegacy: unknown; fromIndex: boolean}> {
+    if (supportsNormalized) {
+        const rawIndex = await storage.getItem<unknown>(CONFIG_AUTO_BACKUP_INDEX_KEY);
+        const parsedIndex = parseAutoBackupIndex(rawIndex);
+        if (parsedIndex) {
+            const parsed = await loadNormalizedBackups(parsedIndex);
+            if (parsed) return {parsed, rawLegacy: null, fromIndex: true};
+        }
+    }
+    const stored = await storage.getItem<unknown>(CONFIG_AUTO_BACKUP_STORAGE_KEY);
+    return {parsed: parseConfigAutoBackups(stored), rawLegacy: stored, fromIndex: false};
+}
+
 async function initializeConfigAutoBackups(): Promise<void> {
     const initialRevision = storedChangeRevision;
     try {
         await configReady;
-        const stored = await storage.getItem<unknown>(CONFIG_AUTO_BACKUP_STORAGE_KEY);
+        const {parsed, rawLegacy, fromIndex} = await readPersistedBackups();
         // 初始回读期间的 watch 已提供较新的权威快照，不能再采用旧读结果，
         // 更不能把旧投影迁移写回存储，覆盖外部已提交的时间检查点。
         if (backupState && storedChangeRevision !== initialRevision) {
             initialized = true;
             return;
         }
-        const parsed = parseConfigAutoBackups(stored);
         if (parsed) {
             initialized = true;
+            if (fromIndex) {
+                hasLegacyRecord = false;
+                persistedVersions = new Set(parsed.entries.map(entry => entry.version));
+            } else {
+                hasLegacyRecord = true;
+                persistedVersions.clear();
+            }
             setBackupState(parsed);
             // 有原子条件提交才自动清理旧存储；GM 等 get/set-only 端口
             // 保留脱敏内存投影，等显式捕获再持久化，避免迟到迁移覆盖新值。
-            if (storage.setItemIfUnchanged && JSON.stringify(stored) !== serializeConfigAutoBackups(parsed)) {
+            if (!fromIndex && storage.setItemIfUnchanged && JSON.stringify(rawLegacy) !== serializeConfigAutoBackups(parsed)) {
                 try {
-                    const written = await storage.setItemIfUnchanged(CONFIG_AUTO_BACKUP_STORAGE_KEY, stored, parsed);
+                    const written = await storage.setItemIfUnchanged(CONFIG_AUTO_BACKUP_STORAGE_KEY, rawLegacy, parsed);
                     if (!written) {
                         const revision = storedChangeRevision;
                         const latest = parseConfigAutoBackups(await storage.getItem(CONFIG_AUTO_BACKUP_STORAGE_KEY));
@@ -161,17 +300,26 @@ async function initializeConfigAutoBackups(): Promise<void> {
 
         const baseline = createBaselineConfigAutoBackups(config);
         if (storage.setItemIfUnchanged) {
-            const written = await storage.setItemIfUnchanged(CONFIG_AUTO_BACKUP_STORAGE_KEY, stored, baseline);
+            const written = await storage.setItemIfUnchanged(CONFIG_AUTO_BACKUP_STORAGE_KEY, rawLegacy, baseline);
             if (!written) {
                 // 真实后台在密文加密期间也可能收到另一个写入；失败的条件提交
                 // 不写任何数据。watch 已安装状态时直接沿用，否则重新读取胜出值。
                 if (!backupState) {
-                    const latest = parseConfigAutoBackups(await storage.getItem(CONFIG_AUTO_BACKUP_STORAGE_KEY));
-                    if (!backupState) setBackupState(latest || baseline);
+                    const rawLatest = await storage.getItem(CONFIG_AUTO_BACKUP_STORAGE_KEY);
+                    const latest = parseConfigAutoBackups(rawLatest);
+                    if (!backupState) {
+                        if (rawLatest !== null && rawLatest !== undefined) {
+                            hasLegacyRecord = true;
+                            persistedVersions.clear();
+                        }
+                        setBackupState(latest || baseline);
+                    }
                 }
                 initialized = true;
                 return;
             }
+            hasLegacyRecord = true;
+            persistedVersions.clear();
         }
         // 无 CAS 时自动初始化只建立可用内存基线；普通 get/set 或重读
         // 无法保障跨上下文原子性，不能自动发出可能覆盖较新快照的写入。
@@ -208,13 +356,23 @@ export function captureConfigAutoBackup(
     options: CaptureConfigAutoBackupOptions = {},
 ): Promise<ConfigAutoBackupState> {
     const capture = captureQueue
-        .catch(() => undefined)
         .then(async () => {
             await configAutoBackupsReady;
             if (initialReadFailed) {
-                const recovered = await storage.getItem<unknown>(CONFIG_AUTO_BACKUP_STORAGE_KEY);
-                const parsed = parseConfigAutoBackups(recovered);
-                if (parsed) setBackupState(parsed);
+                const {parsed, rawLegacy, fromIndex} = await readPersistedBackups();
+                if (parsed) {
+                    if (fromIndex) {
+                        hasLegacyRecord = false;
+                        persistedVersions = new Set(parsed.entries.map(entry => entry.version));
+                    } else {
+                        hasLegacyRecord = true;
+                        persistedVersions.clear();
+                    }
+                    setBackupState(parsed);
+                } else if (!fromIndex && rawLegacy !== null && rawLegacy !== undefined) {
+                    hasLegacyRecord = true;
+                    persistedVersions.clear();
+                }
                 initialReadFailed = false;
             }
             const next = appendConfigAutoBackup(

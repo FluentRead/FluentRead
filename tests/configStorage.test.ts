@@ -910,4 +910,81 @@ describe('远程配置 storage port', () => {
             }
         }
     });
+
+    it('createRemoteConfigStorage short-circuits projection watch echoes by reference and revision and cleans up watchers', async () => {
+        const messageListeners: Array<(msg: unknown) => void> = [];
+        let watchCallback: ((next: Record<string, unknown> | null) => void) | undefined;
+        const removeWatch = vi.fn();
+        const sendMessage = vi.fn(async () => ({success: true, value: {to: 'en', __fluentConfigRevision: 2}}));
+        const runtime = {
+            sendMessage,
+            onMessage: {addListener: (fn: (msg: unknown) => void) => { messageListeners.push(fn); }},
+        };
+        const projection = {
+            get: vi.fn(async () => ({to: 'en', __fluentConfigRevision: 2})),
+            set: vi.fn(async () => undefined),
+            watch: vi.fn((cb: (next: Record<string, unknown> | null) => void) => {
+                watchCallback = cb;
+                return removeWatch;
+            }),
+        };
+        const remote = createRemoteConfigStorage(runtime, {publicProjection: projection});
+        const listener = vi.fn();
+        const unsub = remote.watch('local:config', listener);
+        // Non-record ignored
+        watchCallback!(null);
+        expect(listener).not.toHaveBeenCalled();
+        // Initial record emits
+        const rev2 = {to: 'en', __fluentConfigRevision: 2};
+        watchCallback!(rev2);
+        expect(listener).toHaveBeenCalledTimes(1);
+        // Same-ref no-op (Object.is branch)
+        watchCallback!(rev2);
+        expect(listener).toHaveBeenCalledTimes(1);
+        // Equal different-ref (caches serialized)
+        watchCallback!({to: 'en', __fluentConfigRevision: 2});
+        expect(listener).toHaveBeenCalledTimes(1);
+        // Different revision emits without full stringify compare
+        watchCallback!({to: 'ja', __fluentConfigRevision: 3});
+        expect(listener).toHaveBeenCalledTimes(2);
+        // readItem notify with equal projection (cached) does not re-emit
+        projection.get.mockResolvedValueOnce({to: 'ja', __fluentConfigRevision: 3});
+        messageListeners.forEach(fn => fn({type: CONFIG_STORAGE_CHANGED_MESSAGE, key: 'local:config'}));
+        await vi.waitFor(() => expect(projection.get).toHaveBeenCalledTimes(1));
+        expect(listener).toHaveBeenCalledTimes(2);
+        // Unsubscribe removes projection watch
+        unsub();
+        expect(removeWatch).toHaveBeenCalledOnce();
+        // Non-primary key unchanged & changed notify
+        const otherListener = vi.fn();
+        remote.watch('local:other', otherListener);
+        sendMessage.mockResolvedValueOnce({success: true, value: {to: 'a'}} as never);
+        await remote.getItem('local:other');
+        sendMessage.mockResolvedValueOnce({success: true, value: {to: 'a'}} as never);
+        messageListeners.forEach(fn => fn({type: CONFIG_STORAGE_CHANGED_MESSAGE, key: 'local:other'}));
+        await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+        await new Promise(resolve => setImmediate(resolve));
+        expect(otherListener).not.toHaveBeenCalled();
+        sendMessage.mockResolvedValueOnce({success: true, value: {to: 'b'}} as never);
+        messageListeners.forEach(fn => fn({type: CONFIG_STORAGE_CHANGED_MESSAGE, key: 'local:other'}));
+        await vi.waitFor(() => expect(otherListener).toHaveBeenCalledTimes(1));
+    });
+
+    it('createBackgroundConfigStorage writePublicProjection handles missing port, success, and failure warning', async () => {
+        const legacy = createLegacyHarness();
+        const repository = new EncryptedConfigRepository({database: createDatabase()});
+        const noProj = createBackgroundConfigStorage({repository, legacy: legacy.port});
+        await expect(noProj.writePublicProjection!({to: 'en'})).resolves.toBeUndefined();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const proj = {
+            get: vi.fn(async () => null),
+            set: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('quota')),
+        };
+        const withProj = createBackgroundConfigStorage({repository, legacy: legacy.port, publicProjection: proj, logger: {warn}});
+        await withProj.writePublicProjection!({to: 'en'});
+        await withProj.writePublicProjection!({to: 'ja'});
+        expect(proj.set).toHaveBeenCalledTimes(2);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('公开配置投影写入失败'), expect.any(Error));
+        warn.mockRestore();
+    });
 });

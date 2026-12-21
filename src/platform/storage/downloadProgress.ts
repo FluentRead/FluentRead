@@ -41,22 +41,36 @@ export function watchContentDownloadProgress(
     const since = Date.now();
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastSignature = '';
+    let unchangedStreak = 0;
     const stop = () => {
         stopped = true;
         clearTimeout(timer);
         clearTimeout(deadline);
     };
+    const nextPollDelay = () => (
+        unchangedStreak < 6 ? 500 : Math.min(4000, 1000 * (2 ** (unchangedStreak - 6)))
+    );
     const deadline = setTimeout(stop, 600_000);
     const poll = async () => {
+        let progressed = false;
         try {
             const response = await sendMessage({type: DOWNLOAD_PROGRESS_QUERY_MESSAGE, id, since});
             if (!stopped && response && typeof response === 'object' && (response as {success?: unknown}).success === true) {
                 const raw = (response as {progress?: unknown}).progress;
                 const progress = normalizeDownloadProgress(raw);
-                if (raw === undefined || progress) listener(progress);
+                if (raw === undefined || progress) {
+                    const signature = progress ? `${progress.loaded}/${progress.total}/${progress.transfer?.state ?? ''}/${progress.transfer?.source ?? ''}/${progress.transfer?.attempt ?? ''}` : 'none';
+                    if (signature !== lastSignature) {
+                        lastSignature = signature;
+                        progressed = true;
+                    }
+                    listener(progress);
+                }
             }
         } catch { /* 读失败保留最后进度，下一次串行查询可恢复。 */ }
-        if (!stopped) timer = setTimeout(() => {void poll();}, 500);
+        unchangedStreak = progressed ? 0 : unchangedStreak + 1;
+        if (!stopped) timer = setTimeout(() => {void poll();}, nextPollDelay());
     };
     void poll();
     return stop;

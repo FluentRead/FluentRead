@@ -117,6 +117,18 @@ async function downloadAsset(url:string,asset:{bytes:number;sha256:string},owner
     throw new MangaModelAssetError('漫画模型下载未完成，请重试或导入已下载文件',{cause:failure});
 }
 
+const VERIFIED_SHA256_HEADER = 'X-FluentRead-Verified-Sha256';
+
+function createVerifiedModelResponse(buffer: ArrayBuffer, asset: {bytes: number; sha256: string}): Response {
+    return new Response(buffer, {
+        headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(asset.bytes),
+            [VERIFIED_SHA256_HEADER]: asset.sha256,
+        },
+    });
+}
+
 /** 文件名、尺寸、哈希都匹配后才写入，浏览器选择的文件从不上传。 */
 export async function importMangaModel(file:File):Promise<void> {
     const snapshot = download, owner = downloadOwner;
@@ -124,7 +136,7 @@ export async function importMangaModel(file:File):Promise<void> {
     const metadata=asset??(file.name==='lama-manga-dynamic.onnx'?MANGA_INPAINT_ASSET:file.name===MANGA_TEXT_SEGMENTATION_ASSET.file?MANGA_TEXT_SEGMENTATION_ASSET:undefined);
     if(!metadata||file.size!==metadata.bytes)throw new Error('请选择配套的漫画模型文件');
     const buffer=await verifiedArrayBuffer(await file.arrayBuffer(),metadata);
-    await (await caches.open(MANGA_OCR_CACHE)).put('path' in metadata?ROOT+metadata.path:metadata.url,new Response(buffer));
+    await (await caches.open(MANGA_OCR_CACHE)).put('path' in metadata?ROOT+metadata.path:metadata.url,createVerifiedModelResponse(buffer,metadata));
     if (download === snapshot && downloadOwner === owner && snapshot?.file === file.name && ['paused','error'].includes(snapshot.phase)) {
         download=undefined;downloadOwner=undefined;
     }
@@ -147,6 +159,10 @@ async function verifiedBuffer(response: Response, asset: {bytes: number; sha256:
     if (!response.ok) {cancelUnreadResponseBody(response);throw new Error(`漫画识别模型下载失败 (${response.status})`);}
     const buffer = await response.arrayBuffer();
     assertMangaOcrActive(signal);
+    // 仅信任经本模块写入时完整 SHA-256 校验过的 CacheStorage 收据头；旧缓存或无头响应仍完整复算哈希。
+    if (response.headers?.get(VERIFIED_SHA256_HEADER) === asset.sha256 && buffer.byteLength === asset.bytes) {
+        return buffer;
+    }
     return verifiedArrayBuffer(buffer,asset);
 }
 
@@ -185,7 +201,7 @@ export async function loadMangaInpaintAsset(signal?: AbortSignal,onProgress?:(by
         await assertMangaStorageBudget(asset.bytes, () => navigator.storage.estimate(), signal);
     }
     const buffer = await downloadAsset(asset.url,asset,owner,signal,onProgress);
-    assertMangaOcrActive(signal); await cache.put(asset.url, new Response(buffer));
+    assertMangaOcrActive(signal); await cache.put(asset.url, createVerifiedModelResponse(buffer,asset));
     return buffer;
 }
 
@@ -221,7 +237,7 @@ export async function loadMangaOcrAssets(signal?: AbortSignal, onProgress?: (per
             const url = ROOT + asset.path;
             buffer = await downloadAsset(url,asset,owner,signal,bytes=>report(Math.min(99,Math.floor((completed+bytes)*100/MANGA_OCR_MODEL_BYTES))));
             assertMangaOcrActive(signal);
-            await cache.put(url, new Response(buffer));
+            await cache.put(url, createVerifiedModelResponse(buffer,asset));
         }
         model[asset.key] = buffer;
         completed += asset.bytes;

@@ -184,22 +184,38 @@ export function encodeBase64(bytes: Uint8Array): string {
     return btoa(binary);
 }
 
+const BASE64_BODY_RE = /^[A-Za-z0-9+/]+={0,2}$/u;
+const CANONICAL_PAD2_RE = /[AQgw]==$/u;
+const CANONICAL_PAD1_RE = /[AEIMQUYcgkosw048]=$/u;
+
+function toOwnedBufferView(input: Uint8Array): Uint8Array<ArrayBuffer> {
+    if (input.buffer instanceof ArrayBuffer && input.byteOffset === 0 && input.byteLength === input.buffer.byteLength) {
+        return input as Uint8Array<ArrayBuffer>;
+    }
+    const copy = new Uint8Array(new ArrayBuffer(input.byteLength));
+    copy.set(input);
+    return copy;
+}
+
 export function decodeBase64(value: unknown, expectedLength?: number): Uint8Array<ArrayBuffer> {
-    if (typeof value !== 'string' || value.length === 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(value)) {
+    if (
+        typeof value !== 'string'
+        || value.length === 0
+        || value.length % 4 !== 0
+        || !BASE64_BODY_RE.test(value)
+        || (value.endsWith('==') ? !CANONICAL_PAD2_RE.test(value) : value.endsWith('=') && !CANONICAL_PAD1_RE.test(value))
+    ) {
         throw new FluentReadCloudError('CORRUPTED_ENVELOPE', '密文字段 Base64 编码无效。');
     }
-    let decoded: string;
-    try {
-        decoded = atob(value);
-    } catch {
-        throw new FluentReadCloudError('CORRUPTED_ENVELOPE', '密文字段 Base64 解码失败。');
+    const padLength = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+    const decodedLength = (value.length / 4) * 3 - padLength;
+    if (expectedLength !== undefined && decodedLength !== expectedLength) {
+        throw new FluentReadCloudError('CORRUPTED_ENVELOPE', '密文字段长度或编码格式不合法。');
     }
+    const decoded = atob(value);
     const bytes = new Uint8Array(new ArrayBuffer(decoded.length));
     for (let i = 0; i < decoded.length; i += 1) {
         bytes[i] = decoded.charCodeAt(i);
-    }
-    if (encodeBase64(bytes) !== value || (expectedLength !== undefined && bytes.length !== expectedLength)) {
-        throw new FluentReadCloudError('CORRUPTED_ENVELOPE', '密文字段长度或编码格式不合法。');
     }
     return bytes;
 }
@@ -216,11 +232,7 @@ export function buildWrapAad(params: {
     const vaultId = assertValidCloudIdentifier(params.vaultId, '保险库标识');
     const alg = params.kdfAlg ?? FLUENTREAD_CLOUD_KDF_ALG;
     const iterations = params.kdfIterations ?? FLUENTREAD_CLOUD_PBKDF2_ITERATIONS;
-    const text = `fr-vault-wrap|v1|${userId}|${vaultId}|${params.vaultVersion}|${params.keyWrapVersion}|${alg}|${iterations}`;
-    const encoded = encoder.encode(text);
-    const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
-    out.set(encoded);
-    return out;
+    return encoder.encode(`fr-vault-wrap|v1|${userId}|${vaultId}|${params.vaultVersion}|${params.keyWrapVersion}|${alg}|${iterations}`);
 }
 
 export function buildSlotKdfInfo(slot: FluentReadCloudSlot): string {
@@ -238,11 +250,7 @@ export function buildSlotAad(params: {
 }): Uint8Array<ArrayBuffer> {
     const userId = assertValidCloudIdentifier(params.userId, '用户标识');
     const vaultId = assertValidCloudIdentifier(params.vaultId, '保险库标识');
-    const text = `fr-slot-env|v1|${userId}|${vaultId}|${params.vaultVersion}|${params.slot}|${params.schemaVersion}|${params.revision}|${params.encoding}`;
-    const encoded = encoder.encode(text);
-    const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
-    out.set(encoded);
-    return out;
+    return encoder.encode(`fr-slot-env|v1|${userId}|${vaultId}|${params.vaultVersion}|${params.slot}|${params.schemaVersion}|${params.revision}|${params.encoding}`);
 }
 
 export function defaultEncodingForSlot(_slot: FluentReadCloudSlot): CloudSlotEncoding {
@@ -251,10 +259,8 @@ export function defaultEncodingForSlot(_slot: FluentReadCloudSlot): CloudSlotEnc
 
 export async function sha256Hex(input: string | Uint8Array, runtime?: VaultCryptoRuntime): Promise<string> {
     const cryptoApi = getCrypto(runtime);
-    const raw = typeof input === 'string' ? encoder.encode(input) : input;
-    const copy = new Uint8Array(new ArrayBuffer(raw.byteLength));
-    copy.set(raw);
-    const digest = await cryptoApi.subtle.digest('SHA-256', copy);
+    const data = typeof input === 'string' ? encoder.encode(input) : toOwnedBufferView(input);
+    const digest = await cryptoApi.subtle.digest('SHA-256', data);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -485,9 +491,7 @@ export async function compressGzipBytes(
     if (typeof CompressionCtor === 'function') {
         const stream = new CompressionCtor('gzip');
         const writer = stream.writable.getWriter();
-        const copy = new Uint8Array(new ArrayBuffer(input.byteLength));
-        copy.set(input);
-        const writeDone = writer.write(copy).then(() => writer.close());
+        const writeDone = writer.write(toOwnedBufferView(input)).then(() => writer.close());
         const reader = stream.readable.getReader();
         const chunks: Uint8Array[] = [];
         let total = 0;
@@ -501,9 +505,7 @@ export async function compressGzipBytes(
         return concatUint8Arrays(chunks, total);
     }
     const compressed = pakoGzip(input);
-    const out = new Uint8Array(new ArrayBuffer(compressed.byteLength));
-    out.set(compressed);
-    return out;
+    return toOwnedBufferView(compressed);
 }
 
 export async function decompressGzipBytesBounded(
@@ -517,9 +519,7 @@ export async function decompressGzipBytesBounded(
     if (typeof DecompressionCtor === 'function') {
         const stream = new DecompressionCtor('gzip');
         const writer = stream.writable.getWriter();
-        const copy = new Uint8Array(new ArrayBuffer(input.byteLength));
-        copy.set(input);
-        const writeDone = writer.write(copy).then(() => writer.close()).catch(() => undefined);
+        const writeDone = writer.write(toOwnedBufferView(input)).then(() => writer.close()).catch(() => undefined);
         const reader = stream.readable.getReader();
         const chunks: Uint8Array[] = [];
         let total = 0;
@@ -621,11 +621,8 @@ async function deriveSlotSubkey(
     kdfInfo: string,
     usages: KeyUsage[],
 ): Promise<CryptoKey> {
-    const infoBytes = encoder.encode(kdfInfo);
-    const infoCopy = new Uint8Array(new ArrayBuffer(infoBytes.byteLength));
-    infoCopy.set(infoBytes);
     return cryptoApi.subtle.deriveKey(
-        {name: 'HKDF', hash: 'SHA-256', salt: hkdfSalt, info: infoCopy},
+        {name: 'HKDF', hash: 'SHA-256', salt: hkdfSalt, info: encoder.encode(kdfInfo)},
         vmkKey,
         {name: 'AES-GCM', length: 256},
         false,
@@ -643,12 +640,13 @@ export async function encryptSlotPayload(params: {
     vmkKey: CryptoKey;
     maxPayloadBytes?: number;
     runtime?: VaultCryptoRuntime;
+    preSerialized?: {jsonText: string; plaintextSha256: string};
 }): Promise<{envelope: EncryptedSlotEnvelope; serialized: string; plaintextSha256: string}> {
     const cryptoApi = getCrypto(params.runtime);
     const encoding = defaultEncodingForSlot(params.slot);
     const kdfInfo = buildSlotKdfInfo(params.slot);
-    const jsonText = JSON.stringify(params.payload);
-    const plaintextSha256 = await sha256Hex(jsonText, params.runtime);
+    const jsonText = params.preSerialized?.jsonText ?? JSON.stringify(params.payload);
+    const plaintextSha256 = params.preSerialized?.plaintextSha256 ?? await sha256Hex(jsonText, params.runtime);
     const jsonBytes = encoder.encode(jsonText);
     const bodyBytes = await compressGzipBytes(jsonBytes, params.runtime);
 

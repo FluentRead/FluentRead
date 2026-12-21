@@ -57,6 +57,17 @@ const storedConfig = {on: true, service: 'freeTranslation', from: 'auto', to: 'z
 function backups(version: number, to: string) {
     return {schemaVersion: 1, entries: [{version, savedAt: '2026-10-06T00:00:00Z', config: {...storedConfig, to}}], nextVersion: version + 1};
 }
+async function readStoredAutoBackups(repository: EncryptedConfigRepository) {
+    const index = await repository.get<{schemaVersion: number; entries: Array<{version: number; savedAt: string}>; nextVersion: number}>('local:configAutoBackups:index');
+    if (!index) return repository.get('local:configAutoBackups');
+    expect(await repository.get('local:configAutoBackups')).toBeNull();
+    const entries = await Promise.all(index.entries.map(async meta => ({
+        version: meta.version,
+        savedAt: meta.savedAt,
+        config: await repository.get(`local:configAutoBackups:v:${meta.version}`),
+    })));
+    return {schemaVersion: 1, entries, nextVersion: index.nextVersion};
+}
 async function loadBackupStore(port: ConfigStoragePort) {
     runtimePort.storage = port;
     vi.stubGlobal('location', {protocol: 'chrome-extension:'});
@@ -219,7 +230,7 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         expect(store.getConfigAutoBackupsSnapshot().entries[0]).toMatchObject({version: 2, config: {to: 'fr'}});
         const result = await store.captureConfigAutoBackup({config: {...storedConfig, to: 'de'}, savedAt: 'capture'});
         expect(result.entries.map(entry => entry.version)).toEqual([2, 3]);
-        await expect(repository.get('local:configAutoBackups')).resolves.toMatchObject({nextVersion: 4});
+        await expect(readStoredAutoBackups(repository)).resolves.toMatchObject({nextVersion: 4});
     });
 
     it('background baseline initialization cannot overwrite a newer backup after its write has started', async () => {
@@ -338,7 +349,7 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         expect(store.getConfigAutoBackupsSnapshot().entries[0]?.version).toBe(5);
         const captured = await store.captureConfigAutoBackup({savedAt: 'explicit'});
         expect(captured.entries.map(entry => entry.version)).toEqual([5, 6]);
-        await expect(repository.get('local:configAutoBackups')).resolves.toMatchObject({nextVersion: 7});
+        await expect(readStoredAutoBackups(repository)).resolves.toMatchObject({nextVersion: 7});
     });
 
     it.each(['empty baseline', 'legacy projection'])('the actual userscript adapter defers %s writes and preserves a concurrent durable checkpoint', async (kind) => {
@@ -483,7 +494,7 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         }
         const captured = await store.captureConfigAutoBackup({savedAt: 'after-error'});
         expect(captured.entries.map(entry => entry.version)).toEqual(newerWatch ? [5, 6] : [1, 2]);
-        await expect(repository.get(store.CONFIG_AUTO_BACKUP_STORAGE_KEY)).resolves.toEqual(captured);
+        await expect(readStoredAutoBackups(repository)).resolves.toEqual(captured);
         stop();
     });
 
@@ -503,7 +514,7 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         expect(JSON.stringify(store.getConfigAutoBackupsSnapshot())).not.toContain('controlled-legacy-secret');
         const captured = await store.captureConfigAutoBackup({savedAt: 'after-error'});
         expect(captured.entries.map(entry => entry.version)).toEqual([7, 8]);
-        await expect(repository.get(store.CONFIG_AUTO_BACKUP_STORAGE_KEY)).resolves.toEqual(captured);
+        await expect(readStoredAutoBackups(repository)).resolves.toEqual(captured);
     });
 
     it('an atomic initialization conflict with invalid stored data falls back to a usable memory baseline', async () => {
@@ -520,7 +531,7 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         await expect(repository.get(store.CONFIG_AUTO_BACKUP_STORAGE_KEY)).resolves.toEqual({schemaVersion: -1});
         const captured = await store.captureConfigAutoBackup({savedAt: 'explicit'});
         expect(captured.entries.map(entry => entry.version)).toEqual([1, 2]);
-        await expect(repository.get(store.CONFIG_AUTO_BACKUP_STORAGE_KEY)).resolves.toEqual(captured);
+        await expect(readStoredAutoBackups(repository)).resolves.toEqual(captured);
     });
 
     it('public backup restore errors preserve config and only the supported missing-receiver fallback restores locally', async () => {
@@ -588,7 +599,7 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         const fourth = await queued!;
         expect(fourth.entries.map(entry => entry.version)).toEqual([1, 2, 3, 4]);
         expect(fourth.entries.at(-1)?.savedAt).toBe('reentrant-capture');
-        await expect(repository.get(store.CONFIG_AUTO_BACKUP_STORAGE_KEY)).resolves.toEqual(fourth);
+        await expect(readStoredAutoBackups(repository)).resolves.toEqual(fourth);
         expect(next.mock.calls.at(-1)?.[0].entries).toHaveLength(4);
         stopReentrant();
         stopBad(); stopGood();
@@ -890,5 +901,106 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         expect(disconnect).toHaveBeenCalledOnce();
         expect(state).toMatchObject({connected: false, baseline: ''});
         expect(state).not.toHaveProperty('prepared');
+    });
+
+    it('covers normalized v2 auto-backup index parsing, external watch sync, error handling, eviction, and initialReadFailed recovery', async () => {
+        const repository = new EncryptedConfigRepository({database: database()});
+        await repository.set('local:config', storedConfig);
+        const basePort = background(repository);
+        // Seed v2 index with corrupt entry + valid entry (missing nextVersion exercises fallback)
+        await repository.set('local:configAutoBackups:v:2', {...storedConfig, to: 'fr'});
+        await repository.set('local:configAutoBackups:index', {
+            schemaVersion: 2,
+            entries: [{bad: true}, {version: 2, savedAt: '2026-10-01T00:00:00Z'}],
+        });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const store = await loadBackupStore(basePort);
+        await store.configAutoBackupsReady;
+        expect(store.getConfigAutoBackupsSnapshot().entries).toMatchObject([{version: 2, config: {to: 'fr'}}]);
+
+        // Capture 10 more snapshots to trigger eviction beyond CONFIG_AUTO_BACKUP_LIMIT (10)
+        for (let i = 0; i < 10; i += 1) {
+            await store.captureConfigAutoBackup({config: {...storedConfig, to: `t-${i}`}, savedAt: `s-${i}`});
+        }
+        expect(store.getConfigAutoBackupsSnapshot().entries).toHaveLength(10);
+        // Old evicted v2 row was removed atomically
+        expect(await repository.get('local:configAutoBackups:v:2')).toBeNull();
+
+        // External v2 index watch: invalid ignored, valid reuses cached entries + loads new entry
+        const listener = vi.fn();
+        const stop = store.subscribeConfigAutoBackups(listener);
+        await basePort.setItem('local:configAutoBackups:index', {schemaVersion: 99, entries: []});
+        await basePort.setItem('local:configAutoBackups:index', {schemaVersion: 2, entries: [{bad: true}]});
+        await repository.set('local:configAutoBackups:v:99', {...storedConfig, to: 'ko'});
+        await basePort.setItem('local:configAutoBackups:index', {
+            schemaVersion: 2,
+            entries: [
+                {version: 12, savedAt: 'cached-12'},
+                {version: 50, savedAt: 'missing-50'},
+                {version: 99, savedAt: 'ext-99'},
+            ],
+            nextVersion: 100,
+        });
+        await vi.waitFor(() => expect(store.getConfigAutoBackupsSnapshot().entries.at(-1)?.version).toBe(99));
+        // External v2 index whose referenced row is missing leaves current state intact
+        await basePort.setItem('local:configAutoBackups:index', {
+            schemaVersion: 2,
+            entries: [{version: 777, savedAt: 'absent'}],
+            nextVersion: 778,
+        });
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(store.getConfigAutoBackupsSnapshot().entries.at(-1)?.version).toBe(99);
+
+        // External v2 index watch read failure logs warning safely
+        const failGetPort = background(repository);
+        const failStore = await loadBackupStore(failGetPort);
+        await failStore.configAutoBackupsReady;
+        const origFailGet = failGetPort.getItem.bind(failGetPort);
+        failGetPort.getItem = async <T>(key: string) => {
+            if (key === 'local:configAutoBackups:v:101') throw new Error('index read boom');
+            return origFailGet<T>(key);
+        };
+        await failGetPort.setItem('local:configAutoBackups:index', {
+            schemaVersion: 2,
+            entries: [{version: 101, savedAt: 'err-101'}],
+            nextVersion: 102,
+        });
+        await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[FluentRead] 自动配置备份索引变更读取失败'));
+
+        // All-missing version rows fall back cleanly to legacy/baseline
+        const emptyIdxRepo = new EncryptedConfigRepository({database: database()});
+        await emptyIdxRepo.set('local:config', storedConfig);
+        await emptyIdxRepo.set('local:configAutoBackups:index', {
+            schemaVersion: 2,
+            entries: [{version: 7, savedAt: 'gone'}],
+            nextVersion: 8,
+        });
+        const fallbackStore = await loadBackupStore(background(emptyIdxRepo));
+        await fallbackStore.configAutoBackupsReady;
+        expect(fallbackStore.getConfigAutoBackupsSnapshot().entries[0]?.version).toBe(1);
+
+        // Recovery after initialReadFailed when v2 index already exists
+        const recRepo = new EncryptedConfigRepository({database: database()});
+        await recRepo.set('local:config', storedConfig);
+        await recRepo.set('local:configAutoBackups:v:5', {...storedConfig, to: 'de'});
+        await recRepo.set('local:configAutoBackups:index', {
+            schemaVersion: 2,
+            entries: [{version: 5, savedAt: 'v5'}],
+            nextVersion: 6,
+        });
+        const recPort = background(recRepo);
+        const origGet = recPort.getItem.bind(recPort);
+        let firstFail = true;
+        recPort.getItem = async <T>(key: string) => {
+            if (firstFail && key === 'local:configAutoBackups:index') { firstFail = false; throw new Error('boot fail'); }
+            return origGet<T>(key);
+        };
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const recStore = await loadBackupStore(recPort);
+        await recStore.configAutoBackupsReady;
+        const recovered = await recStore.captureConfigAutoBackup({savedAt: 'after-rec'});
+        expect(recovered.entries.map(e => e.version)).toEqual([5, 6]);
+        stop();
+        warn.mockRestore();
     });
 });

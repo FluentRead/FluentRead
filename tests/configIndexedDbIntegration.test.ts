@@ -121,8 +121,10 @@ describe('完整配置加密 IndexedDB 集成', () => {
         expect(rawAfterSave.map(record => record.key)).toEqual(expect.arrayContaining([
             'local:config',
             'local:credentials',
-            'local:configHistory',
+            'local:configHistory:index',
         ]));
+        expect(rawAfterSave.some(record => record.key.startsWith('local:configHistory:v:'))).toBe(true);
+        expect(rawAfterSave.map(record => record.key)).not.toContain('local:configHistory');
         expect(rawAfterSave.map(record => record.key)).not.toContain('session:credentials');
 
         const sameSessionRepository = new EncryptedConfigRepository({

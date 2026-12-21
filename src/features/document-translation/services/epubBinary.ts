@@ -6,7 +6,14 @@
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import type JSZip from 'jszip';
-import {generateDocumentArchive, preserveStoredDocumentEntries, spliceDocumentArchive, type SpliceArchiveEntry} from './archive';
+import {
+    assertArchiveSafetyFromBytes,
+    generateDocumentArchive,
+    preserveStoredDocumentEntries,
+    readArchiveEntryTextFromBytes,
+    spliceDocumentArchiveAsync,
+    type SpliceArchiveEntry,
+} from './archive';
 import type {EpubNavigationEntry, EpubNavigationKind, EpubNavigationTarget} from '../core/epubNavigation';
 import {
     getDocumentFormatLabel,
@@ -44,13 +51,17 @@ interface EpubManifestItem {
     properties: string[];
 }
 
-async function readEpubPackage(zip: JSZip, container: JSZip.JSZipObject, signal?: AbortSignal) {
-    const containerXml = await readArchiveText(container, signal);
+async function readEpubPackageFromReader(
+    readText: (path: string) => Promise<string | null>,
+): Promise<{opfXml: string; manifest: Map<string, EpubManifestItem>} | undefined> {
+    const containerXml = await readText('META-INF/container.xml');
+    if (containerXml === null) return undefined;
     const rootfileMatch = containerXml.match(/<rootfile\b([^>]*)\/?\s*>/iu);
     const opfPath = rootfileMatch ? parseXmlAttributes(rootfileMatch[1])['full-path'] : '';
-    if (!opfPath || !zip.file(opfPath)) return undefined;
+    if (!opfPath) return undefined;
+    const opfXml = await readText(opfPath);
+    if (opfXml === null) return undefined;
 
-    const opfXml = await readArchiveText(zip.file(opfPath)!, signal);
     const manifest = new Map<string, EpubManifestItem>();
     for (const [, item] of opfXml.matchAll(/<item\b([^>]*)\/?\s*>/giu)) {
         const attributes = parseXmlAttributes(item);
@@ -87,7 +98,10 @@ export async function parseEpub(fileName: string, bytes: Uint8Array, signal?: Ab
         throw new Error('ePub 文件签名无效，文件可能已损坏或扩展名不正确');
     }
 
-    const epub = await readEpubPackage(zip, containerEntry, signal);
+    const epub = await readEpubPackageFromReader(async path => {
+        const entry = zip.file(path);
+        return entry ? readArchiveText(entry, signal) : null;
+    });
     if (!epub) throw new Error('ePub 文件结构无效：找不到内容清单 OPF');
     const {opfXml, manifest} = epub;
 
@@ -149,14 +163,31 @@ export async function renderEpub(
     options: CreateDocumentDownloadOptions,
 ): Promise<Uint8Array> {
     if (document.binary?.kind !== 'epub') throw new Error('ePub 文档状态无效，请重新打开文件');
-    const {default: JSZip} = await import('jszip');
+    const sourceBytes = document.binary.bytes;
     options.signal?.throwIfAborted();
-    const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
-    options.signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'ePub', document.binary.bytes.byteLength);
+    const canSplice = assertArchiveSafetyFromBytes(sourceBytes, 'ePub');
+    let zip: JSZip | undefined;
+    const ensureZip = async (): Promise<JSZip> => {
+        if (!zip) {
+            const {default: JSZip} = await import('jszip');
+            options.signal?.throwIfAborted();
+            zip = await awaitDocumentRead(JSZip.loadAsync(sourceBytes), options.signal);
+            options.signal?.throwIfAborted();
+            assertArchiveSafety(zip, 'ePub', sourceBytes.byteLength);
+        }
+        return zip;
+    };
+    const readText = async (path: string): Promise<string | null> => {
+        if (canSplice && !zip) {
+            return readArchiveEntryTextFromBytes(sourceBytes, path, options.signal);
+        }
+        const loaded = await ensureZip();
+        const entry = loaded.file(path);
+        return entry ? readArchiveText(entry, options.signal) : null;
+    };
+
     const {readEpubHeadingTranslations, readEpubNavigation, renderEpubNavigation, resolveEpubNavigationTarget} = await import('../core/epubNavigation');
-    const container = zip.file('META-INF/container.xml');
-    const epub = container && await readEpubPackage(zip, container, options.signal);
+    const epub = await readEpubPackageFromReader(readText);
     const packageTag = epub?.opfXml.match(/<package\b([^>]*)>/iu);
     const epub2 = packageTag && parseXmlAttributes(packageTag[1]).version === '2.0';
     const navigation = new Map<string, {
@@ -177,9 +208,8 @@ export async function renderEpub(
             ...navFiles,
             ...(ncx?.mediaType === 'application/x-dtbncx+xml' ? [{path: ncx.path, kind: 'ncx' as const}] : []),
         ]) {
-            const entry = zip.file(path);
-            if (!entry) continue;
-            const source = await readArchiveText(entry, options.signal);
+            const source = await readText(path);
+            if (source === null) continue;
             const links = readEpubNavigation(source, kind);
             if (links?.length) navigation.set(path, {source, kind, links, targets: links.map(link => resolveEpubNavigationTarget(path, link.href))});
         }
@@ -219,23 +249,26 @@ export async function renderEpub(
         }
     }
     replacements.set('mimetype', {data: 'application/epub+zip', compression: 'STORE'});
-    const spliced = spliceDocumentArchive(document.binary.bytes, replacements, {
-        mimeType: 'application/epub+zip',
-        compressionLevel: 3,
-        firstEntryName: 'mimetype',
-    }, {signal: options.signal, onProgress: options.onArchiveProgress});
-    if (spliced) return spliced;
+    if (canSplice) {
+        const spliced = await spliceDocumentArchiveAsync(sourceBytes, replacements, {
+            mimeType: 'application/epub+zip',
+            compressionLevel: 3,
+            firstEntryName: 'mimetype',
+        }, {signal: options.signal, onProgress: options.onArchiveProgress});
+        if (spliced) return spliced;
+    }
 
+    const loadedZip = await ensureZip();
     const changedPaths = new Set(replacements.keys());
     for (const [path, entry] of replacements) {
-        zip.file(path, entry.data, entry.compression === 'STORE' ? {compression: 'STORE'} : undefined);
+        loadedZip.file(path, entry.data, entry.compression === 'STORE' ? {compression: 'STORE'} : undefined);
     }
-    preserveStoredDocumentEntries(zip, document.binary.bytes, changedPaths);
+    preserveStoredDocumentEntries(loadedZip, sourceBytes, changedPaths);
     // 更新文件不会改变 JSZip 的键顺序；EPUB 要求 mimetype 是第一条本地记录。
-    const {mimetype, ...resources} = zip.files;
+    const {mimetype, ...resources} = loadedZip.files;
     // 整数形资源名也会被普通对象枚举提前；显式枚举顺序保证 mimetype 始终第一。
-    zip.files = new Proxy({mimetype, ...resources}, {ownKeys: files => ['mimetype', ...Reflect.ownKeys(files).filter(path => path !== 'mimetype')]});
-    return generateDocumentArchive(zip, {
+    loadedZip.files = new Proxy({mimetype, ...resources}, {ownKeys: files => ['mimetype', ...Reflect.ownKeys(files).filter(path => path !== 'mimetype')]});
+    return generateDocumentArchive(loadedZip, {
         mimeType: 'application/epub+zip',
         compression: 'DEFLATE',
         compressionOptions: {level: 3},

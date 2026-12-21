@@ -277,6 +277,9 @@ vi.mock("@/src/core/translation/public", async (importOriginal) => {
         normalizeParagraphTranslationSource: actual.normalizeParagraphTranslationSource,
         normalizeTranslationText: actual.normalizeTranslationText,
         buildSingleTranslationSlots: actual.buildSingleTranslationSlots,
+        // 紧凑单译文判定与双语紧裁切检测沿用真实核心实现。
+        isCompactSingleTranslationCandidate: actual.isCompactSingleTranslationCandidate,
+        hasTightBilingualClip: actual.hasTightBilingualClip,
         createCurrentTranslationResolverBatch: () => (start: Node, scope = 'content') => runtime.realCore
             ? runtime.realCore.resolve(start) : resolveCandidate(scope)(start),
         extractTranslationText: (...args: Parameters<typeof actual.extractTranslationText>) => {

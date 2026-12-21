@@ -2,7 +2,7 @@
  * @file src/core/translation/layout.ts
  *
  * 文件职责：判定页面元素的语义块、内联关系和可重组边界，为候选引擎选择合理翻译粒度并保护页面布局；站点非原子行内容器保留直属正文，受信 man 手册说明段在悬浮和全文中共享正文块边界，并在通用层识别旧式连续换行分段容器（含 inline font/span 包装）。
- * 主要内容：按统一的按钮语义（原生 button/option/optgroup、按钮型 input、ARIA 控件角色、按钮类名）与呈标签形态的交互外壳及紧凑导航/工具栏控件区分正文与控件，并识别包裹语义正文块或长段多句正文卡片的伪按钮以保留双语阅读；识别 heading、block、inline、纯文本正文 pre、结构标签、嵌入式 aside、可选放开的侧边栏区域和 reparent 边界，保持交互控件对内部标签的翻译所有权，并在 tooltip 边界停止向外归属，限制直接子节点探测数量，复验已渲染候选时把已验证原文槽视为透明包装，提供候选目标、双语模式单译文降级判定、旧式双 br 分段屏障及内联 run 相关的布局函数。 可核对的公开符号包括 isSemanticHeadingElement、getElementDisplay、isBlockBoundary、isStructuralContainer、hasStructuralAncestor、isLongOrMultiSentenceProseText、isTranslationControlElement、shouldUseSingleTranslationInBilingualMode、findTranslationControlOwner、hasDirectReadableText、hasReadableBlockChild、collectDoubleBrParagraphBarriers。
+ * 主要内容：按统一的按钮语义（原生 button/option/optgroup、按钮型 input、ARIA 控件角色、按钮类名）与呈标签形态的交互外壳及紧凑导航/工具栏控件区分正文与控件，在标签形态判定中豁免被 flex/grid 块化的内联子标签并避免导航/工具栏控件被外层 `<a>`/`<li>` 误屏蔽（内层非交互标签主动让位于紧凑区域 `<a>` 控件），识别包裹语义正文块或长段多句正文卡片的伪按钮以保留双语阅读；导出紧凑单译文候选与双语紧裁切回退检测函数（跳过扩展自身双语译文产物并避开正文与 line-clamp）；识别 heading、block、inline、纯文本正文 pre、结构标签、嵌入式 aside、可选放开的侧边栏区域和 reparent 边界，保持交互控件对内部标签的翻译所有权，并在 tooltip 边界停止向外归属，限制直接子节点探测数量，复验已渲染候选时把已验证原文槽视为透明包装，提供候选目标、双语模式单译文降级判定、旧式双 br 分段屏障及内联 run 相关的布局函数。 可核对的公开符号包括 isSemanticHeadingElement、getElementDisplay、isBlockBoundary、isStructuralContainer、hasStructuralAncestor、isLongOrMultiSentenceProseText、isTranslationControlElement、shouldUseSingleTranslationInBilingualMode、isCompactSingleTranslationCandidate、hasTightBilingualClip、findTranslationControlOwner、hasDirectReadableText、hasReadableBlockChild、collectDoubleBrParagraphBarriers。
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期。
  */
 
@@ -25,6 +25,7 @@ import {
 } from './text';
 import type {TranslationTextProtectionCache} from './text';
 import type {TranslationTextProtectionOptions} from './dom';
+import type {TranslationLayoutMeasurements} from './layoutMeasurements';
 import type {TranslationCandidateKind, TranslationScope} from './types';
 import {isPreparedManpageParagraph} from './manpage';
 
@@ -372,6 +373,68 @@ const allScopeUIRoles = new Set([
 const compactUIRegionRoles = new Set([
     'navigation', 'menu', 'menubar', 'tablist', 'toolbar', 'listbox',
 ]);
+const compactUIRegionProseAncestorTags = new Set([
+    'p', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'article', 'figcaption', 'dt', 'dd', 'td', 'th',
+]);
+const blockifiableInlineLabelTags = new Set([
+    'span', 'b', 'strong', 'em', 'i', 'small', 'mark', 'abbr',
+    'time', 'sub', 'sup', 'font', 'u', 'cite', 'q', 'bdi', 'bdo',
+]);
+const flexOrGridDisplays = new Set(['flex', 'inline-flex', 'grid', 'inline-grid']);
+const compactSingleProseTags = new Set([
+    'p', 'blockquote', 'article', 'section', 'figcaption', 'dd', 'dt', 'td', 'th', 'li',
+]);
+const proseTextOwnerTags = new Set([
+    'p', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figcaption', 'dd', 'dt', 'td', 'th',
+]);
+const hiddenClipValues = new Set(['hidden', 'clip']);
+const compactNowrapTags = new Set(['span', 'a', 'label', 'summary', 'button']);
+const compactNowrapSelfDisplays = new Set(['inline-block', 'inline-flex', 'flex']);
+const maxCompactNowrapLabelLength = 40;
+const maxTightClipAncestorDepth = 4;
+const POSITIVE_PX_PATTERN = /^(\d+(?:\.\d+)?)px$/iu;
+const bilingualArtifactClasses = [
+    'fluent-read-bilingual-content',
+    'fluent-read-loading',
+    'fluent-read-retry-wrapper',
+] as const;
+
+type ClipStyleLike = Partial<CSSStyleDeclaration> & {getPropertyValue: (name: string) => string};
+type TightBilingualClipMeasurements = Pick<TranslationLayoutMeasurements, 'style' | 'rect'>;
+
+function isBilingualArtifactElement(element: Element): boolean {
+    if (element.getAttribute('data-fr-translation-owned') === 'true') return true;
+    const classList = element.classList;
+    if (classList.length === 0) return false;
+    for (const className of bilingualArtifactClasses) {
+        if (classList.contains(className)) return true;
+    }
+    return false;
+}
+
+function readElementTextWithoutBilingualArtifacts(element: Element): string {
+    const parts: string[] = [];
+    const stack: Node[] = [];
+    for (let child = element.lastChild; child; child = child.previousSibling) stack.push(child);
+    while (stack.length > 0) {
+        const node = stack.pop()!;
+        if (node.nodeType === 3) {
+            if (node.nodeValue) parts.push(node.nodeValue);
+            continue;
+        }
+        if (node.nodeType !== 1 || isBilingualArtifactElement(node as Element)) continue;
+        for (let child = node.lastChild; child; child = child.previousSibling) stack.push(child);
+    }
+    return parts.join('');
+}
+
+/** 识别 flex/grid 容器按 CSS 规范块化的纯内联标签子元素，避免误判按钮/标签外壳包含正文块。 */
+function isFlexOrGridBlockifiedInlineChild(child: Element, parent: Element): boolean {
+    return blockifiableInlineLabelTags.has(getElementTagName(child)) &&
+        flexOrGridDisplays.has(getElementDisplay(parent)) &&
+        !hasProseBlockDescendant(child);
+}
 
 function isCompactUIRegionContainer(element: Element): boolean {
     return getElementTagName(element) === 'nav' ||
@@ -387,6 +450,22 @@ function hasCompactUIRegionAncestor(element: Element): boolean {
     return hasComposedAncestor(element, isCompactUIRegionContainer, isArticleBoundary);
 }
 
+function hasCompactUIRegionProseAncestor(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    return hasComposedAncestor(
+        element,
+        (ancestor) =>
+            compactUIRegionProseAncestorTags.has(getElementTagName(ancestor)) ||
+            isArticleBoundary(ancestor) ||
+            collectDoubleBrParagraphBarriers(ancestor, shouldStayOriginal, protectionCache, protectionOptions) !== null,
+        isCompactUIRegionContainer,
+    );
+}
+
 function isCompactUIRegionControl(
     element: Element,
     shouldStayOriginal?: (element: Element) => boolean,
@@ -395,6 +474,24 @@ function isCompactUIRegionControl(
 ): boolean {
     if (!hasCompactUIRegionAncestor(element)) return false;
     return isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions);
+}
+
+function findCompactUIRegionAnchorOwner(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): Element | null {
+    for (let current = getComposedParent(element); current && !isCompactUIRegionContainer(current); current = getComposedParent(current)) {
+        if (getElementTagName(current) === 'a' &&
+            !shouldStayOriginal?.(current) &&
+            !isProtectedTextElement(current) &&
+            isCompactUIRegionControl(current, shouldStayOriginal, protectionCache, protectionOptions) &&
+            !hasNestedTranslationControl(current, protectionOptions)) {
+            return current;
+        }
+    }
+    return null;
 }
 
 function isRawAllScopeControl(element: Element): boolean {
@@ -437,18 +534,231 @@ const sentenceEndingPattern = /[.!?。！？；;]$/u;
 /**
  * 正文里的链接、FAQ 折叠标题等交互外壳仍然是要读的内容，双语对照有价值；
  * 工具栏里的短标签则和按钮一样受固定尺寸约束，插入第二行会撑破宿主布局。
- * 以"无可读块级子节点 + 标签形态文本"区分两者，避免把整段正文误判成控件。
+ * 以"无可读块级子节点（豁免 flex/grid 块化的内联标签）+ 标签形态文本"区分两者，避免把整段正文误判成控件。
  */
+function hasNonEmptyNonBlockSurface(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+    ignoreBilingualArtifacts = false,
+): string | null {
+    if (hasReadableBlockChildInternal(
+        element,
+        shouldStayOriginal,
+        protectionCache,
+        protectionOptions,
+        true,
+        ignoreBilingualArtifacts,
+    )) return null;
+    const rawText = ignoreBilingualArtifacts
+        ? readElementTextWithoutBilingualArtifacts(element)
+        : readTranslationElementText(element, protectionOptions);
+    const text = rawText.replace(/[\s\u3000]+/gu, ' ').trim();
+    return text.length > 0 ? text : null;
+}
+
 function isControlLabelSurface(
     element: Element,
     shouldStayOriginal?: (element: Element) => boolean,
     protectionCache?: TranslationTextProtectionCache,
     protectionOptions?: TranslationTextProtectionOptions,
 ): boolean {
-    if (hasReadableBlockChild(element, shouldStayOriginal, protectionCache, protectionOptions)) return false;
-    // Element 的 textContent 恒为字符串（仅 Document/Doctype 为 null）。
-    const text = readTranslationElementText(element, protectionOptions).replace(/[\s\u3000]+/gu, ' ').trim();
-    return text.length > 0 && text.length <= maxControlLabelLength && !sentenceEndingPattern.test(text);
+    const text = hasNonEmptyNonBlockSurface(element, shouldStayOriginal, protectionCache, protectionOptions);
+    return text !== null && text.length <= maxControlLabelLength && !sentenceEndingPattern.test(text);
+}
+
+function isActiveLineClampValue(value: string): boolean {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized || ['none', 'normal', 'auto', 'unset', 'initial'].includes(normalized)) return false;
+    const lineCount = Number.parseFloat(normalized);
+    return Number.isFinite(lineCount) && lineCount > 0;
+}
+
+function hasElementLineClamp(style: ClipStyleLike): boolean {
+    return [
+        style.webkitLineClamp || '',
+        style.getPropertyValue('-webkit-line-clamp') || '',
+        style.getPropertyValue('line-clamp') || '',
+    ].some(isActiveLineClampValue);
+}
+
+function readStyleProp(style: ClipStyleLike, value: string | undefined, kebab: string): string {
+    return (value || style.getPropertyValue(kebab)).trim().toLowerCase();
+}
+
+function parsePositivePx(value: string): number | null {
+    const match = POSITIVE_PX_PATTERN.exec(value.trim());
+    if (!match) return null;
+    const parsed = Number.parseFloat(match[1]!);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function parseNonNegativePx(value: string): number {
+    const parsed = Number.parseFloat(value.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function getEffectiveLineHeight(style: ClipStyleLike): number {
+    const parsedLineHeight = parsePositivePx(readStyleProp(style, style.lineHeight, 'line-height'));
+    if (parsedLineHeight !== null) return parsedLineHeight;
+    const parsedFontSize = parsePositivePx(readStyleProp(style, style.fontSize, 'font-size'));
+    return parsedFontSize !== null ? parsedFontSize * 1.5 : 24;
+}
+
+function getInnerVerticalSpace(rawHeightPx: number, style: ClipStyleLike): number {
+    if (readStyleProp(style, style.boxSizing, 'box-sizing') !== 'border-box') return rawHeightPx;
+    const verticalInset =
+        parseNonNegativePx(readStyleProp(style, style.paddingTop, 'padding-top')) +
+        parseNonNegativePx(readStyleProp(style, style.paddingBottom, 'padding-bottom')) +
+        parseNonNegativePx(readStyleProp(style, style.borderTopWidth, 'border-top-width')) +
+        parseNonNegativePx(readStyleProp(style, style.borderBottomWidth, 'border-bottom-width'));
+    return rawHeightPx - verticalInset;
+}
+
+function matchesHardClipCompactStyle(element: Element, style: ClipStyleLike): boolean {
+    const whiteSpace = readStyleProp(style, style.whiteSpace, 'white-space');
+    const isNowrap = whiteSpace === 'nowrap' || whiteSpace === 'pre';
+    const overflow = readStyleProp(style, style.overflow, 'overflow');
+    const overflowX = readStyleProp(style, style.overflowX, 'overflow-x') || overflow;
+    const overflowY = readStyleProp(style, style.overflowY, 'overflow-y') || overflow;
+    const textOverflow = readStyleProp(style, style.textOverflow, 'text-overflow');
+    if (isNowrap && (hiddenClipValues.has(overflowX) || hiddenClipValues.has(overflowY) || textOverflow === 'ellipsis')) {
+        return true;
+    }
+
+    const clipsVertical = hiddenClipValues.has(overflowY);
+    if (!clipsVertical) return false;
+    const effectiveLineHeight = getEffectiveLineHeight(style);
+    const maxHeightPx = parsePositivePx(readStyleProp(style, style.maxHeight, 'max-height'));
+    if (maxHeightPx !== null && getInnerVerticalSpace(maxHeightPx, style) <= effectiveLineHeight * 1.9) {
+        return true;
+    }
+    const inlineStyle = (element as Partial<HTMLElement>).style;
+    const explicitInlineHeight = (inlineStyle?.height || inlineStyle?.blockSize || '').trim().toLowerCase();
+    if (explicitInlineHeight !== '' && explicitInlineHeight !== 'auto') {
+        const heightPx = parsePositivePx(readStyleProp(style, style.height, 'height'));
+        if (heightPx !== null && getInnerVerticalSpace(heightPx, style) <= effectiveLineHeight * 1.9) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function matchesNowrapBadgeStyle(element: Element, style: ClipStyleLike, text: string): boolean {
+    const whiteSpace = readStyleProp(style, style.whiteSpace, 'white-space');
+    if (whiteSpace !== 'nowrap' && whiteSpace !== 'pre') return false;
+    if (!compactNowrapTags.has(getElementTagName(element))) return false;
+    const display = readStyleProp(style, style.display, 'display');
+    const parent = getComposedParent(element);
+    const parentDisplay = parent ? getElementDisplay(parent) : '';
+    return (compactNowrapSelfDisplays.has(display) || parentDisplay === 'flex' || parentDisplay === 'inline-flex') &&
+        text.length <= maxCompactNowrapLabelLength &&
+        !sentenceEndingPattern.test(text);
+}
+
+/**
+ * 渲染前识别受单行截断、紧凑高度裁切或位于 flex/grid 按钮链接内的短标签，
+ * 供双语模式改用 `.fluent-read-single-slot` 安全单译文展示而不改动宿主文本节点。
+ * 硬 CSS 裁切分支不限制 64 字符或句末标点；语义标题、正文容器、line-clamp 卡片以及正文语义祖先内的链接始终保留双语阅读。
+ */
+export function isCompactSingleTranslationCandidate(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+): boolean {
+    if (isSemanticHeadingElement(element)) return false;
+    const tag = getElementTagName(element);
+    if (compactSingleProseTags.has(tag)) return false;
+    if (isProseWrappingControl(element, protectionOptions)) return false;
+    const style = getCachedComputedStyle(element) as ClipStyleLike | undefined;
+    if (!style || hasElementLineClamp(style)) return false;
+    const surfaceText = hasNonEmptyNonBlockSurface(element, shouldStayOriginal, protectionCache, protectionOptions);
+    if (surfaceText === null) return false;
+    if (hasComposedAncestor(element, (ancestor) => proseTextOwnerTags.has(getElementTagName(ancestor)))) {
+        return false;
+    }
+    if (matchesHardClipCompactStyle(element, style)) return true;
+    if (surfaceText.length > maxControlLabelLength || sentenceEndingPattern.test(surfaceText)) return false;
+    if (matchesNowrapBadgeStyle(element, style, surfaceText)) return true;
+
+    if (!inlineTags.has(tag)) return false;
+    const parent = getComposedParent(element);
+    if (!parent || getElementTagName(parent) !== 'a') return false;
+    const parentStyle = getCachedComputedStyle(parent) as ClipStyleLike | undefined;
+    if (!parentStyle || !flexOrGridDisplays.has(readStyleProp(parentStyle, parentStyle.display, 'display'))) return false;
+    if (hasProseBlockDescendant(parent)) return false;
+    if (parent.getAttribute('data-component')?.trim().toLowerCase() === 'button') return true;
+    const parentWhiteSpace = readStyleProp(parentStyle, parentStyle.whiteSpace, 'white-space');
+    if (parentWhiteSpace === 'nowrap' || parentWhiteSpace === 'pre') return true;
+    return matchesHardClipCompactStyle(parent, parentStyle);
+}
+
+function getClipStyle(
+    element: HTMLElement,
+    measurements?: TightBilingualClipMeasurements,
+): ClipStyleLike | undefined {
+    return (measurements ? measurements.style(element) : getCachedComputedStyle(element)) as ClipStyleLike | undefined;
+}
+
+function getElementRect(
+    element: HTMLElement,
+    measurements?: TightBilingualClipMeasurements,
+): DOMRect | undefined {
+    if (measurements) return measurements.rect(element);
+    try {
+        return element.getBoundingClientRect();
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * 双语渲染后的紧裁切回退检测：识别外部样式表定义的固定高度 `overflow: hidden|clip`
+ * 容器是否已将非块级内容双语裁切（不受 64 字符或句末标点限制），同时跳过标题、正文、line-clamp 卡片、滚动与定位边界。
+ */
+export function hasTightBilingualClip(
+    owner: HTMLElement,
+    measurements?: TightBilingualClipMeasurements,
+): boolean {
+    if (isSemanticHeadingElement(owner)) return false;
+    if (compactSingleProseTags.has(getElementTagName(owner))) return false;
+    if (hasNonEmptyNonBlockSurface(owner, undefined, undefined, undefined, true) === null) return false;
+
+    const doc = owner.ownerDocument;
+    let current: Element | null = owner;
+    for (let depth = 0; current && depth <= maxTightClipAncestorDepth; depth += 1) {
+        if (current === doc?.documentElement || current === doc?.body) return false;
+        const element = current as HTMLElement;
+        const style = getClipStyle(element, measurements);
+        if (!style || hasElementLineClamp(style)) return false;
+        const overflowY = readStyleProp(style, style.overflowY, 'overflow-y') || readStyleProp(style, style.overflow, 'overflow');
+        if (overflowY === 'auto' || overflowY === 'scroll') return false;
+        const position = readStyleProp(style, style.position, 'position');
+        if (position === 'absolute' || position === 'fixed' || position === 'sticky') return false;
+
+        if (hiddenClipValues.has(overflowY)) {
+            const clientHeight = element.clientHeight;
+            let innerHeight: number | null = clientHeight > 0 ? clientHeight : null;
+            if (innerHeight === null) {
+                const heightPx = parsePositivePx(readStyleProp(style, style.height, 'height'));
+                if (heightPx !== null) innerHeight = getInnerVerticalSpace(heightPx, style);
+            }
+            const effectiveLineHeight = getEffectiveLineHeight(style);
+            if (innerHeight !== null && innerHeight > 0 && innerHeight <= effectiveLineHeight * 1.9) {
+                if (clientHeight > 0 && element.scrollHeight > clientHeight + 1) return true;
+                const ownerRect = getElementRect(owner, measurements);
+                const currentRect = element === owner ? ownerRect : getElementRect(element, measurements);
+                if (ownerRect && currentRect && ownerRect.height > 0 && currentRect.height > 0 &&
+                    (ownerRect.bottom > currentRect.bottom + 1 || ownerRect.top < currentRect.top - 1)) {
+                    return true;
+                }
+            }
+        }
+        current = getComposedParent(current);
+    }
+    return false;
 }
 
 function computeAllScopeCandidateKind(element: Element): TranslationCandidateKind {
@@ -481,6 +791,7 @@ export function getAllScopeCandidateKind(element: Element): TranslationCandidate
 
 const allScopeSemanticOwnerCaches = new WeakMap<TranslationTextProtectionCache, WeakMap<Element, boolean>>();
 const readableBlockChildCaches = new WeakMap<TranslationTextProtectionCache, WeakMap<Element, boolean>>();
+const controlLabelBlockChildCaches = new WeakMap<TranslationTextProtectionCache, WeakMap<Element, boolean>>();
 
 /**
  * 内联强调和链接沿用最近正文/控件的文本所有权，避免扩大范围后把现有段落细分成嵌套
@@ -535,7 +846,9 @@ export function shouldUseSingleTranslationInBilingualMode(
         && isControlLabelSurface(element, undefined, undefined, protectionOptions)) {
         return true;
     }
-    return isBlockBoundary(element) && isCompactUIRegionControl(element, undefined, undefined, protectionOptions);
+    return isBlockBoundary(element) &&
+        isCompactUIRegionControl(element, undefined, undefined, protectionOptions) &&
+        !hasCompactUIRegionProseAncestor(element, undefined, undefined, protectionOptions);
 }
 
 /**
@@ -645,18 +958,21 @@ export function hasDirectReadableText(
     );
 }
 
-export function hasReadableBlockChild(
+function hasReadableBlockChildInternal(
     element: Element,
-    shouldStayOriginal?: (element: Element) => boolean,
-    protectionCache?: TranslationTextProtectionCache,
-    protectionOptions?: TranslationTextProtectionOptions,
+    shouldStayOriginal: ((element: Element) => boolean) | undefined,
+    protectionCache: TranslationTextProtectionCache | undefined,
+    protectionOptions: TranslationTextProtectionOptions | undefined,
+    ignoreFlexOrGridBlockifiedInline: boolean,
+    ignoreBilingualArtifacts: boolean,
 ): boolean {
+    const cacheMap = ignoreFlexOrGridBlockifiedInline ? controlLabelBlockChildCaches : readableBlockChildCaches;
     let cache: WeakMap<Element, boolean> | undefined;
-    if (protectionCache) {
-        cache = readableBlockChildCaches.get(protectionCache);
+    if (protectionCache && !ignoreBilingualArtifacts) {
+        cache = cacheMap.get(protectionCache);
         if (!cache) {
             cache = new WeakMap();
-            readableBlockChildCaches.set(protectionCache, cache);
+            cacheMap.set(protectionCache, cache);
         }
         const cached = cache.get(element);
         if (cached !== undefined) return cached;
@@ -672,7 +988,9 @@ export function hasReadableBlockChild(
         // flex/grid 会把自有原文槽 blockify；已验证的槽是渲染包装，不是独立正文块。
         // 只信任调用方完成来源与节点身份校验后提供的集合，不按 class 放行。
         if (protectionOptions?.sourceTextSlotHosts?.has(child)) continue;
+        if (ignoreBilingualArtifacts && isBilingualArtifactElement(child)) continue;
         if (!isBlockBoundary(child)) continue;
+        if (ignoreFlexOrGridBlockifiedInline && isFlexOrGridBlockifiedInlineChild(child, element)) continue;
         if (hasMeaningfulTranslationTextInNodes(
             [child],
             shouldStayOriginal,
@@ -685,6 +1003,22 @@ export function hasReadableBlockChild(
     }
     cache?.set(element, result);
     return result;
+}
+
+export function hasReadableBlockChild(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    return hasReadableBlockChildInternal(
+        element,
+        shouldStayOriginal,
+        protectionCache,
+        protectionOptions,
+        false,
+        false,
+    );
 }
 
 const doubleBrBarrierCaches = new WeakMap<TranslationTextProtectionCache, WeakMap<Element, ReadonlySet<Element> | null>>();
@@ -872,15 +1206,23 @@ export function classifyGenericCandidate(
     const hasRawControlSemantics = isRawTranslationControlElement(element);
     const proseWrappingControl = hasRawControlSemantics && isProseWrappingControl(element, protectionOptions);
     const blockBoundary = isBlockBoundary(element);
+    const compactUIRegionControl = !hasRawControlSemantics && !semanticHeading && blockBoundary &&
+        isCompactUIRegionControl(element, shouldStayOriginal, protectionCache, protectionOptions) &&
+        !hasCompactUIRegionProseAncestor(element, shouldStayOriginal, protectionCache, protectionOptions);
     const interactiveControl = !hasRawControlSemantics && (
         (scope === 'all' && isAllScopeControl(element, protectionOptions)) ||
         (isInteractiveSurface(element, protectionOptions) &&
-            isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions)) ||
-        (!semanticHeading && blockBoundary &&
-            isCompactUIRegionControl(element, shouldStayOriginal, protectionCache, protectionOptions))
+            isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions))
     );
     if ((hasRawControlSemantics && !proseWrappingControl) ||
+        compactUIRegionControl ||
         (interactiveControl && !hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions))) {
+        // 紧凑导航/工具栏内的非交互子标签（如 flex <a> 下的 blockified <span>）让位于外层 <a>，
+        // 避免子标签在后序遍历中抢先成为独立候选。
+        if (compactUIRegionControl && !interactiveControl &&
+            findCompactUIRegionAnchorOwner(element, shouldStayOriginal, protectionCache, protectionOptions)) {
+            return null;
+        }
         // 内层按钮保留独立候选，避免外层控件吞并独立操作。
         if (hasNestedTranslationControl(element, protectionOptions)) return null;
         if (!hasMeaningfulTranslationTextInNodes(

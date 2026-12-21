@@ -4,6 +4,7 @@
  * 主要内容：来源结构与保护复验沿用当前范围的精确禁译覆盖，包含 WeakMap 状态索引、begin/complete/error/discard 状态机、spinner/译文/retry/仅译文槽节点登记、无主槽原文解包、兼容字体标记与链接提示的译文复验及有界重挂、离线模板仅省略外层属性自比较并保留内容与复制工件复验、双语重放对象的纯组装与扩展源语言边界、已提交译文的前后位置及骨架重放换行快照、保留请求代次的显示工件切换、含固定高度 line-clamp 的共享样式租约、同批布局与来源保护读数复用及写入失效（释放最后一个旧祖先租约也立即失效）、窗口及外观变化后的手册缩进和栏宽复核并同步可信模板、祖先观察器引用计数、文本槽回写、按钮型 input 标签属性与 option 显示 label 的原值记录、隐式提交值固化撤销与回滚、逐父节点单次读取子列表的移除子树所有者枚举、按真实状态变更发布增量阶段通知、清除通知携带旧来源以协调延迟区域任务，以及沿用当前 owner 快照并保护各滚动面的全量恢复。
  * 模块边界：该模块不发现候选、不请求翻译也不生成译文 HTML；来源指纹、合成段归档及漂移比对使用惰性文档副本，实际重挂仍保持真实页面节点；自动应用外壳许可随状态保存并在提交、修复和独立观察时向核心复验；runtime 负责会话编排，renderer 负责内容创建，本文件仅拥有 DOM 状态与可逆样式资源，重挂时撤下旧译文尺寸隔离并同步可信模板，避免跨 session 误删新结果。
  * 可信比较：忽略句子高亮写入公式的展示标记。
+ * 原文提示：记录双语模式下改用紧凑单译文的标记；经显示层注入的生命周期钩子在换代、恢复、丢弃时注销提示，重绘时收起浮层，全量恢复后清理浮层与委托监听。
  */
 import {
     createSynchronousDomReadCache,
@@ -286,6 +287,11 @@ export interface TranslationState {
     layoutWatchElements?: Set<HTMLElement>;
     /** 双语布局租约生效期间保留的 Document/ShadowRoot 观察器。 */
     layoutObserverRoots?: Set<TranslationLayoutObserverRoot>;
+    /**
+     * 双语模式下因单行截断、紧凑裁切或按钮链接而改用单译文槽的正文 owner。
+     * 显示切换始终保持单译文，仅在请求的展示模式为双语时登记原文提示。
+     */
+    compactSingle?: true;
 }
 
 interface TranslationAttempt {
@@ -322,6 +328,14 @@ let bilingualLifecycleExternallyManaged: (() => boolean) | undefined;
  * 可译文本未变，应刷新骨架而不是撤下译文。实现留在 bilingualReplay，避免 state 反向依赖。
  */
 let bilingualSkeletonRefreshHandler: ((owner: HTMLElement, state: TranslationState) => boolean) | undefined;
+
+/** 原文提示浮层的生命周期钩子；由登记提示的显示层注入，避免状态层直接依赖 UI 配置。 */
+export interface CompactOriginalTooltipLifecycle {
+    unregister: (owner: HTMLElement) => void;
+    hide: (owner: HTMLElement) => void;
+    cleanup: () => void;
+}
+let compactOriginalTooltipLifecycle: CompactOriginalTooltipLifecycle | undefined;
 const maxTranslationLayoutAncestorDepth = 16;
 export const BILINGUAL_ARTIFACT_SELECTOR =
     '.fluent-read-bilingual-content[data-fr-translation-owned="true"]';
@@ -393,6 +407,11 @@ export function setBilingualLifecycleExternalManager(handler: (() => boolean) | 
             if (owner) scheduleTranslationLayoutRefresh(owner);
         });
     }
+}
+
+/** 只有登记原文提示的显示层需要注入；未注入时不存在任何已登记提示，换代与恢复无需清理。 */
+export function setCompactOriginalTooltipLifecycle(lifecycle: CompactOriginalTooltipLifecycle | undefined): void {
+    compactOriginalTooltipLifecycle = lifecycle;
 }
 
 export function setBilingualSkeletonRefreshHandler(
@@ -779,6 +798,7 @@ export function beginTranslation(
     if (previous?.phase === "loading") return null;
 
     previous?.controller.abort();
+    if (previous) compactOriginalTooltipLifecycle?.unregister(node);
 
     const originalTextValues: Array<{node: Text; value: string}> = [];
     if ((mode === "single" || kind === "control") && node.ownerDocument?.createTreeWalker) {
@@ -2505,6 +2525,7 @@ function teardownAttempt(
 ): void {
     state.generation += 1;
     state.controller.abort();
+    compactOriginalTooltipLifecycle?.unregister(node);
 
     // 仅译文槽的轻 DOM 保存原始 Text 节点，必须在通用扩展产物
     // 清理之前解包。宿主已移除或移走的槽保持宿主权威，不重新插回。
@@ -2619,6 +2640,9 @@ function unwrapOwnedSingleTextSlots(node: HTMLElement, state: TranslationState):
 
 /** 只撤下当前显示工件，保留 generation、原始节点、请求身份和恢复原文所有权。 */
 export function resetTranslationPresentation(node: HTMLElement, state: TranslationState, mode: TranslationDisplayMode): void {
+    // 原文提示登记随请求模式由显示层维护；重绘只收起可能错位的浮层，
+    // 使原位重绘（如个人校订刷新）不丢失仍应保留的提示。
+    compactOriginalTooltipLifecycle?.hide(node);
     unwrapOwnedSingleTextSlots(node, state);
     state.bilingualContent?.remove();
     releaseTranslationLayoutOverrides(node, state);
@@ -2632,6 +2656,12 @@ export function resetTranslationPresentation(node: HTMLElement, state: Translati
     state.translatedTextValues = undefined;
     state.mode = mode;
     refreshOwnershipIndex(node, state);
+}
+
+/** 标记当前代的正文 owner 在双语模式下改用紧凑单译文；状态换代后由新请求重新判定。 */
+export function setCompactSingle(node: HTMLElement): void {
+    const state = states.get(node);
+    if (state) state.compactSingle = true;
 }
 
 /**
@@ -2735,5 +2765,6 @@ export function restoreAllTranslations(): void {
     forEachActiveNode((node) => nodes.push(node));
     withFullPageRestorationAnchors(() => nodes.forEach((node) => restoreTranslation(node)), nodes);
     cancelQueuedFullPageCommits();
+    compactOriginalTooltipLifecycle?.cleanup();
     resetViewportScrollDirections();
 }

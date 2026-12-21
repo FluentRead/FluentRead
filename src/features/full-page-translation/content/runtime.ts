@@ -6,6 +6,7 @@
  * 动态保护：按钮标签属性变化重判来源，类型或提交名称失去资格时立即恢复和取消旧请求；合成段 loading 来源复验在惰性文档中复制子节点，只比较 HTML 并保留真实节点身份；独立扫描根按各自冷却就绪执行，新增就绪根可提前唤醒等待，扫描与选择均遵守时间片。
  * 多段准备：AI 多段开启时为一批相邻候选保留最小准备容量，实际网络请求并发继续由 client 队列和后台调度器约束。
  * 诊断接线：仅当前全文会话的真实失败进入共享分类器；成功、恢复和换路由清除，完整根扫描没有任何候选时提示无正文，目标语预检和离屏等待不影响候选存在证据。
+ * 紧凑单译文：双语请求中受单行截断、紧凑裁切或按钮链接约束的整块短标签在渲染前改用单译文槽，双语提交后仍被紧裁切时在同批布局复核之后原位降级；交互控件与紧凑单译文均按请求的展示模式登记原文提示。
  */
 import {resetPageDiscourseContext} from '@/src/services/translation/context/pageDiscourse';
 import {prepareManpageContent, restoreManpageContent} from './manpagePreparation';
@@ -45,7 +46,7 @@ import {
 import {bindFullPageOutcomeRecovery, registerFullPageOutcomeTarget} from './outcomeSession';
 import {
     appendBilingualTranslation, isNativeBilingualAppender, materializeCandidate, materializeVisualTranslationCandidate,
-    populateBilingualSnapshotClone, prepareBilingualTranslationContent, withBilingualRenderCommitBatch, type BilingualTranslationRenderOptions,
+    populateBilingualSnapshotClone, prepareBilingualTranslationContent, runAfterBilingualRenderCommit, withBilingualRenderCommitBatch, type BilingualTranslationRenderOptions,
 } from "@/src/features/full-page-translation/content/renderer";
 import {renderLiveTextResult} from "@/src/features/full-page-translation/content/liveTextRender";
 import {ensureTranslationTruncationLayout} from "@/src/features/full-page-translation/content/layout";
@@ -53,7 +54,7 @@ import {blocksBilingualRemountCandidate, createBilingualRemountCapitulationRegis
     createRemovedTranslationOwnerResolver, createBilingualRemountPreparationBatch, forgetBilingualRemountCandidate, stabilizeBilingualArtifact,
     transferEquivalentBilingualOwners as adoptEquivalentBilingualOwners, type RemovedTranslationOwnerResolver}
     from '@/src/features/full-page-translation/content/bilingualRemount';
-import {refreshTranslationDisplayMode as refreshBilingualTranslationSkeleton, resolveCurrentSiteTranslationDisplay, syncPageTranslationDisplayMode, syncTranslationDisplayMode} from './displayMode';
+import {reconcileTightBilingualClip, refreshTranslationDisplayMode as refreshBilingualTranslationSkeleton, resolveCandidateDisplayMode, resolveCurrentSiteTranslationDisplay, syncPageTranslationDisplayMode, syncTranslationDisplayMode} from './displayMode';
 import {isAnchorNearViewport, TranslationSourceStabilityGate} from './sourceStabilityGate';
 import {transferEquivalentSyntheticBilingualSegments} from
     '@/src/features/full-page-translation/content/syntheticRemount';
@@ -64,7 +65,7 @@ import {
     resetAllBilingualArtifactHostWriteBudgets, resetBilingualArtifactHostWriteBudget, restoreTranslation,
     createBilingualTranslationReplay, setBilingualContent, setBilingualArtifactCapitulationHandler,
     setBilingualLifecycleExternalManager, setBilingualOwnerRemountHandler, setBilingualSkeletonRefreshHandler,
-    setRenderedStyleAttribute, setRetryWrapper, syncTranslationLayoutObservers, type TranslationState,
+    setCompactSingle, setRenderedStyleAttribute, setRetryWrapper, syncTranslationLayoutObservers, type TranslationState,
 } from "@/src/features/full-page-translation/content/state";
 import {
     captureFullPageTranslationConfig,
@@ -394,8 +395,8 @@ async function renderTranslation(
                         state.bilingualReplay = createBilingualTranslationReplay(result.sources, result.translations, {
                             ...snapshot, inlineCodeTexts: inlineCodePacket?.codeTexts, inlineCodeClasses: inlineCodePacket?.codeClasses, inlineCodeSourceTexts: inlineCodePacket?.sourceTexts,
                         });
-                        syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
                     }
+                    syncTranslationDisplayMode(node, state, state.kind === 'control' && snapshot.displayModeOverridden ? (snapshot.displayMode === 'single' ? 0 : 1) : resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal); // 控件无重放快照：显式快捷方案沿用请求模式登记原文提示
                     return {status: "committed"};
                 }
                 if (commitStatus === "stale") return staleOutcome();
@@ -427,7 +428,7 @@ async function renderTranslation(
                 {...snapshot, inlineCodeTexts: snapshotInlineCode?.codeTexts, inlineCodeClasses: snapshotInlineCode?.codeClasses, inlineCodeSourceTexts: snapshotInlineCode?.sourceTexts}), undefined, skipSourceSignature);
             setRenderedStyleAttribute(node);
             if (import.meta.env.BROWSER !== 'userscript') registerPersonalCorrectionResult(node, state, result.personalCorrection);
-            syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
+            syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal); runAfterBilingualRenderCommit(() => reconcileTightBilingualClip(node)); // 截断复核后仍被紧裁切时原位改用紧凑单译文
             return {status: "committed"};
         };
         return owner ? await runInFullPageCommitBatch(node, {prepare, apply}, withBilingualRenderCommitBatch) : apply(prepare());
@@ -701,10 +702,10 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
         }
         candidate = visualCandidate;
     }
-
+    const effectiveDisplayMode = withCoreReadCache(core, () => resolveCandidateDisplayMode(candidate, displayMode, candidateProtectionOptions, core.shouldStayOriginal)); // 双语下紧凑短标签改用单译文槽
     const materialized = candidate.nodes?.length && !candidate.manualChunk
-        ? withFullPageViewportAnchor(() => materializeCandidate(candidate, displayMode === 'bilingual'), [candidate.element])
-        : materializeCandidate(candidate, displayMode === 'bilingual');
+        ? withFullPageViewportAnchor(() => materializeCandidate(candidate, effectiveDisplayMode === 'bilingual'), [candidate.element])
+        : materializeCandidate(candidate, effectiveDisplayMode === 'bilingual');
     if (!materialized) {
         return {
             status: "not-current",
@@ -729,7 +730,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
         const sourceTextNodes = sourceSlots.map((slot) => slot.node);
         const attempt = beginTranslation(
             node,
-            displayMode,
+            effectiveDisplayMode,
             kind,
             synthetic,
             sourceText,
@@ -739,7 +740,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
             candidate.scope,
             candidate.applicationShellPolicyId,
         );
-        if (!attempt) return null;
+        if (!attempt) return null; if (effectiveDisplayMode !== displayMode) setCompactSingle(node);
         // 请求必须在 spinner 插入前创建；微软 HTML 克隆和文本节点快照不能把
         // 插件自己的 loading 元素送到服务端。复用刚收集的文本槽，避免重复 TreeWalker 遍历。
         const queueSession = createTranslationQueueSession();
@@ -750,7 +751,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
         const request = waitForCaller(createTranslationRequest(
             node,
             kind,
-            displayMode,
+            effectiveDisplayMode,
             translationConfig,
             signal,
             queueSession,

@@ -5,6 +5,8 @@
  * 模块边界：只同步设置或撤销译文 wrapper 自身的两个 containment 属性和专属标记，不修改原文、宿主样式或 DOM，不创建监听器、观察器和延迟任务；调用方须在保存可信工件快照前完成写入。
  */
 
+import {getCachedComputedStyle} from '@/src/core/translation/dom';
+
 const CONTAINED_ATTRIBUTE = 'data-fr-rendering-contained';
 const COMPLEX_CONTENT_SELECTOR = [
     'math', 'mjx-container', '[class*="MathJax"]', '[class*="katex"]', '.mwe-math-element', '.ltx_Math',
@@ -72,10 +74,10 @@ function measureContainmentCandidate(
     const view = document.defaultView;
     if (!view || !supportsRenderingContainment(view)) return null;
     if (!isLongDocument(document, view, longPageCache)) return null;
-    if (content.querySelector(COMPLEX_CONTENT_SELECTOR)) return null;
+    if (content.childElementCount > 0 && content.querySelector(COMPLEX_CONTENT_SELECTOR)) return null;
 
-    const style = view.getComputedStyle(content);
-    if (style.display !== 'block' || style.writingMode !== 'horizontal-tb' || style.position !== 'static') return null;
+    const style = getCachedComputedStyle(content);
+    if (!style || style.display !== 'block' || style.writingMode !== 'horizontal-tb' || style.position !== 'static') return null;
     if (PAINT_DECORATIONS.some((property) => {
         const value = style.getPropertyValue(property);
         return value !== '' && value !== 'none';
@@ -115,7 +117,7 @@ function classifyGeometryChange(before: readonly number[], content: HTMLElement)
     }
 }
 
-/** 批量读写分离启用屏外渲染隔离：统一读入初始几何 -> 批量写入样式 -> 统一复核几何并回滚变化项。 */
+/** 批量读写分离启用屏外渲染隔离：统一读入初始几何 -> 批量写入样式 -> 有界批量复核与回滚，避免 O(B²) 连锁重排。 */
 export function enableBilingualRenderingContainmentBatch(contents: readonly HTMLElement[]): boolean[] {
     const results = new Array<boolean>(contents.length).fill(false);
     const longPageCache = new WeakMap<Document, boolean>();
@@ -137,30 +139,40 @@ export function enableBilingualRenderingContainmentBatch(contents: readonly HTML
         candidate.content.setAttribute(CONTAINED_ATTRIBUTE, 'true');
     }
 
-    let pending = candidates;
-    while (pending.length > 0) {
-        const directRollback: ContainmentCandidate[] = [];
+    const verifyPass = (items: readonly ContainmentCandidate[]): {yOnly: ContainmentCandidate[]; directRollback: ContainmentCandidate[]} => {
         const yOnly: ContainmentCandidate[] = [];
-        for (const candidate of pending) {
+        const directRollback: ContainmentCandidate[] = [];
+        for (const candidate of items) {
             const status = classifyGeometryChange(candidate.before, candidate.content);
-            if (status === 'match') {
-                results[candidate.index] = true;
-            } else if (status === 'y-only') {
-                yOnly.push(candidate);
-            } else {
-                directRollback.push(candidate);
-            }
+            if (status === 'match') results[candidate.index] = true;
+            else if (status === 'y-only') yOnly.push(candidate);
+            else directRollback.push(candidate);
         }
-        if (directRollback.length > 0) {
-            for (const candidate of directRollback) disableBilingualRenderingContainment(candidate.content);
-            pending = yOnly;
-            continue;
+        return {yOnly, directRollback};
+    };
+
+    let {yOnly, directRollback} = verifyPass(candidates);
+    if (directRollback.length > 0) {
+        for (const candidate of directRollback) disableBilingualRenderingContainment(candidate.content);
+        if (yOnly.length > 0) {
+            const retry = verifyPass(yOnly);
+            for (const candidate of retry.directRollback) disableBilingualRenderingContainment(candidate.content);
+            yOnly = retry.yOnly;
         }
-        if (yOnly.length === 0) break;
-        // 仅剩纵向位移项时，先回滚最上方一项并复核后续项，避免单个 BFC 顶边距变化连锁误撤整批。
-        yOnly.sort((a, b) => a.before[1]! - b.before[1]!);
-        disableBilingualRenderingContainment(yOnly[0]!.content);
-        pending = yOnly.slice(1);
+    }
+    if (yOnly.length > 0) {
+        // 仅剩纵向位移项时，先回滚最上方一项并做一次批量复核；若仍存在连锁位移则整批回滚，确保 O(B) 上界。
+        let topIndex = 0;
+        for (let i = 1; i < yOnly.length; i += 1) {
+            if (yOnly[i]!.before[1]! < yOnly[topIndex]!.before[1]!) topIndex = i;
+        }
+        const [topCandidate] = yOnly.splice(topIndex, 1);
+        disableBilingualRenderingContainment(topCandidate!.content);
+        if (yOnly.length > 0) {
+            const retry = verifyPass(yOnly);
+            for (const candidate of retry.directRollback) disableBilingualRenderingContainment(candidate.content);
+            for (const candidate of retry.yOnly) disableBilingualRenderingContainment(candidate.content);
+        }
     }
     return results;
 }

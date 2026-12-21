@@ -12,44 +12,91 @@ import pageStyles from './page.css?inline';
 import sentenceHighlightStyles from '@/src/ui/styles/bilingual-sentence-highlight.css?inline';
 import reencounterStyles from '@/src/ui/styles/vocabulary-reencounter.css?inline';
 import {AdoptedStyleSheetPool} from './adoptedStyleSheetPool';
-import {syncTranslationAppearanceStyles} from './translationAppearance';
+import {TRANSLATION_APPEARANCE_STYLE_ID} from './translationAppearance';
 import {buildTranslationAppearanceCss} from '@/src/core/config/translationAppearance';
-import {subscribeTranslationStyleRoots} from '@/src/features/full-page-translation/content/public';
+import {releaseDocumentBilingualRenderingContainment, subscribeTranslationStyleRoots} from '@/src/features/full-page-translation/content/public';
 
-export function installPageStyles(ctx: ContentScriptContext): () => void {
+export interface InstallPageStylesOptions {
+    /** 延后注入文档级 <style> 与共享构造样式表池，直到首次翻译、高亮、词书或显式样式请求。 */
+    lazy?: boolean;
+}
+
+export const ENSURE_PAGE_STYLES_EVENT = 'fluentread-ensure-page-styles';
+
+function syncAppearanceStyleWithCss(doc: Document, css: string): void {
+    const existing = doc.getElementById(TRANSLATION_APPEARANCE_STYLE_ID);
+    if ((existing?.textContent ?? '') !== css) releaseDocumentBilingualRenderingContainment(doc);
+    if (!css) {
+        existing?.remove();
+        return;
+    }
+    const style = existing ?? doc.createElement('style');
+    style.id = TRANSLATION_APPEARANCE_STYLE_ID;
+    if (style.textContent !== css) style.textContent = css;
+    if (!style.isConnected) (doc.head ?? doc.documentElement).appendChild(style);
+}
+
+export function installPageStyles(ctx: ContentScriptContext, options?: InstallPageStylesOptions): () => void {
     const existing = document.getElementById('fluent-read-page-styles');
     if (existing) return () => undefined;
-    const style = document.createElement('style');
-    style.id = 'fluent-read-page-styles';
-    style.textContent = `${translationDisplayStyles}\n${pageStyles}\n${sentenceHighlightStyles}\n${reencounterStyles}`;
-    (document.head ?? document.documentElement).appendChild(style);
-    let appearanceCss = buildTranslationAppearanceCss(config.translationAppearance);
-    // CSS 不穿过 ShadowRoot；优先通过文档级共享 CSSStyleSheet 零拷贝挂载到开放根，不支持时回退为独立 style。
-    const shadowPool = new AdoptedStyleSheetPool(style.ownerDocument, `${style.textContent}\n${appearanceCss}`);
-    const unsubscribeRoots = subscribeTranslationStyleRoots(root => {
-        shadowPool.attach(root);
-    });
-    // 外观与页面样式同生共灭：配置变化时已显示和后续出现的译文一起更新，无需重新翻译。
-    syncTranslationAppearanceStyles(document, config.translationAppearance);
-    const unsubscribe = subscribeConfig((nextConfig) => {
-        syncTranslationAppearanceStyles(document, nextConfig.translationAppearance);
-        const nextAppearanceCss = buildTranslationAppearanceCss(nextConfig.translationAppearance);
-        if (nextAppearanceCss === appearanceCss) return;
-        appearanceCss = nextAppearanceCss;
-        shadowPool.updateCss(`${style.textContent}\n${appearanceCss}`);
-    });
+    let baseCss: string | null = null;
+    let style: HTMLStyleElement | null = null;
+    let appearanceCss = '';
+    let shadowPool: AdoptedStyleSheetPool | null = null;
+    let installed = false;
     let removed = false;
     let detachInvalidation: (() => void) | undefined;
+
+    const ensureInstalled = (): void => {
+        if (removed || installed) return;
+        installed = true;
+        baseCss = `${translationDisplayStyles}\n${pageStyles}\n${sentenceHighlightStyles}\n${reencounterStyles}`;
+        style = document.createElement('style');
+        style.id = 'fluent-read-page-styles';
+        style.textContent = baseCss;
+        (document.head ?? document.documentElement).appendChild(style);
+        appearanceCss = buildTranslationAppearanceCss(config.translationAppearance);
+        // CSS 不穿过 ShadowRoot；优先通过文档级共享 CSSStyleSheet 零拷贝挂载到开放根，不支持时回退为独立 style。
+        shadowPool = new AdoptedStyleSheetPool(style.ownerDocument, `${baseCss}\n${appearanceCss}`);
+        // 外观与页面样式同生共灭：配置变化时已显示和后续出现的译文一起更新，无需重新翻译。
+        syncAppearanceStyleWithCss(document, appearanceCss);
+    };
+
+    const unsubscribeRoots = subscribeTranslationStyleRoots(root => {
+        ensureInstalled();
+        shadowPool?.attach(root);
+    });
+    const unsubscribe = subscribeConfig((nextConfig) => {
+        if (!installed) return;
+        const nextAppearanceCss = buildTranslationAppearanceCss(nextConfig.translationAppearance);
+        syncAppearanceStyleWithCss(document, nextAppearanceCss);
+        if (nextAppearanceCss === appearanceCss) return;
+        appearanceCss = nextAppearanceCss;
+        shadowPool!.updateCss(`${baseCss!}\n${appearanceCss}`);
+    });
+    const onEnsure = (): void => {
+        ensureInstalled();
+    };
+    if (options?.lazy) {
+        document.addEventListener('fluentread-translation-started', onEnsure);
+        document.addEventListener(ENSURE_PAGE_STYLES_EVENT, onEnsure);
+    } else {
+        ensureInstalled();
+    }
     const remove = () => {
         if (removed) return;
         removed = true;
         detachInvalidation?.();
         detachInvalidation = undefined;
+        document.removeEventListener('fluentread-translation-started', onEnsure);
+        document.removeEventListener(ENSURE_PAGE_STYLES_EVENT, onEnsure);
         unsubscribe();
         unsubscribeRoots();
-        shadowPool.dispose();
-        style.remove();
-        syncTranslationAppearanceStyles(document, null);
+        if (installed) {
+            shadowPool!.dispose();
+            style!.remove();
+            syncAppearanceStyleWithCss(document, '');
+        }
     };
     const detach = ctx.onInvalidated(remove);
     // WXT 返回撤销函数；脚本端旧适配器可返回 void，同步失效时也立即撤销。

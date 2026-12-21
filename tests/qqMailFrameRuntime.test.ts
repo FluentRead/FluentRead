@@ -1301,8 +1301,11 @@ describe('syncedSubframeRuntime callback coverage', () => {
         const resetHover = vi.fn();
         mocks.mountHover.mockReturnValueOnce(resetHover);
         mocks.officialSiteRuleUpdatesEnabled = true;
+        mocks.config.bilingualSentenceHighlightEnabled = true;
         mocks.readOfficialSiteRuleRelease.mockResolvedValueOnce({revision: 1, pack: {}} as any);
         const {window} = installGlobals('https://mail.qq.com/cgi-bin/readmail?mailid=ok');
+        const dispatchEvent = vi.fn();
+        (globalThis.document as unknown as {dispatchEvent?: typeof dispatchEvent}).dispatchEvent = dispatchEvent;
         window.top = {} as Window;
         mocks.sendMessage.mockResolvedValue({enabled: true, revision: 1, sessionId: null});
         let invalidate: (() => void) | undefined;
@@ -1312,6 +1315,11 @@ describe('syncedSubframeRuntime callback coverage', () => {
             await startQqMailFrameApp(ctx);
             expect(mocks.readOfficialSiteRuleRelease).toHaveBeenCalledOnce();
             expect(mocks.mountQuick).toHaveBeenCalledOnce();
+            const subListener = mocks.subscribeConfig.mock.calls.at(-1)?.[0] as ((next: unknown) => void) | undefined;
+            subListener?.(mocks.config);
+            const hoverDeps = mocks.mountHover.mock.calls[0]?.[0];
+            hoverDeps?.handleTranslation?.();
+            expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({type: 'fluentread-ensure-page-styles'}));
             const [, , isSiteDisabled, , resetLegacy] = mocks.mountQuick.mock.calls[0];
             expect(isSiteDisabled()).toBe(false);
             resetLegacy();
@@ -1322,6 +1330,7 @@ describe('syncedSubframeRuntime callback coverage', () => {
             expect(mocks.removeStyles).toHaveBeenCalledOnce();
         } finally {
             mocks.officialSiteRuleUpdatesEnabled = false;
+            mocks.config.bilingualSentenceHighlightEnabled = false;
             invalidate?.();
             invalidate?.();
         }

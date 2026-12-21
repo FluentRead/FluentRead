@@ -134,10 +134,11 @@ export async function startSyncedSubframeApp(options: SyncedSubframeAppOptions):
         resume: () => { void lifecycleController?.refresh(); },
         dispose: () => cleanup(),
     }, ctx, document);
+    const officialSiteRulesPromise = officialSiteRuleUpdatesEnabled ? readOfficialSiteRuleRelease() : Promise.resolve(null);
     await configReady;
     if (ctx.isInvalid || disposed) { cleanup(); return; }
     await prepareUiLanguageBundleForBoot(config.uiLanguage);
-    const officialSiteRules = officialSiteRuleUpdatesEnabled ? await readOfficialSiteRuleRelease() : null;
+    const officialSiteRules = await officialSiteRulesPromise;
     if (ctx.isInvalid || disposed) { cleanup(); return; }
 
     let activation: AbortController | null = null;
@@ -146,6 +147,11 @@ export async function startSyncedSubframeApp(options: SyncedSubframeAppOptions):
     let observedSessionId: number | null = null;
     let removeStyles: (() => void) | null = null;
     let authorized = false;
+    const ensurePageStyles = (): void => {
+        if (typeof document.dispatchEvent !== 'function') return;
+        const EventCtor = document.defaultView?.Event ?? Event;
+        document.dispatchEvent(new EventCtor('fluentread-ensure-page-styles'));
+    };
     const pageTranslationFont = createPageTranslationFontRuntime({document});
     const enabled = () => !disposed && !pageLifecycle.isSuspended() && config.on !== false
         && (!isReadableFrame || isReadableFrame())
@@ -203,7 +209,8 @@ export async function startSyncedSubframeApp(options: SyncedSubframeAppOptions):
             return;
         }
         activation = new AbortController();
-        removeStyles = installPageStyles(ctx);
+        removeStyles = installPageStyles(ctx, {lazy: true});
+        if (config.bilingualSentenceHighlightEnabled === true) ensurePageStyles();
         syncBilingualSentenceHighlight(
             document,
             config.bilingualSentenceHighlightEnabled === true,
@@ -214,7 +221,7 @@ export async function startSyncedSubframeApp(options: SyncedSubframeAppOptions):
             config, constants, document, window, navigator, getCenterPoint,
             subscribeConfig: createHoverTranslationConfigSubscription(config, subscribeConfig, cancelPendingHoverTranslation),
             isSiteDisabled: () => !isAuthorizedEnabled(),
-            handleTranslation, noteBilingualHostGesture, cancelPendingHoverTranslation,
+            handleTranslation: (...args) => { ensurePageStyles(); return handleTranslation(...args); }, noteBilingualHostGesture, cancelPendingHoverTranslation,
             ...hotkeys.selectionShortcutPorts,
         }, activation.signal);
         const resetFull = hotkeys.installFloatingBallHotkey(activation.signal);
@@ -224,7 +231,7 @@ export async function startSyncedSubframeApp(options: SyncedSubframeAppOptions):
             hotkeys,
             () => !isAuthorizedEnabled(),
             activation.signal,
-            () => { resetHover(); resetFull(); },
+            () => { ensurePageStyles(); resetHover(); resetFull(); },
             toggle,
         );
     };
@@ -237,15 +244,18 @@ export async function startSyncedSubframeApp(options: SyncedSubframeAppOptions):
             observedRevision = state.revision;
             observedSessionId = state.sessionId;
         },
-        start: (state) => autoTranslateEnglishPage({
-            service: state.translationConfig!.service,
-            model: state.translationConfig!.model,
-            targetLanguage: state.translationConfig!.targetLanguage,
-            displayMode: state.translationConfig!.displayMode,
-            profileId: state.translationConfig!.profileId,
-            fullPageMode: state.fullPageMode,
-            scope: state.scope,
-        }, state.translationConfig),
+        start: (state) => {
+            ensurePageStyles();
+            return autoTranslateEnglishPage({
+                service: state.translationConfig!.service,
+                model: state.translationConfig!.model,
+                targetLanguage: state.translationConfig!.targetLanguage,
+                displayMode: state.translationConfig!.displayMode,
+                profileId: state.translationConfig!.profileId,
+                fullPageMode: state.fullPageMode,
+                scope: state.scope,
+            }, state.translationConfig);
+        },
     });
     lifecycleController = controller;
     const listener = (message: any, sender: any): false => {
@@ -277,9 +287,11 @@ export async function startSyncedSubframeApp(options: SyncedSubframeAppOptions):
     const unsubscribe = subscribeConfig(createPageTranslationDisplayModeSync(config, () => {
         applyCoreTranslationPreferences(config);
         siteAdaptation.update(config.siteAdaptation, new URL(siteHref()));
+        const highlightEnabled = isAuthorizedEnabled() && config.bilingualSentenceHighlightEnabled === true;
+        if (highlightEnabled) ensurePageStyles();
         syncBilingualSentenceHighlight(
             document,
-            isAuthorizedEnabled() && config.bilingualSentenceHighlightEnabled === true,
+            highlightEnabled,
             config.bilingualSentenceHighlightStyle,
             config.bilingualSentenceHighlightAppearance,
         );

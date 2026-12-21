@@ -97,14 +97,35 @@ function widestWrappedLine(pre: HTMLElement): ColumnReference | null {
 }
 
 /** 同 PRE 共用正文右栏；仅有短标题的 PRE 可借用同页已核验正文，度量始终来自原文。 */
+let activeManpageWidthCache: WeakMap<HTMLElement, ColumnReference | null> | null = null;
+
+function cachedWidestWrappedLine(pre: HTMLElement): ColumnReference | null {
+    const cache = activeManpageWidthCache;
+    if (cache?.has(pre)) return cache.get(pre)!;
+    const result = widestWrappedLine(pre);
+    cache?.set(pre, result);
+    return result;
+}
+
+/** 批量对齐同一批次内多段 manpage 译文时复用每个 PRE 的最长折行测量。 */
+export function withManpageLayoutBatch<T>(callback: () => T): T {
+    if (activeManpageWidthCache) return callback();
+    activeManpageWidthCache = new WeakMap();
+    try {
+        return callback();
+    } finally {
+        activeManpageWidthCache = null;
+    }
+}
+
 function constrainManpageWidth(node: HTMLElement, content: HTMLElement, box: DOMRect): void {
     const pre = node.closest<HTMLElement>('pre');
     if (!pre || !isPreparedManpagePre(pre)) return;
-    let reference = widestWrappedLine(pre);
+    let reference = cachedWidestWrappedLine(pre);
     if (!reference) {
         for (const other of Array.from(node.ownerDocument.querySelectorAll<HTMLElement>('pre')).slice(0, 64)) {
             if (other === pre || !isPreparedManpagePre(other)) continue;
-            const candidate = widestWrappedLine(other);
+            const candidate = cachedWidestWrappedLine(other);
             if (candidate && (!reference || candidate.columns > reference.columns)) reference = candidate;
         }
     }

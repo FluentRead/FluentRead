@@ -6,7 +6,7 @@
  */
 import {createAbortError} from '@/src/shared/function/abort';
 import {getComposedParent, maxComposedAncestorDepth} from '@/src/core/translation/public';
-import {createSynchronousDomReadCache, getActiveDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
+import {createSynchronousDomReadCache, getActiveDomReadCache, getCachedComputedStyle, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import type {FullPageScrollDirection} from './fullPagePriority';
 import {asHTMLElement, isElementNode} from './mutationObservation';
 
@@ -103,7 +103,7 @@ function findScrollableAncestor(element: HTMLElement, measurements: ViewportCapt
         try {
             // scrollHeight/clientHeight 会在每次译文写入后强制整页布局。先排除普通的
             // overflow:visible 祖先，只对实际允许滚动的容器测量几何；两项条件仍需同时成立。
-            const style = current.ownerDocument.defaultView?.getComputedStyle(current);
+            const style = getCachedComputedStyle(current);
             if (style && /(auto|scroll|overlay)/u.test(style.overflowY) &&
                 current.scrollHeight > current.clientHeight) {
                 container = current;
@@ -251,8 +251,9 @@ function restoreViewportAnchor(anchor: FullPageViewportAnchor | null): void {
         const applied = applyScrollCompensation(surface, offset);
         if (!Number.isFinite(applied) || applied === 0 || !anchor.element.isConnected) return;
         // rect 使用视口坐标，scrollTop 使用布局坐标。缩放下从本次真实滚动响应
-        // 求换算，最多再补一次；夹紧/平滑滚动尚未移动或没有响应时直接结束。
-        const remaining = anchorTop(anchor, {scrollContainers: new Map(), rects: new Map()}) - anchor.top;
+        // 求换算，最多再补一次；只清 rects 保留 scrollContainers，避免重复查滚动面。
+        measurements.rects.clear();
+        const remaining = anchorTop(anchor, measurements) - anchor.top;
         const response = (offset - remaining) / applied;
         if (Math.abs(remaining) > 0.5 && Number.isFinite(response) && response !== 0 && response !== 1) {
             applyScrollCompensation(surface, remaining / response);

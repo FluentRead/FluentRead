@@ -117,4 +117,49 @@ describe('记忆区域提醒', () => {
         expect(css).toMatch(/:host\s*\{[^}]*pointer-events:\s*auto\s*!important/s);
         expect(css).toMatch(/:host\s*\{[^}]*color-scheme:\s*light dark\s*!important/s);
     });
+
+    it('支持构造样式表时复用单一 CSSStyleSheet，adoptedStyleSheets 只读时回退 style 节点', async () => {
+        vi.restoreAllMocks();
+        const sheets: Array<{css: string}> = [];
+        class MockCSSStyleSheet {
+            css = '';
+            replaceSync(text: string) { this.css = text; }
+        }
+        vi.stubGlobal('CSSStyleSheet', MockCSSStyleSheet);
+        const dom = parseHTML('<html><body></body></html>');
+        const createdRoots: Array<{adoptedStyleSheets: unknown[]; querySelector: ShadowRoot['querySelector']}> = [];
+        const attach = dom.window.Element.prototype.attachShadow;
+        let throwOnAssign = false;
+        vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element, init) {
+            const r = attach.call(this, init) as unknown as ShadowRoot & {adoptedStyleSheets: unknown[]};
+            const adopted: unknown[] = [];
+            Object.defineProperty(r, 'adoptedStyleSheets', {
+                configurable: true,
+                get: () => adopted,
+                set: (value: unknown[]) => {
+                    if (throwOnAssign) throw new Error('read-only');
+                    sheets.length = 0;
+                    sheets.push(...(value as Array<{css: string}>));
+                },
+            });
+            createdRoots.push(r);
+            return r;
+        });
+        vi.stubGlobal('document', dom.document);
+        vi.resetModules();
+        const {showSectionReminder: showFresh} = await import('@/src/features/section-translation/content/reminder');
+        const c1 = new AbortController();
+        showFresh({count: 1, text: key => key, translate: async () => {}, dismiss: () => {}, signal: c1.signal});
+        const firstSheet = sheets[0];
+        expect(firstSheet).toBeDefined();
+        expect(createdRoots[0]!.querySelector('style')).toBeNull();
+        const c2 = new AbortController();
+        showFresh({count: 1, text: key => key, translate: async () => {}, dismiss: () => {}, signal: c2.signal});
+        expect(sheets[0]).toBe(firstSheet);
+        throwOnAssign = true;
+        const c3 = new AbortController();
+        showFresh({count: 1, text: key => key, translate: async () => {}, dismiss: () => {}, signal: c3.signal});
+        expect(createdRoots[2]!.querySelector('style')).not.toBeNull();
+        c1.abort(); c2.abort(); c3.abort();
+    });
 });

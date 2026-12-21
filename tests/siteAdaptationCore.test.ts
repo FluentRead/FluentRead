@@ -3,7 +3,7 @@ import {describe, expect, it, vi} from 'vitest';
 import {TranslationCandidateCore} from '@/src/core/translation/engine';
 import type {TranslationSiteAdapter} from '@/src/core/translation/types';
 import {extractTranslationText, extractTranslationTextFromNodes} from '@/src/core/translation/text';
-import {compileSiteRulePack, composeSiteAdapters, getSiteAdapterAttributeFilter, getSiteRuleObservedAttributes, resolveSiteRule} from '@/src/core/site-adaptation/compiler';
+import {compileSiteRulePack, composeSiteAdapters, composeSiteAdaptersForUrl, createComposedSiteRuleIndex, getSiteAdapterAttributeFilter, getSiteRuleHasScopeAnchors, getSiteRuleObservedAttributes, matchSiteRulesForUrl, resolveSiteRule} from '@/src/core/site-adaptation/compiler';
 import {isLiteralLabel, isLiteralToken} from '@/src/core/site-adaptation/literalLabel';
 import {normalizeSiteAdaptationSettings, parseSiteRulePack, SITE_RULE_LIMITS, validateSelectors} from '@/src/core/site-adaptation/schema';
 import type {SiteRule, SiteRulePack} from '@/src/core/site-adaptation/types';
@@ -1387,18 +1387,70 @@ describe('literalLabel zero-clone traversal and Unicode edge cases', () => {
 
 // 关系影响范围与属性依赖必须分离，菜单展示属性不能升级为整页正文复验。
 describe('关系选择器属性依赖与影响范围分离', () => {
-    // 旧适配器没有新增元数据，命令式适配器显式 null，两者均不得漏掉真实依赖。
-    it('兼容旧适配器并保留命令式保护器的全部属性', () => {
+    it('兼容旧适配器并保留命令式保护器的显式属性依赖（基规则不可穷举时仍回退 null）', () => {
         const [adapter] = compileSiteRulePack(pack([rule({content: [{css: ['p[data-ready]']}]})]));
         expect(getSiteAdapterAttributeFilter([{...adapter, attributeDependencies: undefined}], [], true)).toEqual(adapter.observedAttributes);
         expect(getSiteAdapterAttributeFilter([{...adapter, attributeDependencies: null}], [], true)).toBeNull();
         const composed = composeSiteAdapters(builtinSiteRulePack, normalizeSiteAdaptationSettings(undefined));
-        expect(composed.find(item => item.id === 'x')!.attributeDependencies).toBeNull();
+        expect(composed.find(item => item.id === 'x')!.attributeDependencies).toEqual(
+            expect.arrayContaining(['class', 'data-fr-translation-owned', 'role', 'href', 'dir', 'data-slot', 'src', 'poster']),
+        );
+        expect(composed.find(item => item.id === 'x-protected-chrome')!.attributeDependencies).toEqual(
+            expect.arrayContaining(['class', 'data-fr-translation-owned', 'dir', 'data-testid', 'href', 'alt', 'data-post-avatar', 'role', 'data-base-ui-tooltip-trigger']),
+        );
+        expect(composed.find(item => item.id === 'bbc-news')!.attributeDependencies).toEqual(
+            expect.arrayContaining(['data-testid', 'data-fr-translation-owned', 'role', 'tabindex', 'href', 'aria-label']),
+        );
+        expect(composed.find(item => item.id === 'facebook-public-post')!.attributeDependencies).toEqual(
+            expect.arrayContaining(['id', 'dir', 'role', 'aria-modal', 'aria-labelledby', 'data-ad-preview', 'lang', 'aria-hidden', 'data-ad-rendering-role']),
+        );
+        // Repeat read hits memoized resolvedDeps getter
+        const xAdapter = composed.find(item => item.id === 'x')!;
+        expect(xAdapter.attributeDependencies).toBe(xAdapter.attributeDependencies);
+        // Base rule with unobservable :checked stays fail-closed null even when decorated
+        const unobservablePack = pack([
+            rule({id: 'bbc-news', match: {hosts: ['www.bbc.com']}, content: [{css: ['article p:checked']}]}),
+            rule({id: 'keep-me', match: {hosts: ['www.bbc.com']}, content: [{css: ['article p']}]}),
+            rule({id: 'skip-me', match: {hosts: ['www.bbc.com']}, content: [{css: ['article p']}]}),
+        ]);
+        const customOverrideSettings = normalizeSiteAdaptationSettings({
+            enabled: true,
+            disabledRuleIds: ['skip-me'],
+            custom: {
+                version: 1,
+                rules: [
+                    rule({id: 'bbc-news', match: {hosts: ['www.bbc.com']}, exclude: ['+.ad']}),
+                    rule({id: 'extra-user', match: {hosts: ['www.bbc.com']}, content: [{css: ['main p']}]}),
+                    rule({id: 'skip-me', match: {hosts: ['www.bbc.com']}, content: [{css: ['main p']}]}),
+                ],
+            },
+        });
+        expect(composeSiteAdaptersForUrl(unobservablePack, normalizeSiteAdaptationSettings({enabled: false}), new URL('https://www.bbc.com/news/a'))).toEqual([]);
+        const mutableComposed = composeSiteAdaptersForUrl(unobservablePack, customOverrideSettings, new URL('https://www.bbc.com/news/a'));
+        expect(mutableComposed.map(item => item.id)).toEqual(['bbc-news', 'keep-me', 'extra-user']);
+        expect(mutableComposed[0]!.attributeDependencies).toBeNull();
+        const mutableDirect = composeSiteAdaptersForUrl(unobservablePack, normalizeSiteAdaptationSettings({enabled: true}), new URL('https://www.bbc.com/news/a'));
+        expect(mutableDirect[0]!.attributeDependencies).toBeNull();
+        // Frozen builtinSiteRulePack hits cacheable WeakMap lookup (miss then hit) + non-http URL guard
+        expect(composeSiteAdaptersForUrl(builtinSiteRulePack, customOverrideSettings, new URL('https://www.bbc.com/news/a')).some(item => item.id === 'bbc-news')).toBe(true);
+        expect(composeSiteAdaptersForUrl(builtinSiteRulePack, customOverrideSettings, new URL('https://www.bbc.com/news/b')).some(item => item.id === 'bbc-news')).toBe(true);
+        expect(composeSiteAdaptersForUrl(builtinSiteRulePack, customOverrideSettings, new URL('chrome://settings'))).toEqual([]);
+        expect(composeSiteAdaptersForUrl(builtinSiteRulePack, customOverrideSettings, new URL('https://...'))).toEqual([]);
+        // Deeply frozen custom pack hits isDeeplyFrozen true + deeplyFrozenPacks cache hit
+        const frozenPack: SiteRulePack = Object.freeze({version: 1, rules: Object.freeze([Object.freeze({id: 'fz', name: 'fz', match: Object.freeze({hosts: Object.freeze(['fz.test'])})})])}) as SiteRulePack;
+        expect(composeSiteAdaptersForUrl(frozenPack, normalizeSiteAdaptationSettings({enabled: true}), new URL('https://fz.test/'))).toHaveLength(1);
+        expect(composeSiteAdaptersForUrl(frozenPack, normalizeSiteAdaptationSettings({enabled: true}), new URL('https://fz.test/'))).toHaveLength(1);
+        expect(matchSiteRulesForUrl(frozenPack, new URL('https://fz.test/')).map(item => item.id)).toEqual(['fz']);
+        expect(createComposedSiteRuleIndex(unobservablePack, customOverrideSettings).getEntries().map(item => item.rule.id)).toEqual(['bbc-news', 'keep-me', 'extra-user']);
+        expect(composeSiteAdaptersForUrl(unobservablePack, normalizeSiteAdaptationSettings({enabled: true, disabledRuleIds: ['bbc-news']}), new URL('https://www.bbc.com/news/a')).map(item => item.id)).toEqual(['keep-me', 'skip-me']);
+        expect(composeSiteAdaptersForUrl(pack([rule({id: 'empty-host', match: {hosts: ['']}})]), normalizeSiteAdaptationSettings({enabled: true}), new URL('https://example.test/'))).toEqual([]);
+        expect(composeSiteAdaptersForUrl(frozenPack, normalizeSiteAdaptationSettings({enabled: true}), {protocol: 'https:', hostname: '.', pathname: '/'} as unknown as URL)).toEqual([]);
     });
     it('has 嵌套选择器穷举依赖但仍保留非局部范围标志', () => {
         const [adapter] = compileSiteRulePack(pack([rule({content: [{css: ['main:has([data-ready="yes"]):not(:has(.blocked)) p']}]})]));
         expect(adapter.observedAttributes).toBeNull();
         expect(adapter.attributeDependencies).toEqual(['id', 'class', 'data-ready']);
+        expect(getSiteRuleHasScopeAnchors({content: [{css: ['main:has(:is(.a)) p']}]})).toEqual(['main']);
     });
     it('未知伪类和转义仍回退全属性依赖', () => {
         for (const css of ['main:has(:checked) p', 'p[data\\-ready]']) {
@@ -1430,5 +1482,53 @@ describe('结构资格复验预算队列', () => {
         const registry = createScopeRevalidationRegistry<object,number>(()=>ports), session={};registry.cancel(session);
         active=true;registry.enqueue(session,[9]);registry.enqueue(session,[10]);registry.cancel(session);
         expect(seen.slice(-2)).toEqual([9,10]);
+    });
+
+    it('hoists non-ASCII check outside char loop and memoizes literal label/token checks per sync read cache', async () => {
+        const {createSynchronousDomReadCache, withSynchronousDomReadCache} = await import('@/src/core/translation/dom');
+        const {document} = parseHTML('<html><body></body></html>');
+        const label = document.createElement('p');
+        label.className = 'lbl';
+        label.innerHTML = '<b>cmd</b> — (说明文字)';
+        document.body.appendChild(label);
+        const token = document.createElement('span');
+        token.className = 'tok';
+        token.innerHTML = '<b>foo</b>';
+        document.body.appendChild(token);
+        const childNodesSpy = vi.spyOn(label, 'childNodes', 'get');
+        withSynchronousDomReadCache(createSynchronousDomReadCache(), () => {
+            expect(isLiteralLabel(label, ['.lbl'])).toBe(true);
+            const afterFirst = childNodesSpy.mock.calls.length;
+            expect(isLiteralLabel(label, ['.lbl'])).toBe(true);
+            expect(childNodesSpy.mock.calls.length).toBe(afterFirst);
+            expect(isLiteralToken(token, ['.tok'])).toBe(true);
+            expect(isLiteralToken(token, ['.tok'])).toBe(true);
+        });
+        childNodesSpy.mockRestore();
+        const astral = document.createElement('p');
+        astral.className = 'lbl';
+        astral.innerHTML = '<b>cmd</b> 𠀀';
+        document.body.appendChild(astral);
+        expect(isLiteralLabel(astral, ['.lbl'])).toBe(false);
+        const cjk = document.createElement('p');
+        cjk.className = 'lbl';
+        cjk.innerHTML = '<b>cmd</b> 中';
+        document.body.appendChild(cjk);
+        expect(isLiteralLabel(cjk, ['.lbl'])).toBe(false);
+        for (const [html, expected] of [
+            ['lead <b>cmd</b>', false],
+            ['   <b></b><b>cmd</b>', true],
+            ['<span data-fr-translation-owned="true">译</span><b>cmd</b>', true],
+            ['<span>plain</span>', false],
+            ['<b>cmd</b> )', false],
+            ['<b>cmd</b> <span>(note)</span>', true],
+            ['<b></b>', false],
+        ] as const) {
+            const el = document.createElement('p');
+            el.className = 'lbl';
+            el.innerHTML = html;
+            document.body.appendChild(el);
+            expect(isLiteralLabel(el, ['.lbl']), html).toBe(expected);
+        }
     });
 });

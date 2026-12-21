@@ -4,6 +4,7 @@
  * 主要内容：按候选和状态的实际范围合并当前网站禁译覆盖，判断原文与译文工件是否仍完整，排队行内候选逐一复验全部来源节点及顺序，在保留宿主链接焦点管理的前提下决定是否保留当前翻译 generation，并在逐槽核对当前来源后把异步结果映射到实时 Text 节点与空白边界；仅译文复验读取本代精确来源槽，避免数字邻接文字时误判父节点为纯数值；同值完成证明排除同步语言跳过和符合补充检测资格的长未知正文，避免将本地原文回填认证为供应商结果；重挂提取原文和文本槽时共享单文本读取，多槽仍保留独立的链接标识符与属性标签提取政策；按钮型 input 的译文写在标签属性上，另按已记录属性值复验其时效与自身写入。
  * 模块边界：本文件不读取配置、不监听 DOM、不执行 provider 请求；回退来源 HTML 比对只在惰性文档中复制，不激活来源资源；自动应用外壳候选和轻量完成证据必须重新认证原策略，runtime 通过回调提供当前来源与槽位快照。
  */
+import {createSynchronousDomReadCache, getActiveDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {cloneTranslationElementInert} from '@/src/core/translation/inertClone';
 import {IMPLICIT_OPTION_VALUE_ATTR} from '@/src/core/translation/formSafety';
@@ -144,17 +145,22 @@ export function readAcceptedUnchangedCompletion(owner: HTMLElement, record: Full
             scope: proof.scope, applicationShellPolicyId: proof.applicationShellPolicyId,
             ...(proof.allowTopLevelApplicationShell ? {allowTopLevelApplicationShell: true} : {})})) return unavailable;
     const core = getCurrentTranslationCore(proof.scope);
-    const slots = collectLiveTranslationTextSlots(owner, core.shouldStayOriginal, undefined,
-        getTranslationTextProtectionOptions(proof.allowTopLevelApplicationShell, owner, proof.scope));
-    if (slots.length !== proof.sourceNodes.length || slots.some((slot, i) =>
-        slot.node !== proof.sourceNodes[i] || slot.source !== proof.sources[i]) ||
-        getTranslationSourceStructureSignature(owner, proof.allowTopLevelApplicationShell, proof.sourceNodes,
-            proof.scope) !== proof.sourceStructureSignature || owner.querySelector(TRANSLATION_ARTIFACT_SELECTOR)) return unavailable;
-    return {status: 'available', reason: proof.reason, sessionId: proof.sessionId, generation: proof.generation,
-        renderCommitGeneration: proof.renderCommitGeneration, sources: [...proof.sources], outputs: [...proof.outputs],
-        source: query.source, sourceCurrent: true, configuredService: proof.configuredService,
-        targetLanguage: proof.targetLanguage, completedAtUnixMs: proof.completedAtUnixMs,
-        requestBoundary: 'accepted-same-session-result-reuse', upstreamDispatchAndRoute: 'unavailable'} as const;
+    return withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => {
+            const slots = collectLiveTranslationTextSlots(owner, core.shouldStayOriginal, undefined,
+                getTranslationTextProtectionOptions(proof.allowTopLevelApplicationShell, owner, proof.scope));
+            if (slots.length !== proof.sourceNodes.length || slots.some((slot, i) =>
+                slot.node !== proof.sourceNodes[i] || slot.source !== proof.sources[i]) ||
+                getTranslationSourceStructureSignature(owner, proof.allowTopLevelApplicationShell, proof.sourceNodes,
+                    proof.scope) !== proof.sourceStructureSignature || owner.querySelector(TRANSLATION_ARTIFACT_SELECTOR)) return unavailable;
+            return {status: 'available', reason: proof.reason, sessionId: proof.sessionId, generation: proof.generation,
+                renderCommitGeneration: proof.renderCommitGeneration, sources: [...proof.sources], outputs: [...proof.outputs],
+                source: query.source, sourceCurrent: true, configuredService: proof.configuredService,
+                targetLanguage: proof.targetLanguage, completedAtUnixMs: proof.completedAtUnixMs,
+                requestBoundary: 'accepted-same-session-result-reuse', upstreamDispatchAndRoute: 'unavailable'} as const;
+        },
+    );
 }
 
 export interface LiveTextResultSnapshot {
@@ -452,7 +458,10 @@ export function statefulSourceAndTextSlotsAreCurrent(
     state: TranslationState,
 ): boolean {
     const core = getCurrentTranslationCore(state.scope);
-    return withCoreReadCache(core, () => statefulSourceAndTextSlotsAreCurrentImpl(node, state));
+    return withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => withCoreReadCache(core, () => statefulSourceAndTextSlotsAreCurrentImpl(node, state)),
+    );
 }
 
 function statefulSourceAndTextSlotsAreCurrentImpl(

@@ -819,6 +819,37 @@ describe('implementation audit 48 B: controlled public storage and backup flows'
         expect(sendMessage).toHaveBeenCalledTimes(2);
     });
 
+    it('consumes a valid one-shot loaderGate handoff snapshot once and clears malformed entries safely', async () => {
+        const handoffKey = '__FLUENTREAD_GATE_CONFIG_SNAPSHOT__';
+        const holder = globalThis as Record<string, unknown>;
+        const sendMessage = vi.fn(async () => ({success: true, value: {to: 'de', __fluentConfigRevision: 5}}));
+        vi.stubGlobal('browser', {runtime: {sendMessage, onMessage: {addListener: () => undefined}}});
+        vi.resetModules();
+        const runtime = await import('@/src/platform/storage/remoteConfigStorageRuntime');
+
+        holder[handoffKey] = {key: 'local:config', value: {to: 'ja', __fluentConfigRevision: 4}};
+        await expect(runtime.configStorage.getItem('local:credentials')).resolves.toEqual({to: 'de', __fluentConfigRevision: 5});
+        expect(holder[handoffKey]).toBeDefined();
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+
+        await expect(runtime.configStorage.getItem('local:config')).resolves.toEqual({to: 'ja', __fluentConfigRevision: 4});
+        expect(holder[handoffKey]).toBeUndefined();
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+
+        await expect(runtime.configStorage.getItem('local:config')).resolves.toEqual({to: 'de', __fluentConfigRevision: 5});
+        expect(sendMessage).toHaveBeenCalledTimes(2);
+
+        holder[handoffKey] = {key: 'local:config', value: ['invalid']};
+        await expect(runtime.configStorage.getItem('local:config')).resolves.toEqual({to: 'de', __fluentConfigRevision: 5});
+        expect(holder[handoffKey]).toBeUndefined();
+        expect(sendMessage).toHaveBeenCalledTimes(3);
+
+        holder[handoffKey] = {key: 'other:key', value: {to: 'es'}};
+        await expect(runtime.configStorage.getItem('local:config')).resolves.toEqual({to: 'de', __fluentConfigRevision: 5});
+        expect(holder[handoffKey]).toBeUndefined();
+        expect(sendMessage).toHaveBeenCalledTimes(4);
+    });
+
     it('a runtime without a browser reports unavailable storage through every public operation', async () => {
         vi.stubGlobal('location', {protocol: 'https:'});
         vi.stubGlobal('browser', undefined);

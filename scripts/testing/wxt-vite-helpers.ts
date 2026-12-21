@@ -1369,23 +1369,40 @@ function normalizeModulePath(value: string): string {
     return value.replaceAll('\\', '/');
 }
 
-function buildClassicContentScriptLoader(name: string, esmEntryPath: string, isProduction: boolean): string {
+function serializeLazyCssLiteral(value: string): string {
+    return JSON.stringify(value)
+        .replace(/\u2028/gu, '\\u2028')
+        .replace(/\u2029/gu, '\\u2029');
+}
+
+function buildClassicContentScriptLoader(
+    name: string,
+    esmEntryPath: string,
+    isProduction: boolean,
+    hasEntryCss = true,
+): string {
     const esmLiteral = JSON.stringify(esmEntryPath);
     const guardRuntime = 'let r,id;try{r=(typeof browser!=="undefined"?browser:chrome)?.runtime;id=r?.id;}catch{}if(!id)return;';
+    const docGuard = name === 'content'
+        ? 'try{if(typeof document!=="undefined"&&document){const t=typeof document.contentType==="string"?document.contentType:"",m=t.split(";",1)[0].trim().toLowerCase(),n=document.documentElement?.namespaceURI;if(m?!["text/html","application/xhtml+xml","application/pdf","text/plain"].includes(m):Boolean(n&&n!=="http://www.w3.org/1999/xhtml"))return;}}catch{}'
+        : '';
     const mailProtocolGuard = '/^(?:imap|mailbox|imap-message|mailbox-message|news|snews|nntp):$/i';
     const loadEsm = `let u;try{u=r.getURL(${esmLiteral});}catch{return;}void import(u).then(m=>{if(typeof m?.__fluentReadBoot!=="function")throw new Error("Missing __fluentReadBoot");return m.__fluentReadBoot();}).catch(e=>{try{if(!r?.id||(globalThis.location?.origin==="null"&&!${mailProtocolGuard}.test(globalThis.location?.protocol||"")))return;}catch{return;}throw e;});`;
     if (SHADOW_UI_CONTENT_SCRIPT_NAMES.has(name)) {
         const cssLiteral = JSON.stringify(`/content-scripts/${name}.css`);
         const warnFn = isProduction ? '()=>{}' : 'console.warn.bind(console)';
-        const loadCssFn = `(()=>{let p,c;return()=>{try{if(!r?.id)return Promise.resolve("");}catch{return Promise.resolve("");}return c?Promise.resolve(c):p||(p=(async()=>{let u="";try{if(!r?.id)return"";u=r.getURL(${cssLiteral});const res=await fetch(u);if(!res.ok)throw new Error(\`HTTP \${res.status}\`);const t=await res.text();if(t)c=t;return t;}catch(e){let a=false;try{a=Boolean(r?.id);}catch{}if(a&&typeof r?.sendMessage==="function"){try{const bg=await r.sendMessage({type:"loadContentUiCss",path:${cssLiteral}});if(bg?.success&&typeof bg.css==="string"&&bg.css){c=bg.css;return bg.css;}}catch{}}if(a)w(\`Failed to load styles @ \${u}\`,e);return"";}})().finally(()=>{p=undefined;}));};})()`;
-        return `(()=>{${guardRuntime}const w=${warnFn};(globalThis.__FLUENTREAD_CONTENT_UI_CSS__??={})[${JSON.stringify(name)}]={reset:"/* WXT Shadow Root Reset */ :host{all:initial !important;}",loadCss:${loadCssFn}};${loadEsm}})();\n`;
+        const loadCssFn = hasEntryCss
+            ? `(()=>{let p,c;return()=>{try{if(!r?.id)return Promise.resolve("");}catch{return Promise.resolve("");}return c?Promise.resolve(c):p||(p=(async()=>{let u="";try{if(!r?.id)return"";u=r.getURL(${cssLiteral});const res=await fetch(u);if(!res.ok)throw new Error(\`HTTP \${res.status}\`);const t=await res.text();if(t)c=t;return t;}catch(e){let a=false;try{a=Boolean(r?.id);}catch{}if(a&&typeof r?.sendMessage==="function"){try{const bg=await r.sendMessage({type:"loadContentUiCss",path:${cssLiteral}});if(bg?.success&&typeof bg.css==="string"&&bg.css){c=bg.css;return bg.css;}}catch{}}if(a)w(\`Failed to load styles @ \${u}\`,e);return"";}})().finally(()=>{p=undefined;}));};})()`
+            : '()=>Promise.resolve("")';
+        return `(()=>{${guardRuntime}${docGuard}const w=${warnFn};(globalThis.__FLUENTREAD_CONTENT_UI_CSS__??={})[${JSON.stringify(name)}]={reset:"/* WXT Shadow Root Reset */ :host{all:initial !important;}",loadCss:${loadCssFn}};${loadEsm}})();\n`;
     }
-    return `(()=>{${guardRuntime}${loadEsm}})();\n`;
+    return `(()=>{${guardRuntime}${docGuard}${loadEsm}})();\n`;
 }
 
 function collectReachableChunkCss(
     entryFileName: string,
     chunks: ReadonlyMap<string, SharedContentBundleChunk>,
+    includeDynamic = true,
 ): string[] {
     const visited = new Set<string>();
     const collected: string[] = [];
@@ -1396,7 +1413,9 @@ function collectReachableChunkCss(
         const chunk = chunks.get(fileName);
         if (!chunk) return;
         for (const imported of chunk.imports ?? []) visit(imported);
-        for (const dynamicImport of chunk.dynamicImports ?? []) visit(dynamicImport);
+        if (includeDynamic) {
+            for (const dynamicImport of chunk.dynamicImports ?? []) visit(dynamicImport);
+        }
         for (const cssFile of chunk.viteMetadata?.importedCss ?? []) {
             if (!seenCss.has(cssFile)) {
                 seenCss.add(cssFile);
@@ -1426,10 +1445,11 @@ const WXT_SHADOW_ROOT_POOLED_ENTRY_CSS_BLOCK = [
     '\tlet __frPooledSheet = null;',
     '\tlet __frPooledShadowCss = "";',
     '\tlet __frEntryDocumentCss = "";',
+    '\tconst __frLazySheets = [];',
     '\tif (ctx.options?.cssInjectionMode === "ui") {',
+    '\t\tconst __frCanAdopt = typeof CSSStyleSheet === "function" && "replaceSync" in CSSStyleSheet.prototype;',
     '\t\tconst entryCss = await (__frEntryUi ? __frEntryUi.loadCss() : loadCss(ctx?.contentScriptName));',
     '\t\tif (entryCss) {',
-    '\t\t\tconst __frCanAdopt = typeof CSSStyleSheet === "function" && "replaceSync" in CSSStyleSheet.prototype;',
     '\t\t\tif (__frCanAdopt) {',
     '\t\t\t\tconst __frCache = globalThis.__FLUENTREAD_SHARED_ENTRY_CSS__ ??= new Map();',
     '\t\t\t\tconst __frKey = ctx?.contentScriptName ?? "";',
@@ -1451,6 +1471,29 @@ const WXT_SHADOW_ROOT_POOLED_ENTRY_CSS_BLOCK = [
     '\t\t\t\t} else { css.push(__frParsed.shadowCss); __frEntryDocumentCss = __frParsed.documentCss; }',
     '\t\t\t} else { css.push(entryCss.replaceAll(":root", ":host")); }',
     '\t\t}',
+    '\t\tconst __frLazyMap = globalThis.__FLUENTREAD_LAZY_CSS__;',
+    '\t\tif (__frLazyMap && __frLazyMap.size > 0) {',
+    '\t\t\tconst __frLazyCache = globalThis.__FLUENTREAD_LAZY_CSS_CACHE__ ??= new Map();',
+    '\t\t\tfor (const [__frLazyKey, __frLazyRaw] of __frLazyMap) {',
+    '\t\t\t\tif (!__frLazyRaw) continue;',
+    '\t\t\t\tif (__frCanAdopt) {',
+    '\t\t\t\t\tlet __frLazyParsed = __frLazyCache.get(__frLazyKey);',
+    '\t\t\t\t\tif (!__frLazyParsed || __frLazyParsed.raw !== __frLazyRaw || __frLazyParsed.ctor !== CSSStyleSheet) {',
+    '\t\t\t\t\t\tconst __frLazySplit = splitShadowRootCss(__frLazyRaw.replaceAll(":root", ":host"));',
+    '\t\t\t\t\t\tlet __frLazySheet = null;',
+    '\t\t\t\t\t\ttry {',
+    '\t\t\t\t\t\t\t__frLazySheet = new CSSStyleSheet();',
+    '\t\t\t\t\t\t\t__frLazySheet.replaceSync(__frLazySplit.shadowCss);',
+    '\t\t\t\t\t\t} catch { __frLazySheet = null; }',
+    '\t\t\t\t\t\t__frLazyParsed = { raw: __frLazyRaw, ctor: CSSStyleSheet, sheet: __frLazySheet, shadowCss: __frLazySplit.shadowCss, documentCss: __frLazySplit.documentCss };',
+    '\t\t\t\t\t\t__frLazyCache.set(__frLazyKey, __frLazyParsed);',
+    '\t\t\t\t\t}',
+    '\t\t\t\t\tif (__frLazyParsed.sheet) __frLazySheets.push(__frLazyParsed);',
+    '\t\t\t\t\telse if (__frLazyParsed.shadowCss) css.push(__frLazyParsed.shadowCss);',
+    '\t\t\t\t\tif (__frLazyParsed.documentCss) __frEntryDocumentCss = __frEntryDocumentCss ? `${__frEntryDocumentCss}\\n${__frLazyParsed.documentCss}` : __frLazyParsed.documentCss;',
+    '\t\t\t\t} else { css.push(__frLazyRaw.replaceAll(":root", ":host")); }',
+    '\t\t\t}',
+    '\t\t}',
     '\t}',
     '\tconst { shadowCss, documentCss: __frLocalDocCss } = splitShadowRootCss(css.join("\\n").trim());',
     '\tconst documentCss = [__frLocalDocCss, __frEntryDocumentCss].filter(Boolean).join("\\n");',
@@ -1460,9 +1503,13 @@ const WXT_SHADOW_ROOT_POOLED_ENTRY_CSS_BLOCK = [
     '\t\tmode: options.mode ?? "open",',
     '\t\tisolateEvents: options.isolateEvents',
     '\t});',
-    '\tif (__frPooledSheet) {',
-    '\t\ttry { shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, __frPooledSheet]; }',
-    '\t\tcatch { if (__frPooledShadowCss) { const __frFallback = document.createElement("style"); __frFallback.textContent = __frPooledShadowCss; shadow.append(__frFallback); } }',
+    '\tif (__frPooledSheet || __frLazySheets.length > 0) {',
+    '\t\tconst __frAdopt = [];',
+    '\t\tconst __frFb = [];',
+    '\t\tif (__frPooledSheet) { __frAdopt.push(__frPooledSheet); if (__frPooledShadowCss) __frFb.push(__frPooledShadowCss); }',
+    '\t\tfor (const __frItem of __frLazySheets) { __frAdopt.push(__frItem.sheet); if (__frItem.shadowCss) __frFb.push(__frItem.shadowCss); }',
+    '\t\ttry { shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, ...__frAdopt]; }',
+    '\t\tcatch { const __frText = __frFb.join("\\n"); if (__frText) { const __frFallback = document.createElement("style"); __frFallback.textContent = __frText; shadow.append(__frFallback); } }',
     '\t}',
 ].join('\n');
 
@@ -1645,19 +1692,27 @@ export function sharedContentScriptBuildPlugin(
                         intermediateCss.set(fileName, text);
                     }
                 }
+                const staticEmittedCss = new Set<string>();
                 for (const entrypoint of entrypoints) {
                     const esmFileName = `content-scripts/chunks/${entrypoint.name}.esm.js`;
                     if (!chunks.has(esmFileName)) {
                         throw new Error(`共享内容脚本 ESM 入口缺失：${esmFileName}`);
                     }
                     const cssInjectionMode = (entrypoint.options as {cssInjectionMode?: unknown} | undefined)?.cssInjectionMode;
+                    let hasEntryCss = false;
                     if (cssInjectionMode === 'ui') {
-                        const cssFiles = collectReachableChunkCss(esmFileName, chunks);
+                        // supportedFrame 由 edX 课程面板按固定 URL 读取动态合并样式；content 与 neteaseMailFrame 仅保留静态可达样式。
+                        const includeDynamic = entrypoint.name === 'supportedFrame';
+                        const cssFiles = collectReachableChunkCss(esmFileName, chunks, includeDynamic);
+                        if (!includeDynamic) {
+                            for (const cssFile of cssFiles) staticEmittedCss.add(cssFile);
+                        }
                         const combinedCss = cssFiles
                             .map((cssFile) => intermediateCss.get(cssFile) ?? '')
                             .filter((part) => part.length > 0)
                             .join('\n');
                         if (combinedCss.length > 0) {
+                            hasEntryCss = true;
                             this.emitFile({
                                 type: 'asset',
                                 fileName: `content-scripts/${entrypoint.name}.css`,
@@ -1668,15 +1723,10 @@ export function sharedContentScriptBuildPlugin(
                     this.emitFile({
                         type: 'asset',
                         fileName: `content-scripts/${entrypoint.name}.js`,
-                        source: buildClassicContentScriptLoader(entrypoint.name, esmFileName, isProduction),
+                        source: buildClassicContentScriptLoader(entrypoint.name, esmFileName, isProduction, hasEntryCss),
                     });
                 }
-                // 全部同步与异步 CSS 已按依赖图合并到入口并由既有 Shadow UI 加载器消费，清空导入元数据避免引用已删除的中间 CSS。
-                for (const chunk of chunks.values()) chunk.viteMetadata?.importedCss?.clear();
-                for (const cssFile of intermediateCss.keys()) {
-                    delete bundle[cssFile];
-                }
-                // 动态导入的 SFC CSS 已合并进 content-scripts/<name>.css，清除残留的 __vite__mapDeps CSS 路径引用。
+                // 清除残留的 __vite__mapDeps CSS 路径引用（须在写入懒加载样式注册表之前执行，避免误清空键名）。
                 if (intermediateCss.size > 0) {
                     for (const chunk of chunks.values()) {
                         if (typeof chunk.code !== 'string' || !chunk.code.includes('assets/cs-')) continue;
@@ -1689,6 +1739,27 @@ export function sharedContentScriptBuildPlugin(
                         }
                         chunk.code = nextCode;
                     }
+                }
+                // 动态导入分块的样式不再并入单一大 content.css，改为随对应分块按需执行时以唯一短键自注册，避免扩展外暴露 assets/*.css。
+                for (const chunk of chunks.values()) {
+                    if (typeof chunk.code !== 'string') continue;
+                    const lazyCssEntries: string[] = [];
+                    for (const cssFile of chunk.viteMetadata?.importedCss ?? []) {
+                        if (staticEmittedCss.has(cssFile)) continue;
+                        const cssText = intermediateCss.get(cssFile);
+                        if (cssText) {
+                            const lazyKey = cssFile.replace(/^assets\/cs-/u, '');
+                            lazyCssEntries.push(`.set(${JSON.stringify(lazyKey)},${serializeLazyCssLiteral(cssText)})`);
+                        }
+                    }
+                    if (lazyCssEntries.length > 0) {
+                        chunk.code = `${chunk.code}\n;(globalThis.__FLUENTREAD_LAZY_CSS__??=new Map())${lazyCssEntries.join('')};\n`;
+                    }
+                }
+                // 全部静态样式已按入口输出，动态样式已随所属分块自注册，清空中间 CSS 资产及元数据引用。
+                for (const chunk of chunks.values()) chunk.viteMetadata?.importedCss?.clear();
+                for (const cssFile of intermediateCss.keys()) {
+                    delete bundle[cssFile];
                 }
             },
         },
@@ -1809,6 +1880,7 @@ export function configureExtensionUiChunks(entrypoints: readonly {type: string; 
                 {name: 'vendor-jszip', priority: 35, test: /[\\/]node_modules[\\/]jszip[\\/]/u},
                 {name: 'vendor-pako', priority: 35, test: /[\\/]node_modules[\\/]pako[\\/]/u},
                 {name: 'vendor-noble', priority: 35, test: /[\\/]node_modules[\\/]@noble[\\/][^\\/]+[\\/]/u},
+                {name: 'vendor-element-plus', priority: 32, test: /[\\/]node_modules[\\/](?:element-plus|@element-plus[\\/][^\\/]+)[\\/]/u},
                 {name: 'vue-runtime', priority: 30, test: /[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]/u},
                 {name: 'domain-parser', priority: 30, test: /[\\/]node_modules[\\/](?:tldts|tldts-core)[\\/]/u},
                 {name: 'zh-cn-catalog', priority: 30, test: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/](?!pdfWorkspace(?:\.[jt]s)?$)|fluentread-compact-zh-cn)/u},

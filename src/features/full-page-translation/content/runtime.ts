@@ -58,28 +58,13 @@ import {isAnchorNearViewport, TranslationSourceStabilityGate} from './sourceStab
 import {transferEquivalentSyntheticBilingualSegments} from
     '@/src/features/full-page-translation/content/syntheticRemount';
 import {
-    beginBilingualArtifactHostWriteGesture, beginTranslation,
-    detachFailedTranslationUi,
-    discardTranslation,
-    getOwnedTranslationCandidateAtPoint, getTranslationState,
-    isTranslationApplicationShellPolicyCurrent,
-    resolveTranslationStateNode,
-    getTranslationOwnersForRemovedNode,
-    markTranslationComplete,
-    markTranslationError,
-    resetAllBilingualArtifactHostWriteBudgets,
-    resetBilingualArtifactHostWriteBudget,
-    restoreTranslation,
-    createBilingualTranslationReplay,
-    setBilingualContent,
-    setBilingualArtifactCapitulationHandler,
-    setBilingualLifecycleExternalManager,
-    setBilingualOwnerRemountHandler,
-    setBilingualSkeletonRefreshHandler,
-    setRenderedStyleAttribute,
-    setRetryWrapper,
-    syncTranslationLayoutObservers,
-    type TranslationState,
+    beginBilingualArtifactHostWriteGesture, beginTranslation, detachFailedTranslationUi, discardTranslation,
+    getOwnedTranslationCandidateAtPoint, getTranslationState, hasActiveTranslations, isTranslationApplicationShellPolicyCurrent,
+    resolveTranslationStateNode, getTranslationOwnersForRemovedNode, markTranslationComplete, markTranslationError,
+    resetAllBilingualArtifactHostWriteBudgets, resetBilingualArtifactHostWriteBudget, restoreTranslation,
+    createBilingualTranslationReplay, setBilingualContent, setBilingualArtifactCapitulationHandler,
+    setBilingualLifecycleExternalManager, setBilingualOwnerRemountHandler, setBilingualSkeletonRefreshHandler,
+    setRenderedStyleAttribute, setRetryWrapper, syncTranslationLayoutObservers, type TranslationState,
 } from "@/src/features/full-page-translation/content/state";
 import {
     captureFullPageTranslationConfig,
@@ -1132,7 +1117,8 @@ function enqueueFullPageRescan(session: FullPageSession, changedNode: Node): voi
     const queuedRoot = session.dirtyRootsBroadMode ? broadRescanRoot(dirtyRoot) : dirtyRoot;
     const notBefore = session.broadRescanRoots.has(queuedRoot)
         ? session.broadRescanCooldowns.get(queuedRoot) ?? 0 : 0;
-    scheduleMutationRescan(session, Math.max(50, notBefore - performance.now()));
+    const isInitialColdScan = !session.initialRootDiscoveryDone && queuedRoot === document.documentElement && notBefore === 0;
+    scheduleMutationRescan(session, isInitialColdScan ? 0 : Math.max(50, notBefore - performance.now()));
 }
 
 /** 新就绪根只提前唤醒，不因后续 mutation 推迟已有任务或重复轮询冷却根。 */
@@ -1176,12 +1162,23 @@ function flushMutationRescans(session: FullPageSession): void {
             if (!session.activeDiscovery) {
                 const root = selection.take();
                 if (!root) break;
-                normalizeOrphanedTranslationArtifacts(root);
-                normalizeOrphanedSingleSlots(root);
+                const skipColdInitialMaintenance = root === document.documentElement
+                    && !session.initialRootDiscoveryDone
+                    && !session.hasEverTranslated
+                    && !hasActiveTranslations();
+                if (!skipColdInitialMaintenance) {
+                    normalizeOrphanedTranslationArtifacts(root);
+                    normalizeOrphanedSingleSlots(root);
+                }
                 if (!isConnectedMutationRoot(root)) { pinnedReadCache.invalidate(); continue; }
                 const core = getCurrentTranslationCore(session.scope);
-                prepareManpageContent(root, core.url, core.adapters);
-                pinnedReadCache.invalidate();
+                if (root === document.documentElement && session.initialRootManpagePrepared) {
+                    session.initialRootManpagePrepared = false;
+                    if (!skipColdInitialMaintenance) pinnedReadCache.invalidate();
+                } else {
+                    prepareManpageContent(root, core.url, core.adapters);
+                    pinnedReadCache.invalidate();
+                }
                 session.activeDiscovery = {root, steps: core.discoverSteps(root)};
             }
             const active = session.activeDiscovery;
@@ -1576,7 +1573,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
         if (mutation.type === 'childList' && mutation.removedNodes.length > 0) {
             scheduleDisconnectedCandidatePrune(session);
         }
-        if (mayChangeTranslationModal(mutation, session.modal)) session.modalDirty = true;
+        if (!session.modalDirty && mayChangeTranslationModal(mutation, session.modal)) session.modalDirty = true;
         const siteAttributeMutation = mutation.type === 'attributes' && mutation.attributeName !== null &&
             (siteDependencySet === null || siteDependencySet.has(mutation.attributeName));
         const controlAttributeMutation = mutation.type === 'attributes' &&
@@ -1834,6 +1831,7 @@ export function autoTranslateEnglishPage(invocation: PageTranslationInvocation =
     try { session = createFullPageSession(root, settings, progressSessionId); }
     catch (error) { finishFullPageTranslationProgress(progressSessionId); throw error; }
     fullPageSession = session;
+    session.initialRootManpagePrepared = true;
     syncTranslationLayoutObservers();
     // 标题不在正文候选范围内（<head> 属硬裁剪标签），单独随会话翻译并跟随 SPA 改写；
     // 高级设置可关闭，关闭后标签页保持原标题。

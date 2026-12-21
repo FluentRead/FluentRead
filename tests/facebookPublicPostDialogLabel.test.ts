@@ -228,4 +228,35 @@ describe('Facebook 原生 post dialog label 的内置能力', () => {
         expect(replaced.shouldOmitFromTranslation!(heading, context)).toBe(false);
         expect(replaced.shouldIgnoreMutation!(heading, context)).toBe(false);
     });
+
+    it('uses CSS.escape when present, falls back cleanly when absent, and memoizes within synchronous read cache batches', async () => {
+        const {createSynchronousDomReadCache, withSynchronousDomReadCache} = await import('@/src/core/translation/dom');
+        const {dialog, heading} = nativeFixture();
+        const nestedOwned = heading.ownerDocument.createElement('span');
+        nestedOwned.setAttribute('data-fr-translation-owned', 'true');
+        nestedOwned.textContent = '译文';
+        heading.appendChild(nestedOwned);
+        const querySpy = vi.spyOn(dialog.ownerDocument, 'querySelectorAll');
+        const prevCss = (globalThis as {CSS?: unknown}).CSS;
+        vi.stubGlobal('CSS', {escape: (value: string) => value.replace(/([^\w-])/gu, '\\$1')});
+        try {
+            const batch = createSynchronousDomReadCache();
+            withSynchronousDomReadCache(batch, () => {
+                expect(isFacebookPublicPostDialogLabel(heading)).toBe(true);
+                const callsAfterFirst = querySpy.mock.calls.length;
+                expect(isFacebookPublicPostDialogLabel(heading)).toBe(true);
+                expect(querySpy.mock.calls.length).toBe(callsAfterFirst);
+            });
+            // New batch recomputes fresh (no cross-batch stale memoization)
+            const beforeSecondBatch = querySpy.mock.calls.length;
+            withSynchronousDomReadCache(createSynchronousDomReadCache(), () => {
+                expect(isFacebookPublicPostDialogLabel(heading)).toBe(true);
+            });
+            expect(querySpy.mock.calls.length).toBeGreaterThan(beforeSecondBatch);
+        } finally {
+            querySpy.mockRestore();
+            vi.stubGlobal('CSS', prevCss);
+            vi.unstubAllGlobals();
+        }
+    });
 });

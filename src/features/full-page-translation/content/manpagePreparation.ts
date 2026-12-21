@@ -30,13 +30,16 @@ function prepareNodes(pre: HTMLElement, nodes: readonly ChildNode[], record: Pre
     const text = nodes.map(node => node.textContent!).join('');
     const segments = splitManpageText(text);
     if (!segments.length || (!record.paragraphs.length && !segments.some(segment => segment.prose))) return;
-    const boundaries = new Set(segments.map(segment => segment.end));
     let offset = 0;
+    let boundaryIndex = 0;
     for (const node of nodes) {
         const end = offset + node.textContent!.length;
-        if (node.nodeType !== 3 && (node.nodeType !== 1 || !allowedInline.has((node as Element).localName)
-            || Array.from((node as Element).querySelectorAll('*')).some(child => !allowedInline.has(child.localName))
-            || Array.from(boundaries).some(boundary => offset < boundary && boundary < end))) return;
+        if (node.nodeType !== 3) {
+            if (node.nodeType !== 1 || !allowedInline.has((node as Element).localName)
+                || Array.from((node as Element).querySelectorAll('*')).some(child => !allowedInline.has(child.localName))) return;
+            while (boundaryIndex < segments.length && segments[boundaryIndex]!.end <= offset) boundaryIndex++;
+            if (boundaryIndex < segments.length && segments[boundaryIndex]!.end < end) return;
+        }
         offset = end;
     }
     const wrappers = segments.map(segment => {

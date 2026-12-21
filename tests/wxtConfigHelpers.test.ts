@@ -407,6 +407,7 @@ describe('wxt.config extracted helpers', () => {
             'vendor-jszip',
             'vendor-pako',
             'vendor-noble',
+            'vendor-element-plus',
             'vue-runtime',
             'domain-parser',
             'zh-cn-catalog',
@@ -419,6 +420,8 @@ describe('wxt.config extracted helpers', () => {
         expect(choose('\0vite/preload-helper.js')).toBe('vite-preload');
         expect(choose('/app/node_modules/dexie/dist/dexie.mjs')).toBe('vendor-dexie');
         expect(choose('/app/node_modules/@noble/ciphers/aes.js')).toBe('vendor-noble');
+        expect(choose('/app/node_modules/element-plus/es/components/select/index.mjs')).toBe('vendor-element-plus');
+        expect(choose('/app/node_modules/@element-plus/icons-vue/dist/index.js')).toBe('vendor-element-plus');
         expect(choose('/app/node_modules/jszip/lib/index.js')).toBe('vendor-jszip');
         expect(choose('/app/node_modules/pako/dist/pako.esm.mjs')).toBe('vendor-pako');
         expect(choose('/app/src/core/i18n/messages/zh-CN.ts')).toBe('zh-cn-catalog');
@@ -751,6 +754,7 @@ describe('wxt.config extracted helpers', () => {
             'content-scripts/chunks/writing.js': {
                 type: 'chunk',
                 fileName: 'content-scripts/chunks/writing.js',
+                code: 'export const writing = 1;',
                 imports: [],
                 dynamicImports: [],
                 viteMetadata: {importedCss: new Set(['assets/cs-writing.css'])},
@@ -770,11 +774,15 @@ describe('wxt.config extracted helpers', () => {
         plugin.generateBundle.handler.call({emitFile: (file) => emitted.push(file)}, {}, bundle);
 
         const emittedByName = Object.fromEntries(emitted.map((item) => [item.fileName, item.source]));
-        expect(emittedByName['content-scripts/content.css']).toBe('.shared{color:red}\n.writing{color:blue}\n.content{color:green}');
+        expect(emittedByName['content-scripts/content.css']).toBe('.shared{color:red}\n.content{color:green}');
+        expect(bundle['content-scripts/chunks/writing.js'].code).toContain('.set("writing.css",".writing{color:blue}")');
+        expect(bundle['content-scripts/chunks/writing.js'].code).not.toContain('assets/cs-');
         expect(emittedByName['content-scripts/neteaseMailFrame.css']).toBe('.shared{color:red}');
         expect(emittedByName['content-scripts/supportedFrame.css']).toBe('.edx{color:orange}');
         expect(emittedByName['content-scripts/videoSubtitleFrame.css']).toBeUndefined();
         expect(emittedByName['content-scripts/content.js']).toContain('/content-scripts/content.css');
+        expect(emittedByName['content-scripts/content.js']).toContain('application/xhtml+xml');
+        expect(emittedByName['content-scripts/content.js']).toContain('http://www.w3.org/1999/xhtml');
         expect(emittedByName['content-scripts/content.js']).toContain('WXT Shadow Root Reset');
         expect(emittedByName['content-scripts/content.js']).toContain('content-scripts/chunks/content.esm.js');
         expect(emittedByName['content-scripts/content.js']).toContain('__fluentReadBoot');
@@ -794,6 +802,45 @@ describe('wxt.config extracted helpers', () => {
         for (const item of Object.values(bundle)) {
             if (item.type === 'chunk') expect(item.viteMetadata.importedCss.size).toBe(0);
         }
+
+        // Verify docGuard executes before import() in content.js
+        const runLoader = (doc: unknown) => {
+            const urls: string[] = [];
+            const getURL = (path: string) => {
+                urls.push(path);
+                return `chrome-extension://id/${path}`;
+            };
+            const code = emittedByName['content-scripts/content.js']!.replace(
+                'import(u)',
+                'Promise.resolve({__fluentReadBoot(){}})',
+            );
+            const fn = new Function('browser', 'document', 'globalThis', code);
+            fn({runtime: {id: 'ext-id', getURL}}, doc, {});
+            return urls;
+        };
+        expect(runLoader({contentType: 'application/json', documentElement: null})).toEqual([]);
+        expect(runLoader({contentType: '', documentElement: {namespaceURI: 'http://www.w3.org/2000/svg'}})).toEqual([]);
+        expect(runLoader({contentType: 'text/html', documentElement: null})).toEqual(['content-scripts/chunks/content.esm.js']);
+
+        // When content has zero static CSS, loader omits fetch entirely and returns ""
+        const emptyCssEmitted: Array<{type: 'asset'; fileName: string; source: string}> = [];
+        const emptyCssBundle: Record<string, any> = {
+            'content-scripts/chunks/content.esm.js': {
+                type: 'chunk',
+                fileName: 'content-scripts/chunks/content.esm.js',
+                code: '',
+                imports: [],
+                dynamicImports: [],
+                viteMetadata: {importedCss: new Set()},
+            },
+            'content-scripts/chunks/neteaseMailFrame.esm.js': {type: 'chunk', fileName: 'content-scripts/chunks/neteaseMailFrame.esm.js', imports: [], dynamicImports: [], viteMetadata: {importedCss: new Set()}},
+            'content-scripts/chunks/supportedFrame.esm.js': {type: 'chunk', fileName: 'content-scripts/chunks/supportedFrame.esm.js', imports: [], dynamicImports: [], viteMetadata: {importedCss: new Set()}},
+            'content-scripts/chunks/videoSubtitleFrame.esm.js': {type: 'chunk', fileName: 'content-scripts/chunks/videoSubtitleFrame.esm.js', imports: [], dynamicImports: [], viteMetadata: {importedCss: new Set()}},
+        };
+        plugin.generateBundle.handler.call({emitFile: (file) => emptyCssEmitted.push(file)}, {}, emptyCssBundle);
+        const emptyContentJs = emptyCssEmitted.find(item => item.fileName === 'content-scripts/content.js')!.source;
+        expect(emptyContentJs).toContain('()=>Promise.resolve("")');
+        expect(emptyContentJs).not.toContain('loadContentUiCss');
 
         expect(() => plugin.generateBundle.handler.call({emitFile: () => undefined}, {}, {}))
             .toThrow(/ESM 入口缺失/u);

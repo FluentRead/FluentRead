@@ -5,6 +5,8 @@
  * 模块边界：本文件只读取既有 DOM 和样式，不创建节点、观察器、计时器或修改宿主页面；扩展运行时、翻译队列和弹窗内容渲染由上层负责。
  */
 
+import {createSynchronousDomReadCache, getActiveDomReadCache, getCachedComputedStyle, withSynchronousDomReadCache} from '@/src/core/translation/dom';
+
 const MODAL_SELECTOR = '[role="dialog"],[role="alertdialog"],dialog,.modal,.ant-modal,.el-dialog';
 const OWNED_SELECTOR = [
     '[data-fluent-read-ui]',
@@ -46,7 +48,7 @@ function isOwned(element: Element): boolean {
 }
 
 function computed(element: Element): CSSStyleDeclaration | null {
-    try { return element.ownerDocument.defaultView!.getComputedStyle(element); } catch { return null; }
+    return getCachedComputedStyle(element);
 }
 
 function isVisible(element: HTMLElement): boolean {
@@ -171,21 +173,26 @@ function isDescendant(ancestor: Node, node: Node): boolean {
 
 /** 查找可见且阻塞页面的最顶层全文翻译弹窗；扫描只穿透 open ShadowRoot。 */
 export function findActiveTranslationModal(roots: Iterable<Node>): HTMLElement | null {
-    const candidates = collectElements(roots);
-    let winner: HTMLElement | null = null;
-    candidates.forEach((candidate) => {
-        if (!winner) { winner = candidate; return; }
-        const candidateNative = isNativeModal(candidate);
-        const winnerNative = isNativeModal(winner);
-        if (candidateNative !== winnerNative) { if (candidateNative) winner = candidate; return; }
-        if (isDescendant(winner, candidate)) { winner = candidate; return; }
-        if (isDescendant(candidate, winner)) return;
-        const candidateHit = isHitAtCenter(candidate);
-        const winnerHit = isHitAtCenter(winner);
-        if (candidateHit !== winnerHit) { if (candidateHit) winner = candidate; return; }
-        if (zIndex(candidate) >= zIndex(winner)) winner = candidate;
-    });
-    return winner;
+    return withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => {
+            const candidates = collectElements(roots);
+            let winner: HTMLElement | null = null;
+            candidates.forEach((candidate) => {
+                if (!winner) { winner = candidate; return; }
+                const candidateNative = isNativeModal(candidate);
+                const winnerNative = isNativeModal(winner);
+                if (candidateNative !== winnerNative) { if (candidateNative) winner = candidate; return; }
+                if (isDescendant(winner, candidate)) { winner = candidate; return; }
+                if (isDescendant(candidate, winner)) return;
+                const candidateHit = isHitAtCenter(candidate);
+                const winnerHit = isHitAtCenter(winner);
+                if (candidateHit !== winnerHit) { if (candidateHit) winner = candidate; return; }
+                if (zIndex(candidate) >= zIndex(winner)) winner = candidate;
+            });
+            return winner;
+        },
+    );
 }
 
 /** 判断节点是否位于 modal 自身或其开放 Shadow DOM 后代。 */

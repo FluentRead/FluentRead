@@ -4,6 +4,7 @@
  * 主要内容：从当前宿主解析唯一等价 inline-run、复验文本与安全结构、迁移实时来源节点并延续原状态/熔断预算。
  * 模块边界：只处理 mutation.target 就是原候选宿主的 synthetic 换代；仅认证完整段落的自动外壳策略不能迁移为内联片段；普通 block owner 与祖先 clone 继续由 bilingualRemount 处理。
  */
+import {createSynchronousDomReadCache, getActiveDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import {
     collectLiveTranslationTextSlots,
     extractTranslationTextFromNodes,
@@ -61,17 +62,22 @@ function candidateStructureSignature(
     nodes.forEach((node) => segment.appendChild(node.cloneNode(true)));
     const core = getCurrentTranslationCore(state.scope);
     const options = core.textOptions(protectionOptions(segment, state.allowTopLevelApplicationShell === true));
-    const textNodes = collectLiveTranslationTextSlots(
-        segment,
-        core.shouldStayOriginal,
-        segment,
-        options,
-    ).map((slot) => slot.node);
-    return getTranslationSourceStructureSignature(
-        segment,
-        state.allowTopLevelApplicationShell === true,
-        textNodes,
-        state.scope,
+    return withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => {
+            const textNodes = collectLiveTranslationTextSlots(
+                segment,
+                core.shouldStayOriginal,
+                segment,
+                options,
+            ).map((slot) => slot.node);
+            return getTranslationSourceStructureSignature(
+                segment,
+                state.allowTopLevelApplicationShell === true,
+                textNodes,
+                state.scope,
+            );
+        },
     );
 }
 

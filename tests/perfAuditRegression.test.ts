@@ -292,9 +292,13 @@ describe('renderer batched read/write separation & build-helper cold-start optim
         expect(state.getTranslationState(p1)?.bilingualOuterHTML).toContain('data-fr-rendering-contained="true"');
         expect(wrapper2.getAttribute('data-fr-rendering-contained')).toBeNull();
 
-        // refreshBilingualContainmentSnapshot ignores mismatched or untracked nodes cleanly.
+        // refreshBilingualContainmentSnapshot ignores mismatched or untracked nodes cleanly and clones when template is absent.
         state.refreshBilingualContainmentSnapshot(p2, wrapper2);
         state.refreshBilingualContainmentSnapshot(p1, wrapper2);
+        const p1State = state.getTranslationState(p1)!;
+        p1State.bilingualContentTemplate = undefined;
+        state.refreshBilingualContainmentSnapshot(p1, wrapper1);
+        expect((p1State.bilingualContentTemplate as HTMLElement | undefined)?.getAttribute('data-fr-rendering-contained')).toBe('true');
         state.restoreTranslation(p1);
 
         // When every deferred wrapper is detached before batch exit, flush skips layout/containment safely.

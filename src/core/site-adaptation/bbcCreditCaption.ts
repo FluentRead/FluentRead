@@ -5,20 +5,48 @@
  * 为内置 BBC adapter 补充裁剪、原文保护、快照省略及 mutation 边界，自定义替换不继承此能力。
  * 模块边界：只读取传入 DOM 与 adapter，不写入或克隆宿主 DOM，不新增 JSON 能力或跨兄弟重扫机制。
  */
+import {getActiveDomReadCache, type SynchronousDomReadCache} from '../translation/dom';
 import type {AdapterContext, TranslationSiteAdapter} from '../translation/types';
 
 const ownedSelector = '[data-fr-translation-owned="true"]';
 const creditSelector = '[data-testid="image"] > span, [data-testid="hero-image"] > span';
 const semanticAttributes = ['role', 'tabindex', 'contenteditable', 'href', 'aria-label', 'aria-labelledby'];
+const captionReadCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, boolean>>();
+const dependencyReadCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, boolean>>();
+
+function readSyncCache(
+    store: WeakMap<SynchronousDomReadCache, WeakMap<Element, boolean>>,
+    element: Element,
+    compute: () => boolean,
+): boolean {
+    const active = getActiveDomReadCache();
+    if (!active) return compute();
+    let entries = store.get(active);
+    if (!entries) {
+        entries = new WeakMap();
+        store.set(active, entries);
+    }
+    const cached = entries.get(element);
+    if (cached !== undefined) return cached;
+    const value = compute();
+    entries.set(element, value);
+    return value;
+}
 
 function isOwned(element: Element): boolean {
     return element.closest(ownedSelector) !== null;
 }
 
-function nativeText(node: Node): string {
+function nativeText(node: Node, checkAncestors = true): string {
     if (node.nodeType === 3) return node.textContent!;
-    if (node.nodeType !== 1 || isOwned(node as Element)) return '';
-    return [...node.childNodes].map(nativeText).join('');
+    if (node.nodeType !== 1) return '';
+    const element = node as Element;
+    if (checkAncestors ? isOwned(element) : element.getAttribute('data-fr-translation-owned') === 'true') return '';
+    let result = '';
+    for (let child = element.firstChild; child; child = child.nextSibling) {
+        result += nativeText(child, false);
+    }
+    return result;
 }
 
 function normalize(text: string): string {
@@ -60,21 +88,25 @@ function relatedCredit(caption: Element): Element | null {
 }
 
 export function isBbcCreditOnlyCaption(element: Element): boolean {
-    const caption = element.closest('figcaption');
-    if (!caption || isOwned(element)) return false;
-    const credit = relatedCredit(caption);
-    if (!credit) return false;
-    const creditText = normalize(nativeText(credit));
-    return creditText.length > 0 && normalize(nativeText(caption)) === `(Credit: ${creditText})`;
+    return readSyncCache(captionReadCache, element, () => {
+        const caption = element.closest('figcaption');
+        if (!caption || isOwned(element)) return false;
+        const credit = relatedCredit(caption);
+        if (!credit) return false;
+        const creditText = normalize(nativeText(credit));
+        return creditText.length > 0 && normalize(nativeText(caption)) === `(Credit: ${creditText})`;
+    });
 }
 
 /** 署名变化不直接吞掉；调度器仍只保证处理当前脏根，不承诺旁边 caption 自动重扫。 */
 function isCreditDependency(element: Element): boolean {
-    const credit = element.closest(creditSelector);
-    if (!credit || isOwned(element)) return false;
-    const figure = credit.closest('figure');
-    if (!figure) return false;
-    return nativeElements(figure, 'figcaption').some(caption => relatedCredit(caption) === credit);
+    return readSyncCache(dependencyReadCache, element, () => {
+        const credit = element.closest(creditSelector);
+        if (!credit || isOwned(element)) return false;
+        const figure = credit.closest('figure');
+        if (!figure) return false;
+        return nativeElements(figure, 'figcaption').some(caption => relatedCredit(caption) === credit);
+    });
 }
 
 export function withBbcCreditCaptionProtection(adapter: TranslationSiteAdapter): TranslationSiteAdapter {

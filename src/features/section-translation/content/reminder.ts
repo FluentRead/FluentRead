@@ -6,6 +6,30 @@
  */
 import reminderStyles from './reminder.css?inline';
 
+let sharedReminderSheet: CSSStyleSheet | null = null;
+let sharedReminderSheetCtor: typeof CSSStyleSheet | null = null;
+
+function attachSharedReminderStyles(root: ShadowRoot): void {
+    if (typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype && 'adoptedStyleSheets' in root) {
+        try {
+            if (!sharedReminderSheet || sharedReminderSheetCtor !== CSSStyleSheet) {
+                const sheet = new CSSStyleSheet();
+                sheet.replaceSync(reminderStyles);
+                sharedReminderSheet = sheet;
+                sharedReminderSheetCtor = CSSStyleSheet;
+            }
+            root.adoptedStyleSheets = [...root.adoptedStyleSheets, sharedReminderSheet];
+            return;
+        } catch {
+            sharedReminderSheet = null;
+            sharedReminderSheetCtor = null;
+        }
+    }
+    const style = document.createElement('style');
+    style.textContent = reminderStyles;
+    root.append(style);
+}
+
 export function showSectionReminder(options: {
     count: number;
     text(key: string, params?: Readonly<Record<string, string | number>>): string;
@@ -21,8 +45,7 @@ export function showSectionReminder(options: {
         host.style.setProperty(key, value, 'important');
     }
     const root = host.attachShadow({mode: 'closed'});
-    const style = document.createElement('style');
-    style.textContent = reminderStyles;
+    attachSharedReminderStyles(root);
     const row = document.createElement('div');
     row.className = 'fr-section-reminder';
     row.setAttribute('role', 'region');
@@ -74,6 +97,6 @@ export function showSectionReminder(options: {
         } finally { row.removeAttribute('aria-busy'); }
     });
     row.append(label, action, close);
-    root.append(style, row);
+    root.append(row);
     document.documentElement.append(host);
 }

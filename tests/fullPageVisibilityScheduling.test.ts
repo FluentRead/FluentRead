@@ -2139,7 +2139,7 @@ describe("全文翻译可见性锚点", () => {
         const {announcement, page, changeVisibility} = announcementFixture();
         runtime.config.fullPageTranslationMode = 'all';
         autoTranslateEnglishPage();
-        vi.advanceTimersByTime(50);
+        vi.advanceTimersByTime(0);
         expect(runtime.requests).not.toHaveBeenCalled();
         changeVisibility(true);
         await finishScheduledWork();

@@ -258,8 +258,44 @@ describe('页面公共样式与译文外观生命周期', () => {
         Object.defineProperty(document, 'head', {configurable: true, get: () => null});
         mocks.config.translationAppearance = undefined;
         const {installPageStyles} = await import('@/src/app/content/pageStyles');
-        installPageStyles(context());
+        const removeEmpty = installPageStyles(context());
         expect(document.getElementById('fluent-read-page-styles')?.parentNode).toBe(document.documentElement);
         expect(appearanceStyle()).toBeNull();
+        removeEmpty();
+
+        mocks.config.translationAppearance = {textColor: '#2563eb'};
+        installPageStyles(context());
+        expect(appearanceStyle()?.parentNode).toBe(document.documentElement);
+    });
+
+    it('lazy 模式在首次翻译或开放根前不向 head 注入样式，触发后同步安装并在配置变化和移除时保持一致', async () => {
+        const {installPageStyles, ENSURE_PAGE_STYLES_EVENT} = await import('@/src/app/content/pageStyles');
+        const removeIdle = installPageStyles(context(), {lazy: true});
+        expect(document.getElementById('fluent-read-page-styles')).toBeNull();
+        expect(appearanceStyle()).toBeNull();
+        [...mocks.listeners][0]!({translationAppearance: {textColor: '#123456'}});
+        expect(document.getElementById('fluent-read-page-styles')).toBeNull();
+        removeIdle();
+        expect(mocks.listeners.size).toBe(0);
+
+        const removeEnsure = installPageStyles(context(), {lazy: true});
+        document.dispatchEvent(new document.defaultView!.Event(ENSURE_PAGE_STYLES_EVENT));
+        expect(document.getElementById('fluent-read-page-styles')).not.toBeNull();
+        expect(appearanceStyle()?.textContent).toContain('--fluent-read-translation-line: #ef4776 !important;');
+        document.dispatchEvent(new document.defaultView!.Event('fluentread-translation-started'));
+        expect(document.querySelectorAll('#fluent-read-page-styles')).toHaveLength(1);
+        removeEnsure();
+        expect(document.getElementById('fluent-read-page-styles')).toBeNull();
+        expect(appearanceStyle()).toBeNull();
+
+        const removeFromRoot = installPageStyles(context(), {lazy: true});
+        const root = openRoot();
+        expect(document.getElementById('fluent-read-page-styles')).toBeNull();
+        prepareTranslationStyleRoot(root);
+        expect(document.getElementById('fluent-read-page-styles')).not.toBeNull();
+        expect(root.querySelector('style[data-fr-translation-owned="true"]')).not.toBeNull();
+        removeFromRoot();
+        expect(document.getElementById('fluent-read-page-styles')).toBeNull();
+        expect(root.querySelector('style[data-fr-translation-owned="true"]')).toBeNull();
     });
 });

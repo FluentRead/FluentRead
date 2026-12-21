@@ -239,4 +239,17 @@ describe('Facebook 三个已实证翻译的原生 UI 控件', () => {
             expect(adapter.shouldIgnoreMutation!(button, context)).toBe(false);
         }
     });
+
+    it('memoizes control classification within synchronous DOM read cache batches', async () => {
+        const {createSynchronousDomReadCache, withSynchronousDomReadCache} = await import('@/src/core/translation/dom');
+        const {share} = nativeFixture();
+        const closestSpy = vi.spyOn(share, 'closest');
+        withSynchronousDomReadCache(createSynchronousDomReadCache(), () => {
+            expect(isFacebookPublicPostControl(share)).toBe(true);
+            const calls = closestSpy.mock.calls.length;
+            expect(isFacebookPublicPostControl(share)).toBe(true);
+            expect(closestSpy.mock.calls.length).toBe(calls);
+        });
+        closestSpy.mockRestore();
+    });
 });

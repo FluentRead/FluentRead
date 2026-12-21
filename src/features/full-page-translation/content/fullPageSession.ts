@@ -89,6 +89,8 @@ export interface FullPageSession extends FullPageRequestSessionState, ModalPrior
     pruneRequested: boolean;
     statefulAttributeTimers: Map<HTMLElement, {timer: number; boundaryTimer?: number}>;
     statefulAttributeRescanTargets: WeakSet<HTMLElement>;
+    /** 启动时已对 documentElement 执行过 manpage 预处理，首次 flush 无需重复全树扫描。 */
+    initialRootManpagePrepared: boolean;
 }
 interface FullPageSessionPorts {
     root: HTMLElement;
@@ -163,6 +165,7 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
         pruneRequested: false,
         statefulAttributeTimers: new Map(),
         statefulAttributeRescanTargets: new WeakSet(),
+        initialRootManpagePrepared: false,
     };
 
     function dispose(): void {

@@ -949,7 +949,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(mocks.ensureLanguageBundle).not.toHaveBeenCalled();
         ready2();
         await vi.waitFor(() => expect(mocks.ensureLanguageBundle).toHaveBeenCalledOnce());
-        expect(mocks.installPageStyles).not.toHaveBeenCalled();
+        expect(mocks.installPageStyles).toHaveBeenCalledWith(ctx2, {lazy: true});
         bundleReady(true);
         await starting;
         expect(mocks.installPageStyles).toHaveBeenCalledOnce();
@@ -957,7 +957,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
         mocks.config.disableFloatingBall = true;
     });
 
-    it.each(['pagehide', 'invalidate'] as const)('语言包已开始等待时 %s，迟到资源仍不能挂载页面', async reason => {
+    it.each(['pagehide', 'invalidate'] as const)('语言包已开始等待时 %s，迟到资源仍不能重新挂载页面', async reason => {
         mocks.config.disableFloatingBall = false;
         let bundleReady!: (loaded: boolean) => void;
         mocks.languageBundleWait = new Promise(resolve => { bundleReady = resolve; });
@@ -965,11 +965,13 @@ describe('content composition root 冷启动与暂停恢复', () => {
         const starting = startContentApp(context as never);
         ready();
         await vi.waitFor(() => expect(mocks.ensureLanguageBundle).toHaveBeenCalledOnce());
+        expect(mocks.installPageStyles).toHaveBeenCalledWith(context, {lazy: true});
         if (reason === 'pagehide') transition(page, 'pagehide');
         else { context.isInvalid = true; invalidated(); }
         bundleReady(true);
         await starting;
-        expect(mocks.installPageStyles).not.toHaveBeenCalled();
+        expect(mocks.removeStyles).toHaveBeenCalledOnce();
+        expect(mocks.installPageStyles).toHaveBeenCalledOnce();
         mocks.config.disableFloatingBall = true;
     });
 

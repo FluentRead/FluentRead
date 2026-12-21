@@ -11,10 +11,14 @@ import {
     isFacebookOwned as isOwned, facebookNativeElements as nativeElements,
     facebookNativeChildren as children, facebookNativeTextValue as text,
     facebookOnlyNativeChild as onlyChild, facebookControlSemanticAttributes as blockedAttributes,
+    readFacebookSyncCache,
 } from './facebookPublicPostDialogLabel';
+import type {SynchronousDomReadCache} from '../translation/dom';
 import type {TranslationSiteAdapter} from '../translation/types';
 
 const bodySelector = '[data-ad-preview="message"], span[dir="auto"][lang]';
+const replyCardReadCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, boolean>>();
+const replySummaryReadCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, boolean>>();
 
 function wrapper(element: Element, tag = 'div'): boolean {
     return element.localName === tag && !blockedAttributes.some(attribute => element.hasAttribute(attribute))
@@ -37,8 +41,7 @@ function avatarSlot(element: Element): boolean {
         && nativeElements(svg, 'mask').length === 1 && nativeElements(svg, 'image').length === 1;
 }
 
-/** 调用方先核对主帖上下文；原生回复控件是评论 article 外的同卡片第二子树。 */
-export function hasFacebookPublicPostReplyCard(button: Element): boolean {
+function computeFacebookPublicPostReplyCard(button: Element): boolean {
     const leaf = button.parentElement!;
     const branch = leaf.parentElement!;
     const replies = branch.parentElement;
@@ -55,7 +58,12 @@ export function hasFacebookPublicPostReplyCard(button: Element): boolean {
     return true;
 }
 
-export function isFacebookPublicPostReplySummary(element: Element): boolean {
+/** 调用方先核对主帖上下文；原生回复控件是评论 article 外的同卡片第二子树。 */
+export function hasFacebookPublicPostReplyCard(button: Element): boolean {
+    return readFacebookSyncCache(replyCardReadCache, button, () => computeFacebookPublicPostReplyCard(button));
+}
+
+function computeFacebookPublicPostReplySummary(element: Element): boolean {
     const button = element.closest('div[role="button"][tabindex="0"]');
     if (!button || isOwned(element) || button.closest(bodySelector) || nativeElements(button, bodySelector).length > 0
         || ['contenteditable', 'href', 'aria-label', 'aria-labelledby'].some(attribute => button.hasAttribute(attribute))) return false;
@@ -87,6 +95,10 @@ export function isFacebookPublicPostReplySummary(element: Element): boolean {
         ['b', 'span'].includes(node.localName) && !blockedAttributes.some(attribute => node.hasAttribute(attribute)))) return false;
     const name = text(links[0]!);
     return name.length > 0 && text(author) === `${name}回复了`;
+}
+
+export function isFacebookPublicPostReplySummary(element: Element): boolean {
+    return readFacebookSyncCache(replySummaryReadCache, element, () => computeFacebookPublicPostReplySummary(element));
 }
 
 export function withFacebookPublicPostReplySummaryProtection(adapter: TranslationSiteAdapter): TranslationSiteAdapter {

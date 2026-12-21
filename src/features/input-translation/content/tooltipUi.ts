@@ -50,6 +50,30 @@ export interface InputTranslationTooltipController {
     ) => Promise<HTMLElement | null>;
 }
 
+let sharedTooltipSheet: CSSStyleSheet | null = null;
+let sharedTooltipSheetCtor: typeof CSSStyleSheet | null = null;
+
+function attachSharedTooltipSheet(shadow: ShadowRoot): void {
+    if ('adoptedStyleSheets' in shadow) {
+        try {
+            if (!sharedTooltipSheet || sharedTooltipSheetCtor !== CSSStyleSheet) {
+                const sheet = new CSSStyleSheet();
+                sheet.replaceSync(tooltipCss);
+                sharedTooltipSheet = sheet;
+                sharedTooltipSheetCtor = CSSStyleSheet;
+            }
+            shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, sharedTooltipSheet];
+            return;
+        } catch {
+            sharedTooltipSheet = null;
+            sharedTooltipSheetCtor = null;
+        }
+    }
+    const style = shadow.ownerDocument.createElement('style');
+    style.textContent = tooltipCss;
+    shadow.append(style);
+}
+
 class InputTranslationTooltipManager implements InputTranslationTooltipController {
     private readonly deps: InputTranslationContentDependencies;
     private readonly later: (callback: () => void, delay: number) => void;
@@ -177,7 +201,7 @@ class InputTranslationTooltipManager implements InputTranslationTooltipControlle
         }, {tooltip, element, messageKey, type, requestId, signal, action, previewText, detail});
     }
 
-    private createShadowTooltipUi(): Promise<ShadowRootContentScriptUi<HTMLElement>> {
+    private createShadowTooltipUi(useConstructableStyles: boolean): Promise<ShadowRootContentScriptUi<HTMLElement>> {
         const rootDocument = this.deps.document;
         return this.deps.createUi<HTMLElement>(this.deps.context, {
             name: 'fluent-read-input-tooltip-ui',
@@ -186,7 +210,7 @@ class InputTranslationTooltipManager implements InputTranslationTooltipControlle
             zIndex: 2_147_483_647,
             mode: 'closed',
             inheritStyles: false,
-            css: tooltipCss,
+            css: useConstructableStyles ? '' : tooltipCss,
             onMount: (container) => {
                 const tooltip = rootDocument.createElement('div');
                 tooltip.id = 'fluent-input-translation-tooltip';
@@ -273,7 +297,8 @@ class InputTranslationTooltipManager implements InputTranslationTooltipControlle
             );
         }
 
-        const ui = await this.createShadowTooltipUi();
+        const useConstructableStyles = typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype;
+        const ui = await this.createShadowTooltipUi(useConstructableStyles);
         if (
             signal.aborted
             || requestId !== this.getActiveRequestId()
@@ -286,6 +311,7 @@ class InputTranslationTooltipManager implements InputTranslationTooltipControlle
         }
 
         this.inputTooltipUi = ui;
+        if (useConstructableStyles && ui.shadow) attachSharedTooltipSheet(ui.shadow);
         ui.shadowHost.id = 'fluent-input-translation-tooltip-host';
         ui.shadowHost.setAttribute('data-fluent-read-ui', 'input-tooltip');
         ui.mount();

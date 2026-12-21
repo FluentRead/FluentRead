@@ -12,6 +12,7 @@ import {
     isTrustedBilingualArtifactWithHostClass,
     type TranslationState,
 } from './state';
+import {createSynchronousDomReadCache, getActiveDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import {collectLiveTranslationTextSlots, createTranslationTextProtectionCache, getCurrentTranslationCore,
     type TranslationScope, type TranslationTextProtectionCache} from '@/src/core/translation/public';
 
@@ -44,7 +45,10 @@ export function nodePathWithin(
                 indexes.set(parent, positions);
             }
             index = positions.get(current)!;
-        } else index = Array.from(parent.childNodes).indexOf(current as ChildNode);
+        } else {
+            index = 0;
+            for (let cursor = current.previousSibling; cursor; cursor = cursor.previousSibling) index += 1;
+        }
         path.push(index);
         current = parent;
     }
@@ -77,33 +81,38 @@ function cachedSourceStructureSignature(
         signatures = new Map<string, string>();
         cache.set(owner, signatures);
     }
-    const cacheKey = JSON.stringify([allowTopLevelApplicationShell, state?.syntheticSegment, state?.scope ?? 'content', state?.applicationShellPolicyId]);
+    const cacheKey = `${allowTopLevelApplicationShell ? 1 : 0}:${state?.syntheticSegment ? 1 : 0}:${state?.scope ?? 'content'}:${state?.applicationShellPolicyId ?? ''}`;
     const cached = signatures.get(cacheKey);
     if (cached !== undefined) return cached;
-    const sourceTextNodes = state?.syntheticSegment ? collectLiveTranslationTextSlots(
-        owner,
-        getCurrentTranslationCore(state.scope).shouldStayOriginal,
-        owner,
-        state.allowTopLevelApplicationShell === true
-            ? {allowTopLevelApplicationShell: true, protectedElement: owner}
-            : {protectedElement: owner},
-    ).map((slot) => slot.node) : undefined;
-    // 显式外壳例外以本次 owner 为保护边界，不能继承另一 owner 的放行结果。
-    let protectionCache: TranslationTextProtectionCache | undefined;
-    if (!allowTopLevelApplicationShell) {
-        const scope = state?.scope ?? 'content';
-        protectionCache = protectionCaches.get(scope);
-        if (!protectionCache) {
-            protectionCache = createTranslationTextProtectionCache();
-            protectionCaches.set(scope, protectionCache);
-        }
-    }
-    const signature = getTranslationSourceStructureSignature(
-        owner,
-        allowTopLevelApplicationShell,
-        sourceTextNodes,
-        state?.scope,
-        protectionCache,
+    const signature = withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => {
+            const sourceTextNodes = state?.syntheticSegment ? collectLiveTranslationTextSlots(
+                owner,
+                getCurrentTranslationCore(state.scope).shouldStayOriginal,
+                owner,
+                state.allowTopLevelApplicationShell === true
+                    ? {allowTopLevelApplicationShell: true, protectedElement: owner}
+                    : {protectedElement: owner},
+            ).map((slot) => slot.node) : undefined;
+            // 显式外壳例外以本次 owner 为保护边界，不能继承另一 owner 的放行结果。
+            let protectionCache: TranslationTextProtectionCache | undefined;
+            if (!allowTopLevelApplicationShell) {
+                const scope = state?.scope ?? 'content';
+                protectionCache = protectionCaches.get(scope);
+                if (!protectionCache) {
+                    protectionCache = createTranslationTextProtectionCache();
+                    protectionCaches.set(scope, protectionCache);
+                }
+            }
+            return getTranslationSourceStructureSignature(
+                owner,
+                allowTopLevelApplicationShell,
+                sourceTextNodes,
+                state?.scope,
+                protectionCache,
+            );
+        },
     );
     signatures.set(cacheKey, signature);
     return signature;

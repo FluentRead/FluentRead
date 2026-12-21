@@ -16,7 +16,7 @@ import {
     normalizeTranslationText,
 } from '@/src/core/translation/public';
 import type {InlineCodePacket, TranslationScope, TranslationTextProtectionOptions, TranslationTextSlot} from '@/src/core/translation/public';
-import {getCachedComputedStyle, readControlValueSource} from '@/src/core/translation/dom';
+import {createSynchronousDomReadCache, getActiveDomReadCache, getCachedComputedStyle, readControlValueSource, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {extractTranslationText} from '@/src/core/translation/text';
 import {hasDistinctTargetTranslation as hasDistinctTranslation} from '@/src/core/translation/targetResult';
@@ -212,37 +212,45 @@ export async function createTranslationRequest(
         return translateLiveText(node, snapshot, signal, queueSession, fullPageSession,
             protectionOptions, forceFailedRequest, scope, ignoredExtensionElement, precollectedParts);
     }
-    const parts = precollectedParts ?? collectLiveTranslationTextSlots(node, core.shouldStayOriginal,
-        ignoredExtensionElement, protectionOptions);
-    const origins = parts.map((part) => part.source);
-    if (origins.length === 0) {
+    const prepared = withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => {
+            const parts = precollectedParts ?? collectLiveTranslationTextSlots(node, core.shouldStayOriginal,
+                ignoredExtensionElement, protectionOptions);
+            const origins = parts.map((part) => part.source);
+            if (origins.length === 0) return null;
+            const preserveNewlines = preservesSourceNewlines(node);
+            const requestOrigins = origins.map((origin) => normalizeParagraphTranslationSource(origin, preserveNewlines));
+            let source: string | null = null;
+            let inlineCodePacket: InlineCodePacket | null = null;
+            if (origins.length > 1 || (mode === 'bilingual' && import.meta.env.BROWSER !== 'userscript' && isPersonalCorrectionEnabled())) {
+                const skeleton = createTranslationSourceSnapshot(node, core.shouldStayOriginal, ignoredExtensionElement,
+                    protectionOptions, core.shouldOmitFromTranslation);
+                const skeletonMatches = skeleton.slots.length === origins.length
+                    && skeleton.slots.every((slot, index) => slot.source === origins[index]);
+                if (skeletonMatches) {
+                    // 仅译文不展示原文副本：保留可点击链接与原生 <br> 换行不拍平，其余纯行内强调整段送翻以保持完整语境。
+                    source = origins.length === 1 && !skeleton.clone.firstElementChild ? requestOrigins[0]!
+                        : buildWholeBlockTranslationSource(skeleton, {
+                            preserveNewlines,
+                            ...(mode === 'single' ? {preserveInteractiveAndBreaks: true} : {}),
+                        });
+                    if (!source) {
+                        inlineCodePacket = createInlineCodePacket(node, skeleton, core.shouldStayOriginal, {
+                            targetLanguage: snapshot.targetLanguage, protectionOptions, getIgnoredArtifact,
+                        });
+                    }
+                }
+            }
+            return {parts, origins, requestOrigins, source, inlineCodePacket};
+        },
+    );
+    if (!prepared) {
         return mode === 'single'
             ? {kind: 'live-text', complete: false, changed: false, sources: [], translations: [], nodes: [], slots: []}
             : {kind: 'snapshot', sources: [], translations: []};
     }
-    const preserveNewlines = preservesSourceNewlines(node);
-    const requestOrigins = origins.map((origin) => normalizeParagraphTranslationSource(origin, preserveNewlines));
-    let source: string | null = null;
-    let inlineCodePacket: InlineCodePacket | null = null;
-    if (origins.length > 1 || (mode === 'bilingual' && import.meta.env.BROWSER !== 'userscript' && isPersonalCorrectionEnabled())) {
-        const skeleton = createTranslationSourceSnapshot(node, core.shouldStayOriginal, ignoredExtensionElement,
-            protectionOptions, core.shouldOmitFromTranslation);
-        const skeletonMatches = skeleton.slots.length === origins.length
-            && skeleton.slots.every((slot, index) => slot.source === origins[index]);
-        if (skeletonMatches) {
-            // 仅译文不展示原文副本：保留可点击链接与原生 <br> 换行不拍平，其余纯行内强调整段送翻以保持完整语境。
-            source = origins.length === 1 && !skeleton.clone.firstElementChild ? requestOrigins[0]!
-                : buildWholeBlockTranslationSource(skeleton, {
-                    preserveNewlines,
-                    ...(mode === 'single' ? {preserveInteractiveAndBreaks: true} : {}),
-                });
-            if (!source) {
-                inlineCodePacket = createInlineCodePacket(node, skeleton, core.shouldStayOriginal, {
-                    targetLanguage: snapshot.targetLanguage, protectionOptions, getIgnoredArtifact,
-                });
-            }
-        }
-    }
+    const {parts, origins, requestOrigins, source, inlineCodePacket} = prepared;
     const personalCorrection = mode === 'bilingual' && import.meta.env.BROWSER !== 'userscript' && source
         ? await lookupPersonalCorrection(node, source, snapshot.sourceLanguage, snapshot.targetLanguage, signal) : undefined;
     if (personalCorrection?.translation) {

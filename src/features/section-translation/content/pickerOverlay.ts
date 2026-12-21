@@ -172,6 +172,30 @@ export interface PickerOverlayElements {
     readonly rememberStatus: HTMLElement;
 }
 
+let sharedPickerSheet: CSSStyleSheet | null = null;
+let sharedPickerSheetCtor: typeof CSSStyleSheet | null = null;
+
+function attachSharedPickerStyles(shadow: ShadowRoot): void {
+    if (typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype && 'adoptedStyleSheets' in shadow) {
+        try {
+            if (!sharedPickerSheet || sharedPickerSheetCtor !== CSSStyleSheet) {
+                const sheet = new CSSStyleSheet();
+                sheet.replaceSync(pickerStyles);
+                sharedPickerSheet = sheet;
+                sharedPickerSheetCtor = CSSStyleSheet;
+            }
+            shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, sharedPickerSheet];
+            return;
+        } catch {
+            sharedPickerSheet = null;
+            sharedPickerSheetCtor = null;
+        }
+    }
+    const style = document.createElement('style');
+    style.textContent = pickerStyles;
+    shadow.append(style);
+}
+
 export function createPickerOverlay(
     text: (key: string, params?: Readonly<Record<string, string | number>>) => string,
 ): PickerOverlayElements {
@@ -180,8 +204,7 @@ export function createPickerOverlay(
     host.setAttribute('translate', 'no');
     applyHostStyles(host);
     const shadow = host.attachShadow({mode: 'closed'});
-    const style = document.createElement('style');
-    style.textContent = pickerStyles;
+    attachSharedPickerStyles(shadow);
     const box = createOverlayElement('div', 'fr-section-box');
     const label = createOverlayElement('div', 'fr-section-label');
     label.setAttribute('aria-hidden', 'true');
@@ -257,7 +280,7 @@ export function createPickerOverlay(
     rememberStatus.setAttribute('aria-live', 'polite');
     remember.append(rememberLabel, rememberFields, rememberAddress, rememberStatus);
     bar.append(heading, remember, actions);
-    shadow.append(style, box, label, bar);
+    shadow.append(box, label, bar);
     document.documentElement.appendChild(host);
 
     return {

@@ -216,7 +216,8 @@ function parseScriptModule(file, source) {
     const isVue = file.endsWith('.vue');
     const vueSections = isVue ? extractVueSections(source) : null;
     const code = isVue ? vueSections.script : source;
-    const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const scriptKind = /\.[tj]sx$/iu.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, scriptKind);
 
     const runtimeImports = []; // {specifier, symbols: Set<string>|'*', via}
     const reexports = []; // {specifier, exportedName, localName}

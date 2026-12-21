@@ -219,4 +219,19 @@ describe('incremental disk cache for project dependency graph', () => {
         expect(recovered.cacheStats.hits).toBe(0);
         expect(JSON.parse(readFileSync(cacheFile, 'utf8')).version).toBe(DEP_GRAPH_CACHE_VERSION);
     });
+
+    it('preserves dynamic imports through pure barrels in .ts files containing generic arrow functions', () => {
+        const result = analyzeDependencyGraph({
+            'src/worker.ts': 'export function startWorker(): void {}',
+            'src/worker-barrel.ts': "export {startWorker as startWorkerApp} from './worker';",
+            'tests/worker.test.ts': [
+                'const wrap = <T>(operation: () => Promise<T>) => operation();',
+                'void wrap(async () => {',
+                "  const mod = await import('@/src/worker-barrel');",
+                '  mod.startWorkerApp();',
+                '});',
+            ].join('\n'),
+        });
+        expect([...(result.reverse.get('src/worker.ts') ?? [])]).toContain('tests/worker.test.ts');
+    });
 });

@@ -1276,4 +1276,95 @@ describe('document history storage', () => {
         const abortedRes = await createDocumentHistory(abortingFactory, 15).loadChecked('ro-doc');
         expect(abortedRes).toEqual({status: 'unavailable'});
     });
+
+    it('aborts write transactions when enqueue throws and handles legacy records deleted before upgrade', async () => {
+        // 1. Synchronous throw inside write() enqueue calls abort() (line 545)
+        const abortSpy = vi.fn();
+        const throwingWriteFactory = {
+            open: () => {
+                const opened = {result: {
+                    close: () => undefined,
+                    transaction: (_stores: string[], mode: IDBTransactionMode) => {
+                        if (mode === 'readwrite') {
+                            const tx: any = {
+                                error: new Error('enqueue failed'),
+                                abort: () => { abortSpy(); queueMicrotask(() => tx.onabort?.()); },
+                                objectStore: () => { throw new Error('store unavailable'); },
+                            };
+                            return tx;
+                        }
+                        throw new Error('unexpected readonly');
+                    },
+                }} as unknown as IDBOpenDBRequest;
+                queueMicrotask(() => opened.onsuccess?.(new Event('success')));
+                return opened;
+            },
+        } as unknown as IDBFactory;
+        expect(await createDocumentHistory(throwingWriteFactory).save(record('boom', 1))).toBe(false);
+        expect(abortSpy).toHaveBeenCalledOnce();
+
+        // 2. Legacy record visible in readonly snapshot but deleted before readwrite upgrade returns null (line 700#1)
+        const factory = new IDBFactory();
+        const history = createDocumentHistory(factory);
+        expect(await history.save(record('legacy-race', 1))).toBe(true);
+        const raw = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = factory.open('FluentReadDocumentHistory', 3);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        const origRecord = await new Promise<any>((resolve, reject) => {
+            const req = raw.transaction('documents', 'readonly').objectStore('documents').get('legacy-race');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        await new Promise<void>((resolve, reject) => {
+            const legacy = {...origRecord};
+            delete legacy.storageVersion;
+            const tx = raw.transaction('documents', 'readwrite');
+            tx.objectStore('documents').put(legacy);
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        });
+        raw.close();
+
+        const raceFactory = {
+            open: (name: string, version?: number) => {
+                const req = factory.open(name, version);
+                req.addEventListener('success', () => {
+                    const db = req.result;
+                    const origTx = db.transaction.bind(db);
+                    let removed = false;
+                    db.transaction = ((stores: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) => {
+                        if (mode === 'readwrite' && !removed) {
+                            removed = true;
+                            const tx = origTx(stores, mode, options);
+                            const origStore = tx.objectStore.bind(tx);
+                            tx.objectStore = ((storeName: string) => {
+                                const store = origStore(storeName);
+                                if (storeName === 'documents') {
+                                    const origGet = store.get.bind(store);
+                                    store.get = ((key: IDBValidKey) => {
+                                        if (key === 'legacy-race') {
+                                            store.delete(key);
+                                        }
+                                        return origGet(key);
+                                    }) as typeof store.get;
+                                }
+                                return store;
+                            }) as typeof tx.objectStore;
+                            return tx;
+                        }
+                        return origTx(stores, mode, options);
+                    }) as typeof db.transaction;
+                });
+                return req;
+            },
+        } as unknown as IDBFactory;
+        const raced = await createDocumentHistory(raceFactory).loadChecked('legacy-race');
+        expect(raced.status).toBe('ok');
+        if (raced.status === 'ok') {
+            expect(raced.record).toBeNull();
+            expect(raced.version.startsWith('g:')).toBe(true);
+        }
+    });
 });

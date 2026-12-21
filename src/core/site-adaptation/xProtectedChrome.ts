@@ -5,6 +5,7 @@
  * 模块边界：纯 core 站点适配保护模块，不修改宿主 DOM、不读取全局配置或网络；用户禁用或同名覆盖 x-protected-chrome 时自动撤销该内置能力。
  */
 
+import {getActiveDomReadCache, type SynchronousDomReadCache} from '../translation/dom';
 import type {AdapterContext, TranslationSiteAdapter} from '../translation/types';
 
 export type XProtectedChromeKind = 'author' | 'mention' | 'metadata' | 'sidebar';
@@ -29,6 +30,7 @@ const STATUS_TIMESTAMP_PATTERN = /^(?:(?:\d{1,2}:\d{2}(?:\s*[AP]M)?(?:\s*[·•]
 const MAX_TEXT_NODES = 64;
 const MAX_PAIR_ANCESTORS = 4;
 const MAX_SCAN_NODES = 96;
+const chromeKindReadCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, XProtectedChromeKind | null>>();
 
 /** 沿有界子树跳过当前节点并步进到下一个待扫描节点。 */
 function nextNodeAfter(node: Node, root: Element): Node | null {
@@ -160,8 +162,7 @@ function classifyXSidebarElement(element: Element): 'sidebar' | null {
     return 'sidebar';
 }
 
-/** 分类 X 页面上的作者名、@handle、状态元数据链接与右侧栏非简介挂件；普通正文或无配对链接返回 null。 */
-export function classifyXProtectedChromeElement(element: Element): XProtectedChromeKind | null {
+function computeXProtectedChromeElement(element: Element): XProtectedChromeKind | null {
     if (element.closest(OWNED_SELECTOR)) return null;
     const anchor = element.closest('a[href]');
     if (anchor) {
@@ -192,6 +193,22 @@ export function classifyXProtectedChromeElement(element: Element): XProtectedChr
 
     if (!hasProseAncestor(element) && isUnlinkedProfileName(element)) return 'author';
     return classifyXSidebarElement(element);
+}
+
+/** 分类 X 页面上的作者名、@handle、状态元数据链接与右侧栏非简介挂件；普通正文或无配对链接返回 null。 */
+export function classifyXProtectedChromeElement(element: Element): XProtectedChromeKind | null {
+    const active = getActiveDomReadCache();
+    if (!active) return computeXProtectedChromeElement(element);
+    let entries = chromeKindReadCache.get(active);
+    if (!entries) {
+        entries = new WeakMap();
+        chromeKindReadCache.set(active, entries);
+    }
+    const cached = entries.get(element);
+    if (cached !== undefined) return cached;
+    const result = computeXProtectedChromeElement(element);
+    entries.set(element, result);
+    return result;
 }
 
 /** 为 X 通用保护规则附加语义级作者/句柄/元数据/侧栏保护；正文内 @mention 仅保留原文而不拆碎句子。 */

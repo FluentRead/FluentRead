@@ -11,11 +11,14 @@ import {
     isFacebookOwned as isOwned, facebookNativeElements as nativeElements,
     facebookNativeChildren as children, facebookNativeTextValue as text,
     facebookOnlyNativeChild as onlyChild, facebookControlSemanticAttributes as blockedAttributes,
+    readFacebookSyncCache,
 } from './facebookPublicPostDialogLabel';
 import {hasFacebookPublicPostReplyCard} from './facebookPublicPostReplySummary';
+import type {SynchronousDomReadCache} from '../translation/dom';
 import type {TranslationSiteAdapter} from '../translation/types';
 
 const bodySelector = '[data-ad-preview="message"], span[dir="auto"][lang]';
+const controlReadCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, boolean>>();
 
 function directText(element: Element): string {
     return [...element.childNodes].filter(node => node.nodeType === 3).map(node => node.textContent!).join('').trim();
@@ -47,7 +50,7 @@ function isCommentSort(button: Element, span: Element, article: Element): boolea
         nativeElements(comment, 'span[dir="auto"][lang]').length === 1);
 }
 
-export function isFacebookPublicPostControl(element: Element): boolean {
+function computeFacebookPublicPostControl(element: Element): boolean {
     const button = element.closest('div[role="button"][tabindex="0"]');
     if (!button || isOwned(element) || button.closest(bodySelector) || nativeElements(button, bodySelector).length > 0
         || ['contenteditable', 'href', 'aria-label', 'aria-labelledby'].some(attribute => button.hasAttribute(attribute))
@@ -70,6 +73,10 @@ export function isFacebookPublicPostControl(element: Element): boolean {
     const inner = onlyChild(span, 'span');
     return Boolean(inner && (share ? span.getAttribute('dir') === 'auto'
         : inner.getAttribute('dir') === 'auto' && hasFacebookPublicPostReplyCard(button)));
+}
+
+export function isFacebookPublicPostControl(element: Element): boolean {
+    return readFacebookSyncCache(controlReadCache, element, () => computeFacebookPublicPostControl(element));
 }
 
 export function withFacebookPublicPostControlsProtection(adapter: TranslationSiteAdapter): TranslationSiteAdapter {

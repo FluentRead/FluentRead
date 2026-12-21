@@ -167,7 +167,7 @@ describe('content 页面总开关与 SPA 路由生命周期', () => {
         expect(batch.every((pending) => pending === batch[0])).toBe(true);
         await Promise.all(batch);
         expect(activate).toHaveBeenCalledOnce();
-        expect(setBridges).toHaveBeenCalledTimes(2);
+        expect(setBridges).toHaveBeenCalledOnce();
         expect(shouldAutomaticallyTranslate).toHaveBeenCalledTimes(2);
         expect(autoTranslate).toHaveBeenCalledOnce();
 
@@ -201,7 +201,7 @@ describe('content 页面总开关与 SPA 路由生命周期', () => {
         activation.resolve();
         await Promise.all([initial, ...burst]);
         expect(activate).toHaveBeenCalledTimes(2);
-        expect(setBridges).toHaveBeenCalledTimes(4);
+        expect(setBridges).toHaveBeenCalledOnce();
         expect(autoTranslate).toHaveBeenCalledOnce();
     });
     it('完成微任务窗口中的关闭再开启不会丢失，同步清理后按最新状态重新激活', async () => {

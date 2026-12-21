@@ -82,49 +82,85 @@ function attachSharedTokensSheet(shadow: ShadowRoot | undefined): void {
   (shadow as ParentNode).append(style);
 }
 
-/** 同步反缩放补偿宿主页根元素（html）的 CSS zoom，并在视口缩放或根节点样式变化时动态更新，卸载时完整清理。 */
+interface HostZoomEntry {
+  readonly host: HTMLElement;
+  readonly style: CSSStyleDeclaration;
+  appliedZoom: string;
+}
+
+interface DocumentZoomObserver {
+  readonly view: Window;
+  readonly viewport: VisualViewport | null | undefined;
+  readonly entries: Set<HostZoomEntry>;
+  readonly syncAll: () => void;
+  readonly observer: MutationObserver | undefined;
+}
+
+const zoomObserversByDocument = new WeakMap<Document, DocumentZoomObserver>();
+
+function applyHostZoom(entry: HostZoomEntry, view: Window): void {
+  const rootZoom = getRootCssZoom(entry.host, view);
+  const nextZoom = rootZoom === 1 ? '' : String(1 / rootZoom);
+  if (nextZoom === entry.appliedZoom) return;
+  entry.appliedZoom = nextZoom;
+  if (nextZoom) {
+    entry.style.setProperty('--fr-host-zoom', nextZoom, 'important');
+    entry.style.setProperty('zoom', nextZoom, 'important');
+  } else {
+    entry.style.removeProperty('--fr-host-zoom');
+    entry.style.removeProperty('zoom');
+  }
+}
+
+function getOrCreateDocumentZoomObserver(doc: Document, view: Window): DocumentZoomObserver {
+  const existing = zoomObserversByDocument.get(doc);
+  if (existing && existing.view === view) return existing;
+  const entries = new Set<HostZoomEntry>();
+  const syncAll = () => {
+    for (const item of entries) applyHostZoom(item, view);
+  };
+  const viewport = view.visualViewport;
+  view.addEventListener('resize', syncAll);
+  viewport?.addEventListener('resize', syncAll);
+  const root = view.document?.documentElement;
+  const ObserverCtor = (view as unknown as {MutationObserver?: typeof MutationObserver}).MutationObserver;
+  const observer = root && ObserverCtor ? new ObserverCtor(syncAll) : undefined;
+  observer?.observe(root!, {attributes: true, attributeFilter: ['style', 'class']});
+  const record: DocumentZoomObserver = {view, viewport, entries, syncAll, observer};
+  zoomObserversByDocument.set(doc, record);
+  return record;
+}
+
+/** 同步反缩放补偿宿主页根元素（html）的 CSS zoom；同文档多宿主共享单一观察器并在末个宿主卸载时清理。 */
 function observeShadowHostRootZoom(host: HTMLElement | undefined): () => void {
   const style = host?.style;
   if (typeof style?.setProperty !== 'function' || typeof style.removeProperty !== 'function') {
     return () => {};
   }
-  const view = host!.ownerDocument?.defaultView ?? globalThis.window;
-  if (!view) return () => {};
+  const doc = host!.ownerDocument ?? globalThis.document;
+  const view = doc?.defaultView ?? globalThis.window;
+  if (!doc || !view) return () => {};
 
-  let appliedZoom = '';
-  const sync = () => {
-    const rootZoom = getRootCssZoom(host, view);
-    const nextZoom = rootZoom === 1 ? '' : String(1 / rootZoom);
-    if (nextZoom === appliedZoom) return;
-    appliedZoom = nextZoom;
-    if (nextZoom) {
-      style.setProperty('--fr-host-zoom', nextZoom, 'important');
-      style.setProperty('zoom', nextZoom, 'important');
-    } else {
+  const entry: HostZoomEntry = {host: host!, style, appliedZoom: ''};
+  const record = getOrCreateDocumentZoomObserver(doc, view);
+  record.entries.add(entry);
+  applyHostZoom(entry, view);
+
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    record.entries.delete(entry);
+    if (entry.appliedZoom) {
+      entry.appliedZoom = '';
       style.removeProperty('--fr-host-zoom');
       style.removeProperty('zoom');
     }
-  };
-
-  sync();
-
-  const viewport = view.visualViewport;
-  view.addEventListener('resize', sync);
-  viewport?.addEventListener('resize', sync);
-
-  const root = view.document?.documentElement;
-  const ObserverCtor = (view as unknown as {MutationObserver?: typeof MutationObserver}).MutationObserver;
-  const observer = root && ObserverCtor ? new ObserverCtor(sync) : undefined;
-  observer?.observe(root!, {attributes: true, attributeFilter: ['style', 'class']});
-
-  return () => {
-    view.removeEventListener('resize', sync);
-    viewport?.removeEventListener('resize', sync);
-    observer?.disconnect();
-    if (appliedZoom) {
-      appliedZoom = '';
-      style.removeProperty('--fr-host-zoom');
-      style.removeProperty('zoom');
+    if (record.entries.size === 0) {
+      record.view.removeEventListener('resize', record.syncAll);
+      record.viewport?.removeEventListener('resize', record.syncAll);
+      record.observer?.disconnect();
+      if (zoomObserversByDocument.get(doc) === record) zoomObserversByDocument.delete(doc);
     }
   };
 }

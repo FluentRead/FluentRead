@@ -57,7 +57,9 @@ vi.mock('@/src/core/translation/public', async (importOriginal) => ({
 }));
 vi.mock('@/src/features/full-page-translation/content/layout', () => ({
     ensureTranslationTruncationLayout: () => true,
+    ensureTranslationTruncationLayoutsBatch: (owners: readonly HTMLElement[]) => owners.map(() => true),
     createTranslationTruncationLayoutBatch: () => () => true,
+    markListViewHeadingBilingual: () => undefined,
 }));
 vi.mock('@/src/features/full-page-translation/ui/modalProgressHint', () => ({syncModalTranslationHint: () => undefined}));
 vi.mock('@/src/features/full-page-translation/content/titleTranslation', () => ({

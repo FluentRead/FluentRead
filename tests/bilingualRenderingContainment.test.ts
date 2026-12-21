@@ -354,4 +354,61 @@ describe('长页双语译文屏外渲染', () => {
         expect(second.getAttribute('data-fr-rendering-contained')).toBe('true');
         expect(third.getAttribute('data-fr-rendering-contained')).toBe('true');
     });
+
+    it('单次复核后仍有连锁位移或尺寸变化时整批回滚以保持 O(B) 上界，且直接回滚后的 y-only 复核也处理异常项', () => {
+        const {document, content: first} = fixture();
+        const second = first.cloneNode(true) as HTMLElement;
+        const third = first.cloneNode(true) as HTMLElement;
+        const fourth = first.cloneNode(true) as HTMLElement;
+        document.body.querySelector('p')!.append(second, third, fourth);
+        for (const item of [second, third, fourth]) {
+            Object.defineProperties(item, {
+                clientWidth: {configurable: true, value: 640},
+                clientHeight: {configurable: true, value: 120},
+                scrollWidth: {configurable: true, value: 640},
+                scrollHeight: {configurable: true, value: 120},
+            });
+        }
+        // Pass 1: first/second/third all shift Y independently (first is topmost); after rolling back first, second remains y-only and third changes width -> both rolled back in one pass.
+        vi.spyOn(first, 'getBoundingClientRect')
+            .mockReturnValueOnce({x: 0, y: 8000, width: 640, height: 121} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 8010, width: 640, height: 121} as DOMRect);
+        vi.spyOn(second, 'getBoundingClientRect')
+            .mockReturnValueOnce({x: 0, y: 8200, width: 640, height: 120} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 8210, width: 640, height: 120} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 8210, width: 640, height: 120} as DOMRect);
+        vi.spyOn(third, 'getBoundingClientRect')
+            .mockReturnValueOnce({x: 0, y: 8400, width: 640, height: 120} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 8410, width: 640, height: 120} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 8410, width: 648, height: 120} as DOMRect);
+        vi.spyOn(fourth, 'getBoundingClientRect')
+            .mockReturnValueOnce({x: 0, y: 8600, width: 640, height: 120} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 8600, width: 640, height: 120} as DOMRect);
+        expect(enableBilingualRenderingContainmentBatch([second, first, third, fourth])).toEqual([false, false, false, true]);
+        expect(first.hasAttribute('data-fr-rendering-contained')).toBe(false);
+        expect(second.hasAttribute('data-fr-rendering-contained')).toBe(false);
+        expect(third.hasAttribute('data-fr-rendering-contained')).toBe(false);
+        expect(fourth.getAttribute('data-fr-rendering-contained')).toBe('true');
+
+        // directRollback followed by yOnly retry turning into directRollback
+        const d1 = first.cloneNode(true) as HTMLElement;
+        const d2 = first.cloneNode(true) as HTMLElement;
+        document.body.querySelector('p')!.append(d1, d2);
+        for (const item of [d1, d2]) {
+            Object.defineProperties(item, {
+                clientWidth: {configurable: true, value: 640},
+                clientHeight: {configurable: true, value: 120},
+                scrollWidth: {configurable: true, value: 640},
+                scrollHeight: {configurable: true, value: 120},
+            });
+        }
+        vi.spyOn(d1, 'getBoundingClientRect')
+            .mockReturnValueOnce({x: 0, y: 9000, width: 640, height: 120} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 9000, width: 648, height: 120} as DOMRect);
+        vi.spyOn(d2, 'getBoundingClientRect')
+            .mockReturnValueOnce({x: 0, y: 9200, width: 640, height: 120} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 9210, width: 640, height: 120} as DOMRect)
+            .mockReturnValueOnce({x: 0, y: 9210, width: 648, height: 120} as DOMRect);
+        expect(enableBilingualRenderingContainmentBatch([d1, d2])).toEqual([false, false]);
+    });
 });

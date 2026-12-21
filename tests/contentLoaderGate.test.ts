@@ -942,4 +942,85 @@ describe('content loader gatekeeper: boot, parking, wake-up, message forwarding 
         expect(dispatched).toEqual(['fluentread-shadow-bridge-dispose']);
         expect(loadRuntime).not.toHaveBeenCalled();
     });
+
+    it('hands off full configStorageRead snapshot on boot and invalidates it on dispose, error, or mid-boot change', async () => {
+        const handoffKey = '__FLUENTREAD_GATE_CONFIG_SNAPSHOT__';
+        const holder = globalThis as Record<string, unknown>;
+        const fullSnapshot = {on: true, disabledExtensionDomains: []};
+
+        // 1) Immediate boot via configStorageRead hands off snapshot and clears it after startContentApp finishes
+        let observedDuringBoot: unknown;
+        const fbBoot = createFakeBrowser({
+            localGet: async () => { throw new Error('TRUSTED_CONTEXTS denied'); },
+            sendMessage: async (msg) => {
+                if ((msg as {type?: string}).type === 'configStorageRead') return {success: true, value: fullSnapshot};
+                return undefined;
+            },
+        });
+        await startContentLoaderGate(createFakeContext().ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: createFakeWindow('https://example.com/'),
+            browser: fbBoot.browser,
+            loadRuntime: async () => ({
+                startContentApp: async () => {
+                    observedDuringBoot = holder[handoffKey];
+                },
+            }),
+        });
+        expect(observedDuringBoot).toEqual({key: 'local:config', value: fullSnapshot});
+        expect(holder[handoffKey]).toBeUndefined();
+
+        // 2) Disposed while loading runtime clears the handoff
+        const pendingLoad = deferred<ContentRuntimeModule>();
+        const ctxDispose = createFakeContext();
+        const fbDispose = createFakeBrowser({
+            localGet: async () => { throw new Error('TRUSTED_CONTEXTS denied'); },
+            sendMessage: async (msg) => (msg as {type?: string}).type === 'configStorageRead' ? {success: true, value: fullSnapshot} : undefined,
+        });
+        const bootingDispose = startContentLoaderGate(ctxDispose.ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: createFakeWindow('https://example.com/'),
+            browser: fbDispose.browser,
+            loadRuntime: () => pendingLoad.promise,
+        });
+        await vi.waitFor(() => expect(holder[handoffKey]).toEqual({key: 'local:config', value: fullSnapshot}));
+        ctxDispose.invalidate();
+        expect(holder[handoffKey]).toBeUndefined();
+        pendingLoad.resolve({startContentApp: vi.fn()});
+        await bootingDispose;
+        expect(holder[handoffKey]).toBeUndefined();
+
+        // 3) Parked -> recheckFromStore wakes with handoff, and mid-boot configStorageChanged clears handoff
+        let readCount = 0;
+        const wakeLoad = deferred<ContentRuntimeModule>();
+        const fbWake = createFakeBrowser({
+            localGet: async () => { throw new Error('TRUSTED_CONTEXTS denied'); },
+            sendMessage: async (msg) => {
+                if ((msg as {type?: string}).type === 'configStorageRead') {
+                    readCount += 1;
+                    return {success: true, value: readCount === 1 ? {on: false, disabledExtensionDomains: []} : fullSnapshot};
+                }
+                return undefined;
+            },
+        });
+        await startContentLoaderGate(createFakeContext().ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: createFakeWindow('https://example.com/'),
+            browser: fbWake.browser,
+            loadRuntime: () => wakeLoad.promise,
+        });
+        fbWake.emitRuntimeMessage({type: 'configStorageChanged', key: 'local:config'});
+        await vi.waitFor(() => expect(holder[handoffKey]).toEqual({key: 'local:config', value: fullSnapshot}));
+        fbWake.emitRuntimeMessage({type: 'configStorageChanged', key: 'local:config'});
+        expect(holder[handoffKey]).toBeUndefined();
+        wakeLoad.resolve({startContentApp: vi.fn()});
+        await Promise.resolve();
+    });
+
+    it('evicts normalizedDomainCache cleanly past 512 entries while matching plain hostnames', () => {
+        const manyDomains = Array.from({length: 520}, (_, index) => `host-${index}.example`);
+        expect(isSiteDisabledInGate('https://host-519.example/page', manyDomains)).toBe(true);
+        expect(isSiteDisabledInGate('https://host-0.example/page', ['host-0.example'])).toBe(true);
+        expect(isSiteDisabledInGate('https://other.example/page', ['host-0.example'])).toBe(false);
+    });
 });

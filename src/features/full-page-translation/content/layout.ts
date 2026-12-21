@@ -6,6 +6,8 @@
  */
 export {
     ensureTranslationTruncationLayout,
+    ensureTranslationTruncationLayoutsBatch,
     createTranslationTruncationLayoutBatch,
     refreshBilingualContainmentSnapshot,
+    markListViewHeadingBilingual,
 } from "@/src/features/full-page-translation/content/state";

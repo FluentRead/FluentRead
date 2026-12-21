@@ -849,4 +849,39 @@ describe('写作入口真实组件生命周期', () => {
         expect(ports.releaseGeneric).toHaveBeenCalledWith('https://example.com/blog');
         expect(isWritingPanelBusy()).toBe(false);
     });
+
+    it('reuses a single cached CSSStyleSheet across writing entry roots and falls back to style when adoptedStyleSheets throws', async () => {
+        class MockCSSStyleSheet {
+            css = '';
+            replaceSync(text: string) { this.css = text; }
+        }
+        vi.stubGlobal('CSSStyleSheet', MockCSSStyleSheet);
+        const origAttach = dom.window.Element.prototype.attachShadow;
+        let failAdopt = false;
+        const assigned: unknown[][] = [];
+        vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element, init) {
+            const root = origAttach.call(this, init) as ShadowRoot & {adoptedStyleSheets: unknown[]};
+            const current: unknown[] = [];
+            Object.defineProperty(root, 'adoptedStyleSheets', {
+                configurable: true,
+                get: () => current,
+                set: (value: unknown[]) => {
+                    if (failAdopt) throw new Error('read-only');
+                    assigned.push(value);
+                },
+            });
+            return root;
+        });
+        const state = mount();
+        await settle();
+        expect(assigned.length).toBeGreaterThanOrEqual(1);
+        expect(entries()[0]!.shadowRoot!.querySelector('style')).toBeNull();
+        const firstSheet = assigned[0]![0];
+        dom.document.body.innerHTML = `${dom.document.body.innerHTML}<form><textarea id="second"></textarea><button type="submit">Comment</button></form>`;
+        failAdopt = true;
+        state.scan();
+        await settle();
+        expect(firstSheet).toBeDefined();
+        expect(Array.from(entries()).some(el => Boolean(el.shadowRoot?.querySelector('style')))).toBe(true);
+    });
 });

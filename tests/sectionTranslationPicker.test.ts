@@ -2610,4 +2610,44 @@ describe('editingTarget 输入态与播放器控件边界判定', () => {
         expect(css).toMatch(/:host\s*\{[^}]*color-scheme:\s*dark\s*!important/s);
         expect(css).toMatch(/:host\s*\{[^}]*font-family:[^;]*!important/s);
     });
+
+    it('选择器在支持构造样式表时复用单一 CSSStyleSheet 并在 adoptedStyleSheets 只读时回退 style 节点', async () => {
+        class MockCSSStyleSheet {
+            css = '';
+            replaceSync(text: string) { this.css = text; }
+        }
+        vi.stubGlobal('CSSStyleSheet', MockCSSStyleSheet);
+        const {parseHTML} = await import('linkedom');
+        const dom = parseHTML('<html><body></body></html>');
+        const sheets: unknown[][] = [];
+        const roots: Array<ShadowRoot> = [];
+        let throwOnAssign = false;
+        const origAttach = dom.window.Element.prototype.attachShadow;
+        vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element, init) {
+            const root = origAttach.call(this, init) as ShadowRoot & {adoptedStyleSheets: unknown[]};
+            const adopted: unknown[] = [];
+            Object.defineProperty(root, 'adoptedStyleSheets', {
+                configurable: true,
+                get: () => adopted,
+                set: (value: unknown[]) => {
+                    if (throwOnAssign) throw new Error('read-only');
+                    sheets.push(value);
+                },
+            });
+            roots.push(root);
+            return root;
+        });
+        vi.stubGlobal('document', dom.document);
+        vi.resetModules();
+        const {createPickerOverlay} = await import('@/src/features/section-translation/content/pickerOverlay');
+        const o1 = createPickerOverlay((key) => key);
+        const o2 = createPickerOverlay((key) => key);
+        expect(sheets[0]![0]).toBeDefined();
+        expect(sheets[1]![0]).toBe(sheets[0]![0]);
+        expect(roots[0]!.querySelector('style')).toBeNull();
+        throwOnAssign = true;
+        const o3 = createPickerOverlay((key) => key);
+        expect(roots[2]!.querySelector('style')).not.toBeNull();
+        o1.host.remove(); o2.host.remove(); o3.host.remove();
+    });
 });

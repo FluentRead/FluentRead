@@ -504,4 +504,80 @@ describe('Vue Shadow UI 平台适配器', () => {
     optionsNoRoot.onRemove(mountedNoRoot);
     expect(removeEventListener).toHaveBeenCalledWith('resize', expect.any(Function));
   });
+
+  it('同文档多个 Shadow UI 共享单一 MutationObserver 与 resize 监听，仅在末个宿主卸载时清理且支持幂等移除', async () => {
+    const {window, document} = parseHTML('<html><head></head><body></body></html>');
+    const observeSpy = vi.fn();
+    const disconnectSpy = vi.fn();
+    const createdObservers: Array<() => void> = [];
+    class MockMutationObserver {
+      constructor(callback: () => void) { createdObservers.push(callback); }
+      observe = observeSpy;
+      disconnect = disconnectSpy;
+    }
+    let zoom = '1';
+    const origAdd = window.addEventListener.bind(window);
+    const origRemove = window.removeEventListener.bind(window);
+    const addResizeCalls: string[] = [];
+    const removeResizeCalls: string[] = [];
+    const view = Object.assign(Object.create(window), {
+      document,
+      visualViewport: undefined,
+      getComputedStyle: vi.fn(() => ({zoom})),
+      addEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+        if (type === 'resize') addResizeCalls.push(type);
+        origAdd(type, listener, options);
+      },
+      removeEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+        if (type === 'resize') removeResizeCalls.push(type);
+        origRemove(type, listener, options);
+      },
+    });
+    Object.defineProperty(view, 'MutationObserver', {configurable: true, value: MockMutationObserver});
+    Object.defineProperty(document, 'defaultView', {configurable: true, value: view});
+    vi.stubGlobal('window', view);
+    vi.stubGlobal('document', document);
+    const actual = await vi.importActual<typeof import('wxt/utils/content-script-ui/shadow-root')>('wxt/utils/content-script-ui/shadow-root');
+    mocks.createShadowRootUi.mockImplementation(actual.createShadowRootUi);
+    const appFactory = () => ({use: vi.fn(), mount: vi.fn(() => ({})), unmount: vi.fn()});
+    mocks.createApp.mockImplementation(appFactory);
+
+    const ui1 = await createVueShadowUi({isInvalid: false, onInvalidated: vi.fn()} as never, {
+      name: 'shared-zoom-1', hostId: 'shared-zoom-1', component: {},
+    });
+    const ui2 = await createVueShadowUi({isInvalid: false, onInvalidated: vi.fn()} as never, {
+      name: 'shared-zoom-2', hostId: 'shared-zoom-2', component: {},
+    });
+
+    expect(createdObservers).toHaveLength(1);
+    expect(observeSpy).toHaveBeenCalledOnce();
+    expect(addResizeCalls).toHaveLength(1);
+
+    zoom = '1.25';
+    createdObservers[0]!();
+    expect(ui1.shadowHost.style.getPropertyValue('zoom')).toBe('0.8');
+    expect(ui2.shadowHost.style.getPropertyValue('zoom')).toBe('0.8');
+
+    // Removing first host keeps shared observer active for second host; duplicate remove is idempotent
+    ui1.remove();
+    ui1.remove();
+    expect(ui1.shadowHost.style.getPropertyValue('zoom') || '').toBe('');
+    expect(disconnectSpy).not.toHaveBeenCalled();
+    expect(removeResizeCalls).toHaveLength(0);
+
+    zoom = '0.8';
+    createdObservers[0]!();
+    expect(ui2.shadowHost.style.getPropertyValue('zoom')).toBe('1.25');
+
+    // Removing last host disconnects observer and removes resize listener
+    ui2.remove();
+    expect(disconnectSpy).toHaveBeenCalledOnce();
+    expect(removeResizeCalls).toHaveLength(1);
+
+    // Remounting after full teardown creates a fresh shared observer
+    await createVueShadowUi({isInvalid: false, onInvalidated: vi.fn()} as never, {
+      name: 'shared-zoom-3', hostId: 'shared-zoom-3', component: {},
+    });
+    expect(createdObservers).toHaveLength(2);
+  });
 });

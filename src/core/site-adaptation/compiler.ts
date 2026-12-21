@@ -545,6 +545,31 @@ function* discoverMastodonApplicationShellTargets(root: Node, {url}: AdapterCont
 
 const frozenBuiltinRuleCache = new WeakMap<SiteRulePack, Map<string, TranslationSiteAdapter>>();
 const frozenBuiltinTrieCache = new WeakMap<SiteRulePack, PrebuiltHostnameSuffixTrie>();
+const frozenBuiltinRuleByIdCache = new WeakMap<SiteRulePack, Map<string, SiteRule>>();
+
+const DECORATED_BUILTIN_EXTRA_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
+    'bbc-news': ['data-testid', 'data-fr-translation-owned', 'role', 'tabindex', 'contenteditable', 'href', 'aria-label', 'aria-labelledby'],
+    x: ['class', 'data-fr-translation-owned', 'role', 'tabindex', 'contenteditable', 'href', 'aria-label', 'aria-labelledby', 'dir', 'data-slot', 'src', 'poster'],
+    'x-protected-chrome': ['class', 'data-fr-translation-owned', 'dir', 'data-testid', 'href', 'alt', 'data-post-avatar', 'role', 'data-base-ui-tooltip-trigger'],
+    'facebook-public-post': [
+        'id', 'dir', 'role', 'aria-modal', 'aria-labelledby', 'aria-posinset',
+        'data-ad-preview', 'data-ad-comet-preview', 'data-fr-translation-owned',
+        'tabindex', 'contenteditable', 'href', 'aria-label', 'lang', 'aria-hidden',
+        'aria-haspopup', 'aria-expanded', 'data-ad-rendering-role',
+    ],
+};
+
+function getBuiltinRuleById(builtinPack: SiteRulePack, cacheable: boolean): Map<string, SiteRule> {
+    if (cacheable) {
+        let cached = frozenBuiltinRuleByIdCache.get(builtinPack);
+        if (!cached) {
+            cached = new Map(builtinPack.rules.map((rule) => [rule.id, rule]));
+            frozenBuiltinRuleByIdCache.set(builtinPack, cached);
+        }
+        return cached;
+    }
+    return new Map(builtinPack.rules.map((rule) => [rule.id, rule]));
+}
 
 function getBuiltinSiteRuleTrie(builtinPack: SiteRulePack): PrebuiltHostnameSuffixTrie {
     let cached = frozenBuiltinTrieCache.get(builtinPack);
@@ -578,8 +603,23 @@ function decorateBuiltinAdapter(adapter: TranslationSiteAdapter): TranslationSit
         decorated = withFacebookPublicPostControlsProtection(
             withFacebookPublicPostReplySummaryProtection(withFacebookPublicPostDialogLabelProtection(adapter)));
     }
-    // 命令式保护器可读取 JSON 选择器之外的属性；没有显式依赖契约时保留全属性复验。
-    if (decorated !== adapter) Object.defineProperty(decorated, 'attributeDependencies', {value: null, configurable: true});
+    if (decorated !== adapter) {
+        const extra = DECORATED_BUILTIN_EXTRA_ATTRIBUTES[adapter.id]!;
+        let resolvedDeps: string[] | null | undefined;
+        Object.defineProperty(decorated, 'attributeDependencies', {
+            enumerable: true,
+            configurable: true,
+            get(): string[] | null {
+                if (resolvedDeps === undefined) {
+                    const base = adapter.attributeDependencies;
+                    resolvedDeps = base === null || base === undefined
+                        ? null
+                        : [...new Set([...base, ...extra])];
+                }
+                return resolvedDeps;
+            },
+        });
+    }
     return decorated;
 }
 
@@ -667,8 +707,9 @@ export function composeSiteAdaptersForUrl(
         ordered.set(id, {order: entry.index, adapter: compileBuiltinRule(builtinPack, entry.rule, cacheable)});
     }
     const customIndex = getSiteRuleHostIndex(settings.custom);
+    const builtinRuleById = getBuiltinRuleById(builtinPack, cacheable);
     const findBuiltinBase = (id: string): SiteRuleOverrideBase | undefined => {
-        const rule = builtinPack.rules.find((candidate) => candidate.id === id);
+        const rule = builtinRuleById.get(id);
         return rule && {pack: builtinPack, rule, isBuiltin: true};
     };
     for (const entry of matchIndexedRulesForUrl(customIndex, url)) {

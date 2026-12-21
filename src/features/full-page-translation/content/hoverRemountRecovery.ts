@@ -4,6 +4,7 @@
  * 主要内容：仅在请求期间短暂观察节点换代；预存有界祖先路径，绑定唯一帖子链接或同路由的唯一 README、正文结构和精确文本槽，分批替换还须保持同一父节点与兄弟边界。
  * 模块边界：不复用旧译文、不发起请求、不改变宿主 DOM；不推断跨文档、跨路由或身份不唯一的节点。
  */
+import {createSynchronousDomReadCache, getActiveDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
 import {collectLiveTranslationTextSlots, getCurrentTranslationCore, type TranslationCandidate} from '@/src/core/translation/public';
 import {getTranslationSourceStructureSignature, isTranslationSourceStructureOverflow} from './state';
 import {nodeAtPath} from './bilingualRemountMatching';
@@ -136,10 +137,15 @@ function postIsUnique(document: Document, expected: string, budget = scanBudget(
 function sourceIdentity(candidate: TranslationCandidate): string | null {
     const element = candidate.element;
     const core = getCurrentTranslationCore(candidate.scope);
-    const signature = getTranslationSourceStructureSignature(element, false, undefined, candidate.scope);
-    if (isTranslationSourceStructureOverflow(signature)) return null;
-    const slots = collectLiveTranslationTextSlots(element, core.shouldStayOriginal, undefined, {protectedElement: element});
-    return JSON.stringify([signature, slots.map(({prefix, source, suffix}) => [prefix, source, suffix])]);
+    return withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => {
+            const signature = getTranslationSourceStructureSignature(element, false, undefined, candidate.scope);
+            if (isTranslationSourceStructureOverflow(signature)) return null;
+            const slots = collectLiveTranslationTextSlots(element, core.shouldStayOriginal, undefined, {protectedElement: element});
+            return JSON.stringify([signature, slots.map(({prefix, source, suffix}) => [prefix, source, suffix])]);
+        },
+    );
 }
 
 function sourceIsUnique(document: Document, candidate: TranslationCandidate, source: string, text: string,

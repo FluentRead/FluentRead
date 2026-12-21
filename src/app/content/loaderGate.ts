@@ -17,6 +17,10 @@ const SUPPORTED_CONTENT_TYPES: ReadonlySet<string> = new Set([
 const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 const IPV4_PATTERN = /^(?:\d{1,3}\.){3}\d{1,3}$/u;
 const HTTP_SCHEME_PATTERN = /^https?:/iu;
+const SIMPLE_HOSTNAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/u;
+const ALL_NUMERIC_LABELS_PATTERN = /^\d+(?:\.\d+)*$/u;
+const NORMALIZED_HOST_CACHE_LIMIT = 512;
+const normalizedDomainCache = new Map<string, string | null>();
 
 const PUBLIC_CONFIG_PROJECTION_KEY = 'publicConfigProjection';
 const CONFIG_SNAPSHOT_KEYS = [PUBLIC_CONFIG_PROJECTION_KEY, 'local:config', 'config'] as const;
@@ -24,6 +28,7 @@ const CONFIG_STORAGE_KEYS = [...CONFIG_SNAPSHOT_KEYS, 'on', 'disabledExtensionDo
 const CONFIG_STORAGE_READ_MESSAGE = 'configStorageRead';
 const CONFIG_STORAGE_CHANGED_MESSAGE = 'configStorageChanged';
 const CONFIG_PRIMARY_KEY = 'local:config';
+const GATE_CONFIG_HANDOFF_KEY = '__FLUENTREAD_GATE_CONFIG_SNAPSHOT__';
 
 const WAKE_UP_ACTION_TYPES: ReadonlySet<string> = new Set([
     'contextMenuTranslate',
@@ -52,6 +57,11 @@ const QUERY_MESSAGE_TYPES: ReadonlySet<string> = new Set([
 export interface GateConfigSnapshot {
     on?: unknown;
     disabledExtensionDomains?: unknown;
+}
+
+interface GateConfigReadResult {
+    snapshot: GateConfigSnapshot;
+    fullPrimarySnapshot: boolean;
 }
 
 export interface ContentRuntimeModule {
@@ -118,6 +128,12 @@ function normalizeHost(input: string, requireHttpScheme: boolean): string | null
     const trimmed = input.trim();
     if (!trimmed) return null;
     if (requireHttpScheme && !HTTP_SCHEME_PATTERN.test(trimmed)) return null;
+    if (!requireHttpScheme) {
+        const lower = trimmed.toLowerCase();
+        if (SIMPLE_HOSTNAME_PATTERN.test(lower) && !ALL_NUMERIC_LABELS_PATTERN.test(lower)) {
+            return lower;
+        }
+    }
     const candidate = HTTP_SCHEME_PATTERN.test(trimmed) ? trimmed : `https://${trimmed}`;
     try {
         const host = new URL(candidate).hostname.toLowerCase().replace(/\.+$/u, '');
@@ -125,6 +141,15 @@ function normalizeHost(input: string, requireHttpScheme: boolean): string | null
     } catch {
         return null;
     }
+}
+
+function normalizeDomainCached(input: string): string | null {
+    const cached = normalizedDomainCache.get(input);
+    if (cached !== undefined) return cached;
+    const normalized = normalizeHost(input, false);
+    if (normalizedDomainCache.size >= NORMALIZED_HOST_CACHE_LIMIT) normalizedDomainCache.clear();
+    normalizedDomainCache.set(input, normalized);
+    return normalized;
 }
 
 /** 跳过非 HTML/XHTML/PDF/纯文本文档（例如原始 XML、JSON、SVG、图片与媒体）。 */
@@ -147,7 +172,7 @@ export function isSiteDisabledInGate(href: string, domains: unknown): boolean {
     const hostIsIp = isIpHost(hostname);
     for (const item of domains) {
         if (typeof item !== 'string') continue;
-        const domain = normalizeHost(item, false);
+        const domain = normalizeDomainCached(item);
         if (!domain) continue;
         if (hostname === domain) return true;
         if (!hostIsIp && !isIpHost(domain) && domain.includes('.') && hostname.endsWith(`.${domain}`)) return true;
@@ -168,12 +193,13 @@ export function extractGateConfigSnapshot(record: unknown): GateConfigSnapshot |
     return null;
 }
 
-async function readGateConfigSnapshot(gateBrowser: GateBrowserLike | undefined): Promise<GateConfigSnapshot | null> {
+async function readGateConfigSnapshot(gateBrowser: GateBrowserLike | undefined): Promise<GateConfigReadResult | null> {
     const localGet = gateBrowser?.storage?.local?.get;
     if (typeof localGet === 'function') {
         try {
-            const snapshot = extractGateConfigSnapshot(await localGet.call(gateBrowser!.storage!.local, CONFIG_STORAGE_KEYS));
-            if (snapshot) return snapshot;
+            const record = await localGet.call(gateBrowser!.storage!.local, CONFIG_STORAGE_KEYS);
+            const snapshot = extractGateConfigSnapshot(record);
+            if (snapshot) return {snapshot, fullPrimarySnapshot: false};
         } catch {
             // Chrome/Edge MV3 下的 TRUSTED_CONTEXTS 会拒绝内容脚本读取 storage.local，回退至轻量后台只读查询。
         }
@@ -186,13 +212,24 @@ async function readGateConfigSnapshot(gateBrowser: GateBrowserLike | undefined):
                 key: CONFIG_PRIMARY_KEY,
             });
             if (isPlainRecord(response) && response.success === true && isPlainRecord(response.value)) {
-                return response.value;
+                return {snapshot: response.value, fullPrimarySnapshot: true};
             }
         } catch {
             // 后台暂不可用时按放行回退，交由完整 runtime 自行水合与重试。
         }
     }
     return null;
+}
+
+function storeGateConfigHandoff(snapshot: GateConfigSnapshot): void {
+    (globalThis as Record<string, unknown>)[GATE_CONFIG_HANDOFF_KEY] = {
+        key: CONFIG_PRIMARY_KEY,
+        value: snapshot,
+    };
+}
+
+function clearGateConfigHandoff(): void {
+    delete (globalThis as Record<string, unknown>)[GATE_CONFIG_HANDOFF_KEY];
 }
 
 function defaultLoadRuntime(): Promise<ContentRuntimeModule> {
@@ -283,6 +320,7 @@ export async function startContentLoaderGate(
     const disposeGate = (): void => {
         if (disposed) return;
         disposed = true;
+        clearGateConfigHandoff();
         removeStorageListener();
         removeRuntimeMessageListener();
         detachLifecycleListeners();
@@ -306,13 +344,16 @@ export async function startContentLoaderGate(
         flushPendingMessages(handler, fallbackStatus);
     };
 
-    const wakeAndBoot = (rethrow: boolean): Promise<void> => {
+    const wakeAndBoot = (rethrow: boolean, handoffSnapshot?: GateConfigSnapshot): Promise<void> => {
         removeStorageListener();
+        if (handoffSnapshot) storeGateConfigHandoff(handoffSnapshot);
+        else clearGateConfigHandoff();
         bootPromise = (async () => {
             let runtimeHandler: ContentRuntimeMessageHandler | null = null;
             try {
                 const runtimeModule = await loadRuntime();
                 if (disposed || ctx.isInvalid) {
+                    clearGateConfigHandoff();
                     finishBoot(null, 'unavailable');
                     return;
                 }
@@ -320,8 +361,10 @@ export async function startContentLoaderGate(
                     runtimeHandler = handler;
                     removeRuntimeMessageListener();
                 });
+                clearGateConfigHandoff();
                 finishBoot(runtimeHandler, 'unavailable');
             } catch (error) {
+                clearGateConfigHandoff();
                 finishBoot(null, 'failed');
                 if (rethrow) throw error;
             }
@@ -329,11 +372,12 @@ export async function startContentLoaderGate(
         return bootPromise;
     };
 
-    const initialSnapshot = await readGateConfigSnapshot(gateBrowser);
+    const initialRead = await readGateConfigSnapshot(gateBrowser);
     if (disposed || ctx.isInvalid) {
         disposeGate();
         return;
     }
+    const initialSnapshot = initialRead?.snapshot ?? null;
 
     const parkedState = {
         globalOff: initialSnapshot?.on === false,
@@ -341,7 +385,7 @@ export async function startContentLoaderGate(
     };
 
     if (!parkedState.globalOff && !parkedState.siteDisabled) {
-        await wakeAndBoot(true);
+        await wakeAndBoot(true, initialRead?.fullPrimarySnapshot ? initialRead.snapshot : undefined);
         return;
     }
 
@@ -361,30 +405,34 @@ export async function startContentLoaderGate(
         }
     };
 
-    const updateParkedState = (nextGlobalOff: boolean, nextSiteDisabled: boolean): void => {
+    const updateParkedState = (nextGlobalOff: boolean, nextSiteDisabled: boolean, handoffSnapshot?: GateConfigSnapshot): void => {
         parkedState.globalOff = nextGlobalOff;
         if (nextSiteDisabled !== parkedState.siteDisabled) {
             parkedState.siteDisabled = nextSiteDisabled;
             reportSiteDisabled(nextSiteDisabled);
         }
         if (!parkedState.globalOff && !parkedState.siteDisabled) {
-            void wakeAndBoot(false);
+            void wakeAndBoot(false, handoffSnapshot);
         }
     };
 
-    const applySnapshotAndMaybeWake = (snapshot: GateConfigSnapshot): void => {
-        updateParkedState(snapshot.on === false, isSiteDisabledInGate(getHref(), snapshot.disabledExtensionDomains));
+    const applySnapshotAndMaybeWake = (snapshot: GateConfigSnapshot, fullPrimarySnapshot = false): void => {
+        updateParkedState(
+            snapshot.on === false,
+            isSiteDisabledInGate(getHref(), snapshot.disabledExtensionDomains),
+            fullPrimarySnapshot ? snapshot : undefined,
+        );
     };
 
     const recheckFromStore = async (): Promise<void> => {
         if (bootPromise) return;
-        const nextSnapshot = await readGateConfigSnapshot(gateBrowser);
+        const nextRead = await readGateConfigSnapshot(gateBrowser);
         if (disposed || ctx.isInvalid || bootPromise) return;
-        if (!nextSnapshot) {
+        if (!nextRead) {
             void wakeAndBoot(false);
             return;
         }
-        applySnapshotAndMaybeWake(nextSnapshot);
+        applySnapshotAndMaybeWake(nextRead.snapshot, nextRead.fullPrimarySnapshot);
     };
 
     reportSiteDisabled(parkedState.siteDisabled);
@@ -428,6 +476,7 @@ export async function startContentLoaderGate(
             const type = message.type;
             if (typeof type !== 'string') return false;
             if (type === CONFIG_STORAGE_CHANGED_MESSAGE && message.key === CONFIG_PRIMARY_KEY) {
+                clearGateConfigHandoff();
                 void recheckFromStore();
                 return false;
             }

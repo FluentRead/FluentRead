@@ -31,14 +31,23 @@ function buildSharedEntries() {
     ];
 }
 
-function generateClassicLoaders(isProduction = false): Record<string, string> {
+function generateClassicLoaders(isProduction = false, withEntryCss = false): Record<string, string> {
     const entries = buildSharedEntries();
     const plugin = sharedContentScriptBuildPlugin(entries, isProduction);
     const emitted: Array<{type: 'asset'; fileName: string; source: string}> = [];
     const bundle: Record<string, any> = Object.fromEntries(entries.map(entry => [
         `content-scripts/chunks/${entry.name}.esm.js`,
-        {type: 'chunk', fileName: `content-scripts/chunks/${entry.name}.esm.js`, imports: [], dynamicImports: [], viteMetadata: {importedCss: new Set()}},
+        {
+            type: 'chunk',
+            fileName: `content-scripts/chunks/${entry.name}.esm.js`,
+            imports: [],
+            dynamicImports: [],
+            viteMetadata: {importedCss: new Set(withEntryCss && entry.name === 'content' ? ['assets/cs-content.css'] : [])},
+        },
     ]));
+    if (withEntryCss) {
+        bundle['assets/cs-content.css'] = {type: 'asset', fileName: 'assets/cs-content.css', source: '.fr-ok{color:green}'};
+    }
     plugin.generateBundle.handler.call({emitFile: (file) => emitted.push(file)}, {}, bundle);
     return Object.fromEntries(emitted.map(item => [item.fileName, item.source]));
 }
@@ -265,7 +274,19 @@ describe('P0-2 & P1-1: Reentrant ESM boot & hardened classic loader', () => {
         process.off('unhandledRejection', dyingRejected);
         expect(dyingRejected).not.toHaveBeenCalled();
 
-        // 5. loadCss：校验 r.id 失效、非 2xx 响应及成功响应
+        // 5. loadCss：校验 hasEntryCss=false 零请求快路径，以及 hasEntryCss=true 的 r.id 失效、非 2xx 响应及成功缓存
+        const zeroCssFetch = vi.fn();
+        const zeroCssRun = runLoader(contentLoader, {
+            browser: {runtime: {id: 'ext-id', getURL: (p: string) => `chrome-extension://ext-id/${p.replace(/^\//u, '')}`}},
+            fetch: zeroCssFetch,
+            importImpl: async () => ({__fluentReadBoot: vi.fn()}),
+        });
+        const zeroCssHelper = (zeroCssRun.globalObj.__FLUENTREAD_CONTENT_UI_CSS__ as Record<string, {loadCss: () => Promise<string>}>).content!;
+        expect(await zeroCssHelper.loadCss()).toBe('');
+        expect(zeroCssFetch).not.toHaveBeenCalled();
+        expect(zeroCssRun.warnings).toHaveLength(0);
+
+        const contentWithCssLoader = generateClassicLoaders(false, true)['content-scripts/content.js']!;
         let cssRuntimeAlive: boolean | 'throw' = true;
         const cssRuntime = {
             get id() {
@@ -275,7 +296,7 @@ describe('P0-2 & P1-1: Reentrant ESM boot & hardened classic loader', () => {
             getURL: (p: string) => `chrome-extension://ext-id/${p.replace(/^\//u, '')}`,
         };
         const fetchMock = vi.fn();
-        const uiRun = runLoader(contentLoader, {
+        const uiRun = runLoader(contentWithCssLoader, {
             browser: {runtime: cssRuntime},
             fetch: fetchMock,
             importImpl: async () => ({__fluentReadBoot: vi.fn()}),
@@ -295,7 +316,7 @@ describe('P0-2 & P1-1: Reentrant ESM boot & hardened classic loader', () => {
         const sendMessageMock = vi.fn()
             .mockRejectedValueOnce(new Error('background unavailable'))
             .mockResolvedValueOnce({success: true, css: '.fr-recovered{position:fixed}'});
-        const cspRun = runLoader(contentLoader, {
+        const cspRun = runLoader(contentWithCssLoader, {
             browser: {runtime: {...cssRuntime, sendMessage: sendMessageMock}},
             fetch: vi.fn().mockRejectedValue(new TypeError('Load failed')),
             importImpl: async () => ({__fluentReadBoot: vi.fn()}),

@@ -158,7 +158,6 @@ const THUNDERBIRD_GECKO_ID = '{a3fb7e32-c9a3-4211-90e0-197710bae017}';
 const THUNDERBIRD_REQUIRED_FILES = [
     'content-scripts/content.js',
     'content-scripts/chunks/content.esm.js',
-    'content-scripts/content.css',
 ];
 const ZOTERO_REQUIRED_FILES = [
     'bootstrap.js',
@@ -207,6 +206,18 @@ async function verifyExtensionArchive(bytes, expectedVersion, manifestVersion, l
         assert(iconPaths.length > 0, 'thunderbird message_display_action must declare icons');
         for (const iconPath of iconPaths) await archiveFile(archive, iconPath, label);
         for (const required of THUNDERBIRD_REQUIRED_FILES) await archiveFile(archive, required, label);
+        const contentLoader = (await archiveFile(archive, 'content-scripts/content.js', label)).toString('utf8');
+        if (contentLoader.includes('loadCss:()=>Promise.resolve("")')) {
+            const chunkNames = Object.keys(archive.files).filter(name => /^content-scripts\/chunks\/[^/]+\.js$/u.test(name));
+            let hasLazyCss = false;
+            for (const name of chunkNames) {
+                const source = (await archive.file(name).async('nodebuffer')).toString('utf8');
+                if (source.includes('globalThis.__FLUENTREAD_LAZY_CSS__??=new Map()')) { hasLazyCss = true; break; }
+            }
+            assert(hasLazyCss, `Release archive is missing lazy Shadow UI CSS registrations: ${label}`);
+        } else {
+            await archiveFile(archive, 'content-scripts/content.css', label);
+        }
     }
     return archive;
 }

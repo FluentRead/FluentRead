@@ -3116,4 +3116,131 @@ describe('runtime hot-path layout batching & observer burst deduplication', () =
             vi.stubGlobal('WeakRef', origWeakRef);
         }
     });
+
+    it('单遍 paired DFS 精确拒绝节点类型、标签、属性、子节点数与非元素篡改，并支持分波批量截断解除', async () => {
+        const {
+            isTrustedBilingualArtifactWithHostClass,
+            ensureTranslationTruncationLayoutsBatch,
+        } = await import('@/src/features/full-page-translation/content/state');
+        const {document} = parseHTML('<html><body><div id="shared" style="overflow:hidden;height:20px"><p id="p1">One</p><p id="p2">Two</p></div></body></html>');
+        const shared = document.querySelector<HTMLElement>('#shared')!;
+        const p1 = document.querySelector<HTMLElement>('#p1')!;
+        const p2 = document.querySelector<HTMLElement>('#p2')!;
+
+        // 1. Paired DFS mismatch coverage
+        const attempt = beginTranslation(p1, 'bilingual', 'content', false, 'One', [p1.firstChild as Text])!;
+        const wrapper = document.createElement('span');
+        wrapper.className = 'fluent-read-bilingual-content';
+        wrapper.setAttribute('data-fr-translation-owned', 'true');
+        wrapper.innerHTML = '<span><em>hi</em></span>';
+        p1.append(wrapper);
+        setBilingualContent(p1, wrapper);
+        const clone = () => wrapper.cloneNode(true) as HTMLElement;
+
+        // Tag mismatch inside matching root child count
+        const diffTag = clone();
+        diffTag.innerHTML = '<span><strong>hi</strong></span>';
+        expect(isTrustedBilingualArtifactWithHostClass(diffTag, attempt.state)).toBe(false);
+
+        // Child count mismatch inside inner element
+        const diffInnerCount = clone();
+        diffInnerCount.innerHTML = '<span><em>hi</em><em>!</em></span>';
+        expect(isTrustedBilingualArtifactWithHostClass(diffInnerCount, attempt.state)).toBe(false);
+
+        // Node type mismatch (text vs element)
+        const diffNodeType = clone();
+        diffNodeType.innerHTML = 'hi';
+        expect(isTrustedBilingualArtifactWithHostClass(diffNodeType, attempt.state)).toBe(false);
+
+        // Root childNodes length mismatch
+        const diffRootCount = clone();
+        diffRootCount.innerHTML = '<span><em>hi</em></span><span>extra</span>';
+        expect(isTrustedBilingualArtifactWithHostClass(diffRootCount, attempt.state)).toBe(false);
+
+        // ProcessingInstruction/comment non-element node parity
+        const piTemplate = wrapper.cloneNode(false) as HTMLElement;
+        const piArtifact = wrapper.cloneNode(false) as HTMLElement;
+        const okText = document.createTextNode('ok');
+        const fakePi = {nodeType: 7} as unknown as Node;
+        const origTemplate = attempt.state.bilingualContentTemplate!;
+        const origHtml = attempt.state.bilingualHTML;
+        Object.defineProperty(piTemplate, 'childNodes', {configurable: true, value: [okText, fakePi]});
+        Object.defineProperty(piArtifact, 'childNodes', {configurable: true, value: [okText, fakePi]});
+        Object.defineProperty(piTemplate, 'innerHTML', {configurable: true, value: 'pi-marker'});
+        attempt.state.bilingualContentTemplate = piTemplate;
+        attempt.state.bilingualHTML = 'pi-marker';
+        expect(isTrustedBilingualArtifactWithHostClass(piArtifact, attempt.state)).toBe(true);
+        attempt.state.bilingualContentTemplate = origTemplate;
+        attempt.state.bilingualHTML = origHtml;
+
+        // 2. ensureTranslationTruncationLayoutsBatch: empty, disconnected, multi-owner shared override & boundary release
+        expect(ensureTranslationTruncationLayoutsBatch([])).toEqual([]);
+        const p2Attempt = beginTranslation(p2, 'bilingual', 'content', false, 'Two', [p2.firstChild as Text])!;
+        const w2 = wrapper.cloneNode(true) as HTMLElement;
+        p2.append(w2);
+        setBilingualContent(p2, w2);
+        markTranslationComplete(p1, attempt.state, attempt.generation, false);
+        markTranslationComplete(p2, p2Attempt.state, p2Attempt.generation, false);
+        const origView = document.defaultView!;
+        const styleSpy = (el: Element) => {
+            if (el === shared) {
+                return {
+                    display: 'block',
+                    position: 'fixed',
+                    overflow: 'hidden',
+                    overflowX: 'hidden',
+                    overflowY: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    webkitLineClamp: '2',
+                    height: '20px',
+                    maxHeight: '20px',
+                    getPropertyValue: (prop: string) => prop === '-webkit-line-clamp' ? '2' : '',
+                };
+            }
+            return {
+                display: 'block',
+                position: 'static',
+                overflow: 'visible',
+                overflowX: 'visible',
+                overflowY: 'visible',
+                textOverflow: 'clip',
+                whiteSpace: 'normal',
+                webkitLineClamp: 'none',
+                height: 'auto',
+                maxHeight: 'none',
+                getPropertyValue: () => '',
+            };
+        };
+        const viewDesc = Object.getOwnPropertyDescriptor(document, 'defaultView');
+        try {
+            Object.defineProperty(document, 'defaultView', {
+                configurable: true,
+                value: {
+                    HTMLElement: origView.HTMLElement,
+                    MutationObserver: origView.MutationObserver,
+                    addEventListener: origView.addEventListener.bind(origView),
+                    removeEventListener: origView.removeEventListener.bind(origView),
+                    getComputedStyle: styleSpy,
+                },
+            });
+            const stale = document.createElement('div');
+            document.body.append(stale);
+            const shallow = document.createElement('p');
+            shallow.textContent = 'Shallow';
+            document.body.append(shallow);
+            const shallowAttempt = beginTranslation(shallow, 'bilingual', 'content', false, 'Shallow', [shallow.firstChild as Text])!;
+            const untracked = document.createElement('p');
+            acquireTranslationLayoutOverride(p1, stale, [{property: 'overflow', value: 'visible', priority: ''}]);
+            expect(ensureTranslationTruncationLayoutsBatch([untracked, p1, p2, shallow])).toEqual([false, true, true, true]);
+            expect(attempt.state.layoutOverrideElements?.has(stale)).toBe(false);
+            expect(shallowAttempt.state.phase).toBe('loading');
+            restoreTranslation(shallow);
+        } finally {
+            if (viewDesc) Object.defineProperty(document, 'defaultView', viewDesc);
+            else Reflect.deleteProperty(document, 'defaultView');
+            restoreTranslation(p1);
+            restoreTranslation(p2);
+        }
+    });
 });

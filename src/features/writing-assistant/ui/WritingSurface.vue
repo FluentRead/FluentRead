@@ -79,6 +79,30 @@ const ENTRY_STYLE = [
   '@media (prefers-reduced-motion:reduce){button{transition:none}}',
 ].join('');
 
+let sharedEntrySheet: CSSStyleSheet | null = null;
+let sharedEntrySheetCtor: typeof CSSStyleSheet | null = null;
+
+function attachSharedEntryStyles(root: ShadowRoot): void {
+  if (typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype && 'adoptedStyleSheets' in root) {
+    try {
+      if (!sharedEntrySheet || sharedEntrySheetCtor !== CSSStyleSheet) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(ENTRY_STYLE);
+        sharedEntrySheet = sheet;
+        sharedEntrySheetCtor = CSSStyleSheet;
+      }
+      root.adoptedStyleSheets = [...root.adoptedStyleSheets, sharedEntrySheet];
+      return;
+    } catch {
+      sharedEntrySheet = null;
+      sharedEntrySheetCtor = null;
+    }
+  }
+  const style = document.createElement('style');
+  style.textContent = ENTRY_STYLE;
+  root.append(style);
+}
+
 const config = shallowRef(initialConfig);
 const {t, language: uiLanguage, bundleRevision} = useUiI18n();
 const unsubscribeConfig = subscribeConfig(value => { config.value = value; });
@@ -359,8 +383,7 @@ function scan() {
       prepareWritingEntryHost(host);
       const root = host.attachShadow({mode: 'open'});
       const entryAbort = new AbortController();
-      const style = document.createElement('style');
-      style.textContent = ENTRY_STYLE;
+      attachSharedEntryStyles(root);
 
       const button = document.createElement('button');
       button.type = 'button';
@@ -384,7 +407,7 @@ function scan() {
         open(editor, false, true);
       }, {signal: entryAbort.signal});
 
-      root.append(style, button);
+      root.append(button);
       entry = {host, button, action, abort: entryAbort};
       entries.set(editor, entry);
     }

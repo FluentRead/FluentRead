@@ -7,6 +7,7 @@
  */
 import {
     createSynchronousDomReadCache,
+    getActiveDomReadCache,
     getTranslatableControlValueAttribute,
     isTranslationTooltip,
     readControlValueSource,
@@ -412,92 +413,120 @@ export function getTranslationSourceStructureSignature(
     protectionCache: TranslationTextProtectionCache = createTranslationTextProtectionCache(),
 ): string {
     if ((node as Node).nodeType !== 1 || !node.childNodes) return node.innerHTML;
-    const tokens: Array<string | readonly [string, string]> = [];
-    let tokenCharacters = 0;
-    const pushToken = (token: string | readonly [string, string]): boolean => {
-        tokenCharacters += typeof token === 'string' ? token.length : token[0].length + token[1].length;
-        if (tokenCharacters > SOURCE_STRUCTURE_CHARACTER_BUDGET) return false;
-        tokens.push(token);
-        return true;
-    };
-    const protectionOptions = getCurrentTranslationCore(scope).textOptions({
-        allowTopLevelApplicationShell, protectedElement: node,
-    });
-    const translatableTextNodes = sourceTextNodes ? new WeakSet(sourceTextNodes) : undefined;
-    const shouldStayOriginal = getCurrentTranslationCore(scope).shouldStayOriginal;
-    const preservesWhitespace = (text: Text): boolean => {
-        const parent = text.parentElement;
-        if (!parent) return false;
-        return Boolean(parent.closest('pre, textarea'));
-    };
-    type PendingNode = {current: Node; depth: number; close?: string};
-    const pending: PendingNode[] = [{current: node, depth: 0}];
-    let visited = 0;
-    while (pending.length > 0) {
-        const {current, depth, close} = pending.pop()!;
-        if (close) {
-            if (!pushToken(close)) return SOURCE_STRUCTURE_OVERFLOW;
-            continue;
-        }
-        visited += 1;
-        if (visited > SOURCE_STRUCTURE_NODE_BUDGET || depth > SOURCE_STRUCTURE_DEPTH_BUDGET) {
-            return SOURCE_STRUCTURE_OVERFLOW;
-        }
-        if (current.nodeType === 3) {
-            const raw = (current as Text).data;
-            if (raw.length > SOURCE_STRUCTURE_CHARACTER_BUDGET - tokenCharacters) {
-                return SOURCE_STRUCTURE_OVERFLOW;
+    return withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => {
+            // 双 32 位哈希流式累积（带长度与类型标签定界），避免构造/保留最高 131 KB 的 JSON 数组字符串。
+            let h1 = 0x811c9dc5;
+            let h2 = 0x9e3779b1;
+            let tokenCount = 0;
+            let tokenCharacters = 0;
+            const mixChar = (code: number): void => {
+                h1 = Math.imul(h1 ^ code, 0x01000193);
+                h2 = Math.imul(h2 ^ ((code << 7) | (code >>> 25)), 0x85ebca6b);
+            };
+            const mixString = (value: string): void => {
+                mixChar(value.length);
+                for (let i = 0; i < value.length; i += 1) {
+                    mixChar(value.charCodeAt(i));
+                }
+                mixChar(0xfffe);
+            };
+            const pushSingle = (token: string): boolean => {
+                tokenCharacters += token.length;
+                if (tokenCharacters > SOURCE_STRUCTURE_CHARACTER_BUDGET) return false;
+                mixChar(1);
+                mixString(token);
+                tokenCount += 1;
+                return true;
+            };
+            const pushPair = (kind: string, value: string): boolean => {
+                tokenCharacters += kind.length + value.length;
+                if (tokenCharacters > SOURCE_STRUCTURE_CHARACTER_BUDGET) return false;
+                mixChar(2);
+                mixString(kind);
+                mixString(value);
+                tokenCount += 1;
+                return true;
+            };
+            const protectionOptions = getCurrentTranslationCore(scope).textOptions({
+                allowTopLevelApplicationShell, protectedElement: node,
+            });
+            const translatableTextNodes = sourceTextNodes ? new WeakSet(sourceTextNodes) : undefined;
+            const shouldStayOriginal = getCurrentTranslationCore(scope).shouldStayOriginal;
+            const rootInPre = Boolean(node.parentElement?.closest('pre, textarea'));
+            type PendingNode = {current: Node; depth: number; inPre: boolean; close?: string};
+            const pending: PendingNode[] = [{current: node, depth: 0, inPre: rootInPre}];
+            let visited = 0;
+            while (pending.length > 0) {
+                const {current, depth, inPre, close} = pending.pop()!;
+                if (close) {
+                    if (!pushSingle(close)) return SOURCE_STRUCTURE_OVERFLOW;
+                    continue;
+                }
+                visited += 1;
+                if (visited > SOURCE_STRUCTURE_NODE_BUDGET || depth > SOURCE_STRUCTURE_DEPTH_BUDGET) {
+                    return SOURCE_STRUCTURE_OVERFLOW;
+                }
+                if (current.nodeType === 3) {
+                    const raw = (current as Text).data;
+                    if (raw.length > SOURCE_STRUCTURE_CHARACTER_BUDGET - tokenCharacters) {
+                        return SOURCE_STRUCTURE_OVERFLOW;
+                    }
+                    const collapsed = raw.replace(/[\s\u3000]+/gu, ' ');
+                    const text = raw !== collapsed && inPre ? raw : collapsed;
+                    if (text && !pushPair(
+                        raw.trim().length === 0
+                            ? 'whitespace'
+                            : translatableTextNodes
+                            ? (translatableTextNodes.has(current as Text) ? 'text' : 'protected-text')
+                            // 普通 owner 与捕获的 provider 槽采用相同的 Text 政策。只检查
+                            // parent 会把独立数字或链接标识符误记为正文，使重放永不收敛。
+                            : (!isTranslationTextNodeProtected(
+                                current as Text,
+                                shouldStayOriginal,
+                                undefined,
+                                protectionOptions,
+                                protectionCache,
+                            // Text 保护检查为 false 时已保证 parentElement 存在。
+                            ) && !(isIdentifierLikeText(raw) &&
+                                (current as Text).parentElement!.closest('a[href]')) ? 'text' : 'protected-text'),
+                        text,
+                    )) return SOURCE_STRUCTURE_OVERFLOW;
+                    continue;
+                }
+                if (current.nodeType !== 1) continue;
+                const element = current as Element;
+                if (element !== node && (isTranslationTooltip(element) || element.matches('[data-fr-translation-owned="true"]'))) continue;
+                if (element !== node && OUTPUT_OMITTED_TAGS.has(element.localName)) {
+                    if (!pushSingle('omitted:' + (element.namespaceURI ?? '') + ':' + element.localName)) return SOURCE_STRUCTURE_OVERFLOW;
+                    continue;
+                }
+                if (!pushSingle('open:' + (element.namespaceURI ?? '') + ':' + element.localName)) return SOURCE_STRUCTURE_OVERFLOW;
+                for (const name of SOURCE_STRUCTURE_ATTRIBUTES) {
+                    const value = element.getAttribute(name);
+                    if (value !== null && !pushPair(name, value)) return SOURCE_STRUCTURE_OVERFLOW;
+                }
+                const semanticClasses = ['notranslate', 'sr-only', 'visually-hidden']
+                    .filter((name) => element.classList.contains(name));
+                if (semanticClasses.length > 0 &&
+                    !pushPair('semantic-class', semanticClasses.join(' '))) return SOURCE_STRUCTURE_OVERFLOW;
+                if (pending.length + current.childNodes.length > SOURCE_STRUCTURE_NODE_BUDGET) {
+                    return SOURCE_STRUCTURE_OVERFLOW;
+                }
+                const nextInPre = inPre || element.localName === 'pre' || element.localName === 'textarea';
+                pending.push({current, depth, inPre: nextInPre, close: 'close:' + element.localName});
+                for (let index = current.childNodes.length - 1; index >= 0; index -= 1) {
+                    const child = current.childNodes.item(index);
+                    if (child) pending.push({current: child, depth: depth + 1, inPre: nextInPre});
+                }
             }
-            const collapsed = raw.replace(/[\s\u3000]+/gu, ' ');
-            const text = raw !== collapsed && preservesWhitespace(current as Text)
-                ? raw
-                : collapsed;
-            if (text && !pushToken([
-                raw.trim().length === 0
-                    ? 'whitespace'
-                    : translatableTextNodes
-                    ? (translatableTextNodes.has(current as Text) ? 'text' : 'protected-text')
-                    // 普通 owner 与捕获的 provider 槽采用相同的 Text 政策。只检查
-                    // parent 会把独立数字或链接标识符误记为正文，使重放永不收敛。
-                    : (!isTranslationTextNodeProtected(
-                        current as Text,
-                        shouldStayOriginal,
-                        undefined,
-                        protectionOptions,
-                        protectionCache,
-                    // Text 保护检查为 false 时已保证 parentElement 存在。
-                    ) && !(isIdentifierLikeText(raw) &&
-                        (current as Text).parentElement!.closest('a[href]')) ? 'text' : 'protected-text'),
-                text,
-            ])) return SOURCE_STRUCTURE_OVERFLOW;
-            continue;
-        }
-        if (current.nodeType !== 1) continue;
-        const element = current as Element;
-        if (element !== node && (isTranslationTooltip(element) || element.matches('[data-fr-translation-owned="true"]'))) continue;
-        if (element !== node && OUTPUT_OMITTED_TAGS.has(element.localName)) {
-            if (!pushToken('omitted:' + (element.namespaceURI ?? '') + ':' + element.localName)) return SOURCE_STRUCTURE_OVERFLOW;
-            continue;
-        }
-        if (!pushToken('open:' + (element.namespaceURI ?? '') + ':' + element.localName)) return SOURCE_STRUCTURE_OVERFLOW;
-        for (const name of SOURCE_STRUCTURE_ATTRIBUTES) {
-            const value = element.getAttribute(name);
-            if (value !== null && !pushToken([name, value])) return SOURCE_STRUCTURE_OVERFLOW;
-        }
-        const semanticClasses = ['notranslate', 'sr-only', 'visually-hidden']
-            .filter((name) => element.classList.contains(name));
-        if (semanticClasses.length > 0 &&
-            !pushToken(['semantic-class', semanticClasses.join(' ')])) return SOURCE_STRUCTURE_OVERFLOW;
-        if (pending.length + current.childNodes.length > SOURCE_STRUCTURE_NODE_BUDGET) {
-            return SOURCE_STRUCTURE_OVERFLOW;
-        }
-        pending.push({current, depth, close: 'close:' + element.localName});
-        for (let index = current.childNodes.length - 1; index >= 0; index -= 1) {
-            const child = current.childNodes.item(index);
-            if (child) pending.push({current: child, depth: depth + 1});
-        }
-    }
-    return JSON.stringify(tokens);
+            // 终混确保尾位差异充分扩散至两个 32 位通道。
+            h1 ^= h1 >>> 16; h1 = Math.imul(h1, 0x85ebca6b); h1 ^= h1 >>> 13; h1 = Math.imul(h1, 0xc2b2ae35); h1 ^= h1 >>> 16;
+            h2 ^= h2 >>> 16; h2 = Math.imul(h2, 0xc2b2ae35); h2 ^= h2 >>> 13; h2 = Math.imul(h2, 0x85ebca6b); h2 ^= h2 >>> 16;
+            return `s64:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}:${tokenCount}`;
+        },
+    );
 }
 
 export function isTranslationSourceStructureOverflow(signature: string | undefined): boolean {
@@ -655,8 +684,10 @@ function collectTranslationTooltips(node: HTMLElement): Element[] {
         if (isTranslationTooltip(ancestor)) tooltips.push(ancestor);
         ancestor = ancestor.parentElement?.closest(selector) ?? null;
     }
-    for (const descendant of node.querySelectorAll?.(selector) ?? []) {
-        if (isTranslationTooltip(descendant) && !tooltips.includes(descendant)) tooltips.push(descendant);
+    if (node.childElementCount > 0) {
+        for (const descendant of node.querySelectorAll?.(selector) ?? []) {
+            if (isTranslationTooltip(descendant) && !tooltips.includes(descendant)) tooltips.push(descendant);
+        }
     }
     return tooltips;
 }
@@ -698,7 +729,15 @@ function detachTooltipPassthrough(node: HTMLElement): void {
     }
 }
 
+let listViewHeadingMarked = false;
+let singleSlotCreated = false;
+
+export function markListViewHeadingBilingual(): void {
+    listViewHeadingMarked = true;
+}
+
 function cleanupListViewHeadingBilingualMarker(node: HTMLElement): void {
+    if (!listViewHeadingMarked) return;
     const heading = node.closest?.('[data-listview-item-title-container="true"] > h3[data-fr-listview-bilingual="true"]');
     if (heading && !heading.querySelector('.fluent-read-bilingual-content[data-fr-translation-owned="true"]')) {
         heading.removeAttribute('data-fr-listview-bilingual');
@@ -938,12 +977,22 @@ export function setBilingualContent(
     }
 }
 
-/** 批量渲染隔离完成后同步更新可信工件快照，保持外层属性与恢复边界一致。 */
+/** 批量渲染隔离完成后同步更新可信工件快照，仅同步外层 3 个隔离属性，避免整段译文深克隆。 */
 export function refreshBilingualContainmentSnapshot(node: HTMLElement, content: HTMLElement): void {
     const state = states.get(node);
     if (!state || state.bilingualContent !== content) return;
     state.bilingualOuterHTML = content.outerHTML;
-    state.bilingualContentTemplate = content.cloneNode(true) as HTMLElement;
+    const template = state.bilingualContentTemplate;
+    if (!template) {
+        state.bilingualContentTemplate = content.cloneNode(true) as HTMLElement;
+        return;
+    }
+    const intrinsic = content.style.getPropertyValue('contain-intrinsic-block-size');
+    const visibility = content.style.getPropertyValue('content-visibility');
+    if (intrinsic) template.style.setProperty('contain-intrinsic-block-size', intrinsic);
+    if (visibility) template.style.setProperty('content-visibility', visibility);
+    const contained = content.getAttribute('data-fr-rendering-contained');
+    if (contained !== null) template.setAttribute('data-fr-rendering-contained', contained);
 }
 
 export function setRetryWrapper(node: HTMLElement, wrapper: HTMLElement): void {
@@ -1181,6 +1230,41 @@ function currentBilingualSourceStructureMatches(
  * 不同时克隆比较。漂移判定可额外忽略链接 title 的增删改，
  * 但 href、事件、可见性与其他属性仍须保持，不能把所有属性变化都当作页面装饰。
  */
+function normalizeHostDriftClass(value: string | null): string | null {
+    if (value === null || !value.includes('ultimate-bold-correct')) return value;
+    const tokens = value.split(/\s+/u).filter((token) => token && token !== 'ultimate-bold-correct');
+    return tokens.length > 0 ? tokens.join(' ') : null;
+}
+
+function normalizedElementDriftAttributes(
+    element: Element,
+    allowLinkTitleDrift: boolean,
+): Map<string, string> | null {
+    const isAnchor = element.localName === 'a' && element.hasAttribute('href');
+    const result = new Map<string, string>();
+    const attrs = element.attributes;
+    for (let i = 0; i < attrs.length; i += 1) {
+        const attr = attrs[i]!;
+        const name = attr.name;
+        const value = attr.value;
+        if (name === 'data-spai-bg-prepared' && value === '1') continue;
+        if (name === 'data-fr-bilingual-sentence-formula') continue;
+        if (allowLinkTitleDrift && isAnchor && name === 'title') continue;
+        if (name === 'ultimate-bold-correct' && value === '') continue;
+        if (name === 'tabindex' && isAnchor) {
+            if (value !== '-1' && value !== '0') return null;
+            continue;
+        }
+        if (name === 'class') {
+            const normalized = normalizeHostDriftClass(value);
+            if (normalized !== null) result.set(name, normalized);
+            continue;
+        }
+        result.set(name, value);
+    }
+    return result;
+}
+
 function bilingualContentMatchesWithHostTabOrder(
     artifact: HTMLElement,
     state: TranslationState,
@@ -1190,35 +1274,34 @@ function bilingualContentMatchesWithHostTabOrder(
     if (artifact.innerHTML === state.bilingualHTML) return true;
     const template = state.bilingualContentTemplate;
     if (!template || template.innerHTML !== state.bilingualHTML) return false;
-    const current = cloneTranslationElementInert(artifact);
-    const expected = cloneTranslationElementInert(template);
-    for (const clone of [current, expected]) {
-        for (const element of Array.from(clone.querySelectorAll('[data-spai-bg-prepared="1"]'))) {
-            element.removeAttribute('data-spai-bg-prepared');
+    const stack: Array<[Node, Node]> = [];
+    if (artifact.childNodes.length !== template.childNodes.length) return false;
+    for (let i = artifact.childNodes.length - 1; i >= 0; i -= 1) {
+        stack.push([artifact.childNodes[i]!, template.childNodes[i]!]);
+    }
+    while (stack.length > 0) {
+        const [left, right] = stack.pop()!;
+        if (left.nodeType !== right.nodeType) return false;
+        if (left.nodeType === 3 || left.nodeType === 4 || left.nodeType === 8) {
+            if (left.nodeValue !== right.nodeValue) return false;
+            continue;
         }
-        // 句子高亮悬停时给公式加的标记属于本扩展展示状态，不能当成宿主篡改消耗修复预算。
-        for (const formula of Array.from(clone.querySelectorAll('[data-fr-bilingual-sentence-formula]'))) {
-            formula.removeAttribute('data-fr-bilingual-sentence-formula');
+        if (left.nodeType !== 1) continue;
+        const leftEl = left as Element;
+        const rightEl = right as Element;
+        if (leftEl.namespaceURI !== rightEl.namespaceURI || leftEl.localName !== rightEl.localName) return false;
+        const leftAttrs = normalizedElementDriftAttributes(leftEl, allowLinkTitleDrift);
+        const rightAttrs = normalizedElementDriftAttributes(rightEl, allowLinkTitleDrift);
+        if (!leftAttrs || !rightAttrs || leftAttrs.size !== rightAttrs.size) return false;
+        for (const [name, value] of leftAttrs) {
+            if (rightAttrs.get(name) !== value) return false;
         }
-        if (allowLinkTitleDrift) {
-            for (const link of Array.from(clone.querySelectorAll('a[href][title]'))) {
-                link.removeAttribute('title');
-            }
-        }
-        for (const element of Array.from(clone.querySelectorAll('[ultimate-bold-correct], .ultimate-bold-correct'))) {
-            if (element.getAttribute('ultimate-bold-correct') === '') element.removeAttribute('ultimate-bold-correct');
-            if (element.classList.contains('ultimate-bold-correct')) {
-                element.classList.remove('ultimate-bold-correct');
-                if (!element.getAttribute('class')) element.removeAttribute('class');
-            }
-        }
-        for (const link of Array.from(clone.querySelectorAll('a[href][tabindex]'))) {
-            const tabIndex = link.getAttribute('tabindex');
-            if (tabIndex !== '-1' && tabIndex !== '0') return false;
-            link.removeAttribute('tabindex');
+        if (leftEl.childNodes.length !== rightEl.childNodes.length) return false;
+        for (let i = leftEl.childNodes.length - 1; i >= 0; i -= 1) {
+            stack.push([leftEl.childNodes[i]!, rightEl.childNodes[i]!]);
         }
     }
-    return current.innerHTML === expected.innerHTML;
+    return true;
 }
 
 export function isTrustedBilingualArtifactWithHostClass(
@@ -1457,17 +1540,22 @@ function semanticVisibilityStyle(element: Element, value: string | null): string
     return `${display}\0${visibility}`;
 }
 
+const SEMANTIC_VISIBILITY_STYLE_HINT = /display|visibility|\ball\b|\\/iu;
+
 function semanticVisibilityStyleValues(
     element: Element,
     value: string | null,
 ): {display: string; visibility: string} {
+    if (!value || !SEMANTIC_VISIBILITY_STYLE_HINT.test(value)) {
+        return {display: '', visibility: ''};
+    }
     const ownerDocument = element.ownerDocument;
     let probe = semanticVisibilityProbes.get(ownerDocument);
     if (!probe) {
         probe = ownerDocument.createElement('span');
         semanticVisibilityProbes.set(ownerDocument, probe);
     }
-    probe.setAttribute('style', value ?? '');
+    probe.setAttribute('style', value);
     return {display: probe.style.display, visibility: probe.style.visibility};
 }
 
@@ -2145,13 +2233,21 @@ function releaseTranslationHeightOverride(element: HTMLElement): void {
     restoreSharedTranslationLayoutOverride(element, override);
 }
 
-/** 从内向外解除实际截断及高度溢出，保留滚动/定位边界，并释放重挂后过期的租约。 */
-export function ensureTranslationTruncationLayout(
+interface PreparedTranslationLayoutOwner {
+    owner: HTMLElement;
+    state: TranslationState;
+    chain: HTMLElement[];
+    releasedAnyOverride: boolean;
+    heightBoundary: boolean;
+    branch: HTMLElement;
+}
+
+function prepareTranslationLayoutOwner(
     owner: HTMLElement,
-    measurements: TranslationLayoutMeasurements = createTranslationLayoutMeasurements(),
-): boolean {
+    measurements: TranslationLayoutMeasurements,
+): PreparedTranslationLayoutOwner | null {
     const state = states.get(owner);
-    if (!state || !owner.isConnected) return false;
+    if (!state || !owner.isConnected) return null;
     refreshBilingualSourceLayout(owner, state);
     synchronizeTranslationLayoutMeasurements(measurements);
 
@@ -2186,7 +2282,7 @@ export function ensureTranslationTruncationLayout(
         }
     }
     // 先吸收宿主对已租用属性的改写；新增属性不能掩盖这些新的恢复基线。
-    if (!reconcileTranslationLayoutOverrides(owner)) return false;
+    if (!reconcileTranslationLayoutOverrides(owner)) return null;
     synchronizeTranslationLayoutMeasurements(measurements);
     const hasBilingualContent = state.mode === "bilingual" && state.kind === "content" && (
         (Boolean(state.bilingualContent?.isConnected) &&
@@ -2195,49 +2291,59 @@ export function ensureTranslationTruncationLayout(
             owner.contains(state.bilingualContent!)) ||
         Boolean(owner.querySelector(BILINGUAL_ARTIFACT_SELECTOR))
     );
-    let heightBoundary = !hasBilingualContent;
-    let branch = owner;
-    for (const element of chain) {
-        // 接管可能清理断开的最后旧租户并恢复裁剪；必须先收敛租约，再读取当前布局。
-        if (sharedLayoutOverrides.has(element)) {
-            acquireTranslationLayoutOverride(owner, element, []);
-            synchronizeTranslationLayoutMeasurements(measurements);
-        }
-        const elementIsBoundary = isTranslationHeightBoundary(element, measurements);
-        const mediaMixedAncestor = isMediaMixedHeightContainer(element, branch);
-        if (elementIsBoundary || mediaMixedAncestor) {
-            releaseTranslationHeightOverride(element);
-            synchronizeTranslationLayoutMeasurements(measurements);
-        }
-        const truncation = hasActiveTranslationTruncation(element, measurements);
-        if (truncation) {
-            // 有些站点把 line-clamp 与固定 height、overflow:hidden 同时设在译文 owner 上。
-            // 只解除行数限制仍会把中文裁在盒子外；此处一并恢复自然高度，并由租约负责还原。
-            // 含相对尺寸图标/媒体的祖先保留 height/max-height 约束，防止图标异常放大。
-            const lineClamp = hasActiveTranslationLineClamp(element, measurements);
-            const overrides = mediaMixedAncestor
-                ? (lineClamp ? translationLineClampStyleOverrides : [])
-                : lineClamp
-                    ? [...translationTruncationStyleOverrides, ...resolveTranslationHeightStyleOverrides(element, branch, measurements)]
-                    : translationTruncationStyleOverrides;
-            if (overrides.length > 0) {
-                acquireTranslationLayoutOverride(owner, element, overrides);
-                synchronizeTranslationLayoutMeasurements(measurements);
-            }
-        }
-        heightBoundary ||= elementIsBoundary;
-        // 必须在解除当前内层 clamp 后读外层几何；先收集全部祖先会读到尚未展开的旧高度。
-        if (!heightBoundary && !mediaMixedAncestor && hasTranslationHeightOverflow(element, branch, measurements)) {
-            const heightOverrides = resolveTranslationHeightStyleOverrides(element, branch, measurements);
-            if (heightOverrides.length > 0) {
-                acquireTranslationLayoutOverride(owner, element, heightOverrides);
-                synchronizeTranslationLayoutMeasurements(measurements);
-            }
-        }
-        branch = element;
+    return {owner, state, chain, releasedAnyOverride, heightBoundary: !hasBilingualContent, branch: owner};
+}
+
+function collectElementLayoutActions(
+    ctx: PreparedTranslationLayoutOwner,
+    element: HTMLElement,
+    measurements: TranslationLayoutMeasurements,
+    onRelease: (target: HTMLElement) => void,
+    onAcquire: (owner: HTMLElement, target: HTMLElement, overrides: readonly TranslationLayoutStyleOverride[]) => void,
+): void {
+    if (sharedLayoutOverrides.has(element)) onAcquire(ctx.owner, element, []);
+    const elementIsBoundary = isTranslationHeightBoundary(element, measurements);
+    const mediaMixedAncestor = isMediaMixedHeightContainer(element, ctx.branch);
+    if (elementIsBoundary || mediaMixedAncestor) onRelease(element);
+    if (hasActiveTranslationTruncation(element, measurements)) {
+        // 有些站点把 line-clamp 与固定 height、overflow:hidden 同时设在译文 owner 上。
+        // 只解除行数限制仍会把中文裁在盒子外；此处一并恢复自然高度，并由租约负责还原。
+        // 含相对尺寸图标/媒体的祖先保留 height/max-height 约束，防止图标异常放大。
+        const lineClamp = hasActiveTranslationLineClamp(element, measurements);
+        const overrides = mediaMixedAncestor
+            ? (lineClamp ? translationLineClampStyleOverrides : [])
+            : lineClamp
+                ? [...translationTruncationStyleOverrides, ...resolveTranslationHeightStyleOverrides(element, ctx.branch, measurements)]
+                : translationTruncationStyleOverrides;
+        if (overrides.length > 0) onAcquire(ctx.owner, element, overrides);
     }
-    if (releasedAnyOverride) refreshOwnershipIndex(owner, state);
-    const reconciled = reconcileTranslationLayoutOverrides(owner);
+    ctx.heightBoundary ||= elementIsBoundary;
+    // 必须在解除当前内层 clamp 后读外层几何；先收集全部祖先会读到尚未展开的旧高度。
+    if (!ctx.heightBoundary && !mediaMixedAncestor && hasTranslationHeightOverflow(element, ctx.branch, measurements)) {
+        const heightOverrides = resolveTranslationHeightStyleOverrides(element, ctx.branch, measurements);
+        if (heightOverrides.length > 0) onAcquire(ctx.owner, element, heightOverrides);
+    }
+    ctx.branch = element;
+}
+
+/** 从内向外解除实际截断及高度溢出，保留滚动/定位边界，并释放重挂后过期的租约。 */
+export function ensureTranslationTruncationLayout(
+    owner: HTMLElement,
+    measurements: TranslationLayoutMeasurements = createTranslationLayoutMeasurements(),
+): boolean {
+    const ctx = prepareTranslationLayoutOwner(owner, measurements);
+    if (!ctx) return false;
+    for (const element of ctx.chain) {
+        collectElementLayoutActions(
+            ctx,
+            element,
+            measurements,
+            (target) => { releaseTranslationHeightOverride(target); synchronizeTranslationLayoutMeasurements(measurements); },
+            (actionOwner, target, overrides) => { acquireTranslationLayoutOverride(actionOwner, target, overrides); synchronizeTranslationLayoutMeasurements(measurements); },
+        );
+    }
+    if (ctx.releasedAnyOverride) refreshOwnershipIndex(ctx.owner, ctx.state);
+    const reconciled = reconcileTranslationLayoutOverrides(ctx.owner);
     synchronizeTranslationLayoutMeasurements(measurements);
     return reconciled;
 }
@@ -2246,6 +2352,50 @@ export function ensureTranslationTruncationLayout(
 export function createTranslationTruncationLayoutBatch(): (owner: HTMLElement) => boolean {
     const measurements = createTranslationLayoutMeasurements();
     return (owner) => ensureTranslationTruncationLayout(owner, measurements);
+}
+
+/** 按祖先深度分波读写分离解除截断：每波统一读完所有元素后再统一写入，保留先内后外语义并避免 O(B×D) 同步重排。 */
+export function ensureTranslationTruncationLayoutsBatch(owners: readonly HTMLElement[]): boolean[] {
+    if (owners.length === 0) return [];
+    const measurements = createTranslationLayoutMeasurements();
+    if (owners.length === 1) return [ensureTranslationTruncationLayout(owners[0]!, measurements)];
+    return withSynchronousDomReadCache(
+        getActiveDomReadCache() ?? createSynchronousDomReadCache(),
+        () => {
+            const results = new Array<boolean>(owners.length).fill(false);
+            const active: Array<{index: number; ctx: PreparedTranslationLayoutOwner}> = [];
+            let maxDepth = 0;
+            for (let index = 0; index < owners.length; index += 1) {
+                const ctx = prepareTranslationLayoutOwner(owners[index]!, measurements);
+                if (!ctx) continue;
+                if (ctx.chain.length > maxDepth) maxDepth = ctx.chain.length;
+                active.push({index, ctx});
+            }
+            for (let depth = 0; depth < maxDepth; depth += 1) {
+                const pendingReleases = new Set<HTMLElement>();
+                const pendingAcquires: Array<{owner: HTMLElement; element: HTMLElement; overrides: readonly TranslationLayoutStyleOverride[]}> = [];
+                for (const {ctx} of active) {
+                    if (depth >= ctx.chain.length) continue;
+                    collectElementLayoutActions(
+                        ctx,
+                        ctx.chain[depth]!,
+                        measurements,
+                        (target) => { pendingReleases.add(target); },
+                        (actionOwner, target, overrides) => { pendingAcquires.push({owner: actionOwner, element: target, overrides}); },
+                    );
+                }
+                for (const target of pendingReleases) releaseTranslationHeightOverride(target);
+                for (const item of pendingAcquires) acquireTranslationLayoutOverride(item.owner, item.element, item.overrides);
+                if (pendingReleases.size > 0 || pendingAcquires.length > 0) synchronizeTranslationLayoutMeasurements(measurements);
+            }
+            for (const {index, ctx} of active) {
+                if (ctx.releasedAnyOverride) refreshOwnershipIndex(ctx.owner, ctx.state);
+                results[index] = reconcileTranslationLayoutOverrides(ctx.owner);
+            }
+            synchronizeTranslationLayoutMeasurements(measurements);
+            return results;
+        },
+    );
 }
 
 function releaseTranslationLayoutOverrides(owner: HTMLElement, state: TranslationState): void {
@@ -2361,7 +2511,7 @@ function teardownAttempt(
     unwrapOwnedSingleTextSlots(node, state);
     // 同一 owner 可能还活着，但所有旧槽已被宿主克隆替换。必须在通用 owned
     // 删除前抢先解包克隆原文；恢复原文入口也不能依赖稍后才执行的 discovery。
-    unwrapUnownedSingleTextSlots(node);
+    if (singleSlotCreated && node.childElementCount > 0) unwrapUnownedSingleTextSlots(node);
 
     removeExtensionNode(state.spinner);
     removeExtensionNode(state.settledSpinner);
@@ -2445,6 +2595,7 @@ export function setSingleTextSlotHosts(
 ): void {
     const state = states.get(node);
     if (!state) return;
+    if (hosts.length > 0) singleSlotCreated = true;
     const originalValues = new WeakMap(
         state.originalTextValues.map(({node: textNode, value}) => [textNode, value]),
     );
@@ -2489,6 +2640,7 @@ export function resetTranslationPresentation(node: HTMLElement, state: Translati
  * 从不扫描无关的活动翻译；runtime 会在通用工件过滤之前调用这里。
  */
 export function getTranslationOwnersForRemovedNode(removed: Node): HTMLElement[] {
+    if (!hasActiveTranslations()) return [];
     const owners = new Set<HTMLElement>();
     const stack: Node[] = [removed];
 

@@ -246,4 +246,27 @@ describe('BBC builtin credit-caption capability ownership', () => {
         const broad = withBbcCreditCaptionProtection({...minimal, observedAttributes: null});
         expect(getSiteAdapterAttributeFilter([broad], ['style'])).toBeNull();
     });
+
+    it('memoizes caption and dependency checks per synchronous DOM read cache batch and stays fresh after mutation', async () => {
+        const {createSynchronousDomReadCache, withSynchronousDomReadCache} = await import('@/src/core/translation/dom');
+        const {caption, credit} = fixture();
+        const minimal: TranslationSiteAdapter = {id: 'bbc-news', matches: () => true, decide: () => ({kind: 'pass'})};
+        const wrapped = withBbcCreditCaptionProtection(minimal);
+        const querySpy = vi.spyOn(caption.closest('figure')!, 'querySelectorAll');
+        withSynchronousDomReadCache(createSynchronousDomReadCache(), () => {
+            expect(isBbcCreditOnlyCaption(caption)).toBe(true);
+            const afterFirst = querySpy.mock.calls.length;
+            expect(isBbcCreditOnlyCaption(caption)).toBe(true);
+            expect(wrapped.shouldIgnoreMutation!(credit, context)).toBe(false);
+            const afterDep = querySpy.mock.calls.length;
+            expect(wrapped.shouldIgnoreMutation!(credit, context)).toBe(false);
+            expect(querySpy.mock.calls.length).toBe(afterDep);
+            expect(afterDep).toBeGreaterThanOrEqual(afterFirst);
+        });
+        caption.textContent = 'A real editorial caption';
+        withSynchronousDomReadCache(createSynchronousDomReadCache(), () => {
+            expect(isBbcCreditOnlyCaption(caption)).toBe(false);
+        });
+        querySpy.mockRestore();
+    });
 });

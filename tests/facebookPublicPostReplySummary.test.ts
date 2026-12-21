@@ -293,4 +293,17 @@ describe('Facebook 原生中文 reply summary', () => {
         expect(adapter.shouldOmitFromTranslation!(button, context)).toBe(false);
         expect(adapter.shouldIgnoreMutation!(button, context)).toBe(false);
     });
+
+    it('memoizes reply summary classification within synchronous DOM read cache batches', async () => {
+        const {createSynchronousDomReadCache, withSynchronousDomReadCache} = await import('@/src/core/translation/dom');
+        const {button} = nativeFixture();
+        const closestSpy = vi.spyOn(button, 'closest');
+        withSynchronousDomReadCache(createSynchronousDomReadCache(), () => {
+            expect(isFacebookPublicPostReplySummary(button)).toBe(true);
+            const calls = closestSpy.mock.calls.length;
+            expect(isFacebookPublicPostReplySummary(button)).toBe(true);
+            expect(closestSpy.mock.calls.length).toBe(calls);
+        });
+        closestSpy.mockRestore();
+    });
 });

@@ -59,12 +59,13 @@ export async function startContentApp(ctx: ContentScriptContext,
         resume: () => { void pageAvailability?.reconcile(); },
         dispose: () => cleanup(),
     }, ctx, document, capabilities.browser !== 'userscript');
+    const officialSiteRulesPromise = officialSiteRuleUpdatesEnabled ? readOfficialSiteRuleRelease() : Promise.resolve(null);
     await configReady;
     if (ctx.isInvalid || cleanedUp || (document.readyState === 'loading' && !await waitForContentDocument(document, pageEventController.signal))) { cleanup(); return; }
     const paperDom = import.meta.env.BROWSER === 'userscript' ? undefined
         : waitForPaperReadingDom(document, window.location.href, pageEventController.signal);
     if (paperDom && (!await paperDom || ctx.isInvalid || cleanedUp)) { cleanup(); return; }
-    const officialSiteRules = officialSiteRuleUpdatesEnabled ? await readOfficialSiteRuleRelease() : null;
+    const officialSiteRules = await officialSiteRulesPromise;
     if (ctx.isInvalid || cleanedUp) { cleanup(); return; }
     const siteAdaptation = createContentSiteAdaptationRuntime(config.siteAdaptation, new URL(window.location.href), undefined, officialSiteRules);
     applyCoreTranslationPreferences(config); clearLegacyPageTranslationCache();
@@ -80,6 +81,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     let removePageStyles: (() => void) | null = null;
     let inputBoxConfigGeneration = 0;
     let previousInputBoxConfigKey = inputBoxTranslationConfigKey(config);
+    const ensurePageStyles = (): void => { document.dispatchEvent(new (document.defaultView?.Event ?? Event)('fluentread-ensure-page-styles')); };
     const pageTranslationFont = import.meta.env.BROWSER === 'userscript' ? undefined : createPageTranslationFontRuntime({document, onChange: () => document.dispatchEvent(new Event('fluentread-page-translation-font-changed'))});
     const translateHighlightedRange = (range: Range): void => {
         if (translateSelectionFromRange(range)) return;
@@ -122,8 +124,9 @@ export async function startContentApp(ctx: ContentScriptContext,
     const syncPaperReading = (href: string): void => {
         if (import.meta.env.BROWSER === 'userscript') return;
         disposePaperReading();
+        if (isPaperReadingPage(href)) ensurePageStyles();
         const routeController = new AbortController(); paperReadingController = routeController;
-        const signal = routeController.signal, startBilingual = () => autoTranslateEnglishPage({displayMode: 'bilingual', fullPageMode: 'viewport', scope: 'content'});
+        const signal = routeController.signal, startBilingual = () => { ensurePageStyles(); autoTranslateEnglishPage({displayMode: 'bilingual', fullPageMode: 'viewport', scope: 'content'}); };
         mountPaperReading(document, href, signal, {
             bilingualLabel: translate('document.paperReading.bilingual', config.uiLanguage), pdfLabel: translate('document.paperReading.pdf', config.uiLanguage),
             uiLanguage: config.uiLanguage, startBilingual,
@@ -144,26 +147,22 @@ export async function startContentApp(ctx: ContentScriptContext,
     const activatePageFeatures = async (): Promise<void> => {
         if (!isPageRuntimeEnabled() || featureController) return;
         routeChangeHandler?.resync();
-        const needsUiLanguage = (import.meta.env.BROWSER !== 'userscript' && isPaperReadingPage(window.location.href))
-            || (config.disableFloatingBall !== true && isFloatingBallAllowedOnPage());
-        if (needsUiLanguage) { uiLanguageRequested = true; await prepareUiLanguageBundleForBoot(config.uiLanguage); if (!isPageRuntimeEnabled() || featureController) return; }
-        removePageStyles = installPageStyles(ctx);
+        const isPaperPage = import.meta.env.BROWSER !== 'userscript' && isPaperReadingPage(window.location.href);
+        const needsUiLanguage = isPaperPage || (config.disableFloatingBall !== true && isFloatingBallAllowedOnPage());
+        removePageStyles = installPageStyles(ctx, {lazy: true});
+        if (isPaperPage || config.bilingualSentenceHighlightEnabled === true || config.vocabularyReencounterEnabled === true || isFullPageTranslationActive()) ensurePageStyles();
         pageTranslationFont?.set(config.browserDefaultTranslationFont === true);
         syncBilingualSentenceHighlight(document, config.bilingualSentenceHighlightEnabled === true, config.bilingualSentenceHighlightStyle, config.bilingualSentenceHighlightAppearance);
-        const activationController = new AbortController();
-        featureController = activationController;
-        const isActivationCurrent = () => isPageRuntimeEnabled() && featureController === activationController
-            && !activationController.signal.aborted;
+        const activationController = new AbortController(); featureController = activationController;
+        const isActivationCurrent = () => isPageRuntimeEnabled() && featureController === activationController && !activationController.signal.aborted;
+        if (needsUiLanguage) { uiLanguageRequested = true; void prepareUiLanguageBundleForBoot(config.uiLanguage).then(loaded => { if (loaded && isPaperPage && isActivationCurrent()) syncPaperReading(window.location.href); }).catch(() => undefined); }
         syncPaperReading(window.location.href);
-        optionalContentFeatures = createOptionalContentFeatureRuntime({
-            activationSignal: activationController.signal, config, isSiteDisabled: () => currentPageSiteDisabled,
-            inputTranslationFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature,
-        });
+        optionalContentFeatures = createOptionalContentFeatureRuntime({activationSignal: activationController.signal, config, isSiteDisabled: () => currentPageSiteDisabled, inputTranslationFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature});
         optionalContentFeatures.sync();
         const resetHoverKeyboardGesture = mountHoverTranslationContentFeature({
             config, subscribeConfig: createHoverTranslationConfigSubscription(config, subscribeConfig, cancelPendingHoverTranslation),
             constants, document, window, navigator, isSiteDisabled: () => currentPageSiteDisabled,
-            getCenterPoint, handleTranslation: (...args) => { if (hotkeys.triggerArbitrator && !hotkeys.triggerArbitrator.tryClaim('hover', {document})) return; return handleTranslation(...args); }, noteBilingualHostGesture, cancelPendingHoverTranslation,
+            getCenterPoint, handleTranslation: (...args) => { if (hotkeys.triggerArbitrator && !hotkeys.triggerArbitrator.tryClaim('hover', {document})) return; ensurePageStyles(); return handleTranslation(...args); }, noteBilingualHostGesture, cancelPendingHoverTranslation,
             ...hotkeys.selectionShortcutPorts,
         }, activationController.signal);
         const resetFullPageKeyboardGesture = hotkeys.installFloatingBallHotkey(activationController.signal);
@@ -171,11 +170,11 @@ export async function startContentApp(ctx: ContentScriptContext,
             installWholePageTranslateHotkey(activationController.signal, {
                 isSiteDisabled: () => currentPageSiteDisabled,
                 shouldReserveSelectionShortcut: hotkeys.selectionShortcutPorts.shouldReserveSelectionShortcut,
-                onTriggered: () => { hotkeys.triggerArbitrator?.noteFired('full-page'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); },
+                onTriggered: () => { ensurePageStyles(); hotkeys.triggerArbitrator?.noteFired('full-page'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); },
             });
         }
         mountConfiguredQuickTranslation(config, hotkeys, () => currentPageSiteDisabled, activationController.signal,
-            () => { hotkeys.triggerArbitrator?.noteFired('quick'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle);
+            () => { ensurePageStyles(); hotkeys.triggerArbitrator?.noteFired('quick'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle);
         if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') mountWritingShortcut(activationController.signal, {isSiteDisabled: () => currentPageSiteDisabled, mount: () => mountLazyWritingAssistant(ctx), unmount: unmountLazyWritingAssistant, isMounted: isLazyWritingAssistantMounted});
         activePageFeatureRegistry = createContentFeatureRegistry([
             ...createLearningContentFeatures(ctx, config, capabilities),
@@ -208,7 +207,7 @@ export async function startContentApp(ctx: ContentScriptContext,
             && !shouldSkipAutoTranslationForExcludedPageLanguage(document, config.excludedLanguages),
         getPageIdentity: () => window.location.href, isFullPageTranslationActive,
         setMainWorldBridgesEnabled: (enabled) => setMainWorldBridgesEnabled(document, enabled),
-        activatePageFeatures, disposePageFeatures, mountVideoSubtitle: mountLazyVideoSubtitle, autoTranslate: () => autoTranslateEnglishPage({automatic: true}),
+        activatePageFeatures, disposePageFeatures, mountVideoSubtitle: mountLazyVideoSubtitle, autoTranslate: () => { ensurePageStyles(); autoTranslateEnglishPage({automatic: true}); },
     });
     const applySiteDisabledState = async (disabled: boolean): Promise<void> => {
         if (cleanedUp) return;
@@ -249,7 +248,9 @@ export async function startContentApp(ctx: ContentScriptContext,
         if (uiLanguageRequested) void ensureUiLanguageBundle(nextConfig.uiLanguage); applyCoreTranslationPreferences(nextConfig);
         siteAdaptation.update(nextConfig.siteAdaptation, new URL(window.location.href));
         informationHighlight?.updatePreferences(nextConfig.informationHighlight, window.location.href);
-        syncBilingualSentenceHighlight(document, isPageRuntimeEnabled() && nextConfig.bilingualSentenceHighlightEnabled === true, nextConfig.bilingualSentenceHighlightStyle, nextConfig.bilingualSentenceHighlightAppearance);
+        const highlightEnabled = isPageRuntimeEnabled() && nextConfig.bilingualSentenceHighlightEnabled === true;
+        if (highlightEnabled || (isPageRuntimeEnabled() && nextConfig.vocabularyReencounterEnabled === true)) ensurePageStyles();
+        syncBilingualSentenceHighlight(document, highlightEnabled, nextConfig.bilingualSentenceHighlightStyle, nextConfig.bilingualSentenceHighlightAppearance);
         const nextInputBoxConfigKey = inputBoxTranslationConfigKey(nextConfig);
         if (nextInputBoxConfigKey !== previousInputBoxConfigKey) {
             previousInputBoxConfigKey = nextInputBoxConfigKey;

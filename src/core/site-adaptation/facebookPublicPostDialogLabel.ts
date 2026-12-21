@@ -7,6 +7,7 @@
  * 模块边界：仅装饰内置站点 adapter 的四个 metadata 边界，不写 DOM、不联网、不扩展 JSON 字段，
  * 用户同 ID 规则替换或停用时由既有 composition 撤销能力，不改变正文候选或通用硬保护。
  */
+import {getActiveDomReadCache, type SynchronousDomReadCache} from '../translation/dom';
 import type {AdapterContext, TranslationSiteAdapter} from '../translation/types';
 
 const dialogSelector = '[role="dialog"][aria-modal="true"]';
@@ -19,6 +20,28 @@ const interactiveAttributes = facebookControlSemanticAttributes.slice(0, 4);
 const observedAttributes = ['id', 'dir', 'role', 'aria-modal', 'aria-labelledby', 'aria-posinset',
     'data-ad-preview', 'data-ad-comet-preview', 'data-fr-translation-owned', ...interactiveAttributes];
 
+const contextReadCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, FacebookPublicPostContext | null>>();
+const dialogLabelReadCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, boolean>>();
+
+function readSyncCache<T>(
+    store: WeakMap<SynchronousDomReadCache, WeakMap<Element, T>>,
+    element: Element,
+    compute: () => T,
+): T {
+    const active = getActiveDomReadCache();
+    if (!active) return compute();
+    let entries = store.get(active);
+    if (!entries) {
+        entries = new WeakMap();
+        store.set(active, entries);
+    }
+    const cached = entries.get(element);
+    if (cached !== undefined) return cached;
+    const value = compute();
+    entries.set(element, value);
+    return value;
+}
+
 function isOwned(element: Element): boolean {
     return element.closest(ownedSelector) !== null;
 }
@@ -27,10 +50,27 @@ function nativeElements(root: Element, selector: string): Element[] {
     return [...root.querySelectorAll(selector)].filter(element => !isOwned(element));
 }
 
-function nativeText(node: Node): string {
+function nativeText(node: Node, checkAncestors = true): string {
     if (node.nodeType === 3) return node.textContent!;
-    if (node.nodeType !== 1 || isOwned(node as Element)) return '';
-    return [...node.childNodes].map(nativeText).join('');
+    if (node.nodeType !== 1) return '';
+    const element = node as Element;
+    if (checkAncestors ? isOwned(element) : element.getAttribute('data-fr-translation-owned') === 'true') return '';
+    let result = '';
+    for (let child = element.firstChild; child; child = child.nextSibling) {
+        result += nativeText(child, false);
+    }
+    return result;
+}
+
+function findNativeElementsById(doc: Document, token: string): Element[] {
+    const selector = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? `#${CSS.escape(token)}`
+        : `[id="${token.replace(/\\/gu, '\\\\').replace(/"/gu, '\\"')}"]`;
+    const matches: Element[] = [];
+    for (const candidate of doc.querySelectorAll(selector)) {
+        if (candidate.id === token && !isOwned(candidate)) matches.push(candidate);
+    }
+    return matches;
 }
 
 export function facebookNativeChildren(element: Element): Element[] {
@@ -46,7 +86,7 @@ export function facebookOnlyNativeChild(element: Element, tag: string): Element 
     return nodes.length === 1 && nodes[0]!.localName === tag ? nodes[0]! : null;
 }
 
-export {isOwned as isFacebookOwned, nativeElements as facebookNativeElements};
+export {isOwned as isFacebookOwned, nativeElements as facebookNativeElements, readSyncCache as readFacebookSyncCache};
 
 /** heading/span 的普通包装可变化，但不能因文字相同而吞掉链接、控件、换行或引用结构。 */
 function isPlainLabel(heading: Element): boolean {
@@ -63,8 +103,7 @@ export interface FacebookPublicPostContext {
     heading: Element;
 }
 
-/** 返回已核实的当前原生关系，供同一帖子内的窄 metadata 组件复用，而非借保护状态推断。 */
-export function getFacebookPublicPostContext(heading: Element): FacebookPublicPostContext | null {
+function computeFacebookPublicPostContext(heading: Element): FacebookPublicPostContext | null {
     if (!heading.matches(headingSelector) || isOwned(heading) || heading.closest(articleSelector)) return null;
     const dialog = heading.closest(dialogSelector);
     if (!dialog) return null;
@@ -80,10 +119,9 @@ export function getFacebookPublicPostContext(heading: Element): FacebookPublicPo
     if (headings.length !== 1 || headings[0] !== heading) return null;
     const tokens = (dialog.getAttribute('aria-labelledby') || '').trim().split(/\s+/u).filter(Boolean);
     if (tokens.length === 0 || new Set(tokens).size !== tokens.length) return null;
-    const ids = [...dialog.ownerDocument.querySelectorAll('[id]')].filter(candidate => !isOwned(candidate));
     const targets: Element[] = [];
     for (const token of tokens) {
-        const matches = ids.filter(candidate => candidate.id === token);
+        const matches = findNativeElementsById(dialog.ownerDocument, token);
         if (matches.length !== 1 || !belongsToDialog(matches[0]!)) return null;
         targets.push(matches[0]!);
     }
@@ -93,9 +131,16 @@ export function getFacebookPublicPostContext(heading: Element): FacebookPublicPo
         ? {dialog, article: articles[0]!, message: messages[0]!, heading} : null;
 }
 
+/** 返回已核实的当前原生关系，供同一帖子内的窄 metadata 组件复用，而非借保护状态推断。 */
+export function getFacebookPublicPostContext(heading: Element): FacebookPublicPostContext | null {
+    return readSyncCache(contextReadCache, heading, () => computeFacebookPublicPostContext(heading));
+}
+
 export function isFacebookPublicPostDialogLabel(element: Element): boolean {
-    const heading = element.closest(headingSelector);
-    return Boolean(heading && !isOwned(element) && getFacebookPublicPostContext(heading));
+    return readSyncCache(dialogLabelReadCache, element, () => {
+        const heading = element.closest(headingSelector);
+        return Boolean(heading && !isOwned(element) && getFacebookPublicPostContext(heading));
+    });
 }
 
 /** 只服务这些内置 Facebook 语义边界，不给自定义 JSON 增加新的通用判定能力。 */
@@ -105,9 +150,10 @@ export function withFacebookPublicPostProtection(
     reason: string,
     extraAttributes: readonly string[] = [],
 ): TranslationSiteAdapter {
+    const predicateCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, boolean>>();
     const matches = (element: Element, context: AdapterContext) => adapter.matches(context.url)
         && context.url.hostname === 'www.facebook.com' && /^\/[^/]+\/posts\/[^/]+(?:\/[^/]+)*\/?$/u.test(context.url.pathname)
-        && predicate(element);
+        && readSyncCache(predicateCache, element, () => predicate(element));
     const wrapped = Object.create(Object.getPrototypeOf(adapter), Object.getOwnPropertyDescriptors(adapter)) as TranslationSiteAdapter;
     Object.defineProperty(wrapped, 'observedAttributes', {enumerable: true, get() {
         const attributes = adapter.observedAttributes;

@@ -59,6 +59,12 @@ export function createContentPageAvailabilityRuntime(
     let pendingReconcile: Promise<void> | null = null;
     let reconcileRequestVersion = 0;
     let disabledStateApplied = false;
+    let mainWorldBridgesEnabled = false;
+    const syncMainWorldBridges = (enabled: boolean): void => {
+        if (mainWorldBridgesEnabled === enabled) return;
+        mainWorldBridgesEnabled = enabled;
+        dependencies.setMainWorldBridgesEnabled(enabled);
+    };
 
     const disposeVideoSubtitlePage = (): void => {
         disposeVideoSubtitle?.();
@@ -92,6 +98,7 @@ export function createContentPageAvailabilityRuntime(
         autoTranslationPageIdentity = null;
         if (disabledStateApplied) return;
         disabledStateApplied = true;
+        mainWorldBridgesEnabled = false;
         dependencies.setMainWorldBridgesEnabled(false);
         disposeVideoSubtitlePage();
         dependencies.disposePageFeatures();
@@ -104,9 +111,9 @@ export function createContentPageAvailabilityRuntime(
                 return;
             }
             disabledStateApplied = false;
-            dependencies.setMainWorldBridgesEnabled(true);
+            syncMainWorldBridges(true);
             const activation = dependencies.activatePageFeatures();
-            // composition root 在首个 await 前发布 featureController 并安装样式。
+            // composition root 同步发布 featureController 并挂载按需样式，不阻塞在语言包读取上。
             // 全文会话自持 DOM observer 和取消域，不必等待 share-card 等 UI 完成。
             if (dependencies.isEnabled() && dependencies.isPageFeaturesActive()) refreshAutoTranslation();
             await activation;
@@ -116,7 +123,7 @@ export function createContentPageAvailabilityRuntime(
             }
             // 失效期间 dispose 会让刚完成的 activation 过期；重新激活而不是发布半激活状态。
             if (!dependencies.isPageFeaturesActive()) continue;
-            dependencies.setMainWorldBridgesEnabled(true);
+            syncMainWorldBridges(true);
             syncVideoSubtitlePage();
             refreshAutoTranslation();
             return;

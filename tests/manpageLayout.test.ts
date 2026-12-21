@@ -1,7 +1,7 @@
 import {parseHTML} from 'linkedom';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {registerManpagePreparation, unregisterManpagePreparation} from '@/src/core/translation/manpage';
-import {alignManpageTranslation, prepareManpageTranslation} from '@/src/features/full-page-translation/content/manpageLayout';
+import {alignManpageTranslation, prepareManpageTranslation, withManpageLayoutBatch} from '@/src/features/full-page-translation/content/manpageLayout';
 
 const registered: {pre: Element; paragraph: Element}[] = [];
 afterEach(() => {
@@ -446,5 +446,26 @@ describe('man7 shared source column width', () => {
         }
         alignManpageTranslation(f.paragraph, f.content);
         expectWidth(f.content, expectedWidth(body));
+    });
+
+    it('reuses cached widestWrappedLine per pre across sibling paragraphs inside nested withManpageLayoutBatch', () => {
+        const f = fixture(body);
+        plainGeometry(f);
+        const secondParagraph = addParagraph(f, body, f.pre);
+        const secondContent = f.document.createElement('span');
+        secondContent.className = 'fluent-read-bilingual-content';
+        secondContent.setAttribute('data-fr-translation-owned', 'true');
+        secondContent.getBoundingClientRect = () => ({left: 10, width: 200, height: 20} as DOMRect);
+        secondParagraph.appendChild(secondContent);
+        const childrenSpy = vi.spyOn(f.pre, 'children', 'get');
+        withManpageLayoutBatch(() => {
+            withManpageLayoutBatch(() => {
+                alignManpageTranslation(f.paragraph, f.content);
+                alignManpageTranslation(secondParagraph, secondContent);
+            });
+        });
+        expectWidth(f.content, expectedWidth(body));
+        expectWidth(secondContent, expectedWidth(body));
+        expect(childrenSpy).toHaveBeenCalledTimes(1);
     });
 });

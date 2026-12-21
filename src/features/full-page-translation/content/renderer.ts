@@ -21,8 +21,9 @@ import { options } from "@/src/core/config/catalog";
 import { normalizeUiLanguage, translateLegacyText } from "@/src/core/i18n";
 import { config } from "@/src/services/config/store";
 import {
-    createTranslationTruncationLayoutBatch,
     ensureTranslationTruncationLayout,
+    ensureTranslationTruncationLayoutsBatch,
+    markListViewHeadingBilingual,
     refreshBilingualContainmentSnapshot,
 } from "@/src/features/full-page-translation/content/layout";
 import {applyLongParagraphLineBreaks} from "@/src/core/translation/lineBreak";
@@ -34,9 +35,30 @@ import {
     enableBilingualRenderingContainment,
     enableBilingualRenderingContainmentBatch,
 } from './renderingContainment';
-import {prepareManpageTranslation, alignManpageTranslation} from './manpageLayout';
+import {prepareManpageTranslation, alignManpageTranslation, withManpageLayoutBatch} from './manpageLayout';
 import {prepareBilingualFlowLayout} from './bilingualFlowLayout';
 import {prepareInsideListTranslation} from './insideListLayout';
+
+type TranslationStyleEntry = (typeof options.styles)[number];
+let cachedStylesRef: typeof options.styles | null = null;
+let cachedStylesLength = -1;
+let cachedStylesLast: TranslationStyleEntry | undefined;
+let cachedStylesMap = new Map<TranslationStyleEntry['value'], TranslationStyleEntry>();
+
+function getStyleByValue(value: TranslationStyleEntry['value']): TranslationStyleEntry | undefined {
+    const styles = options.styles;
+    const last = styles.at(-1);
+    if (styles !== cachedStylesRef || styles.length !== cachedStylesLength || last !== cachedStylesLast) {
+        cachedStylesRef = styles;
+        cachedStylesLength = styles.length;
+        cachedStylesLast = last;
+        cachedStylesMap = new Map();
+        for (const item of styles) {
+            if (!item.disabled && !cachedStylesMap.has(item.value)) cachedStylesMap.set(item.value, item);
+        }
+    }
+    return cachedStylesMap.get(value);
+}
 
 /**
  * 译文允许保留的内联元素。
@@ -341,7 +363,7 @@ function createBilingualTranslationContent(
     content.dir = "auto";
 
     const styleValue = renderOptions.style ?? config.style;
-    const style = options.styles.find((item) => item.value === styleValue && !item.disabled);
+    const style = getStyleByValue(styleValue);
     if (style?.class) content.classList.add(style.class);
 
     if (import.meta.env.BROWSER !== 'userscript' && renderOptions.personalCorrectionId) {
@@ -390,7 +412,10 @@ function createBilingualTranslationContent(
 
 function syncListViewHeadingBilingualMarker(node: HTMLElement): void {
     const heading = node.closest?.('[data-listview-item-title-container="true"] > h3');
-    if (heading) heading.setAttribute('data-fr-listview-bilingual', 'true');
+    if (heading) {
+        heading.setAttribute('data-fr-listview-bilingual', 'true');
+        markListViewHeadingBilingual();
+    }
 }
 
 function insertPreparedBilingualTranslationContent(
@@ -500,9 +525,10 @@ export function withBilingualRenderCommitBatch<T>(callback: () => T): T {
         if (pending.length > 0) {
             const connected = pending.filter((entry) => entry.node.isConnected && entry.content.isConnected);
             if (connected.length > 0) {
-                for (const entry of connected) alignManpageTranslation(entry.node, entry.content);
-                const ensureTruncation = createTranslationTruncationLayoutBatch();
-                for (const entry of connected) ensureTruncation(entry.node);
+                withManpageLayoutBatch(() => {
+                    for (const entry of connected) alignManpageTranslation(entry.node, entry.content);
+                });
+                ensureTranslationTruncationLayoutsBatch(connected.map((entry) => entry.node));
                 const contained = enableBilingualRenderingContainmentBatch(connected.map((entry) => entry.content));
                 for (let index = 0; index < connected.length; index += 1) {
                     if (contained[index]) refreshBilingualContainmentSnapshot(connected[index]!.node, connected[index]!.content);
@@ -524,11 +550,12 @@ export function appendBilingualTranslationsBatch(
         const entry = entries[index]!;
         insertPreparedBilingualTranslationContent(entry.node, prepared[index]!, entry.renderOptions);
     }
-    for (let index = 0; index < entries.length; index += 1) {
-        alignManpageTranslation(entries[index]!.node, prepared[index]!);
-    }
-    const ensureTruncation = createTranslationTruncationLayoutBatch();
-    for (const entry of entries) ensureTruncation(entry.node);
+    withManpageLayoutBatch(() => {
+        for (let index = 0; index < entries.length; index += 1) {
+            alignManpageTranslation(entries[index]!.node, prepared[index]!);
+        }
+    });
+    ensureTranslationTruncationLayoutsBatch(entries.map((entry) => entry.node));
     enableBilingualRenderingContainmentBatch(prepared);
     return prepared;
 }

@@ -3904,4 +3904,101 @@ describe('input translation content feature', () => {
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         expect(findTooltipText(harness.tooltipRecords.at(-1).ui.mounted)).toContain('当前编辑器限制自动写入');
     });
+
+    it('提示条在支持构造样式表时复用单一 CSSStyleSheet 并在 adoptedStyleSheets 只读时回退 style 节点', async () => {
+        class MockCSSStyleSheet {
+            css = '';
+            replaceSync(text: string) { this.css = text; }
+        }
+        vi.stubGlobal('CSSStyleSheet', MockCSSStyleSheet);
+        vi.resetModules();
+        const {createInputTranslationTooltipController} = await import('@/src/features/input-translation/content/tooltipUi');
+        const records: any[] = [];
+        let throwOnAssign = false;
+        const makeCreateUi = () => vi.fn(async (_ctx: unknown, options: any) => {
+            const container = fakeElement('div');
+            const appended: any[] = [];
+            const adopted: unknown[] = [];
+            const shadow: any = {
+                ownerDocument: {createElement: (tag: string) => fakeElement(tag)},
+                append: (node: any) => appended.push(node),
+                appended,
+            };
+            Object.defineProperty(shadow, 'adoptedStyleSheets', {
+                configurable: true,
+                get: () => adopted,
+                set: (value: unknown[]) => {
+                    if (throwOnAssign) throw new Error('read-only');
+                    adopted.length = 0;
+                    adopted.push(...value);
+                },
+            });
+            const ui: any = {
+                shadow,
+                shadowHost: fakeElement('div'),
+                mounted: null,
+                remove: vi.fn(),
+                mount: vi.fn(() => { ui.mounted = options.onMount(container); }),
+            };
+            records.push({options, shadow, ui});
+            return ui;
+        });
+        const target = fakeElement('input');
+        const deps: any = {
+            config: {uiLanguage: 'zh-CN', theme: 'light', animations: false},
+            context: {isInvalid: false},
+            document: {
+                createElement: (tag: string) => fakeElement(tag),
+                body: fakeElement('body'),
+                documentElement: fakeElement('html'),
+                defaultView: {getComputedStyle: () => ({backgroundColor: 'rgb(255,255,255)'}), addEventListener: vi.fn(), removeEventListener: vi.fn()},
+            },
+            createUi: makeCreateUi(),
+            logger: {error: vi.fn()},
+        };
+        const controller = createInputTranslationTooltipController({
+            deps, later: (cb) => cb(), isEnabled: () => true, getActiveRequestId: () => 1, onTooltipDetached: vi.fn(),
+        });
+        const abort = new AbortController();
+        await controller.show(target, 'inputWriting.input.translating', 'info', 1, abort.signal);
+        expect(records[0].options.css).toBe('');
+        expect(records[0].shadow.adoptedStyleSheets).toHaveLength(1);
+        const firstSheet = records[0].shadow.adoptedStyleSheets[0];
+        controller.remove(1, true);
+
+        await controller.show(target, 'inputWriting.input.translating', 'info', 1, abort.signal);
+        expect(records[1].shadow.adoptedStyleSheets[0]).toBe(firstSheet);
+        controller.remove(1, true);
+
+        throwOnAssign = true;
+        await controller.show(target, 'inputWriting.input.translating', 'info', 1, abort.signal);
+        expect(records[2].shadow.appended).toHaveLength(1);
+        expect(records[2].shadow.appended[0].tagName).toBe('STYLE');
+        controller.remove(1, true);
+
+        const origCreateUi = deps.createUi;
+        deps.createUi = vi.fn(async (_ctx: unknown, options: any) => {
+            const container = fakeElement('div');
+            const appended: any[] = [];
+            const shadow: any = {
+                ownerDocument: {createElement: (tag: string) => fakeElement(tag)},
+                append: (node: any) => appended.push(node),
+                appended,
+            };
+            const ui: any = {
+                shadow,
+                shadowHost: fakeElement('div'),
+                mounted: null,
+                remove: vi.fn(),
+                mount: vi.fn(() => { ui.mounted = options.onMount(container); }),
+            };
+            records.push({options, shadow, ui});
+            return ui;
+        });
+        await controller.show(target, 'inputWriting.input.translating', 'info', 1, abort.signal);
+        expect(records[3].shadow.appended).toHaveLength(1);
+        expect(records[3].shadow.appended[0].tagName).toBe('STYLE');
+        controller.remove(1, true);
+        deps.createUi = origCreateUi;
+    });
 });

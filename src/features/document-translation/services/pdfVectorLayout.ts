@@ -267,7 +267,7 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         }
     }
 
-    const preparedStrip = sourceEmbedder.prepareStrippedPage(pageData.pageNumber, pageData, eraseRects, preservedRects);
+    const preparedStrip = await sourceEmbedder.prepareStrippedPageAsync(pageData.pageNumber, pageData, eraseRects, preservedRects, signal);
     sourceEmbedder.releasePageDecodeCache(pageData.pageNumber);
     if (!preparedStrip || !preparedStrip.ok || !preparedStrip.result) {
         return {ok: false};
@@ -715,12 +715,12 @@ export async function tryRenderVectorReadingPages(request: VectorReadingPagesReq
             if (splitsAcrossPages) {
                 // 超高区域将被拆分为多张互不相交条带；先校验上下两半即可在嵌入字体前发现任何跨条带裁切失败，保持零孤儿。
                 const half = rect.height / 2;
-                if (!sourceEmbedder.prepareCroppedRegion(pageData.pageNumber, pageData, {...rect, height: half}).ok
-                    || !sourceEmbedder.prepareCroppedRegion(pageData.pageNumber, pageData, {...rect, y: rect.y + half, height: rect.height - half}).ok) {
+                if (!(await sourceEmbedder.prepareCroppedRegionAsync(pageData.pageNumber, pageData, {...rect, height: half}, signal)).ok
+                    || !(await sourceEmbedder.prepareCroppedRegionAsync(pageData.pageNumber, pageData, {...rect, y: rect.y + half, height: rect.height - half}, signal)).ok) {
                     return false;
                 }
             } else {
-                const prepared = sourceEmbedder.prepareCroppedRegion(pageData.pageNumber, pageData, rect);
+                const prepared = await sourceEmbedder.prepareCroppedRegionAsync(pageData.pageNumber, pageData, rect, signal);
                 if (!prepared.ok) return false;
                 precheckedRegions.set(rectKey(rect), prepared);
             }
@@ -802,7 +802,7 @@ export async function tryRenderVectorReadingPages(request: VectorReadingPagesReq
                 if (item.kind !== 'region') continue;
                 signal?.throwIfAborted();
                 const prepared = precheckedRegions.get(rectKey(item.sourceRect))
-                    ?? sourceEmbedder.prepareCroppedRegion(pageData.pageNumber, pageData, item.sourceRect);
+                    ?? await sourceEmbedder.prepareCroppedRegionAsync(pageData.pageNumber, pageData, item.sourceRect, signal);
                 preparedRegions.set(item, prepared);
             }
         }

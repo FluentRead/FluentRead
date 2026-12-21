@@ -5,7 +5,7 @@
  * 模块边界：纯 linkedom + core 单测，不访问网络、不启动浏览器。
  */
 import {parseHTML} from 'linkedom';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {builtinSiteRulePack} from '@/src/core/site-adaptation/catalog';
 import {composeSiteAdapters} from '@/src/core/site-adaptation/compiler';
 import {classifyXProtectedChromeElement, withXProtectedChrome} from '@/src/core/site-adaptation/xProtectedChrome';
@@ -431,5 +431,23 @@ describe('X 侧边栏、用户名、@handle、元数据与关键界面保护 (xP
         expect(shouldSkipTranslationForTarget('@geoqiao 好的', 'zh-Hans')).toBe(true);
         expect(shouldSkipTranslationForTarget('@geoqiao 哈哈', 'zh-Hans')).toBe(true);
         expect(shouldSkipTranslationForTarget('@geoqiao 好的', 'en')).toBe(false);
+    });
+
+    it('memoizes classification per synchronous DOM read cache batch and stays fresh across mutations', async () => {
+        const {createSynchronousDomReadCache, withSynchronousDomReadCache} = await import('@/src/core/translation/dom');
+        const doc = makeDoc('<div class="x-middot-group"><a id="meta" href="/alice/status/123">3小时</a></div>');
+        const meta = doc.getElementById('meta')!;
+        const closestSpy = vi.spyOn(meta, 'closest');
+        withSynchronousDomReadCache(createSynchronousDomReadCache(), () => {
+            expect(classifyXProtectedChromeElement(meta)).toBe('metadata');
+            const calls = closestSpy.mock.calls.length;
+            expect(classifyXProtectedChromeElement(meta)).toBe('metadata');
+            expect(closestSpy.mock.calls.length).toBe(calls);
+        });
+        meta.textContent = '普通正文';
+        withSynchronousDomReadCache(createSynchronousDomReadCache(), () => {
+            expect(classifyXProtectedChromeElement(meta)).toBeNull();
+        });
+        closestSpy.mockRestore();
     });
 });

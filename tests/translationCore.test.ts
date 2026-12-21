@@ -5542,6 +5542,7 @@ describe('带有读屏副本的分行标题', () => {
     it.each([
         ['nav', headingMarkup],
         ['h2', headingMarkup.replace('class="visually-hidden"', '')],
+        ['h2', headingMarkup + '<em>其他辅助信息</em>'],
         ['h2', headingMarkup.replace('Turn AI into a competitive advantage.', '')],
         ['h2', headingMarkup.replace('Turn AI into a competitive advantage.', '<strong>Readable copy</strong>')],
         ['h2', headingMarkup.replace('Turn AI into</span>', '<strong>Turn AI into</strong></span>')],

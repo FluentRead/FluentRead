@@ -191,6 +191,12 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
             }
             slot.busy = false;
             slot.activeId = null;
+            worker.onmessage = null;
+            worker.onerror = null;
+            worker.terminate();
+            const slotIndex = slots.indexOf(slot);
+            if (slotIndex >= 0) slots.splice(slotIndex, 1);
+            spawnExhausted = true;
             dispatch();
         };
         slots.push(slot);

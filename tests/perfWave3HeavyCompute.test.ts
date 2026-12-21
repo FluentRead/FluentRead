@@ -601,30 +601,53 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         const ownedPost = receivedTransfers.at(-1)!;
         expect(ownedPost.transfer).toEqual([ownedBytes.buffer]);
 
-        // If worker crashes after taking ownership of a transferred buffer (detached), reject cleanly instead of corrupt fallback
+        // Dedicated pool verifies worker.onerror terminates & evicts dead slot instead of redispatching to it
+        const errorPool = createPdfComputeWorkerPool({maxWorkers: 2, createWorker: makeMockWorker});
         triggerNextOnError = true;
         simulateDetachOnError = true;
-        await expect(pool.runStrip({
+        await expect(errorPool.runStrip({
             bytes: new TextEncoder().encode('BT (Crash) Tj ET'),
             transferBytes: true,
             options: {mode: 'erase-inside', targetRects: [], toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
         })).rejects.toThrow(/移交/u);
+        const deadPort = createdPorts.at(-1)!;
+        expect(deadPort.terminate).toHaveBeenCalledOnce();
+        expect(errorPool.size).toBe(0);
+        // Subsequent task falls back cleanly without redispatching to terminated worker
+        expect((await errorPool.runLayout({atoms: [], graphics: [], width: 500, height: 700})).blocks).toEqual([]);
+        expect(deadPort.onmessage).toBeNull();
+        expect(deadPort.onerror).toBeNull();
+        errorPool.dispose();
 
         // If worker crashes with transferBytes: true while buffer is still intact (not detached), fallback succeeds
+        const intactErrorPool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: makeMockWorker});
         triggerNextOnError = true;
-        expect((await pool.runStrip({
+        expect((await intactErrorPool.runStrip({
             bytes: new TextEncoder().encode('BT (Intact) Tj ET'),
             transferBytes: true,
             options: {mode: 'erase-inside', targetRects: [], toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
         })).ok).toBe(true);
+        expect(intactErrorPool.size).toBe(0);
+        intactErrorPool.dispose();
 
-        // postMessage throw -> main-thread fallback
+        // postMessage throw -> main-thread fallback on healthy pool
         failNextPost = true;
         expect((await pool.runLayout({atoms: [], graphics: [], width: 500, height: 700})).blocks).toEqual([]);
 
-        // worker.onerror -> main-thread fallback
+        // worker.onerror on healthy layout task -> terminates slot & falls back cleanly
+        const layoutErrorPool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: makeMockWorker});
         triggerNextOnError = true;
-        expect((await pool.runLayout({atoms: [], graphics: [], width: 500, height: 700})).blocks).toEqual([]);
+        expect((await layoutErrorPool.runLayout({atoms: [], graphics: [], width: 500, height: 700})).blocks).toEqual([]);
+        expect(layoutErrorPool.size).toBe(0);
+        layoutErrorPool.dispose();
+
+        // worker.onerror where fallback synchronously disposes the pool before slot splice runs
+        const selfDisposePool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: makeMockWorker});
+        triggerNextOnError = true;
+        const selfDisposeWork = selfDisposePool.runLayout({get atoms() { selfDisposePool.dispose(); return []; }, graphics: [], width: 100, height: 100});
+        // Run worker postMessage with getter evaluated once on serialize; instead trigger dispose via thrown fallback error caught by caller or mock
+        await expect(selfDisposeWork).resolves.toBeDefined();
+        selfDisposePool.dispose();
 
         // Default createWorker path when Worker & window exist (CSP throw falls back on first task)
         vi.stubGlobal('window', {});

@@ -218,9 +218,19 @@ export class MaterialRepository {
         await this.migrate();
         const query = materialText(options.search, 240).toLocaleLowerCase();
         const topic = materialText(options.topic, 80);
-        return (await this.db.materials.toArray()).filter(record => Boolean(record.archivedAt !== null) === (options.archived === true)
+        const matchesQuery = (record: MaterialRecord): boolean => {
+            if (!query) return true;
+            if (record.title.toLocaleLowerCase().includes(query)) return true;
+            if (record.source.url && record.source.url.toLocaleLowerCase().includes(query)) return true;
+            if (record.topics.some(item => item.toLocaleLowerCase().includes(query))) return true;
+            return record.references.some(ref =>
+                Boolean(ref.excerpt && ref.excerpt.toLocaleLowerCase().includes(query))
+                || Boolean(ref.note && ref.note.toLocaleLowerCase().includes(query)));
+        };
+        return (await this.db.materials.filter(record =>
+            Boolean(record.archivedAt !== null) === (options.archived === true)
             && (!topic || record.topics.includes(topic))
-            && (!query || `${record.title} ${record.source.url ?? ''} ${record.topics.join(' ')} ${record.references.map(ref => `${ref.excerpt ?? ''} ${ref.note ?? ''}`).join(' ')}`.toLocaleLowerCase().includes(query)))
+            && matchesQuery(record)).toArray())
             .sort((a, b) => b.lastReadAt - a.lastReadAt || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
     }
     async capture(input: MaterialCaptureInput, now = Date.now()): Promise<MaterialRecord> {

@@ -266,6 +266,7 @@ import {
   onMounted,
   ref,
   shallowRef,
+  triggerRef,
   watch,
 } from 'vue';
 import browser from 'webextension-polyfill';
@@ -632,7 +633,8 @@ async function loadPagedList(ticket: number, epoch: number, signal: AbortSignal)
     if (!active || ticket !== generation || !viewVisible.value || epoch !== visibilityEpoch || signal.aborted || currentSession !== session) {
       return false;
     }
-    materials.value = [...materials.value, ...next.items];
+    materials.value.push(...next.items);
+    triggerRef(materials);
     materialNext.value = next.nextOffset;
   }
   topics.value = [];
@@ -739,7 +741,8 @@ async function showMoreMaterials(): Promise<void> {
       throw Error('材料列表已变化，请刷新。');
     }
     if (active && ticket === generation && viewVisible.value && epoch === visibilityEpoch && currentSession === session) {
-      materials.value = [...materials.value, ...page.items];
+      materials.value.push(...page.items);
+      triggerRef(materials);
       materialNext.value = page.nextOffset;
       materialVisibleTarget = materials.value.length;
     }

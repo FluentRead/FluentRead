@@ -1231,4 +1231,49 @@ describe('document history storage', () => {
         expect(await history.clear()).toBe(true);
         expect(await history.loadArticleProgress('article')).toBeUndefined();
     });
+
+    it('uses readonly transaction for versioned loadChecked and handles mid-read abort cleanly', async () => {
+        const factory = new IDBFactory();
+        const history = createDocumentHistory(factory);
+        expect(await history.save(record('ro-doc', 1))).toBe(true);
+        const modes: IDBTransactionMode[] = [];
+        const spyFactory = {
+            open: (name: string, version?: number) => {
+                const req = factory.open(name, version);
+                req.addEventListener('success', () => {
+                    const db = req.result;
+                    const origTx = db.transaction.bind(db);
+                    db.transaction = ((stores: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) => {
+                        modes.push(mode ?? 'readonly');
+                        return origTx(stores, mode, options);
+                    }) as typeof db.transaction;
+                });
+                return req;
+            },
+        } as unknown as IDBFactory;
+        const checked = await createDocumentHistory(spyFactory).loadChecked('ro-doc');
+        expect(checked.status).toBe('ok');
+        expect(modes).toEqual(['readonly']);
+
+        // Abort during readonly snapshot transaction exercises abort & onabort cleanup path
+        const abortingFactory = {
+            open: () => {
+                const opened = {result: {
+                    close: () => undefined,
+                    transaction: () => {
+                        const tx: any = {
+                            error: new Error('aborted'),
+                            abort: () => { queueMicrotask(() => tx.onabort?.()); },
+                            objectStore: () => ({get: () => ({})}),
+                        };
+                        return tx;
+                    },
+                }} as unknown as IDBOpenDBRequest;
+                queueMicrotask(() => opened.onsuccess?.(new Event('success')));
+                return opened;
+            },
+        } as unknown as IDBFactory;
+        const abortedRes = await createDocumentHistory(abortingFactory, 15).loadChecked('ro-doc');
+        expect(abortedRes).toEqual({status: 'unavailable'});
+    });
 });

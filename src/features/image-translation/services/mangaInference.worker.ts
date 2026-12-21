@@ -69,7 +69,7 @@ export function startMangaInferenceWorker(): void {
     const scope = self as unknown as {postMessage(message: MangaInferenceResponse, transfer: Transferable[]): void};
     const post = (response: MangaInferenceResponse) => {
         const transfer:Transferable[]=[],result=response.result;
-        if(result instanceof Float32Array||result instanceof Uint8Array||result instanceof Uint8ClampedArray){if(result.buffer instanceof ArrayBuffer)transfer.push(result.buffer);}
+        if(result instanceof Float32Array||result instanceof Uint8Array||result instanceof Uint8ClampedArray){if(result.byteOffset===0&&result.buffer instanceof ArrayBuffer&&result.byteLength===result.buffer.byteLength)transfer.push(result.buffer);}
         else {
             const frames=result&&typeof result==='object'?result.imageDetectionFrames:undefined;
             if(frames?.length){

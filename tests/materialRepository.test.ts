@@ -300,7 +300,7 @@ describe('local material lifecycle', () => {
         const all = vi.spyOn(db.materials,'toArray');
         try {
             const rows = await new MaterialRepository(db,async()=>context).list();
-            expect(eachCalls).toBe(1); expect(all).toHaveBeenCalledOnce(); // Final list, not migration.
+            expect(eachCalls).toBe(1); expect(all).not.toHaveBeenCalled(); // Neither migration nor list() calls unfiltered table.toArray().
             expect(seen).toEqual(records.map(record=>record.id).sort());
             expect(rows).toHaveLength(13);
             for (const record of records) expect(rows.find(row=>row.id===record.id)).toEqual(record);
@@ -740,5 +740,17 @@ describe('material background privacy and source boundary', () => {
         expect(await h.handle(message('get',{id:record.id}),ui)).toMatchObject({success:true,data:{id:record.id}});
         expect(await h.handle(message('generation'),page)).toEqual({success:true,data:0});
         expect(await h.handle(message('clear'),ui)).toEqual({success:true,data:true});
+    });
+    it('matches search queries across title, URL, topic, excerpt, and note without matching unrelated records', async () => {
+        await repository.capture({
+            source: {kind: 'article', url: 'https://match-url.test/doc', title: 'Alpha Title'},
+            reference: {kind: 'note', id: 'n1', excerpt: 'UniqueExcerpt', note: 'UniqueNote'},
+        }, 10);
+        const rec = (await repository.list())[0]!;
+        await repository.update(rec.id, {topics: ['SpecialTopic']}, 20);
+        for (const q of ['alpha title', 'match-url.test', 'specialtopic', 'uniqueexcerpt', 'uniquenote']) {
+            expect(await repository.list({search: q})).toHaveLength(1);
+        }
+        expect(await repository.list({search: 'does-not-exist'})).toHaveLength(0);
     });
 });

@@ -107,12 +107,46 @@ export async function restoreVocabularySnapshot(db: FluentReadVocabularyBookData
   if (reviewLogs.length) await db.reviewLogs.bulkAdd(reviewLogs);
 }
 
+const SCALAR_ENTRY_KEYS: readonly (keyof VocabularyEntry)[] = [
+  'id', 'identityKey', 'sourceLanguage', 'term', 'kind', 'note', 'noteUpdatedAt',
+  'normalizedTerm', 'phonetic', 'partOfSpeech', 'createdAt', 'updatedAt', 'lastSeenAt',
+  'encounterCount', 'masteryLevel', 'status', 'nextReviewAt', 'lastReviewedAt',
+  'reviewCount', 'lapseCount', 'schemaVersion',
+];
+const CONTEXT_KEYS = ['text', 'sourceUrl', 'pageTitle', 'capturedAt'] as const;
+const VIDEO_KEYS = ['platform', 'startMs', 'endMs'] as const;
+const DOCUMENT_KEYS = ['fingerprint', 'page', 'section'] as const;
+
+function areSameOptionalObject<T extends object>(left: T | undefined, right: T | undefined, keys: readonly (keyof T)[]): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return keys.every((key) => left[key] === right[key]);
+}
+
+function areVocabularyEntriesEqual(left: VocabularyEntry, right: VocabularyEntry): boolean {
+  if (SCALAR_ENTRY_KEYS.some((key) => left[key] !== right[key])) return false;
+  const leftKeys = Object.keys(left.translations);
+  if (leftKeys.length !== Object.keys(right.translations).length) return false;
+  // mergeImportedEntry always unions translation keys, so equal length implies identical key sets.
+  for (const key of leftKeys) {
+    const a = left.translations[key];
+    const b = right.translations[key];
+    if (a.text !== b.text || a.updatedAt !== b.updatedAt) return false;
+  }
+  if (left.contexts.length !== right.contexts.length) return false;
+  return left.contexts.every((context, index) => {
+    const other = right.contexts[index]!;
+    return areSameOptionalObject(context.video, other.video, VIDEO_KEYS)
+      && areSameOptionalObject(context.document, other.document, DOCUMENT_KEYS)
+      && areSameOptionalObject(context, other, CONTEXT_KEYS);
+  });
+}
+
 export class VocabularyBookRepository {
   constructor(private readonly db: FluentReadVocabularyBookDatabase = vocabularyBookDb) {}
 
   async list(options: VocabularyListOptions = {}): Promise<VocabularyEntry[]> {
     return this.db.transaction('r', this.db.entries, async () => {
-      let entries = await this.db.entries.toArray();
       const statuses = options.status
         ? new Set(Array.isArray(options.status) ? options.status : [options.status])
         : null;
@@ -124,12 +158,18 @@ export class VocabularyBookRepository {
         : '';
       const search = options.search ? normalizeComparableText(options.search, MAX_TRANSLATION_LENGTH) : '';
       const now = sanitizeTimestamp(options.now, Date.now());
+      let entries = await (options.dueOnly
+        ? this.db.entries.where('nextReviewAt').belowOrEqual(now).toArray()
+        : statuses && statuses.size === 1
+          ? this.db.entries.where('status').equals([...statuses][0]!).toArray()
+          : sourceLanguage
+            ? this.db.entries.where('sourceLanguage').equals(sourceLanguage).toArray()
+            : this.db.entries.toArray());
 
       entries = entries.filter((entry) => {
         if (statuses && !statuses.has(entry.status)) return false;
         if (sourceLanguage && entry.sourceLanguage !== sourceLanguage) return false;
         if (targetLanguage && !entry.translations[targetLanguage]) return false;
-        if (options.dueOnly && (entry.nextReviewAt === null || entry.nextReviewAt > now)) return false;
         if (
           search &&
           !entry.normalizedTerm.includes(search) &&
@@ -488,7 +528,7 @@ export class VocabularyBookRepository {
           candidate.sourceIds.forEach((sourceId) => {
             if (!ambiguousSourceIds.has(sourceId)) sourceIdToTargetId.set(sourceId, existing.id);
           });
-          if (JSON.stringify(merged) === JSON.stringify(existing)) {
+          if (areVocabularyEntriesEqual(merged, existing)) {
             skipped += 1;
           } else {
             entriesToPut.push(merged);

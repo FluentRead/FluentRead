@@ -176,7 +176,7 @@
             <figure v-if="mode !== 'source' || readable" class="pdf-page-column" :class="{translated: mode !== 'source'}" :aria-label="t(mode === 'source' ? 'document.pdfReading.original' : 'document.pdfReading.translated')">
               <article v-if="presentation === 'readable'" :ref="element => setReadingHost(layout.page.pageNumber, element)" class="pdf-reading-sheet" :class="{'pdf-reflow-split': reflowSplitActive}" :data-page-number="layout.page.pageNumber" :data-pdf-reading-page="layout.page.pageNumber" :style="{'--pdf-reading-font-size': `${readingFontSize}px`}">
                 <template v-for="entry in readingPlans.get(layout.page.pageNumber)?.entries" :key="entry.id">
-                  <figure v-if="entry.kind === 'region'" class="pdf-reading-region" :class="{'has-figure-controls': Boolean(regionFigureTarget(layout.page.pageNumber, entry))}" :data-pdf-region-id="entry.id" :data-pdf-region-kind="entry.role" :data-pdf-source-rect="JSON.stringify(entry.sourceRect)">
+                  <figure v-if="entry.kind === 'region'" class="pdf-reading-region" :class="{'has-figure-controls': Boolean(regionFigureTarget(layout.page.pageNumber, entry))}" :data-pdf-region-id="entry.id" :data-pdf-region-kind="entry.role" :data-pdf-source-rect="formatSourceRectAttr(entry.sourceRect)">
                     <div class="pdf-region-stage">
                       <div :ref="element => setRegionHost(layout.page.pageNumber, entry.id, element)" class="pdf-region-canvas" :style="{width: `${entry.sourceRect.width * (entry.role === 'figure' ? 2 : 1.5) * readingFontSize / 16}px`, aspectRatio: `${entry.sourceRect.width} / ${entry.sourceRect.height}`}" :aria-label="t('document.pdfReading.preservedRegion')" />
                       <template v-for="target in regionFigureTargets(layout.page.pageNumber, entry)" :key="target.key">
@@ -1381,6 +1381,14 @@ function handleToolbarFiguresAction(): void {
   } else if (props.canTranslateFigures) {
     emit('translate-all-figures');
   }
+}
+const sourceRectAttrCache = new WeakMap<object, string>();
+function formatSourceRectAttr(rect: object): string {
+  const cached = sourceRectAttrCache.get(rect);
+  if (cached !== undefined) return cached;
+  const serialized = JSON.stringify(rect);
+  sourceRectAttrCache.set(rect, serialized);
+  return serialized;
 }
 function regionFigureTargets(pageNumber: number, entry: PdfReadingRegionEntry): PdfFigureImageTarget[] {
   if (entry.role !== 'figure') return [];

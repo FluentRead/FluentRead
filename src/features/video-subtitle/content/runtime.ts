@@ -1348,7 +1348,7 @@ function mountVideoSubtitleRuntime(): () => void {
   };
 
   const stopUiSyncTimer = () => { if (uiSyncTimer !== undefined) window.clearInterval(uiSyncTimer); uiSyncTimer = undefined; };
-  const startUiSyncTimer = () => { if (!destroyed && document.visibilityState !== 'hidden' && uiSyncTimer === undefined) uiSyncTimer = window.setInterval(syncPlayerUi, 1000); };
+  const startUiSyncTimer = () => { if (!destroyed && config.on && isSupportedVideoPage() && document.visibilityState !== 'hidden' && uiSyncTimer === undefined) uiSyncTimer = window.setInterval(syncPlayerUi, 1000); };
   const handleVideoVisibilityChange = () => {
     if (document.visibilityState === 'hidden') { stopCaptionClock(); stopUiSyncTimer(); return; }
     startUiSyncTimer(); syncPlayerUi(); scheduleSubtitleLayout();
@@ -1417,7 +1417,7 @@ function mountVideoSubtitleRuntime(): () => void {
       humanCaptions.clear();
       observeSubtitleLayout(null, null);
       playerBinding?.sync();
-      stopCaptionClock();
+      stopCaptionClock(); stopUiSyncTimer();
       xCaptionSource.restoreTracks();
       closeMenu();
       menuControls.clearElements();
@@ -1432,7 +1432,7 @@ function mountVideoSubtitleRuntime(): () => void {
     const learningTarget = playerLocator.getTarget();
     if (learning.isOpen() && (learningTarget ? !learning.syncPlayer(learningTarget.player, learningTarget.video) : !learning.isConnected())) closeSentenceLearning();
     restoreSavedVideoPosition();
-    startCaptionClock();
+    startCaptionClock(); startUiSyncTimer();
     const layoutTarget = config.videoTranslationEnabled && config.videoSubtitleVisible !== false ? playerLocator.getTarget() : null;
     observeSubtitleLayout(layoutTarget?.player || null, layoutTarget?.video || null);
     ensurePretranslationTrack();
@@ -1470,7 +1470,6 @@ function mountVideoSubtitleRuntime(): () => void {
   // MAIN-world 桥在 document_start 捕获，而本 runtime 会等待配置与 DOM 就绪。
   // 先完成监听和页面状态初始化，再取回早到响应，避免滚动历史落入无时间轴回退。
   if (isYouTubeVideoPage()) document.dispatchEvent(new CustomEvent(YOUTUBE_BRIDGE_REPLAY_EVENT));
-  startUiSyncTimer();
 
   const unsubscribeConfig = subscribeConfig((nextConfig) => {
     reading.syncConfig(nextConfig);

@@ -933,23 +933,31 @@ async function decodePdfFigureImagesForPage(
     if (!figureImages || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return [];
     const entries = Object.values(figureImages).filter(fig => fig.pageNumber === pageNumber && !fig.unchanged && fig.bytes.length > 0);
     const decoded: Array<{figure: PdfTranslatedFigureImage; bitmap: HTMLImageElement; url: string}> = [];
-    for (const figure of entries) {
-        signal?.throwIfAborted();
-        const bytes = figure.bytes.byteOffset || figure.bytes.byteLength !== figure.bytes.buffer.byteLength
-            ? figure.bytes.slice()
-            : figure.bytes;
-        const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], {type: figure.format === 'jpeg' ? 'image/jpeg' : 'image/png'}));
-        try {
-            const bitmap = await new Promise<HTMLImageElement>((resolve, reject) => {
-                const img = new Image();
-                img.onload = () => resolve(img);
-                img.onerror = () => reject(new Error('无法解码翻译插图'));
-                img.src = url;
-            });
-            decoded.push({figure, bitmap, url});
-        } catch {
-            URL.revokeObjectURL(url);
+    try {
+        for (const figure of entries) {
+            signal?.throwIfAborted();
+            const bytes = figure.bytes.byteOffset || figure.bytes.byteLength !== figure.bytes.buffer.byteLength
+                ? figure.bytes.slice()
+                : figure.bytes;
+            const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], {type: figure.format === 'jpeg' ? 'image/jpeg' : 'image/png'}));
+            try {
+                const bitmap = await new Promise<HTMLImageElement>((resolve, reject) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.onerror = () => reject(new Error('无法解码翻译插图'));
+                    img.src = url;
+                });
+                decoded.push({figure, bitmap, url});
+            } catch {
+                URL.revokeObjectURL(url);
+            }
         }
+    } catch (error) {
+        for (const item of decoded) {
+            item.bitmap.src = '';
+            URL.revokeObjectURL(item.url);
+        }
+        throw error;
     }
     return decoded;
 }

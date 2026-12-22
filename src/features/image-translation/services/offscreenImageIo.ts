@@ -160,6 +160,7 @@ export async function translateImageTextsInExtension(
                 type: 'fluentReadImageTranslateTexts',
                 texts,
                 ...(imageLabelSlots?.length ? {imageLabelSlots} : {}),
+                ...(texts.length > 1 ? {allowPartialFailure: true} : {}),
                 title,
                 requestId: operationId,
                 timeoutMs: IMAGE_TEXT_TRANSLATION_TIMEOUT_MS,

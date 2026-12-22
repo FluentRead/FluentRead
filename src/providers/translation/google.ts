@@ -40,7 +40,9 @@ const GOOGLE_TRANSLATE_LIST_URL = 'https://translate.googleapis.com/translate_a/
 // Google 网页组件随浏览器脚本分发的公开协议标识，不是用户的 Google Cloud 凭据。
 const GOOGLE_BROWSER_PUBLIC_KEY = 'AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520';
 const GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS = 8_000;
+const GOOGLE_IMAGE_TOTAL_TIMEOUT_MS = 45_000;
 const GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS = 2_000;
+const GOOGLE_IMAGE_ATTEMPT_TIMEOUT_MS = 4_000;
 const GOOGLE_CAPTCHA_HINT = '可能触发了 CAPTCHA，请稍后重试';
 const GOOGLE_BLOCKED_COOLDOWN_MS = 300_000;
 const GOOGLE_FAILURE_COOLDOWN_MS = 30_000;
@@ -288,12 +290,13 @@ async function translateGoogleBatch(
     toLang: string,
     deadlineAt: number,
     callerSignal: AbortSignal,
+    attemptTimeoutMs = GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS,
 ): Promise<string[]> {
     const {responseBody} = await fetchGoogleResponse(endpoint, {
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
         body: new URLSearchParams({'f.req': createGoogleBatchRequest(texts, fromLang, toLang)}).toString(),
-    }, deadlineAt, callerSignal);
+    }, deadlineAt, callerSignal, attemptTimeoutMs);
     try {
         // RPC 响应可能乱序；只按请求编号还原，不按服务端返回顺序猜测文本槽。
         const translations = new Array<string>(texts.length);
@@ -352,6 +355,7 @@ async function translateGoogleHtml(
 
 async function translateGoogleList(
     texts: readonly string[], fromLang: string, toLang: string, deadlineAt: number, signal: AbortSignal,
+    attemptTimeoutMs = GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS,
 ): Promise<string[]> {
     const url = new URL(GOOGLE_TRANSLATE_LIST_URL);
     url.search = new URLSearchParams({client: 'gtx', sl: fromLang, tl: toLang, dt: 't'}).toString();
@@ -361,7 +365,7 @@ async function translateGoogleList(
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
         body: body.toString(),
-    }, deadlineAt, signal);
+    }, deadlineAt, signal, attemptTimeoutMs);
     try {
         const result: unknown = JSON.parse(responseBody);
         // auto 源语言时服务端可返回 [译文, 检测语言]，显式源语言时返回字符串。
@@ -373,14 +377,17 @@ async function translateGoogleList(
 
 async function executeGoogleTexts(texts: readonly string[], fromLang: string, toLang: string, signal: AbortSignal,
     deadline = Date.now() + GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS, imageContext: ImageContextInput = false, preferHtml = false): Promise<string[]> {
+    const attemptTimeoutMs = import.meta.env.BROWSER !== 'userscript' && imageContext
+        ? GOOGLE_IMAGE_ATTEMPT_TIMEOUT_MS
+        : GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS;
     const providers: GoogleProvider[] = [
         {name: '浏览器批量接口', endpoint: GOOGLE_TRANSLATE_HTML_URL, baseWeight: 1.2,
             translate: timeout => translateGoogleHtml(texts, fromLang, toLang, timeout, signal, imageContext)},
         {name: '网页批量接口', endpoint: GOOGLE_TRANSLATE_LIST_URL, baseWeight: 1,
-            translate: timeout => translateGoogleList(texts, fromLang, toLang, timeout, signal)},
+            translate: timeout => translateGoogleList(texts, fromLang, toLang, timeout, signal, attemptTimeoutMs)},
         ...GOOGLE_TRANSLATE_BATCH_URLS.map((endpoint, index) => ({
             name: index === 0 ? '主网页 RPC' : '备用网页 RPC', endpoint, baseWeight: index === 0 ? 0.8 : 0.7,
-            translate: (timeout: number) => translateGoogleBatch(endpoint, texts, fromLang, toLang, timeout, signal),
+            translate: (timeout: number) => translateGoogleBatch(endpoint, texts, fromLang, toLang, timeout, signal, attemptTimeoutMs),
         })),
     ];
     const failures: string[] = [];
@@ -572,9 +579,9 @@ function enqueueGoogleText(
     });
 }
 
-function normalizeGoogleTimeoutMs(requestTimeoutMs?: number): number {
+function normalizeGoogleTimeoutMs(requestTimeoutMs?: number, maxTimeoutMs = FREE_TRANSLATION_TOTAL_TIMEOUT_MS): number {
     return typeof requestTimeoutMs === 'number' && Number.isFinite(requestTimeoutMs)
-        ? Math.min(FREE_TRANSLATION_TOTAL_TIMEOUT_MS, Math.max(0, requestTimeoutMs)) : GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS;
+        ? Math.min(maxTimeoutMs, Math.max(0, requestTimeoutMs)) : GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS;
 }
 
 /** 上层已限定组大小并保留纯空白槽；本入口只复用原端点排序/超时，不共享在途请求或信号。 */
@@ -590,7 +597,10 @@ export function translateGoogleOwnerTexts(
 
 export async function translateGoogleTexts(texts: readonly string[], fromLang: string, toLang: string, signal?: AbortSignal,
     requestTimeoutMs?: number, enableNativeBatch = true, lease?: TranslationRequestLease, imageContext: ImageContextInput = false): Promise<string[]> {
-    const timeoutMs = normalizeGoogleTimeoutMs(requestTimeoutMs);
+    const timeoutMs = normalizeGoogleTimeoutMs(
+        requestTimeoutMs,
+        import.meta.env.BROWSER !== 'userscript' && imageContext ? GOOGLE_IMAGE_TOTAL_TIMEOUT_MS : FREE_TRANSLATION_TOTAL_TIMEOUT_MS,
+    );
     if (timeoutMs <= 0 && !signal?.aborted) throw new Error('谷歌翻译请求超时：总请求时间已耗尽');
     texts = [...texts];
     const controller = new AbortController();

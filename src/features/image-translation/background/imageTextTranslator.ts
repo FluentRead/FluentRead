@@ -4,7 +4,7 @@
  * 主要内容：实现整图源语判定、邻近区域语境与篇章上下文组装、AI 多段切分与异常降级至有界并发工作池、原生批量翻译及严格原行位置回填。
  * 模块边界：通过注入的翻译与术语依赖执行文本翻译编排，不直接访问浏览器扩展存储、Offscreen 文档或后台消息路由。
  */
-import {createImageTranslationFailure} from '../failure';
+import {createImageTranslationFailure, imageTranslationFailureCode} from '../failure';
 import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {isLanguageCodeMatch} from '@/src/core/language/codes';
 import {identifyTextLanguage} from '@/src/core/language/identify';
@@ -140,9 +140,11 @@ const IMAGE_PAGE_CONTEXT_PREFIX = 'Page title: ';
 const IMAGE_PAGE_CONTEXT_LIMIT = 240;
 const AI_MULTI_SEGMENT_MAX_REGIONS = 24;
 const AI_MULTI_SEGMENT_MAX_CHARS = 3500;
+const NATIVE_BATCH_RECOVERY_CHUNK_SIZE = 8;
 const GOOGLE_COMPACT_PRE_THRESHOLD = 32;
 const AI_UI_DIALOG_MIN_REGIONS = 3;
 const AI_UI_DIALOG_MAX_MEDIAN_LENGTH = 32;
+const FATAL_IMAGE_BATCH_STATUS_CODES = new Set([401, 402, 403, 404]);
 const AI_MULTI_SEGMENT_FALLBACK_CODES = new Set([
     'AI_MULTI_SEGMENT_RESPONSE_INVALID',
     'AI_MULTI_SEGMENT_REPAIR_FAILED',
@@ -246,6 +248,19 @@ function isAIMultiSegmentFallbackError(error: unknown): boolean {
     const candidate = error as {name?: unknown; code?: unknown};
     return candidate.name === 'AIMultiSegmentResponseError'
         || (typeof candidate.code === 'string' && AI_MULTI_SEGMENT_FALLBACK_CODES.has(candidate.code));
+}
+
+function isAbortOrBudgetError(error: unknown, signal: AbortSignal): boolean {
+    return signal.aborted
+        || (error as {name?: unknown} | null)?.name === 'AbortError'
+        || getErrorMessage(error) === '图片文字翻译总时间已耗尽';
+}
+
+function isFatalImageBatchError(error: unknown): boolean {
+    if (imageTranslationFailureCode(error)) return true;
+    const record = error as {statusCode?: unknown; status?: unknown} | null;
+    const status = typeof record?.statusCode === 'number' ? record.statusCode : record?.status;
+    return typeof status === 'number' && FATAL_IMAGE_BATCH_STATUS_CODES.has(status);
 }
 
 const NON_ENGLISH_LATIN_LEXICONS = Object.entries(FUNCTION_WORDS.Latin)
@@ -527,9 +542,12 @@ export async function translateImageTexts(
         if (remaining <= 0) throw new Error('图片文字翻译总时间已耗尽');
         return remaining;
     };
-    const controlledRequest = <T extends ImageTextTranslationRequest>(request: T) => {
+    const controlledRequest = <T extends ImageTextTranslationRequest>(
+        request: T,
+        batchLabelSlots: readonly number[] | undefined = imageLabelSlots,
+    ) => {
         if ((service === 'google' || service === 'freeTranslation') && Array.isArray(request.origin)) {
-            markImageTextBatch(request, imageLabelSlots);
+            markImageTextBatch(request, batchLabelSlots);
         }
         const controlled = attachTranslationRequestControl(allowUnchangedTranslationResult(markTranslationRemainingBudget(request)), {
             signal: controller.signal, ownershipKey: `image:${options.requestId}`,
@@ -538,9 +556,21 @@ export async function translateImageTexts(
     };
     const allowPartialFailure = message.allowPartialFailure === true;
     const partialFailures: ImageTextTranslationRegionFailure[] = [];
+    const sourceIndexOf = (requestIndex: number) => (
+        orderedRegions ? sourceIndexes[requestIndex]! : texts.indexOf(requestTexts[requestIndex]!)
+    );
+    const recordOriginalFallback = (indexes: readonly number[], target: string[], errorText: string) => {
+        for (const index of indexes) {
+            target[index] = requestTexts[index]!;
+            partialFailures.push({index: sourceIndexOf(index), error: errorText});
+        }
+    };
     const translateRegionsWithWorkers = async (
-        regionIndexes: readonly number[], target: string[], withDiscourseContext: boolean,
-    ) => {
+        regionIndexes: readonly number[],
+        target: string[],
+        withDiscourseContext: boolean,
+        throwIfAllFailed = true,
+    ): Promise<number> => {
         let cursor = 0;
         let failed = false;
         let succeededCount = 0;
@@ -549,7 +579,7 @@ export async function translateImageTexts(
         const worker = async () => {
             while (cursor < regionIndexes.length && !failed) {
                 const index = regionIndexes[cursor++]!;
-                const sourceIndex = orderedRegions ? sourceIndexes[index] : texts.indexOf(requestTexts[index]);
+                const sourceIndex = sourceIndexOf(index);
                 try {
                     const translation = await dependencies.translateTexts(controlledRequest({
                         ...baseRequest, origin: requestTexts[index], requestTimeoutMs: remainingBudget(),
@@ -569,11 +599,8 @@ export async function translateImageTexts(
                     succeededCount++;
                 } catch (error) {
                     const messageText = getErrorMessage(error);
-                    const isAbortOrBudget = controller.signal.aborted
-                        || (error as {name?: unknown} | undefined)?.name === 'AbortError'
-                        || messageText === '图片文字翻译总时间已耗尽';
-                    if (allowPartialFailure && regionIndexes.length > 1 && !isAbortOrBudget) {
-                        target[index] = requestTexts[index];
+                    if (allowPartialFailure && requestTexts.length > 1 && !isAbortOrBudgetError(error, controller.signal)) {
+                        target[index] = requestTexts[index]!;
                         partialFailures.push({index: sourceIndex, error: messageText});
                         firstIsolatedError ??= {sourceIndex, error};
                         continue;
@@ -585,19 +612,77 @@ export async function translateImageTexts(
             }
         };
         await Promise.all(Array.from({length: Math.min(workerConcurrency, regionIndexes.length)}, worker));
-        if (firstIsolatedError && succeededCount === 0) {
+        if (throwIfAllFailed && firstIsolatedError && succeededCount === 0) {
             throw createImageTranslationFailure(
                 `图片第 ${firstIsolatedError.sourceIndex + 1} 段文字翻译失败：${getErrorMessage(firstIsolatedError.error)}`,
                 firstIsolatedError.error,
             );
         }
+        return succeededCount;
+    };
+    const recoverNativeBatch = async (initialError: unknown): Promise<string[]> => {
+        const recovered = new Array<string>(requestTexts.length);
+        const allIndexes = Array.from({length: requestTexts.length}, (_, index) => index);
+        if (requestTexts.length <= NATIVE_BATCH_RECOVERY_CHUNK_SIZE) {
+            const succeeded = await translateRegionsWithWorkers(allIndexes, recovered, false, false);
+            if (succeeded === 0) {
+                throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(initialError)}`, initialError);
+            }
+            return recovered;
+        }
+        const labelSet = imageLabelSlots ? new Set(imageLabelSlots) : undefined;
+        let totalSucceeded = 0;
+        for (let start = 0; start < requestTexts.length; start += NATIVE_BATCH_RECOVERY_CHUNK_SIZE) {
+            const end = Math.min(requestTexts.length, start + NATIVE_BATCH_RECOVERY_CHUNK_SIZE);
+            const subTexts = requestTexts.slice(start, end);
+            const subIndexes = allIndexes.slice(start, end);
+            const subLabelSlots = labelSet
+                ? subIndexes.flatMap((index, offset) => labelSet.has(index) ? [offset] : [])
+                : undefined;
+            try {
+                const subResult = await dependencies.translateTexts(controlledRequest({
+                    ...baseRequest, origin: subTexts, requestTimeoutMs: remainingBudget(),
+                }, subLabelSlots));
+                if (!Array.isArray(subResult) || subResult.length !== subTexts.length
+                    || !subResult.every(value => typeof value === 'string' && value.trim())) {
+                    throw new Error('provider 未返回等长非空字符串数组');
+                }
+                subResult.forEach((value, offset) => {recovered[start + offset] = value;});
+                totalSucceeded += subResult.length;
+            } catch (subError) {
+                if (controller.signal.aborted) throw imageAbortError(false);
+                if (isAbortOrBudgetError(subError, controller.signal)) {
+                    if (totalSucceeded === 0) {
+                        throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(subError)}`, subError);
+                    }
+                    recordOriginalFallback(allIndexes.slice(start), recovered, getErrorMessage(subError));
+                    break;
+                }
+                if (isFatalImageBatchError(subError)) {
+                    if (totalSucceeded === 0) {
+                        throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(subError)}`, subError);
+                    }
+                    recordOriginalFallback(subIndexes, recovered, getErrorMessage(subError));
+                    continue;
+                }
+                const subSucceeded = await translateRegionsWithWorkers(subIndexes, recovered, false, false);
+                totalSucceeded += subSucceeded;
+                if (subSucceeded === 0 && totalSucceeded === 0) {
+                    throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(initialError)}`, initialError);
+                }
+            }
+        }
+        return recovered;
     };
     try {
         let translations: string[];
         if (useAIMultiSegment) {
             translations = new Array<string>(requestTexts.length);
             const aiUiDiscourse = useImageContext ? imageUiDialogDiscourse(requestTexts, isManga) : '';
-            for (const chunk of chunkImageMultiSegmentRegions(requestTexts)) {
+            const chunks = chunkImageMultiSegmentRegions(requestTexts);
+            let totalSucceeded = 0;
+            let firstChunkError: unknown;
+            for (const chunk of chunks) {
                 try {
                     const result = await dependencies.translateTexts(controlledRequest({
                         ...baseRequest,
@@ -616,14 +701,32 @@ export async function translateImageTexts(
                         throw Object.assign(new Error('provider 未返回等长非空字符串数组'), {code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID'});
                     }
                     result.forEach((value, offset) => {translations[chunk.start + offset] = value;});
+                    totalSucceeded += result.length;
                 } catch (error) {
-                    if (!controller.signal.aborted && isAIMultiSegmentFallbackError(error)) {
+                    const isAbortOrBudget = isAbortOrBudgetError(error, controller.signal);
+                    if (!isAbortOrBudget && (isAIMultiSegmentFallbackError(error)
+                        || (allowPartialFailure && requestTexts.length > 1 && !isFatalImageBatchError(error)))) {
                         const chunkIndexes = Array.from({length: chunk.texts.length}, (_, offset) => chunk.start + offset);
-                        await translateRegionsWithWorkers(chunkIndexes, translations, useImageContext);
+                        const chunkSucceeded = await translateRegionsWithWorkers(
+                            chunkIndexes, translations, useImageContext, !allowPartialFailure,
+                        );
+                        totalSucceeded += chunkSucceeded;
+                        if (chunkSucceeded === 0 && totalSucceeded === 0) {
+                            firstChunkError = error;
+                            break;
+                        }
+                        continue;
+                    }
+                    if (allowPartialFailure && totalSucceeded > 0 && !controller.signal.aborted) {
+                        const chunkIndexes = Array.from({length: chunk.texts.length}, (_, offset) => chunk.start + offset);
+                        recordOriginalFallback(chunkIndexes, translations, getErrorMessage(error));
                         continue;
                     }
                     throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(error)}`, error);
                 }
+            }
+            if (firstChunkError) {
+                throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(firstChunkError)}`, firstChunkError);
             }
         } else if (batchTranslation) {
             try {
@@ -636,7 +739,12 @@ export async function translateImageTexts(
                 }
                 translations = result;
             } catch (error) {
-                throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(error)}`, error);
+                if (allowPartialFailure && requestTexts.length > 1 && service !== 'freeTranslation'
+                    && !isAbortOrBudgetError(error, controller.signal) && !isFatalImageBatchError(error)) {
+                    translations = await recoverNativeBatch(error);
+                } else {
+                    throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(error)}`, error);
+                }
             }
         } else {
             translations = new Array<string>(requestTexts.length);

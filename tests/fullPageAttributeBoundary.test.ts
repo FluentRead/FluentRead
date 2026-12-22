@@ -32,10 +32,10 @@ vi.mock('@/src/services/config/store', () => ({
     config: fixture.config,
     requestConfigPatch: vi.fn(async (patch: Record<string, unknown>) => { Object.assign(fixture.config, patch); }),
 }));
-vi.mock('@/src/core/config/catalog', () => ({
+vi.mock('@/src/core/config/catalog', async importOriginal => ({
     services: {microsoft: 'microsoft', freeTranslation: 'freeTranslation',
         chromeTranslator: 'chromeTranslator', localTranslation: 'localTranslation'},
-    servicesType: {isUseAIContext: () => false},
+    servicesType: {...(await importOriginal<typeof import('@/src/core/config/catalog')>()).servicesType, isUseAIContext: () => false},
     resolveConfiguredModel: (selected?: string, custom?: string) => selected === 'custom' ? custom || '' : selected || '',
     options: {services: [{value: 'microsoft', label: 'Fixture provider'}], styles: []},
 }));
@@ -824,6 +824,94 @@ describe('full page site attribute boundary lifecycle', () => {
             expect(getTranslationState(owner)).toBeUndefined();
             expect(owner.querySelector('.fluent-read-bilingual-content')).toBeNull();
         }
+    });
+
+    it.each(['all', 'content'] as const)('X %s 模式下列表复验和失败提示内部改写都不能重启失败请求', async scope => {
+        fixture.config.translationScope = scope;
+        document.body.innerHTML = '<main><article tabindex="0" data-testid="tweet">'
+            + '<div dir="auto" lang="zh" data-testid="tweetText"><span>這是旅遊筆記🇯🇵🇨🇳，請保留原文的表情。\n這是第二行🇺🇸。</span></div>'
+            + '</article></main>';
+        const owner = document.querySelector<HTMLElement>('[data-testid="tweetText"]')!;
+        Object.defineProperty(owner, 'getClientRects', {configurable: true, value: () => [{width: 550, height: 80}]});
+        fixture.core = createTranslationCore({url: new URL('https://x.com/test/status/1'), scope});
+        const attempt = deferred<string[]>();
+        const error = new Error('翻译服务未完整保留术语、表情符号等受保护内容');
+        fixture.requests.mockRejectedValue(error).mockReturnValueOnce(attempt.promise);
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(650);
+        const observer = FixtureMutationObserver.instances.at(-1)!;
+        const spinner = getTranslationState(owner)!.spinner!;
+        expect(spinner.isConnected).toBe(true);
+        const childList = (addedNodes: Node[], removedNodes: Node[]) => ({
+            target: owner, type: 'childList', addedNodes, removedNodes, oldValue: null,
+        } as unknown as MutationRecord);
+        observer.emit([childList([spinner], [])]);
+        attempt.reject(error);
+        await vi.advanceTimersByTimeAsync(200);
+        const failed = getTranslationState(owner)!;
+        const feedback = failed.retryWrapper!;
+        observer.emit([childList([], [spinner]), childList([feedback], [])]);
+        expect(failed.phase).toBe('error');
+        // 实页中失败提示内部出现了 childList 记录，并未发生点击。缓存可能掩盖重新排队，需同时核对状态和节点身份。
+        const extra = document.createElement('button');
+        extra.textContent = '收藏';
+        for (let i = 0; i < 3; i++) {
+            feedback.appendChild(extra);
+            observer.emit([{...childList([extra], []), target: feedback}]);
+            await vi.advanceTimersByTimeAsync(800);
+            expect(getTranslationState(owner)).toBe(failed);
+            extra.remove();
+            observer.emit([{...childList([], [extra]), target: feedback}]);
+            await vi.advanceTimersByTimeAsync(800);
+            expect(failed.controller.signal.aborted).toBe(false);
+            expect(getTranslationState(owner)).toBe(failed);
+            expect(feedback.isConnected).toBe(true);
+            expect(owner.querySelector('.fluent-read-loading')).toBeNull();
+        }
+        for (let i = 0; i < 4; i++) {
+            observer.emit([epochAttribute(owner.parentElement!, 'style', 'transform:translateY(' + i + 'px)')]);
+            await vi.advanceTimersByTimeAsync(800);
+            expect(getTranslationState(owner)).toBe(failed);
+        }
+        expect(fixture.requests).toHaveBeenCalledTimes(1);
+        fixture.requests.mockResolvedValue(['这是旅行笔记🇯🇵🇨🇳。\n这是第二行🇺🇸。']);
+        feedback.querySelector<HTMLElement>('.fluent-read-retry')!.click();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fixture.requests).toHaveBeenCalledTimes(2);
+        expect(getTranslationState(owner)?.phase).toBe('translated');
+        expect(feedback.isConnected).toBe(false);
+        restoreOriginalContent();
+        expect(owner.querySelector('[data-fr-translation-owned]')).toBeNull();
+    });
+
+    it('同批次包含失败提示变化与原文更新时，仍翻译新的正文', async () => {
+        const {owner} = targetsOnlyFixture();
+        fixture.requests.mockRejectedValueOnce(new Error('翻译服务未完整保留受保护内容'));
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(1000);
+        const failed = getTranslationState(owner)!;
+        const feedback = failed.retryWrapper!;
+        const label = feedback.querySelector('.fluent-read-action-label')!.firstChild as Text;
+        const text = owner.firstChild as Text;
+        const change = (target: Text, next: string) => {
+            const oldValue = target.data;
+            target.data = next;
+            return {type: 'characterData', target, oldValue, addedNodes: [], removedNodes: []} as unknown as MutationRecord;
+        };
+        const observer = FixtureMutationObserver.instances.at(-1)!;
+        observer.emit([change(label, '再次尝试')]);
+        await vi.advanceTimersByTimeAsync(800);
+        expect(getTranslationState(owner)).toBe(failed);
+        const next = 'The original paragraph has changed and now needs a new translation.';
+        observer.emit([change(label, '重试'), change(text, next)]);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(feedback.isConnected).toBe(false);
+        // 正文首次变化有 1800 毫秒稳定等待，期间不应提前提交。
+        expect(fixture.requests).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(fixture.requests).toHaveBeenCalledTimes(2);
+        expect(fixture.requests).toHaveBeenLastCalledWith([next]);
+        expect(getTranslationState(owner)?.phase).toBe('translated');
     });
 
     it('GitHub 话题标签经全文运行时翻译：可译标签正常翻译，技术 slug 原样保留且无错误重试提示，支持恢复与再翻译 (#1520)', async () => {

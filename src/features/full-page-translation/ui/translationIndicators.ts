@@ -75,7 +75,8 @@ export function insertFailedTip(
   wrapper.classList.add("fluent-read-retry-wrapper");
   wrapper.setAttribute("data-fr-translation-owned", "true");
   const feedback = containManpageFeedback(node, wrapper);
-  wrapper.setAttribute("role", "group");
+  // 交互宿主内只标注行内提示，避免被页面工具误认为另一组帖子操作。
+  wrapper.setAttribute('role', keyboardAccessible ? 'group' : 'note');
   const language = normalizeUiLanguage(config.uiLanguage);
   wrapper.setAttribute("aria-label", translate('content.translationFailedActions', language));
   wrapper.addEventListener("click", blockHostLinkActivation);

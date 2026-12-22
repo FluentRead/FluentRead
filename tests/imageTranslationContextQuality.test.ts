@@ -1294,6 +1294,63 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
             await vi.advanceTimersByTimeAsync(100);
             tier2Abort.abort(new Error('abort tier2 inflight'));
             await tier2AbortExpect;
+
+            // 10. 二/三层局部挽回保留：部分槽位已译出时，个别顽固槽位失败/冷却/超预算不再丢弃已译槽位
+            vi.advanceTimersByTime(3_600_000);
+            await mod.resetFreeTranslationStrategy();
+            msMock.mockReset().mockImplementation(async (texts: string[]) => {
+                if (texts.length === 8) return texts.map(t => `微:${t}`);
+                throw Object.assign(new Error('ms tail fail'), {statusCode: 503});
+            });
+            biliMock.mockReset().mockImplementation(async (req: {origin: string}, opts?: {strictLines?: boolean}) => {
+                if (opts?.strictLines) return '单行错位';
+                if (req.origin === 'S9') return '   ';
+                return `B挽回:${req.origin}`;
+            });
+            const ten = Array.from({length: 10}, (_, i) => `S${i}`);
+            const salvagedPartial = await runWithClock(mod.default(makeReq(ten, ['microsoft', 'bilibiliFree'], {requestTimeoutMs: 40_000})), 10_000);
+            expect(salvagedPartial.slice(0, 8)).toEqual(ten.slice(0, 8).map(t => `微:${t}`));
+            expect(salvagedPartial[8]).toBe('B挽回:S8');
+            expect(salvagedPartial[9]).toBe('S9');
+
+            // 首层已挽回部分槽位但兜底总预算已到期 -> 直接返回已挽回译文 + 剩余原文
+            vi.advanceTimersByTime(3_600_000);
+            await mod.resetFreeTranslationStrategy();
+            msMock.mockReset().mockImplementation(async (texts: string[], _from?: string, _to?: string, signal?: AbortSignal) => {
+                if (texts.length === 8) return texts.map(t => `微:${t}`);
+                return new Promise((_, reject) => {
+                    signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('timeout')), {once: true});
+                });
+            });
+            const salvagedAtDeadline = await runWithClock(mod.default(makeReq(ten, ['microsoft'], {requestTimeoutMs: 1_000})), 2_000);
+            expect(salvagedAtDeadline.slice(0, 8)).toEqual(ten.slice(0, 8).map(t => `微:${t}`));
+            expect(salvagedAtDeadline.slice(8)).toEqual(ten.slice(8));
+
+            // 二层单槽执行期间总预算耗尽（命中 translateSingleSlot 超时抛错与 tier2Error 挽回保留）
+            vi.advanceTimersByTime(3_600_000);
+            await mod.resetFreeTranslationStrategy();
+            let slowBackupCall = 0;
+            msMock.mockReset().mockImplementation(async (texts: string[]) => {
+                if (texts.length === 8) return texts.map(t => `微:${t}`);
+                throw Object.assign(new Error('ms tail 503'), {statusCode: 503});
+            });
+            offMock.mockReset().mockImplementation(async (_id: string, req: {origin: string; abortSignal?: AbortSignal}) => {
+                slowBackupCall += 1;
+                if (slowBackupCall === 1) return '单行错位'; // 首层快速协议不兼容（不冷却线路），立即进入二层
+                return new Promise<string>((_, reject) => {
+                    req.abortSignal?.addEventListener('abort', () => reject(new Error('backup timeout')), {once: true});
+                });
+            });
+            const salvagedOnTier2Timeout = await runWithClock(
+                mod.default(makeReq(nine, ['microsoft', 'alibabaFree'], {
+                    freeTranslationCooldownMs: 60_000,
+                    freeTranslationTimeoutMs: 3_000,
+                    requestTimeoutMs: 2_500,
+                })),
+                5_000,
+            );
+            expect(salvagedOnTier2Timeout.slice(0, 8)).toEqual(nine.slice(0, 8).map(t => `微:${t}`));
+            expect(salvagedOnTier2Timeout.slice(8)).toEqual(nine.slice(8));
         } finally {
             vi.unstubAllEnvs();
             vi.useRealTimers();

@@ -735,6 +735,7 @@ async function translateImageBackupSlots(
     };
     let nextIndex = 0;
     let stopped = false;
+    let firstError: unknown;
 
     const withShortCooldownRetry = async <T>(operation: () => Promise<T>): Promise<T> => {
         try {
@@ -748,8 +749,14 @@ async function translateImageBackupSlots(
     };
 
     const translateSingleSlot = async (ordinal: number): Promise<void> => {
-        const value = await withShortCooldownRetry(() => translatePreparedText(sources[ordinal]!, backupMessage));
-        salvaged.set(ordinal, value);
+        try {
+            const value = await withShortCooldownRetry(() => translatePreparedText(sources[ordinal]!, backupMessage));
+            salvaged.set(ordinal, value);
+        } catch (slotError) {
+            if (controller.signal.aborted || Date.now() >= backupDeadline) throw slotError;
+            if (salvaged.size === 0 && slotError instanceof Error && slotError.message.includes('正在冷却')) throw slotError;
+            firstError ??= slotError;
+        }
     };
 
     const worker = async () => {
@@ -796,6 +803,7 @@ async function translateImageBackupSlots(
 
     try {
         await Promise.all(Array.from({length: Math.min(FREE_TRANSLATION_BATCH_CONCURRENCY, groups.length)}, () => worker()));
+        if (salvaged.size === 0 && firstError !== undefined) throw firstError;
     } finally {
         message.abortSignal?.removeEventListener('abort', onCallerAbort);
     }
@@ -867,18 +875,22 @@ async function translateFreeBatch(
                 return buildResult(sources.map((_, ordinal) => salvaged.get(ordinal)!));
             }
             const backupDeadline = message[FREE_TRANSLATION_IMAGE_BACKUP_DEADLINE];
-            if (Date.now() >= backupDeadline) throw tier1Error;
-            const salvagedBeforeBackup = salvaged.size;
+            if (Date.now() >= backupDeadline) {
+                if (salvaged.size > 0) return buildResult(sources.map((source, ordinal) => salvaged.get(ordinal) ?? source));
+                throw tier1Error;
+            }
             try {
                 await translateImageBackupSlots(
                     sources, missingOrdinals, salvaged, message, scalarImageProviders, backupDeadline, sourceLabelSlots,
                 );
-                return buildResult(sources.map((_, ordinal) => salvaged.get(ordinal)!));
+                return buildResult(sources.map((source, ordinal) => salvaged.get(ordinal) ?? source));
             } catch (tier2Error) {
                 if (message.abortSignal?.aborted) throw tier2Error;
+                if (salvaged.size > 0) {
+                    return buildResult(sources.map((source, ordinal) => salvaged.get(ordinal) ?? source));
+                }
                 // 若二层兜底全池已冷却而零新进展，保留首层原始错误原因（如 HTTP 503 / 超时）。
-                if (salvaged.size === salvagedBeforeBackup
-                    && tier2Error instanceof Error && tier2Error.message.includes('正在冷却')) {
+                if (tier2Error instanceof Error && tier2Error.message.includes('正在冷却')) {
                     throw tier1Error;
                 }
                 throw tier2Error;

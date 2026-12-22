@@ -1124,3 +1124,22 @@ it.each(['close', 'error'] as const)('Google 错误流 owner 已取消时仍持�
     }
     expect(fetchMock).toHaveBeenCalledTimes(2); expect(vi.getTimerCount()).toBe(0);
 });
+
+it('同图批译放宽 Google 总超时与备用入口单次超时（45s / 4s），避免密集多文本图在 2s/20s 被提前截断', async () => {
+    const {markImageTextBatch} = await import('@/src/services/translation/requestSnapshot');
+    fetchMock
+        .mockResolvedValueOnce(response('upstream unavailable', 503))
+        .mockImplementationOnce((url, init) => new Promise((resolve, reject) => {
+            init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), {once: true});
+            setTimeout(() => resolve(successfulResponse(url, ['译一', '译二'])), 3_000);
+        }));
+    const pending = api.default(withProviderSnapshot(markImageTextBatch({
+        origin: ['First item', 'Second item'],
+        sourceLanguage: 'en',
+        targetLanguage: 'zh-Hans',
+        requestTimeoutMs: 45_000,
+    }), {service: 'google'}));
+    await expect(flush(pending)).resolves.toEqual(['译一', '译二']);
+    expect(hosts()).toEqual([HTML, LIST]);
+    expect(vi.getTimerCount()).toBe(0);
+});

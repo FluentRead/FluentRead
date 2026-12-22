@@ -5,6 +5,7 @@ import {
     releaseTranslatedSurfaceResources,
 } from '@/src/features/image-translation/content/imageMemoryCache';
 import {translateImageTexts} from '@/src/features/image-translation/background/imageTextTranslator';
+import {translateImageTextsInExtension} from '@/src/features/image-translation/services/offscreenImageIo';
 import {IMAGE_OCR_I18N_MESSAGES, translateImageOcrMessage} from '@/src/core/i18n/messages/image-ocr';
 import {createImageRoutes} from '@/src/app/offscreen/routes/imageRoutes';
 
@@ -110,6 +111,289 @@ describe('imageTextTranslator 单段部分失败隔离（allowPartialFailure）'
             {requestId: 'req-all-fail', timeoutMs: 30_000, signal: controller.signal},
             {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
         )).rejects.toThrow('图片第 1 段文字翻译失败：provider down');
+    });
+
+    it('offscreenImageIo 多段图片文字请求自动携带 allowPartialFailure，单段省略', async () => {
+        const sent: unknown[] = [];
+        vi.stubGlobal('chrome', {
+            runtime: {
+                lastError: undefined,
+                sendMessage: (message: unknown, callback: (response: unknown) => void) => {
+                    sent.push(message);
+                    const texts = (message as {texts: string[]}).texts;
+                    callback({success: true, translations: texts.map(t => `译:${t}`)});
+                },
+            },
+        });
+        try {
+            await translateImageTextsInExtension(['Solo line'], 'Page', 'req-solo');
+            await translateImageTextsInExtension(['Line one', 'Line two'], 'Page', 'req-multi');
+            expect(sent[0]).not.toHaveProperty('allowPartialFailure');
+            expect(sent[1]).toMatchObject({allowPartialFailure: true});
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('原生批量翻译（微软等）小批失败时回退单段隔离并保留成功段，全败仍抛出首错', async () => {
+        const controller = new AbortController();
+        const result = await translateImageTexts(
+            ['Alpha text', 'Beta text', 'Gamma text'],
+            'Test Page',
+            {
+                getTranslationService: () => 'microsoft',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin)) throw Object.assign(new Error('HTTP 503'), {statusCode: 503});
+                    if (req.origin === 'Beta text') throw new Error('single glitch');
+                    return `译:${req.origin}`;
+                },
+            },
+            {requestId: 'req-ms-small', timeoutMs: 30_000, signal: controller.signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        );
+        expect(result.translations).toEqual(['译:Alpha text', 'Beta text', '译:Gamma text']);
+        expect(result.failedRegions).toEqual([{index: 1, error: 'single glitch'}]);
+
+        await expect(translateImageTexts(
+            ['Alpha text', 'Beta text'],
+            'Test Page',
+            {
+                getTranslationService: () => 'microsoft',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: async () => { throw new Error('ms down'); },
+            },
+            {requestId: 'req-ms-small-fail', timeoutMs: 30_000, signal: controller.signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        )).rejects.toThrow('图片文字批量翻译失败：ms down');
+    });
+
+    it('原生批量翻译大批（>8段）失败时拆小子批并仅对失败子批隔离单段，支持 Google 标签槽切片与早停', async () => {
+        const texts = Array.from({length: 18}, (_, index) => `Segment number ${index + 1} text`);
+        const controller = new AbortController();
+        const batchCalls: number[] = [];
+        const result = await translateImageTexts(
+            texts,
+            'Benchmark',
+            {
+                getTranslationService: () => 'google',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin)) {
+                        batchCalls.push(req.origin.length);
+                        if (req.origin.length === 18) throw Object.assign(new Error('transient 503'), {statusCode: 503});
+                        if (req.origin[0] === 'Segment number 9 text') return ['bad-shape'];
+                        return req.origin.map(item => `译:${item}`);
+                    }
+                    if (req.origin === 'Segment number 10 text') throw new Error('poisoned line');
+                    return `单:${req.origin}`;
+                },
+            },
+            {requestId: 'req-large-native', timeoutMs: 30_000, signal: controller.signal},
+            {type: 'fluentReadImageTranslateTexts', imageLabelSlots: [0, 1, 9, 10], allowPartialFailure: true},
+        );
+        expect(batchCalls).toEqual([18, 8, 8, 2]);
+        expect(result.translations[0]).toBe('译:Segment number 1 text');
+        expect(result.translations[8]).toBe('单:Segment number 9 text');
+        expect(result.translations[9]).toBe('Segment number 10 text');
+        expect(result.translations[17]).toBe('译:Segment number 18 text');
+        expect(result.failedRegions).toEqual([{index: 9, error: 'poisoned line'}]);
+
+        // 首子批与单段均全败时立刻早停，不再继续请求第 2、3 子批
+        const deadBatchCalls: number[] = [];
+        await expect(translateImageTexts(
+            texts,
+            'Benchmark',
+            {
+                getTranslationService: () => 'microsoft',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin)) deadBatchCalls.push(req.origin.length);
+                    throw new Error('service unreachable');
+                },
+            },
+            {requestId: 'req-large-dead', timeoutMs: 30_000, signal: controller.signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        )).rejects.toThrow('图片文字批量翻译失败：service unreachable');
+        expect(deadBatchCalls).toEqual([18, 8]);
+    });
+
+    it('原生批量翻译恢复遵守致命状态码、预算耗尽与取消边界', async () => {
+        const texts = Array.from({length: 10}, (_, index) => `Item line ${index + 1} text`);
+        const signal = new AbortController().signal;
+
+        // 401/403 或本地模型错误属于致命错误，不触发拆分重试
+        for (const fatal of [
+            Object.assign(new Error('unauthorized'), {statusCode: 401}),
+            Object.assign(new Error('forbidden'), {status: 403}),
+            Object.assign(new Error('model missing'), {errorCode: 'notDownloaded'}),
+        ]) {
+            const translateTexts = vi.fn(async () => { throw fatal; });
+            await expect(translateImageTexts(
+                texts, 'Page',
+                {getTranslationService: () => 'microsoft', supportsBatchTranslation: () => true, supportsNativeBatch: () => true, translateTexts},
+                {requestId: 'req-fatal', timeoutMs: 30_000, signal},
+                {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+            )).rejects.toThrow(fatal.message);
+            expect(translateTexts).toHaveBeenCalledOnce();
+        }
+
+        // 子批 1 遇致命错误且无成功 -> 抛错；子批 1 成功后子批 2 遇致命错误 -> 保留子批 1 并回退子批 2 原文
+        await expect(translateImageTexts(
+            texts, 'Page',
+            {
+                getTranslationService: () => 'microsoft',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin) && req.origin.length === 10) throw new Error('transient');
+                    throw Object.assign(new Error('forbidden sub'), {status: 403});
+                },
+            },
+            {requestId: 'req-sub-fatal-0', timeoutMs: 30_000, signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        )).rejects.toThrow('图片文字批量翻译失败：forbidden sub');
+
+        const partialFatal = await translateImageTexts(
+            texts, 'Page',
+            {
+                getTranslationService: () => 'microsoft',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin) && req.origin.length === 10) throw new Error('transient');
+                    if (Array.isArray(req.origin) && req.origin.length === 8) return req.origin.map(item => `译:${item}`);
+                    throw Object.assign(new Error('forbidden tail'), {statusCode: 403});
+                },
+            },
+            {requestId: 'req-sub-fatal-keep', timeoutMs: 30_000, signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        );
+        expect(partialFatal.translations.slice(0, 8)).toEqual(texts.slice(0, 8).map(item => `译:${item}`));
+        expect(partialFatal.translations.slice(8)).toEqual(texts.slice(8));
+        expect(partialFatal.failedRegions).toHaveLength(2);
+
+        // 预算耗尽：无成功抛错，已有成功保留已译子批并回退余项原文
+        let nowTick = 0;
+        await expect(translateImageTexts(
+            texts, 'Page',
+            {
+                getTranslationService: () => 'microsoft',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                now: () => (nowTick++ < 2 ? 0 : 30_000),
+                translateTexts: async () => { throw new Error('transient'); },
+            },
+            {requestId: 'req-sub-budget-0', timeoutMs: 30_000, signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        )).rejects.toThrow('图片文字批量翻译失败：图片文字翻译总时间已耗尽');
+
+        nowTick = 0;
+        const partialBudget = await translateImageTexts(
+            texts, 'Page',
+            {
+                getTranslationService: () => 'microsoft',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                now: () => (nowTick++ < 3 ? 0 : 30_000),
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin) && req.origin.length === 10) throw new Error('transient');
+                    return (req.origin as string[]).map(item => `译:${item}`);
+                },
+            },
+            {requestId: 'req-sub-budget-keep', timeoutMs: 30_000, signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        );
+        expect(partialBudget.translations.slice(0, 8)).toEqual(texts.slice(0, 8).map(item => `译:${item}`));
+        expect(partialBudget.translations.slice(8)).toEqual(texts.slice(8));
+
+        // 恢复期间取消立即传播 AbortError
+        const abortCtrl = new AbortController();
+        await expect(translateImageTexts(
+            texts, 'Page',
+            {
+                getTranslationService: () => 'microsoft',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin) && req.origin.length === 10) throw new Error('transient');
+                    abortCtrl.abort();
+                    throw new Error('aborted during sub');
+                },
+            },
+            {requestId: 'req-sub-abort', timeoutMs: 30_000, signal: abortCtrl.signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        )).rejects.toMatchObject({name: 'AbortError'});
+    });
+
+    it('AI 多段翻译在 allowPartialFailure 下按批恢复并保留已译批次，首批全败早停', async () => {
+        const texts = Array.from({length: 26}, (_, index) => `AI paragraph ${index + 1} text`);
+        const signal = new AbortController().signal;
+
+        // 第 1 批（24 段）成功，第 2 批（2 段）临时 503 -> 单段恢复 1 成功 1 失败
+        const recovered = await translateImageTexts(
+            texts, 'Page',
+            {
+                getTranslationService: () => 'openai',
+                supportsBatchTranslation: () => false,
+                supportsAIMultiSegment: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin)) {
+                        if (req.origin.length === 24) return req.origin.map(item => `译:${item}`);
+                        throw Object.assign(new Error('HTTP 503'), {statusCode: 503});
+                    }
+                    if (req.origin === 'AI paragraph 26 text') throw new Error('rate limit');
+                    return `单:${req.origin}`;
+                },
+            },
+            {requestId: 'req-ai-partial', timeoutMs: 30_000, signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        );
+        expect(recovered.translations[0]).toBe('译:AI paragraph 1 text');
+        expect(recovered.translations[24]).toBe('单:AI paragraph 25 text');
+        expect(recovered.translations[25]).toBe('AI paragraph 26 text');
+        expect(recovered.failedRegions).toEqual([{index: 25, error: 'rate limit'}]);
+
+        // 第 1 批成功后第 2 批遇致命错误（401） -> 保留第 1 批译文并把第 2 批回退原文
+        const keptAfterFatal = await translateImageTexts(
+            texts, 'Page',
+            {
+                getTranslationService: () => 'openai',
+                supportsBatchTranslation: () => false,
+                supportsAIMultiSegment: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin) && req.origin.length === 24) return req.origin.map(item => `译:${item}`);
+                    throw Object.assign(new Error('quota exhausted'), {statusCode: 401});
+                },
+            },
+            {requestId: 'req-ai-keep-fatal', timeoutMs: 30_000, signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        );
+        expect(keptAfterFatal.translations.slice(0, 24)).toEqual(texts.slice(0, 24).map(item => `译:${item}`));
+        expect(keptAfterFatal.translations.slice(24)).toEqual(texts.slice(24));
+        expect(keptAfterFatal.failedRegions).toHaveLength(2);
+
+        // 第 1 批与单段恢复均全败时早停，不再请求第 2 批
+        const aiChunkSizes: number[] = [];
+        await expect(translateImageTexts(
+            texts, 'Page',
+            {
+                getTranslationService: () => 'openai',
+                supportsBatchTranslation: () => false,
+                supportsAIMultiSegment: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin)) aiChunkSizes.push(req.origin.length);
+                    throw new Error('upstream down');
+                },
+            },
+            {requestId: 'req-ai-all-fail', timeoutMs: 30_000, signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        )).rejects.toThrow('图片文字批量翻译失败：upstream down');
+        expect(aiChunkSizes).toEqual([24]);
     });
 });
 

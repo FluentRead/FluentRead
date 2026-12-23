@@ -1071,3 +1071,129 @@ describe('flex/grid-blockified labels, compact UI region symmetry, and tight-cli
     });
 });
 
+describe('inline prose block ownership for div paragraphs', () => {
+    it('keeps ScienceDirect-style div paragraphs with inline citation links as single content candidates in content and all scopes', () => {
+        const html = `
+            <main id="main">
+                <section id="sec0001">
+                    <div class="u-margin-s-bottom" id="p0004">
+                        Compared with multimodal settings that use depth (<a id="cite-1" class="anchor anchor-primary" data-xocs-content-type="reference" href="#bib0007"><span class="anchor-text-container"><span class="anchor-text">Fang, Fang, Xu, &amp; Lu, 2022</span></span></a>), polarization (<a id="cite-2" class="anchor anchor-primary" data-xocs-content-type="reference" href="#bib0002"><span class="anchor-text-container"><span class="anchor-text">Chen, Han, &amp; Wong, 2018</span></span></a>), or multi-view geometry (<a id="cite-3" class="anchor anchor-primary" data-xocs-content-type="reference" href="#bib0033"><span class="anchor-text-container"><span class="anchor-text">Naik et al., 2015</span></span></a>), monocular RGB perception provides limited direct physical information.
+                    </div>
+                </section>
+            </main>
+        `;
+        for (const scope of ['content', 'all'] as const) {
+            const {document, core} = createFixture(html, {scope});
+            const discovered = core.discover(document);
+            expect(discovered.map((item) => item.element.id), scope).toEqual(['p0004']);
+            expect(discovered[0]!.kind, scope).toBe(scope === 'content' ? 'content' : 'control');
+            expect(discovered[0]!.nodes, scope).toBeUndefined();
+            for (const citeId of ['cite-1', 'cite-2', 'cite-3']) {
+                const resolved = core.resolve(document.getElementById(citeId)!);
+                expect(resolved?.element.id, `${scope}:${citeId}`).toBe('p0004');
+                expect(resolved?.kind, `${scope}:${citeId}`).toBe(scope === 'content' ? 'content' : 'control');
+                expect(resolved?.nodes, `${scope}:${citeId}`).toBeUndefined();
+            }
+        }
+    });
+
+    it('keeps nested inline wrappers inside prose divs whole and isolates mixed block runs', () => {
+        const {document, core} = createFixture(`
+            <main>
+                <div id="nested-outer">See <span>(<a id="nested-cite" href="#bib">Smith, 2024</a>)</span> for details.</div>
+                <div id="nested-inner"><span>See (<a id="inner-text-cite" href="#bib">Smith, 2024</a>) for details.</span></div>
+                <div id="mixed-block">Following (<a id="pre-list-cite" href="#bib">Smith, 2024</a>), contributions:<ul id="mixed-list"><li id="mixed-li">Item one</li></ul><a id="after-list" href="#more">Learn more</a></div>
+            </main>
+        `);
+        expect(core.discover(document).map((item) => item.element.id)).toEqual([
+            'nested-outer', 'nested-inner', 'mixed-li', 'after-list', 'mixed-block',
+        ]);
+        expect(core.resolve(document.getElementById('nested-cite'))?.element.id).toBe('nested-outer');
+        expect(core.resolve(document.getElementById('inner-text-cite'))?.element.id).toBe('nested-inner');
+        const preList = core.resolve(document.getElementById('pre-list-cite'));
+        expect(preList?.element.id).toBe('mixed-block');
+        expect(preList?.nodes).toBeDefined();
+        expect(core.resolve(document.getElementById('after-list'))).toMatchObject({
+            element: document.getElementById('after-list'),
+            kind: 'control',
+            reason: 'generic-control',
+        });
+    });
+
+    it('preserves standalone controls, breadcrumbs, flex links, native buttons, UI regions, and body-level inline wrappers', () => {
+        const {document, window, core} = createFixture(`
+            <div id="solo-wrap"><a id="solo-link" href="#rights">Get rights and content</a></div>
+            <div id="crumbs"><a id="crumb-home" href="/">Home</a> / <a id="crumb-docs" href="/docs">Docs</a></div>
+            <div id="flex-wrap">Intro text <a id="flex-link" href="#open"><span>Open</span></a></div>
+            <div id="btn-wrap">Status: <button id="inline-btn">Retry</button></div>
+            <nav><span>Go to: <a id="nav-inline-link" href="#all">All</a></span></nav>
+            <div role="toolbar"><span>Filter: <a id="toolbar-inline-link" href="#active">Active</a></span></div>
+            Loose text <span><a id="body-inline-link" href="#top">Back to top</a></span>
+        `, {scope: 'all', includeSidebarRegions: true});
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: (el: Element) => ({
+                display: el.id === 'flex-link' ? 'flex' : (['SPAN', 'A'].includes(el.tagName) ? 'inline' : 'block'),
+                visibility: 'visible',
+                getPropertyValue: () => '',
+            }),
+        });
+
+        for (const id of [
+            'solo-link', 'crumb-home', 'crumb-docs', 'flex-link',
+            'inline-btn', 'nav-inline-link', 'toolbar-inline-link', 'body-inline-link',
+        ]) {
+            const el = document.getElementById(id)!;
+            expect(classifyGenericCandidate(el, undefined, false, undefined, undefined, 'all', {includeSidebarRegions: true}), id)
+                .toEqual({kind: 'control', reason: 'generic-control'});
+        }
+        expect(core.resolve(document.getElementById('flex-link'))?.element.id).toBe('flex-link');
+        expect(core.resolve(document.getElementById('inline-btn'))?.element.id).toBe('inline-btn');
+    });
+
+    it('handles comment siblings, sibling node limits, max ancestor depth, and shadow boundaries safely', async () => {
+        const {maxComposedAncestorDepth} = await import('@/src/core/translation/public');
+        const {document} = createFixture(`
+            <div id="comment-div"><!-- lead comment --><a id="comment-link" href="#c">Cite</a><!-- tail comment --> and readable prose text.</div>
+            <div id="wide-div"></div>
+            <div id="deep-div"></div>
+            <div id="shadow-host"></div>
+        `);
+
+        expect(classifyGenericCandidate(document.getElementById('comment-link')!)).toBeNull();
+
+        // Exceeding maxDirectRunNodes (2048) stops scanning before reaching trailing prose text.
+        const wideDiv = document.getElementById('wide-div')!;
+        const wideLink = document.createElement('a');
+        wideLink.href = '#wide';
+        wideLink.textContent = 'Wide';
+        wideDiv.appendChild(wideLink);
+        for (let i = 0; i < 2050; i += 1) wideDiv.appendChild(document.createComment('pad'));
+        wideDiv.appendChild(document.createTextNode('Trailing prose text beyond cap.'));
+        expect(classifyGenericCandidate(wideLink)).toEqual({kind: 'control', reason: 'generic-control'});
+
+        // Exceeding maxComposedAncestorDepth (512) inline nesting stops cleanly.
+        let cursor: Element = document.getElementById('deep-div')!;
+        for (let i = 0; i <= maxComposedAncestorDepth; i += 1) {
+            const span = document.createElement('span');
+            cursor.appendChild(span);
+            cursor = span;
+        }
+        const deepLink = document.createElement('a');
+        deepLink.href = '#deep';
+        deepLink.textContent = 'Deep';
+        cursor.appendChild(deepLink);
+        expect(classifyGenericCandidate(deepLink)).toBeNull();
+
+        // ShadowRoot boundary (current.parentElement === null) does not treat host siblings as direct run siblings.
+        const shadowHost = document.getElementById('shadow-host')!;
+        const shadow = shadowHost.attachShadow({mode: 'open'});
+        shadow.innerHTML = '<a id="shadow-link" href="#s">Shadow link</a>';
+        shadowHost.appendChild(document.createTextNode('Light DOM sibling text'));
+        expect(classifyGenericCandidate(shadow.getElementById('shadow-link')!)).toEqual({
+            kind: 'control',
+            reason: 'generic-control',
+        });
+    });
+});
+

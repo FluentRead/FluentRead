@@ -829,6 +829,67 @@ function hasAllScopeSemanticOwner(
     return result;
 }
 
+function hasMeaningfulDirectTextSiblingInInlineRun(
+    child: ChildNode,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    const textNodes: Text[] = [];
+    let count = 0;
+    const scanDirection = (step: (node: ChildNode) => ChildNode | null): void => {
+        for (let current = step(child); current && count < maxDirectRunNodes; current = step(current)) {
+            count += 1;
+            if (current.nodeType === 1) {
+                if (isBlockBoundary(current as Element)) break;
+                continue;
+            }
+            if (current.nodeType === 3 && readTranslationTextNode(current as Text, protectionOptions).trim().length > 0) {
+                textNodes.push(current as Text);
+            }
+        }
+    };
+    scanDirection((node) => node.previousSibling);
+    scanDirection((node) => node.nextSibling);
+    return textNodes.length > 0 && hasMeaningfulTranslationTextInNodes(
+        textNodes,
+        shouldStayOriginal,
+        protectionCache,
+        protectionOptions,
+    );
+}
+
+/**
+ * 通用 div 等无语义块标签内的行内交互链接（如论文文献引用），只要在同一内联 run 中
+ * 拥有有效直属文本兄弟，就归属为该正文段的行内成员，避免在引用链接处切碎整段。
+ */
+function hasInlineProseBlockOwner(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    let current: Element = element;
+    let parent = getComposedParent(current);
+    let depth = 0;
+    let hasProseSiblingText = false;
+    while (parent && !isDocumentSurface(parent) && depth < maxComposedAncestorDepth) {
+        depth += 1;
+        if (isStructuralContainer(parent) ||
+            allScopeUIRoles.has(parent.getAttribute('role')?.trim().toLowerCase() ?? '')) {
+            return false;
+        }
+        if (!hasProseSiblingText && current.parentElement === parent &&
+            hasMeaningfulDirectTextSiblingInInlineRun(current, shouldStayOriginal, protectionCache, protectionOptions)) {
+            hasProseSiblingText = true;
+        }
+        if (isBlockBoundary(parent)) return hasProseSiblingText;
+        current = parent;
+        parent = getComposedParent(current);
+    }
+    return false;
+}
+
 /**
  * 判定元素在双语模式下是否应自动降级为紧凑单译文模式，避免第二行译文撑破固定高度的交互控件。
  * 覆盖原生/ARIA 控件（含 `<option>`/`<optgroup>`）、紧凑导航/工具栏标签以及标签形态的交互外壳；
@@ -1214,9 +1275,12 @@ export function classifyGenericCandidate(
         (isInteractiveSurface(element, protectionOptions) &&
             isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions))
     );
+    const hasSemanticOwner = () =>
+        hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions) ||
+        (!blockBoundary && hasInlineProseBlockOwner(element, shouldStayOriginal, protectionCache, protectionOptions));
     if ((hasRawControlSemantics && !proseWrappingControl) ||
         compactUIRegionControl ||
-        (interactiveControl && !hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions))) {
+        (interactiveControl && !hasSemanticOwner())) {
         // 紧凑导航/工具栏内的非交互子标签（如 flex <a> 下的 blockified <span>）让位于外层 <a>，
         // 避免子标签在后序遍历中抢先成为独立候选。
         if (compactUIRegionControl && !interactiveControl &&
@@ -1235,8 +1299,7 @@ export function classifyGenericCandidate(
     }
 
     const block = blockBoundary || proseWrappingControl;
-    if (!block && (scope === 'content' ||
-        hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions))) return null;
+    if (!block && (scope === 'content' || hasSemanticOwner())) return null;
     // GitHub Primer 等组件用 display:flex 的 span 排版按钮标签。后序发现必须等到
     // 控件本身再选 control，否则标签会抢先成为 content 并在固定高度按钮里插入双语行。
     const controlOwner = findTranslationControlOwner(element, protectionOptions);

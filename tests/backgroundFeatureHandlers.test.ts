@@ -1101,24 +1101,25 @@ describe('后台 feature handlers', () => {
             {origin: 'third', context: 'Page\nOther text from the same image (reference only):\nfirst\nsecond', pageContext: '', useCache: true, serviceOverride: 'google', requestTimeoutMs: IMAGE_TEXT_TRANSLATION_TIMEOUT_MS},
         ].map(request => allowUnchangedTranslationResult(request)));
 
-        translateTexts.mockReset()
-            .mockResolvedValueOnce('译:first')
-            .mockRejectedValueOnce(new Error('provider down'));
+        translateTexts.mockReset().mockImplementation(async (request: {origin: string | string[]}) => {
+            if (request.origin === 'second') throw new Error('provider down');
+            return `译:${request.origin}`;
+        });
         await expect(handler.handle({
             type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
             texts: ['first', 'second', 'third'],
         })).rejects.toThrow('图片第 2 段文字翻译失败：provider down');
-        expect(translateTexts).toHaveBeenCalledTimes(3);
+        expect(translateTexts).toHaveBeenCalledTimes(4);
 
         translateTexts.mockReset()
-            .mockRejectedValueOnce('字符串错误');
+            .mockRejectedValue('字符串错误');
         await expect(handler.handle({
             type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
             texts: ['first'],
         })).rejects.toThrow('图片第 1 段文字翻译失败：字符串错误');
 
         translateTexts.mockReset()
-            .mockResolvedValueOnce(['错误数组'] as unknown as string);
+            .mockResolvedValue(['错误数组'] as unknown as string);
         await expect(handler.handle({
             type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
             texts: ['first'],

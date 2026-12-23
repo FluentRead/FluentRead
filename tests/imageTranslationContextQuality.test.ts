@@ -1308,12 +1308,17 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
                 return `B挽回:${req.origin}`;
             });
             const ten = Array.from({length: 10}, (_, i) => `S${i}`);
-            const salvagedPartial = await runWithClock(mod.default(makeReq(ten, ['microsoft', 'bilibiliFree'], {requestTimeoutMs: 40_000})), 10_000);
+            const partialFailedSlots: Array<{index: number; error: string}> = [];
+            const salvagedPartial = await runWithClock(mod.default(snap.attachTranslationBatchFailedSlotObserver(
+                makeReq(ten, ['microsoft', 'bilibiliFree'], {requestTimeoutMs: 40_000}),
+                slot => partialFailedSlots.push(slot),
+            )), 10_000);
             expect(salvagedPartial.slice(0, 8)).toEqual(ten.slice(0, 8).map(t => `微:${t}`));
             expect(salvagedPartial[8]).toBe('B挽回:S8');
             expect(salvagedPartial[9]).toBe('S9');
+            expect(partialFailedSlots).toEqual([{index: 9, error: expect.any(String)}]);
 
-            // 首层已挽回部分槽位但兜底总预算已到期 -> 直接返回已挽回译文 + 剩余原文
+            // 首层已挽回部分槽位但兜底总预算已到期 -> 直接返回已挽回译文 + 剩余原文并上报失败槽位
             vi.advanceTimersByTime(3_600_000);
             await mod.resetFreeTranslationStrategy();
             msMock.mockReset().mockImplementation(async (texts: string[], _from?: string, _to?: string, signal?: AbortSignal) => {
@@ -1322,11 +1327,19 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
                     signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('timeout')), {once: true});
                 });
             });
-            const salvagedAtDeadline = await runWithClock(mod.default(makeReq(ten, ['microsoft'], {requestTimeoutMs: 1_000})), 2_000);
+            const deadlineFailedSlots: Array<{index: number; error: string}> = [];
+            const salvagedAtDeadline = await runWithClock(mod.default(snap.attachTranslationBatchFailedSlotObserver(
+                makeReq(ten, ['microsoft'], {requestTimeoutMs: 1_000}),
+                slot => deadlineFailedSlots.push(slot),
+            )), 2_000);
             expect(salvagedAtDeadline.slice(0, 8)).toEqual(ten.slice(0, 8).map(t => `微:${t}`));
             expect(salvagedAtDeadline.slice(8)).toEqual(ten.slice(8));
+            expect(deadlineFailedSlots).toEqual([
+                {index: 8, error: expect.any(String)},
+                {index: 9, error: expect.any(String)},
+            ]);
 
-            // 二层单槽执行期间总预算耗尽（命中 translateSingleSlot 超时抛错与 tier2Error 挽回保留）
+            // 二层单槽执行期间总预算耗尽（命中 translateSingleSlot 超时抛错与 tier2Error 挽回保留并上报失败槽位）
             vi.advanceTimersByTime(3_600_000);
             await mod.resetFreeTranslationStrategy();
             let slowBackupCall = 0;
@@ -1341,16 +1354,21 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
                     req.abortSignal?.addEventListener('abort', () => reject(new Error('backup timeout')), {once: true});
                 });
             });
+            const tier2TimeoutFailedSlots: Array<{index: number; error: string}> = [];
             const salvagedOnTier2Timeout = await runWithClock(
-                mod.default(makeReq(nine, ['microsoft', 'alibabaFree'], {
-                    freeTranslationCooldownMs: 60_000,
-                    freeTranslationTimeoutMs: 3_000,
-                    requestTimeoutMs: 2_500,
-                })),
+                mod.default(snap.attachTranslationBatchFailedSlotObserver(
+                    makeReq(nine, ['microsoft', 'alibabaFree'], {
+                        freeTranslationCooldownMs: 60_000,
+                        freeTranslationTimeoutMs: 3_000,
+                        requestTimeoutMs: 2_500,
+                    }),
+                    slot => tier2TimeoutFailedSlots.push(slot),
+                )),
                 5_000,
             );
             expect(salvagedOnTier2Timeout.slice(0, 8)).toEqual(nine.slice(0, 8).map(t => `微:${t}`));
             expect(salvagedOnTier2Timeout.slice(8)).toEqual(nine.slice(8));
+            expect(tier2TimeoutFailedSlots).toEqual([{index: 8, error: expect.any(String)}]);
         } finally {
             vi.unstubAllEnvs();
             vi.useRealTimers();

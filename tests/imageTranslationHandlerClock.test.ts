@@ -232,6 +232,13 @@ describe('图片后台默认 monotonic 剩余预算', () => {
         monotonicMs = 20;
         vi.setSystemTime(Date.now() - 300_000);
         current.calls[1].gate.reject(new Error('primary provider failure'));
+        await flushMicrotasks();
+        await vi.advanceTimersByTimeAsync(350);
+        monotonicMs = 370;
+        await flushMicrotasks();
+        expect(current.calls).toHaveLength(4);
+        expect(current.calls[3].request.origin).toBe(texts[1]);
+        current.calls[3].gate.reject(new Error('primary provider failure'));
         const outcome = await result.promise;
         expect(outcome).toMatchObject({ok: false, error: {message: '图片第 2 段文字翻译失败：primary provider failure'}});
         assertControls(current, requestId, true);
@@ -239,7 +246,7 @@ describe('图片后台默认 monotonic 剩余预算', () => {
         current.calls[2].gate.reject(new Error('late third failure'));
         await flushMicrotasks();
         expect(result.outcome).toBe(outcome);
-        expect(current.calls).toHaveLength(3);
+        expect(current.calls).toHaveLength(4);
         expect(vi.getTimerCount()).toBe(0);
     });
 

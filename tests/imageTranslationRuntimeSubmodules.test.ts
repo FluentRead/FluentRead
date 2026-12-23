@@ -337,6 +337,18 @@ describe('runtimeState edge branches', () => {
         state.manga = false;
         state.translatedImage = img;
         expect(translatedImageMessage(state)).toBe('部分译文未绘制，请查看图片文字');
+
+        // 部分失败提示不覆盖 layoutFallback 与 renderSkipped，普通半成功返回专属提示
+        state.lines = [
+            {text: '已译', sourceText: 'Ok', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}, backgroundColor: '#fff'},
+            {text: 'Fail', sourceText: 'Fail', bbox: {x0: 0, y0: 12, x1: 10, y1: 22}, backgroundColor: '#fff', translationFailed: true},
+        ];
+        expect(translatedImageMessage(state)).toBe('部分文字翻译失败，已保留原文，可查看文字或重新翻译');
+        state.layoutFallback = true;
+        expect(translatedImageMessage(state)).toBe('当前布局无法覆盖，请查看译文');
+        state.layoutFallback = false;
+        state.lines[0].renderSkipped = true;
+        expect(translatedImageMessage(state)).toBe('部分译文未绘制，请查看图片文字');
     });
 });
 

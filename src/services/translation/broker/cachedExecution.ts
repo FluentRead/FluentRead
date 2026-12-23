@@ -11,9 +11,13 @@ import type {
     TranslationSingleRequestMessage,
 } from '../types';
 import {
+    attachTranslationBatchFailedSlotObserver,
     attachTranslationProviderConfig,
     getImageLabelSlots,
+    getTranslationBatchFailedSlotObserver,
     getTranslationImageInput,
+    isImageTextBatch,
+    type TranslationBatchFailedSlot,
 } from '../requestSnapshot';
 import {
     normalizeDeadlineTimeoutMs,
@@ -58,6 +62,7 @@ export interface BrokerCachedExecutionDependencies {
 export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependencies) {
     const {deps, now, warn, identity, cacheStore, providerTransport, recoveryPipeline} = ctx;
     const {isAIContextEnabled, buildCacheKey} = identity;
+    const failedBatchSlots = new WeakMap<readonly string[], readonly TranslationBatchFailedSlot[]>();
 
     async function addPageSummary(
         execution: TranslationRequestExecution,
@@ -358,9 +363,11 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
             }
         }
         const pendingKey = `${buildPendingRequestKey(batchPendingIdentity, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${cacheStore.pendingIdentitySuffix(execution, message.modelOverride)}${cacheStore.pendingAnonymousConfigSuffix(execution)}${cacheStore.pendingCloudConfigSuffix(execution)}${import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true ? ':document-batch' : ''}${recoverSharedDeadline ? '' : `:recovery-deadline:${requestDeadline}ms`}`;
+        const trackFailedSlots = isImageTextBatch(message);
+        const outerFailedSlotObserver = trackFailedSlots ? getTranslationBatchFailedSlotObserver(message) : undefined;
         let joinedShared = false;
         try {
-            return await cacheStore.joinRefCountedPending(
+            const batchResult = await cacheStore.joinRefCountedPending(
                 cacheStore.pendingBatches,
                 pendingKey,
                 requestDeadline,
@@ -376,13 +383,27 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                         abortSignal: sharedSignal,
                     };
                     if (!useCache) {
-                        return recoveryPipeline.callBatchProviderWithContextRecovery(
-                            sharedExecution,
-                            message,
-                            context,
-                            pageContext,
-                            requestDeadline,
-                        );
+                        if (!trackFailedSlots) {
+                            return recoveryPipeline.callBatchProviderWithContextRecovery(
+                                sharedExecution,
+                                message,
+                                context,
+                                pageContext,
+                                requestDeadline,
+                            );
+                        }
+                        return (async () => {
+                            const reported: TranslationBatchFailedSlot[] = [];
+                            const result = await recoveryPipeline.callBatchProviderWithContextRecovery(
+                                sharedExecution,
+                                attachTranslationBatchFailedSlotObserver({...message}, slot => { reported.push(slot); }),
+                                context,
+                                pageContext,
+                                requestDeadline,
+                            );
+                            if (reported.length) failedBatchSlots.set(result, reported);
+                            return result;
+                        })();
                     }
                     const resolvedItemKeys = itemKeys!;
                     return (async () => {
@@ -450,6 +471,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                         }
                         sharedExecution.trace.cachedSegments = message.origin.length - missingIndexes.length;
                         const translatedByKey = new Map<string, string>();
+                        const failedKeys = new Map<string, string>();
                         const needsNeighborWindow = cacheMode === 'ai-multi-segment'
                             && normalMissingIndexes.some((index) => neighborDependentIndexes.has(index));
                         const handledLeakedIndexes = new Set<number>();
@@ -524,9 +546,17 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                                     },
                                 }
                                 : sharedExecution;
+                            const groupMessage = trackFailedSlots
+                                ? attachTranslationBatchFailedSlotObserver(
+                                    {...message, origin: uniqueOrigins},
+                                    ({index, error}) => {
+                                        failedKeys.set(uniqueEntries[index]![0], error);
+                                    },
+                                )
+                                : {...message, origin: uniqueOrigins};
                             const translated = await recoveryPipeline.callBatchProviderWithContextRecovery(
                                 groupExecution,
-                                {...message, origin: uniqueOrigins},
+                                groupMessage,
                                 context,
                                 pageContext,
                                 requestDeadline,
@@ -542,15 +572,21 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                             });
                         }
 
-                        // 步骤 2：按原请求顺序回填结果，并合并单次事务写入有效译文。
+                        // 步骤 2：按原请求顺序回填结果，跳过失败回退槽的持久化缓存，并合并单次事务写入有效译文。
                         const result = [...validatedCached] as Array<string | null>;
                         const entriesToWrite: Array<{key: string; value: string}> = [];
+                        const reportedFailedSlots: TranslationBatchFailedSlot[] = [];
                         const singleMirrors = cacheMode === 'ai-multi-segment' ? new Map<string, string | null>() : undefined;
                         const writtenKeys = new Set<string>();
                         missingEntries.forEach(({index, origin}) => {
                             const itemKey = resolvedItemKeys[index]!;
                             const value = translatedByKey.get(itemKey);
                             result[index] = value as string;
+                            const failedError = failedKeys.get(itemKey);
+                            if (failedError !== undefined) {
+                                reportedFailedSlots.push({index, error: failedError});
+                                return;
+                            }
                             if (!writtenKeys.has(itemKey) && isCacheableResult(origin, value, sharedExecution)) {
                                 writtenKeys.add(itemKey);
                                 entriesToWrite.push({key: itemKey, value});
@@ -562,10 +598,18 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                         }
 
                         await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
+                        if (reportedFailedSlots.length) failedBatchSlots.set(result as string[], reportedFailedSlots);
                         return result as string[];
                     })();
                 },
             );
+            if (outerFailedSlotObserver) {
+                const failedSlots = failedBatchSlots.get(batchResult);
+                if (failedSlots) {
+                    for (const slot of failedSlots) outerFailedSlotObserver(slot);
+                }
+            }
+            return batchResult;
         } catch (error) {
             // 仅恢复早于自身截止时间的共享 transport 超时；普通失败和自身取消仍原样返回。
             if (!joinedShared || !recoverSharedDeadline || !(error instanceof TranslationProviderDeadlineError) || now() >= requestDeadline) throw error;

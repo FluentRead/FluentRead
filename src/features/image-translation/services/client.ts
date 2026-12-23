@@ -14,10 +14,11 @@ import type {ImageViewport} from '@/src/shared/image/types';
 import {createDownloadCompletionSummary, ocrLanguageDownloadId} from '@/src/core/download/progress';
 import {watchDownloadProgress} from '@/src/platform/storage/downloadProgress';
 
-interface ImageTranslationLine extends OcrLine {
+export interface ImageTranslationLine extends OcrLine {
     sourceText?: string;
     renderSkipped?: true;
     numericUncertain?: true;
+    translationFailed?: true;
     backgroundColor: string;
 }
 

@@ -146,13 +146,16 @@ async function resolveProtectedCandidates(
     manga: boolean,
     targetLanguage: string | undefined,
     signal?: AbortSignal,
+    failedLineIndexes?: ReadonlySet<number>,
 ): Promise<CandidateProtectionResult> {
     const skipped = new Set<number>();
     let protectionExhausted = false;
     const candidates: CandidateEntry[] = [];
     const originals: ImageTextRegion[] = [];
     lines.forEach((line, index) => {
-        const changed = line.guardOnly || numericProtection(line.text) ? [] : selectChangedTranslations([line], [translations[index]]);
+        const changed = line.guardOnly || numericProtection(line.text) || failedLineIndexes?.has(index)
+            ? []
+            : selectChangedTranslations([line], [translations[index]]);
         if (changed.length) candidates.push({index, original: line, translated: changed[0]});
         if (!changed.length || line.preserveSource) {
             originals.push(line);
@@ -592,11 +595,12 @@ async function prepareTranslatedImage(
     unchangedReason?: OffscreenImageTranslationResult['unchangedReason'],
     preloaded?: PreloadedImagePrep,
     preloadFailure?: {error: unknown},
+    failedLineIndexes?: ReadonlySet<number>,
 ): Promise<OffscreenImageTranslationResult> {
     await checkImageCancellation(signal);
     const width = source.naturalWidth || source.width, height = source.naturalHeight || source.height;
     const {candidates, skipped, protectionExhausted, clampedDrawBounds, maskClamps} = await resolveProtectedCandidates(
-        lines, translations, width, height, manga, targetLanguage, signal,
+        lines, translations, width, height, manga, targetLanguage, signal, failedLineIndexes,
     );
     throwIfImageOperationAborted(signal);
     const selected = candidates.filter(candidate => !skipped.has(candidate.index));
@@ -620,6 +624,7 @@ async function prepareTranslatedImage(
         text: translations[index]?.trim() || line.text,
         backgroundColor: 'transparent',
         ...(skipped.has(index) ? {renderSkipped: true as const} : {}),
+        ...(failedLineIndexes?.has(index) ? {translationFailed: true as const} : {}),
     }]);
     // 品牌名或已经是目标语言的文字仍可阅读/复制，不应把识别成功显示为错误。
     if (translatedLines.length === 0 && !blankCandidates.length) {
@@ -996,6 +1001,7 @@ export async function translateImageInOffscreen(
         const lines: ImageTextRegion[] = [...scopedReadable, ...guards];
         const translatable = lines.map((line, index) => ({line, index})).filter(({line}) => !line.guardOnly && !numericProtection(line.text));
         const translations = lines.map(line => line.text);
+        const failedLineIndexes = new Set<number>();
         let targetLanguage: string | undefined;
         let unchangedReason: OffscreenImageTranslationResult['unchangedReason'];
         let preloaded: PreloadedImagePrep | undefined;
@@ -1021,7 +1027,14 @@ export async function translateImageInOffscreen(
                     const result = await translationPromise;
                     targetLanguage = result.targetLanguage;
                     unchangedReason = result.unchangedReason;
-                    translatable.forEach(({index}, position) => { translations[index] = result.translations[position] ?? lines[index].text; });
+                    result.failedRegionIndexes?.forEach(position => {
+                        failedLineIndexes.add(translatable[position]!.index);
+                    });
+                    translatable.forEach(({index}, position) => {
+                        translations[index] = failedLineIndexes.has(index)
+                            ? lines[index].text
+                            : (result.translations[position] ?? lines[index].text);
+                    });
                 } finally {
                     if (preloadTimer !== undefined) clearTimeout(preloadTimer);
                 }
@@ -1031,6 +1044,7 @@ export async function translateImageInOffscreen(
             return await prepareTranslatedImage(
                 source, lines, translations, signal, manga, requestId, detectionSupport,
                 manga ? image : undefined, placementBounds, targetLanguage, unchangedReason, preloaded, preloadFailure,
+                failedLineIndexes.size ? failedLineIndexes : undefined,
             );
         } finally {
             if (preloaded) {

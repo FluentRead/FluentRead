@@ -108,12 +108,14 @@ export function setButtonState(
     state.phase = phase;
     syncImageOverlayTranslatedAttribute();
     const mangaActions = state.manga === true && phase === 'translated' && Boolean(state.translatedImage);
+    const partialFailure = phase === 'translated' && state.lines.some((line) => line.translationFailed);
     const nonMangaWarning = state.manga !== true && (state.lines.some((line) => line.renderSkipped)
         || (!state.translatedImage && state.lines.length > 0));
     state.controls.update(phase, message, {
         prepare: false, animations: config.animations, progress, showPercent, quiet: state.manga === true,
         mangaActions,
         mangaOriginalShown: mangaActions && state.mangaOriginalShown === true,
+        partialFailure,
         retranslate: state.manga !== true && phase === 'translated' && Boolean(state.translatedImage || state.imageUnchanged),
         peekable: state.manga !== true && phase === 'translated' && Boolean(state.translatedImage),
         warning: phase === 'translated' && (state.layoutFallback || nonMangaWarning),

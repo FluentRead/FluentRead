@@ -6,8 +6,19 @@ import {
 } from '@/src/features/image-translation/content/imageMemoryCache';
 import {translateImageTexts} from '@/src/features/image-translation/background/imageTextTranslator';
 import {translateImageTextsInExtension} from '@/src/features/image-translation/services/offscreenImageIo';
+import {compressMangaPage} from '@/src/features/image-translation/mangaPatchResult';
 import {IMAGE_OCR_I18N_MESSAGES, translateImageOcrMessage} from '@/src/core/i18n/messages/image-ocr';
 import {createImageRoutes} from '@/src/app/offscreen/routes/imageRoutes';
+import {createTranslationBroker} from '@/src/services/translation/broker';
+import {
+    allowUnchangedTranslationResult,
+    attachTranslationBatchFailedSlotObserver,
+    createTranslationProviderConfigSnapshot,
+    getTranslationBatchFailedSlotObserver,
+    markImageTextBatch,
+    reportTranslationBatchFailedSlot,
+} from '@/src/services/translation/requestSnapshot';
+import type {TranslationCachePort, TranslationConfigSource, TranslationProviderRequest} from '@/src/services/translation/types';
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -113,7 +124,7 @@ describe('imageTextTranslator 单段部分失败隔离（allowPartialFailure）'
         )).rejects.toThrow('图片第 1 段文字翻译失败：provider down');
     });
 
-    it('offscreenImageIo 多段图片文字请求自动携带 allowPartialFailure，单段省略', async () => {
+    it('offscreenImageIo 多段图片文字请求自动携带 allowPartialFailure，单段省略，并校验去重解析 failedRegions', async () => {
         const sent: unknown[] = [];
         vi.stubGlobal('chrome', {
             runtime: {
@@ -121,6 +132,29 @@ describe('imageTextTranslator 单段部分失败隔离（allowPartialFailure）'
                 sendMessage: (message: unknown, callback: (response: unknown) => void) => {
                     sent.push(message);
                     const texts = (message as {texts: string[]}).texts;
+                    if ((message as {requestId?: string}).requestId === 'req-partial-parse') {
+                        callback({
+                            success: true,
+                            translations: texts.map((t, i) => (i === 1 ? t : `译:${t}`)),
+                            failedRegions: [
+                                {index: 1, error: 'rate limit'},
+                                {index: 1, error: 'dup'},
+                                {index: -1, error: 'neg'},
+                                {index: 99, error: 'oob'},
+                                {index: 'bad'},
+                                null,
+                            ],
+                        });
+                        return;
+                    }
+                    if ((message as {requestId?: string}).requestId === 'req-empty-failed') {
+                        callback({
+                            success: true,
+                            translations: texts.map(t => `译:${t}`),
+                            failedRegions: [{index: -1}, null],
+                        });
+                        return;
+                    }
                     callback({success: true, translations: texts.map(t => `译:${t}`)});
                 },
             },
@@ -130,9 +164,437 @@ describe('imageTextTranslator 单段部分失败隔离（allowPartialFailure）'
             await translateImageTextsInExtension(['Line one', 'Line two'], 'Page', 'req-multi');
             expect(sent[0]).not.toHaveProperty('allowPartialFailure');
             expect(sent[1]).toMatchObject({allowPartialFailure: true});
+
+            const parsed = await translateImageTextsInExtension(['Line one', 'Line two', 'Line three'], 'Page', 'req-partial-parse');
+            expect(parsed).toEqual({
+                translations: ['译:Line one', 'Line two', '译:Line three'],
+                targetLanguage: undefined,
+                failedRegionIndexes: [1],
+            });
+
+            const emptyFailed = await translateImageTextsInExtension(['Line one', 'Line two'], 'Page', 'req-empty-failed');
+            expect(emptyFailed).toEqual({
+                translations: ['译:Line one', '译:Line two'],
+                targetLanguage: undefined,
+            });
+            expect('failedRegionIndexes' in emptyFailed).toBe(false);
         } finally {
             vi.unstubAllGlobals();
         }
+    });
+
+    it('单段可恢复错误在预算充足时退避重试一次（支持单段与多段），致命错误/低预算/取消跳过重试并覆盖重复原文映射', async () => {
+        vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+        try {
+            // 1. 多段单次瞬态失败 -> 350ms 后重试成功，不记录 failedRegions
+            let multiAttempts = 0;
+            const multiPromise = translateImageTexts(
+                ['First line text', 'Flaky line text'],
+                'Page',
+                {
+                    getTranslationService: () => 'custom',
+                    supportsBatchTranslation: () => false,
+                    translateTexts: async req => {
+                        if (req.origin === 'Flaky line text' && ++multiAttempts === 1) throw new Error('temporary 503');
+                        return `译:${req.origin}`;
+                    },
+                },
+                {requestId: 'req-retry-multi-ok', timeoutMs: 30_000, signal: new AbortController().signal},
+                {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+            );
+            await vi.advanceTimersByTimeAsync(350);
+            await expect(multiPromise).resolves.toEqual({
+                translations: ['译:First line text', '译:Flaky line text'],
+            });
+            expect(multiAttempts).toBe(2);
+
+            // 2. 单段调用瞬态失败 -> 350ms 后重试成功；重试仍失败则抛错
+            let soloAttempts = 0;
+            const soloOkPromise = translateImageTexts(
+                ['Only line text'],
+                'Page',
+                {
+                    getTranslationService: () => 'custom',
+                    supportsBatchTranslation: () => false,
+                    translateTexts: async req => {
+                        if (++soloAttempts === 1) throw new Error('transient glitch');
+                        return `译:${req.origin}`;
+                    },
+                },
+                {requestId: 'req-retry-solo-ok', timeoutMs: 30_000, signal: new AbortController().signal},
+                {type: 'fluentReadImageTranslateTexts'},
+            );
+            await vi.advanceTimersByTimeAsync(350);
+            await expect(soloOkPromise).resolves.toEqual({translations: ['译:Only line text']});
+            expect(soloAttempts).toBe(2);
+
+            let soloFailAttempts = 0;
+            const soloFailPromise = translateImageTexts(
+                ['Only failing line'],
+                'Page',
+                {
+                    getTranslationService: () => 'custom',
+                    supportsBatchTranslation: () => false,
+                    translateTexts: async () => {
+                        soloFailAttempts += 1;
+                        throw new Error('still down');
+                    },
+                },
+                {requestId: 'req-retry-solo-fail', timeoutMs: 30_000, signal: new AbortController().signal},
+                {type: 'fluentReadImageTranslateTexts'},
+            );
+            const soloFailAssertion = expect(soloFailPromise).rejects.toThrow('图片第 1 段文字翻译失败：still down');
+            await vi.advanceTimersByTimeAsync(350);
+            await soloFailAssertion;
+            expect(soloFailAttempts).toBe(2);
+
+            // 3. 致命状态码（403）与 retryable: false 不重试；非有序模式重复原文两处均记入 failedRegions
+            const noRetryCalls: string[] = [];
+            const noRetryResult = await translateImageTexts(
+                ['Repeated failure', 'Good segment', 'Repeated failure', 'Non retryable segment'],
+                'Page',
+                {
+                    getTranslationService: () => 'custom',
+                    supportsBatchTranslation: () => false,
+                    translateTexts: async req => {
+                        noRetryCalls.push(String(req.origin));
+                        if (req.origin === 'Repeated failure') throw Object.assign(new Error('forbidden'), {statusCode: 403});
+                        if (req.origin === 'Non retryable segment') throw Object.assign(new Error('non-retryable'), {retryable: false});
+                        return `译:${req.origin}`;
+                    },
+                },
+                {requestId: 'req-no-retry-fatal', timeoutMs: 30_000, signal: new AbortController().signal},
+                {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+            );
+            expect(noRetryCalls).toHaveLength(3);
+            expect(noRetryResult.translations).toEqual([
+                'Repeated failure', '译:Good segment', 'Repeated failure', 'Non retryable segment',
+            ]);
+            expect(noRetryResult.failedRegions).toEqual([
+                {index: 0, error: 'forbidden'},
+                {index: 2, error: 'forbidden'},
+                {index: 3, error: 'non-retryable'},
+            ]);
+
+            // 4. 剩余预算 <= 350 + 500ms 时跳过重试
+            const lowBudgetTranslate = vi.fn(async () => { throw new Error('slow upstream'); });
+            await expect(translateImageTexts(
+                ['Low budget line'],
+                'Page',
+                {
+                    getTranslationService: () => 'custom',
+                    supportsBatchTranslation: () => false,
+                    now: () => 0,
+                    translateTexts: lowBudgetTranslate,
+                },
+                {requestId: 'req-low-budget', timeoutMs: 850, signal: new AbortController().signal},
+                {type: 'fluentReadImageTranslateTexts'},
+            )).rejects.toThrow('图片第 1 段文字翻译失败：slow upstream');
+            expect(lowBudgetTranslate).toHaveBeenCalledOnce();
+
+            // 5. 退避等待期间收到取消立即终止且不留残留计时器
+            const abortCtrl = new AbortController();
+            const abortTranslate = vi.fn(async () => { throw new Error('transient'); });
+            const abortPromise = translateImageTexts(
+                ['Abort during backoff'],
+                'Page',
+                {
+                    getTranslationService: () => 'custom',
+                    supportsBatchTranslation: () => false,
+                    translateTexts: abortTranslate,
+                },
+                {requestId: 'req-backoff-abort', timeoutMs: 30_000, signal: abortCtrl.signal},
+                {type: 'fluentReadImageTranslateTexts'},
+            );
+            const abortAssertion = expect(abortPromise).rejects.toMatchObject({name: 'AbortError'});
+            await Promise.resolve();
+            await Promise.resolve();
+            abortCtrl.abort();
+            await abortAssertion;
+            expect(abortTranslate).toHaveBeenCalledOnce();
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('freeTranslation 失败回退槽经 broker 上报 imageTextTranslator 且不污染持久缓存（含 userscript 门控与共享 pending）', async () => {
+        // 1. requestSnapshot userscript 门控验证
+        const observedDirect: Array<{index: number; error: string}> = [];
+        const probeMsg = attachTranslationBatchFailedSlotObserver({}, slot => observedDirect.push(slot));
+        expect(getTranslationBatchFailedSlotObserver(probeMsg)).toBeTypeOf('function');
+        reportTranslationBatchFailedSlot(probeMsg, {index: 0, error: 'chrome-err'});
+        expect(observedDirect).toEqual([{index: 0, error: 'chrome-err'}]);
+        reportTranslationBatchFailedSlot({}, {index: 1, error: 'ignored'});
+        vi.stubEnv('BROWSER', 'userscript');
+        try {
+            expect(getTranslationBatchFailedSlotObserver(probeMsg)).toBeUndefined();
+            reportTranslationBatchFailedSlot(probeMsg, {index: 2, error: 'userscript-ignored'});
+            expect(observedDirect).toEqual([{index: 0, error: 'chrome-err'}]);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+
+        // 2. 真实 broker + freeTranslation 模拟：部分缓存命中 + 失败回退槽不入缓存 + 重复原文回传全部索引
+        const store = new Map<string, string>();
+        const cache: TranslationCachePort = {
+            get: vi.fn(async (key: string) => store.get(key) ?? null),
+            getMany: vi.fn(async (keys: readonly string[]) => keys.map(k => store.get(k) ?? null)),
+            set: vi.fn(async (key: string, value: string) => { store.set(key, value); return true; }),
+            setMany: vi.fn(async (entries: readonly {key: string; value: string}[]) => {
+                entries.forEach(({key, value}) => store.set(key, value));
+                return entries.length;
+            }),
+            clear: vi.fn(async () => { store.clear(); }),
+            cleanup: vi.fn(async () => undefined),
+        };
+        const config: TranslationConfigSource = {
+            service: 'freeTranslation',
+            from: 'en',
+            to: 'zh-Hans',
+            useCache: true,
+            enableAIContext: false,
+            model: {},
+            customModel: {},
+            proxy: {},
+            custom: '',
+            deeplx: '',
+            newApiUrl: '',
+            minimaxBillingPlan: '',
+            minimaxRegion: '',
+            mimoBillingPlan: '',
+            mimoRegion: '',
+            azureOpenaiEndpoint: '',
+            customBody: {},
+            system_role: {},
+            user_role: {},
+            deepseekApiType: '',
+            deepseekThinkingMode: '',
+        };
+        let failSecondSlot = true;
+        const providerCalls: string[][] = [];
+        const freeProvider = vi.fn(async (req: TranslationProviderRequest) => {
+            const batch = req.origin as string[];
+            providerCalls.push([...batch]);
+            return batch.map((text, index) => {
+                if (failSecondSlot && (text === 'Broken slot text' || text === 'Fresh broken text')) {
+                    reportTranslationBatchFailedSlot(req, {index, error: 'free pool exhausted'});
+                    return text;
+                }
+                return `译:${text}`;
+            });
+        });
+        const broker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => createTranslationProviderConfigSnapshot(config),
+            providers: {freeTranslation: freeProvider},
+            cache,
+            serviceTypes: {
+                machine: new Set(['freeTranslation']),
+                isAI: () => false,
+                isAiSdk: () => false,
+                isUseAIContext: () => false,
+            },
+            endpointResolver: {
+                resolveOpenAICompatibleEndpoint: () => ({endpoint: ''}),
+                aiSdkTransportProfile: 'test',
+            },
+            promptBuilder: {
+                buildPageSummaryPrompt: s => s,
+                buildPageSummarySystemPrompt: () => '',
+            },
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+            resolveConfiguredModel: () => '',
+            buildTranslationCacheKey: identity => JSON.stringify(identity),
+            logger: {warn: vi.fn()},
+        });
+
+        // 预热第 0 项缓存
+        await broker.translateWithCache(allowUnchangedTranslationResult(markImageTextBatch({
+            origin: ['Cached slot text'],
+            serviceOverride: 'freeTranslation',
+            useCache: true,
+        })));
+        providerCalls.length = 0;
+
+        // 首次翻译：Cached 命中缓存，Healthy 成功并写入缓存，Broken（出现两次）失败且不写缓存
+        const first = await translateImageTexts(
+            ['Cached slot text', 'Healthy slot text', 'Broken slot text', 'Broken slot text'],
+            'Page',
+            {
+                getTranslationService: () => 'freeTranslation',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: request => broker.translateWithCache(request),
+            },
+            {requestId: 'req-free-broker-1', timeoutMs: 30_000, signal: new AbortController().signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        );
+        expect(first.translations).toEqual([
+            '译:Cached slot text',
+            '译:Healthy slot text',
+            'Broken slot text',
+            'Broken slot text',
+        ]);
+        expect(first.failedRegions).toEqual([
+            {index: 2, error: 'free pool exhausted'},
+            {index: 3, error: 'free pool exhausted'},
+        ]);
+        expect(providerCalls).toEqual([['Healthy slot text', 'Broken slot text']]);
+        expect([...store.values()]).toEqual(['译:Cached slot text', '译:Healthy slot text']);
+
+        // 再次翻译：Cached 和 Healthy 均命中缓存，仅 Broken 重新请求上游并成功
+        failSecondSlot = false;
+        providerCalls.length = 0;
+        const second = await translateImageTexts(
+            ['Cached slot text', 'Healthy slot text', 'Broken slot text'],
+            'Page',
+            {
+                getTranslationService: () => 'freeTranslation',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: request => broker.translateWithCache(request),
+            },
+            {requestId: 'req-free-broker-2', timeoutMs: 30_000, signal: new AbortController().signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        );
+        expect(second.translations).toEqual([
+            '译:Cached slot text',
+            '译:Healthy slot text',
+            '译:Broken slot text',
+        ]);
+        expect(second.failedRegions).toBeUndefined();
+        expect(providerCalls).toEqual([['Broken slot text']]);
+
+        // useCache: false 路径（覆盖 recoveryPipeline 空行与重复行映射 + 全成功分支）
+        failSecondSlot = true;
+        const noCacheFailed: Array<{index: number; error: string}> = [];
+        const noCacheResult = await broker.translateWithCache(
+            attachTranslationBatchFailedSlotObserver(
+                allowUnchangedTranslationResult(markImageTextBatch({
+                    origin: ['', 'Healthy no-cache', 'Broken slot text', 'Broken slot text'],
+                    serviceOverride: 'freeTranslation',
+                    useCache: false,
+                })),
+                slot => noCacheFailed.push(slot),
+            ),
+        );
+        expect(noCacheResult).toEqual(['', '译:Healthy no-cache', 'Broken slot text', 'Broken slot text']);
+        expect(noCacheFailed).toEqual([
+            {index: 2, error: 'free pool exhausted'},
+            {index: 3, error: 'free pool exhausted'},
+        ]);
+
+        // 无观察器调用 + useCache: true 仍不缓存失败槽；全成功无缓存路径不写 failedBatchSlots
+        const storeCountBefore = store.size;
+        const unobserved = await broker.translateWithCache(allowUnchangedTranslationResult(markImageTextBatch({
+            origin: ['Fresh ok text', 'Fresh broken text'],
+            serviceOverride: 'freeTranslation',
+            useCache: true,
+        })));
+        expect(unobserved).toEqual(['译:Fresh ok text', 'Fresh broken text']);
+        expect(store.size).toBe(storeCountBefore + 1);
+
+        failSecondSlot = false;
+        const noCacheAllOk: Array<{index: number; error: string}> = [];
+        await expect(broker.translateWithCache(
+            attachTranslationBatchFailedSlotObserver(
+                allowUnchangedTranslationResult(markImageTextBatch({
+                    origin: ['All ok one', 'All ok two'],
+                    serviceOverride: 'freeTranslation',
+                    useCache: false,
+                })),
+                slot => noCacheAllOk.push(slot),
+            ),
+        )).resolves.toEqual(['译:All ok one', '译:All ok two']);
+        expect(noCacheAllOk).toEqual([]);
+
+        // 并发共享 pendingBatches 时两个等待者的失败槽观察器均收到通知
+        let releaseShared!: () => void;
+        const sharedGate = new Promise<void>(resolve => { releaseShared = resolve; });
+        freeProvider.mockImplementationOnce(async (req: TranslationProviderRequest) => {
+            await sharedGate;
+            const batch = req.origin as string[];
+            reportTranslationBatchFailedSlot(req, {index: 1, error: 'shared failure'});
+            return [`译:${batch[0]}`, batch[1]!];
+        });
+        const sharedObservedA: Array<{index: number; error: string}> = [];
+        const sharedObservedB: Array<{index: number; error: string}> = [];
+        const sharedReqA = broker.translateWithCache(
+            attachTranslationBatchFailedSlotObserver(
+                allowUnchangedTranslationResult(markImageTextBatch({
+                    origin: ['Shared ok', 'Shared fail'],
+                    serviceOverride: 'freeTranslation',
+                    useCache: true,
+                })),
+                slot => sharedObservedA.push(slot),
+            ),
+        );
+        const sharedReqB = broker.translateWithCache(
+            attachTranslationBatchFailedSlotObserver(
+                allowUnchangedTranslationResult(markImageTextBatch({
+                    origin: ['Shared ok', 'Shared fail'],
+                    serviceOverride: 'freeTranslation',
+                    useCache: true,
+                })),
+                slot => sharedObservedB.push(slot),
+            ),
+        );
+        releaseShared();
+        await expect(Promise.all([sharedReqA, sharedReqB])).resolves.toEqual([
+            ['译:Shared ok', 'Shared fail'],
+            ['译:Shared ok', 'Shared fail'],
+        ]);
+        expect(sharedObservedA).toEqual([{index: 1, error: 'shared failure'}]);
+        expect(sharedObservedB).toEqual([{index: 1, error: 'shared failure'}]);
+
+        // compressMangaPage 保留 line.translationFailed 标记
+        const compressed = compressMangaPage(
+            {width: 100, height: 100, patches: []},
+            [{
+                text: 'Broken bubble',
+                sourceText: 'Broken bubble',
+                bbox: {x0: 0, y0: 0, x1: 20, y1: 20},
+                backgroundColor: 'transparent',
+                translationFailed: true,
+            }],
+        );
+        expect(compressed.lines[0]?.translationFailed).toBe(true);
+    });
+
+    it('Google 密集截图（>32 段）折叠重复独立槽位后失败恢复仍将全部原位置映射回 failedRegions', async () => {
+        const texts = Array.from({length: 34}, (_, index) => (
+            index === 1 || index === 33 ? 'Duplicate badge label' : `Unique caption ${index + 1}`
+        ));
+        const result = await translateImageTexts(
+            texts,
+            'Dense Screenshot',
+            {
+                getTranslationService: () => 'google',
+                supportsBatchTranslation: () => true,
+                supportsNativeBatch: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin)) {
+                        if (req.origin.length > 8) throw Object.assign(new Error('transient 503'), {statusCode: 503});
+                        if (req.origin.includes('Duplicate badge label')) throw Object.assign(new Error('subchunk 503'), {statusCode: 503});
+                        return req.origin.map(item => `译:${item}`);
+                    }
+                    if (req.origin === 'Duplicate badge label') throw Object.assign(new Error('forbidden label'), {statusCode: 403});
+                    return `单:${req.origin}`;
+                },
+            },
+            {requestId: 'req-google-compact-fail', timeoutMs: 30_000, signal: new AbortController().signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        );
+        expect(result.translations[0]).toBe('单:Unique caption 1');
+        expect(result.translations[1]).toBe('Duplicate badge label');
+        expect(result.translations[33]).toBe('Duplicate badge label');
+        expect(result.translations[32]).toBe('译:Unique caption 33');
+        expect(result.failedRegions).toEqual([
+            {index: 1, error: 'forbidden label'},
+            {index: 33, error: 'forbidden label'},
+        ]);
     });
 
     it('原生批量翻译（微软等）小批失败时回退单段隔离并保留成功段，全败仍抛出首错', async () => {

@@ -245,6 +245,7 @@ export function createImageTranslationBackgroundHandlers(
                                             options,
                                             {type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE, sourceLanguage, manga: message.manga === true, allowPartialFailure: true},
                                         );
+                                        const failedLineIndexes = new Set(translated.failedRegions?.map(region => region.index));
                                         return {
                                             ...unchangedResult,
                                             ...(translated.unchangedReason ? {unchangedReason: translated.unchangedReason} : {}),
@@ -254,6 +255,7 @@ export function createImageTranslationBackgroundHandlers(
                                                 text: translated.translations[index],
                                                 backgroundColor: 'transparent',
                                                 renderSkipped: true as const,
+                                                ...(failedLineIndexes.has(index) ? {translationFailed: true as const} : {}),
                                             })),
                                         };
                                     }

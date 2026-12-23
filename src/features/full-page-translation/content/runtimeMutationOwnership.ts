@@ -260,6 +260,11 @@ export function isOwnTranslationMutation(
         () => statefulSourceAndTextSlotsAreCurrent(target, state))) return true;
     if (isOwnStateArtifactMutation(mutation, target, state)) return true;
     if (state.phase === 'error') {
+        // 只认本次失败仍挂在原位的提示。其内部标签或图标被改写时，不能把它当作正文变更而重新送翻。
+        // 提示本身被移除时，记录的 target 是正文节点，仍走原有移除处理。
+        const feedback = state.retryWrapper;
+        if (feedback?.parentNode === target && feedback.contains(mutation.target) &&
+            feedback.getAttribute('data-fr-translation-owned') === 'true') return true;
         // 失败 UI 是扩展拥有的状态，不是宿主编辑；若缺少此分支，其 class mutation
         // 会恢复并重扫目标，使永久 provider 错误变成自动无限重试。
         if (mutation.type === 'attributes' && mutationElement === target && mutation.attributeName === 'class') {

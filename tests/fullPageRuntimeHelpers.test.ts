@@ -391,6 +391,23 @@ describe('runtimeMutationOwnership 边界与变更归属判定', () => {
         errorState.retryWrapper = retryEl;
         errorState.renderedClassAttribute = p1.getAttribute('class');
         errorState.renderedStyleAttribute = p1.getAttribute('style');
+        // 只忽略当前反馈框内部的变化，不能放过同名克隆、身份标记被删或反馈框从正文移除。
+        const changed = (target: Node) => isOwnTranslationMutation({
+            type: 'childList', target, addedNodes: [document.createTextNode('重试')], removedNodes: [], oldValue: null,
+        } as unknown as MutationRecord, checks);
+        expect(changed(retryEl)).toBe(true);
+        const copy = retryEl.cloneNode(true) as HTMLElement;
+        p1.appendChild(copy);
+        expect(changed(copy)).toBe(false);
+        copy.remove();
+        retryEl.removeAttribute('data-fr-translation-owned');
+        expect(changed(retryEl)).toBe(false);
+        retryEl.setAttribute('data-fr-translation-owned', 'true');
+        retryEl.remove();
+        expect(isOwnTranslationMutation({
+            type: 'childList', target: p1, addedNodes: [], removedNodes: [retryEl], oldValue: null,
+        } as unknown as MutationRecord, checks)).toBe(false);
+        p1.appendChild(retryEl);
         expect(isOwnTranslationMutation({
             type: 'attributes', target: p1, attributeName: 'class', oldValue: 'other', addedNodes: [], removedNodes: [],
         } as unknown as MutationRecord, checks)).toBe(true);

@@ -20,6 +20,7 @@ vi.mock('@/src/features/page-notice/public', () => ({showPageNotice: mocks.showP
 
 import {
   insertFailedTip,
+  showTranslationRetryWait,
   insertLoadingSpinner,
 } from '@/src/features/full-page-translation/ui/translationIndicators';
 import {
@@ -113,7 +114,7 @@ function dispatchCancelableClick(target: Element): Event {
   return event;
 }
 
-function dispatchActionKey(target: Element, key: 'Enter' | ' '): Event {
+function dispatchActionKey(target: Element, key: 'Enter' | ' ' | 'Tab'): Event {
   const EventConstructor = (window as unknown as {Event: typeof Event}).Event;
   const event = new EventConstructor('keydown', {bubbles: true, cancelable: true});
   Object.defineProperty(event, 'key', {value: key});
@@ -230,6 +231,25 @@ describe('全文翻译节点状态指示', () => {
     expect(wrapper.isConnected).toBe(false);
   });
 
+  it('行内提示在冷却期保留反馈，冷却结束才接受手动重试', () => {
+    const retry = vi.fn(() => true);
+    let wait = 1500;
+    const feedback = insertFailedTip(document.getElementById('target')!, 'quota exceeded', retry,
+      {code: 'rate-limit', remainingMs: () => wait});
+    const action = feedback.querySelector<HTMLElement>('.fluent-read-retry')!;
+    expect(dispatchActionKey(action, 'Tab').defaultPrevented).toBe(false);
+    expect(mocks.showPageNotice).not.toHaveBeenCalled();
+    action.click();
+    expect(retry).not.toHaveBeenCalled();
+    expect(mocks.showPageNotice).toHaveBeenCalledWith(expect.stringContaining('2'), 'error', expect.anything());
+    wait = 0;
+    action.click();
+    expect(retry).toHaveBeenCalledOnce();
+    expect(showTranslationRetryWait()).toBe(false);
+    expect(showTranslationRetryWait({code: 'network', retryAfterMs: 2000})).toBe(false);
+    expect(showTranslationRetryWait({code: 'provider', retryAfterMs: 2000})).toBe(true);
+  });
+
   it('交互宿主内不创建嵌套的可聚焦按钮语义', () => {
     document.body.innerHTML = '<button id="target" type="button">Source</button>';
     const target = document.getElementById('target')!;
@@ -240,11 +260,30 @@ describe('全文翻译节点状态指示', () => {
     const reason = wrapper.querySelector<HTMLElement>('.fluent-read-reason')!;
     const click = dispatchCancelableClick(reason);
 
+    expect(wrapper.getAttribute('role')).toBe('note');
+    expect(wrapper.getAttribute('aria-label')).toBe('翻译失败操作');
     expect(reason.getAttribute('role')).toBeNull();
     expect(reason.getAttribute('tabindex')).toBeNull();
     expect(click.defaultPrevented).toBe(true);
     expect(hostButtonClick).not.toHaveBeenCalled();
     expect(mocks.showPageNotice).toHaveBeenCalledOnce();
+  });
+
+  it('可聚焦帖子内的失败提示不会被第三方误识别为帖子操作栏', () => {
+    document.body.innerHTML = '<article data-testid="tweet" tabindex="0"><div id="target">Source</div><div role="group"></div></article>';
+    const post = document.querySelector('article')!;
+    const toolbar = post.querySelector('[role="group"]')!;
+    const feedback = insertFailedTip(document.getElementById('target')!, 'provider unavailable', vi.fn());
+
+    // 模拟收藏工具按操作组查找插入点，不依赖它具体的类名。
+    for (const group of post.querySelectorAll('[role="group"]')) {
+      const save = document.createElement('button');
+      save.textContent = '收藏';
+      group.append(save);
+    }
+    expect(toolbar.querySelector('button')?.textContent).toBe('收藏');
+    expect(feedback.querySelector('button')).toBeNull();
+    expect(post.querySelectorAll('[role="group"]')).toHaveLength(1);
   });
 
   it('失败操作支持键盘，并让扩展上下文失效的重试保留刷新提示', () => {
@@ -254,6 +293,8 @@ describe('全文翻译节点状态指示', () => {
     const retryAction = wrapper.querySelector<HTMLElement>('.fluent-read-retry')!;
     const reasonAction = wrapper.querySelector<HTMLElement>('.fluent-read-reason')!;
 
+    expect(wrapper.getAttribute('role')).toBe('group');
+    expect(wrapper.getAttribute('aria-label')).toBe('翻译失败操作');
     expect(retryAction.getAttribute('role')).toBe('button');
     expect(retryAction.getAttribute('tabindex')).toBe('0');
     expect(reasonAction.getAttribute('role')).toBe('button');

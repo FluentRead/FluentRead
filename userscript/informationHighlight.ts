@@ -10,5 +10,5 @@ export function installInformationHighlight(_document: Document, preferences: In
     const getState = () => ({enabled: false, phase: 'unsupported' as const, sessionId: '0',
         processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: preferences.mode});
     return {getState, setEnabled: getState, retry: getState, updatePreferences(next) {preferences = next;},
-        refresh() {}, refreshTheme() {}, dispose() {}};
+        refresh() {}, refreshTheme() {}, setVisualHidden() {}, isVisualHidden: () => false, dispose() {}};
 }

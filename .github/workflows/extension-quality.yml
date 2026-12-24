@@ -389,13 +389,9 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare build tools and WXT types
-        env:
-          BUILD_TARGET: ${{ matrix.target }}
         run: |
           pnpm rebuild esbuild
-          if [[ "$BUILD_TARGET" != "userscript" ]]; then
-            pnpm exec wxt prepare
-          fi
+          pnpm exec wxt prepare
       - name: Restore verified ZIP Zopfli cache
         if: matrix.target == 'browsers' || matrix.target == 'edge'
         id: zip-wasm-cache

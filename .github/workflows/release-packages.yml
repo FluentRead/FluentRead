@@ -230,13 +230,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare locked build tools
-        env:
-          RELEASE_GROUP: ${{ matrix.group }}
         run: |
           pnpm rebuild esbuild
-          if [[ "$RELEASE_GROUP" != "userscripts" ]]; then
-            pnpm exec wxt prepare
-          fi
+          pnpm exec wxt prepare
       - name: Restore verified ZIP Zopfli cache
         if: matrix.group == 'browsers' || matrix.group == 'edge'
         uses: actions/cache/restore@v4

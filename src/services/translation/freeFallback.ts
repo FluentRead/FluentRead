@@ -159,7 +159,7 @@ async function boundedStorage<T>(request: Promise<T>, limitMs = 1000, signal?: A
 export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeFallbackDependencies = {}): FreeFallbackRunner {
     const health = new Map<string, Health>();
     const queue: Array<{deadline: number; wake: () => void}> = [];
-    const availabilityWaiters = new Set<() => void>();
+    const availabilityWaiters = new Map<() => void, ReadonlySet<string>>();
     const concurrency = Math.max(1, Math.floor(maxConcurrency));
     const random = dependencies.random ?? Math.random;
     let active = 0;
@@ -298,15 +298,31 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
         return permitRelease();
     }
 
-    async function waitForAvailability(durationMs: number, signal?: AbortSignal): Promise<void> {
+    async function waitForAvailability(
+        durationMs: number,
+        identities: ReadonlySet<string>,
+        signal?: AbortSignal,
+    ): Promise<void> {
         await new Promise<void>((resolve, reject) => {
             const cleanup = () => { clearTimeout(timer); availabilityWaiters.delete(wake); signal?.removeEventListener('abort', onAbort); };
             const wake = () => { cleanup(); resolve(); };
             const onAbort = () => { cleanup(); reject(abortErrorFromSignal(signal!)); };
             const timer = setTimeout(wake, Math.max(1, durationMs));
-            availabilityWaiters.add(wake);
+            availabilityWaiters.set(wake, identities);
             signal?.addEventListener('abort', onAbort, {once: true});
         });
+    }
+
+    function wakeAvailabilityWaiter(identity: string): void {
+        const state = health.get(identity);
+        const now = Date.now();
+        if (!state || state.retryAt > now || state.nextAttemptAt > now) return;
+        for (const [wake, identities] of availabilityWaiters) {
+            if (identities.has(identity)) {
+                wake();
+                break;
+            }
+        }
     }
 
     const execute = async (candidates: readonly FreeFallbackCandidate[], options: FreeFallbackOptions): Promise<string> => {
@@ -377,7 +393,7 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
                 state.active -= 1;
                 if (probing) state.probing = false;
                 releasePermit();
-                [...availabilityWaiters].forEach(wake => wake());
+                wakeAvailabilityWaiter(candidate.identity);
             });
             try { options.lease?.holdUntil(settlement); } catch (error) {
                 // 已关闭的外层租约不能启动裸传输；调用层会同步取消本次 controller。
@@ -443,7 +459,11 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
                     release();
                     release = () => undefined;
                     ownsPermit = false;
-                    await waitForAvailability(Math.min(remaining, nextInterval), options.signal);
+                    await waitForAvailability(
+                        Math.min(remaining, nextInterval),
+                        new Set(waiting.map(item => item.identity)),
+                        options.signal,
+                    );
                     continue;
                 }
                 if (!ownsPermit) {

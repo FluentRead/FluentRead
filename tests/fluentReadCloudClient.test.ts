@@ -355,6 +355,17 @@ describe('fluentread-cloud HTTP client', () => {
         }));
         await expect(client.getQuota()).rejects.toMatchObject({code: 'PAYLOAD_TOO_LARGE'});
 
+        // Hung 200 stream body times out via readResponseTextBounded timeoutMs
+        const shortTimeoutClient = createFluentReadCloudClient({
+            fetch: async () => new Response(new ReadableStream<Uint8Array>({start() {}}), {status: 200}),
+            getBaseUrl: () => 'http://127.0.0.1:8787',
+            getTokens: () => tokens,
+            onTokensRefreshed: () => undefined,
+            onAuthInvalidated: () => undefined,
+            timeoutMs: 30,
+        });
+        await expect(shortTimeoutClient.getQuota()).rejects.toMatchObject({code: 'NETWORK_ERROR'});
+
         const hugeStream = new ReadableStream<Uint8Array>({
             start(controller) {
                 controller.enqueue(new Uint8Array(FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES + 16));

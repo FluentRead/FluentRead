@@ -5,6 +5,7 @@
  * 模块边界：仅依赖 Web Crypto API、标准流式压缩与 pako 回退，不访问网络、浏览器存储或业务配置对象。
  */
 import {gzip as pakoGzip, Inflate as PakoInflate} from 'pako';
+import {cancelResponseReader} from '@/src/platform/http/runtime';
 import {
     FLUENTREAD_CLOUD_CIPHER,
     FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES,
@@ -530,7 +531,6 @@ export async function decompressGzipBytesBounded(
                 total += value.byteLength;
                 if (total > maxBytes) {
                     void writer.abort().catch(() => undefined);
-                    await reader.cancel();
                     throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云端解压数据超过安全上限。');
                 }
                 chunks.push(value);
@@ -540,6 +540,8 @@ export async function decompressGzipBytesBounded(
         } catch (error) {
             if (error instanceof FluentReadCloudError) throw error;
             throw new FluentReadCloudError('CORRUPTED_ENVELOPE', '云端压缩数据已损坏。');
+        } finally {
+            cancelResponseReader(reader);
         }
     }
 

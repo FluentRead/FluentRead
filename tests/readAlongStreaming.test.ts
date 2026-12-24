@@ -1198,12 +1198,32 @@ describe('ReadAlongStreamPlayer, Offscreen ttsRoutes & background port relay', (
             currentTime: 0.3,
             duration: 0.4,
         });
+        expect(sendIfPresent).toHaveBeenCalledWith({type: 'READ_ALONG_CONTROL', sessionId: 's2', action: 'stop'});
         // 端口重新注册 s3 并测试 throw-resp 时 port.postMessage 抛错吞并，然后断开触发 sendIfPresent 拒绝吞并。
         portMsgCb!({type: 'READ_ALONG_ENQUEUE', sessionId: 's3', generation: 1, utteranceId: 'throw-resp', text: 'Hi', language: 'en'});
         await Promise.resolve();
         await Promise.resolve();
         portDisconnectCb!();
         expect(sendIfPresent).toHaveBeenCalledWith({type: 'READ_ALONG_CONTROL', sessionId: 's3', action: 'stop'});
+
+        // allowedSenderOrigin 拒绝非同源端口连接。
+        let guardedConnect: ((port: RelayPortLike) => void) | undefined;
+        const guardedRelay = createReadAlongPortRelay({
+            client,
+            allowedSenderOrigin: 'chrome-extension://owner/',
+            onConnect: {addListener: fn => { guardedConnect = fn; }, removeListener: vi.fn()},
+            onRuntimeMessage: {addListener: vi.fn(), removeListener: vi.fn()},
+        });
+        const evilAddListener = vi.fn();
+        guardedConnect!({
+            name: READ_ALONG_PORT_NAME,
+            sender: {url: 'https://evil.example/page'},
+            postMessage: vi.fn(),
+            onMessage: {addListener: evilAddListener, removeListener: vi.fn()},
+            onDisconnect: {addListener: vi.fn(), removeListener: vi.fn()},
+        });
+        expect(evilAddListener).not.toHaveBeenCalled();
+        guardedRelay.dispose();
 
         // 未绑定 sessionId 的端口断开时不发送 stop。
         let freshDisconnect: (() => void) | undefined;

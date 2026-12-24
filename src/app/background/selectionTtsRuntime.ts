@@ -30,6 +30,7 @@ export function createSelectionTtsRuntimeHandlers(
     if (capabilities.selectionTtsExtensionPlayback && browser.runtime?.onConnect && browser.runtime?.onMessage) {
         createReadAlongPortRelay({
             client: extensionDomClient,
+            allowedSenderOrigin: browser.runtime.getURL?.(''),
             onConnect: browser.runtime.onConnect as unknown as {
                 addListener(listener: (port: RelayPortLike) => void): void;
                 removeListener(listener: (port: RelayPortLike) => void): void;

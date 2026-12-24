@@ -12,6 +12,7 @@ import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {createHttpStatusError, readJsonResponse} from '@/src/platform/http/errors';
 import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import type {getTranslationGlossarySourceSlots} from '@/src/services/translation/requestSnapshot';
+import type {FreeFallbackLease} from '@/src/services/translation/freeFallback';
 
 export type FreeWebFailureKind = 'rate-limit' | 'quota' | 'blocked' | 'unavailable' | 'request';
 
@@ -36,9 +37,12 @@ export async function fetchFreeJson<T>(
     signal: AbortSignal | undefined,
     httpErrorMessage: string,
     invalidJsonMessage: string,
+    lease?: FreeFallbackLease,
 ): Promise<T> {
     assertFreeWebNotAborted(signal);
-    const response = await runtimeFetch(url, {...init, credentials: 'omit', signal});
+    const pendingFetch = runtimeFetch(url, {...init, credentials: 'omit', signal});
+    lease?.holdUntil(pendingFetch);
+    const response = await pendingFetch;
     try {
         assertFreeWebNotAborted(signal);
         if (!response.ok) throw createHttpStatusError(response, httpErrorMessage);

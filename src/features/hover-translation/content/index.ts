@@ -125,27 +125,53 @@ function bindGestureTriggerListeners(
     }, {signal});
 }
 
+function hasActiveHoverHotkey(config: HoverTranslationContentConfig): boolean {
+    return config.on !== false && Boolean(config.hotkey) && config.hotkey !== 'none';
+}
+
 export function mountHoverTranslationContentFeature(
     deps: HoverTranslationContentDependencies,
     signal: AbortSignal,
 ): () => void {
     if (signal.aborted) return () => {};
     const controller = new HoverGestureController(deps, signal);
-    bindLifecycleAndPointerResetListeners(controller, deps.document, deps.window, signal);
-    bindGestureTriggerListeners(controller, deps.document, deps.window, signal);
+    if (!deps.subscribeConfig) {
+        bindLifecycleAndPointerResetListeners(controller, deps.document, deps.window, signal);
+        bindGestureTriggerListeners(controller, deps.document, deps.window, signal);
+        signal.addEventListener('abort', () => controller.invalidatePointerGesture(), {once: true});
+        return controller.cancelAndResetHoverHotkeyState;
+    }
+
+    let listenerController: AbortController | null = null;
+    const syncListeners = () => {
+        const enabled = hasActiveHoverHotkey(deps.config);
+        if (enabled && !listenerController) {
+            listenerController = new AbortController();
+            bindLifecycleAndPointerResetListeners(controller, deps.document, deps.window, listenerController.signal);
+            bindGestureTriggerListeners(controller, deps.document, deps.window, listenerController.signal);
+        } else if (!enabled && listenerController) {
+            controller.invalidatePointerGesture();
+            listenerController.abort();
+            listenerController = null;
+        }
+    };
+    syncListeners();
 
     const getGestureConfig = () => [deps.config.on, deps.config.hotkey, deps.config.customHotkey,
         deps.config.mouseHoverTranslationDelay, deps.isSiteDisabled()] as const;
     let gestureConfig = getGestureConfig();
-    const unsubscribeConfig = deps.subscribeConfig?.(() => {
+    const unsubscribeConfig = deps.subscribeConfig(() => {
         const current = getGestureConfig();
         if (current.every((value, index) => value === gestureConfig[index])) return;
         gestureConfig = current;
         controller.cancelAndResetHoverHotkeyState();
+        syncListeners();
     });
     signal.addEventListener('abort', () => {
         controller.invalidatePointerGesture();
-        unsubscribeConfig?.();
+        listenerController?.abort();
+        listenerController = null;
+        unsubscribeConfig();
     }, {once: true});
     return controller.cancelAndResetHoverHotkeyState;
 }

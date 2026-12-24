@@ -39,6 +39,7 @@ export interface QuickTranslationContentDependencies {
     runFullPage: (profile: QuickTranslationProfile) => void | Promise<void>;
     runSection: (profile: QuickTranslationProfile) => void;
     isEditing: (event: KeyboardEvent) => boolean;
+    subscribeConfig?: (listener: () => void) => () => void;
 }
 
 interface ActiveHoverGesture {
@@ -445,16 +446,45 @@ export function mountQuickTranslationContentFeature(
         return;
     }
 
-    deps.window.addEventListener('keydown', onKeydown, {capture: true, signal});
-    deps.window.addEventListener('keyup', onKeyup, {capture: true, signal});
-    deps.window.addEventListener('blur', onBlur, {signal});
-    deps.document.addEventListener('compositionstart', onCompositionstart, {capture: true, signal});
-    deps.document.addEventListener('mousemove', onMousemove, {passive: true, signal});
-    deps.document.addEventListener('selectionchange', onSelectionchange, {signal});
-    deps.document.addEventListener('pointerdown', onPointerdown, {capture: true, signal});
-    deps.document.addEventListener('fluentread-route-change', onRouteChange, {signal});
-    deps.document.addEventListener('visibilitychange', onVisibilitychange, {signal});
-    deps.document.addEventListener('mouseout', onMouseout, {signal});
-    deps.document.addEventListener('mouseover', onMouseover, {signal});
-    signal.addEventListener('abort', cancelGestureAndPressedKeys, {once: true});
+    const bindListeners = (targetSignal: AbortSignal) => {
+        deps.window.addEventListener('keydown', onKeydown, {capture: true, signal: targetSignal});
+        deps.window.addEventListener('keyup', onKeyup, {capture: true, signal: targetSignal});
+        deps.window.addEventListener('blur', onBlur, {signal: targetSignal});
+        deps.document.addEventListener('compositionstart', onCompositionstart, {capture: true, signal: targetSignal});
+        deps.document.addEventListener('mousemove', onMousemove, {passive: true, signal: targetSignal});
+        deps.document.addEventListener('selectionchange', onSelectionchange, {signal: targetSignal});
+        deps.document.addEventListener('pointerdown', onPointerdown, {capture: true, signal: targetSignal});
+        deps.document.addEventListener('fluentread-route-change', onRouteChange, {signal: targetSignal});
+        deps.document.addEventListener('visibilitychange', onVisibilitychange, {signal: targetSignal});
+        deps.document.addEventListener('mouseout', onMouseout, {signal: targetSignal});
+        deps.document.addEventListener('mouseover', onMouseover, {signal: targetSignal});
+    };
+
+    if (!deps.subscribeConfig) {
+        bindListeners(signal);
+        signal.addEventListener('abort', cancelGestureAndPressedKeys, {once: true});
+        return;
+    }
+
+    let listenerController: AbortController | null = null;
+    const syncListeners = () => {
+        const enabled = deps.config.on !== false && deps.config.quickTranslationProfiles.length > 0;
+        if (enabled && !listenerController) {
+            listenerController = new AbortController();
+            bindListeners(listenerController.signal);
+        } else if (!enabled && listenerController) {
+            listenerController.abort();
+            listenerController = null;
+            pointerPositionKnown = false;
+            cancelGestureAndPressedKeys();
+        }
+    };
+    syncListeners();
+    const unsubscribeConfig = deps.subscribeConfig(syncListeners);
+    signal.addEventListener('abort', () => {
+        listenerController?.abort();
+        listenerController = null;
+        unsubscribeConfig();
+        cancelGestureAndPressedKeys();
+    }, {once: true});
 }

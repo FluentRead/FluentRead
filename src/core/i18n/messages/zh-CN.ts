@@ -1003,6 +1003,8 @@ export const zhCNMessages = {
     "settings.pageRecognition.pageTitleDescription": "同步翻译浏览器标签页标题",
     "settings.pageRecognition.sidebar": "侧边栏翻译",
     "settings.pageRecognition.sidebarDescription": "同时翻译侧边栏与导航区，下次翻译生效",
+    "settings.pageTranslation.sourceLanguageOnly": "只翻译指定源语言",
+    "settings.pageTranslation.sourceLanguageOnlyDescription": "在扩展弹窗选择具体源语言后生效，语言无法确认的文字保留原文。",
     "settings.paragraph.minLength": "翻译段落最少字符数",
     "settings.paragraph.minLengthDescription": "跳过过短段落，减少零碎请求",
     "settings.paragraph.eagerCharacters": "免滚动预翻译字符数",

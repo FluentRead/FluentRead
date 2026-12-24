@@ -35,6 +35,7 @@ import {
     notifyTranslationToolbarStatus,
 } from './stateNotification';
 import {getTranslationInvocationIdentity} from './translationRequest';
+import {allowsPageSourceLanguage, type FullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
 
 export interface FullPageFailureDiagnostic {
     diagnostic: Diagnostic;
@@ -113,13 +114,19 @@ function hasExistingTranslatedContent(
         && document.querySelector(EXISTING_TRANSLATION_CONTENT_SELECTOR) !== null;
 }
 
-export type TranslationUnchangedSkipReason = TranslationSkipReason | 'stability' | 'provider-unchanged';
+export type TranslationUnchangedSkipReason =
+    | TranslationSkipReason
+    | 'source-language-filtered'
+    | 'stability'
+    | 'provider-unchanged';
 
 export function resolveTranslationUnchangedSkipReason(
     text: string,
     targetLanguage: string,
     excludedLanguages?: readonly string[],
-): TranslationSkipReason | null {
+    sourceFilter?: Pick<FullPageTranslationConfigSnapshot, 'sourceLanguage' | 'sourceLanguageOnly'>,
+): TranslationSkipReason | 'source-language-filtered' | null {
+    if (sourceFilter && !allowsPageSourceLanguage(sourceFilter, text)) return 'source-language-filtered';
     return classifyTranslationSkipReason(text, targetLanguage, excludedLanguages)
         ?? (shouldSkipChineseTargetParagraph(text, targetLanguage) ? 'same-target' : null);
 }

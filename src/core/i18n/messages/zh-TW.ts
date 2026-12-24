@@ -1016,6 +1016,8 @@ export const zhTWMessages: MessageCatalog = {
     "settings.pageRecognition.pageTitleDescription": "同步翻譯瀏覽器分頁標題",
     "settings.pageRecognition.sidebar": "側邊欄翻譯",
     "settings.pageRecognition.sidebarDescription": "同時翻譯側邊欄與導覽區，下次翻譯生效",
+    "settings.pageTranslation.sourceLanguageOnly": "僅翻譯指定來源語言",
+    "settings.pageTranslation.sourceLanguageOnlyDescription": "在擴充功能彈出視窗選擇具體來源語言後生效，語言無法確認的文字保留原文。",
     "settings.paragraph.minLength": "翻譯段落最少字元數",
     "settings.paragraph.minLengthDescription": "跳過過短段落，減少零碎請求",
     "settings.paragraph.eagerCharacters": "免捲動預翻譯字元數",

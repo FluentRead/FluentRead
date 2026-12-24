@@ -769,6 +769,8 @@ export const jaJPMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.pageRecognition.pageTitleDescription": "ブラウザーのタブタイトルも翻訳します",
     "settings.pageRecognition.sidebar": "サイドバーの翻訳",
     "settings.pageRecognition.sidebarDescription": "サイドバーやナビゲーション領域も翻訳します（次回翻訳時に反映）",
+    "settings.pageTranslation.sourceLanguageOnly": "指定した原文言語のみ翻訳",
+    "settings.pageTranslation.sourceLanguageOnlyDescription": "ポップアップで原文言語を選んでください。言語を確認できないテキストは原文のままです。",
     "settings.paragraph.minLength": "翻訳する最小文字数",
     "settings.paragraph.minLengthDescription": "極端に短い段落をスキップして細切れリクエストを削減",
     "settings.paragraph.eagerCharacters": "スクロールせずに翻訳する文字数",

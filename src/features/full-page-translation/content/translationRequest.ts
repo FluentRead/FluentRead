@@ -18,7 +18,7 @@ import {
     type TranslationQueueSession,
 } from '@/src/services/translation/queue';
 import {getPageSourceTitle} from './pageTitleSource';
-import {copyFullPageTranslationConfigSnapshot, type FullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
+import {allowsPageSourceLanguage, copyFullPageTranslationConfigSnapshot, type FullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
 import {
     captureFullPageTranslationConfig,
     clearFullPageTranslationRequestCache,
@@ -59,9 +59,10 @@ export {
 /** 文本槽与整段候选、标题使用同一目标/排除语言判断；是否配置排除语言不改变识别深度。
  *  中文目标下含连续汉字正文且无假名谚文的槽也保留原文，混合识别的中文段落不再送翻。 */
 function shouldKeepOriginalSlot(origin: string, snapshot: FullPageTranslationConfigSnapshot): boolean {
-    return Boolean(origin.trim())
-        && (shouldSkipTranslationForTarget(origin, snapshot.targetLanguage, snapshot.excludedLanguages)
-            || shouldSkipChineseTargetParagraph(origin, snapshot.targetLanguage));
+    return !allowsPageSourceLanguage(snapshot, origin)
+        || (Boolean(origin.trim())
+            && (shouldSkipTranslationForTarget(origin, snapshot.targetLanguage, snapshot.excludedLanguages)
+                || shouldSkipChineseTargetParagraph(origin, snapshot.targetLanguage)));
 }
 
 function restoreSkippedSlots(

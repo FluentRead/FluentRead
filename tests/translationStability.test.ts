@@ -1354,8 +1354,12 @@ function beginCompletionUnit(
     expect(attempt).not.toBeNull();
     completionUnitOwners.add(owner);
     expect(getTranslationState(owner)).toBe(attempt!.state);
-    const config = {sessionId: 101, renderCommitGeneration: 7, configIdentity: 'google:zh-CN:content:bilingual',
-        service: 'google', targetLanguage: 'zh-CN', excludedLanguages: [] as readonly string[]};
+    const config: {
+        sessionId: number; renderCommitGeneration: number; configIdentity: string;
+        service: string; sourceLanguage: string; sourceLanguageOnly?: true;
+        targetLanguage: string; excludedLanguages: readonly string[];
+    } = {sessionId: 101, renderCommitGeneration: 7, configIdentity: 'google:zh-CN:content:bilingual',
+        service: 'google', sourceLanguage: 'auto', targetLanguage: 'zh-CN', excludedLanguages: []};
     return {document, owner, candidate, slots, config, ...attempt!};
 }
 function captureCompletionUnit(fixture: ReturnType<typeof beginCompletionUnit>,
@@ -1406,6 +1410,8 @@ describe('同值完成证据的真实来源与会话边界', () => {
         const other = beginCompletionUnit();
         expect(createAcceptedUnchangedCompletion(fixture.owner, other.candidate, fixture.state,
             fixture.generation, [fixture.state.sourceText], [fixture.state.sourceText], fixture.config)).toBeUndefined();
+        expect(captureCompletionUnit(fixture, [fixture.state.sourceText], {sourceLanguage: 'ja', sourceLanguageOnly: true})).toBeUndefined();
+        expect(captureCompletionUnit(fixture, [fixture.state.sourceText], {sourceLanguage: 'en', sourceLanguageOnly: true})).toBeDefined();
         expect(captureCompletionUnit(fixture)).toBeDefined();
     });
 

@@ -293,6 +293,7 @@ const EXACT_FIELD_DESTINATIONS: Readonly<Record<string, ModifiedSettingDestinati
   floatingBallHotkey: {sectionId: 'settings-translation', targetId: 'full-page-settings'},
   customFloatingBallHotkey: {sectionId: 'settings-translation', targetId: 'full-page-settings'},
   fullPageTranslationMode: {sectionId: 'settings-translation', targetId: 'full-page-settings'},
+  pageSourceLanguageOnly: {sectionId: 'settings-translation', targetId: 'page-source-language-only-setting'},
   enableAIContext: {sectionId: 'settings-translation', targetId: 'ai-context-setting'},
   translationProgressPanelEnabled: {sectionId: 'settings-translation', targetId: 'progress-panel-setting'},
   enableAIMultiSegment: {sectionId: 'settings-translation', targetId: 'page-recognition-settings'},

@@ -46,6 +46,12 @@ describe('QQ mail frame session snapshots', () => {
     });
 
     it('validates bounded excluded languages in shared snapshots', () => {
+        for (const sourceLanguageOnly of [undefined, true as const]) {
+            expect(isFrameTranslationState(state({translationConfig: {...config, sourceLanguageOnly}}))).toBe(true);
+        }
+        for (const sourceLanguageOnly of [false, 'true', 1, null]) {
+            expect(isFrameTranslationState(state({translationConfig: {...config, sourceLanguageOnly} as never}))).toBe(false);
+        }
         for (const excludedLanguages of [undefined, [], ['zh-Hant', 'en']]) {
             expect(isFrameTranslationState(state({translationConfig: {...config, excludedLanguages}}))).toBe(true);
         }

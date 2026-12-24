@@ -179,8 +179,8 @@
         </button>
       </LearningEmptyState>
 
-      <div v-if="filteredSessions.length" class="harness-history-list" :aria-label="lc['tabs.history']">
-        <article v-for="item in filteredSessions" :key="item.id" class="harness-history-row">
+      <div v-if="visibleSessions.length" class="harness-history-list" :aria-label="lc['tabs.history']">
+        <article v-for="item in visibleSessions" :key="item.id" class="harness-history-row">
           <button
             type="button"
             class="harness-history-open"
@@ -215,8 +215,18 @@
         {{ t('common.loading') }}
       </p>
 
-      <div v-if="historyHasMore && historySessions.length" class="harness-history-footer">
+      <div v-if="hiddenSessionCount > 0 || (historyHasMore && historySessions.length)" class="harness-history-footer">
         <button
+          v-if="hiddenSessionCount > 0"
+          type="button"
+          class="harness-secondary-button"
+          data-history-action="show-more-window"
+          @click="visibleLimit += HISTORY_WINDOW_STEP"
+        >
+          {{ lc['common.loadMore'] }} ({{ visibleSessions.length }} / {{ filteredSessions.length }})
+        </button>
+        <button
+          v-else
           type="button"
           class="harness-secondary-button"
           data-history-action="load-more"
@@ -331,11 +341,21 @@ const filteredSessions = computed(() => {
   return matched
 })
 
+const HISTORY_WINDOW_STEP = 30
+const visibleLimit = ref(HISTORY_WINDOW_STEP)
+const visibleSessions = computed(() => filteredSessions.value.slice(0, visibleLimit.value))
+const hiddenSessionCount = computed(() => Math.max(0, filteredSessions.value.length - visibleSessions.value.length))
+
+watch([debouncedQuery, intentFilter], () => {
+  visibleLimit.value = HISTORY_WINDOW_STEP
+})
+
 function resetFilters(): void {
   clearSearchTimer()
   searchInput.value = ''
   debouncedQuery.value = ''
   intentFilter.value = 'all'
+  visibleLimit.value = HISTORY_WINDOW_STEP
 }
 
 function intentLabel(value: string): string {

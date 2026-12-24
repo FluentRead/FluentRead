@@ -1,0 +1,476 @@
+<!--
+ @file src/ui/components/UiSelectLite.vue
+ 文件职责：提供零 Element Plus 依赖的轻量可搜索单选下拉控件，用于 Popup 等首屏敏感界面。
+ 主要内容：原生 combobox 触发器与 Teleport listbox 弹层，支持关键字筛选、ArrowUp/ArrowDown/Home/End/Enter/Escape 键盘导航、ARIA aria-expanded/aria-controls/aria-activedescendant/aria-selected、按需挂接外部点击与重定位监听、触屏可见视口高度变量及完整卸载清理。
+ 模块边界：不读写配置或浏览器持久化状态，仅受控发射 update:modelValue 与 visibleChange。
+-->
+<template>
+  <div
+    ref="rootRef"
+    class="fr-select-lite"
+    :class="{
+      'is-open': open,
+      'is-disabled': disabled,
+      'fr-select-lite--wrap-label': wrapLabel && !open,
+    }"
+  >
+    <button
+      ref="triggerRef"
+      type="button"
+      class="fr-select-lite__trigger"
+      role="combobox"
+      aria-haspopup="listbox"
+      :aria-expanded="open"
+      :aria-controls="listboxId"
+      :aria-activedescendant="open && activeOptionId ? activeOptionId : undefined"
+      :aria-disabled="disabled ? 'true' : undefined"
+      :disabled="disabled"
+      :title="title"
+      v-bind="$attrs"
+      @click="toggleOpen"
+      @keydown="handleKeydown"
+    >
+      <span class="fr-select-lite__label">
+        <slot name="label">{{ selectedLabel }}</slot>
+      </span>
+      <svg class="fr-select-lite__caret" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
+
+    <Teleport v-if="open" to="body">
+      <div
+        ref="popperRef"
+        class="fr-select-lite-popper"
+        :class="popperClass"
+        :style="popperStyle"
+        @pointerdown.stop
+      >
+        <div v-if="filterable" class="fr-select-lite__search-wrap">
+          <svg v-if="showSearchIcon" class="fr-select-lite__search-icon" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.5" />
+            <path d="m12.5 12.5 4 4" />
+          </svg>
+          <input
+            ref="searchInputRef"
+            v-model="query"
+            type="text"
+            class="fr-select-lite__search"
+            role="searchbox"
+            :placeholder="searchPlaceholder"
+            :aria-label="searchPlaceholder"
+            autocomplete="off"
+            @keydown="handleKeydown"
+          >
+        </div>
+        <div
+          :id="listboxId"
+          ref="listRef"
+          role="listbox"
+          class="fr-select-lite__list"
+        >
+          <div v-if="options.length === 0" class="fr-select-lite__empty">{{ noDataText }}</div>
+          <div v-else-if="filteredOptions.length === 0" class="fr-select-lite__empty">{{ noMatchText }}</div>
+          <div
+            v-for="(item, index) in filteredOptions"
+            :id="optionDomId(index)"
+            :key="item.value"
+            role="option"
+            class="fr-select-lite__option"
+            :class="{
+              'is-selected': item.value === modelValue,
+              'is-active': index === activeIndex,
+              'is-disabled': Boolean(item.disabled),
+            }"
+            :aria-selected="item.value === modelValue"
+            :aria-disabled="item.disabled ? 'true' : undefined"
+            :data-value="item.value"
+            :data-i18n-ignore="ignoreI18n ? '' : undefined"
+            @pointerenter="setActiveIndex(index)"
+            @click="chooseItem(item)"
+          >
+            {{ item.label }}
+          </div>
+        </div>
+        <div v-if="$slots.footer" class="fr-select-lite__footer">
+          <slot name="footer" />
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>
+
+<script setup lang="ts">
+import {computed, nextTick, onBeforeUnmount, onDeactivated, ref, shallowRef, useId, watch} from 'vue';
+
+export interface UiSelectLiteOption {
+  readonly value: string;
+  readonly label: string;
+  readonly disabled?: boolean;
+}
+
+defineOptions({inheritAttrs: false});
+
+const props = withDefaults(defineProps<{
+  modelValue: string;
+  options: readonly UiSelectLiteOption[];
+  disabled?: boolean;
+  title?: string;
+  filterable?: boolean;
+  showSearchIcon?: boolean;
+  wrapLabel?: boolean;
+  popperClass?: string;
+  touchHeight?: number | null;
+  searchPlaceholder?: string;
+  noMatchText?: string;
+  noDataText?: string;
+  ignoreI18n?: boolean;
+}>(), {
+  disabled: false,
+  filterable: false,
+  showSearchIcon: true,
+  wrapLabel: true,
+  touchHeight: null,
+  searchPlaceholder: '',
+  noMatchText: 'No matching data',
+  noDataText: 'No data',
+  ignoreI18n: false,
+});
+
+const emit = defineEmits<{
+  (event: 'update:modelValue', value: string): void;
+  (event: 'visibleChange', open: boolean): void;
+}>();
+
+const listboxId = `fr-select-lite-list-${useId()}`;
+const rootRef = shallowRef<HTMLElement | null>(null);
+const triggerRef = shallowRef<HTMLButtonElement | null>(null);
+const popperRef = shallowRef<HTMLElement | null>(null);
+const searchInputRef = shallowRef<HTMLInputElement | null>(null);
+const listRef = shallowRef<HTMLElement | null>(null);
+
+const open = ref(false);
+const query = ref('');
+const activeIndex = ref(0);
+const popperCoords = ref<{top: number; left: number; width: number; maxHeight: number; up: boolean}>({
+  top: 0,
+  left: 0,
+  width: 220,
+  maxHeight: 320,
+  up: false,
+});
+
+const selectedLabel = computed(() => props.options.find(item => item.value === props.modelValue)?.label ?? props.modelValue);
+
+const filteredOptions = computed(() => {
+  const term = query.value.trim().toLowerCase();
+  if (!props.filterable || !term) return props.options;
+  return props.options.filter(item =>
+    item.label.toLowerCase().includes(term) || item.value.toLowerCase().includes(term),
+  );
+});
+
+const optionDomId = (index: number) => `${listboxId}-opt-${index}`;
+const activeOptionId = computed(() => (filteredOptions.value[activeIndex.value] ? optionDomId(activeIndex.value) : ''));
+
+const popperStyle = computed(() => {
+  const coords = popperCoords.value;
+  return {
+    position: 'fixed' as const,
+    top: coords.up ? undefined : `${coords.top}px`,
+    bottom: coords.up ? `${Math.max(4, window.innerHeight - coords.top)}px` : undefined,
+    left: `${coords.left}px`,
+    minWidth: `${coords.width}px`,
+    maxWidth: 'calc(100vw - 16px)',
+    maxHeight: `${coords.maxHeight}px`,
+    ...(props.touchHeight ? {'--fluentread-popup-language-height': `${props.touchHeight}px`} : {}),
+  };
+});
+
+function updatePosition(): void {
+  const rect = triggerRef.value!.getBoundingClientRect();
+  const viewportHeight = props.touchHeight ?? window.innerHeight;
+  const viewportWidth = window.innerWidth;
+  const spaceBelow = Math.max(0, viewportHeight - rect.bottom - 8);
+  const spaceAbove = Math.max(0, rect.top - 8);
+  const maxAllowed = Math.min(320, Math.max(120, viewportHeight - 16));
+  const up = spaceBelow < 180 && spaceAbove > spaceBelow;
+  const avail = Math.min(maxAllowed, Math.max(120, up ? spaceAbove : spaceBelow));
+  const width = Math.min(Math.max(rect.width, props.filterable ? 220 : rect.width), viewportWidth - 16);
+  const left = Math.max(8, Math.min(rect.left, viewportWidth - width - 8));
+  popperCoords.value = {
+    top: up ? rect.top - 6 : rect.bottom + 6,
+    left,
+    width,
+    maxHeight: avail,
+    up,
+  };
+}
+
+function syncActiveToSelected(): void {
+  const idx = filteredOptions.value.findIndex(item => item.value === props.modelValue && !item.disabled);
+  activeIndex.value = idx >= 0 ? idx : Math.max(0, filteredOptions.value.findIndex(item => !item.disabled));
+}
+
+function scrollActiveIntoView(): void {
+  (listRef.value?.children[activeIndex.value] as HTMLElement | undefined)?.scrollIntoView?.({block: 'nearest'});
+}
+
+function setOpen(next: boolean, restoreFocus = false): void {
+  if (open.value === next) return;
+  open.value = next;
+  emit('visibleChange', next);
+  if (next) {
+    query.value = '';
+    syncActiveToSelected();
+    updatePosition();
+    void nextTick(() => {
+      updatePosition();
+      if (props.filterable) searchInputRef.value?.focus?.();
+      scrollActiveIntoView();
+    });
+  } else if (restoreFocus) {
+    triggerRef.value?.focus?.();
+  }
+}
+
+function toggleOpen(): void {
+  setOpen(!open.value);
+}
+
+function chooseItem(item: UiSelectLiteOption): void {
+  if (item.disabled) return;
+  emit('update:modelValue', item.value);
+  setOpen(false, true);
+}
+
+function setActiveIndex(index: number): void {
+  const item = filteredOptions.value[index];
+  if (item && !item.disabled) activeIndex.value = index;
+}
+
+function moveActive(step: 1 | -1): void {
+  const list = filteredOptions.value;
+  if (!list.length) return;
+  let index = activeIndex.value;
+  for (let i = 0; i < list.length; i += 1) {
+    index = (index + step + list.length) % list.length;
+    if (!list[index]?.disabled) {
+      activeIndex.value = index;
+      scrollActiveIntoView();
+      return;
+    }
+  }
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (props.disabled) return;
+  if (!open.value) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      setOpen(true);
+    }
+    return;
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false, true);
+    return;
+  }
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    moveActive(1);
+    return;
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    moveActive(-1);
+    return;
+  }
+  if (event.key === 'Home') {
+    event.preventDefault();
+    const first = filteredOptions.value.findIndex(item => !item.disabled);
+    if (first >= 0) { activeIndex.value = first; scrollActiveIntoView(); }
+    return;
+  }
+  if (event.key === 'End') {
+    event.preventDefault();
+    for (let i = filteredOptions.value.length - 1; i >= 0; i -= 1) {
+      if (!filteredOptions.value[i]?.disabled) { activeIndex.value = i; scrollActiveIntoView(); break; }
+    }
+    return;
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    const item = filteredOptions.value[activeIndex.value];
+    if (item && !item.disabled) chooseItem(item);
+  }
+}
+
+function handlePointerOutside(event: Event): void {
+  const target = event.target as Node | null;
+  if (!target || rootRef.value?.contains(target) || popperRef.value?.contains(target)) return;
+  setOpen(false);
+}
+
+let listening = false;
+function attachOpenListeners(): void {
+  detachOpenListeners();
+  document.addEventListener('pointerdown', handlePointerOutside, true);
+  window.addEventListener('resize', updatePosition);
+  window.addEventListener('scroll', updatePosition, true);
+  listening = true;
+}
+function detachOpenListeners(): void {
+  if (!listening) return;
+  document.removeEventListener('pointerdown', handlePointerOutside, true);
+  window.removeEventListener('resize', updatePosition);
+  window.removeEventListener('scroll', updatePosition, true);
+  listening = false;
+}
+
+watch(open, value => {
+  if (value) attachOpenListeners();
+  else detachOpenListeners();
+}, {flush: 'sync'});
+
+watch(() => props.disabled, isDisabled => {
+  if (isDisabled && open.value) setOpen(false);
+});
+
+watch(() => props.touchHeight, () => {
+  if (open.value) updatePosition();
+});
+
+watch(filteredOptions, () => {
+  if (open.value) syncActiveToSelected();
+});
+
+onDeactivated(() => {
+  setOpen(false);
+  detachOpenListeners();
+});
+onBeforeUnmount(() => {
+  detachOpenListeners();
+});
+
+defineExpose({
+  focus: () => triggerRef.value?.focus?.(),
+  blur: () => {
+    setOpen(false);
+    triggerRef.value?.blur?.();
+  },
+});
+</script>
+
+<style>
+.fr-select-lite { position: relative; min-width: 0; width: 100%; }
+.fr-select-lite__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--fr-control-min-height, 38px);
+  padding: 6px 12px;
+  border: 1px solid var(--line, #e3e6ed);
+  border-radius: var(--fr-control-radius, 8px);
+  background: var(--surface-soft, #f6f7f9);
+  color: var(--ink, #172033);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.fr-select-lite__trigger:not(:disabled):hover {
+  border-color: var(--fr-color-line-strong, var(--line));
+  background: var(--surface, #fff);
+}
+.fr-select-lite__trigger:focus-visible,
+.fr-select-lite.is-open .fr-select-lite__trigger {
+  outline: none;
+  border-color: var(--brand-strong, #d4235a);
+  background: var(--surface, #fff);
+  box-shadow: var(--fr-focus-ring);
+}
+.fr-select-lite__trigger:disabled { opacity: .6; cursor: not-allowed; }
+.fr-select-lite__label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fr-select-lite--wrap-label .fr-select-lite__label { white-space: normal; overflow: visible; line-height: 1.4; overflow-wrap: anywhere; }
+.fr-select-lite__caret { width: 14px; height: 14px; flex: none; color: var(--muted, #737c8f); transition: transform 120ms ease; }
+.fr-select-lite.is-open .fr-select-lite__caret { transform: rotate(180deg); }
+
+.fr-select-lite-popper {
+  z-index: 2600;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line, #e5e8ef);
+  border-radius: var(--fr-menu-radius, 14px);
+  background: var(--surface, #fff);
+  box-shadow: var(--fr-menu-shadow, 0 8px 28px rgba(27, 36, 57, .12));
+  overflow: hidden;
+}
+.fr-select-lite__search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 4px;
+  border-bottom: 1px solid var(--line, #e5e8ef);
+}
+.fr-select-lite__search-icon { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted, #737c8f); stroke-width: 1.5; stroke-linecap: round; }
+.fr-select-lite__search {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink, #172033);
+  font-size: 13px;
+  padding: 2px 0;
+}
+.fr-select-lite__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  overscroll-behavior: contain;
+}
+.fr-select-lite__option {
+  display: flex;
+  align-items: center;
+  position: relative;
+  min-height: 36px;
+  margin: 2px 0;
+  padding: 8px 34px 8px 12px;
+  border-radius: 9px;
+  color: var(--ink, #172033);
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.fr-select-lite__option.is-active:not(.is-disabled) { background: var(--surface-soft, #f7f8fb); }
+.fr-select-lite__option.is-selected {
+  color: var(--brand-strong, #dc315f);
+  background: var(--brand-soft, #fff0f4);
+  font-weight: 650;
+}
+.fr-select-lite__option.is-selected::after {
+  content: '';
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 5px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 1.7px 1.7px 0;
+  transform: translateY(-65%) rotate(45deg);
+}
+.fr-select-lite__option.is-disabled { color: var(--muted, #737c8f); cursor: not-allowed; }
+.fr-select-lite__empty { padding: 20px 14px; color: var(--muted, #737c8f); font-size: 13px; text-align: center; }
+.fr-select-lite__footer { border-top: 1px solid var(--line, #e5e8ef); padding: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .fr-select-lite__trigger, .fr-select-lite__caret { transition: none; }
+}
+</style>

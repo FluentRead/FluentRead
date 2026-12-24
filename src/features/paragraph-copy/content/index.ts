@@ -13,6 +13,7 @@ import {
 import {resolveTranslationCandidateAtPoint} from '@/src/core/translation/public';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import {deepActiveElement, isEditingInPage} from '@/src/shared/dom/editingTarget';
+import {subscribeDocumentPointer} from '@/src/shared/dom/pointerTracker';
 import {composeParagraphCopyText, findCopyableBlock, readParagraphTexts} from '../core';
 
 export interface ParagraphCopyContentOptions {
@@ -102,35 +103,15 @@ export function mountParagraphCopyContentFeature(
     options: ParagraphCopyContentOptions,
     signal: AbortSignal,
 ): void {
-    let pointerX = Number.NaN;
-    let pointerY = Number.NaN;
     let copyRevision = 0;
     const isEnabled = (): boolean => !signal.aborted && config.on === true
         && config.paragraphCopyEnabled === true && !options.isSiteDisabled();
     const notice = (key: string, tone: 'success' | 'error', params?: Record<string, string | number>): void => {
         showPageNotice(translate(key, normalizeUiLanguage(config.uiLanguage), params), tone, {key: 'paragraph-copy', signal});
     };
+    const pointerSubscription = subscribeDocumentPointer(document, window, {}, signal);
 
-    const clearPointer = (): void => {
-        pointerX = Number.NaN;
-        pointerY = Number.NaN;
-    };
-
-    document.addEventListener('pointermove', (event) => {
-        if (!event.isTrusted) return;
-        pointerX = event.clientX;
-        pointerY = event.clientY;
-    }, {capture: true, passive: true, signal});
-    window.addEventListener('blur', clearPointer, {signal});
-    document.addEventListener('mouseout', (event) => {
-        if (event.isTrusted && event.relatedTarget === null) clearPointer();
-    }, {signal});
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') clearPointer();
-    }, {signal});
-    document.addEventListener('fluentread-route-change', clearPointer, {signal});
-
-    const resolveParagraph = (): Element | null => {
+    const resolveParagraph = (pointerX: number, pointerY: number): Element | null => {
         const candidate = resolveTranslationCandidateAtPoint(pointerX, pointerY, config.translationScope);
         if (candidate) return candidate.element;
         return findCopyableBlock(document.elementFromPoint(pointerX, pointerY));
@@ -140,11 +121,12 @@ export function mountParagraphCopyContentFeature(
         const revision = ++copyRevision;
         const isCurrent = (): boolean => revision === copyRevision && isEnabled();
         try {
-            if (!Number.isFinite(pointerX) || !Number.isFinite(pointerY)) {
+            const point = pointerSubscription.getPoint();
+            if (!point) {
                 notice('paragraphCopy.notice.noPointer', 'error');
                 return;
             }
-            const paragraph = resolveParagraph();
+            const paragraph = resolveParagraph(point.x, point.y);
             const payload = paragraph
                 ? composeParagraphCopyText(
                     readParagraphTexts(paragraph),

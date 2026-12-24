@@ -217,7 +217,7 @@ export async function createVueShadowUi(
       stopZoomSync = observeShadowHostRootZoom(shadowHost);
       try {
         if (options.configureApp) options.configureApp(app, container);
-        else app.use(createUiI18nPlugin());
+        else app.use(createUiI18nPlugin({shared: true}));
         if (ctx.isInvalid) throw new DOMException('扩展上下文已失效', 'AbortError');
         // 配置 hook 同步重装时，旧 app 不能再覆盖新 owner 的容器。
         if (currentMount === mounted) mounted.instance = app.mount(container);

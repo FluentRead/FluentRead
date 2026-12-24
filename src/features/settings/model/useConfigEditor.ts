@@ -43,7 +43,12 @@ export function useConfigEditor(options: UseConfigEditorOptions) {
             const values = Object.keys(options.readDraft()).flatMap(key => {
                 // computed 只追踪自己的字段；输入短文本时不重新序列化术语库等未编辑的大分支。
                 const signature = signatures.get(key)
-                    ?? computed(() => JSON.stringify(options.readDraft()[key as keyof Config]));
+                    ?? computed(() => {
+                        const value = options.readDraft()[key as keyof Config];
+                        if (value === null) return 'null';
+                        const kind = typeof value;
+                        return kind === 'object' ? `o:${JSON.stringify(value)}` : `${kind}:${String(value)}`;
+                    });
                 nextSignatures.set(key, signature);
                 return [key, signature.value];
             });

@@ -686,6 +686,18 @@ watch(() => {
   if (props.selectionAdapter || !isClickSelectionAvailable(config)) return '';
   return `${config.selectionClickSelectHotkey}:${findClickSelectionHotkeyConflict(config, config.selectionClickSelectHotkey)}`;
 }, () => clickSelection.cancel());
+function readingPreferencesKey(value: ReturnType<typeof normalizeHarnessPreferences>): string {
+  const promptPairs = Object.keys(value.actionPrompts)
+    .sort()
+    .map(key => `${key}:${value.actionPrompts[key as keyof typeof value.actionPrompts]}`);
+  return [
+    value.enabled, value.trigger, value.customHotkey, value.hoverDelay,
+    value.service, value.model, value.defaultAction, value.actions.join(','),
+    value.contextMode, value.maxContextChars, value.explanationDepth,
+    value.learningLevel, value.memoryEnabled, value.systemPrompt,
+    promptPairs.join('\x00'),
+  ].join('\x1f');
+}
 const readingPreferences = computed(() => {
   selectionConfigVersion.value;
   return normalizeHarnessPreferences(config.harness, config.customOpenAIProviders);
@@ -1663,11 +1675,11 @@ async function enableFreeReading(): Promise<void> {
     await configReady;
     if (!isCurrent() || !canEnableFreeReading.value) return;
     const preferences = normalizeHarnessPreferences({...config.harness, enabled: true, service: services.bilibili, model: ''}, config.customOpenAIProviders);
-    operation.previousPreferences = JSON.stringify(readingPreferences.value);
-    operation.nextPreferences = JSON.stringify(preferences);
+    operation.previousPreferences = readingPreferencesKey(readingPreferences.value);
+    operation.nextPreferences = readingPreferencesKey(preferences);
     await requestConfigPatch({harness: preferences}, browser.runtime.sendMessage.bind(browser.runtime));
     await nextTick();
-    if (!isCurrent() || JSON.stringify(readingPreferences.value) !== operation.nextPreferences) return;
+    if (!isCurrent() || readingPreferencesKey(readingPreferences.value) !== operation.nextPreferences) return;
     // 乐观配置期间不能触发讲解；确认成功且选区仍归本次操作所有才打开用户默认学习动作。
     cancelFreeReadingEnable();
     openReading(readingDefaultAction.value);
@@ -3917,7 +3929,7 @@ onMounted(() => {
     tooltipResizeObserver = new ResizeObserver(scheduleAutomaticPopupResize);
     tooltipResizeObserver.observe(tooltip);
   }, { flush: 'post' });
-  watch(() => JSON.stringify(readingPreferences.value), (nextPreferences, previousPreferences) => {
+  watch(() => readingPreferencesKey(readingPreferences.value), (nextPreferences, previousPreferences) => {
     // 水合时使用最新且仍有资格的偏好；保存的准确回声与失败回滚保留选区，其他偏好更新关闭旧请求。
     const operation = freeReadingEnable;
     if (operation && !operation.cancelled && showTooltip.value && snapshot.value === operation.selection

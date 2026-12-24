@@ -880,7 +880,7 @@ function updateTheme(theme: string) {
 // 配置信息
 const config = ref(new Config());
 // 适配修复的返回操作只属于当前配置与识别范围；保存或外部更新后旧查询不能激活网页。
-const siteRepairContext = computed(() => [config.value, JSON.stringify([config.value.siteAdaptation, config.value.translationScope])]);
+const siteRepairContext = computed(() => [config.value, config.value.siteAdaptation, config.value.translationScope]);
 const sendConfigMessage = browser.runtime.sendMessage.bind(browser.runtime);
 const persistConfigPatch = (value: unknown) => requestConfigPatch(value, sendConfigMessage);
 // 适配器有显式 JSON 保存动作，等待后台提交后才确认；订阅会同步权威状态，避免触发另一份全量快照保存。

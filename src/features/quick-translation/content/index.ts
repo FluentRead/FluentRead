@@ -39,6 +39,7 @@ export interface QuickTranslationContentDependencies {
     runFullPage: (profile: QuickTranslationProfile) => void | Promise<void>;
     runSection: (profile: QuickTranslationProfile) => void;
     isEditing: (event: KeyboardEvent) => boolean;
+    subscribeConfig?: (listener: () => void) => () => void;
 }
 
 interface ActiveHoverGesture {
@@ -392,7 +393,6 @@ export function mountQuickTranslationContentFeature(
 
     const cancelGesture = () => clearActiveHover(true);
     const onSelectionchange = () => {
-        if (signal.aborted) return;
         const selectionModifierPressed = pressedKeys.has(configuredSelectionModifier(
             deps.getConfiguredSelectionHotkey(),
             deps.getCustomSelectionHotkey(),
@@ -413,12 +413,10 @@ export function mountQuickTranslationContentFeature(
         cancelGesture();
     };
     const onBlur = () => {
-        if (signal.aborted) return;
         pointerPositionKnown = false;
         cancelGestureAndPressedKeys();
     };
     const onRouteChange = () => {
-        if (signal.aborted) return;
         pointerPositionKnown = false;
         cancelGestureAndPressedKeys();
     };
@@ -436,7 +434,6 @@ export function mountQuickTranslationContentFeature(
     };
 
     const onCompositionstart = () => {
-        if (signal.aborted) return;
         cancelGestureAndPressedKeys();
     };
 
@@ -445,16 +442,38 @@ export function mountQuickTranslationContentFeature(
         return;
     }
 
-    deps.window.addEventListener('keydown', onKeydown, {capture: true, signal});
-    deps.window.addEventListener('keyup', onKeyup, {capture: true, signal});
-    deps.window.addEventListener('blur', onBlur, {signal});
-    deps.document.addEventListener('compositionstart', onCompositionstart, {capture: true, signal});
-    deps.document.addEventListener('mousemove', onMousemove, {passive: true, signal});
-    deps.document.addEventListener('selectionchange', onSelectionchange, {signal});
-    deps.document.addEventListener('pointerdown', onPointerdown, {capture: true, signal});
-    deps.document.addEventListener('fluentread-route-change', onRouteChange, {signal});
-    deps.document.addEventListener('visibilitychange', onVisibilitychange, {signal});
-    deps.document.addEventListener('mouseout', onMouseout, {signal});
-    deps.document.addEventListener('mouseover', onMouseover, {signal});
-    signal.addEventListener('abort', cancelGestureAndPressedKeys, {once: true});
+    let listenerController: AbortController | null = null;
+    const detachListeners = () => {
+        listenerController?.abort();
+        listenerController = null;
+        cancelGestureAndPressedKeys();
+    };
+    const syncListeners = () => {
+        if (signal.aborted || !hasEnabledProfiles(deps.config) || deps.config.on === false) {
+            detachListeners();
+            return;
+        }
+        if (listenerController) return;
+        const next = new AbortController();
+        listenerController = next;
+        const listenerSignal = next.signal;
+        deps.window.addEventListener('keydown', onKeydown, {capture: true, signal: listenerSignal});
+        deps.window.addEventListener('keyup', onKeyup, {capture: true, signal: listenerSignal});
+        deps.window.addEventListener('blur', onBlur, {signal: listenerSignal});
+        deps.document.addEventListener('compositionstart', onCompositionstart, {capture: true, signal: listenerSignal});
+        deps.document.addEventListener('mousemove', onMousemove, {passive: true, signal: listenerSignal});
+        deps.document.addEventListener('selectionchange', onSelectionchange, {signal: listenerSignal});
+        deps.document.addEventListener('pointerdown', onPointerdown, {capture: true, signal: listenerSignal});
+        deps.document.addEventListener('fluentread-route-change', onRouteChange, {signal: listenerSignal});
+        deps.document.addEventListener('visibilitychange', onVisibilitychange, {signal: listenerSignal});
+        deps.document.addEventListener('mouseout', onMouseout, {signal: listenerSignal});
+        deps.document.addEventListener('mouseover', onMouseover, {signal: listenerSignal});
+    };
+
+    syncListeners();
+    const unsubscribeConfig = deps.subscribeConfig?.(syncListeners);
+    signal.addEventListener('abort', () => {
+        unsubscribeConfig?.();
+        detachListeners();
+    }, {once: true});
 }

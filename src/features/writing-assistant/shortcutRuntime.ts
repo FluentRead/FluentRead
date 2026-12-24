@@ -7,7 +7,27 @@
 import {config} from '@/src/services/config/store';
 import {isWritingEligibleUrl, matchesWritingHotkey} from '@/src/core/config/writing';
 import {isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
-import {deepActiveElement, findReplyEditors, isWritingEditor, resolveEditableTarget, resolveWritingSite} from './editors';
+
+type WritingEditorsModule = typeof import('./editors');
+let loadedEditors: WritingEditorsModule | null = null;
+let editorsLoadPromise: Promise<WritingEditorsModule> | null = null;
+
+export function ensureWritingEditorsLoaded(): Promise<WritingEditorsModule> {
+    if (loadedEditors) return Promise.resolve(loadedEditors);
+    editorsLoadPromise ??= import('./editors').then((mod) => {
+        loadedEditors = mod;
+        return mod;
+    }).finally(() => {
+        editorsLoadPromise = null;
+    });
+    return editorsLoadPromise;
+}
+
+function prefetchWritingEditors(): void {
+    void ensureWritingEditorsLoaded().catch((error) => {
+        console.warn('[FluentRead] 写作编辑框检测模块加载失败', error);
+    });
+}
 
 export interface WritingPanelController {
     isOpen(): boolean;
@@ -76,18 +96,19 @@ function isEditorVisible(element: HTMLElement): boolean {
 
 /** 解析当前聚焦、最近聚焦或一等写作站点的首个可见编辑框，供命令面板与程序化呼出复用。 */
 export function getLastFocusedWritingEditor(doc: Document = document, href: string = window.location.href): HTMLElement | null {
-    const site = resolveWritingSite(href);
+    if (!loadedEditors) return null;
+    const site = loadedEditors.resolveWritingSite(href);
     if (!site) return null;
-    const active = resolveEditableTarget(deepActiveElement(doc), site);
+    const active = loadedEditors.resolveEditableTarget(loadedEditors.deepActiveElement(doc), site);
     if (active && active.isConnected) {
         lastFocusedEditor = active;
         return active;
     }
-    if (lastFocusedEditor && lastFocusedEditor.isConnected && isWritingEditor(lastFocusedEditor, site)) {
+    if (lastFocusedEditor && lastFocusedEditor.isConnected && loadedEditors.isWritingEditor(lastFocusedEditor, site)) {
         return lastFocusedEditor;
     }
     if (site !== 'generic') {
-        const first = findReplyEditors(doc, site, href).find(isEditorVisible) ?? null;
+        const first = loadedEditors.findReplyEditors(doc, site, href).find(isEditorVisible) ?? null;
         if (first) return first;
     }
     return null;
@@ -105,18 +126,20 @@ export interface WritingShortcutDeps {
 export function mountWritingShortcut(
     signal: AbortSignal,
     deps: WritingShortcutDeps,
-): void {
-    if (signal.aborted) return;
+): () => void {
+    if (signal.aborted) return () => {};
     const doc = deps.document ?? document;
     const getHref = deps.getHref ?? (() => window.location.href);
     let mounting: Promise<void> | null = null;
     let mountToken = 0;
+    let listenerController: AbortController | null = null;
 
     const onFocusIn = () => {
+        if (!loadedEditors) return;
         const href = getHref();
-        const site = resolveWritingSite(href);
+        const site = loadedEditors.resolveWritingSite(href);
         if (!site) return;
-        const editor = resolveEditableTarget(deepActiveElement(doc), site);
+        const editor = loadedEditors.resolveEditableTarget(loadedEditors.deepActiveElement(doc), site);
         if (editor) lastFocusedEditor = editor;
     };
 
@@ -135,9 +158,13 @@ export function mountWritingShortcut(
             panelController.close(true);
             return;
         }
+        if (!loadedEditors) {
+            prefetchWritingEditors();
+            return;
+        }
 
-        const site = resolveWritingSite(href);
-        const editor = resolveEditableTarget(deepActiveElement(doc), site);
+        const site = loadedEditors.resolveWritingSite(href);
+        const editor = loadedEditors.resolveEditableTarget(loadedEditors.deepActiveElement(doc), site);
         if (!editor) return;
 
         event.preventDefault();
@@ -154,9 +181,25 @@ export function mountWritingShortcut(
         }
     };
 
-    doc.addEventListener('focusin', onFocusIn, {capture: true, signal});
-    doc.addEventListener('keydown', onKeydown, {capture: true, signal});
+    const syncListeners = () => {
+        const shouldListen = !signal.aborted && Boolean(config.on) && Boolean(config.writing.enabled) && !deps.isSiteDisabled();
+        if (!shouldListen) {
+            listenerController?.abort();
+            listenerController = null;
+            return;
+        }
+        prefetchWritingEditors();
+        if (listenerController) return;
+        const next = new AbortController();
+        listenerController = next;
+        doc.addEventListener('focusin', onFocusIn, {capture: true, signal: next.signal});
+        doc.addEventListener('keydown', onKeydown, {capture: true, signal: next.signal});
+    };
+
+    syncListeners();
     signal.addEventListener('abort', () => {
+        listenerController?.abort();
+        listenerController = null;
         mountToken++;
         const shouldUnmount = deps.isMounted() || mounting !== null;
         mounting = null;
@@ -164,4 +207,5 @@ export function mountWritingShortcut(
         clearPendingWritingOpenTarget();
         if (shouldUnmount) deps.unmount();
     }, {once: true});
+    return syncListeners;
 }

@@ -45,7 +45,6 @@ import {createHoverTranslationConfigSubscription} from './hoverTranslationConfig
 import {createPageTranslationFontRuntime} from './pageTranslationFont';
 import {consumeArxivPaperReading, isPaperReadingPage, mountPaperReading, waitForPaperReadingDom} from './paperReading';
 import {translate} from '@/src/core/i18n';
-import {showPageNotice} from '@/src/features/page-notice/public';
 import {mountWritingShortcut} from '@/src/features/writing-assistant/shortcutRuntime';
 export async function startContentApp(ctx: ContentScriptContext,
     capabilities: BrowserCapabilities = browserCapabilities, onMessageHandler?: (handler: ContentRuntimeMessageHandler) => void): Promise<void> {
@@ -78,7 +77,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     let featureController: AbortController | null = null, paperReadingController: AbortController | null = null;
     let optionalContentFeatures: OptionalContentFeatureRuntime | null = null;
     let activePageFeatureRegistry: ContentFeatureRegistry | null = null;
-    let removePageStyles: (() => void) | null = null;
+    let removePageStyles: (() => void) | null = null, syncWritingShortcut: (() => void) | null = null;
     let inputBoxConfigGeneration = 0;
     let previousInputBoxConfigKey = inputBoxTranslationConfigKey(config);
     const ensurePageStyles = (): void => { document.dispatchEvent(new (document.defaultView?.Event ?? Event)('fluentread-ensure-page-styles')); };
@@ -131,7 +130,7 @@ export async function startContentApp(ctx: ContentScriptContext,
             bilingualLabel: translate('document.paperReading.bilingual', config.uiLanguage), pdfLabel: translate('document.paperReading.pdf', config.uiLanguage),
             uiLanguage: config.uiLanguage, startBilingual,
             openPdf: async url => (await browser.runtime.sendMessage({type: 'openPaperPdf', url}))?.status === 'success',
-            onPdfOpenFailed: () => showPageNotice(translate('document.paperReading.openFailed', config.uiLanguage), 'error', {key: 'paper-reading', signal}),
+            onPdfOpenFailed: () => { void import('@/src/features/page-notice/public').then(m => { if (!signal.aborted) m.showPageNotice(translate('document.paperReading.openFailed', config.uiLanguage), 'error', {key: 'paper-reading', signal}); }).catch(() => undefined); },
         });
         if (paperReadingRequested) { paperReadingRequested = false; startBilingual(); }
     };
@@ -140,7 +139,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         optionalContentFeatures?.dispose(); optionalContentFeatures = null;
         restoreOriginalContent(); cancelAllTranslations();
         activePageFeatureRegistry?.unmountAll(); activePageFeatureRegistry = null;
-        pageAvailability?.disposeVideoSubtitlePage(); removePageStyles?.(); removePageStyles = null;
+        pageAvailability?.disposeVideoSubtitlePage(); removePageStyles?.(); removePageStyles = null; syncWritingShortcut = null;
         syncBilingualSentenceHighlight(document, false);
     };
     let uiLanguageRequested = false, routeChangeHandler: ReturnType<typeof createContentRouteChangeHandler> | undefined;
@@ -175,7 +174,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         }
         mountConfiguredQuickTranslation(config, hotkeys, () => currentPageSiteDisabled, activationController.signal,
             () => { ensurePageStyles(); hotkeys.triggerArbitrator?.noteFired('quick'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle);
-        if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') mountWritingShortcut(activationController.signal, {isSiteDisabled: () => currentPageSiteDisabled, mount: () => mountLazyWritingAssistant(ctx), unmount: unmountLazyWritingAssistant, isMounted: isLazyWritingAssistantMounted});
+        if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') syncWritingShortcut = mountWritingShortcut(activationController.signal, {isSiteDisabled: () => currentPageSiteDisabled, mount: () => mountLazyWritingAssistant(ctx), unmount: unmountLazyWritingAssistant, isMounted: isLazyWritingAssistantMounted});
         activePageFeatureRegistry = createContentFeatureRegistry([
             ...createLearningContentFeatures(ctx, config, capabilities),
             ...createReaderContentFeatures(ctx, config, informationHighlight),
@@ -257,7 +256,7 @@ export async function startContentApp(ctx: ContentScriptContext,
             inputBoxConfigGeneration += 1;
             inputTranslationFeature.invalidate();
         }
-        optionalContentFeatures?.sync();
+        optionalContentFeatures?.sync(); syncWritingShortcut?.();
         const nextSiteDisabled = siteRules.isExtensionDisabled(window.location.href);
         if (nextSiteDisabled !== currentPageSiteDisabled) { void applySiteDisabledState(nextSiteDisabled); return; }
         // 总开关是 content 生命周期的权威边界；配置历史/导入/其他上下文同步

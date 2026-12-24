@@ -33,8 +33,13 @@ class FakeTarget {
         listener: Listener,
         options?: boolean | AddEventListenerOptions,
     ): void {
+        const signal = typeof options === 'object' ? options?.signal : undefined;
+        if (signal?.aborted) return;
         this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
         this.options.set(type, [...(this.options.get(type) ?? []), options]);
+        signal?.addEventListener('abort', () => {
+            this.listeners.set(type, (this.listeners.get(type) ?? []).filter(entry => entry !== listener));
+        }, {once: true});
     }
 
     emit(type: string, event: Record<string, unknown> = {}): void {
@@ -1187,5 +1192,42 @@ describe('局部快捷方案的容器选择路由', () => {
         windowTarget.emit('keyup', keyboardEvent({key: '', code: '', ctrlKey: false, altKey: true}));
         windowTarget.emit('keyup', keyboardEvent({key: 't', code: 'KeyT', ctrlKey: false, altKey: false}));
         expect(deps.runHover).not.toHaveBeenCalled();
+    });
+
+    it('空方案时零监听器挂载，subscribeConfig 动态切换启停且重复通知保持幂等', () => {
+        const listeners: Array<() => void> = [];
+        const unsubscribe = vi.fn();
+        const {deps, windowTarget, documentTarget, controller} = mountHarness({
+            config: {on: true, quickTranslationProfiles: []},
+            subscribeConfig: (cb) => {
+                listeners.push(cb);
+                return unsubscribe;
+            },
+        });
+        expect(windowTarget.listeners.size).toBe(0);
+        expect(documentTarget.listeners.size).toBe(0);
+
+        deps.config.quickTranslationProfiles = [profile('hover-ctrl-t', 'hover', 'Ctrl+T')];
+        listeners[0]!();
+        const boundCount = windowTarget.listeners.size;
+        expect(boundCount).toBeGreaterThan(0);
+        listeners[0]!();
+        expect(windowTarget.listeners.size).toBe(boundCount);
+
+        windowTarget.emit('keydown', keyboardEvent({key: 't', code: 'KeyT', isComposing: true}));
+        windowTarget.emit('keyup', keyboardEvent({key: 't', code: 'KeyT', isComposing: true}));
+        documentTarget.emit('compositionstart');
+
+        deps.config.on = false;
+        listeners[0]!();
+        deps.config.on = true;
+        // 若 listeners 已被中止，fake target 在 abort 时移除回调，此时触发 keydown/keyup 不应响应或阻止默认行为。
+        const afterDisable = keyboardEvent({key: 't', code: 'KeyT'});
+        windowTarget.emit('keydown', afterDisable);
+        windowTarget.emit('keyup', keyboardEvent({key: 't', code: 'KeyT'}));
+        expect(deps.runHover).not.toHaveBeenCalled();
+        expect(afterDisable.preventDefault).not.toHaveBeenCalled();
+        controller.abort();
+        expect(unsubscribe).toHaveBeenCalledOnce();
     });
 });

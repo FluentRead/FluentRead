@@ -6,6 +6,7 @@
  -->
 <template>
   <WritingPanel
+    v-if="panelMounted"
     ref="panel"
     :active="opened"
     :anchor="anchor"
@@ -28,7 +29,7 @@
   />
 </template>
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue';
+import {computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import {config as initialConfig, subscribeConfig, requestConfigPatch} from '@/src/services/config/store';
 import {getSiteBaseDomain, isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
@@ -56,7 +57,9 @@ import {
 import {placeWritingEntry, prepareWritingEntryHost} from '../entryPlacement';
 import {isWritingDismissedForVisit, writingEntrySaveFailure} from '../entrySession';
 import {notifyGenericWritingClosed, registerWritingOpenHandler, registerWritingPanelController} from '../shortcutRuntime';
-import WritingPanel from './WritingPanel.vue';
+
+const WritingPanel = defineAsyncComponent(() => import('./WritingPanel.vue').then(mod => mod.default));
+type WritingPanelExposed = {stop?: () => void; openHeaderMenu?: () => void; $el?: Node};
 
 const SCAN_THROTTLE_MS = 180;
 const REHYDRATE_DELAYS_MS = [250, 750, 1800] as const;
@@ -116,6 +119,7 @@ function onSystemThemeChange(event: MediaQueryListEvent) {
 
 const iconUrl = browser.runtime.getURL('/icon/128.png');
 const opened = ref(false);
+const panelMounted = ref(false);
 const draft = ref('');
 const context = ref('');
 const intent = ref<WritingIntent>('reply');
@@ -124,10 +128,11 @@ const sessionKey = ref(0);
 const saving = ref(false);
 const panelBusy = ref(false);
 const surfaceError = ref('');
-const panel = shallowRef<InstanceType<typeof WritingPanel>>();
+const panel = shallowRef<WritingPanelExposed>();
 const anchor = shallowRef<HTMLElement>();
 const snapshot = shallowRef<EditorSnapshot>();
 let genericKeepAlive = false;
+let pendingOpenMenu = false;
 
 // 编辑区含链接/媒体/表格等富媒体节点时，保护原内容并默认仅提供安全追加模式。
 const richMediaProtected = computed(() => Boolean(snapshot.value && hasRichMediaContent(snapshot.value.element)));
@@ -160,15 +165,24 @@ function parseRgbLuminance(color: string | undefined): number | null {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 }
 
+let hostDarkCache = new WeakMap<HTMLElement, boolean | null>();
+
 function isHostElementDark(element: HTMLElement | null): boolean | null {
+  if (!element) return null;
+  if (hostDarkCache.has(element)) return hostDarkCache.get(element)!;
   let node: HTMLElement | null = element;
+  let result: boolean | null = null;
   for (let depth = 0; node && depth < 6; depth++) {
     const bg = getComputedStyle(node)?.backgroundColor;
     const luminance = parseRgbLuminance(bg);
-    if (luminance !== null) return luminance < 0.45;
+    if (luminance !== null) {
+      result = luminance < 0.45;
+      break;
+    }
     node = node.parentElement;
   }
-  return null;
+  hostDarkCache.set(element, result);
+  return result;
 }
 
 function resolveElementDark(element: HTMLElement | null): boolean {
@@ -225,6 +239,7 @@ function onPanelBusyChange(value: boolean) {
 function close(restoreFocus = true, stopGeneration = false) {
   const wasOpened = opened.value;
   const hadBackgroundSession = panelBusy.value || genericKeepAlive;
+  pendingOpenMenu = false;
   opened.value = false;
   surfaceError.value = '';
   if (stopGeneration) {
@@ -306,6 +321,7 @@ function scan() {
   clearTimeout(timer);
   timer = undefined;
   if (disposed) return;
+  hostDarkCache = new WeakMap();
 
   if (currentUrl !== location.href) {
     currentUrl = location.href;
@@ -500,12 +516,26 @@ function open(element: HTMLElement, fromShortcut = false, openMenuOnShow = false
     writingEntrySaveFailure.value = false;
   }
   genericKeepAlive = false;
+  panelMounted.value = true;
   opened.value = true;
+  pendingOpenMenu = openMenuOnShow;
   syncObservers();
-  if (openMenuOnShow) {
-    void nextTick(() => panel.value?.openHeaderMenu?.());
+  if (openMenuOnShow && panel.value) {
+    void nextTick(() => {
+      if (pendingOpenMenu && opened.value && panel.value) {
+        pendingOpenMenu = false;
+        panel.value.openHeaderMenu?.();
+      }
+    });
   }
 }
+
+watch(panel, instance => {
+  if (instance && pendingOpenMenu && opened.value) {
+    pendingOpenMenu = false;
+    instance.openHeaderMenu?.();
+  }
+});
 
 async function fillDraft(text: string, mode?: WritingApplyMode): Promise<string | undefined> {
   if (!pageAllowed() || !snapshot.value) return t('inputWriting.writing.globalPaused');
@@ -520,7 +550,7 @@ async function fillDraft(text: string, mode?: WritingApplyMode): Promise<string 
 }
 
 watch(
-  () => JSON.stringify([
+  () => [
     config.value.on,
     config.value.writing.enabled,
     config.value.writing.disabledDomains,
@@ -529,7 +559,7 @@ watch(
     uiLanguage.value,
     bundleRevision.value,
     systemDark.value,
-  ]),
+  ] as const,
   scan,
 );
 

@@ -262,10 +262,34 @@ function scanUiRoot(root: HTMLElement, context: UiI18nContext, state: UiI18nDire
     scanElementSubtree(root, isIgnoredTextElement(root));
 }
 
-function disposeUiState(state: UiI18nDirectiveState): void {
+const observedRootsByContext = new WeakMap<HTMLElement, WeakSet<UiI18nContext>>();
+
+function isCoveredByObservedRoot(root: HTMLElement, context: UiI18nContext): boolean {
+    let current: HTMLElement | null = root;
+    while (current) {
+        if (observedRootsByContext.get(current)?.has(context)) return true;
+        current = current.parentElement;
+    }
+    return false;
+}
+
+function registerObservedRoot(root: HTMLElement, context: UiI18nContext): () => void {
+    let contexts = observedRootsByContext.get(root);
+    if (!contexts) {
+        contexts = new WeakSet();
+        observedRootsByContext.set(root, contexts);
+    }
+    contexts.add(context);
+    return () => {
+        observedRootsByContext.get(root)?.delete(context);
+    };
+}
+
+function disposeUiState(state: UiI18nDirectiveState, unregister?: () => void): void {
     if (state.disposed) return;
     state.disposed = true;
     state.pendingNodes.clear();
+    unregister?.();
     try {
         state.stopLanguageWatch();
     } finally {
@@ -304,31 +328,40 @@ function createUiState(root: HTMLElement, context: UiI18nContext): UiI18nDirecti
 
 export function createUiI18nDirective(context: UiI18nContext): Directive<HTMLElement> & {dispose(): void} {
     // 部分 render 失败时 Vue 尚未拥有可卸载的根节点；插件仍须释放已经创建的指令资源。
-    const states = new Map<HTMLElement, UiI18nDirectiveState>();
+    const states = new Map<HTMLElement, {state: UiI18nDirectiveState; unregister: () => void}>();
     let disposed = false;
 
     return {
         mounted(root) {
-            if (disposed) return;
+            if (disposed || isCoveredByObservedRoot(root, context)) return;
             const state = createUiState(root, context);
-            states.set(root, state);
+            const unregister = registerObservedRoot(root, context);
+            states.set(root, {state, unregister});
             try {
                 observeUiRoot(root, state.observer);
                 state.refresh();
             } catch (error) {
                 states.delete(root);
-                try { disposeUiState(state); } catch { /* 保留初始化错误。 */ }
+                try { disposeUiState(state, unregister); } catch { /* 保留初始化错误。 */ }
                 throw error;
             }
         },
         updated(root) {
-            states.get(root)?.refresh();
+            const entry = states.get(root);
+            if (!entry || entry.state.disposed) return;
+            const {state} = entry;
+            if (state.context.language.value === DEFAULT_UI_LANGUAGE
+                && (!state.lastScanLanguage || state.lastScanLanguage === DEFAULT_UI_LANGUAGE)) return;
+            const records = state.observer.takeRecords?.();
+            if (records?.length && collectDirtyMutationNodes(records, state.pendingNodes)) {
+                scheduleUiRefresh(root, state, false);
+            }
         },
         beforeUnmount(root) {
-            const state = states.get(root);
-            if (!state) return;
+            const entry = states.get(root);
+            if (!entry) return;
             states.delete(root);
-            disposeUiState(state);
+            disposeUiState(entry.state, entry.unregister);
         },
         dispose() {
             if (disposed) return;
@@ -337,8 +370,8 @@ export function createUiI18nDirective(context: UiI18nContext): Directive<HTMLEle
             states.clear();
             let firstError: unknown;
             let failed = false;
-            for (const state of owned) {
-                try { disposeUiState(state); } catch (error) {
+            for (const {state, unregister} of owned) {
+                try { disposeUiState(state, unregister); } catch (error) {
                     if (!failed) { failed = true; firstError = error; }
                 }
             }
@@ -350,12 +383,13 @@ export function createUiI18nDirective(context: UiI18nContext): Directive<HTMLEle
 /** 只观察明确传入的 UI 根；扩展 body 可覆盖页面 Teleport，自有 Shadow 子树不扩大到宿主。 */
 export function observeUiDocument(root: HTMLElement, context: UiI18nContext): () => void {
     const state = createUiState(root, context);
+    const unregister = registerObservedRoot(root, context);
     try {
         observeUiRoot(root, state.observer);
         state.refresh();
     } catch (error) {
-        try { disposeUiState(state); } catch { /* 保留初始化错误。 */ }
+        try { disposeUiState(state, unregister); } catch { /* 保留初始化错误。 */ }
         throw error;
     }
-    return () => disposeUiState(state);
+    return () => disposeUiState(state, unregister);
 }

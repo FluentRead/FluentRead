@@ -5,35 +5,35 @@
  模块边界：不读写配置或浏览器状态，选择结果通过 v-model 交给 PopupApp 持久化。
 -->
 <template>
-  <UiSelect
+  <UiSelectLite
     ref="select"
     :key="controlRevision"
     class="popup-language-select"
     popper-class="fluentread-popup-language-popper"
-    :popper-options="touchPopperOptions"
+    :options="languageOptions"
     :model-value="modelValue"
     :disabled="!context.active.value"
     :title="context.active.value ? selectedLabel : !pageExited ? props.disabledTitle : undefined"
     filterable
     :wrap-label="!props.singleLine"
     :show-search-icon="false"
-    :persistent="false"
+    :touch-height="touchViewport?.height ?? null"
+    :search-placeholder="t('select.search')"
+    :no-match-text="t('select.noMatch')"
+    :no-data-text="t('select.noData')"
+    ignore-i18n
     :onUpdate:modelValue="selectActions.choose"
     :onVisibleChange="selectActions.visible"
   >
     <template #label><span data-i18n-ignore>{{ menuOpen ? t('select.search') : selectedLabel.split(' / ')[0] }}</span></template>
-    <template v-if="menuOpen">
-      <ElOption v-for="item in languageOptions" :key="item.value" :value="item.value" :label="item.label" data-i18n-ignore />
-    </template>
     <template v-if="touchViewport" #footer>
       <button type="button" class="popup-language-close" :onClick="selectActions.close">{{ t('common.close') }}</button>
     </template>
-  </UiSelect>
+  </UiSelectLite>
 </template>
 <script setup lang="ts">
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
-import {ElOption} from 'element-plus/es/components/select/index';
-import UiSelect from '@/src/ui/components/UiSelect.vue';
+import UiSelectLite from '@/src/ui/components/UiSelectLite.vue';
 import {getMultilingualTargetLanguageLabel, options} from '@/src/core/config/catalog';
 import {useUiI18n} from '@/src/ui/i18n';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
@@ -43,7 +43,7 @@ const props = defineProps<{modelValue: string; source?: boolean; disabled?: bool
 const emit = defineEmits<{(event: 'update:modelValue', value: string): void}>();
 const {language, t, translateLegacy} = useUiI18n();
 const menuOpen = ref(false);
-const select = shallowRef<InstanceType<typeof UiSelect> | null>(null);
+const select = shallowRef<InstanceType<typeof UiSelectLite> | null>(null);
 const touchViewport = shallowRef<VisualViewportRect>();
 const pageExited = ref(false);
 let persistedHidden = false;
@@ -63,23 +63,6 @@ watch(context.revision, () => {
   const update = () => {if (current() && menuOpen.value) touchViewport.value = getVisualViewportRect();};
   update();releaseViewport = observeVisualViewport(update);
 }, {flush: 'sync'});
-const touchPopperOptions = computed(() => {
-  const viewport = touchViewport.value;
-  if (!viewport) return undefined;
-  const current = context.capture();
-  return {strategy: 'fixed' as const, modifiers: [
-    // Popper 的 effect 先于几何测量；仅给该实例的 portal 写变量，视口变化会让原实例重新定位。
-    {name: 'fluentreadPopupLanguageViewport', enabled: true, phase: 'beforeRead' as const, fn: () => undefined,
-      effect: ({state}: {state: {elements: {popper: HTMLElement}}}) => {
-        const popper = state.elements.popper, height = `${viewport.height}px`;
-        if (!current() || !menuOpen.value || !popper.classList.contains('fluentread-popup-language-popper')) return;
-        popper.style.setProperty('--fluentread-popup-language-height', height);
-        return () => {if (popper.style.getPropertyValue('--fluentread-popup-language-height') === height) popper.style.removeProperty('--fluentread-popup-language-height');};
-      }},
-    {name: 'preventOverflow', options: {padding: 4, altAxis: true, tether: false, rootBoundary: 'viewport'}},
-    {name: 'flip', options: {padding: 4, fallbackPlacements: ['bottom-start', 'top-start'], rootBoundary: 'viewport'}},
-  ]};
-});
 // 只在控件所属范围变化时重建，正常选择或外部值同步保留输入焦点和语言列表缓存。
 watch(() => [context.active.value, Boolean(props.source)], () => {
   controlRevision.value += 1;
@@ -121,5 +104,18 @@ const label = (item: {value: string; label: string}) => item.value === 'auto'
   : getMultilingualTargetLanguageLabel(item.value, item.label, language.value);
 const selectedLabel = computed(() => label(choices.value.find(item => item.value === props.modelValue)
   || {value: props.modelValue, label: props.modelValue}));
-const languageOptions = computed(() => choices.value.map(item => ({value: item.value, label: label(item)})));
+let cachedOptionsKey = '';
+let cachedOptionsList: Array<{value: string; label: string}> = [];
+const EMPTY_OPTIONS: ReadonlyArray<{value: string; label: string}> = [];
+const languageOptions = computed(() => {
+  const key = `${Boolean(props.source)}:${language.value}`;
+  if (!menuOpen.value) {
+    return key === cachedOptionsKey ? cachedOptionsList : EMPTY_OPTIONS;
+  }
+  if (key !== cachedOptionsKey) {
+    cachedOptionsKey = key;
+    cachedOptionsList = choices.value.map(item => ({value: item.value, label: label(item)}));
+  }
+  return cachedOptionsList;
+});
 </script>

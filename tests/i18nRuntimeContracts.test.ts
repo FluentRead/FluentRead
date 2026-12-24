@@ -270,8 +270,9 @@ describe('旧文案扫描资源与更新边界', () => {
         vi.useFakeTimers();
         const fixture = legacyDomFixture();
         let reentered = false;
+        const buttonText = fixture.root.querySelector('button')!.firstChild!;
         fixture.value.translateLegacy = text => {
-            if (!reentered) {reentered = true;fixture.hook('updated');}
+            if (!reentered) {reentered = true;fixture.notify({type: 'characterData', target: buttonText});}
             return text === '设置' ? 'Settings' : text;
         };
         fixture.hook('mounted');
@@ -279,7 +280,7 @@ describe('旧文案扫描资源与更新边界', () => {
         expect(fixture.root.querySelector('button')?.textContent).toBe('Settings');
         expect(fixture.observers[0].observe).toHaveBeenCalledTimes(3);
         fixture.value.translateLegacy = text => {fixture.root.remove();return text;};
-        fixture.hook('updated');
+        fixture.notify({type: 'characterData', target: buttonText});
         await vi.runAllTimersAsync();
         expect(fixture.observers[0].observe).toHaveBeenCalledTimes(3);
         fixture.hook('updated');

@@ -4,7 +4,7 @@
  * 主要内容：覆盖纯类型导入剔除、纯 barrel 按符号与通配传播、注册表数据隔离、常量折叠模板路径、断言/脚手架字面量过滤、test-for 参数与计划选择、dev-verify 步骤拼装以及 .d.mts 声明一致性检查。
  * 模块边界：仅使用内存图与纯参数解析，不启动真实浏览器或修改仓库文件。
  */
-import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {afterEach, describe, expect, it} from 'vitest';
@@ -218,6 +218,38 @@ describe('incremental disk cache for project dependency graph', () => {
         expect(recovered.cacheStats.misses).toBe(7);
         expect(recovered.cacheStats.hits).toBe(0);
         expect(JSON.parse(readFileSync(cacheFile, 'utf8')).version).toBe(DEP_GRAPH_CACHE_VERSION);
+    });
+
+    it('reuses cached module analysis across fresh-checkout mtime resets via SHA-256 while invalidating same-size edits', () => {
+        const initialFiles: Record<string, string> = {
+            'src/core/a.ts': 'export const a = 1;',
+            'src/core/b.ts': 'export const b = 2;',
+            'tests/a.test.ts': "import {a} from '@/src/core/a';",
+        };
+        const root = makeProject(initialFiles);
+        const cold = analyzeProjectDependencyGraph(root);
+        expect(cold.cacheStats.misses).toBe(3);
+
+        // Simulate CI actions/checkout resetting every file mtime without changing bytes.
+        const bumpedTime = new Date(Date.now() + 60_000);
+        for (const rel of Object.keys(initialFiles)) {
+            utimesSync(path.join(root, rel), bumpedTime, bumpedTime);
+        }
+        const afterCheckout = analyzeProjectDependencyGraph(root);
+        expect(afterCheckout.cacheStats.fromCache).toBe(true);
+        expect(afterCheckout.cacheStats.hits).toBe(3);
+        expect(afterCheckout.cacheStats.misses).toBe(0);
+        expect([...(afterCheckout.reverse.get('src/core/a.ts') ?? [])]).toContain('tests/a.test.ts');
+
+        // Same-byte-length content edit must miss via contentHash and update graph edges accurately.
+        const sameSizeEdit = "import {b} from '@/src/core/b';";
+        expect(sameSizeEdit.length).toBe(initialFiles['tests/a.test.ts'].length);
+        writeFileSync(path.join(root, 'tests/a.test.ts'), sameSizeEdit, 'utf8');
+        const afterSameSizeEdit = analyzeProjectDependencyGraph(root);
+        expect(afterSameSizeEdit.cacheStats.misses).toBe(1);
+        expect(afterSameSizeEdit.cacheStats.hits).toBe(2);
+        expect([...(afterSameSizeEdit.reverse.get('src/core/a.ts') ?? [])]).not.toContain('tests/a.test.ts');
+        expect([...(afterSameSizeEdit.reverse.get('src/core/b.ts') ?? [])]).toContain('tests/a.test.ts');
     });
 
     it('preserves dynamic imports through pure barrels in .ts files containing generic arrow functions', () => {

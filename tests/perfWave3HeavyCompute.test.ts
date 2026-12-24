@@ -985,11 +985,16 @@ describe('Wave 2B-3 Heavy Compute: Video local-media Direct Binary Channel & Kur
 
         // Active request aborted mid-flight & active request resolved null when transport.close() runs
         const midAbort = new AbortController();
-        transcribeSpy.mockImplementationOnce(() => new Promise(() => undefined));
+        let markMidStarted!: () => void;
+        const midStarted = new Promise<void>((r) => { markMidStarted = r; });
+        transcribeSpy.mockImplementationOnce(() => {
+            markMidStarted();
+            return new Promise(() => undefined);
+        });
         const pMidAbort = transport.transcribePcm16({
             streamId: 's1', model: 'tiny', sourceLanguage: 'en', pcm16, signal: midAbort.signal,
         });
-        await new Promise((r) => setTimeout(r, 5));
+        await midStarted;
         midAbort.abort();
         expect(await pMidAbort).toBeNull();
 
@@ -1007,8 +1012,7 @@ describe('Wave 2B-3 Heavy Compute: Video local-media Direct Binary Channel & Kur
         const pClosePending = transport.transcribePcm16({
             streamId: 's1', model: 'tiny', sourceLanguage: 'en', pcm16, signal: controller.signal,
         });
-        await new Promise((r) => setTimeout(r, 10));
-        expect(seenPcmReqId).toBeTruthy();
+        await vi.waitFor(() => expect(seenPcmReqId).toBeTruthy());
         spyPeer.close();
         transport.close();
         expect(await pClosePending).toBeNull();
@@ -1183,8 +1187,7 @@ describe('Wave 2B-3 Heavy Compute: Video local-media Direct Binary Channel & Kur
             builder({dicPath: '/dict/'}).build((error) => resolve(error));
         });
         expect(err1).toBeInstanceOf(Error);
-        await new Promise((r) => setTimeout(r, 15));
-        expect(store.size).toBeGreaterThan(0);
+        await vi.waitFor(() => expect(store.size).toBeGreaterThan(0));
         const cachedCallsBefore = readForCache.mock.calls.filter(([u]) => !(u as string).endsWith('unk_pos.dat.gz')).length;
         expect(cachedCallsBefore).toBeGreaterThan(0);
         // Second build serves every previously decompressed file straight from cache (0 repeat reads/decompresses)

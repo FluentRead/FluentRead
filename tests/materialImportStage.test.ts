@@ -54,7 +54,7 @@ async function upload(stage:ReturnType<typeof createStage>, records:unknown[], c
   for(const frame of input.frames)await stage.append(token,frame);
   return {token,input};
 }
-const deferred=()=>{let resolve!:()=>void;const promise=new Promise<void>(done=>resolve=done);return {promise,resolve};};
+const deferred=()=>{let resolve!:()=>void;const promise=new Promise<void>(done=>{resolve=()=>Dexie.ignoreTransaction(done);});return {promise,resolve};};
 
 describe('clearing materials and import staging',()=>{
   it('rolls back acknowledgement if a reentrant clock invalidates its receipt and budget',async()=>{
@@ -1011,15 +1011,32 @@ describe('isolated same-database material staging',()=>{
   it('preserves a committed recoverable begin when cancellation wins the response race',async()=>{
     const target=instance(),empty=frameRecords([],opts.frameBytes).manifest,guard={generation:0,capturedAt:100},controller=new AbortController();
     const cap={id:crypto.randomUUID(),token:bytesToHex(crypto.getRandomValues(new Uint8Array(32)))};
-    const original=target.db.transaction.bind(target.db),spy=vi.spyOn(target.db,'transaction').mockImplementationOnce(((...args:any[])=>Promise.resolve((original as any)(...args)).then(value=>{controller.abort();return value;})) as never);
-    await expect(target.stage.beginRecoverable(empty,guard,cap,{deadline:1000,signal:controller.signal})).rejects.toThrow('cancelled');spy.mockRestore();
-    expect(await target.stage.beginRecoverable(empty,guard,cap,{deadline:1000})).toEqual(cap);expect((await target.stage.budgets.get('stage'))?.slots).toBe(1);
+    const original=target.db.transaction.bind(target.db);
+    let aborted=false;
+    const spy=vi.spyOn(target.db,'transaction').mockImplementation(((...args:any[])=>{
+      const result=(original as any)(...args);
+      if(!aborted&&args[0]==='rw'){
+        aborted=true;
+        return Promise.resolve(result).then(value=>{controller.abort();return value;});
+      }
+      return result;
+    }) as never);
+    try{await expect(target.stage.beginRecoverable(empty,guard,cap,{deadline:1000,signal:controller.signal})).rejects.toThrow('cancelled');}finally{spy.mockRestore();}
+    expect(await target.stage.sessions.count()).toBe(1);
+    await vi.waitFor(async()=>expect(await target.stage.beginRecoverable(empty,guard,cap,{deadline:1000})).toEqual(cap));
+    expect((await target.stage.budgets.get('stage'))?.slots).toBe(1);
   });
   it('returns promptly on locked recoverable begin cancellation while holding its shared begin lane',async()=>{
-    const target=instance({now:100},{limits:{...opts,inflight:1}}),other=database(target.db.name);await other.open();const hold=deferred(),ready=deferred();
+    const target=instance({now:100},{limits:{...opts,inflight:1}}),other=database(target.db.name);await other.open();const hold=deferred(),ready=deferred(),enteredTx=deferred();
     const lock=other.transaction('rw',other.meta,async()=>{ready.resolve();await Dexie.waitFor(hold.promise);});await ready.promise;
     const empty=frameRecords([],opts.frameBytes).manifest,guard={generation:0,capturedAt:100},cap={id:crypto.randomUUID(),token:bytesToHex(crypto.getRandomValues(new Uint8Array(32)))},controller=new AbortController();
-    const pending=Dexie.ignoreTransaction(()=>target.stage.beginRecoverable(empty,guard,cap,{deadline:1000,signal:controller.signal}));await new Promise(resolve=>setTimeout(resolve,20));controller.abort();
+    const original=target.db.transaction.bind(target.db);
+    const spy=vi.spyOn(target.db,'transaction').mockImplementationOnce(((...args:any[])=>{
+      enteredTx.resolve();
+      return (original as any)(...args);
+    }) as never);
+    const pending=Dexie.ignoreTransaction(()=>target.stage.beginRecoverable(empty,guard,cap,{deadline:1000,signal:controller.signal}));
+    await enteredTx.promise;spy.mockRestore();controller.abort();
     try{await expect(pending).rejects.toThrow('cancelled');await expect(Dexie.ignoreTransaction(()=>target.stage.begin(empty,guard))).rejects.toThrow('backpressure');}finally{hold.resolve();await lock;}
     await vi.waitFor(async()=>expect(await Dexie.ignoreTransaction(()=>target.stage.beginRecoverable(empty,guard,cap,{deadline:1000}))).toEqual(cap));
     expect((await target.stage.budgets.get('stage'))?.slots).toBe(1);

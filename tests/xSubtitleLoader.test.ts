@@ -126,8 +126,7 @@ describe('XSubtitleLoader', () => {
       onCues: (url) => playlistLoaded.push(url),
     });
     playlistLoader.load({url: 'https://video.twimg.com/captions/list.m3u8', offsetMs: 0}, playlistLines.join('\n'));
-    await new Promise<void>(resolve => setTimeout(resolve, 20));
-    expect(playlistLoaded).toHaveLength(40);
+    await vi.waitFor(() => expect(playlistLoaded).toHaveLength(40));
     expect(playlistLoaded.at(-1)).toBe('https://video.twimg.com/captions/segment_39.vtt');
 
     const responseLoader = new XSubtitleLoader({

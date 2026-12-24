@@ -477,7 +477,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         const p2 = 'Second standalone paragraph long enough for per-paragraph caching.';
         const p3 = 'Third standalone paragraph long enough for per-paragraph caching.';
         onMsg({type: 'translate', requestId: 'req-1', message: {origin: [p1, p2], aiMultiSegment: true}});
-        await new Promise((r) => setTimeout(r, 30));
+        await vi.waitFor(() => expect(portEvents.some(ev => ev.type === 'done' && ev.requestId === 'req-1')).toBe(true));
         expect(portEvents).toEqual([
             {type: 'segment', requestId: 'req-1', index: 0, text: `流译:${p1}`},
             {type: 'segment', requestId: 'req-1', index: 1, text: `流译:${p2}`},
@@ -488,7 +488,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         // Partial cache hit (p2 cached, p3 streamed) -> emits p2 immediately from cache & remaps subset p3 to index 1!
         portEvents.length = 0;
         onMsg({type: 'translate', requestId: 'req-2', message: {origin: [p2, p3], aiMultiSegment: true}});
-        await new Promise((r) => setTimeout(r, 30));
+        await vi.waitFor(() => expect(portEvents.some(ev => ev.type === 'done' && ev.requestId === 'req-2')).toBe(true));
         expect(portEvents).toEqual([
             {type: 'segment', requestId: 'req-2', index: 0, text: `流译:${p2}`},
             {type: 'segment', requestId: 'req-2', index: 1, text: `流译:${p3}`},
@@ -499,7 +499,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         // Full cache hit -> emits all cached segments with 0 upstream calls!
         portEvents.length = 0;
         onMsg({type: 'translate', requestId: 'req-3', message: {origin: [p1, p3], aiMultiSegment: true}});
-        await new Promise((r) => setTimeout(r, 30));
+        await vi.waitFor(() => expect(portEvents.some(ev => ev.type === 'done' && ev.requestId === 'req-3')).toBe(true));
         expect(portEvents).toEqual([
             {type: 'segment', requestId: 'req-3', index: 0, text: `流译:${p1}`},
             {type: 'segment', requestId: 'req-3', index: 1, text: `流译:${p3}`},
@@ -512,8 +512,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         onMsg(null);
         onMsg({type: 'unknown'});
         onMsg({type: 'translate', requestId: 'req-bad', message: {type: 'not-translation'}});
-        await new Promise((r) => setTimeout(r, 20));
-        expect(portEvents[0]?.type).toBe('error');
+        await vi.waitFor(() => expect(portEvents[0]?.type).toBe('error'));
 
         let abortedSignal: AbortSignal | undefined;
         const slowPortEvents: TranslationStreamPortEvent[] = [];
@@ -969,10 +968,14 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         const skippedSegs: string[] = [];
         expect(await cMod.translateTextBatchStreaming(['已经是中文段落'], 'T', {}, (_i, t) => skippedSegs.push(t))).toEqual(['已经是中文段落']);
         expect(skippedSegs).toEqual(['已经是中文段落']);
+        const waitNextPostedRequest = async (previousCount: number) => {
+            await vi.waitFor(() => expect(mockPort.postMessage.mock.calls.length).toBeGreaterThan(previousCount));
+            return mockPort.postMessage.mock.calls.at(-1)![0] as {requestId: string};
+        };
         // Port error event (structured error) + non-object / missing requestId / unknown requestId noise
+        let postedBefore = mockPort.postMessage.mock.calls.length;
         const errP = cMod.translateTextBatchStreaming(['Eng1'], 'T', {skipLanguageDetection: true}, () => undefined);
-        await new Promise((r) => setTimeout(r, 10));
-        const reqId1 = (mockPort.postMessage.mock.calls.at(-1)![0] as {requestId: string}).requestId;
+        const reqId1 = (await waitNextPostedRequest(postedBefore)).requestId;
         clientPortMsg!(null);
         clientPortMsg!({});
         clientPortMsg!({type: 'done', requestId: 'unknown'});
@@ -981,21 +984,22 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         clientPortMsg!({type: 'error', requestId: reqId1, error: {marker: 'fluentread-translation-error-v1', message: 'boom', kind: 'network', retryable: false}});
         await expect(errP).rejects.toThrow('boom');
         // Port error event (non-marker payload) + reused sharedStreamPort
+        postedBefore = mockPort.postMessage.mock.calls.length;
         const errP2 = cMod.translateTextBatchStreaming(['Eng2'], 'T', {skipLanguageDetection: true}, () => undefined);
-        await new Promise((r) => setTimeout(r, 10));
-        const reqId2 = (mockPort.postMessage.mock.calls.at(-1)![0] as {requestId: string}).requestId;
+        const reqId2 = (await waitNextPostedRequest(postedBefore)).requestId;
         clientPortMsg!({type: 'error', requestId: reqId2, error: 'plain-err'});
         await expect(errP2).rejects.toThrow('流式翻译返回异常');
         // Port done event with invalid result shape
+        postedBefore = mockPort.postMessage.mock.calls.length;
         const badDoneP = cMod.translateTextBatchStreaming(['Eng3'], 'T', {skipLanguageDetection: true}, () => undefined);
-        await new Promise((r) => setTimeout(r, 10));
-        const reqId3 = (mockPort.postMessage.mock.calls.at(-1)![0] as {requestId: string}).requestId;
+        const reqId3 = (await waitNextPostedRequest(postedBefore)).requestId;
         clientPortMsg!({type: 'done', requestId: reqId3, result: 'not-array'});
         await expect(badDoneP).rejects.toThrow('批量翻译返回格式异常');
         // Abort during stream (with throwing cancel postMessage)
         const ac = new AbortController();
+        postedBefore = mockPort.postMessage.mock.calls.length;
         const abortP = cMod.translateTextBatchStreaming(['Eng4'], 'T', {skipLanguageDetection: true, signal: ac.signal}, () => undefined);
-        await new Promise((r) => setTimeout(r, 10));
+        await waitNextPostedRequest(postedBefore);
         throwOnPost = true;
         ac.abort();
         await expect(abortP).rejects.toThrow('翻译已取消');
@@ -1008,8 +1012,9 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         vi.useRealTimers();
         throwOnPost = false;
         // Disconnect rejects active stream requests
+        postedBefore = mockPort.postMessage.mock.calls.length;
         const discP = cMod.translateTextBatchStreaming(['Eng6'], 'T', {skipLanguageDetection: true}, () => undefined);
-        await new Promise((r) => setTimeout(r, 10));
+        await waitNextPostedRequest(postedBefore);
         clientPortDisc!();
         await expect(discP).rejects.toThrow('流式翻译通道已断开');
         // Userscript env returns null from getOrCreateTranslationStreamPort -> falls back to translateTextBatch
@@ -1028,22 +1033,23 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
 
         // Queued request reconnects onto a fresh port when old port disconnects while waiting for concurrency slot
         clientCfg.maxConcurrentTranslations = 1;
+        postedBefore = mockPort.postMessage.mock.calls.length;
         const firstQueuedP = cMod.translateTextBatchStreaming(['Q1'], 'T', {skipLanguageDetection: true}, () => undefined);
         const secondQueuedP = cMod.translateTextBatchStreaming(['Q2'], 'T', {skipLanguageDetection: true}, () => undefined);
-        await new Promise((r) => setTimeout(r, 10));
-        const q1Req = mockPort.postMessage.mock.calls.at(-1)![0] as {requestId: string};
+        const q1Req = await waitNextPostedRequest(postedBefore);
+        postedBefore = mockPort.postMessage.mock.calls.length;
         clientPortDisc!();
         await expect(firstQueuedP).rejects.toThrow('流式翻译通道已断开');
-        await new Promise((r) => setTimeout(r, 10));
-        const q2Req = mockPort.postMessage.mock.calls.at(-1)![0] as {requestId: string};
+        const q2Req = await waitNextPostedRequest(postedBefore);
         expect(q2Req.requestId).not.toBe(q1Req.requestId);
         clientPortMsg!({type: 'done', requestId: q2Req.requestId, result: ['重连成功']});
         await expect(secondQueuedP).resolves.toEqual(['重连成功']);
 
         // If connect becomes unavailable while queued after disconnect, sendStreamingPortRequest rejects cleanly without deadlocking queue
+        postedBefore = mockPort.postMessage.mock.calls.length;
         const holdP = cMod.translateTextBatchStreaming(['Hold'], 'T', {skipLanguageDetection: true}, () => undefined);
         const unavailableP = cMod.translateTextBatchStreaming(['NoPort'], 'T', {skipLanguageDetection: true}, () => undefined);
-        await new Promise((r) => setTimeout(r, 10));
+        await waitNextPostedRequest(postedBefore);
         hasConnect = false;
         clientPortDisc!();
         await expect(holdP).rejects.toThrow('流式翻译通道已断开');

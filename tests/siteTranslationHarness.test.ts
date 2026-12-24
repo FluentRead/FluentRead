@@ -4,7 +4,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createRequire} from 'node:module';
 import {parseHTML} from 'linkedom';
-import {describe, expect, it, vi, type Mock} from 'vitest';
+import {afterEach, describe, expect, it, vi, type Mock} from 'vitest';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 import cases from './browser-translation-cases.json';
 import establishedFixtures from '../scripts/site-translation/site-adaptation-established-fixtures.json';
 import type {YoutubeFetchPort} from '../src/features/video-subtitle/content/youtubeTimedTextBridgeCore';

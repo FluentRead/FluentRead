@@ -172,7 +172,7 @@ describe('material staging stored metadata boundaries',()=>{
     await stage.beginRecoverable(input,guard,cap,{deadline:1000});
     const peer=new MaterialDatabase(db.name);databases.push(peer);await peer.open();
     let release!:()=>void,entered!:()=>void;
-    const hold=new Promise<void>(resolve=>release=resolve),ready=new Promise<void>(resolve=>entered=resolve);
+    const hold=new Promise<void>(resolve=>release=resolve),ready=new Promise<void>(resolve=>{entered=()=>Dexie.ignoreTransaction(resolve);});
     const lock=peer.transaction('rw',peer.table('stageFrames'),async()=>{entered();await Dexie.waitFor(hold);});
     await ready;
     const controller=new AbortController(),transaction=vi.spyOn(db,'transaction');
@@ -215,7 +215,7 @@ describe('material staging stored metadata boundaries',()=>{
   it('cancels a seal queued behind a database lock without sealing the session',async()=>{
     const {db,stage,begin}=setup(),cap=await begin(),peer=new MaterialDatabase(db.name);databases.push(peer);await peer.open();
     let release!:()=>void,entered!:()=>void;
-    const hold=new Promise<void>(resolve=>release=resolve),ready=new Promise<void>(resolve=>entered=resolve);
+    const hold=new Promise<void>(resolve=>release=resolve),ready=new Promise<void>(resolve=>{entered=()=>Dexie.ignoreTransaction(resolve);});
     const lock=peer.transaction('rw',peer.table('stageSessions'),async()=>{entered();await Dexie.waitFor(hold);});
     await ready;const controller=new AbortController(),transaction=vi.spyOn(db,'transaction');
     try {
@@ -233,7 +233,7 @@ describe('material staging stored metadata boundaries',()=>{
     const stage=createStage(db,{clock:()=>clock.now,limits:{ttlMs:1000,inflight:1}});
     const peer=new MaterialDatabase(db.name);databases.push(peer);await peer.open();
     let release!:()=>void,entered!:()=>void;
-    const hold=new Promise<void>(resolve=>release=resolve),ready=new Promise<void>(resolve=>entered=resolve);
+    const hold=new Promise<void>(resolve=>release=resolve),ready=new Promise<void>(resolve=>{entered=()=>Dexie.ignoreTransaction(resolve);});
     const lock=peer.transaction('rw',peer.table('stageSessions'),async()=>{entered();await Dexie.waitFor(hold);});
     await ready;
     const controller=new AbortController(),original=db.transaction.bind(db);

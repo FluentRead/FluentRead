@@ -1,5 +1,5 @@
 import {TranslationRequestError, serializeTranslationError} from '@/src/services/translation/errors';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {buildSubtitleContext, isTimedSubtitleCue, SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 
 import {
@@ -27,6 +27,10 @@ beforeEach(() => {
     mocks.waitUntilReady.mockReset().mockResolvedValue();
     mocks.translateText.mockReset();
     mocks.translateTextBatch.mockReset();
+});
+
+afterEach(() => {
+    vi.useRealTimers();
 });
 
 describe('document translation API', () => {

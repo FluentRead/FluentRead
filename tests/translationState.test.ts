@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(() => {
+    vi.useRealTimers();
+});
 vi.mock('@/src/platform/storage/configStorageRuntime', () => ({
     configStorage: {
         writeOwner: false,

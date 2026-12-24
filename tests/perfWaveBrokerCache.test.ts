@@ -1257,8 +1257,7 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
         await expect(failDefBroker.translateWithCache({origin: 'Single sync throw'})).resolves.toBe('译:Single sync throw');
         await expect(failDefBroker.translateWithCache({origin: ['Batch one paragraph long enough for standalone.', 'Batch two paragraph long enough for standalone.'], aiMultiSegment: true}))
             .resolves.toEqual(['译:Batch one paragraph long enough for standalone.', '译:Batch two paragraph long enough for standalone.']);
-        await new Promise((r) => setTimeout(r, 10));
-        expect(warnSpy).toHaveBeenCalled();
+        await vi.waitFor(() => expect(warnSpy).toHaveBeenCalled());
         warnSpy.mockRestore();
 
         // 5. cachedExecution.ts: neighbor window partial hit reuses cached paragraphs + handles non-adjacent leaked slot + segmentObserver

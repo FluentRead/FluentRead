@@ -123,7 +123,7 @@
     <SelectionSettings :config="config">
       <SettingsGroup id="selection-trigger-settings" title="触发与显示" data-settings-anchor="trigger" data-settings-anchor-label="触发与显示">
         <SettingsItem label="显示内容">
-          <SegmentedControl v-model="config.selectionTranslatorMode" :options="selectionTranslatorModeOptions.filter(item => item.value !== 'disabled')" label="划词显示内容" />
+          <SegmentedControl v-model="config.selectionTranslatorMode" :options="selectionTranslatorModeOptions" label="划词显示内容" />
         </SettingsItem>
         <SettingsItem label="划词触发方式" :help="t('selectionTrigger.modeDescription')">
           <template #description>
@@ -885,6 +885,9 @@ function updateTheme(theme: string) {
 }
 // 配置信息
 const config = ref(new Config());
+const hasDynamicProvider = (id: string) => Boolean(getCustomOpenAIProvider(config.value.customOpenAIProviders, id)
+  || getCustomScriptProvider(config.value.customScriptProviders, id)
+  || getCompositeTranslationProvider(config.value.compositeTranslationProviders, id));
 // 适配修复的返回操作只属于当前配置与识别范围；保存或外部更新后旧查询不能激活网页。
 const siteRepairContext = computed(() => [config.value, config.value.siteAdaptation, config.value.translationScope]);
 const sendConfigMessage = browser.runtime.sendMessage.bind(browser.runtime);
@@ -910,9 +913,7 @@ const configEditor = useConfigEditor({
     // 动态 profile 要等配置水合后解析；同步 watcher 不能把尚未到达的合法直达目标提前清空。
     const canResolveRequestedService = Boolean(props.initialService) || /^(?:chrome|moz)-extension:$/u.test(window.location.protocol);
     if (configurationService.value === null && canResolveRequestedService && requestedConfigurationService
-      && (getCustomOpenAIProvider(config.value.customOpenAIProviders, requestedConfigurationService)
-        || getCustomScriptProvider(config.value.customScriptProviders, requestedConfigurationService)
-        || getCompositeTranslationProvider(config.value.compositeTranslationProviders, requestedConfigurationService))) {
+      && hasDynamicProvider(requestedConfigurationService)) {
       configurationService.value = requestedConfigurationService;
     }
     hydrated = true;
@@ -997,11 +998,7 @@ const configurationService = ref<string | null>(
     ? requestedConfigurationService : null,
 );
 watch(() => props.initialService, (nextService) => {
-  if (!nextService) return;
-  if (Object.values(services).some(service => service === nextService)
-    || getCustomOpenAIProvider(config.value.customOpenAIProviders, nextService)
-    || getCustomScriptProvider(config.value.customScriptProviders, nextService)
-    || getCompositeTranslationProvider(config.value.compositeTranslationProviders, nextService)) {
+  if (nextService && (Object.values(services).some(service => service === nextService) || hasDynamicProvider(nextService))) {
     configurationService.value = nextService;
   }
 });
@@ -1095,13 +1092,11 @@ const {
   customProviderDialogOpen,
   customProviderDialogRequested,
 });
-const defaultTextServiceLabel = computed(() => (
-  serviceOptionsWithCustomProviders.value.find((item: any) => item.value === config.value.service)?.label || config.value.service
-));
-const selectedVideoServiceLabel = computed(() => {
-  const service = config.value.videoService || config.value.service;
-  return serviceOptionsWithCustomProviders.value.find(item => item.value === service)?.label || service;
-});
+const findServiceLabel = (service: string) => serviceOptionsWithCustomProviders.value.find(item => item.value === service)?.label || service;
+const getUnavailableServiceMessage = (service: string) => config.value.disabledTranslationServices.includes(service)
+  ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(service);
+const defaultTextServiceLabel = computed(() => findServiceLabel(config.value.service));
+const selectedVideoServiceLabel = computed(() => findServiceLabel(config.value.videoService || config.value.service));
 const configuredServiceIds = computed(() => !hasVisitedSection('settings-services') ? []
   : platformAvailableServiceOptions.value
     .filter(item => !item.disabled && hasSavedServiceConfiguration(item.value, config.value))
@@ -1112,22 +1107,10 @@ const videoGlossaryDescription = computed(() => {
   const model = resolveConfiguredModel(config.value.model[service], config.value.customModel[service]);
   return t(supportsTranslationGlossary(service, model) ? 'glossary.scopeHint' : 'glossary.unsupportedHint');
 });
-const selectedTextServiceUnavailableMessage = computed(() => config.value.disabledTranslationServices.includes(config.value.service)
-  ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(config.value.service));
-const selectedVideoServiceUnavailableMessage = computed(() => {
-  const service = config.value.videoService || config.value.service;
-  return config.value.disabledTranslationServices.includes(service)
-    ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(service);
-});
-const fullPageTranslationModeOptions = [
-  {value: 'viewport', label: '按阅读进度'},
-  {value: 'all', label: '翻译到页底'},
-];
-const selectionTranslatorModeOptions = [
-  {value: 'disabled', label: '已关闭'},
-  {value: 'bilingual', label: '双语'},
-  {value: 'translation-only', label: '仅译文'},
-];
+const selectedTextServiceUnavailableMessage = computed(() => getUnavailableServiceMessage(config.value.service));
+const selectedVideoServiceUnavailableMessage = computed(() => getUnavailableServiceMessage(config.value.videoService || config.value.service));
+const fullPageTranslationModeOptions = [{value: 'viewport', label: '按阅读进度'}, {value: 'all', label: '翻译到页底'}];
+const selectionTranslatorModeOptions = [{value: 'bilingual', label: '双语'}, {value: 'translation-only', label: '仅译文'}];
 
 function setAIMultiSegmentLimits(limits: AiMultiSegmentLimits): void {
   updateConfigAtomically(draft => Object.assign(draft, limits));
@@ -1200,17 +1183,13 @@ const selectionAreaTranslationEnabled = computed({
     broadcastFeatureState(['toggleSelectionAreaTranslator']);
   },
 });
-const handleTranslationProgressPanelChange = (_isEnabled: boolean) => {
-  broadcastFeatureState(['toggleTranslationProgressPanel']);
-};
+const handleTranslationProgressPanelChange = (_isEnabled?: boolean) => broadcastFeatureState(['toggleTranslationProgressPanel']);
 watch(() => config.value.selectionTranslatorMode, (newMode) => {
   config.value.disableSelectionTranslator = newMode === 'disabled';
   broadcastFeatureState(['updateSelectionTranslatorMode']);
 }, {flush: 'sync'});
-const handlePluginStateChange = (_isEnabled: boolean) => {
-  // 总开关只控制当前运行状态，不覆盖各功能的已保存偏好。
-  broadcastFeatureState(['toggleFloatingBall', 'updateSelectionTranslatorMode', 'toggleSelectionAreaTranslator']);
-};
+// 总开关只控制当前运行状态，不覆盖各功能的已保存偏好。
+const handlePluginStateChange = (_isEnabled?: boolean) => broadcastFeatureState(['toggleFloatingBall', 'updateSelectionTranslatorMode', 'toggleSelectionAreaTranslator']);
 function findVideoSubtitleConflictFeature(c: Config): string {
   const hotkey = resolveVideoSubtitleModeHotkey(c.videoSubtitleModeHotkey, c.customVideoSubtitleModeHotkey), id = canonicalizeHotkey(hotkey).toLowerCase();
   const owners: [string, string][] = [

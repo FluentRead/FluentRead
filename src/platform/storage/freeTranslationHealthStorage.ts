@@ -5,7 +5,7 @@
  * 模块边界：只存服务身份摘要、错误类别、时间与平滑成功率和耗时，不存原文、译文、Cookie、用户密钥或个人配置。
  */
 import {storage} from '@wxt-dev/storage';
-import type {FreeHealthPersistence} from '@/src/services/translation/freeFallback';
+import type {FreeHealthPersistence} from '@/src/core/translation/freePersistence';
 
 export const FREE_TRANSLATION_HEALTH_STORAGE_KEY = 'local:freeTranslationHealth:v1';
 export const freeTranslationHealthStorage: FreeHealthPersistence = {

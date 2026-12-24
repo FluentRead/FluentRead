@@ -42,17 +42,8 @@ export interface FreeFallbackOptions {
     /** 同一批次共享截止时间，排队与各备用服务共同消费预算。 */
     readonly deadline?: number;
 }
-export interface PersistedFreeHealth {
-    identity: string;
-    retryAt: number;
-    failures: number;
-    category: FreeFailureCategory;
-    performance?: FreeProviderPerformance;
-}
-export interface FreeHealthPersistence {
-    load(): Promise<unknown>;
-    save(entries: readonly PersistedFreeHealth[]): Promise<void>;
-}
+import type {FreeHealthPersistence, PersistedFreeHealth} from '@/src/core/translation/freePersistence';
+export type {FreeHealthPersistence, PersistedFreeHealth};
 export interface FreeFallbackDependencies {
     readonly random?: () => number;
     readonly persistence?: FreeHealthPersistence;

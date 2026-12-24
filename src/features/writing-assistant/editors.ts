@@ -5,10 +5,16 @@
  * 模块边界：只处理显式传入的 DOM，不监听页面、不联网、不发送表单；当框架托管富文本不接受合成粘贴或在替换模式下含富媒体结构时统一回退复制粘贴。
  */
 import {isWritingEligibleUrl, isWritingPage, type WritingIntent} from '@/src/core/config/writing';
+import {deepActiveElement as deepActiveElementShared} from '@/src/shared/dom/editingTarget';
+import {
+    EMAIL_COMPOSE_BOUNDARY_SELECTOR,
+    findEmailComposeBoundary,
+} from '@/src/shared/dom/emailComposeBoundary';
 import {getWritingSiteProfile, isPlainTextWritingSite, matchFirstClassWritingSite, type WritingSite, type WritingSiteProfile} from './siteProfiles';
 
 export type {WritingSite} from './siteProfiles';
 export {isPlainTextWritingSite, isCompactEntrySite} from './siteProfiles';
+export {EMAIL_COMPOSE_BOUNDARY_SELECTOR, findEmailComposeBoundary};
 export type WritingApplyMode = 'replace' | 'append' | 'replace-selection';
 
 const DRAFT_MAX_LENGTH = 12000;
@@ -17,17 +23,6 @@ const MANAGED_PASTE_SETTLE_MS = 80;
 const excludedUi = '[data-fluent-read-ui], .read-frog-react-shadow-host, .immersive-translate-ai-writing-container, template';
 const hiddenContent = '[hidden], [inert], [aria-hidden="true"], [style*="display:none" i], [style*="display: none" i], [style*="visibility:hidden" i], [style*="visibility: hidden" i]';
 const richMediaSelector = 'a, img, video, audio, table, [contenteditable="false"]';
-export const EMAIL_COMPOSE_BOUNDARY_SELECTOR = [
-    '.gmail_signature',
-    '[data-smartmail="gmail_signature"]',
-    '.gmail_signature_prefix',
-    '.gmail_quote',
-    '.gmail_extra',
-    '#Signature',
-    '[data-testid="Signature"]',
-    '#appendonsend',
-    '#divRplyFwdMsg',
-].join(', ');
 const managedRichEditorSelector = [
     '[data-slate-editor="true"]',
     '.ProseMirror',
@@ -134,16 +129,10 @@ export function isWritingEditor(element: Element | null, site: WritingSite): ele
 
 /** 从焦点节点向上解析实际可编辑宿主，兼容富文本内部子节点、排除扩展 UI 与防止 Shadow DOM 环路。 */
 export function deepActiveElement(doc: Document): Element | null {
-    let active: Element | null = doc.activeElement;
-    const visited = new Set<Element>();
-    for (let depth = 0; active && depth < 16; depth++) {
-        if (active.closest(excludedUi)) return null;
-        visited.add(active);
-        const next = active.shadowRoot?.activeElement;
-        if (!next || visited.has(next)) return active;
-        active = next;
-    }
-    return null;
+    return deepActiveElementShared(doc, {
+        maxDepth: 16,
+        stopWhen: active => Boolean(active.closest(excludedUi)),
+    });
 }
 
 export function resolveEditableTarget(element: Element | null, site: WritingSite): HTMLElement | null {
@@ -153,10 +142,6 @@ export function resolveEditableTarget(element: Element | null, site: WritingSite
     const nearest = element.closest('[contenteditable], [role="textbox"][data-slate-editor="true"]');
     if (!nearest || nearest.getAttribute('contenteditable')?.toLowerCase() === 'false') return null;
     return isWritingEditor(nearest, site) ? nearest : null;
-}
-
-export function findEmailComposeBoundary(element: HTMLElement): Element | null {
-    return element.querySelector(EMAIL_COMPOSE_BOUNDARY_SELECTOR);
 }
 
 export function hasManagedRichEditor(element: HTMLElement): boolean {

@@ -1574,6 +1574,7 @@ export default defineConfig({
                 'src/providers/translation/aiSse.ts',
                 'src/shared/dom/pointerTracker.ts',
                 'src/ui/components/UiSelectLite.vue',
+                'src/shared/dom/emailComposeBoundary.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

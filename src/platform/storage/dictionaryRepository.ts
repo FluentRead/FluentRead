@@ -5,7 +5,7 @@
  * 模块边界：只处理本地持久化，不解析文件、不请求在线来源、不修改用户词书。
  */
 import Dexie, {type Table} from 'dexie';
-import type {ImportedDictionary, ImportedDictionaryEntry, ImportedDictionaryResource} from '@/src/features/selection-translation/dictionary/imports';
+import type {ImportedDictionary, ImportedDictionaryEntry, ImportedDictionaryResource} from '@/src/core/dictionary/types';
 export interface DictionaryMetadata {id: string; name: string; format: string; count: number; created: number; css: string}
 interface StoredEntry extends ImportedDictionaryEntry {id?: number; dictionaryId: string}
 interface StoredResource extends ImportedDictionaryResource {dictionaryId: string}

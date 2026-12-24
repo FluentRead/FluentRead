@@ -342,4 +342,38 @@ describe('X 首页音轨恢复', () => {
     }
     expect(fetcher).toHaveBeenCalled();
   });
+
+  it('prevents an unidentified next video from reading the previous video manifest or performance resources after media switch', async () => {
+    const {reader, video, signal, fetcher} = fixture([media('111')]);
+    reader.remember(media('111'), manifest);
+    // 切换离开 111 后，无身份的新视频不能误读 111 的旧清单、回放清单或 performance 历史资源。
+    reader.noteMediaSwitch({poster: 'https://pbs.twimg.com/ext_tw_video_thumb/111/pu/img/a.jpg', directSource: 'blob:first'}, 'blob:first');
+    // 模拟回放旧清单（epochOverride = 0）不覆盖为新代际，且不覆盖已有 epoch。
+    reader.remember(media('111'), manifest, 0);
+    reader.remember(media('112'), manifest, 0);
+    const nextVideo = {currentSrc: 'blob:second', src: '', poster: '', duration: 1} as HTMLVideoElement;
+    expect(await reader.read(nextVideo, signal)).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // 若新代际捕获到与旧视频同 ID 的清单也必须拒绝；只有新代际的新媒体 ID 清单才允许无身份读取。
+    reader.remember(media('111'), manifest);
+    expect(await reader.read(nextVideo, signal)).toBeNull();
+
+    reader.remember(media('222'), manifest);
+    expect(await reader.read(nextVideo, signal)).toHaveLength(16_000);
+    expect(fetcher.mock.calls.every(([url]) => url.includes('/222/'))).toBe(true);
+
+    // 划回带身份的旧视频 111 仍能命中缓存清单。
+    fetcher.mockClear();
+    expect(await reader.read(video, signal)).toHaveLength(16_000);
+    expect(fetcher.mock.calls.every(([url]) => url.includes('/111/'))).toBe(true);
+
+    // noteMediaSwitch 记录的旧媒体 ID 集合有界且可随 reset 清空。
+    for (let i = 0; i < 260; i += 1) {
+      reader.noteMediaSwitch({mediaId: String(3000 + i), directSource: `https://video.twimg.com/ext_tw_video/${4000 + i}/v.mp4`}, `https://video.twimg.com/ext_tw_video/${5000 + i}/v.mp4`);
+    }
+    reader.noteMediaSwitch(null, '');
+    reader.reset();
+    expect(await reader.read(nextVideo, signal)).toHaveLength(16_000);
+  });
 });

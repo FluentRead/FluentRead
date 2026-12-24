@@ -859,3 +859,48 @@ it('skips ambient muted autoplay previews, tiny/transparent HTML videos, and ign
   expect(frameCount).toBe(1);
   locator.destroy();
 });
+
+it('switches active X feed target on playback only when the previous video is no longer playing and ignores hidden/non-X play events', () => {
+  const f = setup(
+    '<article><div data-testid="videoPlayer"><video id="first"></video></div></article>'
+    + '<article><div data-testid="videoPlayer"><video id="second"></video></div></article>'
+    + '<video id="scan" class="fluent-read-video-ui"></video>'
+    + '<audio id="audio"></audio>',
+    'https://x.com/home',
+  );
+  const first = f.document.getElementById('first') as HTMLVideoElement;
+  const second = f.document.getElementById('second') as HTMLVideoElement;
+  const scan = f.document.getElementById('scan') as HTMLVideoElement;
+  const audio = f.document.getElementById('audio') as HTMLAudioElement;
+  Object.defineProperty(first, 'paused', {configurable: true, writable: true, value: false});
+  Object.defineProperty(first, 'ended', {configurable: true, writable: true, value: false});
+  Object.defineProperty(second, 'paused', {configurable: true, writable: true, value: true});
+  Object.defineProperty(second, 'ended', {configurable: true, writable: true, value: false});
+
+  const locator = createVideoPlayerLocator({document: f.document, window: f.window, isXPage: () => true});
+  first.dispatchEvent(new (f.window as unknown as {Event: typeof Event}).Event('pointerover', {bubbles: true}));
+  expect(locator.getTarget()?.video).toBe(first);
+
+  // 当前视频仍在播放时，信息流预加载视频的 play 不得抢占。
+  second.dispatchEvent(new (f.window as unknown as {Event: typeof Event}).Event('play', {bubbles: true}));
+  expect(locator.getTarget()?.video).toBe(first);
+
+  // 当前视频暂停后，FluentRead 自有隐藏扫描副本或 audio 的 play 不得切走；真实可见下一条视频开始播放时立即切换。
+  Object.defineProperty(first, 'paused', {configurable: true, writable: true, value: true});
+  scan.dispatchEvent(new (f.window as unknown as {Event: typeof Event}).Event('play', {bubbles: true}));
+  audio.dispatchEvent(new (f.window as unknown as {Event: typeof Event}).Event('play', {bubbles: true}));
+  expect(locator.getTarget()?.video).toBe(first);
+
+  Object.defineProperty(second, 'paused', {configurable: true, writable: true, value: false});
+  second.dispatchEvent(new (f.window as unknown as {Event: typeof Event}).Event('play', {bubbles: true}));
+  expect(locator.getTarget()?.video).toBe(second);
+  locator.destroy();
+
+  // 非 X 页面（且未启用 includeAudio）不受 X play 切换分支影响。
+  const yt = setup('<div id="movie_player"><video id="a"></video></div><div class="html5-video-player"><video id="b"></video></div>', 'https://www.youtube.com/watch?v=1');
+  const ytLocator = createVideoPlayerLocator({document: yt.document, window: yt.window, isXPage: () => false});
+  expect(ytLocator.sync()?.video).toBe(yt.videos[0]);
+  yt.videos[1].dispatchEvent(new (yt.window as unknown as {Event: typeof Event}).Event('play', {bubbles: true}));
+  expect(ytLocator.getTarget()?.video).toBe(yt.videos[0]);
+  ytLocator.destroy();
+});

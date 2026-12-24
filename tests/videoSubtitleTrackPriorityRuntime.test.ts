@@ -2512,4 +2512,228 @@ describe('standard HTML media through the public subtitle mount', () => {
     expect(f.displayed().source).toBe('Retained timeline audio.');
     dispose();
   });
+
+  it('Issue #1655：X 信息流多视频切换时立刻清空上一条视频识别字幕、中止旧 ASR 并拦截迟到结果，新视频正常识别', async () => {
+    const f = fixture(undefined, 'x');
+    defineBrowserPort(f.window, 'location', {configurable: true, value: new URL('https://x.com/home')});
+
+    const articleA = f.document.createElement('article');
+    const linkA = f.document.createElement('a');
+    linkA.setAttribute('href', 'https://x.com/alice/status/111001/video/1');
+    f.player.parentElement!.insertBefore(articleA, f.player);
+    articleA.append(linkA, f.player);
+
+    const articleB = f.document.createElement('article');
+    const linkB = f.document.createElement('a');
+    linkB.setAttribute('href', 'https://x.com/bob/status/222002/video/1');
+    const playerB = f.document.createElement('div');
+    playerB.setAttribute('data-testid', 'videoPlayer');
+    const videoB = f.document.createElement('video') as HTMLVideoElement;
+    const controlsB = f.document.createElement('div');
+    controlsB.innerHTML = '<button aria-label="Play">Play</button><button aria-label="Settings">Settings</button>';
+    playerB.append(videoB, controlsB);
+    articleB.append(linkB, playerB);
+    f.document.body.append(articleB);
+
+    f.video.src = 'https://video.twimg.com/ext_tw_video/111001/pu/vid/a.mp4';
+    f.video.poster = 'https://pbs.twimg.com/ext_tw_video_thumb/111001/pu/img/a.jpg';
+    f.video.currentTime = 0.2;
+    Object.defineProperties(f.video, {
+      duration: {configurable: true, value: 1},
+      paused: {configurable: true, writable: true, value: false},
+    });
+    const trackEventsB = new f.window.EventTarget();
+    const tracksB = Object.assign([] as TextTrack[], {
+      addEventListener: trackEventsB.addEventListener.bind(trackEventsB),
+      removeEventListener: trackEventsB.removeEventListener.bind(trackEventsB),
+      dispatchEvent: trackEventsB.dispatchEvent.bind(trackEventsB),
+    });
+    videoB.setAttribute('src', 'https://video.twimg.com/ext_tw_video/222002/pu/vid/b.mp4');
+    Object.defineProperties(videoB, {
+      src: {configurable: true, get: () => videoB.getAttribute('src') || '', set: (v: string) => videoB.setAttribute('src', v)},
+      currentSrc: {configurable: true, get: () => videoB.src},
+      poster: {configurable: true, writable: true, value: 'https://pbs.twimg.com/ext_tw_video_thumb/222002/pu/img/b.jpg'},
+      currentTime: {configurable: true, writable: true, value: 0.2},
+      duration: {configurable: true, value: 1},
+      paused: {configurable: true, writable: true, value: true},
+      ended: {configurable: true, value: false},
+      seeking: {configurable: true, value: false},
+      playbackRate: {configurable: true, value: 1},
+      videoWidth: {configurable: true, value: 640}, videoHeight: {configurable: true, value: 360},
+      offsetWidth: {configurable: true, value: 640}, offsetHeight: {configurable: true, value: 360},
+      textTracks: {configurable: true, value: tracksB},
+    });
+
+    class DecodeContext {
+      state = 'running';
+      async close() { this.state = 'closed'; }
+      async decodeAudioData() {
+        return {duration: 1, numberOfChannels: 1, sampleRate: 16_000, getChannelData: () => new Float32Array(16_000).fill(0.08)};
+      }
+    }
+    vi.stubGlobal('AudioContext', DecodeContext);
+    defineBrowserPort(f.window, 'AudioContext', {configurable: true, value: DecodeContext});
+    ports.fetch.mockImplementation(async () => new Response(audioInit));
+
+    let asrCalls = 0;
+    const delayedAsrA = deferred<{success: boolean; text: string; segments: Array<{startMs: number; endMs: number; text: string}>}>();
+    const cancelledGenerations: number[] = [];
+    ports.send.mockImplementation(async (message: {type: string; generation?: number}) => {
+      if (message.type === 'fluentReadGetLocalVideoModelState') return {success: true, models: ['tiny']};
+      if (message.type === 'fluentReadCancelLocalVideoTranscription') {
+        if (typeof message.generation === 'number') cancelledGenerations.push(message.generation);
+        return {success: true};
+      }
+      if (message.type === 'fluentReadTranscribeLocalVideoAudio') {
+        asrCalls += 1;
+        if (asrCalls === 1) {
+          return {success: true, text: 'Subtitle from video A.', segments: [{startMs: 0, endMs: 1000, text: 'Subtitle from video A.'}]};
+        }
+        if (asrCalls === 2) return delayedAsrA.promise;
+        return {success: true, text: 'Subtitle from video B.', segments: [{startMs: 0, endMs: 1000, text: 'Subtitle from video B.'}]};
+      }
+      return {success: true, hit: false};
+    });
+
+    const dispose = f.start();
+    // 1. 选中视频 A 并完成本地 AI 字幕识别。
+    f.video.dispatchEvent(new f.window.Event('pointerover', {bubbles: true}));
+    await settle();
+    let menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    menu.hidden = false;
+    clickMenu(f, '[data-action="open-subtitle-tools"]');
+    clickMenu(f, '[data-action="toggle-ai-subtitle"]');
+    await settle();
+    expect(f.displayed()).toMatchObject({
+      source: 'Subtitle from video A.',
+      translated: translation('Subtitle from video A.'),
+      kind: 'ai',
+    });
+
+    // 2. 向下滑动切到视频 B：视频 A 暂停、视频 B 开始播放，上一条视频字幕必须立刻清空，不显示在视频 B 上。
+    Object.defineProperty(f.video, 'paused', {configurable: true, writable: true, value: true});
+    Object.defineProperty(videoB, 'paused', {configurable: true, writable: true, value: false});
+    videoB.dispatchEvent(new f.window.Event('play', {bubbles: true}));
+    await settle();
+    expect(f.displayed().source || '').toBe('');
+    expect(f.displayed().translated || '').toBe('');
+    expect(f.displayed().active).toBe(false);
+    expect(f.player.querySelector(`#${VIDEO_TRANSLATION_LAYER_ID}`)).toBeNull();
+    expect(playerB.textContent).not.toContain('Subtitle from video A.');
+
+    // 3. 切回视频 A 启动第二轮在途 ASR，在结果返回前切到视频 B，验证旧 ASR 被取消且迟到回调被拦截丢弃。
+    Object.defineProperty(videoB, 'paused', {configurable: true, writable: true, value: true});
+    f.video.dispatchEvent(new f.window.Event('pointerover', {bubbles: true}));
+    await settle();
+    menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    menu.hidden = false;
+    clickMenu(f, '[data-action="open-subtitle-tools"]');
+    clickMenu(f, '[data-action="toggle-ai-subtitle"]');
+    await settle();
+    expect(asrCalls).toBe(2);
+
+    videoB.dispatchEvent(new f.window.Event('pointerover', {bubbles: true}));
+    await settle();
+    expect(cancelledGenerations.length).toBeGreaterThanOrEqual(1);
+
+    // 延迟返回的视频 A 识别结果绝不能写入或污染视频 B。
+    delayedAsrA.resolve({
+      success: true,
+      text: 'Delayed stale ASR from video A.',
+      segments: [{startMs: 0, endMs: 1000, text: 'Delayed stale ASR from video A.'}],
+    });
+    await settle();
+    expect(f.displayed().source || '').toBe('');
+    expect(f.displayed().translated || '').toBe('');
+    expect(f.displayed().active).toBe(false);
+
+    // 4. 在视频 B 上重新触发 AI 识别，能够干净地显示视频 B 自己的识别字幕。
+    menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    menu.hidden = false;
+    clickMenu(f, '[data-action="open-subtitle-tools"]');
+    clickMenu(f, '[data-action="toggle-ai-subtitle"]');
+    await settle();
+    expect(f.displayed()).toMatchObject({
+      source: 'Subtitle from video B.',
+      translated: translation('Subtitle from video B.'),
+      kind: 'ai',
+    });
+    const subtitleLayer = f.document.getElementById(VIDEO_TRANSLATION_LAYER_ID)!;
+    expect(articleB.contains(subtitleLayer)).toBe(true);
+    expect(articleA.contains(subtitleLayer)).toBe(false);
+    dispose();
+  });
+
+  it('Issue #1655：X 复用同一 <video> 更换 blob src 且路径未变时立刻清除旧识别字幕，不误恢复旧缓存也不串台回放 sidecar', async () => {
+    const f = fixture(undefined, 'x');
+    defineBrowserPort(f.window, 'location', {configurable: true, value: new URL('https://x.com/alice/status/111001/video/1')});
+    f.video.src = 'blob:https://x.com/video-a';
+    f.video.poster = '';
+    f.video.currentTime = 0.2;
+    Object.defineProperty(f.video, 'duration', {configurable: true, value: 1});
+
+    class DecodeContext {
+      state = 'running';
+      async close() { this.state = 'closed'; }
+      async decodeAudioData() {
+        return {duration: 1, numberOfChannels: 1, sampleRate: 16_000, getChannelData: () => new Float32Array(16_000).fill(0.08)};
+      }
+    }
+    vi.stubGlobal('AudioContext', DecodeContext);
+    defineBrowserPort(f.window, 'AudioContext', {configurable: true, value: DecodeContext});
+    ports.fetch.mockImplementation(async () => new Response(audioInit));
+
+    // 模拟后台缓存中已存有 status/111001/video/1 的旧视频 AI 字幕。
+    const savedByTweet = new Map<string, Array<{startMs: number; durationMs: number; text: string}>>();
+    const pendingTranslationA = deferred<string>();
+    ports.translate.mockImplementationOnce(() => pendingTranslationA.promise)
+      .mockImplementation((source: string) => Promise.resolve(translation(source)));
+    ports.send.mockImplementation(async (message: {type: string; source?: {statusUrl?: string; videoIndex?: string}; cues?: Array<{startMs: number; durationMs: number; text: string}>}) => {
+      if (message.type === 'fluentReadGetLocalVideoModelState') return {success: true, models: ['tiny']};
+      if (message.type === 'fluentReadSetVideoAiSubtitleCache' && message.source?.statusUrl && message.cues) {
+        savedByTweet.set(`${message.source.statusUrl}#${message.source.videoIndex || ''}`, message.cues);
+        return {success: true};
+      }
+      if (message.type === 'fluentReadGetVideoAiSubtitleCache' && message.source?.statusUrl) {
+        const hit = savedByTweet.get(`${message.source.statusUrl}#${message.source.videoIndex || ''}`);
+        return hit ? {success: true, hit: true, cues: hit} : {success: true, hit: false};
+      }
+      if (message.type === 'fluentReadTranscribeLocalVideoAudio') {
+        return {success: true, text: 'Reused player video A.', segments: [{startMs: 0, endMs: 1000, text: 'Reused player video A.'}]};
+      }
+      return {success: true, hit: false};
+    });
+
+    // 模拟 MAIN world bridge 在收到 REPLAY 事件时回放上一条视频 A 的 VTT。
+    const onReplay = () => f.emitCue('video-a', 'Replayed sidecar from video A.', 0, 20, '701');
+    f.document.addEventListener(YOUTUBE_BRIDGE_REPLAY_EVENT, onReplay);
+
+    const dispose = f.start();
+    await settle();
+    // 给视频 A 提供唯一 MP4 资源并完成 AI 识别（翻译故意保持在途）。
+    f.emitResource('master.m3u8', '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:1,\naudio.m4s\n#EXT-X-ENDLIST', '701');
+    const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    menu.hidden = false;
+    clickMenu(f, '[data-action="open-subtitle-tools"]');
+    clickMenu(f, '[data-action="toggle-ai-subtitle"]');
+    await settle();
+    expect(savedByTweet.size).toBe(1);
+
+    // 复用同一 <video> 切换到新视频 blob:video-b（URL 尚未变化，poster 仍为空）。
+    f.video.src = 'blob:https://x.com/video-b';
+    f.emitVideo('emptied');
+    f.emitVideo('loadstart');
+    f.emitVideo('loadedmetadata');
+    await settle();
+
+    // 延迟返回的视频 A 译文必须被丢弃；旧视频缓存和桥接回放的 701 sidecar 均不得显示在视频 B 上。
+    pendingTranslationA.resolve('Stale translation from video A');
+    await settle();
+    expect(f.displayed().source || '').toBe('');
+    expect(f.displayed().translated || '').toBe('');
+    expect(f.displayed().active).toBe(false);
+
+    f.document.removeEventListener(YOUTUBE_BRIDGE_REPLAY_EVENT, onReplay);
+    dispose();
+  });
 });

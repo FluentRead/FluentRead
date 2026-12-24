@@ -71,8 +71,11 @@ function createDecodeAudioContext(): AudioContext | null {
 
 export class XHlsAudioReader {
     private readonly manifests = new Map<string, string>();
+    private readonly manifestEpochs = new Map<string, number>();
     private readonly media = new Map<string, number>();
     private readonly tweetMedia = new Map<string, Set<string>>();
+    private readonly previousMediaIds = new Set<string>();
+    private mediaSwitchEpoch = 0;
 
     rememberMedia(url: string, bitrate?: unknown, tweetId?: unknown): void {
         if (!isXVideoMediaVariantUrl(url)) return;
@@ -90,14 +93,44 @@ export class XHlsAudioReader {
         }
     }
 
-    remember(url: string, text: string): void {
+    remember(url: string, text: string, epochOverride?: number): void {
         if (!isXMediaUrl(url) || !/\.m3u8(?:\?|$)/i.test(url)
             || text.length > 1_000_000 || !text.trim().startsWith('#EXTM3U')) return;
         this.manifests.set(url, text);
-        if (this.manifests.size > MAX_MANIFEST_CACHE) this.manifests.delete(this.manifests.keys().next().value!);
+        const epoch = epochOverride !== undefined ? epochOverride : this.mediaSwitchEpoch;
+        if (epochOverride === undefined || !this.manifestEpochs.has(url)) this.manifestEpochs.set(url, epoch);
+        if (this.manifests.size > MAX_MANIFEST_CACHE) {
+            const oldest = this.manifests.keys().next().value!;
+            this.manifests.delete(oldest);
+            this.manifestEpochs.delete(oldest);
+        }
     }
 
-    reset(): void { this.manifests.clear(); this.media.clear(); this.tweetMedia.clear(); }
+    /** 信息流切换视频后递增媒体代际并登记旧媒体 ID，防止新视频缺失身份时误用上一条视频的清单或性能资源。 */
+    noteMediaSwitch(previousIdentity?: VideoAiSubtitleCacheSource | null, previousSource = ''): void {
+        const identityKey = previousIdentity ? buildVideoAiSubtitleVideoKey(previousIdentity) : null;
+        const candidates = [
+            extractXMediaId(previousSource),
+            extractXMediaId(typeof previousIdentity?.poster === 'string' ? previousIdentity.poster : ''),
+            extractXMediaId(typeof previousIdentity?.directSource === 'string' ? previousIdentity.directSource : ''),
+            identityKey?.startsWith('media:') ? identityKey.slice('media:'.length) : undefined,
+        ];
+        for (const id of candidates) {
+            if (!id) continue;
+            this.previousMediaIds.add(id);
+            if (this.previousMediaIds.size > MAX_MEDIA_CACHE) this.previousMediaIds.delete(this.previousMediaIds.keys().next().value!);
+        }
+        this.mediaSwitchEpoch += 1;
+    }
+
+    reset(): void {
+        this.manifests.clear();
+        this.manifestEpochs.clear();
+        this.media.clear();
+        this.tweetMedia.clear();
+        this.previousMediaIds.clear();
+        this.mediaSwitchEpoch = 0;
+    }
 
     private async recoverManifest(urls: string[], signal: AbortSignal): Promise<void> {
         if (urls.every(url => this.manifests.has(url))) return;
@@ -141,16 +174,22 @@ export class XHlsAudioReader {
             || (identityKey?.startsWith('media:') ? identityKey.slice('media:'.length) : undefined)
             || resolveDomThumbnailMediaId(video)
             || tweetMediaId;
+        const isAllowedUnidentifiedManifest = (url: string): boolean => {
+            if (this.mediaSwitchEpoch === 0) return true;
+            if (this.manifestEpochs.get(url) !== this.mediaSwitchEpoch) return false;
+            const id = extractXMediaId(url);
+            return !id || !this.previousMediaIds.has(id);
+        };
         // 首页并行预加载多个视频，MSE 地址不能复制。页面桥只捕获 Fetch/XHR
         // 文本响应，浏览器直接加载或 arraybuffer 清单需要从资源时序补读。
-        // 有媒体 ID 时只读取这一组；没有 ID 时仍要求唯一候选，避免识别其他帖子。
+        // 有媒体 ID 时只读取这一组；没有 ID 且已切过视频时拒绝回退旧代际清单或历史资源，避免识别上一条视频。
         const urls = [...new Set([
-            ...this.manifests.keys(),
+            ...(sourceId ? this.manifests.keys() : [...this.manifests.keys()].filter(isAllowedUnidentifiedManifest)),
             // 被动时间线里只有一个视频也不能证明属于当前播放器；公开元数据
             // 仅在已有稳定 media ID 时参加选择，缺失身份仍沿用已加载单组规则。
             ...(sourceId ? this.media.keys() : []),
             video.currentSrc || video.src,
-            ...performance.getEntriesByType('resource').map(entry => entry.name),
+            ...(!sourceId && this.mediaSwitchEpoch > 0 ? [] : performance.getEntriesByType('resource').map(entry => entry.name)),
         ])].filter(url => isXMediaUrl(url) && /\.(?:m3u8|mp4)(?:\?|$)/i.test(url)
             && (!sourceId || extractXMediaId(url) === sourceId));
         const groups = new Set(urls.map(url => extractXMediaId(url) || new URL(url).pathname.split('/').slice(0, -1).join('/')));
@@ -159,7 +198,8 @@ export class XHlsAudioReader {
         // MSE 只暴露 blob 地址；在唯一媒体组明确时使用已捕获清单，拒绝猜测多个推荐视频。
         const priority = (text: string) => /#EXT-X-MEDIA:.*TYPE=AUDIO/.test(text) ? 0 : /#EXT-X-STREAM-INF:/.test(text) ? 1 : 2;
         const hlsCandidates: [string, string | null][] = [...this.manifests].reverse()
-            .filter(([url]) => !sourceId || extractXMediaId(url) === sourceId).sort((a, b) => priority(a[1]!) - priority(b[1]!));
+            .filter(([url]) => sourceId ? extractXMediaId(url) === sourceId : isAllowedUnidentifiedManifest(url))
+            .sort((a, b) => priority(a[1]!) - priority(b[1]!));
         const mp4Candidates: [string, string | null][] = urls.filter(url => /\.mp4(?:\?|$)/i.test(url))
             .sort((a, b) => (this.media.get(a) ?? Infinity) - (this.media.get(b) ?? Infinity))
             .slice(0, 3).map(url => [url, null]);

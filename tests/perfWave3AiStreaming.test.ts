@@ -14,8 +14,9 @@ import {
 } from '@/src/platform/storage/configStorage';
 import {createBrowserPublicConfigProjectionPort} from '@/src/platform/storage/configStorageRuntime';
 import {createConfigAuthority} from '@/src/services/config/authority';
-import {buildPublicConfigProjection} from '@/src/services/config/authorityState';
+import {buildPublicConfigProjectionFromPublic} from '@/src/services/config/authorityState';
 import {normalizeConfig} from '@/src/core/config/model';
+import {toPublicConfig} from '@/src/services/config/history';
 import {extractConfigCredentials, sanitizeConfigCredentials} from '@/src/core/config/credentials';
 import {
     COMPACT_BATCH_STREAM_PROMPT,
@@ -76,7 +77,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
     });
 
     it('1b. public config projection strips all credentials, skips count++ writes, and serves remote reads/watch with 0 SW wakeups', async () => {
-        // 1. buildPublicConfigProjection strictly strips all credential & sensitive fields
+        // 1. buildPublicConfigProjectionFromPublic + toPublicConfig strictly strips all credential & sensitive fields
         const sensitiveConfig = normalizeConfig({
             service: 'openai',
             to: 'zh-Hans',
@@ -87,7 +88,8 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
             apiKeys: {openai: ['sk-1', 'sk-2']},
             count: 5,
         });
-        const projection = buildPublicConfigProjection(sensitiveConfig, 7);
+        const publicSnapshot = toPublicConfig(sensitiveConfig) as unknown as Record<string, unknown>;
+        const projection = buildPublicConfigProjectionFromPublic(publicSnapshot, 7);
         const serialized = JSON.stringify(projection);
         expect(serialized).not.toContain('sk-super-secret-key');
         expect(serialized).not.toContain('tencent-secret');
@@ -99,8 +101,8 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         expect(projection.apiKeys).toBeUndefined();
         expect(projection.to).toBe('zh-Hans');
         expect(projection.__fluentConfigRevision).toBe(7);
-        // revision === 0 omits __fluentConfigRevision (covers authorityState.ts:183 false branch)
-        expect(buildPublicConfigProjection(sensitiveConfig, 0).__fluentConfigRevision).toBeUndefined();
+        // revision === 0 omits __fluentConfigRevision (covers authorityState.ts false branch)
+        expect(buildPublicConfigProjectionFromPublic(publicSnapshot, 0).__fluentConfigRevision).toBeUndefined();
 
         // 2. createBrowserPublicConfigProjectionPort wraps browser.storage.local + onChanged cleanly
         const localStore = new Map<string, unknown>();

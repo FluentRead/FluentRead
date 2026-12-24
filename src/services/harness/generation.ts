@@ -15,15 +15,8 @@ import type {ModelUsageEvent} from '@/src/core/stats/modelUsageTypes';
 import {createChatGPTPlanHarnessModel, type ChatGPTPlanPromptMessage, type ChatGPTPlanPromptPart, type ChatGPTPlanUsage} from './chatgptPlanModel';
 import {createHarnessStreamExecutor, type HarnessStreamOptions} from './modelGateway';
 import {createHarnessUsageEvent, type HarnessUsage} from './usage';
-import {isReadContextInput, READ_CONTEXT_INPUT_SCHEMA} from './readContext';
+import {READ_CONTEXT_INPUT_SCHEMA} from './readContext';
 export {normalizeHarnessModelError} from './modelGateway';
-
-export const readContextInputSchema = {
-    jsonSchema: {...READ_CONTEXT_INPUT_SCHEMA, $schema: 'http://json-schema.org/draft-07/schema#'},
-    safeParse(value: unknown): {success: true; data: {reason?: string}} | {success: false} {
-        return isReadContextInput(value) ? {success: true, data: value as {reason?: string}} : {success: false};
-    },
-} as const;
 
 type UsageSink = (event: ModelUsageEvent) => void;
 

@@ -53,7 +53,6 @@ export {
 } from '@/src/services/translation/capabilities';
 
 export {
-    analyzePdfScanProfile,
     buildPdfExportExtraOptions,
     classifyPdfImportError,
     deriveDownloadSplitMenuState,
@@ -62,10 +61,8 @@ export {
     PDF_EXPORT_PRESETS,
     resolveDocumentReaderDescriptor,
     resolvePdfTranslationScope,
-    type DownloadSplitMenuState,
     type PdfExportQualityPreset,
     type PdfTranslationScopeMode,
-    type TranslateSplitMenuState,
 } from '@/src/features/document-translation/ui/pdfWorkspaceModel';
 export {getPdfWorkspaceMessage, type PdfWorkspaceMessageKey} from '@/src/core/i18n/messages/pdfWorkspace';
 export {default as ElSelect} from '@/src/ui/components/UiSelect.vue';
@@ -76,7 +73,4 @@ export {
     BILINGUAL_ARCHIVE_MANIFEST_MIME,
     exportDocumentBilingualArchive,
     restoreDocumentFromBilingualArchive,
-    type ArchiveViewMode,
-    type BuildBilingualArchiveResult,
-    type RestoredBilingualArchiveDocument,
 } from '@/src/features/bilingual-archive/public';

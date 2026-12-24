@@ -28,8 +28,6 @@ import {
     type MangaSurface,
 } from './mangaReaderDiscovery';
 
-export type {MangaSurface} from './mangaReaderDiscovery';
-
 /** 精确站点与通用阅读器都需要 DOM 候选检查；网站目录不等同于逐站实测通过。 */
 export function mangaReaderSelector(href: string, rules: MangaSiteRule[] = []): string | null {
     return resolveMangaSite(href, rules)?.selector ?? null;

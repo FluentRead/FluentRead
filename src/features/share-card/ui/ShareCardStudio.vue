@@ -440,9 +440,6 @@ input[type=checkbox]::before { content: ''; position: absolute; top: 2px; left: 
 input[type=checkbox]:checked { background: var(--fr-sc-brand); }
 input[type=checkbox]:checked::before { transform: translateX(13px); }
 .fr-card-source { margin-bottom: 4px; }
-.fr-card-edit:not([open]) summary span { display: none; }
-.fr-card-edit p { color: var(--fr-sc-muted); font-size: 11px; margin: 4px 0; }
-.fr-card-edit label { margin-top: 6px; }
 textarea { resize: vertical; min-height: 48px; line-height: 1.5; }
 .fr-card-footer { display: flex; align-items: center; justify-content: flex-end; gap: 7px 8px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid var(--fr-sc-line); background: var(--fr-sc-soft); flex-shrink: 0; }
 .fr-card-status-slot { width: 100%; display: grid; align-items: center; }

@@ -89,14 +89,6 @@
   flex-shrink: 0;
 }
 
-.rule-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--fr-space-4, 16px);
-  padding: var(--fr-space-3, 12px) 0;
-}
-
 .rule-workspace h3 {
   margin: 0;
   font-size: var(--fr-text-lg, 15px);
@@ -109,13 +101,6 @@
   font-size: var(--fr-text-base, 13px);
   font-weight: 600;
   color: var(--ink);
-}
-
-.rule-heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.55;
 }
 
 .rule-badge {
@@ -445,10 +430,6 @@
   }
   .rule-section-heading {
     padding-block: 12px;
-  }
-  .rule-heading {
-    flex-wrap: wrap;
-    gap: 10px;
   }
   .rule-columns {
     grid-template-columns: minmax(0, 1fr);

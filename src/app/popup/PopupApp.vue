@@ -1205,7 +1205,7 @@ const thunderbirdAutoTranslateButton = computed(() => {
 });
 const drawerContext = useSettingsActionContext(() => popupContext.active.value && drawerVisible.value,
   () => [config.value, activeDrawer.value, config.value.on, config.value.hotkey, config.value.customHotkey,
-    config.value.selectionTranslatorMode, config.value.selectionTranslatorPresentation, config.value.selectionAreaEnabled,
+    config.value.selectionTranslatorMode, config.value.selectionAreaEnabled,
     config.value.disableImageTranslator, config.value.display, config.value.service, config.value.enableAIContext,
     browserCapabilities.areaTranslation, browserCapabilities.imageTranslation]);
 const pageFontState = reactive<PopupPageFontState>({busy: false, error: ''});

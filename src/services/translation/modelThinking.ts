@@ -49,8 +49,6 @@ export interface ApplyModelThinkingInput {
     service: string;
     model: string;
     preference?: ModelThinkingPreference;
-    /** 兼容旧调用方的布尔开关；同时提供 preference 时以 preference 为准。 */
-    enabled?: boolean;
 }
 
 type CustomConnection = Pick<TranslationProviderConfigSnapshot, 'proxy' | 'customOpenAIProviders' | 'custom' | 'customBody'>;
@@ -888,7 +886,7 @@ export function applyModelThinkingPreference(
     payload: Record<string, unknown>,
     input: ApplyModelThinkingInput,
 ): ModelThinkingApplication {
-    const preference: ModelThinkingPreference = input.preference ?? input.enabled ?? false;
+    const preference: ModelThinkingPreference = input.preference ?? false;
     if (input.protocol === 'deepseek-chat') {
         if (preference === 'auto') return {effect: 'auto', payload};
         const enabled = isModelThinkingPreferenceEnabled(preference);

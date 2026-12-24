@@ -3,7 +3,6 @@ import {describe, expect, it} from 'vitest';
 import {
     CONFIG_AUTO_BACKUP_LIMIT,
     appendConfigAutoBackup,
-    cloneConfigAutoBackups,
     createBaselineConfigAutoBackups,
     findConfigAutoBackup,
     parseConfigAutoBackups,
@@ -41,13 +40,9 @@ describe('自动配置备份纯状态机', () => {
         expect(baseline.entries[0]?.config.videoService).toBe('deeplx');
         expect(baseline.entries[0]?.config.deeplApiPlan).toBe('pro');
 
-        const cloned = cloneConfigAutoBackups(baseline);
-        expect(cloned).not.toBe(baseline);
-        expect(cloned.entries[0]).not.toBe(baseline.entries[0]);
-        expect(cloned.entries[0]?.config.videoService).toBe('deeplx');
-        expect(parseConfigAutoBackups(JSON.parse(serializeConfigAutoBackups(cloned)))?.entries[0]?.config.deeplApiPlan)
+        expect(parseConfigAutoBackups(JSON.parse(serializeConfigAutoBackups(baseline)))?.entries[0]?.config.deeplApiPlan)
             .toBe('pro');
-        expect(serializeConfigAutoBackups(cloned)).toBe(JSON.stringify(cloned));
+        expect(serializeConfigAutoBackups(baseline)).toBe(JSON.stringify(baseline));
     });
 
     it('每次周期都追加检查点，即使配置未变化，并限制最近十份', () => {

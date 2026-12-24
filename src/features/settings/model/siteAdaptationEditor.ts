@@ -40,12 +40,6 @@ export function parseSiteAdaptationDraft(text: string, document: Document): Site
     return issues.length ? {ok: false, issues} : result;
 }
 
-export function searchSiteRules(rules: readonly SiteRule[], query: string): SiteRule[] {
-    const term = query.trim().toLocaleLowerCase();
-    return rules.filter((rule) => [rule.id, rule.name, ...rule.match.hosts]
-        .some((value) => value.toLocaleLowerCase().includes(term)));
-}
-
 export interface SiteRuleCatalogItem {
     rule: SiteRule;
     pack: SiteRulePack;

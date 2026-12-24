@@ -504,41 +504,6 @@ function mergeSplicedChunks(spliced: {chunks: Uint8Array[]; length: number}): Ui
     return output;
 }
 
-function spliceArchiveChunks(
-    source: Uint8Array,
-    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
-    options: SpliceDocumentArchiveOptions,
-    controls: DocumentArchiveControls,
-): {chunks: Uint8Array[]; length: number} | null {
-    const plan = prepareSplicePlan(source, replacements, options, controls);
-    if (!plan) return null;
-    const level = options.compressionLevel ?? 3;
-    const prepared: PreparedEntryData[] = [];
-    for (const name of plan.orderedNames) {
-        const replacement = replacements.get(name);
-        const existing = plan.existingByName.get(name);
-        if (replacement) {
-            const rawBytes = typeof replacement.data === 'string' ? UTF8_ENCODER.encode(replacement.data) : replacement.data;
-            const compressed = replacement.compression === 'STORE' ? rawBytes : deflateRaw(rawBytes, {level});
-            prepared.push(buildEntryMeta(name, replacement, existing, rawBytes, compressed));
-        } else {
-            prepared.push(buildEntryFromExisting(source, existing!));
-        }
-    }
-    return finalizeSplicedChunks(prepared, controls);
-}
-
-/** 原始 ZIP 中央目录零拷贝透传拼接：仅重压缩被修改的条目，未修改条目（含 DEFLATE/STORE 媒体）直接按字节切片透传。 */
-export function spliceDocumentArchive(
-    source: Uint8Array,
-    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
-    options: SpliceDocumentArchiveOptions = {},
-    controls: DocumentArchiveControls = {},
-): Uint8Array | null {
-    const spliced = spliceArchiveChunks(source, replacements, options, controls);
-    return spliced ? mergeSplicedChunks(spliced) : null;
-}
-
 /** 异步原生 CompressionStream('deflate-raw') 拼接（无原生流时自动回退 pako），避免阻塞主线程且显著加速大 XML 导出。 */
 export async function spliceDocumentArchiveAsync(
     source: Uint8Array,
@@ -561,18 +526,6 @@ export async function spliceDocumentArchiveAsync(
         return buildEntryMeta(name, replacement, existing, rawBytes, compressed);
     }));
     return mergeSplicedChunks(finalizeSplicedChunks(prepared, controls));
-}
-
-/** 原始 ZIP 中央目录透传直接封装为 Blob，避免大文件打包结束时的连续内存合并。 */
-export function spliceDocumentArchiveBlob(
-    source: Uint8Array,
-    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
-    options: SpliceDocumentArchiveOptions = {},
-    controls: DocumentArchiveControls = {},
-): Blob | null {
-    const spliced = spliceArchiveChunks(source, replacements, options, controls);
-    if (!spliced) return null;
-    return new Blob(spliced.chunks as BlobPart[], {type: options.mimeType || 'application/zip'});
 }
 
 function collectArchiveChunks(

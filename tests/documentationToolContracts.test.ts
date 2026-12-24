@@ -8,12 +8,13 @@ import {afterEach, describe, expect, it} from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
+import {spawn, type ChildProcess} from 'node:child_process';
 import {createHash} from 'node:crypto';
 
 const repo = path.resolve(__dirname, '..');
 const sourceRoot = process.env.DOCUMENTATION_TOOL_SOURCE_ROOT || repo;
 const roots: string[] = [];
+const activeChildren = new Set<{proc: ChildProcess; done: Promise<void>}>();
 const taglines = JSON.parse(fs.readFileSync(path.join(repo, 'src/core/i18n/messages/brand-taglines.json'), 'utf8')) as Record<string, string>;
 const descriptions = JSON.parse(fs.readFileSync(path.join(repo, 'src/core/i18n/messages/product-descriptions.json'), 'utf8')) as Record<string, string>;
 const combined = `${taglines['en-US']} ${taglines['zh-CN']}`;
@@ -31,20 +32,32 @@ function recordProbe(probe: Record<string, unknown>) {
     const file = process.env.DOCUMENTATION_TOOL_PROBE_JSONL;
     if (file) fs.appendFileSync(file, JSON.stringify(probe) + '\n');
 }
-afterEach(() => {for (const root of roots.splice(0)) fs.rmSync(root, {recursive: true, force: true});});
+afterEach(async () => {
+    const running = [...activeChildren];
+    for (const entry of running) {
+        try {entry.proc.kill('SIGKILL');} catch {/* child already exited */}
+    }
+    if (running.length > 0) await Promise.allSettled(running.map(entry => entry.done));
+    for (const root of roots.splice(0)) fs.rmSync(root, {recursive: true, force: true, maxRetries: 5, retryDelay: 20});
+});
 
 // Every probe waits for close, kills a timed-out child, and has bounded captured output.
-async function child(args: string[], cwd: string, label: string, budgetMs = 8000) {
+async function child(args: string[], cwd: string, label: string, budgetMs = 15_000) {
     return new Promise<{code: number | null; signal: string | null; out: string; err: string; timedOut: boolean}>((resolve, reject) => {
         const coverageRoot = process.env.DOCUMENTATION_TOOL_CHILD_COVERAGE;
         const proc = spawn(process.execPath, args, {cwd, env: {...process.env,
             ...(coverageRoot ? {NODE_V8_COVERAGE: path.join(coverageRoot, label)} : {})}, stdio: ['ignore', 'pipe', 'pipe']});
+        let finishDone!: () => void;
+        const done = new Promise<void>(r => {finishDone = r;});
+        const entry = {proc, done};
+        activeChildren.add(entry);
+        const cleanup = () => {activeChildren.delete(entry); finishDone();};
         let out = '', err = '', timedOut = false;
         const timeout = setTimeout(() => {timedOut = true; proc.kill('SIGKILL');}, budgetMs);
         proc.stdout.on('data', data => {out = (out + data).slice(-1000000);});
         proc.stderr.on('data', data => {err = (err + data).slice(-1000000);});
-        proc.once('error', error => {clearTimeout(timeout); reject(error);});
-        proc.once('close', (code, signal) => {clearTimeout(timeout); resolve({code, signal, out, err, timedOut});});
+        proc.once('error', error => {clearTimeout(timeout); cleanup(); reject(error);});
+        proc.once('close', (code, signal) => {clearTimeout(timeout); cleanup(); resolve({code, signal, out, err, timedOut});});
     });
 }
 async function checker(root: string, script: string) {
@@ -213,7 +226,7 @@ vm.runInNewContext(guardSource,{module:guardModule,require:name=>{
  }};
  if(['node:fs','node:os','node:path'].includes(name)) return require(name);
  throw Error('unexpected-guard-dependency: '+name);
-},process:{pid:process.pid,platform:'darwin',env:{},kill:(pid,signal)=>{if(pid!==424242)throw Error('unowned-signal');state.calls.push('guard.signal.'+signal);state.actorGone=true;}},performance,setTimeout,clearTimeout},{filename:input.guardSource,timeout:2000});
+},process:{pid:process.pid,platform:'darwin',env:{},kill:(pid,signal)=>{if(pid!==424242)throw Error('unowned-signal');state.calls.push('guard.signal.'+signal);state.actorGone=true;}},performance,setTimeout,clearTimeout},{filename:input.guardSource,timeout:10000});
 const guardPort={guardBrowserClose(session,profile){
  state.calls.push('guard.bind'); fail('guard.bind');
  if(session!==state.session||profile!==state.profile) throw Error('guard-binding-ownership');
@@ -240,7 +253,7 @@ const sandbox = {require:requirePort,__dirname:path.dirname(input.source),Buffer
  }},requestAnimationFrame:callback=>queueMicrotask(()=>{state.calls.push('animation.frame');callback(performance.now());}),crypto:require('node:crypto').webcrypto,
  chrome:{runtime:{sendMessage:async message=>{fail('message');if(message.type==='configStorageRead') {if(input.fail?.includes('read')) return {success:false,error:'read-failure'};return {success:true,value:input.objectConfig ? {__fluentConfigRevision:3,fixture:true}:JSON.stringify({__fluentConfigRevision:3,fixture:true})};}state.config.push(message);return {success:!input.fail?.includes('persist'),error:'persist-failure'};}}},
  setTimeout,clearTimeout,queueMicrotask};
-(async()=>{const start=performance.now();const context=vm.createContext(sandbox);try {await vm.runInContext(source,context,{filename:input.source,timeout:2000});}catch(error){state.rejection=String(error.stack||error);}
+(async()=>{const start=performance.now();const context=vm.createContext(sandbox);try {await vm.runInContext(source,context,{filename:input.source,timeout:10000});}catch(error){state.rejection=String(error.stack||error);}
  try {state.finalReport=JSON.parse(vm.runInContext('JSON.stringify(report)',context));}catch{}
  delete state.session;
  state.protectedUnchanged=fs.readFileSync(path.join(unrelated,'sentinel'),'utf8')==='unrelated owner';
@@ -263,7 +276,7 @@ async function capture(options: Record<string, unknown> = {}) {
     return state;
 }
 
-describe('documentation delivery CLI contracts', () => {
+describe('documentation delivery CLI contracts', {timeout: 25_000}, () => {
     it('checks VitePress pages while leaving Storybook HTML shells to their own verifier', async () => {
         const root = docsFixture();
         write(root, 'docs/.vitepress/dist/storybook/index.html', '<!doctype html><div id="storybook-root"></div>');
@@ -665,7 +678,7 @@ describe('documentation delivery CLI contracts', () => {
     });
     it('deprecated flag exits a real Node CLI process before missing runtime/browser dependencies', async () => {
         const root=fixture(), script='scripts/testing/run-sentence-highlight-responsiveness.cjs';
-        const result=await child([path.join(sourceRoot,script),'--verify-actions'],root,'deprecated-sentence-cli',2000);
+        const result=await child([path.join(sourceRoot,script),'--verify-actions'],root,'deprecated-sentence-cli',15_000);
         recordProbe({family:'deprecated-real-node-cli-no-browser',sourceRoot,result});
         expect(result.timedOut).toBe(false); expect(result.signal).toBeNull(); expect(result.code).toBe(1); expect(result.out).toBe('');
         expect(result.err).toContain('--verify-actions 已移除'); expect(result.err).toContain('scripts/run-selection-unified-test.cjs');

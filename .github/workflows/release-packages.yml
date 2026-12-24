@@ -52,7 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -130,7 +130,7 @@ jobs:
           node --test tests/ciTypeBudget.test.mjs
           node scripts/testing/run-ci-typecheck.mjs
       - name: Test release packaging and publication contracts
-        run: node --test --test-concurrency=1 tests/release*.test.mjs
+        run: node --test --test-concurrency=2 tests/release*.test.mjs
 
   quality-coverage:
     if: github.event_name != 'pull_request' && needs.plan.outputs.skip_scheduled != 'true'
@@ -230,9 +230,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare locked build tools
+        env:
+          RELEASE_GROUP: ${{ matrix.group }}
         run: |
           pnpm rebuild esbuild
-          pnpm exec wxt prepare
+          if [[ "$RELEASE_GROUP" != "userscripts" ]]; then
+            pnpm exec wxt prepare
+          fi
       - name: Restore verified ZIP Zopfli cache
         if: matrix.group == 'browsers' || matrix.group == 'edge'
         uses: actions/cache/restore@v4
@@ -290,10 +294,14 @@ jobs:
               node scripts/release/bundle.mjs --target edge
               ;;
             integrations)
-              pnpm test:zotero
-              pnpm build:zotero
-              pnpm verify:zotero
-              pnpm build:obsidian
+              (pnpm test:zotero && pnpm build:zotero && pnpm verify:zotero) & pid_zotero=$!
+              pnpm build:obsidian & pid_obsidian=$!
+              status=0
+              wait "$pid_zotero" || status=1
+              wait "$pid_obsidian" || status=1
+              if [ "$status" -ne 0 ]; then
+                exit "$status"
+              fi
               node scripts/release/bundle.mjs --target zotero
               node scripts/release/bundle.mjs --target obsidian
               ;;

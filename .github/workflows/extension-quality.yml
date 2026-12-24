@@ -88,8 +88,8 @@ jobs:
     outputs:
       extension_changed: ${{ steps.plan.outputs.extension_changed }}
       build_changed: ${{ steps.plan.outputs.build_changed }}
-      zotero_changed: ${{ steps.zotero_scope.outputs.zotero_changed }}
-      obsidian_changed: ${{ steps.obsidian_scope.outputs.obsidian_changed }}
+      zotero_changed: ${{ steps.integration_scope.outputs.zotero_changed }}
+      obsidian_changed: ${{ steps.integration_scope.outputs.obsidian_changed }}
       affected_shards: ${{ steps.shard_plan.outputs.shards }}
       affected_shard_count: ${{ steps.shard_plan.outputs.count }}
       affected_has_coverage: ${{ steps.shard_plan.outputs.has_coverage }}
@@ -108,10 +108,6 @@ jobs:
           cache: pnpm
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Prepare build tools and WXT types
-        run: |
-          pnpm rebuild esbuild
-          pnpm exec wxt prepare
       - name: Restore dependency graph cache
         id: dep-graph-cache
         uses: actions/cache/restore@v4
@@ -122,24 +118,32 @@ jobs:
             fluentread-dep-graph-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/testing/dependency-graph.mjs') }}-
       - name: Audit test registration, declarations, brand copy and ecosystem compatibility matrix
         run: |
-          pnpm test:audit
-          pnpm sync:registries -- --check
-          pnpm verify:declarations
-          pnpm verify:brand
-          pnpm verify:ecosystem-matrix
+          set -euo pipefail
+          pids=()
+          pnpm test:audit & pids+=($!)
+          pnpm sync:registries -- --check & pids+=($!)
+          pnpm verify:declarations & pids+=($!)
+          pnpm verify:brand & pids+=($!)
+          pnpm verify:ecosystem-matrix & pids+=($!)
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
       - name: Check native bridge and verification fixture contracts
-        run: node scripts/testing/run-resource-safe.mjs -- node --test --test-concurrency=1 tests/*.test.mjs
+        run: node scripts/testing/run-resource-safe.mjs -- node --test --test-concurrency=2 tests/*.test.mjs
       - name: Plan affected test and build scope
         id: plan
         run: node scripts/testing/run-affected-tests.mjs --plan-only --report coverage/affected-plan/plan.json --summary
-      - name: Decide whether to shard full-suite affected test runs
+      - name: Decide affected test shard count
         id: shard_plan
         run: |
           node -e '
             const fs = require("node:fs");
             const plan = JSON.parse(fs.readFileSync("coverage/affected-plan/plan.json", "utf8"));
-            const sharded = Array.isArray(plan.globalInputs) && plan.globalInputs.length > 0 && plan.testFiles.length >= 400;
-            const shards = sharded ? [1, 2, 3, 4, 5, 6] : [1];
+            const totalTests = Array.isArray(plan.testFiles) ? plan.testFiles.length : 0;
+            const shardCount = totalTests >= 700 ? 6 : totalTests >= 400 ? 4 : totalTests >= 200 ? 2 : 1;
+            const shards = Array.from({length: shardCount}, (_, idx) => idx + 1);
             const hasCoverage = Array.isArray(plan.coverageFiles) && plan.coverageFiles.length > 0;
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `shards=${JSON.stringify(shards)}\ncount=${shards.length}\nhas_coverage=${hasCoverage}\n`);
           '
@@ -156,8 +160,8 @@ jobs:
         with:
           path: .wxt/cache/dep-graph-v1.json
           key: ${{ steps.dep-graph-cache.outputs.cache-primary-key }}
-      - name: Detect Zotero integration scope
-        id: zotero_scope
+      - name: Detect Zotero and Obsidian integration scopes
+        id: integration_scope
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |
@@ -167,6 +171,7 @@ jobs:
             base="${FLUENTREAD_CI_BASE:-HEAD^}"
             if [[ "$base" == -* ]]; then
               echo "zotero_changed=true" >> "$GITHUB_OUTPUT"
+              echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             if [[ "$base" =~ ^0+$ ]]; then
@@ -174,6 +179,7 @@ jobs:
             fi
             if ! resolved="$(git rev-parse --verify "${base}^{commit}" 2>/dev/null)"; then
               echo "zotero_changed=true" >> "$GITHUB_OUTPUT"
+              echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             merge_base="$(git merge-base "$resolved" HEAD 2>/dev/null || echo "$resolved")"
@@ -183,29 +189,6 @@ jobs:
             echo "zotero_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "zotero_changed=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Detect Obsidian integration scope
-        id: obsidian_scope
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [[ "$EVENT_NAME" == "pull_request" ]] && git rev-parse --verify "HEAD^2^{commit}" >/dev/null 2>&1; then
-            diff_files="$(git diff --name-only --no-renames HEAD^1 HEAD --)"
-          else
-            base="${FLUENTREAD_CI_BASE:-HEAD^}"
-            if [[ "$base" == -* ]]; then
-              echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            if [[ "$base" =~ ^0+$ ]]; then
-              base="HEAD^"
-            fi
-            if ! resolved="$(git rev-parse --verify "${base}^{commit}" 2>/dev/null)"; then
-              echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            merge_base="$(git merge-base "$resolved" HEAD 2>/dev/null || echo "$resolved")"
-            diff_files="$(git diff --name-only --no-renames "$merge_base" HEAD --)"
           fi
           if grep -Eq '^(integrations/obsidian/|src/features/document-translation/|src/providers/translation/microsoftTransport\.ts$|src/core/language/catalog\.ts$|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$|tsconfig\.json$|\.github/workflows/extension-quality\.yml$)' <<< "$diff_files"; then
             echo "obsidian_changed=true" >> "$GITHUB_OUTPUT"
@@ -254,7 +237,7 @@ jobs:
       - name: Run architecture gates, affected behavior and changed strict coverage once
         if: needs.plan-and-audit.outputs.affected_shard_count == '1'
         run: node scripts/testing/run-resource-safe.mjs -- node scripts/testing/run-affected-tests.mjs --use-plan coverage/affected-plan/plan.json --summary
-      - name: Run sharded full-suite tests for global-input change
+      - name: Run sharded affected test suite
         if: needs.plan-and-audit.outputs.affected_shard_count != '1'
         env:
           SHARD_INDEX: ${{ matrix.shard }}
@@ -386,7 +369,11 @@ jobs:
     needs: plan-and-audit
     if: needs.plan-and-audit.outputs.build_changed == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [browsers, edge, userscript]
     steps:
       - name: Checkout tested commit
         uses: actions/checkout@v6
@@ -402,10 +389,15 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare build tools and WXT types
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
         run: |
           pnpm rebuild esbuild
-          pnpm exec wxt prepare
+          if [[ "$BUILD_TARGET" != "userscript" ]]; then
+            pnpm exec wxt prepare
+          fi
       - name: Restore verified ZIP Zopfli cache
+        if: matrix.target == 'browsers' || matrix.target == 'edge'
         id: zip-wasm-cache
         uses: actions/cache/restore@v4
         with:
@@ -415,6 +407,7 @@ jobs:
             fluentread-zip-wasm-deflate-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/wasm/compact-extension-zip.ts', 'scripts/wasm/zip-deflate-worker.cjs') }}-
             fluentread-zip-wasm-deflate-${{ runner.os }}-
       - name: Restore verified userscript gzip cache
+        if: matrix.target == 'userscript'
         id: userscript-cache
         uses: actions/cache/restore@v4
         with:
@@ -423,36 +416,42 @@ jobs:
           restore-keys: |
             fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'userscript/zopfliBuildWorker.cjs', 'userscript/buildGzip.ts', 'userscript/buildCompressionCache.ts') }}-
             fluentread-userscript-${{ runner.os }}-
-      - name: Build Chrome, Edge, Firefox and Thunderbird archives and verify generated manifests
+      - name: Build Chrome, Firefox and Thunderbird archives and verify generated manifests
+        if: matrix.target == 'browsers'
         run: |
           pnpm zip
-          pnpm zip:edge
           pnpm zip:firefox
           pnpm verify:extension-manifests --require-chrome-archive --require-firefox-archives
-          pnpm verify:store-preflight -- --target chrome --target edge --target firefox-amo --out-dir reports/release/preflight
+          pnpm verify:store-preflight -- --target chrome --target firefox-amo --out-dir reports/release/preflight
           node scripts/thunderbird/package.mjs
           pnpm verify:thunderbird
+      - name: Build and verify Edge archive
+        if: matrix.target == 'edge'
+        run: |
+          pnpm zip:edge
+          pnpm verify:store-preflight -- --target edge --out-dir reports/release/preflight
       - name: Build and verify the userscript
+        if: matrix.target == 'userscript'
         run: |
           pnpm build:userscript
           node scripts/verify-userscript-build.mjs
       - name: Save verified ZIP Zopfli cache on mainline
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.zip-wasm-cache.outputs.cache-hit != 'true'
+        if: matrix.target == 'browsers' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.zip-wasm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .wxt/zip-wasm-deflate
           key: ${{ steps.zip-wasm-cache.outputs.cache-primary-key }}
       - name: Save verified userscript gzip cache on mainline
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.userscript-cache.outputs.cache-hit != 'true'
+        if: matrix.target == 'userscript' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.userscript-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .wxt/cache/userscript-gzip
           key: ${{ steps.userscript-cache.outputs.cache-primary-key }}
       - name: Preserve store preflight diagnostics on failure
-        if: failure()
+        if: failure() && matrix.target != 'userscript'
         uses: actions/upload-artifact@v4
         with:
-          name: store-preflight-diagnostics
+          name: store-preflight-diagnostics-${{ matrix.target }}
           path: reports/release/preflight
           if-no-files-found: ignore
           retention-days: 3

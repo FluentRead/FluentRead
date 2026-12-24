@@ -315,13 +315,9 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
 
     function wakeAvailabilityWaiter(identity: string): void {
         const state = health.get(identity);
-        const now = Date.now();
-        if (!state || state.retryAt > now || state.nextAttemptAt > now) return;
-        for (const [wake, identities] of availabilityWaiters) {
-            if (identities.has(identity)) {
-                wake();
-                break;
-            }
+        if (!state || state.retryAt > Date.now()) return;
+        for (const [wake, identities] of [...availabilityWaiters]) {
+            if (identities.has(identity)) wake();
         }
     }
 

@@ -13,9 +13,8 @@ import {decodeMdictKeyInfo} from './mdictKeys';
 export const DICTIONARY_IMPORT_BYTES = 128 * 1024 * 1024;
 const DICTIONARY_EXPANDED_BYTES = 256 * 1024 * 1024;
 const DICTIONARY_ENTRY_LIMIT = 500_000;
-export interface ImportedDictionaryEntry {key: string; word: string; html: string; definition: string; phonetic: string}
-export interface ImportedDictionaryResource {path: string; bytes: Uint8Array}
-export interface ImportedDictionary {name: string; format: string; entries: ImportedDictionaryEntry[]; resources: ImportedDictionaryResource[]; css: string}
+import type {ImportedDictionary, ImportedDictionaryEntry, ImportedDictionaryResource} from '@/src/core/dictionary/types';
+export type {ImportedDictionary, ImportedDictionaryEntry, ImportedDictionaryResource};
 export interface DictionaryFile {name: string; bytes: Uint8Array}
 const utf8 = new TextDecoder('utf-8', {fatal: true});
 const decoder = (bytes: Uint8Array) => new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8', {fatal: true}).decode(bytes).replace(/^\uFEFF/, '');

@@ -1574,6 +1574,7 @@ export default defineConfig({
                 'src/providers/translation/aiSse.ts',
                 'src/shared/dom/pointerTracker.ts',
                 'src/ui/components/UiSelectLite.vue',
+                'src/shared/dom/emailComposeBoundary.ts',
                 'src/core/config/colorUtils.ts',
                 'src/platform/browser/nativeBrowser.ts',
             ],

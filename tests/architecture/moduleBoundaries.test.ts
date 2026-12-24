@@ -131,11 +131,12 @@ function fileStaticRuntimeImports(file: string): string[] {
 function resolveProjectImport(fromFile: string, specifier: string): string | null {
     const key = `${fromFile}\0${specifier}`;
     if (resolvedImportCache.has(key)) return resolvedImportCache.get(key)!;
+    const cleanSpecifier = specifier.split('?', 1)[0] ?? specifier;
     let unresolved: string;
-    if (specifier.startsWith('@/')) {
-        unresolved = projectPath(specifier.slice(2));
-    } else if (specifier.startsWith('.')) {
-        unresolved = resolve(dirname(fromFile), specifier);
+    if (cleanSpecifier.startsWith('@/')) {
+        unresolved = projectPath(cleanSpecifier.slice(2));
+    } else if (cleanSpecifier.startsWith('.')) {
+        unresolved = resolve(dirname(fromFile), cleanSpecifier);
     } else {
         resolvedImportCache.set(key, null);
         return null;
@@ -193,10 +194,56 @@ const COMPLEXITY_DEBT_CEILINGS: Record<string, number> = {
     'src/app/content/hotkeyRuntime.ts': 208,
     'src/app/content/messageRuntime.ts': 169,
     'src/app/content/runtime.ts': 277,
-    'src/features/settings/ui/SettingsSections.vue': 1280,
+    'src/app/document-translation/DocumentApp.vue': 5458,
+    'src/features/document-translation/ui/PdfReader.vue': 2364,
     'src/features/full-page-translation/content/runtime.ts': 1900,
+    'src/features/full-page-translation/content/state.ts': 2766,
+    'src/features/image-translation/services/inpainting.ts': 1766,
+    'src/features/image-translation/services/mangaOcr.ts': 1487,
+    'src/features/selection-translation/ui/SelectionTranslator.vue': 4100,
+    'src/features/settings/ui/FluentReadCloudSync.vue': 2610,
+    'src/features/settings/ui/SettingsSections.vue': 1280,
+    'src/features/video-subtitle/content/platformRuntime.ts': 1206,
     'src/features/video-subtitle/content/runtime.ts': 1600,
+    'src/features/video-subtitle/content/videoSubtitleStyles.ts': 1440,
+    'src/features/writing-assistant/ui/WritingPanel.vue': 2207,
+    'src/services/config/fluentReadCloudSync.ts': 1777,
+    'src/services/translation/broker.ts': 744,
 };
+
+const PLATFORM_SHADOW_UI_LEGACY_UI_IMPORTS = new Set([
+    'src/platform/shadow-ui/vue.ts -> @/src/ui/i18n',
+    'src/platform/shadow-ui/vue.ts -> @/src/ui/styles/shadow-tokens.css?inline',
+]);
+
+const SERVICES_LEGACY_UPPER_IMPORTS = new Set([
+    'src/services/config/learningCloudSync.ts -> @/src/features/vocabulary/learningModel',
+    'src/services/config/learningCloudSync.ts -> @/src/features/vocabulary/materialProtocol',
+    'src/services/harness/conversation.ts -> @/src/features/reading-assistant/types',
+    'src/services/harness/modelConfig.ts -> @/src/providers/translation/ai-sdk/chatCompletionRequest',
+    'src/services/harness/modelConfig.ts -> @/src/providers/translation/ai-sdk/endpoints',
+    'src/services/harness/modelConfig.ts -> @/src/providers/translation/ai-sdk/transport-errors',
+    'src/services/harness/modelConfig.ts -> @/src/providers/translation/auth',
+    'src/services/harness/modelConfig.ts -> @/src/providers/translation/responses-api',
+    'src/services/harness/modelGateway.ts -> @/src/providers/translation/ai-sdk/endpoints',
+    'src/services/harness/modelGateway.ts -> @/src/providers/translation/ai-sdk/errors',
+    'src/services/harness/modelGateway.ts -> @/src/providers/translation/ai-sdk/transport-errors',
+    'src/services/harness/modelGateway.ts -> @/src/providers/translation/auth',
+    'src/services/harness/modelGateway.ts -> @/src/providers/translation/usage',
+    'src/services/harness/runtime.ts -> @/src/features/reading-assistant/types',
+    'src/services/harness/runtime.ts -> @/src/features/vocabulary/public',
+    'src/services/writing/runtime.ts -> @/src/features/writing-assistant/types',
+]);
+
+const UI_LEGACY_UPPER_IMPORTS = new Set([
+    'src/ui/components/UiLanguageOnboarding.vue -> @/src/features/settings/model/useSettingsActionContext',
+    'src/ui/components/UiLanguageSelector.vue -> @/src/features/settings/model/useSettingsActionContext',
+    'src/ui/i18n/runtime.ts -> @/src/platform/i18n/uiLanguageBundles',
+    'src/ui/i18n/runtime.ts -> @/src/services/config/store',
+    'src/ui/interfaceAppearance.ts -> @/src/services/interfaceFonts',
+    'src/ui/useThemeMode.ts -> @/src/services/config/store',
+    'src/ui/view-model/compositeServiceEditor.ts -> @/src/services/translation/capabilities',
+]);
 
 interface I18nMonolithCeiling {
     maxInlineKeys: number;
@@ -453,12 +500,12 @@ describe('architecture module boundaries', () => {
         expect(violations).toEqual([]);
     });
 
-    it('platform/storage 不存在对 services、features、ui 或 app 的运行时反向依赖', () => {
+    it('platform/storage 不存在对 services、features、ui 或 app 的任何反向依赖（含 import type）', () => {
         const forbidden = /^src\/(?:services|features|ui|app)(?:\/|$)/;
         const violations: string[] = [];
 
         for (const file of listSourceFiles('src/platform/storage')) {
-            for (const specifier of fileStaticRuntimeImports(file)) {
+            for (const specifier of fileImportSpecifiers(file)) {
                 const target = resolveProjectImport(file, specifier);
                 const targetPath = target ? relativePath(target) : '';
                 if (targetPath && forbidden.test(targetPath)) {
@@ -468,6 +515,50 @@ describe('architecture module boundaries', () => {
         }
 
         expect(violations).toEqual([]);
+    });
+
+    it('platform/shadow-ui 对 ui 的依赖锁定精确存量基线（只减不增）', () => {
+        const actual = new Set<string>();
+        for (const file of listSourceFiles('src/platform/shadow-ui')) {
+            for (const specifier of fileImportSpecifiers(file)) {
+                const target = resolveProjectImport(file, specifier);
+                const targetPath = target ? relativePath(target) : '';
+                if (targetPath.startsWith('src/ui/')) {
+                    actual.add(`${relativePath(file)} -> ${specifier}`);
+                }
+            }
+        }
+        expect(actual).toEqual(PLATFORM_SHADOW_UI_LEGACY_UI_IMPORTS);
+    });
+
+    it('services 对 features 或 providers 的依赖锁定精确存量基线（只减不增）', () => {
+        const forbidden = /^src\/(?:features|providers)(?:\/|$)/;
+        const actual = new Set<string>();
+        for (const file of listSourceFiles('src/services')) {
+            for (const specifier of fileImportSpecifiers(file)) {
+                const target = resolveProjectImport(file, specifier);
+                const targetPath = target ? relativePath(target) : '';
+                if (targetPath && forbidden.test(targetPath)) {
+                    actual.add(`${relativePath(file)} -> ${specifier}`);
+                }
+            }
+        }
+        expect(actual).toEqual(SERVICES_LEGACY_UPPER_IMPORTS);
+    });
+
+    it('ui 对 features、services 或 platform 的依赖锁定精确存量基线（只减不增）', () => {
+        const forbidden = /^src\/(?:features|services|platform)(?:\/|$)/;
+        const actual = new Set<string>();
+        for (const file of listSourceFiles('src/ui')) {
+            for (const specifier of fileImportSpecifiers(file)) {
+                const target = resolveProjectImport(file, specifier);
+                const targetPath = target ? relativePath(target) : '';
+                if (targetPath && forbidden.test(targetPath)) {
+                    actual.add(`${relativePath(file)} -> ${specifier}`);
+                }
+            }
+        }
+        expect(actual).toEqual(UI_LEGACY_UPPER_IMPORTS);
     });
 
     it('feature 不能跨目录读取另一个 feature 的内部实现', () => {

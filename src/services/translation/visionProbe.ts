@@ -6,7 +6,7 @@
  */
 import {resolveAreaRecognitionRoute, resolveModelVisionCapability, supportsVisionTransport, type AreaRecognitionRouteInput} from '@/src/core/config/vision';
 import {createVisionProbeIdentity, matchesVisionProbeAnswer, normalizeVisionProbeRecords, VISION_PROBE_TIMEOUT_MS,
-    type VisionProbeRecord, type VisionProbeResult} from '@/src/core/config/visionProbe';
+    type VisionProbePersistence, type VisionProbeRecord, type VisionProbeResult} from '@/src/core/config/visionProbe';
 import {createVisionProbeImage} from '@/src/core/translation/visionProbeImage';
 import {normalizePrivacyPolicy} from '@/src/core/privacy/policy';
 import {
@@ -19,8 +19,8 @@ import {
 } from './requestSnapshot';
 import type {TranslationConfigSource, TranslationRequestMessage} from './types';
 
+export type {VisionProbePersistence};
 export interface VisionProbeConfig extends TranslationConfigSource {modelVision?: Record<string, Record<string, boolean>>;}
-export interface VisionProbePersistence {load(): Promise<unknown>; save(records: VisionProbeRecord[]): Promise<void>;}
 export interface VisionProbeOptions {force?: boolean; probeUnknown?: boolean; signal?: AbortSignal; timeoutMs?: number;}
 
 export function freezeVisionProbeConfig(source: VisionProbeConfig): VisionProbeConfig {

@@ -4,15 +4,9 @@
  * 主要内容：区分故障并尊重恢复时间，结合峰值平滑耗时、可靠性与在途负载分流，计算慢请求的备用启动时间。
  * 模块边界：纯策略函数，不请求网络、不读存储、不保留网页正文或凭据。
  */
-export type FreeFailureCategory = 'rate-limit' | 'quota' | 'blocked' | 'unavailable' | 'request';
+import type {FreeFailureCategory, FreeProviderPerformance} from '@/src/core/translation/freePersistence';
+export type {FreeFailureCategory, FreeProviderPerformance};
 export const MAX_FREE_COOLDOWN_MS = 7 * 86_400_000;
-
-/** 后台维护近期可靠性和请求耗时的指数移动平均，不包含待译内容。 */
-export interface FreeProviderPerformance {
-    reliability: number;
-    latencyMs: number;
-    observedAt: number;
-}
 
 export function observeFreeProviderPerformance(
     previous: FreeProviderPerformance | undefined, success: boolean, latencyMs: number, now: number,

@@ -9,6 +9,11 @@ import {getErrorMessage, isPlainRecord, isRecord} from '@/src/shared/function/gu
 import {createAbortError, createTimeoutError, isAbortError, throwIfAborted} from '@/src/shared/function/abort';
 import {base64ToBytes, bytesToBase64} from '@/src/shared/function/base64';
 import {escapeHtml, escapeXml} from '@/src/shared/text/htmlEscape';
+import {deepActiveElement} from '@/src/shared/dom/editingTarget';
+import {
+    EMAIL_COMPOSE_BOUNDARY_SELECTOR,
+    findEmailComposeBoundary,
+} from '@/src/shared/dom/emailComposeBoundary';
 import {
     isAcceptableAudioContentType,
     looksLikeHtmlOrJsonPayload,
@@ -106,5 +111,37 @@ describe('shared canonical helpers', () => {
         expect(looksLikeHtmlOrJsonPayload(toBuffer(' {"error":"bad"}'))).toBe(true);
         expect(looksLikeHtmlOrJsonPayload(toBuffer('["err"]'))).toBe(true);
         expect(looksLikeHtmlOrJsonPayload(new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00]).buffer)).toBe(false);
+    });
+
+    it('finds email compose boundaries safely and guards missing querySelector', () => {
+        expect(EMAIL_COMPOSE_BOUNDARY_SELECTOR).toContain('.gmail_signature');
+        expect(EMAIL_COMPOSE_BOUNDARY_SELECTOR).toContain('#divRplyFwdMsg');
+        const marker = {id: 'Signature'} as unknown as Element;
+        const host = {
+            querySelector: (selector: string) => (selector === EMAIL_COMPOSE_BOUNDARY_SELECTOR ? marker : null),
+        } as unknown as HTMLElement;
+        expect(findEmailComposeBoundary(host)).toBe(marker);
+        expect(findEmailComposeBoundary({} as HTMLElement)).toBeNull();
+        expect(findEmailComposeBoundary({querySelector: () => null} as unknown as HTMLElement)).toBeNull();
+    });
+
+    it('pierces Shadow DOM in deepActiveElement with cycle, maxDepth, and stopWhen guards', () => {
+        const inner = {} as Element;
+        const host = {shadowRoot: {activeElement: inner}} as unknown as Element;
+        expect(deepActiveElement({activeElement: host} as unknown as Document)).toBe(inner);
+        expect(deepActiveElement({activeElement: null} as unknown as Document)).toBeNull();
+
+        const cycleA: Record<string, unknown> = {};
+        const cycleB: Record<string, unknown> = {shadowRoot: {activeElement: cycleA}};
+        cycleA.shadowRoot = {activeElement: cycleB};
+        expect(deepActiveElement({activeElement: cycleA} as unknown as Document)).toBe(cycleB);
+
+        const blocked = {blocked: true} as unknown as Element;
+        expect(deepActiveElement({activeElement: blocked} as unknown as Document, {
+            stopWhen: el => el === blocked,
+        })).toBeNull();
+        expect(deepActiveElement({activeElement: host} as unknown as Document, {
+            maxDepth: 1,
+        })).toBeNull();
     });
 });

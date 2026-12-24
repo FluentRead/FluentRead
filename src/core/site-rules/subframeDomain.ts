@@ -2,7 +2,7 @@
  * @file src/core/site-rules/subframeDomain.ts
  * 文件职责：为内容脚本（顶层网页与受限子 frame）提供不依赖完整 Public Suffix 表（tldts）的轻量站点域名匹配实现。
  * 主要内容：保持与 core/site-rules/domain 相同的公开函数签名与语义；内容脚本消费的配置列表已由后台使用完整 tldts 规范化为可注册域名，写入站点规则也会经由后台权威再次规范化，本模块通过点对齐后缀匹配与主机名校验完成零额外数据表的 O(1) 判定。
- * 模块边界：仅通过构建插件替换内容脚本入口（content、youtubeEmbed、videoSubtitleFrame、supportedFrame、neteaseMailFrame）中的 domain.ts；后台与扩展设置/弹窗/文档等 UI 页面继续使用完整 tldts 实现。
+ * 模块边界：通过构建插件替换内容脚本入口（content、youtubeEmbed、videoSubtitleFrame、supportedFrame、neteaseMailFrame）中的 domain.ts；Popup（src/app/popup/PopupApp.vue）与划词结果页（src/app/selection/page.ts）也显式复用本模块读取后台已归一化列表，以避免拉入 tldts/domain-parser 块；后台与其余设置/文档 UI 页面继续使用完整 tldts 实现。
  */
 
 const SCHEME_PATTERN = /^[a-z][a-z\d+.-]*:/iu;

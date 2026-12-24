@@ -204,6 +204,19 @@ export async function verifySafariBuild(directory) {
     const supportedEsm = utf8.decode(await readFile(await artifactPath(absolute, 'content-scripts/chunks/supportedFrame.esm.js')));
     assert(/\.getURL\s*\(\s*(["'`])\/?content-scripts\/supportedFrame\.css\1\s*\)/u.test(supportedEsm),
         'Safari 共用子 frame ESM 入口缺少 supportedFrame.css 加载引用');
+    const contentLoaderPath = manifest.content_scripts.flatMap(entry => entry.js ?? []).find(file => file === 'content-scripts/content.js');
+    if (contentLoaderPath) {
+        const contentLoader = utf8.decode(await readFile(await artifactPath(absolute, contentLoaderPath)));
+        if (/\bimport\s*\(/u.test(contentLoader)) {
+            assert(contentLoader.includes('pagehide') && contentLoader.includes('fr_retry='),
+                'Safari content.js 经典加载器缺少离页保护与模块导入失败缓存穿透重试');
+        }
+        const contentEsm = utf8.decode(await readFile(await artifactPath(absolute, 'content-scripts/chunks/content.esm.js')));
+        if (/\bimport\((['"`])\.\/runtime-[^'"`\s]+\.js\1\)/u.test(contentEsm)) {
+            assert(contentEsm.includes('__FLUENTREAD_IMPORT_CONTENT_RUNTIME__'),
+                'Safari content.esm.js 缺少 __FLUENTREAD_IMPORT_CONTENT_RUNTIME__ 缓存穿透重试加载器');
+        }
+    }
     const background = utf8.decode(await readFile(await artifactPath(absolute, scripts[0])));
     assert(background.includes('__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:safari:mv2__'), '后台缺少 Safari/MV2 能力标记，请勿复制 Chrome 或 Firefox 产物');
     return {

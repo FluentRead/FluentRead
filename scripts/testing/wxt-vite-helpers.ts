@@ -1370,6 +1370,16 @@ function serializeLazyCssLiteral(value: string): string {
         .replace(/\u2029/gu, '\\u2029');
 }
 
+const CONTENT_RUNTIME_DYNAMIC_IMPORT_PATTERN = /\bimport\((['"`])(\.\/runtime-[^'"`\s]+\.js)\1\)(\.then\((?:[A-Za-z_$][\w$]*=>[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*|\([A-Za-z_$][\w$]*\)=>[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*)\))?/u;
+
+function injectContentRuntimeRetryImporter(code: string): string {
+    const match = CONTENT_RUNTIME_DYNAMIC_IMPORT_PATTERN.exec(code);
+    if (!match) return code;
+    const specifier = match[2]!;
+    const thenSuffix = match[3] ?? '';
+    return `${code}\n;globalThis.__FLUENTREAD_IMPORT_CONTENT_RUNTIME__=(q)=>import(${JSON.stringify(specifier)}+q)${thenSuffix};\n`;
+}
+
 function buildClassicContentScriptLoader(
     name: string,
     esmEntryPath: string,
@@ -1382,7 +1392,7 @@ function buildClassicContentScriptLoader(
         ? 'try{if(typeof document!=="undefined"&&document){const t=typeof document.contentType==="string"?document.contentType:"",m=t.split(";",1)[0].trim().toLowerCase(),n=document.documentElement?.namespaceURI;if(m?!["text/html","application/xhtml+xml","application/pdf","text/plain"].includes(m):Boolean(n&&n!=="http://www.w3.org/1999/xhtml"))return;}}catch{}'
         : '';
     const mailProtocolGuard = '/^(?:imap|mailbox|imap-message|mailbox-message|news|snews|nntp):$/i';
-    const loadEsm = `let u;try{u=r.getURL(${esmLiteral});}catch{return;}void import(u).then(m=>{if(typeof m?.__fluentReadBoot!=="function")throw new Error("Missing __fluentReadBoot");return m.__fluentReadBoot();}).catch(e=>{try{if(!r?.id||(globalThis.location?.origin==="null"&&!${mailProtocolGuard}.test(globalThis.location?.protocol||"")))return;}catch{return;}throw e;});`;
+    const loadEsm = `let b;try{b=r.getURL(${esmLiteral});}catch{return;}let ul=false;const onHide=e=>{if(e?.isTrusted)ul=true;},offHide=()=>{try{globalThis.removeEventListener?.("pagehide",onHide);}catch{}},ignore=()=>{try{return ul||!r?.id||(globalThis.location?.origin==="null"&&!${mailProtocolGuard}.test(globalThis.location?.protocol||""));}catch{return true;}},isModErr=e=>e?.name==="TypeError"&&/importing a module script failed|failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(e?.message||"")),loadMod=(u,n)=>import(u).catch(e=>{if(ignore())return null;if(n<2&&isModErr(e)){const d=n===0?50:250,wt=typeof setTimeout==="function"?new Promise(k=>setTimeout(k,d)):Promise.resolve();return wt.then(()=>ignore()?null:loadMod(\`\${b}\${b.includes("?")?"&":"?"}fr_retry=\${n+1}\`,n+1));}throw e;});try{globalThis.addEventListener?.("pagehide",onHide,{once:true});}catch{}void loadMod(b,0).then(m=>{if(!m||ignore())return;if(typeof m?.__fluentReadBoot!=="function")throw new Error("Missing __fluentReadBoot");return m.__fluentReadBoot();}).catch(e=>{if(ignore())return;throw e;}).finally(offHide);`;
     if (SHADOW_UI_CONTENT_SCRIPT_NAMES.has(name)) {
         const cssLiteral = JSON.stringify(`/content-scripts/${name}.css`);
         const warnFn = isProduction ? '()=>{}' : 'console.warn.bind(console)';
@@ -1750,6 +1760,10 @@ export function sharedContentScriptBuildPlugin(
                     if (lazyCssEntries.length > 0) {
                         chunk.code = `${chunk.code}\n;(globalThis.__FLUENTREAD_LAZY_CSS__??=new Map())${lazyCssEntries.join('')};\n`;
                     }
+                }
+                const contentEsmChunk = chunks.get('content-scripts/chunks/content.esm.js');
+                if (contentEsmChunk && typeof contentEsmChunk.code === 'string') {
+                    contentEsmChunk.code = injectContentRuntimeRetryImporter(contentEsmChunk.code);
                 }
                 // 全部静态样式已按入口输出，动态样式已随所属分块自注册，清空中间 CSS 资产及元数据引用。
                 for (const chunk of chunks.values()) chunk.viteMetadata?.importedCss?.clear();

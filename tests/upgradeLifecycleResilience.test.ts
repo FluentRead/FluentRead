@@ -340,6 +340,80 @@ describe('P0-2 & P1-1: Reentrant ESM boot & hardened classic loader', () => {
         expect(await cssHelper.loadCss()).toBe('');
         expect(fetchMock).not.toHaveBeenCalled();
     });
+
+    it('classic loader 在 Safari 模块导入被中断时以缓存穿透参数重试恢复，并在 pagehide 离页时静默止损', async () => {
+        const loaders = generateClassicLoaders(true);
+        const contentLoader = loaders['content-scripts/content.js']!;
+
+        const runWithLifecycle = (importImpl: (url: string) => Promise<unknown>) => {
+            const importCalls: string[] = [];
+            const listeners = new Map<string, Set<(event: unknown) => void>>();
+            const mocked = contentLoader.replace('import(u)', '__mockImport(u)');
+            const globalObj: Record<string, unknown> = {
+                location: {origin: 'https://example.com', protocol: 'https:'},
+                addEventListener(type: string, fn: (event: unknown) => void) {
+                    const set = listeners.get(type) ?? new Set();
+                    set.add(fn);
+                    listeners.set(type, set);
+                },
+                removeEventListener(type: string, fn: (event: unknown) => void) {
+                    listeners.get(type)?.delete(fn);
+                },
+            };
+            const liveBrowser = {
+                runtime: {
+                    id: 'org.fluentread.safari',
+                    getURL: (p: string) => `safari-web-extension://uuid/${p.replace(/^\//u, '')}`,
+                },
+            };
+            runInNewContext(mocked, {
+                browser: liveBrowser,
+                document: {contentType: 'text/html', documentElement: null},
+                globalThis: globalObj,
+                setTimeout: (fn: () => void) => { fn(); return 0; },
+                __mockImport: (url: string) => {
+                    importCalls.push(url);
+                    return importImpl(url);
+                },
+            });
+            return {
+                importCalls,
+                listeners,
+                dispatch(type: string, event: unknown) {
+                    for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
+                },
+            };
+        };
+
+        // 1) Safari window.stop() / stopLoading() 中断首次 import -> 用 ?fr_retry=1 穿透 WebKit ModuleMap 并恢复启动
+        const bootRecovered = vi.fn(async () => undefined);
+        const retryRun = runWithLifecycle(async (url) => {
+            if (!url.includes('fr_retry=')) throw new TypeError('Importing a module script failed.');
+            return {__fluentReadBoot: bootRecovered};
+        });
+        await vi.waitFor(() => expect(bootRecovered).toHaveBeenCalledOnce());
+        expect(retryRun.importCalls).toEqual([
+            'safari-web-extension://uuid/content-scripts/chunks/content.esm.js',
+            'safari-web-extension://uuid/content-scripts/chunks/content.esm.js?fr_retry=1',
+        ]);
+        expect(retryRun.listeners.get('pagehide')?.size ?? 0).toBe(0);
+
+        // 2) 真实 pagehide（isTrusted: true）触发时：中止的 import 静默结束，不重试、不抛出未处理拒绝
+        const pagehideRejected = vi.fn();
+        process.once('unhandledRejection', pagehideRejected);
+        let rejectPending!: (reason?: unknown) => void;
+        const hideRun = runWithLifecycle(() => new Promise((_res, rej) => { rejectPending = rej; }));
+        // 非受信任 pagehide 不应误拦截
+        hideRun.dispatch('pagehide', {isTrusted: false});
+        expect(hideRun.importCalls).toHaveLength(1);
+        hideRun.dispatch('pagehide', {isTrusted: true});
+        rejectPending(new TypeError('Importing a module script failed.'));
+        await new Promise((r) => setTimeout(r, 15));
+        process.off('unhandledRejection', pagehideRejected);
+        expect(pagehideRejected).not.toHaveBeenCalled();
+        expect(hideRun.importCalls).toHaveLength(1);
+        expect(hideRun.listeners.get('pagehide')?.size ?? 0).toBe(0);
+    });
 });
 
 describe('P0-2: youtubeEmbedBootstrap startup verification & bounded retry', () => {

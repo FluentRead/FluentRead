@@ -29,6 +29,9 @@ const CONFIG_STORAGE_READ_MESSAGE = 'configStorageRead';
 const CONFIG_STORAGE_CHANGED_MESSAGE = 'configStorageChanged';
 const CONFIG_PRIMARY_KEY = 'local:config';
 const GATE_CONFIG_HANDOFF_KEY = '__FLUENTREAD_GATE_CONFIG_SNAPSHOT__';
+const CONTENT_RUNTIME_RETRY_IMPORTER_KEY = '__FLUENTREAD_IMPORT_CONTENT_RUNTIME__';
+const TRANSIENT_MODULE_IMPORT_ERROR_PATTERN = /importing a module script failed|failed to fetch dynamically imported module|error loading dynamically imported module/iu;
+const RUNTIME_IMPORT_RETRY_DELAYS_MS: readonly number[] = [50, 250];
 
 const WAKE_UP_ACTION_TYPES: ReadonlySet<string> = new Set([
     'contextMenuTranslate',
@@ -106,7 +109,8 @@ export interface ContentLoaderGateDeps {
     document?: GateDocumentLike | null;
     window?: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & {location?: {href?: string}};
     browser?: GateBrowserLike;
-    loadRuntime?: () => Promise<ContentRuntimeModule>;
+    loadRuntime?: (attempt?: number) => Promise<ContentRuntimeModule>;
+    retryDelaysMs?: readonly number[];
 }
 
 interface PendingRuntimeMessage {
@@ -232,7 +236,22 @@ function clearGateConfigHandoff(): void {
     delete (globalThis as Record<string, unknown>)[GATE_CONFIG_HANDOFF_KEY];
 }
 
-function defaultLoadRuntime(): Promise<ContentRuntimeModule> {
+function isTransientModuleImportError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') return false;
+    const candidate = error as {name?: unknown; message?: unknown};
+    return candidate.name === 'TypeError'
+        && typeof candidate.message === 'string'
+        && TRANSIENT_MODULE_IMPORT_ERROR_PATTERN.test(candidate.message);
+}
+
+/** 默认内容运行时加载器；重试时优先通过构建期注入的缓存穿透加载器绕过 WebKit 失败模块映射表。 */
+export function loadDefaultContentRuntime(attempt = 0): Promise<ContentRuntimeModule> {
+    if (attempt > 0) {
+        const retryImporter = (globalThis as Record<string, unknown>)[CONTENT_RUNTIME_RETRY_IMPORTER_KEY];
+        if (typeof retryImporter === 'function') {
+            return (retryImporter as (query: string) => Promise<ContentRuntimeModule>)(`?fr_retry=${attempt}`);
+        }
+    }
     return import('./runtime');
 }
 
@@ -253,7 +272,7 @@ export async function startContentLoaderGate(
     const pageDocument = deps && 'document' in deps ? deps.document : document;
     if (ctx.isInvalid || shouldSkipContentDocument(pageDocument)) return;
 
-    const loadRuntime = deps?.loadRuntime ?? defaultLoadRuntime;
+    const loadRuntime = deps?.loadRuntime ?? loadDefaultContentRuntime;
     if (import.meta.env.BROWSER === 'userscript') {
         const runtimeModule = await loadRuntime();
         if (!ctx.isInvalid) await runtimeModule.startContentApp(ctx, capabilities);
@@ -266,8 +285,10 @@ export async function startContentLoaderGate(
 
     let disposed = false;
     let bootPromise: Promise<void> | null = null;
+    let pendingRetryCancel: (() => void) | null = null;
     const pendingMessages: PendingRuntimeMessage[] = [];
     const gateDocumentToken = createGateDocumentToken();
+    const retryDelays = deps?.retryDelaysMs ?? RUNTIME_IMPORT_RETRY_DELAYS_MS;
 
     let storageChangedListener: ((changes: Record<string, GateStorageChange>, areaName: string) => void) | null = null;
     let runtimeMessageListener: ContentRuntimeMessageHandler | null = null;
@@ -320,6 +341,7 @@ export async function startContentLoaderGate(
     const disposeGate = (): void => {
         if (disposed) return;
         disposed = true;
+        pendingRetryCancel?.();
         clearGateConfigHandoff();
         removeStorageListener();
         removeRuntimeMessageListener();
@@ -329,7 +351,7 @@ export async function startContentLoaderGate(
 
     pagehideListener = (event: Event): void => {
         if (!event.isTrusted) return;
-        if (!(event as PageTransitionEvent).persisted) disposeGate();
+        if (!(event as PageTransitionEvent).persisted || bootPromise) disposeGate();
     };
     pageWindow.addEventListener('pagehide', pagehideListener);
     const detach = ctx.onInvalidated(disposeGate);
@@ -344,6 +366,32 @@ export async function startContentLoaderGate(
         flushPendingMessages(handler, fallbackStatus);
     };
 
+    const waitForRetry = (delayMs: number): Promise<boolean> => new Promise((resolve) => {
+        const timer = setTimeout(() => {
+            pendingRetryCancel = null;
+            resolve(!disposed && !ctx.isInvalid);
+        }, delayMs);
+        pendingRetryCancel = () => {
+            clearTimeout(timer);
+            pendingRetryCancel = null;
+            resolve(false);
+        };
+    });
+
+    const loadRuntimeWithRetry = async (): Promise<ContentRuntimeModule | null> => {
+        for (let attempt = 0; ; attempt += 1) {
+            try {
+                return await loadRuntime(attempt);
+            } catch (error) {
+                if (disposed || ctx.isInvalid) return null;
+                const delay = retryDelays[attempt];
+                if (delay === undefined || !isTransientModuleImportError(error)) throw error;
+                const canRetry = await waitForRetry(delay);
+                if (!canRetry) return null;
+            }
+        }
+    };
+
     const wakeAndBoot = (rethrow: boolean, handoffSnapshot?: GateConfigSnapshot): Promise<void> => {
         removeStorageListener();
         if (handoffSnapshot) storeGateConfigHandoff(handoffSnapshot);
@@ -351,8 +399,8 @@ export async function startContentLoaderGate(
         bootPromise = (async () => {
             let runtimeHandler: ContentRuntimeMessageHandler | null = null;
             try {
-                const runtimeModule = await loadRuntime();
-                if (disposed || ctx.isInvalid) {
+                const runtimeModule = await loadRuntimeWithRetry();
+                if (!runtimeModule || disposed || ctx.isInvalid) {
                     clearGateConfigHandoff();
                     finishBoot(null, 'unavailable');
                     return;
@@ -366,7 +414,7 @@ export async function startContentLoaderGate(
             } catch (error) {
                 clearGateConfigHandoff();
                 finishBoot(null, 'failed');
-                if (rethrow) throw error;
+                if (rethrow && !disposed && !ctx.isInvalid) throw error;
             }
         })();
         return bootPromise;

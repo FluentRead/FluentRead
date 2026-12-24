@@ -451,6 +451,43 @@ describe('runtimeMutationOwnership 边界与变更归属判定', () => {
             type: 'characterData', target: singleText, oldValue: 'Old', addedNodes: [], removedNodes: [],
         } as unknown as MutationRecord, checks)).toBe(true);
     });
+
+    it('忽略挂在 document.body 上的自有 UI 浮层 childList 变更，同时不放过宿主普通节点或混合变更', () => {
+        const {document} = installDom();
+        const checks = new WeakMap<TranslationState, boolean>();
+        const tooltipHost = document.createElement('div');
+        tooltipHost.id = 'fluent-read-original-tooltip-container';
+        tooltipHost.setAttribute('data-fluent-read-ui', 'true');
+        tooltipHost.setAttribute('data-fr-translation-owned', 'true');
+
+        expect(isOwnTranslationMutation({
+            type: 'childList', target: document.body, oldValue: null, addedNodes: [tooltipHost], removedNodes: [],
+        } as unknown as MutationRecord, checks)).toBe(true);
+        expect(isOwnTranslationMutation({
+            type: 'childList', target: document.body, oldValue: null, addedNodes: [], removedNodes: [tooltipHost],
+        } as unknown as MutationRecord, checks)).toBe(true);
+
+        const regularDiv = document.createElement('div');
+        const onlyUiAttr = document.createElement('div');
+        onlyUiAttr.setAttribute('data-fluent-read-ui', 'true');
+        const onlyOwnedAttr = document.createElement('div');
+        onlyOwnedAttr.setAttribute('data-fr-translation-owned', 'true');
+        const looseText = document.createTextNode('plain');
+
+        for (const mutation of [
+            {addedNodes: [regularDiv], removedNodes: []},
+            {addedNodes: [], removedNodes: [regularDiv]},
+            {addedNodes: [looseText], removedNodes: []},
+            {addedNodes: [onlyUiAttr], removedNodes: []},
+            {addedNodes: [onlyOwnedAttr], removedNodes: []},
+            {addedNodes: [tooltipHost, regularDiv], removedNodes: []},
+            {addedNodes: [], removedNodes: []},
+        ]) {
+            expect(isOwnTranslationMutation({
+                type: 'childList', target: document.body, oldValue: null, ...mutation,
+            } as unknown as MutationRecord, checks)).toBe(false);
+        }
+    });
 });
 
 describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', () => {

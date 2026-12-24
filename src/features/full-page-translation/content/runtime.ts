@@ -117,7 +117,7 @@ import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {createHoverRemountDispatch} from './hoverRemountDispatch';
 import {personalCorrectionIsCurrent, registerPersonalCorrectionResult} from './personalCorrections';
 import {resolveSiteAttributeMutationRoots} from '@/src/core/site-adaptation/compiler';
-import {createScopeRevalidationRegistry, isElementNode, isNoopMutationRecord, asHTMLElement, mutationTargetElement, isConnectedMutationRoot, createMutationRescanSelector, createTranslationAttributeMutationFilter, getCachedSiteMutationMetadata, mutationRootContains as nodeContains, collapseMutationRescanRoot as broadRescanRoot} from './mutationObservation';
+import {createScopeRevalidationRegistry, isElementNode, isNoopMutationRecord, asHTMLElement, mutationTargetElement, isConnectedMutationRoot, createMutationRescanSelector, createTranslationAttributeMutationFilter, getCachedSiteMutationMetadata, computePruneScheduleDelayMs, shouldReconnectObservationRoots, mutationRootContains as nodeContains, collapseMutationRescanRoot as broadRescanRoot} from './mutationObservation';
 import {isWithinTranslationModal, mayChangeTranslationModal} from './modalPriority';
 import {refreshModalSession} from './modalSession';
 import {createAttributeMutationBatch, createNonlocalAttributeRevalidation} from './attributeMutationBatch';
@@ -395,8 +395,8 @@ async function renderTranslation(
                         state.bilingualReplay = createBilingualTranslationReplay(result.sources, result.translations, {
                             ...snapshot, inlineCodeTexts: inlineCodePacket?.codeTexts, inlineCodeClasses: inlineCodePacket?.codeClasses, inlineCodeSourceTexts: inlineCodePacket?.sourceTexts,
                         });
-                    }
-                    syncTranslationDisplayMode(node, state, state.kind === 'control' && snapshot.displayModeOverridden ? (snapshot.displayMode === 'single' ? 0 : 1) : resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal); // 控件无重放快照：显式快捷方案沿用请求模式登记原文提示
+                    } else if (snapshot.displayModeOverridden) { state.displayModeOverridden = true; state.requestedDisplayMode = snapshot.displayMode; }
+                    syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal); // 控件无重放快照：显式快捷方案沿用请求模式登记原文提示
                     return {status: "committed"};
                 }
                 if (commitStatus === "stale") return staleOutcome();
@@ -1230,46 +1230,46 @@ function observeFullPageRoot(session: FullPageSession, root: Node): void {
     session.mutationObserver.observe(root, getCachedSiteMutationMetadata(getCurrentTranslationCore(session.scope).adapters).observerOptions);
 }
 
-/** 路由切换刷新所有活树的属性依赖；卸载组件后断开旧 ShadowRoot，避免会话强引用累积。 */
+/** 路由切换刷新所有活树的属性依赖；卸载组件达到阈值后才断开旧 ShadowRoot，避免单次卸载触发全量重观察。 */
 function refreshFullPageObservationRoots(session: FullPageSession, refreshOptions = false): void {
-    let removed = false;
+    const totalRoots = session.roots.size;
+    let removedCount = 0;
     for (const root of session.roots) {
         if (isConnectedMutationRoot(root)) continue;
-        session.roots.delete(root);
         session.dirtyRoots.delete(root);
         if (session.activeDiscovery?.root === root) session.activeDiscovery = null;
-        removed = true;
+        removedCount += 1;
     }
-    if (!removed && !refreshOptions) return;
-    // MutationObserver 没有 unobserve。重连前接住已排队记录，不能因清理一个
-    // 卸载组件而丢掉同一任务内活页面上的正文/保护变化。只换属性选项无需断开。
-    const pending = removed ? session.mutationObserver.takeRecords() : [];
-    if (removed) session.mutationObserver.disconnect();
+    if (!shouldReconnectObservationRoots(removedCount, totalRoots, refreshOptions)) return;
+    if (removedCount > 0) session.roots.forEach(root => { if (!isConnectedMutationRoot(root)) session.roots.delete(root); });
+    const pending = removedCount > 0 ? session.mutationObserver.takeRecords() : [];
+    if (removedCount > 0) session.mutationObserver.disconnect();
     const options = getCachedSiteMutationMetadata(getCurrentTranslationCore(session.scope).adapters).observerOptions;
     session.roots.forEach(root => session.mutationObserver.observe(root, options));
     if (pending.length) processFullPageMutations(session, pending);
 }
 
-function removeScheduledForStateTarget(session: FullPageSession, target: HTMLElement): void {
+const pruneLastRunAt = new WeakMap<FullPageSession, number>();
+const removeScheduledForStateTarget = (session: FullPageSession, target: HTMLElement): void =>
     removeScheduledForTarget(session, target, scheduleFullPageProgressPublish);
-}
 
 function runDisconnectedCandidatePrune(session: FullPageSession): void {
     session.pruneTimer = null;
     if (!session.active) return;
+    const now = performance.now();
     if (!session.pruneIterator) {
+        pruneLastRunAt.set(session, now);
         session.pruneIterator = session.scheduled.values();
         session.pruneRequested = false;
         refreshFullPageObservationRoots(session);
     }
-    const startedAt = performance.now();
-
     while (session.pruneIterator) {
         const next = session.pruneIterator.next();
         if (next.done) {
             session.pruneIterator = null;
             if (session.pruneRequested && session.pruneTimer === null) {
-                session.pruneTimer = window.setTimeout(() => runDisconnectedCandidatePrune(session), 0);
+                const delay = computePruneScheduleDelayMs(pruneLastRunAt.get(session), performance.now());
+                session.pruneTimer = window.setTimeout(() => runDisconnectedCandidatePrune(session), delay);
             }
             return;
         }
@@ -1279,13 +1279,10 @@ function runDisconnectedCandidatePrune(session: FullPageSession): void {
         } else {
             const key = getTranslationCandidateKey(candidate);
             const anchor = session.candidateAnchors.get(key);
-            if (anchor && !anchor.isConnected) {
-                refreshCandidateVisibilityBinding(session, key, candidate);
-            }
+            if (anchor && !anchor.isConnected) refreshCandidateVisibilityBinding(session, key, candidate);
         }
-        if (performance.now() - startedAt >= CANDIDATE_PRUNE_BUDGET_MS) break;
+        if (performance.now() - now >= CANDIDATE_PRUNE_BUDGET_MS) break;
     }
-
     if (session.pruneIterator && session.pruneTimer === null) {
         session.pruneTimer = window.setTimeout(() => runDisconnectedCandidatePrune(session), 16);
     }
@@ -1295,7 +1292,8 @@ function scheduleDisconnectedCandidatePrune(session: FullPageSession): void {
     if (!session.active) return;
     session.pruneRequested = true;
     if (session.pruneTimer !== null || session.pruneIterator) return;
-    session.pruneTimer = window.setTimeout(() => runDisconnectedCandidatePrune(session), 0);
+    const delay = computePruneScheduleDelayMs(pruneLastRunAt.get(session), performance.now());
+    session.pruneTimer = window.setTimeout(() => runDisconnectedCandidatePrune(session), delay);
 }
 
 function discardOwnersRemovedByHost(session: FullPageSession, removedNodes: ArrayLike<Node>,
@@ -1585,7 +1583,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
             (mutation.attributeName === 'open' && mutationElement?.localName === 'dialog'))) {
             enqueueFullPageRescan(session, mutation.target); continue;
         }
-        const preservesContext = isTextEquivalentHostReplacement(mutation);
+        const preservesContext = isTextEquivalentHostReplacement(mutation, resolveRemovedOwners);
         const removedOwners = mutation.type === "childList" && mutation.removedNodes.length > 0
             ? discardOwnersRemovedByHost(session, mutation.removedNodes, resolveRemovedOwners, reads.invalidate)
             : {removedAny: false, shouldRescan: false};

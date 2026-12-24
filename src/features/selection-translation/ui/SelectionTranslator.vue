@@ -350,7 +350,7 @@ import {getSelectionActiveElement, isSelectionTextControl, isTextControlSelectio
   type SelectionTextControl, type TextControlSelection} from '@/src/features/selection-translation/core/selectionSource';
 import {captureMaterialSelection, beginMaterialCapture, completeMaterialCapture} from '@/src/features/vocabulary/material/public';
 import {projectMaterialOriginalText} from '@/src/features/vocabulary/material/text/public';
-import {HARNESS_ACTIONS, getHarnessModelCacheKey, isReadingActionSupported, isReadingService, normalizeHarnessPreferences, type HarnessActionId} from '@/src/core/config/harness';
+import {HARNESS_ACTIONS, getHarnessModelCacheKey, isReadingActionSupported, isReadingService, normalizeHarnessPreferences, type HarnessActionId, type HarnessPreferences} from '@/src/core/config/harness';
 import {services} from '@/src/core/config/catalog';
 import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {useUiI18n} from '@/src/ui/i18n';
@@ -457,7 +457,28 @@ const readingHistoryOnly = ref(false);
 const readingSelection = ref<ReadingSelection | null>(null);
 const freeReadingPending = ref(false);
 let componentDisposed = false;
-let freeReadingEnable: {selection: SelectionSnapshot; text: string; previousPreferences: string; nextPreferences: string; cancelled: boolean} | undefined;
+function areReadingPreferencesEqual(a: HarnessPreferences, b: HarnessPreferences): boolean {
+  return a.enabled === b.enabled
+    && a.trigger === b.trigger
+    && a.customHotkey === b.customHotkey
+    && a.hoverDelay === b.hoverDelay
+    && a.service === b.service
+    && a.model === b.model
+    && a.defaultAction === b.defaultAction
+    && a.contextMode === b.contextMode
+    && a.maxContextChars === b.maxContextChars
+    && a.explanationDepth === b.explanationDepth
+    && a.learningLevel === b.learningLevel
+    && a.memoryEnabled === b.memoryEnabled
+    && a.systemPrompt === b.systemPrompt
+    && a.actions.length === b.actions.length
+    && a.actions.every((action, index) => action === b.actions[index])
+    && a.actionPrompts.meaning === b.actionPrompts.meaning
+    && a.actionPrompts.grammar === b.actionPrompts.grammar
+    && a.actionPrompts.usage === b.actionPrompts.usage
+    && a.actionPrompts.practice === b.actionPrompts.practice;
+}
+let freeReadingEnable: {selection: SelectionSnapshot; text: string; previousPreferences: HarnessPreferences | null; nextPreferences: HarnessPreferences | null; cancelled: boolean} | undefined;
 function cancelFreeReadingEnable(): void { freeReadingEnable = undefined; freeReadingPending.value = false; }
 function invalidateFreeReadingEnable(): void {
   // 保存不能取消，但失去选区所有权立即阻止迟到打开；确认前仍锁住乐观启用的讲解入口。
@@ -686,18 +707,6 @@ watch(() => {
   if (props.selectionAdapter || !isClickSelectionAvailable(config)) return '';
   return `${config.selectionClickSelectHotkey}:${findClickSelectionHotkeyConflict(config, config.selectionClickSelectHotkey)}`;
 }, () => clickSelection.cancel());
-function readingPreferencesKey(value: ReturnType<typeof normalizeHarnessPreferences>): string {
-  const promptPairs = Object.keys(value.actionPrompts)
-    .sort()
-    .map(key => `${key}:${value.actionPrompts[key as keyof typeof value.actionPrompts]}`);
-  return [
-    value.enabled, value.trigger, value.customHotkey, value.hoverDelay,
-    value.service, value.model, value.defaultAction, value.actions.join(','),
-    value.contextMode, value.maxContextChars, value.explanationDepth,
-    value.learningLevel, value.memoryEnabled, value.systemPrompt,
-    promptPairs.join('\x00'),
-  ].join('\x1f');
-}
 const readingPreferences = computed(() => {
   selectionConfigVersion.value;
   return normalizeHarnessPreferences(config.harness, config.customOpenAIProviders);
@@ -1664,7 +1673,7 @@ async function openAuthenticationSettings(): Promise<void> {
 
 async function enableFreeReading(): Promise<void> {
   if (componentDisposed || freeReadingPending.value || !canEnableFreeReading.value || !snapshot.value || !showTooltip.value) return;
-  const operation = {selection: snapshot.value, text: snapshot.value.text, previousPreferences: '', nextPreferences: '', cancelled: false};
+  const operation: NonNullable<typeof freeReadingEnable> = {selection: snapshot.value, text: snapshot.value.text, previousPreferences: null, nextPreferences: null, cancelled: false};
   freeReadingEnable = operation;
   freeReadingPending.value = true;
   const isCurrent = () => !componentDisposed && !operation.cancelled && freeReadingEnable === operation
@@ -1675,11 +1684,12 @@ async function enableFreeReading(): Promise<void> {
     await configReady;
     if (!isCurrent() || !canEnableFreeReading.value) return;
     const preferences = normalizeHarnessPreferences({...config.harness, enabled: true, service: services.bilibili, model: ''}, config.customOpenAIProviders);
-    operation.previousPreferences = readingPreferencesKey(readingPreferences.value);
-    operation.nextPreferences = readingPreferencesKey(preferences);
+    const clonePreferences = (value: HarnessPreferences): HarnessPreferences => ({...value, actions: [...value.actions], actionPrompts: {...value.actionPrompts}});
+    operation.previousPreferences = clonePreferences(readingPreferences.value);
+    operation.nextPreferences = clonePreferences(preferences);
     await requestConfigPatch({harness: preferences}, browser.runtime.sendMessage.bind(browser.runtime));
     await nextTick();
-    if (!isCurrent() || readingPreferencesKey(readingPreferences.value) !== operation.nextPreferences) return;
+    if (!isCurrent() || !areReadingPreferencesEqual(readingPreferences.value, operation.nextPreferences)) return;
     // 乐观配置期间不能触发讲解；确认成功且选区仍归本次操作所有才打开用户默认学习动作。
     cancelFreeReadingEnable();
     openReading(readingDefaultAction.value);
@@ -3606,19 +3616,22 @@ function handleUiWheel(event: WheelEvent): void {
   // 短卡片或滚动到底时也不能把滚轮交给正文。仅监听自己的 UI，不碰页面的滚轮事件。
   for (const node of event.composedPath()) {
     if (!(node instanceof HTMLElement)) continue;
-    const style = getComputedStyle(node);
-    // 鼠标滚轮也能浏览单行导航；只移动卡片自己的横向滚动区。
+    // 鼠标滚轮也能浏览单行导航；只移动卡片自己的横向滚动区，无需读取计算样式。
     if (node.matches('.fr-study-toolbar') && event.deltaX === 0 && event.deltaY !== 0
       && node.scrollWidth > node.clientWidth) {
       node.scrollLeft += event.deltaY;
       if (event.cancelable) event.preventDefault();
       return;
     }
-    const canScrollY = event.deltaY !== 0 && /auto|scroll/.test(style.overflowY)
+    const maybeScrollY = event.deltaY !== 0 && node.scrollHeight > node.clientHeight
       && (event.deltaY < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1);
-    const canScrollX = event.deltaX !== 0 && /auto|scroll/.test(style.overflowX)
+    const maybeScrollX = event.deltaX !== 0 && node.scrollWidth > node.clientWidth
       && (event.deltaX < 0 ? node.scrollLeft > 0 : node.scrollLeft + node.clientWidth < node.scrollWidth - 1);
-    if (canScrollY || canScrollX) return;
+    if (maybeScrollY || maybeScrollX) {
+      const style = getComputedStyle(node);
+      if ((maybeScrollY && /auto|scroll/.test(style.overflowY))
+        || (maybeScrollX && /auto|scroll/.test(style.overflowX))) return;
+    }
     if (node === event.currentTarget) break;
   }
   if (event.cancelable) event.preventDefault();
@@ -3929,13 +3942,15 @@ onMounted(() => {
     tooltipResizeObserver = new ResizeObserver(scheduleAutomaticPopupResize);
     tooltipResizeObserver.observe(tooltip);
   }, { flush: 'post' });
-  watch(() => readingPreferencesKey(readingPreferences.value), (nextPreferences, previousPreferences) => {
+  watch(readingPreferences, (nextPreferences, previousPreferences) => {
+    if (areReadingPreferencesEqual(nextPreferences, previousPreferences)) return;
     // 水合时使用最新且仍有资格的偏好；保存的准确回声与失败回滚保留选区，其他偏好更新关闭旧请求。
     const operation = freeReadingEnable;
     if (operation && !operation.cancelled && showTooltip.value && snapshot.value === operation.selection
       && ((!operation.nextPreferences && canEnableFreeReading.value)
-        || (previousPreferences === operation.previousPreferences && nextPreferences === operation.nextPreferences)
-        || (previousPreferences === operation.nextPreferences && nextPreferences === operation.previousPreferences))) return;
+        || (operation.previousPreferences !== null && operation.nextPreferences !== null
+          && ((areReadingPreferencesEqual(previousPreferences, operation.previousPreferences) && areReadingPreferencesEqual(nextPreferences, operation.nextPreferences))
+            || (areReadingPreferencesEqual(previousPreferences, operation.nextPreferences) && areReadingPreferencesEqual(nextPreferences, operation.previousPreferences)))))) return;
     hideAll();
   });
   watch(() => [

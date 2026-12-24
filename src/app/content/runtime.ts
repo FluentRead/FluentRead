@@ -173,7 +173,7 @@ export async function startContentApp(ctx: ContentScriptContext,
             });
         }
         mountConfiguredQuickTranslation(config, hotkeys, () => currentPageSiteDisabled, activationController.signal,
-            () => { ensurePageStyles(); hotkeys.triggerArbitrator?.noteFired('quick'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle);
+            () => { ensurePageStyles(); hotkeys.triggerArbitrator?.noteFired('quick'); resetHoverKeyboardGesture(); resetFullPageKeyboardGesture(); }, mailFullPageToggle, subscribeConfig);
         if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') syncWritingShortcut = mountWritingShortcut(activationController.signal, {isSiteDisabled: () => currentPageSiteDisabled, mount: () => mountLazyWritingAssistant(ctx), unmount: unmountLazyWritingAssistant, isMounted: isLazyWritingAssistantMounted});
         activePageFeatureRegistry = createContentFeatureRegistry([
             ...createLearningContentFeatures(ctx, config, capabilities),

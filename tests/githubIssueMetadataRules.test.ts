@@ -7,6 +7,7 @@ import {describe, expect, it} from 'vitest';
 import fixture from '@/scripts/site-translation/github-issue-metadata-fixture.json';
 import {builtinSiteRulePack} from '@/src/core/site-adaptation/catalog';
 import {compileSiteRulePack} from '@/src/core/site-adaptation/compiler';
+import {validateSelectors} from '@/src/core/site-adaptation/schema';
 import {TranslationCandidateCore} from '@/src/core/translation/engine';
 import {applyTranslationsToSnapshot, createTranslationSourceSnapshot} from '@/src/core/translation/serialization';
 import {extractTranslationTextFromNodes} from '@/src/core/translation/text';
@@ -325,6 +326,164 @@ describe('GitHub 仓库文件列表与侧栏文件树排除 (#1627)', () => {
         const document = documentFor(repoHtml);
         const core = createRepoCore(url);
         for (const id of ['row-commit', 'tree-file']) {
+            const target = node(document, id);
+            expect(core.shouldStayOriginal(target), id).toBe(false);
+            expect(core.shouldOmitFromTranslation(target), id).toBe(false);
+            expect(core.shouldIgnoreMutation(target), id).toBe(false);
+        }
+    });
+});
+
+describe('GitHub 仓库页头 owner/repo 身份保护 (#repository-container-header)', () => {
+    const repoUrl = 'https://github.com/Fanzzzd/agent-screen';
+    const repoHeaderHtml = `
+        <div id="repository-container-header" class="pt-3 hide-full-screen">
+            <div id="repo-title-component">
+                <div class="d-flex flex-wrap flex-items-center wb-break-word f3 text-normal">
+                    <span class="author flex-self-stretch" itemprop="author">
+                        <a id="repo-owner" class="url fn" rel="author" data-hovercard-type="user" href="/Fanzzzd">Fanzzzd</a>
+                    </span>
+                    <span class="mx-1 flex-self-stretch color-fg-muted">/</span>
+                    <strong itemprop="name" class="mr-2 flex-self-stretch">
+                        <a id="repo-name" href="/Fanzzzd/agent-screen">agent-screen</a>
+                    </strong>
+                    <span class="author">
+                        <a id="repo-owner-class-only" href="/Fanzzzd">Fanzzzd Class</a>
+                    </span>
+                    <span itemprop="author">
+                        <a id="repo-owner-itemprop-only" href="/Fanzzzd">Fanzzzd Itemprop</a>
+                    </span>
+                    <strong itemprop="name">
+                        <a id="repo-name-no-href">An unlinked name label remains readable</a>
+                    </strong>
+                </div>
+            </div>
+            <div class="markdown-body" id="header-markdown-container">
+                <p id="header-markdown-prose">
+                    <span class="author" itemprop="author"><a id="header-markdown-owner" href="/Fanzzzd">Embedded owner example in markdown</a></span>
+                    and
+                    <strong itemprop="name"><a id="header-markdown-repo" href="/Fanzzzd/agent-screen">Embedded repo example in markdown</a></strong>
+                </p>
+            </div>
+        </div>
+        <main id="repo-header-main">
+            <p id="repo-about" itemprop="about">Capture and inspect desktop agent screens with a clean workflow.</p>
+            <div data-testid="repository-description" id="repo-header-desc">A lightweight toolkit for reviewing agent screen recordings.</div>
+            <article class="markdown-body" id="repo-readme">
+                <p id="readme-mention">Discuss <a id="readme-owner-link" href="/Fanzzzd">Fanzzzd</a> and <a id="readme-repo-link" href="/Fanzzzd/agent-screen">agent-screen</a> inside documentation prose.</p>
+            </article>
+        </main>
+    `;
+
+    const protectedHeaderIds = ['repo-owner', 'repo-name', 'repo-owner-class-only', 'repo-owner-itemprop-only'] as const;
+
+    const createIdentityCore = (url = repoUrl, scope: 'content' | 'all' = 'content', withoutRule = false) => {
+        const adapters = compileSiteRulePack(builtinSiteRulePack)
+            .filter(adapter => !withoutRule || adapter.id !== 'github-repository-identity');
+        return new TranslationCandidateCore({url: new URL(url), scope, adapters});
+    };
+
+    it('内建规则包中的 GitHub 仓库页头选择器通过 linkedom / validateSelectors 校验', () => {
+        const document = documentFor(repoHeaderHtml);
+        expect(validateSelectors(builtinSiteRulePack, document)).toEqual([]);
+    });
+
+    it.each(['content', 'all'] as const)('在 %s 范围保护 #repository-container-header 下的 owner/repo 链接，同时保留正文提及与仓库简介', scope => {
+        const document = documentFor(repoHeaderHtml);
+        const before = createIdentityCore(repoUrl, scope, true);
+        const core = createIdentityCore(repoUrl, scope);
+        const header = node(document, 'repository-container-header');
+        const originalHeaderHtml = header.outerHTML;
+
+        for (const id of protectedHeaderIds) {
+            const target = node(document, id);
+            expect(before.shouldStayOriginal(target), `before:${id}`).toBe(false);
+            expect(before.shouldOmitFromTranslation(target), `before:${id}`).toBe(false);
+            expect(before.shouldIgnoreMutation(target), `before:${id}`).toBe(false);
+
+            expect(core.shouldStayOriginal(target), id).toBe(true);
+            expect(core.shouldOmitFromTranslation(target), id).toBe(true);
+            expect(core.shouldIgnoreMutation(target), id).toBe(true);
+            expect(core.discover(target), id).toEqual([]);
+            expect(core.resolve(target.firstChild), id).toBeNull();
+        }
+
+        // 未启用规则时，页头快照会提取 Fanzzzd / agent-screen；启用规则后不再给它们分配翻译槽。
+        const beforeHeaderSnapshot = createTranslationSourceSnapshot(header, before.shouldStayOriginal,
+            undefined, undefined, before.shouldOmitFromTranslation);
+        const beforeSlotText = beforeHeaderSnapshot.slots.map(slot => slot.source).join('\n');
+        expect(beforeSlotText).toContain('Fanzzzd');
+        expect(beforeSlotText).toContain('agent-screen');
+
+        const headerSnapshot = createTranslationSourceSnapshot(header, core.shouldStayOriginal,
+            undefined, undefined, core.shouldOmitFromTranslation);
+        const headerSlotText = headerSnapshot.slots.map(slot => slot.source).join('\n');
+        expect(headerSlotText).not.toContain('Fanzzzd');
+        expect(headerSlotText).not.toContain('agent-screen');
+        expect(headerSlotText).toContain('An unlinked name label remains readable');
+        expect(headerSlotText).toContain('Embedded owner example in markdown');
+        expect(headerSlotText).toContain('Embedded repo example in markdown');
+
+        const translatedHeader = documentFor(applyTranslationsToSnapshot(headerSnapshot,
+            headerSnapshot.slots.map((_slot, index) => `页头译文 ${index}`)));
+        for (const id of protectedHeaderIds) {
+            expect(translatedHeader.getElementById(id), `omitted:${id}`).toBeNull();
+        }
+        expect(node(translatedHeader, 'repo-name-no-href').textContent).toContain('页头译文');
+        expect(node(translatedHeader, 'header-markdown-owner').textContent).toContain('页头译文');
+        expect(node(translatedHeader, 'header-markdown-repo').textContent).toContain('页头译文');
+        expect(header.outerHTML).toBe(originalHeaderHtml);
+
+        // near-miss: .markdown-body 内的同名链接/嵌套结构、仓库简介、无 href 锚点均保持可译。
+        const source = sources(core, document);
+        for (const id of [
+            'repo-about',
+            'repo-header-desc',
+            'readme-mention',
+            'readme-owner-link',
+            'readme-repo-link',
+            'header-markdown-owner',
+            'header-markdown-repo',
+            'repo-name-no-href',
+        ]) {
+            const readable = node(document, id);
+            expect(core.shouldStayOriginal(readable), id).toBe(false);
+            expect(core.shouldOmitFromTranslation(readable), id).toBe(false);
+            expect(core.shouldIgnoreMutation(readable), id).toBe(false);
+        }
+        expect(source).toContain('Capture and inspect desktop agent screens with a clean workflow.');
+        expect(source).toContain('A lightweight toolkit for reviewing agent screen recordings.');
+        expect(source).toContain('Fanzzzd');
+        expect(source).toContain('agent-screen');
+        expect(source).toContain('Embedded owner example in markdown');
+        expect(source).toContain('Embedded repo example in markdown');
+
+        // 动态变更或新插入的页头 owner/repo 链接同样受保护与 watchIgnore 约束。
+        node(document, 'repo-title-component').firstElementChild!.insertAdjacentHTML(
+            'beforeend',
+            '<span class="author"><a id="dynamic-owner" href="/NewOwner">NewOwner</a></span>'
+            + '<strong itemprop="name"><a id="dynamic-repo" href="/NewOwner/new-repo">new-repo</a></strong>',
+        );
+        for (const id of ['dynamic-owner', 'dynamic-repo']) {
+            const added = node(document, id);
+            expect(core.shouldStayOriginal(added), id).toBe(true);
+            expect(core.shouldOmitFromTranslation(added), id).toBe(true);
+            expect(core.shouldIgnoreMutation(added), id).toBe(true);
+            expect(core.discover(added), id).toEqual([]);
+        }
+    });
+
+    it.each([
+        ['https://example.test/Fanzzzd/agent-screen', 'content'],
+        ['https://example.test/Fanzzzd/agent-screen', 'all'],
+        ['https://github.com.evil.test/Fanzzzd/agent-screen', 'content'],
+        ['https://github.com.evil.test/Fanzzzd/agent-screen', 'all'],
+        ['https://gitlab.com/Fanzzzd/agent-screen', 'content'],
+        ['https://gitlab.com/Fanzzzd/agent-screen', 'all'],
+    ] as const)('非 GitHub 域名不启用仓库页头身份保护：%s (%s)', (url, scope) => {
+        const document = documentFor(repoHeaderHtml);
+        const core = createIdentityCore(url, scope);
+        for (const id of protectedHeaderIds) {
             const target = node(document, id);
             expect(core.shouldStayOriginal(target), id).toBe(false);
             expect(core.shouldOmitFromTranslation(target), id).toBe(false);

@@ -31,15 +31,43 @@ setCompactOriginalTooltipLifecycle({
     cleanup: cleanupCompactOriginalTooltip,
 });
 
+const COMPACT_ORIGINAL_SKIPPED_TAGS = new Set(['script', 'style', 'noscript', 'template', 'svg']);
+
 /**
- * 惰性读取原文：按钮型 input 读取属性原值，紧凑正文沿用重放来源，交互控件读取翻译前的 Text 原值
- * （按 DOM 顺序直接拼接以保持宿主自身的词间空白），均缺失时回退请求原文；空白折叠后为空即不提示。
+ * 惰性读取原文：按钮型 input 读取属性原值；其余紧凑正文与交互控件按 DOM 顺序遍历轻 DOM
+ * （跳过脚本/样式/SVG 与非单译文槽的扩展工件，并进入 `.fluent-read-single-slot` 读取原 Text），
+ * 控件实时替换槽映射回翻译前原值、未改写的受保护行内节点保留当前文本，直接拼接以保持宿主词间空白。
  */
-function readCompactOriginalText(state: TranslationState): string | null {
-    const raw = state.controlValue ? state.controlValue.original
-        : state.compactSingle && state.bilingualReplay ? state.bilingualReplay.sources.join(' ')
-            : state.originalTextValues.length > 0 ? state.originalTextValues.map(({value}) => value).join('')
-                : state.sourceText;
+function readCompactOriginalText(node: HTMLElement, state: TranslationState): string | null {
+    let raw: string;
+    if (state.controlValue) {
+        raw = state.controlValue.original;
+    } else {
+        const originalValues = state.kind === 'control' && state.textSlotsApplied
+            ? new Map(state.originalTextValues.map(({node: textNode, value}) => [textNode, value]))
+            : undefined;
+        const chunks: string[] = [];
+        const stack: Node[] = [node];
+        while (stack.length > 0) {
+            const current = stack.pop()!;
+            if (current.nodeType === 3) {
+                const textNode = current as Text;
+                chunks.push(originalValues?.get(textNode) ?? textNode.data);
+                continue;
+            }
+            if (current.nodeType !== 1) continue;
+            const element = current as Element;
+            if (element !== node && (COMPACT_ORIGINAL_SKIPPED_TAGS.has(element.localName) ||
+                (element.getAttribute('data-fr-translation-owned') === 'true' &&
+                    !element.classList.contains('fluent-read-single-slot')))) continue;
+            for (let index = current.childNodes.length - 1; index >= 0; index -= 1) {
+                stack.push(current.childNodes[index]!);
+            }
+        }
+        raw = chunks.length > 0
+            ? chunks.join('')
+            : (state.originalTextValues.map(({value}) => value).join('') || state.sourceText);
+    }
     const text = raw.replace(/[\s\u3000]+/gu, ' ').trim();
     return text || null;
 }
@@ -55,7 +83,7 @@ export function syncCompactOriginalTooltip(node: HTMLElement, requestedMode: Tra
         unregisterCompactOriginalTooltip(node);
         return;
     }
-    registerCompactOriginalTooltip(node, () => getTranslationState(node) === state ? readCompactOriginalText(state) : null);
+    registerCompactOriginalTooltip(node, () => getTranslationState(node) === state ? readCompactOriginalText(node, state) : null);
 }
 
 /**
@@ -66,6 +94,17 @@ export function resolveCandidateDisplayMode(candidate: TranslationCandidate, dis
     protectionOptions?: TranslationTextProtectionOptions, shouldStayOriginal?: (element: Element) => boolean): TranslationDisplayMode {
     return displayMode === 'bilingual' && candidate.kind === 'content' && !candidate.nodes?.length && !candidate.manualChunk &&
         isCompactSingleTranslationCandidate(candidate.element, protectionOptions, shouldStayOriginal) ? 'single' : displayMode;
+}
+
+function getProtectionOptionsWithSlots(
+    node: HTMLElement,
+    state: TranslationState,
+    protection: TranslationTextProtectionOptions | undefined = getTranslationTextProtectionOptions(state.allowTopLevelApplicationShell, node, state.scope),
+): TranslationTextProtectionOptions {
+    return {
+        ...protection,
+        sourceTextSlotHosts: new Set((state.singleTextSlotHosts || []).map(({host}) => host)),
+    };
 }
 
 /** 按目标模式复用已提交的原译文槽重绘当前工件；不触碰原文提示登记。 */
@@ -80,10 +119,8 @@ function presentTranslationDisplayMode(node: HTMLElement, state: TranslationStat
     const core = getCurrentTranslationCore(state.scope);
     const boundary = getTranslationStateProtectionBoundary(node, state);
     const protection = getTranslationTextProtectionOptions(state.allowTopLevelApplicationShell, node, state.scope);
-    const parts = collectLiveTranslationTextSlots(node, core.shouldStayOriginal, boundary, {
-        ...protection,
-        sourceTextSlotHosts: new Set((state.singleTextSlotHosts || []).map(({host}) => host)),
-    });
+    const parts = collectLiveTranslationTextSlots(node, core.shouldStayOriginal, boundary,
+        getProtectionOptionsWithSlots(node, state, protection));
     if (parts.length !== replay.sources.length || replay.translations.length !== parts.length ||
         parts.some((part, index) => part.source !== replay.sources[index])) return false;
 
@@ -123,10 +160,17 @@ function presentTranslationDisplayMode(node: HTMLElement, state: TranslationStat
 export function syncTranslationDisplayMode(node: HTMLElement, state: TranslationState, display: number, refresh = false,
     translationBeforeOriginal?: boolean, forceOverride = false): boolean {
     // 显式快捷方案只约束显示模式；全局上下顺序与字体对齐仍应能应用于其现有结果，顶部条主动切换时放行。
-    // 紧凑单译文只会在双语请求下产生，因此其被冻结的展示模式就是双语。
-    const requestedMode: TranslationDisplayMode = state.bilingualReplay?.displayModeOverridden && !forceOverride
-        ? (state.compactSingle ? 'bilingual' : state.mode)
+    // 紧凑单译文与交互控件均以请求模式决定原文提示，顶部条强制切换后记住最新请求模式避免后续非强制同步回弹。
+    const overridden = Boolean(state.bilingualReplay?.displayModeOverridden || state.displayModeOverridden);
+    const requestedMode: TranslationDisplayMode = overridden && !forceOverride
+        ? (state.requestedDisplayMode ?? (state.compactSingle ? 'bilingual' : state.mode))
         : display === 0 ? 'single' : 'bilingual';
+    if (forceOverride) state.requestedDisplayMode = requestedMode;
+    if (state.kind === 'content' && state.phase === 'translated' && state.mode === 'single' &&
+        requestedMode === 'bilingual' && !state.compactSingle && !state.syntheticSegment && node.isConnected &&
+        isCompactSingleTranslationCandidate(node, getProtectionOptionsWithSlots(node, state), getCurrentTranslationCore(state.scope).shouldStayOriginal)) {
+        setCompactSingle(node);
+    }
     const presented = presentTranslationDisplayMode(node, state, state.compactSingle ? 'single' : requestedMode,
         refresh, translationBeforeOriginal);
     if (state.kind === 'control' || state.compactSingle) syncCompactOriginalTooltip(node, requestedMode);

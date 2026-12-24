@@ -5,7 +5,7 @@ import {BILINGUAL_HIGHLIGHT_NAME, installBilingualSentenceHighlight} from '@/src
 import {BILINGUAL_SENTENCE_HIGHLIGHT_APPEARANCE_ID, syncBilingualSentenceHighlight} from '@/src/app/content/bilingualSentenceHighlight';
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import {DEFAULT_SENTENCE_HIGHLIGHT_APPEARANCE, MAX_SENTENCE_HIGHLIGHT_PROFILES, SENTENCE_HIGHLIGHT_STYLES, buildSentenceHighlightAppearanceCss, getSentenceHighlightAppearanceStyle, normalizeSentenceHighlightAppearance, normalizeSentenceHighlightProfiles, parseSentenceHighlightCustomCss, resolveSentenceHighlightAppearance} from '@/src/core/config/sentenceHighlight';
-import {beginTranslation, getTranslationState, markTranslationComplete, resetTranslationPresentation, restoreTranslation, setBilingualContent} from '@/src/features/full-page-translation/content/state';
+import {beginTranslation, getTranslationState, markTranslationComplete, resetTranslationPresentation, restoreAllTranslations, restoreTranslation, setBilingualContent} from '@/src/features/full-page-translation/content/state';
 
 describe('sentence highlight custom appearance', () => {
     afterEach(() => vi.unstubAllGlobals());
@@ -262,8 +262,8 @@ function fixture(html = '<p id="owner" data-row="10">First. Second.<span data-ro
         if (immediate) flush();
     };
     const highlighted = () => [...(registry.get(BILINGUAL_HIGHLIGHT_NAME) ?? [])].map(range => range.toString());
-    const mutate = (target: Node = document.querySelector('#owner')!, attributeName: string | null = null) =>
-        callback.value?.([{target, attributeName} as MutationRecord], {} as MutationObserver);
+    const mutate = (target: Node = document.querySelector('#owner')!, attributeName: string | null = null, extra: Partial<MutationRecord> = {}) =>
+        callback.value?.([{target, attributeName, ...extra} as MutationRecord], {} as MutationObserver);
     return {document, window, registry, move, flush, highlighted, mutate, disconnect, observe, frames,
         geometryReads: () => geometryReads, select: () => {collapsed = false;}};
 }
@@ -595,6 +595,41 @@ describe('paint-only bilingual hover lifecycle', () => {
         f.move(); expect(f.highlighted()).toEqual(['Changed.', '一句。']);
         f.mutate(f.document.body); expect(f.highlighted()).toEqual([]);
         f.move(); f.document.querySelector('#owner')!.remove(); f.mutate(f.document.body); expect(f.highlighted()).toEqual([]);
+        dispose();
+    });
+    it('keeps active sentence highlight when an own UI overlay mounts or unmounts on document.body', () => {
+        const f = fixture(); const dispose = installBilingualSentenceHighlight(f.document);
+        f.move(); expect(f.highlighted()).toEqual(['First.', '一句。']);
+
+        const overlay = f.document.createElement('div');
+        overlay.id = 'fluent-read-original-tooltip-container';
+        overlay.setAttribute('data-fluent-read-ui', 'true');
+        overlay.setAttribute('data-fr-translation-owned', 'true');
+        f.mutate(f.document.body, null, {type: 'childList', addedNodes: [overlay] as unknown as NodeList, removedNodes: [] as unknown as NodeList});
+        expect(f.highlighted()).toEqual(['First.', '一句。']);
+        f.mutate(f.document.body, null, {type: 'childList', addedNodes: [] as unknown as NodeList, removedNodes: [overlay] as unknown as NodeList});
+        expect(f.highlighted()).toEqual(['First.', '一句。']);
+
+        const onlyUi = f.document.createElement('div');
+        onlyUi.setAttribute('data-fluent-read-ui', 'true');
+        const regular = f.document.createElement('div');
+        for (const mutation of [
+            {addedNodes: [f.document.createTextNode('x')], removedNodes: []},
+            {addedNodes: [regular], removedNodes: []},
+            {addedNodes: [onlyUi], removedNodes: []},
+            {addedNodes: [overlay, regular], removedNodes: []},
+        ]) {
+            f.move(); expect(f.highlighted()).toEqual(['First.', '一句。']);
+            f.mutate(f.document.body, null, {
+                type: 'childList',
+                addedNodes: mutation.addedNodes as unknown as NodeList,
+                removedNodes: mutation.removedNodes as unknown as NodeList,
+            });
+            expect(f.highlighted()).toEqual([]);
+        }
+        restoreAllTranslations();
+        f.move('#outside', 20, 15, 0, false);
+        expect(f.frames.size).toBe(0);
         dispose();
     });
     it('rejects duplicate wrappers, missing text, oversized owners and nontranslation content', () => {

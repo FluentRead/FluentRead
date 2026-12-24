@@ -5,7 +5,7 @@
  * 模块边界：本文件只解释已取得的 Response，不读写 OAuth 或配对凭据，不构造翻译/阅读提示词，也不发起供应商网络请求。
  */
 
-import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
+import {cancelResponseReader, cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 
 type EventRecord = Record<string, unknown>;
 type ResponseErrorKind = 'response' | 'provider' | 'rate-limit' | 'authentication' | 'bad-request';
@@ -156,8 +156,7 @@ export async function* streamChatGPTPlanEvents(response: Response, signal?: Abor
         }
     } finally {
         signal?.removeEventListener('abort', onAbort);
-        try { await reader.cancel(); } catch { /* 已终止的传输无需再次取消。 */ }
-        reader.releaseLock();
+        cancelResponseReader(reader);
     }
 }
 

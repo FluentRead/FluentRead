@@ -6,6 +6,7 @@
  */
 import {findTextPointAtPoint} from '@/src/core/translation/dom';
 import {alignBilingualSentences, type SentenceSpan} from '@/src/core/translation/sentenceAlignment';
+import {allMutationNodesMatch} from './mutationObservation';
 import {getTranslationState, hasActiveTranslations} from './state';
 
 export const BILINGUAL_HIGHLIGHT_NAME = 'fluentread-bilingual-sentence';
@@ -206,6 +207,12 @@ function ownerFor(target: Element): {owner: Element; wrapper: HTMLElement} | nul
     return null;
 }
 
+function isOwnUiOverlayNode(node: Node): boolean {
+    return node.nodeType === 1 &&
+        (node as Element).getAttribute('data-fluent-read-ui') === 'true' &&
+        (node as Element).getAttribute('data-fr-translation-owned') === 'true';
+}
+
 export function installBilingualSentenceHighlight(document: Document): () => void {
     const view = document.defaultView as HighlightView | null;
     const registry = view?.CSS?.highlights;
@@ -225,6 +232,7 @@ export function installBilingualSentenceHighlight(document: Document): () => voi
     const ownerAncestors: Node[] = [];
     const observer = new view.MutationObserver(records => {
         if (owner && (!owner.isConnected || records.some(record => record.attributeName !== formulaAttribute
+            && !(record.type === 'childList' && allMutationNodesMatch(record, isOwnUiOverlayNode))
             && (owner!.contains(record.target) || ownerAncestors.some(ancestor => record.target.contains(ancestor)))))) clear();
     });
     function unpaint(): void {

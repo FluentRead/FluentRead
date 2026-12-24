@@ -2245,4 +2245,37 @@ describe('悬浮防误触护栏（pointerdown / wheel / dragstart / buttons / �
         cNull.abort();
         cWin.abort();
     });
+
+    it('提供 subscribeConfig 且热键为 none 或全局关闭时不绑定手势监听，开启后动态挂载并在关闭时卸载', () => {
+        const listeners = new Set<() => void>();
+        const subscribeConfig = (listener: () => void) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+        };
+        const {deps, documentTarget, windowTarget, controller} = mountHarness({
+            config: {on: true, hotkey: 'none', customHotkey: '', mouseHoverTranslationDelay: 50},
+            subscribeConfig,
+        });
+        const activeCount = (target: {listeners: Map<string, readonly unknown[]>}) =>
+            [...target.listeners.values()].reduce((sum, bucket) => sum + bucket.length, 0);
+        expect(activeCount(documentTarget)).toBe(0);
+        expect(activeCount(windowTarget)).toBe(0);
+
+        deps.config.hotkey = 'Control';
+        for (const listener of [...listeners]) listener();
+        expect(activeCount(documentTarget)).toBeGreaterThan(0);
+        expect(activeCount(windowTarget)).toBeGreaterThan(0);
+
+        deps.config.hotkey = 'none';
+        for (const listener of [...listeners]) listener();
+        expect(activeCount(documentTarget)).toBe(0);
+        expect(activeCount(windowTarget)).toBe(0);
+
+        deps.config.hotkey = 'Control';
+        for (const listener of [...listeners]) listener();
+        controller.abort();
+        expect(activeCount(documentTarget)).toBe(0);
+        expect(activeCount(windowTarget)).toBe(0);
+        expect(listeners.size).toBe(0);
+    });
 });

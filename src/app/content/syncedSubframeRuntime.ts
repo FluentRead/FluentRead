@@ -233,6 +233,7 @@ export async function startSyncedSubframeApp(options: SyncedSubframeAppOptions):
             activation.signal,
             () => { ensurePageStyles(); resetHover(); resetFull(); },
             toggle,
+            subscribeConfig,
         );
     };
     const controller = createFrameSessionController({

@@ -143,6 +143,7 @@ function mapStatusToErrorCode(status: number): CloudErrorCode {
 async function readResponseTextBounded(
     response: Response,
     maxBytes = FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES,
+    timeoutMs = FLUENTREAD_CLOUD_REQUEST_TIMEOUT_MS,
 ): Promise<string> {
     const contentLengthHeader = response.headers.get('Content-Length');
     if (contentLengthHeader !== null) {
@@ -152,13 +153,19 @@ async function readResponseTextBounded(
             throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云服务响应体积超过安全上限。', {status: response.status});
         }
     }
+    const readAbort = createRuntimeAbortContext(timeoutMs);
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        readAbort.signal.addEventListener('abort', () => {
+            reject(new FluentReadCloudError('NETWORK_ERROR', '读取 FluentRead 云同步响应超时，请稍后重试。'));
+        }, {once: true});
+    });
     if (response.body && typeof response.body.getReader === 'function') {
         const reader = response.body.getReader();
         const chunks: Uint8Array[] = [];
         let total = 0;
         try {
             while (true) {
-                const {done, value} = await reader.read();
+                const {done, value} = await Promise.race([reader.read(), timeoutPromise]);
                 if (done) break;
                 total += value.byteLength;
                 if (total > maxBytes) {
@@ -167,6 +174,7 @@ async function readResponseTextBounded(
                 chunks.push(value);
             }
         } finally {
+            readAbort.cleanup();
             cancelResponseReader(reader);
         }
         const merged = new Uint8Array(total);
@@ -177,17 +185,24 @@ async function readResponseTextBounded(
         }
         return textDecoder.decode(merged);
     }
-    const text = await response.text();
-    if (textEncoder.encode(text).byteLength > maxBytes) {
-        throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云服务响应体积超过安全上限。', {status: response.status});
+    try {
+        const text = await Promise.race([response.text(), timeoutPromise]);
+        if (textEncoder.encode(text).byteLength > maxBytes) {
+            throw new FluentReadCloudError('PAYLOAD_TOO_LARGE', '云服务响应体积超过安全上限。', {status: response.status});
+        }
+        return text;
+    } finally {
+        readAbort.cleanup();
     }
-    return text;
 }
 
-async function parseErrorResponse(response: Response): Promise<FluentReadCloudError> {
+async function parseErrorResponse(
+    response: Response,
+    timeoutMs = FLUENTREAD_CLOUD_REQUEST_TIMEOUT_MS,
+): Promise<FluentReadCloudError> {
     let payload: {error?: {code?: unknown; message?: unknown; details?: unknown}} | null = null;
     try {
-        const rawText = await readResponseTextBounded(response);
+        const rawText = await readResponseTextBounded(response, FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES, timeoutMs);
         payload = JSON.parse(rawText) as {error?: {code?: unknown; message?: unknown; details?: unknown}};
     } catch {
         payload = null;
@@ -207,8 +222,11 @@ async function parseErrorResponse(response: Response): Promise<FluentReadCloudEr
     return new FluentReadCloudError(code, message, {status: response.status, details});
 }
 
-async function parseJsonBody<T>(response: Response): Promise<T> {
-    const rawText = await readResponseTextBounded(response);
+async function parseJsonBody<T>(
+    response: Response,
+    timeoutMs = FLUENTREAD_CLOUD_REQUEST_TIMEOUT_MS,
+): Promise<T> {
+    const rawText = await readResponseTextBounded(response, FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES, timeoutMs);
     try {
         return JSON.parse(rawText) as T;
     } catch {
@@ -252,6 +270,9 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
     const timeoutMs = ports.timeoutMs ?? FLUENTREAD_CLOUD_REQUEST_TIMEOUT_MS;
     let refreshInFlight: Promise<CloudAuthTokens> | null = null;
 
+    const parseError = (response: Response) => parseErrorResponse(response, timeoutMs);
+    const parseJson = <T>(response: Response) => parseJsonBody<T>(response, timeoutMs);
+
     function buildUrl(path: string, overrideBaseUrl?: string): string {
         const base = normalizeCloudApiBaseUrl(overrideBaseUrl ?? ports.getBaseUrl());
         return `${base}${path}`;
@@ -286,13 +307,13 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                 body: JSON.stringify({refresh_token: current.refreshToken}),
             });
             if (!response.ok) {
-                const err = await parseErrorResponse(response);
+                const err = await parseError(response);
                 if (err.code === 'UNAUTHORIZED' && ports.getTokens()?.sessionId === expectedSessionId) {
                     await ports.onAuthInvalidated();
                 }
                 throw err;
             }
-            const body = await parseJsonBody<{
+            const body = await parseJson<{
                 access_token: string;
                 access_expires_in: number;
                 refresh_token: string;
@@ -342,7 +363,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
         if (first.status !== 401) return first;
 
         // 二次验证 OTP 错误可能返回 401 INVALID_OTP，绝不触发令牌刷新、重试消费 OTP 或强制登出。
-        const firstErr = await parseErrorResponse(first.clone());
+        const firstErr = await parseError(first.clone());
         if (firstErr.code === 'INVALID_OTP') return first;
 
         const refreshed = await refreshTokensSingleflight();
@@ -350,7 +371,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
         retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`);
         const retried = await doFetch(buildUrl(path), {...init, headers: retryHeaders});
         if (retried.status === 401) {
-            const retriedErr = await parseErrorResponse(retried.clone());
+            const retriedErr = await parseError(retried.clone());
             if (retriedErr.code !== 'INVALID_OTP' && ports.getTokens()?.sessionId === refreshed.sessionId) {
                 await ports.onAuthInvalidated();
             }
@@ -363,7 +384,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
             const response = await doFetch(buildUrl('/healthz', overrideBaseUrl), {method: 'GET'});
             if (!response.ok) return {ok: false};
             try {
-                const body = await parseJsonBody<{status?: string; env?: string}>(response);
+                const body = await parseJson<{status?: string; env?: string}>(response);
                 return {ok: body.status === 'ok', env: typeof body.env === 'string' ? body.env : undefined};
             } catch {
                 return {ok: false};
@@ -376,8 +397,8 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({email}),
             });
-            if (!response.ok) throw await parseErrorResponse(response);
-            const body = await parseJsonBody<{expires_in_sec: number}>(response);
+            if (!response.ok) throw await parseError(response);
+            const body = await parseJson<{expires_in_sec: number}>(response);
             return {expiresInSec: body.expires_in_sec};
         },
 
@@ -392,8 +413,8 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                     platform: params.platform,
                 }),
             });
-            if (!response.ok) throw await parseErrorResponse(response);
-            const body = await parseJsonBody<{
+            if (!response.ok) throw await parseError(response);
+            const body = await parseJson<{
                 user: CloudUserProfile;
                 access_token: string;
                 access_expires_in: number;
@@ -422,8 +443,8 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({purpose}),
             });
-            if (!response.ok) throw await parseErrorResponse(response);
-            const body = await parseJsonBody<{expires_in_sec: number}>(response);
+            if (!response.ok) throw await parseError(response);
+            const body = await parseJson<{expires_in_sec: number}>(response);
             return {expiresInSec: body.expires_in_sec};
         },
 
@@ -443,8 +464,8 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
 
         async getVaultMeta(): Promise<CloudVaultMetaResponse> {
             const response = await authedFetch('/v1/vault/meta', {method: 'GET'});
-            if (!response.ok) throw await parseErrorResponse(response);
-            const rawMeta = await parseJsonBody<unknown>(response);
+            if (!response.ok) throw await parseError(response);
+            const rawMeta = await parseJson<unknown>(response);
             const meta = parseVaultMetaPayload(rawMeta);
             const etag = response.headers.get('ETag') ?? `"vv-${meta.vault_version}-kw-${meta.key_wrap_version}"`;
             return {meta, etag};
@@ -459,8 +480,8 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                 headers,
                 body: JSON.stringify(meta),
             });
-            if (!response.ok) throw await parseErrorResponse(response);
-            const rawSaved = await parseJsonBody<unknown>(response);
+            if (!response.ok) throw await parseError(response);
+            const rawSaved = await parseJson<unknown>(response);
             const saved = parseVaultMetaPayload(rawSaved);
             const etag = response.headers.get('ETag') ?? `"vv-${saved.vault_version}-kw-${saved.key_wrap_version}"`;
             return {meta: saved, etag};
@@ -476,8 +497,8 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                     otp_code: otpCode,
                 }),
             });
-            if (!response.ok) throw await parseErrorResponse(response);
-            const body = await parseJsonBody<{next_vault_version: number}>(response);
+            if (!response.ok) throw await parseError(response);
+            const body = await parseJson<{next_vault_version: number}>(response);
             return {nextVaultVersion: body.next_vault_version};
         },
 
@@ -490,7 +511,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                     otp_code: otpCode,
                 }),
             });
-            if (!response.ok) throw await parseErrorResponse(response);
+            if (!response.ok) throw await parseError(response);
         },
 
         async getSlot(slot, ifNoneMatch): Promise<CloudGetSlotResponse> {
@@ -502,12 +523,12 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
             });
             if (response.status === 304) return {status: 'not-modified'};
             if (response.status === 404) {
-                const err = await parseErrorResponse(response);
+                const err = await parseError(response);
                 if (err.code === 'SLOT_NOT_FOUND') return {status: 'not-found'};
                 throw err;
             }
-            if (!response.ok) throw await parseErrorResponse(response);
-            const envelope = await parseJsonBody<EncryptedSlotEnvelope>(response);
+            if (!response.ok) throw await parseError(response);
+            const envelope = await parseJson<EncryptedSlotEnvelope>(response);
             const etag = response.headers.get('ETag') ?? '';
             const headerVv = Number(response.headers.get('X-Vault-Version'));
             const headerRev = Number(response.headers.get('X-Vault-Revision'));
@@ -533,8 +554,8 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                 headers,
                 body: JSON.stringify(params.envelope),
             });
-            if (!response.ok) throw await parseErrorResponse(response);
-            const body = await parseJsonBody<{
+            if (!response.ok) throw await parseError(response);
+            const body = await parseJson<{
                 slot: FluentReadCloudSlot;
                 vault_version: number;
                 revision: number;
@@ -559,13 +580,13 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
                 method: 'DELETE',
                 headers: {'If-Match': ifMatch},
             });
-            if (!response.ok) throw await parseErrorResponse(response);
+            if (!response.ok) throw await parseError(response);
         },
 
         async getQuota(): Promise<CloudQuotaStatus> {
             const response = await authedFetch('/v1/vault/quota', {method: 'GET'});
-            if (!response.ok) throw await parseErrorResponse(response);
-            const body = await parseJsonBody<CloudQuotaWirePayload>(response);
+            if (!response.ok) throw await parseError(response);
+            const body = await parseJson<CloudQuotaWirePayload>(response);
             return mapWireQuotaToStatus(body);
         },
     };

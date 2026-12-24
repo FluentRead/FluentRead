@@ -446,7 +446,21 @@ export function mountQuickTranslationContentFeature(
     const detachListeners = () => {
         listenerController?.abort();
         listenerController = null;
+        pointerPositionKnown = false;
         cancelGestureAndPressedKeys();
+    };
+    const bindListeners = (targetSignal: AbortSignal) => {
+        deps.window.addEventListener('keydown', onKeydown, {capture: true, signal: targetSignal});
+        deps.window.addEventListener('keyup', onKeyup, {capture: true, signal: targetSignal});
+        deps.window.addEventListener('blur', onBlur, {signal: targetSignal});
+        deps.document.addEventListener('compositionstart', onCompositionstart, {capture: true, signal: targetSignal});
+        deps.document.addEventListener('mousemove', onMousemove, {passive: true, signal: targetSignal});
+        deps.document.addEventListener('selectionchange', onSelectionchange, {signal: targetSignal});
+        deps.document.addEventListener('pointerdown', onPointerdown, {capture: true, signal: targetSignal});
+        deps.document.addEventListener('fluentread-route-change', onRouteChange, {signal: targetSignal});
+        deps.document.addEventListener('visibilitychange', onVisibilitychange, {signal: targetSignal});
+        deps.document.addEventListener('mouseout', onMouseout, {signal: targetSignal});
+        deps.document.addEventListener('mouseover', onMouseover, {signal: targetSignal});
     };
     const syncListeners = () => {
         if (signal.aborted || !hasEnabledProfiles(deps.config) || deps.config.on === false) {
@@ -456,18 +470,7 @@ export function mountQuickTranslationContentFeature(
         if (listenerController) return;
         const next = new AbortController();
         listenerController = next;
-        const listenerSignal = next.signal;
-        deps.window.addEventListener('keydown', onKeydown, {capture: true, signal: listenerSignal});
-        deps.window.addEventListener('keyup', onKeyup, {capture: true, signal: listenerSignal});
-        deps.window.addEventListener('blur', onBlur, {signal: listenerSignal});
-        deps.document.addEventListener('compositionstart', onCompositionstart, {capture: true, signal: listenerSignal});
-        deps.document.addEventListener('mousemove', onMousemove, {passive: true, signal: listenerSignal});
-        deps.document.addEventListener('selectionchange', onSelectionchange, {signal: listenerSignal});
-        deps.document.addEventListener('pointerdown', onPointerdown, {capture: true, signal: listenerSignal});
-        deps.document.addEventListener('fluentread-route-change', onRouteChange, {signal: listenerSignal});
-        deps.document.addEventListener('visibilitychange', onVisibilitychange, {signal: listenerSignal});
-        deps.document.addEventListener('mouseout', onMouseout, {signal: listenerSignal});
-        deps.document.addEventListener('mouseover', onMouseover, {signal: listenerSignal});
+        bindListeners(next.signal);
     };
 
     syncListeners();

@@ -488,8 +488,15 @@ describe('selection modal dialog host', () => {
             expect(frames.size).toBe(0);
             observer.emit([{type: 'childList', target: window.document.body, addedNodes: [], removedNodes: []} as unknown as MutationRecord]);
             expect(frames.size).toBe(0);
+            observer.emit([{type: 'childList', target: dialog, addedNodes: [slot], removedNodes: []} as unknown as MutationRecord]);
+            expect(frames.size).toBe(0);
+            const externalChild = window.document.createElement('span');
+            observer.emit([{type: 'childList', target: dialog, addedNodes: [externalChild], removedNodes: []} as unknown as MutationRecord]);
+            expect(frames.size).toBe(1);
+            frames.get(4)!(0);
+            frames.clear();
             observer.emit([{type: 'attributes', target: dialog} as unknown as MutationRecord]);
-            const staleFrame = frames.get(4);
+            const staleFrame = frames.get(5);
             expect(staleFrame).toBeDefined();
             controller.restore();
             staleFrame?.(0);

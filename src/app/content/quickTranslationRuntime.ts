@@ -30,6 +30,7 @@ export function mountConfiguredQuickTranslation(
     signal: AbortSignal,
     resetLegacyKeyboardGestures: () => void = () => undefined,
     runFullPage?: (invocation: PageTranslationInvocation) => void,
+    subscribeConfig?: (listener: () => void) => () => void,
 ): void {
     let activeFullPageInvocation = '';
     let activeFullPageSessionId: number | undefined;
@@ -39,6 +40,7 @@ export function mountConfiguredQuickTranslation(
         window,
         isSiteDisabled,
         isEditing: isEditingInPage,
+        subscribeConfig,
         isProfileAvailable: (profile) => isTranslationServiceAvailable(profile.service || config.service),
         ...hotkeys.selectionShortcutPorts,
         resetLegacyKeyboardGestures,

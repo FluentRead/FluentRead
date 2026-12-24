@@ -925,6 +925,25 @@ describe('Safari unsigned delivery contract', () => {
             manifest.content_scripts[0].js = ['linked-assets/content.js'];
             writeFileSync(resolve(directory, 'manifest.json'), JSON.stringify(manifest));
             await expect(verifySafariBuild(directory)).rejects.toThrow('符号链接');
+
+            // 校验 content-scripts/content.js 的 Safari 离页/重试守卫与 content.esm.js 的 runtime 重试加载器
+            rmSync(resolve(directory, 'linked-assets'), {force: true});
+            reset();
+            const modernManifest = safariFixture();
+            modernManifest.content_scripts[0].js = ['content-scripts/content.js'];
+            writeFileSync(resolve(directory, 'manifest.json'), JSON.stringify(modernManifest));
+            writeFileSync(resolve(directory, 'content-scripts/content.js'), 'void import(u);');
+            await expect(verifySafariBuild(directory)).rejects.toThrow('离页保护');
+
+            writeFileSync(resolve(directory, 'content-scripts/content.js'), 'addEventListener("pagehide",()=>{});fr_retry=1;');
+            writeFileSync(resolve(directory, 'content-scripts/chunks/content.esm.js'), 'export async function __fluentReadBoot(){return import("./runtime-abc123.js");}');
+            await expect(verifySafariBuild(directory)).rejects.toThrow('__FLUENTREAD_IMPORT_CONTENT_RUNTIME__');
+
+            writeFileSync(
+                resolve(directory, 'content-scripts/chunks/content.esm.js'),
+                'export async function __fluentReadBoot(){return import("./runtime-abc123.js");};globalThis.__FLUENTREAD_IMPORT_CONTENT_RUNTIME__=(q)=>import("./runtime-abc123.js"+q);',
+            );
+            await expect(verifySafariBuild(directory)).resolves.toMatchObject({version: modernManifest.version});
         } finally {rmSync(directory, {recursive: true, force: true});}
     });
 

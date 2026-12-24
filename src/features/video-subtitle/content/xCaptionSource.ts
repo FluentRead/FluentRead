@@ -99,9 +99,21 @@ export class XCaptionSource {
     }
   }
 
+  private clearContainer(container: HTMLElement | null): void {
+    if (!container) return;
+    const segment = this.getSegment(container);
+    if (segment) {
+      segment.textContent = '';
+      segment.style.display = 'none';
+    }
+    container.dataset.fluentReadCaptionSource = 'none';
+    container.dataset.fluentReadCueId = '';
+  }
+
   restoreTracks(): void {
     this.restoreTrackModes();
     this.setNativeCueHidden(null);
+    this.clearContainer(this.cachedContainer);
     this.rememberedButtonState = null;
     this.cachedCcPlayer = null;
     this.cachedCcButton = null;
@@ -151,8 +163,9 @@ export class XCaptionSource {
   }
 
   private getOrCreateContainer(video: HTMLMediaElement | null, boundPlayer?: HTMLElement): HTMLElement | null {
-    const player = boundPlayer || video?.closest<HTMLElement>(VIDEO_PLAYER_SELECTOR) || video?.parentElement || findVideoPlayer();
-    if (!player) return null;
+    if (video && video.isConnected === false) return null;
+    const player = boundPlayer || (video ? video.closest<HTMLElement>(VIDEO_PLAYER_SELECTOR) || video.parentElement : findVideoPlayer());
+    if (!player || player.isConnected === false) return null;
     let container: HTMLElement | null = this.cachedContainer?.isConnected && this.cachedContainer.id === VIDEO_AI_CAPTION_CONTAINER_ID
       ? this.cachedContainer
       : document.getElementById(VIDEO_AI_CAPTION_CONTAINER_ID);

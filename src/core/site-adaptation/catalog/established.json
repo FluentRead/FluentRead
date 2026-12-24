@@ -166,10 +166,12 @@
     "priority": 600,
     "mode": "augment",
     "watchIgnore": [
-      "a[href]:is(header nav[data-component=Breadcrumbs] [data-component=\"Breadcrumbs.Item\"],main [data-listview-component=items-list] [data-testid=author-filter-link]):not(.markdown-body,.markdown-body *)"
+      "a[href]:is(header nav[data-component=Breadcrumbs] [data-component=\"Breadcrumbs.Item\"],main [data-listview-component=items-list] [data-testid=author-filter-link]):not(.markdown-body,.markdown-body *)",
+      "#repository-container-header :is([itemprop=\"author\"],.author,[itemprop=\"name\"]) a[href]:not(.markdown-body,.markdown-body *)"
     ],
     "omit": [
-      "a[href]:is(header nav[data-component=Breadcrumbs] [data-component=\"Breadcrumbs.Item\"],main [data-listview-component=items-list] [data-testid=author-filter-link]):not(.markdown-body,.markdown-body *)"
+      "a[href]:is(header nav[data-component=Breadcrumbs] [data-component=\"Breadcrumbs.Item\"],main [data-listview-component=items-list] [data-testid=author-filter-link]):not(.markdown-body,.markdown-body *)",
+      "#repository-container-header :is([itemprop=\"author\"],.author,[itemprop=\"name\"]) a[href]:not(.markdown-body,.markdown-body *)"
     ]
   },
   {

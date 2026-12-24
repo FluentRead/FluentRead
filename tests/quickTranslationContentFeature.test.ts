@@ -1188,4 +1188,50 @@ describe('局部快捷方案的容器选择路由', () => {
         windowTarget.emit('keyup', keyboardEvent({key: 't', code: 'KeyT', ctrlKey: false, altKey: false}));
         expect(deps.runHover).not.toHaveBeenCalled();
     });
+
+    it('提供 subscribeConfig 且无快捷方案时不绑定监听，新增方案后动态挂载并在清空或中止时卸载', () => {
+        const listeners = new Set<() => void>();
+        const subscribeConfig = (listener: () => void) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+        };
+        const {deps, documentTarget, windowTarget, controller} = mountHarness({
+            config: {on: true, quickTranslationProfiles: []},
+            subscribeConfig,
+        });
+        const docSignals: AbortSignal[] = [];
+        const winSignals: AbortSignal[] = [];
+        const origDocAdd = documentTarget.addEventListener.bind(documentTarget);
+        const origWinAdd = windowTarget.addEventListener.bind(windowTarget);
+        documentTarget.addEventListener = (type, listener, options) => {
+            if (typeof options === 'object' && options?.signal) docSignals.push(options.signal);
+            origDocAdd(type, listener, options);
+        };
+        windowTarget.addEventListener = (type, listener, options) => {
+            if (typeof options === 'object' && options?.signal) winSignals.push(options.signal);
+            origWinAdd(type, listener, options);
+        };
+        const activeSignalCount = (signals: readonly AbortSignal[]) => signals.filter(s => !s.aborted).length;
+        expect(activeSignalCount(docSignals)).toBe(0);
+        expect(activeSignalCount(winSignals)).toBe(0);
+
+        deps.config.quickTranslationProfiles = [profile('hover-ctrl-t', 'hover', 'Ctrl+T')];
+        for (const listener of [...listeners]) listener();
+        expect(activeSignalCount(docSignals)).toBe(8);
+        expect(activeSignalCount(winSignals)).toBe(3);
+
+        deps.config.quickTranslationProfiles = [];
+        for (const listener of [...listeners]) listener();
+        expect(activeSignalCount(docSignals)).toBe(0);
+        expect(activeSignalCount(winSignals)).toBe(0);
+
+        deps.config.quickTranslationProfiles = [profile('hover-ctrl-t', 'hover', 'Ctrl+T')];
+        for (const listener of [...listeners]) listener();
+        expect(activeSignalCount(docSignals)).toBe(8);
+        expect(activeSignalCount(winSignals)).toBe(3);
+        controller.abort();
+        expect(activeSignalCount(docSignals)).toBe(0);
+        expect(activeSignalCount(winSignals)).toBe(0);
+        expect(listeners.size).toBe(0);
+    });
 });

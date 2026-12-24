@@ -5,7 +5,7 @@ import {BILINGUAL_HIGHLIGHT_NAME, installBilingualSentenceHighlight} from '@/src
 import {BILINGUAL_SENTENCE_HIGHLIGHT_APPEARANCE_ID, syncBilingualSentenceHighlight} from '@/src/app/content/bilingualSentenceHighlight';
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import {DEFAULT_SENTENCE_HIGHLIGHT_APPEARANCE, MAX_SENTENCE_HIGHLIGHT_PROFILES, SENTENCE_HIGHLIGHT_STYLES, buildSentenceHighlightAppearanceCss, getSentenceHighlightAppearanceStyle, normalizeSentenceHighlightAppearance, normalizeSentenceHighlightProfiles, parseSentenceHighlightCustomCss, resolveSentenceHighlightAppearance} from '@/src/core/config/sentenceHighlight';
-import {beginTranslation, getTranslationState, markTranslationComplete, resetTranslationPresentation, restoreTranslation, setBilingualContent} from '@/src/features/full-page-translation/content/state';
+import {beginTranslation, getTranslationState, markTranslationComplete, resetTranslationPresentation, restoreAllTranslations, restoreTranslation, setBilingualContent} from '@/src/features/full-page-translation/content/state';
 
 describe('sentence highlight custom appearance', () => {
     afterEach(() => vi.unstubAllGlobals());
@@ -262,8 +262,18 @@ function fixture(html = '<p id="owner" data-row="10">First. Second.<span data-ro
         if (immediate) flush();
     };
     const highlighted = () => [...(registry.get(BILINGUAL_HIGHLIGHT_NAME) ?? [])].map(range => range.toString());
-    const mutate = (target: Node = document.querySelector('#owner')!, attributeName: string | null = null) =>
-        callback.value?.([{target, attributeName} as MutationRecord], {} as MutationObserver);
+    const mutate = (
+        target: Node = document.querySelector('#owner')!,
+        attributeName: string | null = null,
+        extra: Partial<MutationRecord> = {},
+    ) => callback.value?.([{
+        type: extra.type ?? (attributeName ? 'attributes' : 'childList'),
+        target,
+        attributeName,
+        addedNodes: extra.addedNodes ?? ([] as unknown as NodeList),
+        removedNodes: extra.removedNodes ?? ([] as unknown as NodeList),
+        ...extra,
+    } as MutationRecord], {} as MutationObserver);
     return {document, window, registry, move, flush, highlighted, mutate, disconnect, observe, frames,
         geometryReads: () => geometryReads, select: () => {collapsed = false;}};
 }
@@ -563,8 +573,10 @@ describe('paint-only bilingual hover lifecycle', () => {
     it('observes the actual ShadowRoot and clears stale sentence ranges after its text changes', () => {
         const f = fixture();
         const owner = f.document.querySelector('#owner')!;
+        const scroller = f.document.createElement('div');
         const host = f.document.createElement('div');
-        f.document.body.appendChild(host);
+        scroller.appendChild(host);
+        f.document.body.appendChild(scroller);
         const outerShadow = host.attachShadow({mode: 'open'});
         const innerHost = f.document.createElement('section');
         outerShadow.appendChild(innerHost);
@@ -583,18 +595,131 @@ describe('paint-only bilingual hover lifecycle', () => {
         f.document.dispatchEvent(point); f.flush();
         expect(f.highlighted()).toEqual(['Changed.', '一句。']);
         f.mutate(host);
+        expect(f.highlighted()).toEqual(['Changed.', '一句。']);
+        f.mutate(host, 'hidden');
+        expect(f.highlighted()).toEqual([]);
+        f.document.dispatchEvent(point); f.flush();
+        expect(f.highlighted()).toEqual(['Changed.', '一句。']);
+        const outsideScroll = new f.window.Event('scroll', {bubbles: true});
+        f.document.querySelector('#outside')!.dispatchEvent(outsideScroll);
+        expect(f.highlighted()).toEqual(['Changed.', '一句。']);
+        scroller.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
         expect(f.highlighted()).toEqual([]);
         dispose();
         expect(f.highlighted()).toEqual([]);
     });
-    it('invalidates changed sentences and detached owners, but ignores unrelated mutations', () => {
-        const f = fixture(); const dispose = installBilingualSentenceHighlight(f.document);
-        f.mutate(); f.move(); f.mutate(f.document.querySelector('#outside')!); expect(f.highlighted()).not.toEqual([]);
-        f.document.querySelector('#owner')!.firstChild!.textContent = 'Changed. Second.';
+    it('invalidates changed sentences, detached or reparented ancestors and ancestor visibility attributes, while preserving highlight on unrelated ancestor childList mutations', () => {
+        const f = fixture('<div id="scroller"><section id="parent"><p id="owner" data-row="10">First. Second.<span data-row="30" class="fluent-read-bilingual-content" data-fr-translation-owned="true">一句。二句。</span></p></section></div><div id="destination"></div>');
+        const owner = f.document.querySelector('#owner')!;
+        const parent = f.document.querySelector('#parent')!;
+        const scroller = f.document.querySelector('#scroller')!;
+        const destination = f.document.querySelector('#destination')!;
+        const dispose = installBilingualSentenceHighlight(f.document);
+        f.mutate(); f.move(); f.mutate(f.document.querySelector('#outside')!); expect(f.highlighted()).toEqual(['First.', '一句。']);
+
+        // 向 body 和直接父容器添加/移除无关兄弟元素不应清空高亮
+        const bodyTooltip = f.document.createElement('div');
+        f.document.body.appendChild(bodyTooltip);
+        f.mutate(f.document.body, null, {addedNodes: [bodyTooltip] as unknown as NodeList});
+        expect(f.highlighted()).toEqual(['First.', '一句。']);
+        bodyTooltip.remove();
+        f.mutate(f.document.body, null, {removedNodes: [bodyTooltip] as unknown as NodeList});
+        expect(f.highlighted()).toEqual(['First.', '一句。']);
+
+        const siblingBadge = f.document.createElement('span');
+        parent.appendChild(siblingBadge);
+        f.mutate(parent, null, {addedNodes: [siblingBadge] as unknown as NodeList});
+        expect(f.highlighted()).toEqual(['First.', '一句。']);
+        siblingBadge.remove();
+        f.mutate(parent, null, {removedNodes: [siblingBadge] as unknown as NodeList});
+        expect(f.highlighted()).toEqual(['First.', '一句。']);
+
+        // 修改 owner 自身文本会清空并按新文本重建
+        owner.firstChild!.textContent = 'Changed. Second.';
         f.mutate(); expect(f.highlighted()).toEqual([]);
         f.move(); expect(f.highlighted()).toEqual(['Changed.', '一句。']);
-        f.mutate(f.document.body); expect(f.highlighted()).toEqual([]);
-        f.move(); f.document.querySelector('#owner')!.remove(); f.mutate(f.document.body); expect(f.highlighted()).toEqual([]);
+
+        // 修改祖先的 hidden / style 属性会清空高亮
+        f.mutate(parent, 'hidden'); expect(f.highlighted()).toEqual([]);
+        f.move(); expect(f.highlighted()).toEqual(['Changed.', '一句。']);
+        f.mutate(f.document.body, 'style'); expect(f.highlighted()).toEqual([]);
+
+        // 祖先被移动到其他容器（owner.isConnected 仍为 true，但 removedNodes 包含祖先）会清空高亮
+        f.move(); expect(f.highlighted()).toEqual(['Changed.', '一句。']);
+        destination.appendChild(parent);
+        f.mutate(scroller, null, {removedNodes: [parent] as unknown as NodeList});
+        expect(f.highlighted()).toEqual([]);
+
+        // 移除祖先节点会清空高亮
+        f.move(); expect(f.highlighted()).toEqual(['Changed.', '一句。']);
+        parent.remove();
+        f.mutate(destination, null, {removedNodes: [parent] as unknown as NodeList});
+        expect(f.highlighted()).toEqual([]);
+
+        // 重新挂回后，直接移除 owner 也会清空高亮
+        scroller.appendChild(parent);
+        f.move(); expect(f.highlighted()).toEqual(['Changed.', '一句。']);
+        owner.remove();
+        f.mutate(parent, null, {removedNodes: [owner] as unknown as NodeList});
+        expect(f.highlighted()).toEqual([]);
+        dispose();
+    });
+    it('only clears highlight on scroll events that affect the owner container or document', () => {
+        const f = fixture('<div id="scroller"><p id="owner" data-row="10">First. Second.<span data-row="30" class="fluent-read-bilingual-content" data-fr-translation-owned="true">一句。二句。</span></p></div>');
+        const owner = f.document.querySelector('#owner')!;
+        const scroller = f.document.querySelector('#scroller')!;
+        const outside = f.document.querySelector('#outside')!;
+        const dispose = installBilingualSentenceHighlight(f.document);
+
+        // 滚动无关兄弟容器不清空高亮（linkedom 需 bubbles: true 才会送达 document 捕获监听器）
+        f.move(); expect(f.highlighted()).toEqual(['First.', '一句。']);
+        outside.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
+        expect(f.highlighted()).toEqual(['First.', '一句。']);
+
+        // 滚动 document、documentElement、body、包含 owner 的祖先容器以及 owner 自身都会清空高亮
+        for (const target of [f.document, f.document.documentElement, f.document.body, scroller, owner]) {
+            f.move(); expect(f.highlighted()).toEqual(['First.', '一句。']);
+            target.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
+            expect(f.highlighted()).toEqual([]);
+        }
+        dispose();
+    });
+    it('keeps active sentence highlight when an own UI overlay mounts or unmounts on document.body or owner', () => {
+        const f = fixture(); const dispose = installBilingualSentenceHighlight(f.document);
+        const owner = f.document.querySelector('#owner')!;
+        f.move(); expect(f.highlighted()).toEqual(['First.', '一句。']);
+
+        const overlay = f.document.createElement('div');
+        overlay.id = 'fluent-read-original-tooltip-container';
+        overlay.setAttribute('data-fluent-read-ui', 'true');
+        overlay.setAttribute('data-fr-translation-owned', 'true');
+        for (const target of [f.document.body, owner]) {
+            f.mutate(target, null, {type: 'childList', addedNodes: [overlay] as unknown as NodeList, removedNodes: [] as unknown as NodeList});
+            expect(f.highlighted()).toEqual(['First.', '一句。']);
+            f.mutate(target, null, {type: 'childList', addedNodes: [] as unknown as NodeList, removedNodes: [overlay] as unknown as NodeList});
+            expect(f.highlighted()).toEqual(['First.', '一句。']);
+        }
+
+        const onlyUi = f.document.createElement('div');
+        onlyUi.setAttribute('data-fluent-read-ui', 'true');
+        const regular = f.document.createElement('div');
+        for (const mutation of [
+            {addedNodes: [f.document.createTextNode('x')], removedNodes: []},
+            {addedNodes: [regular], removedNodes: []},
+            {addedNodes: [onlyUi], removedNodes: []},
+            {addedNodes: [overlay, regular], removedNodes: []},
+        ]) {
+            f.move(); expect(f.highlighted()).toEqual(['First.', '一句。']);
+            f.mutate(owner, null, {
+                type: 'childList',
+                addedNodes: mutation.addedNodes as unknown as NodeList,
+                removedNodes: mutation.removedNodes as unknown as NodeList,
+            });
+            expect(f.highlighted()).toEqual([]);
+        }
+        restoreAllTranslations();
+        f.move('#outside', 20, 15, 0, false);
+        expect(f.frames.size).toBe(0);
         dispose();
     });
     it('rejects duplicate wrappers, missing text, oversized owners and nontranslation content', () => {
@@ -621,6 +746,12 @@ describe('paint-only bilingual hover lifecycle', () => {
         syncBilingualSentenceHighlight(f.document, true); f.move(); expect(f.highlighted()).toEqual(['First.', '一句。']);
         f.registry.set(BILINGUAL_HIGHLIGHT_NAME, new Set());
         syncBilingualSentenceHighlight(f.document, false); expect(f.registry.has(BILINGUAL_HIGHLIGHT_NAME)).toBe(true);
+        restoreAllTranslations();
+        const idle = fixture('<p id="owner">Untranslated.</p>');
+        const disposeIdle = installBilingualSentenceHighlight(idle.document);
+        idle.move('#owner', 20, 15, 0, false);
+        expect(idle.frames.size).toBe(0);
+        disposeIdle();
     });
 });
 

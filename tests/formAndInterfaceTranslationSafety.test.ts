@@ -1069,5 +1069,263 @@ describe('flex/grid-blockified labels, compact UI region symmetry, and tight-cli
         // documentElement/body stop cleanly.
         expect(hasTightBilingualClip(document.body as HTMLElement)).toBe(false);
     });
+
+    it('classifies Primer data-component buttons and nested interactive wrappers while keeping prose cards bilingual', async () => {
+        const {
+            findTranslationControlOwner,
+            isTranslationControlElement,
+        } = await import('@/src/core/translation/layout');
+        const {isCompactSingleTranslationCandidate} = await import('@/src/core/translation/public');
+        const {document, core} = createStyledFixture(`
+            <main>
+                <a id="prc-fork-btn" class="prc-Button-ButtonBase-9n-Xk" data-component="Button" href="#fork">
+                    <span id="prc-fork-content" data-component="buttonContent">
+                        <span id="prc-fork-text" data-component="text">Fork</span>
+                    </span>
+                </a>
+                <details>
+                    <summary id="prc-code-summary" data-component="Button">
+                        <span id="prc-code-content" data-component="buttonContent">
+                            <span id="prc-code-text" data-component="text">Code</span>
+                        </span>
+                    </summary>
+                </details>
+                <a id="prc-link-btn" data-component="LinkButton" href="#docs"><span id="prc-link-btn-span">Docs</span></a>
+                <a id="prc-icon-btn" data-component="IconButton" href="#star"><span id="prc-icon-btn-span">Star</span></a>
+                <a id="prc-prose-card" data-component="Button" href="#card"><p id="prc-prose-body">First sentence in a button card. Second sentence stays bilingual.</p></a>
+                <span id="prc-plain-text" data-component="Text">Plain text</span>
+                <details><summary id="plain-summary"><span id="plain-summary-span">Watch</span></summary></details>
+                <details><summary id="block-summary"><span id="block-summary-span">Watch</span></summary></details>
+                <details><summary id="faq-summary"><span id="faq-summary-span">How does this work?</span></summary></details>
+                <a id="nested-nav-a" href="#prs"><span id="nested-nav-mid"><span id="nested-nav-leaf">Pull requests</span></span></a>
+                <a id="nested-depth3-a" href="#d3"><span id="nested-depth3-s1"><em id="nested-depth3-s2"><strong id="nested-depth3-leaf">Deep</strong></em></span></a>
+                <a id="nested-depth4-a" href="#d4"><span><span><span><span id="nested-depth4-leaf">Too deep</span></span></span></span></a>
+                <a id="nested-div-a" href="#div"><div><span id="nested-div-leaf">Blocked</span></div></a>
+                <a id="inline-h-visible-a" href="#deploy" style="height: 28px"><svg width="16" height="16"></svg><span id="inline-h-visible-span">Deploy</span></a>
+                <a id="maxh-visible-a" href="#rel"><span id="maxh-visible-span">Release</span></a>
+                <a id="auto-h-flex-a" href="#norm"><span id="auto-h-flex-span">Normal link</span></a>
+                <label id="flex-label"><span id="flex-label-span">Remember me</span></label>
+            </main>
+        `, {
+            'prc-fork-btn': {display: 'inline-flex'},
+            'prc-fork-content': {display: 'grid'},
+            'prc-fork-text': {display: 'block'},
+            'prc-code-summary': {display: 'inline-flex'},
+            'prc-code-content': {display: 'grid'},
+            'prc-code-text': {display: 'block'},
+            'prc-link-btn': {display: 'inline-flex'},
+            'prc-link-btn-span': {display: 'block'},
+            'prc-icon-btn': {display: 'inline-flex'},
+            'prc-icon-btn-span': {display: 'block'},
+            'prc-prose-card': {display: 'inline-flex'},
+            'plain-summary': {display: 'inline-flex'},
+            'plain-summary-span': {display: 'block'},
+            'block-summary': {display: 'block'},
+            'block-summary-span': {display: 'block'},
+            'faq-summary': {display: 'inline-flex'},
+            'faq-summary-span': {display: 'block'},
+            'nested-nav-a': {display: 'flex', whiteSpace: 'nowrap'},
+            'nested-nav-mid': {display: 'flex'},
+            'nested-nav-leaf': {display: 'block'},
+            'nested-depth3-a': {display: 'flex', whiteSpace: 'nowrap'},
+            'nested-depth3-leaf': {display: 'block'},
+            'nested-depth4-a': {display: 'flex', whiteSpace: 'nowrap'},
+            'nested-depth4-leaf': {display: 'block'},
+            'nested-div-a': {display: 'flex', whiteSpace: 'nowrap'},
+            'nested-div-leaf': {display: 'block'},
+            'inline-h-visible-a': {display: 'inline-flex', overflow: 'visible', height: '28px', lineHeight: '20px'},
+            'inline-h-visible-span': {display: 'block'},
+            'maxh-visible-a': {display: 'inline-flex', overflow: 'visible', maxHeight: '28px', lineHeight: '20px'},
+            'maxh-visible-span': {display: 'block'},
+            'auto-h-flex-a': {display: 'inline-flex', overflow: 'visible', height: '21px', maxHeight: 'none', lineHeight: '20px'},
+            'auto-h-flex-span': {display: 'block'},
+            'flex-label': {display: 'inline-flex', whiteSpace: 'nowrap'},
+            'flex-label-span': {display: 'block'},
+        });
+
+        const get = (id: string) => document.getElementById(id)!;
+        // Primer Button / LinkButton / IconButton semantics grant control ownership to the outer button.
+        expect(isTranslationControlElement(get('prc-fork-btn'))).toBe(true);
+        expect(isTranslationControlElement(get('prc-code-summary'))).toBe(true);
+        expect(isTranslationControlElement(get('prc-link-btn'))).toBe(true);
+        expect(isTranslationControlElement(get('prc-icon-btn'))).toBe(true);
+        expect(isTranslationControlElement(get('prc-prose-card'))).toBe(false);
+        expect(isTranslationControlElement(get('prc-plain-text'))).toBe(false);
+
+        expect(findTranslationControlOwner(get('prc-fork-text'))).toBe(get('prc-fork-btn'));
+        expect(findTranslationControlOwner(get('prc-code-text'))).toBe(get('prc-code-summary'));
+        expect(findTranslationControlOwner(get('prc-prose-body'))).toBeNull();
+
+        expect(shouldUseSingleTranslationInBilingualMode(get('prc-fork-btn'))).toBe(true);
+        expect(shouldUseSingleTranslationInBilingualMode(get('prc-fork-text'))).toBe(true);
+        expect(shouldUseSingleTranslationInBilingualMode(get('prc-code-summary'))).toBe(true);
+        expect(shouldUseSingleTranslationInBilingualMode(get('prc-code-text'))).toBe(true);
+
+        expect(classifyGenericCandidate(get('prc-fork-text'))).toBeNull();
+        expect(classifyGenericCandidate(get('prc-fork-btn'))).toEqual({kind: 'control', reason: 'generic-control'});
+        expect(classifyGenericCandidate(get('prc-code-text'))).toBeNull();
+        expect(classifyGenericCandidate(get('prc-code-summary'))).toEqual({kind: 'control', reason: 'generic-control'});
+
+        const discovered = core.discover(document);
+        expect(discovered.find((item) => item.element.id === 'prc-fork-btn')?.kind).toBe('control');
+        expect(discovered.find((item) => item.element.id === 'prc-fork-text')).toBeUndefined();
+        expect(discovered.find((item) => item.element.id === 'prc-code-summary')?.kind).toBe('control');
+        expect(discovered.find((item) => item.element.id === 'prc-code-text')).toBeUndefined();
+
+        for (const id of [
+            'prc-fork-text', 'prc-code-text', 'prc-link-btn-span', 'prc-icon-btn-span',
+            'plain-summary-span', 'nested-nav-leaf', 'nested-depth3-leaf',
+            'inline-h-visible-span', 'maxh-visible-span', 'flex-label-span',
+        ]) {
+            expect(isCompactSingleTranslationCandidate(get(id)), id).toBe(true);
+        }
+        for (const id of [
+            'block-summary-span', 'faq-summary-span', 'nested-depth4-leaf',
+            'nested-div-leaf', 'auto-h-flex-span',
+        ]) {
+            expect(isCompactSingleTranslationCandidate(get(id)), id).toBe(false);
+        }
+    });
+
+    it('supports grid/inline-div nowrap pills, hard-clipped list/table cells, padded clientHeight, and overflow:visible fixed-height overflow', async () => {
+        const {hasTightBilingualClip, isCompactSingleTranslationCandidate} = await import('@/src/core/translation/public');
+        const {document} = createStyledFixture(`
+            <main>
+                <span id="badge-grid">Grid pill</span>
+                <span id="badge-inline-grid">Inline grid</span>
+                <div id="grid-row"><span id="badge-in-grid">Fork</span></div>
+                <div id="inline-grid-row"><span id="badge-in-inline-grid">Watch</span></div>
+                <div id="pill-div-inline-flex">Beta</div>
+                <div id="pill-div-inline-block">New</div>
+                <div id="pill-div-inline-grid">Pro</div>
+                <div id="flex-div-nowrap">Block flex div</div>
+                <strong id="non-badge-strong">Strong</strong>
+                <ul>
+                    <li id="li-hard-clip">feat: add virtual display support</li>
+                    <li id="li-nowrap-visible">Nowrap visible item</li>
+                    <li id="li-prose">Install the package from the registry.</li>
+                </ul>
+                <table>
+                    <thead><tr><th id="th-hard-clip">Status</th><th id="th-prose">Description</th></tr></thead>
+                    <tbody>
+                        <tr>
+                            <td id="td-hard-clip">fix: race condition</td>
+                            <td id="td-prose">This cell contains normal documentation text.</td>
+                            <td id="td-with-children">
+                                <div id="td-compact-div">feat: commit message inside table cell</div>
+                                <span id="td-badge-span">Passing</span>
+                                <a id="td-prose-link" href="#details">View full details</a>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div id="clip-padded">Padded tab</div>
+                <div id="clip-over-padded">Tiny padded</div>
+                <a id="clip-ov-visible-link" href="#deploy"><span id="clip-ov-visible-link-span">Deploy</span></a>
+                <div id="clip-ov-visible-row"><span id="clip-ov-visible-row-span">Deploy</span></div>
+                <div id="clip-ov-visible-expanded"><span id="clip-ov-visible-expanded-span">Expanded</span></div>
+                <section id="clip-ov-visible-section"><span id="clip-ov-visible-section-span">Section child</span></section>
+                <ul>
+                    <li id="clip-li-hidden">Clipped list item</li>
+                    <li id="clip-li-visible">Visible list item</li>
+                    <li id="clip-li-visible-parent"><span id="clip-li-visible-child">Visible li child</span></li>
+                </ul>
+                <table><tbody><tr><td id="clip-td-hidden">Clipped table cell</td></tr></tbody></table>
+            </main>
+        `, {
+            'badge-grid': {display: 'grid', whiteSpace: 'nowrap'},
+            'badge-inline-grid': {display: 'inline-grid', whiteSpace: 'pre'},
+            'grid-row': {display: 'grid'},
+            'badge-in-grid': {display: 'block', whiteSpace: 'nowrap'},
+            'inline-grid-row': {display: 'inline-grid'},
+            'badge-in-inline-grid': {display: 'block', whiteSpace: 'nowrap'},
+            'pill-div-inline-flex': {display: 'inline-flex', whiteSpace: 'nowrap'},
+            'pill-div-inline-block': {display: 'inline-block', whiteSpace: 'nowrap'},
+            'pill-div-inline-grid': {display: 'inline-grid', whiteSpace: 'nowrap'},
+            'flex-div-nowrap': {display: 'flex', whiteSpace: 'nowrap'},
+            'non-badge-strong': {display: 'inline-block', whiteSpace: 'nowrap'},
+            'li-hard-clip': {whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'},
+            'li-nowrap-visible': {display: 'inline-flex', whiteSpace: 'nowrap', overflow: 'visible'},
+            'li-prose': {whiteSpace: 'normal', overflow: 'visible'},
+            'th-hard-clip': {whiteSpace: 'nowrap', overflow: 'hidden'},
+            'th-prose': {whiteSpace: 'normal', overflow: 'visible'},
+            'td-hard-clip': {whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'},
+            'td-prose': {whiteSpace: 'normal', overflow: 'visible'},
+            'td-compact-div': {whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'},
+            'td-badge-span': {display: 'inline-block', whiteSpace: 'nowrap'},
+            'td-prose-link': {display: 'inline', whiteSpace: 'normal', overflow: 'visible'},
+            'clip-padded': {overflowY: 'hidden', height: '44px', paddingTop: '11px', paddingBottom: '11px', lineHeight: '20px'},
+            'clip-over-padded': {overflowY: 'hidden', height: '18px', paddingTop: '12px', paddingBottom: '12px', lineHeight: '20px'},
+            'clip-ov-visible-link': {display: 'inline-flex', overflow: 'visible', height: '28px', lineHeight: '20px'},
+            'clip-ov-visible-link-span': {display: 'block'},
+            'clip-ov-visible-row': {display: 'inline-flex', overflow: 'visible', height: '28px', lineHeight: '20px'},
+            'clip-ov-visible-row-span': {display: 'block'},
+            'clip-ov-visible-expanded': {display: 'inline-flex', overflow: 'visible', lineHeight: '20px'},
+            'clip-ov-visible-expanded-span': {display: 'block'},
+            'clip-ov-visible-section': {display: 'block', overflow: 'visible', height: '28px', lineHeight: '20px'},
+            'clip-ov-visible-section-span': {display: 'block'},
+            'clip-li-hidden': {overflowY: 'hidden', height: '28px', lineHeight: '20px'},
+            'clip-li-visible': {overflowY: 'visible', height: '28px', lineHeight: '20px'},
+            'clip-li-visible-parent': {overflowY: 'visible', height: '28px', lineHeight: '20px'},
+            'clip-li-visible-child': {display: 'block'},
+            'clip-td-hidden': {overflowY: 'hidden', height: '28px', lineHeight: '20px'},
+        }, {
+            metrics: {
+                'clip-padded': {clientHeight: 44, scrollHeight: 66},
+                'clip-over-padded': {clientHeight: 18, scrollHeight: 44},
+                'clip-ov-visible-link': {clientHeight: 28, scrollHeight: 43},
+                'clip-ov-visible-row': {clientHeight: 28, scrollHeight: 43},
+                'clip-ov-visible-expanded': {clientHeight: 56, scrollHeight: 56},
+                'clip-ov-visible-section': {clientHeight: 28, scrollHeight: 52},
+                'clip-li-hidden': {clientHeight: 28, scrollHeight: 72},
+                'clip-li-visible': {clientHeight: 28, scrollHeight: 72},
+                'clip-li-visible-parent': {clientHeight: 28, scrollHeight: 52},
+                'clip-td-hidden': {clientHeight: 28, scrollHeight: 72},
+            },
+            rects: {
+                'clip-ov-visible-link': {top: 10, bottom: 38, height: 28},
+                'clip-ov-visible-link-span': {top: 10, bottom: 52, height: 42},
+                'clip-ov-visible-row': {top: 10, bottom: 38, height: 28},
+                'clip-ov-visible-row-span': {top: 10, bottom: 52, height: 42},
+                'clip-ov-visible-expanded': {top: 10, bottom: 66, height: 56},
+                'clip-ov-visible-expanded-span': {top: 10, bottom: 66, height: 56},
+                'clip-ov-visible-section': {top: 10, bottom: 38, height: 28},
+                'clip-ov-visible-section-span': {top: 10, bottom: 52, height: 42},
+                'clip-li-visible-parent': {top: 10, bottom: 38, height: 28},
+                'clip-li-visible-child': {top: 10, bottom: 52, height: 42},
+            },
+        });
+
+        const get = (id: string) => document.getElementById(id)! as HTMLElement;
+        for (const id of [
+            'badge-grid', 'badge-inline-grid', 'badge-in-grid', 'badge-in-inline-grid',
+            'pill-div-inline-flex', 'pill-div-inline-block', 'pill-div-inline-grid',
+            'li-hard-clip', 'th-hard-clip', 'td-hard-clip',
+            'td-compact-div', 'td-badge-span',
+        ]) {
+            expect(isCompactSingleTranslationCandidate(get(id)), id).toBe(true);
+        }
+        for (const id of [
+            'flex-div-nowrap', 'non-badge-strong',
+            'li-nowrap-visible', 'li-prose', 'th-prose', 'td-prose', 'td-prose-link',
+        ]) {
+            expect(isCompactSingleTranslationCandidate(get(id)), id).toBe(false);
+        }
+
+        for (const id of [
+            'clip-padded', 'clip-over-padded',
+            'clip-ov-visible-link-span', 'clip-ov-visible-row-span',
+            'clip-li-hidden', 'clip-td-hidden',
+        ]) {
+            expect(hasTightBilingualClip(get(id)), id).toBe(true);
+        }
+        for (const id of [
+            'clip-ov-visible-expanded-span', 'clip-ov-visible-section-span',
+            'clip-li-visible', 'clip-li-visible-child',
+        ]) {
+            expect(hasTightBilingualClip(get(id)), id).toBe(false);
+        }
+    });
 });
+
 

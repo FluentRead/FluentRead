@@ -1,7 +1,7 @@
 import {parseHTML} from 'linkedom';
 import {buildVideoAiSubtitleVideoKey} from '@/src/features/video-subtitle/transcriptionCache';
 import {describe, expect, it, vi} from 'vitest';
-import {getVideoTranscriptionCacheRequest, getVideoTranscriptionMediaTransition, isSameVideoTranscriptionMedia, mergeVideoTranscriptionMediaIdentity, VideoTranscriptionCacheClient} from '@/src/features/video-subtitle/content/transcriptionCacheClient';
+import {extractXMediaIdFromText, getVideoTranscriptionCacheRequest, getVideoTranscriptionMediaTransition, getVideoTranscriptionPostKey, isSameVideoTranscriptionMedia, mergeVideoTranscriptionMediaIdentity, VideoMediaSwitchGuard, VideoTranscriptionCacheClient} from '@/src/features/video-subtitle/content/transcriptionCacheClient';
 
 describe('内容页完整识别缓存', () => {
   const cues = [{startMs: 200, durationMs: 1000, text: '안녕하세요.'}];
@@ -72,6 +72,54 @@ describe('内容页完整识别缓存', () => {
     expect(getVideoTranscriptionMediaTransition({directSource: 'blob:one'}, {directSource: 'blob:two'}, false, 'blob:one', 'blob:two').key).toBe('blob:two');
     expect(getVideoTranscriptionCacheRequest({} as HTMLVideoElement, 'base', 'zh', '', media)).toEqual({source: media, model: 'base', videoSourceLanguage: 'zh'});
   });
+  it('多视频共存与同 video 换 src 时绝不误判为同一媒体，且剥离冲突推文回退键并支持背景缩略图与引用推文局部链接', () => {
+    const post = {statusUrl: 'https://x.com/u/status/12/video/1', videoIndex: '1', directSource: 'blob:one'};
+    const media = {...post, poster: 'https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/a.jpg'};
+    // 1. 两个同时挂载在 DOM 中的不同 <video> 元素（previousConnected=true）即使共享推文回退键也必须隔离
+    expect(getVideoTranscriptionMediaTransition(post, {...post, directSource: 'blob:two'}, false, 'blob:one', 'blob:two', true))
+      .toEqual({sameMedia: false, identity: {poster: undefined, directSource: 'blob:two'}, key: 'blob:two'});
+    expect(getVideoTranscriptionMediaTransition(media, {...post, directSource: 'blob:two'}, false, 'blob:one', 'blob:two', true))
+      .toEqual({sameMedia: false, identity: {poster: undefined, directSource: 'blob:two'}, key: 'blob:two'});
+    // 2. 复用同一 <video> 更换不同 src：缺少同一显式媒体键时判定换媒体并剥离冲突推文回退键；显式同 mediaId 仍保留
+    expect(getVideoTranscriptionMediaTransition(media, {...post, directSource: 'blob:two'}, true, 'blob:one', 'blob:two', true))
+      .toEqual({sameMedia: false, identity: {poster: undefined, directSource: 'blob:two'}, key: 'blob:two'});
+    expect(getVideoTranscriptionMediaTransition(post, {...post, directSource: 'blob:two'}, true, 'blob:one', 'blob:two', true))
+      .toEqual({sameMedia: false, identity: {poster: undefined, directSource: 'blob:two'}, key: 'blob:two'});
+    expect(getVideoTranscriptionMediaTransition(media, {...media, directSource: 'blob:two'}, true, 'blob:one', 'blob:two', true))
+      .toMatchObject({sameMedia: true, key: 'media:123'});
+    // 新视频已切换到独立推文键时保留该推文键；已被拒收的冲突推文回退键在后续 loadstart/loadedmetadata 事件中继续被隔离
+    const otherPost = {statusUrl: 'https://x.com/u/status/99/video/1', videoIndex: '1', directSource: 'blob:two'};
+    expect(getVideoTranscriptionMediaTransition(post, otherPost, true, 'blob:one', 'blob:two', true))
+      .toMatchObject({sameMedia: false, identity: otherPost, key: 'tweet:99:video:1'});
+    expect(getVideoTranscriptionMediaTransition({poster: '', directSource: 'blob:two'}, {...post, directSource: 'blob:two'}, true, 'blob:two', 'blob:two', true, 'tweet:12:video:1'))
+      .toEqual({sameMedia: true, identity: {poster: '', directSource: 'blob:two'}, key: 'blob:two'});
+
+    // 3. 引用推文与多视频 article：各自读取局部 status 链接、独立 videoIndex 与 CSS background-image 缩略图
+    const {document} = parseHTML(
+      '<article>'
+      + '<a href="https://x.com/outer/status/111/video/1">outer</a>'
+      + '<div class="main"><div style="background-image: none"></div><div style="background-image: url(\'https://pbs.twimg.com/amplify_video_thumb/501/img/a.jpg\')"></div><video id="v1"></video></div>'
+      + '<div class="quoted-outer"><div class="quoted"><a href="https://x.com/quoted/status/222/video/1">quoted</a><video id="v2"></video></div></div>'
+      + '<div class="third"><video id="v3"></video></div>'
+      + '</article>',
+    );
+    const v1 = document.getElementById('v1') as HTMLVideoElement;
+    const v2 = document.getElementById('v2') as HTMLVideoElement;
+    const v3 = document.getElementById('v3') as HTMLVideoElement;
+    for (const v of [v1, v2, v3]) Object.defineProperties(v, {poster: {value: ''}, currentSrc: {value: `blob:${v.id}`}});
+    expect(getVideoTranscriptionCacheRequest(v1, 'tiny', 'auto', 'https://x.com/home')!.source).toMatchObject({
+      poster: 'https://pbs.twimg.com/amplify_video_thumb/501/img/a.jpg',
+      videoIndex: '1',
+    });
+    expect(getVideoTranscriptionCacheRequest(v2, 'tiny', 'auto', 'https://x.com/home')!.source).toMatchObject({
+      statusUrl: expect.stringContaining('/quoted/status/222/video/1'),
+      videoIndex: '1',
+    });
+    // 第三个无局部链接的视频不得继承第一个视频的 explicitIndex='1'
+    expect(getVideoTranscriptionCacheRequest(v3, 'tiny', 'auto', 'https://x.com/home')!.source).toMatchObject({
+      videoIndex: '3',
+    });
+  });
   it('已有缓存中的异常重复不会自动恢复到字幕画面', async () => {
     const send = vi.fn().mockResolvedValue({success: true, hit: true, cues: [{startMs: 0, durationMs: 1000, text: '吻'.repeat(50)}]});
     expect(await new VideoTranscriptionCacheClient(send).get(request)).toBeNull();
@@ -100,6 +148,62 @@ describe('内容页完整识别缓存', () => {
       vi.useRealTimers();
     }
   });
+  it('VideoMediaSwitchGuard 隔离跨视频代际、冲突推文回退键、旧媒体 sidecar 回放与 AI 会话归属', () => {
+    const guard = new VideoMediaSwitchGuard();
+    const videoA = {} as HTMLMediaElement;
+    const videoB = {} as HTMLMediaElement;
+    expect(guard.epoch).toBe(0);
+    expect(guard.disownedFallbackKey).toBe('');
+    expect(guard.isReplaying).toBe(false);
+    expect(guard.isCurrentAiMedia(videoA)).toBe(false);
+    expect(extractXMediaIdFromText('https://video.twimg.com/ext_tw_video/1001/v.mp4')).toBe('1001');
+    expect(extractXMediaIdFromText('blob:https://x.com/abc')).toBe('');
+    expect(getVideoTranscriptionPostKey(null)).toBeNull();
+    expect(getVideoTranscriptionPostKey({statusUrl: 'https://x.com/u/status/12/video/1', videoIndex: '1'})).toBe('tweet:12:video:1');
+
+    // 首次挂载（无前视频）：epoch 递增，不置 switched
+    guard.noteMediaChange(null, {statusUrl: 'https://x.com/u/status/12/video/1', videoIndex: '1'}, '', false);
+    expect(guard.epoch).toBe(1);
+    expect(guard.disownedFallbackKey).toBe('');
+
+    // 绑定 AI 会话到 videoA
+    guard.bindAiSession(videoA);
+    expect(guard.isCurrentAiMedia(videoA)).toBe(true);
+    expect(guard.isCurrentAiMedia(videoB)).toBe(false);
+    expect(guard.isCurrentAiMedia(null)).toBe(false);
+
+    // 切换到新视频且推文回退键冲突：旧 AI 会话立刻失效，冲突推文键被拒收，旧媒体 ID 被登记
+    const postA = {statusUrl: 'https://x.com/u/status/12/video/1', videoIndex: '1', poster: 'https://pbs.twimg.com/ext_tw_video_thumb/1001/a.jpg', directSource: 'https://video.twimg.com/ext_tw_video/1002/a.mp4', mediaId: 'media:1003'};
+    guard.noteMediaChange(postA, {statusUrl: 'https://x.com/u/status/12/video/1', videoIndex: '1'}, 'https://video.twimg.com/ext_tw_video/1004/a.mp4', true);
+    expect(guard.epoch).toBe(2);
+    expect(guard.isCurrentAiMedia(videoA)).toBe(false);
+    expect(guard.disownedFallbackKey).toBe('tweet:12:video:1');
+
+    // 桥接回放期间阻断无身份新视频消费旧 sidecar；显式匹配新媒体 ID 或新视频全新 sidecar 放行；无视频时阻断
+    expect(guard.shouldBlockSidecarCaption('https://pbs.twimg.com/ext_tw_video_thumb/2001/b.jpg', 'https://video.twimg.com/ext_tw_video/2001/en.vtt', true)).toBe(false);
+    expect(guard.shouldBlockSidecarCaption('', 'https://video.twimg.com/ext_tw_video/2001/en.vtt', false)).toBe(true);
+    expect(guard.shouldBlockSidecarCaption('', 'https://video.twimg.com/ext_tw_video/1001/en.vtt', true)).toBe(true);
+    expect(guard.shouldBlockSidecarCaption('', 'https://video.twimg.com/ext_tw_video/2001/en.vtt', true)).toBe(false);
+    let insideReplay = false;
+    guard.runBridgeReplay(() => {
+      insideReplay = guard.isReplaying;
+      expect(guard.shouldBlockSidecarCaption('', 'https://video.twimg.com/ext_tw_video/2001/en.vtt', true)).toBe(true);
+    });
+    expect(insideReplay).toBe(true);
+    expect(guard.isReplaying).toBe(false);
+
+    // 新视频身份补全后清空冲突推文回退键；旧媒体 ID 集合有界淘汰
+    guard.noteSameMediaIdentityChange();
+    expect(guard.disownedFallbackKey).toBe('');
+    for (let i = 0; i < 260; i += 1) {
+      guard.noteMediaChange({mediaId: String(5000 + i)}, null, '', true);
+    }
+    guard.clearAiSession();
+    guard.reset();
+    expect(guard.disownedFallbackKey).toBe('');
+    expect(guard.shouldBlockSidecarCaption('', 'https://video.twimg.com/ext_tw_video/1001/en.vtt', true)).toBe(false);
+  });
+
   it('只向后台发送文本结果，写入失败不影响当前字幕', async () => {
     const send = vi.fn().mockResolvedValue({success: true});
     const cache = new VideoTranscriptionCacheClient(send);

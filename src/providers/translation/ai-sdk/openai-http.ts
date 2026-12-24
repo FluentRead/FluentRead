@@ -6,6 +6,7 @@
  * 协议依据：Vercel AI SDK 7.0.165、openai-compatible 3.0.87 与 provider-utils 5.0.76（Apache-2.0）；产物保留上游版权和许可来源。
  */
 import {readRuntimeUserAgent} from '@/src/platform/browser/capabilities';
+import {cancelResponseReader, cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 import type {OpenAICompatibleCall, OpenAICompatibleExecution} from './openai-transport';
 import {readOpenAICompatibleText, type OpenAICompatibleMessageContent} from './openai-response-text';
 import {normalizeLlmTransportError, type LlmHttpFailure} from './transport-errors';
@@ -40,7 +41,7 @@ async function readBody(response: Response): Promise<string> {
   const limit = 2 * 1024 * 1024 * 1024;
   const declared = response.headers.get('content-length');
   if (declared !== null && parseInt(declared, 10) > limit) {
-    try { await response.body?.cancel(); } catch { /* 取消失败不覆盖大小错误。 */ }
+    cancelUnreadResponseBody(response);
     throw new Error('Response exceeds the supported size');
   }
   if (!response.body) return '';
@@ -56,8 +57,7 @@ async function readBody(response: Response): Promise<string> {
       chunks.push(chunk.value);
     }
   } finally {
-    try { await reader.cancel(); } catch { /* 保留原读取错误。 */ }
-    finally { reader.releaseLock(); }
+    cancelResponseReader(reader);
   }
   const bytes = new Uint8Array(length);
   let offset = 0;

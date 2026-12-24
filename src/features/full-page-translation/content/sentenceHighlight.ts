@@ -6,6 +6,7 @@
  */
 import {findTextPointAtPoint} from '@/src/core/translation/dom';
 import {alignBilingualSentences, type SentenceSpan} from '@/src/core/translation/sentenceAlignment';
+import {allMutationNodesMatch} from './mutationObservation';
 import {getTranslationState, hasActiveTranslations} from './state';
 
 export const BILINGUAL_HIGHLIGHT_NAME = 'fluentread-bilingual-sentence';
@@ -206,6 +207,12 @@ function ownerFor(target: Element): {owner: Element; wrapper: HTMLElement} | nul
     return null;
 }
 
+function isOwnUiOverlayNode(node: Node): boolean {
+    return node.nodeType === 1 &&
+        (node as Element).getAttribute('data-fluent-read-ui') === 'true' &&
+        (node as Element).getAttribute('data-fr-translation-owned') === 'true';
+}
+
 export function installBilingualSentenceHighlight(document: Document): () => void {
     const view = document.defaultView as HighlightView | null;
     const registry = view?.CSS?.highlights;
@@ -222,10 +229,20 @@ export function installBilingualSentenceHighlight(document: Document): () => voi
     let active: Pair | undefined;
     let pending: {event: PointerEvent; target: Element | null} | null = null;
     let frame: number | null = null;
-    const ownerAncestors: Node[] = [];
+    const ownerAncestors = new Set<Node>();
+    const shouldClearForMutation = (record: MutationRecord): boolean => {
+        if (record.attributeName === formulaAttribute) return false;
+        if (record.type === 'childList' && allMutationNodesMatch(record, isOwnUiOverlayNode)) return false;
+        if (owner!.contains(record.target)) return true;
+        if (!ownerAncestors.has(record.target)) return false;
+        if (record.type === 'attributes') return true;
+        for (const node of record.removedNodes) {
+            if (ownerAncestors.has(node)) return true;
+        }
+        return false;
+    };
     const observer = new view.MutationObserver(records => {
-        if (owner && (!owner.isConnected || records.some(record => record.attributeName !== formulaAttribute
-            && (owner!.contains(record.target) || ownerAncestors.some(ancestor => record.target.contains(ancestor)))))) clear();
+        if (owner && (!owner.isConnected || records.some(shouldClearForMutation))) clear();
     });
     function unpaint(): void {
         paint.clear();
@@ -237,7 +254,7 @@ export function installBilingualSentenceHighlight(document: Document): () => voi
         unpaint();
         owner = null;
         ownerWrapper = null;
-        ownerAncestors.length = 0;
+        ownerAncestors.clear();
         pairs = [];
         indexedRanges = undefined;
         indexedFormulas = undefined;
@@ -265,17 +282,17 @@ export function installBilingualSentenceHighlight(document: Document): () => voi
             // 仅观察当前段落子树（带属性过滤）与祖先链自身结构/显隐属性，避免整文档无过滤 subtree 唤醒。
             const ownerOptions: MutationObserverInit = {
                 subtree: true, childList: true, characterData: true, attributes: true,
-                attributeFilter: ['style', 'class', 'hidden', 'inert', 'aria-hidden', 'translate', 'contenteditable', 'data-fr-translation-owned', 'data-fr-bilingual-sentence-formula'],
+                attributeFilter: ['style', 'class', 'hidden', 'inert', 'aria-hidden', 'translate', 'contenteditable', 'data-fr-translation-owned'],
             };
             const ancestorOptions: MutationObserverInit = {
                 childList: true, attributes: true,
                 attributeFilter: ['style', 'class', 'hidden', 'inert', 'aria-hidden', 'translate'],
             };
-            ownerAncestors.push(owner);
+            ownerAncestors.add(owner);
             observer.observe(owner, ownerOptions);
             let ancestor: Node | null = owner.parentNode;
             while (ancestor) {
-                ownerAncestors.push(ancestor);
+                ownerAncestors.add(ancestor);
                 observer.observe(ancestor, ancestor.nodeType === 1 ? ancestorOptions : {childList: true});
                 ancestor = ancestor.parentNode ?? (ancestor.nodeType === 11 ? (ancestor as ShadowRoot).host : null);
             }
@@ -329,9 +346,14 @@ export function installBilingualSentenceHighlight(document: Document): () => voi
         if (frame === null) frame = view.requestAnimationFrame(flush);
     };
     const leave = (event: PointerEvent): void => {if (!event.relatedTarget) clear();};
+    const scroll = (event: Event): void => {
+        const target = event.target;
+        if (target === document || target === document.documentElement || target === document.body
+            || ownerAncestors.has(target as Node)) clear();
+    };
     document.addEventListener('pointermove', move, {passive: true, capture: true});
     document.addEventListener('pointerout', leave, true);
-    document.addEventListener('scroll', clear, true);
+    document.addEventListener('scroll', scroll, {passive: true, capture: true});
     document.addEventListener('selectionchange', clear);
     view.addEventListener('blur', clear);
     view.addEventListener('resize', clear);
@@ -342,7 +364,7 @@ export function installBilingualSentenceHighlight(document: Document): () => voi
         clear();
         document.removeEventListener('pointermove', move, true);
         document.removeEventListener('pointerout', leave, true);
-        document.removeEventListener('scroll', clear, true);
+        document.removeEventListener('scroll', scroll, true);
         document.removeEventListener('selectionchange', clear);
         view.removeEventListener('blur', clear);
         view.removeEventListener('resize', clear);

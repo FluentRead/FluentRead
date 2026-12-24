@@ -439,6 +439,7 @@ describe('translation truncation layout', () => {
             });
 
             expect(() => normalizeOrphanedTranslationArtifacts(detachedArtifact!)).not.toThrow();
+            expect(() => normalizeOrphanedTranslationArtifacts(document.createTextNode('plain'))).not.toThrow();
 
             const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
             svg.setAttribute('class', 'fluent-read-bilingual');

@@ -137,6 +137,19 @@ export function getCachedSiteMutationMetadata(adapters: readonly TranslationSite
     return metadata;
 }
 
+export const DISCONNECTED_CANDIDATE_PRUNE_COOLDOWN_MS = 250;
+
+/** 仅在刷新观察选项或断连根达到阈值（≥16 或 ≥25%）时才执行全量 disconnect/重观察，避免单个组件卸载触发 O(roots) 风暴。 */
+export function shouldReconnectObservationRoots(removedCount: number, totalRoots: number, refreshOptions: boolean): boolean {
+    return refreshOptions || removedCount >= 16 || (removedCount > 0 && removedCount * 4 >= totalRoots);
+}
+
+/** 首轮删除立即在 0ms 执行，250ms 冷却期内的后续删除合并为单次延迟剪枝。 */
+export function computePruneScheduleDelayMs(lastRunAt: number | undefined, now: number): number {
+    if (lastRunAt === undefined) return 0;
+    return Math.max(0, DISCONNECTED_CANDIDATE_PRUNE_COOLDOWN_MS - (now - lastRunAt));
+}
+
 /**
  * 宿主重复赋相同属性或 Text 仍会投递记录；不应据此撤销译文或触发整页重扫。
  * 不跳过真实改变后的回写记录：其 oldValue 与最终值不同，仍会正常复验。

@@ -232,6 +232,12 @@ export function isIntactLoadingSyntheticChildList(
         currentTextNodes.every((node, index) => node === expectedTextNodes[index]);
 }
 
+function isOwnUiOverlayNode(node: Node): boolean {
+    if (!isElementNode(node)) return false;
+    return node.getAttribute('data-fluent-read-ui') === 'true' &&
+        node.getAttribute('data-fr-translation-owned') === 'true';
+}
+
 export function isOwnTranslationMutation(
     mutation: MutationRecord,
     loadingSyntheticChecks: WeakMap<TranslationState, boolean>,
@@ -246,6 +252,9 @@ export function isOwnTranslationMutation(
     if (mutation.type === 'attributes' && mutationElement && (
         (mutation.attributeName === 'style' && isTranslationLayoutOverrideMutation(mutationElement as HTMLElement)) ||
         (mutation.attributeName === 'class' && consumeOrphanedOwnerClassMutation(mutationElement as HTMLElement)))) return true;
+    // 原文提示等挂在 document.body 或 dialog 上的扩展浮层不属于任何正文 owner；
+    // 在 resolveStatefulMutationTarget 之前短路，避免悬浮显隐触发整页重扫与 AI 缓存清空。
+    if (mutation.type === 'childList' && allMutationNodesMatch(mutation, isOwnUiOverlayNode)) return true;
     // 不能用“位于任意插件节点内”作为判断：站点可能直接改写双语 wrapper
     // 的文本，必须让这类 mutation 进入 stale/retranslate 分支。加载/错误节点
     // 没有宿主正文，才可以直接视为插件自身变化。

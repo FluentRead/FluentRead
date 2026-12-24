@@ -292,6 +292,10 @@ export interface TranslationState {
      * 显示切换始终保持单译文，仅在请求的展示模式为双语时登记原文提示。
      */
     compactSingle?: true;
+    /** 交互控件无 bilingualReplay；显式快捷方案提交时在此保留模式覆盖标记。 */
+    displayModeOverridden?: true;
+    /** 显式模式覆盖或顶部条强制切换后记住的最新请求展示模式，防止后续非强制同步回弹。 */
+    requestedDisplayMode?: TranslationDisplayMode;
 }
 
 interface TranslationAttempt {

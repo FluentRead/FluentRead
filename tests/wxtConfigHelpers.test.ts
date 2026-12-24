@@ -791,7 +791,7 @@ describe('wxt.config extracted helpers', () => {
             'content-scripts/chunks/content.esm.js': {
                 type: 'chunk',
                 fileName: 'content-scripts/chunks/content.esm.js',
-                code: 'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/cs-writing.css","assets/cs-content.css"])))=>i.map(i=>d[i]);',
+                code: 'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/cs-writing.css","assets/cs-content.css"])))=>i.map(i=>d[i]);const load=()=>import(`./runtime-AbCd1234.js`).then(e=>e.t);',
                 imports: ['content-scripts/chunks/shared.js'],
                 dynamicImports: ['content-scripts/chunks/writing.js'],
                 viteMetadata: {importedCss: new Set(['assets/cs-content.css'])},
@@ -863,6 +863,11 @@ describe('wxt.config extracted helpers', () => {
         expect(emittedByName['content-scripts/content.js']).toContain('origin==="null"');
         expect(emittedByName['content-scripts/content.js']).toContain('imap|mailbox|imap-message|mailbox-message|news|snews|nntp');
         expect(emittedByName['content-scripts/content.js']).toContain('location?.protocol');
+        expect(emittedByName['content-scripts/content.js']).toContain('pagehide');
+        expect(emittedByName['content-scripts/content.js']).toContain('fr_retry=');
+        expect((bundle['content-scripts/chunks/content.esm.js'] as {code?: string}).code).toContain(
+            'globalThis.__FLUENTREAD_IMPORT_CONTENT_RUNTIME__=(q)=>import("./runtime-AbCd1234.js"+q).then(e=>e.t);',
+        );
         expect(emittedByName['content-scripts/neteaseMailFrame.js']).toContain('/content-scripts/neteaseMailFrame.css');
         expect(emittedByName['content-scripts/neteaseMailFrame.js']).not.toContain('@fluentread-shared-css');
         expect(emittedByName['content-scripts/supportedFrame.js']).not.toContain('__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__');

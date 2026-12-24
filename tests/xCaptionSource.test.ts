@@ -582,4 +582,38 @@ describe('X 原生字幕来源', () => {
     f.source.sync();
     expect(f.state.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(true);
   });
+
+  it('已卸载视频或断连播放器不回退挂载到页面上的另一播放器，restoreTracks 同步清空合成容器内容', () => {
+    const f = fixture();
+    f.state.aiActive = true;
+    f.state.aiCues = [{startMs: 0, durationMs: 5000, text: 'Video A AI caption'}];
+    const container = f.source.sync()!;
+    expect(container.textContent).toBe('Video A AI caption');
+    expect(container.dataset.fluentReadCaptionSource).toBe('ai');
+
+    // restoreTracks 立即清空旧容器字幕与 source 标记，避免切视频时残留旧文。
+    f.source.restoreTracks();
+    expect(container.textContent).toBe('');
+    expect(container.dataset.fluentReadCaptionSource).toBe('none');
+    expect(container.dataset.fluentReadCueId).toBe('');
+
+    // 容器缺少 segment 时 restoreTracks 也不抛错。
+    const rawContainer = f.source.sync()!;
+    rawContainer.innerHTML = '';
+    f.source.restoreTracks();
+    expect(rawContainer.dataset.fluentReadCaptionSource).toBe('none');
+
+    // 视频断连且 boundPlayer 未传入时返回 null，绝不借 findVideoPlayer() 把旧字幕挂到另一播放器。
+    const detachedVideo = f.state.video;
+    detachedVideo.remove();
+    f.state.player = undefined as unknown as HTMLElement;
+    expect(f.source.sync()).toBeNull();
+
+    // boundPlayer 本身已断连时同样返回 null。
+    const detachedPlayer = f.document.createElement('div');
+    const liveVideo = f.document.querySelector('#fullscreen video') as HTMLVideoElement;
+    f.state.video = liveVideo;
+    f.state.player = detachedPlayer;
+    expect(f.source.sync()).toBeNull();
+  });
 });

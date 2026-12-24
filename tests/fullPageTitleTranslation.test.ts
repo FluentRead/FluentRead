@@ -13,7 +13,8 @@ const hooks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/src/services/translation/client', () => ({translateText: hooks.translateText}));
-vi.mock('@/src/core/language/detect', () => ({
+vi.mock('@/src/core/language/detect', async importOriginal => ({
+    isTextInLanguage: (await importOriginal<typeof import('@/src/core/language/detect')>()).isTextInLanguage,
     shouldSkipTranslationForTarget: hooks.shouldSkip,
     shouldSkipChineseTargetParagraph: () => false,
 }));
@@ -465,5 +466,19 @@ describe('全文翻译的页面标题', () => {
 
         stopFullPageTitleTranslation();
         expect(currentTitle).toBe(ORIGINAL);
+    });
+
+    it('开启只翻译指定源语言后，跳过不匹配语种的标题，保留匹配语种翻译', async () => {
+        currentTitle = 'This English article title explains the new release';
+        hooks.translateText.mockResolvedValue('这篇英文文章标题介绍了新版本');
+        startFullPageTitleTranslation({sourceLanguage: 'ja', sourceLanguageOnly: true, targetLanguage: 'zh-Hans', service: 'openai'} as never);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(hooks.translateText).not.toHaveBeenCalled();
+        expect(currentTitle).toBe('This English article title explains the new release');
+
+        startFullPageTitleTranslation({sourceLanguage: 'en', sourceLanguageOnly: true, targetLanguage: 'zh-Hans', service: 'openai'} as never);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(hooks.translateText).toHaveBeenCalledTimes(1);
+        expect(currentTitle).toBe('这篇英文文章标题介绍了新版本');
     });
 });

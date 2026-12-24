@@ -1086,6 +1086,15 @@ describe('页面标题翻译配置', () => {
     });
 });
 
+describe('只翻译指定源语言配置', () => {
+    it('默认关闭，并仅在显式开启时保留为 true', () => {
+        expect(new Config().pageSourceLanguageOnly).toBe(false);
+        expect(normalizeConfig({}).pageSourceLanguageOnly).toBe(false);
+        expect(normalizeConfig({pageSourceLanguageOnly: true}).pageSourceLanguageOnly).toBe(true);
+        expect(normalizeConfig({pageSourceLanguageOnly: 'true'}).pageSourceLanguageOnly).toBe(false);
+    });
+});
+
 describe('全文翻译范围配置', () => {
     it('默认关闭免滚动预翻译，并保留用户已保存的字符预算', () => {
         expect(new Config().eagerTranslationCharacters).toBe(0);

@@ -697,4 +697,28 @@ describe('目标语言排版回显保持网页原文', () => {
             translations: runtime.slots.map(slot => slot.source),
         });
     });
+
+    it('只翻译指定源语言模式下，整块原文未匹配源语言时不按整块合并提交', async () => {
+        const {document} = parseHTML('<html><body><p>これは日本語の文です。<em>More</em></p></body></html>');
+        const owner = document.querySelector<HTMLElement>('p')!;
+        runtime.slots = collectRealSlots(owner, () => false);
+        runtime.translations = ['これは日本語の文です。', 'More'];
+
+        const result = await createTranslationRequest(
+            owner,
+            'content',
+            'bilingual',
+            {...snapshot, displayMode: 'bilingual', sourceLanguage: 'en', sourceLanguageOnly: true, targetLanguage: 'zh-Hans'},
+        );
+        expect(runtime.translateTextSlots).toHaveBeenCalledWith(
+            ['これは日本語の文です。', 'More'],
+            expect.objectContaining({sourceLanguage: 'en', sourceLanguageOnly: true}),
+            undefined, undefined, undefined, false,
+        );
+        expect(result).toEqual({
+            kind: 'snapshot',
+            sources: ['これは日本語の文です。', 'More'],
+            translations: ['これは日本語の文です。', 'More'],
+        });
+    });
 });

@@ -124,6 +124,7 @@ import {createAttributeMutationBatch, createNonlocalAttributeRevalidation} from 
 import {prepareTranslationStyleRoot} from './styleRoots';
 import {createFullPageSessionState, type FullPageSession} from './fullPageSession';
 import {runFullPageFallbackRetry} from './failureRecovery';
+import {allowsPageSourceLanguage} from './translationConfigSnapshot';
 import {createFullPageDiagnosticTracker, dismissHoverSameLanguageNotice, notifyHoverSameLanguageSkipped, persistTargetLanguagePatch, recordFullPageParagraphOutcome, resetSameLanguageNoticeState, resolveTranslationUnchangedSkipReason, scheduleFullPageProgressPublish as publishFullPageProgress, type TranslationUnchangedSkipReason} from './runtimeDiagnostics';
 export type {TranslationUnchangedSkipReason};
 import {addCandidateOwnerKey, candidateLifecycleSource, forgetScheduledCandidate, isOwnTranslationMutation, isUserCancelledCandidate, rememberUserCancelledCandidate, removeCandidateObservation, removeCandidateOwnerKey, removeScheduledForStateTarget as removeScheduledForTarget, resolveFullPageRetryCandidate, resolveStatefulMutationTarget} from './runtimeMutationOwnership';
@@ -400,7 +401,7 @@ async function renderTranslation(
                     return {status: "committed"};
                 }
                 if (commitStatus === "stale") return staleOutcome();
-                if (commitStatus === "unchanged") return {status: "unchanged", source: state.sourceText, attemptNode: node, skipReason: resolveTranslationUnchangedSkipReason(state.sourceText, snapshot.targetLanguage, snapshot.excludedLanguages) ?? 'provider-unchanged'};
+                if (commitStatus === "unchanged") return {status: "unchanged", source: state.sourceText, attemptNode: node, skipReason: resolveTranslationUnchangedSkipReason(state.sourceText, snapshot.targetLanguage, snapshot.excludedLanguages, snapshot) ?? 'provider-unchanged'};
                 return {status: "empty", retryRoot: node.isConnected ? node : undefined, attemptNode: node};
             }
             if (prepared.kind === 'discard-empty') {
@@ -409,7 +410,7 @@ async function renderTranslation(
             }
             if (prepared.kind === 'discard-unchanged') {
                 const discarded = withFullPageViewportAnchor(() => discardTranslation(node, state), [node]);
-                return {status: "unchanged", source: state.sourceText, attemptNode: node, completion: discarded ? prepared.completion : undefined, skipReason: resolveTranslationUnchangedSkipReason(state.sourceText, snapshot.targetLanguage, snapshot.excludedLanguages) ?? 'provider-unchanged'};
+                return {status: "unchanged", source: state.sourceText, attemptNode: node, completion: discarded ? prepared.completion : undefined, skipReason: resolveTranslationUnchangedSkipReason(state.sourceText, snapshot.targetLanguage, snapshot.excludedLanguages, snapshot) ?? 'provider-unchanged'};
             }
             if (!markTranslationComplete(node, state, generation, false)) return staleOutcome();
             const previousSourceHTML = state.sourceHTML;
@@ -675,7 +676,9 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
             : candidateSourceText(candidate, core, {...candidateProtectionOptions, includeInlineCodeForLanguage: true});
         // 中文目标下含连续汉字正文且无日韩假名/谚文的段落直接保留原文，
         // 避免识别为混合的中文段落被再翻一遍后双语显示两遍中文。
-        const skipReason = resolveTranslationUnchangedSkipReason(detectionSource, translationConfig.targetLanguage, translationConfig.excludedLanguages);
+        const skipReason = !allowsPageSourceLanguage(translationConfig, extracted)
+            ? 'source-language-filtered' as const
+            : resolveTranslationUnchangedSkipReason(detectionSource, translationConfig.targetLanguage, translationConfig.excludedLanguages);
         if (skipReason) return {kind: 'unchanged' as const, source: extracted, skipReason};
         return {kind: 'proceed' as const, source: extracted};
     });

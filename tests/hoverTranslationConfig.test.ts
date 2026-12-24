@@ -28,6 +28,7 @@ describe('hover pending config ownership', () => {
     it.each([
         ['target', (source: Config) => {source.to = 'en';}],
         ['source', (source: Config) => {source.from = 'en';}],
+        ['source language filter', (source: Config) => {source.pageSourceLanguageOnly = true;}],
         ['excluded languages', (source: Config) => {source.excludedLanguages = ['en'];}],
         ['excluded tags', (source: Config) => {source.excludedTags = ['blockquote'];}],
         ['service', (source: Config) => {source.hoverTranslationService = 'google';}],

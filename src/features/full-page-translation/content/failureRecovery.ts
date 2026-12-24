@@ -138,6 +138,7 @@ export function createFallbackTranslationConfigSnapshot(
     return {
         ...captured,
         sourceLanguage: sessionConfig.sourceLanguage,
+        sourceLanguageOnly: sessionConfig.sourceLanguageOnly,
         excludedLanguages: sessionConfig.excludedLanguages ? [...sessionConfig.excludedLanguages] : captured.excludedLanguages,
         style: sessionConfig.style,
         longParagraphLineBreak: sessionConfig.longParagraphLineBreak,

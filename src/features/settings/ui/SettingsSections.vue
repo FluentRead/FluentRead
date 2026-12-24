@@ -278,6 +278,9 @@
           <SettingsItem label="全文翻译范围" help="“按阅读进度”预翻译可视区域附近的内容；“立即翻译到网页底部”处理已加载的整页及后续新增内容，可能增加无限滚动页面的请求量和费用；下次启动全文翻译时生效">
             <SegmentedControl v-model="config.fullPageTranslationMode" :options="fullPageTranslationModeOptions" label="全文翻译范围" />
           </SettingsItem>
+          <SettingsItem id="page-source-language-only-setting" :label="t('settings.pageTranslation.sourceLanguageOnly')" :description="t('settings.pageTranslation.sourceLanguageOnlyDescription')">
+            <el-switch v-model="config.pageSourceLanguageOnly" class="settings-toggle" :disabled="config.from === 'auto'" :aria-label="t('settings.pageTranslation.sourceLanguageOnly')" />
+          </SettingsItem>
           <SettingsItem id="ai-context-setting" :label="t('popup.aiContext.settingsTitle')" :description="t('popup.aiContext.how')">
             <el-switch v-model="config.enableAIContext" class="settings-toggle" :aria-label="t('popup.aiContext.settingsTitle')" />
           </SettingsItem>

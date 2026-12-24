@@ -960,6 +960,10 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             expect(resolveTranslationUnchangedSkipReason('🤔移动？', 'zh-Hans')).toBe('same-target');
             expect(resolveTranslationUnchangedSkipReason('本文完整段落保留原文。', 'zh-Hant')).toBe('same-target');
             expect(resolveTranslationUnchangedSkipReason('This English paragraph should be translated into Chinese.', 'zh-Hans')).toBeNull();
+            // 开启只翻译指定源语言时，不匹配源语言的文本优先归因为 source-language-filtered，不误报 same-target；匹配源语言且等于目标语言时仍返回 same-target
+            expect(resolveTranslationUnchangedSkipReason('这是一段中文测试段落，不应误触发同语种改译英文提示。', 'zh-Hans', [], {sourceLanguage: 'ja', sourceLanguageOnly: true})).toBe('source-language-filtered');
+            expect(resolveTranslationUnchangedSkipReason('这是一段中文测试段落，源语言与目标语言均为简体中文。', 'zh-Hans', [], {sourceLanguage: 'zh-Hans', sourceLanguageOnly: true})).toBe('same-target');
+            expect(resolveTranslationUnchangedSkipReason('This English paragraph should be translated into Chinese.', 'zh-Hans', [], {sourceLanguage: 'en', sourceLanguageOnly: true})).toBeNull();
 
             // 2. persistTargetLanguagePatch：browser 缺失、sendMessage 存在与缺失三个分支
             helperMocks.requestConfigPatch.mockClear();

@@ -6,6 +6,7 @@
  */
 import {normalizeAiMultiSegmentMaxCharacters, normalizeAiMultiSegmentMaxSegments} from '@/src/core/config/aiMultiSegment';
 import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
+import {isTextInLanguage} from '@/src/core/language/detect';
 
 export interface FullPageTranslationConfigSnapshot {
     /** 仅用于调度，不改变译文或缓存身份。 */
@@ -22,6 +23,7 @@ export interface FullPageTranslationConfigSnapshot {
     model: string;
     thinking: ModelThinkingPreference;
     sourceLanguage: string;
+    sourceLanguageOnly?: true;
     targetLanguage: string;
     excludedLanguages?: readonly string[];
     useCache: boolean;
@@ -51,6 +53,14 @@ export interface PageTranslationConfigOverrides {
     targetLanguage?: string;
     displayMode?: 'bilingual' | 'single';
     profileId?: string;
+}
+
+/** 严格模式只让可信识别为用户指定源语言的正文通过。 */
+export function allowsPageSourceLanguage(
+    snapshot: Pick<FullPageTranslationConfigSnapshot, 'sourceLanguage' | 'sourceLanguageOnly'>,
+    source: string,
+): boolean {
+    return !snapshot.sourceLanguageOnly || snapshot.sourceLanguage === 'auto' || isTextInLanguage(source, snapshot.sourceLanguage);
 }
 
 /** 捕获这一调用的字段值；后续合批、等待与回退不读取调用者仍可修改的对象。 */

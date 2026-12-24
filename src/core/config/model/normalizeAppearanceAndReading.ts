@@ -94,6 +94,7 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
 
     normalized.from = normalizeConfigLanguage(source.from) || defaultOption.from;
     normalized.to = normalizeConfigLanguage(source.to) || defaultOption.to;
+    normalized.pageSourceLanguageOnly = source.pageSourceLanguageOnly === true;
     normalized.excludedLanguages = normalizeExcludedLanguages(source.excludedLanguages);
     normalized.excludedTags = normalizeExcludedTags(source.excludedTags);
     normalized.uiLanguage = normalizeUiLanguage(source.uiLanguage);

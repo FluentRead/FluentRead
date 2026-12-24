@@ -221,6 +221,22 @@ describe('写作入口真实组件生命周期', () => {
         expect(ports.openHeaderMenu).toHaveBeenCalledOnce();
     });
 
+    it('flushes pendingOpenMenu when right-click triggers initial async WritingPanel mount', async () => {
+        const vmState = mount();
+        expect(vmState.isHostElementDark(null)).toBeNull();
+        const trigger = entries()[0].shadowRoot!.querySelector('button')!;
+        const ctxEvent = new dom.window.Event('contextmenu', {bubbles: true, cancelable: true});
+        trigger.dispatchEvent(ctxEvent);
+        await settle();
+        expect(ctxEvent.defaultPrevented).toBe(true);
+        expect(ports.openHeaderMenu).toHaveBeenCalledOnce();
+        // Second right-click closed synchronously before nextTick cancels pendingOpenMenu (line 525 false branch)
+        trigger.dispatchEvent(new dom.window.Event('contextmenu', {bubbles: true, cancelable: true}));
+        trigger.click();
+        await settle();
+        expect(ports.openHeaderMenu).toHaveBeenCalledOnce();
+    });
+
     it('reactively tracks matchMedia dark theme, samples host editor luminance in auto mode, and cleans up on unmount', async () => {
         Object.assign(ports.config, {theme: 'auto'});
         const state = mount();

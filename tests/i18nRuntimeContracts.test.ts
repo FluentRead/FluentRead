@@ -258,6 +258,11 @@ describe('旧文案扫描资源与更新边界', () => {
         fixture.notify({type: 'characterData', target: button.firstChild!});
         await vi.runAllTimersAsync();
         expect(button.textContent).toBe('Save');
+        const callsBeforeSameAttr = vi.mocked(fixture.value.translateLegacy).mock.calls.length;
+        fixture.notify({type: 'attributes', target: button});
+        await vi.runAllTimersAsync();
+        expect(button.getAttribute('title')).toBe('Save');
+        expect(fixture.value.translateLegacy).toHaveBeenCalledTimes(callsBeforeSameAttr);
         fixture.hook('updated');
         await vi.runAllTimersAsync();
         fixture.hook('beforeUnmount');

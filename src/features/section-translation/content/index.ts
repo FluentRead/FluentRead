@@ -23,7 +23,7 @@ import {createRememberedSectionRuntime} from './remembered';
 import {showSectionReminder} from './reminder';
 import {saveRememberedSection, sectionRememberScopes, SectionRuleSaveError} from './save';
 import {isEditingInPage} from '@/src/shared/dom/editingTarget';
-import {readDocumentPointerPoint, subscribeDocumentPointer} from '@/src/shared/dom/pointerTracker';
+import {readDocumentPointerPoint} from '@/src/shared/dom/pointerTracker';
 import type {SectionPickerOptions, SectionPickerPoint} from './picker';
 
 type SectionPickerModule = typeof import('./picker');
@@ -93,7 +93,11 @@ export function mountSectionTranslationContentFeature(
     const abort = (): void => controller.abort();
     signal.addEventListener('abort', abort, {once: true});
     let hotkeyController: AbortController | null = null;
-    const readPointer = (): SectionPickerPoint | null => readDocumentPointerPoint(document);
+    let pointerX = Number.NaN;
+    let pointerY = Number.NaN;
+    const readPointer = (): SectionPickerPoint | null => (
+        Number.isFinite(pointerX) && Number.isFinite(pointerY) ? {x: pointerX, y: pointerY} : readDocumentPointerPoint(document)
+    );
     const matchesConfiguredHotkey = (event: KeyboardEvent): boolean => config.sectionTranslationHotkeyEnabled === true
         && matchesSectionTranslationHotkey(event, config.sectionTranslationHotkey, config.customSectionTranslationHotkey);
 
@@ -124,12 +128,18 @@ export function mountSectionTranslationContentFeature(
         if (!shouldListen) {
             hotkeyController?.abort();
             hotkeyController = null;
+            pointerX = Number.NaN;
+            pointerY = Number.NaN;
             return;
         }
         if (hotkeyController) return;
         const next = new AbortController();
         hotkeyController = next;
-        subscribeDocumentPointer(document, document.defaultView ?? globalThis.window ?? null, {}, next.signal);
+        document.addEventListener('pointermove', (event) => {
+            if (!event.isTrusted || activeStarter !== start) return;
+            pointerX = event.clientX;
+            pointerY = event.clientY;
+        }, {capture: true, passive: true, signal: next.signal});
         document.addEventListener('keydown', (event) => {
             if (!event.isTrusted || activeStarter !== start) return;
             if (event.repeat || !matchesConfiguredHotkey(event) || isPickerActive()) return;
@@ -205,6 +215,8 @@ export function mountSectionTranslationContentFeature(
         selectionRevision += 1;
         resultRevision += 1;
         activeProfileId = '';
+        pointerX = Number.NaN;
+        pointerY = Number.NaN;
         stopPicker();
         // 规则监听器先收到导航时，旧选择器仍阻止自动处理；关闭后复核新页可用性。
         remembered.refresh();

@@ -162,8 +162,7 @@ describe('options UI composition architecture', () => {
     expect(source('src/features/settings/ui/components/TranslationColorField.vue')).toContain('element-plus/es/components/color-picker/style/css')
     expect(popupEntry).not.toContain('element-plus/es/components/base/style/css')
     expect(popupEntry).not.toContain('element-plus/es/components/tooltip/style/css')
-    expect(source('src/app/popup/PopupDrawer.ts')).toContain('element-plus/es/components/base/style/css')
-    expect(source('src/app/popup/PopupDrawer.ts')).toContain('element-plus/es/components/drawer/style/css')
+    expect(source('src/app/popup/PopupDrawer.ts')).not.toContain('element-plus')
     expect(popupEntry).not.toContain('ElInputNumber')
   })
 

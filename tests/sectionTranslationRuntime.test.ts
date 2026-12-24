@@ -285,6 +285,7 @@ describe('局部翻译入口', () => {
         notifyConfig?.();
         notifyConfig?.();
         emit('pointermove', {clientX: 120, clientY: 340});
+        emit('pointermove', {clientX: 999, clientY: 999, isTrusted: false});
         const pressed = emit('keydown', {altKey: true});
         expect(pressed.preventDefault).toHaveBeenCalled();
         expect(pressed.stopPropagation).toHaveBeenCalled();

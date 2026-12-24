@@ -374,10 +374,10 @@ defineExpose({
   width: 100%;
   min-height: var(--fr-control-min-height, 38px);
   padding: 6px 12px;
-  border: 1px solid var(--line, #e3e6ed);
+  border: 1px solid var(--line);
   border-radius: var(--fr-control-radius, 8px);
-  background: var(--surface-soft, #f6f7f9);
-  color: var(--ink, #172033);
+  background: var(--surface-soft);
+  color: var(--ink);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
@@ -385,19 +385,19 @@ defineExpose({
 }
 .fr-select-lite__trigger:not(:disabled):hover {
   border-color: var(--fr-color-line-strong, var(--line));
-  background: var(--surface, #fff);
+  background: var(--surface);
 }
 .fr-select-lite__trigger:focus-visible,
 .fr-select-lite.is-open .fr-select-lite__trigger {
   outline: none;
-  border-color: var(--brand-strong, #d4235a);
-  background: var(--surface, #fff);
+  border-color: var(--brand-strong);
+  background: var(--surface);
   box-shadow: var(--fr-focus-ring);
 }
 .fr-select-lite__trigger:disabled { opacity: .6; cursor: not-allowed; }
 .fr-select-lite__label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fr-select-lite--wrap-label .fr-select-lite__label { white-space: normal; overflow: visible; line-height: 1.4; overflow-wrap: anywhere; }
-.fr-select-lite__caret { width: 14px; height: 14px; flex: none; color: var(--muted, #737c8f); transition: transform 120ms ease; }
+.fr-select-lite__caret { width: 14px; height: 14px; flex: none; color: var(--muted); transition: transform 120ms ease; }
 .fr-select-lite.is-open .fr-select-lite__caret { transform: rotate(180deg); }
 
 .fr-select-lite-popper {
@@ -405,10 +405,10 @@ defineExpose({
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line, #e5e8ef);
+  border: 1px solid var(--line);
   border-radius: var(--fr-menu-radius, 14px);
-  background: var(--surface, #fff);
-  box-shadow: var(--fr-menu-shadow, 0 8px 28px rgba(27, 36, 57, .12));
+  background: var(--surface);
+  box-shadow: var(--fr-menu-shadow);
   overflow: hidden;
 }
 .fr-select-lite__search-wrap {
@@ -416,16 +416,16 @@ defineExpose({
   align-items: center;
   gap: 6px;
   padding: 8px 10px 4px;
-  border-bottom: 1px solid var(--line, #e5e8ef);
+  border-bottom: 1px solid var(--line);
 }
-.fr-select-lite__search-icon { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted, #737c8f); stroke-width: 1.5; stroke-linecap: round; }
+.fr-select-lite__search-icon { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; }
 .fr-select-lite__search {
   width: 100%;
   min-width: 0;
   border: none;
   outline: none;
   background: transparent;
-  color: var(--ink, #172033);
+  color: var(--ink);
   font-size: 13px;
   padding: 2px 0;
 }
@@ -444,17 +444,17 @@ defineExpose({
   margin: 2px 0;
   padding: 8px 34px 8px 12px;
   border-radius: 9px;
-  color: var(--ink, #172033);
+  color: var(--ink);
   font-size: 13px;
   line-height: 1.45;
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.fr-select-lite__option.is-active:not(.is-disabled) { background: var(--surface-soft, #f7f8fb); }
+.fr-select-lite__option.is-active:not(.is-disabled) { background: var(--surface-soft); }
 .fr-select-lite__option.is-selected {
-  color: var(--brand-strong, #dc315f);
-  background: var(--brand-soft, #fff0f4);
-  font-weight: 650;
+  color: var(--brand-strong);
+  background: var(--brand-soft);
+  font-weight: 600;
 }
 .fr-select-lite__option.is-selected::after {
   content: '';
@@ -467,9 +467,9 @@ defineExpose({
   border-width: 0 1.7px 1.7px 0;
   transform: translateY(-65%) rotate(45deg);
 }
-.fr-select-lite__option.is-disabled { color: var(--muted, #737c8f); cursor: not-allowed; }
-.fr-select-lite__empty { padding: 20px 14px; color: var(--muted, #737c8f); font-size: 13px; text-align: center; }
-.fr-select-lite__footer { border-top: 1px solid var(--line, #e5e8ef); padding: 6px; }
+.fr-select-lite__option.is-disabled { color: var(--muted); cursor: not-allowed; }
+.fr-select-lite__empty { padding: 20px 14px; color: var(--muted); font-size: 13px; text-align: center; }
+.fr-select-lite__footer { border-top: 1px solid var(--line); padding: 6px; }
 @media (prefers-reduced-motion: reduce) {
   .fr-select-lite__trigger, .fr-select-lite__caret { transition: none; }
 }

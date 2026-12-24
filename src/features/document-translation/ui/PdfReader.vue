@@ -1681,19 +1681,20 @@ function restoreReadingAnchor(anchor: ReadingAnchor): boolean {
   return true;
 }
 function measureReadingHeights(targets: Iterable<Element> = readingHosts.values()): boolean {
-  const next = new Map(readingHeights.value);
-  let changed = false;
+  let next: Map<number, number> | undefined;
   for (const target of targets) {
     const page = Number(target.getAttribute('data-pdf-reading-page'));
     if (!readingHosts.has(page) || typeof target.getBoundingClientRect !== 'function') continue;
     const height = target.getBoundingClientRect().height;
-    if (height > 0 && Math.abs((next.get(page) ?? 0) - height) > 1) {next.set(page, height); changed = true;}
+    if (height > 0 && Math.abs((next?.get(page) ?? readingHeights.value.get(page) ?? 0) - height) > 1) {
+      (next ??= new Map(readingHeights.value)).set(page, height);
+    }
   }
-  if (changed) {
+  if (next) {
     if (!pendingReadingAnchor && props.mode !== 'source') pendingReadingAnchor = lastReadingAnchor;
     readingHeights.value = next;
   }
-  return changed;
+  return Boolean(next);
 }
 
 function indexesForRange(range?: Range | null): number[] {

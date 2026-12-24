@@ -34,6 +34,39 @@ export async function renderPdf(
     options: PdfExportExtendedOptions,
     customStrategies?: readonly PdfPageExportStrategy[],
 ): Promise<Uint8Array> {
+    let exportWorkerPool: import('./pdfLayoutWorkerPool').PdfComputeWorkerPool | undefined;
+    const disposeExportWorkerPool = () => {
+        exportWorkerPool?.dispose();
+        exportWorkerPool = undefined;
+    };
+    try {
+        return await renderPdfInternal(
+            document,
+            translations,
+            mode,
+            options,
+            customStrategies,
+            async () => {
+                const {createPdfComputeWorkerPool} = await import('./pdfLayoutWorkerPool');
+                exportWorkerPool = createPdfComputeWorkerPool();
+                return exportWorkerPool;
+            },
+            disposeExportWorkerPool,
+        );
+    } finally {
+        disposeExportWorkerPool();
+    }
+}
+
+async function renderPdfInternal(
+    document: ParsedDocument,
+    translations: readonly string[],
+    mode: DocumentRenderMode,
+    options: PdfExportExtendedOptions,
+    customStrategies: readonly PdfPageExportStrategy[] | undefined,
+    acquireWorkerPool: () => Promise<import('./pdfLayoutWorkerPool').PdfComputeWorkerPool>,
+    disposeExportWorkerPool: () => void,
+): Promise<Uint8Array> {
     const binary = document.binary as Extract<NonNullable<ParsedDocument['binary']>, {kind: 'pdf'}>;
     const [
         {
@@ -118,7 +151,9 @@ export async function renderPdf(
     options.signal?.throwIfAborted();
     const {createPdfExportOutline} = await import('./pdfOutline');
     const outline = createPdfExportOutline(sourcePdf, outputPdf, document, translations);
-    let sourceEmbedder = sourcePdf ? createPdfSourceEmbedder(sourcePdf, outputPdf) : undefined;
+    let sourceEmbedder = sourcePdf
+        ? createPdfSourceEmbedder(sourcePdf, outputPdf, options.pdfVectorLayout ? {workerPool: await acquireWorkerPool()} : undefined)
+        : undefined;
     const embedImage = async (data: Uint8Array, format?: 'png' | 'jpeg') => {
         options.signal?.throwIfAborted();
         const jpeg = format === 'jpeg' || (data[0] === 0xff && data[1] === 0xd8);
@@ -411,7 +446,8 @@ export async function renderPdf(
         }
         outputPdf.context.assign(unicode, outputPdf.context.flateStream(`/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /${bidi ? 'FluentReadBidiSourceUnicode' : 'FluentReadSourceUnicode'} def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n${groups.join('\n')}\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend`));
     }
-    // 序列化最终字节前释放源 PDF 解析树与 copier 映射表，避免与 outputPdf.save() 叠加双份内存峰值。
+    // 序列化最终字节前释放源 PDF 解析树、copier 映射表与 Stripping Worker 池，避免与 outputPdf.save() 叠加内存峰值。
+    disposeExportWorkerPool();
     sourceEmbedder?.releasePageDecodeCache();
     sourceEmbedder = undefined;
     sourcePdf = undefined;

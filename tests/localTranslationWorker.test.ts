@@ -13,6 +13,7 @@ vi.mock('@/src/shared/onnx/resources', async () => {
     return {
         forceSingleThreadInference: mocks.forceSingleThread,
         localWasmThreads: mocks.threads,
+        localHighThroughputWasmThreads: actual.localHighThroughputWasmThreads,
         localCooperativePacerOptions: actual.localCooperativePacerOptions,
         paceLocalInference: (...args: unknown[]) => mocks.paceInference(...args),
         paceLocalInitialization: (...args: unknown[]) => mocks.paceInit(...args),
@@ -728,5 +729,16 @@ describe('actual local translation Worker message boundary', () => {
         pendingYields.shift()!();
         await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith({requestId: 6, success: false, error: 'LOCAL_TRANSLATION_TIMEOUT'}));
         expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('wires localHighThroughputWasmThreads safely through resolveWllamaThreadCount', async () => {
+        const {resolveWllamaThreadCount} = await import('@/src/features/local-translation/offscreen/translation.worker');
+        vi.stubGlobal('crossOriginIsolated', true);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
+        expect(resolveWllamaThreadCount()).toBe(1);
+        expect(resolveWllamaThreadCount(false)).toBe(1);
+        expect(resolveWllamaThreadCount(true)).toBe(4);
+        vi.stubGlobal('crossOriginIsolated', false);
+        expect(resolveWllamaThreadCount(true)).toBe(1);
     });
 });

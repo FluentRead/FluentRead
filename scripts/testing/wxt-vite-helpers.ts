@@ -1624,11 +1624,14 @@ export function sharedContentScriptBuildPlugin(
                 const cleanId = id.split('?', 1)[0] ?? id;
                 const sharedStore = transformSharedRealmConfigStore(code, cleanId);
                 if (sharedStore) return sharedStore;
+                const wxtBrowserImport = 'import { browser } from "wxt/browser";';
+                const nativeBrowserDecl = 'const browser = globalThis.browser ?? globalThis.chrome;';
                 if (WXT_CUSTOM_EVENTS_MODULE.test(cleanId)) {
-                    if (!code.includes(customEventCtor) || !code.includes(customEventSuper) || !uniqueEventDeclPattern.test(code)) {
+                    if (!code.includes(wxtBrowserImport) || !code.includes(customEventCtor) || !code.includes(customEventSuper) || !uniqueEventDeclPattern.test(code)) {
                         throw new Error('WXT custom-events.mjs 结构已变化，无法安全修复共享内容脚本事件命名空间');
                     }
                     const transformed = code
+                        .replace(wxtBrowserImport, nativeBrowserDecl)
                         .replace(customEventCtor, 'constructor(newUrl, oldUrl, contentScriptName) {')
                         .replace(
                             customEventSuper,
@@ -1641,10 +1644,12 @@ export function sharedContentScriptBuildPlugin(
                     return {code: transformed, map: null};
                 }
                 if (WXT_CONTENT_SCRIPT_CONTEXT_MODULE.test(cleanId)) {
-                    if (!code.includes(ctxAddListenerCall) || !ctxStopOldPattern.test(code) || !ctxListenNewerPattern.test(code)) {
+                    if (!code.includes(wxtBrowserImport) || !code.includes('browser.runtime?.id') || !code.includes(ctxAddListenerCall) || !ctxStopOldPattern.test(code) || !ctxListenNewerPattern.test(code)) {
                         throw new Error('WXT content-script-context.mjs 结构已变化，无法安全修复共享内容脚本上下文事件命名空间');
                     }
                     const transformed = code
+                        .replace(wxtBrowserImport, nativeBrowserDecl)
+                        .replace('browser.runtime?.id', 'browser?.runtime?.id')
                         .replace(ctxAddListenerCall, 'type.startsWith("wxt:") ? getUniqueEventName(type, this.contentScriptName) : type')
                         .replace(
                             ctxStopOldPattern,

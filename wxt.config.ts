@@ -327,7 +327,7 @@ export default defineConfig({
         'zip:extension:done': async (wxt, zipPath) => {
             const preVerified = await finalizeAndVerifyExtensionZip(wxt.config.browser, zipPath);
             if (isFastZipEnabled()) {
-                wxt.logger.warn('FLUENTREAD_ZIP_FAST=1 已启用：使用 DEFLATE 1 级且跳过 Zopfli WASM 压缩（仅限本地验证，请勿用于商店发布）');
+                wxt.logger.warn('快速打包模式已启用（FLUENTREAD_ZIP_FAST=1 或非标签 PR CI）：跳过 Zopfli WASM 压缩，请勿用于商店发布');
                 return;
             }
             const compact = await compactExtensionZip(zipPath, __dirname, {preVerified});

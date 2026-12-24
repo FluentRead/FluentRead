@@ -229,7 +229,7 @@ export const settingsSearchTargets: readonly SettingsSearchTarget[] = [
   {
     id: 'selection-trigger', sectionId: 'settings-selection', targetId: 'selection-trigger-settings',
     label: '', labelKey: 'settingsUx.searchTarget.selectionTrigger', description: '划词翻译',
-    searchTerms: '划词翻译、划词快捷键、两点选取、中英双向划词、词典、本地朗读、AI 讲解、TTS、huacifanyi、selection translation、dictionary、tts',
+    searchTerms: '划词翻译、划词快捷键、双击选词、三击选段、两点选取、中英双向划词、词典、本地朗读、AI 讲解、TTS、huacifanyi、selection translation、double-click、dictionary、tts',
   },
 
   // 翻译与交互 · 输入与写作

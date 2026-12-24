@@ -281,6 +281,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
     freeTranslationTimeoutMs: '每路免费翻译超时',
     freeTranslationCooldownMs: '免费翻译失败后休息',
     selectionTranslatorAutoDismiss: '继续阅读时自动收起',
+    selectionTranslatorMultiClick: '双击/三击选词触发',
     selectionTranslatorBidirectional: '中英双向划词',
     selectionDictionarySource: '词典来源',
     selectionDictionaryRecipe: '自定义词典',

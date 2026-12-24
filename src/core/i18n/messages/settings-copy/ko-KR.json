@@ -147,6 +147,8 @@
     "settings.floatingBall.siteRulesHint": "사이트별 플로팅 버튼 숨기기는 사이트 규칙에서 관리합니다",
     "settings.translation.advancedStrategy": "페이지 인식 및 고급 전략",
     "settings.translation.hoverAdvanced": "지연 및 빠른 프로필",
+    "settings.selection.multiClickTrigger": "더블/트리플 클릭 선택 시 실행",
+    "settings.selection.multiClickTriggerDescription": "더블 클릭으로 단어를 선택하거나 트리플 클릭으로 문단을 선택할 때 선택 번역을 자동 실행합니다(오작동 방지를 위해 기본값 꺼짐)",
     "settings.selection.triggerAdvanced": "표시 지연",
     "settings.selection.instructionsTitle": "사용자 지정 지침",
     "settings.video.advancedAppearance": "자막 외관 미세 조정",

@@ -343,6 +343,7 @@ const EXACT_FIELD_DESTINATIONS: Readonly<Record<string, ModifiedSettingDestinati
   disableSelectionTranslator: {sectionId: 'settings-selection', targetId: 'selection-trigger-settings'},
   selectionTranslatorPresentation: {sectionId: 'settings-selection', targetId: 'selection-trigger-settings'},
   selectionTranslatorAutoDismiss: {sectionId: 'settings-selection', targetId: 'selection-trigger-settings'},
+  selectionTranslatorMultiClick: {sectionId: 'settings-selection', targetId: 'selection-trigger-settings'},
   selectionTranslatorMode: {sectionId: 'settings-selection', targetId: 'selection-trigger-settings'},
   selectionTranslatorTrigger: {sectionId: 'settings-selection', targetId: 'selection-trigger-settings'},
   selectionTranslatorHotkey: {sectionId: 'settings-selection', targetId: 'selection-trigger-settings'},

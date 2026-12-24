@@ -147,6 +147,8 @@
     "settings.floatingBall.siteRulesHint": "按網站隱藏懸浮球已統一在「網站規則」中管理",
     "settings.translation.advancedStrategy": "辨識與進階策略",
     "settings.translation.hoverAdvanced": "延遲與快捷方案",
+    "settings.selection.multiClickTrigger": "雙擊/三擊選詞觸發",
+    "settings.selection.multiClickTriggerDescription": "允許雙擊選詞或三擊選段時自動觸發劃詞翻譯，預設關閉以減少誤觸",
     "settings.selection.triggerAdvanced": "延遲設定",
     "settings.selection.instructionsTitle": "自訂指令",
     "settings.video.advancedAppearance": "微調字幕外觀",

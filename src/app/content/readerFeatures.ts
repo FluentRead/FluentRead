@@ -189,7 +189,11 @@ export function createReaderContentFeatures(
             selectionBeforeGesture = '';
             selectionChangedDuringGesture = false;
             const shortcut = selectionShortcut();
-            if (!tracker.finish(event, {selectionShortcut: shortcut}, Date.now()) || isContextMenuOnly()) return;
+            if (!tracker.finish(event, {
+                selectionShortcut: shortcut,
+                allowMultiClick: config.selectionTranslatorMultiClick === true,
+                isEditableTarget: isEditingInPage(event, document),
+            }, Date.now()) || isContextMenuOnly()) return;
             const current = readLazySelectionSignature();
             if (!current || (!changed && prior === current)) return;
             const pointerAnchor = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)

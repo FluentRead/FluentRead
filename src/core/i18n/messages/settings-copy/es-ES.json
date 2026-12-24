@@ -147,6 +147,8 @@
     "settings.floatingBall.siteRulesHint": "Gestiona la ocultación por sitio en Reglas de sitios",
     "settings.translation.advancedStrategy": "Reconocimiento y estrategia avanzada",
     "settings.translation.hoverAdvanced": "Retardo y perfiles rápidos",
+    "settings.selection.multiClickTrigger": "Activar con doble o triple clic",
+    "settings.selection.multiClickTriggerDescription": "Activa automáticamente la traducción al seleccionar palabras o párrafos con doble o triple clic (desactivado por defecto para evitar activaciones accidentales)",
     "settings.selection.triggerAdvanced": "Temporización",
     "settings.selection.instructionsTitle": "Instrucciones personalizadas",
     "settings.video.advancedAppearance": "Ajustar apariencia de subtítulos",

@@ -332,6 +332,7 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     disableSelectionTranslator: {group: 'translation', label: '划词翻译', format: (value) => formatBoolean(value, true)},
     selectionTranslatorPresentation: {group: 'translation', label: '划词呈现方式', format: (value) => value === 'card' ? '卡片模式' : '普通翻译'},
     selectionTranslatorAutoDismiss: {group: 'translation', label: '继续阅读时自动收起', format: formatBoolean},
+    selectionTranslatorMultiClick: {group: 'translation', label: '双击/三击选词触发', format: formatBoolean},
     selectionTranslatorMode: {group: 'translation', label: '划词显示模式', format: (value) => formatEnum(value, SELECTION_MODE_LABELS)},
     selectionTranslatorTrigger: {group: 'translation', label: '划词触发方式', format: (value) => formatEnum(value, SELECTION_TRIGGER_LABELS)},
     selectionTranslatorHotkey: {group: 'translation', label: '划词快捷键', format: (value) => formatEnum(value, SELECTION_TRIGGER_LABELS)},

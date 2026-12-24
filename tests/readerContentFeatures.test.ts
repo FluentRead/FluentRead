@@ -440,6 +440,33 @@ describe('reading UI registry bindings', () => {
         expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(12);
         config.selectionClickSelectEnabled = false;
 
+        // Multi-click toggle enabled: editable double-click stays blocked, empty selection stays quiet, non-editable double-click mounts & syncs
+        selectionFeature.unmount?.();
+        selectedText = '';
+        config.selectionTranslatorTrigger = 'icon';
+        config.selectionTranslatorMultiClick = true;
+        selectionFeature.mount(runtime);
+        activeElement = {tagName: 'TEXTAREA', getAttribute: () => null, closest: () => null, selectionStart: 0, selectionEnd: 9, value: 'edit word'};
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 25, clientY: 25, composedPath: () => [activeElement]});
+        dispatch('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 25, clientY: 25});
+        dispatch('selectionchange', {isTrusted: true});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 25, clientY: 25, composedPath: () => [activeElement]});
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(12);
+        activeElement = null;
+        selectedText = '';
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 30, clientY: 30});
+        dispatch('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 30, clientY: 30});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 30, clientY: 30});
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(12);
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 40, clientY: 40});
+        dispatch('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 40, clientY: 40});
+        selectedText = 'double clicked';
+        dispatch('selectionchange', {isTrusted: true});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 40, clientY: 40});
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(13));
+        expect(mocks.syncMountedSelection).toHaveBeenLastCalledWith({shortcutTriggered: false, pointerAnchor: {x: 40, y: 40}});
+        config.selectionTranslatorMultiClick = false;
+
         // Active full-page translation triggers progress panel mount and unsubscribes trigger
         progressListener?.({active: true});
         expect(unsubscribeProgress).toHaveBeenCalledOnce();

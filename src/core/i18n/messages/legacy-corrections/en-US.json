@@ -80,6 +80,7 @@
   "句法": "Grammar",
   "词性说明": "About this word class",
   "继续阅读时自动收起": "Dismiss when continuing to read",
+  "双击/三击选词触发": "Trigger on double/triple-click",
   "直接弹出会在每次划词后打开译文，容易打断阅读": "Direct popup opens a translation after every selection and may interrupt reading.",
   "数词": "Numeral",
   "短语": "Phrase",

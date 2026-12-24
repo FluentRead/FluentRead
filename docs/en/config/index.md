@@ -40,7 +40,7 @@ The popup header provides **Sidebar translation**, **Sponsor**, and **Settings**
 ## Core global options
 
 - **Start extension (Master switch):** Located at the top of **Basics → General settings**. Turning it off pauses translation and the writing assistant while keeping completed translations ready to view or export.
-- **Command Palette & Scenario Presets:** Manage the Global Command Palette (default <kbd>Alt</kbd> + <kbd>K</kbd> / <kbd>Option</kbd> + <kbd>K</kbd>) and 5 presets (Academic papers, Technical docs, Social feeds, Manga, Language learning with videos) under **Basics → General settings**.
+- **Command Palette & Scenario Presets:** Manage the Global Command Palette (default <kbd>Alt</kbd> + <kbd>K</kbd> / <kbd>Option</kbd> + <kbd>K</kbd>) and 5 presets (Academic Papers, Tech Docs, Social Feeds, Manga, Videos & Learning) under **Basics → General settings**.
 - **Editing a service keeps your default:** Clicking a service in **Basics → Translation services** only opens its form. Click **Set as default service** after testing, or route per feature in **Translation service selection**.
 - **Languages & tags to skip:** Exclude specific languages (Simplified and Traditional Chinese separately) and HTML tags under **Translation & Interaction → Web translation**. This skips full-page, hover, and title translation without affecting selection, documents, images, or captions.
 - **Skins, fonts & layout:** **Basics → Appearance** offers 16 popup skins and 10 built-in font stacks. You can reorder or hide popup cards without turning off features, and set sidebar scope (`tab` or `window`).

@@ -603,21 +603,6 @@ export async function createPdfPagePreview(
     }
 }
 
-/** 以 300 dpi 渲染论文小字，限制九百万像素及 4096 长边；在有界缩略图上补图形边界，用完释放画布。 */
-export async function renderPdfPageImage(bytes: Uint8Array, pageNumber: number, width: number, signal?: AbortSignal): Promise<{image: string; width: number; height: number; graphics: PdfScanGraphic[]; regions: PdfScanRegionImage[]}> {
-    const canvas = await renderPdfSourceCanvas(bytes, pageNumber, width, signal, true);
-    try {
-        // 渲染 Promise 结算后仍可能收到取消，避免继续同步编码数百万像素的过期页面。
-        signal?.throwIfAborted();
-        const graphics = await readPdfScanGraphics(canvas, width, signal);
-        signal?.throwIfAborted();
-        const regions = cropPdfScanRegions(canvas, graphics, width, signal);
-        return {image: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height, graphics, regions};
-    } finally {
-        canvas.width = canvas.height = 0;
-    }
-}
-
 async function withRenderedPdfFigureCanvas<T>(
     input: {
         bytes: Uint8Array;
@@ -714,24 +699,6 @@ export function renderPdfFigureImage(input: {
         width: canvas.width,
         height: canvas.height,
     }));
-}
-
-/** 非阻塞插图渲染端口：通过异步 toBlob 输出二进制字节，避免同步 PNG Base64 阻塞主线程。 */
-export function renderPdfFigureBlob(input: {
-    bytes: Uint8Array;
-    pageNumber: number;
-    rect: {x: number; y: number; width: number; height: number};
-    sourceRotation?: number;
-    rotation?: number;
-    signal?: AbortSignal;
-    format?: 'png' | 'jpeg';
-}): Promise<{bytes: Uint8Array; format: 'png' | 'jpeg'; width: number; height: number}> {
-    const format = input.format ?? 'png';
-    return withRenderedPdfFigureCanvas(input, async (canvas) => {
-        const bytes = await canvasToImageBytes(canvas, input.signal, format);
-        input.signal?.throwIfAborted();
-        return {bytes, format, width: canvas.width, height: canvas.height};
-    });
 }
 
 /** 非阻塞 OCR 页面渲染端口：通过异步 toBlob 输出二进制字节而非主线程同步 900 万像素 Base64 字符串。 */

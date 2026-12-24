@@ -8,7 +8,6 @@ import {
     getImageTextBackgroundRgb,
     getImageTextColor,
     getImageTextDirection,
-    getImageSourceFontLimit,
     getImageSourceInkFontSize,
     getImageSourceTextStyle,
     getImageSourceTypographyStyle,
@@ -92,23 +91,23 @@ describe('已观察源字形的独立字号核对',()=>{
     const metrics=(w=500,h=75)=>({width:w,actualBoundingBoxLeft:0,actualBoundingBoxRight:w,actualBoundingBoxAscent:h,actualBoundingBoxDescent:0});
     it('去掉OCR留白膨胀但保持源框/原字号，未知字形继续原规则',()=>{
         const context=canvasContext(),line=source(),boxes=ink(),snapshot=structuredClone({line,boxes});context.measureText.mockReturnValue(metrics() as never);
-        expect(getImageSourceFontLimit(context as never,line)).toBe(48);
+        expect(getImageSourceTextStyle(context as never,line).fontSize).toBe(48);
         expect(getImageSourceInkFontSize(context as never,line,boxes)).toBe(20);
-        expect(getImageSourceFontLimit(context as never,line,boxes)).toBe(20);expect({line,boxes}).toEqual(snapshot);
+        expect(getImageSourceTextStyle(context as never,line,boxes).fontSize).toBe(20);expect({line,boxes}).toEqual(snapshot);
         const style=getImageSourceTextStyle(context as never,line,boxes);expect(style).toEqual({fontSize:20,inkBounds:boxes[0]});expect(style.inkBounds).not.toBe(boxes[0]);
         expect(getImageSourceTextStyle(context as never,line,[{...boxes[0],y1:48}])).toEqual({fontSize:48});
-        context.measureText.mockClear();expect(getImageSourceFontLimit(context as never,line,[{...boxes[0],y1:48}])).toBe(48);expect(context.measureText).toHaveBeenCalledOnce();
+        context.measureText.mockClear();expect(getImageSourceTextStyle(context as never,line,[{...boxes[0],y1:48}]).fontSize).toBe(48);expect(context.measureText).toHaveBeenCalledOnce();
     });
     it('多行用逐行字高与总宽度，断行是否引入空格都须满足相同字号',()=>{
         const context=canvasContext(),line={...source(),text:'AB CD EF GH',bbox:{x0:10,y0:10,x1:210,y1:100},sourceBoxes:[{x0:10,y0:10,x1:210,y1:50},{x0:10,y0:60,x1:210,y1:100}]},boxes=[ink()[0],{x0:20,y0:70,x1:120,y1:85}];
         context.measureText.mockImplementation(text=>metrics(text===' '?20:1020,text===' '?0:75) as never);
         expect(getImageSourceInkFontSize(context as never,line,boxes)).toBeCloseTo(19.901960784313726);
-        expect(getImageSourceFontLimit(context as never,line,boxes)).toBeCloseTo(19.901960784313726);
+        expect(getImageSourceTextStyle(context as never,line,boxes).fontSize).toBeCloseTo(19.901960784313726);
         expect(getImageSourceTextStyle(context as never,line,boxes).inkBounds).toEqual({x0:20,y0:20,x1:120,y1:85});
         // 更长的参照空格让上下两个宽度界不再一致，不能只挑一个可通过的界限。
         context.measureText.mockImplementation(text=>metrics(text===' '?150:1020,text===' '?0:75) as never);
         expect(getImageSourceInkFontSize(context as never,line,boxes)).toBeUndefined();
-        expect(getImageSourceFontLimit(context as never,line,boxes)).toBe(48);
+        expect(getImageSourceTextStyle(context as never,line,boxes).fontSize).toBe(48);
     });
     it('多行顺序不修改输入，明显混合字号、重叠行和不同栏位不猜共同尺度',()=>{
         const context=canvasContext(),line={...source(),text:'AB CD EF GH',bbox:{x0:10,y0:10,x1:310,y1:100},sourceBoxes:[{x0:10,y0:10,x1:210,y1:50},{x0:10,y0:60,x1:310,y1:100}]},boxes=[ink()[0],{x0:20,y0:70,x1:120,y1:85}];
@@ -181,20 +180,20 @@ describe('原文墨迹与字体尺度',()=>{
         const context=canvasContext();
         for(const inkHeight of [50,70,95]){
             context.measureText.mockReturnValue({actualBoundingBoxLeft:0,actualBoundingBoxRight:400,actualBoundingBoxAscent:inkHeight-10,actualBoundingBoxDescent:10,width:400} as never);
-            expect(getImageSourceFontLimit(context as never,source('SAME FONT',192,inkHeight*.48))).toBeCloseTo(48,10);
+            expect(getImageSourceTextStyle(context as never,source('SAME FONT',192,inkHeight*.48)).fontSize).toBeCloseTo(48,10);
         }
         expect(context.save).toHaveBeenCalledTimes(3);expect(context.restore).toHaveBeenCalledTimes(3);
     });
     it('字号层级跟随原图尺度，而不是把邻近文字统一缩成小字',()=>{
         const context=canvasContext();context.measureText.mockReturnValue({actualBoundingBoxLeft:2,actualBoundingBoxRight:398,actualBoundingBoxAscent:70,actualBoundingBoxDescent:10,width:403} as never);
-        for(const size of [18,42,52,96])expect(getImageSourceFontLimit(context as never,source('TITLE',size*4,size*.8))).toBeCloseTo(size);
+        for(const size of [18,42,52,96])expect(getImageSourceTextStyle(context as never,source('TITLE',size*4,size*.8)).fontSize).toBeCloseTo(size);
     });
     it('只用一个物理行估计，竖排、附属注音、多行与复杂段落不猜字体',()=>{
         const context=canvasContext(),a=source();
-        expect(getImageSourceFontLimit(context as never,{...a,vertical:true})).toBe(Infinity);
+        expect(getImageSourceTextStyle(context as never,{...a,vertical:true}).fontSize).toBe(Infinity);
         for(const change of [{sourceBoxes:[]},{sourceBoxes:[a.bbox,a.bbox]},{ruby:[{text:'かな',bbox:a.bbox}]},{text:'A'},{text:'A'.repeat(257)},{text:'A\nB'},
             {bbox:{...a.bbox,x1:10}},{bbox:{...a.bbox,y1:10}},{bbox:{...a.bbox,x1:NaN}}])
-            expect(getImageSourceFontLimit(context as never,{...a,fontSize:30,...change})).toBe(36);
+            expect(getImageSourceTextStyle(context as never,{...a,fontSize:30,...change}).fontSize).toBe(36);
         expect(context.measureText).not.toHaveBeenCalled();
     });
     it.each([
@@ -203,12 +202,12 @@ describe('原文墨迹与字体尺度',()=>{
     ])('度量不完整、形状不符或不合理墨迹比例保留原上限 %j',({w,h})=>{
         const context=canvasContext();context.measureText.mockReturnValue({actualBoundingBoxLeft:0,actualBoundingBoxRight:w,actualBoundingBoxAscent:h,actualBoundingBoxDescent:0,width:w} as never);
         const height=h===30||h===140?h*.48:38.4;
-        expect(getImageSourceFontLimit(context as never,{...source('SOURCE',192,height),fontSize:30,sourceBoxes:[source().bbox]})).toBe(36);
+        expect(getImageSourceTextStyle(context as never,{...source('SOURCE',192,height),fontSize:30,sourceBoxes:[source().bbox]}).fontSize).toBe(36);
         expect(context.restore).toHaveBeenCalledOnce();
     });
     it('原生度量异常仍恢复Canvas状态且传播错误',()=>{
         const context=canvasContext();context.measureText.mockImplementation(()=>{throw new Error('metrics unavailable');});
-        expect(()=>getImageSourceFontLimit(context as never,source())).toThrow('metrics unavailable');expect(context.restore).toHaveBeenCalledOnce();
+        expect(()=>getImageSourceTextStyle(context as never,source())).toThrow('metrics unavailable');expect(context.restore).toHaveBeenCalledOnce();
     });
     it('单行实际墨迹可用满高度，不重复扣除CSS行高；无真实度量仍走旧行框',()=>{
         const measure=(text:string,size:number)=>text.length*size*.5,ink=(_text:string,size:number)=>({ascent:size*.7,descent:size*.1});

@@ -74,6 +74,8 @@ function makeEntry(overrides: Partial<VocabularyEntry> = {}): VocabularyEntry {
 }
 
 afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
 });
 
@@ -607,8 +609,9 @@ describe('document-translation reencounterRuntime lifecycle, scoping, and explic
             root: document as unknown as Document,
         };
         cb.changed([occ]);
-        await flush();
-        expect(document.getElementById('fluent-read-vocabulary-reencounter')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(document.getElementById('fluent-read-vocabulary-reencounter')).not.toBeNull();
+        });
         // Exercise defaultSubscribeChanged with string entryId and without entryId
         const registeredMsgListener = vi.mocked(browserMock.runtime.onMessage.addListener).mock.calls.at(-1)?.[0] as
             | ((message: unknown) => void)
@@ -872,6 +875,9 @@ describe('document-translation reencounterRuntime lifecycle, scoping, and explic
             rtLateIsCurrent.dispose();
         });
         cb.changed([occ]);
+        await vi.waitFor(() => {
+            expect(appendSpy).toHaveBeenCalled();
+        });
         await flush();
         appendSpy.mockRestore();
 
@@ -879,6 +885,8 @@ describe('document-translation reencounterRuntime lifecycle, scoping, and explic
     });
 
     it('mirrors head stylesheets into closed ShadowRoot, scopes CSS.highlights to reader root, and keeps panel open across real scanner rescan on inline SRS', async () => {
+        // Preload async ReencounterPanel before installing fake timers so cold-module Vite transform never races timer advancement.
+        await loadReencounterPanel();
         vi.useFakeTimers();
         const {document, window} = parseHTML(
             '<html><head><title>Paper</title><link rel="stylesheet" href="doc.css"><style>.doc{color:red}</style></head>'
@@ -893,6 +901,7 @@ describe('document-translation reencounterRuntime lifecycle, scoping, and explic
             getComputedStyle: (el: Element) => ({display: /^(SPAN|EM|STRONG)$/u.test(el.tagName) ? 'inline' : 'block', visibility: 'visible'}),
             matchMedia: () => ({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()}),
         });
+        const origGetBoundingClientRect = window.HTMLElement.prototype.getBoundingClientRect;
         window.HTMLElement.prototype.getBoundingClientRect = () => ({top: 100, bottom: 140, left: 0, right: 200, width: 200, height: 40} as DOMRect);
         document.createRange = (() => {
             const range = {
@@ -916,120 +925,124 @@ describe('document-translation reencounterRuntime lifecycle, scoping, and explic
             return sr;
         };
 
-        vi.stubGlobal('document', document);
-        vi.stubGlobal('window', window);
-        vi.stubGlobal('HTMLElement', window.HTMLElement);
-        vi.stubGlobal('Element', window.Element);
-        vi.stubGlobal('Node', window.Node);
-        vi.stubGlobal('Event', window.Event);
-        vi.stubGlobal('MutationObserver', window.MutationObserver);
-        vi.stubGlobal('NodeFilter', {SHOW_TEXT: 4});
-        vi.stubGlobal('SVGElement', (window as unknown as {SVGElement?: unknown}).SVGElement ?? window.Element);
+        try {
+            vi.stubGlobal('document', document);
+            vi.stubGlobal('window', window);
+            vi.stubGlobal('HTMLElement', window.HTMLElement);
+            vi.stubGlobal('Element', window.Element);
+            vi.stubGlobal('Node', window.Node);
+            vi.stubGlobal('Event', window.Event);
+            vi.stubGlobal('MutationObserver', window.MutationObserver);
+            vi.stubGlobal('NodeFilter', {SHOW_TEXT: 4});
+            vi.stubGlobal('SVGElement', (window as unknown as {SVGElement?: unknown}).SVGElement ?? window.Element);
 
-        const reader = document.getElementById('reader') as unknown as HTMLElement;
-        const p1 = document.getElementById('p1')!;
-        let vocabListener: ((entryId?: string) => void) | undefined;
-        let overlayMount: DocumentReencounterOverlayMount | undefined;
-        let currentEntry = makeEntry({masteryLevel: 2, status: 'learning'});
-        const reviewedEntry = makeEntry({masteryLevel: 3, status: 'familiar', nextReviewAt: Date.now() + 86_400_000});
+            const reader = document.getElementById('reader') as unknown as HTMLElement;
+            const p1 = document.getElementById('p1')!;
+            let vocabListener: ((entryId?: string) => void) | undefined;
+            let overlayMount: DocumentReencounterOverlayMount | undefined;
+            let currentEntry = makeEntry({masteryLevel: 2, status: 'learning'});
+            const reviewedEntry = makeEntry({masteryLevel: 3, status: 'familiar', nextReviewAt: Date.now() + 86_400_000});
 
-        const sendMessage = vi.fn(async (raw: unknown) => {
-            const msg = raw as {action?: string};
-            if (msg.action === 'reencounterList') return {success: true, data: [reencounterTerm(currentEntry)]};
-            if (msg.action === 'reencounterGet') return {success: true, data: reencounterSnapshot(currentEntry)};
-            if (msg.action === 'review') {
-                currentEntry = reviewedEntry;
-                return {success: true, data: {entry: reviewedEntry}};
+            const sendMessage = vi.fn(async (raw: unknown) => {
+                const msg = raw as {action?: string};
+                if (msg.action === 'reencounterList') return {success: true, data: [reencounterTerm(currentEntry)]};
+                if (msg.action === 'reencounterGet') return {success: true, data: reencounterSnapshot(currentEntry)};
+                if (msg.action === 'review') {
+                    currentEntry = reviewedEntry;
+                    return {success: true, data: {entry: reviewedEntry}};
+                }
+                return {success: true, data: currentEntry};
+            });
+
+            // 1. Verify HIGH #1 stylesheet mirroring & cleanup on defaultMountOverlay
+            const rtShadow = mountDocumentReencounter({root: reader}, {
+                ready: Promise.resolve(),
+                enabled: () => true,
+                isPrivate: () => false,
+                subscribeConfig: () => () => undefined,
+                subscribeVocabularyChanged: () => () => undefined,
+                sendMessage,
+            });
+            await Promise.resolve();
+            await vi.advanceTimersByTimeAsync(220);
+            for (let i = 0; i < 6; i += 1) await Promise.resolve();
+            expect(capturedShadow).not.toBeNull();
+            expect(capturedShadow!.querySelector('link[href="doc.css"]')).not.toBeNull();
+            expect(capturedShadow!.querySelectorAll('style').length).toBeGreaterThanOrEqual(2);
+            for (const type of ['keydown', 'keyup', 'keypress']) {
+                const event = new window.Event(type, {bubbles: true, cancelable: true});
+                const stopSpy = vi.spyOn(event, 'stopPropagation');
+                capturedShadow!.dispatchEvent(event);
+                expect(stopSpy).toHaveBeenCalledOnce();
             }
-            return {success: true, data: currentEntry};
-        });
+            // Removing a stylesheet from head syncs removal in shadow via MutationObserver
+            document.head.querySelector('link[href="doc.css"]')!.remove();
+            await Promise.resolve();
+            rtShadow.dispose();
+            expect(capturedShadow!.querySelector('link[href="doc.css"]')).toBeNull();
+            for (const type of ['keydown', 'keyup', 'keypress']) {
+                const event = new window.Event(type, {bubbles: true, cancelable: true});
+                const stopSpy = vi.spyOn(event, 'stopPropagation');
+                capturedShadow!.dispatchEvent(event);
+                expect(stopSpy).not.toHaveBeenCalled();
+            }
 
-        // 1. Verify HIGH #1 stylesheet mirroring & cleanup on defaultMountOverlay
-        const rtShadow = mountDocumentReencounter({root: reader}, {
-            ready: Promise.resolve(),
-            enabled: () => true,
-            isPrivate: () => false,
-            subscribeConfig: () => () => undefined,
-            subscribeVocabularyChanged: () => () => undefined,
-            sendMessage,
-        });
-        await Promise.resolve();
-        await vi.advanceTimersByTimeAsync(220);
-        await Promise.resolve();
-        expect(capturedShadow).not.toBeNull();
-        expect(capturedShadow!.querySelector('link[href="doc.css"]')).not.toBeNull();
-        expect(capturedShadow!.querySelectorAll('style').length).toBeGreaterThanOrEqual(2);
-        for (const type of ['keydown', 'keyup', 'keypress']) {
-            const event = new window.Event(type, {bubbles: true, cancelable: true});
-            const stopSpy = vi.spyOn(event, 'stopPropagation');
-            capturedShadow!.dispatchEvent(event);
-            expect(stopSpy).toHaveBeenCalledOnce();
+            // 2. Verify MEDIUM #11 (CSS.highlights scoped strictly to #reader) & HIGH #2 (real scanner rescan keeps panel open!)
+            currentEntry = makeEntry({masteryLevel: 2, status: 'learning'});
+            const rtReal = mountDocumentReencounter({root: reader}, {
+                ready: Promise.resolve(),
+                enabled: () => true,
+                isPrivate: () => false,
+                subscribeConfig: () => () => undefined,
+                subscribeVocabularyChanged: fn => {vocabListener = fn; return () => {vocabListener = undefined;};},
+                sendMessage,
+                mountOverlay: async opts => {overlayMount = opts; return {dispose: vi.fn()};},
+            });
+            await Promise.resolve();
+            await vi.advanceTimersByTimeAsync(220);
+            for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+            // Only the occurrence inside #reader is painted into CSS.highlights (toolbar is excluded!)
+            const painted = [...(highlights.get('fluentread-vocabulary-reencounter') ?? [])];
+            expect(painted).toHaveLength(1);
+            expect(reader.contains(painted[0].startContainer)).toBe(true);
+            expect(overlayMount!.state.occurrences).toHaveLength(1);
+
+            // Open card and click inline Good review
+            await overlayMount!.open(overlayMount!.state.occurrences[0]);
+            expect(overlayMount!.state.saved?.masteryLevel).toBe(2);
+            await overlayMount!.review('good');
+            expect(overlayMount!.state.saved?.masteryLevel).toBe(3);
+            expect(overlayMount!.state.actionNotice).toBe('readingMemory.reencounterReviewed');
+
+            // Async VOCABULARY_BOOK_CHANGED_MESSAGE arrives after mutation completes -> triggers real scanner.setEntries() -> clear() -> changed([]) -> 180ms rescan!
+            vocabListener?.('v-1');
+            for (let i = 0; i < 6; i += 1) await Promise.resolve();
+            // Even during transient clear(), the open card MUST NOT slam shut!
+            expect(overlayMount!.state.current).not.toBeNull();
+            expect(overlayMount!.state.saved?.masteryLevel).toBe(3);
+            expect(overlayMount!.state.actionNotice).toBe('readingMemory.reencounterReviewed');
+
+            // Complete the 180ms scanner rescan -> card remains seamlessly open with fresh occurrence & mastery
+            await vi.advanceTimersByTimeAsync(220);
+            for (let i = 0; i < 6; i += 1) await Promise.resolve();
+            expect(overlayMount!.state.current).not.toBeNull();
+            expect(overlayMount!.state.occurrences).toHaveLength(1);
+            expect(overlayMount!.state.saved?.masteryLevel).toBe(3);
+            expect(overlayMount!.state.actionNotice).toBe('readingMemory.reencounterReviewed');
+
+            // External removal of the term closes the card cleanly
+            p1.textContent = 'No matching terms remain.';
+            vocabListener?.('external-other');
+            for (let i = 0; i < 6; i += 1) await Promise.resolve();
+            expect(overlayMount!.state.current).toBeNull();
+
+            rtReal.dispose();
+        } finally {
+            window.HTMLElement.prototype.attachShadow = origAttachShadow;
+            window.HTMLElement.prototype.getBoundingClientRect = origGetBoundingClientRect;
+            vi.useRealTimers();
+            vi.unstubAllGlobals();
         }
-        // Removing a stylesheet from head syncs removal in shadow via MutationObserver
-        document.head.querySelector('link[href="doc.css"]')!.remove();
-        await Promise.resolve();
-        rtShadow.dispose();
-        expect(capturedShadow!.querySelector('link[href="doc.css"]')).toBeNull();
-        for (const type of ['keydown', 'keyup', 'keypress']) {
-            const event = new window.Event(type, {bubbles: true, cancelable: true});
-            const stopSpy = vi.spyOn(event, 'stopPropagation');
-            capturedShadow!.dispatchEvent(event);
-            expect(stopSpy).not.toHaveBeenCalled();
-        }
-
-        // 2. Verify MEDIUM #11 (CSS.highlights scoped strictly to #reader) & HIGH #2 (real scanner rescan keeps panel open!)
-        currentEntry = makeEntry({masteryLevel: 2, status: 'learning'});
-        const rtReal = mountDocumentReencounter({root: reader}, {
-            ready: Promise.resolve(),
-            enabled: () => true,
-            isPrivate: () => false,
-            subscribeConfig: () => () => undefined,
-            subscribeVocabularyChanged: fn => {vocabListener = fn; return () => {vocabListener = undefined;};},
-            sendMessage,
-            mountOverlay: async opts => {overlayMount = opts; return {dispose: vi.fn()};},
-        });
-        await Promise.resolve();
-        await vi.advanceTimersByTimeAsync(220);
-        await Promise.resolve();
-
-        // Only the occurrence inside #reader is painted into CSS.highlights (toolbar is excluded!)
-        const painted = [...(highlights.get('fluentread-vocabulary-reencounter') ?? [])];
-        expect(painted).toHaveLength(1);
-        expect(reader.contains(painted[0].startContainer)).toBe(true);
-        expect(overlayMount!.state.occurrences).toHaveLength(1);
-
-        // Open card and click inline Good review
-        await overlayMount!.open(overlayMount!.state.occurrences[0]);
-        expect(overlayMount!.state.saved?.masteryLevel).toBe(2);
-        await overlayMount!.review('good');
-        expect(overlayMount!.state.saved?.masteryLevel).toBe(3);
-        expect(overlayMount!.state.actionNotice).toBe('readingMemory.reencounterReviewed');
-
-        // Async VOCABULARY_BOOK_CHANGED_MESSAGE arrives after mutation completes -> triggers real scanner.setEntries() -> clear() -> changed([]) -> 180ms rescan!
-        vocabListener?.('v-1');
-        for (let i = 0; i < 6; i += 1) await Promise.resolve();
-        // Even during transient clear(), the open card MUST NOT slam shut!
-        expect(overlayMount!.state.current).not.toBeNull();
-        expect(overlayMount!.state.saved?.masteryLevel).toBe(3);
-        expect(overlayMount!.state.actionNotice).toBe('readingMemory.reencounterReviewed');
-
-        // Complete the 180ms scanner rescan -> card remains seamlessly open with fresh occurrence & mastery
-        await vi.advanceTimersByTimeAsync(220);
-        await Promise.resolve();
-        expect(overlayMount!.state.current).not.toBeNull();
-        expect(overlayMount!.state.occurrences).toHaveLength(1);
-        expect(overlayMount!.state.saved?.masteryLevel).toBe(3);
-        expect(overlayMount!.state.actionNotice).toBe('readingMemory.reencounterReviewed');
-
-        // External removal of the term closes the card cleanly
-        p1.textContent = 'No matching terms remain.';
-        vocabListener?.('external-other');
-        for (let i = 0; i < 6; i += 1) await Promise.resolve();
-        expect(overlayMount!.state.current).toBeNull();
-
-        rtReal.dispose();
-        window.HTMLElement.prototype.attachShadow = origAttachShadow;
-        vi.useRealTimers();
-        vi.unstubAllGlobals();
     });
 });

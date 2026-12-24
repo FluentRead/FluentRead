@@ -36,9 +36,9 @@
 ## 规则更新与备份
 
 - **官方规则更新**：支持签名更新的扩展会定期检查官方规则。在**网站规则 → 正文适配**中可查看发布序号或点击**检查规则更新**，重新打开网页后生效，自定义规则与停用状态不受影响。离线时使用最近通过验证的发布或内置规则。
-- **导入、导出与云备份**：展开**JSON 与备份**可导入、导出或打开**高级 JSON 编辑**（改动在草稿中暂存，点击**保存并应用**才生效）。导入默认合并（同标识整条替换，其余保留；模板重名但内容不同会提示先重命名），也可选**替换整个草稿**（保存前可撤销）。Google Drive 与 WebDAV 的基础配置备份均包含网站规则、开关、停用列表、自定义规则与模板。
+- **导入、导出与云备份**：展开**JSON 与备份**可导入、导出或打开**高级 JSON 编辑**（改动在草稿中暂存，点击**保存并应用**才生效）。导入默认合并（同标识整条替换，其余保留；模板重名但内容不同会提示先重命名），也可选**替换整个草稿**（保存前可撤销）。各云同步后端的基础配置备份均包含网站规则、开关、停用列表、自定义规则与模板。
 
-完整字段定义与贡献流程见仓库中的[完整规则教程](https://github.com/FluentRead/FluentRead/blob/main/docs/contributing/site-adaptation.md)。
+完整字段定义见仓库中的 [site-rule-pack.schema.json](https://github.com/FluentRead/FluentRead/blob/main/docs/public/site-rule-pack.schema.json) 与 [src/core/site-adaptation/types.ts](https://github.com/FluentRead/FluentRead/blob/main/src/core/site-adaptation/types.ts)。
 
 ## 反馈兼容问题
 

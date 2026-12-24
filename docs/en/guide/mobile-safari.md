@@ -32,7 +32,7 @@ iOS native fullscreen players cover webpage overlays. The Safari native preview 
 Targets **Safari / iOS 26+** and runs separately from Safari Userscripts—do not enable both on the same page:
 
 - **Explicit permissions:** Grant webpage access and provider host permissions separately. Free translation only tries already-authorized hosts and never nags after a denial.
-- **Scope:** Image OCR/translation (routed through Safari's same-origin extension page channel), area translation, in-extension read-aloud, and WebDAV cloud backup (default on Safari) are supported. Built-in browser translation and Chrome-only Google Drive OAuth sync are unavailable on Safari.
+- **Scope:** Image OCR/translation (routed through Safari's same-origin extension page channel), area translation, in-extension read-aloud, and **WebDAV** (default on Safari) plus **GitHub Gist** cloud sync are supported. Built-in browser translation and OAuth-based cloud providers (Google Drive, OneDrive, Dropbox) are unavailable on Safari.
 - **Container & metadata:** The native container app supports all 8 FluentRead locales with high-resolution brand icon syncing. Xcode packaging supports both `project.pbxproj` and modern macOS `project.xcproj`, automatically injecting versions, category, `PrivacyInfo.xcprivacy`, and macOS App Sandbox + `network.client` entitlements.
 - **Build from source:** Requires macOS, full Xcode, and the Node.js / pnpm versions in `.nvmrc` and `package.json`:
 

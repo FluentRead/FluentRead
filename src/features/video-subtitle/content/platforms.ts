@@ -41,10 +41,6 @@ export function isMeetingCaptionPlatform(platform: CaptionPlatform): boolean {
     return platform === 'meet' || platform === 'teams' || platform === 'zoom';
 }
 
-export function isStreamingCaptionPlatform(platform: CaptionPlatform): boolean {
-    return platform === 'disney' || platform === 'netflix' || platform === 'primevideo' || platform === 'ted' || platform === 'vimeo';
-}
-
 export const PLATFORM_CAPTION_SELECTORS: Record<CaptionPlatform, string> = {
     meet: '.ygicle.VbkSUe, [data-caption-text]',
     teams: '[data-tid="closed-caption-text"]',

@@ -179,7 +179,6 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
         'content-scripts/neteaseMailFrame.css': '.bad{}',
         'content-scripts/chunks/content.esm.js': 'import "./gate-helper.js";' + 'x'.repeat(BUNDLE_LIMITS.contentEsmMaxBytes + 10),
         'chunks/PopupApp-111.js': 'import "./vendor-element-plus-xyz.js";',
-        'sidepanel.html': '<!doctype html><script type="module" src="/chunks/vendor-element-plus-xyz.js"></script>',
         'chunks/PopupDrawer-222.js': 'x'.repeat(BUNDLE_LIMITS.popupDrawerMaxBytes + 10),
         'content-scripts/chunks/runtime-main.js': 'import "./FloatingBall-aaa.js";export function startContentApp(){}',
     });
@@ -194,7 +193,6 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
         'bundle:lazy-chunk:FloatingBall',
         'bundle:lazy-chunk:editors',
         'bundle:no-element-plus:popup.html',
-        'bundle:no-element-plus:sidepanel.html',
         'bundle:popup-drawer-size',
     ]);
 });

@@ -61,20 +61,32 @@ function parseIdList(value: unknown, maxItems: number): string[] | null {
     return [...new Set(result)];
 }
 
-/** 生成键名字典序稳定的规范 JSON 字符串，确保同一规则包在不同运行时产出一致的 SHA-256。 */
-export function canonicalizeJsonValue(value: unknown): string {
-    if (Array.isArray(value)) {
-        return `[${value.map((item) => (item === undefined ? 'null' : canonicalizeJsonValue(item))).join(',')}]`;
-    }
+function canonicalizeJsonValueWithSeen(value: unknown, seen: WeakSet<object>): string {
     if (value && typeof value === 'object') {
-        const record = value as Record<string, unknown>;
-        const entries = Object.keys(record)
-            .sort()
-            .filter((key) => record[key] !== undefined)
-            .map((key) => `${JSON.stringify(key)}:${canonicalizeJsonValue(record[key])}`);
-        return `{${entries.join(',')}}`;
+        if (seen.has(value)) {
+            throw new TypeError('Converting circular structure to canonical JSON');
+        }
+        seen.add(value);
+        try {
+            if (Array.isArray(value)) {
+                return `[${value.map((item) => (item === undefined ? 'null' : canonicalizeJsonValueWithSeen(item, seen))).join(',')}]`;
+            }
+            const record = value as Record<string, unknown>;
+            const entries = Object.keys(record)
+                .sort()
+                .filter((key) => record[key] !== undefined)
+                .map((key) => `${JSON.stringify(key)}:${canonicalizeJsonValueWithSeen(record[key], seen)}`);
+            return `{${entries.join(',')}}`;
+        } finally {
+            seen.delete(value);
+        }
     }
     return JSON.stringify(value);
+}
+
+/** 生成键名字典序稳定的规范 JSON 字符串，确保同一规则包在不同运行时产出一致的 SHA-256。 */
+export function canonicalizeJsonValue(value: unknown): string {
+    return canonicalizeJsonValueWithSeen(value, new WeakSet<object>());
 }
 
 /** 计算站点规则包规范化 JSON 字节的 SHA-256 小写十六进制摘要。 */

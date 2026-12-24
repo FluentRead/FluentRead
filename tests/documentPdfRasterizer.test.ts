@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createPdfPagePreview, paintPdfTranslation, rasterizePdfBlockPatch, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfFigureImage, renderPdfPageBlob, renderPdfReadingPages, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
+import {createPdfPagePreview, paintPdfTranslation, rasterizePdfBlockPatch, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfFigureImage, renderPdfPageBlob, renderPdfReadingPages, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
 import type {ParsedDocument} from '@/src/features/document-translation/core/document';
 
 const pdf = vi.hoisted(() => ({width: 600, height: 800, render: vi.fn(), cleanup: vi.fn(), viewports: [] as Array<{scale: number; rotation?: number}>}));
@@ -301,26 +301,26 @@ describe('PDF rasterizer resource lifecycle', () => {
         let rendered!: () => void;
         pdf.render.mockReturnValue({promise: new Promise<void>(resolve => {rendered = resolve;}), cancel: vi.fn()});
         const controller = new AbortController(), reason = new Error('document changed after page rendering');
-        const work = renderPdfPageImage(new Uint8Array([1]), 1, 300, controller.signal);
+        const work = renderPdfPageBlob(new Uint8Array([1]), 1, 300, controller.signal);
         await vi.waitFor(() => expect(pdf.render).toHaveBeenCalledOnce());
         rendered(); queueMicrotask(() => controller.abort(reason));
         await expect(work).rejects.toBe(reason);
-        expect(canvases[0].toDataURL).not.toHaveBeenCalled();
+        expect(encodings).toHaveLength(0);
         expect(canvases[0]).toMatchObject({width: 0, height: 0});
         expect(pdf.cleanup).toHaveBeenCalledOnce();
     });
     it.each([false, true])('encodes an OCR page at its rendered dimensions and releases its canvas when encoding fails=%s', async fails => {
         failEncoding = fails;
-        const work = renderPdfPageImage(new Uint8Array([1]), 1, 300);
-        if (fails) await expect(work).rejects.toThrow('fixture canvas encoding failure');
-        else await expect(work).resolves.toMatchObject({image: 'data:image/png;base64,AQID', width: 2500, height: 3333});
-        expect(canvases[0].toDataURL).toHaveBeenCalledWith('image/png');
+        const work = renderPdfPageBlob(new Uint8Array([1]), 1, 300);
+        if (fails) await expect(work).rejects.toThrow('浏览器无法生成 PDF 译文页面');
+        else await expect(work).resolves.toMatchObject({bytes: new Uint8Array([1]), format: 'png', width: 2500, height: 3333});
+        expect(encodings).toEqual([{type: 'image/png', quality: undefined}]);
         expect(sizes).toEqual([[2500, 3333]]); expect(canvases[0]).toMatchObject({width: 0, height: 0});
         expect(pdf.cleanup).toHaveBeenCalledOnce();
     });
     it.each([[6000, 8000], [500, 20000]])('bounds the OCR canvas for an oversized %s x %s page', async (width, height) => {
         pdf.width = width; pdf.height = height;
-        const result = await renderPdfPageImage(new Uint8Array([1]), 1, width);
+        const result = await renderPdfPageBlob(new Uint8Array([1]), 1, width);
         expect(result.width * result.height).toBeLessThanOrEqual(9_000_000);
         expect(Math.max(result.width, result.height)).toBeLessThanOrEqual(4096);
         expect(canvases[0]).toMatchObject({width: 0, height: 0});

@@ -49,6 +49,6 @@
 | `volcTranslation` | [`volcengine.svg`](https://github.com/lobehub/lobe-icons/blob/53ead06d734cc6c003db5a87860907c4bbadfbc0/packages/static-svg/icons/volcengine.svg) |
 | `tencent` | [`tencentcloud.svg`](https://github.com/lobehub/lobe-icons/blob/53ead06d734cc6c003db5a87860907c4bbadfbc0/packages/static-svg/icons/tencentcloud.svg) |
 
-微软与 Google 保留已有内联彩色标识。免费翻译、MyMemory、DeepLX、小牛、有道、Chrome 内置翻译、本地模型翻译、Rapid-MLX 与自定义服务继续使用项目内的轻量几何符号；它们并非本次引入的官方品牌素材。有道从字体字形改为几何翻译气泡；未知服务也使用几何回退，不读取用户服务名称生成字母。
+微软与 Google 保留已有内联彩色标识；`chatgptPlan` 复用 `openai` 品牌路径。免费翻译、B站翻译（`bilibili` / `bilibiliFree`）、MyMemory、DeepLX、小牛、有道、浏览器内置翻译（`chromeTranslator`）、本地模型翻译、Rapid-MLX、自定义 OpenAI 兼容服务与自定义脚本服务继续使用项目内的轻量几何符号；它们并非本次引入的官方品牌素材。有道从字体字形改为几何翻译气泡；未知服务也使用几何回退，不读取用户服务名称生成字母。
 
 所有来源数据只能包含 SVG path 的 d、fill-rule、clip-rule、opacity、fill-opacity 属性。测试检查路径覆盖、禁止外部内容，以及小尺寸、暗色与浅色下的实际 SVG 渲染。

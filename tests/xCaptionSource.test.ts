@@ -2,7 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import type {VideoSubtitleCue} from '@/src/features/video-subtitle/content/youtubeSubtitleData';
 vi.mock('@/src/services/config/store', () => ({config: {uiLanguage: 'zh-CN'}}));
-import {XCaptionSource, isXNativeCaptionControl, readXNativeCaptionControlState} from '@/src/features/video-subtitle/content/xCaptionSource';
+import {XCaptionSource, isXNativeCaptionControl} from '@/src/features/video-subtitle/content/xCaptionSource';
 import {getXSubtitleBottomInset, VIDEO_AI_CAPTION_CONTAINER_ID, VIDEO_NATIVE_CUE_HIDDEN_CLASS} from '@/src/features/video-subtitle/content/ui';
 
 afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals();});
@@ -314,24 +314,20 @@ describe('X 原生字幕来源', () => {
     expect(isXNativeCaptionControl(settings)).toBe(false);
     expect(isXNativeCaptionControl(ownButton)).toBe(false);
     expect(isXNativeCaptionControl(ccButton)).toBe(true);
-    expect(readXNativeCaptionControlState(f.state.player)).toBe('off');
     expect(f.source.sync()!.textContent).toBe('');
 
     // 控制栏在鼠标移出后卸载，仍记住最近一次 CC=off 状态，不泄漏 sidecar。
     controls.remove();
-    expect(readXNativeCaptionControlState(f.state.player)).toBeNull();
     expect(f.source.sync()!.textContent).toBe('');
 
     // 重新挂载控制栏并开启 CC（aria-label 语义或 aria-pressed="true"），立即显示字幕。
     f.state.player.appendChild(controls);
     ccButton.removeAttribute('aria-pressed');
     ccButton.setAttribute('aria-label', 'Turn off captions');
-    expect(readXNativeCaptionControlState(f.state.player)).toBe('on');
     expect(f.source.sync()!.textContent).toBe('Sidecar caption controlled by CC');
 
     // 切回 Turn on captions（即当前已关闭），立即隐藏字幕。
     ccButton.setAttribute('aria-label', 'Turn on captions');
-    expect(readXNativeCaptionControlState(f.state.player)).toBe('off');
     expect(f.source.sync()!.textContent).toBe('');
   });
 
@@ -370,8 +366,7 @@ describe('X 原生字幕来源', () => {
     expect(f.source.sync()!.textContent).toBe('Cached CC caption');
     expect(segmentQuerySpy).toHaveBeenCalledTimes(1);
 
-    // player 为空时安全返回 null 状态。
-    expect(readXNativeCaptionControlState(null)).toBeNull();
+    // player 为空时安全返回激活状态。
     f.state.player = undefined as unknown as HTMLElement;
     f.state.video = null as unknown as HTMLVideoElement;
     f.document.body.innerHTML = '';
@@ -472,7 +467,6 @@ describe('X 原生字幕来源', () => {
     ambiguousCcBtn.setAttribute('aria-label', 'Closed captions');
     expect(isXNativeCaptionControl(ccTextBtn)).toBe(true);
     f.state.player.append(ambiguousCcBtn, ccTextBtn);
-    expect(readXNativeCaptionControlState(f.state.player)).toBe('on');
     ambiguousCcBtn.remove();
 
     const hiddenHostTrack = {kind: 'subtitles', mode: 'hidden', language: 'en', activeCues: [{startTime: 0, endTime: 2, text: 'Host hidden'}], cues: [{startTime: 0, endTime: 2, text: 'Host hidden'}]};

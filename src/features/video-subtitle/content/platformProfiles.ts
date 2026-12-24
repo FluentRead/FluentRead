@@ -76,10 +76,6 @@ export const PLATFORM_DOM_PROFILES: Partial<Record<CaptionPlatform, PlatformDomP
     },
 };
 
-export function getPlatformDomProfile(platform: CaptionPlatform): PlatformDomProfile | null {
-    return PLATFORM_DOM_PROFILES[platform] ?? null;
-}
-
 export function hasStreamingControlBar(platform: CaptionPlatform): boolean {
     return Boolean(PLATFORM_DOM_PROFILES[platform]?.streamingControlBar);
 }

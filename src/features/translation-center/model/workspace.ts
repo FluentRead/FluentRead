@@ -24,28 +24,6 @@ export function sameServiceOrder(left: readonly string[], right: readonly string
   return left.length === right.length && left.every((service, index) => service === right[index]);
 }
 
-export function mergePersistedServiceOrder(
-  currentAvailable: readonly string[],
-  storedServices: readonly string[],
-  isAvailable: (service: string) => boolean,
-): string[] {
-  const result: string[] = [];
-  let cursor = 0;
-  for (let i = 0; i < storedServices.length; i += 1) {
-    const service = storedServices[i];
-    if (!isAvailable(service)) {
-      result.push(service);
-    } else if (cursor < currentAvailable.length) {
-      result.push(currentAvailable[cursor]);
-      cursor += 1;
-    }
-  }
-  for (; cursor < currentAvailable.length; cursor += 1) {
-    result.push(currentAvailable[cursor]);
-  }
-  return result;
-}
-
 export function reorderServiceList(order: readonly string[], fromService: string, targetService: string): string[] | null {
   const from = order.indexOf(fromService);
   const target = order.indexOf(targetService);

@@ -62,7 +62,7 @@ GitHub 用户名与仓库名、话题标签、X 展开按钮、Twitch 登录名�
 }
 ```
 
-如果不熟悉 CSS 选择器，欢迎在 [GitHub Issues](https://github.com/FluentRead/FluentRead/issues) 提交公开网址与去敏截图。完整字段定义见[规则参考](https://github.com/FluentRead/FluentRead/blob/main/docs/maintainers/product-reference/site-adaptation-20260906.md)。
+如果不熟悉 CSS 选择器，欢迎在 [GitHub Issues](https://github.com/FluentRead/FluentRead/issues) 提交公开网址与去敏截图。完整字段定义见[规则包 JSON Schema](https://github.com/FluentRead/FluentRead/blob/main/docs/public/site-rule-pack.schema.json) 与 [TypeScript 类型定义](https://github.com/FluentRead/FluentRead/blob/main/src/core/site-adaptation/types.ts)。
 
 <div class="doc-next">
   <p class="doc-next-label">继续阅读</p>

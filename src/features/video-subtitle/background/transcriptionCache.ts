@@ -14,8 +14,6 @@ import {
   type VideoAiSubtitleCacheRequest,
 } from '@/src/features/video-subtitle/transcriptionCache';
 
-export type {VideoAiSubtitleCacheIdentity, VideoAiSubtitleCacheRequest} from '@/src/features/video-subtitle/transcriptionCache';
-
 export const VIDEO_AI_SUBTITLE_CACHE_DATABASE_NAME = 'FluentReadVideoAiSubtitleCache' as const;
 export const VIDEO_AI_SUBTITLE_CACHE_DATABASE_VERSION = 1 as const;
 export const VIDEO_AI_SUBTITLE_CACHE_MAX_ENTRIES = 32 as const;

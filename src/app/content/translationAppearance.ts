@@ -10,9 +10,8 @@ import {releaseDocumentBilingualRenderingContainment} from '@/src/features/full-
 
 export const TRANSLATION_APPEARANCE_STYLE_ID = 'fluent-read-translation-appearance';
 
-/** appearance 传 null 表示页面功能停用；默认外观同样移除节点，让预设保持原样。 */
-export function syncTranslationAppearanceStyles(document: Document, appearance: unknown): void {
-    const css = appearance === null ? '' : buildTranslationAppearanceCss(appearance);
+/** 将已生成的译文外观 CSS 幂等同步到文档级 style 节点；空 CSS 时移除节点。 */
+export function syncTranslationAppearanceCss(document: Document, css: string): void {
     const existing = document.getElementById(TRANSLATION_APPEARANCE_STYLE_ID);
     if ((existing?.textContent ?? '') !== css) releaseDocumentBilingualRenderingContainment(document);
     if (!css) {
@@ -23,4 +22,9 @@ export function syncTranslationAppearanceStyles(document: Document, appearance: 
     style.id = TRANSLATION_APPEARANCE_STYLE_ID;
     if (style.textContent !== css) style.textContent = css;
     if (!style.isConnected) (document.head ?? document.documentElement).appendChild(style);
+}
+
+/** appearance 传 null 表示页面功能停用；默认外观同样移除节点，让预设保持原样。 */
+export function syncTranslationAppearanceStyles(document: Document, appearance: unknown): void {
+    syncTranslationAppearanceCss(document, appearance === null ? '' : buildTranslationAppearanceCss(appearance));
 }

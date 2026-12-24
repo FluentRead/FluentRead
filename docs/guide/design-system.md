@@ -65,7 +65,7 @@ pnpm docs:preview
 
 ## 参考与来源
 
-组件与样式全部基于流畅阅读自身的 Vue、Element Plus 与 Vite 独立实现。工具说明见 [Storybook Vue 与 Vite 文档](https://storybook.js.org/docs/8/get-started/frameworks/vue3-vite)。
+组件与样式全部基于流畅阅读自身的 Vue、Element Plus 与 Vite 独立实现。工具说明见 [Storybook Vue 与 Vite 文档](https://storybook.js.org/docs/get-started/frameworks/vue3-vite)。
 
 <div class="doc-next">
   <p class="doc-next-label">继续阅读</p>

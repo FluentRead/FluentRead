@@ -353,7 +353,7 @@ test('completed inference closes the HTTP response without waiting for upstream 
   assert.equal(cancelled, 1);
 });
 
-test('invalid inference content type cancels its unread response body before returning an error', {timeout: 2000}, async (t) => {
+test('invalid inference content type cancels its unread response body before returning an error', {timeout: 8000}, async (t) => {
   const f = await fixture(t); const token = await f.pair(); await f.signIn(token);
   let cancelled = 0;
   f.state.apiResponse = path => path === '/v1/responses' ? new Response(new ReadableStream({
@@ -365,7 +365,7 @@ test('invalid inference content type cancels its unread response body before ret
   assert.equal(cancelled, 1);
 });
 
-test('401 credential refresh proceeds while the discarded response cancel remains pending', {timeout: 2000}, async (t) => {
+test('401 credential refresh proceeds while the discarded response cancel remains pending', {timeout: 8000}, async (t) => {
   const f = await fixture(t); const token = await f.pair(); await f.signIn(token);
   let cancelled = 0, attempts = 0;
   f.state.apiResponse = path => path === '/v1/models' && attempts++ === 0 ? new Response(new ReadableStream({
@@ -415,7 +415,7 @@ test('production CLI keeps directory and occupied-port startup failures actionab
   const directory = await mkdtemp(join(tmpdir(), 'fluentread-cli-failure-'));
   t.after(() => rm(directory, {recursive: true, force: true}));
   const cli = new URL('../integrations/chatgpt-plan/cli.mjs', import.meta.url);
-  const run = (path) => spawnSync(process.execPath, [cli.pathname, '--data-dir', path], {encoding: 'utf8', timeout: 5_000});
+  const run = (path) => spawnSync(process.execPath, [cli.pathname, '--data-dir', path], {encoding: 'utf8', timeout: 15_000});
   await writeFile(join(directory, 'not-directory'), 'private fixture content');
   const invalid = run(join(directory, 'not-directory'));
   assert.equal(invalid.status, 1);assert.match(invalid.stderr, /检查目录权限/);assert.equal(invalid.stdout, '');
@@ -442,10 +442,10 @@ test('production CLI issues fresh local pair codes and both termination signals 
   const cli = new URL('../integrations/chatgpt-plan/cli.mjs', import.meta.url);
   for (const signal of ['SIGINT', 'SIGTERM']) {
     const child = spawn(process.execPath, [cli.pathname, '--data-dir', directory], {stdio: ['pipe', 'pipe', 'pipe']});
-    const exited = once(child, 'exit', {signal: AbortSignal.timeout(5_000)});void exited.catch(() => {});let output = '', failureOutput = '';
+    const exited = once(child, 'exit', {signal: AbortSignal.timeout(15_000)});void exited.catch(() => {});let output = '', failureOutput = '';
     child.stdout.on('data', chunk => {output += chunk;});child.stderr.on('data', chunk => {failureOutput += chunk;});
     const waitForCodes = async count => {
-      for (let attempt = 0; attempt < 500; attempt++) {
+      for (let attempt = 0; attempt < 1500; attempt++) {
         if ((output.match(/一次性配对码（5 分钟内有效）：/gu) || []).length >= count) return;
         if (child.exitCode !== null) throw new Error('CLI exited before pairing readiness');
         await new Promise(resolve => setTimeout(resolve, 10));

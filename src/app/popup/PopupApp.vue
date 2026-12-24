@@ -977,10 +977,25 @@ const pageExited = ref(false);
 const popupContext = useSettingsActionContext(() => hydrated.value && !showLanguageOnboarding.value && !pageExited.value,
   () => [config.value, config.value.on]);
 // 权威计数同步会重新分配配置中的对象；比较实际值与安全连接指纹，不能因此撤销当前诊断。
-const pageConfigurationIdentity = computed(() => JSON.stringify([config.value.on, config.value.service,
-  config.value.from, config.value.to, config.value.display, config.value.model[config.value.service],
-  config.value.customModel[config.value.service], config.value.disabledExtensionDomains.join(','), config.value.alwaysTranslateDomains.join(','),
-  config.value.autoTranslate, credentialWarning.value, createApiKeyCheckRevision(config.value, config.value.service)]));
+const encodeIdentityPart = (value: unknown): string => {
+  const text = value === undefined ? '\0u' : String(value);
+  return `${text.length}:${text}`;
+};
+const encodeIdentityList = (values: readonly string[]): string => values.map(encodeIdentityPart).join('|');
+const pageConfigurationIdentity = computed(() => [
+  config.value.on,
+  config.value.service,
+  config.value.from,
+  config.value.to,
+  config.value.display,
+  config.value.model[config.value.service],
+  config.value.customModel[config.value.service],
+  encodeIdentityList(config.value.disabledExtensionDomains),
+  encodeIdentityList(config.value.alwaysTranslateDomains),
+  config.value.autoTranslate,
+  credentialWarning.value,
+  createApiKeyCheckRevision(config.value, config.value.service),
+].map(encodeIdentityPart).join('|'));
 const pageContext = useSettingsActionContext(() => popupContext.active.value, () => [pageConfigurationIdentity.value]);
 const isSafari = computed(() => browserCapabilities.browser === 'safari');
 const sponsorEnabled = computed(() => !isSafari.value);
@@ -1204,7 +1219,7 @@ const thunderbirdAutoTranslateButton = computed(() => {
 });
 const drawerContext = useSettingsActionContext(() => popupContext.active.value && drawerVisible.value,
   () => [config.value, activeDrawer.value, config.value.on, config.value.hotkey, config.value.customHotkey,
-    config.value.selectionTranslatorMode, config.value.selectionTranslatorPresentation, config.value.selectionAreaEnabled,
+    config.value.selectionTranslatorMode, config.value.selectionAreaEnabled,
     config.value.disableImageTranslator, config.value.display, config.value.service, config.value.enableAIContext,
     browserCapabilities.areaTranslation, browserCapabilities.imageTranslation]);
 const pageFontState = reactive<PopupPageFontState>({busy: false, error: ''});

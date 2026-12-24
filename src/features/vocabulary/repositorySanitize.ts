@@ -49,8 +49,6 @@ export const VALID_REVIEW_RATINGS = new Set<VocabularyReviewRating>([
   'relearn',
 ]);
 
-export type PlainRecord = Record<string, unknown>;
-
 export interface VocabularyReviewSchedule {
   masteryLevel: VocabularyMasteryLevel;
   status: VocabularyStatus;

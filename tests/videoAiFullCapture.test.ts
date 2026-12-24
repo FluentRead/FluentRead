@@ -11,6 +11,7 @@ import {VideoAiTranscriptStabilizer} from '@/src/features/video-subtitle/content
 import {mergeVideoAiSubtitleCues, normalizeVideoAiSubtitleTimeline} from '@/src/features/video-subtitle/content/video-ai/cueTimeline';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 

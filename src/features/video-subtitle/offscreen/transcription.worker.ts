@@ -86,7 +86,6 @@ const autoLanguageLock = createWhisperAutoLanguageLock();
 let activeLanguageSessionKey = '';
 
 const MAX_WHISPER_AUDIO_SECONDS = 30;
-const ENABLE_VIDEO_WHISPER_WEBGPU = true;
 
 function configureEnvironment(): void {
 env.allowLocalModels = false;
@@ -141,7 +140,7 @@ function configureWasmThreads(_model: ReturnType<typeof normalizeVideoLocalTrans
 }
 
 async function canUseWebGpu(): Promise<boolean> {
-  if (!ENABLE_VIDEO_WHISPER_WEBGPU || webGpuDisabled) return false;
+  if (webGpuDisabled) return false;
   const result = await (webGpuProbePromise ||= probeWebGpu());
   webGpuProbeInfo = result.info;
   return result.available && !webGpuDisabled;

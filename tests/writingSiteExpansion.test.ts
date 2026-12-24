@@ -39,7 +39,6 @@ import {
     deepActiveElement,
     findReplyActionAnchor,
     findReplyEditors,
-    hasComplexRichEditorStructure,
     hasManagedRichEditor,
     hasRichMediaContent,
     isCompactEntrySite,
@@ -419,7 +418,6 @@ describe('First-class writing site expansion (12 platforms)', () => {
         expect(context).toContain('频道主题：#general');
         expect(context).toContain('回复作者：Dan\nAnyone free to pair?');
         expect(hasManagedRichEditor(editors[0])).toBe(true);
-        expect(hasComplexRichEditorStructure(editors[0])).toBe(true);
         const snap = captureEditor(editors[0], 'https://discord.com/channels/1/2');
         expect(applyWritingDraft(snap, 'Sure!', snap.url)).toContain('页面框架托管');
     });

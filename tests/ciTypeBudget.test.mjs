@@ -84,7 +84,10 @@ test('workflow uses the helper for complete compile and leaves global 4 GiB sett
     }
     assert.match(extension,/\btypecheck:\n\s+needs: plan-and-audit\n\s+if: needs\.plan-and-audit\.outputs\.extension_changed == 'true'[\s\S]*?- name: Check extension and shared Vue types\n\s+run: node scripts\/testing\/run-ci-typecheck\.mjs/u);
     assert.match(extension,/\bplan-and-audit:\n[\s\S]*?run-affected-tests\.mjs --plan-only/u);
-    assert.match(extension,/node --test --test-concurrency=1 tests\/\*\.test\.mjs/u);
+    assert.match(extension,/node --test --test-concurrency=2 tests\/\*\.test\.mjs/u);
+    assert.match(extension,/target: \[browsers, edge, userscript\]/u);
+    assert.match(extension,/store-preflight-diagnostics-\$\{\{ matrix\.target \}\}/u);
+    assert.match(release,/node --test --test-concurrency=2 tests\/release\*\.test\.mjs/u);
     assert.match(release,/- name: Audit and check types\n\s+run: \|\n\s+pnpm test:audit\n\s+node --test tests\/ciTypeBudget\.test\.mjs\n\s+node scripts\/testing\/run-ci-typecheck\.mjs/u);
     assert.match(extension,/pnpm verify:brand/u);
     assert.match(extension,/pnpm sync:registries -- --check/u);
@@ -125,6 +128,9 @@ test('workflow uses the helper for complete compile and leaves global 4 GiB sett
     assert.match(release,/group: release-publish-\$\{\{ github\.ref \}\}\n\s+cancel-in-progress: false/u);
     assert.doesNotMatch(release,/retention-days: 1\b/u);
     assert.match(deployDocs,/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/u);
+    assert.match(deployDocs,/docs\/\.vitepress\/cache/u);
+    assert.match(deployDocs,/\.wxt\/cache\/docs\.tsbuildinfo/u);
+    assert.match(deployDocs,/\.wxt\/cache\/storybook\.tsbuildinfo/u);
     assert.doesNotMatch(deployDocs,/brand-taglines\.json/u);
     // Skip-safe required check contracts (no paths-ignore deadlock)
     assert.doesNotMatch(extension,/^\s*paths-ignore:/mu);

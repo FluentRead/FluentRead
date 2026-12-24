@@ -48,6 +48,20 @@ export function createUserscriptCatalogCompressionPluginForRoot(
     const siteCatalogFiles = new Set(['established.json', 'websites.json', 'profiles.json']
         .map((name) => resolve(siteCatalogDir, name)));
     const compressedCatalogPrefix = '\0fluentread-userscript-site-catalog:';
+    const workspaceI18nPackDirs = new Map<string, string>([
+        ['site-rules-workspace', resolve(root, 'src/core/i18n/messages/site-rules-workspace')],
+        ['glossary-workspace', resolve(root, 'src/core/i18n/messages/glossary-workspace')],
+    ]);
+    const workspaceI18nFileToPack = new Map<string, {pack: string; locale: string}>();
+    for (const [pack, dir] of workspaceI18nPackDirs) {
+        if (!fs.existsSync(dir)) continue;
+        for (const entry of fs.readdirSync(dir)) {
+            if (!entry.endsWith('.json')) continue;
+            workspaceI18nFileToPack.set(resolve(dir, entry), {pack, locale: entry.slice(0, -'.json'.length)});
+        }
+    }
+    const workspaceI18nPackPrefix = '\0fluentread-userscript-i18n-pack:';
+    const workspaceI18nLocalePrefix = '\0fluentread-userscript-i18n-locale:';
     const externalChineseMessagesId = '\0fluentread-userscript-zh-cn.js';
     const siteCatalogIndexPath = normalizePath(resolve(root, 'src/core/site-adaptation/catalog.ts'));
     const buildLazyProxy = (targetExpr: string, loaderName: string): string => [
@@ -65,10 +79,14 @@ export function createUserscriptCatalogCompressionPluginForRoot(
         resolveId(source, importer) {
             if (source === './messages/zh-CN'
                 && importer?.split('?')[0] === resolve(root, 'src/core/i18n/index.ts')) return externalChineseMessagesId;
+            if (source.startsWith(workspaceI18nPackPrefix)) return source;
             if (!importer || !source.endsWith('.json')) return null;
             const sourcePath = resolve(dirname(importer.split('?')[0]), source);
             // 以 .js 结尾，避免 Vite 的 JSON 插件再次尝试解析虚拟模块源码。
-            return siteCatalogFiles.has(sourcePath) ? `${compressedCatalogPrefix}${sourcePath}.js` : null;
+            if (siteCatalogFiles.has(sourcePath)) return `${compressedCatalogPrefix}${sourcePath}.js`;
+            const workspaceI18n = workspaceI18nFileToPack.get(sourcePath);
+            if (workspaceI18n) return `${workspaceI18nLocalePrefix}${workspaceI18n.pack}/${workspaceI18n.locale}.js`;
+            return null;
         },
         load(id) {
             if (id === externalChineseMessagesId) {
@@ -88,6 +106,50 @@ export function createUserscriptCatalogCompressionPluginForRoot(
                     ].join('\n');
                 };
                 return gzipStandaloneUiMessagesForRoot(root, input, compressStandalone).then(emit);
+            }
+            if (id.startsWith(workspaceI18nLocalePrefix)) {
+                const rel = id.slice(workspaceI18nLocalePrefix.length, -'.js'.length);
+                const slash = rel.indexOf('/');
+                const pack = rel.slice(0, slash);
+                const locale = rel.slice(slash + 1);
+                const packVirtualId = `${workspaceI18nPackPrefix}${pack}.js`;
+                return [
+                    `import {loadPack} from ${JSON.stringify(packVirtualId)};`,
+                    `const load = () => loadPack()[${JSON.stringify(locale)}];`,
+                    `export default ${buildLazyProxy('{}', 'load')};`,
+                ].join('\n');
+            }
+            if (id.startsWith(workspaceI18nPackPrefix)) {
+                const pack = id.slice(workspaceI18nPackPrefix.length, -'.js'.length);
+                const dir = workspaceI18nPackDirs.get(pack);
+                if (!dir) throw new Error(`Unexpected userscript workspace i18n pack: ${pack}`);
+                const entries = fs.readdirSync(dir)
+                    .filter((name) => name.endsWith('.json'))
+                    .sort()
+                    .map((name) => [name.slice(0, -'.json'.length), JSON.parse(fs.readFileSync(resolve(dir, name), 'utf8'))]);
+                const contents = serializeUiMessages(Object.fromEntries(entries));
+                const data = Buffer.from(contents);
+                const digest = createHash('sha256').update(contents).digest('hex');
+                const emit = (bytes: Uint8Array) => {
+                    const compressed = encodeUserscriptDataCompact(bytes);
+                    return [
+                        `/* Non-code workspace i18n pack (${pack}); sha256 ${digest}. */`,
+                        "import {inflateWithPako} from '@/userscript/pakoRuntime';",
+                        "import {decodeUserscriptData} from '@/userscript/dataEncoding';",
+                        'let cached;',
+                        `export function loadPack() { return cached ?? (cached = JSON.parse(inflateWithPako(decodeUserscriptData(${JSON.stringify(compressed)})))); }`,
+                    ].join('\n');
+                };
+                if (compressStandalone === gzipLargeStandaloneUserscriptData) {
+                    return cacheUserscriptBuildGzip(data, root, async raw => {
+                        const baseline = gzipUserscriptBuildData(raw, undefined, true);
+                        const candidate = await compressStandalone(raw, root, 0);
+                        return candidate.byteLength < baseline.byteLength ? candidate : baseline;
+                    }, 'standalone-workspace-i18n-pako-vs-zopfli-v1').then(emit);
+                }
+                const baseline = gzipUserscriptBuildData(data, undefined, true);
+                return compressStandalone(data, root, 0)
+                    .then(candidate => emit(candidate.byteLength < baseline.byteLength ? candidate : baseline));
             }
             if (!id.startsWith(compressedCatalogPrefix)) return null;
             const sourcePath = id.slice(compressedCatalogPrefix.length, -'.js'.length);

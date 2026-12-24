@@ -767,6 +767,7 @@
       "tests/videoSemanticBoundaries.test.ts",
       "tests/batch2ProvidersAndStreaming.test.ts",
       "tests/batch5UiArchitecture.test.ts",
+      "tests/fuzzResilienceAndRegressions.test.ts",
       "tests/batch6NativeShims.test.ts"
     ],
     "functional": [

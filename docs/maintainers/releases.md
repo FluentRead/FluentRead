@@ -25,7 +25,7 @@ Zotero、Obsidian、油猴版本目前独立维护。根版本标签表示整组
 
 ## 本地打包
 
-- Chrome 使用 `pnpm build` 构建，`pnpm zip` 生成安装包；固定扩展 ID、Google OAuth 配置与打包契约维护在 [`scripts/release/ecosystem-compatibility.json`](../../scripts/release/ecosystem-compatibility.json) 与 [`scripts/testing/wxt-manifest-helpers.ts`](../../scripts/testing/wxt-manifest-helpers.ts)（参见[生态兼容矩阵与商店预检](#生态兼容矩阵、商店审核预检与移动/safari-交付边界)及[维护者文档索引](./README.md)）。
+- Chrome 使用 `pnpm build` 构建，`pnpm zip` 生成安装包；固定扩展 ID、Google OAuth 配置与打包契约维护在 [`scripts/release/ecosystem-compatibility.json`](../../scripts/release/ecosystem-compatibility.json) 与 [`scripts/testing/wxt-manifest-helpers.ts`](../../scripts/testing/wxt-manifest-helpers.ts)（参见[生态兼容矩阵与商店预检](#生态兼容矩阵商店审核预检与移动safari-交付边界)及[维护者文档索引](./README.md)）。
 - Edge 使用 `pnpm zip:edge` 生成独立的商店包。
 - Firefox 使用 `pnpm build:firefox` 构建，`pnpm zip:firefox` 同时生成安装包和审核源码包。提交 AMO 时使用同一次打包的两个文件。
 - Thunderbird 使用 `pnpm build:thunderbird` 生成独立 XPI，`pnpm verify:thunderbird` 校验清单、邮件内容脚本与压缩包一致性。
@@ -138,7 +138,7 @@ pnpm verify:store-preflight -- --target chrome --target edge --target firefox-am
 ## 生态兼容矩阵、商店审核预检与移动/Safari 交付边界
 
 - **统一生态兼容矩阵**：`scripts/release/ecosystem-compatibility.json` 记录锁定工具链（`.nvmrc`、`package.json`、`wxt`）、12 组共享协议/数据结构版本，以及全部 8 个分发目标（Chrome、Edge、Firefox、Safari、Thunderbird、统一独立版油猴脚本、Zotero、Obsidian）的版本源、身份标识、宿主最低版本、ONNX WASM 变体与未签名边界。`pnpm verify:ecosystem-matrix` 逐项对照实时源码和清单，`manifest.mjs --check` 与 `--finalize` 同步校验并将 `compatibilityMatrixSha256` 与 `protocols` 摘要写入 `release-manifest.json`。
-- **多商店审核预检**：`scripts/release/store-disclosures.json` 维护全部扩展权限与 `PRIVACY.md` 章节的映射及 Firefox AMO 已记录告警边界。`pnpm verify:store-preflight` 校验 Chrome / Edge / Firefox AMO / Safari 构建产物并生成 `<target>-preflight.json` 与 `<target>-review-notes.md`；预检不执行商店上传或签名。
+- **多商店审核预检**：`scripts/release/store-disclosures.json` 维护全部扩展权限与 `docs/en/guide/privacy.md` 锚点（以及 `PRIVACY.md` / `docs/guide/privacy.md` 隐私文档入口）的映射及 Firefox AMO 已记录告警边界。`pnpm verify:store-preflight` 校验 Chrome / Edge / Firefox AMO / Safari 构建产物并生成 `<target>-preflight.json` 与 `<target>-review-notes.md`；预检不执行商店上传或签名。
 - **Firefox Android 运行时就绪与真机边界**：后台已对缺失 `windows` / `commands` / `sidebarAction` / `contextMenus` / `downloads` / `tabs.captureVisibleTab` 与部分 `browserAction` 接口做好防护，并保留 `FIREFOX_ANDROID_MIN_VERSION = '142.0'` 就绪门槛；遵循 2026-10-27 的桌面 140 / Android 142 内置数据同意边界，未完成真机验收前 `gecko_android` 仍保持未声明（`androidManifestDeclared: false`），Thunderbird 打包器也显式剔除 `gecko_android`。`pnpm test:mobile:ui` 在隔离非抢焦点桌面浏览器中校验移动端视口、零横向溢出与 `>=44px` 触控目标，但不替代真实 Android 设备验收。
 - **Safari 工程校验与签名分层**：`scripts/safari/container/` 提供支持 8 种语言（`en`/`zh-Hans`/`zh-Hant`/`ja`/`ko`/`es`/`fr`/`ru`）的原生容器引导页与符合 Apple ITMS-91053 的 `PrivacyInfo.xcprivacy`；`scripts/safari/xcode-project.mjs` 与 `pnpm safari:verify-project` 同时兼容传统 `project.pbxproj` 与新版 macOS `project.xcproj`，支持在 Linux/macOS 跨平台静态校验 bundle ID、deployment target、营销/构建版本号、App Store 元数据（`LSApplicationCategoryType` 与 `ITSAppUsesNonExemptEncryption`）、高清容器图标同步、内嵌扩展 `buildSha256`、macOS 沙盒与 `network.client` entitlements 及 `PrivacyInfo.xcprivacy` 注册；macOS 本地可用 `pnpm safari:package --bundle-id <ID> --build-number <N> --build-unsigned` 执行无签名 `xcodebuild` 验证（明确报告 `signed: false, notarized: false`），并由维护者使用 `pnpm safari:signing-preflight` 分类核对本机 Apple Developer `TEAM_ID`、签名证书（区分 `Apple Distribution` / `Developer ID Application`）、公证工具、导出 `ExportOptions-{macos,ios}.plist` 并获取完整归档/导出/`ditto`+`notarytool`+`stapler`+`spctl` 命令。CI 仅执行无签名验证，不持有 Apple 凭据。
 

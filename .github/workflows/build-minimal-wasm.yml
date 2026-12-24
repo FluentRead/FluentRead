@@ -83,9 +83,23 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Install system build dependencies
+        env:
+          EXTRACT_OPS: ${{ inputs.extract_ops_from_models }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build python3 python3-pip curl git
+          set -euo pipefail
+          pkgs=()
+          command -v cmake >/dev/null 2>&1 || pkgs+=(cmake)
+          command -v ninja >/dev/null 2>&1 || pkgs+=(ninja-build)
+          command -v python3 >/dev/null 2>&1 || pkgs+=(python3)
+          command -v curl >/dev/null 2>&1 || pkgs+=(curl)
+          command -v git >/dev/null 2>&1 || pkgs+=(git)
+          if [[ "${EXTRACT_OPS}" == "true" ]] && ! command -v pip3 >/dev/null 2>&1; then
+            pkgs+=(python3-pip)
+          fi
+          if [[ "${#pkgs[@]}" -gt 0 ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
+          fi
 
       - name: Restore cached Emscripten SDK (${{ env.PINNED_EMSDK_VERSION }})
         id: emsdk-cache
@@ -139,34 +153,65 @@ jobs:
           echo "${RUNNER_TEMP}/binaryen-${PINNED_BINARYEN_TAG}/bin" >> "$GITHUB_PATH"
           wasm-opt --version
 
+      - name: Restore cached pinned ONNX models
+        if: inputs.extract_ops_from_models == true
+        id: onnx-models-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/onnx-models
+          key: fluentread-onnx-models-${{ runner.os }}-bf1d5edb-ee4ed4a8-046f55ae-6cc0f0d2-${{ env.PINNED_WHISPER_TINY_COMMIT }}
+
       - name: Optionally download pinned ONNX models for exact operator extraction
         if: inputs.extract_ops_from_models == true
+        env:
+          MODELS_CACHE_HIT: ${{ steps.onnx-models-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/onnx-models"
           pip3 install --break-system-packages --no-cache-dir \
             "onnx==${PINNED_ONNX_PY_VERSION}" \
             "flatbuffers==${PINNED_FLATBUFFERS_PY_VERSION}"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/PP-OCRv6_small_det.onnx" \
-            "https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/detection/PP-OCRv6_small_det.onnx"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/PP-OCRv6_small_rec.onnx" \
-            "https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/recognition/PP-OCRv6_small_rec.onnx"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/lama-manga-dynamic.onnx" \
-            "https://huggingface.co/ogkalu/lama-manga-onnx-dynamic/resolve/ee4ed4a8447b6730fc41d34f90876b6c48af925a/lama-manga-dynamic.onnx"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/opus-mt-en-zh-encoder.onnx" \
-            "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/encoder_model_quantized.onnx"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/opus-mt-en-zh-decoder.onnx" \
-            "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/decoder_model_merged_quantized.onnx"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/kokoro-v1.1.onnx" \
-            "https://huggingface.co/onnx-community/Kokoro-82M-v1.1-zh-ONNX/resolve/6cc0f0d2ebe369a68b0df87c2b65c1af8c0ac3e3/onnx/model.onnx"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-encoder-q4.onnx" \
-            "https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/encoder_model_q4.onnx"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-decoder-q4.onnx" \
-            "https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/decoder_model_merged_q4.onnx"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-encoder-q8.onnx" \
-            "https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/encoder_model_quantized.onnx"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-decoder-q8.onnx" \
-            "https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/decoder_model_merged_quantized.onnx"
+          if [[ "${MODELS_CACHE_HIT}" == "true" ]]; then
+            echo "Reusing cached pinned ONNX models."
+            exit 0
+          fi
+          download_model() {
+            local file="$1"
+            local url="$2"
+            if [[ -s "${RUNNER_TEMP}/onnx-models/${file}" ]]; then
+              return 0
+            fi
+            curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 \
+              -o "${RUNNER_TEMP}/onnx-models/${file}.tmp" "$url"
+            mv "${RUNNER_TEMP}/onnx-models/${file}.tmp" "${RUNNER_TEMP}/onnx-models/${file}"
+          }
+          models=(
+            "PP-OCRv6_small_det.onnx|https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/detection/PP-OCRv6_small_det.onnx"
+            "PP-OCRv6_small_rec.onnx|https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/recognition/PP-OCRv6_small_rec.onnx"
+            "lama-manga-dynamic.onnx|https://huggingface.co/ogkalu/lama-manga-onnx-dynamic/resolve/ee4ed4a8447b6730fc41d34f90876b6c48af925a/lama-manga-dynamic.onnx"
+            "opus-mt-en-zh-encoder.onnx|https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/encoder_model_quantized.onnx"
+            "opus-mt-en-zh-decoder.onnx|https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/decoder_model_merged_quantized.onnx"
+            "kokoro-v1.1.onnx|https://huggingface.co/onnx-community/Kokoro-82M-v1.1-zh-ONNX/resolve/6cc0f0d2ebe369a68b0df87c2b65c1af8c0ac3e3/onnx/model.onnx"
+            "whisper-tiny-encoder-q4.onnx|https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/encoder_model_q4.onnx"
+            "whisper-tiny-decoder-q4.onnx|https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/decoder_model_merged_q4.onnx"
+            "whisper-tiny-encoder-q8.onnx|https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/encoder_model_quantized.onnx"
+            "whisper-tiny-decoder-q8.onnx|https://huggingface.co/onnx-community/whisper-tiny/resolve/${PINNED_WHISPER_TINY_COMMIT}/onnx/decoder_model_merged_quantized.onnx"
+          )
+          pids=()
+          status=0
+          for entry in "${models[@]}"; do
+            IFS='|' read -r file url <<< "$entry"
+            download_model "$file" "$url" &
+            pids+=($!)
+            if [[ "${#pids[@]}" -ge 4 ]]; then
+              wait "${pids[0]}" || status=1
+              pids=("${pids[@]:1}")
+            fi
+          done
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
 
       - name: Build minimal ONNX Runtime WASM (${{ matrix.variant }})
         env:
@@ -244,8 +289,17 @@ jobs:
 
       - name: Install system build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build python3 curl git
+          set -euo pipefail
+          pkgs=()
+          command -v cmake >/dev/null 2>&1 || pkgs+=(cmake)
+          command -v ninja >/dev/null 2>&1 || pkgs+=(ninja-build)
+          command -v python3 >/dev/null 2>&1 || pkgs+=(python3)
+          command -v curl >/dev/null 2>&1 || pkgs+=(curl)
+          command -v git >/dev/null 2>&1 || pkgs+=(git)
+          if [[ "${#pkgs[@]}" -gt 0 ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
+          fi
 
       - name: Restore cached Emscripten SDK (${{ env.PINNED_EMSDK_VERSION }})
         id: emsdk-cache

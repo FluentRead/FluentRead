@@ -96,12 +96,19 @@ import FieldHelp from './components/FieldHelp.vue';
 
 const props = withDefaults(defineProps<{config: Config; active?: boolean}>(), {active: true});
 const {t} = useUiI18n();
-const context = useSettingsActionContext(() => props.active, () => [props.config, JSON.stringify(props.config.privacyProtection), props.config.privacyProtectionSecretTerms]);
+const context = useSettingsActionContext(
+  () => props.active,
+  () => props.active
+    ? [props.config, props.config.privacyProtection.enabled, props.config.privacyProtection.mode, props.config.privacyProtection.categories.join('\0'), props.config.privacyProtectionSecretTerms]
+    : [],
+);
 const termsOpen = ref(false);
 const termsDraft = ref('');
 const terms = computed(() => termsDraft.value.split('\n').map(term => term.trim()).filter(Boolean));
 const termsValid = computed(() => terms.value.length <= MAX_PRIVACY_TERMS && terms.value.every(term => term.length <= MAX_PRIVACY_TERM_LENGTH));
-const termsChanged = computed(() => JSON.stringify(normalizePrivacyTerms(terms.value)) !== JSON.stringify(props.config.privacyProtectionSecretTerms));
+const isSameStringList = (left: readonly string[], right: readonly string[]): boolean =>
+  left.length === right.length && left.every((value, index) => value === right[index]);
+const termsChanged = computed(() => !isSameStringList(normalizePrivacyTerms(terms.value), props.config.privacyProtectionSecretTerms));
 const noActiveRules = computed(() => props.config.privacyProtection.categories.length === 0 && props.config.privacyProtectionSecretTerms.length === 0);
 const sample = computed(() => t('privacy.sampleText'));
 const preview = computed(() => {

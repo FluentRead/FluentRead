@@ -159,7 +159,16 @@ describe('随机皮肤模块化八语文案与启动脚本防闪烁', () => {
 
   it('popup-startup.js 在当日有效的每日随机下恢复画布，过期每日或每次随机仅恢复明暗极性避免错肤闪屏', () => {
     const script = readFileSync(resolve(process.cwd(), 'public/popup-startup.js'), 'utf8')
-    const today = formatLocalDateKey(new Date())
+    const RealDate = Date
+    const fixedInstant = new RealDate(2026, 5, 15, 12, 0, 0)
+    class FixedDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date> | []) {
+        if (args.length === 0) super(fixedInstant.getTime())
+        else super(...(args as [string | number]))
+      }
+      static now() { return fixedInstant.getTime() }
+    }
+    const today = formatLocalDateKey(fixedInstant)
     const createRoot = () => {
       const props = new Map<string, string>()
       const classes = new Set<string>()
@@ -175,6 +184,7 @@ describe('随机皮肤模块化八语文案与启动脚本防闪烁', () => {
 
     const dailyFresh = createRoot()
     runInNewContext(script, {
+      Date: FixedDate,
       document: {documentElement: dailyFresh},
       localStorage: {
         getItem: () => JSON.stringify({
@@ -198,6 +208,7 @@ describe('随机皮肤模块化八语文案与启动脚本防闪烁', () => {
 
     const dailyStale = createRoot()
     runInNewContext(script, {
+      Date: FixedDate,
       document: {documentElement: dailyStale},
       localStorage: {
         getItem: () => JSON.stringify({
@@ -220,6 +231,7 @@ describe('随机皮肤模块化八语文案与启动脚本防闪烁', () => {
 
     const eachAuto = createRoot()
     runInNewContext(script, {
+      Date: FixedDate,
       document: {documentElement: eachAuto},
       localStorage: {
         getItem: () => JSON.stringify({
@@ -242,6 +254,7 @@ describe('随机皮肤模块化八语文案与启动脚本防闪烁', () => {
 
     const eachLightOnDarkOs = createRoot()
     runInNewContext(script, {
+      Date: FixedDate,
       document: {documentElement: eachLightOnDarkOs},
       localStorage: {
         getItem: () => JSON.stringify({

@@ -7,7 +7,6 @@
 import {isWritingEligibleUrl, isWritingPage, type WritingIntent} from '@/src/core/config/writing';
 import {getWritingSiteProfile, isPlainTextWritingSite, matchFirstClassWritingSite, type WritingSite, type WritingSiteProfile} from './siteProfiles';
 
-export type {WritingSite} from './siteProfiles';
 export {isPlainTextWritingSite, isCompactEntrySite} from './siteProfiles';
 export type WritingApplyMode = 'replace' | 'append' | 'replace-selection';
 
@@ -172,10 +171,6 @@ export function hasRichMediaContent(element: HTMLElement): boolean {
         if ((media.compareDocumentPosition(boundary) & 4) !== 0) return true;
     }
     return false;
-}
-
-export function hasComplexRichEditorStructure(element: HTMLElement): boolean {
-    return hasRichMediaContent(element) || hasManagedRichEditor(element);
 }
 
 export function findReplyEditors(doc: Document, site: WritingSite, _url: string = doc.URL): HTMLElement[] {

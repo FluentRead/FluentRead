@@ -84,6 +84,8 @@ beforeEach(async()=>{
   getSourceTab.mockResolvedValue({id:7,windowId:3,url:'https://example.com/a'})
   fixture={capabilities:runtime.reactive({browser:'chrome',areaTranslation:true,imageTranslation:true}),ready:Promise.resolve(),darkMode:{matches:false,onchange:null}}
   openSidepanel.mockReset().mockResolvedValue(undefined)
+  vi.doUnmock('@/src/features/self-help/ui/DiagnosticNotice.vue')
+  vi.doUnmock('@/src/ui/components/PopupBrandIcon.vue')
   vi.resetModules()
   vi.doMock('webextension-polyfill',()=>({default:{i18n:{getUILanguage:()=>fixture.browserLocale?.()},tabs:{query:getTab,get:getSourceTab,sendMessage:send,create:createTab,reload:reloadTab,
     ...Object.fromEntries(Object.entries(tabEvents).map(([name,set])=>[name,{addListener:(fn:any)=>set.add(fn),removeListener:(fn:any)=>set.delete(fn)}]))},
@@ -109,7 +111,7 @@ beforeEach(async()=>{
   vi.doMock('@/src/ui/components/ServiceIcon.vue',()=>({__esModule:true,default:displayPort}))
   vi.doMock('@/src/ui/components/UiLanguageOnboarding.vue',()=>({__esModule:true,default:displayPort}))
 })
-afterEach(async()=>{app?.unmount();await settle();persistenceUnsubscribe?.();for(const gate of persistenceGates)gate.resolve();persistenceGates=[];if(persistenceStore){await persistenceStore.waitForConfigPersistenceQueue();await persistenceStore.flushConfigHistory()}persistenceUnsubscribe=undefined;persistenceStore=undefined;vi.useRealTimers();vi.unstubAllGlobals()})
+afterEach(async()=>{app?.unmount();app=undefined as unknown as import('vue').App;await settle();persistenceUnsubscribe?.();for(const gate of persistenceGates)gate.resolve();persistenceGates=[];if(persistenceStore){await persistenceStore.waitForConfigPersistenceQueue();await persistenceStore.flushConfigHistory()}persistenceUnsubscribe=undefined;persistenceStore=undefined;vi.useRealTimers();vi.unstubAllGlobals()})
 async function attachPersistence(gates:Array<ReturnType<typeof deferred<void>>> = []) {
   persistenceGates=gates
   const initial=normalizeConfig(state.config),records=new Map<string,unknown>([['local:config',{...sanitizeConfigCredentials(initial),__fluentConfigRevision:10}],['local:credentials',extractConfigCredentials(initial)]])
@@ -1426,17 +1428,22 @@ describe('Popup 快捷键提示与能力边界',()=>{
     config.interfaceSkin='sakura'
     vi.doMock('@/src/features/self-help/ui/DiagnosticNotice.vue',()=>({get default(){throw new Error('chunk load failed')}}))
     vi.doMock('@/src/ui/components/PopupBrandIcon.vue',()=>({get default(){throw new Error('chunk load failed')}}))
-    await mount()
-    const errorHandler=vi.fn();app.config.errorHandler=errorHandler
-    for(let i=0;i<100&&!document.querySelector('.brand-icon-link img.popup-brand-img');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
-    expect(document.querySelector('.brand-icon-link img.popup-brand-img')?.getAttribute('src')).toBe('/icon/128.png')
-    runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0})
-    for(let i=0;i<100&&!document.querySelector('[data-async-load-error="diagnostic"]');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
-    const fallback=document.querySelector('[data-async-load-error="diagnostic"]')
-    expect(fallback).not.toBeNull()
-    expect(fallback?.getAttribute('role')).toBe('alert')
-    expect(fallback?.textContent).toBe('diagnostics.authentication.summary')
-    expect(errorHandler).not.toHaveBeenCalled()
+    try {
+      await mount()
+      const errorHandler=vi.fn();app.config.errorHandler=errorHandler
+      for(let i=0;i<100&&!document.querySelector('.brand-icon-link img.popup-brand-img');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
+      expect(document.querySelector('.brand-icon-link img.popup-brand-img')?.getAttribute('src')).toBe('/icon/128.png')
+      runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0})
+      for(let i=0;i<100&&!document.querySelector('[data-async-load-error="diagnostic"]');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
+      const fallback=document.querySelector('[data-async-load-error="diagnostic"]')
+      expect(fallback).not.toBeNull()
+      expect(fallback?.getAttribute('role')).toBe('alert')
+      expect(fallback?.textContent).toBe('diagnostics.authentication.summary')
+      expect(errorHandler).not.toHaveBeenCalled()
+    } finally {
+      vi.doUnmock('@/src/features/self-help/ui/DiagnosticNotice.vue')
+      vi.doUnmock('@/src/ui/components/PopupBrandIcon.vue')
+    }
   })
   it('冷路径故障诊断、赞赏浮层、Safari 站点授权与次级抽屉内容通过 defineAsyncComponent 懒加载',async()=>{
     const source=readFileSync(resolve(process.cwd(),'src/app/popup/PopupApp.vue'),'utf8')

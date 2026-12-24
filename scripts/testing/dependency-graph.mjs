@@ -668,7 +668,8 @@ export function analyzeDependencyGraph(files) {
 
 /**
  * 带增量磁盘缓存的仓库依赖图分析器：
- * - 按每个可解析源码文件的 mtimeNs/mtimeMs + size 命中缓存，跳过未改动文件的磁盘读取与 TS AST 解析；
+ * - 优先按 mtimeNs/mtimeMs + size 零读取命中缓存；当跨检出/CI 刷新导致 mtime 变化但 size 一致时，
+ *   回退校验内容 SHA-256，命中即跳过高开销的 TypeScript AST 解析；
  * - 缓存写入 <projectRoot>/.wxt/cache/dep-graph-v1.json（损坏或版本变更时自动降级重建）；
  * - 产出与无缓存 analyzeDependencyGraph 完全等价的 graph / reverse / barrels / infoMap / known。
  */
@@ -736,10 +737,23 @@ export function analyzeProjectDependencyGraph(projectRoot, options = {}) {
             }
         }
 
-        const source = readFileSync(absolute, 'utf8');
+        const raw = readFileSync(absolute);
+        const contentHash = createHash('sha256').update(raw).digest('hex');
+        if (useCache && cached && cached.size === size && cached.contentHash === contentHash) {
+            const restored = deserializeModuleInfo(cached.info);
+            if (restored) {
+                infoMap.set(file, restored);
+                nextEntries[file] = {...cached, mtimeMs, mtimeNs};
+                hits += 1;
+                dirty = true;
+                continue;
+            }
+        }
+
+        const source = raw.toString('utf8');
         const info = parseModule(file, source);
         infoMap.set(file, info);
-        nextEntries[file] = {mtimeMs, mtimeNs, size, info: serializeModuleInfo(info)};
+        nextEntries[file] = {mtimeMs, mtimeNs, size, contentHash, info: serializeModuleInfo(info)};
         misses += 1;
         dirty = true;
     }

@@ -271,7 +271,12 @@ class SafeXmlParser {
             if (rawAttr.includes('<')) {
                 throw new SafeXmlError('syntax', `属性 ${attrName} 值不得包含未转义的 "<"。`, valueStart);
             }
-            attributes[attrName] = decodeXmlEntities(rawAttr, valueStart);
+            Object.defineProperty(attributes, attrName, {
+                value: decodeXmlEntities(rawAttr, valueStart),
+                enumerable: true,
+                writable: true,
+                configurable: true,
+            });
             this.pos = quoteEnd + 1;
         }
 

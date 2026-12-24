@@ -1,7 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 import {HarnessLedger, deriveEventMessage, deriveMessages, foldSurface, isSurfaceEvent} from '@/src/core/harness/surface';
 import {runHarnessLoop, type HarnessGenerateResult, type HarnessToolDefinition} from '@/src/core/harness/loop';
-import {readContextInputSchema} from '@/src/services/harness/generation';
 import {isReadContextInput, READ_CONTEXT_INPUT_SCHEMA} from '@/src/services/harness/readContext';
 
 const tools: readonly HarnessToolDefinition[] = [{name: 'read_context', description: 'read', input: {type: 'object'}}];
@@ -33,8 +32,11 @@ describe('tool-free reading generation', () => {
 
 describe('shared read_context wire validation', () => {
     it('enforces the strict wire schema contract for JSON, inherited keys, length bounds, and non-JSON tool values', () => {
-        expect(readContextInputSchema.jsonSchema)
-            .toEqual({...READ_CONTEXT_INPUT_SCHEMA, $schema: 'http://json-schema.org/draft-07/schema#'});
+        expect(READ_CONTEXT_INPUT_SCHEMA).toEqual({
+            type: 'object',
+            properties: {reason: {type: 'string', maxLength: 200}},
+            additionalProperties: false,
+        });
         const validInputs: unknown[] = [
             {},
             {reason: undefined},
@@ -73,17 +75,14 @@ describe('shared read_context wire validation', () => {
             Object.create({other: 'inherited'}),
         ];
         for (const value of validInputs) {
-            expect(readContextInputSchema.safeParse(value).success).toBe(true);
             expect(isReadContextInput(value)).toBe(true);
         }
         for (const value of invalidInputs) {
-            expect(readContextInputSchema.safeParse(value).success).toBe(false);
             expect(isReadContextInput(value)).toBe(false);
         }
         for (let size = 0; size <= 220; size++) {
             const value = {reason: 'x'.repeat(size)};
             const expected = size <= 200;
-            expect(readContextInputSchema.safeParse(value).success).toBe(expected);
             expect(isReadContextInput(value)).toBe(expected);
         }
     });

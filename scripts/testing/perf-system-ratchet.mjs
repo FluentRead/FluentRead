@@ -12,7 +12,7 @@
  *   PopupDrawer.ts、PopupLanguageSelect.vue、sidepanel/index.ts 中 0 element-plus 导入；
  * - 构建产物棘轮（当 --output-dir 或默认 .output/chrome-mv3 存在时执行）：
  *   content-scripts/content.css 与 neteaseMailFrame.css 不存在（0 B）；
- *   content.esm.js 静态 JS 闭包 <= 15,000 B；popup.html/sidepanel.html 闭包无 vendor-element-plus；
+ *   content.esm.js 静态 JS 闭包 <= 15,000 B；popup.html（含动态 PopupApp）闭包无 vendor-element-plus（sidepanel.html 仅作遥测记录，待 TranslationCenter 迁出 UiSelect 后再收紧）；
  *   PopupDrawer-*.js <= 4,000 B；FloatingBall、WritingPanel、editors 保持动态分包且不被 startContentApp 静态拉入。
  * 模块边界：纯 Node ESM 只读静态与产物检查，不安装依赖、不修改源码或产物、不启动浏览器。
  */
@@ -398,37 +398,38 @@ export function checkBuiltBundle(outputDir, limits = BUNDLE_LIMITS) {
         checks.push(makeCheck('bundle:content-esm-closure', 'bundle', false, 'missing', `<= ${limits.contentEsmMaxBytes} B`, {path: contentEsmRel}));
     }
 
-    for (const htmlFile of ['popup.html', 'sidepanel.html']) {
-        const entries = extractHtmlJsEntries(outputDir, htmlFile);
-        if (!entries) {
-            checks.push(makeCheck(`bundle:no-element-plus:${htmlFile}`, 'bundle', false, 'missing', 'no vendor-element-plus chunk', {htmlFile}));
-            continue;
-        }
-        const closure = traceStaticJsClosure(outputDir, entries);
+    const popupEntries = extractHtmlJsEntries(outputDir, 'popup.html');
+    if (!popupEntries) {
+        checks.push(makeCheck('bundle:no-element-plus:popup.html', 'bundle', false, 'missing', 'no vendor-element-plus chunk', {htmlFile: 'popup.html'}));
+    } else {
+        const closure = traceStaticJsClosure(outputDir, popupEntries);
         // popup.html 动态加载 PopupApp-*.js，额外追踪其静态闭包防止间接引入 vendor-element-plus。
         let extraCheckedFiles = [];
-        if (htmlFile === 'popup.html') {
-            const chunksDir = path.join(outputDir, 'chunks');
-            if (existsSync(chunksDir)) {
-                const popupAppChunks = readdirSync(chunksDir)
-                    .filter(name => /^PopupApp-.*\.js$/u.test(name))
-                    .map(name => `chunks/${name}`);
-                if (popupAppChunks.length > 0) {
-                    extraCheckedFiles = traceStaticJsClosure(outputDir, popupAppChunks).files;
-                }
+        const chunksDir = path.join(outputDir, 'chunks');
+        if (existsSync(chunksDir)) {
+            const popupAppChunks = readdirSync(chunksDir)
+                .filter(name => /^PopupApp-.*\.js$/u.test(name))
+                .map(name => `chunks/${name}`);
+            if (popupAppChunks.length > 0) {
+                extraCheckedFiles = traceStaticJsClosure(outputDir, popupAppChunks).files;
             }
         }
         const allFiles = [...new Set([...closure.files, ...extraCheckedFiles])].sort();
         const elHits = allFiles.filter(f => /vendor-element-plus/iu.test(f));
-        telemetry[`${htmlFile}StaticJsBytes`] = closure.bytes;
+        telemetry['popup.htmlStaticJsBytes'] = closure.bytes;
         checks.push(makeCheck(
-            `bundle:no-element-plus:${htmlFile}`,
+            'bundle:no-element-plus:popup.html',
             'bundle',
             elHits.length === 0,
             elHits.length,
             '== 0 vendor-element-plus chunks',
             {hits: elHits, staticFileCount: closure.files.length},
         ));
+    }
+    // sidepanel.html 仍通过 TranslationCenter.vue 合法引入 UiSelect（ElSelect），暂仅采集遥测，源码侧仍保留 sidepanel/index.ts 零导入棘轮。
+    const sidepanelEntries = extractHtmlJsEntries(outputDir, 'sidepanel.html');
+    if (sidepanelEntries) {
+        telemetry['sidepanel.htmlStaticJsBytes'] = traceStaticJsClosure(outputDir, sidepanelEntries).bytes;
     }
 
     const pageChunksDir = path.join(outputDir, 'chunks');

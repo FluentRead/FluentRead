@@ -86,6 +86,7 @@ function sha256Hex(data: Uint8Array): string {
 afterEach(() => {
     resetPreferredMirrorOrigins();
     clearPdfBinaryDataMemoryCache();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });

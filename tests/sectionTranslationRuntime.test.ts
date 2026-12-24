@@ -1,4 +1,4 @@
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 
 type Listener = {type: string; listener: (event: any) => void; signal?: AbortSignal};
@@ -69,6 +69,7 @@ import {mountSectionTranslationContentFeature, startSectionTranslationPicker} fr
 
 let listeners: Listener[] = [];
 let siteDisabled = false;
+const mountedControllers = new Set<AbortController>();
 
 function emit(type: string, event: Record<string, unknown> = {}): Record<string, any> {
     const created = {
@@ -91,6 +92,7 @@ function emit(type: string, event: Record<string, unknown> = {}): Record<string,
 
 function mount(): AbortController {
     const controller = new AbortController();
+    mountedControllers.add(controller);
     mountSectionTranslationContentFeature({isSiteDisabled: () => siteDisabled}, controller.signal);
     return controller;
 }
@@ -98,6 +100,24 @@ function mount(): AbortController {
 function lastPickerOptions(): Record<string, any> {
     return harness.startPicker.mock.calls.at(-1)![0] as Record<string, any>;
 }
+
+beforeAll(async () => {
+    // Warm the top-level module's lazy picker import once so every test is order-independent;
+    // cold dynamic-import cancellation and failure paths are tested in isolation via vi.resetModules().
+    harness.subscribe.mockReturnValue(vi.fn());
+    harness.startPicker.mockReturnValue(true);
+    harness.pickerActive.mockReturnValue(false);
+    vi.stubGlobal('document', {location: {href: 'https://example.com/docs/first'}, addEventListener: vi.fn()});
+    const controller = new AbortController();
+    try {
+        mountSectionTranslationContentFeature({isSiteDisabled: () => false}, controller.signal);
+        startSectionTranslationPicker();
+        await vi.waitFor(() => expect(harness.startPicker).toHaveBeenCalled());
+    } finally {
+        controller.abort();
+        vi.unstubAllGlobals();
+    }
+});
 
 beforeEach(() => {
     listeners = [];
@@ -119,7 +139,12 @@ beforeEach(() => {
     });
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+    for (const controller of mountedControllers) controller.abort();
+    mountedControllers.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+});
 
 describe('局部翻译入口', () => {
     it('refreshes remembered regions on a configuration notification and removes the subscription on abort', () => {

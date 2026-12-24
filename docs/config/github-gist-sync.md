@@ -23,7 +23,7 @@ FluentRead 支持经典令牌（`ghp_`）以及具备 Gist 权限的细粒度令
 
 ## 2. 在流畅阅读中连接 GitHub Gist
 
-1. 打开**设置 → 备份与恢复 → 云备份**，选择 **GitHub Gist**。
+1. 打开**设置 → 系统与数据 → 备份与恢复 → 云备份**，选择 **GitHub Gist**。
 2. 点击**配置 GitHub Gist**，粘贴刚才复制的 PAT：
    - **已有私密 Gist ID（可选）**：首次使用请**留空**。首次确认保存时，扩展会自动查找已有的 FluentRead Secret Gist，或创建一个新的专属 Secret Gist 并自动回填其 Gist ID 与**打开私密 Gist**链接。
    - **在新设备复用已有备份**：粘贴 PAT 后留空（由扩展自动发现），或直接填入原设备展示的 16–64 位十六进制 Gist ID。

@@ -111,5 +111,3 @@ export function createConfigEditor(ports: ConfigEditorPorts) {
         get ready(): boolean {return ready;},
     };
 }
-
-export type ConfigEditor = ReturnType<typeof createConfigEditor>;

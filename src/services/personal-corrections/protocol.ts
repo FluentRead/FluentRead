@@ -19,4 +19,3 @@ export interface PersonalCorrectionMessage {
     materialId?: unknown;
     projectId?: unknown;
 }
-export type PersonalCorrectionResponse<T> = {success: true; data: T} | {success: false; error: string};

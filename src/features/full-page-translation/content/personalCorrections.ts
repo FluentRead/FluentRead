@@ -13,7 +13,7 @@ import {buildWholeBlockTranslationSource, createTranslationSourceSnapshot, getCu
 import {getTranslationOwnersForIndexedNode, getTranslationOwnersWithin, getTranslationState, setBilingualContent, restoreTranslation, subscribeTranslationStateChanges, type TranslationState} from './state';
 import {statefulSourceAndTextSlotsAreCurrent, isTranslationArtifactCurrent} from './translationStability';
 import {refreshTranslationPresentation} from './displayMode';
-import {withFullPageViewportAnchor} from './viewportStability';
+import {withFullPageRestorationAnchors, withFullPageViewportAnchor} from './viewportStability';
 
 export interface PersonalCorrectionSnapshot {
     query: CorrectionQuery;
@@ -194,12 +194,14 @@ function hasCorrectionOwnerWithin(root: Node, readClosedOwners: () => readonly H
 }
 
 function applyCorrection(node: HTMLElement, state: TranslationState, snapshot: PersonalCorrectionSnapshot,
-    translation: string, recordId?: string): boolean {
+    translation: string, recordId?: string, batched = false): boolean {
     if (!translation.trim() || !currentPair(node, state, snapshot)) return false;
     const replay = state.bilingualReplay!;
     replay.translations = replay.sources.map((_, index) => index === 0 ? translation : '');
     replay.personalCorrectionId = recordId;
-    const applied = withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
+    const applied = batched
+        ? refreshTranslationPresentation(node, state)
+        : withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
     if (applied && recordId && config.enableAIContext) {
         commitConfirmedPageDiscourse(node, snapshot.query.source, translation, snapshot.discourseLanguageKey);
     }
@@ -208,10 +210,16 @@ function applyCorrection(node: HTMLElement, state: TranslationState, snapshot: P
 
 /** 语境或材料变化使旧个人结果立即失效；旧服务底稿也属于旧语境，此时恢复原文。 */
 export function invalidateStalePersonalCorrectionContexts(): void {
+    const staleOwners: HTMLElement[] = [];
     for (const {node, state, snapshot} of correctionOwners()) {
         if (state.bilingualReplay?.personalCorrectionId && ownsPair(node, state, snapshot) && !currentPair(node, state, snapshot)) {
-            withFullPageViewportAnchor(() => restoreTranslation(node), [node]);
+            staleOwners.push(node);
         }
+    }
+    if (staleOwners.length > 0) {
+        withFullPageRestorationAnchors(() => {
+            for (const owner of staleOwners) restoreTranslation(owner);
+        }, staleOwners);
     }
 }
 
@@ -318,6 +326,7 @@ export function listVisiblePersonalCorrectionPairs(query: CorrectionQuery): Pers
 export function disableVisiblePersonalCorrections(): void {
     enableGeneration += 1;
     refreshRevision += 1;
+    const actions: Array<{node: HTMLElement; state: TranslationState; kind: 'refresh' | 'restore'}> = [];
     for (const {node, state, snapshot} of correctionOwners()) {
         if (!ownsPair(node, state, snapshot)) {
             // 宿主已经改写的内容保持宿主权威，但旧个人底稿不得在后续骨架修复时重新采用。
@@ -334,10 +343,20 @@ export function disableVisiblePersonalCorrections(): void {
                 && snapshot.query.context === readPersonalCorrectionContext(node)) {
                 state.bilingualReplay.translations = [...snapshot.baseline];
                 state.bilingualReplay.personalCorrectionId = undefined;
-                withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
-            } else withFullPageViewportAnchor(() => restoreTranslation(node), [node]);
+                actions.push({node, state, kind: 'refresh'});
+            } else {
+                actions.push({node, state, kind: 'restore'});
+            }
         }
         metadata.delete(state);
+    }
+    if (actions.length > 0) {
+        withFullPageRestorationAnchors(() => {
+            for (const action of actions) {
+                if (action.kind === 'refresh') refreshTranslationPresentation(action.node, action.state);
+                else restoreTranslation(action.node);
+            }
+        }, actions.map(action => action.node));
     }
     metadataOwnerRefs.clear();
     syncContextObserver?.();
@@ -360,19 +379,33 @@ export async function refreshVisiblePersonalCorrections(): Promise<void> {
         }
         if (revision !== refreshRevision) return;
         if (!isPersonalCorrectionEnabled()) {disableVisiblePersonalCorrections(); return;}
+        const actions: Array<
+            | {kind: 'apply'; node: HTMLElement; state: TranslationState; snapshot: PersonalCorrectionSnapshot; translation: string; recordId: string}
+            | {kind: 'refresh'; node: HTMLElement; state: TranslationState}
+            | {kind: 'restore'; node: HTMLElement}
+        > = [];
         for (let index = 0; index < chunk.length; index += 1) {
             const {node, state, snapshot} = chunk[index]!;
             if (!currentPair(node, state, snapshot)) continue;
             const match = matches[index];
             if (match?.exact) {
-                applyCorrection(node, state, snapshot, match.exact.translation, match.exact.id);
+                actions.push({kind: 'apply', node, state, snapshot, translation: match.exact.translation, recordId: match.exact.id});
             } else if (state.bilingualReplay?.personalCorrectionId) {
                 if (snapshot.baseline) {
                     state.bilingualReplay.translations = [...snapshot.baseline];
                     state.bilingualReplay.personalCorrectionId = undefined;
-                    withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
-                } else withFullPageViewportAnchor(() => restoreTranslation(node), [node]);
+                    actions.push({kind: 'refresh', node, state});
+                } else actions.push({kind: 'restore', node});
             }
+        }
+        if (actions.length > 0) {
+            withFullPageRestorationAnchors(() => {
+                for (const action of actions) {
+                    if (action.kind === 'apply') applyCorrection(action.node, action.state, action.snapshot, action.translation, action.recordId, true);
+                    else if (action.kind === 'refresh') refreshTranslationPresentation(action.node, action.state);
+                    else restoreTranslation(action.node);
+                }
+            }, actions.map(action => action.node));
         }
     }
 }

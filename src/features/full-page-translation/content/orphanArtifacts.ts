@@ -96,16 +96,35 @@ export function consumeOrphanedOwnerClassMutation(node: HTMLElement): boolean {
     return true;
 }
 
+function containsTranslationOwnerOrArtifact(
+    nodes: NodeList,
+    resolveRemovedOwners: (node: Node) => readonly HTMLElement[],
+): boolean {
+    for (let index = 0; index < nodes.length; index += 1) {
+        const node = nodes[index]!;
+        if (resolveRemovedOwners(node).length > 0) return true;
+        if (node.nodeType === 1) {
+            const element = node as Element;
+            if (element.matches('[data-fr-translation-owned="true"]') || element.querySelector('[data-fr-translation-owned="true"]')) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /** 同父级、同原文的替换属于框架重挂，不改变 AI 页面上下文。 */
-export function isTextEquivalentHostReplacement(mutation: MutationRecord): boolean {
+export function isTextEquivalentHostReplacement(
+    mutation: MutationRecord,
+    resolveRemovedOwners: (node: Node) => readonly HTMLElement[] = getTranslationOwnersForRemovedNode,
+): boolean {
     if (mutation.type !== 'childList' || mutation.addedNodes.length === 0 || mutation.removedNodes.length === 0) {
         return false;
     }
-    const changedNodes = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];
-    const isTranslationRemount = changedNodes.some((node) =>
-        getTranslationOwnersForRemovedNode(node).length > 0 ||
-        queryElements(node, '[data-fr-translation-owned="true"]').length > 0);
-    if (!isTranslationRemount) return false;
+    if (!containsTranslationOwnerOrArtifact(mutation.addedNodes, resolveRemovedOwners)
+        && !containsTranslationOwnerOrArtifact(mutation.removedNodes, resolveRemovedOwners)) {
+        return false;
+    }
     const text = (nodes: NodeList) => Array.from(nodes)
         .map(normalizedNodeText)
         .join('')

@@ -313,8 +313,13 @@ export function createModalDialogHostController(host: HTMLElement): ModalDialogH
                 if (record.type === 'attributes') return record.target === activeDialog;
                 const isOwnNode = (node: Node) => node === slot || node === host ||
                     Boolean((slot && slot.contains(node)) || (host && host.contains(node)));
-                return !isOwnNode(record.target) &&
-                    [...Array.from(record.addedNodes), ...Array.from(record.removedNodes)].some((node) => !isOwnNode(node));
+                const hasExternalNode = (nodes: NodeList): boolean => {
+                    for (let index = 0; index < nodes.length; index += 1) {
+                        if (!isOwnNode(nodes[index]!)) return true;
+                    }
+                    return false;
+                };
+                return !isOwnNode(record.target) && (hasExternalNode(record.addedNodes) || hasExternalNode(record.removedNodes));
             })) scheduleSync();
         });
         for (const target of observerTargets(activeDialog)) {

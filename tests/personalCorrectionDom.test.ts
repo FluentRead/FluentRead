@@ -37,7 +37,10 @@ vi.mock('@/src/features/full-page-translation/content/translationStability', () 
     statefulSourceAndTextSlotsAreCurrent: () => fixture.source, isTranslationArtifactCurrent: () => fixture.artifact,
 }));
 vi.mock('@/src/features/full-page-translation/content/displayMode', () => ({refreshTranslationPresentation: fixture.refresh}));
-vi.mock('@/src/features/full-page-translation/content/viewportStability', () => ({withFullPageViewportAnchor: (action: () => unknown) => action()}));
+vi.mock('@/src/features/full-page-translation/content/viewportStability', () => ({
+    withFullPageViewportAnchor: (action: () => unknown) => action(),
+    withFullPageRestorationAnchors: (action: () => unknown) => action(),
+}));
 import {createMaterialId} from '@/src/core/personal-corrections/public';
 import {listVisiblePersonalCorrectionPairs, lookupPersonalCorrection, personalCorrectionIsCurrent, readPersonalCorrectionContext,
     readPersonalCorrectionPair, refreshVisiblePersonalCorrections, registerPersonalCorrectionResult,

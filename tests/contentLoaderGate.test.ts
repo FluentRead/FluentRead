@@ -1023,4 +1023,123 @@ describe('content loader gatekeeper: boot, parking, wake-up, message forwarding 
         expect(isSiteDisabledInGate('https://host-0.example/page', ['host-0.example'])).toBe(true);
         expect(isSiteDisabledInGate('https://other.example/page', ['host-0.example'])).toBe(false);
     });
+
+    it('retries Safari transient module import failures with cache-busted query and suppresses unload aborts cleanly', async () => {
+        const fb = createFakeBrowser({
+            localGet: async () => ({publicConfigProjection: {on: true, disabledExtensionDomains: []}}),
+        });
+
+        // 1) Transient Safari module error retries with attempt=1 and recovers cleanly
+        const startRecovered = vi.fn(async () => undefined);
+        const attempts: number[] = [];
+        await startContentLoaderGate(createFakeContext().ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: createFakeWindow('https://example.com/safari-stop'),
+            browser: fb.browser,
+            retryDelaysMs: [0, 0],
+            loadRuntime: async (attempt = 0) => {
+                attempts.push(attempt);
+                if (attempt < 2) throw new TypeError('Importing a module script failed.');
+                return {startContentApp: startRecovered};
+            },
+        });
+        expect(attempts).toEqual([0, 1, 2]);
+        expect(startRecovered).toHaveBeenCalledOnce();
+
+        // 2) Exhausted retries on a live page still propagate the TypeError; non-object errors are not retried
+        await expect(startContentLoaderGate(createFakeContext().ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: createFakeWindow('https://example.com/safari-broken'),
+            browser: fb.browser,
+            retryDelaysMs: [0],
+            loadRuntime: async () => { throw new TypeError('Importing a module script failed.'); },
+        })).rejects.toThrow('Importing a module script failed.');
+        await expect(startContentLoaderGate(createFakeContext().ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: createFakeWindow('https://example.com/safari-primitive'),
+            browser: fb.browser,
+            retryDelaysMs: [0],
+            loadRuntime: async () => { throw 'primitive failure'; },
+        })).rejects.toBe('primitive failure');
+
+        // 3) Unload (pagehide including BFCache persisted=true during in-flight boot) suppresses aborted import without throwing
+        const pendingAbort = deferred<ContentRuntimeModule>();
+        const abortWin = createFakeWindow('https://example.com/safari-nav');
+        const abortLoadSpy = vi.fn(() => pendingAbort.promise);
+        const bootingAbort = startContentLoaderGate(createFakeContext().ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: abortWin,
+            browser: fb.browser,
+            retryDelaysMs: [0],
+            loadRuntime: abortLoadSpy,
+        });
+        await vi.waitFor(() => expect(abortLoadSpy).toHaveBeenCalledOnce());
+        abortWin.dispatch('pagehide', {isTrusted: true, persisted: true} as unknown as Event);
+        pendingAbort.reject(new TypeError('Importing a module script failed.'));
+        await expect(bootingAbort).resolves.toBeUndefined();
+
+        // 4) Context invalidation during retry backoff cancels pending retry timer immediately and resolves cleanly
+        vi.useFakeTimers();
+        try {
+            const retryCalls = vi.fn(async () => { throw new TypeError('Importing a module script failed.'); });
+            const cancelCtx = createFakeContext();
+            const bootingCancel = startContentLoaderGate(cancelCtx.ctx, undefined, {
+                document: {contentType: 'text/html', documentElement: null},
+                window: createFakeWindow('https://example.com/safari-cancel'),
+                browser: fb.browser,
+                retryDelaysMs: [500],
+                loadRuntime: retryCalls,
+            });
+            await vi.waitFor(() => expect(retryCalls).toHaveBeenCalledTimes(1));
+            cancelCtx.invalidate();
+            await expect(bootingCancel).resolves.toBeUndefined();
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(retryCalls).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+
+        // 5) startContentApp rejecting after ctx becomes invalid does not rethrow
+        const startFailDeferred = deferred<void>();
+        const startFailSpy = vi.fn(() => startFailDeferred.promise);
+        const lateInvalidCtx = createFakeContext();
+        const bootingLateFail = startContentLoaderGate(lateInvalidCtx.ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: createFakeWindow('https://example.com/late-invalid'),
+            browser: fb.browser,
+            loadRuntime: async () => ({
+                startContentApp: startFailSpy,
+            }),
+        });
+        await vi.waitFor(() => expect(startFailSpy).toHaveBeenCalledOnce());
+        lateInvalidCtx.state.isInvalid = true;
+        startFailDeferred.reject(new Error('aborted after invalidation'));
+        await expect(bootingLateFail).resolves.toBeUndefined();
+
+        // 6) loadDefaultContentRuntime uses __FLUENTREAD_IMPORT_CONTENT_RUNTIME__ on retry and falls back to import('./runtime') when absent
+        vi.resetModules();
+        const defaultStart = vi.fn(async () => undefined);
+        vi.doMock('@/src/app/content/runtime', () => ({startContentApp: defaultStart}));
+        const retryImporter = vi.fn(async (query: string) => {
+            expect(query).toBe('?fr_retry=1');
+            return {startContentApp: defaultStart};
+        });
+        const holder = globalThis as Record<string, unknown>;
+        holder.__FLUENTREAD_IMPORT_CONTENT_RUNTIME__ = retryImporter;
+        try {
+            const mod = await import('@/src/app/content/loaderGate');
+            const retried = await mod.loadDefaultContentRuntime(1);
+            expect(retryImporter).toHaveBeenCalledWith('?fr_retry=1');
+            expect(retried.startContentApp).toBe(defaultStart);
+
+            delete holder.__FLUENTREAD_IMPORT_CONTENT_RUNTIME__;
+            const fallback = await mod.loadDefaultContentRuntime(1);
+            expect(fallback.startContentApp).toBe(defaultStart);
+
+            const initial = await mod.loadDefaultContentRuntime();
+            expect(initial.startContentApp).toBe(defaultStart);
+        } finally {
+            delete holder.__FLUENTREAD_IMPORT_CONTENT_RUNTIME__;
+        }
+    });
 });

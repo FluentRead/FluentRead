@@ -200,6 +200,20 @@ describe('Deterministic minimal regressions for fuzz-discovered crash root cause
         const hugeLines = pdfLayoutLines(hugeSpanAtoms, []);
         expect(Date.now() - startedAt).toBeLessThan(500);
         expect(hugeLines.length).toBeGreaterThan(0);
+
+        // Extreme float64 ULP boundary: at 1e20, 1 ULP is 16384 so `x += stepX` would stall forever.
+        const ulpAtoms: PdfLayoutAtom[] = [
+            makePdfAtom({text: 'LeftCol', x: 1e20, width: 40, baseline: 20, y: 10}),
+            makePdfAtom({text: 'RightCol', x: 1e20 + 16384, width: 40, baseline: 20, y: 10}),
+            makePdfAtom({text: 'Row2Left', x: 1e20, width: 40, baseline: 34, y: 24}),
+            makePdfAtom({text: 'Row2Right', x: 1e20 + 16384, width: 40, baseline: 34, y: 24}),
+            makePdfAtom({text: 'Row3Left', x: 1e20, width: 40, baseline: 48, y: 38}),
+            makePdfAtom({text: 'Row3Right', x: 1e20 + 16384, width: 40, baseline: 48, y: 38}),
+        ];
+        const ulpStartedAt = Date.now();
+        const ulpLines = pdfLayoutLines(ulpAtoms, []);
+        expect(Date.now() - ulpStartedAt).toBeLessThan(500);
+        expect(ulpLines.length).toBeGreaterThan(0);
     });
 
     it('rtf: refuses Object.prototype property lookup on control words and codepage numbers', () => {

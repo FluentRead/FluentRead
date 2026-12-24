@@ -354,8 +354,11 @@ export function pdfLayoutLines(
     const gutterSupport = (rowIndex: number, start: number, end: number, font: number): -1 | 0 | 1 => {
         const span = end - start;
         if (Number.isFinite(span)) {
-            const stepX = Math.max(2, (span - 3) / 512);
-            for (let x = start + 1.5; x <= end - 1.5; x += stepX) {
+            const inner = span - 3;
+            const stepX = Math.max(2, inner / 512);
+            const count = Math.min(512, Math.floor(inner / stepX));
+            for (let index = 0; index <= count; index += 1) {
+                const x = start + 1.5 + index * stepX;
                 for (const step of [-1, 1]) {
                     if (!adjacent(rowIndex + step, rowIndex, font) || !clearAt(ordered[rowIndex + step], x)) continue;
                     if (!adjacent(rowIndex + step * 2, rowIndex + step, font) || clearAt(ordered[rowIndex + step * 2], x)) return 1;

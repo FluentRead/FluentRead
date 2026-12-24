@@ -19,7 +19,6 @@ export type MutableVideoSentenceLearningProps = {
 };
 
 export {getVideoLearningSource} from './learningSource';
-export type {VideoLearningSource} from './learningSource';
 import {getVideoLearningSource} from './learningSource';
 type SourceLocation = Pick<Location, 'href' | 'hostname'>;
 

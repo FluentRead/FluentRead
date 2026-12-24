@@ -29,9 +29,6 @@ import {
     type RotateRemoteEnvelopeOptions,
 } from './remoteConfigSyncOperations';
 
-export type {RotateRemoteEnvelopeOptions} from './remoteConfigSyncOperations';
-export type {SyncEnvelopeRecord} from './envelopeCrypto';
-
 export type {
     CloudBackupDeletePreview,
     CloudBackupDeleteResult,

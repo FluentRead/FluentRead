@@ -51,11 +51,9 @@ export const FLUENTREAD_CLOUD_DEFAULT_API_URL = resolveCloudDefaultApiUrl(import
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES = 500 * 1024;
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES = 500 * 1024;
 export const FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT = 5;
-export const FLUENTREAD_CLOUD_DEFAULT_MAX_SLOTS = 4;
 
 export const FLUENTREAD_CLOUD_SLOTS = ['settings', 'vocabulary', 'corrections', 'materials'] as const;
 export type FluentReadCloudSlot = (typeof FLUENTREAD_CLOUD_SLOTS)[number];
-export const FLUENTREAD_CLOUD_PHASE1_SLOTS = ['settings', 'vocabulary'] as const;
 
 export type CloudSlotEncoding = 'json' | 'gzip+json';
 export type CloudKeyRetentionMode = 'device' | 'session' | 'none';

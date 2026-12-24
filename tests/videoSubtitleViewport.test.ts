@@ -44,7 +44,7 @@ import {
   VIDEO_TRANSLATION_LAYER_ID,
   VIDEO_TRANSLATION_OVERLAY_ID,
 } from '@/src/features/video-subtitle/content/ui';
-import {findOwnedSubtitlePanel, getVisibleYoutubeSubtitleControls, positionMobileYoutubeSubtitle, syncSubtitleScrollHostState, VIDEO_SUBTITLE_SCROLL_HOST_ID} from '@/src/features/video-subtitle/content/subtitleControlLayout';
+import {findOwnedSubtitlePanel, getVisibleSubtitleControlEntries, positionMobileYoutubeSubtitle, syncSubtitleScrollHostState, VIDEO_SUBTITLE_SCROLL_HOST_ID} from '@/src/features/video-subtitle/content/subtitleControlLayout';
 import {createSubtitleLayoutObserver} from '@/src/features/video-subtitle/content/subtitleLayoutObserver';
 import {fitVideoSubtitleFontSize} from '@/src/features/video-subtitle/content/subtitleLayout';
 import {createVideoPlayerMenu} from '@/src/features/video-subtitle/content/playerMenu';
@@ -203,11 +203,11 @@ describe('mobile YouTube readable control avoidance', () => {
     add('player-controls-middle-core-buttons', rect(91, 133, 220, 56));
     add('player-controls-middle-core-buttons', rect(91, 133, 220, 56), true);
     add('player-controls-bottom', rect(1, 1, 0, 0));
-    expect(getVisibleYoutubeSubtitleControls(f.player)).toHaveLength(4);
+    expect(getVisibleSubtitleControlEntries(f.player)).toHaveLength(4);
     add('player-controls-bottom', rect(91, 133, 221, 56));
     add('player-controls-bottom', rect(91, 133, 220, 57));
     for (let i = 0; i < 20; i++) add('player-controls-bottom', rect(i, 240, 10, 10));
-    expect(getVisibleYoutubeSubtitleControls(f.player)).toHaveLength(16);
+    expect(getVisibleSubtitleControlEntries(f.player)).toHaveLength(16);
   });
 
   it('仅player全屏不避让未绘制的外部兄弟控件，scope全屏才将它们纳入空区与滚动宿主', () => {
@@ -264,7 +264,7 @@ describe('mobile YouTube readable control avoidance', () => {
     const inside = outside.cloneNode() as HTMLElement; f.controls.appendChild(inside);
     Object.defineProperty(inside, 'getBoundingClientRect', {value: () => rect(91, 133, 220, 56)});
     bounds = rect(91, 133, 220, 56); f.sync();
-    expect(getVisibleYoutubeSubtitleControls(f.player)).toHaveLength(4);
+    expect(getVisibleSubtitleControlEntries(f.player)).toHaveLength(4);
     expect(f.panel.parentElement?.id).toBe(VIDEO_SUBTITLE_SCROLL_HOST_ID);
     outside.hidden = true; f.sync(); expect(f.panel.parentElement).toBe(f.layer); expect(f.document.getElementById(VIDEO_SUBTITLE_SCROLL_HOST_ID)).toBeNull();
   });

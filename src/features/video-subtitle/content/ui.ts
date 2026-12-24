@@ -182,7 +182,6 @@ export const VIDEO_SUBTITLE_PANEL_ACTIVE_CLASS = 'fluent-read-video-subtitle-pan
 
 const YOUTUBE_MAIN_HOST_PATTERN = /(^|\.)youtube\.com$/i;
 const YOUTUBE_LIVE_PATH_PATTERN = /^\/live\/[\w-]{11}\/?$/u;
-export const X_SUBTITLE_RESOURCE_MESSAGE = 'fluent-read-x-video-subtitle-resource';
 
 export const VIDEO_CAPTION_STABILITY_MS = 80;
 export const VIDEO_CAPTION_MAX_WAIT_MS = 240;

@@ -123,7 +123,7 @@ describe('模型 Thinking 协议映射', () => {
         model: string,
         enabled: boolean,
         payload: Record<string, unknown> = {model},
-    ) => applyModelThinkingPreference(payload, {protocol, service, model, enabled});
+    ) => applyModelThinkingPreference(payload, {protocol, service, model, preference: enabled});
 
     it.each(['deepseek-v4-flash', 'deepseek-flash'])('映射 DeepSeek Chat 的 %s 开关字段', (model) => {
         expect(apply('deepseek-chat', services.deepseek, model, true)).toEqual({

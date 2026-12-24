@@ -6,7 +6,6 @@ import {normalizeConfig} from '@/src/core/config/model';
 import {
     CONFIG_HISTORY_LIMIT,
     appendConfigHistorySnapshot,
-    cloneConfigHistory,
     createBaselineConfigHistory,
     parseConfigHistory,
     resolveConfigHistoryTargetIndex,
@@ -109,29 +108,19 @@ describe('配置 schema 与历史纯状态机', () => {
             nested: {mode: 'fast'},
         });
 
-        const source = history({
-            entries: [{
-                ...entry(1),
-                config: {
-                    ...baseConfig,
-                    token: {openai: 'secret'},
-                    futureProvider: {
-                        apiToken: 'nested-secret',
-                        region: 'global',
-                    },
-                } as never,
-            }],
-            cursor: 0,
-            nextVersion: 2,
-        });
-        const cloned = cloneConfigHistory(source);
-        expect(cloned).not.toBe(source);
-        expect(cloned.entries[0]).not.toBe(source.entries[0]);
-        expect((cloned.entries[0]?.config as Record<string, unknown>).token).toBeUndefined();
-        expect((cloned.entries[0]?.config as unknown as Record<string, unknown>).futureProvider).toEqual({
+        const baseline = createBaselineConfigHistory({
+            ...baseConfig,
+            token: {openai: 'secret'},
+            futureProvider: {
+                apiToken: 'nested-secret',
+                region: 'global',
+            },
+        }, 1, '2026-01-01T00:00:00.000Z');
+        expect((baseline.entries[0]?.config as Record<string, unknown>).token).toBeUndefined();
+        expect((baseline.entries[0]?.config as unknown as Record<string, unknown>).futureProvider).toEqual({
             region: 'global',
         });
-        expect(serializeConfigHistory(cloned)).toBe(JSON.stringify(cloned));
+        expect(serializeConfigHistory(baseline)).toBe(JSON.stringify(baseline));
     });
 
     it('历史快照与恢复往返保留内置服务的已保存模型列表', () => {
@@ -260,11 +249,6 @@ describe('配置 schema 与历史纯状态机', () => {
             videoServiceDefaultMigrated: true,
         });
         expect(deepLxSnapshot.videoService).toBe('deeplx');
-        expect(cloneConfigHistory(history({
-            entries: [{...entry(1), config: deepLxSnapshot}],
-            cursor: 0,
-            nextVersion: 2,
-        })).entries[0]?.config.videoService).toBe('deeplx');
         expect(restoreRestorableConfig(deepLxSnapshot, baseConfig).videoService).toBe('deeplx');
         expect(toRestorableConfig(null)).toMatchObject({videoService: ''});
     });

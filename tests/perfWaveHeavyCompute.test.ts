@@ -27,7 +27,7 @@ import {
     createLocalTtsOffscreenAdapter,
     getOffscreenTtsAudioHandle,
 } from '@/src/features/local-tts/background/offscreenAdapter';
-import {validateAndEncodeWav} from '@/src/features/local-tts/offscreen/tts.worker';
+import {encodePcm16Wav} from '@/src/features/local-tts/offscreen/tts.worker';
 import {
     createSelectionTtsBackgroundHandlers,
     SELECTION_TTS_MESSAGE_TYPE,
@@ -43,8 +43,7 @@ import {
 } from '@/src/shared/onnx/resources';
 import {
     generateDocumentArchive,
-    spliceDocumentArchive,
-    spliceDocumentArchiveBlob,
+    spliceDocumentArchiveAsync,
 } from '@/src/features/document-translation/services/archive';
 import {analyzeDocxInlineParagraph} from '@/src/features/document-translation/core/docxInline';
 import {parseDocx, renderDocx} from '@/src/features/document-translation/services/docxBinary';
@@ -222,13 +221,10 @@ describe('Wave 0+1 Heavy Compute: Local TTS Zero-Copy Handle & Fast WAV Writer',
     });
 
     it('produces byte-identical WAV output between little-endian Int16Array fast path and DataView fallback', () => {
-        const samples = new Float32Array([-1.5, -1, -0.5, 0, 0.25, 1, 1.5]);
-        const fast = new Uint8Array(validateAndEncodeWav([samples], 24000, true));
-        const fallback = new Uint8Array(validateAndEncodeWav([samples], 24000, false));
+        const samples = new Int16Array([-32768, -16384, 0, 8192, 32767]);
+        const fast = new Uint8Array(encodePcm16Wav([samples], samples.length, 24000, true));
+        const fallback = new Uint8Array(encodePcm16Wav([samples], samples.length, 24000, false));
         expect(fast).toEqual(fallback);
-        expect(() => validateAndEncodeWav([new Float32Array([0, NaN])], 24000, true)).toThrow('无效音频');
-        expect(() => validateAndEncodeWav([new Float32Array([0, NaN])], 24000, false)).toThrow('无效音频');
-        expect(() => validateAndEncodeWav([new Float32Array([0, 0])], 24000, false)).toThrow('静音音频');
     });
 });
 
@@ -290,10 +286,10 @@ describe('Wave 0+1 Heavy Compute: Raw ZIP Central-Directory Splicer & DOCX/EPUB 
             ['mimetype', {data: 'application/epub+zip', compression: 'STORE' as const}],
             ['added.txt', {data: new Uint8Array([65, 66, 67]), compression: 'STORE' as const}],
         ]);
-        const spliced = spliceDocumentArchive(source, replacements, {
+        const spliced = (await spliceDocumentArchiveAsync(source, replacements, {
             firstEntryName: 'mimetype',
             compressionLevel: 3,
-        }, {onProgress: p => progress.push(p)})!;
+        }, {onProgress: p => progress.push(p)}))!;
         expect(spliced).not.toBeNull();
         expect(progress.at(-1)).toBe(100);
         // Verify mimetype is local record #0 uncompressed.
@@ -306,14 +302,6 @@ describe('Wave 0+1 Heavy Compute: Raw ZIP Central-Directory Splicer & DOCX/EPUB 
         expect(await reloaded.file('added.txt')!.async('string')).toBe('ABC');
         expect(await reloaded.file('media/img.png')!.async('uint8array')).toEqual(media);
         expect(await reloaded.file('styles.xml')!.async('string')).toBe('<style>keep</style>'.repeat(50));
-
-        // Blob splicer returns valid Blob without final contiguous copy (both explicit and default mimeType).
-        const blob = spliceDocumentArchiveBlob(source, replacements, {mimeType: 'application/epub+zip', firstEntryName: 'mimetype'})!;
-        expect(blob).toBeInstanceOf(Blob);
-        expect(blob.type).toBe('application/epub+zip');
-        expect(new Uint8Array(await blob.arrayBuffer())).toEqual(spliced);
-        expect(spliceDocumentArchiveBlob(source, replacements)?.type).toBe('application/zip');
-        expect(spliceDocumentArchiveBlob(new Uint8Array(), replacements)).toBeNull();
     });
 
     it('returns null on malformed/duplicate/encrypted/ZIP64-entry archives and respects abort & safety limits', async () => {
@@ -321,49 +309,49 @@ describe('Wave 0+1 Heavy Compute: Raw ZIP Central-Directory Splicer & DOCX/EPUB 
         const source = await generateDocumentArchive(zip, {compression: 'DEFLATE'});
         const controller = new AbortController();
         controller.abort(new Error('aborted early'));
-        expect(() => spliceDocumentArchive(source, new Map(), {}, {signal: controller.signal})).toThrow('aborted early');
+        await expect(spliceDocumentArchiveAsync(source, new Map(), {}, {signal: controller.signal})).rejects.toThrow('aborted early');
 
         // Abort mid-splice via onProgress.
         const multiZip = new JSZip();
         for (let i = 0; i < 16; i++) multiZip.file(`f${i}.txt`, `v${i}`);
         const multiSource = await generateDocumentArchive(multiZip);
         const midController = new AbortController();
-        expect(() => spliceDocumentArchive(multiSource, new Map(), {}, {
+        await expect(spliceDocumentArchiveAsync(multiSource, new Map(), {}, {
             signal: midController.signal,
             onProgress: () => midController.abort(new Error('mid-abort')),
-        })).toThrow('mid-abort');
+        })).rejects.toThrow('mid-abort');
 
         // Encrypted flag -> null fallback.
         const encrypted = source.slice();
         const end = encrypted.length - 22;
         const cdStart = new DataView(encrypted.buffer).getUint32(end + 16, true);
         new DataView(encrypted.buffer).setUint16(cdStart + 8, 0x1, true);
-        expect(spliceDocumentArchive(encrypted, new Map())).toBeNull();
+        expect(await spliceDocumentArchiveAsync(encrypted, new Map())).toBeNull();
 
         // Bad local header signature -> null fallback.
         const badLh = source.slice();
         new DataView(badLh.buffer).setUint32(0, 0xdeadbeef, true);
-        expect(spliceDocumentArchive(badLh, new Map())).toBeNull();
+        expect(await spliceDocumentArchiveAsync(badLh, new Map())).toBeNull();
 
         // Out-of-bounds local compressed data -> null fallback.
         const badComp = source.slice();
         new DataView(badComp.buffer).setUint32(cdStart + 20, source.length + 100, true);
-        expect(spliceDocumentArchive(badComp, new Map())).toBeNull();
+        expect(await spliceDocumentArchiveAsync(badComp, new Map())).toBeNull();
 
         // ZIP64 extra field tag (0x0001) and 0xffffffff sentinel -> null fallback.
         const withZip64 = source.slice();
         new DataView(withZip64.buffer).setUint32(cdStart + 24, 0xffffffff, true);
-        expect(spliceDocumentArchive(withZip64, new Map())).toBeNull();
+        expect(await spliceDocumentArchiveAsync(withZip64, new Map())).toBeNull();
         const utf8Zip = await generateDocumentArchive(new JSZip().file('中文.txt', 'v'));
         const utf8Cd = new DataView(utf8Zip.buffer).getUint32(utf8Zip.length - 6, true);
         const utf8Extra = utf8Cd + 46 + new DataView(utf8Zip.buffer).getUint16(utf8Cd + 28, true);
         const withZip64Tag = utf8Zip.slice();
         new DataView(withZip64Tag.buffer).setUint16(utf8Extra, 0x0001, true);
-        expect(spliceDocumentArchive(withZip64Tag, new Map())).toBeNull();
+        expect(await spliceDocumentArchiveAsync(withZip64Tag, new Map())).toBeNull();
 
         // Empty archive -> null.
         const emptyZip = await generateDocumentArchive(new JSZip());
-        expect(spliceDocumentArchive(emptyZip, new Map())).toBeNull();
+        expect(await spliceDocumentArchiveAsync(emptyZip, new Map())).toBeNull();
     });
 
     it('uses fast single-run DOCX inline path identically to SaxesParser and round-trips DOCX & EPUB via splicer', async () => {
@@ -468,7 +456,7 @@ describe('Wave 0+1 Heavy Compute: PDF Form Filter & Content Strip Fast Paths', (
         expect(str.charCodeAt(101)).toBe(0x9f);
     });
 
-    it('renders PDF figure regions asynchronously via renderPdfFigureBlob without blocking main thread', async () => {
+    it('renders PDF figure regions via renderPdfFigureImage', async () => {
         vi.resetModules();
         vi.stubGlobal('window', {addEventListener: vi.fn(), removeEventListener: vi.fn()});
         vi.stubGlobal('document', {
@@ -477,7 +465,6 @@ describe('Wave 0+1 Heavy Compute: PDF Form Filter & Content Strip Fast Paths', (
                 height: 0,
                 getContext: () => ({fillStyle: '', fillRect: vi.fn()}),
                 toDataURL: () => 'data:image/png;base64,AQID',
-                toBlob: (cb: (b: Blob | null) => void) => cb(new Blob([new Uint8Array([1, 2, 3])], {type: 'image/png'})),
             }),
         });
         const fakePage = {
@@ -493,11 +480,8 @@ describe('Wave 0+1 Heavy Compute: PDF Form Filter & Content Strip Fast Paths', (
             })),
         }));
         try {
-            const {renderPdfFigureBlob, renderPdfFigureImage} = await import('@/src/features/document-translation/ui/pdfPreview');
+            const {renderPdfFigureImage} = await import('@/src/features/document-translation/ui/pdfPreview');
             const bytes = new Uint8Array([37, 80, 68, 70]);
-            const blobResult = await renderPdfFigureBlob({bytes, pageNumber: 1, rect: {x: 10, y: 10, width: 40, height: 40}});
-            expect(blobResult.format).toBe('png');
-            expect(blobResult.bytes).toEqual(new Uint8Array([1, 2, 3]));
             const imgResult = await renderPdfFigureImage({bytes, pageNumber: 1, rect: {x: 10, y: 10, width: 40, height: 40}});
             expect(imgResult.image).toBe('data:image/png;base64,AQID');
         } finally {

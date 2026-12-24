@@ -1,11 +1,10 @@
 /**
  * @file src/features/document-translation/ui/presentation.ts
  * 文件职责：提供文档翻译界面使用的纯展示派生规则，把 ParsedDocument 转换成空状态提示、格式特定的文本标签与安全字幕富文本片段。
- * 主要内容：相同译文保留原文且不重复展示；包含小型本地范例、首页文件大小/来源域名/历史进度/筛选与格式色调纯函数、有界导出预览、格式判断、DOCX 部件名称映射、按二进制结构生成可本地化的位置索引、阅读器文本清理、译文占位符判断，以及将 VTT 说话人标签与 SRT/VTT/ASS 粗斜体下划线样式解析为安全结构化文本节点的 parseSubtitleRichText。
+ * 主要内容：包含小型本地范例、首页文件大小/来源域名/历史进度/筛选与格式色调纯函数、格式判断、DOCX 部件名称映射、按二进制结构生成可本地化的位置索引、阅读器文本清理、译文占位符判断，以及将 VTT 说话人标签与 SRT/VTT/ASS 粗斜体下划线样式解析为安全结构化文本节点的 parseSubtitleRichText。
  * 模块边界：本文件不创建 DOM、不解析文件也不调用翻译；它只消费 core 模型并返回 UI 可直接使用的值，实际预览 HTML 归 core/preview，PDF 位图和导出分别归 pdfPreview 与 binary。
  */
-import {hasDistinctTranslation} from '@/src/core/translation/result';
-import {getDocxPartLabel, renderDocument, resolveDocumentTranslation, type DocumentFormat, type DocumentRenderMode, type ParsedDocument} from '@/src/features/document-translation/core/document';
+import {getDocxPartLabel, type DocumentFormat, type ParsedDocument} from '@/src/features/document-translation/core/document';
 import {stripDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
 
 /** 小型本地范例只走正常导入流程，不预填译文或自动发起翻译。 */
@@ -14,24 +13,6 @@ export const DOCUMENT_QUICK_SAMPLES = [
     {name: 'subtitle-sample.srt', label: '字幕文件', description: '时间轴与多行字幕', content: '1\n00:00:01,000 --> 00:00:03,000\nWelcome to a new story.\n\n2\n00:00:04,000 --> 00:00:07,000\nTake your time.\nEnjoy every moment.\n'},
     {name: 'language-sample.json', label: '语言文件', description: '字符串与嵌套结构', content: '{\n  "title": "A new beginning",\n  "actions": {"read": "Start reading", "save": "Save for later"},\n  "version": 1,\n  "enabled": true\n}\n'},
 ] as const;
-
-/** 大型 JSON 与二进制格式使用文字摘录，避免为了弹窗复制整棵 JSON 数据。 */
-export function isDocumentExportExcerpt(document: ParsedDocument): boolean {
-    return Boolean(document.binary) || (document.format === 'json' && document.segments.length > 200);
-}
-
-/** 文本格式使用有界导出编码，摘录格式仅访问前几个片段。 */
-export function getDocumentExportPreview(document: ParsedDocument, translations: readonly string[], mode: DocumentRenderMode): string {
-    const text = isDocumentExportExcerpt(document)
-        ? document.segments.slice(0, 3).map(segment => {
-            const clean = segment.docxInline ? stripDocumentInlineMarkers : (value: string) => value;
-            const translation = clean(resolveDocumentTranslation(segment.source, translations[segment.id])).slice(0, 1601);
-            return mode === 'bilingual' && hasDistinctTranslation(segment.source, translations[segment.id])
-                ? `${clean(segment.source).slice(0, 1601)}\n${translation}` : translation;
-        }).join('\n\n')
-        : renderDocument(document, translations, mode, 1601);
-    return text.length > 1600 ? `${text.slice(0, 1600)}\n…` : text;
-}
 
 const SUBTITLE_FORMATS = new Set<DocumentFormat>(['srt', 'vtt', 'ass', 'lrc']);
 const RICH_FORMATS = new Set<DocumentFormat>(['epub', 'html', 'markdown', 'txt', 'tex']);

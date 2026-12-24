@@ -38,7 +38,6 @@ import type {LocalTtsStreamRequest} from '@/src/features/local-tts/offscreen/tts
 
 export type {
     SelectionTtsPlaybackRequest,
-    SelectionTtsPlaybackState,
 } from '@/src/features/selection-translation/protocol';
 export {isOffscreenTtsAudioHandle, OFFSCREEN_TTS_AUDIO_HANDLE_PREFIX};
 

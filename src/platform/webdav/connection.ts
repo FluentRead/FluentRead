@@ -88,9 +88,6 @@ export function createWebDavConnectionStore(storage: Pick<ConfigStoragePort, 'ge
 export function webDavAccountId(connection: Pick<WebDavConnection, 'url' | 'backupPath' | 'username'>): string {
     return `webdav:${connection.url}${connection.backupPath ?? WEBDAV_DEFAULT_BACKUP_PATH}:${connection.username}`;
 }
-export function isLegacyWebDavAccountId(storedAccountId: string, connection: Pick<WebDavConnection, 'revision'>): boolean {
-    return storedAccountId === `webdav:${connection.revision}`;
-}
 export interface WebDavSession extends CloudSyncSession {connection: WebDavConnection}
 export function createWebDavSession(connection: WebDavConnection, current: () => Promise<WebDavConnection | null>): WebDavSession {
     const bytes = new TextEncoder().encode(`${connection.username}:${connection.password}`);

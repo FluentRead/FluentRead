@@ -1,12 +1,12 @@
 /**
  * @file tests/compactOriginalTooltip.test.ts
- * 文件职责：验证紧凑替换元素原文提示浮层的注册、延迟显示、定位钳制、主题样式、隐藏时机与零残留清理语义。
- * 主要内容：使用 linkedom 与假计时器覆盖 closed Shadow DOM 创建、宿主零改动、option/optgroup 忽略、hover 与 :focus-visible 触发（含不支持回退）、composedPath/子节点/ShadowRoot 解析、<a>.host 防误判、视口边界翻转与钳制、多语言前缀、所有退出事件、注销与完全清理。
+ * 文件职责：验证紧凑替换元素原文提示浮层的注册、延迟显示、top-layer 挂载、开放 Shadow DOM、自适应主题、定位钳制、隐藏时机、断连回收与零残留清理语义。
+ * 主要内容：使用 linkedom 与假计时器覆盖 closed Shadow DOM 创建、宿主零改动、Popover API 与 dialog:modal 回退、开放 ShadowRoot 引用计数监听与 composedPath/跨影树包含判定、option/optgroup 忽略、summary/label 与扩展 ARIA 角色、自适应明暗主题解析、hover 与 :focus-visible 触发、视口边界翻转与钳制、多语言前缀、断连节点自动清理、所有退出事件、注销与完全清理。
  * 模块边界：仅验证 compactOriginalTooltip 模块自身行为，不接入全文翻译 runtime、翻译请求或真实浏览器渲染。
  */
 import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-const mockConfig = vi.hoisted(() => ({uiLanguage: 'zh-CN'}));
+const mockConfig = vi.hoisted(() => ({uiLanguage: 'zh-CN', theme: 'auto'}));
 vi.mock('@/src/services/config/store', () => ({config: mockConfig}));
 
 import {registerUiLanguageBundle} from '@/src/core/i18n';
@@ -42,7 +42,13 @@ function setRect(el: Element, rect: RectLike | null): void {
   });
 }
 
-function installDom(options?: {innerWidth?: number; innerHeight?: number; hasDefaultView?: boolean}) {
+function installDom(options?: {
+  innerWidth?: number;
+  innerHeight?: number;
+  hasDefaultView?: boolean;
+  getComputedStyle?: (el: Element) => {backgroundColor: string};
+  matchMedia?: (query: string) => {matches: boolean};
+}) {
   const dom = parseHTML('<html><body><div id="root"></div></body></html>');
   const doc = dom.document as Document;
   const winAdd = vi.fn();
@@ -52,6 +58,8 @@ function installDom(options?: {innerWidth?: number; innerHeight?: number; hasDef
     innerHeight: options?.innerHeight ?? 600,
     addEventListener: winAdd,
     removeEventListener: winRemove,
+    getComputedStyle: options?.getComputedStyle,
+    matchMedia: options?.matchMedia,
   } as unknown as Window & typeof globalThis;
 
   Object.defineProperty(doc, 'defaultView', {
@@ -132,16 +140,19 @@ describe('compactOriginalTooltip', () => {
   const originalWindow = globalThis.window;
   const originalNode = globalThis.Node;
   const originalUiLanguage = config.uiLanguage;
+  const originalTheme = config.theme;
 
   beforeEach(() => {
     vi.useFakeTimers();
     config.uiLanguage = 'zh-CN';
+    config.theme = 'auto';
   });
 
   afterEach(() => {
     cleanupCompactOriginalTooltip();
     vi.useRealTimers();
     config.uiLanguage = originalUiLanguage;
+    config.theme = originalTheme;
     Object.assign(globalThis, {document: originalDocument, window: originalWindow, Node: originalNode});
   });
 
@@ -198,11 +209,15 @@ describe('compactOriginalTooltip', () => {
     expect(host.style.visibility).toBe('');
 
     const shadow = capturedShadows[0]!;
+    expect(shadow.querySelector('.fr-original-tooltip')?.getAttribute('data-fr-theme')).toBe('light');
     expect(shadow.querySelector('.fr-original-tooltip-label')?.textContent).toBe('原文');
     // Preserves exact original text and never interprets HTML.
     expect(shadow.querySelector('.fr-original-tooltip-text')?.textContent).toBe('<b>Star</b>  ');
     const styleText = shadow.querySelector('style')?.textContent ?? '';
-    expect(styleText).toContain('prefers-color-scheme: dark');
+    expect(styleText).toContain('inset:auto');
+    expect(styleText).toContain('overflow:visible');
+    expect(styleText).toContain('.fr-original-tooltip[data-fr-theme="dark"]');
+    expect(styleText).not.toContain('prefers-color-scheme');
     expect(styleText).toContain('max-width:min(320px,calc(100vw - 16px))');
     expect(styleText).toContain('overflow-wrap:anywhere');
     expect(styleText).toContain('white-space:pre-wrap');
@@ -718,5 +733,467 @@ describe('compactOriginalTooltip', () => {
     onPointerOver(dispatch(doc, 'pointerover', {composedPath: () => [doc]}));
     vi.advanceTimersByTime(260);
     expect(capturedShadows).toHaveLength(3);
+  });
+
+  it('promotes tooltip via Popover API and falls back to open dialog:modal or body when unavailable or throwing', () => {
+    const {dom, doc, docAdd} = installDom();
+    const showPopover = vi.fn();
+    const hidePopover = vi.fn();
+
+    const dialog = doc.createElement('dialog') as HTMLDialogElement;
+    Object.defineProperty(dialog, 'open', {configurable: true, writable: true, value: true});
+    Object.defineProperty(dialog, 'matches', {
+      configurable: true,
+      value: (selector: string) => selector === ':modal',
+    });
+    const modalBtn = doc.createElement('button');
+    setRect(modalBtn, {left: 80, top: 200, right: 160, bottom: 230, width: 80, height: 30});
+    dialog.appendChild(modalBtn);
+    doc.body.appendChild(dialog);
+
+    const bodyBtn = doc.createElement('button');
+    setRect(bodyBtn, {left: 180, top: 200, right: 260, bottom: 230, width: 80, height: 30});
+    doc.body.appendChild(bodyBtn);
+
+    registerCompactOriginalTooltip(modalBtn, () => 'Save changes');
+    registerCompactOriginalTooltip(bodyBtn, () => 'Cancel');
+    const onPointerOver = getListener(docAdd, 'pointerover');
+
+    // 1. Popover API supported & succeeds: mounts on body with popover="manual" and calls showPopover/hidePopover.
+    Object.defineProperty(dom.HTMLElement.prototype, 'showPopover', {configurable: true, value: showPopover});
+    Object.defineProperty(dom.HTMLElement.prototype, 'hidePopover', {configurable: true, value: hidePopover});
+
+    onPointerOver(dispatch(modalBtn, 'pointerover'));
+    vi.advanceTimersByTime(260);
+    let host = doc.getElementById('fluent-read-original-tooltip-container') as HTMLElement;
+    expect(host.parentNode).toBe(doc.body);
+    expect(host.getAttribute('popover')).toBe('manual');
+    expect(showPopover).toHaveBeenCalledTimes(1);
+
+    hideCompactOriginalTooltip();
+    expect(hidePopover).toHaveBeenCalledTimes(1);
+    expect(doc.getElementById('fluent-read-original-tooltip-container')).toBeNull();
+
+    // 2. showPopover throws inside dialog:modal -> removes popover attribute & moves into dialog; hidePopover throw ignored.
+    showPopover.mockImplementation(() => {
+      throw new Error('NotSupportedError');
+    });
+    hidePopover.mockImplementation(() => {
+      throw new Error('InvalidStateError');
+    });
+
+    onPointerOver(dispatch(modalBtn, 'pointerover'));
+    vi.advanceTimersByTime(260);
+    host = doc.getElementById('fluent-read-original-tooltip-container') as HTMLElement;
+    expect(host.parentNode).toBe(dialog);
+    expect(host.getAttribute('popover')).toBeNull();
+
+    hideCompactOriginalTooltip();
+    expect(doc.getElementById('fluent-read-original-tooltip-container')).toBeNull();
+
+    // 3. showPopover throws outside dialog -> removes popover attribute & stays mounted on body.
+    onPointerOver(dispatch(bodyBtn, 'pointerover'));
+    vi.advanceTimersByTime(260);
+    host = doc.getElementById('fluent-read-original-tooltip-container') as HTMLElement;
+    expect(host.parentNode).toBe(doc.body);
+    expect(host.getAttribute('popover')).toBeNull();
+    hideCompactOriginalTooltip();
+
+    // 4. Popover API absent: mounts inside open dialog:modal (even across ShadowRoot) and ignores non-modal/closed/throwing dialogs.
+    Object.defineProperty(dom.HTMLElement.prototype, 'showPopover', {configurable: true, value: undefined});
+    Object.defineProperty(dom.HTMLElement.prototype, 'hidePopover', {configurable: true, value: undefined});
+
+    const shadowHostInDialog = doc.createElement('div');
+    dialog.appendChild(shadowHostInDialog);
+    const openShadow = shadowHostInDialog.attachShadow({mode: 'open'});
+    const shadowBtn = doc.createElement('button');
+    setRect(shadowBtn, {left: 90, top: 200, right: 170, bottom: 230, width: 80, height: 30});
+    openShadow.appendChild(shadowBtn);
+    Object.defineProperty(shadowBtn, 'isConnected', {configurable: true, value: true});
+    Object.defineProperty(shadowBtn, 'parentNode', {configurable: true, value: openShadow});
+    Object.defineProperty(shadowBtn, 'parentElement', {configurable: true, value: null});
+    Object.defineProperty(openShadow, 'host', {configurable: true, value: shadowHostInDialog});
+    registerCompactOriginalTooltip(shadowBtn, () => 'Shadow in Dialog');
+
+    onPointerOver(dispatch(shadowBtn, 'pointerover', {composedPath: () => [shadowBtn, openShadow, shadowHostInDialog, dialog]}));
+    vi.advanceTimersByTime(260);
+    host = doc.getElementById('fluent-read-original-tooltip-container') as HTMLElement;
+    expect(host.parentNode).toBe(dialog);
+    hideCompactOriginalTooltip();
+
+    // Dialog matches(':modal') throwing SyntaxError falls back to body.
+    Object.defineProperty(dialog, 'matches', {
+      configurable: true,
+      value: () => {
+        throw new SyntaxError('unsupported :modal');
+      },
+    });
+    onPointerOver(dispatch(modalBtn, 'pointerover'));
+    vi.advanceTimersByTime(260);
+    host = doc.getElementById('fluent-read-original-tooltip-container') as HTMLElement;
+    expect(host.parentNode).toBe(doc.body);
+    hideCompactOriginalTooltip();
+
+    // Non-open dialog falls back to body.
+    Object.defineProperty(dialog, 'open', {configurable: true, value: false});
+    onPointerOver(dispatch(modalBtn, 'pointerover'));
+    vi.advanceTimersByTime(260);
+    host = doc.getElementById('fluent-read-original-tooltip-container') as HTMLElement;
+    expect(host.parentNode).toBe(doc.body);
+    hideCompactOriginalTooltip();
+  });
+
+  it('tracks open ShadowRoot listeners with refcounting, composedPath focus-visible, and composed descendant matching', () => {
+    const {doc, docAdd, capturedShadows} = installDom();
+    const shadowHost = doc.createElement('button');
+    doc.body.appendChild(shadowHost);
+
+    const shadowAdd = vi.fn();
+    const shadowRemove = vi.fn();
+    const openShadow = {
+      nodeType: 11,
+      host: shadowHost,
+      parentElement: null,
+      parentNode: null,
+      addEventListener: shadowAdd,
+      removeEventListener: shadowRemove,
+    } as unknown as ShadowRoot;
+
+    const spanA = doc.createElement('span');
+    const spanB = doc.createElement('span');
+    const innerIcon = doc.createElement('svg');
+    setRect(spanA, {left: 100, top: 200, right: 160, bottom: 224, width: 60, height: 24});
+    setRect(spanB, {left: 180, top: 200, right: 240, bottom: 224, width: 60, height: 24});
+    for (const node of [spanA, spanB, innerIcon]) {
+      Object.defineProperty(node, 'isConnected', {configurable: true, value: true});
+      Object.defineProperty(node, 'parentElement', {configurable: true, value: null});
+      Object.defineProperty(node, 'parentNode', {configurable: true, value: openShadow});
+      Object.defineProperty(node, 'getRootNode', {configurable: true, value: () => openShadow});
+    }
+
+    // 1st owner attaches 4 listeners; re-registering same owner does not double-count; 2nd owner shares listeners.
+    registerCompactOriginalTooltip(spanA, () => 'Shadow Alpha');
+    expect(shadowAdd).toHaveBeenCalledTimes(4);
+    registerCompactOriginalTooltip(spanA, () => 'Shadow Alpha v2');
+    expect(shadowAdd).toHaveBeenCalledTimes(4);
+    registerCompactOriginalTooltip(spanB, () => 'Shadow Beta');
+    expect(shadowAdd).toHaveBeenCalledTimes(4);
+
+    // Internal ShadowRoot pointerover/pointerout transitions (never reaching document) work cleanly.
+    const onShadowOver = getListener(shadowAdd, 'pointerover');
+    const onShadowOut = getListener(shadowAdd, 'pointerout');
+    const onShadowFocusIn = getListener(shadowAdd, 'focusin');
+
+    onShadowOver(dispatch(spanA, 'pointerover', {composedPath: () => [spanA, openShadow, shadowHost]}));
+    vi.advanceTimersByTime(260);
+    expect(capturedShadows[0]?.querySelector('.fr-original-tooltip-text')?.textContent).toBe('Shadow Alpha v2');
+
+    onShadowOut(dispatch(spanA, 'pointerout', {
+      relatedTarget: spanB,
+      composedPath: () => [spanA, openShadow, shadowHost],
+    }));
+    expect(doc.getElementById('fluent-read-original-tooltip-container')).toBeNull();
+
+    // focusin inside open ShadowRoot uses composedPath()[0] for :focus-visible even when retargeted event.target fails.
+    Object.defineProperty(shadowHost, 'matches', {configurable: true, value: () => false});
+    Object.defineProperty(spanA, 'matches', {
+      configurable: true,
+      value: (selector: string) => selector === ':focus-visible',
+    });
+    onShadowFocusIn(dispatch(shadowHost, 'focusin', {
+      targetOverride: shadowHost,
+      composedPath: () => [spanA, openShadow, shadowHost],
+    }));
+    vi.advanceTimersByTime(120);
+    expect(capturedShadows[1]?.querySelector('.fr-original-tooltip-text')?.textContent).toBe('Shadow Alpha v2');
+    hideCompactOriginalTooltip();
+
+    // Unregistering spanB decrements 2 -> 1 (listeners remain); composed descendant matching finds unique spanA inside shadowHost!
+    unregisterCompactOriginalTooltip(spanB);
+    expect(shadowRemove).not.toHaveBeenCalled();
+
+    const onDocOver = getListener(docAdd, 'pointerover');
+    onDocOver(dispatch(innerIcon, 'pointerover', {composedPath: () => [innerIcon, openShadow, shadowHost, doc.body]}));
+    vi.advanceTimersByTime(260);
+    expect(capturedShadows[2]?.querySelector('.fr-original-tooltip-text')?.textContent).toBe('Shadow Alpha v2');
+    hideCompactOriginalTooltip();
+
+    // Re-registering spanA after moving it back to light DOM detaches ShadowRoot listeners (1 -> 0).
+    Object.defineProperty(spanA, 'getRootNode', {configurable: true, value: () => doc});
+    registerCompactOriginalTooltip(spanA, () => 'Light Alpha');
+    expect(shadowRemove).toHaveBeenCalledTimes(4);
+
+    // Moving spanA into a new ShadowRoot and calling cleanupCompactOriginalTooltip detaches all ShadowRoot listeners.
+    const shadowAdd2 = vi.fn();
+    const shadowRemove2 = vi.fn();
+    const openShadow2 = {
+      nodeType: 11,
+      host: shadowHost,
+      parentElement: null,
+      parentNode: null,
+      addEventListener: shadowAdd2,
+      removeEventListener: shadowRemove2,
+    } as unknown as ShadowRoot;
+    Object.defineProperty(spanA, 'getRootNode', {configurable: true, value: () => openShadow2});
+    registerCompactOriginalTooltip(spanA, () => 'Shadow Two');
+    expect(shadowAdd2).toHaveBeenCalledTimes(4);
+
+    // Owner without getRootNode or inside a plain DocumentFragment (without `host`) does not attach shadow listeners.
+    const noGetRoot = doc.createElement('button');
+    doc.body.appendChild(noGetRoot);
+    Object.defineProperty(noGetRoot, 'getRootNode', {configurable: true, value: undefined});
+    registerCompactOriginalTooltip(noGetRoot, () => 'NoGetRoot');
+
+    const fragOwner = doc.createElement('button');
+    doc.body.appendChild(fragOwner);
+    Object.defineProperty(fragOwner, 'getRootNode', {
+      configurable: true,
+      value: () => ({nodeType: 11}),
+    });
+    registerCompactOriginalTooltip(fragOwner, () => 'PlainFragment');
+
+    cleanupCompactOriginalTooltip();
+    expect(shadowRemove2).toHaveBeenCalledTimes(4);
+  });
+
+  it('supports summary, label, and extended ARIA interactive control roles for descendant resolution', () => {
+    const {doc, docAdd, capturedShadows} = installDom();
+
+    // <details><summary><svg/><span>Code</span></summary></details>
+    const details = doc.createElement('details');
+    const summary = doc.createElement('summary');
+    const caret = doc.createElement('svg');
+    const summaryLabel = doc.createElement('span');
+    summary.appendChild(caret);
+    summary.appendChild(summaryLabel);
+    details.appendChild(summary);
+    doc.body.appendChild(details);
+    setRect(summaryLabel, {left: 40, top: 200, right: 90, bottom: 224, width: 50, height: 24});
+    registerCompactOriginalTooltip(summaryLabel, () => 'Code');
+
+    // <label><input type="checkbox"/><span>Remember me</span></label>
+    const label = doc.createElement('label');
+    const checkbox = doc.createElement('input');
+    const labelText = doc.createElement('span');
+    label.appendChild(checkbox);
+    label.appendChild(labelText);
+    doc.body.appendChild(label);
+    setRect(labelText, {left: 120, top: 200, right: 200, bottom: 224, width: 80, height: 24});
+    registerCompactOriginalTooltip(labelText, () => 'Remember me');
+
+    const onPointerOver = getListener(docAdd, 'pointerover');
+    onPointerOver(dispatch(caret, 'pointerover', {composedPath: () => [caret, summary, details, doc.body]}));
+    vi.advanceTimersByTime(260);
+    expect(capturedShadows[0]?.querySelector('.fr-original-tooltip-text')?.textContent).toBe('Code');
+    hideCompactOriginalTooltip();
+
+    onPointerOver(dispatch(checkbox, 'pointerover', {composedPath: () => [checkbox, label, doc.body]}));
+    vi.advanceTimersByTime(260);
+    expect(capturedShadows[1]?.querySelector('.fr-original-tooltip-text')?.textContent).toBe('Remember me');
+    hideCompactOriginalTooltip();
+
+    for (const role of ['menuitemcheckbox', 'menuitemradio', 'option', 'treeitem', 'checkbox', 'radio']) {
+      const container = doc.createElement('div');
+      container.setAttribute('role', role);
+      const icon = doc.createElement('i');
+      const text = doc.createElement('span');
+      container.appendChild(icon);
+      container.appendChild(text);
+      doc.body.appendChild(container);
+      setRect(text, {left: 60, top: 200, right: 140, bottom: 224, width: 80, height: 24});
+      registerCompactOriginalTooltip(text, () => `Role ${role}`);
+
+      onPointerOver(dispatch(icon, 'pointerover', {composedPath: () => [icon, container, doc.body]}));
+      vi.advanceTimersByTime(260);
+      expect(capturedShadows.at(-1)?.querySelector('.fr-original-tooltip-text')?.textContent).toBe(`Role ${role}`);
+      hideCompactOriginalTooltip();
+    }
+  });
+
+  it('resolves adaptive dark/light tooltip theme from config.theme, computed backgrounds, data-color-mode, and matchMedia', () => {
+    const bgMap = new WeakMap<Element, string>();
+    const throwingEls = new WeakSet<Element>();
+    let prefersDark = false;
+
+    const {doc, docAdd, capturedShadows} = installDom({
+      getComputedStyle: (el: Element) => {
+        if (throwingEls.has(el)) {
+          throw new Error('style unavailable');
+        }
+        return {backgroundColor: bgMap.get(el) ?? 'rgba(0, 0, 0, 0)'};
+      },
+      matchMedia: () => ({matches: prefersDark}),
+    });
+
+    const wrapper = doc.createElement('div');
+    const btn = doc.createElement('button');
+    wrapper.appendChild(btn);
+    doc.body.appendChild(wrapper);
+    setRect(btn, {left: 80, top: 200, right: 160, bottom: 230, width: 80, height: 30});
+    registerCompactOriginalTooltip(btn, () => 'Theme Target');
+
+    const onPointerOver = getListener(docAdd, 'pointerover');
+    const showAndReadTheme = () => {
+      hideCompactOriginalTooltip();
+      onPointerOver(dispatch(btn, 'pointerover'));
+      vi.advanceTimersByTime(260);
+      return capturedShadows.at(-1)?.querySelector('.fr-original-tooltip')?.getAttribute('data-fr-theme');
+    };
+
+    // 1. Explicit config.theme overrides computed background.
+    bgMap.set(doc.body, 'rgb(255, 255, 255)');
+    config.theme = 'dark';
+    expect(showAndReadTheme()).toBe('dark');
+
+    bgMap.set(doc.body, 'rgb(13, 17, 23)');
+    config.theme = 'light';
+    expect(showAndReadTheme()).toBe('light');
+
+    // 2. Auto mode: dark computed background on light OS -> dark; skips transparent/low-alpha/throwing/unparseable colors.
+    config.theme = 'auto';
+    prefersDark = false;
+    throwingEls.add(btn);
+    bgMap.set(wrapper, 'rgba(0, 0, 0, 0.05)');
+    bgMap.set(doc.body, 'rgb(13, 17, 23)');
+    expect(showAndReadTheme()).toBe('dark');
+
+    // 3. Auto mode: light computed background on dark OS -> light (no glare mismatch).
+    throwingEls.delete(btn);
+    prefersDark = true;
+    bgMap.set(btn, 'transparent');
+    bgMap.set(wrapper, 'rgb(0 0 0 / 5%)');
+    bgMap.set(doc.body, 'rgb(255, 255, 255)');
+    expect(showAndReadTheme()).toBe('light');
+
+    // 4. CSS Color 4 space-separated rgb(r g b / a%) and rgb(r g b) parsing.
+    bgMap.set(btn, '');
+    bgMap.set(wrapper, 'rgb(13 17 23 / 80%)');
+    expect(showAndReadTheme()).toBe('dark');
+
+    bgMap.set(wrapper, 'rgba(240, 244, 248, 0.9)');
+    expect(showAndReadTheme()).toBe('light');
+
+    bgMap.set(wrapper, 'rgb(20 24 30)');
+    expect(showAndReadTheme()).toBe('dark');
+
+    // 5. All transparent up to documentElement -> falls back to data-color-mode="dark", then matchMedia.
+    bgMap.set(wrapper, 'rgba(0, 0, 0, 0)');
+    bgMap.set(doc.body, 'rgba(0, 0, 0, 0)');
+    bgMap.set(doc.documentElement, 'rgba(0, 0, 0, 0)');
+    prefersDark = false;
+    doc.documentElement.setAttribute('data-color-mode', 'Dark');
+    expect(showAndReadTheme()).toBe('dark');
+
+    doc.documentElement.removeAttribute('data-color-mode');
+    prefersDark = true;
+    expect(showAndReadTheme()).toBe('dark');
+
+    prefersDark = false;
+    expect(showAndReadTheme()).toBe('light');
+
+    // 6. Walking across a ShadowRoot skips non-element ShadowRoot node and reads host background.
+    const shadowHost = doc.createElement('div');
+    doc.body.appendChild(shadowHost);
+    bgMap.set(shadowHost, 'rgb(13, 17, 23)');
+    const openShadow = {
+      nodeType: 11,
+      host: shadowHost,
+      parentElement: null,
+      parentNode: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as ShadowRoot;
+    const shadowBtn = doc.createElement('button');
+    setRect(shadowBtn, {left: 80, top: 200, right: 160, bottom: 230, width: 80, height: 30});
+    Object.defineProperty(shadowBtn, 'isConnected', {configurable: true, value: true});
+    Object.defineProperty(shadowBtn, 'parentElement', {configurable: true, value: null});
+    Object.defineProperty(shadowBtn, 'parentNode', {configurable: true, value: openShadow});
+    Object.defineProperty(shadowBtn, 'getRootNode', {configurable: true, value: () => openShadow});
+    bgMap.set(shadowBtn, 'transparent');
+    registerCompactOriginalTooltip(shadowBtn, () => 'Shadow Dark');
+    hideCompactOriginalTooltip();
+    onPointerOver(dispatch(shadowBtn, 'pointerover', {composedPath: () => [shadowBtn, openShadow, shadowHost]}));
+    vi.advanceTimersByTime(260);
+    expect(capturedShadows.at(-1)?.querySelector('.fr-original-tooltip')?.getAttribute('data-fr-theme')).toBe('dark');
+  });
+
+  it('prunes disconnected owners on showTooltip, descendant lookup, visibilitychange, and pagehide without leaking listeners', () => {
+    const {doc, docAdd, docRemove, winAdd, winRemove, capturedShadows} = installDom();
+
+    // 1. showTooltip prunes disconnected owner (and detaches document/window/ShadowRoot listeners when last entry).
+    const shadowHost = doc.createElement('div');
+    doc.body.appendChild(shadowHost);
+    const shadowAdd = vi.fn();
+    const shadowRemove = vi.fn();
+    const openShadow = {
+      nodeType: 11,
+      host: shadowHost,
+      parentElement: null,
+      parentNode: null,
+      addEventListener: shadowAdd,
+      removeEventListener: shadowRemove,
+    } as unknown as ShadowRoot;
+    const detachedInShadow = doc.createElement('button');
+    let connected = true;
+    Object.defineProperty(detachedInShadow, 'isConnected', {configurable: true, get: () => connected});
+    Object.defineProperty(detachedInShadow, 'getRootNode', {configurable: true, value: () => openShadow});
+    setRect(detachedInShadow, {left: 80, top: 200, right: 160, bottom: 230, width: 80, height: 30});
+
+    registerCompactOriginalTooltip(detachedInShadow, () => 'Detached Shadow');
+    getListener(docAdd, 'pointerover')(dispatch(detachedInShadow, 'pointerover'));
+    connected = false;
+    vi.advanceTimersByTime(260);
+    expect(shadowRemove).toHaveBeenCalledTimes(4);
+    expect(docRemove).toHaveBeenCalledTimes(9);
+    expect(winRemove).toHaveBeenCalledTimes(2);
+
+    // 2. findUniqueRegisteredDescendant prunes stale active detached owner and resolves live unique sibling.
+    const containerBtn = doc.createElement('button');
+    const icon = doc.createElement('svg');
+    const staleSpan = doc.createElement('span');
+    const liveSpan = doc.createElement('span');
+    containerBtn.appendChild(icon);
+    containerBtn.appendChild(staleSpan);
+    containerBtn.appendChild(liveSpan);
+    doc.body.appendChild(containerBtn);
+    setRect(staleSpan, {left: 40, top: 200, right: 90, bottom: 224, width: 50, height: 24});
+    setRect(liveSpan, {left: 100, top: 200, right: 160, bottom: 224, width: 60, height: 24});
+
+    registerCompactOriginalTooltip(staleSpan, () => 'Stale');
+    registerCompactOriginalTooltip(liveSpan, () => 'Live');
+
+    const onPointerOver2 = getListener(docAdd, 'pointerover');
+    onPointerOver2(dispatch(staleSpan, 'pointerover'));
+    vi.advanceTimersByTime(260);
+    expect(doc.getElementById('fluent-read-original-tooltip-container')).not.toBeNull();
+
+    // Remove staleSpan from DOM without firing pointerout; hovering sibling icon prunes staleSpan (hiding its tooltip) and matches liveSpan.
+    staleSpan.remove();
+    onPointerOver2(dispatch(icon, 'pointerover', {composedPath: () => [icon, containerBtn, doc.body]}));
+    expect(doc.getElementById('fluent-read-original-tooltip-container')).toBeNull();
+    vi.advanceTimersByTime(260);
+    expect(capturedShadows.at(-1)?.querySelector('.fr-original-tooltip-text')?.textContent).toBe('Live');
+
+    // 3. visibilitychange (hidden) prunes remaining disconnected owner and detaches all listeners.
+    liveSpan.remove();
+    const removeBeforeVisibility = docRemove.mock.calls.length;
+    const winRemoveBeforeVisibility = winRemove.mock.calls.length;
+    Object.defineProperty(doc, 'hidden', {configurable: true, value: true});
+    getListener(docAdd, 'visibilitychange')(dispatch(doc, 'visibilitychange'));
+    expect(doc.getElementById('fluent-read-original-tooltip-container')).toBeNull();
+    expect(docRemove.mock.calls.length - removeBeforeVisibility).toBe(9);
+    expect(winRemove.mock.calls.length - winRemoveBeforeVisibility).toBe(2);
+
+    // 4. pagehide prunes disconnected owners and detaches all listeners.
+    const pageHideBtn = doc.createElement('button');
+    doc.body.appendChild(pageHideBtn);
+    setRect(pageHideBtn, {left: 80, top: 200, right: 160, bottom: 230, width: 80, height: 30});
+    registerCompactOriginalTooltip(pageHideBtn, () => 'PageHide');
+    pageHideBtn.remove();
+    const removeBeforePageHide = docRemove.mock.calls.length;
+    const winRemoveBeforePageHide = winRemove.mock.calls.length;
+    getListener(winAdd, 'pagehide')(dispatch(doc, 'pagehide'));
+    expect(docRemove.mock.calls.length - removeBeforePageHide).toBe(9);
+    expect(winRemove.mock.calls.length - winRemoveBeforePageHide).toBe(2);
   });
 });

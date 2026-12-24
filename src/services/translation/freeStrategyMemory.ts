@@ -7,22 +7,18 @@
 import {isFreeTranslationProviderId} from '@/src/core/config/freeTranslation';
 import {abortErrorFromSignal} from '@/src/platform/http/runtime';
 
-export type FreeBatchStrategyMode = 'normal' | 'reduced' | 'disabled';
-export type FreeStrategyFailureReason = 'alignment' | 'timeout' | 'protocol';
-
-export interface PersistedFreeStrategyEntry {
-    providerId: string;
-    mode: 'reduced' | 'disabled';
-    failures: number;
-    reason: FreeStrategyFailureReason;
-    updatedAt: number;
-    resetAt: number;
-}
-
-export interface FreeStrategyPersistence {
-    load(): Promise<unknown>;
-    save(entries: readonly PersistedFreeStrategyEntry[]): Promise<void>;
-}
+import type {
+    FreeBatchStrategyMode,
+    FreeStrategyFailureReason,
+    FreeStrategyPersistence,
+    PersistedFreeStrategyEntry,
+} from '@/src/core/translation/freePersistence';
+export type {
+    FreeBatchStrategyMode,
+    FreeStrategyFailureReason,
+    FreeStrategyPersistence,
+    PersistedFreeStrategyEntry,
+};
 
 export interface FreeStrategyMemoryDependencies {
     readonly persistence?: FreeStrategyPersistence;

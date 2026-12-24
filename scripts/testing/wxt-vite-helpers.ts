@@ -545,7 +545,7 @@ export function nonFirefoxThunderbirdStubBuildPlugin() {
 
 /**
  * 内容脚本（顶层网页与受限子 frame）只消费后台已规范化的域名名单，写入站点规则也会经由后台权威使用完整 tldts 归一化，
- * 不必在每张网页中加载 125 KB+ 的 tldts Public Suffix 数据表；后台与扩展 UI 页面继续保留完整 tldts 实现。
+ * 不必在每张网页中加载 125 KB+ 的 tldts Public Suffix 数据表；Popup（PopupApp.vue）与划词结果页（selection/page.ts）亦显式复用 subframeDomain 读取已归一化名单，后台与其余扩展 UI 页面继续保留完整 tldts 实现。
  */
 export function subframeSiteRulesBuildPlugin(projectRoot = PROJECT_ROOT) {
     const domainModule = /[\\/]src[\\/]core[\\/]site-rules[\\/]domain(?:\.ts)?$/u;

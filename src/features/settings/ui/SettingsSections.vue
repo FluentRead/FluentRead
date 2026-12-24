@@ -720,9 +720,7 @@ async function inspectSiteRule(id: string) {
 }
 import type {SiteAdaptationSettings as SiteAdaptationConfig} from '@/src/core/site-adaptation/types';
 import type {OfficialSiteRuleRelease} from '@/src/core/site-adaptation/officialRelease';
-import {
-  officialSiteRuleUpdatesEnabled, readOfficialSiteRuleRelease, refreshOfficialSiteRuleRelease,
-} from '@/src/services/site-adaptation/officialClient';
+import {officialSiteRuleUpdatesEnabled, readOfficialSiteRuleRelease, refreshOfficialSiteRuleRelease} from '@/src/services/site-adaptation/officialClient';
 const MangaSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('@/src/features/image-translation/ui/public').then(module => module.MangaSettings));
 const VideoSemanticSegmentationSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoSemanticSegmentationSettings.vue'));
 const VideoLocalModelSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoLocalModelSettings.vue'));
@@ -893,8 +891,7 @@ const siteRepairContext = computed(() => [config.value, config.value.siteAdaptat
 const sendConfigMessage = browser.runtime.sendMessage.bind(browser.runtime);
 const persistConfigPatch = (value: unknown) => requestConfigPatch(value, sendConfigMessage);
 // 适配器有显式 JSON 保存动作，等待后台提交后才确认；订阅会同步权威状态，避免触发另一份全量快照保存。
-const saveSiteAdaptationSettings = (value: SiteAdaptationConfig): Promise<void> =>
-  persistConfigPatch({siteAdaptation: value});
+const saveSiteAdaptationSettings = (value: SiteAdaptationConfig): Promise<void> => persistConfigPatch({siteAdaptation: value});
 let hydrated = false;
 let pageExitSaveStarted = false;
 const configEditor = useConfigEditor({

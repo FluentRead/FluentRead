@@ -5,6 +5,12 @@
  * 模块边界：该模块不注册事件、不发送翻译请求也不改变控件值；编辑宿主的光标度量与原生编辑写回位于 editableHost.ts，content/index.ts 负责生命周期与写回编排，后台 handler 负责翻译，函数保持可单测且不持有全局状态。
  */
 import {deepActiveElement} from '@/src/shared/dom/editingTarget';
+import {
+    EMAIL_COMPOSE_BOUNDARY_SELECTOR,
+    findEmailComposeBoundary,
+} from '@/src/shared/dom/emailComposeBoundary';
+
+export {EMAIL_COMPOSE_BOUNDARY_SELECTOR, findEmailComposeBoundary};
 
 const TEXT_INPUT_TYPES = new Set(['text', 'search']);
 const EDITABLE_HOST_VALUES = new Set(['', 'true', 'plaintext-only']);
@@ -13,8 +19,6 @@ const SENSITIVE_INPUT_MODES = new Set(['numeric', 'decimal', 'tel']);
 const CODE_EDITOR_SELECTOR = '.cm-content, .cm-editor, .monaco-editor, .ace_editor, .CodeMirror';
 // 扩展自身浮层 UI（如写作助手面板与语言选择器）内的输入控件不能被输入框翻译劫持。
 const FLUENT_READ_UI_SELECTOR = '[data-fluent-read-ui]';
-// Gmail 与 Outlook 网页邮件编写框中的签名与引用回复链，翻译正文时应在其之前截断以完整保留。
-export const EMAIL_COMPOSE_BOUNDARY_SELECTOR = '.gmail_signature, [data-smartmail="gmail_signature"], .gmail_signature_prefix, .gmail_quote, .gmail_extra, #Signature, [data-testid="Signature"], #appendonsend, #divRplyFwdMsg';
 // Slate 在空块内渲染可见占位文本；仅剥离占位节点后再判断是否为空，避免误判已有正文的多块编辑器。
 const SLATE_PLACEHOLDER_SELECTOR = '[data-slate-placeholder]';
 const EMPTY_PLACEHOLDER_SELECTOR = '.ck-placeholder, [data-placeholder]';
@@ -235,11 +239,6 @@ const SERIALIZE_SKIP_TAGS = new Set(['style', 'script', 'noscript', 'template'])
 const SERIALIZE_BLOCK_TAGS = new Set([
     'div', 'p', 'li', 'blockquote', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'section', 'article', 'tr',
 ]);
-
-/** 查找邮件编写框内首个签名或引用回复边界节点，便于正文读写止步于签名之前。 */
-export function findEmailComposeBoundary(element: HTMLElement): Element | null {
-    return element.querySelector?.(EMAIL_COMPOSE_BOUNDARY_SELECTOR) ?? null;
-}
 
 function indexOfChildNode(parent: Node, target: Node): number {
     let index = 0;

@@ -5,7 +5,7 @@
  * 模块边界：仅持久化能力、配置身份摘要与时间，不存图片、答案、错误、原始凭据，不进入配置历史、导出或云同步。
  */
 import {storage} from '@wxt-dev/storage';
-import type {VisionProbePersistence} from '@/src/services/translation/visionProbe';
+import type {VisionProbePersistence} from '@/src/core/config/visionProbe';
 export const VISION_PROBE_STORAGE_KEY = 'local:modelVisionProbe:v1';
 export const visionProbeStorage: VisionProbePersistence = {
     load: () => storage.getItem(VISION_PROBE_STORAGE_KEY),

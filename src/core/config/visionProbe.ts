@@ -11,6 +11,7 @@ import {resolveModelVisionCapability, supportsVisionTransport, type ModelVisionC
 export const VISION_PROBE_TTL_MS = 7 * 86_400_000;
 export const VISION_PROBE_TIMEOUT_MS = 30_000;
 export interface VisionProbeRecord {identity: string; capability: 'supported' | 'unsupported'; checkedAt: number;}
+export interface VisionProbePersistence {load(): Promise<unknown>; save(records: VisionProbeRecord[]): Promise<void>;}
 export interface VisionProbeResult {capability: ModelVisionCapability; source: 'override' | 'rule' | 'probe' | 'unknown'; checkedAt?: number;}
 export function createVisionProbeIdentity(source: ApiKeyCheckIdentitySource, service: string, model: string): string {
     return sha256Hex(JSON.stringify(['vision-probe-v1', service, model, createApiKeyCheckRevision(source, service)]));

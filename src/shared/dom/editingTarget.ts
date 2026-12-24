@@ -48,11 +48,27 @@ function isTypingTarget(target: EventTarget | null): boolean {
     return typeof role === 'string' && TYPING_ROLES.includes(role.toLowerCase());
 }
 
-/** 逐层穿过可读取的 ShadowRoot，找到真正持有焦点的元素。 */
-export function deepActiveElement(pageDocument: Document): Element | null {
-    let focused = pageDocument.activeElement;
-    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
-    return focused;
+export interface DeepActiveElementOptions {
+    /** 最大 ShadowRoot 穿透深度；超出时返回 null。省略时仅受环路保护。 */
+    readonly maxDepth?: number;
+    /** 命中时立即终止并返回 null（例如排除扩展自身 UI）。 */
+    readonly stopWhen?: (element: Element) => boolean;
+}
+
+/** 逐层穿过可读取的 ShadowRoot，找到真正持有焦点的元素，支持环路保护、深度限制与早停过滤。 */
+export function deepActiveElement(pageDocument: Document, options?: DeepActiveElementOptions): Element | null {
+    let active: Element | null = pageDocument.activeElement;
+    const visited = new Set<Element>();
+    const maxDepth = options?.maxDepth ?? Infinity;
+    const stopWhen = options?.stopWhen;
+    for (let depth = 0; active && depth < maxDepth; depth++) {
+        if (stopWhen?.(active)) return null;
+        visited.add(active);
+        const next = active.shadowRoot?.activeElement;
+        if (!next || visited.has(next)) return active;
+        active = next;
+    }
+    return null;
 }
 
 /** 焦点停在无法读取的封闭 ShadowRoot 宿主或无明确非输入角色的自定义元素上时，保守当作输入场景放行按键。 */

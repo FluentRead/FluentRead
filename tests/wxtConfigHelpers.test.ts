@@ -729,7 +729,8 @@ describe('wxt.config extracted helpers', () => {
         );
         expect(transformedCustomEvents?.code).not.toContain('import.meta.env.ENTRYPOINT');
         expect(transformedCustomEvents?.code).not.toContain('wxt/browser');
-        expect(transformedCustomEvents?.code).toContain('globalThis.browser ?? globalThis.chrome');
+        expect(transformedCustomEvents?.code).not.toContain('const browser =');
+        expect(transformedCustomEvents?.code).toContain('(typeof browser !== "undefined" ? browser : globalThis.chrome)?.runtime?.id');
         expect(transformedCustomEvents?.code).toContain('function getUniqueEventName(eventName, contentScriptName = "content")');
         expect(transformedCustomEvents?.code).toContain('constructor(newUrl, oldUrl, contentScriptName)');
         expect(() => plugin.transform.handler(
@@ -746,8 +747,8 @@ describe('wxt.config extracted helpers', () => {
             '/repo/node_modules/wxt/dist/utils/content-script-context.mjs',
         );
         expect(transformedContext?.code).not.toContain('wxt/browser');
-        expect(transformedContext?.code).toContain('globalThis.browser ?? globalThis.chrome');
-        expect(transformedContext?.code).toContain('browser?.runtime?.id');
+        expect(transformedContext?.code).not.toContain('const browser =');
+        expect(transformedContext?.code).toContain('(typeof browser !== "undefined" ? browser : globalThis.chrome)?.runtime?.id');
         expect(transformedContext?.code).toContain('getUniqueEventName(type, this.contentScriptName)');
         expect(transformedContext?.code).toContain('getUniqueEventName("wxt:content-script-started", this.contentScriptName)');
         expect(() => plugin.transform.handler(

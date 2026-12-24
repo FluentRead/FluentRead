@@ -43,6 +43,7 @@ const nativeGroups = [
     'tests/communityStoreReviews.test.mjs',
   ], arguments: ['--test-concurrency=1']},
   {name: 'automation ops (assets, i18n, announcements, workflows)', files: ['tests/automationOps.test.mjs'], arguments: ['--test-concurrency=1']},
+  {name: 'perf system ratchet', files: ['tests/perfSystemRatchet.test.mjs'], arguments: []},
 ];
 const childTimeoutMs = 60_000, cleanupTimeoutMs = 5_000;
 type Exit = {code: number | null; signal: NodeJS.Signals | null};

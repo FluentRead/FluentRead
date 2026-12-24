@@ -5,11 +5,12 @@
  * 模块边界：仅操作所属 Shadow DOM，不发送识别或翻译请求、不访问配置；宿主定位与生命周期由图片 runtime 管理，调用者提供本次结果和本地化函数。
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
-export interface ImageReaderLine {text: string; sourceText?: string; renderSkipped?: true; numericUncertain?: true}
+export interface ImageReaderLine {text: string; sourceText?: string; renderSkipped?: true; numericUncertain?: true; translationFailed?: true}
 export interface ImageReaderLanguages {source: string; target: string}
 export {default as IMAGE_READER_CSS} from '../ui/image-text-reader.css?inline';
 
 const PAINT_SKIPPED_MESSAGE = '为保留原文，此译文未绘制到图片';
+const TRANSLATION_FAILED_MESSAGE = '此段翻译失败，已保留原文';
 const READER_HINT_MESSAGE = '识别内容仅供参考，请核对数字与专名';
 
 function appendReaderNote(parent: HTMLElement, message: string): void {
@@ -101,6 +102,7 @@ export function createImageTextReader(localize: (source: string) => string, onCl
             const changed = line.sourceText !== undefined && hasDistinctTranslation(line.sourceText, line.text);
             if (!changed && line.sourceText !== undefined) article.classList.add('is-original');
             if (line.renderSkipped) article.classList.add('is-skipped');
+            if (line.translationFailed) article.classList.add('is-failed');
             const itemCopy = document.createElement('button');
             itemCopy.type = 'button';
             itemCopy.className = 'fr-image-reader-item-copy';
@@ -121,6 +123,7 @@ export function createImageTextReader(localize: (source: string) => string, onCl
             translated.textContent = unchangedSource ?? line.text;
             article.append(translated);
             if (line.numericUncertain) appendReaderNote(article, '数字识别可能有误，请对照原图');
+            if (line.translationFailed) appendReaderNote(article, TRANSLATION_FAILED_MESSAGE);
             if (line.renderSkipped && !sharedPaintNotice) appendReaderNote(article, PAINT_SKIPPED_MESSAGE);
             body.append(article);
         }

@@ -65,10 +65,41 @@ export function createTranslationRequestSnapshot<T extends object>(message: T): 
 
 const TRANSLATION_ACCEPT_UNCHANGED_RESULT = Symbol('fluentread.translation-accept-unchanged-result');
 const TRANSLATION_IMAGE_TEXT_BATCH = Symbol('fluentread.image-text-batch');
+const TRANSLATION_BATCH_FAILED_SLOT_OBSERVER = Symbol('fluentread.translation-batch-failed-slot-observer');
 const TRANSLATION_FROZEN_SNAPSHOT = Symbol();
 const TRANSLATION_SNAPSHOT_BASE = Symbol();
 const EMPTY_FROZEN_RECORD: Readonly<Record<string, never>> = Object.freeze({});
 type ImageTextBatchMark = {[TRANSLATION_IMAGE_TEXT_BATCH]?: true | {readonly originCount: number; readonly labelSlots: readonly number[]}};
+
+export interface TranslationBatchFailedSlot {
+    readonly index: number;
+    readonly error: string;
+}
+
+export type TranslationBatchFailedSlotObserver = (slot: TranslationBatchFailedSlot) => void;
+
+/** 绑定批量翻译失败槽位回传观察器；symbol 仅在后台流转，不进入 runtime 或网络 JSON。 */
+export function attachTranslationBatchFailedSlotObserver<T extends object>(
+    message: T,
+    observer: TranslationBatchFailedSlotObserver,
+): T {
+    return Object.assign(message, {[TRANSLATION_BATCH_FAILED_SLOT_OBSERVER]: observer});
+}
+
+export function getTranslationBatchFailedSlotObserver(
+    message: object,
+): TranslationBatchFailedSlotObserver | undefined {
+    return import.meta.env.BROWSER !== 'userscript'
+        ? (message as {[TRANSLATION_BATCH_FAILED_SLOT_OBSERVER]?: TranslationBatchFailedSlotObserver})[TRANSLATION_BATCH_FAILED_SLOT_OBSERVER]
+        : undefined;
+}
+
+export function reportTranslationBatchFailedSlot(
+    message: object,
+    slot: TranslationBatchFailedSlot,
+): void {
+    getTranslationBatchFailedSlotObserver(message)?.(slot);
+}
 
 export function isTranslationProviderConfigSnapshot(value: unknown): value is TranslationProviderConfigSnapshot {
     return Boolean(value && typeof value === 'object'

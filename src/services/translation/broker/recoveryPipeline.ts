@@ -11,7 +11,11 @@ import type {
     TranslationRequestMessage,
     TranslationSingleRequestMessage,
 } from '../types';
-import {getTranslationImageInput} from '../requestSnapshot';
+import {
+    attachTranslationBatchFailedSlotObserver,
+    getTranslationBatchFailedSlotObserver,
+    getTranslationImageInput,
+} from '../requestSnapshot';
 import {COMPACT_BATCH_RESPONSE_INVALID} from '../compactBatch';
 import {supportsNativeTranslationBatch, supportsTranslationBatch} from '../capabilities';
 import {isGlossaryOnlyResult, shouldKeepCommonWebTermLabel} from '../glossaryProtection';
@@ -416,14 +420,20 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
         startWithoutPageContext = false,
     ): Promise<string[]> {
         // 空白没有上游翻译语义；保留原始位置与空白，不能让空响应伪装成完成的正文。
+        const failedSlotObserver = getTranslationBatchFailedSlotObserver(message);
         const nonEmptyIndexes = message.origin.map((origin, index) => origin && hasTranslationContent(origin) ? index : -1)
             .filter(index => index >= 0);
         if (nonEmptyIndexes.length !== message.origin.length) {
             const origins = [...message.origin];
             if (nonEmptyIndexes.length === 0) return origins.map(origin => origin ?? '');
+            const filteredMessage = {...message, origin: nonEmptyIndexes.map(index => origins[index]!)};
             const translated = await callBatchProviderWithContextRecovery(
                 execution,
-                {...message, origin: nonEmptyIndexes.map(index => origins[index]!)},
+                failedSlotObserver
+                    ? attachTranslationBatchFailedSlotObserver(filteredMessage, slot => {
+                        failedSlotObserver({index: nonEmptyIndexes[slot.index]!, error: slot.error});
+                    })
+                    : filteredMessage,
                 context, pageContext, requestDeadline, startWithoutPageContext,
             );
             let ordinal = 0;
@@ -443,9 +453,18 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
                 if (!uniqueIndexes.has(origin)) uniqueIndexes.set(origin, uniqueIndexes.size);
             }
             if (uniqueIndexes.size !== message.origin.length) {
+                const uniqueMessage = {...message, origin: [...uniqueIndexes.keys()]};
                 const translated = await callBatchProviderWithContextRecovery(
                     execution,
-                    {...message, origin: [...uniqueIndexes.keys()]},
+                    failedSlotObserver
+                        ? attachTranslationBatchFailedSlotObserver(uniqueMessage, slot => {
+                            message.origin.forEach((origin, originIndex) => {
+                                if (uniqueIndexes.get(origin) === slot.index) {
+                                    failedSlotObserver({index: originIndex, error: slot.error});
+                                }
+                            });
+                        })
+                        : uniqueMessage,
                     context, pageContext, requestDeadline, startWithoutPageContext,
                 );
                 return message.origin.map(origin => translated[uniqueIndexes.get(origin)!]!);
@@ -492,17 +511,24 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
             return requireBatchResult(translated, message.origin.length);
         }
         const nativeOrigins = nativeBatch ? [...message.origin] : message.origin;
+        const providerFailedSlots = failedSlotObserver ? new Set<number>() : undefined;
         let results: string[];
         try {
+            const providerMessage = applyRemainingDeadline({
+                ...message,
+                origin: nativeBatch ? [...nativeOrigins] : message.origin,
+                context: startWithoutPageContext ? '' : context,
+                pageContext: startWithoutPageContext ? '' : pageContext,
+                ...(startWithoutPageContext ? {subtitleContext: undefined} : {}),
+            }, requestDeadline, now);
             const result = await callProviderWithinDeadline(
                 execution,
-                applyRemainingDeadline({
-                    ...message,
-                    origin: nativeBatch ? [...nativeOrigins] : message.origin,
-                    context: startWithoutPageContext ? '' : context,
-                    pageContext: startWithoutPageContext ? '' : pageContext,
-                    ...(startWithoutPageContext ? {subtitleContext: undefined} : {}),
-                }, requestDeadline, now),
+                providerFailedSlots
+                    ? attachTranslationBatchFailedSlotObserver(providerMessage, slot => {
+                        providerFailedSlots.add(slot.index);
+                        failedSlotObserver!(slot);
+                    })
+                    : providerMessage,
             );
             results = nativeBatch ? validateNativeBatchResults(nativeOrigins, result)
                 : requireBatchResult(result, message.origin.length);
@@ -554,11 +580,15 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
                 }));
             }
         }
-        // 机器与 AI 数组共用逐项质量恢复；仅 AI 的无上下文重试清空提示上下文，多槽修复并发完成。
+        // 机器与 AI 数组共用逐项质量恢复；已上报失败的回退槽保留原文，不重复触发单槽重译。
         const finalized = Array.from(results, value => value ?? '');
-        return Promise.all(finalized.map((value, index) => recoverInvalidResult(
-            execution, {...message, origin: message.origin[index] ?? ''}, value ?? '',
-            requestDeadline, promptBasedAI && startWithoutPageContext ? '' : context, pageContext,
+        return Promise.all(finalized.map((value, index) => (
+            providerFailedSlots?.has(index)
+                ? value
+                : recoverInvalidResult(
+                    execution, {...message, origin: message.origin[index] ?? ''}, value ?? '',
+                    requestDeadline, promptBasedAI && startWithoutPageContext ? '' : context, pageContext,
+                )
         )));
     }
 

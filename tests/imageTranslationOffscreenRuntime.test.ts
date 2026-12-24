@@ -2682,4 +2682,58 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
             nullContext = false;
         }
     });
+
+    it('部分段翻译失败时仅渲染成功段、保护失败段原图像素并在 readingLines 上保留 translationFailed（普通图与漫画）', async () => {
+        imageOptions.push({width: 240, height: 160});
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: '100%', bbox: {x0: 10, y0: 10, x1: 60, y1: 30}},
+            {text: 'First translated heading', bbox: {x0: 10, y0: 40, x1: 200, y1: 66}},
+            {text: 'Second failed caption', bbox: {x0: 10, y0: 100, x1: 200, y1: 126}},
+        ]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {
+                success: true,
+                translations: ['第一条成功译文', '意外被改写的失败段'],
+                failedRegions: [{index: 1, error: 'rate limit'}],
+            }
+            : undefined));
+        const normalRes = await translateImageInOffscreen('partial-normal', 'en', 'Page', undefined, 'partial-normal', false, 'paddle');
+        expect(normalRes.image).toBeTruthy();
+        expect(normalRes.imageUnchanged).toBeUndefined();
+        expect(mocks.draw).toHaveBeenCalledTimes(1);
+        expect(mocks.draw.mock.calls[0]?.[1]).toBe('第一条成功译文');
+        expect(normalRes.lines).toHaveLength(3);
+        expect(normalRes.lines[0]).toMatchObject({text: '100%', sourceText: '100%'});
+        expect(normalRes.lines[0]?.translationFailed).toBeUndefined();
+        expect(normalRes.lines[1]).toMatchObject({text: '第一条成功译文', sourceText: 'First translated heading'});
+        expect(normalRes.lines[1]?.translationFailed).toBeUndefined();
+        expect(normalRes.lines[2]).toMatchObject({
+            text: 'Second failed caption',
+            sourceText: 'Second failed caption',
+            translationFailed: true,
+        });
+
+        mocks.draw.mockClear();
+        mocks.repair.mockImplementationOnce(async (pixels: Uint8ClampedArray) => pixels);
+        imageOptions.push({width: 240, height: 160});
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Bubble one text', bbox: {x0: 10, y0: 10, x1: 100, y1: 40}, fontSize: 16},
+            {text: 'Bubble two failed', bbox: {x0: 10, y0: 90, x1: 100, y1: 120}, fontSize: 16},
+        ]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {
+                success: true,
+                translations: ['气泡一译文', 'Bubble two failed'],
+                failedRegions: [{index: 1, error: 'upstream 503'}],
+            }
+            : undefined));
+        const mangaRes = await translateImageInOffscreen('partial-manga', 'ja', 'Page', undefined, 'partial-manga', true, 'paddle');
+        expect(mangaRes.mangaPatches?.patches.length).toBeGreaterThan(0);
+        expect(mangaRes.lines[0]?.translationFailed).toBeUndefined();
+        expect(mangaRes.lines[1]).toMatchObject({
+            text: 'Bubble two failed',
+            sourceText: 'Bubble two failed',
+            translationFailed: true,
+        });
+    });
 });

@@ -14,6 +14,7 @@ import {segmentScriptWords, type ScriptWord} from '@/src/core/language/scripts';
 import {hasTranslatableText} from '@/src/core/translation/resultValidation';
 import {buildGlossaryRevision, resolveGlossaryEntries, type GlossaryLibrary} from '@/src/core/glossary';
 import {
+    attachTranslationBatchFailedSlotObserver,
     attachTranslationRequestControl,
     attachTranslationGlossaryContext,
     getTranslationGlossaryContext,
@@ -144,6 +145,8 @@ const NATIVE_BATCH_RECOVERY_CHUNK_SIZE = 8;
 const GOOGLE_COMPACT_PRE_THRESHOLD = 32;
 const AI_UI_DIALOG_MIN_REGIONS = 3;
 const AI_UI_DIALOG_MAX_MEDIAN_LENGTH = 32;
+const REGION_RETRY_DELAY_MS = 350;
+const REGION_RETRY_MIN_REMAINING_MS = 500;
 const FATAL_IMAGE_BATCH_STATUS_CODES = new Set([401, 402, 403, 404]);
 const AI_MULTI_SEGMENT_FALLBACK_CODES = new Set([
     'AI_MULTI_SEGMENT_RESPONSE_INVALID',
@@ -261,6 +264,24 @@ function isFatalImageBatchError(error: unknown): boolean {
     const record = error as {statusCode?: unknown; status?: unknown} | null;
     const status = typeof record?.statusCode === 'number' ? record.statusCode : record?.status;
     return typeof status === 'number' && FATAL_IMAGE_BATCH_STATUS_CODES.has(status);
+}
+
+function isNonRetryableRegionError(error: unknown): boolean {
+    return isFatalImageBatchError(error) || (error as {retryable?: unknown} | null)?.retryable === false;
+}
+
+function waitForRegionRetry(delayMs: number, signal: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(imageAbortError(false));
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+        }, delayMs);
+        signal.addEventListener('abort', onAbort, {once: true});
+    });
 }
 
 const NON_ENGLISH_LATIN_LEXICONS = Object.entries(FUNCTION_WORDS.Latin)
@@ -478,12 +499,13 @@ export async function translateImageTexts(
     });
     const sourceIndexes = orderedRegions ? allSourceIndexes : [];
     let sourceToRequestPos: number[] | undefined;
+    let compactSourceIndexes: number[] | undefined;
     let requestTexts: string[];
     let imageLabelSlots: number[] | undefined;
     if (service === 'google' && batchTranslation && sourceIndexes.length > GOOGLE_COMPACT_PRE_THRESHOLD) {
         const rawLabelSet = new Set(rawLabelSlotPositions);
         const standaloneFirstPos = new Map<string, number>();
-        const compactSourceIndexes: number[] = [];
+        const compactedIndexes: number[] = [];
         const compactLabelSlots: number[] = [];
         sourceToRequestPos = new Array<number>(sourceIndexes.length);
         // 密集截图（>32 段，会拆出多次 Google 批译请求）仅折叠无邻文语境的重复独立 <pre> 槽位，保留标签组与句间顺序并减少批次数。
@@ -496,13 +518,14 @@ export async function translateImageTexts(
                 sourceToRequestPos![pos] = existingPos;
                 return;
             }
-            const compactPos = compactSourceIndexes.length;
-            compactSourceIndexes.push(sourceIndex);
+            const compactPos = compactedIndexes.length;
+            compactedIndexes.push(sourceIndex);
             sourceToRequestPos![pos] = compactPos;
             if (isLabelSlot) compactLabelSlots.push(compactPos);
             else if (isStandalonePre) standaloneFirstPos.set(text, compactPos);
         });
-        requestTexts = compactSourceIndexes.map(index => texts[index]!);
+        compactSourceIndexes = compactedIndexes;
+        requestTexts = compactedIndexes.map(index => texts[index]!);
         imageLabelSlots = candidates ? compactLabelSlots : undefined;
     } else if (orderedRegions) {
         requestTexts = sourceIndexes.map(index => texts[index]!);
@@ -557,12 +580,30 @@ export async function translateImageTexts(
     const allowPartialFailure = message.allowPartialFailure === true;
     const partialFailures: ImageTextTranslationRegionFailure[] = [];
     const sourceIndexOf = (requestIndex: number) => (
-        orderedRegions ? sourceIndexes[requestIndex]! : texts.indexOf(requestTexts[requestIndex]!)
+        compactSourceIndexes ? compactSourceIndexes[requestIndex]!
+            : orderedRegions ? sourceIndexes[requestIndex]!
+            : texts.indexOf(requestTexts[requestIndex]!)
     );
+    const recordFailureAtRequestIndex = (requestIndex: number, errorText: string) => {
+        if (sourceToRequestPos) {
+            sourceIndexes.forEach((sourceIndex, pos) => {
+                if (sourceToRequestPos[pos] === requestIndex) partialFailures.push({index: sourceIndex, error: errorText});
+            });
+            return;
+        }
+        if (orderedRegions) {
+            partialFailures.push({index: sourceIndexes[requestIndex]!, error: errorText});
+            return;
+        }
+        const failedText = requestTexts[requestIndex]!;
+        texts.forEach((text, sourceIndex) => {
+            if (text === failedText) partialFailures.push({index: sourceIndex, error: errorText});
+        });
+    };
     const recordOriginalFallback = (indexes: readonly number[], target: string[], errorText: string) => {
         for (const index of indexes) {
             target[index] = requestTexts[index]!;
-            partialFailures.push({index: sourceIndexOf(index), error: errorText});
+            recordFailureAtRequestIndex(index, errorText);
         }
     };
     const translateRegionsWithWorkers = async (
@@ -575,40 +616,60 @@ export async function translateImageTexts(
         let failed = false;
         let succeededCount = 0;
         let firstIsolatedError: {sourceIndex: number; error: unknown} | undefined;
+        const translateSingleRegion = async (index: number, sourceIndex: number): Promise<string> => {
+            const translation = await dependencies.translateTexts(controlledRequest({
+                ...baseRequest, origin: requestTexts[index], requestTimeoutMs: remainingBudget(),
+                context: imageTextContext(texts, sourceIndex, title),
+                ...(withDiscourseContext ? {
+                    pageContext: imagePageContext,
+                    enableAIContext: true as const,
+                    discourseContext: imageTextDiscourse(texts, sourceIndex, isManga),
+                    ...(isManga ? {mangaContext: true as const} : {}),
+                } : {}),
+                ...(useImageDetectionText && identifyTextLanguage(requestTexts[index]).status === 'unknown'
+                    ? {sourceLanguageDetectionText: imageDetectionText} : {}),
+            }));
+            if (typeof translation !== 'string') throw new Error('provider 未返回字符串译文');
+            if (!translation.trim()) throw new Error('provider 返回空白译文');
+            return translation;
+        };
         // 并发窗口受限于 workerConcurrency，实际供应商并发仍由共享 broker 限流；有语境的重复文本按位置处理。
         const worker = async () => {
             while (cursor < regionIndexes.length && !failed) {
                 const index = regionIndexes[cursor++]!;
                 const sourceIndex = sourceIndexOf(index);
+                let attemptError: unknown;
                 try {
-                    const translation = await dependencies.translateTexts(controlledRequest({
-                        ...baseRequest, origin: requestTexts[index], requestTimeoutMs: remainingBudget(),
-                        context: imageTextContext(texts, sourceIndex, title),
-                        ...(withDiscourseContext ? {
-                            pageContext: imagePageContext,
-                            enableAIContext: true as const,
-                            discourseContext: imageTextDiscourse(texts, sourceIndex, isManga),
-                            ...(isManga ? {mangaContext: true as const} : {}),
-                        } : {}),
-                        ...(useImageDetectionText && identifyTextLanguage(requestTexts[index]).status === 'unknown'
-                            ? {sourceLanguageDetectionText: imageDetectionText} : {}),
-                    }));
-                    if (typeof translation !== 'string') throw new Error('provider 未返回字符串译文');
-                    if (!translation.trim()) throw new Error('provider 返回空白译文');
-                    target[index] = translation;
+                    target[index] = await translateSingleRegion(index, sourceIndex);
                     succeededCount++;
+                    continue;
                 } catch (error) {
-                    const messageText = getErrorMessage(error);
-                    if (allowPartialFailure && requestTexts.length > 1 && !isAbortOrBudgetError(error, controller.signal)) {
-                        target[index] = requestTexts[index]!;
-                        partialFailures.push({index: sourceIndex, error: messageText});
-                        firstIsolatedError ??= {sourceIndex, error};
-                        continue;
+                    attemptError = error;
+                    const remaining = Math.floor(deadline - now());
+                    if (!failed
+                        && !isAbortOrBudgetError(error, controller.signal)
+                        && !isNonRetryableRegionError(error)
+                        && remaining > REGION_RETRY_DELAY_MS + REGION_RETRY_MIN_REMAINING_MS) {
+                        try {
+                            await waitForRegionRetry(REGION_RETRY_DELAY_MS, controller.signal);
+                            target[index] = await translateSingleRegion(index, sourceIndex);
+                            succeededCount++;
+                            continue;
+                        } catch (retryError) {
+                            attemptError = retryError;
+                        }
                     }
-                    failed = true;
-                    controller.abort();
-                    throw createImageTranslationFailure(`图片第 ${sourceIndex + 1} 段文字翻译失败：${messageText}`, error);
                 }
+                const messageText = getErrorMessage(attemptError);
+                if (allowPartialFailure && requestTexts.length > 1 && !isAbortOrBudgetError(attemptError, controller.signal)) {
+                    recordOriginalFallback([index], target, messageText);
+                    firstIsolatedError ??= {sourceIndex, error: attemptError};
+                    continue;
+                }
+                if (controller.signal.aborted) throw imageAbortError(false);
+                failed = true;
+                controller.abort();
+                throw createImageTranslationFailure(`图片第 ${sourceIndex + 1} 段文字翻译失败：${messageText}`, attemptError);
             }
         };
         await Promise.all(Array.from({length: Math.min(workerConcurrency, regionIndexes.length)}, worker));
@@ -730,9 +791,16 @@ export async function translateImageTexts(
             }
         } else if (batchTranslation) {
             try {
-                const result = await dependencies.translateTexts(controlledRequest({
+                const batchRequest = controlledRequest({
                     ...baseRequest, origin: requestTexts, requestTimeoutMs: remainingBudget(),
-                }));
+                });
+                const result = await dependencies.translateTexts(
+                    service === 'freeTranslation'
+                        ? attachTranslationBatchFailedSlotObserver(batchRequest, ({index, error}) => {
+                            recordFailureAtRequestIndex(index, error);
+                        })
+                        : batchRequest,
+                );
                 if (!Array.isArray(result) || result.length !== requestTexts.length
                     || !result.every(value => typeof value === 'string' && value.trim())) {
                     throw new Error('provider 未返回等长非空字符串数组');

@@ -18,7 +18,7 @@ export interface ImageControlsActions {
     onInspect?(): void;
     onSettings?(section: ImageSettingsSection): void;
     translate?(source: string): string;
-    onWarning?(event: MouseEvent): void;
+    onWarning?(event: MouseEvent): boolean | void;
 }
 
 export interface ImageControlsUpdateOptions {
@@ -29,6 +29,7 @@ export interface ImageControlsUpdateOptions {
     quiet?: boolean;
     warning?: boolean;
     warningAction?: boolean;
+    partialFailure?: boolean;
     queued?: boolean;
     modelSettings?: boolean;
     serviceSettings?: boolean;
@@ -64,6 +65,7 @@ export interface ControlsDomRefs {
     inspect: HTMLButtonElement;
     dismiss: HTMLButtonElement;
     retranslate: HTMLButtonElement;
+    partialFailure: HTMLButtonElement;
     actionButtons: HTMLButtonElement[];
 }
 
@@ -165,12 +167,14 @@ export function createControlsDom(): ControlsDomRefs {
     const dismiss = createControlButton('fr-image-dismiss', '关闭');
     const retranslate = createControlButton('fr-image-retranslate');
     retranslate.hidden = true;
+    const partialFailure = createControlButton('fr-image-partial-failure');
+    partialFailure.hidden = true;
     const actionButtons = [button, prepare, inspect, dismiss, modelSettings, serviceSettings];
     return {
         element, feedback, heading, status, spinner, statusText, warningButton,
         progressBar, progressFill, row, more, moreSummary, moreActions, button,
         prepare, modelSettings, serviceSettings, errorDetails, errorSummary,
-        errorText, inspect, dismiss, retranslate, actionButtons,
+        errorText, inspect, dismiss, retranslate, partialFailure, actionButtons,
     };
 }
 
@@ -210,6 +214,9 @@ export function refreshControlsLanguage(
     dom.retranslate.textContent = localize('重新翻译');
     dom.retranslate.title = `${brand} · ${localize('重新翻译')}`;
     dom.retranslate.setAttribute('aria-label', dom.retranslate.title);
+    dom.partialFailure.textContent = localize('部分未译');
+    dom.partialFailure.title = localize('部分文字翻译失败，已保留原文，可查看文字或重新翻译');
+    dom.partialFailure.setAttribute('aria-label', dom.partialFailure.title);
     const localizedMessage = localize(state.sourceMessage);
     dom.warningButton.textContent = manga ? localize('未绘制') : originalRetained ? dom.inspect.textContent : '!';
     dom.warningButton.title = manga || state.sourceMessage === '部分译文未绘制，请查看图片文字'
@@ -277,11 +284,14 @@ export function applyControlsUpdate(
     state.retainedReading = options.retainedReading === true && (next === 'loading' || next === 'error');
     const mangaActions = options.quiet === true && next === 'translated' && options.mangaActions === true;
     const mangaOriginalShown = mangaActions && options.mangaOriginalShown === true;
+    const partialFailure = next === 'translated' && options.partialFailure === true;
     state.peekable = next === 'translated' && options.quiet !== true && options.peekable === true;
     if (!state.peekable) cancelPeek(false);
     dom.element.dataset.phase = next;
+    dom.element.dataset.manga = String(options.quiet === true);
     dom.element.dataset.mangaActions = String(mangaActions);
     dom.element.dataset.mangaOriginal = String(mangaOriginalShown);
+    dom.element.dataset.partialFailure = String(partialFailure);
     dom.element.dataset.peeking = String(state.peeking);
     dom.button.dataset.phase = next;
     dom.feedback.dataset.phase = next;
@@ -306,6 +316,9 @@ export function applyControlsUpdate(
     dom.retranslate.hidden = !showRetranslate;
     if (dom.retranslate.hidden) dom.retranslate.remove();
     else if (dom.retranslate.parentElement !== dom.row) dom.row.insertBefore(dom.retranslate, dom.more);
+    dom.partialFailure.hidden = !partialFailure;
+    if (dom.partialFailure.hidden) dom.partialFailure.remove();
+    else if (dom.partialFailure.parentElement !== dom.row) dom.row.prepend(dom.partialFailure);
     dom.status.hidden = next === 'idle' || (next === 'translated' && (dom.feedback.dataset.warning !== 'true' || !dom.warningButton.hidden));
     dom.feedback.hidden = dom.feedback.dataset.warning === 'true' ? false : options.quiet === true ? next !== 'loading' && next !== 'error' : dom.status.hidden;
     dom.progressBar.hidden = next !== 'loading' || state.progress === undefined;

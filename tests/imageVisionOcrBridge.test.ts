@@ -201,4 +201,51 @@ describe('handlers 实时 Vision LLM 路由与回退', () => {
         });
         expect(translateImage).toHaveBeenCalledOnce();
     });
+
+    it('Vision OCR 部分翻译失败时仅在失败行标记 translationFailed 并经 client.ts 端到端透传', async () => {
+        const lines = [
+            {text: 'First Korean sentence', bbox: {x0: 10, y0: 10, x1: 200, y1: 40}},
+            {text: 'Second failing sentence', bbox: {x0: 10, y0: 50, x1: 200, y1: 80}},
+        ];
+        const translateTexts = vi.fn(async (req: {origin: string | string[]}) => {
+            if (req.origin === 'Second failing sentence') throw Object.assign(new Error('quota hit'), {statusCode: 403});
+            return `译:${req.origin}`;
+        });
+        const handlers = createImageTranslationBackgroundHandlers({
+            translateImage: vi.fn(),
+            fetchImage: vi.fn(),
+            translateTexts,
+            getTranslationService: () => 'openai',
+            supportsBatchTranslation: () => false,
+            downloadLanguages: vi.fn(),
+            markLanguagesDownloaded: vi.fn(),
+            isVisionOcrConfigured: () => true,
+            recognizeWithVision: vi.fn(async () => ({providerId: 'vision-llm', kind: 'vision-llm' as const, lines})),
+        });
+        const translateHandler = handlers.find(h => h.type === 'fluentReadImageTranslate')!;
+        vi.stubGlobal('browser', {
+            runtime: {
+                sendMessage: vi.fn((message: Parameters<typeof translateHandler.handle>[0]) => translateHandler.handle(message)),
+            },
+        });
+        const result = await translateImageInExtension('data:image/png;base64,a', 'ko', 'Page');
+        expect(result.imageUnchanged).toBe(true);
+        expect(result.lines).toEqual([
+            {
+                text: '译:First Korean sentence',
+                sourceText: 'First Korean sentence',
+                bbox: {x0: 10, y0: 10, x1: 200, y1: 40},
+                backgroundColor: 'transparent',
+                renderSkipped: true,
+            },
+            {
+                text: 'Second failing sentence',
+                sourceText: 'Second failing sentence',
+                bbox: {x0: 10, y0: 50, x1: 200, y1: 80},
+                backgroundColor: 'transparent',
+                renderSkipped: true,
+                translationFailed: true,
+            },
+        ]);
+    });
 });

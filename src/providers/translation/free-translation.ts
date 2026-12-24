@@ -58,6 +58,7 @@ import {
     getImageLabelSlots,
     requireTranslationProviderConfig,
     getTranslationRequestScheduler,
+    reportTranslationBatchFailedSlot,
     reportTranslationRoute,
     isUnchangedTranslationResultAllowed,
     isImageTextBatch,
@@ -718,6 +719,7 @@ async function translateImageBackupSlots(
     sources: readonly string[],
     missingOrdinals: readonly number[],
     salvaged: Map<number, string>,
+    slotErrors: Map<number, unknown>,
     message: PreparedRequest,
     scalarProviders: Set<string>,
     backupDeadline: number,
@@ -755,6 +757,7 @@ async function translateImageBackupSlots(
         } catch (slotError) {
             if (controller.signal.aborted || Date.now() >= backupDeadline) throw slotError;
             if (salvaged.size === 0 && slotError instanceof Error && slotError.message.includes('正在冷却')) throw slotError;
+            slotErrors.set(ordinal, slotError);
             firstError ??= slotError;
         }
     };
@@ -862,6 +865,22 @@ async function translateFreeBatch(
             entries.forEach((entry, ordinal) => { result[entry.index] = values[ordinal]!; });
             return result;
         };
+        const buildSalvagedResult = (fallbackError: unknown, slotErrors?: ReadonlyMap<number, unknown>): string[] => {
+            const result = [...texts];
+            entries.forEach((entry, ordinal) => {
+                const value = salvaged.get(ordinal);
+                if (value !== undefined) {
+                    result[entry.index] = value;
+                    return;
+                }
+                const reason = slotErrors?.get(ordinal) ?? fallbackError;
+                reportTranslationBatchFailedSlot(message, {
+                    index: entry.index,
+                    error: (reason as Error).message,
+                });
+            });
+            return result;
+        };
         try {
             const translated = await translatePreparedText(
                 packet.payload, message, sources, scalarImageProviders, true, salvaged,
@@ -876,18 +895,19 @@ async function translateFreeBatch(
             }
             const backupDeadline = message[FREE_TRANSLATION_IMAGE_BACKUP_DEADLINE];
             if (Date.now() >= backupDeadline) {
-                if (salvaged.size > 0) return buildResult(sources.map((source, ordinal) => salvaged.get(ordinal) ?? source));
+                if (salvaged.size > 0) return buildSalvagedResult(tier1Error);
                 throw tier1Error;
             }
+            const slotErrors = new Map<number, unknown>();
             try {
                 await translateImageBackupSlots(
-                    sources, missingOrdinals, salvaged, message, scalarImageProviders, backupDeadline, sourceLabelSlots,
+                    sources, missingOrdinals, salvaged, slotErrors, message, scalarImageProviders, backupDeadline, sourceLabelSlots,
                 );
-                return buildResult(sources.map((source, ordinal) => salvaged.get(ordinal) ?? source));
+                return buildSalvagedResult(tier1Error, slotErrors);
             } catch (tier2Error) {
                 if (message.abortSignal?.aborted) throw tier2Error;
                 if (salvaged.size > 0) {
-                    return buildResult(sources.map((source, ordinal) => salvaged.get(ordinal) ?? source));
+                    return buildSalvagedResult(tier2Error, slotErrors);
                 }
                 // 若二层兜底全池已冷却而零新进展，保留首层原始错误原因（如 HTTP 503 / 超时）。
                 if (tier2Error instanceof Error && tier2Error.message.includes('正在冷却')) {

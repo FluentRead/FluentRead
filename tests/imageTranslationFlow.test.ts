@@ -246,6 +246,9 @@ it('AI 相同短句按位置乱序完成仍正确回填，失败显示真实位�
     waits.clear(); requests.length = 0;
     const failure = current.handler(message.type).handle(message);
     await vi.waitFor(()=>expect(waits.size).toBe(3));
+    const firstAttempt3 = waits.get(3)!;
+    firstAttempt3.reject(new Error('provider failure'));
+    await vi.waitFor(()=>expect(waits.get(3)).not.toBe(firstAttempt3));
     waits.get(3)!.reject(new Error('provider failure'));
     await expect(failure).rejects.toThrow('图片第 3 段文字翻译失败');
     for (const request of requests) expect(getTranslationRequestControl(request)!.signal.aborted).toBe(true);
@@ -662,7 +665,7 @@ describe('图片翻译流程优化',()=>{
         const pending=handler(IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE).handle({type:IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,texts:['a','b','c','d']});
         await vi.waitFor(()=>expect(requests).toHaveLength(3));
         const failed=expect(pending).rejects.toThrow('空白译文'); first.resolve(' ');await failed;
-        expect(requests).toHaveLength(3); expect(requests.every(r=>getTranslationRequestControl(r)?.signal?.aborted)).toBe(true);
+        expect(requests.map(r=>r.origin)).not.toContain('d'); expect(requests.every(r=>getTranslationRequestControl(r)?.signal?.aborted)).toBe(true);
         const batch=setup({supportsBatchTranslation:()=>true,translateTexts:vi.fn(async()=>[' '])});
         await expect(batch.handler(IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE).handle({type:IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,texts:['a']})).rejects.toThrow('非空字符串数组');
     });
@@ -1448,6 +1451,208 @@ describe('漫画单页悬停微胶囊与深色样式', () => {
             fire(ui.button, 'pointerdown', {trusted: true, button: 0});
         } finally {
             vi.useRealTimers();
+        }
+    });
+});
+
+describe('图片翻译半成功（部分未译）左下角微提示与多语契约', () => {
+    it('单图半成功时未悬停保留左下角微提示，悬停/聚焦展开操作条，点击打开文字面板并按所有权归还焦点', () => {
+        const {document, window} = parseHTML('<html><body><button id="outside">外部</button></body></html>');
+        vi.stubGlobal('document', document);
+        let language: UiLanguage = 'zh-CN';
+        const ui = createImageControls({
+            onAction() {},
+            onPrepare() {},
+            onRetranslate() {},
+            translate: source => translateLegacyText(source, language),
+        });
+        document.body.append(ui.element, ui.feedback);
+        ui.setLines([
+            {sourceText: 'Hello', text: '你好'},
+            {sourceText: 'Failed line', text: 'Failed line', translationFailed: true},
+        ]);
+        ui.setHovered(false);
+        ui.update('translated', '部分文字翻译失败，已保留原文，可查看文字或重新翻译', {
+            partialFailure: true,
+            retranslate: true,
+            peekable: true,
+            animations: false,
+        });
+
+        expect(ui.element.hidden).toBe(false);
+        expect(ui.element.dataset.partialFailure).toBe('true');
+        expect(ui.element.dataset.expanded).toBe('false');
+        expect(ui.element.dataset.animations).toBe('false');
+        const badge = ui.element.querySelector<HTMLButtonElement>('.fr-image-partial-failure')!;
+        expect(badge).not.toBeNull();
+        expect(badge.hidden).toBe(false);
+        expect(badge.textContent).toBe('部分未译');
+        expect(badge.getAttribute('aria-label')).toBe('部分文字翻译失败，已保留原文，可查看文字或重新翻译');
+        expect(ui.element.querySelector('.fr-image-actions')?.firstElementChild).toBe(badge);
+
+        // 重复 update 保持单一微提示节点，并与左上角 renderSkipped warning 共存不冲突
+        ui.update('translated', '部分译文未绘制，请查看图片文字', {
+            partialFailure: true,
+            warning: true,
+            warningAction: true,
+            retranslate: true,
+            peekable: true,
+        });
+        expect(ui.element.querySelectorAll('.fr-image-partial-failure')).toHaveLength(1);
+        expect(ui.feedback.hidden).toBe(false);
+        expect(ui.feedback.querySelector<HTMLButtonElement>('.fr-image-warning-button')?.getAttribute('aria-label'))
+            .toBe('部分译文未绘制，请查看图片文字');
+        expect(badge.getAttribute('aria-label')).toBe('部分文字翻译失败，已保留原文，可查看文字或重新翻译');
+
+        // 悬停或键盘聚焦时展开完整操作条
+        ui.setHovered(true);
+        expect(ui.element.dataset.expanded).toBe('true');
+        ui.setHovered(false);
+        expect(ui.element.dataset.expanded).toBe('false');
+
+        const click = (target: Element, trusted = true) => {
+            const event = new window.Event('click', {bubbles: true});
+            Object.defineProperty(event, 'isTrusted', {value: trusted});
+            target.dispatchEvent(event);
+        };
+        const esc = () => {
+            const event = new window.Event('keydown', {bubbles: true, cancelable: true});
+            Object.defineProperties(event, {isTrusted: {value: true}, key: {value: 'Escape'}});
+            ui.reader.dispatchEvent(event);
+        };
+
+        let active: Element | null = badge;
+        Object.defineProperty(document, 'activeElement', {configurable: true, get: () => active});
+        const readerFocus = vi.spyOn(ui.reader, 'focus').mockImplementation(() => {active = ui.reader;});
+        const badgeFocus = vi.spyOn(badge, 'focus').mockImplementation(() => {active = badge;});
+        const inspect = ui.element.querySelector<HTMLButtonElement>('[aria-expanded]')!;
+        const inspectFocus = vi.spyOn(inspect, 'focus').mockImplementation(() => {active = inspect;});
+
+        // 非可信点击忽略；可信点击打开文字面板并归还焦点到微提示
+        click(badge, false);
+        expect(ui.reader.hidden).toBe(true);
+        click(badge, true);
+        expect(ui.reader.hidden).toBe(false);
+        expect(ui.element.dataset.expanded).toBe('true');
+        expect(ui.reader.textContent).toContain('此段翻译失败，已保留原文');
+        expect(readerFocus).toHaveBeenCalledOnce();
+        expect(active).toBe(ui.reader);
+        // 阅读器已打开时再次点击微提示保持打开
+        click(badge, true);
+        expect(ui.reader.hidden).toBe(false);
+
+        esc();
+        expect(ui.reader.hidden).toBe(true);
+        expect(badgeFocus).toHaveBeenCalledOnce();
+        expect(active).toBe(badge);
+
+        // 打开面板后若微提示被移除但 hidden 为 false，关闭时回退到同一结果的文字按钮
+        click(badge, true);
+        badge.remove();
+        esc();
+        expect(inspectFocus).toHaveBeenCalledOnce();
+        expect(active).toBe(inspect);
+
+        // 打开面板后若 partialFailure 清除（hidden=true），关闭时回退到文字按钮
+        ui.update('translated', '部分文字翻译失败，已保留原文，可查看文字或重新翻译', {partialFailure: true, retranslate: true});
+        active = badge;
+        click(badge, true);
+        ui.update('translated', '已翻译 · 点击恢复原图', {partialFailure: false, retranslate: true});
+        expect(ui.element.querySelector('.fr-image-partial-failure')).toBeNull();
+        esc();
+        expect(inspectFocus).toHaveBeenCalledTimes(2);
+        expect(ui.element.hidden).toBe(false);
+
+        // 切换界面语言同步更新标签与提示
+        ui.update('translated', '部分文字翻译失败，已保留原文，可查看文字或重新翻译', {partialFailure: true, retranslate: true});
+        language = 'en-US';
+        ui.refreshLanguage();
+        expect(badge.textContent).toBe(translateLegacyText('部分未译', 'en-US'));
+        expect(badge.title).toBe(translateLegacyText('部分文字翻译失败，已保留原文，可查看文字或重新翻译', 'en-US'));
+        ui.dispose();
+    });
+
+    it('漫画半成功时未悬停保留微提示，悬停展开原图/重译，点击优先调用漫画阅读入口并支持回退重译', () => {
+        const {document, window} = parseHTML('<html><body></body></html>');
+        vi.stubGlobal('document', document);
+        const onWarning = vi.fn(() => true);
+        const onRetranslate = vi.fn();
+        const ui = createImageControls({onAction() {}, onPrepare() {}, onWarning, onRetranslate});
+        document.body.append(ui.element, ui.feedback);
+        ui.setHovered(false);
+        ui.update('translated', '部分文字翻译失败，已保留原文，可查看文字或重新翻译', {
+            quiet: true,
+            mangaActions: true,
+            partialFailure: true,
+        });
+        expect(ui.element.hidden).toBe(false);
+        expect(ui.element.dataset.manga).toBe('true');
+        expect(ui.element.dataset.mangaActions).toBe('true');
+        expect(ui.element.dataset.partialFailure).toBe('true');
+        expect(ui.element.dataset.expanded).toBe('false');
+        const badge = ui.element.querySelector<HTMLButtonElement>('.fr-image-partial-failure')!;
+        expect(badge.hidden).toBe(false);
+
+        const click = (target: Element) => {
+            const event = new window.Event('click', {bubbles: true});
+            Object.defineProperty(event, 'isTrusted', {value: true});
+            target.dispatchEvent(event);
+        };
+
+        // 漫画阅读入口可用（返回 true）时不触发重译
+        click(badge);
+        expect(onWarning).toHaveBeenCalledOnce();
+        expect(onRetranslate).not.toHaveBeenCalled();
+
+        // 漫画阅读入口不可用（返回 false）时回退触发重译
+        onWarning.mockReturnValueOnce(false);
+        click(badge);
+        expect(onWarning).toHaveBeenCalledTimes(2);
+        expect(onRetranslate).toHaveBeenCalledOnce();
+
+        // 悬停展开操作条，且无 mangaActions 但有 partialFailure 时也保持可见
+        ui.setHovered(true);
+        expect(ui.element.dataset.expanded).toBe('true');
+        ui.setHovered(false);
+        ui.update('translated', '部分文字翻译失败，已保留原文，可查看文字或重新翻译', {
+            quiet: true,
+            mangaActions: false,
+            partialFailure: true,
+        });
+        expect(ui.element.hidden).toBe(false);
+        ui.dispose();
+
+        // 未传入 onWarning 时直接回退 onRetranslate；二者皆省略也不抛错
+        const fallbackOnly = createImageControls({onAction() {}, onPrepare() {}, onRetranslate});
+        document.body.append(fallbackOnly.element, fallbackOnly.feedback);
+        fallbackOnly.update('translated', '部分文字翻译失败，已保留原文，可查看文字或重新翻译', {quiet: true, mangaActions: true, partialFailure: true});
+        click(fallbackOnly.element.querySelector('.fr-image-partial-failure')!);
+        expect(onRetranslate).toHaveBeenCalledTimes(2);
+        fallbackOnly.dispose();
+
+        const minimal = createImageControls({onAction() {}, onPrepare() {}});
+        document.body.append(minimal.element, minimal.feedback);
+        minimal.update('translated', '部分文字翻译失败，已保留原文，可查看文字或重新翻译', {quiet: true, mangaActions: true, partialFailure: true});
+        expect(() => click(minimal.element.querySelector('.fr-image-partial-failure')!)).not.toThrow();
+        minimal.dispose();
+    });
+
+    it('半成功微提示样式覆盖明暗主题、漫画态与非悬停收起规则，文本阅读器标注 is-failed', () => {
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls .fr-image-actions > .fr-image-partial-failure');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls[data-partial-failure=true][data-expanded=false]:not(:hover):not(:focus-within) .fr-image-actions > button:not(.fr-image-partial-failure)');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls[data-manga=true][data-partial-failure=true]');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls[data-theme=dark]:not([data-manga=true]) .fr-image-actions > .fr-image-partial-failure');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls[data-theme=dark]:not([data-manga=true])[data-partial-failure=true] .fr-image-actions > button.fr-image-partial-failure:hover');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls:not([data-theme=light]):not([data-manga=true]) .fr-image-actions > .fr-image-partial-failure');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls:not([data-theme=light]):not([data-manga=true])[data-partial-failure=true] .fr-image-actions > button.fr-image-partial-failure:hover');
+        expect(IMAGE_READER_CSS).toContain('.fr-image-reader article.is-failed');
+    });
+
+    it.each(['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const)('半成功全部新增文案在 %s 下均已本地化', language => {
+        for (const source of ['部分未译', '部分文字翻译失败，已保留原文，可查看文字或重新翻译', '此段翻译失败，已保留原文']) {
+            const translated = translateLegacyText(source, language);
+            expect(translated, `${language}: ${source}`).not.toBe(source);
+            expect(translated.trim()).not.toBe('');
         }
     });
 });

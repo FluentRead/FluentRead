@@ -66,6 +66,13 @@ function createControlsEventHandlers(
         if (target === dom.serviceSettings) actions.onSettings?.('settings-image-translation');
         if (target === dom.dismiss) actions.onDismiss?.();
         if (target === dom.retranslate) actions.onRetranslate?.();
+        if (target === dom.partialFailure) {
+            if (dom.feedback.dataset.manga === 'true') {
+                if (!actions.onWarning || actions.onWarning(event) === false) actions.onRetranslate?.();
+            } else if (details.hidden) {
+                handlers.openReader(dom.partialFailure);
+            }
+        }
         if (target === dom.inspect) {
             if (details.hidden) handlers.openReader(dom.inspect);
             else {reader.close(); actions.onInspect?.(); handlers.refreshVisibility();}
@@ -155,12 +162,16 @@ function handleReaderClose(
     const readable = canReadControls(state);
     const canInspect = readable && !dom.inspect.hidden
         && dom.feedback.dataset.manga !== 'true' && dom.inspect.isConnected;
+    const canPartialFailure = readable && trigger === dom.partialFailure
+        && !dom.partialFailure.hidden && dom.partialFailure.isConnected;
     const available = readable && trigger === dom.warningButton && !dom.feedback.hidden
         && !dom.warningButton.hidden && dom.warningButton.isConnected
-        ? dom.warningButton : trigger && canInspect ? dom.inspect : null;
+        ? dom.warningButton
+        : canPartialFailure ? dom.partialFailure
+        : trigger && canInspect ? dom.inspect : null;
     if (!state.disposed && ownedFocus && available) {
         // 文字入口与面板同属操作条；仅当入口在操作条内时才先显示祖先，避免焦点留在已隐藏容器内。
-        state.returningFocus = available === dom.inspect && dom.element.contains(dom.inspect);
+        state.returningFocus = dom.element.contains(available);
         if (state.returningFocus) {dom.element.hidden = false; state.focused = true;}
         // focus() 会同步派发 focusout/focusin；归还期间二者都不能隐藏目标祖先。
         try {available.focus({preventScroll: true});}
@@ -175,9 +186,12 @@ export function createImageControls(actions: ImageControlsActions) {
     const state = createInitialControlsState();
     const refreshVisibility = () => {
         const mangaActions = dom.element.dataset.mangaActions === 'true';
-        dom.element.hidden = (dom.feedback.dataset.manga === 'true' && !mangaActions)
+        const partialFailure = dom.element.dataset.partialFailure === 'true';
+        const expanded = state.hovered || state.focused || !details.hidden;
+        dom.element.dataset.expanded = String(expanded);
+        dom.element.hidden = (dom.feedback.dataset.manga === 'true' && !mangaActions && !partialFailure)
             || (state.phase === 'loading' && details.hidden)
-            || ((state.phase === 'translated' || mangaActions) && !state.hovered && !state.focused && details.hidden);
+            || (state.phase === 'translated' && !partialFailure && !expanded);
     };
     const reader = createImageTextReader(localize, (ownedFocus) => handleReaderClose(dom, state, ownedFocus, refreshVisibility));
     const details = reader.element;

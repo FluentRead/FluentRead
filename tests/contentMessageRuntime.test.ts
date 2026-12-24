@@ -203,7 +203,7 @@ describe('内容脚本 runtime 消息协议', () => {
         const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
         const respond = vi.fn(); let disabled = false, suspended = false, invalid = false;
         const snapshot = {enabled: false, phase: 'idle', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keywords'} as const;
-        const feature = {getState: vi.fn(() => snapshot), setEnabled: vi.fn((enabled: boolean) => ({...snapshot, enabled})), retry: vi.fn(() => snapshot)};
+        const feature = {getState: vi.fn(() => snapshot), setEnabled: vi.fn((enabled: boolean) => ({...snapshot, enabled})), retry: vi.fn(() => snapshot), setVisualHidden: vi.fn()};
         const handler = createContentRuntimeMessageHandler({get isInvalid() {return invalid;}} as ContentScriptContext, {
             isSiteDisabled: () => disabled, isPageSuspended: () => suspended, updateSiteDisabled: vi.fn(), informationHighlight: feature,
         });
@@ -847,6 +847,7 @@ describe('read-only exact unchanged query on existing content state channel', ()
                 getState: () => highlightSnapshot,
                 setEnabled: vi.fn(() => highlightSnapshot),
                 retry: vi.fn(() => highlightSnapshot),
+                setVisualHidden: vi.fn(),
                 isSupported: () => true,
             },
         });

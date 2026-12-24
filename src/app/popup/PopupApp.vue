@@ -317,6 +317,34 @@
                 </svg>
               </button>
             </UiTooltip>
+            <UiTooltip v-if="informationHighlightVisibilityVisible" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+              :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || !config.on || drawerVisible || donationVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip">
+              <template #content>
+                <span class="translation-tool-tooltip-copy" data-testid="information-highlight-visibility-tooltip"><span>{{ highlightVisibilityLabel }}</span></span>
+              </template>
+              <button
+                class="display-mode-button information-highlight-visibility-entry"
+                :class="{ 'is-active': highlightVisibilityActive }"
+                type="button"
+                role="switch"
+                data-testid="popup-information-highlight-visibility"
+                data-i18n-ignore
+                :aria-checked="highlightVisibilityActive"
+                :aria-label="highlightVisibilityLabel"
+                :title="!config.on ? pluginDisabledHint : highlightVisibilityLabel"
+                :disabled="!config.on || currentSiteExtensionDisabled || pageState.savingRule || Boolean(pageState.highlightBusy)"
+                :onClick="popupActions.toggleHighlightVisibility"
+              >
+                <svg v-if="highlightVisibilityActive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" />
+                  <circle cx="12" cy="12" r="2.6" />
+                </svg>
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" />
+                  <path d="m4 4 16 16" />
+                </svg>
+              </button>
+            </UiTooltip>
             <UiTooltip v-if="pageFontEntryVisible" :ref="setPageFontTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
               :persistent="false" :show-arrow="false" :disabled="!pageFontContext.active.value || drawerVisible || donationVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip page-font-tooltip">
               <template #content>
@@ -676,6 +704,7 @@ const pageState = reactive<PopupPageState>({
   highlightSupported: true,
   highlightKnown: false,
   highlightBusy: false,
+  highlightHidden: false,
 });
 const {busy: translating, translated: pageTranslated, tabId: currentTabId, domain: currentSiteDomain} = toRefs(pageState);
 const currentPdfSource = computed(() => getPdfSourceUrl(pageState.url));
@@ -810,8 +839,9 @@ const thunderbirdPageNotice = computed(() => isThunderbird && !drawerVisible.val
 const browserHighlightSupported = typeof CSS === 'undefined'
   || Boolean((globalThis as {Highlight?: unknown}).Highlight && (CSS as {highlights?: unknown}).highlights);
 const informationHighlightEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && browserHighlightSupported);
+const informationHighlightVisibilityVisible = computed(() => informationHighlightEntryVisible.value);
 const pageFontEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && /^(?:https?|file):/u.test(pageState.url));
-const translationToolCount = computed(() => 1 + (informationHighlightEntryVisible.value ? 1 : 0) + (pageFontEntryVisible.value ? 1 : 0));
+const translationToolCount = computed(() => 1 + (informationHighlightEntryVisible.value ? 1 : 0) + (informationHighlightVisibilityVisible.value ? 1 : 0) + (pageFontEntryVisible.value ? 1 : 0));
 const currentSiteSupported = computed(() => !isThunderbird && currentTabId.value !== null && Boolean(currentSiteDomain.value));
 const currentSiteRuleEnabled = computed(() => currentSiteSupported.value
   && (config.value.alwaysTranslateDomains ?? []).includes(currentSiteDomain.value));
@@ -1045,7 +1075,7 @@ const pageActions = createPopupPageActions({state: pageState, config: () => conf
   isAllowedFileSchemeAccess: () => browser.extension?.isAllowedFileSchemeAccess?.(),
   notice: (message, type) => {if (isThunderbird && type === 'error') showNotice(message, 'error');}, close: closePopupSurface, translate: t, thunderbird: isThunderbird});
 const {hydrate: hydrateCurrentSite, toggle: togglePageTranslation, section: startSectionTranslation,
-  toggleHighlight: togglePageInformationHighlight,
+  toggleHighlight: togglePageInformationHighlight, setHighlightVisibility: setPageHighlightVisibility,
   setAlways: setCurrentSiteAlwaysTranslated, setDisabled: setCurrentSiteExtensionDisabled} = pageActions;
 watch(pageContext.revision, () => {
   const wasSameLanguageEmptySession = pageDiagnostic.value?.code === 'same-target-language'
@@ -1103,6 +1133,7 @@ const popupActions = computed(() => {
   const bind = (run: () => void | Promise<void>) => () => {if (current()) return run()};
   return {settings: bind(() => openOptions()), generalSettings: bind(() => openOptions('settings-general')), siteSettings: bind(() => openOptions('settings-sites')), serviceSettings: bind(() => openOptions('settings-services', undefined, config.value.service)),
     enablePlugin: bind(enablePluginNow),
+    toggleHighlightVisibility: bind(toggleHighlightVisibility),
     services: bind(() => openDrawer('services')), sidebar: bind(openSidebarTranslation), cache: bind(clearCache)};
 });
 const enablingPlugin = ref(false);
@@ -1173,6 +1204,12 @@ async function openSidebarTranslation() {
     if (current()) closePopupSurface();
   } catch { /* 侧边栏打开失败保留按钮可重试，不在翻译卡片新增提示行。 */ }
   finally {sidepanelOpening.value = false;}
+}
+const highlightVisibilityActive = computed(() => Boolean(pageState.highlightEnabled) && pageState.highlightHidden !== true);
+const highlightVisibilityLabel = computed(() => t(highlightVisibilityActive.value ? 'informationHighlight.visibility.hide' : 'informationHighlight.visibility.show'));
+function toggleHighlightVisibility() {
+  if (pageState.highlightBusy) return;
+  void setPageHighlightVisibility(highlightVisibilityActive.value);
 }
 // 快捷模式属于整个弹窗；服务、显示模式或在途操作变化会淘汰旧按钮回调。
 const informationHighlightButton = computed(() => {

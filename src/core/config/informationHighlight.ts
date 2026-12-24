@@ -24,6 +24,8 @@ export interface InformationHighlightPreferences {
     intensity: InformationHighlightIntensity;
 }
 
+export const INFORMATION_HIGHLIGHT_VISUAL_HIDDEN_KEY = 'informationHighlightVisualHidden';
+
 export const DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES: Readonly<InformationHighlightPreferences> = Object.freeze({
     enabled: false,
     hotkey: 'Alt+H',

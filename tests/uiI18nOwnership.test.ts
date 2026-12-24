@@ -450,4 +450,69 @@ describe('公共 i18n 插件的扫描与 document 权限', () => {
     port.app.unmount();h.foreign('en-US');await settle()
     expect(observe).toHaveBeenCalledOnce();expect(disconnect).toHaveBeenCalledOnce();expect(port.nativeUnmount).toHaveBeenCalledOnce()
   })
+
+  it('shared: true 在多个 Shadow UI 浮层间复用单一 UiI18nContext，并在末个实例卸载时释放',async()=>{
+    const h=await create(),portA=appPort(),portB=appPort(),portC=appPort()
+    install(h.uiModule.createUiI18nPlugin,portA,{shared:true})
+    install(h.uiModule.createUiI18nPlugin,portB,{shared:true})
+    const shared=portA.context()
+    expect(portB.context()).toBe(shared)
+    const disposeSpy=vi.spyOn(shared,'dispose')
+    portA.app.unmount()
+    portA.rootUnmount()
+    expect(disposeSpy).not.toHaveBeenCalled()
+    h.foreign('en-US');await settle()
+    expect(shared.language.value).toBe('en-US')
+    portB.app.unmount()
+    expect(disposeSpy).toHaveBeenCalledOnce()
+    install(h.uiModule.createUiI18nPlugin,portC,{shared:true})
+    expect(portC.context()).not.toBe(shared)
+    portC.app.unmount()
+  })
+
+  it('updated() 仅刷新脏变异记录，且嵌套 v-ui-i18n 复用已观察祖先而不重复建 observer',async()=>{
+    const h=await create()
+    const {document,window}=parseHTML('<html><body><div id="outer"><div id="inner"><button>翻译</button></div></div></body></html>')
+    for(const [name,value] of Object.entries({document,Node:window.Node,MutationObserver:window.MutationObserver,NodeFilter:{SHOW_TEXT:4}}))vi.stubGlobal(name,value)
+    const observers:Array<{observe:ReturnType<typeof vi.fn>;disconnect:ReturnType<typeof vi.fn>;takeRecords:ReturnType<typeof vi.fn>}> = []
+    let nextRecords:MutationRecord[] = []
+    vi.stubGlobal('MutationObserver',class {
+      observe=vi.fn();disconnect=vi.fn();takeRecords=vi.fn(()=>{const out=nextRecords;nextRecords=[];return out})
+      constructor(){observers.push(this)}
+    })
+    const outer=document.querySelector('#outer') as unknown as HTMLElement
+    const inner=document.querySelector('#inner') as unknown as HTMLElement
+    const btn=document.querySelector('button')!
+    let directive!:import('vue').ObjectDirective
+    const app={config:{globalProperties:{}},provide:vi.fn(),directive:(_name:string,value:import('vue').ObjectDirective)=>{directive=value},mixin:vi.fn(),unmount:vi.fn()}
+    install(h.uiModule.createUiI18nPlugin,{app:app as unknown as import('vue').App,nativeUnmount:vi.fn(),provide:app.provide,context:()=>undefined as never,rootUnmount:()=>{}},{documentRoot:null,uiRoot:outer})
+    expect(observers).toHaveLength(1)
+    // 已被 outer 观察覆盖时，inner 挂载 v-ui-i18n 不会新建第二个 MutationObserver
+    Reflect.apply(directive.mounted!,undefined,[inner])
+    expect(observers).toHaveLength(1)
+    Reflect.apply(directive.beforeUnmount!,undefined,[inner])
+    // 独立未覆盖节点仍会正常创建 observer，且 updated() 在 zh-CN 下提前返回、在非 zh-CN 下仅消费 takeRecords()
+    const standalone=document.createElement('div')
+    document.body.appendChild(standalone)
+    Reflect.apply(directive.mounted!,undefined,[standalone])
+    expect(observers).toHaveLength(2)
+    Reflect.apply(directive.updated!,undefined,[standalone])
+    expect(observers[1].takeRecords).not.toHaveBeenCalled()
+    h.foreign('en-US');await settle()
+    await vi.waitFor(()=>expect(observers[1].observe).toHaveBeenCalledTimes(2))
+    Reflect.apply(directive.updated!,undefined,[standalone])
+    expect(observers[1].takeRecords).toHaveBeenCalledTimes(1)
+    nextRecords=[{type:'characterData',target:btn.firstChild!,addedNodes:[],removedNodes:[]} as unknown as MutationRecord]
+    Reflect.apply(directive.updated!,undefined,[standalone])
+    expect(observers[1].takeRecords).toHaveBeenCalledTimes(2)
+    await vi.waitFor(()=>expect(observers[1].observe).toHaveBeenCalledTimes(3))
+    h.foreign('zh-CN');await settle()
+    await vi.waitFor(()=>expect(observers[1].observe).toHaveBeenCalledTimes(4))
+    Reflect.apply(directive.updated!,undefined,[standalone])
+    // 未挂载或已卸载节点的 updated() 安全跳过
+    Reflect.apply(directive.updated!,undefined,[inner])
+    Reflect.apply(directive.beforeUnmount!,undefined,[standalone])
+    Reflect.apply(directive.updated!,undefined,[standalone])
+    app.unmount()
+  })
 })

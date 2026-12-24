@@ -147,6 +147,8 @@
     "settings.floatingBall.siteRulesHint": "Manage per-site floating button hiding in Site Rules",
     "settings.translation.advancedStrategy": "Recognition & advanced strategy",
     "settings.translation.hoverAdvanced": "Delay & quick profiles",
+    "settings.selection.multiClickTrigger": "Trigger on double/triple-click",
+    "settings.selection.multiClickTriggerDescription": "Automatically trigger selection translation when selecting words or paragraphs by double- or triple-clicking (off by default to prevent accidental triggers)",
     "settings.selection.triggerAdvanced": "Timing",
     "settings.selection.instructionsTitle": "Custom instructions",
     "settings.video.advancedAppearance": "Fine-tune subtitle appearance",

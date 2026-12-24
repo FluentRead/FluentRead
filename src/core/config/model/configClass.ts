@@ -208,6 +208,7 @@ export class Config {
     siteAdaptation: SiteAdaptationSettings; // 网站内容范围、保护区域及本地 JSON 适配规则
     from: string;
     to: string;
+    pageSourceLanguageOnly: boolean; // 只翻译可信识别为指定源语言的网页正文
     excludedLanguages: string[]; // 网页全文、悬浮及标题翻译跳过的语言
     excludedTags: string[]; // 网页全文及悬浮翻译跳过的 HTML 标签或 CSS 选择器
     hotkey: string;
@@ -403,6 +404,7 @@ export class Config {
     selectionClickSelectHotkey: string; // 两点选取启动键，包含普通主键与修饰键
     selectionTranslatorDelay: number; // 选区稳定后显示划词翻译入口的延迟（毫秒）
     selectionTranslatorAutoDismiss: boolean; // 继续阅读或复制原文时收起，避免浮层长时间遮挡页面
+    selectionTranslatorMultiClick: boolean; // 允许双击/三击选词自动触发划词翻译，默认关闭以减少误触
     selectionTranslatorBidirectional: boolean; // 中英目标下为同语言选区提供反向划词入口
     selectionDictionarySource: WordDictionarySourceSetting; // auto 保留本地优先；指定后只查询所选词典
     declare selectionDictionaryRecipe: string; // 扩展主动选定的配方；空值继续使用内置词典
@@ -469,6 +471,7 @@ export class Config {
         this.siteAdaptation = normalizeSiteAdaptationSettings(undefined);
         this.from = defaultOption.from;
         this.to = defaultOption.to;
+        this.pageSourceLanguageOnly = false;
         this.excludedLanguages = [];
         this.excludedTags = [];
         this.style = defaultOption.style;
@@ -666,6 +669,7 @@ export class Config {
         this.selectionClickSelectHotkey = DEFAULT_CLICK_SELECTION_HOTKEY;
         this.selectionTranslatorDelay = DEFAULT_SELECTION_TRANSLATOR_DELAY;
         this.selectionTranslatorAutoDismiss = true;
+        this.selectionTranslatorMultiClick = false; // 默认关闭双击/三击自动触发，保留原有防误触行为
         this.selectionTranslatorBidirectional = false; // 保留默认的同语言跳过，用户可按需开启双向入口
         this.selectionDictionarySource = 'auto';
         if (import.meta.env?.BROWSER !== 'userscript') {

@@ -22,6 +22,7 @@ const changedKeys = Object.keys(catalog('en-US').messages).filter(key => key.sta
     'settings.general.floatingBallDescription', 'settings.general.progressPanel', 'settings.general.progressPanelDescription',
     'settings.general.preferences', 'settings.services.freeWeights.timeoutHelp',
     'settings.fullPage.multiSegmentDescription', 'settings.fullPage.multiSegmentHelp',
+    'settings.selection.multiClickTrigger', 'settings.selection.multiClickTriggerDescription',
   ].includes(key));
 let app: Vue.App | undefined;
 afterEach(() => {app?.unmount();app = undefined;vi.unstubAllGlobals();});

@@ -207,6 +207,75 @@ describe('selectionGesture domain state machine', () => {
         }, {}, {selectionShortcut: ''})).toBe(true);
     });
 
+    it('allows double-click and triple-click without drag threshold only when allowMultiClick is enabled and target is non-editable', () => {
+        const tracker = createMouseSelectionGestureTracker();
+
+        // Default / explicit false keeps double-click rejected
+        tracker.begin({pointerId: 1, clientX: 120, clientY: 120}, 1000);
+        tracker.noteMouseDown({detail: 2, clientX: 120, clientY: 120}, 1002);
+        expect(tracker.finish({pointerId: 1, clientX: 120, clientY: 120}, {selectionShortcut: '', allowMultiClick: false}, 1020)).toBe(false);
+
+        // Single click (< drag threshold) is STILL rejected even when allowMultiClick is true
+        tracker.reset();
+        tracker.begin({pointerId: 1, clientX: 120, clientY: 120}, 2000);
+        tracker.noteMouseDown({detail: 1, clientX: 120, clientY: 120}, 2002);
+        expect(tracker.finish({pointerId: 1, clientX: 124, clientY: 120}, {selectionShortcut: '', allowMultiClick: true}, 2020)).toBe(false);
+
+        // Double-click (0px travel) succeeds when allowMultiClick is true on non-editable target
+        tracker.begin({pointerId: 1, clientX: 120, clientY: 120}, 2120);
+        tracker.noteMouseDown({detail: 2, clientX: 120, clientY: 120}, 2122);
+        expect(tracker.finish({pointerId: 1, clientX: 120, clientY: 120}, {selectionShortcut: '', allowMultiClick: true}, 2140)).toBe(true);
+
+        // Triple-click immediately after also succeeds (0px travel)
+        tracker.begin({pointerId: 1, clientX: 121, clientY: 120}, 2240);
+        tracker.noteMouseDown({detail: 3, clientX: 121, clientY: 120}, 2242);
+        expect(tracker.finish({pointerId: 1, clientX: 121, clientY: 120}, {selectionShortcut: '', allowMultiClick: true}, 2260)).toBe(true);
+
+        // Rapid repeat-click fallback (without mousedown detail>=2) also succeeds when allowMultiClick is true
+        tracker.reset();
+        tracker.begin({pointerId: 1, clientX: 200, clientY: 200}, 3000);
+        expect(tracker.finish({pointerId: 1, clientX: 200, clientY: 200}, {selectionShortcut: '', allowMultiClick: true}, 3010)).toBe(false);
+        tracker.begin({pointerId: 1, clientX: 202, clientY: 200}, 3150);
+        expect(tracker.finish({pointerId: 1, clientX: 202, clientY: 200}, {selectionShortcut: '', allowMultiClick: true}, 3170)).toBe(true);
+
+        // Editable target blocks multi-click auto-trigger even when allowMultiClick is true, while real drags still work
+        tracker.reset();
+        tracker.begin({pointerId: 1, clientX: 300, clientY: 100}, 4000);
+        tracker.noteMouseDown({detail: 2, clientX: 300, clientY: 100}, 4002);
+        expect(tracker.finish({pointerId: 1, clientX: 300, clientY: 100}, {selectionShortcut: '', allowMultiClick: true, isEditableTarget: true}, 4020)).toBe(false);
+
+        tracker.reset();
+        tracker.begin({pointerId: 1, clientX: 300, clientY: 100}, 5000);
+        tracker.noteMouseDown({detail: 1, clientX: 300, clientY: 100}, 5002);
+        expect(tracker.finish({pointerId: 1, clientX: 350, clientY: 100}, {selectionShortcut: '', allowMultiClick: true, isEditableTarget: true}, 5050)).toBe(true);
+
+        // Modifier guards (Meta, unmatched Ctrl, Shift on down, unmatched Shift on up) still block multi-click
+        tracker.reset();
+        tracker.begin({pointerId: 1, clientX: 400, clientY: 100, metaKey: true}, 6000);
+        tracker.noteMouseDown({detail: 2, clientX: 400, clientY: 100}, 6002);
+        expect(tracker.finish({pointerId: 1, clientX: 400, clientY: 100, metaKey: true}, {selectionShortcut: '', allowMultiClick: true}, 6020)).toBe(false);
+
+        tracker.reset();
+        tracker.begin({pointerId: 1, clientX: 400, clientY: 100, ctrlKey: true}, 7000);
+        tracker.noteMouseDown({detail: 2, clientX: 400, clientY: 100}, 7002);
+        expect(tracker.finish({pointerId: 1, clientX: 400, clientY: 100, ctrlKey: true}, {selectionShortcut: '', allowMultiClick: true}, 7020)).toBe(false);
+
+        tracker.reset();
+        tracker.begin({pointerId: 1, clientX: 400, clientY: 100, ctrlKey: true}, 8000);
+        tracker.noteMouseDown({detail: 2, clientX: 400, clientY: 100}, 8002);
+        expect(tracker.finish({pointerId: 1, clientX: 400, clientY: 100, ctrlKey: true}, {selectionShortcut: 'Control', allowMultiClick: true}, 8020)).toBe(true);
+
+        tracker.reset();
+        tracker.begin({pointerId: 1, clientX: 400, clientY: 100, shiftKey: true}, 9000);
+        tracker.noteMouseDown({detail: 2, clientX: 400, clientY: 100}, 9002);
+        expect(tracker.finish({pointerId: 1, clientX: 400, clientY: 100, shiftKey: true}, {selectionShortcut: 'Shift', allowMultiClick: true}, 9020)).toBe(false);
+
+        tracker.reset();
+        tracker.begin({pointerId: 1, clientX: 400, clientY: 100}, 10000);
+        tracker.noteMouseDown({detail: 2, clientX: 400, clientY: 100}, 10002);
+        expect(tracker.finish({pointerId: 1, clientX: 400, clientY: 100, shiftKey: true}, {selectionShortcut: '', allowMultiClick: true}, 10020)).toBe(false);
+    });
+
     it('tracks pure modifier clean-tap shortcuts and cancels on combo keys, repeat, composing, or external cancel', () => {
         expect(isPureModifierSelectionShortcut('Control')).toBe(true);
         expect(isPureModifierSelectionShortcut('Alt')).toBe(true);

@@ -52,11 +52,14 @@ beforeEach(async () => {
   vi.doMock('@/src/core/config/catalog', () => ({options: fixture.options, getMultilingualTargetLanguageLabel: fixture.label}))
   vi.doMock('@/src/services/config/store', () => ({config: fixture.config, subscribeConfig: fixture.subscribe}))
   vi.doMock('@/src/ui/interfaceAppearance', () => ({applyInterfaceSkin: (value: string) => fixture.appearance('skin', value), applyInterfaceFont: (value: string) => fixture.appearance('font', value), applyInterfaceTheme: (value: string) => fixture.appearance('theme', value)}))
-  vi.doMock('element-plus/es/components/select/index', () => ({ElOption: {props: ['value', 'label'], setup: (props: {value: string; label: string}) => () => runtime.h('div', {'data-option': props.value}, props.label)}}))
-  vi.doMock('@/src/ui/components/UiSelect.vue', () => ({default: {inheritAttrs: false, setup(_: unknown, {attrs, slots, expose}: any) {
+  vi.doMock('@/src/ui/components/UiSelectLite.vue', () => ({default: {inheritAttrs: false, props: ['options', 'touchHeight', 'modelValue', 'disabled'], setup(props: any, {attrs, slots, expose}: any) {
     const instance = runtime.getCurrentInstance()!, opened = runtime.ref(false), show = (value: boolean) => {opened.value = value;instance.vnode.props!.onVisibleChange(value)}
     expose({blur: () => {fixture.selectBlur();show(false)}});fixture.selects.push({instance, show})
-    return () => runtime.h('section', {...attrs, 'data-select-port': 'true', tabindex: '0'}, [slots.label?.(), opened.value ? slots.default?.() : null, opened.value ? slots.footer?.() : null])
+    return () => runtime.h('section', {...attrs, 'data-select-port': 'true', 'data-touch-height': props.touchHeight ?? undefined, tabindex: '0'}, [
+      slots.label?.(),
+      opened.value ? (props.options ?? []).map((item: {value: string; label: string}) => runtime.h('div', {key: item.value, 'data-option': item.value}, item.label)) : null,
+      opened.value ? slots.footer?.() : null,
+    ])
   }}}))
   vi.doMock('@/src/ui/components/UiLanguageOnboarding.vue', () => ({default: {inheritAttrs: false, setup(_: unknown, {attrs}: any) {
     fixture.onboardings.push({instance: runtime.getCurrentInstance()});return () => runtime.h('section', {...attrs, 'data-onboarding-port': 'true'})
@@ -95,35 +98,31 @@ describe('PopupLanguageSelect 实际事件归属', () => {
     const add = vi.spyOn(viewport, 'addEventListener'), remove = vi.spyOn(viewport, 'removeEventListener');
     return {viewport, frames, add, remove, flush: () => {const pending = [...frames.values()];frames.clear();for (const callback of pending) callback(0)}};
   }
-  function viewportEffect() {
-    const options = handles(select())['popper-options'];
-    expect(options).toBeTruthy();
-    return {options, effect: options.modifiers.find((modifier: {name: string}) => modifier.name === 'fluentreadPopupLanguageViewport').effect};
+  function currentTouchHeight() {
+    return handles(select())['touch-height'] ?? null;
   }
   it.each(['coarse', 'android'])('%s 语言列表随可见高度及平移重算，关闭取消已排队更新并拒绝旧浮层写入', async mode => {
     const v = touchViewport(mode === 'coarse');if (mode === 'android') document.documentElement.setAttribute('data-fluentread-android-popup', '');
-    await mount(selectPath, {modelValue: 'en'});await open();const first = select(), before = viewportEffect();
-    const popper = document.createElement('div');popper.className = 'fluentread-popup-language-popper';
-    const cleanup = before.effect({state: {elements: {popper}}});expect(popper.style.getPropertyValue('--fluentread-popup-language-height')).toBe('600px');
+    await mount(selectPath, {modelValue: 'en'});await open();const first = select();
+    expect(currentTouchHeight()).toBe(600);
     v.viewport.height = 58;v.viewport.offsetTop = 240;v.viewport.dispatchEvent(new win.Event('resize'));v.viewport.dispatchEvent(new win.Event('scroll'));
-    expect(v.frames.size).toBe(1);v.flush();await settle();const after = viewportEffect();cleanup();after.effect({state: {elements: {popper}}});
-    expect(after.options).not.toBe(before.options);expect(popper.style.getPropertyValue('--fluentread-popup-language-height')).toBe('58px');
+    expect(v.frames.size).toBe(1);v.flush();await settle();
+    expect(currentTouchHeight()).toBe(58);
     expect(select() === first).toBe(true);expect(source.modelValue).toBe('en');expect(updates).not.toHaveBeenCalled();
-    v.viewport.offsetTop = 250;v.viewport.dispatchEvent(new win.Event('scroll'));v.flush();await settle();expect(viewportEffect().options).not.toBe(after.options);
+    v.viewport.offsetTop = 250;v.viewport.dispatchEvent(new win.Event('scroll'));v.flush();await settle();expect(currentTouchHeight()).toBe(58);
     const staleClose = eventOf(document.querySelector('.popup-language-close')!);
     v.viewport.dispatchEvent(new win.Event('resize'));expect(v.frames.size).toBe(1);staleClose();await settle();
     expect(fixture.selectBlur).toHaveBeenCalledOnce();expect(state.menuOpen).toBe(false);expect(v.frames.size).toBe(0);expect(document.querySelector('.popup-language-close')).toBeNull();
     for (const [name, listener] of v.add.mock.calls) expect(v.remove).toHaveBeenCalledWith(name, listener);
-    popper.style.removeProperty('--fluentread-popup-language-height');before.effect({state: {elements: {popper}}});expect(popper.style.getPropertyValue('--fluentread-popup-language-height') ?? '').toBe('');
+    expect(currentTouchHeight()).toBeNull();
     await open();staleClose();await settle();expect(state.menuOpen).toBe(true);expect(fixture.selectBlur).toHaveBeenCalledOnce();
     handles(select())['onUpdate:modelValue']('de');expectOneUpdate('de');
   });
   it.each(['disabled', 'cached', 'pagehide', 'unmount'])('%s 释放触屏语言列表订阅，排队及迟到的浮层回调不再写入', async reason => {
-    const v = touchViewport(true);await mount(selectPath, {modelValue: 'en'});await open();const old = viewportEffect();
+    const v = touchViewport(true);await mount(selectPath, {modelValue: 'en'});await open();expect(currentTouchHeight()).toBe(600);
     v.viewport.dispatchEvent(new win.Event('resize'));expect(v.frames.size).toBe(1);invalidate(reason);await settle();expect(v.frames.size).toBe(0);
     for (const [name, listener] of v.add.mock.calls) expect(v.remove).toHaveBeenCalledWith(name, listener);
-    const popper = document.createElement('div');popper.className = 'fluentread-popup-language-popper';old.effect({state: {elements: {popper}}});
-    expect(popper.style.getPropertyValue('--fluentread-popup-language-height') ?? '').toBe('');v.viewport.dispatchEvent(new win.Event('scroll'));expect(v.frames.size).toBe(0);expect(updates).not.toHaveBeenCalled();
+    v.viewport.dispatchEvent(new win.Event('scroll'));expect(v.frames.size).toBe(0);expect(updates).not.toHaveBeenCalled();
   });
   it.each(['disabled', 'source', 'value', 'cached', 'pagehide', 'unmount'])('%s 后拒绝捕获的选择及可见性事件', async reason => {
     await mount(selectPath, {modelValue: 'en'});await open();const old = handles(select());invalidate(reason);await settle()
@@ -131,7 +130,7 @@ describe('PopupLanguageSelect 实际事件归属', () => {
   })
   it.each([false, true])('源语言=%s 的配对缓存恢复开启新选择，隐藏前的迟到结果和浮层不能回写', async sourceLanguage => {
     const v = touchViewport(true);await mount(selectPath, {modelValue: 'en', source: sourceLanguage});await open()
-    const root = state, first = select(), old = handles(first), oldEffect = viewportEffect(), result = deferred<string>()
+    const root = state, first = select(), old = handles(first), result = deferred<string>()
     const pending = result.promise.then(value => old['onUpdate:modelValue'](value))
     v.viewport.dispatchEvent(new win.Event('resize'));expect(v.frames.size).toBe(1)
     pageTransition('pagehide', true);await settle();expect(state.pageExited).toBe(true);expect(handles(select()).disabled).toBe(true);expect(v.frames.size).toBe(0)
@@ -139,8 +138,7 @@ describe('PopupLanguageSelect 实际事件归属', () => {
     pageTransition('pageshow', true);await settle();expect(state).toBe(root);expect(select()).not.toBe(first);expect(handles(select()).disabled).toBe(false);expect(state.menuOpen).toBe(false)
     await open();const current = select();pageTransition('pageshow', true);await settle();expect(select()).toBe(current)
     result.resolve('de');await pending;old.onVisibleChange(false)
-    const popper = document.createElement('div');popper.className = 'fluentread-popup-language-popper';oldEffect.effect({state: {elements: {popper}}})
-    expect(popper.style.getPropertyValue('--fluentread-popup-language-height') ?? '').toBe('');expect(updates).not.toHaveBeenCalled();expect(state.menuOpen).toBe(true)
+    expect(updates).not.toHaveBeenCalled();expect(state.menuOpen).toBe(true)
     handles(select())['onUpdate:modelValue']('de');expectOneUpdate('de')
   })
   it('普通退出后的 persisted hide/show 不能重新启用语言选择', async () => {

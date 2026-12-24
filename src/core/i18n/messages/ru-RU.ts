@@ -769,6 +769,8 @@ export const ruRUMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.pageRecognition.pageTitleDescription": "Также переводит заголовок вкладки браузера",
     "settings.pageRecognition.sidebar": "Перевод боковой панели",
     "settings.pageRecognition.sidebarDescription": "Также переводит боковые панели и навигацию (с нового перевода)",
+    "settings.pageTranslation.sourceLanguageOnly": "Переводить только с выбранного исходного языка",
+    "settings.pageTranslation.sourceLanguageOnlyDescription": "Выберите исходный язык во всплывающем окне. Текст с неопределённым языком остаётся в оригинале.",
     "settings.paragraph.minLength": "Минимальное число символов",
     "settings.paragraph.minLengthDescription": "Пропускает слишком короткие абзацы, сокращая лишние запросы",
     "settings.paragraph.eagerCharacters": "Символы, переводимые без прокрутки",

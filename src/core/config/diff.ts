@@ -332,6 +332,7 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     disableSelectionTranslator: {group: 'translation', label: '划词翻译', format: (value) => formatBoolean(value, true)},
     selectionTranslatorPresentation: {group: 'translation', label: '划词呈现方式', format: (value) => value === 'card' ? '卡片模式' : '普通翻译'},
     selectionTranslatorAutoDismiss: {group: 'translation', label: '继续阅读时自动收起', format: formatBoolean},
+    selectionTranslatorMultiClick: {group: 'translation', label: '双击/三击选词触发', format: formatBoolean},
     selectionTranslatorMode: {group: 'translation', label: '划词显示模式', format: (value) => formatEnum(value, SELECTION_MODE_LABELS)},
     selectionTranslatorTrigger: {group: 'translation', label: '划词触发方式', format: (value) => formatEnum(value, SELECTION_TRIGGER_LABELS)},
     selectionTranslatorHotkey: {group: 'translation', label: '划词快捷键', format: (value) => formatEnum(value, SELECTION_TRIGGER_LABELS)},
@@ -372,6 +373,7 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     floatingBallHotkey: {group: 'translation', label: '全文翻译快捷键', format: (value) => formatEnum(value, FLOATING_HOTKEY_LABELS)},
     customFloatingBallHotkey: {group: 'translation', label: '自定义全文快捷键'},
     quickTranslationProfiles: {group: 'translation', label: '快捷翻译方案', format: formatQuickTranslationProfiles},
+    pageSourceLanguageOnly: {group: 'translation', label: '只翻译指定源语言', format: formatBoolean},
     excludedLanguages: {group: 'translation', label: '不翻译的语言', format: value => Array.isArray(value)
         ? value.map(language => formatEnum(language, LANGUAGE_LABELS)).join('、') || '无' : '无'},
     excludedTags: {group: 'translation', label: '不翻译的标签', format: value => Array.isArray(value)

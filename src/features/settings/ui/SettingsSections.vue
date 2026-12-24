@@ -150,6 +150,9 @@
           </div>
         </SettingsItem>
         <ClickSelectionSettings :config="config" :active="viewActive && props.activeSection === 'settings-selection'" />
+        <SettingsItem :label="t('settings.selection.multiClickTrigger')" :description="t('settings.selection.multiClickTriggerDescription')">
+          <el-switch v-model="config.selectionTranslatorMultiClick" class="settings-toggle" :aria-label="t('settings.selection.multiClickTrigger')" />
+        </SettingsItem>
         <SettingsItem label="继续阅读时自动收起" description="滚动页面或复制原文时自动收起卡片外入口">
           <el-switch v-model="config.selectionTranslatorAutoDismiss" class="settings-toggle" aria-label="继续阅读时自动收起" />
         </SettingsItem>
@@ -277,6 +280,9 @@
           </SettingsItem>
           <SettingsItem label="全文翻译范围" help="“按阅读进度”预翻译可视区域附近的内容；“立即翻译到网页底部”处理已加载的整页及后续新增内容，可能增加无限滚动页面的请求量和费用；下次启动全文翻译时生效">
             <SegmentedControl v-model="config.fullPageTranslationMode" :options="fullPageTranslationModeOptions" label="全文翻译范围" />
+          </SettingsItem>
+          <SettingsItem id="page-source-language-only-setting" :label="t('settings.pageTranslation.sourceLanguageOnly')" :description="t('settings.pageTranslation.sourceLanguageOnlyDescription')">
+            <el-switch v-model="config.pageSourceLanguageOnly" class="settings-toggle" :disabled="config.from === 'auto'" :aria-label="t('settings.pageTranslation.sourceLanguageOnly')" />
           </SettingsItem>
           <SettingsItem id="ai-context-setting" :label="t('popup.aiContext.settingsTitle')" :description="t('popup.aiContext.how')">
             <el-switch v-model="config.enableAIContext" class="settings-toggle" :aria-label="t('popup.aiContext.settingsTitle')" />
@@ -880,7 +886,7 @@ function updateTheme(theme: string) {
 // 配置信息
 const config = ref(new Config());
 // 适配修复的返回操作只属于当前配置与识别范围；保存或外部更新后旧查询不能激活网页。
-const siteRepairContext = computed(() => [config.value, JSON.stringify([config.value.siteAdaptation, config.value.translationScope])]);
+const siteRepairContext = computed(() => [config.value, config.value.siteAdaptation, config.value.translationScope]);
 const sendConfigMessage = browser.runtime.sendMessage.bind(browser.runtime);
 const persistConfigPatch = (value: unknown) => requestConfigPatch(value, sendConfigMessage);
 // 适配器有显式 JSON 保存动作，等待后台提交后才确认；订阅会同步权威状态，避免触发另一份全量快照保存。

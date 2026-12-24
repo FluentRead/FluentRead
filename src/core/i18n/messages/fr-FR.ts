@@ -769,6 +769,8 @@ export const frFRMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.pageRecognition.pageTitleDescription": "Traduit aussi le titre de l’onglet",
     "settings.pageRecognition.sidebar": "Traduction de la barre latérale",
     "settings.pageRecognition.sidebarDescription": "Traduit aussi barres latérales et navigation (prochaine traduction)",
+    "settings.pageTranslation.sourceLanguageOnly": "Traduire uniquement la langue source sélectionnée",
+    "settings.pageTranslation.sourceLanguageOnlyDescription": "Choisissez une langue source dans la fenêtre de l’extension. Le texte dont la langue reste incertaine est conservé.",
     "settings.paragraph.minLength": "Nombre minimal de caractères",
     "settings.paragraph.minLengthDescription": "Ignore les paragraphes trop courts pour éviter les micro-requêtes",
     "settings.paragraph.eagerCharacters": "Caractères traduits sans défilement",

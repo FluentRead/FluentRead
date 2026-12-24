@@ -769,6 +769,8 @@ export const esESMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.pageRecognition.pageTitleDescription": "Traduce también el título de la pestaña",
     "settings.pageRecognition.sidebar": "Traducción de la barra lateral",
     "settings.pageRecognition.sidebarDescription": "Traduce barras laterales y navegación; aplica en la próxima traducción",
+    "settings.pageTranslation.sourceLanguageOnly": "Traducir solo el idioma de origen seleccionado",
+    "settings.pageTranslation.sourceLanguageOnlyDescription": "Elige un idioma de origen en la ventana emergente. El texto cuyo idioma no se pueda confirmar se conserva sin cambios.",
     "settings.paragraph.minLength": "Número mínimo de caracteres",
     "settings.paragraph.minLengthDescription": "Omite párrafos muy cortos para reducir solicitudes innecesarias",
     "settings.paragraph.eagerCharacters": "Caracteres traducidos sin desplazarse",

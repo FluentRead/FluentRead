@@ -163,6 +163,11 @@ describe('配置差异预览', () => {
         expect(legacy?.[0].after).toBe(changes?.[0].after.split('、')[0]);
     });
 
+    it('只翻译指定源语言以开启关闭预览', () => {
+        const changes = group(buildConfigDiff({pageSourceLanguageOnly: false}, {pageSourceLanguageOnly: true}), 'translation')?.changes;
+        expect(changes).toEqual([{key: 'pageSourceLanguageOnly', label: '只翻译指定源语言', before: '关闭', after: '开启'}]);
+    });
+
     it('常用服务的添加与删除记录为独立偏好，缺失旧值也能预览', () => {
         const changes = group(buildConfigDiff({favoriteServices: []}, {favoriteServices: ['openai']}), 'translationServices')?.changes;
         expect(changes).toEqual([{key: 'favoriteServices', label: '常用翻译服务', before: '无', after: 'OpenAI'}]);
@@ -1475,6 +1480,13 @@ describe('配置差异与等值比较边界覆盖', () => {
         expect(group(extended, 'tools')?.changes).toEqual(expect.arrayContaining([
             {key: 'personalCorrectionsEnabled', label: '个人校订', before: '关闭', after: '开启'},
         ]));
+        const multiClickDiff = buildConfigDiff(
+            {selectionTranslatorMultiClick: false},
+            {selectionTranslatorMultiClick: true},
+        );
+        expect(group(multiClickDiff, 'translation')?.changes).toEqual([
+            {key: 'selectionTranslatorMultiClick', label: '双击/三击选词触发', before: '关闭', after: '开启'},
+        ]);
     });
 
     it('Config 全部公开字段均注册中文标签，不回退到原始英文键名', () => {

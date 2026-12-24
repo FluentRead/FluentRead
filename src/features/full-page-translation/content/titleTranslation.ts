@@ -12,6 +12,7 @@ import {hasDistinctTargetTranslation as hasDistinctTranslation} from '@/src/core
 import {translateText} from '@/src/services/translation/client';
 import {shouldSkipChineseTargetParagraph, shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {createSnapshotTranslateOptions, type FullPageTranslationConfigSnapshot} from './translationRequest';
+import {allowsPageSourceLanguage} from './translationConfigSnapshot';
 import {registerPageTitleTranslationView} from './pageTitleSource';
 
 /** SPA 的一次路由切换常连续改写标题；合并抖动，只翻译稳定下来的那一次。 */
@@ -55,7 +56,8 @@ async function translateCurrentTitle(active: TitleTranslationState): Promise<voi
     if (!body.trim()) return;
     // 与正文一致：已是目标语言或命中会话排除列表的标题不再发请求；
     // 中文目标下含连续汉字正文的标题同样保留原文，不再翻一遍中文。
-    if (shouldSkipTranslationForTarget(body, active.snapshot.targetLanguage, active.snapshot.excludedLanguages)
+    if (!allowsPageSourceLanguage(active.snapshot, body)
+        || shouldSkipTranslationForTarget(body, active.snapshot.targetLanguage, active.snapshot.excludedLanguages)
         || shouldSkipChineseTargetParagraph(body, active.snapshot.targetLanguage)) return;
 
     let translated: string;

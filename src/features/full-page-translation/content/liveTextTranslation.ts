@@ -22,7 +22,7 @@ import {extractTranslationText} from '@/src/core/translation/text';
 import {hasDistinctTargetTranslation as hasDistinctTranslation} from '@/src/core/translation/targetResult';
 import {isClearlyWrongLanguageResponse, isUnchangedTranslationResponse} from '@/src/core/translation/resultValidation';
 import type {TranslationQueueSession} from '@/src/services/translation/queue';
-import {copyFullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
+import {allowsPageSourceLanguage, copyFullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
 import {isPersonalCorrectionEnabled, lookupPersonalCorrection, type PersonalCorrectionSnapshot} from './personalCorrections';
 import * as translationRequest from './translationRequest';
 import type {
@@ -250,7 +250,9 @@ export async function createTranslationRequest(
             ? {kind: 'live-text', complete: false, changed: false, sources: [], translations: [], nodes: [], slots: []}
             : {kind: 'snapshot', sources: [], translations: []};
     }
-    const {parts, origins, requestOrigins, source, inlineCodePacket} = prepared;
+    const {parts, origins, requestOrigins, inlineCodePacket} = prepared;
+    let {source} = prepared;
+    if (source && !allowsPageSourceLanguage(snapshot, source)) source = null;
     const personalCorrection = mode === 'bilingual' && import.meta.env.BROWSER !== 'userscript' && source
         ? await lookupPersonalCorrection(node, source, snapshot.sourceLanguage, snapshot.targetLanguage, signal) : undefined;
     if (personalCorrection?.translation) {

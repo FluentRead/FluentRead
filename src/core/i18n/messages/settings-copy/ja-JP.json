@@ -147,6 +147,8 @@
     "settings.floatingBall.siteRulesHint": "サイト別の非表示設定は「サイトルール」で一括管理できます",
     "settings.translation.advancedStrategy": "ページ認識と詳細戦略",
     "settings.translation.hoverAdvanced": "遅延とクイック設定",
+    "settings.selection.multiClickTrigger": "ダブル／トリプルクリックで起動",
+    "settings.selection.multiClickTriggerDescription": "ダブルクリックでの単語選択やトリプルクリックでの段落選択時に選択翻訳を自動起動します（誤動作防止のため既定でオフ）",
     "settings.selection.triggerAdvanced": "表示タイミング",
     "settings.selection.instructionsTitle": "カスタム指示",
     "settings.video.advancedAppearance": "字幕の外観を微調整",

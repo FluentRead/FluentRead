@@ -1572,6 +1572,8 @@ export default defineConfig({
                 'src/features/video-subtitle/semanticBoundaries.ts',
                 'src/features/video-subtitle/ui/useSemanticRefinement.ts',
                 'src/providers/translation/aiSse.ts',
+                'src/shared/dom/pointerTracker.ts',
+                'src/ui/components/UiSelectLite.vue',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

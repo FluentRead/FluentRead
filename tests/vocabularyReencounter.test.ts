@@ -615,6 +615,33 @@ describe('reading work stops and yields before blocking the page', () => {
     await vi.advanceTimersByTimeAsync(180);
     f.finish();
     expect(f.changed).toHaveBeenCalledTimes(callsBefore + 1);
+    // 空闲时微小滚动（< 80px 且 < 25% 视口）跳过全量重扫；大幅滚动正常重扫。
+    Object.defineProperty(f.window, 'scrollY', {configurable: true, value: 20});
+    f.document.dispatchEvent(new f.window.Event('scroll'));
+    await vi.advanceTimersByTimeAsync(180);
+    expect(f.changed).toHaveBeenCalledTimes(callsBefore + 1);
+    Object.defineProperty(f.window, 'scrollY', {configurable: true, value: Math.max(200, f.window.innerHeight)});
+    f.document.dispatchEvent(new f.window.Event('scroll'));
+    await vi.advanceTimersByTimeAsync(180);
+    f.finish();
+    expect(f.changed).toHaveBeenCalledTimes(callsBefore + 2);
+    Object.defineProperty(f.window, 'innerHeight', {configurable: true, value: undefined});
+    f.document.dispatchEvent(new f.window.Event('scroll'));
+    await vi.advanceTimersByTimeAsync(180);
+    f.finish();
+    f.scanner.dispose();
+  });
+
+  it('indexes multiple direct-root shadow text occurrences without parentElement', async () => {
+    const f = sliced('<div id="sh"></div>');
+    const root = f.document.getElementById('sh')!.attachShadow({mode: 'open'});
+    const t1 = f.document.createTextNode('art');
+    const t2 = f.document.createTextNode('art');
+    root.append(t1, f.document.createElement('br'), t2);
+    f.scanner.setEntries([saved('art')]);
+    await vi.advanceTimersByTimeAsync(180);
+    f.finish();
+    expect(f.changed.mock.calls.at(-1)![0]).toHaveLength(2);
     f.scanner.dispose();
   });
 });

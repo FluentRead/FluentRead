@@ -210,15 +210,36 @@ export interface UiI18nPluginOptions {
     uiRoot?: HTMLElement | null;
     /** 扩展专属页面的标题资源 key；不传则只同步 html[lang]。 */
     documentTitleKey?: string;
+    /** 多 Shadow UI 浮层共享同一配置订阅与 UiI18nContext，末个实例卸载时统一释放。 */
+    shared?: boolean;
+}
+
+let sharedUiI18n: {context: UiI18nContext; refs: number} | null = null;
+
+function acquireSharedUiI18nContext(): {context: UiI18nContext; release: () => void} {
+    if (!sharedUiI18n) sharedUiI18n = {context: createUiI18nContext(), refs: 0};
+    const entry = sharedUiI18n;
+    entry.refs += 1;
+    return {
+        context: entry.context,
+        release: () => {
+            entry.refs -= 1;
+            if (entry.refs === 0 && sharedUiI18n === entry) {
+                sharedUiI18n = null;
+                entry.context.dispose();
+            }
+        },
+    };
 }
 
 export function createUiI18nPlugin(options: UiI18nPluginOptions = {}): Plugin {
     registerUiI18nFallbackFactory(createUiI18nContext);
     return {
         install(app: App) {
-            const context = createUiI18nContext();
+            const acquired = options.shared ? acquireSharedUiI18nContext() : null;
+            const context = acquired ? acquired.context : createUiI18nContext();
             const directive = createUiI18nDirective(context);
-            const cleanup = [() => context.dispose(), () => directive.dispose()];
+            const cleanup = [acquired ? acquired.release : () => context.dispose(), () => directive.dispose()];
             let disposed = false;
             const dispose = (): void => {
                 if (disposed) return;

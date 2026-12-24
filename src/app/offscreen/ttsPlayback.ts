@@ -1209,4 +1209,13 @@ export class ProgressiveLocalTtsPlayer {
     isPlaying(): boolean {
         return this.started && !this.paused;
     }
+
+    dispose(): void {
+        this.stop(false);
+        const ctx = this.context;
+        this.context = null;
+        if (ctx && ctx.state !== 'closed') {
+            void ctx.close().catch(() => undefined);
+        }
+    }
 }

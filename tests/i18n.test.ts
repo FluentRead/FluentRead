@@ -2,7 +2,7 @@ import {siteRuleTextRows} from '@/src/core/i18n/messages/siteRules';
 import {createUiLanguageBundleFiles} from '@/src/core/i18n/bundles';
 import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {createLegacyPatternSet, localizedLegacyPatterns} from '@/src/core/i18n/messages/legacy-patterns';
 import {createRuntimeFeedbackLegacyText, runtimeFeedbackRows} from '@/src/core/i18n/messages/runtime-feedback';
 import {createLegacyCorrectionText, correctionRows} from '@/src/core/i18n/messages/legacy-corrections';
@@ -1185,6 +1185,48 @@ describe('动态旧文案资源契约', () => {
     expect(translateLegacyText('(坏', 'ko-KR')).toBe('(坏');
     registerAllUiLanguageBundles();
     expect(translateLegacyText('尾巴', 'ko-KR')).toBe('尾巴');
+  });
+
+  it('惰性编译旧正则模板：非命中桶、缺省 CJK 或缺失必要字面量均不提前执行 RegExp 构造', () => {
+    const RealRegExp = globalThis.RegExp;
+    const compiledSources: string[] = [];
+    vi.stubGlobal('RegExp', new Proxy(RealRegExp, {
+      construct(target, args, newTarget) {
+        compiledSources.push(String(args[0]));
+        return Reflect.construct(target, args, newTarget);
+      },
+    }));
+    try {
+      registerUiLanguageBundle('ko-KR', {
+        messages: {},
+        legacyText: {},
+        legacyPatterns: {
+          early: [
+            ['^(坏', '损坏'],
+            ['^甲 (\\d+)$', 'A {1}'],
+            ['需要字面量(\\d+)', 'L {1}'],
+            ['^ok (\\d+)$', 'OK {1}'],
+          ],
+          late: [],
+        },
+      });
+      compiledSources.length = 0;
+      expect(translateLegacyText('ok 7', 'ko-KR')).toBe('OK 7');
+      // 仅编译纯 ASCII 命中项；CJK 与损坏模板在纯 ASCII 输入下均不会被构造
+      expect(compiledSources).toEqual(['^ok (\\d+)$']);
+      compiledSources.length = 0;
+      expect(translateLegacyText('甲 9', 'ko-KR')).toBe('A 9');
+      expect(compiledSources).toEqual(['^甲 (\\d+)$', '^(坏']);
+      // 第二次命中使用缓存且损坏模板标记为 null，不再重复触发构造异常
+      compiledSources.length = 0;
+      expect(translateLegacyText('甲 10', 'ko-KR')).toBe('A 10');
+      expect(compiledSources).toEqual([]);
+      // 默认中文消息 key 存在但当前语言包缺少对应 messages 条目时，回退原中文源文案
+      expect(translateLegacyText(zhCNMessages['popup.donationTitle'], 'ko-KR')).toBe(zhCNMessages['popup.donationTitle']);
+    } finally {
+      vi.unstubAllGlobals();
+      registerAllUiLanguageBundles();
+    }
   });
 });
 

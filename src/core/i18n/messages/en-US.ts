@@ -1008,6 +1008,8 @@ export const enUSMessages = {
     "settings.pageRecognition.pageTitleDescription": "Also translates the browser tab title",
     "settings.pageRecognition.sidebar": "Sidebar translation",
     "settings.pageRecognition.sidebarDescription": "Also translates sidebars and navigation; applies on next translation",
+    "settings.pageTranslation.sourceLanguageOnly": "Translate only the selected source language",
+    "settings.pageTranslation.sourceLanguageOnlyDescription": "Choose a source language in the popup. Text whose language cannot be confirmed stays in its original language.",
     "settings.paragraph.minLength": "Minimum characters per paragraph",
     "settings.paragraph.minLengthDescription": "Skips very short paragraphs to reduce fragmented requests",
     "settings.paragraph.eagerCharacters": "Characters translated without scrolling",

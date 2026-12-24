@@ -229,7 +229,7 @@ export const settingsSearchTargets: readonly SettingsSearchTarget[] = [
   {
     id: 'selection-trigger', sectionId: 'settings-selection', targetId: 'selection-trigger-settings',
     label: '', labelKey: 'settingsUx.searchTarget.selectionTrigger', description: '划词翻译',
-    searchTerms: '划词翻译、划词快捷键、两点选取、中英双向划词、词典、本地朗读、AI 讲解、TTS、huacifanyi、selection translation、dictionary、tts',
+    searchTerms: '划词翻译、划词快捷键、双击选词、三击选段、两点选取、中英双向划词、词典、本地朗读、AI 讲解、TTS、huacifanyi、selection translation、double-click、dictionary、tts',
   },
 
   // 翻译与交互 · 输入与写作
@@ -620,7 +620,7 @@ export const settingsPagePanels: Readonly<Record<string, readonly SettingsPagePa
     {id: 'connections', labelKey: 'featureServices.connections', searchTerms: '连接 服务 密钥 API 模型', targetIds: ['service-catalog-section', 'service-model-section']},
   ],
   'settings-translation': [
-    {id: 'page', labelKey: 'options.panel.page', searchTerms: '全文 快捷键 多段 范围 AI 上下文 进度 页面识别 全部节点 标题 侧栏 段落 最少字符 长段落换行', targetIds: ['full-page-settings', 'ai-context-setting', 'progress-panel-setting', 'page-recognition-settings']},
+    {id: 'page', labelKey: 'options.panel.page', searchTerms: '全文 快捷键 多段 范围 指定源语言 源语言过滤 AI 上下文 进度 页面识别 全部节点 标题 侧栏 段落 最少字符 长段落换行', targetIds: ['full-page-settings', 'page-source-language-only-setting', 'ai-context-setting', 'progress-panel-setting', 'page-recognition-settings']},
     {id: 'hover', labelKey: 'options.panel.hoverSection', searchTerms: '鼠标悬浮 快捷键 延迟 局部翻译 分段 区域 快捷方案', targetIds: ['hover-translation-settings', 'section-translation-settings']},
     {id: 'reading', labelKey: 'options.panel.reading', searchTerms: '阅读辅助 双语逐句高亮 原文译文 句子对应 个人校订 修改译文 段落复制', targetIds: ['translation-sentence-highlight', 'translation-sentence-highlight-style', 'information-highlight-settings', 'personal-corrections-settings', 'paragraph-copy-settings']},
     {id: 'excluded-languages', labelKey: 'settings.excludedLanguages.title', searchTerms: '不翻译的语言 跳过语言 排除语言', targetIds: ['excluded-language-settings']},

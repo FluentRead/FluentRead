@@ -66,7 +66,7 @@ export function getTranslationInvocationIdentity(snapshot: FullPageTranslationCo
     if (cached !== undefined) return cached;
     const identity = JSON.stringify([
         snapshot.profileId ?? '', snapshot.service, snapshot.model, snapshot.thinking,
-        snapshot.sourceLanguage, snapshot.targetLanguage, snapshot.displayMode, snapshot.style,
+        snapshot.sourceLanguage, snapshot.sourceLanguageOnly, snapshot.targetLanguage, snapshot.displayMode, snapshot.style,
         snapshot.longParagraphLineBreak ?? false, snapshot.translationBeforeOriginal ?? false,
         snapshot.enableAIContext, snapshot.enableAIMultiSegment, snapshot.enableNativeBatch !== false,
         getAIMultiSegmentLimits(snapshot),
@@ -138,6 +138,7 @@ export function captureFullPageTranslationConfig(
         model,
         thinking: resolveModelThinkingPreference(config.modelThinking, service, model),
         sourceLanguage: config.from,
+        ...(config.pageSourceLanguageOnly && config.from !== 'auto' ? {sourceLanguageOnly: true as const} : {}),
         targetLanguage: overrides.targetLanguage?.trim() || config.to,
         excludedLanguages: Object.freeze(normalizeExcludedLanguages(config.excludedLanguages)),
         useCache: config.useCache,
@@ -208,6 +209,7 @@ function getSlotCacheKeyPrefix(snapshot: FullPageTranslationConfigSnapshot): str
         thinking: snapshot.thinking,
         from: snapshot.sourceLanguage,
         to: snapshot.targetLanguage,
+        sourceLanguageOnly: snapshot.sourceLanguageOnly,
         excludedLanguages: snapshot.excludedLanguages,
         enableAIContext: snapshot.enableAIContext,
         enableNativeBatch: snapshot.enableNativeBatch !== false,
@@ -233,6 +235,7 @@ function getRequestCacheKeyPrefix(snapshot: FullPageTranslationConfigSnapshot): 
         thinking: snapshot.thinking,
         from: snapshot.sourceLanguage,
         to: snapshot.targetLanguage,
+        sourceLanguageOnly: snapshot.sourceLanguageOnly,
         excludedLanguages: snapshot.excludedLanguages,
         useCache: snapshot.useCache,
         enableAIContext: snapshot.enableAIContext,

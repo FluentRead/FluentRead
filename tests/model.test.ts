@@ -43,6 +43,18 @@ describe('中英双向划词配置', () => {
     });
 });
 
+describe('双击/三击选词触发配置', () => {
+    it('默认关闭，只有明确的布尔 true 才启用', () => {
+        expect(new Config().selectionTranslatorMultiClick).toBe(false);
+        expect(normalizeConfig({}).selectionTranslatorMultiClick).toBe(false);
+        expect(normalizeConfig({selectionTranslatorMultiClick: true}).selectionTranslatorMultiClick).toBe(true);
+        expect(normalizeConfig({selectionTranslatorMultiClick: false}).selectionTranslatorMultiClick).toBe(false);
+        for (const value of ['true', 1, null, undefined, {}]) {
+            expect(normalizeConfig({selectionTranslatorMultiClick: value as unknown as boolean}).selectionTranslatorMultiClick).toBe(false);
+        }
+    });
+});
+
 describe('AI 模型编号列表', () => {
     it('DeepL API 旧配置保持 Free 端点，并持久保留明确选择的 Pro 套餐', () => {
         expect(new Config().deeplApiPlan).toBe('free');
@@ -1083,6 +1095,15 @@ describe('页面标题翻译配置', () => {
         expect(normalizeConfig({pageTitleTranslationEnabled: false}).pageTitleTranslationEnabled).toBe(false);
         // 非布尔值（旧配置或被改坏的导入）回到默认开启，而不是被当成关闭。
         expect(normalizeConfig({pageTitleTranslationEnabled: 'false'}).pageTitleTranslationEnabled).toBe(true);
+    });
+});
+
+describe('只翻译指定源语言配置', () => {
+    it('默认关闭，并仅在显式开启时保留为 true', () => {
+        expect(new Config().pageSourceLanguageOnly).toBe(false);
+        expect(normalizeConfig({}).pageSourceLanguageOnly).toBe(false);
+        expect(normalizeConfig({pageSourceLanguageOnly: true}).pageSourceLanguageOnly).toBe(true);
+        expect(normalizeConfig({pageSourceLanguageOnly: 'true'}).pageSourceLanguageOnly).toBe(false);
     });
 });
 

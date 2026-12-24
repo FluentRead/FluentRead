@@ -769,6 +769,8 @@ export const koKRMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.pageRecognition.pageTitleDescription": "브라우저 탭 제목도 함께 번역합니다",
     "settings.pageRecognition.sidebar": "사이드바 번역",
     "settings.pageRecognition.sidebarDescription": "사이드바와 탐색 영역도 번역합니다(다음 번역부터 적용)",
+    "settings.pageTranslation.sourceLanguageOnly": "선택한 원문 언어만 번역",
+    "settings.pageTranslation.sourceLanguageOnlyDescription": "팝업에서 원문 언어를 선택하세요. 언어를 확인할 수 없는 텍스트는 원문으로 유지됩니다.",
     "settings.paragraph.minLength": "번역할 최소 문자 수",
     "settings.paragraph.minLengthDescription": "너무 짧은 단락을 건너뛰어 자잘한 요청을 줄입니다",
     "settings.paragraph.eagerCharacters": "스크롤 없이 번역할 문자 수",

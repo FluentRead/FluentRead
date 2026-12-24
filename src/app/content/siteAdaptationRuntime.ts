@@ -20,7 +20,15 @@ import {resetPageTranslationContextCache} from '@/src/services/translation/conte
 
 let appliedMinimumLength: number | null = null;
 let appliedSidebarRegions: boolean | null = null;
-let appliedExcludedSelectors: string | null = null;
+let appliedExcludedSelectors: readonly string[] | null = null;
+
+function sameStringArray(left: readonly string[] | null, right: readonly string[]): boolean {
+    if (!left || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+        if (left[index] !== right[index]) return false;
+    }
+    return true;
+}
 
 function invalidatePageTranslation(): void {
     restoreOriginalContent();
@@ -36,13 +44,13 @@ export function applyCoreTranslationPreferences(source: Config): boolean {
     const minimumLength = setMinimumTranslationTextLength(source.minTranslationTextLength);
     const sidebarRegions = source.sidebarTranslationEnabled === true;
     setCurrentTranslationSidebarRegions(sidebarRegions);
-    const excludedSelectors = JSON.stringify(setCurrentTranslationExcludedSelectors(source.excludedTags));
+    const excludedSelectors = setCurrentTranslationExcludedSelectors(source.excludedTags);
     const changed = appliedMinimumLength !== minimumLength
         || appliedSidebarRegions !== sidebarRegions
-        || appliedExcludedSelectors !== excludedSelectors;
+        || !sameStringArray(appliedExcludedSelectors, excludedSelectors);
     appliedMinimumLength = minimumLength;
     appliedSidebarRegions = sidebarRegions;
-    appliedExcludedSelectors = excludedSelectors;
+    appliedExcludedSelectors = [...excludedSelectors];
     return changed;
 }
 

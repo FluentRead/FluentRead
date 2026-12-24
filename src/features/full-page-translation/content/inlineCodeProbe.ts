@@ -14,7 +14,7 @@ import {TranslationRequestError} from '@/src/services/translation/errors';
 import {shouldSkipTranslationWithEvidence} from '@/src/services/translation/languagePreflight';
 import {hasEmojiLiterals} from '@/src/core/translation/emojiLiterals';
 import type {TranslationQueueSession} from '@/src/services/translation/queue';
-import {copyFullPageTranslationConfigSnapshot, type FullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
+import {allowsPageSourceLanguage, copyFullPageTranslationConfigSnapshot, type FullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
 import {
     createSnapshotTranslateOptions,
     readGlossaryRevision,
@@ -83,7 +83,8 @@ export async function tryTranslateInlineCodeSentence(
         return entries.some(entry => protectGlossaryText(source, [entry]).tokens.length > 0);
     };
     if (glossaryRequiresProtection()) return null;
-    if (shouldSkipTranslationForTarget(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages)
+    if (!allowsPageSourceLanguage(snapshot, detectionText)
+        || shouldSkipTranslationForTarget(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages)
         || await shouldSkipTranslationWithEvidence(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages, signal)) {
         throwIfAborted(signal);
         onLanguageSkipped?.();

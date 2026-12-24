@@ -939,12 +939,12 @@ describe('Universal writing shortcut runtime', () => {
         mountWritingShortcut(aborted.signal, {
             document: doc, getHref: () => 'https://example.com', isSiteDisabled: () => false,
             mount: shortcutMocks.mountWriting, unmount: shortcutMocks.unmountWriting, isMounted: () => shortcutMocks.writingMounted,
-        });
+        })();
 
         const controller = new AbortController();
         let siteDisabled = false;
         let href = 'https://example.com/form';
-        mountWritingShortcut(controller.signal, {
+        const syncWriting = mountWritingShortcut(controller.signal, {
             document: doc,
             getHref: () => href,
             isSiteDisabled: () => siteDisabled,
@@ -952,6 +952,17 @@ describe('Universal writing shortcut runtime', () => {
             unmount: shortcutMocks.unmountWriting,
             isMounted: () => shortcutMocks.writingMounted,
         });
+        doc.dispatchEvent(keyEvent(win));
+        await vi.waitFor(() => {
+            doc.dispatchEvent(new win.Event('focusin', {bubbles: true}));
+            expect(getLastFocusedWritingEditor(doc, href)).toBe(editor);
+        });
+        syncWriting();
+        shortcutMocks.config.writing.enabled = false;
+        syncWriting();
+        shortcutMocks.config.writing.enabled = true;
+        syncWriting();
+        syncWriting();
 
         // focusin tracks lastFocusedEditor cleanly and ignores ineligible URL or non-editable focus
         doc.dispatchEvent(new win.Event('focusin', {bubbles: true}));
@@ -1140,5 +1151,25 @@ describe('Bidirectional writing hotkey conflict checks', () => {
         reactiveConfig.value.writing.writingHotkey = '';
         expect(shortcuts.quickTranslationConflictMessage('Alt+Shift+W')).toBe('');
         scope.stop();
+    });
+
+    it('logs warning without crashing when lazy editors chunk fails to load', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.resetModules();
+        vi.doMock('@/src/features/writing-assistant/editors', () => { throw new Error('chunk missing'); });
+        try {
+            const fresh = await import('@/src/features/writing-assistant/shortcutRuntime');
+            const ctrl = new AbortController();
+            const {doc} = page('<textarea id="e"></textarea>');
+            fresh.mountWritingShortcut(ctrl.signal, {
+                document: doc, getHref: () => 'https://example.com', isSiteDisabled: () => false,
+                mount: async () => {}, unmount: () => {}, isMounted: () => false,
+            });
+            await vi.waitFor(() => expect(warnSpy).toHaveBeenCalledWith('[FluentRead] 写作编辑框检测模块加载失败', expect.any(Error)));
+            ctrl.abort();
+        } finally {
+            vi.doUnmock('@/src/features/writing-assistant/editors');
+            warnSpy.mockRestore();
+        }
     });
 });

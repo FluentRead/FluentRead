@@ -317,11 +317,14 @@ describe('全文失败原因归一化与备用服务选择', () => {
 
     it('构造备用服务临时快照时保留原会话语种、样式与展示模式且不改动全局默认服务', () => {
         const previousService = storeConfig.service;
+        const previousSourceOnly = storeConfig.pageSourceLanguageOnly;
         storeConfig.service = services.openai;
+        storeConfig.pageSourceLanguageOnly = false;
         try {
             const sessionConfig = makeSnapshot({
                 glossaryIds: ['g1'],
                 profileId: 'prof-1',
+                sourceLanguageOnly: true,
                 displayModeOverridden: true,
                 excludedLanguages: ['ko'],
             });
@@ -329,6 +332,7 @@ describe('全文失败原因归一化与备用服务选择', () => {
             expect(fallback.service).toBe(services.freeTranslation);
             expect(fallback.targetLanguage).toBe('zh-Hans');
             expect(fallback.sourceLanguage).toBe('en');
+            expect(fallback.sourceLanguageOnly).toBe(true);
             expect(fallback.excludedLanguages).toEqual(['ko']);
             expect(fallback.displayMode).toBe('bilingual');
             expect(fallback.displayModeOverridden).toBe(true);
@@ -338,14 +342,17 @@ describe('全文失败原因归一化与备用服务选择', () => {
             expect(storeConfig.service).toBe(services.openai);
             expect(sessionConfig.service).toBe(services.openai);
 
+            storeConfig.pageSourceLanguageOnly = true;
             const plain = createFallbackTranslationConfigSnapshot(makeSnapshot({
                 excludedLanguages: undefined,
                 displayModeOverridden: undefined,
             }), services.microsoft);
             expect(plain.service).toBe(services.microsoft);
+            expect(plain.sourceLanguageOnly).toBeUndefined();
             expect(plain.displayModeOverridden).toBeUndefined();
         } finally {
             storeConfig.service = previousService;
+            storeConfig.pageSourceLanguageOnly = previousSourceOnly;
         }
     });
 });

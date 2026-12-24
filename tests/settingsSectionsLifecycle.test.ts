@@ -1496,6 +1496,8 @@ describe('设置父模板分区字段与编辑确认',()=>{
         const f=await settingsUiFixture('settings-selection',{selectionTranslatorMode:'bilingual',selectionTranslatorTrigger:'hover',to:'en'});
         await f.port('selection:');
         await f.choose('划词显示内容','仅译文');expect(f.state.config.selectionTranslatorMode).toBe('translation-only');expect(f.state.config.disableSelectionTranslator).toBe(false);
+        expect(f.state.config.selectionTranslatorMultiClick).toBe(false);
+        await f.emit('el-switch:settings.selection.multiClickTrigger','update:modelValue',true);expect(f.state.config.selectionTranslatorMultiClick).toBe(true);
         await f.emit('el-switch:继续阅读时自动收起','update:modelValue',false);expect(f.state.config.selectionTranslatorAutoDismiss).toBe(false);
         await f.emit('el-switch:中英双向划词','update:modelValue',false);expect(f.state.config.selectionTranslatorBidirectional).toBe(false);
         // 悬停打开卡片等待与选区稳定等待归属不同字段，互不覆盖。
@@ -1546,8 +1548,8 @@ describe('设置父模板分区字段与编辑确认',()=>{
         expect(f.send).toHaveBeenLastCalledWith(8,{type:'toggleSelectionAreaTranslator',isEnabled:true});
     });
     it('页面识别开关只保存范围、标题和侧栏策略，不立即重新翻译',async()=>{
-        const f=await settingsUiFixture('settings-translation',{translationScope:'content',pageTitleTranslationEnabled:false,sidebarTranslationEnabled:false});
-        for(const [label,value,key]of [['settings.pageRecognition.allNodes','all','translationScope'],['settings.pageRecognition.pageTitle',true,'pageTitleTranslationEnabled'],['settings.pageRecognition.sidebar',true,'sidebarTranslationEnabled']] as const){
+        const f=await settingsUiFixture('settings-translation',{translationScope:'content',pageTitleTranslationEnabled:false,sidebarTranslationEnabled:false,from:'en',pageSourceLanguageOnly:false});
+        for(const [label,value,key]of [['settings.pageTranslation.sourceLanguageOnly',true,'pageSourceLanguageOnly'],['settings.pageRecognition.allNodes','all','translationScope'],['settings.pageRecognition.pageTitle',true,'pageTitleTranslationEnabled'],['settings.pageRecognition.sidebar',true,'sidebarTranslationEnabled']] as const){
             f.patch.mockClear();await f.emit(`el-switch:${label}`,'update:modelValue',value);expect(f.state.config[key]).toBe(value);expect(f.patch).toHaveBeenCalledOnce();
         }
         expect(f.query).not.toHaveBeenCalled();expect(f.send).not.toHaveBeenCalled();

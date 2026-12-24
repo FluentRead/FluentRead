@@ -55,6 +55,7 @@ describe('content site adaptation composition', () => {
         effects.events = [];
         expect(applyCoreTranslationPreferences(preferences({minTranslationTextLength: 4, sidebarTranslationEnabled: true, excludedTags: ['blockquote']}))).toBe(false);
         expect(effects.events).toEqual(['min:4', 'sidebar:true', 'excluded:blockquote']);
+        expect(applyCoreTranslationPreferences(preferences({minTranslationTextLength: 4, sidebarTranslationEnabled: true, excludedTags: ['.ad']}))).toBe(true);
         expect(applyCoreTranslationPreferences(preferences({minTranslationTextLength: 4, sidebarTranslationEnabled: true, excludedTags: ['blockquote', '.ad']}))).toBe(true);
         expect(applyCoreTranslationPreferences(preferences({minTranslationTextLength: 4}))).toBe(true);
         expect(applyCoreTranslationPreferences(preferences({minTranslationTextLength: 9}))).toBe(true);

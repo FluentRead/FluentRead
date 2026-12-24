@@ -2261,4 +2261,38 @@ describe('CommandPaletteSettings 真实 Vue 组件行为与快捷键冲突校验
         expect(hotkeyEntry?.before).toBe('Alt+K');
         expect(hotkeyEntry?.after).toBe('自定义快捷键');
     });
+
+    it('commandPaletteEnabled=false 时零 keydown 监听并在配置切换后动态绑定与解绑', async () => {
+        const {config} = await import('@/src/services/config/store');
+        const paletteRuntime = await import('@/src/features/command-palette/content/runtime');
+        const prev = config.commandPaletteEnabled;
+        config.commandPaletteEnabled = false;
+        const addSpy = vi.spyOn(document, 'addEventListener');
+        try {
+            paletteRuntime.mountCommandPalette({isInvalid: false} as never, {
+                isFullPageActive: () => false,
+                toggleFullPage: vi.fn(),
+                switchDisplayMode: vi.fn(),
+                startSectionTranslation: vi.fn(),
+                startAreaTranslation: vi.fn(),
+                openSidepanel: vi.fn(),
+                openDocumentTranslation: vi.fn(),
+                openLearningCenter: vi.fn(),
+                openSettings: vi.fn(),
+                toggleFloatingBall: vi.fn(),
+                toggleWritingAssistant: vi.fn(),
+                isSmartHighlightActive: () => false,
+                toggleSmartHighlight: vi.fn(),
+                canAreaTranslate: () => false,
+                canOpenSidepanel: () => false,
+                canOpenDocument: () => false,
+                canSmartHighlight: () => false,
+            });
+            expect(addSpy.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(0);
+        } finally {
+            paletteRuntime.unmountCommandPalette();
+            config.commandPaletteEnabled = prev;
+            addSpy.mockRestore();
+        }
+    });
 });

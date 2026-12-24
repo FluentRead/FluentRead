@@ -114,7 +114,7 @@ describe('popup feature visibility', () => {
         expect(runInNewContext(featureTitle, {config: {on: false}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s, pluginDisabledHint: 'OFF'})).toBe('OFF');
         expect(runInNewContext(featureTitle, {config: {on: true}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s, pluginDisabledHint: 'OFF'})).toBe('A · B');
 
-        const languageSelect = templateElements(source('src/app/popup/PopupLanguageSelect.vue')).find(node => node.tag === 'UiSelect')!;
+        const languageSelect = templateElements(source('src/app/popup/PopupLanguageSelect.vue')).find(node => node.tag === 'UiSelectLite')!;
         const languageTitle = directive(languageSelect, 'bind', 'title')!;
         expect(runInNewContext(languageTitle, {context: {active: {value: false}}, pageExited: false, props: {}, selectedLabel: 'English'})).toBeUndefined();
         expect(runInNewContext(languageTitle, {context: {active: {value: false}}, pageExited: false, props: {disabledTitle: 'OFF'}, selectedLabel: 'English'})).toBe('OFF');

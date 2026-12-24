@@ -56,12 +56,12 @@ jobs:
       targets: ${{ steps.drift.outputs.targets }}
     steps:
       - name: Checkout repository with history
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - name: Detect UI and docs asset drift
@@ -97,7 +97,7 @@ jobs:
           exit "$exit_code"
       - name: Upload drift report artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ui-asset-drift-report
           path: |
@@ -118,11 +118,11 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Download drift report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ui-asset-drift-report
           path: reports/automation

@@ -36,11 +36,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - name: Generate multi-store reviews digest
@@ -68,7 +68,7 @@ jobs:
               --out-json artifacts/store-reviews-digest/digest.json
           fi
       - name: Upload reviews digest artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: store-reviews-digest
           path: artifacts/store-reviews-digest/

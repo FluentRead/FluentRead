@@ -50,11 +50,11 @@ jobs:
       source_commit: ${{ steps.source.outputs.commit }}
       skip_scheduled: ${{ steps.schedule_guard.outputs.skip }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - name: Validate version and release source
@@ -103,12 +103,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -118,7 +118,7 @@ jobs:
           pnpm rebuild esbuild
           pnpm exec wxt prepare
       - name: Restore verified typecheck cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/cache/extension.tsbuildinfo
           key: fluentread-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json') }}-${{ needs.plan.outputs.source_commit }}
@@ -148,13 +148,13 @@ jobs:
       FLUENTREAD_TEST_MAX_WORKERS: 2
       FLUENTREAD_TEST_CONCURRENCY: 1
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -181,7 +181,7 @@ jobs:
             --coverage.thresholds.functions=0 \
             --coverage.thresholds.lines=0 \
             "${SHARD_FILES[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-coverage-shard-${{ matrix.shard }}
           path: coverage/shard-${{ matrix.shard }}/coverage-final.json
@@ -195,14 +195,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: release-coverage-shard-*
           path: coverage/shards/
@@ -219,12 +219,12 @@ jobs:
       matrix:
         group: [browsers, edge, integrations, userscripts, safari]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -235,7 +235,7 @@ jobs:
           pnpm exec wxt prepare
       - name: Restore verified ZIP Zopfli cache
         if: matrix.group == 'browsers' || matrix.group == 'edge'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/zip-wasm-deflate
           key: fluentread-zip-wasm-deflate-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/wasm/compact-extension-zip.ts', 'scripts/wasm/zip-deflate-worker.cjs') }}-${{ needs.plan.outputs.source_commit }}
@@ -244,7 +244,7 @@ jobs:
             fluentread-zip-wasm-deflate-${{ runner.os }}-
       - name: Restore verified userscript gzip cache
         if: matrix.group == 'userscripts'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/cache/userscript-gzip
           key: fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'userscript/zopfliBuildWorker.cjs', 'userscript/buildGzip.ts', 'userscript/buildCompressionCache.ts') }}-${{ needs.plan.outputs.source_commit }}
@@ -253,7 +253,7 @@ jobs:
             fluentread-userscript-${{ runner.os }}-
       - name: Restore Zotero typecheck cache
         if: matrix.group == 'integrations'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/cache/zotero.tsbuildinfo
           key: fluentread-zotero-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/zotero/tsconfig.json') }}-${{ needs.plan.outputs.source_commit }}
@@ -261,7 +261,7 @@ jobs:
             fluentread-zotero-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/zotero/tsconfig.json') }}-
       - name: Restore Obsidian typecheck cache
         if: matrix.group == 'integrations'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/cache/obsidian.tsbuildinfo
           key: fluentread-obsidian-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/obsidian/tsconfig.json') }}-${{ needs.plan.outputs.source_commit }}
@@ -314,7 +314,7 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-build-${{ matrix.group }}
           path: reports/release/
@@ -328,14 +328,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: release-build-*
           path: reports/release/
@@ -350,7 +350,7 @@ jobs:
           if [ "$RELEASE_PRERELEASE" != "true" ]; then
             node scripts/release/manifest.mjs --verify-zotero-updates reports/release/zotero-updates.json --manifest reports/release/assets/release-manifest.json
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-packages
           path: reports/release/assets/
@@ -358,7 +358,7 @@ jobs:
           retention-days: 3
           overwrite: true
       - if: needs.plan.outputs.prerelease != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zotero-updates-manifest
           path: reports/release/zotero-updates.json
@@ -378,20 +378,20 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-packages
           path: reports/release/assets/
       - if: needs.plan.outputs.prerelease != 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: zotero-updates-manifest
           path: reports/release/

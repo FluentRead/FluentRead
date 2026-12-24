@@ -126,9 +126,13 @@
         </div>
         <div v-else class="diff-empty">{{ previewMode === 'changes' ? t(displayDiff ? 'settings.history.noVisibleChanges' : 'settings.history.noPrevious') : t('settings.history.sameConfig') }}</div>
 
-        <details class="json-details fr-dialog-disclosure">
+        <details
+          class="json-details fr-dialog-disclosure"
+          :open="jsonDetailsOpen"
+          @toggle="jsonDetailsOpen = ($event.target as HTMLDetailsElement).open"
+        >
           <summary>查看完整配置 JSON</summary>
-          <pre>{{ previewJson }}</pre>
+          <pre v-if="jsonDetailsOpen">{{ previewJson }}</pre>
         </details>
         <p class="restore-boundary">{{ previewBoundary }}</p>
       </template>
@@ -303,6 +307,7 @@ interface PreviewTarget {
 
 const previewTarget = ref<PreviewTarget | null>(null);
 const previewVisible = ref(false);
+const jsonDetailsOpen = ref(false);
 interface RestoreOperation {
   id: number;
   target: PreviewTarget;
@@ -342,7 +347,9 @@ const comparisonHint = computed(() => previewMode.value === 'changes'
     ? t('settings.history.changeHint', {version: previewTarget.value.previousVersion, target: previewTarget.value.label})
     : t('settings.history.noPrevious')
   : t('settings.history.restoreHint'));
-const previewJson = computed(() => JSON.stringify(toRestorableConfig(resolvedPreviewConfig.value), null, 2));
+const previewJson = computed(() => jsonDetailsOpen.value
+  ? JSON.stringify(toRestorableConfig(resolvedPreviewConfig.value), null, 2)
+  : '');
 const previewTitle = '设置版本详情';
 const previewSourceLabel = computed(() => previewTarget.value?.kind === 'history'
   ? `最近修改 ${previewTarget.value.label}`
@@ -425,7 +432,7 @@ async function returnConfirmationFocus(operation: RestoreOperation) {
 }
 
 watch([() => props.active, () => props.activePanel, () => props.config], invalidatePreview, {flush: 'sync'});
-watch(previewVisible, visible => { if (!visible) cancelRestore(); }, {flush: 'sync'});
+watch(previewVisible, visible => { if (!visible) { jsonDetailsOpen.value = false; cancelRestore(); } }, {flush: 'sync'});
 watch(previewTarget, () => cancelRestore(), {flush: 'sync'});
 watch(restorableRevision, revision => {
   if (pendingRestoreFocus && revision !== pendingRestoreFocus.configRevision) pendingRestoreFocus = null;

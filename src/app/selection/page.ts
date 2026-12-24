@@ -10,7 +10,7 @@ import SelectionTranslator from '@/src/features/selection-translation/ui/Selecti
 import {translateSelectionFromContextMenu} from '@/src/features/selection-translation/content/contextMenuBridge';
 import {addRuntimeMessageListener} from '@/src/platform/browser/runtimeMessages';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
-import {isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
+import {isExtensionDisabledOnSite} from '@/src/core/site-rules/subframeDomain';
 import {createPdfReaderUrl} from '@/src/features/document-translation/core/public';
 import {getPdfWorkspaceMessage, type PdfWorkspaceMessageKey} from '@/src/core/i18n/messages/pdfWorkspace';
 import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';

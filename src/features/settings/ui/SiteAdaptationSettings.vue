@@ -188,7 +188,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch} from 'vue';
+import {computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch} from 'vue';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import FieldHelp from './components/FieldHelp.vue';
 import SiteRuleCatalog from './site-rules/SiteRuleCatalog.vue';
@@ -292,13 +292,51 @@ const originalRule = ref<SiteRule>();
 const editingId = ref<string | null>(null);
 let formBaseline = '';
 let formSettingsBaseline = '';
-const formInitial = ref('');
+const formInitial = shallowRef<SiteRuleForm | null>(null);
+
+function cloneSiteRuleForm(value: SiteRuleForm): SiteRuleForm {
+  return {
+    id: value.id,
+    name: value.name,
+    hosts: value.hosts,
+    paths: value.paths,
+    excludePaths: value.excludePaths,
+    mode: value.mode,
+    priority: value.priority,
+    content: value.content.map(item => ({
+      css: item.css,
+      atomic: item.atomic,
+      resolve: item.resolve,
+      splitOnBr: item.splitOnBr,
+      key: item.key,
+    })),
+    protect: value.protect,
+    exclude: value.exclude,
+    watchIgnore: value.watchIgnore,
+  };
+}
+
+function isSameSiteRuleForm(left: SiteRuleForm, right: SiteRuleForm): boolean {
+  if (left.id !== right.id || left.name !== right.name || left.hosts !== right.hosts
+    || left.paths !== right.paths || left.excludePaths !== right.excludePaths
+    || left.mode !== right.mode || left.priority !== right.priority
+    || left.protect !== right.protect || left.exclude !== right.exclude
+    || left.watchIgnore !== right.watchIgnore
+    || left.content.length !== right.content.length) return false;
+  for (let i = 0; i < left.content.length; i += 1) {
+    const a = left.content[i]!;
+    const b = right.content[i]!;
+    if (a.css !== b.css || a.atomic !== b.atomic || a.resolve !== b.resolve
+      || a.splitOnBr !== b.splitOnBr || a.key !== b.key) return false;
+  }
+  return true;
+}
 
 const committer = createSiteAdaptationCommitter((value) => props.saveSettings(value));
 const importGuard = createSiteRuleDraftImportGuard();
 
 const isDirty = computed(() => draft.value !== savedDraftText.value);
-const formIsDirty = computed(() => !!form.value && JSON.stringify(form.value) !== formInitial.value);
+const formIsDirty = computed(() => Boolean(form.value && formInitial.value && !isSameSiteRuleForm(form.value, formInitial.value)));
 const hasUnsavedWork = computed(() => saving.value || isDirty.value || formIsDirty.value);
 
 function warnBeforeExit(event: BeforeUnloadEvent) {
@@ -468,7 +506,7 @@ function startForm(item?: SiteRuleCatalogItem) {
   }
   formBaseline = draft.value;
   formSettingsBaseline = savedDraftText.value;
-  formInitial.value = JSON.stringify(form.value);
+  formInitial.value = cloneSiteRuleForm(form.value);
   clearFeedback();
   void nextTick(() => editorFormRef.value?.scrollIntoView());
 }
@@ -493,7 +531,7 @@ async function saveForm() {
   }
   // 后台确认后更新当前规则与编辑基线；保留表单对象和滚动位置，下一次保存覆盖同一规则。
   const id = form.value.id.trim();
-  const submittedForm = JSON.stringify({...form.value, id});
+  const submittedForm = cloneSiteRuleForm({...form.value, id});
   draftOwned.value = true;
   if (!await commitSettings({...props.modelValue, custom: result.pack})) return;
   draft.value = result.draft;

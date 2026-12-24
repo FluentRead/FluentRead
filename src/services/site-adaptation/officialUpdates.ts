@@ -9,7 +9,7 @@ import {
     verifyOfficialSiteRuleRelease,
     type OfficialSiteRuleRelease,
 } from '@/src/core/site-adaptation/officialRelease';
-import {createRuntimeAbortContext} from '@/src/platform/http/runtime';
+import {cancelResponseReader, cancelUnreadResponseBody, createRuntimeAbortContext} from '@/src/platform/http/runtime';
 
 const OFFICIAL_SITE_RULES_URL = 'https://read.thinkstu.com/site-rules/v1/official.json';
 const DOWNLOAD_TIMEOUT_MS = 12_000;
@@ -30,7 +30,6 @@ async function readBoundedEnvelope(response: Response): Promise<string | null> {
     let document = '';
     try {
         if (Number(response.headers.get('content-length')) > OFFICIAL_SITE_RULE_ENVELOPE_MAX_BYTES) {
-            await reader.cancel();
             return null;
         }
         while (true) {
@@ -38,16 +37,14 @@ async function readBoundedEnvelope(response: Response): Promise<string | null> {
             if (chunk.done) return document + decoder.decode();
             bytes += chunk.value.byteLength;
             if (bytes > OFFICIAL_SITE_RULE_ENVELOPE_MAX_BYTES) {
-                await reader.cancel();
                 return null;
             }
             document += decoder.decode(chunk.value, {stream: true});
         }
     } catch {
-        await reader.cancel().catch(() => undefined);
         return null;
     } finally {
-        reader.releaseLock();
+        cancelResponseReader(reader);
     }
 }
 
@@ -74,7 +71,7 @@ export function createOfficialSiteRuleUpdates(ports: OfficialSiteRuleUpdatePorts
                 signal: abortContext.signal,
             });
             if (!response.ok || response.redirected) {
-                await response.body?.cancel();
+                cancelUnreadResponseBody(response);
                 return previous;
             }
             const envelope = await readBoundedEnvelope(response);

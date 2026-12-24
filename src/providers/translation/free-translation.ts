@@ -263,9 +263,9 @@ function callNativeFreeBatch(
         return translateGoogleOwnerTexts(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal!, lease, message.requestTimeoutMs);
     }
     if (id === 'iflyrecFree') {
-        return translateIflyrecBatch(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal);
+        return translateIflyrecBatch(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal, lease);
     }
-    return translateVivaldiBatch(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal);
+    return translateVivaldiBatch(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal, lease);
 }
 
 async function translateNativeProviderTexts(

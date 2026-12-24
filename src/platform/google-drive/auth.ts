@@ -4,7 +4,7 @@
  * 主要内容：在桌面 Google Chrome 使用原生 Identity getAuthToken，在 Dia、Brave、Vivaldi、Arc、Edge 等桌面 Chromium 浏览器使用标准 launchWebAuthFlow 网页授权与内存级会话缓存；执行单项 drive.appdata 范围校验、CSRF state 校验、Drive permissionId 账号识别、401 单次刷新与取消隔离。
  * 模块边界：令牌绝不写入持久化本地存储或同步配置；只在后台同步事务期间短期持有，并在完成、取消或失败时立即清除。
  */
-import {cancelResponseReader, cancelUnreadResponseBody} from '@/src/platform/http/runtime';
+import {cancelResponseReader, cancelUnreadResponseBody, createRuntimeAbortContext} from '@/src/platform/http/runtime';
 import {
     GOOGLE_DRIVE_DEFAULT_CLIENT_ID,
     GOOGLE_DRIVE_DEFAULT_WEB_CLIENT_ID,
@@ -357,16 +357,13 @@ export function createDriveAuth(ports: DriveAuthPorts) {
 
     async function account(accessToken: string, signal?: AbortSignal): Promise<DriveAccount> {
         signal?.throwIfAborted();
-        const controller = new AbortController();
-        const abort = () => controller.abort(signal?.reason);
-        signal?.addEventListener('abort', abort, {once: true});
-        const timer = setTimeout(() => controller.abort(), 30_000);
+        const abortContext = createRuntimeAbortContext(30_000, signal);
         const operation = (async () => {
             let response: Response | undefined;
             try {
                 response = await ports.fetch('https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress)', {
                     headers: {Authorization: `Bearer ${accessToken}`},
-                    signal: controller.signal,
+                    signal: abortContext.signal,
                     credentials: 'omit',
                     redirect: 'error',
                     cache: 'no-store',
@@ -386,7 +383,7 @@ export function createDriveAuth(ports: DriveAuthPorts) {
             if (signal?.aborted) throw signal.reason;
             if (error instanceof DriveError) throw error;
             throw new DriveError('无法读取 Google 账号，请检查网络后重试。');
-        }).finally(() => {clearTimeout(timer); signal?.removeEventListener('abort', abort);});
+        }).finally(() => { abortContext.cleanup(); });
     }
 
     async function open(interactive = false, signal?: AbortSignal): Promise<DriveSession> {

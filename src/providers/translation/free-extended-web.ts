@@ -10,6 +10,7 @@ import {identifyTextLanguage} from '@/src/core/language/identify';
 import {GlossaryPlaceholderError, validateGlossaryProtectedTokens} from '@/src/core/glossary/protection';
 import {getTranslationGlossarySourceSlots} from '@/src/services/translation/requestSnapshot';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
+import type {FreeFallbackLease} from '@/src/services/translation/freeFallback';
 import {cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import {createHttpStatusError, readJsonResponse} from '@/src/platform/http/errors';
 import {MIRAI_GUEST_HEADER} from '@/src/platform/http/freeGuestHeaders';
@@ -232,16 +233,22 @@ function mapBcp47Language(tag: string): string {
     return primaryCode(tag);
 }
 
-function fetchJson<T>(url: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
-    return fetchFreeJson<T>(url, init, signal, '免费翻译请求失败', '免费翻译返回的不是有效 JSON');
+function fetchJson<T>(url: string, init: RequestInit, signal?: AbortSignal, lease?: FreeFallbackLease): Promise<T> {
+    return fetchFreeJson<T>(url, init, signal, '免费翻译请求失败', '免费翻译返回的不是有效 JSON', lease);
 }
 
-async function callIflyrecBatchRaw(texts: readonly string[], from: string, to: string, signal?: AbortSignal): Promise<string[]> {
+async function callIflyrecBatchRaw(
+    texts: readonly string[],
+    from: string,
+    to: string,
+    signal?: AbortSignal,
+    lease?: FreeFallbackLease,
+): Promise<string[]> {
     const result = await fetchJson<{code?: unknown; biz?: unknown} | null>(IFLYREC_URL, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({from, to, contents: texts.map(text => ({text, frontBlankLine: 0}))}),
-    }, signal);
+    }, signal, lease);
     if (result?.code !== '000000') {
         const code = String(result?.code ?? '');
         throw failure('讯飞听见翻译请求失败', code === '200004' || code === '200044' ? 400 : 502);
@@ -259,12 +266,18 @@ async function callIflyrecBatchRaw(texts: readonly string[], from: string, to: s
     });
 }
 
-async function callVivaldiRaw(q: string | readonly string[], from: string, to: string, signal?: AbortSignal): Promise<unknown> {
+async function callVivaldiRaw(
+    q: string | readonly string[],
+    from: string,
+    to: string,
+    signal?: AbortSignal,
+    lease?: FreeFallbackLease,
+): Promise<unknown> {
     const result = await fetchJson<{translatedText?: unknown} | null>(VIVALDI_URL, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({q, ...(from ? {source: from} : {}), target: to}),
-    }, signal);
+    }, signal, lease);
     return result?.translatedText;
 }
 
@@ -374,12 +387,13 @@ export async function translateIflyrecBatch(
     source: string,
     target: string,
     signal?: AbortSignal,
+    lease?: FreeFallbackLease,
 ): Promise<string[]> {
     checkAbort(signal);
     if (!texts.length) return [];
     if (hasInvalidNativeBatchSlot(texts)) throw failure('讯飞听见合批槽位超限或含内部槽协议', 400);
     const {from, to} = resolveIflyrecDirection(source, target, texts.join('\n'));
-    return callIflyrecBatchRaw(texts, from, to, signal);
+    return callIflyrecBatchRaw(texts, from, to, signal, lease);
 }
 
 /** Vivaldi Mimir 原生数组合批；任一槽超单段上限或含槽协议时交回逐段或换线。 */
@@ -388,6 +402,7 @@ export async function translateVivaldiBatch(
     source: string,
     target: string,
     signal?: AbortSignal,
+    lease?: FreeFallbackLease,
 ): Promise<string[]> {
     checkAbort(signal);
     if (!texts.length) return [];
@@ -395,7 +410,7 @@ export async function translateVivaldiBatch(
     const from = mapBcp47Language(normalizeTag(source, false));
     const to = mapBcp47Language(normalizeTag(target, true));
     if (from && from === to) return [...texts];
-    const translated = await callVivaldiRaw(texts, from, to, signal);
+    const translated = await callVivaldiRaw(texts, from, to, signal, lease);
     if (!Array.isArray(translated) || translated.length !== texts.length
         || translated.some(item => typeof item !== 'string' || !item.trim())) {
         throw failure('Vivaldi 合批返回格式异常');

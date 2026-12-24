@@ -17,6 +17,7 @@ import {sendOffscreenRequest} from '@/src/platform/offscreen/requests';
 
 export interface RelayPortLike {
     readonly name: string;
+    readonly sender?: {readonly url?: string};
     postMessage(message: ReadAlongPortEvent): void;
     onMessage: {
         addListener(listener: (message: unknown) => void): void;
@@ -30,6 +31,7 @@ export interface RelayPortLike {
 
 export interface ReadAlongPortRelayDependencies {
     readonly client: OffscreenClient;
+    readonly allowedSenderOrigin?: string;
     readonly onConnect: {
         addListener(listener: (port: RelayPortLike) => void): void;
         removeListener(listener: (port: RelayPortLike) => void): void;
@@ -44,8 +46,22 @@ export interface ReadAlongPortRelayDependencies {
 export function createReadAlongPortRelay(dependencies: ReadAlongPortRelayDependencies): {dispose(): void} {
     const portsBySession = new Map<string, RelayPortLike>();
     const sessionByPort = new Map<RelayPortLike, string>();
+    const detachByPort = new Map<RelayPortLike, (fallbackSessionId?: string) => void>();
     const portCleanups = new Set<() => void>();
     let disposed = false;
+
+    const detachAndStopPort = (port: RelayPortLike, fallbackSessionId?: string) => {
+        const sessionId = sessionByPort.get(port) ?? fallbackSessionId;
+        sessionByPort.delete(port);
+        if (sessionId && portsBySession.get(sessionId) === port) {
+            portsBySession.delete(sessionId);
+            void dependencies.client.sendIfPresent({
+                type: 'READ_ALONG_CONTROL',
+                sessionId,
+                action: 'stop',
+            }).catch(() => undefined);
+        }
+    };
 
     const forwardToOffscreen = async (command: ReadAlongPortCommand, port: RelayPortLike): Promise<void> => {
         try {
@@ -103,12 +119,16 @@ export function createReadAlongPortRelay(dependencies: ReadAlongPortRelayDepende
         try {
             target.postMessage(event);
         } catch {
-            portsBySession.delete(event.sessionId);
+            detachByPort.get(target)!(event.sessionId);
         }
     };
 
     const handleConnect = (port: RelayPortLike) => {
         if (disposed || port.name !== READ_ALONG_PORT_NAME) return;
+        if (dependencies.allowedSenderOrigin && port.sender?.url
+            && !port.sender.url.startsWith(dependencies.allowedSenderOrigin)) {
+            return;
+        }
 
         const onMessage = (raw: unknown) => {
             if (disposed) return;
@@ -131,25 +151,20 @@ export function createReadAlongPortRelay(dependencies: ReadAlongPortRelayDepende
             port.onMessage.removeListener(onMessage);
             port.onDisconnect.removeListener(onDisconnect);
             portCleanups.delete(cleanupPort);
+            detachByPort.delete(port);
         };
 
-        const onDisconnect = () => {
+        const detachPort = (fallbackSessionId?: string) => {
             cleanupPort();
-            const sessionId = sessionByPort.get(port);
-            sessionByPort.delete(port);
-            if (sessionId && portsBySession.get(sessionId) === port) {
-                portsBySession.delete(sessionId);
-                void dependencies.client.sendIfPresent({
-                    type: 'READ_ALONG_CONTROL',
-                    sessionId,
-                    action: 'stop',
-                }).catch(() => undefined);
-            }
+            detachAndStopPort(port, fallbackSessionId);
         };
+
+        const onDisconnect = () => detachPort();
 
         port.onMessage.addListener(onMessage);
         port.onDisconnect.addListener(onDisconnect);
         portCleanups.add(cleanupPort);
+        detachByPort.set(port, detachPort);
     };
 
     dependencies.onConnect.addListener(handleConnect);

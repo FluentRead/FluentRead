@@ -1,7 +1,7 @@
 /**
  * @file src/features/selection-translation/domain/selectionGesture.ts
  *
- * 文件职责：判定网页鼠标/触控笔划词手势是否为有意的拖选，过滤双击、三击、Shift+点击、微小抖动与修饰键误触，并维护纯修饰键划词快捷键的干净轻点状态。
+ * 文件职责：判定网页鼠标/触控笔划词手势是否为有意的拖选（或显式开启时的非可编辑双击/三击选词），过滤默认双击/三击、Shift+点击、微小抖动与修饰键误触，并维护纯修饰键划词快捷键的干净轻点状态。
  * 主要内容：导出 MIN_MOUSE_SELECTION_DRAG_PX、MULTI_CLICK_MAX_INTERVAL_MS、MULTI_CLICK_MAX_DISTANCE_PX、MOUSE_DOWN_CORRELATION_WINDOW_MS、isPureModifierSelectionShortcut、createPendingModifierShortcutTracker、createMouseSelectionGestureTracker、shouldAutoTriggerMouseSelection 与 isKeyboardSelectionKeydown。
  * 模块边界：纯状态机与手势判定模块，不访问 DOM、不注册事件监听器、不读写配置，也不触发翻译或渲染界面。
  */
@@ -45,6 +45,8 @@ export interface MouseSelectionGesture {
 
 export interface MouseSelectionDecisionOptions {
     selectionShortcut: string;
+    allowMultiClick?: boolean;
+    isEditableTarget?: boolean;
 }
 
 export interface MouseSelectionGestureTracker {
@@ -173,7 +175,8 @@ export function createPendingModifierShortcutTracker(): PendingModifierShortcutT
 
 /**
  * 判定已结束的鼠标/触控笔手势是否应自动触发划词入口或翻译卡片：
- * - 拒绝双击/三击与小于拖选阈值的点击抖动；
+ * - 默认拒绝双击/三击；当显式开启 allowMultiClick 且目标非可编辑区域时，放行双击/三击并跳过拖选像素阈值；
+ * - 拒绝小于拖选阈值的点击抖动；
  * - 拒绝按下时携带 Shift（浏览器会从旧光标扩展选区，即使在 Shift 快捷键模式下也拒绝），
  *   仅允许无 Shift 起手拖选后在松开时携带匹配的 Shift 快捷键；
  * - 拒绝按下或松开时携带 Meta 或未匹配快捷键的 Ctrl；放行达到拖选阈值的 Alt+拖选（用于选中链接内文字）。
@@ -183,11 +186,14 @@ export function shouldAutoTriggerMouseSelection(
     releaseEvent: MousePointerPoint,
     options: MouseSelectionDecisionOptions,
 ): boolean {
-    if (!gesture.hasCoordinates || gesture.multiClick || gesture.metaKey || releaseEvent.metaKey) return false;
+    if (!gesture.hasCoordinates || gesture.metaKey || releaseEvent.metaKey) return false;
     const shortcut = options.selectionShortcut;
     if ((gesture.ctrlKey || releaseEvent.ctrlKey) && !shortcutAllowsCtrl(shortcut)) return false;
     if (gesture.shiftKey) return false;
     if (releaseEvent.shiftKey && !shortcutAllowsShift(shortcut)) return false;
+    if (gesture.multiClick) {
+        return options.allowMultiClick === true && options.isEditableTarget !== true;
+    }
     return gesture.maxTravel >= MIN_MOUSE_SELECTION_DRAG_PX;
 }
 

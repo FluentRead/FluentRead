@@ -728,6 +728,7 @@ const selectionSettings = computed(() => {
     customHotkey: config.customSelectionTranslatorHotkey,
     delay: config.selectionTranslatorDelay,
     autoDismiss: config.selectionTranslatorAutoDismiss,
+    multiClick: config.selectionTranslatorMultiClick,
     mode: config.selectionTranslatorMode,
     theme: config.theme,
     from: config.from,
@@ -3124,7 +3125,11 @@ function finishMouseSelectionGesture(event: PointerEvent): void {
   selectionChangedDuringGesture = false;
   const shortcutActive = isSelectionShortcutActive(event);
   cancelPendingModifierShortcut();
-  if (!mouseSelectionTracker.finish(event, {selectionShortcut: selectionShortcut.value}, Date.now())) {
+  if (!mouseSelectionTracker.finish(event, {
+    selectionShortcut: selectionShortcut.value,
+    allowMultiClick: selectionSettings.value.multiClick,
+    isEditableTarget: isEditablePointerSelection(event),
+  }, Date.now())) {
     rejectMouseSelectionGesture();
     return;
   }
@@ -3647,14 +3652,32 @@ function handleScroll(event: Event): void {
   schedulePositionUpdate();
 }
 function isEditableSelectionEventTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  if ((target as HTMLElement).isContentEditable) return true;
-  return Boolean(typeof target.closest === 'function' && target.closest(EDITING_TARGET_SELECTOR));
+  const element = target && typeof target === 'object'
+    ? ('closest' in target && typeof (target as Element).closest === 'function'
+      ? target as Element
+      : 'parentElement' in target ? (target as Node).parentElement : null)
+    : null;
+  if (!element) return false;
+  if ((element as HTMLElement).isContentEditable) return true;
+  return Boolean(typeof element.closest === 'function' && element.closest(EDITING_TARGET_SELECTOR));
 }
-function isClickSelectionEditingEvent(event: KeyboardEvent): boolean {
+function isClickSelectionEditingEvent(event: Event): boolean {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
   if (path.some(isEditableSelectionEventTarget)) return true;
   return isEditableSelectionEventTarget(getSelectionActiveElement(document));
+}
+function isEditablePointerSelection(event: PointerEvent): boolean {
+  if (isClickSelectionEditingEvent(event)) return true;
+  const selection = window.getSelection?.();
+  if (!selection || selection.rangeCount <= 0) return false;
+  try {
+    const range = selection.getRangeAt(0);
+    return isEditableSelectionEventTarget(range.commonAncestorContainer)
+      || isEditableSelectionEventTarget(range.startContainer)
+      || isEditableSelectionEventTarget(range.endContainer);
+  } catch {
+    return false;
+  }
 }
 function handleKeydown(event: KeyboardEvent): void {
   if (!event.isTrusted || (event.target instanceof Element && event.target.id === 'fluent-read-share-card-container')) return;

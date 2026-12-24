@@ -191,6 +191,7 @@ function normalizeSelectionAndTts(normalized: Config, source: Partial<Config>): 
     normalized.selectionTranslatorAutoDismiss = typeof source.selectionTranslatorAutoDismiss === 'boolean'
         ? source.selectionTranslatorAutoDismiss
         : true;
+    normalized.selectionTranslatorMultiClick = source.selectionTranslatorMultiClick === true;
     // 兼容上一版“触发方式 + 可选快捷键”配置，并将最终状态收敛为单一触发方式。
     if (!hasExplicitSelectionTrigger
         && ['direct', 'icon', 'dot'].includes(normalized.selectionTranslatorTrigger)

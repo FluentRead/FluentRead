@@ -150,6 +150,9 @@
           </div>
         </SettingsItem>
         <ClickSelectionSettings :config="config" :active="viewActive && props.activeSection === 'settings-selection'" />
+        <SettingsItem :label="t('settings.selection.multiClickTrigger')" :description="t('settings.selection.multiClickTriggerDescription')">
+          <el-switch v-model="config.selectionTranslatorMultiClick" class="settings-toggle" :aria-label="t('settings.selection.multiClickTrigger')" />
+        </SettingsItem>
         <SettingsItem label="继续阅读时自动收起" description="滚动页面或复制原文时自动收起卡片外入口">
           <el-switch v-model="config.selectionTranslatorAutoDismiss" class="settings-toggle" aria-label="继续阅读时自动收起" />
         </SettingsItem>

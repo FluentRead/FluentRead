@@ -6618,6 +6618,68 @@ describe('SelectionTranslator accidental gesture filtering', () => {
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 
+    it.each(['icon', 'direct'] as const)('allows double-click and triple-click in %s mode when selectionTranslatorMultiClick is enabled while keeping editable and modifier guards', async (trigger) => {
+        const {fixture, send, setText} = setupGestureFixture(trigger);
+        fixture.config.selectionTranslatorMultiClick = true;
+        fixture.notifyConfig();
+        await Vue.nextTick();
+
+        // Double-click word (0px travel) triggers indicator (icon mode) or tooltip (direct mode)
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 100, clientY: 150, target: null});
+        setText('paragraph');
+        send('selectionchange', {isTrusted: true});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        if (trigger === 'direct') {
+            expect(fixture.state.showTooltip).toBe(true);
+            expect(fixture.translateText).toHaveBeenCalledOnce();
+        } else {
+            expect(fixture.state.showIndicator).toBe(true);
+            expect(fixture.state.showTooltip).toBe(false);
+        }
+
+        // Triple-click paragraph immediately after triggers updated selection
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 102, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 3, clientX: 102, clientY: 150, target: null});
+        setText('When switching between different filaments, the printer flushes residual material.');
+        send('selectionchange', {isTrusted: true});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 102, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        if (trigger === 'direct') {
+            expect(fixture.state.showTooltip).toBe(true);
+            expect(fixture.translateText).toHaveBeenCalledTimes(2);
+        } else {
+            expect(fixture.state.showIndicator).toBe(true);
+        }
+
+        // Double-click inside an editable element (contenteditable) stays blocked
+        const editableTarget = {isContentEditable: true, closest: () => null};
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 140, clientY: 150, target: editableTarget});
+        send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 140, clientY: 150, target: editableTarget});
+        setText('editable word');
+        send('selectionchange', {isTrusted: true});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 140, clientY: 150, target: editableTarget});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+        expect(fixture.state.showTooltip).toBe(false);
+
+        // Double-click with unmatched Ctrl modifier stays blocked
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, ctrlKey: true, clientX: 180, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 180, clientY: 150, target: null});
+        setText('ctrl double click');
+        send('selectionchange', {isTrusted: true});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, ctrlKey: true, clientX: 180, clientY: 150, target: null});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
     it.each(['icon', 'direct', 'Shift'] as const)('blocks Shift+click (including keydown repeat & async selectionchange) in %s mode', async (trigger) => {
         const {fixture, send, setText} = setupGestureFixture(trigger);
         await Vue.nextTick();

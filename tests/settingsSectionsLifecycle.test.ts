@@ -1496,6 +1496,8 @@ describe('设置父模板分区字段与编辑确认',()=>{
         const f=await settingsUiFixture('settings-selection',{selectionTranslatorMode:'bilingual',selectionTranslatorTrigger:'hover',to:'en'});
         await f.port('selection:');
         await f.choose('划词显示内容','仅译文');expect(f.state.config.selectionTranslatorMode).toBe('translation-only');expect(f.state.config.disableSelectionTranslator).toBe(false);
+        expect(f.state.config.selectionTranslatorMultiClick).toBe(false);
+        await f.emit('el-switch:settings.selection.multiClickTrigger','update:modelValue',true);expect(f.state.config.selectionTranslatorMultiClick).toBe(true);
         await f.emit('el-switch:继续阅读时自动收起','update:modelValue',false);expect(f.state.config.selectionTranslatorAutoDismiss).toBe(false);
         await f.emit('el-switch:中英双向划词','update:modelValue',false);expect(f.state.config.selectionTranslatorBidirectional).toBe(false);
         // 悬停打开卡片等待与选区稳定等待归属不同字段，互不覆盖。

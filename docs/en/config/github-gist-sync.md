@@ -23,7 +23,7 @@ FluentRead accepts classic PATs (`ghp_`) as well as fine-grained tokens (`github
 
 ## 2. Connect GitHub Gist in FluentRead
 
-1. Open **Settings → Backup & restore → Cloud backup** and select **GitHub Gist**.
+1. Open **Settings → System and data → Backup and restore → Cloud backup** and select **GitHub Gist**.
 2. Click **Set up GitHub Gist** and paste your PAT:
    - **Existing Secret Gist ID (optional):** Leave blank on your first device. On the first confirmed save, FluentRead automatically discovers an existing FluentRead Secret Gist or creates a new dedicated Secret Gist and fills in its Gist ID and **Open Secret Gist** link.
    - **On another device:** Paste your PAT and either leave Gist ID blank for auto-discovery or enter the 16–64 character hex Gist ID shown on your first device.

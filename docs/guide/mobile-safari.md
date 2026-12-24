@@ -32,7 +32,7 @@ iOS 原生全屏播放器会遮挡网页自定义浮层。Safari 原生预览版
 原生扩展面向 **Safari / iOS 26+**，请勿与 Safari Userscripts 在同一网页同时启用：
 
 - **分级授权**：首次使用需分别授予网页访问与翻译服务域名权限。免费翻译仅尝试已授权域名，拒绝后不会反复弹窗。
-- **能力边界**：已接入图片 OCR 与翻译（同源扩展页通道）、圈选翻译、扩展内朗读与 WebDAV 云备份（Safari 默认选中 WebDAV）。浏览器内置翻译与 Chrome 专属 Google Drive 同步在 Safari 不可用。
+- **能力边界**：已接入图片 OCR 与翻译（同源扩展页通道）、圈选翻译、扩展内朗读，以及 **WebDAV**（Safari 默认选中）与 **GitHub Gist** 云同步。浏览器内置翻译及依赖浏览器 OAuth 弹窗的云同步（Google Drive、OneDrive、Dropbox）在 Safari 不可用。
 - **容器与元数据**：原生容器引导页支持 8 种语言并同步高清图标；Xcode 打包兼容 `project.pbxproj` 与新版 macOS `project.xcproj`，自动写入版本号、分类、`PrivacyInfo.xcprivacy` 与沙盒/网络 entitlements。
 - **从源码构建**：需要 macOS、完整 Xcode，以及 `.nvmrc` / `package.json` 要求的 Node.js 与 pnpm：
 

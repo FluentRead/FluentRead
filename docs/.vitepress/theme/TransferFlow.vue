@@ -76,7 +76,7 @@ const destination = computed(() =>
             ? t('处理请求并生成译文', 'Processes your request')
             : kind === 'backup'
             ? t('导出后请妥善保存', 'Keep the exported file safe')
-            : 'Google Drive / WebDAV'
+            : 'Google Drive / Dropbox / Gist / WebDAV'
         }}
       </small>
     </div>

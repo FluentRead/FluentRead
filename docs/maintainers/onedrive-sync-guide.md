@@ -2,7 +2,7 @@
 
 核对日期：2026-12-05。适用于 FluentRead 重新设计的云同步架构中的 OneDrive 集成（基于 Microsoft Graph、`browser.identity.launchWebAuthFlow`、OAuth 2.0 授权码 + S256 PKCE，以及共享的 `src/platform/oauth/pkceSession.ts` 会话层）。
 
-> 面向维护者：你只需在 Microsoft Entra 管理中心创建一次公开客户端应用，并在构建时注入公开的 `WXT_ONEDRIVE_CLIENT_ID`。最终用户只需在 **设置 → 备份与恢复 → 云备份 → Microsoft OneDrive** 中点击同步，登录自己的微软账号并确认保存、恢复或逐项合并，无需注册应用或填写 Client ID。
+> 面向维护者：你只需在 Microsoft Entra 管理中心创建一次公开客户端应用，并在构建时注入公开的 `WXT_ONEDRIVE_CLIENT_ID`。最终用户只需在 **设置 → 系统与数据 → 备份与恢复 → 云备份 → Microsoft OneDrive** 中点击同步，登录自己的微软账号并确认保存、恢复或逐项合并，无需注册应用或填写 Client ID。
 
 当构建未配置合法的 `WXT_ONEDRIVE_CLIENT_ID`（当前默认构建状态）时，**设置页云同步中心会自动隐藏 Microsoft OneDrive 入口**（展示 Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 共 5 项，且不轮询 OneDrive 状态）；后台同步模块亦会返回 `settings.onedrive.error.notConfigured`，绝不打开无效授权窗口。一旦构建注入合法 UUID 格式的 `WXT_ONEDRIVE_CLIENT_ID`，OneDrive 卡片会自动显示并启用。本页属于维护者文档（位于 `docs/maintainers/`，不进入 VitePress 官网输出）；面向用户的数据处理说明见[隐私政策](../guide/privacy.md)与 [Privacy policy](../en/guide/privacy.md)。
 

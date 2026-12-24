@@ -65,7 +65,8 @@
 - [译文外观](/config/appearance)：切换译文风格、自定义 CSS、界面皮肤与双语逐句同步高亮。
 - [术语库](/guide/glossary)：统一专有名词译法或保留原名，支持从论文自动提取术语。
 - [网站规则](/config/site-adaptation)：按主域名配置自动翻译、仅译文、禁用扩展或自定义正文范围。
-- [备份与同步](/config/backup-sync)：本地完整备份、自动快照、Google Drive、WebDAV 与用量统计。
+- [备份与同步](/config/backup-sync)：本地完整备份、6 小时自动快照，以及 Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 与可选 OneDrive 端到端加密云同步。
+- [翻译统计](/guide/translation-stats)与[模型用量](/guide/model-usage)：查看请求规模、耗时、缓存命中与 AI Token 用量。
 
 ### 请求限制 {#请求限制}
 

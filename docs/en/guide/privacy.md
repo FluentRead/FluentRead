@@ -27,7 +27,7 @@ Custom secret phrases stay in local credential storage, and protected requests b
 | Area capture with model recognition | When enabled and supported, the cropped region goes to the area provider for recognition, then text translation; full screens are never uploaded |
 | Documents | Files parsed in the browser; text segments sent to your chosen provider |
 | Hypothesis collaboration | After enabling Hypothesis in the PDF reader, the official service receives the PDF fingerprint, document title, selected text, and annotations (or an eligible public PDF URL when no fingerprint exists). The official sidebar handles accounts; PDFs are not uploaded, and local paths, local hosts, and URLs with query parameters are withheld |
-| Video subtitles | Caption text sent to the subtitle provider; X local AI audio recognition runs on your device |
+| Video subtitles | Caption text sent to the subtitle provider; local AI audio transcription for X, Bilibili, ordinary web media, and local files runs on your device without uploading audio |
 | Dictionary and read-aloud | Queried words or spoken text sent to the corresponding dictionary or voice provider |
 | FluentRead Cloud sync (optional · self-hostable) | Only after explicit sign-in and opt-in sync, sends client-side end-to-end encrypted ciphertext and minimal account/sync metadata over HTTPS to your chosen hosted or self-hosted endpoint; zero requests when unused, as explained below |
 | Google Drive backup | Deliberate operations read or write your hidden application data within the confirmed scope, as explained below |
@@ -53,7 +53,7 @@ The first translated PDF export downloads a fixed ~5 MB font from JSDMirror, an 
 | Reading-card conversations | Regular windows retain history for 30 days (view or delete anytime); private windows neither read nor save history and do not store persistent collections |
 | Translation cache | Defaults to at most 5 MiB or 2,000 entries for up to 24 hours; adjustable and clearable |
 | English dictionary and PDF font | Verified files cached in browser CacheStorage for reuse, excluded from cloud backups; clearing browser data or uninstalling may require re-downloading |
-| X recognition transcripts | Text and timing for up to 32 videos and 7 days, with no saved audio; clearable in video settings |
+| Local AI recognition transcripts | Text and timing for up to 32 videos and 7 days, with no saved audio; clearable in video settings |
 | Recent documents | Local split-store IndexedDB stores metadata/translations separately from original files and parsed snapshots; up to 20 documents and 300 MiB total pool (originals over 100 MiB skip payload caching while keeping lightweight metadata), evicting least-recently-updated items with no time expiry |
 
 Delete individual or all recent documents from the document home page; they never enter cloud backups. Download files you want to keep. Uninstalling or clearing browser data may remove local records. Clearing translation cache preserves learning collections.
@@ -74,7 +74,7 @@ All 7 cloud sync options (FluentRead Cloud, Google Drive, OneDrive, Dropbox, Git
 
 ## FluentRead Cloud sync (optional · open-source & self-hostable) {#fluentread-cloud-sync}
 
-[FluentRead Cloud](https://github.com/FluentRead/fluentread-cloud) is an optional, open-source, and self-hostable end-to-end encrypted sync option. When signed out or unused, the extension makes **zero network calls** to FluentRead Cloud; all translation, reading, and learning features work fully offline or with your chosen third-party providers without an account.
+[FluentRead Cloud](https://github.com/FluentRead/fluentread-cloud) is an optional, open-source, and self-hostable end-to-end encrypted sync option. In standard v0.0.44 release builds, this entry is hidden and its background sync runtime is disabled by default (enabled only when built with `VITE_FLUENTREAD_CLOUD_ENABLED=true`). When signed out or unused, the extension makes **zero network calls** to FluentRead Cloud; all translation, reading, and learning features work fully offline or with your chosen third-party providers without an account.
 
 ### Zero-knowledge client-side encryption
 
@@ -176,7 +176,7 @@ Requires no third-party credentials. Reads or writes your browser’s built-in `
 
 ## WebDAV cloud configuration backup {#webdav-cloud-configuration-backup}
 
-Only testing or saving a connection, starting a manual backup operation, or running opt-in scheduled auto-sync contacts your chosen server. Opening settings reads a local summary, and records remain separate from the other five cloud sync options.
+Only testing or saving a connection, starting a manual backup operation, or running opt-in scheduled auto-sync contacts your chosen server. Opening settings reads a local summary, and records remain separate from the other six cloud sync options.
 
 - **Requests and destination:** The username and app password authenticate through Basic headers to your drive, NAS, or server. Connection testing and saving check directories read-only. Starting sync reads the fixed file; directory creation and writing follow confirmation of save/merge (or safe automated three-way merge). Requests do not pass through a developer server or Google, include browser cookies, or forward passwords through redirects. Server logs and retention follow your provider’s policy. Operators and people with file access can read the backup.
 - **Scope and consent:** The basic, sensitive, and learning scopes, saved consent, E2EE v1/v2/v3 compatibility, and older-file rules above apply. Connection credentials are always excluded from backups and exports and are not returned to the form.

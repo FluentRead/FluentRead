@@ -35,7 +35,7 @@ For a closer look, [watch the full official introduction (4+ minutes, in Chinese
 | Feature | Description |
 | --- | --- |
 | Webpage translation & Smart Highlighting | Full-page bilingual or translation-only reading, hover/selection/section translation, original-text restoration, per-site rules, and zero-download pure-local cross-paragraph TF-IDF smart highlighting. |
-| Global Command Palette & Scenario Onboarding | Press `Alt+K` (customizable) from any page to search and run actions with Chinese/English/Pinyin matching, or jump-start with 5 scenario presets (Academic, Developer, Language Learning, Media & Manga, Cross-border Work). |
+| Global Command Palette & Scenario Onboarding | Press `Alt+K` (customizable) from any page to search and run actions with Chinese/English/Pinyin matching, or jump-start with 5 scenario presets (Academic Papers, Tech Docs, Social Feeds, Manga, Videos & Learning). |
 | Local offline AI & translation engines | Free engines, DeepL, OpenAI/Claude/Gemini/DeepSeek, local Ollama / LM Studio, and on-device browser translation, with glossaries, custom prompts, translation styles, and 8 UI languages (`简体中文`, `繁體中文`, English, 日本語, 한국어, Français, Русский, Español). |
 | Manga, image & area translation | PaddleOCR text detection and LaMa background inpainting for seamless continuous manga reading, webpage image translation, and area screenshot translation. |
 | 19-format document translation | Translate PDF (up to 300 MB, including scanned PDF OCR), ePub, Word (`.docx`/`.doc`), PowerPoint (`.pptx`/`.ppt`), Excel (`.xlsx`/`.xls`), LaTeX, Markdown, HTML, TXT, JSON/CSV/TSV, and SRT/VTT/ASS/LRC subtitles — with side-by-side bilingual reading, inline revision editing, and export. |
@@ -48,10 +48,10 @@ See the [user guide](https://read.thinkstu.com/en/guide/) for instructions and s
 
 ## Installation
 
-[Chrome](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [Edge](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [Firefox](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Safari](./docs/maintainers/releases.md#本地打包) · [Userscript](./docs/en/guide/userscript.md) · [Integrations (Obsidian / Zotero / Thunderbird)](./integrations/)
+[Chrome](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [Edge](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [Firefox](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Safari](./docs/en/guide/mobile-safari.md) · [Userscript](./docs/en/guide/userscript.md) · [Integrations (Obsidian / Zotero / Thunderbird)](./integrations/)
 
 1. Install the extension and refresh the webpage.
-2. Open FluentRead, pick your interface language (8 languages including Simplified & Traditional Chinese), and optionally apply a scenario preset (Academic, Developer, Language Learning, Media & Manga, or Cross-border Work).
+2. Open FluentRead, pick your interface language (8 languages including Simplified & Traditional Chinese), and optionally apply a scenario preset (Academic Papers, Tech Docs, Social Feeds, Manga, or Videos & Learning).
 3. Click “Translate page” or press `Alt+K` anytime to open the Global Command Palette.
 
 Store updates may arrive at different times. The userscript provides core webpage translation features. See the [installation guide](https://read.thinkstu.com/en/guide/getting-started) for browser and feature availability.
@@ -83,6 +83,10 @@ corepack pnpm install --frozen-lockfile
 ## Contributing
 
 Report bugs and propose changes through [Issues](https://github.com/FluentRead/FluentRead/issues). Pull requests for code, documentation, interface translations, and [website adaptation](./docs/en/config/site-adaptation.md) are welcome.
+
+## Design system
+
+Run `corepack pnpm storybook` to inspect live Vue components, interface skins, and interactive states locally. See [Design system & component previews](./docs/en/guide/design-system.md). Run `corepack pnpm docs:build:site` to build the documentation site together with Storybook.
 
 ## Support
 

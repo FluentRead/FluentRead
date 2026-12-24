@@ -14,7 +14,7 @@ import {
 import {normalizeUiLanguage, translate, type UiLanguage} from '@/src/core/i18n';
 import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {showPageNotice} from '@/src/features/page-notice/public';
-import {config} from '@/src/services/config/store';
+import {config, subscribeConfig} from '@/src/services/config/store';
 import {
     buildDefaultCommandCatalog,
     buildTargetLanguageChoices,
@@ -350,15 +350,33 @@ export function mountCommandPalette(
     activePorts = ports;
     const abortController = new AbortController();
     controller = abortController;
-    document.addEventListener('keydown', (event) => {
-        if (!event.isTrusted || event.repeat || event.isComposing || event.keyCode === 229) return;
-        if (config.on === false || config.commandPaletteEnabled === false) return;
-        if (!matchesCommandPaletteHotkey(event, config.commandPaletteHotkey, config.customCommandPaletteHotkey)) return;
-        if (isEditableInputTarget(event)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        void openCommandPalette();
-    }, {capture: true, signal: abortController.signal});
+    let keyController: AbortController | null = null;
+    const syncKeyListener = (): void => {
+        if (abortController.signal.aborted || config.on === false || config.commandPaletteEnabled === false) {
+            keyController?.abort();
+            keyController = null;
+            return;
+        }
+        if (keyController) return;
+        const next = new AbortController();
+        keyController = next;
+        document.addEventListener('keydown', (event) => {
+            if (!event.isTrusted || event.repeat || event.isComposing || event.keyCode === 229) return;
+            if (config.on === false || config.commandPaletteEnabled === false) return;
+            if (!matchesCommandPaletteHotkey(event, config.commandPaletteHotkey, config.customCommandPaletteHotkey)) return;
+            if (isEditableInputTarget(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            void openCommandPalette();
+        }, {capture: true, signal: next.signal});
+    };
+    syncKeyListener();
+    const unsubscribe = subscribeConfig(syncKeyListener);
+    abortController.signal.addEventListener('abort', () => {
+        keyController?.abort();
+        keyController = null;
+        unsubscribe();
+    }, {once: true});
 }
 
 export function unmountCommandPalette(): void {

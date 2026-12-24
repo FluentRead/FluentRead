@@ -23,6 +23,7 @@ import {createRememberedSectionRuntime} from './remembered';
 import {showSectionReminder} from './reminder';
 import {saveRememberedSection, sectionRememberScopes, SectionRuleSaveError} from './save';
 import {isEditingInPage} from '@/src/shared/dom/editingTarget';
+import {readDocumentPointerPoint} from '@/src/shared/dom/pointerTracker';
 import type {SectionPickerOptions, SectionPickerPoint} from './picker';
 
 type SectionPickerModule = typeof import('./picker');
@@ -78,8 +79,8 @@ export function startSectionTranslationPicker(invocation?: PageTranslationInvoca
 }
 
 /**
- * 挂载局部翻译入口。指针位置只做被动记录；快捷键默认关闭，开启后才会拦截对应组合键。
- * 选择模式是一次性的：确认、Esc、右键或页面隐藏都会退出；卸载或替代挂载同时停止未完成的区域任务。
+ * 挂载局部翻译入口。指针位置仅在快捷键开启时订阅共享 pointerTracker；快捷键默认关闭，
+ * 关闭期间零 pointermove/keydown 监听，仍可经 Popup 与独立快捷方案被动读取既有坐标进入选择模式。
  */
 export function mountSectionTranslationContentFeature(
     options: SectionTranslationContentOptions,
@@ -91,10 +92,11 @@ export function mountSectionTranslationContentFeature(
     const lifetime = controller.signal;
     const abort = (): void => controller.abort();
     signal.addEventListener('abort', abort, {once: true});
+    let hotkeyController: AbortController | null = null;
     let pointerX = Number.NaN;
     let pointerY = Number.NaN;
     const readPointer = (): SectionPickerPoint | null => (
-        Number.isFinite(pointerX) && Number.isFinite(pointerY) ? {x: pointerX, y: pointerY} : null
+        Number.isFinite(pointerX) && Number.isFinite(pointerY) ? {x: pointerX, y: pointerY} : readDocumentPointerPoint(document)
     );
     const matchesConfiguredHotkey = (event: KeyboardEvent): boolean => config.sectionTranslationHotkeyEnabled === true
         && matchesSectionTranslationHotkey(event, config.sectionTranslationHotkey, config.customSectionTranslationHotkey);
@@ -121,7 +123,36 @@ export function mountSectionTranslationContentFeature(
         },
         remind: (count, translate, dismiss, signal) => showSectionReminder({count, text, translate, dismiss, signal}),
     }, lifetime);
-    const unsubscribe = subscribeConfig(() => remembered.refresh());
+    const syncHotkeyListeners = (): void => {
+        const shouldListen = !lifetime.aborted && config.sectionTranslationHotkeyEnabled === true;
+        if (!shouldListen) {
+            hotkeyController?.abort();
+            hotkeyController = null;
+            pointerX = Number.NaN;
+            pointerY = Number.NaN;
+            return;
+        }
+        if (hotkeyController) return;
+        const next = new AbortController();
+        hotkeyController = next;
+        document.addEventListener('pointermove', (event) => {
+            if (!event.isTrusted || activeStarter !== start) return;
+            pointerX = event.clientX;
+            pointerY = event.clientY;
+        }, {capture: true, passive: true, signal: next.signal});
+        document.addEventListener('keydown', (event) => {
+            if (!event.isTrusted || activeStarter !== start) return;
+            if (event.repeat || !matchesConfiguredHotkey(event) || isPickerActive()) return;
+            if (options.isSiteDisabled() || config.on !== true || isEditingInPage(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            start();
+        }, {capture: true, signal: next.signal});
+    };
+    const unsubscribe = subscribeConfig(() => {
+        syncHotkeyListeners();
+        remembered.refresh();
+    });
     const start = (invocation?: PageTranslationInvocation): boolean => {
         if (!isCurrent()) return false;
         remembered.pause();
@@ -177,21 +208,7 @@ export function mountSectionTranslationContentFeature(
         return true;
     };
 
-    document.addEventListener('pointermove', (event) => {
-        if (!event.isTrusted || activeStarter !== start) return;
-        pointerX = event.clientX;
-        pointerY = event.clientY;
-    }, {capture: true, passive: true, signal: lifetime});
-
-    document.addEventListener('keydown', (event) => {
-        if (!event.isTrusted || activeStarter !== start) return;
-        if (event.repeat || !matchesConfiguredHotkey(event) || isPickerActive()) return;
-        if (options.isSiteDisabled() || config.on !== true || isEditingInPage(event)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        start();
-    }, {capture: true, signal: lifetime});
-
+    syncHotkeyListeners();
     activeStarter = start;
     activeController = controller;
     document.addEventListener('fluentread-route-change', () => {
@@ -206,6 +223,8 @@ export function mountSectionTranslationContentFeature(
     }, {signal: lifetime});
     lifetime.addEventListener('abort', () => {
         signal.removeEventListener('abort', abort);
+        hotkeyController?.abort();
+        hotkeyController = null;
         unsubscribe();
         // 替代挂载先取消旧控制器，AbortController 只结束一次，因此这里仍持有当前入口。
         activeStarter = null;

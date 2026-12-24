@@ -393,7 +393,6 @@ export function mountQuickTranslationContentFeature(
 
     const cancelGesture = () => clearActiveHover(true);
     const onSelectionchange = () => {
-        if (signal.aborted) return;
         const selectionModifierPressed = pressedKeys.has(configuredSelectionModifier(
             deps.getConfiguredSelectionHotkey(),
             deps.getCustomSelectionHotkey(),
@@ -414,12 +413,10 @@ export function mountQuickTranslationContentFeature(
         cancelGesture();
     };
     const onBlur = () => {
-        if (signal.aborted) return;
         pointerPositionKnown = false;
         cancelGestureAndPressedKeys();
     };
     const onRouteChange = () => {
-        if (signal.aborted) return;
         pointerPositionKnown = false;
         cancelGestureAndPressedKeys();
     };
@@ -437,7 +434,6 @@ export function mountQuickTranslationContentFeature(
     };
 
     const onCompositionstart = () => {
-        if (signal.aborted) return;
         cancelGestureAndPressedKeys();
     };
 
@@ -446,6 +442,13 @@ export function mountQuickTranslationContentFeature(
         return;
     }
 
+    let listenerController: AbortController | null = null;
+    const detachListeners = () => {
+        listenerController?.abort();
+        listenerController = null;
+        pointerPositionKnown = false;
+        cancelGestureAndPressedKeys();
+    };
     const bindListeners = (targetSignal: AbortSignal) => {
         deps.window.addEventListener('keydown', onKeydown, {capture: true, signal: targetSignal});
         deps.window.addEventListener('keyup', onKeyup, {capture: true, signal: targetSignal});
@@ -459,32 +462,21 @@ export function mountQuickTranslationContentFeature(
         deps.document.addEventListener('mouseout', onMouseout, {signal: targetSignal});
         deps.document.addEventListener('mouseover', onMouseover, {signal: targetSignal});
     };
-
-    if (!deps.subscribeConfig) {
-        bindListeners(signal);
-        signal.addEventListener('abort', cancelGestureAndPressedKeys, {once: true});
-        return;
-    }
-
-    let listenerController: AbortController | null = null;
     const syncListeners = () => {
-        const enabled = deps.config.on !== false && deps.config.quickTranslationProfiles.length > 0;
-        if (enabled && !listenerController) {
-            listenerController = new AbortController();
-            bindListeners(listenerController.signal);
-        } else if (!enabled && listenerController) {
-            listenerController.abort();
-            listenerController = null;
-            pointerPositionKnown = false;
-            cancelGestureAndPressedKeys();
+        if (signal.aborted || !hasEnabledProfiles(deps.config) || deps.config.on === false) {
+            detachListeners();
+            return;
         }
+        if (listenerController) return;
+        const next = new AbortController();
+        listenerController = next;
+        bindListeners(next.signal);
     };
+
     syncListeners();
-    const unsubscribeConfig = deps.subscribeConfig(syncListeners);
+    const unsubscribeConfig = deps.subscribeConfig?.(syncListeners);
     signal.addEventListener('abort', () => {
-        listenerController?.abort();
-        listenerController = null;
-        unsubscribeConfig();
-        cancelGestureAndPressedKeys();
+        unsubscribeConfig?.();
+        detachListeners();
     }, {once: true});
 }

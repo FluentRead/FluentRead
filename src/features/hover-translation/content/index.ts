@@ -4,6 +4,7 @@
  * 主要内容：转发 hoverHotkeyMatch 的契约与按键匹配工具，通过 mountHoverTranslationContentFeature 创建 HoverGestureController 实例并按职责分块注册文档与窗口监听。
  * 模块边界：仅负责内容脚本生命周期挂载与事件信任边界入口，不直接实现手势状态机细节（归属 hoverGestureController.ts）或按键解析算法（归属 hoverHotkeyMatch.ts）。
  */
+import {subscribeDocumentPointer} from '@/src/shared/dom/pointerTracker';
 import {HoverGestureController} from './hoverGestureController';
 import {
     matchesPressedHotkeyParts,
@@ -28,25 +29,34 @@ function bindLifecycleAndPointerResetListeners(
     rootDocument: Document,
     rootWindow: Window,
     signal: AbortSignal,
+    onPointerMoveObserved: () => void,
 ): void {
+    subscribeDocumentPointer(rootDocument, rootWindow, {
+        onMove: (event) => {
+            if (event.pointerType !== 'touch') {
+                onPointerMoveObserved();
+                controller.handleMouseMove(event);
+            } else {
+                controller.handlePointerMove(event);
+            }
+        },
+        onClear: (reason) => {
+            if (reason === 'mouseout') {
+                controller.invalidatePointerGesture();
+            } else if (reason === 'blur' || reason === 'visibility') {
+                controller.clearPointerTarget();
+                controller.cancelAndResetHoverHotkeyState();
+            }
+        },
+    }, signal);
     rootDocument.addEventListener('selectionchange', controller.handleSelectionChange, {signal});
     rootDocument.addEventListener('focusin', controller.cancelAndResetHoverHotkeyState, {signal, capture: true});
     rootDocument.addEventListener('compositionstart', controller.cancelAndResetHoverHotkeyState, {signal, capture: true});
 
-    rootWindow.addEventListener('blur', () => {
-        controller.clearPointerTarget();
-        controller.cancelAndResetHoverHotkeyState();
-    }, {signal});
     rootWindow.addEventListener('pagehide', controller.invalidatePointerGesture, {signal});
     rootWindow.addEventListener('popstate', controller.invalidateRouteGesture, {signal});
     rootWindow.addEventListener('hashchange', controller.invalidateRouteGesture, {signal});
     rootDocument.addEventListener('fluentread-route-change', controller.invalidateRouteGesture, {signal});
-    rootDocument.addEventListener('visibilitychange', () => {
-        if (rootDocument.hidden) {
-            controller.clearPointerTarget();
-            controller.cancelAndResetHoverHotkeyState();
-        }
-    }, {signal});
     rootDocument.addEventListener('contextmenu', event => {
         if (event.isTrusted) controller.cancelAndResetHoverHotkeyState();
     }, {signal, capture: true});
@@ -56,9 +66,6 @@ function bindLifecycleAndPointerResetListeners(
     rootDocument.addEventListener('mouseover', event => {
         if (signal.aborted || !event.isTrusted) return;
         controller.handleMouseOver(event);
-    }, {signal, passive: true});
-    rootDocument.addEventListener('mouseout', event => {
-        if (event.isTrusted && event.relatedTarget === null) controller.invalidatePointerGesture();
     }, {signal, passive: true});
     rootDocument.addEventListener('mouseleave', event => {
         if (event.isTrusted) controller.invalidatePointerGesture();
@@ -86,6 +93,7 @@ function bindGestureTriggerListeners(
     rootDocument: Document,
     rootWindow: Window,
     signal: AbortSignal,
+    mouseMoveSignal: AbortSignal,
 ): void {
     rootWindow.addEventListener('keydown', event => {
         if (!event.isTrusted) return;
@@ -99,14 +107,11 @@ function bindGestureTriggerListeners(
         if (!event.isTrusted) return;
         controller.handleKeyUp(event);
     }, {signal, capture: true});
-    rootDocument.addEventListener('pointermove', event => {
-        if (!event.isTrusted) return;
-        controller.handlePointerMove(event);
-    }, {signal, capture: true, passive: true});
+    // 真实浏览器首次收到可信 pointermove 后即自动卸载 mousemove，既消除双派发又兼容仅发 mousemove 的环境。
     rootDocument.addEventListener('mousemove', event => {
         if (!event.isTrusted) return;
         controller.handleMouseMove(event);
-    }, {signal, capture: true, passive: true});
+    }, {signal: mouseMoveSignal, capture: true, passive: true});
     rootDocument.addEventListener('touchstart', event => {
         if (!event.isTrusted) return;
         controller.handleTouchStart(event);
@@ -135,9 +140,20 @@ export function mountHoverTranslationContentFeature(
 ): () => void {
     if (signal.aborted) return () => {};
     const controller = new HoverGestureController(deps, signal);
+    const mountActiveListeners = (targetSignal: AbortSignal) => {
+        const mouseMoveController = new AbortController();
+        targetSignal.addEventListener('abort', () => mouseMoveController.abort(), {once: true});
+        bindLifecycleAndPointerResetListeners(
+            controller,
+            deps.document,
+            deps.window,
+            targetSignal,
+            () => mouseMoveController.abort(),
+        );
+        bindGestureTriggerListeners(controller, deps.document, deps.window, targetSignal, mouseMoveController.signal);
+    };
     if (!deps.subscribeConfig) {
-        bindLifecycleAndPointerResetListeners(controller, deps.document, deps.window, signal);
-        bindGestureTriggerListeners(controller, deps.document, deps.window, signal);
+        mountActiveListeners(signal);
         signal.addEventListener('abort', () => controller.invalidatePointerGesture(), {once: true});
         return controller.cancelAndResetHoverHotkeyState;
     }
@@ -147,8 +163,7 @@ export function mountHoverTranslationContentFeature(
         const enabled = hasActiveHoverHotkey(deps.config);
         if (enabled && !listenerController) {
             listenerController = new AbortController();
-            bindLifecycleAndPointerResetListeners(controller, deps.document, deps.window, listenerController.signal);
-            bindGestureTriggerListeners(controller, deps.document, deps.window, listenerController.signal);
+            mountActiveListeners(listenerController.signal);
         } else if (!enabled && listenerController) {
             controller.invalidatePointerGesture();
             listenerController.abort();

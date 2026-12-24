@@ -152,11 +152,17 @@ const fieldNormalizeCache = new Map<string, NormalizedFieldText>();
 /** 归一化搜索片段：忽略大小写、空白和快捷键加号分隔符，便于匹配中英文、拼音和按键标签。 */
 function getNormalizedFieldText(value: string): NormalizedFieldText {
     const cached = fieldNormalizeCache.get(value);
-    if (cached) return cached;
+    if (cached) {
+        fieldNormalizeCache.delete(value);
+        fieldNormalizeCache.set(value, cached);
+        return cached;
+    }
     const lower = value.trim().toLowerCase();
     const compact = lower.replace(COMPACT_SEARCH_PATTERN, '');
     const entry: NormalizedFieldText = {lower, compact};
-    if (fieldNormalizeCache.size >= MAX_FIELD_NORMALIZE_CACHE) fieldNormalizeCache.clear();
+    if (fieldNormalizeCache.size >= MAX_FIELD_NORMALIZE_CACHE) {
+        fieldNormalizeCache.delete(fieldNormalizeCache.keys().next().value!);
+    }
     fieldNormalizeCache.set(value, entry);
     return entry;
 }

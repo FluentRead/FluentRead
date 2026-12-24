@@ -1211,32 +1211,69 @@ export function buildModifiedSettingsOverview(
   return toOverviewEntries(diff, baseline, normalizedCurrent, defaults, normalizedModel);
 }
 
+let cachedModifiedDefault: Config | undefined;
+let cachedModifiedRawRefs: Map<string, unknown> | undefined;
+let cachedModifiedNormalized: Record<string, unknown> | undefined;
+let cachedModifiedFieldCounts: Map<string, number> | undefined;
+let cachedModifiedTotal = 0;
+
 /**
  * 轻量统计与默认配置的差异条目数，跳过人类可读格式化、分组排序与跳转锚点构造，
- * 专供 Options 侧栏徽标在每次配置变更时 O(fields) 快速更新，并与 `buildModifiedSettingsOverview().count` 严格等价。
+ * 按顶层字段引用增量缓存，专供 Options 侧栏徽标在每次配置变更时快速更新，并与 `buildModifiedSettingsOverview().count` 严格等价。
  */
 export function countModifiedSettings(
   currentConfig: unknown,
   defaultConfig?: Config,
 ): number {
+  const isPlain = currentConfig !== null && typeof currentConfig === 'object' && !Array.isArray(currentConfig);
+  if (isPlain && defaultConfig === cachedModifiedDefault && cachedModifiedRawRefs && cachedModifiedNormalized && cachedModifiedFieldCounts) {
+    const raw = currentConfig as Record<string, unknown>;
+    const rawKeys = Object.keys(raw);
+    if (rawKeys.length === cachedModifiedRawRefs.size) {
+      let unchanged = true;
+      for (const key of rawKeys) {
+        if (!cachedModifiedRawRefs.has(key) || !Object.is(raw[key], cachedModifiedRawRefs.get(key))) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) return cachedModifiedTotal;
+    }
+  }
+
   const baseline = (defaultConfig
     ? sanitizeConfigCredentials(normalizeConfig(defaultConfig))
     : DEFAULT_PUBLIC_SNAPSHOT) as unknown as Record<string, unknown>;
   const current = sanitizeConfigCredentials(normalizeConfig(currentConfig)) as unknown as Record<string, unknown>;
 
   let changeCount = 0;
+  const fieldCounts = new Map<string, number>();
   const visited = new Set<string>();
   const visit = (field: string): void => {
     if (visited.has(field) || EXCLUDED_DIFF_FIELDS.has(field)) return;
     visited.add(field);
     const before = baseline[field];
     const after = current[field];
-    if (jsonValuesEqual(before, after)) return;
-    changeCount += MAPPING_DIFF_FIELDS.has(field)
-      ? countMappingChanges(before as Record<string, unknown>, after as Record<string, unknown>)
-      : 1;
+    const delta = jsonValuesEqual(before, after)
+      ? 0
+      : MAPPING_DIFF_FIELDS.has(field)
+        ? countMappingChanges(before as Record<string, unknown>, after as Record<string, unknown>)
+        : 1;
+    fieldCounts.set(field, delta);
+    changeCount += delta;
   };
   for (const field of Object.keys(baseline)) visit(field);
   for (const field of Object.keys(current)) visit(field);
+
+  if (isPlain) {
+    const raw = currentConfig as Record<string, unknown>;
+    const nextRefs = new Map<string, unknown>();
+    for (const key of Object.keys(raw)) nextRefs.set(key, raw[key]);
+    cachedModifiedDefault = defaultConfig;
+    cachedModifiedRawRefs = nextRefs;
+    cachedModifiedNormalized = current;
+    cachedModifiedFieldCounts = fieldCounts;
+    cachedModifiedTotal = changeCount;
+  }
   return changeCount;
 }

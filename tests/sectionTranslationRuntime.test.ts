@@ -281,6 +281,11 @@ describe('局部翻译入口', () => {
         expect(harness.startPicker).not.toHaveBeenCalled();
 
         harness.config.sectionTranslationHotkeyEnabled = true;
+        const notifyConfig = harness.subscribe.mock.calls.at(-1)?.[0] as (() => void) | undefined;
+        notifyConfig?.();
+        notifyConfig?.();
+        emit('pointermove', {clientX: 120, clientY: 340});
+        emit('pointermove', {clientX: 999, clientY: 999, isTrusted: false});
         const pressed = emit('keydown', {altKey: true});
         expect(pressed.preventDefault).toHaveBeenCalled();
         expect(pressed.stopPropagation).toHaveBeenCalled();
@@ -290,6 +295,7 @@ describe('局部翻译入口', () => {
         expect(options.isExitHotkey({key: 'r', code: 'KeyR', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false})).toBe(true);
         expect(options.isExitHotkey({key: 'x', code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false})).toBe(false);
         harness.config.sectionTranslationHotkeyEnabled = false;
+        notifyConfig?.();
         expect(options.isExitHotkey({key: 'r', code: 'KeyR', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false})).toBe(false);
         controller.abort();
     });
@@ -447,6 +453,7 @@ describe('局部入口挂载所有权和迟到提示', () => {
         const previous = mount(); startSectionTranslationPicker(); harness.pickerActive.mockReturnValue(true);
         const current = mount(); expect(harness.stopPicker).toHaveBeenCalledOnce();
         harness.pickerActive.mockReturnValue(false); harness.config.sectionTranslationHotkeyEnabled = true;
+        (harness.subscribe.mock.calls.at(-1)?.[0] as (() => void) | undefined)?.();
         const event = emit('keydown', {altKey: true}); expect(harness.startPicker).toHaveBeenCalledTimes(2); expect(event.preventDefault).toHaveBeenCalledOnce();
         harness.pickerActive.mockReturnValue(true); const before = harness.stopPicker.mock.calls.length; previous.abort();
         expect(harness.stopPicker).toHaveBeenCalledTimes(before); expect(startSectionTranslationPicker()).toBe(true); current.abort();

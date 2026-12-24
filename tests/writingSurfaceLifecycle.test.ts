@@ -102,7 +102,7 @@ import {hasWritingPanelController, isWritingPanelBusy, isWritingPanelOpen, regis
 let app: App | undefined;
 const markup = '<main><form><textarea name="comment[body]">Draft</textarea><button type="submit">Comment</button></form></main>';
 function entries() { return dom.document.querySelectorAll('[data-fluent-read-ui="writing-entry"]'); }
-async function settle() { for (let index = 0; index < 6; index++) await Promise.resolve(); await nextTick(); }
+async function settle() { await vi.dynamicImportSettled(); for (let index = 0; index < 6; index++) await Promise.resolve(); await nextTick(); }
 
 function mount() {
     const host = dom.document.createElement('div');
@@ -221,9 +221,25 @@ describe('写作入口真实组件生命周期', () => {
         expect(ports.openHeaderMenu).toHaveBeenCalledOnce();
     });
 
+    it('flushes pendingOpenMenu when right-click triggers initial async WritingPanel mount', async () => {
+        const vmState = mount();
+        expect(vmState.isHostElementDark(null)).toBeNull();
+        const trigger = entries()[0].shadowRoot!.querySelector('button')!;
+        const ctxEvent = new dom.window.Event('contextmenu', {bubbles: true, cancelable: true});
+        trigger.dispatchEvent(ctxEvent);
+        await settle();
+        expect(ctxEvent.defaultPrevented).toBe(true);
+        expect(ports.openHeaderMenu).toHaveBeenCalledOnce();
+        // Second right-click closed synchronously before nextTick cancels pendingOpenMenu (line 525 false branch)
+        trigger.dispatchEvent(new dom.window.Event('contextmenu', {bubbles: true, cancelable: true}));
+        trigger.click();
+        await settle();
+        expect(ports.openHeaderMenu).toHaveBeenCalledOnce();
+    });
+
     it('reactively tracks matchMedia dark theme, samples host editor luminance in auto mode, and cleans up on unmount', async () => {
         Object.assign(ports.config, {theme: 'auto'});
-        mount();
+        const state = mount();
         expect(mediaState.mql.addEventListener).toHaveBeenCalledWith('change', expect.any(Function));
         expect(entries()[0].getAttribute('data-theme')).toBe('light');
 
@@ -242,7 +258,11 @@ describe('写作入口真实组件生命周期', () => {
         for (const listener of ports.subscribers) listener({...ports.config, theme: 'auto'});
         await settle();
         expect(entries()[0].getAttribute('data-theme')).toBe('dark');
+        expect(state.panelDark).toBe(true);
+        state.open(dom.document.querySelector('textarea')!);
+        await settle();
         expect(ports.panelProps?.dark).toBe(true);
+        state.close(false);
 
         // Light host background overrides dark OS in auto mode
         mediaState.mql.matches = true;

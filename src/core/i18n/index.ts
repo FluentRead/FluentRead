@@ -25,18 +25,17 @@ export * from './language';
 
 const defaultMessages: MessageCatalog = zhCNMessages;
 const registeredBundles = new Map<UiLanguage, UiLanguageBundle>();
-/** 中文稳定资源也可供旧模板精确复用；反查表只在该语言首次使用旧文案时建立一次。 */
-const messageLegacyCatalogs = new Map<UiLanguage, MessageCatalog>();
+/** 中文稳定资源也可供旧模板精确复用；源文案到 key 的反查表全局仅建立一次，避免按语言重复拷贝整表。 */
+let defaultSourceToKey: Map<string, string> | null = null;
 const pluralRules = new Map<UiLanguage, Intl.PluralRules>();
 const LEGACY_TEXT_CACHE_LIMIT = 2048;
 const LEGACY_TEXT_CACHE_MAX_LENGTH = 512;
 const legacyTextCaches = new Map<UiLanguage, Map<string, string>>();
 const CJK_OR_FULLWIDTH_PATTERN = /[\u3000-\u303f\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/u;
 
-/** 注册一种非中文界面语言的资源包；重复注册会替换旧包并丢弃基于旧包建立的反查表与缓存。 */
+/** 注册一种非中文界面语言的资源包；重复注册会替换旧包并丢弃基于旧包建立的索引与缓存。 */
 export function registerUiLanguageBundle(language: RegisteredUiLanguage, bundle: UiLanguageBundle): void {
     registeredBundles.set(language, bundle);
-    messageLegacyCatalogs.delete(language);
     compiledLegacyPatterns.delete(language);
     legacyTextCaches.delete(language);
 }
@@ -51,18 +50,14 @@ function ownMessage(catalog: MessageCatalog | undefined, key: string): string | 
     return catalog && Object.hasOwn(catalog, key) ? catalog[key] : undefined;
 }
 
-function getMessageLegacyCatalog(language: UiLanguage, bundle: UiLanguageBundle): MessageCatalog {
-    let catalog = messageLegacyCatalogs.get(language);
-    if (!catalog) {
-        const built = Object.create(null) as Record<string, string>;
+function getDefaultSourceToKey(): Map<string, string> {
+    if (!defaultSourceToKey) {
+        defaultSourceToKey = new Map();
         for (const key of Object.keys(defaultMessages)) {
-            const source = defaultMessages[key]!;
-            built[source] = ownMessage(bundle.messages, key) ?? source;
+            defaultSourceToKey.set(defaultMessages[key]!, key);
         }
-        catalog = built;
-        messageLegacyCatalogs.set(language, catalog);
     }
-    return catalog;
+    return defaultSourceToKey;
 }
 
 const TEMPLATE_PARAM_PATTERN = /\{([a-zA-Z0-9_]+)\}/g;
@@ -106,7 +101,8 @@ function preserveWhitespace(value: string, trimmed: string, translated: string):
 
 interface CompiledLegacyPattern {
     readonly order: number;
-    readonly pattern: RegExp;
+    readonly source: string;
+    pattern: RegExp | null | undefined;
     readonly template: string;
     readonly localizedCaptures: readonly number[];
     readonly requiresCjk: boolean;
@@ -123,9 +119,7 @@ interface CompiledLegacyPatternIndex {
 
 interface CompiledLegacyPatternSet {
     readonly early: CompiledLegacyPatternIndex;
-    readonly earlyNoCjk: CompiledLegacyPatternIndex;
     readonly late: CompiledLegacyPatternIndex;
-    readonly lateNoCjk: CompiledLegacyPatternIndex;
 }
 
 const REGEX_META_CHARS = new Set(['^', '$', '\\', '.', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|']);
@@ -283,28 +277,25 @@ const LEGACY_CLAUSE_SEPARATORS: Readonly<Record<UiLanguage, string>> = {
     'fr-FR': ' ; ',
 };
 
-/** 资源包只携带正则源码；每种语言首次命中旧文案时编译一次，重复注册资源包时丢弃。 */
+/** 资源包只携带正则源码；每种语言首次命中旧文案时按字符与必要字面量分桶，真正可能命中时才惰性编译对应 RegExp。 */
 const compiledLegacyPatterns = new Map<UiLanguage, CompiledLegacyPatternSet>();
 
 function compileLegacyPatterns(entries: readonly LegacyPatternEntry[]): CompiledLegacyPattern[] {
     const compiled: CompiledLegacyPattern[] = [];
-    for (const [source, template, localizedCaptures = []] of entries) {
-        try {
-            const pattern = new RegExp(source, 'u');
-            const {firstChar, lastChar, requiredLiteral} = analyzeLegacyPatternSource(source);
-            compiled.push({
-                order: compiled.length,
-                pattern,
-                template,
-                localizedCaptures,
-                requiresCjk: CJK_OR_FULLWIDTH_PATTERN.test(source),
-                firstChar,
-                lastChar,
-                requiredLiteral,
-            });
-        } catch {
-            // 资源包来自构建产物；单条损坏的模板只让对应文案保持原文，不能中断整个界面。
-        }
+    for (let i = 0; i < entries.length; i += 1) {
+        const [source, template, localizedCaptures = []] = entries[i]!;
+        const {firstChar, lastChar, requiredLiteral} = analyzeLegacyPatternSource(source);
+        compiled.push({
+            order: i,
+            source,
+            pattern: undefined,
+            template,
+            localizedCaptures,
+            requiresCjk: CJK_OR_FULLWIDTH_PATTERN.test(source),
+            firstChar,
+            lastChar,
+            requiredLiteral,
+        });
     }
     return compiled;
 }
@@ -312,26 +303,20 @@ function compileLegacyPatterns(entries: readonly LegacyPatternEntry[]): Compiled
 function getCompiledLegacyPatterns(language: UiLanguage, bundle: UiLanguageBundle): CompiledLegacyPatternSet {
     let compiled = compiledLegacyPatterns.get(language);
     if (!compiled) {
-        const early = compileLegacyPatterns(bundle.legacyPatterns.early);
-        const late = compileLegacyPatterns(bundle.legacyPatterns.late);
         compiled = {
-            early: buildLegacyPatternIndex(early),
-            earlyNoCjk: buildLegacyPatternIndex(early.filter(item => !item.requiresCjk)),
-            late: buildLegacyPatternIndex(late),
-            lateNoCjk: buildLegacyPatternIndex(late.filter(item => !item.requiresCjk)),
+            early: buildLegacyPatternIndex(compileLegacyPatterns(bundle.legacyPatterns.early)),
+            late: buildLegacyPatternIndex(compileLegacyPatterns(bundle.legacyPatterns.late)),
         };
         compiledLegacyPatterns.set(language, compiled);
     }
     return compiled;
 }
 
-function getExactLegacyText(value: string, language: UiLanguage): string | undefined {
-    const bundle = registeredBundles.get(language);
-    return bundle && (
-        ownMessage(bundle.legacyText, value)
-        ?? bundle.resolveLegacyText?.(value)
-        ?? ownMessage(getMessageLegacyCatalog(language, bundle), value)
-    );
+function getExactLegacyText(value: string, bundle: UiLanguageBundle): string | undefined {
+    const direct = ownMessage(bundle.legacyText, value) ?? bundle.resolveLegacyText?.(value);
+    if (direct !== undefined) return direct;
+    const key = getDefaultSourceToKey().get(value);
+    return key === undefined ? undefined : (ownMessage(bundle.messages, key) ?? value);
 }
 
 const LEGACY_PLACEHOLDER_PATTERN = /\{(\d+)\}/gu;
@@ -341,6 +326,7 @@ type LegacyPatternHit = {entry: CompiledLegacyPattern; match: RegExpExecArray};
 function matchLegacyPattern(
     index: CompiledLegacyPatternIndex,
     value: string,
+    hasCjk: boolean,
 ): LegacyPatternHit | undefined {
     let bestHit: LegacyPatternHit | undefined;
     let bestOrder = Number.MAX_SAFE_INTEGER;
@@ -349,7 +335,17 @@ function matchLegacyPattern(
         for (let i = 0; i < list.length; i += 1) {
             const entry = list[i]!;
             if (entry.order >= bestOrder) break;
+            if (entry.requiresCjk && !hasCjk) continue;
             if (entry.requiredLiteral !== undefined && !value.includes(entry.requiredLiteral)) continue;
+            if (entry.pattern === undefined) {
+                try {
+                    entry.pattern = new RegExp(entry.source, 'u');
+                } catch {
+                    // 资源包来自构建产物；单条损坏的模板只让对应文案保持原文，不能中断整个界面。
+                    entry.pattern = null;
+                }
+            }
+            if (!entry.pattern) continue;
             const match = entry.pattern.exec(value);
             if (match) {
                 bestHit = {entry, match};
@@ -372,6 +368,7 @@ function* expandLegacyHit(
     hit: LegacyPatternHit,
     value: string,
     language: UiLanguage,
+    bundle: UiLanguageBundle,
 ): Generator<string, string, string> {
     const {entry: {template, localizedCaptures}, match} = hit;
     if (!localizedCaptures.length) return formatSimpleLegacyTemplate(template, match);
@@ -388,7 +385,7 @@ function* expandLegacyHit(
             continue;
         }
         // 嵌套错误可能用中文分号串联多段原因；整句已登记时直接使用，否则逐段翻译并换成目标语言的分号写法。
-        if (!capture.includes('；') || getExactLegacyText(capture, language) !== undefined) translated += yield capture;
+        if (!capture.includes('；') || getExactLegacyText(capture, bundle) !== undefined) translated += yield capture;
         else {
             const clauses: string[] = [];
             for (const part of capture.split('；')) clauses.push(yield part);
@@ -401,11 +398,13 @@ function* expandLegacyHit(
 function* applyLegacyPatterns(
     index: CompiledLegacyPatternIndex,
     value: string,
+    hasCjk: boolean,
     language: UiLanguage,
+    bundle: UiLanguageBundle,
 ): Generator<string, string | undefined, string> {
-    const hit = matchLegacyPattern(index, value);
+    const hit = matchLegacyPattern(index, value, hasCjk);
     if (!hit) return undefined;
-    return yield* expandLegacyHit(hit, value, language);
+    return yield* expandLegacyHit(hit, value, language, bundle);
 }
 
 function getLegacyTextCache(language: UiLanguage): Map<string, string> {
@@ -443,12 +442,12 @@ export function translateLegacyText(value: string, language: UiLanguage): string
     const cached = legacyTextCaches.get(language)?.get(value);
     if (cached !== undefined) return cached;
 
-    const exactRoot = getExactLegacyText(trimmedRoot, language);
+    const exactRoot = getExactLegacyText(trimmedRoot, bundle);
     if (exactRoot) return rememberLegacyText(language, value, preserveWhitespace(value, trimmedRoot, exactRoot));
 
     const patterns = getCompiledLegacyPatterns(language, bundle);
     const rootHasCjk = CJK_OR_FULLWIDTH_PATTERN.test(trimmedRoot);
-    const earlyHit = matchLegacyPattern(rootHasCjk ? patterns.early : patterns.earlyNoCjk, trimmedRoot);
+    const earlyHit = matchLegacyPattern(patterns.early, trimmedRoot, rootHasCjk);
     if (earlyHit && !earlyHit.entry.localizedCaptures.length) {
         return rememberLegacyText(
             language,
@@ -459,7 +458,7 @@ export function translateLegacyText(value: string, language: UiLanguage): string
     let rootLateHit: LegacyPatternHit | undefined;
     const isCompoundRoot = !earlyHit && (trimmedRoot.includes(' · ') || trimmedRoot.includes(' → '));
     if (!earlyHit && !isCompoundRoot) {
-        rootLateHit = matchLegacyPattern(rootHasCjk ? patterns.late : patterns.lateNoCjk, trimmedRoot);
+        rootLateHit = matchLegacyPattern(patterns.late, trimmedRoot, rootHasCjk);
         if (!rootLateHit) return rememberLegacyText(language, value, value);
         if (!rootLateHit.entry.localizedCaptures.length) {
             return rememberLegacyText(
@@ -474,14 +473,14 @@ export function translateLegacyText(value: string, language: UiLanguage): string
         const trimmed = text.trim();
         if (!trimmed) return text;
         if (!isRoot) {
-            const exact = getExactLegacyText(trimmed, language);
+            const exact = getExactLegacyText(trimmed, bundle!);
             if (exact) return preserveWhitespace(text, trimmed, exact);
         }
         const hasCjk = isRoot ? rootHasCjk : CJK_OR_FULLWIDTH_PATTERN.test(trimmed);
         if (isRoot) {
-            if (earlyHit) return preserveWhitespace(text, trimmed, yield* expandLegacyHit(earlyHit, trimmed, language));
+            if (earlyHit) return preserveWhitespace(text, trimmed, yield* expandLegacyHit(earlyHit, trimmed, language, bundle!));
         } else {
-            const dynamic = yield* applyLegacyPatterns(hasCjk ? patterns.early : patterns.earlyNoCjk, trimmed, language);
+            const dynamic = yield* applyLegacyPatterns(patterns.early, trimmed, hasCjk, language, bundle!);
             if (dynamic !== undefined) return preserveWhitespace(text, trimmed, dynamic);
         }
         if (!isRoot || !rootLateHit) {
@@ -496,9 +495,9 @@ export function translateLegacyText(value: string, language: UiLanguage): string
         }
         // 复合状态先于 late 兜底；子句逐次交给显式工作栈，保留深嵌套语义而不增长 JS 调用栈。
         if (isRoot && rootLateHit) {
-            return preserveWhitespace(text, trimmed, yield* expandLegacyHit(rootLateHit, trimmed, language));
+            return preserveWhitespace(text, trimmed, yield* expandLegacyHit(rootLateHit, trimmed, language, bundle!));
         }
-        const fallback = yield* applyLegacyPatterns(hasCjk ? patterns.late : patterns.lateNoCjk, trimmed, language);
+        const fallback = yield* applyLegacyPatterns(patterns.late, trimmed, hasCjk, language, bundle!);
         return fallback === undefined ? text : preserveWhitespace(text, trimmed, fallback);
     }
 

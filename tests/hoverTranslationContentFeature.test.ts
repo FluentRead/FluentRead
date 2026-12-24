@@ -2180,6 +2180,72 @@ describe('悬浮防误触护栏（pointerdown / wheel / dragstart / buttons / �
         expect(deps.handleTranslation).toHaveBeenLastCalledWith(36, 38);
     });
 
+    it('共享 pointerTracker 支持预中止、clear、hidden 清空、无订阅读取与末订阅者完整退订', async () => {
+        const {readDocumentPointerPoint, subscribeDocumentPointer} = await import('@/src/shared/dom/pointerTracker');
+        const doc = new EventTarget() as unknown as Document & {hidden?: boolean; visibilityState?: string};
+        doc.hidden = false;
+        const win = new EventTarget() as unknown as Window;
+        expect(readDocumentPointerPoint(doc)).toBeNull();
+
+        const preAborted = new AbortController();
+        preAborted.abort();
+        const noopSub = subscribeDocumentPointer(doc, win, {}, preAborted.signal);
+        expect(noopSub.getPoint()).toBeNull();
+        noopSub.clear();
+
+        const onClear = vi.fn();
+        const c1 = new AbortController();
+        const c2 = new AbortController();
+        const s1 = subscribeDocumentPointer(doc, win, {onClear}, c1.signal);
+        const s2 = subscribeDocumentPointer(doc, null, {}, c2.signal);
+        expect(s1.getPoint()).toBeNull();
+
+        const makeMove = (isTrusted: boolean, clientX: number, clientY: number) => {
+            const event = new Event('pointermove');
+            Object.defineProperty(event, 'isTrusted', {value: isTrusted});
+            return Object.assign(event, {clientX, clientY, pointerType: 'mouse'});
+        };
+        doc.dispatchEvent(makeMove(false, 1, 2));
+        expect(s1.getPoint()).toBeNull();
+
+        doc.dispatchEvent(makeMove(true, 15, 25));
+        expect(readDocumentPointerPoint(doc)).toEqual({x: 15, y: 25});
+        expect(s2.getPoint()).toEqual({x: 15, y: 25});
+
+        s1.clear();
+        expect(s1.getPoint()).toBeNull();
+
+        doc.dispatchEvent(makeMove(true, 30, 40));
+        doc.hidden = true;
+        doc.dispatchEvent(new Event('visibilitychange'));
+        expect(onClear).toHaveBeenCalledWith('visibility');
+        expect(readDocumentPointerPoint(doc)).toBeNull();
+
+        doc.hidden = false;
+        doc.visibilityState = 'hidden';
+        doc.dispatchEvent(new Event('visibilitychange'));
+        expect(onClear).toHaveBeenCalledTimes(2);
+
+        c1.abort();
+        c1.abort();
+        c2.abort();
+        expect(readDocumentPointerPoint(doc)).toBeNull();
+
+        const nullFirstClear = vi.fn();
+        const cNull = new AbortController();
+        const cWin = new AbortController();
+        const lateWin = new EventTarget() as unknown as Window;
+        subscribeDocumentPointer(doc, null, {onClear: nullFirstClear}, cNull.signal);
+        subscribeDocumentPointer(doc, lateWin, {}, cWin.signal);
+        doc.dispatchEvent(makeMove(true, 9, 8));
+        expect(readDocumentPointerPoint(doc)).toEqual({x: 9, y: 8});
+        lateWin.dispatchEvent(new Event('blur'));
+        expect(nullFirstClear).toHaveBeenCalledWith('blur');
+        expect(readDocumentPointerPoint(doc)).toBeNull();
+        cNull.abort();
+        cWin.abort();
+    });
+
     it('提供 subscribeConfig 且热键为 none 或全局关闭时不绑定手势监听，开启后动态挂载并在关闭时卸载', () => {
         const listeners = new Set<() => void>();
         const subscribeConfig = (listener: () => void) => {

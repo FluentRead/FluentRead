@@ -5,7 +5,6 @@
  * 模块边界：运行时只拥有挂载和桥接职责，不实现拖拽视觉、外观归一化或全文翻译算法；FloatingBall.vue 负责交互，core/config 负责字段归一化，full-page feature 提供翻译动作，配置持久化通过 services/config 完成。
  * 限流挂载：超出并发创建上限时返回等待重试结果的 Promise，不再以 null 让 registry 误报失败。
  */
-import FloatingBall from '@/src/features/floating-ball/ui/FloatingBall.vue';
 import type {
   FloatingBallDisplayModeState,
   FloatingBallHideScope,
@@ -18,7 +17,7 @@ import {commandPaletteHotkeyDisplayName} from '@/src/core/config/commandPalette'
 import {styles} from '@/src/core/config/constants';
 import type {Config} from '@/src/core/config/model';
 import {getSiteBaseDomain, isFloatingBallDisabledOnSite, resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
-import {reactive} from 'vue';
+import {defineAsyncComponent, defineComponent, h, reactive, shallowRef} from 'vue';
 import {subscribeMangaTranslation, openMangaEntry, openMangaReading, subscribeMangaReading, type MangaTranslationStatus} from '@/src/features/image-translation/bridge/public';
 import {isCommandPaletteMounted, openCommandPalette} from '@/src/features/command-palette/public';
 import browser from 'webextension-polyfill';
@@ -45,6 +44,35 @@ interface FloatingBallExposed {
   setPosition: (side: 'left' | 'right', verticalPosition: number | null) => void;
   setPopupOpen?: (open: boolean) => void;
 }
+
+const AsyncFloatingBall = defineAsyncComponent(() => import('@/src/features/floating-ball/ui/FloatingBall.vue').then(mod => mod.default));
+export const FloatingBallLazyHost = defineComponent({
+  name: 'FloatingBallLazyHost',
+  inheritAttrs: false,
+  setup(_, {attrs, expose}) {
+    const inner = shallowRef<FloatingBallExposed | null>(null);
+    let pendingState: boolean | undefined;
+    let pendingStatus: TranslationToolbarStatus | undefined;
+    let pendingPosition: readonly ['left' | 'right', number | null] | undefined;
+    let pendingPopupOpen: boolean | undefined;
+    const attachInner = (instance: unknown) => {
+      const next = instance as FloatingBallExposed | null;
+      inner.value = next;
+      if (!next) return;
+      if (pendingState !== undefined) { next.setTranslationState(pendingState); pendingState = undefined; }
+      if (pendingStatus !== undefined) { next.setTranslationStatus(pendingStatus); pendingStatus = undefined; }
+      if (pendingPosition !== undefined) { next.setPosition(pendingPosition[0], pendingPosition[1]); pendingPosition = undefined; }
+      if (pendingPopupOpen !== undefined) { next.setPopupOpen?.(pendingPopupOpen); pendingPopupOpen = undefined; }
+    };
+    expose({
+      setTranslationState: (v: boolean) => { if (inner.value) inner.value.setTranslationState(v); else pendingState = v; },
+      setTranslationStatus: (s: TranslationToolbarStatus) => { if (inner.value) inner.value.setTranslationStatus(s); else pendingStatus = s; },
+      setPosition: (side: 'left' | 'right', y: number | null) => { if (inner.value) inner.value.setPosition(side, y); else pendingPosition = [side, y]; },
+      setPopupOpen: (open: boolean) => { if (inner.value) inner.value.setPopupOpen?.(open); else pendingPopupOpen = open; },
+    });
+    return () => h(AsyncFloatingBall, {...attrs, ref: attachInner});
+  },
+});
 
 let floatingBallInstance: FloatingBallExposed | null = null;
 let floatingBallUi: ShadowRootContentScriptUi<VueShadowMount> | null = null;
@@ -367,7 +395,7 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
   try {creation = createVueShadowUi(contentScriptContext, {
     name: 'fluent-read-floating-ball-ui',
     hostId: 'fluent-read-floating-ball-container',
-    component: FloatingBall,
+    component: FloatingBallLazyHost,
     props: {
       position: ballPosition,
       verticalPosition: config.floatingBallVerticalPosition,
@@ -437,15 +465,23 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
     clearMountWaitNotice();
     // 单例门禁保证没有活动实例；重建前的统一卸载已经释放所有旧订阅。
     removeFullscreenListener = subscribeFullscreenVisibility(ui);
-    // 订阅只服务当前实例；迟到的旧订阅不得继续写回已被替换的展示契约。
-    let previousPosition = [config.floatingBallPosition, config.floatingBallVerticalPosition, config.floatingBallCompact];
+    // 订阅只服务当前实例；迟到的旧订阅不得继续写回已被替换的展示契约，未变更字段跳过写入。
+    let previousSide = config.floatingBallPosition;
+    let previousVertical = config.floatingBallVerticalPosition;
+    let previousCompact = config.floatingBallCompact;
     unsubscribePresentationConfig = subscribeConfig((nextConfig) => {
       if (floatingBallPresentation !== presentation) return;
       const nextPresentation = readPresentation(nextConfig);
       const nextDisplayMode = readDisplayModeState(nextConfig);
       const nextPaletteAvailable = isCommandPaletteEntryAvailable(nextConfig);
-      const nextPosition = [nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition, nextConfig.floatingBallCompact];
-      const anchorChanged = nextPosition.some((value, index) => value !== previousPosition[index])
+      const positionChanged = nextConfig.floatingBallPosition !== previousSide
+        || nextConfig.floatingBallVerticalPosition !== previousVertical;
+      const presentationChanged = (Object.keys(nextPresentation) as Array<keyof FloatingBallPresentation>)
+        .some(key => !Object.is(nextPresentation[key], presentation[key]));
+      const displayModeChanged = (Object.keys(nextDisplayMode) as Array<keyof FloatingBallDisplayModeState>)
+        .some(key => !Object.is(nextDisplayMode[key], displayMode[key]));
+      const anchorChanged = positionChanged
+        || nextConfig.floatingBallCompact !== previousCompact
         || nextPresentation.clickAction !== presentation.clickAction
         || nextPresentation.toolsDisplay !== presentation.toolsDisplay
         || nextPresentation.settingsEntryVisible !== presentation.settingsEntryVisible
@@ -453,11 +489,15 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
         || nextPresentation.popoutMargin !== presentation.popoutMargin
         || nextPaletteAvailable !== commandPaletteState.available;
       if (anchorChanged) closePopup();
-      previousPosition = nextPosition;
-      Object.assign(presentation, nextPresentation);
-      Object.assign(displayMode, nextDisplayMode);
-      commandPaletteState.available = nextPaletteAvailable;
-      floatingBallInstance?.setPosition?.(nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition);
+      previousSide = nextConfig.floatingBallPosition;
+      previousVertical = nextConfig.floatingBallVerticalPosition;
+      previousCompact = nextConfig.floatingBallCompact;
+      if (presentationChanged) Object.assign(presentation, nextPresentation);
+      if (displayModeChanged) Object.assign(displayMode, nextDisplayMode);
+      if (nextPaletteAvailable !== commandPaletteState.available) commandPaletteState.available = nextPaletteAvailable;
+      if (positionChanged) {
+        floatingBallInstance?.setPosition?.(nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition);
+      }
     });
     floatingBallInstance = (ui.mounted?.instance as FloatingBallExposed | null | undefined) ?? null;
     if (floatingBallInstance) {
@@ -482,6 +522,7 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
       if (unsubscribeMangaReading === stopReading) unsubscribeMangaReading = null;
       stopHighlight();
       if (unsubscribeInformationHighlight === stopHighlight) unsubscribeInformationHighlight = null;
+      if (floatingBallPresentation === presentation) floatingBallPresentation = null;
     }
     if (requestId === mountRequestId) mountingPromise = null;
     finishMountAttempt();

@@ -111,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, watch} from 'vue';
+import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import type {Config} from '@/src/core/config/model';
 import {options} from '@/src/core/config/catalog';
@@ -146,7 +146,7 @@ const clearConfirming = ref(false);
 const actionFilter = ref<ActionFilter>('all');
 const categoryFilter = ref<PrivacyActivityCategory | null>(null);
 const visibleLimit = ref(LOG_PAGE_STEP);
-const logSnapshot = ref<PrivacyActivitySnapshot>(createEmptyPrivacyActivitySnapshot());
+const logSnapshot = shallowRef<PrivacyActivitySnapshot>(createEmptyPrivacyActivitySnapshot());
 let logSession = 0;
 
 const blockedTotal = computed(() => logSnapshot.value.stats.blockedEvents + logSnapshot.value.stats.stoppedEvents);

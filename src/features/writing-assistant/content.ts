@@ -11,6 +11,7 @@ import {createVueShadowUi} from '@/src/platform/shadow-ui/vue';
 import {config} from '@/src/services/config/store';
 import {
     clearPendingWritingOpenTarget,
+    ensureWritingEditorsLoaded,
     getLastFocusedWritingEditor,
     hasWritingPanelController,
     isWritingPanelBusy,
@@ -67,6 +68,7 @@ export async function openWritingAssistantForActiveEditor(
 ): Promise<boolean> {
     if (!config.on || !config.writing.enabled || !isWritingEligibleUrl(href)) return false;
     if (isExtensionDisabledOnSite(href, [...config.disabledExtensionDomains, ...config.writing.disabledDomains])) return false;
+    await ensureWritingEditorsLoaded();
     const editor = getLastFocusedWritingEditor(doc, href);
     if (!editor) return false;
     requestOpenWritingForEditor(editor);

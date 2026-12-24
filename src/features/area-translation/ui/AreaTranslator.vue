@@ -180,7 +180,7 @@
 <script setup lang="ts">
 import {claimPointerSelectionSession} from '@/src/shared/dom/pointerSelectionSession';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import browser from 'webextension-polyfill';
 import { config } from '@/src/services/config/store';
 import { isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI';
@@ -438,9 +438,11 @@ function handlePointerdown(event: PointerEvent): void {
     event.stopPropagation();
     clearResult();
     suppressNextContextmenu = true;
+    syncContextmenuSuppression(true);
     return;
   }
   suppressNextContextmenu = false;
+  syncContextmenuSuppression(false);
   if (!isSelecting.value || activePointerId !== null || event.button !== 0 || !isEnabled()) return;
   event.preventDefault();
   event.stopPropagation();
@@ -458,6 +460,7 @@ function handleContextmenu(event: MouseEvent): void {
   }
   if (suppressNextContextmenu) {
     suppressNextContextmenu = false;
+    syncContextmenuSuppression(false);
     event.preventDefault();
     event.stopPropagation();
   }
@@ -665,29 +668,56 @@ const {isDarkTheme} = useThemeMode({
     if (!isEnabled()) clearResult();
   },
 });
+let activeListenersBound = false;
+let contextmenuSuppressionBound = false;
+function syncContextmenuSuppression(active: boolean): void {
+  if (activeListenersBound || active === contextmenuSuppressionBound) return;
+  contextmenuSuppressionBound = active;
+  if (active) {
+    document.addEventListener('pointerdown', handlePointerdown, true);
+    document.addEventListener('contextmenu', handleContextmenu, true);
+  } else {
+    document.removeEventListener('pointerdown', handlePointerdown, true);
+    document.removeEventListener('contextmenu', handleContextmenu, true);
+  }
+}
+function syncActiveListeners(active: boolean): void {
+  if (active === activeListenersBound) return;
+  if (active && contextmenuSuppressionBound) syncContextmenuSuppression(false);
+  activeListenersBound = active;
+  if (active) {
+    document.addEventListener('keydown', handleKeydown, true);
+    document.addEventListener('pointerdown', handlePointerdown, true);
+    document.addEventListener('pointermove', handlePointermove, true);
+    document.addEventListener('pointerup', handlePointerup, true);
+    document.addEventListener('pointercancel', handlePointercancel, true);
+    document.addEventListener('contextmenu', handleContextmenu, true);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('blur', handleWindowBlur);
+  } else {
+    document.removeEventListener('keydown', handleKeydown, true);
+    document.removeEventListener('pointerdown', handlePointerdown, true);
+    document.removeEventListener('pointermove', handlePointermove, true);
+    document.removeEventListener('pointerup', handlePointerup, true);
+    document.removeEventListener('pointercancel', handlePointercancel, true);
+    document.removeEventListener('contextmenu', handleContextmenu, true);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.removeEventListener('scroll', handleViewportChange, true);
+    window.removeEventListener('resize', handleViewportChange);
+    window.removeEventListener('blur', handleWindowBlur);
+    if (suppressNextContextmenu) syncContextmenuSuppression(true);
+  }
+}
+watch(() => phase.value !== 'idle', syncActiveListeners, {flush: 'sync'});
 onMounted(() => {
-  document.addEventListener('keydown', handleKeydown, true);
-  document.addEventListener('pointerdown', handlePointerdown, true);
-  document.addEventListener('pointermove', handlePointermove, true);
-  document.addEventListener('pointerup', handlePointerup, true);
-  document.addEventListener('pointercancel', handlePointercancel, true);
-  document.addEventListener('contextmenu', handleContextmenu, true);
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-  window.addEventListener('scroll', handleViewportChange, true);
-  window.addEventListener('resize', handleViewportChange);
-  window.addEventListener('blur', handleWindowBlur);
+  syncActiveListeners(phase.value !== 'idle');
 });
 onBeforeUnmount(() => {
-  document.removeEventListener('keydown', handleKeydown, true);
-  document.removeEventListener('pointerdown', handlePointerdown, true);
-  document.removeEventListener('pointermove', handlePointermove, true);
-  document.removeEventListener('pointerup', handlePointerup, true);
-  document.removeEventListener('pointercancel', handlePointercancel, true);
-  document.removeEventListener('contextmenu', handleContextmenu, true);
-  document.removeEventListener('visibilitychange', handleVisibilityChange);
-  window.removeEventListener('scroll', handleViewportChange, true);
-  window.removeEventListener('resize', handleViewportChange);
-  window.removeEventListener('blur', handleWindowBlur);
+  suppressNextContextmenu = false;
+  syncActiveListeners(false);
+  syncContextmenuSuppression(false);
   clearResult();
 });
 </script>

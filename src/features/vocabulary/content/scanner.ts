@@ -95,9 +95,29 @@ export function installReencounterScanner(document: Document, callbacks: {
       attributeFilter: ['hidden', 'aria-hidden', 'contenteditable', 'translate', 'class', 'style', 'inert']});
     observers.set(root, observer);
   }
+  let lastScanScrollX = Number.NaN;
+  let lastScanScrollY = Number.NaN;
+  let lastScanWidth = Number.NaN;
+  let lastScanHeight = Number.NaN;
+  function readViewport() {
+    return {
+      x: view.scrollX ?? 0,
+      y: view.scrollY ?? 0,
+      width: view.innerWidth ?? 0,
+      height: view.innerHeight ?? 0,
+    };
+  }
+  function recordViewportBaseline(): void {
+    const vp = readViewport();
+    lastScanScrollX = vp.x;
+    lastScanScrollY = vp.y;
+    lastScanWidth = vp.width;
+    lastScanHeight = vp.height;
+  }
   function scan(): void {
     timer = undefined;
     if (disposed) return;
+    recordViewportBaseline();
     work = scanReadingExpressionsWork(document, entries, index, observe, options?.scopeRoot);
     advance(generation);
   }
@@ -196,9 +216,20 @@ export function installReencounterScanner(document: Document, callbacks: {
   function onScroll(event: Event): void {
     if (!entries.length) return;
     const target = event.target;
-    if (target instanceof view.Element && target !== document.documentElement && target !== document.body &&
+    const isDocumentScroll = target === document || target === document.documentElement || target === document.body;
+    if (target instanceof view.Element && !isDocumentScroll &&
       (owned(target) || target.matches('textarea,input,select,pre,code,[contenteditable]:not([contenteditable="false"])'))) {
       return;
+    }
+    if (isDocumentScroll && !work && timer === undefined && Number.isFinite(lastScanScrollY)) {
+      const vp = readViewport();
+      const thresholdY = Math.max(80, vp.height * 0.25);
+      const thresholdX = Math.max(80, vp.width * 0.25);
+      if (vp.width === lastScanWidth && vp.height === lastScanHeight
+        && Math.abs(vp.y - lastScanScrollY) < thresholdY
+        && Math.abs(vp.x - lastScanScrollX) < thresholdX) {
+        return;
+      }
     }
     schedule();
   }

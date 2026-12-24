@@ -42,6 +42,7 @@ describe('wxt.config extracted helpers', () => {
         expect(wxtConfig.pruneSafariDisallowedPublicAssets).toBe(assetHelpers.pruneSafariDisallowedPublicAssets);
         expect(wxtConfig.safariAboutImagesStubBuildPlugin).toBe(assetHelpers.safariAboutImagesStubBuildPlugin);
         expect(wxtConfig.disabledFluentReadCloudRuntimeStubBuildPlugin).toBe(viteHelpers.disabledFluentReadCloudRuntimeStubBuildPlugin);
+        expect(wxtConfig.extendExtensionBackgroundBridgeConfig).toBe(viteHelpers.extendExtensionBackgroundBridgeConfig);
         expect(wxtConfig.remoteConfigStorageBuildPlugin).toBe(viteHelpers.remoteConfigStorageBuildPlugin);
         expect(wxtConfig.extendRemoteConfigBuildConfig).toBe(viteHelpers.extendRemoteConfigBuildConfig);
         expect(wxtConfig.subframePageContextBuildPlugin).toBe(viteHelpers.subframePageContextBuildPlugin);
@@ -404,6 +405,7 @@ describe('wxt.config extracted helpers', () => {
         expect(groups.map(group => group.name)).toEqual([
             'vite-preload',
             'vendor-dexie',
+            'vendor-saxes',
             'vendor-jszip',
             'vendor-pako',
             'vendor-noble',
@@ -476,12 +478,17 @@ describe('wxt.config extracted helpers', () => {
         expect(stdFontSlim.load(stdFontId!)).toContain('FontNames["Helvetica"] = "Helvetica"');
 
         const sharedBridge = viteHelpers.extensionSharedContentBridgePlugin('/repo');
-        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS).toHaveLength(12);
+        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS).toHaveLength(13);
         expect(sharedBridge.resolveId('vue')).toEqual({id: '/content-scripts/chunks/shared-vue.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('defuddle')).toEqual({id: '/content-scripts/chunks/shared-defuddle.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('franc-min')).toEqual({id: '/content-scripts/chunks/shared-lang-detect.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/config/validation')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('entities')).toEqual({id: '/content-scripts/chunks/shared-entities.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('entities/lib/decode.js')).toEqual({id: '/content-scripts/chunks/shared-entities.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('entities/lib/esm/decode.js')).toEqual({id: '/content-scripts/chunks/shared-entities.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('entities/lib/escape.js')).toEqual({id: '/content-scripts/chunks/shared-entities.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('entities/lib/esm/escape.js')).toEqual({id: '/content-scripts/chunks/shared-entities.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/ui/assets/serviceBrandIcons')).toEqual({id: '/content-scripts/chunks/shared-service-brand-icons.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/services/translation/context/markdown')).toEqual({id: '/content-scripts/chunks/shared-markdown.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/shared/text/htmlEntities')).toEqual({id: '/content-scripts/chunks/shared-entities.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('/repo/src/shared/text/htmlEntities.ts')).toEqual({id: '/content-scripts/chunks/shared-entities.esm.js', external: 'absolute'});
@@ -560,7 +567,56 @@ describe('wxt.config extracted helpers', () => {
         const stubCode = cloudStubPlugin.load(resolvedCloud!);
         expect(stubCode).toContain('export function createFluentReadCloudRuntime()');
         expect(stubCode).toContain('UNAVAILABLE');
+        const resolvedCloudUi = cloudStubPlugin.resolveId('./FluentReadCloudSync.vue', '/app/src/features/settings/ui/CloudConfigBackup.vue');
+        expect(resolvedCloudUi).toBe('\0fluentread-disabled-fluentread-cloud-ui-stub');
+        expect(cloudStubPlugin.resolveId('@/src/features/settings/ui/FluentReadCloudSync.vue')).toBe('\0fluentread-disabled-fluentread-cloud-ui-stub');
+        expect(cloudStubPlugin.load(resolvedCloudUi!)).toContain('return null;');
+        const resolvedCloudMessages = cloudStubPlugin.resolveId('@/src/core/i18n/messages/fluentreadCloud', '/app/src/features/settings/ui/CloudConfigBackup.vue');
+        expect(resolvedCloudMessages).toBe('\0fluentread-disabled-fluentread-cloud-messages-stub');
+        expect(cloudStubPlugin.load(resolvedCloudMessages!)).toContain('export function formatFluentReadCloudMessage');
         expect(cloudStubPlugin.load('\0other')).toBeNull();
+
+        const bgProducer = viteHelpers.extensionBackgroundBridgeProducerPlugin();
+        expect(viteHelpers.EXTENSION_BACKGROUND_BRIDGE_TARGETS).toHaveLength(3);
+        for (const target of viteHelpers.EXTENSION_BACKGROUND_BRIDGE_TARGETS) {
+            expect(bgProducer.resolveId(target.virtualId)).toBe(target.virtualId);
+            expect(bgProducer.load(target.virtualId)).toBe(target.exportCode);
+        }
+        expect(bgProducer.resolveId('other-id')).toBeNull();
+        expect(bgProducer.load('other-id')).toBeNull();
+
+        const bgConsumer = viteHelpers.extensionBackgroundBridgeConsumerPlugin();
+        expect(bgConsumer.resolveId('tldts')).toEqual({id: '/chunks/shared-bg-domain-parser.esm.js', external: 'absolute'});
+        expect(bgConsumer.resolveId('dexie')).toEqual({id: '/chunks/shared-bg-dexie.esm.js', external: 'absolute'});
+        expect(bgConsumer.resolveId('saxes')).toEqual({id: '/chunks/shared-bg-saxes.esm.js', external: 'absolute'});
+        expect(bgConsumer.resolveId('other-pkg')).toBeNull();
+
+        const bgOnlyCfg: {plugins?: unknown[]} = {plugins: []};
+        viteHelpers.extendExtensionBackgroundBridgeConfig([{type: 'background', name: 'background', options: {type: 'module'}}], bgOnlyCfg);
+        expect((bgOnlyCfg.plugins![0] as {name: string}).name).toBe('fluentread-extension-bg-bridge-consumer');
+        const classicBgCfg: {plugins?: unknown[]} = {plugins: []};
+        viteHelpers.extendExtensionBackgroundBridgeConfig([{type: 'background', name: 'background'}], classicBgCfg);
+        expect(classicBgCfg.plugins).toEqual([]);
+
+        const uiWithBgBridge: {
+            plugins?: unknown[];
+            build?: {
+                rollupOptions?: {input?: Record<string, string>; output?: {entryFileNames?: (info: {name: string}) => string}};
+                rolldownOptions?: {output?: {codeSplitting?: {groups: {name: string; test: RegExp}[]}}};
+            };
+        } = {
+            build: {
+                rollupOptions: {
+                    input: {popup: '/repo/entrypoints/popup/index.html'},
+                    output: {entryFileNames: ({name}) => (name === 'popup' ? 'chunks/popup-hash.js' : `${name}.js`)},
+                },
+            },
+        };
+        viteHelpers.configureExtensionUiChunks([{type: 'popup', name: 'popup'}], uiWithBgBridge as never, {enableModuleBackgroundBridge: true});
+        expect(uiWithBgBridge.build?.rollupOptions?.input?.['shared-bg-dexie']).toBe('\0fluentread-bg-bridge:dexie');
+        expect(uiWithBgBridge.build?.rollupOptions?.output?.entryFileNames?.({name: 'shared-bg-dexie'})).toBe('chunks/shared-bg-dexie.esm.js');
+        expect(uiWithBgBridge.build?.rollupOptions?.output?.entryFileNames?.({name: 'popup'})).toBe('chunks/popup-hash.js');
+        expect(uiWithBgBridge.build?.rollupOptions?.output?.entryFileNames?.({name: 'localTtsWorker'})).toBe('localTtsWorker.js');
     });
 
     it('共享内容脚本 ESM 构建组正确分组、改写 ENTRYPOINT/Shadow CSS 并重建各入口 CSS 与轻量 classic 加载器', () => {

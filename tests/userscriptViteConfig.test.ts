@@ -30,6 +30,8 @@ import {createUserscriptFrancDataCompressionPlugin} from '@/userscript/francData
 import {createUserscriptTldtsDataCompressionPlugin} from '@/userscript/tldtsDataPlugin';
 import {createUserscriptAboutImagesCompressionPlugin} from '@/userscript/aboutImagesPlugin';
 import {createUserscriptServiceBrandIconsCompressionPlugin} from '@/userscript/serviceBrandIconsPlugin';
+import {createUserscriptQuickJsWasmCompressionPlugin} from '@/userscript/quickjsWasmPlugin';
+import {createUserscriptCatalogCompressionPluginForRoot} from '@/userscript/vite-plugins/catalogPlugin';
 import originalServiceBrandPaths from '@/src/ui/assets/serviceBrandPaths.json';
 import {getSupportImageUrl as getNormalSupportImageUrl, getContactImageUrl as getNormalContactImageUrl} from '@/src/app/options/aboutImages';
 import ordinaryContactAsset from '@/src/app/options/assets/wechat-contact.jpg';
@@ -2866,6 +2868,7 @@ describe('userscript 2-tier CSS split and compression', () => {
         const root = process.cwd();
         const userscriptBuildFiles = [
             'userscript/vite.config.ts',
+            'userscript/quickjsWasmPlugin.ts',
             'userscript/vite-plugins/browserShimPlugin.ts',
             'userscript/vite-plugins/catalogPlugin.ts',
             'userscript/vite-plugins/cssBundlePlugin.ts',
@@ -2877,5 +2880,97 @@ describe('userscript 2-tier CSS split and compression', () => {
         }
         const zoteroViteConfig = readFileSync(resolve(root, 'integrations/zotero/vite.config.ts'), 'utf8');
         expect(zoteroViteConfig).toContain('__VUE_OPTIONS_API__: false');
+    });
+
+    it('losslessly compresses QuickJS emscripten-module.wasm into lazy Base91+gzip and removes raw data-URL inlining', async () => {
+        const root = process.cwd();
+        const loaderPath = resolve(root, 'node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.browser.mjs');
+        const wasmPath = resolve(root, 'node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm');
+        const loaderSource = readFileSync(loaderPath, 'utf8');
+        const rawWasm = readFileSync(wasmPath);
+
+        const plugin = createUserscriptQuickJsWasmCompressionPlugin(root, true, true, false);
+        const transform = plugin.transform as (code: string, id: string) => Promise<{code: string; map: null} | null>;
+        expect(await transform(loaderSource, resolve(root, 'src/unrelated.ts'))).toBeNull();
+
+        const disabled = createUserscriptQuickJsWasmCompressionPlugin(root, false, true, false);
+        expect(await (disabled.transform as typeof transform)(loaderSource, loaderPath)).toBeNull();
+
+        const result = await transform(loaderSource, loaderPath);
+        expect(result).not.toBeNull();
+        const code = result!.code;
+        expect(code).not.toContain('new URL("emscripten-module.wasm",import.meta.url)');
+        expect(code).toContain('A=c.wasmBinary||__frLoadQuickJsWasmBytes();');
+
+        const encodedMatch = code.match(/__frDecodeQuickJsWasm\(("[^"\n]+")\)/u);
+        expect(encodedMatch).not.toBeNull();
+        const encoded = JSON.parse(encodedMatch![1]) as string;
+        expect(encoded.startsWith('~91:')).toBe(true);
+        expect(encoded.length).toBeLessThan(Math.ceil(rawWasm.byteLength * 4 / 3) - 300_000);
+
+        const decodedCompressed = decodeUserscriptData(encoded);
+        expect(Buffer.from(gunzipSync(decodedCompressed)).equals(rawWasm)).toBe(true);
+
+        const runtimeRestored = inflateBundledTldtsData(decodedCompressed);
+        expect(Buffer.from(runtimeRestored).equals(rawWasm)).toBe(true);
+        expect(WebAssembly.validate(new Uint8Array(runtimeRestored))).toBe(true);
+
+        await expect(transform('export default function changed() {}', loaderPath))
+            .rejects.toThrow(/QuickJS browser WASM loader changed/u);
+    });
+
+    it.each([
+        ['site-rules-workspace', 'src/core/i18n/messages/siteRulesWorkspace.ts'],
+        ['glossary-workspace', 'src/core/i18n/messages/glossaryWorkspace.ts'],
+    ])('losslessly compresses all 8 locales of %s into one shared lazy Proxy pack', async (packName, importerRel) => {
+        const root = process.cwd();
+        const plugin = createUserscriptCatalogCompressionPluginForRoot(
+            root,
+            [[], []],
+            async (data) => gzipUserscriptBuildData(data, undefined, true),
+        );
+        const resolveId = plugin.resolveId as (source: string, importer?: string) => string | null;
+        const load = plugin.load as (id: string) => string | Promise<string> | null;
+        const dir = resolve(root, 'src/core/i18n/messages', packName);
+        const importer = resolve(root, importerRel);
+        const localeFiles = readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+        expect(localeFiles).toHaveLength(8);
+
+        const firstLocaleId = resolveId(`./${packName}/${localeFiles[0]}`, importer);
+        expect(firstLocaleId).toBe(`\0fluentread-userscript-i18n-locale:${packName}/${localeFiles[0]!.slice(0, -5)}.js`);
+        const localeModuleCode = await load(firstLocaleId!);
+        expect(localeModuleCode).toContain(JSON.stringify(`\0fluentread-userscript-i18n-pack:${packName}.js`));
+
+        const packId = resolveId(`\0fluentread-userscript-i18n-pack:${packName}.js`, firstLocaleId!);
+        expect(packId).toBe(`\0fluentread-userscript-i18n-pack:${packName}.js`);
+        const packModuleCode = await load(packId!);
+        expect(typeof packModuleCode).toBe('string');
+
+        const encodedMatch = (packModuleCode as string).match(/decodeUserscriptData\(("[^"\n]+")\)/u);
+        expect(encodedMatch).not.toBeNull();
+        const encoded = JSON.parse(encodedMatch![1]) as string;
+        expect(encoded.startsWith('~91:')).toBe(true);
+
+        const restoredPack = JSON.parse(inflateWithPako(decodeUserscriptData(encoded))) as Record<string, Record<string, string>>;
+        let totalRawBytes = 0;
+        for (const file of localeFiles) {
+            const locale = file.slice(0, -'.json'.length);
+            const rawText = readFileSync(resolve(dir, file), 'utf8');
+            totalRawBytes += Buffer.byteLength(rawText);
+            expect(restoredPack[locale]).toEqual(JSON.parse(rawText));
+        }
+        expect(encoded.length).toBeLessThan(totalRawBytes * 0.5);
+
+        const realm: Record<string, unknown> = {
+            loadPack: () => restoredPack,
+            result: undefined,
+        };
+        const proxyExpr = (localeModuleCode as string).slice((localeModuleCode as string).indexOf('const load ='));
+        runInNewContext(proxyExpr.replace('export default ', 'result = '), realm, {timeout: 2000});
+        const expectedFirst = JSON.parse(readFileSync(resolve(dir, localeFiles[0]!), 'utf8'));
+        expect(Object.keys(realm.result as object).sort()).toEqual(Object.keys(expectedFirst).sort());
+        for (const [k, v] of Object.entries(expectedFirst)) {
+            expect((realm.result as Record<string, unknown>)[k]).toBe(v);
+        }
     });
 });

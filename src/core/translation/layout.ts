@@ -296,6 +296,7 @@ const multiSentenceCjkPattern = /[。！？]\s*\p{L}/u;
  * 可以安全地充当控件所有权边界。
  */
 const buttonClassTokens = new Set(['btn', 'button']);
+const buttonDataComponents = new Set(['button', 'iconbutton', 'linkbutton']);
 
 const UPPERCASE_ASCII_RE = /[A-Z]/;
 
@@ -306,6 +307,10 @@ function hasButtonClassToken(element: Element): boolean {
     const raw = element.getAttribute('class');
     if (raw !== null && !UPPERCASE_ASCII_RE.test(raw)) return false;
     return hasClassTokenInSet(classList, buttonClassTokens);
+}
+
+function hasButtonDataComponent(element: Element): boolean {
+    return buttonDataComponents.has(element.getAttribute('data-component')?.trim().toLowerCase() ?? '');
 }
 
 function hasProseBlockDescendant(element: Element): boolean {
@@ -339,7 +344,7 @@ function isRawTranslationControlElement(element: Element): boolean {
     if (getTranslatableControlValueAttribute(element)) return true;
     const role = element.getAttribute('role')?.trim().toLowerCase();
     if (role) return nativeControlRoles.has(role);
-    return hasButtonClassToken(element);
+    return hasButtonClassToken(element) || hasButtonDataComponent(element);
 }
 
 function isProseWrappingControl(
@@ -382,15 +387,19 @@ const blockifiableInlineLabelTags = new Set([
     'time', 'sub', 'sup', 'font', 'u', 'cite', 'q', 'bdi', 'bdo',
 ]);
 const flexOrGridDisplays = new Set(['flex', 'inline-flex', 'grid', 'inline-grid']);
-const compactSingleProseTags = new Set([
-    'p', 'blockquote', 'article', 'section', 'figcaption', 'dd', 'dt', 'td', 'th', 'li',
+const strictCompactProseTags = new Set([
+    'p', 'blockquote', 'article', 'section', 'figcaption', 'dd', 'dt',
 ]);
+const compactListOrCellTags = new Set(['li', 'td', 'th']);
 const proseTextOwnerTags = new Set([
-    'p', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figcaption', 'dd', 'dt', 'td', 'th',
+    'p', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figcaption', 'dd', 'dt',
 ]);
 const hiddenClipValues = new Set(['hidden', 'clip']);
 const compactNowrapTags = new Set(['span', 'a', 'label', 'summary', 'button']);
-const compactNowrapSelfDisplays = new Set(['inline-block', 'inline-flex', 'flex']);
+const compactNowrapSelfDisplays = new Set(['inline-block', 'inline-flex', 'flex', 'inline-grid', 'grid']);
+const compactNowrapDivDisplays = new Set(['inline-block', 'inline-flex', 'inline-grid']);
+const compactInteractiveAncestors = new Set(['a', 'summary', 'label']);
+const maxCompactInteractiveAncestorDepth = 3;
 const maxCompactNowrapLabelLength = 40;
 const maxTightClipAncestorDepth = 4;
 const POSITIVE_PX_PATTERN = /^(\d+(?:\.\d+)?)px$/iu;
@@ -616,19 +625,7 @@ function getInnerVerticalSpace(rawHeightPx: number, style: ClipStyleLike): numbe
     return rawHeightPx - verticalInset;
 }
 
-function matchesHardClipCompactStyle(element: Element, style: ClipStyleLike): boolean {
-    const whiteSpace = readStyleProp(style, style.whiteSpace, 'white-space');
-    const isNowrap = whiteSpace === 'nowrap' || whiteSpace === 'pre';
-    const overflow = readStyleProp(style, style.overflow, 'overflow');
-    const overflowX = readStyleProp(style, style.overflowX, 'overflow-x') || overflow;
-    const overflowY = readStyleProp(style, style.overflowY, 'overflow-y') || overflow;
-    const textOverflow = readStyleProp(style, style.textOverflow, 'text-overflow');
-    if (isNowrap && (hiddenClipValues.has(overflowX) || hiddenClipValues.has(overflowY) || textOverflow === 'ellipsis')) {
-        return true;
-    }
-
-    const clipsVertical = hiddenClipValues.has(overflowY);
-    if (!clipsVertical) return false;
+function matchesTightExplicitHeight(element: Element, style: ClipStyleLike): boolean {
     const effectiveLineHeight = getEffectiveLineHeight(style);
     const maxHeightPx = parsePositivePx(readStyleProp(style, style.maxHeight, 'max-height'));
     if (maxHeightPx !== null && getInnerVerticalSpace(maxHeightPx, style) <= effectiveLineHeight * 1.9) {
@@ -645,22 +642,47 @@ function matchesHardClipCompactStyle(element: Element, style: ClipStyleLike): bo
     return false;
 }
 
+function matchesHardClipCompactStyle(element: Element, style: ClipStyleLike): boolean {
+    const whiteSpace = readStyleProp(style, style.whiteSpace, 'white-space');
+    const isNowrap = whiteSpace === 'nowrap' || whiteSpace === 'pre';
+    const overflow = readStyleProp(style, style.overflow, 'overflow');
+    const overflowX = readStyleProp(style, style.overflowX, 'overflow-x') || overflow;
+    const overflowY = readStyleProp(style, style.overflowY, 'overflow-y') || overflow;
+    const textOverflow = readStyleProp(style, style.textOverflow, 'text-overflow');
+    if (isNowrap && (hiddenClipValues.has(overflowX) || hiddenClipValues.has(overflowY) || textOverflow === 'ellipsis')) {
+        return true;
+    }
+    return hiddenClipValues.has(overflowY) && matchesTightExplicitHeight(element, style);
+}
+
 function matchesNowrapBadgeStyle(element: Element, style: ClipStyleLike, text: string): boolean {
     const whiteSpace = readStyleProp(style, style.whiteSpace, 'white-space');
     if (whiteSpace !== 'nowrap' && whiteSpace !== 'pre') return false;
-    if (!compactNowrapTags.has(getElementTagName(element))) return false;
+    if (text.length > maxCompactNowrapLabelLength) return false;
+    const tag = getElementTagName(element);
     const display = readStyleProp(style, style.display, 'display');
+    if (tag === 'div') return compactNowrapDivDisplays.has(display);
+    if (!compactNowrapTags.has(tag)) return false;
+    if (compactNowrapSelfDisplays.has(display)) return true;
     const parent = getComposedParent(element);
-    const parentDisplay = parent ? getElementDisplay(parent) : '';
-    return (compactNowrapSelfDisplays.has(display) || parentDisplay === 'flex' || parentDisplay === 'inline-flex') &&
-        text.length <= maxCompactNowrapLabelLength &&
-        !sentenceEndingPattern.test(text);
+    return parent !== null && flexOrGridDisplays.has(getElementDisplay(parent));
+}
+
+function findCompactInteractiveAncestor(element: Element): Element | null {
+    let current = getComposedParent(element);
+    for (let depth = 0; current && depth < maxCompactInteractiveAncestorDepth; depth += 1) {
+        const ancestorTag = getElementTagName(current);
+        if (compactInteractiveAncestors.has(ancestorTag)) return current;
+        if (!inlineTags.has(ancestorTag)) return null;
+        current = getComposedParent(current);
+    }
+    return null;
 }
 
 /**
- * 渲染前识别受单行截断、紧凑高度裁切或位于 flex/grid 按钮链接内的短标签，
+ * 渲染前识别受单行截断、紧凑高度裁切或位于 flex/grid 交互外壳内的短标签，
  * 供双语模式改用 `.fluent-read-single-slot` 安全单译文展示而不改动宿主文本节点。
- * 硬 CSS 裁切分支不限制 64 字符或句末标点；语义标题、正文容器、line-clamp 卡片以及正文语义祖先内的链接始终保留双语阅读。
+ * 硬 CSS 裁切分支不限制 64 字符或句末标点；列表/表格单元格仅在硬裁切时命中，语义标题、正文容器、line-clamp 卡片以及正文语义祖先内的链接始终保留双语阅读。
  */
 export function isCompactSingleTranslationCandidate(
     element: Element,
@@ -670,7 +692,7 @@ export function isCompactSingleTranslationCandidate(
 ): boolean {
     if (isSemanticHeadingElement(element)) return false;
     const tag = getElementTagName(element);
-    if (compactSingleProseTags.has(tag)) return false;
+    if (strictCompactProseTags.has(tag)) return false;
     if (isProseWrappingControl(element, protectionOptions)) return false;
     const style = getCachedComputedStyle(element) as ClipStyleLike | undefined;
     if (!style || hasElementLineClamp(style)) return false;
@@ -679,20 +701,23 @@ export function isCompactSingleTranslationCandidate(
     if (hasComposedAncestor(element, (ancestor) => proseTextOwnerTags.has(getElementTagName(ancestor)))) {
         return false;
     }
+    if (compactListOrCellTags.has(tag)) return matchesHardClipCompactStyle(element, style);
     if (matchesHardClipCompactStyle(element, style)) return true;
     if (surfaceText.length > maxControlLabelLength || sentenceEndingPattern.test(surfaceText)) return false;
     if (matchesNowrapBadgeStyle(element, style, surfaceText)) return true;
 
     if (!inlineTags.has(tag)) return false;
-    const parent = getComposedParent(element);
-    if (!parent || getElementTagName(parent) !== 'a') return false;
-    const parentStyle = getCachedComputedStyle(parent) as ClipStyleLike | undefined;
-    if (!parentStyle || !flexOrGridDisplays.has(readStyleProp(parentStyle, parentStyle.display, 'display'))) return false;
-    if (hasProseBlockDescendant(parent)) return false;
-    if (parent.getAttribute('data-component')?.trim().toLowerCase() === 'button') return true;
-    const parentWhiteSpace = readStyleProp(parentStyle, parentStyle.whiteSpace, 'white-space');
-    if (parentWhiteSpace === 'nowrap' || parentWhiteSpace === 'pre') return true;
-    return matchesHardClipCompactStyle(parent, parentStyle);
+    const interactive = findCompactInteractiveAncestor(element);
+    if (!interactive) return false;
+    const interactiveStyle = getCachedComputedStyle(interactive) as ClipStyleLike | undefined;
+    if (!interactiveStyle || !flexOrGridDisplays.has(readStyleProp(interactiveStyle, interactiveStyle.display, 'display'))) {
+        return false;
+    }
+    if (hasProseBlockDescendant(interactive)) return false;
+    if (getElementTagName(interactive) === 'summary' || hasButtonDataComponent(interactive)) return true;
+    const interactiveWhiteSpace = readStyleProp(interactiveStyle, interactiveStyle.whiteSpace, 'white-space');
+    if (interactiveWhiteSpace === 'nowrap' || interactiveWhiteSpace === 'pre') return true;
+    return matchesTightExplicitHeight(interactive, interactiveStyle);
 }
 
 function getClipStyle(
@@ -716,14 +741,17 @@ function getElementRect(
 
 /**
  * 双语渲染后的紧裁切回退检测：识别外部样式表定义的固定高度 `overflow: hidden|clip`
- * 容器是否已将非块级内容双语裁切（不受 64 字符或句末标点限制），同时跳过标题、正文、line-clamp 卡片、滚动与定位边界。
+ * 或未随内容增高的 `overflow: visible` 容器是否已将非块级内容双语裁切或溢出（不受 64 字符或句末标点限制），
+ * 同时跳过标题、正文、line-clamp 卡片、滚动与定位边界；列表/表格单元格仅在硬裁切时触发。
  */
 export function hasTightBilingualClip(
     owner: HTMLElement,
     measurements?: TightBilingualClipMeasurements,
 ): boolean {
     if (isSemanticHeadingElement(owner)) return false;
-    if (compactSingleProseTags.has(getElementTagName(owner))) return false;
+    const ownerTag = getElementTagName(owner);
+    if (strictCompactProseTags.has(ownerTag)) return false;
+    const ownerRequiresHardClip = compactListOrCellTags.has(ownerTag);
     if (hasNonEmptyNonBlockSurface(owner, undefined, undefined, undefined, true) === null) return false;
 
     const doc = owner.ownerDocument;
@@ -738,16 +766,24 @@ export function hasTightBilingualClip(
         const position = readStyleProp(style, style.position, 'position');
         if (position === 'absolute' || position === 'fixed' || position === 'sticky') return false;
 
-        if (hiddenClipValues.has(overflowY)) {
+        const clipsOverflow = hiddenClipValues.has(overflowY);
+        const elementTag = getElementTagName(element);
+        if (clipsOverflow || (!ownerRequiresHardClip && !strictCompactProseTags.has(elementTag) && !compactListOrCellTags.has(elementTag))) {
             const clientHeight = element.clientHeight;
-            let innerHeight: number | null = clientHeight > 0 ? clientHeight : null;
-            if (innerHeight === null) {
+            let innerHeight: number | null = null;
+            if (clientHeight > 0) {
+                const verticalPadding =
+                    parseNonNegativePx(readStyleProp(style, style.paddingTop, 'padding-top')) +
+                    parseNonNegativePx(readStyleProp(style, style.paddingBottom, 'padding-bottom'));
+                const paddedInner = clientHeight - verticalPadding;
+                innerHeight = paddedInner > 0 ? paddedInner : clientHeight;
+            } else {
                 const heightPx = parsePositivePx(readStyleProp(style, style.height, 'height'));
                 if (heightPx !== null) innerHeight = getInnerVerticalSpace(heightPx, style);
             }
             const effectiveLineHeight = getEffectiveLineHeight(style);
             if (innerHeight !== null && innerHeight > 0 && innerHeight <= effectiveLineHeight * 1.9) {
-                if (clientHeight > 0 && element.scrollHeight > clientHeight + 1) return true;
+                if (clipsOverflow && clientHeight > 0 && element.scrollHeight > clientHeight + 1) return true;
                 const ownerRect = getElementRect(owner, measurements);
                 const currentRect = element === owner ? ownerRect : getElementRect(element, measurements);
                 if (ownerRect && currentRect && ownerRect.height > 0 && currentRect.height > 0 &&

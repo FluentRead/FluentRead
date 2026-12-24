@@ -395,8 +395,8 @@ async function renderTranslation(
                         state.bilingualReplay = createBilingualTranslationReplay(result.sources, result.translations, {
                             ...snapshot, inlineCodeTexts: inlineCodePacket?.codeTexts, inlineCodeClasses: inlineCodePacket?.codeClasses, inlineCodeSourceTexts: inlineCodePacket?.sourceTexts,
                         });
-                    }
-                    syncTranslationDisplayMode(node, state, state.kind === 'control' && snapshot.displayModeOverridden ? (snapshot.displayMode === 'single' ? 0 : 1) : resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal); // 控件无重放快照：显式快捷方案沿用请求模式登记原文提示
+                    } else if (snapshot.displayModeOverridden) { state.displayModeOverridden = true; state.requestedDisplayMode = snapshot.displayMode; }
+                    syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal); // 控件无重放快照：显式快捷方案沿用请求模式登记原文提示
                     return {status: "committed"};
                 }
                 if (commitStatus === "stale") return staleOutcome();

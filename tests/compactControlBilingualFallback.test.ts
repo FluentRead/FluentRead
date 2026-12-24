@@ -173,12 +173,50 @@ describe('双语模式紧凑单译文', () => {
         expect(owner.innerHTML).toBe(sourceHTML); expect(tooltip.unregister).toHaveBeenLastCalledWith(owner);
     });
 
-    it('显式快捷方案冻结双语请求：仅译文页面与顶部条强制切换分别保留与撤下原文提示', () => {
+    it('显式快捷方案冻结双语请求：仅译文页面与顶部条强制切换分别保留与撤下原文提示，后续非强制同步不回弹', () => {
         const {owner, state} = committed({compact: true, replay: {displayModeOverridden: true}});
         expect(syncTranslationDisplayMode(owner, state, 0)).toBe(false);
         expect(tooltip.register).toHaveBeenCalledTimes(1); expect(tooltip.unregister).not.toHaveBeenCalled();
         expect(syncTranslationDisplayMode(owner, state, 0, false, undefined, true)).toBe(false);
         expect(tooltip.unregister).toHaveBeenCalledWith(owner); expect(state.mode).toBe('single');
+        tooltip.register.mockClear(); tooltip.unregister.mockClear();
+        // 顶部条切到仅译文后，全局字体对齐或顺序同步（非强制）必须维持仅译文、不得重新登记原文提示。
+        expect(syncTranslationDisplayMode(owner, state, 1, true, false, false)).toBe(true);
+        expect(tooltip.register).not.toHaveBeenCalled();
+        expect(tooltip.unregister).toHaveBeenCalledWith(owner);
+        // 顶部条再次切回双语后，后续非强制同步保持双语提示登记。
+        tooltip.register.mockClear(); tooltip.unregister.mockClear();
+        expect(syncTranslationDisplayMode(owner, state, 1, false, undefined, true)).toBe(false);
+        expect(tooltip.register).toHaveBeenCalledTimes(1);
+        expect(syncTranslationDisplayMode(owner, state, 0, false, true, false)).toBe(true);
+        expect(tooltip.unregister).not.toHaveBeenCalled();
+    });
+
+    it('从仅译文切到双语时重新评估紧凑候选：命中则零重排保留单译文槽并立即登记提示，未命中则转双语', () => {
+        const compact = committed({mode: 'single', html: '<span><em>Auto</em>complete</span>'});
+        compact.owner.id = 'single-to-compact';
+        const plain = committed({mode: 'single', html: 'Regular paragraph text.'});
+        plain.owner.id = 'single-to-plain';
+        const detached = committed({mode: 'single', html: 'Detached label'});
+        detached.owner.id = 'detached-single';
+        detached.owner.remove();
+        harness.compactIds = new Set(['single-to-compact', 'detached-single']);
+        const compactHosts = compact.state.singleTextSlotHosts;
+
+        expect(syncTranslationDisplayMode(compact.owner, compact.state, 1)).toBe(false);
+        expect(compact.state.compactSingle).toBe(true);
+        expect(compact.state.mode).toBe('single');
+        expect(compact.state.singleTextSlotHosts).toBe(compactHosts);
+        expect(compact.owner.querySelector('.fluent-read-bilingual-content')).toBeNull();
+        expect(lastReaderOf(compact.owner)()).toBe('Autocomplete');
+
+        expect(syncTranslationDisplayMode(plain.owner, plain.state, 1)).toBe(true);
+        expect(plain.state.compactSingle).toBeUndefined();
+        expect(plain.state.mode).toBe('bilingual');
+        expect(plain.owner.querySelector('.fluent-read-bilingual-content')).not.toBeNull();
+
+        expect(syncTranslationDisplayMode(detached.owner, detached.state, 1)).toBe(false);
+        expect(detached.state.compactSingle).toBeUndefined();
     });
 
     it('上下顺序与字体刷新沿用单译文槽，个人校订式原位重绘只收起浮层不注销提示', () => {
@@ -195,17 +233,34 @@ describe('双语模式紧凑单译文', () => {
         expect(owner.querySelector('.fluent-read-single-slot')!.getAttribute('aria-label')).toContain('新译文');
     });
 
-    it('原文读取折叠空白；状态换代、恢复或空原文时不再返回旧原文', () => {
-        const {owner, state} = committed({compact: true, html: 'Sign\u3000\n in'});
+    it('原文读取保留行内拼接与受保护行内标记，跳过非单译文扩展工件与脚本/SVG，空原文或换代返回 null', () => {
+        const {owner, state, nodes} = committed({compact: true, html: 'Sign\u3000\n in'});
         syncCompactOriginalTooltip(owner, 'bilingual');
         const read = lastReaderOf(owner);
         expect(read()).toBe('Sign in');
-        state.bilingualReplay = {...state.bilingualReplay!, sources: [' \u3000 ']};
+        nodes[0]!.nodeValue = ' \u3000 ';
         expect(read()).toBeNull();
         restoreTranslation(owner);
         expect(read()).toBeNull();
         const next = beginTranslation(owner, 'single', 'content', false, 'Sign in')!;
         expect(next.state).not.toBe(state); expect(read()).toBeNull();
+
+        for (const [html, expected] of [
+            ['<em>Auto</em>complete', 'Autocomplete'],
+            ['Pull <em>request</em>s', 'Pull requests'],
+            ['Save <b>3</b> items', 'Save 3 items'],
+            ['Create <code>PR</code>', 'Create PR'],
+            ['<svg><title>Star icon</title></svg><!-- hint --><span>Star</span>', 'Star'],
+        ] as const) {
+            const sample = committed({compact: true, html});
+            const loading = document.createElement('span');
+            loading.className = 'fluent-read-loading';
+            loading.setAttribute('data-fr-translation-owned', 'true');
+            loading.textContent = 'loading';
+            sample.owner.appendChild(loading);
+            syncCompactOriginalTooltip(sample.owner, 'bilingual');
+            expect(lastReaderOf(sample.owner)()).toBe(expected);
+        }
     });
 
     it('换代时注销旧提示；加载、失败、已脱离或非紧凑正文一律注销', () => {
@@ -253,7 +308,7 @@ describe('渲染前紧凑单译文判定', () => {
 });
 
 describe('交互控件原文提示', () => {
-    it('显示切换不改写控件文字，只按请求模式登记读取翻译前原值的提示', () => {
+    it('显示切换不改写控件文字，只按请求模式登记读取翻译前原值的提示，并保留行内拆分与受保护标记', () => {
         const {button, state, text} = controlCommitted();
         expect(syncTranslationDisplayMode(button, state, 1)).toBe(false);
         expect(text.nodeValue).toBe('保存更改');
@@ -263,6 +318,24 @@ describe('交互控件原文提示', () => {
         state.originalTextValues = [{node: text, value: '\u3000 '}];
         syncCompactOriginalTooltip(button, 'bilingual');
         expect(lastReaderOf(button)()).toBeNull();
+        // 控件内包含行内拆分节点与未改写的受保护行内数字/代码时保持原始词间拼接。
+        const richButton = document.createElement('button');
+        richButton.innerHTML = '<em>Auto</em>complete <b>3</b> <code>PR</code>';
+        document.querySelector('main')!.appendChild(richButton);
+        const emText = richButton.querySelector('em')!.firstChild as Text;
+        const tailText = richButton.childNodes[1] as Text;
+        const richAttempt = beginTranslation(richButton, 'bilingual', 'control', false, 'Autocomplete 3 PR', [emText, tailText])!;
+        expect(markTranslationComplete(richButton, richAttempt.state, richAttempt.generation, false)).toBe(true);
+        setLiveTranslationSourceSnapshot(richButton, [emText, tailText]);
+        emText.nodeValue = '自动';
+        tailText.nodeValue = '补全 ';
+        setTextSlotsApplied(richButton, [emText, tailText]);
+        syncCompactOriginalTooltip(richButton, 'bilingual');
+        expect(lastReaderOf(richButton)()).toBe('Autocomplete 3 PR');
+        // 宿主清空子节点时回退 originalTextValues。
+        richButton.innerHTML = '';
+        expect(lastReaderOf(richButton)()).toBe('Autocomplete');
+
         restoreAllTranslations();
         expect(text.nodeValue).toBe('\u3000 ');
         expect(tooltip.cleanup).toHaveBeenCalled(); expect(getTranslationState(button)).toBeUndefined();
@@ -506,9 +579,31 @@ describe('runtime 紧凑单译文与原文提示接线', () => {
         expect(restored.status).toBe('committed');
         expect(harness.tooltip.register).not.toHaveBeenCalled();
         expect(harness.tooltip.unregister).toHaveBeenCalledWith(save);
+        // 后续非强制全局同步（如字体对齐/顺序变化）不得用全局双语配置覆盖控件的显式仅译文请求。
+        harness.tooltip.register.mockClear(); harness.tooltip.unregister.mockClear();
+        syncPageTranslationDisplayMode(1, false, true, false);
+        expect(harness.tooltip.register).not.toHaveBeenCalled();
+        expect(harness.tooltip.unregister).toHaveBeenCalledWith(save);
+        // 顶部条强制切到双语后，登记原文提示并在后续非强制同步中保持双语覆盖。
+        harness.tooltip.register.mockClear(); harness.tooltip.unregister.mockClear();
+        syncPageTranslationDisplayMode(1, false, false, true);
+        expect(harness.tooltip.register).toHaveBeenCalledTimes(1);
+        expect(readerFor(save)()).toBe('Save changes');
+        harness.tooltip.register.mockClear(); harness.tooltip.unregister.mockClear();
+        syncPageTranslationDisplayMode(0, false, true, false);
+        expect(harness.tooltip.unregister).not.toHaveBeenCalled();
 
+        harness.config.display = 0;
         expect((await translateTarget({element: tab, kind: 'content', reason: 'test'}, 'single', false)).status).toBe('committed');
+        expect(getTranslationState(tab)!.mode).toBe('single');
         expect(getTranslationState(tab)!.compactSingle).toBeUndefined();
         expect(harness.tooltip.register.mock.calls.some(([owner]) => owner === tab)).toBe(false);
+
+        harness.config.display = 1;
+        syncPageTranslationDisplayMode(1);
+        expect(getTranslationState(tab)!.compactSingle).toBe(true);
+        expect(getTranslationState(tab)!.mode).toBe('single');
+        expect(tab.querySelector('.fluent-read-bilingual-content')).toBeNull();
+        expect(readerFor(tab)()).toBe('Account settings');
     });
 });

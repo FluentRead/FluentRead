@@ -280,6 +280,22 @@ describe('Wave 2B-3 Heavy Compute: OPUS Length-Grouped Batching & Local TTS Chun
         expect(player.stop()).toBe(true);
         expect(states.at(-1)).toBe('stopped');
 
+        // Dispose closes open AudioContext, swallows close rejection, skips already-closed, and is idempotent
+        player.dispose();
+        expect(ctx.close).toHaveBeenCalledOnce();
+        player.dispose();
+        expect(ctx.close).toHaveBeenCalledOnce();
+        const closedCtx = {...ctx, state: 'closed', close: vi.fn(async () => undefined)};
+        const closedPlayer = new ProgressiveLocalTtsPlayer({createAudioContext: () => closedCtx as never});
+        closedPlayer.enqueueChunk({pcm: new Float32Array([0.1]), samplingRate: 24000, cue: {startChar: 0, endChar: 1, startTime: 0, endTime: 0.1}, chunkIndex: 0});
+        closedPlayer.dispose();
+        expect(closedCtx.close).not.toHaveBeenCalled();
+        const failingCloseCtx = {...ctx, state: 'running', close: vi.fn(async () => { throw new Error('close err'); })};
+        const failingClosePlayer = new ProgressiveLocalTtsPlayer({createAudioContext: () => failingCloseCtx as never});
+        failingClosePlayer.enqueueChunk({pcm: new Float32Array([0.1]), samplingRate: 24000, cue: {startChar: 0, endChar: 1, startTime: 0, endTime: 0.1}, chunkIndex: 0});
+        failingClosePlayer.dispose();
+        expect(failingCloseCtx.close).toHaveBeenCalledOnce();
+
         // Route integration: LOCAL_TTS_PLAY_STREAM (disabled, validation, cancelled, success, error)
         const baseDeps = {
             translate: vi.fn(),

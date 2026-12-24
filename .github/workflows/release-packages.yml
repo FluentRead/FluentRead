@@ -114,13 +114,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare locked build tools
-        env:
-          RELEASE_GROUP: ${{ matrix.group }}
         run: |
           pnpm rebuild esbuild
-          if [[ "$RELEASE_GROUP" != "userscripts" ]]; then
-            pnpm exec wxt prepare
-          fi
+          pnpm exec wxt prepare
       - name: Restore verified typecheck cache
         uses: actions/cache/restore@v4
         with:
@@ -164,13 +160,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare locked build tools
-        env:
-          RELEASE_GROUP: ${{ matrix.group }}
         run: |
           pnpm rebuild esbuild
-          if [[ "$RELEASE_GROUP" != "userscripts" ]]; then
-            pnpm exec wxt prepare
-          fi
+          pnpm exec wxt prepare
       - name: Install audit tools
         uses: ./.github/actions/install-ripgrep
       - name: Run sharded deterministic tests with V8 coverage

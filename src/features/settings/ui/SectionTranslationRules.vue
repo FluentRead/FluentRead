@@ -65,7 +65,7 @@ const snapshot = (): string => JSON.stringify(rules.value);
 function cancelDraft(): void { draft.value = null; error.value = ''; baselineConfig = undefined; }
 watch(() => props.active, active => { if (!active) cancelDraft(); });
 watch(() => props.config, () => cancelDraft());
-watch(rules, () => { if (draft.value && snapshot() !== baseline) cancelDraft(); }, {deep: true});
+watch(() => draft.value ? rules.value : null, next => { if (next && snapshot() !== baseline) cancelDraft(); }, {deep: true});
 onActivated(() => {viewActive = true;});
 onDeactivated(() => {viewActive = false; cancelDraft();});
 onBeforeUnmount(() => {viewActive = false; cancelDraft();});

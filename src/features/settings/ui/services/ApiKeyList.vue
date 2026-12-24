@@ -119,7 +119,7 @@ const actions = computed(() => {
 const eligible = computed(() => eligibleApiKeyIndexes(props.keys))
 const checked = computed(() => Object.values(props.states).filter(state => state.status === 'success' || state.status === 'error').length)
 const checkingIndex = computed(() => props.keys.findIndex((_, index) => props.states[index]?.status === 'checking'))
-watch(() => props.keys, () => { expandedErrors.value = new Set() }, {deep: true})
+watch(() => props.keys.map(key => `${key.length}:${key}`).join('|'), () => { if (expandedErrors.value.size > 0) expandedErrors.value = new Set() })
 watch(() => [active.value, props.context, props.contextKey], () => {expandedErrors.value = new Set()}, {flush: 'sync'})
 function toggleError(index: number): void {
   if (!active.value || !Number.isInteger(index) || index < 0 || index >= props.keys.length) return

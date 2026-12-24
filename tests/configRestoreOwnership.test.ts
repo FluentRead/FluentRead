@@ -389,6 +389,9 @@ describe.each(kinds)('%s 恢复的公开组件归属', kind => {
     Object.assign(saved.config, {count: 0, apiKeys: {openai: ['saved-fixture-key']}, token: {openai: 'saved-fixture-key'}});
     const {host, config} = await mount();await open(host, kind);
     expect(preview(host).querySelector('.restore-boundary')!.textContent).toBe('API 凭据和翻译次数不会随设置版本恢复');
+    expect(preview(host).querySelector('pre')).toBeNull();
+    const details = preview(host).querySelector<HTMLDetailsElement>('details.json-details')!;
+    details.open = true;details.dispatchEvent(new dom.window.Event('toggle'));await settle();
     const json = JSON.parse(preview(host).querySelector('pre')!.textContent!);expect(json.count).toBeUndefined();expect(JSON.stringify(json)).not.toContain('saved-fixture-key');
     await begin(host);await confirm(host);expect(ports.send).toHaveBeenCalledWith(expectedMessage(kind));expect(config.count).toBe(73);expect(config.apiKeys.openai).toEqual(['current-fixture-key']);
   });
@@ -430,6 +433,9 @@ describe.each(kinds)('%s 恢复的公开组件归属', kind => {
     expect(config.count).toBe(73);expect(config.apiKeys.openai).toEqual(['current-fixture-key']);
     const latest = appendConfigHistorySnapshot(ports.history, expected)!.entries.at(-1)!;
     await open(host, 'history', latest.version);
+    expect(preview(host).querySelector('pre')).toBeNull();
+    const details = preview(host).querySelector<HTMLDetailsElement>('details.json-details')!;
+    details.open = true;details.dispatchEvent(new dom.window.Event('toggle'));await settle();
     expect(JSON.parse(preview(host).querySelector('pre')!.textContent!)).toEqual(toRestorableConfig(expected));
     expect(preview(host).querySelector('.restore-boundary')!.textContent).toBe('API 凭据和翻译次数不会随设置版本恢复');
   });

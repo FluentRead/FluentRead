@@ -397,9 +397,12 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
   };
   const onPlay = (event: Event) => {
     const media = event.target as HTMLMediaElement | null;
-    if (!options.includeAudio || !media || !['AUDIO', 'VIDEO'].includes(media.tagName) || !isEligibleHtmlMedia(media)) return;
-    // 正在学习的播放不能被网页自动播放的广告抢占；明确点击/聚焦新媒体仍可切换。
-    if (selected && selected.video !== media && selected.video.paused === false && !selected.video.ended) return;
+    if (!media || !['AUDIO', 'VIDEO'].includes(media.tagName)) return;
+    if (options.includeAudio
+      ? !isEligibleHtmlMedia(media)
+      : (!isXPage || media.tagName !== 'VIDEO' || !isVisibleVideo(media, view, false))) return;
+    // 正在学习的播放不能被网页自动播放的广告或预加载视频抢占；明确点击/聚焦新媒体仍可切换。
+    if (selected && selected.video !== media && isConnected(selected.video) && selected.video.paused === false && !selected.video.ended) return;
     lastInteraction = media; sync();
   };
   document.addEventListener('play', onPlay, true);

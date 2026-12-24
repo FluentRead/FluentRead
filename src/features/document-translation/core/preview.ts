@@ -131,8 +131,12 @@ const HTML_STACKED_BILINGUAL_CSS = '[data-fluent-read-document-translation="true
 function buildAppearanceCss(options: DocumentPreviewOptions | undefined, isHtmlDocument: boolean): string {
     if (!options) return '';
     const rules: string[] = [];
-    if (options.readingTheme && options.readingTheme !== 'auto') rules.push(THEME_OVERRIDES[options.readingTheme]);
-    if (options.fontFamily) rules.push(FONT_OVERRIDES[options.fontFamily]);
+    if (options.readingTheme && options.readingTheme !== 'auto' && Object.hasOwn(THEME_OVERRIDES, options.readingTheme)) {
+        rules.push(THEME_OVERRIDES[options.readingTheme]);
+    }
+    if (options.fontFamily && Object.hasOwn(FONT_OVERRIDES, options.fontFamily)) {
+        rules.push(FONT_OVERRIDES[options.fontFamily]);
+    }
     if (typeof options.lineHeight === 'number' && Number.isFinite(options.lineHeight) && options.lineHeight > 0) {
         const clamped = Math.round(Math.min(2.6, Math.max(1.2, options.lineHeight)) * 100) / 100;
         rules.push(`body { line-height: ${clamped}; }`);
@@ -612,7 +616,7 @@ function renderTextPreview(
 }
 
 function clampPreviewRange(total: number, range?: DocumentPreviewSegmentRange): DocumentPreviewSegmentRange | undefined {
-    if (!range) return undefined;
+    if (!range || !Number.isFinite(range.start) || !Number.isFinite(range.end)) return undefined;
     const start = Math.max(0, Math.min(total, Math.floor(range.start)));
     const end = Math.max(start, Math.min(total, Math.floor(range.end)));
     if (start === 0 && end >= total) return undefined;

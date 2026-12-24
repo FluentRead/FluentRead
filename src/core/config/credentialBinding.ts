@@ -128,13 +128,18 @@ const FIXED_TRANSLATION_DESTINATIONS = new Set<string>([
     services.youdao,
 ]);
 
+function ownString(mapping: Record<string, unknown>, key: string): string {
+    const value = Object.hasOwn(mapping, key) ? mapping[key] : undefined;
+    return typeof value === 'string' ? value : '';
+}
+
 function tokenCredentialDestination(config: Config, service: string, customEndpoint: (service: string) => string): string {
     // 脚本服务的 Key 只随该服务的公网 HTTPS 端点发送；端点变化时旧 Key 必须解绑。
     if (isCustomScriptProviderId(service)) {
         return `urls:${canonicalFetchEndpoint(getCustomScriptProvider(config.customScriptProviders, service)?.endpoint ?? '')}`;
     }
     if (isCustomOpenAIProviderId(service)) {
-        const proxy = config.proxy[service]?.trim();
+        const proxy = ownString(config.proxy, service).trim();
         if (proxy) return urlDestination(service, proxy);
         const endpoint = customEndpoint(service) || (service === services.custom ? config.custom : '');
         return `urls:${canonicalOpenAICompatibleEndpoint(endpoint, true)}`;
@@ -152,7 +157,7 @@ function tokenCredentialDestination(config: Config, service: string, customEndpo
         return urlDestination(service, getAliyunTranslationEndpoint(config.serviceRegion?.[service]));
     }
     if (FIXED_TRANSLATION_DESTINATIONS.has(service)) return urlDestination(service, urls[service]);
-    const proxy = config.proxy[service]?.trim();
+    const proxy = ownString(config.proxy, service).trim();
     if (proxy) return urlDestination(service, proxy);
     if (service === services.deepL) return urlDestination(service, getDeepLEndpoint(config.deeplApiPlan));
     if (service === services.minimax) {
@@ -169,8 +174,8 @@ function tokenCredentialDestination(config: Config, service: string, customEndpo
     if (service === services.tongyi) {
         return `urls:${configuredTongyiDestinations(config)}`;
     }
-    const officialEndpoint = urls[service];
-    return typeof officialEndpoint === 'string' && officialEndpoint.trim()
+    const officialEndpoint = ownString(urls, service).trim();
+    return officialEndpoint
         ? urlDestination(service, officialEndpoint)
         : `service:${service}`;
 }

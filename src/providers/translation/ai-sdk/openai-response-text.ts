@@ -9,5 +9,8 @@ export type OpenAICompatibleMessageContent = string | Array<{type: string; text?
 /** OpenAI 兼容供应商可能分段返回正文；只拼接可见文本，不纳入独立拒答字段、思考内容或工具。 */
 export function readOpenAICompatibleText(content: OpenAICompatibleMessageContent): string {
   if (typeof content === 'string') return content;
-  return content?.map(part => part.type === 'text' && typeof part.text === 'string' ? part.text : '').join('') ?? '';
+  if (!Array.isArray(content)) return '';
+  return content
+    .map(part => part && typeof part === 'object' && part.type === 'text' && typeof part.text === 'string' ? part.text : '')
+    .join('');
 }

@@ -95,6 +95,23 @@ describe('Wave 0/1A build-hook regression fixes (wxt-vite-helpers)', () => {
         expect(viteHelpers.hasExtensionUiPages([popup, options, worker])).toBe(true);
     });
 
+    it('splits WXT 0.21+ combined [background(module), ...pages] esm group so UI pages and MV3 ESM background both keep their build optimizations', () => {
+        const bgModule = {type: 'background', name: 'background', options: {type: 'module'}};
+        const popup = {type: 'popup', name: 'popup'};
+        const options = {type: 'options', name: 'options'};
+        const worker = {type: 'unlisted-script', name: 'localTranslationWorker'};
+        const groups = [[bgModule, popup, options], [worker]] as unknown as EntrypointGroup[];
+
+        viteHelpers.mergeModuleWorkersIntoExtensionPages(groups);
+
+        expect(groups).toHaveLength(2);
+        expect(groups[0]).toEqual([popup, options, worker]);
+        expect(groups[1]).toEqual([bgModule]);
+        expect(viteHelpers.hasExtensionUiPages(groups[0] as never)).toBe(true);
+        expect(viteHelpers.hasExtensionUiPages(groups[1] as never)).toBe(false);
+        expect(viteHelpers.hasModuleBackgroundGroup(groups)).toBe(true);
+    });
+
     it('splits vendor-storage into granular vendor-dexie, vendor-jszip, vendor-pako, and vendor-noble chunks', () => {
         const cfg: {build?: {rolldownOptions?: {output?: {codeSplitting?: {groups: {name: string; test: RegExp}[]}}}}} = {};
         viteHelpers.configureExtensionUiChunks([{type: 'popup'}, {type: 'options'}], cfg);

@@ -51,10 +51,6 @@ export function chooseBilibiliAudioCandidates(value: unknown): string[] {
     return urls;
 }
 
-export function chooseBilibiliAudio(value: unknown): string {
-    return chooseBilibiliAudioCandidates(value)[0];
-}
-
 export interface BilibiliAudioPorts {
     fetch: typeof fetch;
     manifest(part: string, signal: AbortSignal): Promise<number>;

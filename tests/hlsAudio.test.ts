@@ -1,4 +1,4 @@
-import {describe, expect, it, vi} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
   isXMediaUrl,
   hasMp4AudioTrack,
@@ -18,6 +18,9 @@ const textBytes = (value: string) => new TextEncoder().encode(value);
 const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 describe('HLS audio', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it.each([{status: 503}, {headers: {'content-length': '11'}}])('releases rejected media response headers without awaiting stream cancellation: %j', async init => {
     let rejectCancel!: (error: Error) => void;
     const cancellation = new Promise<void>((_resolve, reject) => {rejectCancel = reject;});

@@ -17,8 +17,6 @@ export const ANKI_TEMPLATE_FIELDS = [
     'title',
 ] as const;
 
-export type AnkiTemplateField = typeof ANKI_TEMPLATE_FIELDS[number];
-
 export interface AnkiTemplateContext {
     word?: string;
     reading?: string;

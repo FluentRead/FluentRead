@@ -66,7 +66,7 @@ const sections = computed<GuideSection[]>(() => [
       { title: t('快捷键', 'Shortcuts'), desc: t('快捷键速查、两点选取与多方案', 'Shortcut cheat sheet & profiles'), path: '/guide/custom-hotkey' },
       { title: t('术语库', 'Glossaries'), desc: t('固定专名译法或保留原文拼写', 'Lock terms or keep originals'), path: '/guide/glossary' },
       { title: t('网站规则与自定义正文', 'Site rules'), desc: t('自动翻译、禁用站点与漏译排查', 'Auto-translate, disable & fix missed text'), path: '/config/site-adaptation' },
-      { title: t('备份与同步', 'Backup & sync'), desc: t('本地备份、Google Drive 与 WebDAV', 'Local backup, Google Drive & WebDAV'), path: '/config/backup-sync' },
+      { title: t('备份与同步', 'Backup & sync'), desc: t('本地备份与多云端加密同步', 'Local backup & encrypted multi-cloud sync'), path: '/config/backup-sync' },
       { title: t('翻译统计', 'Statistics'), desc: t('请求耗时、缓存命中与 Token 用量', 'Latency, cache hits & token stats'), path: '/guide/translation-stats' },
       { title: t('离线安装', 'Offline install'), desc: t('下载官方 ZIP 包手动安装升级', 'Manual ZIP install & upgrades'), path: '/guide/offline-install' },
       { title: t('移动端与多端支持', 'Mobile & platforms'), desc: t('Android、Safari、油猴、Thunderbird 与 Zotero', 'Android, Safari, Userscript, Thunderbird & Zotero'), path: '/guide/mobile-safari' },

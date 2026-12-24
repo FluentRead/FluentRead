@@ -98,3 +98,6 @@ export function subscribeMangaTranslation(listener: (status: {available: boolean
     listener({available: false, active: false, pending: false, errors: 0});
     return () => undefined;
 }
+export function connectMangaTranslationSource(): () => void { return () => undefined; }
+export function publishMangaReadingState(): void {}
+export function registerMangaEntryOpeners(): void {}

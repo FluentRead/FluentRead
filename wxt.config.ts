@@ -50,6 +50,7 @@ import {
     configureExtensionUiChunks,
     configureSharedContentScriptBuild,
     disabledFluentReadCloudRuntimeStubBuildPlugin,
+    extendExtensionBackgroundBridgeConfig,
     extendExtensionSharedContentBridgeConfig,
     extendRemoteConfigBuildConfig,
     extendScopedChineseCatalogBuildConfig,
@@ -59,6 +60,7 @@ import {
     groupContentScriptRuntimes,
     groupModuleWorkers,
     hasExtensionUiPages,
+    hasModuleBackgroundGroup,
     mergeModuleWorkersIntoExtensionPages,
     nonFirefoxThunderbirdStubBuildPlugin,
     pdfjsModernBuildPlugin,
@@ -97,6 +99,7 @@ export {
     pruneSafariDisallowedPublicAssets,
     safariAboutImagesStubBuildPlugin,
     disabledFluentReadCloudRuntimeStubBuildPlugin,
+    extendExtensionBackgroundBridgeConfig,
     remoteConfigStorageBuildPlugin,
     extendRemoteConfigBuildConfig,
     subframePageContextBuildPlugin,
@@ -166,6 +169,7 @@ let cachedBuildStaticSetup: {
     alias: ReturnType<typeof createReadingDictionaryAliases>;
     plugins: PluginOption[];
 } | undefined;
+let moduleBackgroundBridgeEnabled = false;
 
 function getBuildStaticSetup() {
     if (!cachedBuildStaticSetup) {
@@ -345,10 +349,12 @@ export default defineConfig({
             groupModuleWorkers(groups);
             mergeModuleWorkersIntoExtensionPages(groups);
             groupContentScriptRuntimes(groups);
+            moduleBackgroundBridgeEnabled = hasModuleBackgroundGroup(groups);
         },
         'vite:build:extendConfig': (entrypoints, viteConfig) => {
             extendRemoteConfigBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendExtensionSharedContentBridgeConfig(entrypoints, viteConfig as {plugins?: unknown[]});
+            extendExtensionBackgroundBridgeConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendSubframePageContextBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendSubframeSiteCatalogBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendSubframeSiteRulesBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
@@ -359,7 +365,9 @@ export default defineConfig({
             pruneEntrypointVitePlugins(entrypoints, viteConfig as {plugins?: unknown[]});
             configureContentScriptVuePlugin(entrypoints, viteConfig as {plugins?: unknown[]});
             configureSharedContentScriptBuild(entrypoints, viteConfig);
-            configureExtensionUiChunks(entrypoints, viteConfig);
+            configureExtensionUiChunks(entrypoints, viteConfig, {
+                enableModuleBackgroundBridge: moduleBackgroundBridgeEnabled,
+            });
             // Vite 默认的动态导入预加载帮助器访问 window.dispatchEvent；合并了模块 Worker 与扩展 UI 页面的构建组改为双环境安全预加载器（Worker 零 DOM 透传、UI 页面按需去重注入异步 CSS）。
             if (entrypoints.some(entrypoint =>
                 (entrypoint.type === 'unlisted-script' && entrypoint.name !== 'videoPcmWorklet')

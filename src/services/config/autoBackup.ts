@@ -30,18 +30,6 @@ export function serializeConfigAutoBackups(value: ConfigAutoBackupState): string
     return JSON.stringify(value);
 }
 
-export function cloneConfigAutoBackups(value: ConfigAutoBackupState): ConfigAutoBackupState {
-    return {
-        schemaVersion: CONFIG_AUTO_BACKUP_SCHEMA_VERSION,
-        entries: value.entries.map((entry) => ({
-            version: entry.version,
-            savedAt: entry.savedAt,
-            config: toRestorableConfig(entry.config),
-        })),
-        nextVersion: value.nextVersion,
-    };
-}
-
 export function createBaselineConfigAutoBackups(
     value: unknown,
     savedAt = new Date().toISOString(),

@@ -35,7 +35,7 @@
 | 功能 | 说明 |
 | --- | --- |
 | 网页翻译与智能高亮 | 全文双语对照与仅译文模式、悬浮/划词/局部区域翻译、原文恢复、网站专属适配规则，以及零下载纯本地跨段 TF-IDF 智能高亮。 |
-| 全局命令面板与场景引导 | 在任意网页按 `Alt+K`（可自定义）打开命令面板，支持中文、英文与拼音模糊检索；内置 5 大使用场景预设（学术科研、程序员/技术文档、语言学习、追剧与漫画、跨境办公）一键无损配置。 |
+| 全局命令面板与场景引导 | 在任意网页按 `Alt+K`（可自定义）打开命令面板，支持中文、英文与拼音模糊检索；内置 5 大使用场景预设（学术论文、技术文档、社媒信息流、漫画、追剧学外语）一键无损配置。 |
 | 本地离线 AI 与丰富引擎 | 支持免费引擎、DeepL、OpenAI / Claude / Gemini / DeepSeek、本地 Ollama / LM Studio 与浏览器端离线模型；提供术语库、自定义提示词、译文样式与 8 种界面语言（简体中文、繁體中文、English、日本語、한국어、Français、Русский、Español）。 |
 | 漫画、图片与圈选翻译 | 集成 PaddleOCR 文字检测与 LaMa 背景修复，支持漫画连续翻译、网页图片翻译以及屏幕区域圈选识别与复制。 |
 | 19 种格式文档翻译 | 支持 PDF（单文件最大 300 MB，含扫描版 PDF OCR 识别）、ePub、Word（`.docx`/`.doc`）、PowerPoint（`.pptx`/`.ppt`）、Excel（`.xlsx`/`.xls`）、LaTeX、Markdown、HTML、TXT、JSON/CSV/TSV 以及 SRT/VTT/ASS/LRC 字幕等 19 种格式，支持双语对照阅读、逐段校订与多格式导出。 |
@@ -48,10 +48,10 @@
 
 ## 安装
 
-[Chrome](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [Edge](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [Firefox](https://addons.mozilla.org/zh-CN/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Safari](../docs/maintainers/releases.md#本地打包) · [油猴脚本](https://greasyfork.org/zh-CN/scripts/482986) · [第三方集成（Obsidian / Zotero / Thunderbird）](../integrations/)
+[Chrome](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [Edge](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [Firefox](https://addons.mozilla.org/zh-CN/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Safari](../docs/guide/mobile-safari.md) · [油猴脚本](../docs/guide/userscript.md) · [第三方集成（Obsidian / Zotero / Thunderbird）](../integrations/)
 
 1. 安装扩展并刷新需要翻译的网页。
-2. 打开流畅阅读，选择界面语言（支持含简繁中文在内的 8 种语言），可按需一键应用使用场景预设（学术科研、程序员、语言学习、追剧与漫画、跨境办公）。
+2. 打开流畅阅读，选择界面语言（支持含简繁中文在内的 8 种语言），可按需一键应用使用场景预设（学术论文、技术文档、社媒信息流、漫画、追剧学外语）。
 3. 点击“翻译页面”，或随时按 `Alt+K` 呼出全局命令面板快速操作。
 
 各浏览器商店的版本更新可能存在时间差。油猴脚本提供核心网页翻译能力；完整支持范围见[安装指南](https://read.thinkstu.com/guide/getting-started)。
@@ -73,7 +73,7 @@
 
 [扩展源码](../src/) · [第三方集成](../integrations/) · [文档源码](../docs/) · [组件预览](../docs/development/storybook/) · [测试](../tests/)
 
-[其他浏览器打包](../docs/maintainers/releases.md#本地打包)
+[其他浏览器打包](../docs/maintainers/releases.md#本地打包) · [Firefox 源码审核](../scripts/amo/README.md)
 
 ## 贡献与反馈
 

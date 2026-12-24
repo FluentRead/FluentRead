@@ -328,7 +328,7 @@ function readerFor(f: ReturnType<typeof fixture>) {
     const reader = createMangaReader({enabled: () => true, identity: () => 'unused-image', translate: vi.fn(), restore: vi.fn(), release: vi.fn(), failed: () => false, changed: vi.fn(), canvas: f.runtime});
     return reader;
 }
-afterEach(() => {while (restoreAnimationPorts.length) restoreAnimationPorts.pop()!();vi.restoreAllMocks();vi.resetAllMocks();vi.unstubAllGlobals();});
+afterEach(() => {while (restoreAnimationPorts.length) restoreAnimationPorts.pop()!();vi.useRealTimers();vi.restoreAllMocks();vi.resetAllMocks();vi.unstubAllGlobals();});
 
 function presentationFixture() {
     const f=fixture();f.runtime.dispose();

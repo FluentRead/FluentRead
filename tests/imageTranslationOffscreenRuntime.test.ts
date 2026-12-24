@@ -2589,17 +2589,19 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
         for (let y = 14; y < 28; y++) for (let x = 14; x < 64; x += 2) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
         ordinaryAlphaCanvas(w, h, pixels);
         mocks.mangaRecognize.mockResolvedValueOnce([{text: 'Hello', bbox: {x0: 12, y0: 12, x1: 68, y1: 30}, fontSize: 16}]);
-        let complete!: (result: unknown) => void;
+        let complete: ((result: unknown) => void) | undefined;
         sendMessage.mockImplementation((message, callback) => {
             if (message.type === 'fluentReadImageTranslateTexts') complete = callback;
             else callback();
         });
         const operation = translateImageInOffscreen('overlap-preload', 'en', 'Page', undefined, 'overlap-preload');
-        await new Promise(resolve => setTimeout(resolve, 15));
-        expect(canvases).toHaveLength(1);
-        expect(canvases[0].context.drawImage).toHaveBeenCalledTimes(1);
-        expect(canvases[0].context.getImageData).toHaveBeenCalledTimes(1);
-        complete({success: true, translations: ['你好'], targetLanguage: 'zh-Hans'});
+        await vi.waitFor(() => {
+            expect(complete).toBeTypeOf('function');
+            expect(canvases).toHaveLength(1);
+            expect(canvases[0].context.drawImage).toHaveBeenCalledTimes(1);
+            expect(canvases[0].context.getImageData).toHaveBeenCalledTimes(1);
+        });
+        complete!({success: true, translations: ['你好'], targetLanguage: 'zh-Hans'});
         const result = await operation;
         expect(result.image).toBeTruthy();
         expect(canvases).toHaveLength(1);
@@ -2620,15 +2622,17 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
             {text: '12h50m', bbox: {x0: 12, y0: 30, x1: 78, y1: 48}, fontSize: 18},
             {text: 'Beta', bbox: {x0: 12, y0: 70, x1: 78, y1: 88}, fontSize: 18},
         ]);
-        let complete!: (result: unknown) => void;
+        let complete: ((result: unknown) => void) | undefined;
         sendMessage.mockImplementation((message, callback) => {
             if (message.type === 'fluentReadImageTranslateTexts') complete = callback;
             else callback();
         });
         const operation = translateImageInOffscreen('overlap-clamp', 'en', 'Page', undefined, 'overlap-clamp');
-        await new Promise(resolve => setTimeout(resolve, 15));
-        expect(canvases).toHaveLength(1);
-        complete({success: true, translations: ['阿尔法', '贝塔'], targetLanguage: 'zh-Hans'});
+        await vi.waitFor(() => {
+            expect(complete).toBeTypeOf('function');
+            expect(canvases).toHaveLength(1);
+        });
+        complete!({success: true, translations: ['阿尔法', '贝塔'], targetLanguage: 'zh-Hans'});
         const result = await operation;
         expect(result.image).toBeTruthy();
         expect(canvases).toHaveLength(1);
@@ -2637,34 +2641,42 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
     });
 
     it('翻译重叠预加载在译文未变化、翻译失败或预加载取上下文失败时释放 Canvas 并传播错误', async () => {
-        let complete!: (result: unknown) => void;
+        let complete: ((result: unknown) => void) | undefined;
         sendMessage.mockImplementation((message, callback) => {
             if (message.type === 'fluentReadImageTranslateTexts') complete = callback;
             else callback();
         });
         const unchangedOp = translateImageInOffscreen('overlap-unchanged', 'en', 'Page');
-        await new Promise(resolve => setTimeout(resolve, 15));
-        expect(canvases).toHaveLength(1);
-        complete({success: true, translations: ['Hello']});
+        await vi.waitFor(() => {
+            expect(complete).toBeTypeOf('function');
+            expect(canvases).toHaveLength(1);
+        });
+        complete!({success: true, translations: ['Hello']});
         await expect(unchangedOp).resolves.toMatchObject({imageUnchanged: true});
         expect(canvases[0]).toMatchObject({width: 0, height: 0});
 
         canvases.length = 0;
+        complete = undefined;
         const failOp = translateImageInOffscreen('overlap-fail', 'en', 'Page');
-        await new Promise(resolve => setTimeout(resolve, 15));
-        expect(canvases).toHaveLength(1);
-        complete({success: false, error: 'translate failed'});
+        await vi.waitFor(() => {
+            expect(complete).toBeTypeOf('function');
+            expect(canvases).toHaveLength(1);
+        });
+        complete!({success: false, error: 'translate failed'});
         await expect(failOp).rejects.toThrow('translate failed');
         expect(canvases[0]).toMatchObject({width: 0, height: 0});
 
         canvases.length = 0;
+        complete = undefined;
         nullContext = true;
         try {
             const ctxFailOp = translateImageInOffscreen('overlap-null-ctx', 'en', 'Page');
-            await new Promise(resolve => setTimeout(resolve, 15));
-            expect(canvases).toHaveLength(1);
-            expect(canvases[0]).toMatchObject({width: 0, height: 0});
-            complete({success: true, translations: ['你好']});
+            await vi.waitFor(() => {
+                expect(complete).toBeTypeOf('function');
+                expect(canvases).toHaveLength(1);
+                expect(canvases[0]).toMatchObject({width: 0, height: 0});
+            });
+            complete!({success: true, translations: ['你好']});
             await expect(ctxFailOp).rejects.toThrow('浏览器不支持图片处理');
         } finally {
             nullContext = false;

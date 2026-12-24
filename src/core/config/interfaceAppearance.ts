@@ -31,42 +31,6 @@ export const interfaceSkinGroups = [
 export type InterfaceSkinGroup = (typeof interfaceSkinGroups)[number]['value']
 export type InterfaceSkinGroupId = InterfaceSkinGroup
 
-export type InterfaceSkinIconShape = 'rounded' | 'circle' | 'square'
-
-export type InterfaceSkinCardStyle =
-  | 'default'
-  | 'liquid-glass'
-  | 'aurora'
-  | 'tactile'
-  | 'brutalist'
-  | 'cyber'
-  | 'retro-os'
-  | 'terminal'
-  | 'editorial'
-  | 'sakura'
-  | 'matcha'
-  | 'midnight-gold'
-  | 'swiss-minimal'
-  | 'golden-hour'
-  | 'blueprint'
-  | 'starlight'
-
-export interface InterfaceSkinPreviewPalette {
-  readonly mat: string
-  readonly canvas: string
-  readonly surface: string
-  readonly surfaceSoft: string
-  readonly border: string
-  readonly ink: string
-  readonly muted: string
-  readonly accent: string
-  readonly actionBg: string
-  readonly actionInk: string
-  readonly iconBg: string
-  readonly iconFg: string
-  readonly swatches: readonly [string, string, string]
-}
-
 export const interfaceSkinOptions = [
   // === 系列一：光影与材质 ===
   {

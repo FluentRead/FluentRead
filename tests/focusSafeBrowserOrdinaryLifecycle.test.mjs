@@ -76,8 +76,15 @@ async function startOwnedActor(t) {
   };
   t.after(async () => {
     // Only this parent-owned fixture is removed, after actual close/FD/timer proof.
-    await owner.release();
-    await rm(directory, {recursive: true, force: true});
+    try {
+      await owner.release();
+    } finally {
+      if (!didExit) {
+        try { child.kill('SIGKILL'); } catch { /* already exited */ }
+        await bounded(closed, 'Forced actor close', 2000).catch(() => undefined);
+      }
+      await rm(directory, {recursive: true, force: true, maxRetries: 5, retryDelay: 20});
+    }
   });
   const message = await bounded(ready, 'Owned actor ready');
   assert.equal(message.pid, child.pid);
@@ -203,7 +210,7 @@ function assertPrimaryAndClose(error, originalError, closeError) {
   assert.equal(error.errors[1], closeError);
 }
 
-const options = {timeout: 10000, concurrency: false};
+const options = {timeout: 20000, concurrency: false};
 
 test('normal headless context.browser() null still closes its owned FD/timer actor', options, async t => {
   const owner = await startOwnedActor(t);

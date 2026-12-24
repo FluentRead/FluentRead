@@ -47,19 +47,6 @@ export function isXNativeCaptionControl(element: Element): boolean {
   return X_CAPTION_CONTROL_TESTID.test(testId) || X_CAPTION_CONTROL_LABEL.test(label) || /^cc$/i.test(text);
 }
 
-/** 读取当前已挂载 X 播放器控制栏的原生 CC 状态；未挂载或语义不明确时返回 null 交由轨道状态判定。 */
-export function readXNativeCaptionControlState(player: HTMLElement | null | undefined): 'on' | 'off' | null {
-  if (!player) return null;
-  let state: 'on' | 'off' | null = null;
-  for (const candidate of player.querySelectorAll('button, [role="button"]')) {
-    if (!isXNativeCaptionControl(candidate)) continue;
-    const candidateState = readControlButtonState(candidate);
-    if (candidateState === 'off') return 'off';
-    if (candidateState === 'on') state = 'on';
-  }
-  return state;
-}
-
 type SidecarCueIndex =
   | {cues: VideoSubtitleCue[]; length: number; sorted: true; starts: number[]; maxEnds: number[]}
   | {cues: VideoSubtitleCue[]; length: number; sorted: false};

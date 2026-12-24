@@ -151,8 +151,15 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
         load: {id: /^\0fluentread-kokoro-phonemizer$/},
     },
     'fluentread-disabled-fluentread-cloud-runtime-stub': {
-        resolveId: {id: /(?:[\\/]src[\\/]app[\\/]background[\\/]fluentReadCloudRuntime(?:\.ts)?$|^\.\/fluentReadCloudRuntime(?:\.ts)?$)/},
-        load: {id: /^\0fluentread-disabled-fluentread-cloud-runtime-stub$/},
+        resolveId: {id: /(?:[\\/]src[\\/](?:app[\\/]background[\\/]fluentReadCloudRuntime|core[\\/]i18n[\\/]messages[\\/]fluentreadCloud)(?:\.ts)?$|^\.\/fluentReadCloudRuntime(?:\.ts)?$|^\.\.?[\\/]fluentreadCloud(?:\.ts)?$|(?:^|[\\/])FluentReadCloudSync\.vue$)/},
+        load: {id: /^\0fluentread-disabled-fluentread-cloud-(?:runtime|ui|messages)-stub$/},
+    },
+    'fluentread-extension-bg-bridge-producer': {
+        resolveId: {id: /^\0fluentread-bg-bridge:/},
+        load: {id: /^\0fluentread-bg-bridge:/},
+    },
+    'fluentread-extension-bg-bridge-consumer': {
+        resolveId: {id: /^(?:tldts|dexie|saxes)$/},
     },
     'fluentread-non-firefox-thunderbird-stub': {
         resolveId: {id: /(?:[\\/]src[\\/](?:app[\\/]background[\\/]thunderbirdMessageRuntime|core[\\/]i18n[\\/]messages[\\/]thunderbirdPopup)(?:\.ts)?$|^\.)/},
@@ -196,36 +203,60 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
 
 /**
  * v0.0.44 默认关闭 FluentRead 云同步（除非显式配置 VITE_FLUENTREAD_CLOUD_ENABLED=true/1），
- * 在关闭构建中将后台 fluentReadCloudRuntime 替换为零依赖空桩，避免把 fluentReadCloudSync / vaultCrypto / pako 打入 background.js。
+ * 在关闭构建中将后台 fluentReadCloudRuntime、设置页 FluentReadCloudSync.vue 与八语言 fluentreadCloud 文案目录
+ * 替换为零依赖空桩，避免把未启用的云同步逻辑、UI 样式与 80 KiB 八语言文案打入默认商店产物。
  */
 export function disabledFluentReadCloudRuntimeStubBuildPlugin() {
     const runtimePattern = /[\\/]src[\\/]app[\\/]background[\\/]fluentReadCloudRuntime(?:\.ts)?$/u;
+    const uiPattern = /[\\/]src[\\/]features[\\/]settings[\\/]ui[\\/]FluentReadCloudSync\.vue$/u;
+    const messagesPattern = /[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]fluentreadCloud(?:\.ts)?$/u;
     const virtualRuntimeId = '\0fluentread-disabled-fluentread-cloud-runtime-stub';
+    const virtualUiId = '\0fluentread-disabled-fluentread-cloud-ui-stub';
+    const virtualMessagesId = '\0fluentread-disabled-fluentread-cloud-messages-stub';
+    const matchTarget = (candidate: string): string | null => {
+        if (runtimePattern.test(candidate)) return virtualRuntimeId;
+        if (uiPattern.test(candidate)) return virtualUiId;
+        if (messagesPattern.test(candidate)) return virtualMessagesId;
+        return null;
+    };
     return {
         name: 'fluentread-disabled-fluentread-cloud-runtime-stub',
         enforce: 'pre' as const,
         resolveId(source: string, importer?: string) {
             const cleanSource = source.split('?', 1)[0] ?? source;
-            if (runtimePattern.test(cleanSource)) return virtualRuntimeId;
+            const direct = matchTarget(cleanSource);
+            if (direct) return direct;
             if (cleanSource.startsWith('.') && importer && !importer.startsWith('\0')) {
                 const cleanImporter = importer.split('?', 1)[0] ?? importer;
                 const resolved = resolve(cleanImporter, '..', cleanSource);
-                if (runtimePattern.test(resolved)) return virtualRuntimeId;
+                return matchTarget(resolved);
             }
             return null;
         },
         load(id: string) {
-            if (id !== virtualRuntimeId) return null;
-            return [
-                'export function createFluentReadCloudRuntime() {',
-                '    return {',
-                '        type: "fluentReadCloudSync",',
-                '        async handle() {',
-                '            return {success: false, code: "UNAVAILABLE", error: "FluentRead 云同步暂未开放。"};',
-                '        },',
-                '    };',
-                '}',
-            ].join('\n');
+            if (id === virtualRuntimeId) {
+                return [
+                    'export function createFluentReadCloudRuntime() {',
+                    '    return {',
+                    '        type: "fluentReadCloudSync",',
+                    '        async handle() {',
+                    '            return {success: false, code: "UNAVAILABLE", error: "FluentRead 云同步暂未开放。"};',
+                    '        },',
+                    '    };',
+                    '}',
+                ].join('\n');
+            }
+            if (id === virtualUiId) {
+                return 'export default { name: "FluentReadCloudSyncDisabledStub", render() { return null; } };\n';
+            }
+            if (id === virtualMessagesId) {
+                return [
+                    'export const fluentReadCloudChineseMessages = Object.freeze({});',
+                    'export const fluentReadCloudMessages = Object.freeze({});',
+                    'export function formatFluentReadCloudMessage(key) { return String(key ?? ""); }',
+                ].join('\n');
+            }
+            return null;
         },
     };
 }
@@ -774,6 +805,21 @@ function isModuleBackgroundEntrypoint(entry: {type: string; options?: unknown}):
  * MV3 ESM background 保持独立构建组，确保后台继续获得 scoped zh-CN 裁剪且不导致扩展 UI 页面跳过 remoteConfigStorageBuildPlugin。
  */
 export function mergeModuleWorkersIntoExtensionPages(groups: EntrypointGroup[]): void {
+    // WXT 0.21+ 默认将 MV3 ESM background（options.type === 'module'）与扩展 HTML 页面合并到同一 esm 组；
+    // 先将其拆回独立单元素 ESM 组 [background]，使 UI 页面组继续启用 remoteConfigStorage、compactChineseCatalog、
+    // extensionSharedContentBridge、popupCraftSkinSplit 与 ui codeSplitting，同时让 MV3 ESM background 获得 scoped zh-CN 裁剪。
+    for (let i = 0; i < groups.length; i += 1) {
+        const group = groups[i];
+        if (!Array.isArray(group) || !group.some((entry) => EXTENSION_UI_PAGE_TYPES.has(entry.type))) continue;
+        const moduleBackgrounds = group.filter(isModuleBackgroundEntrypoint);
+        if (moduleBackgrounds.length === 0) continue;
+        const remaining = group.filter((entry) => !isModuleBackgroundEntrypoint(entry));
+        if (remaining.length > 0 && hasExtensionUiPages(remaining)) {
+            groups[i] = remaining;
+            groups.splice(i + 1, 0, moduleBackgrounds);
+            i += 1;
+        }
+    }
     const pagesIndex = groups.findIndex((group) => Array.isArray(group) && hasExtensionUiPages(group));
     if (pagesIndex < 0) return;
     const pagesGroup = groups[pagesIndex] as Entrypoint[];
@@ -813,6 +859,7 @@ export interface SharedContentBridgeTarget {
     readonly runtimeUrl: string;
     readonly exportCode: string;
     readonly bareSpecifiers?: readonly string[];
+    readonly aliasBareSpecifiers?: readonly string[];
     readonly localFiles?: readonly string[];
     readonly aliasLocalFiles?: readonly string[];
 }
@@ -823,6 +870,7 @@ function defineBridgeBundle(
     id: string,
     options: {
         bareSpecifiers?: readonly string[];
+        aliasBareSpecifiers?: readonly string[];
         defaultOnlyBareSpecifiers?: readonly string[];
         localFiles?: readonly string[];
         aliasLocalFiles?: readonly string[];
@@ -843,12 +891,14 @@ function defineBridgeBundle(
         lines.push(`export * from '@/${localFile.replace(/\.ts$/u, '')}';`);
     }
     const aliasLocalFiles = options.aliasLocalFiles ?? [];
+    const aliasBareSpecifiers = options.aliasBareSpecifiers ?? [];
     return {
         entryName: `shared-${id}`,
         virtualId: `${SHARED_CONTENT_BRIDGE_PREFIX}${id}`,
         runtimeUrl: `/content-scripts/chunks/shared-${id}.esm.js`,
         exportCode: `${lines.join('\n')}\n`,
         ...(bareSpecifiers.length > 0 ? {bareSpecifiers} : {}),
+        ...(aliasBareSpecifiers.length > 0 ? {aliasBareSpecifiers} : {}),
         ...(localFiles.length > 0 ? {localFiles} : {}),
         ...(aliasLocalFiles.length > 0 ? {aliasLocalFiles} : {}),
     };
@@ -862,7 +912,16 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
     defineBridgeBundle('defuddle', {defaultOnlyBareSpecifiers: ['defuddle']}),
     defineBridgeBundle('entities', {
         bareSpecifiers: ['entities'],
+        aliasBareSpecifiers: [
+            'entities/lib/decode.js',
+            'entities/lib/esm/decode.js',
+            'entities/lib/escape.js',
+            'entities/lib/esm/escape.js',
+        ],
         localFiles: ['src/shared/text/htmlEntities.ts'],
+    }),
+    defineBridgeBundle('service-brand-icons', {
+        localFiles: ['src/ui/assets/serviceBrandIcons.ts'],
     }),
     defineBridgeBundle('markdown', {
         localFiles: ['src/services/translation/context/markdown.ts'],
@@ -1263,7 +1322,7 @@ export function extensionSharedContentBridgePlugin(projectRoot = PROJECT_ROOT) {
     const exactSourceMap = new Map<string, string>();
     const localPathMap = new Map<string, string>();
     for (const target of SHARED_CONTENT_BRIDGE_TARGETS) {
-        for (const bareSpecifier of target.bareSpecifiers ?? []) {
+        for (const bareSpecifier of [...(target.bareSpecifiers ?? []), ...(target.aliasBareSpecifiers ?? [])]) {
             exactSourceMap.set(bareSpecifier, target.runtimeUrl);
         }
         for (const localFile of [...(target.localFiles ?? []), ...(target.aliasLocalFiles ?? [])]) {
@@ -1814,6 +1873,7 @@ export function configureSharedContentScriptBuild(
                         {name: 'cs-shared-core', priority: 35, includeDependenciesRecursively: false, test: SHARED_CORE_CHUNK_PATTERN},
                         {name: 'vue-runtime', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]|[\\/]src[\\/]ui[\\/]i18n[\\/]legacyDom(?:\.[jt]s)?$)/u},
                         {name: 'cs-html-entities', priority: 30, test: /(?:[\\/]node_modules[\\/]entities[\\/]|fluentread-entities-slim|[\\/]src[\\/]shared[\\/]text[\\/]htmlEntities(?:\.[jt]s)?$)/u},
+                        {name: 'cs-service-brand-icons', priority: 29, test: /[\\/]src[\\/]ui[\\/]assets[\\/]serviceBrand(?:Icons(?:\.[jt]s)?|Paths\.json)$/u},
                         {name: 'cs-mathml', priority: 29, test: /[\\/]node_modules[\\/]mathml-to-latex[\\/]/u},
                         {name: 'cs-markdown', priority: 28, test: /(?:[\\/]node_modules[\\/]turndown[\\/]|[\\/]src[\\/]services[\\/]translation[\\/]context[\\/]markdown(?:\.[jt]s)?$)/u},
                         {name: 'cs-defuddle', priority: 28, test: /[\\/]node_modules[\\/]defuddle[\\/]/u},
@@ -1871,10 +1931,113 @@ export function popupCraftSkinSplitBuildPlugin(projectRoot = PROJECT_ROOT) {
     };
 }
 
+export interface ExtensionBackgroundBridgeTarget {
+    readonly entryName: string;
+    readonly virtualId: string;
+    readonly runtimeUrl: string;
+    readonly exportCode: string;
+    readonly bareSpecifiers: readonly string[];
+}
+
+const EXTENSION_BG_BRIDGE_PREFIX = '\0fluentread-bg-bridge:';
+
+/**
+ * 扩展同源私有共享库清单（仅保留在 chunks/，不加入 web_accessible_resources）：
+ * 由扩展 UI 页面组产出轻量 ESM 门面，Chrome/Edge MV3 ESM background 通过同源绝对路径复用，
+ * 消除 tldts（128 KiB）、dexie（96 KiB）与 saxes（27 KiB）在 background.js 与 chunks/ 之间的重复打包。
+ */
+export const EXTENSION_BACKGROUND_BRIDGE_TARGETS: readonly ExtensionBackgroundBridgeTarget[] = [
+    {
+        entryName: 'shared-bg-domain-parser',
+        virtualId: `${EXTENSION_BG_BRIDGE_PREFIX}domain-parser`,
+        runtimeUrl: '/chunks/shared-bg-domain-parser.esm.js',
+        exportCode: "export * from 'tldts';\n",
+        bareSpecifiers: ['tldts'],
+    },
+    {
+        entryName: 'shared-bg-dexie',
+        virtualId: `${EXTENSION_BG_BRIDGE_PREFIX}dexie`,
+        runtimeUrl: '/chunks/shared-bg-dexie.esm.js',
+        exportCode: "export {default} from 'dexie';\nexport * from 'dexie';\n",
+        bareSpecifiers: ['dexie'],
+    },
+    {
+        entryName: 'shared-bg-saxes',
+        virtualId: `${EXTENSION_BG_BRIDGE_PREFIX}saxes`,
+        runtimeUrl: '/chunks/shared-bg-saxes.esm.js',
+        exportCode: "export {SaxesParser, EVENTS} from 'saxes';\n",
+        bareSpecifiers: ['saxes'],
+    },
+];
+
+const EXTENSION_BG_BRIDGE_BY_VIRTUAL_ID = new Map(
+    EXTENSION_BACKGROUND_BRIDGE_TARGETS.map((target) => [target.virtualId, target]),
+);
+const EXTENSION_BG_BRIDGE_ENTRY_NAMES = new Set(
+    EXTENSION_BACKGROUND_BRIDGE_TARGETS.map((target) => target.entryName),
+);
+
+/** 在扩展 UI 页面构建组中生成 chunks/shared-bg-*.esm.js 虚拟入口模块，供 MV3 ESM background 同源复用。 */
+export function extensionBackgroundBridgeProducerPlugin() {
+    return {
+        name: 'fluentread-extension-bg-bridge-producer',
+        enforce: 'pre' as const,
+        resolveId(source: string) {
+            return EXTENSION_BG_BRIDGE_BY_VIRTUAL_ID.has(source) ? source : null;
+        },
+        load(id: string) {
+            return EXTENSION_BG_BRIDGE_BY_VIRTUAL_ID.get(id)?.exportCode ?? null;
+        },
+    };
+}
+
+/** 在 Chrome/Edge MV3 ESM background 构建组中将共享依赖重定向至 /chunks/shared-bg-*.esm.js。 */
+export function extensionBackgroundBridgeConsumerPlugin() {
+    const bareMap = new Map<string, string>();
+    for (const target of EXTENSION_BACKGROUND_BRIDGE_TARGETS) {
+        for (const specifier of target.bareSpecifiers) {
+            bareMap.set(specifier, target.runtimeUrl);
+        }
+    }
+    return {
+        name: 'fluentread-extension-bg-bridge-consumer',
+        enforce: 'pre' as const,
+        resolveId(source: string) {
+            const target = bareMap.get(source);
+            return target ? {id: target, external: 'absolute' as const} : null;
+        },
+    };
+}
+
+/** 仅对独立 MV3 ESM background 构建组启用私有 chunks/ 共享依赖桥接；MV2 classic background 与页面组跳过。 */
+export function extendExtensionBackgroundBridgeConfig(
+    entrypoints: readonly {type: string; name?: string; options?: unknown}[],
+    viteConfig: {plugins?: unknown[]},
+): void {
+    const isModuleBackgroundOnly = entrypoints.length > 0 && entrypoints.every(isModuleBackgroundEntrypoint);
+    if (!isModuleBackgroundOnly) return;
+    viteConfig.plugins = [extensionBackgroundBridgeConsumerPlugin(), ...(viteConfig.plugins ?? [])];
+}
+
+/** 判断分组列表是否包含独立的 MV3 ESM background 构建组。 */
+export function hasModuleBackgroundGroup(groups: readonly EntrypointGroup[]): boolean {
+    return groups.some((group) =>
+        Array.isArray(group) && group.length > 0 && group.every(isModuleBackgroundEntrypoint));
+}
+
 /** 页面与合并后的模块 Worker 共用的框架、域名数据、简体中文目录与按域合并块，大幅减少碎片 chunk 与 ZIP 目录开销。 */
-export function configureExtensionUiChunks(entrypoints: readonly {type: string; name?: string}[], config: InlineConfig): void {
+export function configureExtensionUiChunks(
+    entrypoints: readonly {type: string; name?: string}[],
+    config: InlineConfig,
+    options: {enableModuleBackgroundBridge?: boolean} = {},
+): void {
     if (!hasExtensionUiPages(entrypoints) || config.build?.lib) return;
-    config.plugins = [popupCraftSkinSplitBuildPlugin(), ...(config.plugins ?? [])];
+    const enableBgBridge = options.enableModuleBackgroundBridge === true;
+    config.plugins = [
+        popupCraftSkinSplitBuildPlugin(),
+        ...(enableBgBridge ? [extensionBackgroundBridgeProducerPlugin()] : []),
+        ...(config.plugins ?? []),
+    ];
     const build = config.build ??= {};
     build.chunkSizeWarningLimit ??= 1250;
     const rolldown = build.rolldownOptions ??= {};
@@ -1886,6 +2049,7 @@ export function configureExtensionUiChunks(entrypoints: readonly {type: string; 
                 // 将极小的 Vite 异步预加载辅助函数独立成块，防止 Rolldown 将其塞进重型功能块导致 popup/options 冷启动连带拉入 AI/OCR/PDF 运行时。
                 {name: 'vite-preload', priority: 50, test: /vite[\\/]preload-helper\.js$/u},
                 {name: 'vendor-dexie', priority: 35, test: /[\\/]node_modules[\\/]dexie[\\/]/u},
+                {name: 'vendor-saxes', priority: 35, test: /[\\/]node_modules[\\/]saxes[\\/]/u},
                 {name: 'vendor-jszip', priority: 35, test: /[\\/]node_modules[\\/]jszip[\\/]/u},
                 {name: 'vendor-pako', priority: 35, test: /[\\/]node_modules[\\/]pako[\\/]/u},
                 {name: 'vendor-noble', priority: 35, test: /[\\/]node_modules[\\/]@noble[\\/][^\\/]+[\\/]/u},
@@ -1899,5 +2063,39 @@ export function configureExtensionUiChunks(entrypoints: readonly {type: string; 
                 {name: 'vendor-utils', priority: 30, test: /[\\/]node_modules[\\/](?:@ctrl[\\/]tinycolor|lodash-es)[\\/]/u},
             ],
         };
+    }
+    if (enableBgBridge) {
+        const applyBgBridge = (container: {output?: unknown; preserveEntrySignatures?: unknown; input?: unknown}): void => {
+            container.preserveEntrySignatures = 'allow-extension';
+            if (container.input && typeof container.input === 'object' && !Array.isArray(container.input)) {
+                const inputRecord = container.input as Record<string, string>;
+                for (const target of EXTENSION_BACKGROUND_BRIDGE_TARGETS) {
+                    if (!(target.entryName in inputRecord)) {
+                        inputRecord[target.entryName] = target.virtualId;
+                    }
+                }
+            }
+            const containerOutput = container.output;
+            if (!containerOutput) return;
+            for (const target of (Array.isArray(containerOutput) ? containerOutput : [containerOutput]) as Record<string, unknown>[]) {
+                const prevEntryFileNames = target.entryFileNames;
+                if (prevEntryFileNames === undefined) continue;
+                target.entryFileNames = (chunkInfo: {name: string}) => {
+                    if (EXTENSION_BG_BRIDGE_ENTRY_NAMES.has(chunkInfo.name)) {
+                        return `chunks/${chunkInfo.name}.esm.js`;
+                    }
+                    if (typeof prevEntryFileNames === 'function') {
+                        return (prevEntryFileNames as (info: {name: string}) => string)(chunkInfo);
+                    }
+                    if (typeof prevEntryFileNames === 'string') {
+                        return prevEntryFileNames;
+                    }
+                    return '[name].js';
+                };
+            }
+        };
+        const buildRecord = build as Record<string, {output?: unknown; input?: unknown} | undefined>;
+        if (buildRecord.rollupOptions) applyBgBridge(buildRecord.rollupOptions);
+        applyBgBridge(rolldown as {output?: unknown; preserveEntrySignatures?: unknown; input?: unknown});
     }
 }

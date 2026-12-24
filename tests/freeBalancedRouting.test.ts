@@ -1,5 +1,9 @@
-import {describe, expect, it, vi} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createFreeFallbackRunner, type FreeFallbackCandidate, type PersistedFreeHealth} from '@/src/services/translation/freeFallback';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const candidate = (identity: string, translate: FreeFallbackCandidate['translate'], extra: Partial<FreeFallbackCandidate> = {}): FreeFallbackCandidate => ({identity, label: identity, translate, ...extra});
 
@@ -39,13 +43,15 @@ describe('balanced free fallback routing', () => {
     expect(starts).toEqual(['bad', 'good']);
     const times: number[] = [];
     let release!: () => void;
+    let markStarted!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
     const limited = createFreeFallbackRunner(1);
-    const slow = candidate('slow', async () => { times.push(Date.now()); await gate; return 'slow'; });
+    const slow = candidate('slow', async () => { times.push(Date.now()); markStarted(); await gate; return 'slow'; });
     const first = limited([slow], {mode: 'sequential', timeoutMs: 500, cooldownMs: 10});
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await started;
     const second = limited([candidate('second', async () => { times.push(Date.now()); return 'second'; })], {mode: 'sequential', timeoutMs: 500, cooldownMs: 10});
-    await new Promise(resolve => setTimeout(resolve, 5));
+    for (let i = 0; i < 4; i += 1) await Promise.resolve();
     expect(times).toHaveLength(1);
     release();
     await expect(first).resolves.toBe('slow');
@@ -84,6 +90,8 @@ describe('balanced free fallback routing', () => {
   });
 
   it('reports in-memory health without persistence and omits untouched providers', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
     const legacy = {identity: 'legacy-cooling', retryAt: Date.now() + 100_000, failures: 1, category: 'blocked'};
     await expect(createFreeFallbackRunner(1, {persistence: {load: async () => [legacy], save: async () => undefined}})
       .getHealthSnapshot()).resolves.toEqual([legacy]);
@@ -94,18 +102,24 @@ describe('balanced free fallback routing', () => {
     const snapshot = await runner.getHealthSnapshot();
     expect(snapshot.map(item => item.identity).sort()).toEqual(['fallback', 'limited']);
     expect(snapshot.find(item => item.identity === 'limited')).toMatchObject({failures: 1, category: 'rate-limit'});
-    expect(snapshot.find(item => item.identity === 'limited')!.retryAt).toBeGreaterThanOrEqual(Date.now() + 4_900);
+    expect(snapshot.find(item => item.identity === 'limited')!.retryAt).toBe(1_005_000);
   });
 
   it('waits for the same candidate interval between sequential requests', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
     const starts: number[] = [];
     const runner = createFreeFallbackRunner(1);
     const item = candidate('interval', async () => { starts.push(Date.now()); return 'ok'; }, {minIntervalMs: 30});
     await runner([item], {mode: 'sequential', timeoutMs: 200, cooldownMs: 10});
     const before = Date.now();
-    await runner([item], {mode: 'sequential', timeoutMs: 200, cooldownMs: 10});
+    const second = runner([item], {mode: 'sequential', timeoutMs: 200, cooldownMs: 10});
+    await vi.advanceTimersByTimeAsync(29);
+    expect(starts).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
     expect(starts).toHaveLength(2);
-    expect(starts[1]! - before).toBeGreaterThanOrEqual(20);
+    expect(starts[1]! - before).toBe(30);
   });
 
   it('persists health, ignores invalid entries and recovers after a successful probe', async () => {
@@ -267,8 +281,13 @@ describe('balanced free fallback routing', () => {
   it('cancels a queued request while another request holds the runner', async () => {
     const runner = createFreeFallbackRunner(1);
     let release!: () => void;
-    const hold = runner([candidate('hold', async () => new Promise(resolve => { release = () => resolve('held'); }))], {timeoutMs: 500, cooldownMs: 10});
-    await new Promise(resolve => setTimeout(resolve, 1));
+    let markStarted!: () => void;
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    const hold = runner([candidate('hold', async () => new Promise(resolve => {
+      release = () => resolve('held');
+      markStarted();
+    }))], {timeoutMs: 500, cooldownMs: 10});
+    await started;
     const controller = new AbortController();
     const queued = runner([candidate('queued', async () => 'queued')], {timeoutMs: 500, cooldownMs: 10, signal: controller.signal});
     controller.abort();

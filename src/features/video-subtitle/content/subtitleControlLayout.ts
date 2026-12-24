@@ -217,10 +217,6 @@ export function getVisibleSubtitleControlEntries(player: HTMLElement): VisibleSu
   return entries;
 }
 
-export function getVisibleYoutubeSubtitleControls(player: HTMLElement): DOMRect[] {
-  return getVisibleSubtitleControlEntries(player).map(({rect}) => rect);
-}
-
 /** 仅在移动自动贴底发生碰撞时选择少量空区；先保留字号和宽度，再限宽和压紧卡片内距。 */
 export function positionMobileYoutubeSubtitle(
   panel: HTMLElement,

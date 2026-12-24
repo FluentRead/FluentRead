@@ -21,6 +21,7 @@ import {createUserscriptTldtsDataCompressionPlugin} from './tldtsDataPlugin';
 import {createUserscriptInlineCssCompressionPlugin} from './inlineCssPlugin';
 import {createUserscriptAboutImagesCompressionPlugin} from './aboutImagesPlugin';
 import {createUserscriptServiceBrandIconsCompressionPlugin} from './serviceBrandIconsPlugin';
+import {createUserscriptQuickJsWasmCompressionPlugin} from './quickjsWasmPlugin';
 import {createUserscriptSettingsDataPlugin} from './settingsDataPlugin';
 import {createUserscriptTranslationCenterPlugin} from './translationCenterPlugin';
 import {packLanguageUpdates, packMessageCatalog, packUiLanguageBundle} from './languageData';
@@ -206,6 +207,7 @@ export const userscriptAliases = [
     {find: '@/src/features/information-highlight/public', replacement: resolve(root, 'userscript/informationHighlight.ts')},
     {find: '@/src/features/area-translation/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
     {find: '@/src/features/image-translation/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
+    {find: '@/src/features/image-translation/bridge/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
     {find: '@/src/features/video-subtitle/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
     {find: '@/src/features/vocabulary/content/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
     {find: '@/src/features/command-palette/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
@@ -239,6 +241,7 @@ export default defineConfig({
         createUserscriptTldtsDataCompressionPlugin(root, true, true, true),
         createUserscriptAboutImagesCompressionPlugin(root, true, true),
         createUserscriptServiceBrandIconsCompressionPlugin(root, true, true),
+        createUserscriptQuickJsWasmCompressionPlugin(root, true, true, true),
         createUserscriptBrowserShimPlugin(root),
         vue() as unknown as Plugin,
         splitUserscriptCss,

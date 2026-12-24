@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {chooseBilibiliAudio, chooseBilibiliAudioCandidates, readBilibiliAudio} from '@/src/features/video-subtitle/content/bilibiliAudio';
+import {chooseBilibiliAudioCandidates, readBilibiliAudio} from '@/src/features/video-subtitle/content/bilibiliAudio';
 
 const part = 'BV193s56tEx2:1';
 const url = 'https://audio.bilivideo.com/test.m4s';
@@ -18,13 +18,13 @@ function fixture(duration = 1) {
 }
 describe('B 站独立音轨读取', () => {
     it('选择最小 AAC 音轨并拒绝伪造域名、非 HTTPS、凭据和端口', () => {
-        expect(chooseBilibiliAudio(data([track({bandwidth: 200000, baseUrl: 'https://a.hdslb.com/large'}), track()]))).toBe(url);
-        expect(chooseBilibiliAudio(data([track({baseUrl: '', base_url: 'https://a.bilivideo.cn/audio'})]))).toContain('bilivideo.cn');
+        expect(chooseBilibiliAudioCandidates(data([track({bandwidth: 200000, baseUrl: 'https://a.hdslb.com/large'}), track()]))[0]).toBe(url);
+        expect(chooseBilibiliAudioCandidates(data([track({baseUrl: '', base_url: 'https://a.bilivideo.cn/audio'})]))[0]).toContain('bilivideo.cn');
         for (const baseUrl of ['https://bilivideo.com.evil.test/a', 'http://a.bilivideo.com/a', 'https://u:p@a.bilivideo.com/a', 'https://a.bilivideo.com:8080/a', 'invalid']) {
-            expect(() => chooseBilibiliAudio(data([track({baseUrl})]))).toThrow('官方 AAC');
+            expect(() => chooseBilibiliAudioCandidates(data([track({baseUrl})]))).toThrow('官方 AAC');
         }
-        expect(() => chooseBilibiliAudio(data([null, track({codecs: 'avc1'}), track({baseUrl: 123})]))).toThrow('官方 AAC');
-        for (const value of [null, {}, data(null)]) expect(() => chooseBilibiliAudio(value)).toThrow('独立音轨');
+        expect(() => chooseBilibiliAudioCandidates(data([null, track({codecs: 'avc1'}), track({baseUrl: 123})]))).toThrow('官方 AAC');
+        for (const value of [null, {}, data(null)]) expect(() => chooseBilibiliAudioCandidates(value)).toThrow('独立音轨');
     });
     it.each([part, 'av123:2'])('读取 %s 的音轨，API 携带站点凭据而 CDN 不携带', async id => {
         const f = fixture();

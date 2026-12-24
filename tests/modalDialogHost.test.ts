@@ -30,6 +30,10 @@ function installDom(markup = '<html><body></body></html>') {
 }
 
 describe('selection modal dialog host', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
     it('lets a rejecting host keep its dialog instead of repeatedly reinserting the overlay', () => {
         const window = installDom('<html><body><div id="origin"><div id="host"></div></div><dialog><p>Selected text</p></dialog></body></html>');
         const host = window.document.querySelector('#host') as HTMLElement;
@@ -171,16 +175,14 @@ describe('selection modal dialog host', () => {
         controller.placeForRange(range);
 
         dialog.remove();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(host.parentElement).toBe(original);
+        await vi.waitFor(() => expect(host.parentElement).toBe(original));
 
         controller.placeForRange(range);
         section.appendChild(dialog);
         dialog.appendChild(text);
         controller.placeForRange(range);
         section.remove();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(host.parentElement).toBe(original);
+        await vi.waitFor(() => expect(host.parentElement).toBe(original));
         controller.dispose();
     });
 
@@ -517,8 +519,18 @@ describe('selection modal dialog host', () => {
         expect(calibrateModalDialogHostSlot(slot).aligned).toBe(false);
     });
 
-    it('bounds calibration retries and restores into body after the original parent is removed', async () => {
+    it('bounds calibration retries and restores into body after the original parent is removed', () => {
         const window = installDom();
+        const frames = new Map<number, FrameRequestCallback>();
+        let nextFrame = 1;
+        let scheduledCount = 0;
+        window.requestAnimationFrame = (callback) => {
+            scheduledCount += 1;
+            const id = nextFrame++;
+            frames.set(id, callback);
+            return id;
+        };
+        window.cancelAnimationFrame = (id) => { frames.delete(id); };
         const detachedParent = window.document.createElement('div');
         const host = window.document.createElement('div');
         detachedParent.appendChild(host);
@@ -532,17 +544,27 @@ describe('selection modal dialog host', () => {
         const controller = createModalDialogHostController(host);
         const rectSpy = vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect')
             .mockReturnValue({left: 100, top: 180, width: 0, height: 0} as DOMRect);
-        expect(controller.placeForRange(range)).toBe(true);
-        // 模态框保持打开，实际经历两次校准重试之后停止排帧。
-        await new Promise(resolve=>setTimeout(resolve,100));const reads=rectSpy.mock.calls.length;
-        await new Promise(resolve=>setTimeout(resolve,60));expect(rectSpy).toHaveBeenCalledTimes(reads);
-        detachedParent.remove();
-        dialog.open = false;
-        dialog.dispatchEvent(new window.Event('close'));
-        expect(host.parentElement).toBe(window.document.body);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        rectSpy.mockRestore();
-        controller.dispose();
+        try {
+            expect(controller.placeForRange(range)).toBe(true);
+            // 模态框保持打开，实际经历两次校准重试之后停止排帧。
+            for (let retry = 0; retry < 5 && frames.size > 0; retry += 1) {
+                const pending = [...frames.entries()];
+                frames.clear();
+                for (const [, callback] of pending) callback(0);
+            }
+            expect(scheduledCount).toBe(2);
+            expect(frames.size).toBe(0);
+            const reads = rectSpy.mock.calls.length;
+            expect(reads).toBeGreaterThan(0);
+            detachedParent.remove();
+            dialog.open = false;
+            dialog.dispatchEvent(new window.Event('close'));
+            expect(host.parentElement).toBe(window.document.body);
+            expect(rectSpy).toHaveBeenCalledTimes(reads);
+        } finally {
+            rectSpy.mockRestore();
+            controller.dispose();
+        }
     });
 });
 

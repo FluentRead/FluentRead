@@ -115,3 +115,19 @@ describe('userscript extension-only capability stubs', () => {
     await expect(openCommandPalette()).resolves.toBeUndefined();
     expect(closeCommandPalette()).toBeUndefined();
  });
+
+ it('covers every runtime export of image-translation/bridge/public so userscript aliases omit manga profiles', async () => {
+    const [bridge, stub, {userscriptAliases}] = await Promise.all([
+        import('@/src/features/image-translation/bridge/public'),
+        import('@/userscript/unsupportedCapabilities'),
+        import('@/userscript/vite.config'),
+    ]);
+    const alias = userscriptAliases.find((entry) => entry.find === '@/src/features/image-translation/bridge/public');
+    expect(alias?.replacement).toMatch(/userscript\/unsupportedCapabilities\.ts$/u);
+    for (const exportName of Object.keys(bridge)) {
+        expect(typeof (stub as Record<string, unknown>)[exportName], `missing stub export ${exportName}`).toBe('function');
+    }
+    expect((stub as {connectMangaTranslationSource: () => () => void}).connectMangaTranslationSource()()).toBeUndefined();
+    expect((stub as {publishMangaReadingState: () => void}).publishMangaReadingState()).toBeUndefined();
+    expect((stub as {registerMangaEntryOpeners: () => void}).registerMangaEntryOpeners()).toBeUndefined();
+ });

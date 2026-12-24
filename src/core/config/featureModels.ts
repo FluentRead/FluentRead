@@ -16,7 +16,6 @@ import {isRecord} from '@/src/shared/function/guards';
 import {isCompositeTranslationProviderId} from './compositeTranslation';
 
 export const FEATURE_MODEL_MAP_IDS = ['hover', 'selection', 'video', 'document', 'image', 'area'] as const;
-export type FeatureModelMapId = typeof FEATURE_MODEL_MAP_IDS[number];
 export type FeatureModelOverrides = Record<string, Record<string, string>>;
 
 export const MAX_DISCOVERED_MODELS_PER_PROVIDER = 200 as const;

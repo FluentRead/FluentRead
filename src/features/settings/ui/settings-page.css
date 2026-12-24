@@ -238,33 +238,6 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
 :is(.settings-app .settings-card, .fluentread-settings-number-popover) .el-input-number__increase:focus-visible,
 :is(.settings-app .settings-card, .fluentread-settings-number-popover) .el-input-number__decrease:focus-visible { outline: 2px solid var(--brand); outline-offset: -3px; }
 
-.settings-card .settings-control-label {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-.settings-card .settings-control-label .popup-text {
-  min-width: 0;
-  line-height: 1.45;
-}
-.settings-card .settings-control-field {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  width: 100%;
-  min-width: 0;
-}
-.settings-card .settings-control-field > .el-select,
-.settings-card .settings-control-field > .el-input,
-.settings-card .settings-control-field > .el-input-number,
-.settings-card .settings-control-field > .hotkey-config {
-  width: 100% !important;
-  max-width: 360px !important;
-  min-width: 0;
-}
-.settings-card .settings-control-field > .el-switch {
-  flex: 0 0 auto;
-}
 .settings-card .el-collapse { margin: 18px 0 0 !important; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
 .settings-card .el-collapse-item__header { height: 56px; padding: 0 18px; border: 0; font-size: 14px; font-weight: 700; }
 .settings-card .el-collapse-item__wrap { border: 0; }
@@ -384,13 +357,6 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   .settings-card .el-select,
   .settings-card .el-input,
   .settings-card .el-input-number { width: 100%; max-width: none; }
-  .settings-card .settings-control-field > .el-select,
-  .settings-card .settings-control-field > .el-input,
-  .settings-card .settings-control-field > .el-input-number,
-  .settings-card .settings-control-field > .hotkey-config {
-    width: 100% !important;
-    max-width: 100% !important;
-  }
   .settings-card .el-collapse-item__header { padding: 0 14px; }
   .settings-card .el-collapse-item__content { padding: 4px 8px 14px; }
 }

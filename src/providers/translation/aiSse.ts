@@ -13,8 +13,6 @@ export interface AiSseResult {
     readonly usage: TranslationModelUsageObservation;
 }
 
-const SSE_DECODER = new TextDecoder();
-
 /** O(L) 分块行缓冲解析 SSE 数据事件，避免重复拼接与切片不断增长的字符串。 */
 export async function readSseEvents(
     response: Response,
@@ -23,6 +21,7 @@ export async function readSseEvents(
 ): Promise<void> {
     if (!response.body) throw new Error('流式翻译响应缺少数据体。');
     const reader = response.body.getReader();
+    const decoder = new TextDecoder();
     const pendingParts: string[] = [];
     let eventName = '';
     const consumeLine = (rawLine: string) => {
@@ -58,18 +57,24 @@ export async function readSseEvents(
         }
         if (cursor < text.length) pendingParts.push(text.slice(cursor));
     };
+    const onAbort = () => {
+        void reader.cancel().catch(() => undefined);
+    };
+    signal.addEventListener('abort', onAbort, {once: true});
     try {
         for (;;) {
             if (signal.aborted) throw abortErrorFromSignal(signal);
             const {done, value} = await reader.read();
+            if (signal.aborted) throw abortErrorFromSignal(signal);
             if (done) break;
-            pushDecoded(SSE_DECODER.decode(value, {stream: true}));
+            pushDecoded(decoder.decode(value, {stream: true}));
         }
-        const tail = SSE_DECODER.decode();
+        const tail = decoder.decode();
         if (tail) pushDecoded(tail);
         if (pendingParts.length > 0) consumeLine(pendingParts.join(''));
         if (signal.aborted) throw abortErrorFromSignal(signal);
     } finally {
+        signal.removeEventListener('abort', onAbort);
         try { await reader.cancel(); } catch { /* 保留原始流错误。 */ }
         finally { reader.releaseLock(); }
     }

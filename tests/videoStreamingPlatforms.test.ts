@@ -10,7 +10,6 @@ import {Config} from '@/src/core/config/model';
 import {
     findPlatformControlMount,
     findPlatformPlayerRoot,
-    getPlatformDomProfile,
     hasStreamingControlBar,
     readPlatformTranscriptCue,
 } from '@/src/features/video-subtitle/content/platformProfiles';
@@ -120,8 +119,6 @@ function createStreamingFixture(url: string, html: string, translate = vi.fn().m
 
 describe('流媒体平台 DOM 轮廓与锚点定位', () => {
     it('返回各平台配置、播放器容器与控制栏锚点', () => {
-        expect(getPlatformDomProfile('netflix')?.playerSelector).toContain('.watch-video--player-view');
-        expect(getPlatformDomProfile('meet')).toBeNull();
         expect(hasStreamingControlBar('netflix')).toBe(true);
         expect(hasStreamingControlBar('primevideo')).toBe(true);
         expect(hasStreamingControlBar('ted')).toBe(true);

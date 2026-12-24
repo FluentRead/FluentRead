@@ -75,7 +75,8 @@ Start with **Free translation combo** (22 built-in free providers), or route fea
 - [Appearance](/en/config/appearance): style presets, custom CSS, popup skins, and synced sentence highlighting.
 - [Glossaries](/en/guide/glossary): enforce consistent terminology or extract key terms from papers.
 - [Site rules](/en/config/site-adaptation): per-domain auto-translate, translation-only, disable toggles, and custom CSS selectors.
-- [Backup & sync](/en/config/backup-sync): local backups, automatic snapshots, Google Drive, WebDAV, and usage stats.
+- [Backup & sync](/en/config/backup-sync): local full backups, 6-hour automatic snapshots, and encrypted cloud sync via Google Drive, Dropbox, GitHub Gist, Browser Native Sync, WebDAV, or optional OneDrive.
+- [Translation statistics](/en/guide/translation-stats) & [AI usage](/en/guide/model-usage): review request volume, latency, cache savings, and AI token consumption.
 
 ### Request limits {#request-limits}
 

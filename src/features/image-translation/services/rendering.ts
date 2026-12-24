@@ -323,11 +323,8 @@ export function getImageSourceTypographyStyle(context:CanvasRenderingContext2D,l
 /** 普通图优先用已观察的源字形；缺失时仍按原规则核对单个横排物理行的宽高。
  * OCR 框不是字体行框；含下伸笔画的行不能仅因框更高就变成大字。未知字体形状、多行证据不足和长文本保留旧上限。
  * 这里只估计尺度，不声称识别字体族；最终译文仍须用设备实际回退字体的完整墨迹适配。
+ * 只有同一次字宽/字高核对采用实测尺度时，才把实测位置传给绘字；清字与裁剪仍使用原范围。
  */
-export function getImageSourceFontLimit(context:CanvasRenderingContext2D,line:ImageTextRegion,inkBoxes?:readonly OcrLine['bbox'][]):number {
-    return getImageSourceTextStyle(context,line,inkBoxes).fontSize;
-}
-/** 只有同一次字宽/字高核对采用实测尺度时，才把实测位置传给绘字；清字与裁剪仍使用原范围。 */
 export function getImageSourceTextStyle(context:CanvasRenderingContext2D,line:ImageTextRegion,inkBoxes?:readonly OcrLine['bbox'][]):ImageSourceTextStyle {
     if(line.vertical)return {fontSize:Infinity};
     const b=line.bbox,height=b.y1-b.y0,width=b.x1-b.x0;

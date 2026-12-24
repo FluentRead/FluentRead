@@ -415,9 +415,6 @@ export function encryptDriveConfig(value: unknown, passphrase: string, options?:
 export function decryptDriveConfig(content: string, passphrase: string, options?: DriveDecryptOptions): Promise<unknown> {
     return decrypt(content, passphrase, GOOGLE_DRIVE_MAX_CONFIG_BYTES, options);
 }
-export function decryptDrivePreview(content: string, passphrase: string, options?: DriveDecryptOptions): Promise<unknown> {
-    return decrypt(content, passphrase, GOOGLE_DRIVE_MAX_PREVIEW_BYTES, options);
-}
 /** 解密云端配置并返回其不可导出的派生密钥（v1/v3），供同一事务内以全新随机 IV 复用。 */
 export function openDriveConfig(
     content: string,

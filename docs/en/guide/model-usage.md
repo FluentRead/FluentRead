@@ -1,6 +1,6 @@
 # AI usage
 
-Open **Translation statistics → Model usage** to view total tokens, call success rate, prompt cache hit rate, output speed, and trends across AI services and models.
+Open **Settings → Rules & Tools → Translation statistics → Model usage** to view total tokens, call success rate, prompt cache hit rate, output speed, and trends across AI services and models.
 
 <GuideVisual kind="stats" en />
 
@@ -21,7 +21,7 @@ Tracking covers AI translation, page summary, reading, writing, and connection t
 
 ## Storage and clearing
 
-Statistics stay local in this browser and never save text, prompts, page URLs, or API keys. Hourly rollups keep 48 hours, daily rollups keep 90 days, and detailed logs keep the latest 1,000 calls. Full backup and restore live in **Data → Backup & Restore**; **Clear stats** leaves API keys, settings, and translation cache intact.
+Statistics stay local in this browser and never save text, prompts, page URLs, or API keys. Hourly rollups keep 48 hours, daily rollups keep 90 days, and detailed logs keep the latest 1,000 calls. Full backup and restore live in **Settings → System and data → Backup and restore**; **Clear stats** leaves API keys, settings, and translation cache intact.
 
 ## Related guides
 

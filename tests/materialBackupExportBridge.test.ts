@@ -6,7 +6,9 @@
  */
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import {describe,expect,it,vi} from 'vitest';
+import {afterEach,describe,expect,it,vi} from 'vitest';
+
+afterEach(()=>{vi.useRealTimers();});
 import {MaterialError} from '@/src/features/vocabulary/materialModel';
 import {createMaterialBackupExportBridge, type MaterialBackupExportPort} from '@/src/features/vocabulary/materialBackupExportBridge';
 import {startMaterialBackupExport} from '@/src/features/vocabulary/materialBackupExportClient';
@@ -306,7 +308,14 @@ describe('material backup export bridge',()=>{
         let ready!:()=>void;const waiting=new Promise<void>(resolve=>{ready=resolve;});
         const {repo,bridge}=setup({ready:waiting,idleTimeoutMs:25,maxPorts:1}),[server,client]=pair();bridge.connect(server);client.postMessage(start);
         await tick();client.disconnect();ready();await tick();expect(repo.openSnapshot).not.toHaveBeenCalled();
-        const [silent]=pair();bridge.connect(silent);await new Promise(resolve=>setTimeout(resolve,40));expect(silent.closed).toBe(true);bridge.dispose();
+        vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+        try {
+            const [silent]=pair();bridge.connect(silent);
+            await vi.advanceTimersByTimeAsync(24);expect(silent.closed).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);expect(silent.closed).toBe(true);bridge.dispose();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 

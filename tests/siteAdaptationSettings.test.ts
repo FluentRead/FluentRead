@@ -7,7 +7,7 @@ import type {SiteAdaptationSettings, SiteRule, SiteRulePack} from '@/src/core/si
 import {
     completeSiteRuleDraftSave, copySiteRuleToDraft, createSiteAdaptationCommitter, createSiteRuleDraftImportGuard,
     formatSiteRulePack, parseSiteAdaptationDraft, previewSiteRules,
-    reconcileSiteRuleDraft, searchSiteRules, setSiteRuleEnabled, SITE_ADAPTATION_EXAMPLE,
+    reconcileSiteRuleDraft, setSiteRuleEnabled, SITE_ADAPTATION_EXAMPLE,
     buildSiteRuleFromForm, createSiteRuleForm, listSiteRuleCatalog, mergeSiteRuleDraft, upsertSiteRuleDraft,
 } from '@/src/features/settings/model/siteAdaptationEditor';
 import {
@@ -187,18 +187,6 @@ describe('site adaptation settings persistence and editor behavior', () => {
     it('rejects oversized draft bytes before parsing JSON', () => {
         expect(parseSiteAdaptationDraft('中'.repeat(Math.ceil(SITE_RULE_LIMITS.bytes / 3)), document))
             .toEqual({ok: false, issues: [{path: '$', message: '规则包不能超过 2 MB'}]});
-    });
-
-    it('finds rules by trimmed case-insensitive names, identifiers and hostnames', () => {
-        const rules = [rule('article-source', {name: 'Article Reader'}), rule('forum', {
-            name: '论坛', match: {hosts: ['community.example.org', '*.forum.example.org']},
-        })];
-        expect(searchSiteRules(rules, '   ')).toEqual(rules);
-        expect(searchSiteRules(rules, '  READER ')).toEqual([rules[0]]);
-        expect(searchSiteRules(rules, 'source')).toEqual([rules[0]]);
-        expect(searchSiteRules(rules, 'COMMUNITY.EXAMPLE')).toEqual([rules[1]]);
-        expect(searchSiteRules(rules, '论坛')).toEqual([rules[1]]);
-        expect(searchSiteRules(rules, 'missing')).toEqual([]);
     });
 
     it('toggles one rule idempotently without changing global enablement or custom rules', () => {

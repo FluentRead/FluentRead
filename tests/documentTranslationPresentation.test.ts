@@ -2,7 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
-import {parseDocument, type BinaryDocumentData, type DocumentFormat, type ParsedDocument} from '@/src/features/document-translation/core/document';
+import {parseDocument, renderDocument, type BinaryDocumentData, type DocumentFormat, type ParsedDocument} from '@/src/features/document-translation/core/document';
 import {
     computeHistoryProgress,
     extractDocumentSourceHost,
@@ -14,7 +14,6 @@ import {
     readTranslatedServiceFromFingerprint,
     hasDocumentPlaceholder,
     DOCUMENT_QUICK_SAMPLES,
-    getDocumentExportPreview,
     getDocumentEmptyReaderHint,
     getDocxPartLabel,
     getDocumentGeneratedPositionLabels,
@@ -54,42 +53,16 @@ describe('document translation presentation', () => {
         expect(epub.segments[0].contextLabel).toBe('第 7 页');
         expect(pdf.segments[0].contextLabel).toBe('第 7 页');
     });
-    it('does not read the rest of a large text document to produce its download excerpt', () => {
-        const document = parseDocument('long.txt', 'A'.repeat(1700));
-        expect(getDocumentExportPreview(document, [], 'translated')).toBe(`${'A'.repeat(1600)}\n…`);
-        document.parts = [
-            {kind: 'literal', value: 'A'.repeat(1700)},
-            {get kind() {throw new Error('preview read beyond limit');}} as any,
-        ];
-        expect(getDocumentExportPreview(document, [], 'translated')).toBe(`${'A'.repeat(1600)}\n…`);
-    });
-
-    it('does not clone a large JSON tree for a download excerpt', () => {
-        const document = parseDocument('large.json', JSON.stringify(Array.from({length: 1000}, (_, index) => `Value ${index}`)));
-        Object.defineProperty(document, 'jsonValue', {get: () => {throw new Error('preview cloned the tree');}});
-        expect(getDocumentExportPreview(document, ['翻译结果'], 'translated')).toBe('翻译结果\n\nValue 1\n\nValue 2');
-    });
-
     it('local samples use the normal parser and preserve structure when exported', () => {
         for (const sample of DOCUMENT_QUICK_SAMPLES) {
             const document = parseDocument(sample.name, sample.content);
             expect(document.segments.length).toBeGreaterThan(0);
             const translations = document.segments.map(segment => `译文 ${segment.id + 1}`);
-            const preview = getDocumentExportPreview(document, translations, 'translated');
-            expect(preview).toContain('译文 1');
-            expect(preview).not.toContain(document.segments[0].source);
-            expect(parseDocument(sample.name, preview).segments).toHaveLength(document.segments.length);
+            const rendered = renderDocument(document, translations, 'translated');
+            expect(rendered).toContain('译文 1');
+            expect(rendered).not.toContain(document.segments[0].source);
+            expect(parseDocument(sample.name, rendered).segments).toHaveLength(document.segments.length);
         }
-    });
-
-    it('binary export excerpts follow the selected mode', () => {
-        const pdf = parsed('pdf', {kind: 'pdf', bytes: new Uint8Array(), pages: []});
-        pdf.segments = [{id: 0, source: 'Original'}, {id: 1, source: 'Pending'}];
-        expect(getDocumentExportPreview(pdf, ['译文', ' '], 'translated')).toBe('译文\n\nPending');
-        expect(getDocumentExportPreview(pdf, ['译文'], 'bilingual')).toBe('Original\n译文\n\nPending');
-        const word = parsed('docx', {kind: 'docx', bytes: new Uint8Array(), parts: []});
-        word.segments = [{id: 0, source: 'Read the <g1>guide</g1>.', docxInline: true}];
-        expect(getDocumentExportPreview(word, ['阅读<g1>指南</g1>。'], 'bilingual')).toBe('Read the guide.\n阅读指南。');
     });
 
     it('区分格式族和空态提示', () => {

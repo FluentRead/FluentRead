@@ -51,7 +51,7 @@ const backupRows = computed(() => [
     basic: true,
     keys: t('不含（默认）', 'No (default)'),
     vocab: t('可选', 'Opt-in'),
-    note: t('Google Drive / WebDAV 跨设备同步', 'Cross-device sync'),
+    note: t('多云端跨设备加密同步', 'Multi-provider encrypted cross-device sync'),
   },
   {
     method: t('云备份 · 含敏感配置 (v1)', 'Cloud · Sensitive (v1)'),

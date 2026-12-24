@@ -110,19 +110,6 @@ export function cloneNormalizedConfigHistory(value: ConfigHistoryState): ConfigH
     };
 }
 
-export function cloneConfigHistory(value: ConfigHistoryState): ConfigHistoryState {
-    return {
-        schemaVersion: CONFIG_HISTORY_SCHEMA_VERSION,
-        entries: value.entries.map((entry) => ({
-            version: entry.version,
-            savedAt: entry.savedAt,
-            config: toRestorableConfig(entry.config),
-        })),
-        cursor: value.cursor,
-        nextVersion: value.nextVersion,
-    };
-}
-
 export function createBaselineConfigHistory(
     value: unknown,
     persistedRevision: number,

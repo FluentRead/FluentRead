@@ -78,7 +78,7 @@ import {
   VIDEO_AI_CAPTION_CONTAINER_ID, VIDEO_NATIVE_CUE_HIDDEN_CLASS, VIDEO_NORMALIZED_CAPTION_OVERLAY_ID,
   VIDEO_SUBTITLE_PANEL_ACTIVE_CLASS, VIDEO_SUBTITLE_PANEL_ID,
   VIDEO_TRANSLATION_ACTIVE_CLASS, VIDEO_TRANSLATION_BUTTON_ID, VIDEO_TRANSLATION_LAYER_ID, VIDEO_TRANSLATION_MENU_ID,
-  VIDEO_TRANSLATION_OVERLAY_ID, X_SUBTITLE_RESOURCE_MESSAGE,
+  VIDEO_TRANSLATION_OVERLAY_ID,
   markVideoUi,
 } from '@/src/features/video-subtitle/content/ui';
 import {audioInit} from './fixtures/hlsAudio';
@@ -248,7 +248,7 @@ function fixture(nativeText?: string, platform: 'x' | 'youtube' | 'html-audio' |
     const event = new window.Event('message');
     Object.defineProperties(event, {
       source: {value: window}, origin: {value: window.location.origin},
-      data: {value: {source: 'fluent-read', type: X_SUBTITLE_RESOURCE_MESSAGE,
+      data: {value: {source: 'fluent-read', type: 'fluent-read-x-video-subtitle-resource',
         url: `https://video.twimg.com/ext_tw_video/${mediaId}/captions/${name}`,
         responseText, pageHref: window.location.href}},
     });

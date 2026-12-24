@@ -9,7 +9,6 @@ import type {PageTranslationInvocation} from './public';
 export const QQ_MAIL_FRAME_REQUEST_MESSAGE_TYPE = 'qqMailFrameRequest' as const;
 export const QQ_MAIL_FRAME_COMMAND_MESSAGE_TYPE = 'qqMailFrameCommand' as const;
 export const QQ_MAIL_FRAME_CHANGED_MESSAGE_TYPE = 'qqMailFrameChanged' as const;
-export const QQ_MAIL_FRAME_REFRESH_MESSAGE_TYPE = 'qqMailFrameRefresh' as const;
 
 export type QQMailFrameAction = 'state' | 'toggle';
 

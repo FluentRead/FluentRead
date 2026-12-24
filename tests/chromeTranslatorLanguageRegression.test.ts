@@ -1,5 +1,9 @@
 import {withProviderSnapshot} from './helpers/providerSnapshot';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+});
 
 const mocks = vi.hoisted(() => ({
     config: {from: 'auto', to: 'zh-Hans'},

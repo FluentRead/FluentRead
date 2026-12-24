@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
-import {getCaptionPlatform, isMeetingCaptionPlatform, isStreamingCaptionPlatform, findCaptionEnableButton, findTeamsCaptionMenuStep, captionLanguageMatch, chooseTargetHumanCaptionTrack} from '@/src/features/video-subtitle/content/platforms';
+import {getCaptionPlatform, isMeetingCaptionPlatform, findCaptionEnableButton, findTeamsCaptionMenuStep, captionLanguageMatch, chooseTargetHumanCaptionTrack} from '@/src/features/video-subtitle/content/platforms';
 import {readVideoCaptionText} from '@/src/features/video-subtitle/content/subtitleTransport';
 import {parseYoutubeTimedTextResponse} from '@/src/features/video-subtitle/content/youtubeSubtitleData';
 import {YoutubeHumanCaptions} from '@/src/features/video-subtitle/content/youtubeHumanCaptions';
@@ -51,18 +51,12 @@ describe('视频与会议字幕平台边界', () => {
         ['https://udemy.com.evil.test/demo', null], ['https://youtube.com/watch?v=1', null],
     ])('识别 %s', (url, expected) => expect(getCaptionPlatform(new URL(url))).toBe(expected));
 
-    it('只在三个会议平台自动开字幕，并准确区分流媒体平台', () => {
+    it('只在三个会议平台自动开字幕', () => {
         for (const platform of ['meet', 'teams', 'zoom'] as const) {
             expect(isMeetingCaptionPlatform(platform)).toBe(true);
-            expect(isStreamingCaptionPlatform(platform)).toBe(false);
         }
-        for (const platform of ['udemy', 'bilibili', 'edx', 'coursera'] as const) {
+        for (const platform of ['udemy', 'bilibili', 'edx', 'coursera', 'disney', 'netflix', 'primevideo', 'ted', 'vimeo'] as const) {
             expect(isMeetingCaptionPlatform(platform)).toBe(false);
-            expect(isStreamingCaptionPlatform(platform)).toBe(false);
-        }
-        for (const platform of ['disney', 'netflix', 'primevideo', 'ted', 'vimeo'] as const) {
-            expect(isMeetingCaptionPlatform(platform)).toBe(false);
-            expect(isStreamingCaptionPlatform(platform)).toBe(true);
         }
     });
 

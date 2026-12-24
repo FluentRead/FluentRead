@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import {readdir, readFile, stat} from 'node:fs/promises';
+import {readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import {fileURLToPath} from 'node:url';
@@ -12,40 +12,40 @@ const TEST_ROOT = path.join(PROJECT_ROOT, 'tests');
 const GROUPS = ['architecture', 'unit', 'functional', 'regression'];
 const TEST_GLOBALS = new Set(['describe', 'it', 'test']);
 const SOURCE_ROOTS = ['entrypoints', 'scripts', 'src', 'userscript'];
+const COVERAGE_IGNORE_PATTERN = /\b(?:v8|istanbul|c8|coverage)\s+ignore\b/iu;
 
-async function listTestFiles(dir = TEST_ROOT) {
-    const entries = await readdir(dir);
+function listTestFiles(dir = TEST_ROOT) {
+    const entries = readdirSync(dir, {withFileTypes: true});
     const files = [];
     for (const entry of entries) {
-        const absolute = path.join(dir, entry);
-        const info = await stat(absolute);
-        if (info.isDirectory()) {
-            files.push(...await listTestFiles(absolute));
+        const absolute = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+            files.push(...listTestFiles(absolute));
             continue;
         }
-        if (entry.endsWith('.test.ts')) {
+        if (entry.isFile() && entry.name.endsWith('.test.ts')) {
             files.push(path.relative(PROJECT_ROOT, absolute).replaceAll(path.sep, '/'));
         }
     }
     return files.sort();
 }
 
-async function listAuditedSourceFiles(dir) {
-    const entries = await readdir(dir, {withFileTypes: true});
+function listAuditedSourceFiles(dir) {
+    const entries = readdirSync(dir, {withFileTypes: true});
     const files = [];
     for (const entry of entries) {
         const absolute = path.join(dir, entry.name);
         if (entry.isDirectory()) {
-            files.push(...await listAuditedSourceFiles(absolute));
-        } else if (/\.(?:cjs|js|mjs|ts|vue)$/u.test(entry.name)) {
+            files.push(...listAuditedSourceFiles(absolute));
+        } else if (entry.isFile() && /\.(?:cjs|js|mjs|ts|vue)$/u.test(entry.name)) {
             files.push(absolute);
         }
     }
     return files;
 }
 
-async function loadMatrix() {
-    const raw = await readFile(MATRIX_PATH, 'utf8');
+function loadMatrix() {
+    const raw = readFileSync(MATRIX_PATH, 'utf8');
     return JSON.parse(raw);
 }
 
@@ -88,8 +88,8 @@ function hasSkipExplanation(lines, lineNumber) {
 }
 
 function collectTestCalls(file, source) {
-    const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-    const lines = source.split(/\r?\n/u);
+    const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+    let lines;
     const calls = [];
     const problems = [];
 
@@ -107,8 +107,11 @@ function collectTestCalls(file, source) {
                 if (info.modifier === 'only') {
                     problems.push(`${file}:${atLine} 禁止提交 ${info.kind}.only`);
                 }
-                if (info.modifier === 'skip' && !hasSkipExplanation(lines, atLine)) {
-                    problems.push(`${file}:${atLine} ${info.kind}.skip 缺少 skip:/原因: 说明`);
+                if (info.modifier === 'skip') {
+                    lines ??= source.split(/\r?\n/u);
+                    if (!hasSkipExplanation(lines, atLine)) {
+                        problems.push(`${file}:${atLine} ${info.kind}.skip 缺少 skip:/原因: 说明`);
+                    }
                 }
 
                 if (info.kind === 'describe') {
@@ -160,18 +163,17 @@ function auditMatrix(matrix, actualFiles) {
 }
 
 async function main() {
-    const matrix = await loadMatrix();
-    const actualFiles = await listTestFiles();
+    const matrix = loadMatrix();
+    const actualFiles = listTestFiles();
     const errors = auditMatrix(matrix, actualFiles);
     const fullNames = new Map();
 
     for (const file of actualFiles) {
         const absolute = path.join(PROJECT_ROOT, file);
-        const source = await readFile(absolute, 'utf8');
+        const source = readFileSync(absolute, 'utf8');
 
         // 步骤 1：禁止覆盖率忽略注释，避免用注释伪造 100%。
-        const coverageIgnore = source.match(/\b(?:v8|istanbul|c8|coverage)\s+ignore\b/iu);
-        if (coverageIgnore) errors.push(`${file} 包含覆盖率忽略指令`);
+        if (COVERAGE_IGNORE_PATTERN.test(source)) errors.push(`${file} 包含覆盖率忽略指令`);
 
         // 步骤 2：用 TypeScript AST 提取 describe/it/test，避免简单 grep 漏掉 it.each。
         const {calls, problems} = collectTestCalls(file, source);
@@ -191,9 +193,9 @@ async function main() {
 
     // 步骤 4：同一条 ignore 禁令覆盖业务源码与测试，不能把未覆盖分支藏在被测模块里。
     for (const sourceRoot of SOURCE_ROOTS) {
-        for (const absolute of await listAuditedSourceFiles(path.join(PROJECT_ROOT, sourceRoot))) {
-            const source = await readFile(absolute, 'utf8');
-            if (/\b(?:v8|istanbul|c8|coverage)\s+ignore\b/iu.test(source)) {
+        for (const absolute of listAuditedSourceFiles(path.join(PROJECT_ROOT, sourceRoot))) {
+            const source = readFileSync(absolute, 'utf8');
+            if (COVERAGE_IGNORE_PATTERN.test(source)) {
                 errors.push(`${path.relative(PROJECT_ROOT, absolute)} 包含覆盖率忽略指令`);
             }
         }

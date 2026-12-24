@@ -1773,6 +1773,7 @@ describe('extension manifest capability contract', () => {
         expect(groups.map(group => group.name)).toEqual([
             'vite-preload',
             'vendor-dexie',
+            'vendor-saxes',
             'vendor-jszip',
             'vendor-pako',
             'vendor-noble',

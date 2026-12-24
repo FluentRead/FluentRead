@@ -62,7 +62,7 @@ When a site wraps readable comments or prose in `translate="no"` or `.notranslat
 }
 ```
 
-If CSS selectors are unfamiliar, share the public URL and a redacted screenshot in [GitHub Issues](https://github.com/FluentRead/FluentRead/issues). Full schema reference: [site adaptation spec](https://github.com/FluentRead/FluentRead/blob/main/docs/maintainers/product-reference/site-adaptation-20260906.md).
+If CSS selectors are unfamiliar, share the public URL and a redacted screenshot in [GitHub Issues](https://github.com/FluentRead/FluentRead/issues). Full schema reference: [site-rule-pack JSON Schema](https://github.com/FluentRead/FluentRead/blob/main/docs/public/site-rule-pack.schema.json) and [TypeScript types](https://github.com/FluentRead/FluentRead/blob/main/src/core/site-adaptation/types.ts).
 
 <div class="doc-next">
   <p class="doc-next-label">Continue reading</p>

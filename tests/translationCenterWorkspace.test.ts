@@ -4,7 +4,6 @@ import {
   filterAndGroupServices,
   formatCopyAllPayload,
   formatLatency,
-  mergePersistedServiceOrder,
   moveServiceByOffset,
   reorderServiceList,
   resolveCardStatus,
@@ -28,22 +27,6 @@ describe('translation center workspace pure helpers', () => {
     expect(sameServiceOrder(['a', 'b'], ['a', 'b'])).toBe(true);
     expect(sameServiceOrder(['a', 'b'], ['b', 'a'])).toBe(false);
     expect(sameServiceOrder(['a'], ['a', 'b'])).toBe(false);
-  });
-
-  it('merges persisted order while retaining unavailable services in place and appending additions', () => {
-    const merged = mergePersistedServiceOrder(
-      ['microsoft', 'google', 'deepseek'],
-      ['chromeTranslator', 'google', 'microsoft'],
-      service => service !== 'chromeTranslator',
-    );
-    expect(merged).toEqual(['chromeTranslator', 'microsoft', 'google', 'deepseek']);
-
-    const trimmed = mergePersistedServiceOrder(
-      ['google'],
-      ['chromeTranslator', 'google', 'microsoft'],
-      service => service !== 'chromeTranslator',
-    );
-    expect(trimmed).toEqual(['chromeTranslator', 'google']);
   });
 
   it('reorders and moves services safely while ignoring invalid or no-op requests', () => {

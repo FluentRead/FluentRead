@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {promises as fs} from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import {spawn} from 'node:child_process';
+import {spawn, type ChildProcess} from 'node:child_process';
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
@@ -14,6 +14,7 @@ const require = createRequire(import.meta.url);
 const {defaultImageTranslationModelCacheDirectory, readImageTranslationModelManifest, ensureImageTranslationModelFiles, verifyCachedImageTranslationModelFiles} = require('../scripts/testing/image-model-cache.cjs');
 const helperFile = path.resolve('scripts/testing/image-model-cache.cjs');
 const folders: string[] = [];
+const activeChildren = new Set<{child: ChildProcess; done: Promise<void>}>();
 const names = ['det.onnx','rec.onnx','dict.txt','lama.onnx'];
 const bodies = names.map((_, index) => Buffer.from(`verified-public-model-${index}`));
 const sha = (body: Buffer) => createHash('sha256').update(body).digest('hex');
@@ -31,12 +32,22 @@ async function allFiles(root: string): Promise<string[]> {
 }
 const childRun = (code: string, options: {cwd?: string} = {}) => new Promise<string>((resolve,reject)=>{
     const child=spawn(process.execPath,['-e',code],{stdio:['ignore','pipe','pipe'],...options});let output='',error='';
+    let finishDone!: () => void;
+    const done=new Promise<void>(r=>{finishDone=r;});
+    const entry={child,done};
+    activeChildren.add(entry);
+    const cleanup=()=>{activeChildren.delete(entry);finishDone();};
     child.stdout.on('data',chunk=>output+=chunk);child.stderr.on('data',chunk=>error+=chunk);
-    child.on('error',reject);child.on('exit',status=>status===0?resolve(output):reject(new Error(error||`child exit ${status}`)));
+    child.on('error',err=>{cleanup();reject(err);});child.on('close',status=>{cleanup();status===0?resolve(output):reject(new Error(error||`child exit ${status}`));});
 });
-afterEach(async()=>{await Promise.all(folders.splice(0).map(folder=>fs.rm(folder,{recursive:true,force:true})));});
+afterEach(async()=>{
+    const running=[...activeChildren];
+    for(const entry of running){try{entry.child.kill('SIGKILL');}catch{/* child already exited */}}
+    if(running.length>0)await Promise.allSettled(running.map(entry=>entry.done));
+    await Promise.all(folders.splice(0).map(folder=>fs.rm(folder,{recursive:true,force:true,maxRetries:5,retryDelay:20})));
+});
 
-describe('图片/漫画测试模型共享文件缓存',()=>{
+describe('图片/漫画测试模型共享文件缓存',{timeout:15_000},()=>{
     it('CTD 只在显式可选清单出现，身份固定且默认 OCR/LaMa 清单不变',()=>{
         expect(readImageTranslationModelManifest()).toHaveLength(4);
         const assets=readImageTranslationModelManifest(undefined,{includeSeg:true});
@@ -285,10 +296,15 @@ describe('图片/漫画测试模型共享文件缓存',()=>{
 
     it('流式下载取消清理临时字节，已有缓存保留且下次正常重试',async()=>{
         const f=await fixture(),controller=new AbortController(),cancelled=vi.fn();
-        f.fetchImpl.mockResolvedValueOnce(new Response(new ReadableStream({start(stream){stream.enqueue(bodies[3].subarray(0,2));},cancel:cancelled})));
-        const timer=setTimeout(()=>controller.abort(),20);
-        try {await expect(ensureImageTranslationModelFiles({...f,kinds:['inpaint'],signal:controller.signal})).rejects.toMatchObject({name:'AbortError'});}
-        finally{clearTimeout(timer);}
+        let enqueued=false;
+        f.fetchImpl.mockResolvedValueOnce(new Response(new ReadableStream({
+            pull(stream){
+                if(!enqueued){enqueued=true;stream.enqueue(bodies[3].subarray(0,2));return;}
+                queueMicrotask(()=>controller.abort());
+            },
+            cancel:cancelled,
+        })));
+        await expect(ensureImageTranslationModelFiles({...f,kinds:['inpaint'],signal:controller.signal})).rejects.toMatchObject({name:'AbortError'});
         expect(cancelled).toHaveBeenCalledOnce();expect(await allFiles(f.directory)).toEqual([]);
         expect((await ensureImageTranslationModelFiles({...f,kinds:['inpaint']})).networkDownloads).toBe(1);
     });

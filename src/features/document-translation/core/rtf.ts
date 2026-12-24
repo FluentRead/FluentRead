@@ -193,7 +193,7 @@ export function parseRtfDocument(bytes: Uint8Array): RtfExtractedParagraph[] {
             if (cursor < source.length && source[cursor] === ' ') cursor += 1;
 
             const state = top();
-            if (word === 'ansicpg' && param !== undefined && CODEPAGE_MAP[param]) {
+            if (word === 'ansicpg' && param !== undefined && Object.hasOwn(CODEPAGE_MAP, param)) {
                 charset = CODEPAGE_MAP[param];
                 continue;
             }
@@ -225,7 +225,7 @@ export function parseRtfDocument(bytes: Uint8Array): RtfExtractedParagraph[] {
                     cellIndex = 0;
                     rowHadCell = false;
                 }
-            } else if (SPECIAL_WORDS[word]) {
+            } else if (Object.hasOwn(SPECIAL_WORDS, word)) {
                 buffer += SPECIAL_WORDS[word];
             }
             continue;

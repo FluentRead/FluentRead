@@ -362,12 +362,16 @@ export async function decodeBrowserSyncPayload(
     items: Record<string, unknown>,
     options: BrowserSyncDecodeOptions = {},
 ): Promise<{manifest: BrowserSyncManifest; content: string} | null> {
-    const manifest = parseBrowserSyncManifest(items[BROWSER_SYNC_MANIFEST_KEY]);
+    if (!items || typeof items !== 'object' || Array.isArray(items)) return null;
+    const manifest = parseBrowserSyncManifest(
+        Object.hasOwn(items, BROWSER_SYNC_MANIFEST_KEY) ? items[BROWSER_SYNC_MANIFEST_KEY] : undefined,
+    );
     if (!manifest) return null;
 
     let combined = '';
     for (let index = 0; index < manifest.chunkCount; index += 1) {
-        const chunk = items[browserSyncChunkKey(index)];
+        const chunkKey = browserSyncChunkKey(index);
+        const chunk = Object.hasOwn(items, chunkKey) ? items[chunkKey] : undefined;
         if (typeof chunk !== 'string') {
             throw new BrowserSyncCodecError('corrupt', '浏览器同步分片缺失或已损坏。');
         }

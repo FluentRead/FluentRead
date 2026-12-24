@@ -1,6 +1,6 @@
 # Translation statistics
 
-Open **Settings → Translation statistics** to review translation volume, character count, average speed, and cache savings at a glance.
+Open **Settings → Rules & Tools → Translation statistics** to review translation volume, character count, average speed, and cache savings at a glance.
 
 <GuideVisual kind="stats" en />
 
@@ -21,7 +21,7 @@ The trend chart switches between requests, text volume, and average duration, wi
 
 In **Service performance**, sort by volume, success rate, or average duration. Click any row to filter that service, and click again to clear. Hover the info hint next to average duration to see average size and longest duration.
 
-When filtering **Free translation**, a **Free translation routes** breakdown appears below. Because failed attempts fall back to other routes, attempts can outnumber requests. Manage enabled routes under **Translation services → Free translation**.
+When filtering **Free translation**, a **Free translation routes** breakdown appears below. Because failed attempts fall back to other routes, attempts can outnumber requests. Manage enabled routes under **Basics → Translation services → Free translation combo**.
 
 ## Inspect failures and request details
 

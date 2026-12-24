@@ -46,6 +46,7 @@ Stories and config live in `docs/development/storybook/`, reusing live component
 - Reuse `SettingsGroup`, `SettingsItem`, and `SettingsDisclosure` from `src/features/settings/ui/components/` and tokens from `src/ui/styles/tokens.css`.
 - Keep everyday settings expanded; collapse secondary controls while showing setup or error states in the summary, and preserve drafts when collapsed.
 - Group titles with descriptions, keep one primary action per area, and place technical notes in help entries.
+- Follow the **minimalist density and icon-first guidance** in `DESIGN.md`: remove duplicate explanations and secondary subtitles, hide unavailable downstream controls in prerequisite states, prefer icons, subtle motion, and tooltips for status/mechanics, and tuck low-frequency or developer options into compact icon popovers or single-line disclosures.
 - Task dialogs and confirmations share `src/ui/styles/dialogs.css`: scrollable body, persistent footer actions, and Cancel always cancels.
 - Wrap standalone controls in `fr-settings-controls` with `settings-controls.css` for consistent switch sizes, touch targets, and focus rings.
 - Verify dark mode, narrow viewports, long copy, keyboard focus, and collapsed/reopened drafts before submitting.
@@ -64,7 +65,7 @@ pnpm docs:preview
 
 ## References
 
-All components and styles are built independently with FluentRead's Vue, Element Plus, and Vite stack. See [Storybook for Vue & Vite](https://storybook.js.org/docs/8/get-started/frameworks/vue3-vite) for tooling docs.
+All components and styles are built independently with FluentRead's Vue, Element Plus, and Vite stack. See [Storybook for Vue & Vite](https://storybook.js.org/docs/get-started/frameworks/vue3-vite) for tooling docs.
 
 <div class="doc-next">
   <p class="doc-next-label">Continue reading</p>

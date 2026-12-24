@@ -36,9 +36,9 @@ When **Translate all nodes** is on, only rules declaring `allScopes` support app
 ## Updates & backup
 
 - **Official rule updates:** Builds with signed updates check for official rules periodically. Check the release number or click **Check for rule updates** under **Website rules → Content rules**. Reopen pages to apply updates while preserving your custom rules and disabled entries. Offline, FluentRead uses the last verified release or bundled rules.
-- **Import, export & cloud backup:** Expand **JSON & backup** to import, export, or edit raw JSON (changes stay in draft until **Save and apply**). Import merges by default (matching IDs replace whole rules; conflicting profile names must be renamed first), with an optional whole-draft replacement undoable before saving. Basic Google Drive and WebDAV backups include site rules, switches, disabled IDs, custom rules, and profiles.
+- **Import, export & cloud backup:** Expand **JSON & backup** to import, export, or edit raw JSON (changes stay in draft until **Save and apply**). Import merges by default (matching IDs replace whole rules; conflicting profile names must be renamed first), with an optional whole-draft replacement undoable before saving. Basic cloud sync backups include site rules, switches, disabled IDs, custom rules, and profiles.
 
-For the full schema and contribution workflow, see the [complete rule guide](https://github.com/FluentRead/FluentRead/blob/main/docs/contributing/site-adaptation.md).
+For the full schema definition, see [site-rule-pack.schema.json](https://github.com/FluentRead/FluentRead/blob/main/docs/public/site-rule-pack.schema.json) and [src/core/site-adaptation/types.ts](https://github.com/FluentRead/FluentRead/blob/main/src/core/site-adaptation/types.ts).
 
 ## Report site issues
 

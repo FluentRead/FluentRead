@@ -183,7 +183,8 @@ export function buildMinimalDocxPackage(renderedParts: ReadonlyArray<{path: stri
 }
 
 export function columnIndexToLetters(columnIndex: number): string {
-    let value = columnIndex + 1;
+    if (!Number.isFinite(columnIndex) || columnIndex < 0) return 'A';
+    let value = Math.floor(columnIndex) + 1;
     let letters = '';
     while (value > 0) {
         const rem = (value - 1) % 26;

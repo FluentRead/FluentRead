@@ -46,7 +46,7 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
 
 function mimeTypeForAsset(path: string): string {
     const ext = path.toLowerCase().match(/\.([a-z0-9]+)$/u)?.[1] ?? '';
-    return IMAGE_MIME_BY_EXT[ext] ?? 'application/octet-stream';
+    return Object.hasOwn(IMAGE_MIME_BY_EXT, ext) ? IMAGE_MIME_BY_EXT[ext] : 'application/octet-stream';
 }
 
 const ALLOWED_CSS_URL_PATTERN = /^(?:data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon);base64,|data:font\/|blob:)/iu;
@@ -215,6 +215,8 @@ function runTocXmlParser(
     isXhtml: boolean,
     configure: (parser: SaxesParser<{xmlns: true}>) => void,
 ): boolean {
+    // XML 1.0 禁止孤立 UTF-16 代理项，避免 saxes 在 `<!` 后抛未捕获 RangeError。
+    if (/\p{Surrogate}/u.test(source)) return false;
     const parser = new SaxesParser({xmlns: true});
     if (isXhtml) {
         parser.ENTITIES = new Proxy(parser.ENTITIES, {

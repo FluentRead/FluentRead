@@ -67,7 +67,8 @@ function scopeFor(source: KeyConfig, service: string, model?: string): string {
         azureOpenai: ['azureOpenaiEndpoint'], minimax: ['minimaxRegion', 'minimaxBillingPlan'],
         mimo: ['mimoRegion', 'mimoBillingPlan'], deepseek: ['deepseekApiType'],
     };
-    for (const name of routeFields[service] ?? []) {
+    const serviceRouteFields = Object.hasOwn(routeFields, service) ? routeFields[service] : [];
+    for (const name of serviceRouteFields) {
         selected[name] = fields[name];
     }
     selected.customEndpoint = (fields.customOpenAIProviders as {id: string; endpoint?: string}[] | undefined)
@@ -83,7 +84,10 @@ export function redactApiKeyError(error: unknown, keys: readonly string[]): Tran
         if (value === undefined) continue;
         for (const key of keys) {
             if (!key) continue;
-            value = value.split(key).join('[已隐藏的密钥]').split(encodeURIComponent(key)).join('[已隐藏的密钥]');
+            value = value.split(key).join('[已隐藏的密钥]');
+            if (!/\p{Surrogate}/u.test(key)) {
+                value = value.split(encodeURIComponent(key)).join('[已隐藏的密钥]');
+            }
         }
         serialized[field] = value;
     }

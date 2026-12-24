@@ -60,7 +60,10 @@ function decodeHtmlEntities(value: string): string {
     }
 
     return value.replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z][a-z0-9]+));/giu, (entity, hex, decimal, name) => {
-        if (name) return HTML_ENTITY_FALLBACKS[String(name).toLowerCase()] ?? entity;
+        if (name) {
+            const lower = String(name).toLowerCase();
+            return Object.hasOwn(HTML_ENTITY_FALLBACKS, lower) ? HTML_ENTITY_FALLBACKS[lower] : entity;
+        }
         const codePoint = Number.parseInt(hex || decimal, hex ? 16 : 10);
         return Number.isInteger(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
             ? String.fromCodePoint(codePoint)

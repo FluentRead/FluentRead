@@ -194,8 +194,13 @@ function sanitizeOpenTag(tagName: string, attrsSource: string, selfClosing: bool
                 const quote = attrsSource.charCodeAt(i);
                 const valStart = i + 1;
                 const close = attrsSource.indexOf(String.fromCharCode(quote), valStart);
-                unquotedValue = attrsSource.slice(valStart, close);
-                i = close + 1;
+                if (close === -1) {
+                    unquotedValue = attrsSource.slice(valStart);
+                    i = len;
+                } else {
+                    unquotedValue = attrsSource.slice(valStart, close);
+                    i = close + 1;
+                }
                 rawValue = attrsSource.slice(eqStart, i);
             } else {
                 const valStart = i;
@@ -399,7 +404,10 @@ function renderSegmentsHtml(segments: readonly ArchiveSegmentRecord[]): string {
     return segments.map((segment) => {
         const hasTranslation = Boolean(segment.translation && hasDistinctTranslation(segment.source, segment.translation));
         const roleClass = segment.role ? ` fr-role-${segment.role}` : '';
-        const tag = segment.role === 'heading' ? `h${Math.min(6, Math.max(1, segment.headingLevel ?? 2))}` : 'p';
+        const headingLevel = typeof segment.headingLevel === 'number' && Number.isFinite(segment.headingLevel)
+            ? Math.min(6, Math.max(1, Math.trunc(segment.headingLevel)))
+            : 2;
+        const tag = segment.role === 'heading' ? `h${headingLevel}` : 'p';
         const cfiAttr = segment.cfi ? ` data-epub-cfi="${escapeHtml(segment.cfi)}"` : '';
         const pageAttr = segment.pageNumber !== undefined ? ` data-page-number="${segment.pageNumber}"` : '';
         const sourceHtml = `<${tag} class="fr-source">${escapeMultilineHtml(segment.source)}</${tag}>`;

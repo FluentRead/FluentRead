@@ -17,6 +17,8 @@ const headingContainers = new Set(['article', 'aside', 'body', 'div', 'header', 
 type XmlParser = SaxesParser<{xmlns: true}>;
 
 function readXml(source: string, isXhtml: boolean, configure: (parser: XmlParser) => void): boolean {
+    // XML 1.0 禁止孤立 UTF-16 代理项；saxes 在 `<!` 后遇到孤立高代理项会抛 RangeError 而非走 error 事件。
+    if (/\p{Surrogate}/u.test(source)) return false;
     const parser = new SaxesParser({xmlns: true});
     // 旧版 XHTML 可能通过标准 DTD 使用命名实体。只查内置的 HTML 字符表，不加载 DTD。
     if (isXhtml) parser.ENTITIES = new Proxy(parser.ENTITIES, {
@@ -97,8 +99,8 @@ export interface EpubNavigationTarget {path: string; fragment: string}
 
 export function resolveEpubNavigationTarget(basePath: string, href: string): EpubNavigationTarget | undefined {
     if (!href.trim() || /[\\\u0000-\u001f\u007f]/u.test(href) || /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(href)) return undefined;
-    const base = `https://epub.invalid/${basePath.split('/').map(encodeURIComponent).join('/')}`;
     try {
+        const base = `https://epub.invalid/${basePath.split('/').map(encodeURIComponent).join('/')}`;
         const url = new URL(href, base);
         return {path: decodeURIComponent(url.pathname.slice(1)), fragment: decodeURIComponent(url.hash.slice(1))};
     } catch {

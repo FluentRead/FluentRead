@@ -260,7 +260,8 @@ function createGateDocumentToken(): string {
 }
 
 function readDefaultBrowser(): GateBrowserLike | undefined {
-    return typeof browser !== 'undefined' ? browser as unknown as GateBrowserLike : undefined;
+    const scope = globalThis as {browser?: unknown; chrome?: unknown};
+    return (scope.browser ?? scope.chrome) as GateBrowserLike | undefined;
 }
 
 /** 内容脚本门控入口：过滤非支持文档、关闭/禁用态延后加载 runtime，并在恢复或用户操作时无缝唤醒。 */

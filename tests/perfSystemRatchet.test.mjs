@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+
+import {
+    BUNDLE_LIMITS,
+    checkBuiltBundle,
+    checkNativeShimsAndHygiene,
+    checkZeroCallerHelpers,
+    parseArgs,
+    REQUIRED_HELPERS,
+    runRatchet,
+    stripComments,
+} from '../scripts/testing/perf-system-ratchet.mjs';
+
+const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+async function makeTempDir(t, prefix) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    return dir;
+}
+
+async function writeFixtureFiles(root, files) {
+    for (const [rel, contents] of Object.entries(files)) {
+        const abs = path.join(root, rel);
+        await mkdir(path.dirname(abs), {recursive: true});
+        await writeFile(abs, contents, 'utf8');
+    }
+}
+
+function makePassingSourceFixture() {
+    return {
+        'src/shared/onnx/resources.ts': [
+            'export function localCooperativePacerOptions(x) { return x; }',
+            'export function compileSharedWasmModule(x) { return x; }',
+            'export function localHighThroughputWasmThreads(x) { return x; }',
+        ].join('\n'),
+        'src/features/worker.ts': [
+            'import {localCooperativePacerOptions, compileSharedWasmModule, localHighThroughputWasmThreads} from "../shared/onnx/resources";',
+            'export function createWhisperAutoLanguageLock() { return 1; }',
+            'export function installLocalMediaBinaryChannel() { return 2; }',
+            'export async function preparePreprocessedOcrInputAsync() { return 3; }',
+            'const a = localCooperativePacerOptions(true);',
+            'const b = compileSharedWasmModule(a);',
+            'const c = localHighThroughputWasmThreads(b);',
+            'const d = createWhisperAutoLanguageLock();',
+            'installLocalMediaBinaryChannel();',
+            'void preparePreprocessedOcrInputAsync();',
+            'pool.runStrip(c, d);',
+            '// comment mentioning crypto-js and @ctrl/tinycolor and x-fetch',
+        ].join('\n'),
+        'src/providers/translation/gemini.ts': '// JSON.parse( ignored in comment\nexport function parse(s) { return s; }\n',
+        'src/ui/components/UiSelectLite.vue': '<template><div class="s">ok</div></template><style>.s{color:var(--fr-text);background:url(#grad);}</style>',
+        'src/app/popup/PopupDrawer.ts': 'export default {name: "PopupDrawer"};\n',
+        'src/app/popup/PopupLanguageSelect.vue': '<script setup lang="ts">import UiSelectLite from "@/src/ui/components/UiSelectLite.vue";</script><template><UiSelectLite /></template>',
+        'src/app/sidepanel/index.ts': 'export const ok = true;\n',
+        'entrypoints/content.ts': 'export default {};\n',
+    };
+}
+
+function makePassingBundleFixture() {
+    return {
+        'popup.html': '<!doctype html><script type="module" src="/chunks/popup-abc.js"></script>',
+        'sidepanel.html': '<!doctype html><script type="module" src="/chunks/sidepanel-abc.js"></script>',
+        'options.html': '<!doctype html><script type="module" src="/chunks/options-abc.js"></script>',
+        'background.js': 'console.log("bg");',
+        'chunks/popup-abc.js': 'import "./shared-123.js";',
+        'chunks/sidepanel-abc.js': 'import "./shared-123.js";',
+        'chunks/options-abc.js': 'import "./vendor-element-plus-xyz.js";',
+        'chunks/shared-123.js': 'export const s = 1;',
+        'chunks/vendor-element-plus-xyz.js': 'export const ep = 1;',
+        'chunks/PopupApp-111.js': 'import "./shared-123.js";',
+        'chunks/PopupDrawer-222.js': 'export default function Drawer() {}',
+        'content-scripts/chunks/content.esm.js': 'import "./gate-helper.js";export function __fluentReadBoot(){}',
+        'content-scripts/chunks/gate-helper.js': 'export const g = 1;',
+        'content-scripts/chunks/runtime-main.js': 'import "./cs-core.js";export function startContentApp(){return Promise.all([import("./FloatingBall-aaa.js"),import("./WritingPanel-bbb.js"),import("./editors-ccc.js")]);}',
+        'content-scripts/chunks/cs-core.js': 'export const core = 1;',
+        'content-scripts/chunks/FloatingBall-aaa.js': 'export default {};',
+        'content-scripts/chunks/WritingPanel-bbb.js': 'export default {};',
+        'content-scripts/chunks/editors-ccc.js': 'export default {};',
+        'fluent-read-ai/wllama.wasm': 'wasm',
+    };
+}
+
+test('parseArgs handles flags and rejects invalid input', () => {
+    const parsed = parseArgs(['--json', '--output-dir=.output/edge-mv3', '--root', '/tmp/demo']);
+    assert.equal(parsed.json, true);
+    assert.equal(parsed.outputDir, '.output/edge-mv3');
+    assert.equal(parsed.explicitOutputDir, true);
+    assert.equal(parsed.root, path.resolve('/tmp/demo'));
+    assert.throws(() => parseArgs(['--unknown-flag']));
+    assert.throws(() => parseArgs(['--output-dir']));
+    assert.throws(() => parseArgs(['--root=']));
+});
+
+test('stripComments strips JS/CSS/HTML comments without corrupting URLs or string literals', () => {
+    const sample = 'const u = "https://example.com//not-comment"; // trailing\n/* block */ <!-- html --> const x = 1;';
+    const stripped = stripComments(sample, true);
+    assert.ok(stripped.includes('"https://example.com//not-comment"'));
+    assert.ok(!stripped.includes('trailing'));
+    assert.ok(!stripped.includes('block'));
+    assert.ok(!stripped.includes('html'));
+    assert.ok(stripped.includes('const x = 1;'));
+});
+
+test('checkZeroCallerHelpers passes when all 7 helpers have callers and fails on zero callers', async (t) => {
+    const root = await makeTempDir(t, 'fr-ratchet-helpers-');
+    await writeFixtureFiles(root, makePassingSourceFixture());
+    const okChecks = checkZeroCallerHelpers(root);
+    assert.equal(okChecks.length, REQUIRED_HELPERS.length);
+    assert.ok(okChecks.every(c => c.passed), JSON.stringify(okChecks));
+
+    // Break two helpers: declaration only, zero callers.
+    await writeFixtureFiles(root, {
+        'src/features/worker.ts': [
+            'export function createWhisperAutoLanguageLock() { return 1; }',
+            'export function installLocalMediaBinaryChannel() { return 2; }',
+            'export async function preparePreprocessedOcrInputAsync() { return 3; }',
+            'installLocalMediaBinaryChannel();',
+            'void preparePreprocessedOcrInputAsync();',
+            'pool.runStrip();',
+        ].join('\n'),
+    });
+    const badChecks = checkZeroCallerHelpers(root);
+    const failedIds = badChecks.filter(c => !c.passed).map(c => c.id);
+    assert.ok(failedIds.includes('helper:createWhisperAutoLanguageLock'));
+    assert.ok(failedIds.includes('helper:localCooperativePacerOptions'));
+    assert.ok(failedIds.includes('helper:compileSharedWasmModule'));
+    assert.ok(failedIds.includes('helper:localHighThroughputWasmThreads'));
+});
+
+test('checkNativeShimsAndHygiene catches forbidden packages, JSON.parse, raw hex, and element-plus leaks', async (t) => {
+    const root = await makeTempDir(t, 'fr-ratchet-hygiene-');
+    await writeFixtureFiles(root, makePassingSourceFixture());
+    const okChecks = checkNativeShimsAndHygiene(root);
+    assert.ok(okChecks.every(c => c.passed), JSON.stringify(okChecks));
+
+    await writeFixtureFiles(root, {
+        'src/bad-colors.ts': 'import {rgbToHex} from "@ctrl/tinycolor"; export const c = rgbToHex;',
+        'src/bad-fetch.ts': 'export {isXFetchError} from "x-fetch";',
+        'entrypoints/bad-crypto.ts': 'import CryptoJS from "crypto-js"; export const h = CryptoJS;',
+        'src/providers/translation/gemini.ts': 'export function parse(s) { return JSON.parse(s); }',
+        'src/ui/components/UiSelectLite.vue': '<style>.x{color:#ff00aa;}</style>',
+        'src/app/popup/PopupDrawer.ts': 'import {ElDrawer} from "element-plus"; export default ElDrawer;',
+        'src/app/popup/PopupLanguageSelect.vue': '<script setup>import "element-plus/es/components/select/style/css";</script>',
+        'src/app/sidepanel/index.ts': 'import "element-plus/es/components/base/style/css";',
+    });
+    const badChecks = checkNativeShimsAndHygiene(root);
+    const failed = badChecks.filter(c => !c.passed).map(c => c.id).sort();
+    assert.deepEqual(failed, [
+        'hygiene:gemini-no-json-parse',
+        'hygiene:ui-select-lite-no-raw-hex',
+        'no-element-plus:src/app/popup/PopupDrawer.ts',
+        'no-element-plus:src/app/popup/PopupLanguageSelect.vue',
+        'no-element-plus:src/app/sidepanel/index.ts',
+        'no-import:@ctrl/tinycolor',
+        'no-import:crypto-js',
+        'no-import:x-fetch',
+    ]);
+});
+
+test('checkBuiltBundle passes on clean fixture and catches every bundle regression', async (t) => {
+    const root = await makeTempDir(t, 'fr-ratchet-bundle-');
+    const outDir = path.join(root, '.output/chrome-mv3');
+    await writeFixtureFiles(outDir, makePassingBundleFixture());
+    const ok = checkBuiltBundle(outDir);
+    assert.ok(ok.checks.every(c => c.passed), JSON.stringify(ok.checks));
+    assert.ok(ok.telemetry.contentEsmClosureBytes < BUNDLE_LIMITS.contentEsmMaxBytes);
+    assert.ok(ok.telemetry.popupDrawerBytes < BUNDLE_LIMITS.popupDrawerMaxBytes);
+
+    // Inject every single regression simultaneously.
+    await writeFixtureFiles(outDir, {
+        'content-scripts/content.css': '.bad{}',
+        'content-scripts/neteaseMailFrame.css': '.bad{}',
+        'content-scripts/chunks/content.esm.js': 'import "./gate-helper.js";' + 'x'.repeat(BUNDLE_LIMITS.contentEsmMaxBytes + 10),
+        'chunks/PopupApp-111.js': 'import "./vendor-element-plus-xyz.js";',
+        'chunks/PopupDrawer-222.js': 'x'.repeat(BUNDLE_LIMITS.popupDrawerMaxBytes + 10),
+        'content-scripts/chunks/runtime-main.js': 'import "./FloatingBall-aaa.js";export function startContentApp(){}',
+    });
+    await rm(path.join(outDir, 'content-scripts/chunks/editors-ccc.js'));
+
+    const bad = checkBuiltBundle(outDir);
+    const failed = bad.checks.filter(c => !c.passed).map(c => c.id).sort();
+    assert.deepEqual(failed, [
+        'bundle:absent:content-scripts/content.css',
+        'bundle:absent:content-scripts/neteaseMailFrame.css',
+        'bundle:content-esm-closure',
+        'bundle:lazy-chunk:FloatingBall',
+        'bundle:lazy-chunk:editors',
+        'bundle:no-element-plus:popup.html',
+        'bundle:popup-drawer-size',
+    ]);
+});
+
+test('runRatchet skips bundle checks when default output dir absent, fails when explicit --output-dir missing', async (t) => {
+    const root = await makeTempDir(t, 'fr-ratchet-run-');
+    await writeFixtureFiles(root, makePassingSourceFixture());
+
+    const skipped = runRatchet({root});
+    assert.equal(skipped.status, 'passed');
+    assert.equal(skipped.bundleStatus, 'skipped');
+
+    const missingExplicit = runRatchet({root, outputDir: '.output/nonexistent', explicitOutputDir: true});
+    assert.equal(missingExplicit.status, 'failed');
+    assert.equal(missingExplicit.bundleStatus, 'missing');
+});
+
+test('CLI --json succeeds cleanly on valid fixture and exits 1 on violations', async (t) => {
+    const root = await makeTempDir(t, 'fr-ratchet-cli-');
+    await writeFixtureFiles(root, makePassingSourceFixture());
+    await writeFixtureFiles(path.join(root, '.output/chrome-mv3'), makePassingBundleFixture());
+
+    const okProc = spawnSync(
+        process.execPath,
+        [path.join(REPO_ROOT, 'scripts/testing/perf-system-ratchet.mjs'), '--json', `--root=${root}`, '--output-dir=.output/chrome-mv3'],
+        {encoding: 'utf8', shell: false},
+    );
+    assert.equal(okProc.status, 0, okProc.stderr || okProc.stdout);
+    const report = JSON.parse(okProc.stdout);
+    assert.equal(report.status, 'passed');
+    assert.equal(report.summary.failed, 0);
+
+    await writeFixtureFiles(root, {'src/providers/translation/gemini.ts': 'export const f = (s) => JSON.parse(s);'});
+    const badProc = spawnSync(
+        process.execPath,
+        [path.join(REPO_ROOT, 'scripts/testing/perf-system-ratchet.mjs'), '--json', `--root=${root}`, '--output-dir=.output/chrome-mv3'],
+        {encoding: 'utf8', shell: false},
+    );
+    assert.equal(badProc.status, 1);
+    const badReport = JSON.parse(badProc.stdout);
+    assert.equal(badReport.status, 'failed');
+    assert.ok(badReport.summary.failed >= 1);
+});
+
+test('live repository satisfies all zero-caller helper and native-shim/hygiene ratchets', () => {
+    const cache = new Map();
+    const helperChecks = checkZeroCallerHelpers(REPO_ROOT, cache);
+    assert.equal(helperChecks.length, REQUIRED_HELPERS.length);
+    const failedHelpers = helperChecks.filter(c => !c.passed);
+    assert.deepEqual(failedHelpers, [], `Unwired helpers: ${JSON.stringify(failedHelpers)}`);
+
+    const hygieneChecks = checkNativeShimsAndHygiene(REPO_ROOT, cache);
+    const failedHygiene = hygieneChecks.filter(c => !c.passed);
+    assert.deepEqual(failedHygiene, [], `Hygiene violations: ${JSON.stringify(failedHygiene)}`);
+});
+

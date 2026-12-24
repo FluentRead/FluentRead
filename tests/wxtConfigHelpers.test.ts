@@ -728,6 +728,9 @@ describe('wxt.config extracted helpers', () => {
             '/repo/node_modules/wxt/dist/utils/internal/custom-events.mjs',
         );
         expect(transformedCustomEvents?.code).not.toContain('import.meta.env.ENTRYPOINT');
+        expect(transformedCustomEvents?.code).not.toContain('wxt/browser');
+        expect(transformedCustomEvents?.code).not.toContain('const browser =');
+        expect(transformedCustomEvents?.code).toContain('(typeof browser !== "undefined" ? browser : globalThis.chrome)?.runtime?.id');
         expect(transformedCustomEvents?.code).toContain('function getUniqueEventName(eventName, contentScriptName = "content")');
         expect(transformedCustomEvents?.code).toContain('constructor(newUrl, oldUrl, contentScriptName)');
         expect(() => plugin.transform.handler(
@@ -743,6 +746,9 @@ describe('wxt.config extracted helpers', () => {
             contextSource,
             '/repo/node_modules/wxt/dist/utils/content-script-context.mjs',
         );
+        expect(transformedContext?.code).not.toContain('wxt/browser');
+        expect(transformedContext?.code).not.toContain('const browser =');
+        expect(transformedContext?.code).toContain('(typeof browser !== "undefined" ? browser : globalThis.chrome)?.runtime?.id');
         expect(transformedContext?.code).toContain('getUniqueEventName(type, this.contentScriptName)');
         expect(transformedContext?.code).toContain('getUniqueEventName("wxt:content-script-started", this.contentScriptName)');
         expect(() => plugin.transform.handler(
@@ -1026,5 +1032,38 @@ describe('wxt.config extracted helpers', () => {
 
         expect(assetHelpers.resolveMinimalOnnxWasmPair(fakeRoot, 'jspi', {})).toBeNull();
         expect(assetHelpers.resolveMinimalWllamaWasmPath(fakeRoot, {})).toBeNull();
+    });
+
+    it('resolveMinimalWllamaWasmPath 仅在存在有效校验清单时自动启用最小化 wllama.wasm，并支持 0 显式关闭与显式路径覆盖', async () => {
+        const {createHash} = await import('node:crypto');
+        const fakeRoot = createTempDir('fluentread-verified-wllama-');
+        const wllamaDir = join(fakeRoot, '.wxt/minimal-wasm/wllama');
+        mkdirSync(wllamaDir, {recursive: true});
+        const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+        const wasmPath = join(wllamaDir, 'wllama.wasm');
+        writeFileSync(wasmPath, wasmBytes);
+        const manifest = {
+            schemaVersion: 1,
+            target: 'wllama',
+            abiVersion: '3.6.1',
+            files: {
+                'wllama.wasm': {
+                    bytes: wasmBytes.byteLength,
+                    sha256: createHash('sha256').update(wasmBytes).digest('hex'),
+                },
+            },
+        };
+        writeFileSync(join(wllamaDir, 'minimal-wasm-manifest.wllama.json'), JSON.stringify(manifest));
+
+        expect(assetHelpers.resolveMinimalWllamaWasmPath(fakeRoot, {})).toBe(wasmPath);
+        expect(assetHelpers.resolveMinimalWllamaWasmPath(fakeRoot, {FLUENTREAD_MINIMAL_WLLAMA_WASM_PATH: '0'})).toBeNull();
+        expect(assetHelpers.resolveMinimalWllamaWasmPath(fakeRoot, {FLUENTREAD_MINIMAL_WLLAMA_WASM_PATH: wasmPath})).toBe(wasmPath);
+
+        // Corrupt manifest digest must reject even on auto-discovery path
+        writeFileSync(join(wllamaDir, 'minimal-wasm-manifest.wllama.json'), JSON.stringify({
+            ...manifest,
+            files: {'wllama.wasm': {bytes: wasmBytes.byteLength, sha256: '0'.repeat(64)}},
+        }));
+        expect(() => assetHelpers.resolveMinimalWllamaWasmPath(fakeRoot, {})).toThrow(/SHA-256 mismatch/);
     });
 });

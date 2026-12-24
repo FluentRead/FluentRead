@@ -5,7 +5,7 @@
  * 主要内容：只读取已校验的离线模型；混元按 Worker 生命周期记忆硬件 WebGPU 探测、跳过软件适配器并启用提示词前缀 KV 缓存、流式重复早停、WebGPU 路径跳过人工休眠与批处理调优，按模型 ID 跟踪会话切换；OPUS 保持 CPU 内存池优化并按设备内存做双语 LRU(2) 缓存与长度分组批处理；按输入规模计算动态输出 token 上限、复用同请求内重复分块、支持带外协作取消、仅在多分块/多批间让出事件循环，复用有界线程与计算间歇，失败重建单线程 Worker，分句推理和重复保护约束资源与输出。
  * 模块边界：入站先经 feature 公共协议校验，不下载模型、不读取页面配置；空闲释放、请求取消宽限和最终超时由外层 Worker 生命周期控制。
  */
-import {forceSingleThreadInference, localCooperativePacerOptions, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {forceSingleThreadInference, localCooperativePacerOptions, localHighThroughputWasmThreads, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {env, InterruptableStoppingCriteria, pipeline} from '@huggingface/transformers';
 import {Wllama} from '@wllama/wllama/esm/index.js';
 import {
@@ -228,6 +228,16 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
     return instance;
 }
 
+/**
+ * 计算混元 Wllama 推理线程数：调用 `localHighThroughputWasmThreads()` 计算设备上限，
+ * 但当前打包的静态 `wllama.worker.js`（`scripts/testing/wllama-extension-build.ts`）无 pthread 引导且会在 `nbThread > 1` 时抛错，
+ * 因此在启用多线程 WASM 资源前安全收敛为 1。
+ */
+export function resolveWllamaThreadCount(pthreadBootstrapAvailable = false): number {
+    const recommended = localHighThroughputWasmThreads();
+    return pthreadBootstrapAvailable ? recommended : 1;
+}
+
 async function getHunyuan(model: string): Promise<Wllama> {
     if (!supportsHunyuanTranslation()) throw new Error('LOCAL_TRANSLATION_BROWSER_UNSUPPORTED');
     if (hunyuan && hunyuanModel === model) return hunyuan;
@@ -246,8 +256,7 @@ async function getHunyuan(model: string): Promise<Wllama> {
     const supportsGpu = 'Suspending' in WebAssembly && await detectWebGpuAvailable();
     let engine = makeEngine();
     const load = (gpu: boolean) => paceLocalInitialization(() => engine.loadModel([blob], {
-        // The static wllama extension worker has no pthread bootstrap, even on isolated pages.
-        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: 1, n_parallel: 1,
+        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: resolveWllamaThreadCount(false), n_parallel: 1,
         n_gpu_layers: gpu ? 99 : 0, warmup: false, jinja: true,
         cache_idle_slots: false, ctx_shift: false,
     }), localCooperativePacerOptions(gpu));

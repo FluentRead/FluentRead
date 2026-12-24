@@ -617,13 +617,7 @@ import { computed, defineAsyncComponent, inject, nextTick, ref, shallowRef, watc
 import {isValidAzureEndpoint} from '@/src/core/config/azure';
 import { getMultilingualTargetLanguageLabel, options, resolveConfiguredModel, services } from '@/src/core/config/catalog';
 const GlossaryLibrarySelect = defineAsyncComponent(() => import('@/src/ui/components/GlossaryLibrarySelect.vue').then(module => module.default));
-import {
-  getCustomOpenAIProvider,
-  isCustomOpenAIProviderId,
-  MAX_CUSTOM_OPENAI_MODEL_LENGTH,
-  MAX_CUSTOM_OPENAI_MODELS_PER_PROVIDER,
-  withCustomOpenAIServiceOptions,
-} from '@/src/core/config/customOpenAI';
+import {getCustomOpenAIProvider, isCustomOpenAIProviderId, MAX_CUSTOM_OPENAI_MODEL_LENGTH, MAX_CUSTOM_OPENAI_MODELS_PER_PROVIDER, withCustomOpenAIServiceOptions} from '@/src/core/config/customOpenAI';
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId, withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
 import {getCustomScriptProvider, isCustomScriptProviderId} from '@/src/core/config/customScriptProvider';
 import {resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation';

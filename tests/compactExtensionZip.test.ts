@@ -616,5 +616,11 @@ describe('原生标准 ZIP 解析与快速打包辅助', () => {
         expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: '1', CI: '1'})).toBe(false);
         expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: '1', CI: 'false'})).toBe(true);
         expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: '1', CI: '0'})).toBe(true);
+        expect(isFastZipEnabled({CI: 'true', GITHUB_EVENT_NAME: 'pull_request'})).toBe(true);
+        expect(isFastZipEnabled({CI: 'true', GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/pull/42/merge'})).toBe(true);
+        expect(isFastZipEnabled({CI: 'true', GITHUB_EVENT_NAME: 'pull_request', FLUENTREAD_ZIP_FAST: '0'})).toBe(false);
+        expect(isFastZipEnabled({CI: 'true', GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/tags/v1.0.0'})).toBe(false);
+        expect(isFastZipEnabled({CI: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/v1.0.0'})).toBe(false);
+        expect(isFastZipEnabled({CI: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch'})).toBe(false);
     });
 });

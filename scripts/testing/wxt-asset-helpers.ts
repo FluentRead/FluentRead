@@ -108,9 +108,13 @@ export function assertNoSafariDisallowedOutputAssets(browser: string, outDir: st
     }
 }
 
-/** 本地开发按需启用快速打包模式（FLUENTREAD_ZIP_FAST=1）；CI 环境始终强制关闭以防发布未最高压缩的商店包。 */
+/** 本地 FLUENTREAD_ZIP_FAST=1 或非标签 PR CI 默认启用快速打包（FLUENTREAD_ZIP_FAST=0 显式关闭）；发布与其它 CI 始终强制执行 Zopfli 全量压缩。 */
 export function isFastZipEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-    if (env.CI && env.CI !== '0' && env.CI !== 'false') return false;
+    if (env.FLUENTREAD_ZIP_FAST === '0') return false;
+    const isCi = Boolean(env.CI && env.CI !== '0' && env.CI !== 'false');
+    if (isCi) {
+        return env.GITHUB_EVENT_NAME === 'pull_request' && !env.GITHUB_REF?.startsWith('refs/tags/');
+    }
     return env.FLUENTREAD_ZIP_FAST === '1';
 }
 
@@ -226,12 +230,25 @@ const THIRD_PARTY_NOTICES: readonly [string, string][] = [
     ['ppu-paddle-ocr/LICENSE', 'ppu-paddle-ocr-MIT.txt'],
 ];
 
-/** 解析 wllama.wasm 覆盖路径：仅在显式配置环境变量时启用，绝不自动发现 `.wxt/minimal-wasm/`，默认始终打包原版 `@wllama/wllama`。 */
+/**
+ * 解析 wllama.wasm 覆盖路径：
+ * - `FLUENTREAD_MINIMAL_WLLAMA_WASM_PATH=0` 显式关闭，始终打包原版 `@wllama/wllama`；
+ * - 显式指定路径时严格校验并返回；
+ * - 未指定时仅在 `.wxt/minimal-wasm/wllama/wllama.wasm` 与同目录校验清单（ABI/bytes/SHA-256）同时存在且校验通过时自动启用，绝不静默采用无清单的裸二进制。
+ */
 export function resolveMinimalWllamaWasmPath(
-    _projectRoot: string,
+    projectRoot: string,
     env: NodeJS.ProcessEnv = process.env,
 ): string | null {
-    return resolveOverrideWllamaWasmPath(env);
+    const rawOverride = env.FLUENTREAD_MINIMAL_WLLAMA_WASM_PATH?.trim();
+    if (rawOverride === '0') return null;
+    if (rawOverride) return resolveOverrideWllamaWasmPath(env);
+    const stagedDir = resolve(projectRoot, '.wxt/minimal-wasm/wllama');
+    const candidateWasm = resolve(stagedDir, 'wllama.wasm');
+    const hasManifest = fs.existsSync(resolve(stagedDir, 'minimal-wasm-manifest.wllama.json'))
+        || fs.existsSync(resolve(stagedDir, 'minimal-wasm-manifest.json'));
+    if (!fs.existsSync(candidateWasm) || !hasManifest) return null;
+    return resolveOverrideWllamaWasmPath({FLUENTREAD_MINIMAL_WLLAMA_WASM_PATH: candidateWasm});
 }
 
 /** 解析 ONNX Runtime `.mjs` + `.wasm` 覆盖对：仅在显式配置环境变量时启用，绝不自动发现 `.wxt/minimal-wasm/`，默认始终打包原版 WebGPU `onnxruntime-web`。 */

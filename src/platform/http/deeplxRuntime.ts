@@ -33,8 +33,114 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-import {createXFetch} from 'x-fetch';
 import {runtimeFetch} from './runtime';
 
-export {isXFetchError} from 'x-fetch';
-export const {xfetch} = createXFetch((input, init) => runtimeFetch(input, {...init, credentials: 'omit'}));
+export interface XFetchRequestContext {
+    url: string;
+    method?: string;
+    body?: unknown;
+    headers: Headers;
+    type?: 'json' | 'text' | null;
+    query?: Record<string, unknown>;
+    [key: string]: unknown;
+}
+
+const X_FETCH_ERROR_BRAND = Symbol.for('x-fetch');
+
+export class XFetchError extends Error {
+    readonly context: XFetchRequestContext;
+    readonly response?: Response;
+    readonly data?: unknown;
+
+    constructor(context: XFetchRequestContext, options: {response?: Response; data?: unknown; cause?: unknown}) {
+        const causeMessage = options.cause instanceof Error ? options.cause.message : undefined;
+        super(causeMessage || (options.response ? options.response.statusText || String(options.response.status) : ''), {
+            cause: options.cause,
+        });
+        this.context = context;
+        this.response = options.response;
+        this.data = options.data;
+    }
+}
+
+Object.defineProperty(XFetchError.prototype, X_FETCH_ERROR_BRAND, {value: true});
+
+export function isXFetchError(error: unknown): error is XFetchError {
+    return error != null && typeof error === 'object' && X_FETCH_ERROR_BRAND in error;
+}
+
+function isPlainBody(value: unknown): value is Record<string, unknown> | unknown[] {
+    return Array.isArray(value) || Object.prototype.toString.call(value) === '[object Object]';
+}
+
+function appendQuery(url: string, query: Record<string, unknown> | undefined): string {
+    if (!query) return url;
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+        if (value != null) params.set(key, String(value));
+    }
+    const search = params.toString();
+    return search ? `${url}${url.includes('?') ? '&' : '?'}${search}` : url;
+}
+
+async function readResponseData(response: Response, type: 'json' | 'text' | null | undefined, fallback: boolean): Promise<unknown> {
+    if (type == null) return undefined;
+    let text: string;
+    try {
+        text = await response.clone().text();
+    } catch (error) {
+        if (!fallback) throw error;
+        return undefined;
+    }
+    if (type !== 'json') return text;
+    const trimmed = text.trim();
+    if (!trimmed) return undefined;
+    try {
+        return JSON.parse(trimmed);
+    } catch (error) {
+        if (!fallback) throw error;
+        return trimmed;
+    }
+}
+
+export async function xfetch(
+    url: string,
+    init: {method?: string; body?: unknown; headers?: HeadersInit; type?: 'json' | 'text' | null; query?: Record<string, unknown>; [key: string]: unknown} = {},
+): Promise<unknown> {
+    const {method = 'GET', body, headers, type = 'json', query, ...rest} = init;
+    const headerObj = new Headers(headers);
+    const context: XFetchRequestContext = {url, method, body, headers: headerObj, type, query, ...rest};
+    const jsonBody = isPlainBody(body);
+    if (jsonBody && !headerObj.has('Content-Type')) {
+        headerObj.append('Content-Type', 'application/json');
+    }
+    let response: Response;
+    try {
+        response = await runtimeFetch(appendQuery(url, query), {
+            ...(rest as RequestInit),
+            method,
+            headers: headerObj,
+            body: jsonBody ? JSON.stringify(body) : (body as BodyInit | null | undefined),
+            credentials: 'omit',
+        });
+        if (!response.ok) {
+            throw new XFetchError(context, {
+                response,
+                data: await readResponseData(response, type, true),
+            });
+        }
+    } catch (error) {
+        if (isXFetchError(error)) throw error;
+        throw new XFetchError(context, {cause: error});
+    }
+    if (type == null) return response;
+    try {
+        return await readResponseData(response, type, false);
+    } catch (error) {
+        throw new XFetchError(context, {
+            cause: error,
+            response,
+            data: await readResponseData(response, type, true),
+        });
+    }
+}

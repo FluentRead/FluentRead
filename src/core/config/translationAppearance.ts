@@ -8,7 +8,7 @@
  * 页面样式表由 content composition root 注入，设置界面只消费这里导出的元数据与声明。
  */
 
-import {inputToRGB, readability, rgbToHex} from '@ctrl/tinycolor';
+import {inputToRGB, readability, rgbToHex} from './colorUtils';
 
 export type TranslationStyleCategory = 'text' | 'color' | 'line' | 'mark' | 'card' | 'fun';
 export type TranslationStyleLegacyGroup = 'basic' | 'underline' | 'card' | 'highlight' | 'background' | 'special' | 'pro' | 'transparent' | 'fun';
@@ -352,7 +352,7 @@ export function normalizeTranslationColor(value: unknown): string {
     // 单个字母词兼容命名色与旧有裸 hex；仍拒绝透明色和任意 CSS 片段。
     if (!/^[a-z]{3,20}$/u.test(color)) return '';
     const named = inputToRGB(color);
-    return named.ok && named.a === 1 ? `#${rgbToHex(named.r, named.g, named.b, false)}` : '';
+    return named.ok && named.a === 1 ? `#${rgbToHex(named.r, named.g, named.b)}` : '';
 }
 
 export const MAX_TRANSLATION_CUSTOM_CSS_LENGTH = 2000;
@@ -486,15 +486,12 @@ function getTranslationSurfaceInk(declarations: readonly TranslationAppearanceDe
     for (const {property, value} of declarations) {
         if (property !== 'background' && property !== 'background-color') continue;
         const cssValue = value.trim().toLowerCase();
-        // TinyColor 的函数解析较宽松，先约束为完整颜色，避免从渐变或无效尾巴里提取 rgb。
+        // colorUtils 严格校验完整颜色语法，避免从渐变或无效尾巴里提取 rgb。
         const simpleSyntax = /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?)\([+\-\d\s.,%]+\))$/u.test(cssValue);
         const color = simpleSyntax ? inputToRGB(cssValue) : null;
-        const alpha = /^(?:rgba?|hsla?)\([^,()]*,[^,()]*,[^,()]*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))(%?)\s*\)$/u.exec(cssValue);
-        // CSS 钳制超界 alpha；库的 boundAlpha 会把超界值回退为 1，不能把透明背景误判为不透明。
-        if (color && alpha) color.a = Math.min(1, Math.max(0, Number(alpha[1]) / (alpha[2] ? 100 : 1)));
         if (color?.ok && (!/^[a-z]+$/u.test(cssValue) || color.format === 'name')) {
             if (property === 'background') hasImage = false;
-            surface = color.a === 1 && !hasImage ? `#${rgbToHex(color.r, color.g, color.b, false)}` : '';
+            surface = color.a === 1 && !hasImage ? `#${rgbToHex(color.r, color.g, color.b)}` : '';
         } else if (/^(?:inherit|initial|unset|revert(?:-layer)?|currentcolor)$/u.test(cssValue)
             || /^(?:color|color-mix|oklab|oklch|lab|lch|hwb|rgba?|hsla?)\(.*\)$/u.test(cssValue)
             || (property === 'background' && (cssValue === 'none' || /^[a-z-]+\(.*\)$/u.test(cssValue)))) {

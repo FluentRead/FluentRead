@@ -1,0 +1,805 @@
+/**
+ * @file src/features/writing-assistant/ui/writing-panel.css
+ * 文件职责：集中存放写作助手悬浮面板的 scoped 样式规则、明暗主题变量与动效偏好降级声明。
+ * 主要内容：定义 .writing-panel 容器、头部工具栏、上下文抽屉、结果预览与编辑器、版本栏、快捷操作 chip、插入分裂按钮、输入发送区、状态提示及 Reduced Motion 规则。
+ * 模块边界：仅由 WritingPanel.vue 通过 <style scoped src="./writing-panel.css"></style> 引入，保留原有选择器语义与 scoped 作用域，不引入全局样式污染。
+ */
+.writing-panel {
+  --w-bg: #ffffff;
+  --w-soft: #f6f7fa;
+  --w-stage-bg: #fafbfd;
+  --w-hover: #eef1f6;
+  --w-ink: #1f2937;
+  --w-muted: #5b6577;
+  --w-line: #e4e8f0;
+  --w-brand: #d93867;
+  --w-brand-hover: #c42d5a;
+  --w-brand-accent: #d93867;
+  --w-brand-soft: #fdf0f4;
+  --w-on-brand: #ffffff;
+  --w-context-bg: #eef8f2;
+  --w-context-hover: #e2f3e9;
+  --w-context-ink: #17663e;
+  --w-context-dot: #1f9d5a;
+  --w-danger: #c43d32;
+  --w-success: #1a7f4b;
+  --w-popover-bg: #ffffff;
+  --w-popover-border: var(--w-line);
+  --w-popover-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  --el-border-color-lighter: var(--w-line);
+  --el-fill-color-lighter: var(--w-soft);
+  --el-fill-color-light: var(--w-hover);
+  --el-text-color-regular: var(--w-ink);
+  --el-color-primary: var(--w-brand);
+  container-type: inline-size;
+  position: relative;
+  width: 100%;
+  height: auto;
+  max-height: min(490px, 68dvh);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: var(--w-bg);
+  color: var(--w-ink);
+  border: 1px solid var(--w-line);
+  border-radius: 14px;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  text-align: left;
+  color-scheme: light;
+  overflow: visible;
+  outline: none;
+}
+.writing-panel.is-dark {
+  --w-bg: #1c1f26;
+  --w-soft: #252933;
+  --w-stage-bg: #222630;
+  --w-hover: #2f3442;
+  --w-ink: #eef1f7;
+  --w-muted: #9da6b8;
+  --w-line: #343947;
+  --w-brand: #d93867;
+  --w-brand-hover: #e54776;
+  --w-brand-accent: #f67da2;
+  --w-brand-soft: #3a222d;
+  --w-context-bg: #1b2f26;
+  --w-context-hover: #213a2e;
+  --w-context-ink: #72d6a0;
+  --w-context-dot: #3cc67d;
+  --w-danger: #f28379;
+  --w-success: #4cc38a;
+  --w-popover-bg: #252933;
+  --w-popover-border: #43495a;
+  --w-popover-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+  color-scheme: dark;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5);
+}
+.writing-panel.is-dark :deep(.fr-reading-markdown) {
+  --fr-answer-soft: var(--w-soft);
+  --fr-answer-code: var(--w-hover);
+  --fr-answer-border: var(--w-line);
+  --fr-answer-accent: var(--w-brand-accent);
+  --fr-answer-quote: var(--w-muted);
+}
+.writing-panel :deep(*) {
+  box-sizing: border-box;
+}
+.writing-panel :deep(button),
+.writing-panel :deep(textarea),
+.writing-panel :deep(input) {
+  font: inherit;
+  color: inherit;
+}
+.writing-panel :deep(button) {
+  cursor: pointer;
+}
+.writing-panel :deep(:is(button, input, textarea):not(.writing-composer-input):not(.writing-context-editor):not(.writing-output-editor):not(.writing-lang-search):focus-visible) {
+  outline: 2px solid var(--w-brand-accent);
+  outline-offset: 2px;
+}
+.writing-panel :deep(:disabled) {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.writing-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--w-line);
+}
+.writing-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.writing-mark {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.writing-brand {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.writing-provider {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--w-soft);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--w-muted);
+  flex-shrink: 0;
+}
+@container (max-width: 450px) {
+  .writing-provider {
+    display: none;
+  }
+}
+.writing-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+  flex-shrink: 0;
+}
+.writing-header-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--w-line);
+  flex-shrink: 0;
+}
+.writing-dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.writing-context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  min-width: 0;
+  max-width: 132px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--w-context-bg);
+  color: var(--w-context-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.writing-context-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.writing-context-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--w-context-dot);
+  flex-shrink: 0;
+}
+.writing-context-pill:hover {
+  background: var(--w-context-hover);
+}
+.writing-context-pill.is-active {
+  background: var(--w-brand-soft);
+  border-color: var(--w-brand-accent);
+  color: var(--w-brand-accent);
+}
+.writing-context-pill.is-active .writing-context-dot {
+  background: var(--w-brand-accent);
+}
+
+.writing-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  min-width: 0;
+  padding: 0 9px;
+  border: 1px solid var(--w-line);
+  border-radius: 7px;
+  background: var(--w-bg);
+  color: var(--w-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  max-width: 140px;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.writing-pill-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.writing-pill-btn:hover:not(:disabled) {
+  background: var(--w-soft);
+  border-color: var(--w-brand-accent);
+}
+.writing-pill-btn.is-active {
+  background: var(--w-brand-soft);
+  border-color: var(--w-brand-accent);
+  color: var(--w-brand-accent);
+}
+.writing-caret {
+  width: 11px;
+  height: 11px;
+  color: var(--w-muted);
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+.writing-pill-btn[aria-expanded='true'] .writing-caret {
+  transform: rotate(180deg);
+}
+
+.writing-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--w-muted);
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.writing-icon-btn.sm {
+  width: 24px;
+  height: 24px;
+}
+.writing-icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.writing-icon-btn:hover:not(:disabled) {
+  background: var(--w-hover);
+  color: var(--w-ink);
+}
+.writing-icon-btn.is-active {
+  background: var(--w-brand-soft);
+  color: var(--w-brand-accent);
+}
+.writing-icon-btn .is-success {
+  color: var(--w-success);
+}
+
+.writing-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 25;
+  min-width: 168px;
+  padding: 4px;
+  background: var(--w-popover-bg);
+  border: 1px solid var(--w-popover-border);
+  border-radius: 10px;
+  box-shadow: var(--w-popover-shadow);
+}
+.writing-menu button {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 7px 10px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--w-ink);
+  white-space: nowrap;
+}
+.writing-menu button:hover:not(:disabled) {
+  background: var(--w-hover);
+}
+
+.writing-setup {
+  padding: 14px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.writing-setup-msg {
+  margin: 0;
+  font-size: 13px;
+  color: var(--w-muted);
+  line-height: 1.55;
+}
+.writing-setup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.writing-context-drawer {
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--w-line);
+  border-radius: 9px;
+  background: var(--w-soft);
+  flex-shrink: 0;
+}
+.writing-context-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.writing-context-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--w-muted);
+}
+.writing-context-count {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--w-hover);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.writing-context-clear {
+  border: 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--w-muted);
+  font-size: 11.5px;
+  line-height: 1.2;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.writing-context-clear:hover {
+  background: var(--w-hover);
+  color: var(--w-danger);
+}
+.writing-context-editor {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  max-height: min(116px, 20dvh);
+  scrollbar-width: thin;
+  padding: 7px 9px;
+  border: 1px solid var(--w-line);
+  border-radius: 7px;
+  background: var(--w-bg);
+  color: var(--w-ink);
+  font-size: 12px;
+  line-height: 1.55;
+  outline: none;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.writing-context-editor:focus-visible {
+  border-color: var(--w-brand-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--w-brand-accent) 18%, transparent);
+  outline: none;
+}
+
+.writing-banner,
+.writing-selection-hint {
+  margin: 8px 12px 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+.writing-banner {
+  background: var(--w-soft);
+  border: 1px solid var(--w-line);
+  color: var(--w-muted);
+}
+.writing-selection-hint {
+  background: var(--w-brand-soft);
+  border: 1px solid color-mix(in srgb, var(--w-brand-accent) 26%, transparent);
+  color: var(--w-brand-accent);
+}
+
+.writing-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 10px 12px 0;
+  border: 1px solid var(--w-line);
+  border-radius: 10px;
+  background: var(--w-stage-bg);
+  overflow: visible;
+}
+.writing-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--w-line);
+}
+.writing-versions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.writing-version-label,
+.writing-streaming-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--w-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.writing-streaming-label::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--w-brand-accent);
+  flex-shrink: 0;
+  animation: writing-pulse 1.2s ease-in-out infinite;
+}
+.writing-stage-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.writing-ref-toggle {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.writing-preview,
+.writing-output-editor {
+  display: block;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 72px;
+  max-height: 215px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.writing-output-editor {
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--w-bg);
+  outline: none;
+}
+.writing-output-editor:focus-visible {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--w-brand-accent) 45%, transparent);
+  outline: none;
+}
+.writing-preview :deep(.fr-reading-markdown) {
+  font-size: 13px;
+  line-height: 1.65;
+}
+.writing-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.writing-skeleton span {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--w-soft) 25%, var(--w-hover) 50%, var(--w-soft) 75%);
+  background-size: 200% 100%;
+  animation: writing-shimmer 1.4s ease-in-out infinite;
+}
+.writing-skeleton span:first-child {
+  width: 88%;
+}
+.writing-skeleton span:last-child {
+  width: 62%;
+}
+
+.writing-translation {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--w-bg);
+  border: 1px solid var(--w-line);
+}
+.writing-translation h4 {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--w-muted);
+}
+.writing-translation > p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--w-muted);
+}
+
+.writing-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px 7px 12px;
+  border-top: 1px solid var(--w-line);
+  background: var(--w-bg);
+  border-radius: 0 0 9px 9px;
+  flex-shrink: 0;
+}
+.writing-copy-hint,
+.writing-shortcut-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--w-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.writing-footer-spacer {
+  flex: 1;
+}
+
+.writing-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 9px 12px 0;
+  flex-shrink: 0;
+}
+.writing-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--w-line);
+  border-radius: 999px;
+  background: var(--w-bg);
+  color: var(--w-ink);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.writing-chip:hover,
+.writing-chip.is-active {
+  border-color: var(--w-brand-accent);
+  background: var(--w-brand-soft);
+  color: var(--w-brand-accent);
+}
+.writing-chip.is-active {
+  font-weight: 600;
+}
+
+.writing-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 12px;
+  border: 1px solid var(--w-line);
+  border-radius: 7px;
+  background: var(--w-soft);
+  color: var(--w-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.writing-btn:hover:not(:disabled) {
+  background: var(--w-hover);
+}
+.writing-btn.primary {
+  background: var(--w-brand);
+  border-color: var(--w-brand);
+  color: var(--w-on-brand);
+  font-weight: 600;
+}
+.writing-btn.primary:hover:not(:disabled) {
+  background: var(--w-brand-hover);
+  border-color: var(--w-brand-hover);
+}
+.writing-btn-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.writing-insert-group {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.writing-insert-group > .writing-btn:first-child:not(:last-child) {
+  border-radius: 7px 0 0 7px;
+  border-right: 0;
+}
+.writing-insert-group > .writing-btn:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+.writing-btn.primary.writing-insert-toggle {
+  width: 26px;
+  padding: 0;
+  border-radius: 0 7px 7px 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.32);
+}
+.writing-btn.primary.writing-insert-toggle:hover:not(:disabled) {
+  border-left-color: rgba(255, 255, 255, 0.32);
+}
+.writing-insert-toggle svg {
+  width: 12px;
+  height: 12px;
+}
+.writing-insert-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.writing-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 8px 12px 10px;
+  padding: 7px 8px 7px 11px;
+  border: 1px solid var(--w-line);
+  border-radius: 10px;
+  background: var(--w-soft);
+  flex-shrink: 0;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+}
+.writing-composer:focus-within {
+  background: var(--w-bg);
+  border-color: var(--w-brand-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--w-brand-accent) 16%, transparent);
+}
+.writing-composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 22px;
+  max-height: 96px;
+  scrollbar-width: thin;
+  resize: none;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--w-ink);
+  font-size: 13px;
+  line-height: 1.45;
+  outline: none;
+  overflow-y: auto;
+}
+.writing-composer textarea::placeholder {
+  color: var(--w-muted);
+}
+.writing-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--w-brand);
+  color: var(--w-on-brand);
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.writing-send-btn:hover:not(:disabled) {
+  background: var(--w-brand-hover);
+}
+.writing-send-btn:disabled {
+  opacity: 1;
+  background: var(--w-hover);
+  color: var(--w-muted);
+}
+.writing-send-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.writing-error,
+.writing-notice {
+  margin: 0 12px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.writing-error {
+  color: var(--w-danger);
+}
+.writing-notice {
+  color: var(--w-muted);
+}
+.writing-link-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--w-brand-accent);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@keyframes writing-pulse {
+  0%, 100% {
+    opacity: 0.4;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes writing-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .writing-streaming-label::before,
+  .writing-skeleton span {
+    animation: none;
+  }
+  .writing-context-pill,
+  .writing-context-clear,
+  .writing-pill-btn,
+  .writing-caret,
+  .writing-icon-btn,
+  .writing-context-editor,
+  .writing-output-editor,
+  .writing-chip,
+  .writing-btn,
+  .writing-composer,
+  .writing-send-btn {
+    transition: none;
+  }
+}

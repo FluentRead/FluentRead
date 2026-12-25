@@ -35,7 +35,22 @@ beforeAll(async () => {
     compilerOptions: {mode: 'function', bindingMetadata: bindings, expressionPlugins: ['typescript']}});
   expect(template.errors).toEqual([]);
   component = (await server.ssrLoadModule('/src/app/popup/PopupServices.vue')).default;
-  component.render = new Function('Vue', ts.transpileModule(template.code, {compilerOptions: {target: ts.ScriptTarget.ES2022}}).outputText)(runtime);
+  const vueWithSyncTransition = {
+    ...runtime,
+    Transition: runtime.defineComponent({
+      inheritAttrs: false,
+      props: ['name', 'mode'],
+      emits: ['afterEnter'],
+      setup(_props, {slots, emit}) {
+        runtime.onMounted(() => void runtime.nextTick(() => emit('afterEnter')));
+        return () => {
+          const children = slots.default?.();
+          return children;
+        };
+      },
+    }),
+  };
+  component.render = new Function('Vue', ts.transpileModule(template.code, {compilerOptions: {target: ts.ScriptTarget.ES2022}}).outputText)(vueWithSyncTransition);
 });
 afterEach(() => {app?.unmount(); vi.unstubAllGlobals();});
 afterAll(async () => server?.close());
@@ -45,6 +60,8 @@ function mount(savedConfig?: Config) {
   const root = document.getElementById('root')!;
   let focused: HTMLElement | null = document.body;
   vi.stubGlobal('document', document);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0));
+  vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
   Object.defineProperty(document, 'activeElement', {get: () => focused});
   const renderer = runtime.createRenderer<any, any>({
     patchProp(node, key, previous, value) {

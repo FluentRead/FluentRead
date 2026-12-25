@@ -158,6 +158,8 @@ async function mountPanel(createServerImpl: typeof createServer = createServer, 
   scope.server = server;
   const loaded = await server.ssrLoadModule('/src/features/vocabulary/ui/ReencounterPanel.vue');
   if (scope.disposed) throw Error('Panel mount was disposed');
+  const {configureThemeConfigSource} = await server.ssrLoadModule('/src/ui/useThemeMode.ts');
+  configureThemeConfigSource({getConfig: () => config, subscribe: subscribeConfig});
   const component = loaded.default as Component & {ssrRender?: undefined; render: () => null};
   component.ssrRender = undefined; component.render = () => null;
   const renderer = runtime.createRenderer<Record<string, never>, Record<string, unknown>>({

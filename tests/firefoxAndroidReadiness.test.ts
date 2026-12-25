@@ -472,7 +472,7 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
             tabs: {getCurrent: vi.fn(async () => undefined)},
             extension: {getViews: vi.fn(() => [])},
         });
-        vi.doMock('@/src/ui/i18n', () => ({createUiI18nPlugin: vi.fn(() => ({}))}));
+        vi.doMock('@/src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: vi.fn(() => ({}))}));
         vi.doMock('@/src/services/config/store', () => ({
             config: {
                 uiLanguageSetupCompleted: true,
@@ -483,14 +483,19 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
                 theme: 'light',
             },
             configReady: Promise.resolve(),
+            getConfigRevision: () => 0,
+            requestConfigPatch: vi.fn(),
+            subscribeConfig: () => () => {},
             getConfigHydrationStatus: () => 'ready',
         }));
         vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({
+            ensureUiLanguageBundle: vi.fn(async () => true),
             prepareUiLanguageBundleForBoot: vi.fn(async () => undefined),
         }));
         vi.doMock('@/src/ui/interfaceAppearance', () => ({
             applyInterfaceSkin: vi.fn(),
             applyInterfaceTheme: vi.fn(),
+            configureInterfaceFontRuntime: vi.fn(),
             persistPopupStartupAppearance: vi.fn(),
             prepareInterfaceFont: vi.fn(async () => undefined),
             resolveRuntimeInterfaceSkin: vi.fn(() => 'default'),

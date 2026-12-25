@@ -17,8 +17,8 @@ const ports = vi.hoisted(() => ({createApp: vi.fn(), plugin: vi.fn(), sendMessag
     addListener: vi.fn(), removeListener: vi.fn(), ensureLanguage: vi.fn(async () => true),
     config: {on: true, disableSelectionTranslator: false, selectionTranslatorMode: 'bilingual', disabledExtensionDomains: [] as string[]}}));
 vi.mock('vue', async original => ({...await original<object>(), createApp: ports.createApp}));
-vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(), subscribeConfig: ports.subscribeConfig}));
-vi.mock('@/src/ui/i18n', () => ({createUiI18nPlugin: ports.plugin}));
+vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(), getConfigRevision: () => 0, requestConfigPatch: vi.fn(), subscribeConfig: ports.subscribeConfig}));
+vi.mock('@/src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: ports.plugin}));
 vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureLanguage}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {id: 'test-ext', getURL: (p: string) => `chrome-extension://test-ext${p}`, sendMessage: ports.sendMessage, onMessage: {addListener: ports.addListener, removeListener: ports.removeListener}}}}));
 vi.mock('@/src/features/selection-translation/ui/SelectionTranslator.vue', () => ({default: {name: 'ExistingSelectionTranslator'}}));

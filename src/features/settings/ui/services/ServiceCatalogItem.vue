@@ -24,7 +24,6 @@
       type="button"
       class="library-remove"
       :aria-label="t('settings.services.library.removeNamedService', {service: item.label})"
-      :title="t('settings.services.library.removeNamedService', {service: item.label})"
       :disabled="removeDisabled"
       :data-service-remove="item.value"
       @click="$emit('remove', item.value)"

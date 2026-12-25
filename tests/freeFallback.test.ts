@@ -1038,4 +1038,31 @@ describe('free pool availability waits keep global attempt capacity usable', () 
         await expect(waiter).resolves.toBe('来自 B');
         expect(translateB).toHaveBeenCalledTimes(2);
     });
+
+    it('等待候选被 LRU 淘汰后另一候选进入冷却时，wakeAvailabilityWaiter 按 0 处理缺失状态', async () => {
+        const hangA = deferred<string>();
+        const translateA = vi.fn(() => hangA.promise);
+        const run = createFreeFallbackRunner(4, {random: () => 0});
+        const a = {...candidate('evict-a', translateA), maxConcurrency: 1};
+        const b = {...candidate('evict-b', vi.fn().mockResolvedValue('来自 B')), minIntervalMs: 1_000};
+
+        // 先让 b 跑一次进入 minInterval 冷却（active === 0、probing === false，可被 LRU 淘汰）
+        await expect(run([b], ownerOptions)).resolves.toBe('来自 B');
+        // a 忽略 abort 并在 100ms 超时触发 wakeAvailabilityWaiter('evict-a', true)，此时 waiter 仍在 availabilityWaiters
+        const reqA = run([a], {...ownerOptions, timeoutMs: 100, cooldownMs: 30_000}).catch(error => error);
+        await settleImmediateWork();
+        const waiter = run([a, b], {...ownerOptions, timeoutMs: 5_000, cooldownMs: 30_000});
+        await settleImmediateWork();
+
+        // 填入 130 个新身份触发 health LRU 淘汰最旧的空闲条目 evict-b
+        for (let i = 0; i < 130; i += 1) {
+            await expect(run([candidate(`filler-${i}`)], ownerOptions)).resolves.toBe(`译:filler-${i}`);
+        }
+        await vi.advanceTimersByTimeAsync(100);
+        expect(String(await reqA)).toContain('请求超时');
+        await settleImmediateWork();
+        hangA.resolve('late A');
+        await vi.advanceTimersByTimeAsync(900);
+        await expect(waiter).resolves.toBe('来自 B');
+    });
 });

@@ -52,7 +52,7 @@ describe('core/translation declarative, dom, and visual edge branches', () => {
         const adapter = createDeclarativeAdapter({
             id: 'tricky-hints',
             hosts: ['example.test'],
-            paths: [/\/test/g],
+            pathnames: [/\/test/g],
             keepOriginal: trickySelectors.map((selector) => ({selector, reason: 'edge'})),
             targets: [
                 {selector: '#a', match: 'self', reason: 't1'},
@@ -100,9 +100,15 @@ describe('core/translation declarative, dom, and visual edge branches', () => {
     });
 
     it('visual: falls back to punctuation splitting when Intl.Segmenter yields no segments', () => {
-        const {document} = parseHTML('<html><body><p id="p">First sentence. Second sentence.</p></body></html>');
-        const p = document.getElementById('p')!;
-        const textNode = p.firstChild as Text;
+        const {document} = parseHTML('<html><body><div id="p"></div></body></html>');
+        const container = document.getElementById('p')!;
+        container.textContent = 'First sentence. Second sentence. '.repeat(140);
+        const textNode = container.firstChild as Text;
+        const origCaretRange = Object.getOwnPropertyDescriptor(document, 'caretRangeFromPoint');
+        Object.defineProperty(document, 'caretRangeFromPoint', {
+            configurable: true,
+            value: () => ({startContainer: textNode, startOffset: 1}),
+        });
         const origSegmenter = Intl.Segmenter;
         const EmptySegmenter = class {
             segment() {
@@ -111,10 +117,17 @@ describe('core/translation declarative, dom, and visual edge branches', () => {
         };
         vi.stubGlobal('Intl', {...Intl, Segmenter: EmptySegmenter});
         try {
-            const range = resolveVisualTranslationRange(textNode, 1, p);
+            const range = resolveVisualTranslationRange(
+                {element: container as unknown as HTMLElement, kind: 'content', reason: 'generic-readable-block'},
+                document as unknown as Document,
+                1,
+                1,
+            );
             // linkedom 没有真实 Range 布局矩形，这里只验证 EmptySegmenter 回退分支不抛错。
             expect(range === null || typeof range === 'object').toBe(true);
         } finally {
+            if (origCaretRange) Object.defineProperty(document, 'caretRangeFromPoint', origCaretRange);
+            else delete (document as unknown as {caretRangeFromPoint?: unknown}).caretRangeFromPoint;
             vi.stubGlobal('Intl', {...Intl, Segmenter: origSegmenter});
         }
     });
@@ -126,8 +139,9 @@ describe('site-adaptation compiler edge branches', () => {
             {version: 1, profiles: {}, rules: []},
             {
                 id: 'x',
+                name: 'X',
                 match: {hosts: ['x.com']},
-                keepOriginal: [{selector: '[data-testid="x"]', reason: 'edge'}],
+                protect: ['[data-testid="x"]'],
             },
         );
         expect(compiled.id).toBe('x');

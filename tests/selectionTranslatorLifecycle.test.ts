@@ -6943,12 +6943,13 @@ describe('SelectionTranslator accidental gesture filtering', () => {
 
         const selectable = {nodeType: 3, isConnected: true, ownerDocument: fixture.document, parentElement: {id: 'selectable-p'}};
         const unselectableTarget = {closest: () => null, isConnected: true, ownerDocument: fixture.document, id: 'unselectable-toolbar'};
-        const originalGetSelection = fixture.window.getSelection;
+        const win = fixture.window as typeof fixture.window & Partial<Pick<Window, 'getSelection' | 'getComputedStyle'>>;
+        const originalGetSelection = win.getSelection;
         let currentStartContainer: unknown = selectable;
         let currentText = '';
         const setSelectionText = (next: string) => { currentText = next; setText(next); };
         const rect = {left: 40, right: 260, top: 140, bottom: 164, width: 220, height: 24};
-        fixture.window.getSelection = (() => currentText ? {
+        win.getSelection = (() => currentText ? {
             rangeCount: 1,
             isCollapsed: false,
             anchorNode: currentStartContainer,
@@ -6969,14 +6970,14 @@ describe('SelectionTranslator accidental gesture filtering', () => {
                 return Vue.markRaw(range);
             },
             toString: () => currentText,
-        } : {rangeCount: 0, isCollapsed: true, toString: () => ''}) as typeof fixture.window.getSelection;
+        } : {rangeCount: 0, isCollapsed: true, toString: () => ''}) as unknown as Window['getSelection'];
 
-        const originalGetComputedStyle = fixture.window.getComputedStyle;
-        fixture.window.getComputedStyle = ((el: unknown) => {
+        const originalGetComputedStyle = win.getComputedStyle;
+        win.getComputedStyle = ((el: unknown) => {
             if (el === unselectableTarget) return {userSelect: 'none'};
             if (el === selectable.parentElement) return {userSelect: 'text'};
             return originalGetComputedStyle?.(el as Element) ?? {userSelect: 'auto'};
-        }) as typeof fixture.window.getComputedStyle;
+        }) as unknown as Window['getComputedStyle'];
 
         try {
             // 1. 拖拽起点在可选中文本内，释放点在 user-select: none 工具栏上 -> 保留选区
@@ -7005,8 +7006,8 @@ describe('SelectionTranslator accidental gesture filtering', () => {
             expect(fixture.state.showIndicator).toBe(false);
             expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
         } finally {
-            fixture.window.getSelection = originalGetSelection;
-            fixture.window.getComputedStyle = originalGetComputedStyle;
+            win.getSelection = originalGetSelection;
+            win.getComputedStyle = originalGetComputedStyle;
         }
     });
 });

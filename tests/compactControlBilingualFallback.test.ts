@@ -616,7 +616,7 @@ describe('runtime 紧凑单译文与原文提示接线', () => {
 
         // P2-10: syncPageTranslationDisplayMode(refresh=true) 若 prepareTranslationDisplayMode 返回 null，回滚 compactSingle 标记
         tabState.compactSingle = undefined;
-        tabState.bilingualReplay!.displayModeOverridden = false;
+        delete tabState.bilingualReplay!.displayModeOverridden;
         tabState.bilingualReplay!.sources = ['Mismatched source'];
         harness.compactIds.add(tab.id);
         syncPageTranslationDisplayMode(1, undefined, true);

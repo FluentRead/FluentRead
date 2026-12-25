@@ -317,7 +317,7 @@ describe('full-page core runtime/state edge coverage', () => {
             active: () => true,
             now: () => 0,
             schedule: (fn) => { tasks.push(fn); return tasks.length; },
-            cancel: vi.fn(),
+            clear: vi.fn(),
             withBatch: (run) => run((target) => {
                 checks.set(target, (checks.get(target) ?? 0) + 1);
                 return target === b;
@@ -349,7 +349,7 @@ describe('full-page core runtime/state edge coverage', () => {
             active: () => isActive,
             now: () => 0,
             schedule: (fn) => { tasks2.push(fn); return tasks2.length; },
-            cancel: cancel2,
+            clear: cancel2,
             withBatch: (run) => run(() => false),
         });
         s2.enqueue([a]);

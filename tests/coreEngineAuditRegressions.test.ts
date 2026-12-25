@@ -222,6 +222,27 @@ describe('CORE-39 dom documentForeignParents cache', () => {
         });
         expect(matchesSpy).not.toHaveBeenCalled();
     });
+
+    it('caches detached elements via getElementsByClassName fallback when :has() is unsupported inside allowDocumentWideScans cache', () => {
+        const {document} = parseHTML('<html><body></body></html>');
+        const detachedHost = document.createElement('div');
+        const wrapper = document.createElement('span');
+        wrapper.className = 'immersive-translate-target-wrapper';
+        detachedHost.appendChild(wrapper);
+        const detachedClean = document.createElement('div');
+        detachedClean.appendChild(document.createElement('span'));
+        vi.spyOn(detachedHost, 'matches').mockImplementation(() => {
+            throw new Error(':has() unsupported');
+        });
+        const cache = createSynchronousDomReadCache(true);
+        withSynchronousDomReadCache(cache, () => {
+            expect(isForeignTranslationBoundary(detachedHost)).toBe(true);
+            expect(isForeignTranslationBoundary(detachedClean)).toBe(false);
+            expect(isForeignTranslationBoundary(detachedHost)).toBe(true);
+        });
+        expect(cache.foreignBoundaries?.get(detachedHost)).toBe(true);
+        expect(cache.foreignBoundaries?.get(detachedClean)).toBe(false);
+    });
 });
 
 describe('CORE-41 resultValidation reuses origin language identification', () => {

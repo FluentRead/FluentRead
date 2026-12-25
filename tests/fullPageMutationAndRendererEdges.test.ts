@@ -36,12 +36,14 @@ import {
 } from '@/src/features/full-page-translation/content/runtime/candidateRenderer';
 import {
     beginTranslation,
+    consumeBilingualArtifactHostWriteBudget,
     markTranslationComplete,
     restoreAllTranslations,
     setBilingualContent,
     setRetryWrapper,
     createBilingualTranslationReplay,
 } from '@/src/features/full-page-translation/content/state';
+import {enqueueDeferredVisibilityBinding} from '@/src/features/full-page-translation/content/visibilityAnchor';
 import {createBilingualRemountCapitulationRegistry} from '@/src/features/full-page-translation/content/bilingualRemount';
 import type {FullPageSession} from '@/src/features/full-page-translation/content/fullPageSession';
 import type {FullPageTranslationConfigSnapshot} from '@/src/features/full-page-translation/content/translationRequest';
@@ -164,7 +166,7 @@ describe('candidateRenderer edge branches', () => {
         expect(markFailedTranslation(deps, detached, candidate, attempt, undefined, new Error('fail')).status).toBe('stale');
 
         // 触发空错误字符串回退 "翻译失败" 与无 owner 快照服务不匹配时 remainingWait() === 0
-        const snap = makeSnapshot({service: 'other', requestOverridesApplied: false});
+        const snap = makeSnapshot({service: 'other'});
         expect(markFailedTranslation(deps, p, candidate, attempt, undefined, '', undefined, snap).status).toBe('failed');
         expect(discardStaleAttempt(p, attempt.state)).toBe(p);
     });
@@ -689,8 +691,6 @@ describe('mutationProcessor edge branches', () => {
 
     it('covers candidateRenderer remaining diagnostic/commit branches and mutationProcessor remaining branches', async () => {
         vi.useRealTimers();
-        const p = doc.getElementById('p')!;
-        const candidate = {element: p, kind: 'content' as const, reason: 't'};
         const session = makeSession();
         const deps: CandidateRendererDeps = {
             getFullPageSession: () => session,
@@ -706,7 +706,7 @@ describe('mutationProcessor edge branches', () => {
         doc.body.appendChild(pRetry);
         const aRetry = beginTranslation(pRetry, 'bilingual', 'content', false, 'Wait error.', [pRetry.firstChild as Text])!;
         const providerErr = Object.assign(new Error('Provider busy'), {status: 503, retryAfterMs: 2_000, code: 'provider'});
-        markFailedTranslation(deps, pRetry, {element: pRetry, kind: 'content', reason: 't'}, aRetry, undefined, providerErr, session, makeSnapshot({requestOverridesApplied: false}));
+        markFailedTranslation(deps, pRetry, {element: pRetry, kind: 'content', reason: 't'}, aRetry, undefined, providerErr, session, makeSnapshot());
         discardStaleAttempt(pRetry, aRetry.state);
 
         // 2. renderTranslation: state aborted before waitForCaller resolves
@@ -770,5 +770,656 @@ describe('mutationProcessor edge branches', () => {
             }, 0);
         }), makeSnapshot(), {renderCommitGeneration: 0} as never, 0, undefined);
         expect(rOff.status).toBe('stale');
+    });
+
+    it('covers observationRoots pruneIterator cleared mid-run before L91', async () => {
+        const {createDisconnectedCandidatePruner} = await import('@/src/features/full-page-translation/content/runtime/observationRoots');
+        let clock = 0;
+        vi.spyOn(performance, 'now').mockImplementation(() => {
+            const current = clock;
+            clock += 5;
+            return current;
+        });
+        const detached = doc.createElement('p');
+        const candidate = {element: detached, kind: 'content' as const, reason: 't'};
+        const session = makeSession({
+            scheduled: new Map([[detached, candidate]]),
+        });
+        const pruner = createDisconnectedCandidatePruner({
+            processMutations: vi.fn(),
+            forgetCandidate: (s) => {
+                // Simulate route reset clearing pruneIterator while budget expires
+                s.pruneIterator = null;
+            },
+            refreshVisibilityBinding: vi.fn(),
+        });
+        pruner.run(session);
+        expect(session.pruneIterator).toBeNull();
+        expect(session.pruneTimer).toBeNull();
+    });
+
+    it('covers ownerRegistry matching and mismatched identities using fresh module state', async () => {
+        vi.resetModules();
+        const syntheticP = doc.createElement('p');
+        const prevOwner = doc.createElement('p');
+        const nextOwner = doc.createElement('p');
+        const prevHost = doc.createElement('div');
+        const nextHost = doc.createElement('div');
+        const hostDiv = doc.createElement('div');
+        const synthMatch = doc.createElement('p');
+        const prevMatch = doc.createElement('p');
+        const nextMatch = doc.createElement('p');
+
+        const freshState = await import('@/src/features/full-page-translation/content/state');
+        const freshRequest = await import('@/src/features/full-page-translation/content/translationRequest');
+        const s = makeSession();
+        const sessionIdentity = freshRequest.getTranslationInvocationIdentity(s.translationConfig);
+
+        const synthMismatchState = freshState.beginTranslation(syntheticP, 'bilingual', 'content', true, 'SynA', [])!;
+        synthMismatchState.state.translationInvocationIdentity = 'other-id';
+        const synthMatchState = freshState.beginTranslation(synthMatch, 'bilingual', 'content', true, 'SynB', [])!;
+        synthMatchState.state.translationInvocationIdentity = sessionIdentity;
+        const prevMismatchState = freshState.beginTranslation(prevOwner, 'bilingual', 'content', false, 'PrevA', [])!;
+        prevMismatchState.state.translationInvocationIdentity = 'other-id';
+        const prevMatchState = freshState.beginTranslation(prevMatch, 'bilingual', 'content', false, 'PrevB', [])!;
+        prevMatchState.state.translationInvocationIdentity = sessionIdentity;
+
+        vi.doMock('@/src/features/full-page-translation/content/syntheticRemount', () => ({
+            transferEquivalentSyntheticBilingualSegments: () => ({
+                transfers: [{owner: syntheticP, previousHost: prevHost, replacementHost: nextHost}],
+                capitulations: [
+                    {owner: syntheticP, state: synthMismatchState.state, boundary: hostDiv},
+                    {owner: synthMatch, state: synthMatchState.state, boundary: hostDiv},
+                ],
+            }),
+        }));
+        vi.doMock('@/src/features/full-page-translation/content/bilingualRemount', async () => {
+            const actual = await vi.importActual<typeof import('@/src/features/full-page-translation/content/bilingualRemount')>(
+                '@/src/features/full-page-translation/content/bilingualRemount',
+            );
+            return {
+                ...actual,
+                transferEquivalentBilingualOwners: () => ({
+                    transfers: [{previousOwner: prevOwner, replacementOwner: nextOwner}],
+                    capitulations: [
+                        {previousOwner: prevOwner, replacementOwner: nextOwner, boundary: hostDiv},
+                        {previousOwner: prevMatch, replacementOwner: nextMatch, boundary: hostDiv},
+                        {previousOwner: doc.createElement('div'), replacementOwner: nextOwner, boundary: hostDiv},
+                    ],
+                }),
+            };
+        });
+        try {
+            const {transferEquivalentBilingualOwnersForSession: mockedTransfer} = await import(
+                '@/src/features/full-page-translation/content/runtime/ownerRegistry'
+            );
+            const {createBilingualRemountCapitulationRegistry: realCapReg} = await import(
+                '@/src/features/full-page-translation/content/bilingualRemount'
+            );
+            const hoverCaps = realCapReg();
+            const schedulePublish = vi.fn();
+            const removeScheduled = vi.fn();
+            mockedTransfer(s, [], hoverCaps, schedulePublish, removeScheduled);
+            expect(removeScheduled).toHaveBeenCalledWith(s, prevHost);
+            expect(removeScheduled).toHaveBeenCalledWith(s, prevOwner);
+            // Also verify matching replacementOwner re-registers cleanly
+            expect(schedulePublish).toHaveBeenCalled();
+            freshState.restoreAllTranslations();
+        } finally {
+            vi.doUnmock('@/src/features/full-page-translation/content/syntheticRemount');
+            vi.doUnmock('@/src/features/full-page-translation/content/bilingualRemount');
+            vi.resetModules();
+        }
+    });
+
+    it('covers every remaining candidateRenderer branch (remainingWait, renderCommitGeneration undefined, sparse sources, apply races)', async () => {
+        vi.useRealTimers();
+        const makeDeps = (getSession: () => FullPageSession | null): CandidateRendererDeps => ({
+            getFullPageSession: getSession,
+            recordFailure: vi.fn(),
+            scheduleProgressPublish: vi.fn(),
+            scheduleDrain: vi.fn(),
+            translateTarget: vi.fn(async () => ({status: 'committed' as const})),
+        });
+
+        // 1. L134 binary-expr[3] & binary-expr[4]: trigger retry click -> remainingMs() with !owner
+        const clickCases = [
+            makeSnapshot({requestOverridesApplied: true, service: 'openai'}),
+            makeSnapshot({requestOverridesApplied: false, service: 'microsoft'}),
+        ];
+        for (const snap of clickCases) {
+            const p = doc.createElement('p');
+            p.textContent = 'Retry wait.';
+            doc.body.appendChild(p);
+            const attempt = beginTranslation(p, 'bilingual', 'content', false, 'Retry wait.', [p.firstChild as Text])!;
+            const rateErr = Object.assign(new Error('429'), {status: 429, retryAfterMs: 10_000});
+            const out = markFailedTranslation(makeDeps(() => null), p, {element: p, kind: 'content', reason: 't'}, attempt, undefined, rateErr, undefined, snap);
+            expect(out.status).toBe('failed');
+            const retryBtn = p.querySelector('.fluent-read-retry') as HTMLElement | null;
+            retryBtn?.click();
+            discardStaleAttempt(p, attempt.state);
+            p.remove();
+        }
+
+        // 2. L187 binary-expr[1]: requestSession.renderCommitGeneration === undefined in detachedLayoutAttempt()
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Detach abort.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Detach abort.', [p.firstChild as Text])!;
+            a.state.layoutDetachedDiscard = true;
+            p.remove();
+            a.state.controller.abort();
+            const r = await renderTranslation(makeDeps(() => null), p, {element: p, kind: 'content', reason: 't'}, a, Promise.resolve({
+                kind: 'snapshot', sources: ['Detach abort.'], translations: ['分离。'],
+            } as never), makeSnapshot(), {} as never, 0, undefined);
+            expect(r).toMatchObject({status: 'stale', detachedHoverAttempt: true});
+        }
+
+        // 3. L195 binary-expr[1]: waitForCaller returns false with requestSession.renderCommitGeneration === undefined
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Correction stale.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Correction stale.', [p.firstChild as Text])!;
+            a.state.layoutDetachedDiscard = true;
+            p.remove();
+            const r = await renderTranslation(makeDeps(() => null), p, {element: p, kind: 'content', reason: 't'}, a, Promise.resolve({
+                kind: 'snapshot',
+                sources: ['Correction stale.'],
+                translations: ['校订。'],
+                personalCorrection: {
+                    recordId: 'r1',
+                    recordRevision: 1,
+                    query: {source: 'Correction stale.', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: 'm1'},
+                },
+            } as never), makeSnapshot(), {} as never, 0, undefined);
+            expect(r).toMatchObject({status: 'stale', detachedHoverAttempt: true});
+        }
+
+        // 4. L206 if[0]: abort signal inside commit batch before prepare() runs
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Prepare abort.';
+            doc.body.appendChild(p);
+            const session = makeSession();
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Prepare abort.', [p.firstChild as Text])!;
+            const promise = renderTranslation(makeDeps(() => session), p, {element: p, kind: 'content', reason: 't'}, a, Promise.resolve({
+                kind: 'snapshot', sources: ['Prepare abort.'], translations: ['取消。'],
+            } as never), makeSnapshot(), {renderCommitGeneration: 0} as never, 0, session);
+            // Wait past request + waitForCaller microtasks so commit batch is queued, then abort before prepare() runs
+            await Promise.resolve();
+            await Promise.resolve();
+            await Promise.resolve();
+            await Promise.resolve();
+            a.state.controller.abort();
+            const r = await promise;
+            expect(r.status).toBe('stale');
+            p.remove();
+        }
+
+        // 4b. L250 cond-expr[1]: control-value committed result hits result.kind === 'live-text' false branch
+        {
+            const input = doc.createElement('input');
+            input.setAttribute('type', 'button');
+            input.setAttribute('value', 'Submit');
+            doc.body.appendChild(input);
+            const a = beginTranslation(input, 'single', 'content', false, 'Submit', [])!;
+            const r = await renderTranslation(makeDeps(() => null), input, {element: input, kind: 'control', reason: 't'}, a, Promise.resolve({
+                kind: 'control-value', attribute: 'value', complete: true, changed: true,
+                sources: ['Submit'], translations: ['提交'], text: '提交',
+            } as never), makeSnapshot({displayMode: 'single'}), {renderCommitGeneration: 0} as never, 0, undefined);
+            expect(r.status).toBe('committed');
+            input.remove();
+        }
+
+        // 5. L217 binary-expr[1]: sparse sources array -> result.sources[index] ?? ''
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Sparse.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Sparse.', [p.firstChild as Text])!;
+            const sparseSources: string[] = [];
+            sparseSources.length = 1;
+            const r = await renderTranslation(makeDeps(() => null), p, {element: p, kind: 'content', reason: 't'}, a, Promise.resolve({
+                kind: 'snapshot', sources: sparseSources, translations: [''],
+            } as never), makeSnapshot(), {renderCommitGeneration: 0} as never, 0, undefined);
+            expect(r.status).toBe('unchanged');
+            p.remove();
+        }
+
+        // 6. L249 cond-expr[1]: owner undefined & currentSession inactive
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'No active session.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'No active session.', [p.firstChild as Text])!;
+            const r = await renderTranslation(makeDeps(() => makeSession({active: false})), p, {element: p, kind: 'content', reason: 't'}, a, Promise.resolve({
+                kind: 'snapshot', sources: ['No active session.'], translations: [],
+            } as never), makeSnapshot(), {renderCommitGeneration: 0} as never, 0, undefined);
+            expect(r.status).toBe('empty');
+            p.remove();
+        }
+
+        // 7. L260 cond-expr[1]: live-text empty with node detached right before apply()
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Live detach.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'single', 'content', false, 'Live detach.', [p.firstChild as Text])!;
+            const r = await renderTranslation(makeDeps(() => {
+                p.remove();
+                return null;
+            }), p, {element: p, kind: 'content', reason: 't'}, a, Promise.resolve({
+                kind: 'live-text', complete: false, changed: false, sources: ['Live detach.'], translations: [], nodes: [p.firstChild as Text], slots: [],
+            } as never), makeSnapshot({displayMode: 'single'}), {renderCommitGeneration: 0} as never, 0, undefined);
+            expect(r).toMatchObject({status: 'empty', retryRoot: undefined});
+        }
+
+        // 8. L263 cond-expr[1]: discard-empty with node detached right before apply()
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Empty detach.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Empty detach.', [p.firstChild as Text])!;
+            const r = await renderTranslation(makeDeps(() => {
+                p.remove();
+                return null;
+            }), p, {element: p, kind: 'content', reason: 't'}, a, Promise.resolve({
+                kind: 'snapshot', sources: ['Empty detach.'], translations: [],
+            } as never), makeSnapshot(), {renderCommitGeneration: 0} as never, 0, undefined);
+            expect(r).toMatchObject({status: 'empty', retryRoot: undefined});
+        }
+
+        // 9. L267 cond-expr[1]: discard-unchanged where discardTranslation returns false
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Unchanged race.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Unchanged race.', [p.firstChild as Text])!;
+            const r = await renderTranslation(makeDeps(() => {
+                restoreAllTranslations();
+                return null;
+            }), p, {element: p, kind: 'content', reason: 't'}, a, Promise.resolve({
+                kind: 'snapshot', sources: ['Unchanged race.'], translations: ['Unchanged race.'],
+            } as never), makeSnapshot(), {renderCommitGeneration: 0} as never, 0, undefined);
+            expect(r).toMatchObject({status: 'unchanged', completion: undefined});
+            p.remove();
+        }
+
+        // 10. L269 if[0]: bilingual-ready where markTranslationComplete returns false
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Complete race.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Complete race.', [p.firstChild as Text])!;
+            const r = await renderTranslation(makeDeps(() => {
+                restoreAllTranslations();
+                return null;
+            }), p, {element: p, kind: 'content', reason: 't'}, a, Promise.resolve({
+                kind: 'snapshot', sources: ['Complete race.'], translations: ['完成。'],
+            } as never), makeSnapshot(), {renderCommitGeneration: 0} as never, 0, undefined);
+            expect(r.status).toBe('stale');
+            p.remove();
+        }
+
+        // 11. L292 binary-expr[1]: catch when requestSession.renderCommitGeneration === undefined
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Catch gen.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Catch gen.', [p.firstChild as Text])!;
+            const r = await renderTranslation(makeDeps(() => null), p, {element: p, kind: 'content', reason: 't'}, a, Promise.reject(new Error('fail')), makeSnapshot(), {} as never, 1, undefined);
+            expect(r.status).toBe('stale');
+            p.remove();
+        }
+    });
+
+    it('covers remaining mutationProcessor branches (wakeTime fallback, synthetic upgrade, orphan root removal, deferred bindings, timers, capitulation, layout fail, skeleton refresh, mutation filters)', () => {
+        const makeDeps = (session: FullPageSession): MutationProcessorDeps => ({
+            getFullPageSession: () => session,
+            registerStatefulTarget: vi.fn(),
+            unregisterStatefulTarget: vi.fn(),
+            removeScheduledForStateTarget: vi.fn(),
+            scheduleDiscoveredCandidate: vi.fn(),
+            refreshCandidateVisibilityBinding: vi.fn(),
+            refreshModal: vi.fn(),
+            scheduleDrain: vi.fn(),
+            scheduleProgressPublish: vi.fn(),
+            observeRoot: vi.fn(),
+            schedulePrune: vi.fn(),
+            transferEquivalentOwners: vi.fn(() => () => []),
+            enqueueScopeChecks: vi.fn(),
+            notifyNoContentIfEmpty: vi.fn(),
+        });
+
+        // 1. L142 binary-expr[1]: mutationFlushTimer set externally (no entry in mutationRescanWakeTimes)
+        {
+            const s = makeSession({mutationFlushTimer: 999});
+            const mp = createMutationProcessor(makeDeps(s));
+            mp.scheduleMutationRescan(s, 50);
+            expect(s.mutationFlushTimer).toBe(999);
+            s.mutationFlushTimer = null;
+        }
+
+        // 2. L186 if[0]: orphan artifact removed during normalizeOrphanedTranslationArtifacts disconnects root
+        {
+            const host = doc.createElement('p');
+            host.textContent = 'Host';
+            const orphan = doc.createElement('span');
+            orphan.className = 'fluent-read-bilingual-content';
+            orphan.setAttribute('data-fr-translation-owned', 'true');
+            host.appendChild(orphan);
+            doc.body.appendChild(host);
+            const s = makeSession();
+            s.dirtyRoots.add(orphan);
+            const mp = createMutationProcessor(makeDeps(s));
+            mp.scheduleMutationRescan(s, 0);
+            vi.advanceTimersByTime(10);
+            expect(orphan.isConnected).toBe(false);
+            host.remove();
+        }
+
+        // 3. L159 cond-expr[0], L213 cond-expr[1], L216 binary-expr[1], L227 if[1]
+        {
+            const parent = doc.createElement('div');
+            const synUpgrade = doc.createElement('span');
+            synUpgrade.setAttribute('data-fr-translation-segment', 'true');
+            synUpgrade.textContent = 'Expanded text.';
+            parent.appendChild(synUpgrade);
+            doc.body.appendChild(parent);
+            const synAttempt = beginTranslation(synUpgrade, 'bilingual', 'content', true, 'Old', [], false, undefined, 'content')!;
+            markTranslationComplete(synUpgrade, synAttempt.state, synAttempt.generation, false);
+
+            const detachedSyn = doc.createElement('span');
+            detachedSyn.setAttribute('data-fr-translation-segment', 'true');
+            detachedSyn.textContent = 'No parent';
+            const dsAttempt = beginTranslation(detachedSyn, 'bilingual', 'content', true, 'No parent', [], false, undefined, 'all')!;
+            markTranslationComplete(detachedSyn, dsAttempt.state, dsAttempt.generation, false);
+
+            const candEl = doc.createElement('p');
+            candEl.textContent = 'Candidate.';
+            doc.body.appendChild(candEl);
+            const candidate = {element: candEl, kind: 'content' as const, scope: 'all' as const, reason: 't'};
+            const nonHtmlEl = {nodeType: 1, shadowRoot: null} as unknown as Element;
+
+            const steps = [
+                {phase: 'enter', element: nonHtmlEl},
+                {phase: 'enter', element: synUpgrade},
+                {phase: 'enter', element: detachedSyn},
+                {phase: 'enter', element: candEl, candidate},
+            ];
+            const s = makeSession({
+                scope: 'all',
+                activeDiscovery: {root: parent, steps: steps[Symbol.iterator]()},
+            });
+            const deps = makeDeps(s);
+            (deps.scheduleDiscoveredCandidate as ReturnType<typeof vi.fn>).mockImplementation((_sess, cand) => {
+                // Queue a deferred binding whose key is NOT in s.scheduled (covers L227 implicit else)
+                enqueueDeferredVisibilityBinding(doc.createElement('span'), cand);
+            });
+            const mp = createMutationProcessor(deps);
+            mp.scheduleMutationRescan(s, 0);
+            vi.advanceTimersByTime(10);
+            expect(deps.refreshCandidateVisibilityBinding).not.toHaveBeenCalled();
+            expect(deps.registerStatefulTarget).toHaveBeenCalledWith(s, detachedSyn, detachedSyn);
+            parent.remove();
+            candEl.remove();
+        }
+
+        // 4. L225 if[0]: session deactivated before deferred bindings callback executes
+        {
+            const candEl = doc.createElement('p');
+            candEl.textContent = 'Deactivate mid-scan.';
+            doc.body.appendChild(candEl);
+            const candidate = {element: candEl, kind: 'content' as const, scope: 'content' as const, reason: 't'};
+            const s = makeSession({
+                activeDiscovery: {root: candEl, steps: [{phase: 'enter', element: candEl, candidate}][Symbol.iterator]()},
+            });
+            const deps = makeDeps(s);
+            (deps.scheduleDiscoveredCandidate as ReturnType<typeof vi.fn>).mockImplementation((sess, cand) => {
+                enqueueDeferredVisibilityBinding(candEl, cand);
+                sess.active = false;
+            });
+            const mp = createMutationProcessor(deps);
+            mp.scheduleMutationRescan(s, 0);
+            vi.advanceTimersByTime(10);
+            expect(deps.refreshCandidateVisibilityBinding).not.toHaveBeenCalled();
+            candEl.remove();
+        }
+
+        // 5. L270-273: discardOwnersRemovedByHost clears attribute timer both with & without boundaryTimer
+        {
+            const pWithBoundary = doc.createElement('p');
+            pWithBoundary.textContent = 'With boundary';
+            const pWithoutBoundary = doc.createElement('p');
+            pWithoutBoundary.textContent = 'Without boundary';
+            doc.body.appendChild(pWithBoundary);
+            doc.body.appendChild(pWithoutBoundary);
+            beginTranslation(pWithBoundary, 'bilingual', 'content', false, 'With boundary', [pWithBoundary.firstChild as Text])!;
+            beginTranslation(pWithoutBoundary, 'bilingual', 'content', false, 'Without boundary', [pWithoutBoundary.firstChild as Text])!;
+            pWithBoundary.remove();
+            pWithoutBoundary.remove();
+            const s = makeSession();
+            s.statefulAttributeTimers.set(pWithBoundary, {timer: 101, boundaryTimer: 102});
+            s.statefulAttributeTimers.set(pWithoutBoundary, {timer: 103});
+            const deps = makeDeps(s);
+            (deps.transferEquivalentOwners as ReturnType<typeof vi.fn>).mockReturnValueOnce((n: Node) =>
+                n === pWithBoundary || n === pWithoutBoundary ? [n as HTMLElement] : [],
+            );
+            const mp = createMutationProcessor(deps);
+            mp.processFullPageMutations(s, [
+                {type: 'childList', target: doc.body, addedNodes: [], removedNodes: [pWithBoundary, pWithoutBoundary]} as unknown as MutationRecord,
+            ]);
+            expect(s.statefulAttributeTimers.size).toBe(0);
+        }
+
+        // 6. L320-323: restartStatefulTarget when disposition === 'capitulated'
+        //    L334 if[1]: restartStatefulTarget when rescanRoot is disconnected
+        {
+            const host = doc.createElement('div');
+            const capTarget = doc.createElement('p');
+            capTarget.textContent = 'Capitulated text.';
+            host.appendChild(capTarget);
+            doc.body.appendChild(host);
+            const capAttempt = beginTranslation(capTarget, 'bilingual', 'content', false, 'Capitulated text.', [capTarget.firstChild as Text])!;
+            markTranslationComplete(capTarget, capAttempt.state, capAttempt.generation, false);
+            const capWrap = doc.createElement('span');
+            capWrap.className = 'fluent-read-bilingual-content';
+            capWrap.setAttribute('data-fr-translation-owned', 'true');
+            capTarget.appendChild(capWrap);
+            setBilingualContent(capTarget, capWrap, createBilingualTranslationReplay(['Capitulated text.'], ['已熔断。'], {
+                sourceLanguage: 'en', targetLanguage: 'zh-Hans', service: 'microsoft', style: 0,
+            }));
+            // Detach artifact and exhaust write budget so stabilizeBilingualArtifact returns 'capitulated'
+            capWrap.remove();
+            for (let i = 0; i < 16 && consumeBilingualArtifactHostWriteBudget(capTarget, capAttempt.state); i += 1) { /* drain budget */ }
+            const s = makeSession();
+            const deps = makeDeps(s);
+            const mp = createMutationProcessor(deps);
+            expect(mp.restartStatefulTarget(s, capTarget)).toBe(true);
+            expect(deps.removeScheduledForStateTarget).toHaveBeenCalledWith(s, capTarget);
+
+            // Disconnected target -> L334 false branch
+            const offTarget = doc.createElement('p');
+            offTarget.textContent = 'Disconnected.';
+            beginTranslation(offTarget, 'bilingual', 'content', false, 'Disconnected.', [offTarget.firstChild as Text])!;
+            expect(mp.restartStatefulTarget(s, offTarget)).toBe(true);
+            host.remove();
+        }
+
+        // 7. L351 (stale timer), L392 (stale boundaryTimer), L365 (boundary timer restores outside scope)
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Timer target';
+            doc.body.appendChild(p);
+            beginTranslation(p, 'bilingual', 'content', false, 'Timer target', [p.firstChild as Text])!;
+            const s = makeSession();
+            const mp = createMutationProcessor(makeDeps(s));
+            mp.scheduleStatefulAttributeReevaluation(s, p, true);
+            const entry = s.statefulAttributeTimers.get(p)!;
+            // Replace IDs without cancelling timers so fired callbacks hit stale-ID early returns
+            s.statefulAttributeTimers.set(p, {timer: -1, boundaryTimer: -2});
+            vi.advanceTimersByTime(600);
+            expect(entry.timer).not.toBe(-1);
+
+            // L365: main timer fires while boundaryTimer is set and target is now outside scope
+            p.setAttribute('translate', 'no');
+            mp.scheduleStatefulAttributeReevaluation(s, p, true);
+            vi.advanceTimersByTime(600);
+            p.remove();
+        }
+
+        // 8. L375-377: ensureTranslationTruncationLayout returns false inside attribute timer
+        {
+            const holder = doc.createElement('div');
+            const p = doc.createElement('p');
+            p.textContent = 'Layout fail.';
+            holder.appendChild(p);
+            doc.body.appendChild(holder);
+            const sibling = doc.createElement('div');
+            doc.body.appendChild(sibling);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Layout fail.', [p.firstChild as Text])!;
+            markTranslationComplete(p, a.state, a.generation, false);
+            const wrap = doc.createElement('span');
+            wrap.className = 'fluent-read-bilingual-content';
+            wrap.setAttribute('data-fr-translation-owned', 'true');
+            p.appendChild(wrap);
+            setBilingualContent(p, wrap, createBilingualTranslationReplay(['Layout fail.'], ['失败。'], {
+                sourceLanguage: 'en', targetLanguage: 'zh-Hans', service: 'microsoft', style: 0,
+            }));
+            const s = makeSession();
+            const mp = createMutationProcessor(makeDeps(s));
+            mp.scheduleStatefulAttributeReevaluation(s, p, false);
+            vi.advanceTimersByTime(600);
+            holder.remove();
+            sibling.remove();
+        }
+
+        // 9. L380-381: refreshBilingualTranslationSkeleton returns true inside attribute timer
+        {
+            const p = doc.createElement('p');
+            p.textContent = 'Original text.';
+            doc.body.appendChild(p);
+            const a = beginTranslation(p, 'bilingual', 'content', false, 'Original text.', [p.firstChild as Text])!;
+            markTranslationComplete(p, a.state, a.generation, false);
+            const wrap = doc.createElement('span');
+            wrap.className = 'fluent-read-bilingual-content';
+            wrap.setAttribute('data-fr-translation-owned', 'true');
+            p.appendChild(wrap);
+            setBilingualContent(p, wrap, createBilingualTranslationReplay(['Original text.'], ['原文。'], {
+                sourceLanguage: 'en', targetLanguage: 'zh-Hans', service: 'microsoft', style: 0,
+            }));
+            // Change inner HTML structure while preserving identical translatable text so
+            // statefulSourceAndTextSlotsAreCurrent returns false and refreshBilingualTranslationSkeleton succeeds.
+            const span = doc.createElement('span');
+            span.textContent = 'Original text.';
+            p.replaceChild(span, p.firstChild!);
+            const s = makeSession();
+            const mp = createMutationProcessor(makeDeps(s));
+            mp.scheduleStatefulAttributeReevaluation(s, p, false);
+            vi.advanceTimersByTime(600);
+            p.remove();
+        }
+
+        // 10. L491 (control attr with null mutationElement), L503 (ignored element), L542 (orphan characterData), L562 (attr with null mutationElement)
+        {
+            const orphanText = doc.createTextNode('orphan');
+            const ignored = doc.createElement('script');
+            doc.body.appendChild(ignored);
+            const s = makeSession();
+            const mp = createMutationProcessor(makeDeps(s));
+            mp.processFullPageMutations(s, [
+                {type: 'attributes', target: orphanText, attributeName: 'value', addedNodes: [], removedNodes: [], oldValue: null} as unknown as MutationRecord,
+                {type: 'attributes', target: orphanText, attributeName: 'class', addedNodes: [], removedNodes: [], oldValue: null} as unknown as MutationRecord,
+                {type: 'characterData', target: orphanText, addedNodes: [], removedNodes: [], oldValue: 'old'} as unknown as MutationRecord,
+                {type: 'childList', target: ignored, addedNodes: [doc.createTextNode('x')], removedNodes: []} as unknown as MutationRecord,
+                {type: 'childList', target: orphanText, addedNodes: [], removedNodes: []} as unknown as MutationRecord,
+            ]);
+            ignored.remove();
+        }
+    });
+
+    it('covers final mutationProcessor L375-377 (layout reconciliation failure) and L503 (adapter shouldIgnoreMutation)', async () => {
+        vi.resetModules();
+        vi.doMock('@/src/features/full-page-translation/content/layout', async () => {
+            const actual = await vi.importActual<typeof import('@/src/features/full-page-translation/content/layout')>(
+                '@/src/features/full-page-translation/content/layout',
+            );
+            return {
+                ...actual,
+                ensureTranslationTruncationLayout: () => false,
+            };
+        });
+        vi.doMock('@/src/core/translation/public', async () => {
+            const actual = await vi.importActual<typeof import('@/src/core/translation/public')>(
+                '@/src/core/translation/public',
+            );
+            return {
+                ...actual,
+                getCurrentTranslationCore: (scope?: 'content' | 'all') => {
+                    const core = actual.getCurrentTranslationCore(scope);
+                    const wrapped = Object.create(core);
+                    wrapped.shouldIgnoreMutation = (el: Element) => el.localName === 'aside' || core.shouldIgnoreMutation(el);
+                    return wrapped;
+                },
+            };
+        });
+        try {
+            const freshState = await import('@/src/features/full-page-translation/content/state');
+            const {createMutationProcessor: freshCreateMp} = await import(
+                '@/src/features/full-page-translation/content/runtime/mutationProcessor'
+            );
+            const s = makeSession();
+            const deps: MutationProcessorDeps = {
+                getFullPageSession: () => s,
+                registerStatefulTarget: vi.fn(),
+                unregisterStatefulTarget: vi.fn(),
+                removeScheduledForStateTarget: vi.fn(),
+                scheduleDiscoveredCandidate: vi.fn(),
+                refreshCandidateVisibilityBinding: vi.fn(),
+                refreshModal: vi.fn(),
+                scheduleDrain: vi.fn(),
+                scheduleProgressPublish: vi.fn(),
+                observeRoot: vi.fn(),
+                schedulePrune: vi.fn(),
+                transferEquivalentOwners: vi.fn(() => () => []),
+                enqueueScopeChecks: vi.fn(),
+                notifyNoContentIfEmpty: vi.fn(),
+            };
+            const mp = freshCreateMp(deps);
+
+            // L375-377: ensureTranslationTruncationLayout returns false -> restartStatefulTarget & return
+            const p = doc.createElement('p');
+            p.textContent = 'Layout fail.';
+            doc.body.appendChild(p);
+            const a = freshState.beginTranslation(p, 'bilingual', 'content', false, 'Layout fail.', [p.firstChild as Text])!;
+            freshState.markTranslationComplete(p, a.state, a.generation, false);
+            const wrap = doc.createElement('span');
+            wrap.className = 'fluent-read-bilingual-content';
+            wrap.setAttribute('data-fr-translation-owned', 'true');
+            p.appendChild(wrap);
+            freshState.setBilingualContent(p, wrap, freshState.createBilingualTranslationReplay(['Layout fail.'], ['失败。'], {
+                sourceLanguage: 'en', targetLanguage: 'zh-Hans', service: 'microsoft', style: 0,
+            }));
+            mp.scheduleStatefulAttributeReevaluation(s, p, false);
+            vi.advanceTimersByTime(600);
+            expect(deps.unregisterStatefulTarget).toHaveBeenCalledWith(s, p);
+            p.remove();
+
+            // L503: core.shouldIgnoreMutation returns true -> continue
+            const aside = doc.createElement('aside');
+            doc.body.appendChild(aside);
+            mp.processFullPageMutations(s, [
+                {type: 'childList', target: aside, addedNodes: [doc.createTextNode('x')], removedNodes: []} as unknown as MutationRecord,
+            ]);
+            expect(s.dirtyRoots.has(aside)).toBe(false);
+            aside.remove();
+            freshState.restoreAllTranslations();
+        } finally {
+            vi.doUnmock('@/src/features/full-page-translation/content/layout');
+            vi.doUnmock('@/src/core/translation/public');
+            vi.resetModules();
+        }
     });
 });

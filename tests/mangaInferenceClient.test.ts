@@ -1464,7 +1464,7 @@ describe('漫画推理协作取消与端口清理', () => {
             pixels: new Uint8ClampedArray(pixelsLen),
             output: new Float32Array(outputLen),
             width: 1,
-            region: {x0: 0, y0: 0, x1: 1, y1: 1},
+            region: {text: 'a', bbox: {x0: 0, y0: 0, x1: 1, y1: 1}, fontSize: 1},
             mapping: {patch: {image: new Float32Array(3), mask: new Float32Array(1), width: 1, height: 1}, left: 0, top: 0, sourceWidth: 1, sourceHeight: 1, contentWidth: 1, contentHeight: 1},
         });
         const zeroPixels = makeApplyPatch(4, 4);

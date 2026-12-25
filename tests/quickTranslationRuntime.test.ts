@@ -33,6 +33,7 @@ vi.mock('@/src/features/full-page-translation/public', () => ({
 
 vi.mock('@/src/features/section-translation/public', () => ({startSectionTranslationPicker: mocks.startSectionTranslationPicker}));
 
+import type {ContentHotkeyRuntime} from '@/src/app/content/hotkeyRuntime';
 import {mountConfiguredQuickTranslation} from '@/src/app/content/quickTranslationRuntime';
 
 function profile(overrides: Partial<QuickTranslationProfile> = {}): QuickTranslationProfile {
@@ -315,7 +316,7 @@ describe('快捷翻译 content composition', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         try {
             const controller = new AbortController();
-            mountConfiguredQuickTranslation(config(), {} as any, () => false, controller.signal);
+            mountConfiguredQuickTranslation(config(), {} as unknown as ContentHotkeyRuntime, () => false, controller.signal);
             mocks.autoTranslateEnglishPage.mockRejectedValueOnce(new Error('start failed'));
             mocks.mountedDependencies!.runFullPage(profile({action: 'full-page'}));
             await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[FluentRead] 快捷全文翻译启动失败', expect.any(Error)));
@@ -332,7 +333,7 @@ describe('快捷翻译 content composition', () => {
 
             // 未中止时异步 resolve 也会记录 sessionId
             const controller2 = new AbortController();
-            mountConfiguredQuickTranslation(config(), {} as any, () => false, controller2.signal);
+            mountConfiguredQuickTranslation(config(), {} as unknown as ContentHotkeyRuntime, () => false, controller2.signal);
             let resolveLate!: (id: number) => void;
             mocks.getFullPageTranslationSessionId.mockReturnValue(42);
             mocks.autoTranslateEnglishPage.mockImplementationOnce(() => new Promise<number>((res) => { resolveLate = res; }));
@@ -343,7 +344,7 @@ describe('快捷翻译 content composition', () => {
 
             // 已中止后迟到的 resolve 不应记录 sessionId
             const controller3 = new AbortController();
-            mountConfiguredQuickTranslation(config(), {} as any, () => false, controller3.signal);
+            mountConfiguredQuickTranslation(config(), {} as unknown as ContentHotkeyRuntime, () => false, controller3.signal);
             let resolveAfterAbort!: (id: number) => void;
             mocks.autoTranslateEnglishPage.mockImplementationOnce(() => new Promise<number>((res) => { resolveAfterAbort = res; }));
             mocks.mountedDependencies!.runFullPage(profile({action: 'full-page'}));

@@ -9,6 +9,7 @@ import {
     createTranslationSourceSnapshot,
     getCurrentTranslationCore,
     getTranslationCandidateKey,
+    type InlineCodePacket,
     type TranslationCandidate,
 } from '@/src/core/translation/public';
 import {hasDistinctTargetTranslation as hasDistinctTranslation} from '@/src/core/translation/targetResult';
@@ -199,7 +200,7 @@ export async function renderTranslation(
         type PreparedCommit =
             | {kind: 'outcome'; outcome: TranslationTargetOutcome} | {kind: 'live-text'} | {kind: 'discard-empty'}
             | {kind: 'discard-unchanged'; completion?: AcceptedUnchangedCompletion}
-            | {kind: 'bilingual-ready'; spinner: HTMLElement | undefined; translatedText: string; renderOptions: BilingualTranslationRenderOptions; nextSourceTextNodes: Text[]; sameTextNodes: boolean};
+            | {kind: 'bilingual-ready'; spinner: HTMLElement | undefined; translatedText: string; renderOptions: BilingualTranslationRenderOptions; nextSourceTextNodes: Text[]; sameTextNodes: boolean; inlineCodePacket?: InlineCodePacket};
 
         const prepare = (): PreparedCommit => {
             if (state.controller.signal.aborted || getTranslationState(node) !== state || (owner && !owner.active)) return {kind: 'outcome', outcome: staleOutcome(detachedLayoutAttempt())};
@@ -235,7 +236,7 @@ export async function renderTranslation(
                 sourceText: result.sources.join('\n'), longParagraphLineBreak: snapshot.longParagraphLineBreak, translationBeforeOriginal: snapshot.translationBeforeOriginal,
             };
             if (freshSnapshot.clone && isNativeBilingualAppender(appendBilingualTranslation)) prepareBilingualTranslationContent(node, translatedText, renderOptions);
-            return {kind: 'bilingual-ready', spinner: state.spinner, translatedText, renderOptions, nextSourceTextNodes, sameTextNodes};
+            return {kind: 'bilingual-ready', spinner: state.spinner, translatedText, renderOptions, nextSourceTextNodes, sameTextNodes, inlineCodePacket: result.inlineCodePacket};
         };
 
         const apply = (prepared: PreparedCommit): TranslationTargetOutcome => {
@@ -277,7 +278,7 @@ export async function renderTranslation(
                 return appendBilingualTranslation(node, prepared.translatedText, prepared.renderOptions);
             }, [node]);
             const skipSourceSignature = prepared.sameTextNodes && liveSourceHTML === previousSourceHTML;
-            const snapshotInlineCode = result.kind === 'snapshot' ? result.inlineCodePacket : undefined;
+            const snapshotInlineCode = prepared.inlineCodePacket;
             setBilingualContent(node, content, createBilingualTranslationReplay(result.sources, result.translations,
                 {...snapshot, inlineCodeTexts: snapshotInlineCode?.codeTexts, inlineCodeClasses: snapshotInlineCode?.codeClasses, inlineCodeSourceTexts: snapshotInlineCode?.sourceTexts}), undefined, skipSourceSignature);
             setRenderedStyleAttribute(node);

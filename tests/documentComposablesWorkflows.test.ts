@@ -294,7 +294,7 @@ describe('useDocumentMaterialSync', () => {
     const captured = sync.captureDocumentMaterialSelection({} as Range, 'Alpha');
     expect(captured?.source.kind).toBe('document');
     expect(sync.markDocumentSelection({} as Range, 'highlight')).toBe(true);
-    expect(sync.documentMaterialSelection()?.locator.kind).toBe('document');
+    expect(sync.documentMaterialSelection()?.locator?.kind).toBe('document');
 
     // Exact PDF resume + interrupt
     const exactSel = sync.captureDocumentMaterialSelection({} as Range, 'Alpha')!;
@@ -326,13 +326,13 @@ describe('useDocumentMaterialSync', () => {
     isPdfDocument.value = false;
     isEpubDocument.value = true;
     currentSegIndex = undefined;
-    expect(sync.documentMaterialSelection()?.locator.section).toBe('epub:0');
+    expect(sync.documentMaterialSelection()?.locator?.section).toBe('epub:0');
     isEpubDocument.value = false;
     isDocxDocument.value = true;
-    expect(sync.documentMaterialSelection()?.locator.section).toBe('docx:0');
+    expect(sync.documentMaterialSelection()?.locator?.section).toBe('docx:0');
     isDocxDocument.value = false;
     isXlsxDocument.value = true;
-    expect(sync.documentMaterialSelection()?.locator.section).toBe('xlsx:0');
+    expect(sync.documentMaterialSelection()?.locator?.section).toBe('xlsx:0');
 
     // Switching activeDocumentId clears state
     activeDocumentId.value = 2;
@@ -498,7 +498,7 @@ describe('useDocumentMaterialSync', () => {
       historyOpenUnavailableText: () => 'unavailable',
     });
     expect(privateSync.captureDocumentMaterialSelection({} as Range, 'q')).toBeUndefined();
-    expect(privateSync.documentMaterialSelection()?.locator.page).toBeUndefined();
+    expect(privateSync.documentMaterialSelection()?.locator?.page).toBeUndefined();
     await privateSync.saveDocumentMaterial();
     // Cover saveDocumentMaterial when disposed during materialGeneration
     let resolveGen!: (v: number) => void;
@@ -1795,7 +1795,7 @@ describe('executeDocumentTranslation (useDocumentTranslationRunner)', () => {
       downloadNotice: ref(''),
       importError: ref(''),
       restoring: ref(false),
-      historyLoadChecked: vi.fn(() => new Promise(r => { resHlc = r; })),
+      historyLoadChecked: vi.fn((_fingerprint: string) => new Promise<{status: string; record?: {id: string}}>(r => { resHlc = r; })),
       openHistory: vi.fn(async () => undefined),
       focusNativeReader: vi.fn(),
       historyOpenUnavailableText: () => 'unavailable',
@@ -1861,7 +1861,6 @@ describe('executeDocumentTranslation (useDocumentTranslationRunner)', () => {
     msNoRefTask.value = syncTask;
     expect(msNoRef.documentMaterialSelection()?.source.url).toBe('https://example.com');
     // applyMaterialResume stale after 1st nextTick (229), after 2nd nextTick (240), and stale interrupt (245)
-    let resLoc2!: (v: boolean) => void;
     const msStaleId = ref<number | null>(10);
     const msStaleDoc = ref<ParsedDocument | null>(syncDoc);
     const msStaleTask = ref<DocumentQueueItem | null>({id: 10, historyId: HASH_A, document: syncDoc} as unknown as DocumentQueueItem);
@@ -1898,7 +1897,7 @@ describe('executeDocumentTranslation (useDocumentTranslationRunner)', () => {
     const exactLoc = msNoRef.captureDocumentMaterialSelection({} as Range, 'Alpha')!.locator;
     msStale.materialPdfReader.value = {
       resumePage: vi.fn(async () => undefined),
-      resumeLocation: vi.fn(() => new Promise<boolean>(r => { resLoc2 = r; })),
+      resumeLocation: vi.fn(() => new Promise<boolean>(() => undefined)),
       cancelMaterialResume: vi.fn(),
       resolveMaterialSelection: vi.fn(() => 0),
       captureMaterialLocation: vi.fn(() => 0),
@@ -1967,7 +1966,7 @@ describe('executeDocumentTranslation (useDocumentTranslationRunner)', () => {
       focusNativeReader: vi.fn(),
       historyOpenUnavailableText: () => 'unavailable',
     });
-    expect(msPlain.documentMaterialSelection()?.locator.documentReference).toBeDefined();
+    expect(msPlain.documentMaterialSelection()?.locator?.documentReference).toBeDefined();
     msPlain.dispose();
     // 240: stale right after second nextTick in applyMaterialResume
     const ms240Id = ref<number | null>(20);

@@ -433,7 +433,7 @@ function matchesCompiledHostList(hostname: string, hosts: readonly CompiledMatch
 }
 
 /** 编译单条站点适配规则；供全量编译与 HostnameSuffixIndex 按需惰性编译共用，并将声明式选择器展开延迟到首次真正命中页面时。 */
-export function compileSiteRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter {
+export function compileSiteRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter & {observedAttributes: string[] | null} {
     const compiledHosts = rule.match.hosts.map(compileMatchHost).filter((host) => host.hostname !== '');
     const includePaths = compilePathPatterns(rule.match.paths);
     const excludePaths = compilePathPatterns(rule.match.excludePaths);
@@ -586,7 +586,7 @@ function getBuiltinSiteRuleTrie(builtinPack: SiteRulePack): PrebuiltHostnameSuff
     return cached;
 }
 
-function decorateBuiltinAdapter(adapter: TranslationSiteAdapter): TranslationSiteAdapter {
+function decorateBuiltinAdapter(adapter: TranslationSiteAdapter & {observedAttributes: string[] | null}): TranslationSiteAdapter {
     if (adapter.id === 'mastodon') {
         adapter.discoverApplicationShellTargets = discoverMastodonApplicationShellTargets;
         return adapter;
@@ -605,22 +605,20 @@ function decorateBuiltinAdapter(adapter: TranslationSiteAdapter): TranslationSit
     }
     if (decorated !== adapter) {
         const extra = DECORATED_BUILTIN_EXTRA_ATTRIBUTES[adapter.id]!;
-        if (Object.getOwnPropertyDescriptor(decorated, 'observedAttributes')?.configurable !== false) {
-            let resolvedObserved: string[] | null | undefined;
-            Object.defineProperty(decorated, 'observedAttributes', {
-                enumerable: true,
-                configurable: true,
-                get(): string[] | null {
-                    if (resolvedObserved === undefined) {
-                        const base = adapter.observedAttributes;
-                        resolvedObserved = base === null
-                            ? null
-                            : [...new Set([...(base ?? []), ...extra])];
-                    }
-                    return resolvedObserved;
-                },
-            });
-        }
+        let resolvedObserved: string[] | null | undefined;
+        Object.defineProperty(decorated, 'observedAttributes', {
+            enumerable: true,
+            configurable: true,
+            get(): string[] | null {
+                if (resolvedObserved === undefined) {
+                    const base = adapter.observedAttributes;
+                    resolvedObserved = base === null
+                        ? null
+                        : [...new Set([...base, ...extra])];
+                }
+                return resolvedObserved;
+            },
+        });
         let resolvedDeps: string[] | null | undefined;
         Object.defineProperty(decorated, 'attributeDependencies', {
             enumerable: true,

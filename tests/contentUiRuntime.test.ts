@@ -1571,3 +1571,30 @@ describe('全文翻译进度面板 content runtime', () => {
       runtime.unmountFloatingBall();
     }
  });
+
+ it('悬浮球分块动态导入失败时重置缓存并吞掉预热拒绝，后续挂载可重试', async () => {
+    vi.resetModules();
+    let failOnce = true;
+    vi.doMock('@/src/features/floating-ball/ui/FloatingBall.vue', () => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('lazy chunk load failed');
+      }
+      return {default: {name: 'FloatingBall'}};
+    });
+    try {
+      mocks.createVueShadowUi.mockResolvedValueOnce(ui()).mockResolvedValueOnce(ui());
+      const runtime = await import('@/src/features/floating-ball/content/runtime');
+      await runtime.mountFloatingBall({} as never);
+      await Promise.resolve();
+      await Promise.resolve();
+      runtime.unmountFloatingBall();
+
+      await runtime.mountFloatingBall({} as never);
+      expect(failOnce).toBe(false);
+      runtime.unmountFloatingBall();
+    } finally {
+      vi.doMock('@/src/features/floating-ball/ui/FloatingBall.vue', () => ({default: {name: 'FloatingBall'}}));
+      vi.resetModules();
+    }
+ });

@@ -333,7 +333,7 @@ describe('informationHighlight.ts changed() notice and disabled-before-load edge
 
         const baseState = {
             enabled: false,
-            phase: 'idle' as const,
+            phase: 'idle' as 'idle' | 'analyzing' | 'ready' | 'error' | 'unsupported',
             sessionId: '1',
             processedParagraphs: 0,
             queuedParagraphs: 0,

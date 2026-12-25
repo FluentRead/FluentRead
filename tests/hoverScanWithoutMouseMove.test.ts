@@ -237,5 +237,44 @@ describe('hover-translation scan-without-mousemove & non-intrusive selection gua
         expect(pressed.has('control')).toBe(true);
         removeReleasedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false} as KeyboardEvent, pressed, keyByCode, false);
         expect(pressed.has('control')).toBe(false);
+
+        addPressedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: true, shiftKey: false} as KeyboardEvent, pressed, keyByCode, true);
+        expect(pressed.has('meta')).toBe(true);
+        removeReleasedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: true, shiftKey: false} as KeyboardEvent, pressed, keyByCode, true);
+        expect(pressed.has('meta')).toBe(true);
+        removeReleasedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false} as KeyboardEvent, pressed, keyByCode, true);
+        expect(pressed.has('meta')).toBe(false);
+    });
+
+    it('handlePointerMove 仅记录 mouse/pen/空类型，纯修饰键在可编辑目标上不拦截默认行为', () => {
+        const {deps} = setup({config: {on: true, hotkey: 'Control'}});
+        const controller = new AbortController();
+        const gesture = new HoverGestureController(deps, controller.signal);
+
+        gesture.handlePointerMove({pointerType: 'touch', clientX: 5, clientY: 6} as PointerEvent);
+        expect(gesture.screen.pointerKnown).toBe(false);
+        gesture.handlePointerMove({pointerType: 'pen', clientX: 15, clientY: 26} as PointerEvent);
+        expect(gesture.screen.pointerKnown).toBe(true);
+        expect(gesture.screen.mouseX).toBe(15);
+        expect(gesture.screen.mouseY).toBe(26);
+
+        const preventDefault = vi.fn();
+        const stopPropagation = vi.fn();
+        gesture.handleKeyDown({
+            isTrusted: true,
+            key: 'Control',
+            code: 'ControlLeft',
+            ctrlKey: true,
+            altKey: false,
+            metaKey: false,
+            shiftKey: false,
+            repeat: false,
+            target: {tagName: 'INPUT', isContentEditable: false},
+            preventDefault,
+            stopPropagation,
+        } as unknown as KeyboardEvent);
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(stopPropagation).not.toHaveBeenCalled();
+        controller.abort();
     });
 });

@@ -585,7 +585,7 @@ describe('ownershipIndex edge branches', () => {
         states.set(seg1, makeState({syntheticSegment: true, syntheticHost: host, kind: 'control', scope: 'content'}));
         expect(resolveTranslationStateNode({element: host, kind: 'content', scope: 'content', reason: 'test'})).toBe(host);
 
-        states.set(seg1, makeState({syntheticSegment: true, syntheticHost: host, kind: 'content', scope: 'floating'}));
+        states.set(seg1, makeState({syntheticSegment: true, syntheticHost: host, kind: 'content', scope: 'all'}));
         expect(resolveTranslationStateNode({element: host, kind: 'content', scope: 'content', reason: 'test'})).toBe(host);
 
         states.set(seg1, makeState({syntheticSegment: true, syntheticHost: host, kind: 'content', scope: 'content'}));

@@ -149,7 +149,7 @@ describe('caretTextScanner', () => {
             document.body.appendChild(d);
             return d;
         });
-        (window as any).getComputedStyle = () => ({opacity: '0', visibility: 'visible', backgroundImage: 'none', backgroundColor: 'transparent', getPropertyValue: () => ''});
+        (window as unknown as {getComputedStyle: () => unknown}).getComputedStyle = () => ({opacity: '0', visibility: 'visible', backgroundImage: 'none', backgroundColor: 'transparent', getPropertyValue: () => ''});
         (document as any).elementsFromPoint = () => manyCovers;
         expect(scanTextAtPoint(document, 15, 10)).toBeNull();
         expect(manyCovers.every(el => !el.hasAttribute('style'))).toBe(true);
@@ -246,7 +246,7 @@ describe('caretTextScanner', () => {
     it('带自有文本的透明元素不会被误判为透明遮罩穿透', () => {
         const {document, window} = createDoc('<html><body><div id="text-overlay">own label</div></body></html>');
         const overlay = document.getElementById('text-overlay')!;
-        (window as any).getComputedStyle = () => ({
+        (window as unknown as {getComputedStyle: () => unknown}).getComputedStyle = () => ({
             opacity: '1',
             visibility: 'visible',
             backgroundImage: 'none',
@@ -264,7 +264,7 @@ describe('caretTextScanner', () => {
         const shadow = host.attachShadow({mode: 'open'});
         shadow.innerHTML = '<p>shadow</p>';
         Object.defineProperty(document, 'createTreeWalker', {configurable: true, value: undefined});
-        (window as any).getComputedStyle = () => ({
+        (window as unknown as {getComputedStyle: () => unknown}).getComputedStyle = () => ({
             opacity: '1',
             visibility: 'visible',
             backgroundImage: 'none',
@@ -274,8 +274,8 @@ describe('caretTextScanner', () => {
         // 缺少 getPropertyPriority 且已有普通 pointer-events 值时应原样恢复
         layers[0].style.setProperty('pointer-events', 'auto');
         Object.defineProperty(layers[0].style, 'getPropertyPriority', {configurable: true, value: undefined});
-        (document as any).elementsFromPoint = () => [...layers, host];
-        (document as any).caretPositionFromPoint = (_x: number, _y: number, opts?: {shadowRoots?: ShadowRoot[]}) =>
+        (document as unknown as {elementsFromPoint: () => Element[]}).elementsFromPoint = () => [...layers, host];
+        (document as unknown as {caretPositionFromPoint: (_x: number, _y: number, opts?: {shadowRoots?: ShadowRoot[]}) => unknown}).caretPositionFromPoint = (_x: number, _y: number, opts?: {shadowRoots?: ShadowRoot[]}) =>
             opts?.shadowRoots?.length ? null : {offsetNode: host, offset: 0};
         expect(scanTextAtPoint(document, 10, 10)).toBeNull();
         expect(layers[0].style.getPropertyValue('pointer-events')).toBe('auto');
@@ -290,13 +290,13 @@ describe('caretTextScanner', () => {
             sr.appendChild(big.document.createElement('span'));
             root.appendChild(h);
         }
-        (big.document as any).caretPositionFromPoint = () => ({offsetNode: root, offset: 0});
+        (big.document as unknown as {caretPositionFromPoint: () => unknown}).caretPositionFromPoint = () => ({offsetNode: root, offset: 0});
         expect(scanTextAtPoint(big.document, 10, 10)).toBeNull();
 
         // 覆盖无 ownerDocument 的 shadow 收集回退 + 已有 inline priority 恢复 + 空 style 属性保持
         const f3 = createDoc('<html><body><div id="cover"></div></body></html>');
         const cover = f3.document.getElementById('cover')!;
-        (f3.window as any).getComputedStyle = () => ({
+        (f3.window as unknown as {getComputedStyle: () => unknown}).getComputedStyle = () => ({
             opacity: '1',
             visibility: 'visible',
             backgroundImage: 'none',
@@ -311,8 +311,8 @@ describe('caretTextScanner', () => {
             removeProperty: vi.fn(),
         };
         Object.defineProperty(cover, 'style', {configurable: true, value: fakeStyle});
-        (f3.document as any).elementsFromPoint = () => [cover];
-        (f3.document as any).caretPositionFromPoint = () => null;
+        (f3.document as unknown as {elementsFromPoint: () => Element[]}).elementsFromPoint = () => [cover];
+        (f3.document as unknown as {caretPositionFromPoint: () => unknown}).caretPositionFromPoint = () => null;
         expect(scanTextAtPoint(f3.document, 10, 10)).toBeNull();
         expect(setProp).toHaveBeenCalledWith('pointer-events', 'auto', 'important');
 
@@ -324,7 +324,7 @@ describe('caretTextScanner', () => {
             h.attachShadow({mode: 'open'}).appendChild(manyShadow.document.createElement('span'));
             container.appendChild(h);
         }
-        (manyShadow.document as any).caretPositionFromPoint = () => ({offsetNode: container, offset: 0});
+        (manyShadow.document as unknown as {caretPositionFromPoint: () => unknown}).caretPositionFromPoint = () => ({offsetNode: container, offset: 0});
         expect(scanTextAtPoint(manyShadow.document, 10, 10)).toBeNull();
         // 触发 MAX_SCAN_ELEMENTS (500) 截断 (caretTextScanner.ts:70)
         const hugeDoc = createDoc('<html><body><div id="huge"></div></body></html>');
@@ -333,7 +333,7 @@ describe('caretTextScanner', () => {
         const sh = hugeDoc.document.createElement('div');
         sh.attachShadow({mode: 'open'}).appendChild(hugeDoc.document.createElement('span'));
         huge.appendChild(sh);
-        (hugeDoc.document as any).caretPositionFromPoint = () => ({offsetNode: huge, offset: 0});
+        (hugeDoc.document as unknown as {caretPositionFromPoint: () => unknown}).caretPositionFromPoint = () => ({offsetNode: huge, offset: 0});
         expect(scanTextAtPoint(hugeDoc.document, 10, 10)).toBeNull();
     });
 });

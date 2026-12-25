@@ -616,7 +616,7 @@ describe('已提交网页译文显示切换', () => {
     });
 
     it('syncPageTranslationDisplayMode 在准备失败时回滚 compactSingle 标记，避免误登记原文提示', () => {
-        const {owner, state} = committed('single', {}, 'Short');
+        const {state} = committed('single', {}, 'Short');
         const originalGetComputedStyle = window.getComputedStyle;
         Object.defineProperty(window, 'getComputedStyle', {
             configurable: true,

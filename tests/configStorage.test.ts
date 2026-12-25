@@ -996,7 +996,7 @@ describe('远程配置 storage port', () => {
             value: {to: 'de', __fluentConfigRevision: 2},
         }));
         const publicProjection = {
-            get: vi.fn(async () => ({to: 'en', __fluentConfigRevision: 1})),
+            get: vi.fn(async (): Promise<Record<string, unknown> | null> => ({to: 'en', __fluentConfigRevision: 1})),
             set: vi.fn(async () => undefined),
             watch: vi.fn((cb: (next: Record<string, unknown> | null) => void) => {
                 watchPush = cb;

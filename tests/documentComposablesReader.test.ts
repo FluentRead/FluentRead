@@ -18,8 +18,8 @@ const mocks = vi.hoisted(() => ({
   loadEpubNestedToc: vi.fn(async () => [] as Array<{title: string; chapterIndex: number; level: number; fragment: string}>),
   resolveEpubChapterAssets: vi.fn(),
   translateDocumentSegments: vi.fn(),
-  trackWebArticleReading: vi.fn(() => vi.fn()),
-  requestConfigPatch: vi.fn(async () => undefined),
+  trackWebArticleReading: vi.fn((_preview: Document, _id: string, _history: unknown, _openLink: (url: string) => void) => vi.fn()),
+  requestConfigPatch: vi.fn(async (_patch: Record<string, unknown>): Promise<void> => undefined),
 }));
 
 vi.mock('webextension-polyfill', () => ({
@@ -75,10 +75,7 @@ import {
   RICH_PREVIEW_PAGINATION_THRESHOLD,
   useDocumentRichPreview,
 } from '@/src/app/document-translation/composables/useDocumentRichPreview';
-import {
-  DOCUMENT_SESSION_KEY,
-  useDocumentHistory,
-} from '@/src/app/document-translation/composables/useDocumentHistory';
+import {useDocumentHistory} from '@/src/app/document-translation/composables/useDocumentHistory';
 import {useDocumentEpubAssets} from '@/src/app/document-translation/composables/useDocumentEpubAssets';
 import {useDocumentReaderZoom} from '@/src/app/document-translation/composables/useDocumentReaderZoom';
 import {useDocumentLocateSegment} from '@/src/app/document-translation/composables/useDocumentLocateSegment';
@@ -563,8 +560,12 @@ describe('useDocumentHistory (including P3-06 regression)', () => {
       downloaded: 0,
       state: 'ready',
       fingerprint: '{}',
+      error: '',
+      batchTranslation: true,
+      bypassCache: false,
+      pdfFigureImages: {},
       historyId: 'a'.repeat(32),
-    } as DocumentQueueItem;
+    };
 
     const history = useDocumentHistory({
       historyAvailable: true,
@@ -1288,7 +1289,7 @@ describe('useDocumentReadAlong', () => {
     api.pauseReadAlong();
     api.resumeReadAlong();
     api.stepReadAlong(1);
-    api.changeReadAlongTrack('source-only');
+    api.changeReadAlongTrack('source');
     api.changeReadAlongRate(1.25);
     api.toggleReadAlongFollow();
     api.returnToReadAlongActive();
@@ -1321,6 +1322,7 @@ describe('useDocumentReadAlong', () => {
     lastUtterance?.onerror?.({error: 'boom'});
     lastUtterance?.onend?.();
 
+    api.startReadAlong();
     cancel.mockImplementationOnce(() => { throw new Error('cancel err'); });
     api.closeReadAlongBar();
     expect(body.style.paddingBottom || '').toBe('');
@@ -1393,14 +1395,6 @@ describe('useDocumentReadAlong', () => {
     segEl2.setAttribute('data-segment-id', '0');
     Object.defineProperty(segEl2, 'scrollIntoView', {value: vi.fn(), configurable: true});
     body.appendChild(segEl2);
-    // Use real mock port that emits playing state and triggers scroll interrupt
-    let portMsgListener: ((msg: unknown) => void) | undefined;
-    const activePort = {
-      onMessage: {addListener: (cb: (msg: unknown) => void) => { portMsgListener = cb; }, removeListener: vi.fn()},
-      onDisconnect: {addListener: vi.fn(), removeListener: vi.fn()},
-      postMessage: vi.fn(),
-      disconnect: vi.fn(),
-    };
     const rf2 = shallowRef<HTMLIFrameElement | null>({contentDocument: docWithTrack2} as unknown as HTMLIFrameElement);
     const ra2 = useDocumentReadAlong({
       parsedDocument: ref<ParsedDocument | null>(doc),
@@ -1852,12 +1846,12 @@ describe('useDocumentGlossaryReview', () => {
     settingsChanged.value = false;
 
     // applyGlossaryChoices: no selected choice -> plan error
-    review.glossaryChoices.value = [{source: 'Transformer', target: '变换器', count: 3, selected: false}];
+    review.glossaryChoices.value = [{source: 'Transformer', target: '变换器', evidence: '', caseSensitive: false, selected: false}];
     await review.applyGlossaryChoices();
     expect(review.glossaryReviewError.value).toBeTruthy();
 
     // applyGlossaryChoices: changed after save
-    review.glossaryChoices.value = [{source: 'Transformer', target: '变换器', count: 3, selected: true}];
+    review.glossaryChoices.value = [{source: 'Transformer', target: '变换器', evidence: '', caseSensitive: false, selected: true}];
     await review.applyGlossaryChoices();
     expect(review.glossaryNotice.value).toBe('changed-after');
     expect(dialogClose).toHaveBeenCalled();
@@ -1874,7 +1868,7 @@ describe('useDocumentGlossaryReview', () => {
     expect(scheduleHistorySave).toHaveBeenCalled();
 
     // Cover applyGlossaryChoices: matches fingerprint with affected segment -> schedules retranslation
-    review.glossaryChoices.value = [{source: 'Attention Mechanism', target: '注意力机制', count: 4, selected: true}];
+    review.glossaryChoices.value = [{source: 'Attention Mechanism', target: '注意力机制', evidence: '', caseSensitive: false, selected: true}];
     mocks.requestConfigPatch.mockImplementationOnce(async (patch: Record<string, unknown>) => {
       const libs = patch.glossaryLibraries as Config['glossaryLibraries'];
       const ids = patch.documentGlossaryIds as string[] | null;
@@ -1959,7 +1953,7 @@ describe('useDocumentGlossaryReview', () => {
     mocks.translateDocumentSegments.mockResolvedValueOnce(['译名']);
     await altReview.extractGlossaryCandidates();
     altReview.glossaryDestinationId.value = '';
-    altReview.glossaryChoices.value = [{source: 'Attention Mechanism', target: '注意力机制', count: 4, selected: true}];
+    altReview.glossaryChoices.value = [{source: 'Attention Mechanism', target: '注意力机制', evidence: '', caseSensitive: false, selected: true}];
     mocks.requestConfigPatch.mockImplementationOnce(async (patch: Record<string, unknown>) => {
       const libs = patch.glossaryLibraries as Config['glossaryLibraries'];
       const ids = patch.documentGlossaryIds as string[] | null;
@@ -2007,7 +2001,7 @@ describe('useDocumentGlossaryReview', () => {
       startTranslation: vi.fn(async () => undefined),
       hasPendingGlossaryRetranslation: () => null,
     });
-    exclReview.glossaryChoices.value = [{source: 'Attention Mechanism', target: '注意力机制', count: 4, selected: true}];
+    exclReview.glossaryChoices.value = [{source: 'Attention Mechanism', target: '注意力机制', evidence: '', caseSensitive: false, selected: true}];
     mocks.requestConfigPatch.mockImplementationOnce(async (patch: Record<string, unknown>) => {
       const libs = patch.glossaryLibraries as Config['glossaryLibraries'];
       const ids = patch.documentGlossaryIds as string[] | null;
@@ -2041,7 +2035,7 @@ describe('useDocumentGlossaryReview', () => {
     rejectSlow(new Error('late err'));
     await slowErrP;
     // Cover applyGlossaryChoices when reviewedColumns contains affectedId and when translatedSegments has text
-    review.glossaryChoices.value = [{source: 'Attention Mechanism', target: '注意力机制', count: 4, selected: true}];
+    review.glossaryChoices.value = [{source: 'Attention Mechanism', target: '注意力机制', evidence: '', caseSensitive: false, selected: true}];
     // Cover extractGlossaryCandidates guards (!canExtractGlossary / busy)
     await review.extractGlossaryCandidates();
     // Cover stale extractGlossaryCandidates cancelled by a second call

@@ -1084,8 +1084,7 @@ function run(request: WritingRequest, clearInstruction: boolean, label: string) 
     clearPendingStreamFrame();
     busy.value = false;
     pending.value = '';
-    bufferedPending = '';
-    pendingSourceRequest = undefined;
+    bufferedPending = ''; pendingSourceRequest = undefined;
     error.value = t('inputWriting.input.errorGeneric');
     errorCode.value = 'unavailable';
   }

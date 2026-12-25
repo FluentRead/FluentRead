@@ -1353,7 +1353,7 @@ describe('FluentRead Cloud formatters and composables edge coverage', () => {
         const applySnapshot = vi.fn();
         const onNeedsSetup = vi.fn();
         const client = {
-            requestOtp: vi.fn(async () => ({expiresInSec: 0})),
+            requestOtp: vi.fn(async (): Promise<{expiresInSec?: number}> => ({expiresInSec: 0})),
             verifyOtp: vi.fn(async () => makeSnapshot({authState: 'needs-setup'})),
         };
 
@@ -1582,7 +1582,7 @@ describe('FluentRead Cloud formatters and composables edge coverage', () => {
         const applySnapshot = vi.fn();
         const onCleared = vi.fn();
         const client = {
-            requestStepUpOtp: vi.fn(async () => ({expiresInSec: 2})),
+            requestStepUpOtp: vi.fn(async (): Promise<{expiresInSec?: number}> => ({expiresInSec: 2})),
             resetVault: vi.fn(async () => makeSnapshot({authState: 'needs-setup'})),
             deleteAccount: vi.fn(async () => makeSnapshot({authState: 'logged-out'})),
         };
@@ -1724,7 +1724,7 @@ describe('FluentRead Cloud formatters and composables edge coverage', () => {
         const applySnapshot = vi.fn();
         const client = {
             updatePreferences: vi.fn(async ({apiBaseUrl}) => makeSnapshot({apiBaseUrl})),
-            checkHealth: vi.fn(async () => ({ok: true, env: 'prod'})),
+            checkHealth: vi.fn(async (): Promise<{ok: boolean; env?: string}> => ({ok: true, env: 'prod'})),
         };
         const env = useCloudEnvDialog({client, busy, errorMessage, showDevPresets, isAlive: () => alive, tc, describeError, applySnapshot});
 

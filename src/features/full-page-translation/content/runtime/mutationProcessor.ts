@@ -513,7 +513,7 @@ export function createMutationProcessor(deps: MutationProcessorDeps) {
                     if (core.adapters.length && mutationElement && !allMutationNodesMatch(mutation, n => n.nodeType !== 1 || isTranslationArtifact(n))) {
                         for (const scopedRoot of resolveSiteAttributeMutationRoots(mutationElement, siteAttributes, hasScopeAnchors, document.documentElement)) adapterScopeRoots.add(scopedRoot);
                     }
-                    const changedTarget = statefulTarget !== undefined ? statefulTarget : (mutationElement ? resolveStatefulMutationTarget(mutationElement) : false);
+                    const changedTarget = statefulTarget ?? false;
                     const changedState = changedTarget ? getTranslationState(changedTarget) : undefined;
                     if (changedTarget && changedState) {
                         const touchesArtifact = isTranslationArtifact(mutation.target) ||
@@ -558,7 +558,7 @@ export function createMutationProcessor(deps: MutationProcessorDeps) {
                     } else {
                         enqueueFullPageRescan(session, mutation.target);
                     }
-                } else if (mutation.type === "attributes") {
+                } else {
                     if (!mutationElement) continue;
                     if ((mutationElement.localName === 'input' || mutationElement.localName === 'textarea') && controlAttributeMutation) {
                         const target = asHTMLElement(mutationElement);

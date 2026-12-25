@@ -428,7 +428,7 @@ describe('standalone OpenAI HTTP contract against the real SDK', () => {
     const {TranslationProviderDeadlineError} = await import('@/src/services/translation/requestDeadline');
     for (const status of [200, 429, 500]) {
       const controller = new AbortController();
-      const deadlineError = new TranslationProviderDeadlineError('provider deadline reached');
+      const deadlineError = new TranslationProviderDeadlineError();
       let fetchCalls = 0;
       const body = new ReadableStream<Uint8Array>({
         pull() {

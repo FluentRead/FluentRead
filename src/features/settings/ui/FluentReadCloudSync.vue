@@ -1245,8 +1245,7 @@ async function triggerSyncNow() {
   busy.value = true;
   syncing.value = true;
   try {
-    const nextSnapshot = await client.syncNow();
-    if (alive) applySnapshot(nextSnapshot);
+    applySnapshot(await client.syncNow());
   } catch (error) {
     if (!alive) return;
     errorMessage.value = describeError(error);
@@ -1254,16 +1253,10 @@ async function triggerSyncNow() {
       error instanceof FluentReadCloudError
       && (error.code === 'VAULT_LOCKED' || error.code === 'PRECONDITION_FAILED' || error.code === 'QUOTA_EXCEEDED')
     ) {
-      try {
-        const nextSnapshot = await client.getStatus();
-        if (alive) applySnapshot(nextSnapshot);
-      } catch { /* 保持当前错误提示。 */ }
+      try { applySnapshot(await client.getStatus()); } catch { /* 保持当前错误提示。 */ }
     }
   } finally {
-    if (alive) {
-      syncing.value = false;
-      busy.value = false;
-    }
+    if (alive) { syncing.value = false; busy.value = false; }
   }
 }
 
@@ -1298,8 +1291,7 @@ async function toggleAutoSync(value: boolean | string | number) {
   const enabled = Boolean(value);
   busy.value = true;
   try {
-    const nextSnapshot = await client.updatePreferences({autoSyncEnabled: enabled});
-    if (alive) applySnapshot(nextSnapshot);
+    applySnapshot(await client.updatePreferences({autoSyncEnabled: enabled}));
   } catch (error) {
     if (alive) errorMessage.value = describeError(error);
   } finally {
@@ -1342,8 +1334,7 @@ async function confirmEnableCredentials() {
 async function changeRetention(mode: CloudKeyRetentionMode) {
   busy.value = true;
   try {
-    const nextSnapshot = await client.updatePreferences({retentionMode: mode});
-    if (alive) applySnapshot(nextSnapshot);
+    applySnapshot(await client.updatePreferences({retentionMode: mode}));
   } catch (error) {
     if (alive) errorMessage.value = describeError(error);
   } finally {
@@ -1354,8 +1345,7 @@ async function changeRetention(mode: CloudKeyRetentionMode) {
 async function handleLockDevice() {
   busy.value = true;
   try {
-    const nextSnapshot = await client.lockDevice();
-    if (alive) applySnapshot(nextSnapshot);
+    applySnapshot(await client.lockDevice());
   } catch (error) {
     if (alive) errorMessage.value = describeError(error);
   } finally {
@@ -1366,9 +1356,8 @@ async function handleLockDevice() {
 async function handleLogout() {
   busy.value = true;
   try {
-    const nextSnapshot = await client.logout();
+    applySnapshot(await client.logout());
     if (!alive) return;
-    applySnapshot(nextSnapshot);
     clearInlineSetupForm();
     unlockPassphrase.value = '';
     unlockError.value = '';

@@ -9,7 +9,7 @@ import {reactive, ref} from 'vue';
 import {Config} from '@/src/core/config/model';
 import {featureServiceDefinitions} from '@/src/core/config/featureServices';
 import * as featureModels from '@/src/core/config/featureModels';
-import {parseDocument, type DocumentQueueItem, type ParsedDocument} from '@/src/app/document-translation';
+import {parseDocument, type DocumentQueueItem, type EpubTocItem, type ParsedDocument} from '@/src/app/document-translation';
 import {
   APPEARANCE_STORAGE_KEY,
   readSavedAppearance,
@@ -153,7 +153,7 @@ describe('documentStructuredView', () => {
       'docx-run-strike': true,
       'docx-run-code': true,
     });
-    expect(delimitedCellCoord({row: 0, column: 2, text: 'x'})).toBe('R1C3');
+    expect(delimitedCellCoord({row: 0, column: 2, raw: 'x', translation: '', translatable: true, selected: true, isNumeric: false, isFormula: false})).toBe('R1C3');
 
     expect([...buildInitialJsonExpandedPaths(null)]).toEqual(['$']);
     expect([...buildInitialJsonExpandedPaths({format: 'txt', segments: []} as unknown as ParsedDocument)]).toEqual(['$']);
@@ -437,9 +437,9 @@ describe('documentOutlineBuilder', () => {
         {title: 'Empty', segmentOffset: 3, segmentCount: 0},
       ],
       epubNestedToc: [
-        {title: 'Orphan', chapterIndex: -1, level: 1, fragment: ''},
-        {title: 'Chapter One', chapterIndex: 0, level: 1, fragment: 'top'},
-        {title: 'Sub', chapterIndex: 0, level: 2, fragment: 'sub'},
+        {id: 'orphan', title: 'Orphan', chapterIndex: -1, level: 1, fragment: '', href: 'orphan.xhtml'},
+        {id: 'ch1', title: 'Chapter One', chapterIndex: 0, level: 1, fragment: 'top', href: 'ch1.xhtml#top'},
+        {id: 'sub', title: 'Sub', chapterIndex: 0, level: 2, fragment: 'sub', href: 'ch1.xhtml#sub'},
       ],
       parsedDocument: epubDoc,
       settledTranslations: ['第一章', '', '第二章'],
@@ -464,8 +464,8 @@ describe('documentOutlineBuilder', () => {
       subtitleTimelineBuckets: [],
       epubChapters: [{title: 'Ch1', segmentOffset: 0, segmentCount: 1}],
       epubNestedToc: [
-        {title: 'Root', chapterIndex: 0, level: 1, fragment: ''},
-        {title: 'Child', chapterIndex: 0, fragment: ''} as unknown as {title: string; chapterIndex: number; level: number; fragment: string},
+        {id: 'root', title: 'Root', chapterIndex: 0, level: 1, fragment: '', href: 'ch1.xhtml'},
+        {id: 'child', title: 'Child', chapterIndex: 0, fragment: '', href: 'ch1.xhtml'} as unknown as EpubTocItem,
       ],
       parsedDocument: epubDoc,
       settledTranslations: [],
@@ -639,7 +639,7 @@ describe('useDocumentSettingsModel', () => {
     const config = reactive(new Config());
     config.service = 'openai';
     config.model = {...config.model, openai: 'gpt-4o-mini'};
-    config.customOpenAIProviders = [{id: 'custom-1', name: 'MyCustom', apiUrl: 'https://x.test', apiKey: 'k', models: []}];
+    config.customOpenAIProviders = [{id: 'custom-1', name: 'MyCustom', endpoint: 'https://x.test', models: []}];
     config.compositeTranslationProviders = [{id: 'composite:comp-1', name: 'MyComp', services: ['openai']} as unknown as Config['compositeTranslationProviders'][number]];
     const serviceOptions = ref([{value: 'openai', label: 'OpenAI'}]);
     const aiOverride = ref<boolean | null>(null);
@@ -778,7 +778,7 @@ describe('useDocumentSettingsModel', () => {
     expect(model.credentialWarning.value).toContain('文档翻译模型尚未配置');
     emptyModelsSpy.mockRestore();
     // Also cover custom OpenAI provider with configured model returning empty string
-    config.customOpenAIProviders = [{id: 'custom-1', name: 'C', apiUrl: 'https://x.test', apiKey: 'k', models: []}];
+    config.customOpenAIProviders = [{id: 'custom-1', name: 'C', endpoint: 'https://x.test', models: []}];
     config.documentService = 'custom-1';
     expect(model.credentialWarning.value).toContain('自定义服务');
     // Cover composite provider with AI context enabled/disabled

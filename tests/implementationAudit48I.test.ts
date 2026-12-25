@@ -298,7 +298,10 @@ describe('audit48 I actual authorized config -> SelectionTranslator -> ReadingPa
         expect(ctx.doc.querySelector('.fr-reading-answer')?.textContent).toContain('new meaning');
         expect(ctx.store.config.apiKeys).toEqual({}); expect(ctx.store.config.customHeaders).toEqual({});
         expect(JSON.stringify(ctx.tabMessages).includes('synthetic')).toBe(false);
-        expect(ctx.tabMessages.every(message => Object.keys(message as object).every(key => key === 'type' || key === 'key'))).toBe(true);
+        expect(ctx.tabMessages.every(message => Object.keys(message as object).every(key =>
+            key === 'type' || key === 'key'
+            || (key === 'revision' && Number.isSafeInteger((message as Record<string, unknown>).revision) && Number((message as Record<string, unknown>).revision) > 0),
+        ))).toBe(true);
         expect(ports.send.mock.calls.filter(([message]) => message.type === 'configStorageRead').every(([message]) => message.key === 'local:config')).toBe(true);
         expect(ctx.broadcastRuntime.warn).not.toHaveBeenCalled();
     });

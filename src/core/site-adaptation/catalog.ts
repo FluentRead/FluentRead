@@ -14,8 +14,7 @@ import type {SiteRulePack} from './types';
 function deepFreeze(value: unknown): void {
     if (typeof value !== 'object' || value === null) return;
     for (const key of Object.keys(value)) {
-        const descriptor = Object.getOwnPropertyDescriptor(value, key);
-        if (descriptor && !descriptor.get) deepFreeze(descriptor.value);
+        deepFreeze((value as Record<string, unknown>)[key]);
     }
     Object.freeze(value);
 }

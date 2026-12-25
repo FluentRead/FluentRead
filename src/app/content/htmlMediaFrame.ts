@@ -5,6 +5,7 @@
  * 模块边界：不读取跨域父 frame、不注入 MAIN-world 桥、不启动全文翻译或申请额外权限；实际媒体、模型和 UI 生命周期仍归 video-subtitle。
  */
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
+import {ensureSharedUiPortsRegistered} from '@/src/app/ui/registerUiPorts';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
 import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';
 import {isExtensionDisabledOnSite} from '@/src/features/site-rules/domain';
@@ -18,6 +19,7 @@ export async function startHtmlMediaFrameApp(ctx: ContentScriptContext): Promise
     const frameState = window as unknown as Record<string, unknown>;
     if (window.top === window || ctx.isInvalid || frameState[VIDEO_SUBTITLE_FRAME_STARTED_KEY] === true || !/^https?:$/.test(window.location.protocol)
         || (platform !== 'coursera' && platform !== 'vimeo')) return;
+    ensureSharedUiPortsRegistered();
     frameState[VIDEO_SUBTITLE_FRAME_STARTED_KEY] = true;
     const lifetime = new AbortController();
     let disposed = false;

@@ -320,12 +320,13 @@ describe('漫画独立 Worker 客户端', () => {
         await flush();
         workers[0].emit({requestId: 1, stage: 'preparing', percent: 25});
         abort.abort();
+        // 调用方等待 Promise 立即拒绝为 AbortError，但底层下载 Worker 不被硬杀。
+        await expect(pending).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
         vi.advanceTimersByTime(5_000);
         await flush();
         expect(workers[0].postMessage).toHaveBeenCalledTimes(1);
         expect(workers[0].terminate).not.toHaveBeenCalled();
         workers[0].emit({requestId: 1, success: true, result: {results: []}});
-        await expect(pending).resolves.toMatchObject({status: 'rejected'});
 
         const detachedPatch = {
             image: new Float32Array(4),

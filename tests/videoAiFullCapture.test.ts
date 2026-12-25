@@ -45,18 +45,22 @@ describe('PCM AudioWorklet renderer', () => {
     const processor = new Processor();
     port.onmessage?.({data: {type: 'noop'}});
     port.onmessage?.({data: {type: 'flush'}});
-    expect(postMessage).not.toHaveBeenCalled();
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenLastCalledWith({type: 'flushed'});
 
+    postMessage.mockClear();
     processor.process([[new Float32Array(300).fill(0.25)]]);
     expect(postMessage).not.toHaveBeenCalled();
     port.onmessage?.({data: {type: 'flush'}});
-    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledTimes(2);
     const flushed = postMessage.mock.calls[0]!;
     expect(flushed[0].pcm).toHaveLength(300);
     expect(flushed[0].pcm[0]).toBeCloseTo(0.25);
     expect(flushed[1]).toEqual([flushed[0].pcm.buffer]);
+    expect(postMessage.mock.calls[1]).toEqual([{type: 'flushed'}]);
     port.onmessage?.({data: {type: 'flush'}});
-    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledTimes(3);
+    expect(postMessage).toHaveBeenLastCalledWith({type: 'flushed'});
   });
 });
 
@@ -1845,14 +1849,38 @@ describe('HTML live and long-media playback capture', () => {
     expect(f.controller.start()).toBe(true);
     await vi.waitFor(() => expect(Worklet.last.port.onmessage).toBeTypeOf('function'));
     const port = Worklet.last.port as {postMessage?: ReturnType<typeof vi.fn>; onmessage: ((ev: {data: unknown}) => void) | null};
+    const inflight = new Float32Array(2048).fill(0.06);
     const flushed = new Float32Array(512).fill(0.08);
     port.postMessage = vi.fn((msg: {type: string}) => {
-      if (msg.type === 'flush') port.onmessage?.({data: {pcm: flushed, sampleRate: 16_000}});
+      if (msg.type === 'flush') {
+        port.onmessage?.({data: {pcm: inflight, sampleRate: 16_000}});
+        port.onmessage?.({data: {pcm: flushed, sampleRate: 16_000}});
+        port.onmessage?.({data: {type: 'flushed'}});
+      }
     });
+    port.onmessage?.({data: {type: 'flushed'}});
     port.onmessage?.({data: {pcm: new Float32Array(160_000).fill(0.04), sampleRate: 16_000}});
     expect(f.controller.finishPlaybackCapture()).toBe(true);
     await vi.waitFor(() => expect(f.controller.getPhase()).toBe('ready'));
     expect(port.postMessage).toHaveBeenCalledWith({type: 'flush'});
+    f.controller.destroy();
+  });
+
+  it('completes flushWorklet promptly if previous onmessage throws on an in-flight chunk', async () => {
+    const f = worklet();
+    expect(f.controller.start()).toBe(true);
+    await vi.waitFor(() => expect(Worklet.last.port.onmessage).toBeTypeOf('function'));
+    const port = Worklet.last.port as {postMessage?: ReturnType<typeof vi.fn>; onmessage: ((ev: {data: unknown}) => void) | null};
+    port.onmessage?.({data: {pcm: new Float32Array(160_000).fill(0.04), sampleRate: 16_000}});
+    port.onmessage = () => { throw new Error('consumer failure'); };
+    port.postMessage = vi.fn((msg: {type: string}) => {
+      if (msg.type === 'flush') {
+        port.onmessage?.({data: {pcm: new Float32Array(128).fill(0.05), sampleRate: 16_000}});
+        port.onmessage?.({data: {type: 'flushed'}});
+      }
+    });
+    expect(f.controller.finishPlaybackCapture()).toBe(true);
+    await vi.waitFor(() => expect(f.controller.getPhase()).toBe('ready'));
     f.controller.destroy();
   });
 });

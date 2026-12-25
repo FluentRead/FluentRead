@@ -82,6 +82,97 @@ export function configureShadowUiDefaults(defaults: ShadowUiDefaults): void {
   }
 }
 
+const LAZY_CSS_HOOKED = Symbol.for('fluentread.lazyCssHooked');
+
+interface LazyCssCachedEntry {
+  raw: string;
+  ctor: typeof CSSStyleSheet;
+  sheet: CSSStyleSheet | null;
+  shadowCss: string;
+  documentCss?: string;
+}
+
+type LazyCssListener = (key: string, rawCss: string) => void;
+
+interface LazyCssGlobals {
+  __FLUENTREAD_LAZY_CSS__?: Map<string, string>;
+  __FLUENTREAD_LAZY_CSS_CACHE__?: Map<string, LazyCssCachedEntry>;
+  __FLUENTREAD_LAZY_CSS_LISTENERS__?: Set<LazyCssListener>;
+}
+
+function getOrCreateLazyCssMap(): Map<string, string> {
+  const globals = globalThis as unknown as LazyCssGlobals;
+  const map = globals.__FLUENTREAD_LAZY_CSS__ ??= new Map<string, string>();
+  const marker = map as unknown as Record<symbol, boolean>;
+  if (!marker[LAZY_CSS_HOOKED]) {
+    const originalSet = Map.prototype.set.bind(map);
+    marker[LAZY_CSS_HOOKED] = true;
+    map.set = (key: string, value: string) => {
+      const result = originalSet(key, value);
+      if (value) {
+        const listeners = globals.__FLUENTREAD_LAZY_CSS_LISTENERS__;
+        if (listeners) {
+          for (const listener of listeners) {
+            try { listener(key, value); } catch { /* 单个失效界面不能阻断其他 ShadowRoot。 */ }
+          }
+        }
+      }
+      return result;
+    };
+  }
+  return map;
+}
+
+function appendLazyCssToShadow(shadow: ShadowRoot, key: string, rawCss: string, skipFallbackKeys?: ReadonlySet<string>): void {
+  const normalizedCss = rawCss.replaceAll(':root', ':host');
+  if ('adoptedStyleSheets' in shadow && typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype) {
+    try {
+      const globals = globalThis as unknown as LazyCssGlobals;
+      const cache = globals.__FLUENTREAD_LAZY_CSS_CACHE__ ??= new Map<string, LazyCssCachedEntry>();
+      let parsed = cache.get(key);
+      if (!parsed || parsed.raw !== rawCss || parsed.ctor !== CSSStyleSheet) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(normalizedCss);
+        parsed = {raw: rawCss, ctor: CSSStyleSheet, sheet, shadowCss: normalizedCss};
+        cache.set(key, parsed);
+      }
+      if (parsed.sheet && !shadow.adoptedStyleSheets.includes(parsed.sheet)) {
+        shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, parsed.sheet];
+      }
+      return;
+    } catch {
+      // 降级为追加 <style> 元素。
+    }
+  }
+  if (skipFallbackKeys?.has(key)) return;
+  const style = document.createElement('style');
+  style.setAttribute('data-fr-lazy-css', key);
+  style.textContent = normalizedCss;
+  (shadow as ParentNode).append(style);
+}
+
+/** 订阅后续异步分块注册进 `__FLUENTREAD_LAZY_CSS__` 的样式并热追加到活跃 ShadowRoot（卸载时退订）。 */
+function subscribeLazyShadowCss(shadow: ShadowRoot | undefined, initialKeys: ReadonlySet<string>): () => void {
+  if (!shadow) return () => {};
+  const globals = globalThis as unknown as LazyCssGlobals;
+  const map = getOrCreateLazyCssMap();
+  const appliedKeys = new Set<string>();
+  const apply = (key: string, rawCss: string, allowFallbackForInitial: boolean) => {
+    if (!rawCss || appliedKeys.has(key)) return;
+    appliedKeys.add(key);
+    appendLazyCssToShadow(shadow, key, rawCss, allowFallbackForInitial ? undefined : initialKeys);
+  };
+  for (const [key, rawCss] of map) {
+    apply(key, rawCss, false);
+  }
+  const listener: LazyCssListener = (key, rawCss) => apply(key, rawCss, true);
+  const listeners = globals.__FLUENTREAD_LAZY_CSS_LISTENERS__ ??= new Set<LazyCssListener>();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 function attachSharedTokensSheet(shadow: ShadowRoot | undefined): void {
   if (!shadow || !layeredShadowTokensCss) return;
   if ('adoptedStyleSheets' in shadow) {
@@ -209,10 +300,16 @@ export async function createVueShadowUi(
   let initialMount: VueShadowMount | null | undefined;
   let shadowHost: HTMLElement | undefined;
   let stopZoomSync: (() => void) | undefined;
+  let stopLazyCss: (() => void) | undefined;
   const stopHostZoomSync = () => {
     stopZoomSync?.();
     stopZoomSync = undefined;
   };
+  const stopLazyCssSync = () => {
+    stopLazyCss?.();
+    stopLazyCss = undefined;
+  };
+  const initialLazyKeys = new Set<string>(getOrCreateLazyCssMap().keys());
   const useConstructableTokens = typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype;
   const zIndex = options.zIndex ?? 2_147_483_647;
   const foundationCss = buildShadowFoundationCss(options.viewport, options.hostPosition, zIndex)
@@ -267,6 +364,7 @@ export async function createVueShadowUi(
     onRemove(mounted) {
       if (currentMount === mounted) {
         stopHostZoomSync();
+        stopLazyCssSync();
         currentMount = undefined;
       }
       try { mounted?.app.unmount(); }
@@ -288,6 +386,7 @@ export async function createVueShadowUi(
   }
   try {
     if (useConstructableTokens) attachSharedTokensSheet(ui.shadow);
+    stopLazyCss = subscribeLazyShadowCss(ui.shadow, initialLazyKeys);
     shadowHost = ui.shadowHost;
     ui.shadowHost.id = options.hostId;
     ui.shadowHost.setAttribute('data-fluent-read-ui', options.name);
@@ -299,6 +398,7 @@ export async function createVueShadowUi(
     // mount 端口可能在 app 已返回后抛错；新一代已接管时只保留新 UI。
     if (ctx.isInvalid || !ui.mounted || ui.mounted === initialMount) {
       stopHostZoomSync();
+      stopLazyCssSync();
       try { ui.remove(); } catch { /* 清理失败不能覆盖构建错误。 */ }
     }
     throw error;

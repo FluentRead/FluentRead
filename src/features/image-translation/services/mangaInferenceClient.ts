@@ -173,6 +173,7 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
                 canceled = true;
                 stage = 'canceled';
                 // prepare 没有页面推理，且推理请求处于 preparing 下载阶段时也不硬杀正在下载的模型；原有阶段看守仍生效。
+                // 外层 request() 已通过 signal 监听器立即向调用方 reject AbortError，此处仅保活后台预热下载。
                 // 推理优先通过协作取消提前结束，仅在单次原生内核无法及时响应时回退硬终止。
                 if (!message.type.startsWith('prepare') && currentStage !== 'preparing') {
                     try { current.postMessage({type: 'cancel', requestId, cpu}); }

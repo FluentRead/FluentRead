@@ -433,7 +433,7 @@ function skinSwatchStyle(skin: typeof VIDEO_SUBTITLE_SKINS[number]): Record<stri
 }
 .subtitle-skin-swatch b, .subtitle-skin-swatch em { paint-order: stroke fill; font-style: normal; }
 .subtitle-skin-swatch b { font-weight: 600; }
-.subtitle-skin-swatch em { color: var(--skin-translation-color); font-size: 10px; font-weight: 600; }
+.subtitle-skin-swatch em { color: var(--skin-translation-color); font-size: 11px; font-weight: 600; }
 
 /* L2 默认折叠的微调区 */
 .subtitle-appearance-advanced {

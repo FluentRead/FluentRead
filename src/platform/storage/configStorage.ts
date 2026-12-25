@@ -515,7 +515,7 @@ interface ConfigStorageReadResponse {
 }
 
 type SettledConfigStorageRead =
-    | {ok: true; value: unknown}
+    | {ok: true; value: unknown; fromBackground?: boolean}
     | {ok: false; error: unknown};
 
 function isChangedMessage(value: unknown): value is {type: typeof CONFIG_STORAGE_CHANGED_MESSAGE; key: string; revision?: number} {
@@ -635,7 +635,7 @@ export function createRemoteConfigStorage(
                 const response = await runtime.sendMessage({type: CONFIG_STORAGE_READ_MESSAGE, key}) as ConfigStorageReadResponse | undefined;
                 if (response?.success === false) throw new Error(response.error || '后台读取配置失败');
                 if (!response || response.success !== true) throw new Error('后台读取配置没有返回结果');
-                return {ok: true, value: response.value ?? null};
+                return {ok: true, value: response.value ?? null, fromBackground: true};
             } catch (error) {
                 return {ok: false, error};
             }
@@ -645,7 +645,11 @@ export function createRemoteConfigStorage(
         if (!stable.result.ok) throw stable.result.error;
         const value = stable.result.value;
         const resolvedRevision = getConfigRevisionFast(value);
-        if (resolvedRevision > (minRevisions.get(key) ?? 0)) {
+        // 后台权威读取若发现 revision 回退或归零（如清空/重建存储），重置本地单调下限以避免永久屏蔽投影。
+        if (stable.result.fromBackground) {
+            if (resolvedRevision > 0) minRevisions.set(key, resolvedRevision);
+            else minRevisions.delete(key);
+        } else if (resolvedRevision > (minRevisions.get(key) ?? 0)) {
             minRevisions.set(key, resolvedRevision);
         }
         // 较早请求无论先到还是晚到，都必须等待当前最新请求并返回它的结果；只有

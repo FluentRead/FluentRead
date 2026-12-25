@@ -10,7 +10,7 @@ import {translateLegacyText} from '@/src/core/i18n';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 import {learningMaterialLegacyText} from '@/src/core/i18n/messages/learningMaterials';
 import {getLearningCenterMessages} from '@/src/core/i18n/messages/learningCenter';
-import {createUiI18nPlugin} from '@/src/ui/i18n';
+import {configureUiI18nRuntimePorts, createUiI18nPlugin} from '@/src/ui/i18n';
 import {MaterialBackupExportError} from '@/src/features/vocabulary/materialBackupExportClient';
 import MaterialListItem from '@/src/features/vocabulary/ui/MaterialListItem.vue';
 import MaterialDetailPane from '@/src/features/vocabulary/ui/MaterialDetailPane.vue';
@@ -29,6 +29,14 @@ vi.mock('@/src/services/config/store', () => ({
 vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: async () => true}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: async () => ({success: true})}}}));
 
+configureUiI18nRuntimePorts({
+    getUiLanguage: () => 'en-US',
+    configReady: Promise.resolve(),
+    getConfigRevision: () => 0,
+    subscribeConfig: () => () => undefined,
+    requestConfigPatch: async () => undefined,
+    ensureUiLanguageBundle: async () => true,
+});
 registerAllUiLanguageBundles();
 const languages = ['en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const;
 

@@ -461,14 +461,16 @@ describe('background config persistence handler', () => {
 
         const latest = handler.handle(latestMessage, {});
         await vi.waitFor(() => expect(saveConfig).toHaveBeenCalledOnce());
-        await expect(handler.handle({
+        // 旧序号须等待更高序号 replace 落盘后再返回，避免后者失败时误报 success: true
+        const stale = handler.handle({
             ...latestMessage,
             config: {marker: 'stale-pending'},
             sequence: 1,
-        }, {})).resolves.toEqual({success: true, revision: 4});
+        }, {});
         const duplicate = handler.handle(latestMessage, {});
         releaseSave();
 
+        await expect(stale).resolves.toEqual({success: true, revision: 4});
         await expect(latest).resolves.toEqual({success: true, revision: 4});
         await expect(duplicate).resolves.toEqual({success: true, revision: 4});
         expect(saveConfig).toHaveBeenCalledOnce();
@@ -663,6 +665,47 @@ describe('background config persistence handler', () => {
             {theme: 'light'}, expect.anything(), expect.anything(), expect.anything(),
         );
         expect(dependencies.saveConfig).toHaveBeenCalledTimes(4);
+    });
+
+    it('排队中的 replace 被后续 replace 取代时，若后者写盘失败则前者同样拒绝而非误报成功', async () => {
+        let releaseReady!: () => void;
+        const ready = new Promise<void>(resolve => { releaseReady = resolve; });
+        const dependencies = createDependencies({
+            ready,
+            saveConfig: vi.fn(async (next: TestConfig) => {
+                if (next.marker === 'failing-replace') throw new Error('disk full');
+            }),
+        });
+        const handler = createConfigPersistenceHandler(dependencies);
+
+        const first = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'queued-replace'},
+            clientId: 'replace-fail-client',
+            sequence: 1,
+        }, {});
+        const second = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'failing-replace'},
+            clientId: 'replace-fail-client',
+            sequence: 2,
+        }, {});
+        // 前置拦截路径：seq 0 < seq 2 且 seq 2 尚在途
+        const earlier = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'earlier-replace'},
+            clientId: 'replace-fail-client',
+            sequence: 1,
+        }, {});
+
+        releaseReady();
+        await expect(first).rejects.toThrow('disk full');
+        await expect(second).rejects.toThrow('disk full');
+        await expect(earlier).rejects.toThrow('disk full');
+        expect(dependencies.saveConfig).toHaveBeenCalledTimes(1);
     });
 });
 

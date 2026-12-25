@@ -28,10 +28,12 @@ export function registerVideoPcmWorklet(scope: PcmWorkletScope): void {
         }
 
         private flush(): void {
-            if (this.filled === 0) return;
-            const pcm = this.block.slice(0, this.filled);
-            this.filled = 0;
-            this.port.postMessage({pcm, sampleRate: scope.sampleRate}, [pcm.buffer]);
+            if (this.filled > 0) {
+                const pcm = this.block.slice(0, this.filled);
+                this.filled = 0;
+                this.port.postMessage({pcm, sampleRate: scope.sampleRate}, [pcm.buffer]);
+            }
+            this.port.postMessage({type: 'flushed'});
         }
 
         process(inputs: Float32Array[][]): boolean {

@@ -8,7 +8,8 @@ import { parseHTML } from 'linkedom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {VocabularyEntry, VocabularyBookExport} from '@/src/features/vocabulary/learningModel';
 import {hasUiLanguageBundle, translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
-import {createUiI18nPlugin, UI_I18N_KEY, useUiI18n, type UiI18nContext} from '@/src/ui/i18n';
+import {configureUiI18nRuntimePorts, createUiI18nPlugin, UI_I18N_KEY, useUiI18n, type UiI18nContext} from '@/src/ui/i18n';
+import {configureThemeConfigSource} from '@/src/ui/useThemeMode';
 import {createUiLanguageBundleLoader} from '@/src/platform/i18n/uiLanguageBundles';
 
 const languageLoader = vi.hoisted(() => ({ensure: vi.fn<(language: unknown) => Promise<boolean>>()}));
@@ -46,6 +47,19 @@ function setComponentTestState(state: ComponentTestState | undefined): void {
   if (state) target[TEST_STATE_KEY] = state;
   else delete target[TEST_STATE_KEY];
 }
+
+configureUiI18nRuntimePorts({
+  getUiLanguage: () => (globalThis as any).__fluentReadVocabularyLifecycleTest?.config?.uiLanguage ?? 'zh-CN',
+  get configReady() { return (globalThis as any).__fluentReadVocabularyLifecycleTest?.configReady ?? Promise.resolve(); },
+  getConfigRevision: () => 0,
+  subscribeConfig: (listener) => (globalThis as any).__fluentReadVocabularyLifecycleTest?.subscribeConfig(listener) ?? (() => undefined),
+  requestConfigPatch: (...args: unknown[]) => (globalThis as any).__fluentReadVocabularyLifecycleTest.requestConfigPatch(...args),
+  ensureUiLanguageBundle: (language) => languageLoader.ensure(language),
+});
+configureThemeConfigSource({
+  getConfig: () => ((globalThis as any).__fluentReadVocabularyLifecycleTest?.config ?? {theme: 'auto'}) as any,
+  subscribe: (listener) => (globalThis as any).__fluentReadVocabularyLifecycleTest?.subscribeConfig(listener) ?? (() => undefined),
+});
 
 // SFC imports are instrumented by the shared Vitest/Vite pipeline. Only external ports vary by fixture.
 vi.mock('element-plus', () => ({ElMessageBox: {confirm: (...args: unknown[]) => (globalThis as any).__fluentReadVocabularyLifecycleTest.confirm?.(...args) ?? Promise.resolve()}, ElOption: {props:['value','label'],setup:(props:any)=>()=>runtime.h('option',{value:props.value},props.label)}}));

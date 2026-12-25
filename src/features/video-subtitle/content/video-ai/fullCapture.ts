@@ -657,7 +657,9 @@ export class VideoAiFullCaptureController {
       };
 
       if ('port' in processor) {
-        processor.port.onmessage = event => receiveAudio([event.data.pcm], event.data.sampleRate);
+        processor.port.onmessage = event => {
+          if (event.data?.pcm) receiveAudio([event.data.pcm], event.data.sampleRate);
+        };
         processor.onprocessorerror = () => {if (this.isCurrentSession(epoch)) this.fail(new Error('当前浏览器无法完整采集媒体音频，请使用桌面版 Edge 或 Chrome'));};
       } else {
         processor.onaudioprocess = event => receiveAudio(Array.from({length: event.inputBuffer.numberOfChannels},
@@ -887,8 +889,16 @@ export class VideoAiFullCaptureController {
       };
       const timer = window.setTimeout(done, 40);
       node.port.onmessage = (event) => {
-        previous?.call(node.port, event);
-        done();
+        const data = event?.data as {type?: unknown} | null | undefined;
+        if (data?.type === 'flushed') {
+          done();
+          return;
+        }
+        try {
+          previous?.call(node.port, event);
+        } catch {
+          done();
+        }
       };
       try { node.port.postMessage({type: 'flush'}); } catch { done(); }
     });

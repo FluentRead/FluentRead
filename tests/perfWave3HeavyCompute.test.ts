@@ -650,6 +650,22 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         failNextPost = true;
         expect((await pool.runLayout({atoms: [], graphics: [], width: 500, height: 700})).blocks).toEqual([]);
 
+        // 连续错误计数在任务成功后归零，偶发错误不会永久耗尽 Worker 池
+        const recoverPool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: makeMockWorker});
+        for (let i = 0; i < 2; i += 1) {
+            triggerNextOnError = true;
+            expect((await recoverPool.runLayout({atoms: [], graphics: [], width: 100, height: 100})).blocks).toEqual([]);
+        }
+        expect((await recoverPool.runLayout({atoms: [], graphics: [], width: 100, height: 100})).blocks).toEqual([]);
+        expect(recoverPool.size).toBe(1);
+        for (let i = 0; i < 2; i += 1) {
+            triggerNextOnError = true;
+            expect((await recoverPool.runLayout({atoms: [], graphics: [], width: 100, height: 100})).blocks).toEqual([]);
+        }
+        expect((await recoverPool.runLayout({atoms: [], graphics: [], width: 100, height: 100})).blocks).toEqual([]);
+        expect(recoverPool.size).toBe(1);
+        recoverPool.dispose();
+
         // worker.onerror on healthy layout task -> terminates slot & falls back cleanly
         const layoutErrorPool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: makeMockWorker});
         triggerNextOnError = true;

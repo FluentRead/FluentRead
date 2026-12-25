@@ -547,16 +547,20 @@ async function persistAndApplyCommit<Session extends DriveSession>(
     }
     const markRemoteCommitPendingLocalSync = async () => {
         if (!didWriteRemote) return;
-        await ports.writeState({
-            version: 1,
-            connected: false,
-            accountId: state.accountId,
-            baseline: state.baseline,
-            lastSyncedAt: state.lastSyncedAt,
-            ...(state.lastSyncedAccount ? {lastSyncedAccount: state.lastSyncedAccount} : {}),
-            ...(state.cleanupPending ? {cleanupPending: true as const} : {}),
-            remoteCommitPendingLocalSync: true,
-        });
+        try {
+            await ports.writeState({
+                version: 1,
+                connected: false,
+                accountId: state.accountId,
+                baseline: state.baseline,
+                lastSyncedAt: state.lastSyncedAt,
+                ...(state.lastSyncedAccount ? {lastSyncedAccount: state.lastSyncedAccount} : {}),
+                ...(state.cleanupPending ? {cleanupPending: true as const} : {}),
+                remoteCommitPendingLocalSync: true,
+            });
+        } catch (stateError) {
+            console.warn('[FluentRead] 标记云端已提交待本机同步状态失败', stateError);
+        }
     };
     const runLocal = <T>(operation: () => Promise<T>): Promise<T> => (
         ports.runLocalMutation ? ports.runLocalMutation(operation) : operation()

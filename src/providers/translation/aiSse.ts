@@ -57,20 +57,31 @@ export async function readSseEvents(
         }
         if (cursor < text.length) pendingParts.push(text.slice(cursor));
     };
-    let rejectOnAbort!: (reason?: unknown) => void;
-    const abortPromise = new Promise<never>((_resolve, reject) => {
-        rejectOnAbort = reject;
-    });
-    void abortPromise.catch(() => undefined);
+    let rejectPendingRead: ((reason?: unknown) => void) | null = null;
     const onAbort = () => {
         void reader.cancel().catch(() => undefined);
-        rejectOnAbort(abortErrorFromSignal(signal));
+        const pendingReject = rejectPendingRead;
+        rejectPendingRead = null;
+        pendingReject?.(abortErrorFromSignal(signal));
     };
+    const readNext = () => new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+        rejectPendingRead = reject;
+        reader.read().then(
+            (result) => {
+                rejectPendingRead = null;
+                resolve(result);
+            },
+            (error) => {
+                rejectPendingRead = null;
+                reject(error);
+            },
+        );
+    });
     signal.addEventListener('abort', onAbort, {once: true});
     try {
         for (;;) {
             if (signal.aborted) throw abortErrorFromSignal(signal);
-            const {done, value} = await Promise.race([reader.read(), abortPromise]);
+            const {done, value} = await readNext();
             if (signal.aborted) throw abortErrorFromSignal(signal);
             if (done) break;
             pushDecoded(decoder.decode(value, {stream: true}));
@@ -80,6 +91,7 @@ export async function readSseEvents(
         if (pendingParts.length > 0) consumeLine(pendingParts.join(''));
         if (signal.aborted) throw abortErrorFromSignal(signal);
     } finally {
+        rejectPendingRead = null;
         signal.removeEventListener('abort', onAbort);
         cancelResponseReader(reader);
     }

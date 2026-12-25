@@ -991,7 +991,10 @@ describe('远程配置 storage port', () => {
     it('minRevision guard skips stale publicConfigProjection on read, changed message, and watch push', async () => {
         const messageListeners: Array<(msg: unknown) => void> = [];
         let watchPush: ((next: Record<string, unknown> | null) => void) | undefined;
-        const sendMessage = vi.fn(async () => ({success: true, value: {to: 'de', __fluentConfigRevision: 2}}));
+        const sendMessage = vi.fn(async (): Promise<{success: boolean; value: Record<string, unknown> | null}> => ({
+            success: true,
+            value: {to: 'de', __fluentConfigRevision: 2},
+        }));
         const publicProjection = {
             get: vi.fn(async () => ({to: 'en', __fluentConfigRevision: 1})),
             set: vi.fn(async () => undefined),
@@ -1021,5 +1024,17 @@ describe('远程配置 storage port', () => {
         const countBefore = observed.length;
         watchPush?.({to: 'en', __fluentConfigRevision: 1});
         expect(observed).toHaveLength(countBefore);
+
+        // 存储重建导致后台权威读取 revision 回退至 1 -> 重置 minRevisions，投影恢复生效
+        sendMessage.mockResolvedValueOnce({success: true, value: {to: 'es', __fluentConfigRevision: 1}});
+        expect(await remote.getItem('local:config', {minRevision: 5})).toEqual({to: 'es', __fluentConfigRevision: 1});
+        watchPush?.({to: 'it', __fluentConfigRevision: 2});
+        expect(observed.at(-1)).toEqual({to: 'it', __fluentConfigRevision: 2});
+
+        // 后台权威读取返回无 revision 值（如存储被清空）-> 清除 minRevisions 下限
+        sendMessage.mockResolvedValueOnce({success: true, value: null});
+        expect(await remote.getItem('local:config', {minRevision: 10})).toBeNull();
+        publicProjection.get.mockResolvedValueOnce({to: 'pt', __fluentConfigRevision: 1});
+        expect(await remote.getItem('local:config')).toEqual({to: 'pt', __fluentConfigRevision: 1});
     });
 });

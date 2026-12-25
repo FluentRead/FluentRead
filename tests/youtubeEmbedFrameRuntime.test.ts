@@ -10,9 +10,11 @@ import {resolve} from 'node:path';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 const ports = vi.hoisted(() => ({config: {} as Record<string, unknown>, listeners: new Set<(next: Record<string, unknown>) => void>(),
     htmlFrame: vi.fn(), mount: vi.fn(), unmount: vi.fn(), language: vi.fn(), bridge: vi.fn(), bridgeMain: vi.fn(),
+    ensureSharedUiPortsRegistered: vi.fn(),
     sendMessage: vi.fn(), waitDocument: vi.fn(), stopScanner: vi.fn(), activate: undefined as undefined | (() => () => void),
     actions: null as null | {suspend(): void; resume(): void; dispose(): void}, suspended: false, signal: undefined as AbortSignal | undefined,
 }));
+vi.mock('@/src/app/ui/registerUiPorts', () => ({ensureSharedUiPortsRegistered: ports.ensureSharedUiPortsRegistered}));
 vi.mock('@/src/app/content/htmlMediaFrame', () => ({startHtmlMediaFrameApp: ports.htmlFrame}));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(),
     subscribeConfig: (fn: (next: Record<string, unknown>) => void) => {ports.listeners.add(fn);return () => ports.listeners.delete(fn);}}));
@@ -60,6 +62,7 @@ beforeEach(() => {
     for (const key of Object.keys(ports.config)) delete ports.config[key];
     Object.assign(ports.config, {on: true, disabledExtensionDomains: [], uiLanguage: 'en-US'});
     ports.htmlFrame.mockReset();
+    ports.ensureSharedUiPortsRegistered.mockReset();
     ports.listeners.clear(); ports.suspended = false; ports.actions = null; ports.signal = undefined;
     ports.activate = undefined; ports.stopScanner.mockReset();
     ports.waitDocument.mockReset().mockResolvedValue(true);
@@ -80,7 +83,7 @@ describe('YouTube 内嵌字幕组合根', () => {
         expect(ports.mount).not.toHaveBeenCalled(); expect(ports.actions).toBeNull();
     });
     it('配置水合后仅挂载一次，广播复用挂载并加载当前语言包', async () => {
-        await startYoutubeEmbedContentApp(ctx()); expect(ports.mount).toHaveBeenCalledOnce(); expect(ports.listeners.size).toBe(1);
+        await startYoutubeEmbedContentApp(ctx()); expect(ports.ensureSharedUiPortsRegistered).toHaveBeenCalledOnce(); expect(ports.mount).toHaveBeenCalledOnce(); expect(ports.listeners.size).toBe(1);
         expect(ports.language).toHaveBeenCalledWith('en-US'); expect(ports.bridge).toHaveBeenLastCalledWith(document, true);
         ports.config.uiLanguage = 'zh-CN'; changed(); await Promise.resolve();
         expect(ports.language).toHaveBeenLastCalledWith('zh-CN'); expect(ports.mount).toHaveBeenCalledOnce();

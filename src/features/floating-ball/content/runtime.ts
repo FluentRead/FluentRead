@@ -45,7 +45,17 @@ interface FloatingBallExposed {
   setPopupOpen?: (open: boolean) => void;
 }
 
-const AsyncFloatingBall = defineAsyncComponent(() => import('@/src/features/floating-ball/ui/FloatingBall.vue').then(mod => mod.default));
+let floatingBallLoader: Promise<{default: typeof import('@/src/features/floating-ball/ui/FloatingBall.vue').default}> | null = null;
+
+function loadFloatingBallModule() {
+  return floatingBallLoader ??= import('@/src/features/floating-ball/ui/FloatingBall.vue')
+    .catch((error) => {
+      floatingBallLoader = null;
+      throw error;
+    });
+}
+
+const AsyncFloatingBall = defineAsyncComponent(() => loadFloatingBallModule().then((mod) => mod.default));
 export const FloatingBallLazyHost = defineComponent({
   name: 'FloatingBallLazyHost',
   inheritAttrs: false,
@@ -391,6 +401,8 @@ export function mountFloatingBall(ctx?: ContentScriptContext, highlightPort?: Fl
   unsubscribeInformationHighlight = stopHighlight;
 
   unfinishedMounts += 1;
+  // 并行预热 FloatingBall 分块，配合 Shadow UI 的 __FLUENTREAD_LAZY_CSS__ 热追加监听确保首帧即带完整样式。
+  void loadFloatingBallModule().catch(() => undefined);
   let creation: ReturnType<typeof createVueShadowUi>;
   try {creation = createVueShadowUi(contentScriptContext, {
     name: 'fluent-read-floating-ball-ui',

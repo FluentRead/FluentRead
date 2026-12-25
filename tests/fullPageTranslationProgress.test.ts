@@ -826,6 +826,14 @@ describe('进度面板稳定 key 的完整 DOM 与真实 i18n 生命周期', () 
     const advance = async (ms: number) => {await vi.advanceTimersByTimeAsync(ms); await flush();};
     try {
       const i18n = await import('@/src/ui/i18n');
+      i18n.configureUiI18nRuntimePorts({
+        getUiLanguage: () => store.config.uiLanguage,
+        configReady: store.configReady,
+        getConfigRevision: store.getConfigRevision,
+        subscribeConfig: store.subscribeConfig,
+        requestConfigPatch: (patch) => store.requestConfigPatch(patch),
+        ensureUiLanguageBundle: ensure,
+      });
       const compiled = compileVueInlineFixture(panelFile, {id: 'progress-panel-full-render-owner'});
       expect(compiled.parseErrors).toEqual([]);
       // 仅以同步 slot 端口代替 CSS 过渡；完整业务模板、Vue响应式、DOM事件均实际运行。
@@ -836,9 +844,9 @@ describe('进度面板稳定 key 的完整 DOM 与真实 i18n 生命周期', () 
       }).outputText;
       new Function('require', 'exports', themeCode)((id: string) => {
         if (id === 'vue') return vue;
-        if (id === '@/src/services/config/store') return store;
         throw new Error(`Unexpected full progress theme dependency ${id}`);
       }, themeExports);
+      themeExports.configureThemeConfigSource({getConfig: () => store.config, subscribe: store.subscribeConfig});
       const module = {exports: {} as {default: vue.Component}};
       new Function('require', 'exports', 'module', compiled.code)((id: string) => {
         if (id === 'vue') return {...vue, Transition: TransitionPort};

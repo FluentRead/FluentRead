@@ -9,7 +9,8 @@ import {parseHTML} from 'linkedom';
 import {afterEach,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
 import type {App} from 'vue';
 import type {PersonalCorrectionRecord} from '@/src/core/personal-corrections/public';
-import {createUiI18nPlugin} from '@/src/ui/i18n';
+import {configureUiI18nRuntimePorts, createUiI18nPlugin} from '@/src/ui/i18n';
+import {configureThemeConfigSource} from '@/src/ui/useThemeMode';
 import {translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 import './helpers/vueDomFixture';
@@ -18,6 +19,18 @@ const mocks=vi.hoisted(()=>({config:{theme:'auto',interfaceSkin:'default',uiLang
 vi.mock('@/src/services/config/store',()=>({config:mocks.config,configReady:Promise.resolve(),getConfigRevision:()=>0,requestConfigPatch:vi.fn(),subscribeConfig:(fn:(value:any)=>void)=>{mocks.listeners.add(fn);return()=>{mocks.listeners.delete(fn);mocks.stop();};}}));
 vi.mock('webextension-polyfill',()=>({default:{runtime:{sendMessage:vi.fn()}}}));
 vi.mock('@/src/platform/i18n/uiLanguageBundles',()=>({ensureUiLanguageBundle:async()=>true}));
+configureUiI18nRuntimePorts({
+  getUiLanguage:()=>mocks.config.uiLanguage,
+  configReady:Promise.resolve(),
+  getConfigRevision:()=>0,
+  requestConfigPatch:async()=>undefined,
+  subscribeConfig:(fn)=>{mocks.listeners.add(fn);return()=>{mocks.listeners.delete(fn);mocks.stop();};},
+  ensureUiLanguageBundle:async()=>true,
+});
+configureThemeConfigSource({
+  getConfig:()=>mocks.config as any,
+  subscribe:(fn)=>{mocks.listeners.add(fn);return()=>{mocks.listeners.delete(fn);mocks.stop();};},
+});
 registerAllUiLanguageBundles();
 const runtime=createRequire(import.meta.url)('vue') as typeof import('vue');
 let component:any,app:App|undefined,document:Document,window:ReturnType<typeof parseHTML>['window'],focused:HTMLElement|null;

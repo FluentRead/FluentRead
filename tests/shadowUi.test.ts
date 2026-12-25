@@ -619,4 +619,77 @@ describe('Vue Shadow UI 平台适配器', () => {
       });
     }
   });
+
+  it('在异步分块注册 __FLUENTREAD_LAZY_CSS__ 时向活跃 ShadowRoot 热追加样式、避免重复并卸载退订', async () => {
+    class FakeCSSStyleSheet {
+      cssText = '';
+      replaceSync(text: string) { this.cssText = text; }
+    }
+    vi.stubGlobal('CSSStyleSheet', FakeCSSStyleSheet);
+    const {document} = parseHTML('<html><head></head><body></body></html>');
+    vi.stubGlobal('document', document);
+
+    const globals = globalThis as unknown as {
+      __FLUENTREAD_LAZY_CSS__?: Map<string, string>;
+      __FLUENTREAD_LAZY_CSS_CACHE__?: Map<string, unknown>;
+      __FLUENTREAD_LAZY_CSS_LISTENERS__?: Set<(...args: unknown[]) => void>;
+    };
+    const prevMap = globals.__FLUENTREAD_LAZY_CSS__;
+    const prevCache = globals.__FLUENTREAD_LAZY_CSS_CACHE__;
+    const prevListeners = globals.__FLUENTREAD_LAZY_CSS_LISTENERS__;
+    delete globals.__FLUENTREAD_LAZY_CSS__;
+    delete globals.__FLUENTREAD_LAZY_CSS_CACHE__;
+    delete globals.__FLUENTREAD_LAZY_CSS_LISTENERS__;
+    try {
+      const app = {use: vi.fn(), mount: vi.fn(() => ({})), unmount: vi.fn()};
+      mocks.createApp.mockReturnValue(app);
+
+      // 预注册一条样式用于验证建根后去重
+      const initialMap = new Map<string, string>([['Preloaded.css', ':root{--fr-pre:1}']]);
+      globals.__FLUENTREAD_LAZY_CSS__ = initialMap;
+
+      const shadowA = {adoptedStyleSheets: [] as FakeCSSStyleSheet[]};
+      const fixtureA = shadowUi();
+      mocks.createShadowRootUi.mockResolvedValueOnce({...fixtureA.ui, shadow: shadowA});
+      await createVueShadowUi({} as never, {name: 'lazy-a', hostId: 'lazy-a', component: {}});
+      const [, optsA] = mocks.createShadowRootUi.mock.calls.at(-1)!;
+      const mountedA = optsA.onMount({});
+
+      // 降级 <style> 模式下验证初始键不重复、新增键动态追加
+      const fallbackShadow = document.createElement('div');
+      const fixtureB = shadowUi();
+      mocks.createShadowRootUi.mockResolvedValueOnce({...fixtureB.ui, shadow: fallbackShadow});
+      await createVueShadowUi({} as never, {name: 'lazy-b', hostId: 'lazy-b', component: {}});
+      const [, optsB] = mocks.createShadowRootUi.mock.calls.at(-1)!;
+      const mountedB = optsB.onMount({});
+      expect(fallbackShadow.querySelectorAll('style[data-fr-lazy-css]')).toHaveLength(0);
+
+      // 模拟异步 chunk 执行 .set(...)，并验证异常监听不影响其他宿主
+      const liveListeners = (globalThis as unknown as {__FLUENTREAD_LAZY_CSS_LISTENERS__?: Set<() => void>}).__FLUENTREAD_LAZY_CSS_LISTENERS__;
+      liveListeners?.add(() => { throw new Error('broken listener'); });
+      globals.__FLUENTREAD_LAZY_CSS__!.set('FloatingBall-new.css', ':root{color:hotpink}');
+      globals.__FLUENTREAD_LAZY_CSS__!.set('FloatingBall-new.css', ':root{color:hotpink}');
+      globals.__FLUENTREAD_LAZY_CSS__!.set('Empty.css', '');
+
+      expect(shadowA.adoptedStyleSheets.some((s) => s.cssText.includes(':host{--fr-pre:1}'))).toBe(true);
+      const appendedA = shadowA.adoptedStyleSheets.filter((s) => s.cssText.includes('hotpink'));
+      expect(appendedA).toHaveLength(1);
+      expect(appendedA[0].cssText).toBe(':host{color:hotpink}');
+
+      const appendedB = fallbackShadow.querySelectorAll('style[data-fr-lazy-css="FloatingBall-new.css"]');
+      expect(appendedB).toHaveLength(1);
+      expect(appendedB[0].textContent).toBe(':host{color:hotpink}');
+
+      // 卸载后退订，不再向已移除宿主追加后续分块样式
+      optsA.onRemove(mountedA);
+      optsB.onRemove(mountedB);
+      globals.__FLUENTREAD_LAZY_CSS__!.set('AfterRemove.css', '.late{display:block}');
+      expect(shadowA.adoptedStyleSheets.some((s) => s.cssText.includes('.late'))).toBe(false);
+      expect(fallbackShadow.querySelector('style[data-fr-lazy-css="AfterRemove.css"]')).toBeNull();
+    } finally {
+      if (prevMap === undefined) delete globals.__FLUENTREAD_LAZY_CSS__; else globals.__FLUENTREAD_LAZY_CSS__ = prevMap;
+      if (prevCache === undefined) delete globals.__FLUENTREAD_LAZY_CSS_CACHE__; else globals.__FLUENTREAD_LAZY_CSS_CACHE__ = prevCache;
+      if (prevListeners === undefined) delete globals.__FLUENTREAD_LAZY_CSS_LISTENERS__; else globals.__FLUENTREAD_LAZY_CSS_LISTENERS__ = prevListeners;
+    }
+  });
 });

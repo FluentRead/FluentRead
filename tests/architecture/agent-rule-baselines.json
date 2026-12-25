@@ -11,15 +11,7 @@
   "legacyTransitionAllFiles": [],
   "legacyHoverLiftFiles": [],
   "legacyInterFontFiles": [],
-  "legacySub11pxMaxByFile": {
-    "src/features/document-translation/ui/pdf-reader.css": 1,
-    "src/features/settings/ui/HarnessPromptSettings.vue": 1,
-    "src/features/settings/ui/HarnessSettings.vue": 1,
-    "src/features/settings/ui/SentenceHighlightStyleSettings.vue": 2,
-    "src/features/settings/ui/TranslationLoadingStyleSettings.vue": 2,
-    "src/features/settings/ui/VideoLocalModelSettings.vue": 1,
-    "src/features/settings/ui/VideoSubtitleAppearanceSettings.vue": 1
-  },
+  "legacySub11pxMaxByFile": {},
   "legacyRawHexMaxByFile": {
     "src/features/document-translation/ui/PdfAnnotations.vue": 1,
     "src/features/document-translation/ui/pdf-reader.css": 48,

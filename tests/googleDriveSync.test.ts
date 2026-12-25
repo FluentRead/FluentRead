@@ -953,5 +953,26 @@ describe('Google pending authorization ownership', () => {
         await expect(f.service.commit(p2.id, password, 'merge', Object.fromEntries(p2.changes.map(c => [c.id, 'remote'])), 1, 'c1'))
             .rejects.toThrow('云端已更新，但本机保存失败');
         expect((f.state as {remoteCommitPendingLocalSync?: true}).remoteCommitPendingLocalSync).toBe(true);
+
+        // writeState 自身也失败时仅记录告警，绝不遮蔽原始 CloudSyncError
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const f2 = await synced();
+            f2.local = config({...f2.local, to: 'ja'});
+            const p3 = await f2.service.prepare(password, 1, 'c1', false);
+            const origWriteState = vi.mocked(f2.ports.writeState).getMockImplementation()!;
+            vi.mocked(f2.ports.writeState).mockImplementation(async (nextState) => {
+                if ((nextState as {remoteCommitPendingLocalSync?: boolean}).remoteCommitPendingLocalSync) {
+                    throw new Error('state store unavailable');
+                }
+                return origWriteState(nextState);
+            });
+            vi.mocked(f2.ports.apply).mockRejectedValueOnce(new Error('disk full'));
+            await expect(f2.service.commit(p3.id, password, 'merge', Object.fromEntries(p3.changes.map(c => [c.id, 'remote'])), 1, 'c1'))
+                .rejects.toThrow('云端已更新，但本机保存失败');
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('标记云端已提交待本机同步状态失败'), expect.any(Error));
+        } finally {
+            warn.mockRestore();
+        }
     });
 });

@@ -82,6 +82,6 @@ async function insertVariable(token: string) {
 .harness-prompt-variables > span { color:var(--muted); font-size:11px; }
 .harness-prompt-variables button { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .harness-prompt-variables code { color:var(--brand); }
-.harness-prompt-count { justify-self:end; color:var(--muted); font-size:10px; }
+.harness-prompt-count { justify-self:end; color:var(--muted); font-size:11px; }
 @media(max-width:480px) { .harness-prompts { padding:12px; } .harness-prompt-toolbar { align-items:flex-start; flex-direction:column; } }
 </style>

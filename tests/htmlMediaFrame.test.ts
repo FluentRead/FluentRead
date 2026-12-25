@@ -1,9 +1,11 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 const ports = vi.hoisted(() => ({config: {on: true, videoTranslationEnabled: true, disabledExtensionDomains: [] as string[], uiLanguage: 'en-US'},
+    ensureSharedUiPortsRegistered: vi.fn(),
     listeners: new Set<() => void>(), waitDocument: vi.fn(), language: vi.fn(), mount: vi.fn(), unmount: vi.fn(), stopScanner: vi.fn(),
     activate: undefined as undefined | (() => () => void), actions: undefined as undefined | {suspend(): void; resume(): void; dispose(): void}, suspended: false,
 }));
+vi.mock('@/src/app/ui/registerUiPorts', () => ({ensureSharedUiPortsRegistered: ports.ensureSharedUiPortsRegistered}));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(),
     subscribeConfig: (callback: () => void) => {ports.listeners.add(callback); return () => ports.listeners.delete(callback);}}));
 vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.language, prepareUiLanguageBundleForBoot: ports.language}));
@@ -27,6 +29,7 @@ function page(url = 'https://player.vimeo.com/video/123456', top = false) {const
 const changed = () => ports.listeners.forEach(callback => callback());
 beforeEach(() => {
     Object.assign(ports.config, {on: true, videoTranslationEnabled: true, disabledExtensionDomains: [], uiLanguage: 'en-US'});
+    ports.ensureSharedUiPortsRegistered.mockReset();
     ports.listeners.clear(); ports.activate = undefined; ports.actions = undefined; ports.suspended = false;
     ports.waitDocument.mockReset().mockResolvedValue(true);
     ports.language.mockReset().mockResolvedValue(undefined); ports.mount.mockReset().mockReturnValue(ports.unmount);
@@ -59,6 +62,7 @@ it('does not start twice in a top frame or invalid context', async () => {
 it('keeps the HTML media fallback available in an embedded Coursera lecture', async () => {
     page('https://www.coursera.org/learn/python/lecture/Ab12/introduction');
     await startHtmlMediaFrameApp(ctx());
+    expect(ports.ensureSharedUiPortsRegistered).toHaveBeenCalledOnce();
     expect(ports.activate).toBeDefined();
 });
 it('mounts, suspends, resumes, and cleans up in an embedded player.vimeo.com iframe', async () => {

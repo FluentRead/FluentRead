@@ -349,6 +349,7 @@ describe('options UI composition architecture', () => {
     expect(interfaceSettings).toContain("@/src/ui/styles/interface-skins.css")
     expect(popupHtml).toContain('data-popup-root')
     expect(popupHtml).toContain('class="popup-page"')
+    expect(popupHtml).not.toContain('style="margin: 0;"')
     expect(popupCoreSkinStyles).toContain('body.popup-page')
     expect(popupCoreSkinStyles).toContain('data-popup-height="content"')
     expect(popupCoreSkinStyles).toContain('min-height: 0')

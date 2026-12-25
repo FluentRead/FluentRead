@@ -191,8 +191,12 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
             slot.busy = false;
             slot.activeId = null;
             cleanupTask(active.task);
-            if (response.ok) active.task.resolve(response.result);
-            else active.task.reject(new Error(response.error));
+            if (response.ok) {
+                runtimeWorkerErrors = 0;
+                active.task.resolve(response.result);
+            } else {
+                active.task.reject(new Error(response.error));
+            }
             dispatch();
         };
         worker.onerror = () => {

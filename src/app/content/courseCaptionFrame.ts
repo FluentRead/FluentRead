@@ -6,6 +6,7 @@
  */
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import browser from 'webextension-polyfill';
+import {ensureSharedUiPortsRegistered} from '@/src/app/ui/registerUiPorts';
 import {config, configReady, subscribeConfig, requestConfigPatch} from '@/src/services/config/store';
 import {ensureUiLanguageBundle, prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
@@ -20,6 +21,7 @@ import {installContentPageLifecycle} from './pageLifecycle';
 
 export async function startCourseCaptionFrameApp(ctx: ContentScriptContext): Promise<void> {
     if (window.top === window || window.location.hostname !== 'courses.edx.org' || ctx.isInvalid) return;
+    ensureSharedUiPortsRegistered();
     const lifetime = new AbortController();
     let disposed = false;
     let unmount: (() => void) | undefined;

@@ -612,7 +612,7 @@ onBeforeUnmount(() => {
   border-radius: var(--fr-radius-full, 9999px);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.16s ease, color 0.16s ease;
+  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-wpb-seg-btn:hover {
@@ -677,7 +677,7 @@ onBeforeUnmount(() => {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-wpb-icon-btn {
@@ -756,7 +756,7 @@ onBeforeUnmount(() => {
   opacity: 0.72;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.16s ease, opacity 0.16s ease;
+  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-wpb-close:hover {
@@ -783,7 +783,7 @@ onBeforeUnmount(() => {
 
 .fr-whole-page-bar-enter-active,
 .fr-whole-page-bar-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-whole-page-bar-enter-from,
@@ -800,6 +800,9 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .fr-wpb-spinner i,
+  .fr-wpb-seg-btn,
+  .fr-wpb-action,
+  .fr-wpb-close,
   .fr-whole-page-bar-enter-active,
   .fr-whole-page-bar-leave-active {
     animation: none;

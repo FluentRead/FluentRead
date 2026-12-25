@@ -42,8 +42,8 @@
 .fr-image-reader footer > span {min-width:0;overflow-wrap:anywhere;}
 .fr-image-reader footer > span[data-state=copied] {color:var(--fr-image-success);font-weight:500;}
 .fr-image-reader footer > span[data-state=error] {color:var(--fr-image-danger);}
-.fr-image-reader .fr-image-reader-copy {flex:none;min-height:32px;padding:0 14px;border-radius:8px;background:var(--fr-image-brand-gradient);color:var(--fr-image-on-brand);font-size:12px;font-weight:600;box-shadow:0 4px 12px rgba(233,50,103,.20);transition:filter 160ms cubic-bezier(0.23,1,0.32,1),transform 120ms cubic-bezier(0.23,1,0.32,1);}
-.fr-image-reader .fr-image-reader-copy:hover {background:var(--fr-image-brand-gradient);color:var(--fr-image-on-brand);filter:brightness(.95);}
+.fr-image-reader .fr-image-reader-copy {flex:none;min-height:32px;padding:0 14px;border-radius:8px;background:var(--fr-image-brand-gradient);color:var(--fr-image-on-brand);font-size:12px;font-weight:600;box-shadow:0 4px 12px rgba(233,50,103,.20);transition:opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23,1,0.32,1)),transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23,1,0.32,1));}
+.fr-image-reader .fr-image-reader-copy:hover {background:var(--fr-image-brand-gradient);color:var(--fr-image-on-brand);opacity:.92;}
 @media (any-pointer: coarse) {.fr-image-reader .fr-image-reader-item-copy {opacity:.72;}}
 @media (prefers-reduced-motion: reduce) {.fr-image-reader button,.fr-image-reader article {transition:none;}.fr-image-reader .fr-image-reader-compare:active,.fr-image-reader .fr-image-reader-close:active,.fr-image-reader .fr-image-reader-copy:active,.fr-image-reader .fr-image-reader-item-copy:active {transform:none;}}
 @media(max-width:480px) {.fr-image-reader{right:12px;top:12px;max-height:calc(100dvh - 24px)}}

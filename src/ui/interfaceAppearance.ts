@@ -21,8 +21,71 @@ import {
   resolveDailyRandomInterfaceSkin,
 } from '@/src/core/config/interfaceSkinRandom'
 import {readonly, shallowRef} from 'vue'
-import {createInterfaceFontLoader, getCachedInterfaceFonts, type InterfaceFontLoadState} from '@/src/services/interfaceFonts'
-import {getClearableInterfaceFontAssets, getInterfaceFontAssets, type InterfaceFontSourceId} from '@/src/core/config/interfaceFontAssets'
+import {getClearableInterfaceFontAssets, getInterfaceFontAssets, type InterfaceFontAsset, type InterfaceFontSourceId} from '@/src/core/config/interfaceFontAssets'
+
+export interface InterfaceFontLoadState {
+  font: InterfaceFont
+  status: 'system' | 'loading' | 'ready' | 'error'
+  loaded: number
+  total: number
+  source?: InterfaceFontSourceId
+  persistent: boolean
+}
+
+export interface InterfaceFontLoaderDeps {
+  fetch: typeof fetch
+  openCache: () => Promise<Cache>
+  digest: (data: ArrayBuffer) => Promise<ArrayBuffer>
+  install: (asset: InterfaceFontAsset, data: ArrayBuffer) => Promise<void>
+  onState: (state: InterfaceFontLoadState) => void
+}
+
+export interface InterfaceFontLoader {
+  load(font: InterfaceFont, source?: InterfaceFontSourceId, retry?: boolean): Promise<void>
+  loadCached(font: InterfaceFont): Promise<boolean>
+  clearFont(font: InterfaceFont): Promise<void>
+}
+
+export interface InterfaceFontRuntime {
+  createLoader(deps: InterfaceFontLoaderDeps): InterfaceFontLoader
+  getCachedFonts(openCache: () => Promise<Cache>): Promise<InterfaceFont[]>
+}
+
+const NOOP_FONT_LOADER: InterfaceFontLoader = {
+  load: async () => undefined,
+  loadCached: async () => false,
+  clearFont: async () => undefined,
+}
+
+let fontRuntime: InterfaceFontRuntime | null = null
+let activeFontLoader: InterfaceFontLoader = NOOP_FONT_LOADER
+
+function buildFontLoader(runtime: InterfaceFontRuntime): InterfaceFontLoader {
+  return runtime.createLoader({
+    fetch: (...args) => fetch(...args),
+    openCache: openFontCache,
+    digest: data => crypto.subtle.digest('SHA-256', data),
+    install: async (asset, data) => {
+      const face = new FontFace(asset.family, data, {weight: asset.weight, style: 'normal', display: 'swap'})
+      await face.load()
+      document.fonts.add(face)
+      installedFiles.set(asset.file, face)
+      availableFonts.value = [...new Set([...availableFonts.value, ...interfaceFontOptions
+        .filter(font => getInterfaceFontAssets(font.value).every(item => installedFiles.has(item.file)))
+        .map(font => font.value)])]
+    },
+    onState: state => {
+      fontLoadState.value = state
+      if (state.status !== 'loading') void refreshInterfaceFontAvailability()
+    },
+  })
+}
+
+/** 由应用组合根注入字体下载与缓存运行时，消除 src/ui 对 src/services/interfaceFonts 的静态依赖。 */
+export function configureInterfaceFontRuntime(runtime: InterfaceFontRuntime | null): void {
+  fontRuntime = runtime
+  activeFontLoader = runtime ? buildFontLoader(runtime) : NOOP_FONT_LOADER
+}
 
 const fontLoadState = shallowRef<InterfaceFontLoadState>({font: 'system', status: 'system', loaded: 0, total: 0, persistent: true})
 export const interfaceFontLoadState = readonly(fontLoadState)
@@ -86,7 +149,7 @@ function applyReadyFont(target: HTMLElement, request: FontRequest): void {
 
 function loadRequestedFont(target: HTMLElement, request: FontRequest, source?: InterfaceFontSourceId, retry = false): void {
   applyReadyFont(target, request)
-  void fontLoader.load(request.font, source, retry).then(() => applyReadyFont(target, request)).catch(() => {})
+  void activeFontLoader.load(request.font, source, retry).then(() => applyReadyFont(target, request)).catch(() => {})
 }
 
 function removeInstalledFontFiles(font: InterfaceFont): void {
@@ -102,7 +165,7 @@ function removeInstalledFontFiles(font: InterfaceFont): void {
 
 export async function refreshInterfaceFontAvailability(): Promise<void> {
   const version = ++availabilityVersion
-  const cached = await getCachedInterfaceFonts(openFontCache)
+  const cached = fontRuntime ? await fontRuntime.getCachedFonts(openFontCache) : ['system' as InterfaceFont]
   if (version !== availabilityVersion) return
   cachedFonts.value = cached
   const installed = interfaceFontOptions.filter(font => getInterfaceFontAssets(font.value)
@@ -110,29 +173,10 @@ export async function refreshInterfaceFontAvailability(): Promise<void> {
   availableFonts.value = [...new Set([...installed, ...cached])]
 }
 
-const fontLoader = createInterfaceFontLoader({
-  fetch: (...args) => fetch(...args),
-  openCache: openFontCache,
-  digest: data => crypto.subtle.digest('SHA-256', data),
-  install: async (asset, data) => {
-    const face = new FontFace(asset.family, data, {weight: asset.weight, style: 'normal', display: 'swap'})
-    await face.load()
-    document.fonts.add(face)
-    installedFiles.set(asset.file, face)
-    availableFonts.value = [...new Set([...availableFonts.value, ...interfaceFontOptions
-      .filter(font => getInterfaceFontAssets(font.value).every(item => installedFiles.has(item.file)))
-      .map(font => font.value)])]
-  },
-  onState: state => {
-    fontLoadState.value = state
-    if (state.status !== 'loading') void refreshInterfaceFontAvailability()
-  },
-})
-
 export async function clearInterfaceFont(font: InterfaceFont): Promise<void> {
   let cleared = false
   try {
-    await fontLoader.clearFont(font)
+    await activeFontLoader.clearFont(font)
     cleared = true
   } finally {
     if (cleared) removeInstalledFontFiles(font)
@@ -234,7 +278,7 @@ export async function prepareInterfaceFont(value: unknown, root?: HTMLElement | 
   const target = root || resolveInterfaceAppearanceRoot()
   if (!target) return
   const request = requestFont(target, font.value)
-  await fontLoader.loadCached(font.value)
+  await activeFontLoader.loadCached(font.value)
   if (isCurrentFontRequest(target, request)) loadRequestedFont(target, request)
 }
 

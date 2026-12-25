@@ -5,7 +5,7 @@
  * 模块边界：只依赖注入的模型运行器及会话仓库接口，不访问浏览器、网页、密钥或具体 IndexedDB。
  */
 import {HARNESS_ACTIONS, type HarnessPreferences} from '@/src/core/config/harness';
-import type {ReadingProgress, ReadingRequest, ReadingResponse} from '@/src/features/reading-assistant/types';
+import type {ReadingProgress, ReadingRequest, ReadingResponse} from '@/src/core/harness/readingProtocol';
 import type {HarnessRuntime} from './runtime';
 import type {HarnessSession, HarnessSessionStore, HarnessStoredTurn} from './sessionTypes';
 import {truncateUtf16} from '@/src/shared/function/truncateUtf16';

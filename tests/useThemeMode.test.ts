@@ -27,7 +27,7 @@ vi.mock('@/src/services/config/store', () => ({
   },
 }));
 
-import {useThemeMode} from '@/src/ui/useThemeMode';
+import {configureThemeConfigSource, useThemeMode} from '@/src/ui/useThemeMode';
 
 function createMediaStub(initialMatches = false) {
   let matches = initialMatches;
@@ -57,12 +57,31 @@ function createMediaStub(initialMatches = false) {
   };
 }
 
+it('uses safe auto fallback when no config source has been registered yet', () => {
+  const scope = effectScope();
+  const handle = scope.run(() => useThemeMode())!;
+  expect(handle.configuredTheme.value).toBe('auto');
+  handle.dispose();
+  scope.stop();
+});
+
 describe('useThemeMode', () => {
+
   beforeEach(() => {
     mocks.config.theme = 'auto';
     mocks.config.animations = true;
     mocks.listeners.clear();
     mocks.unsubscribeSpy.mockClear();
+    configureThemeConfigSource({
+      getConfig: () => mocks.config as never,
+      subscribe: (listener) => {
+        mocks.listeners.add(listener);
+        return () => {
+          mocks.listeners.delete(listener);
+          mocks.unsubscribeSpy();
+        };
+      },
+    });
   });
 
   afterEach(() => {

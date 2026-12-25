@@ -9,6 +9,7 @@ import browser from 'webextension-polyfill';
 import {addRuntimeMessageListener} from '@/src/platform/browser/runtimeMessages';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
+import {ensureAppUiPortsRegistered} from '@/src/app/ui/registerUiPorts';
 import {summarizeSelectionContext} from '@/src/features/selection-translation/core';
 import {sentenceAroundSelection} from '@/src/features/reading-assistant/selectionContext';
 import type {ReadingSelection} from '@/src/features/reading-assistant/public';
@@ -298,6 +299,7 @@ async function mountPdfSelectionOverlay(options: OverlayMountOptions): Promise<S
         }
     }};
     try {
+        ensureAppUiPortsRegistered();
         app.use(createUiI18nPlugin());
         document.body.append(host);
         app.mount(container);

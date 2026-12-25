@@ -68,6 +68,7 @@ import {useSettingsActionContext} from '../../model/useSettingsActionContext'
 import {CUSTOM_OPENAI_RESERVED_MODEL_ID, MAX_CUSTOM_OPENAI_MODEL_LENGTH, MAX_CUSTOM_OPENAI_PROVIDER_ENDPOINT_LENGTH, MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH} from '@/src/core/config/customOpenAI'
 import {validateCustomScriptProviderDraft, type CustomScriptProviderDraft, type CustomScriptProviderDraftErrors} from '@/src/core/config/customScriptProvider'
 import {createCompositeTranslationDraft, getCompositeMemberOptions, validateCompositeTranslationDraft, type CompositeTranslationDraft, type CompositeTranslationDraftErrors} from '@/src/ui/view-model/compositeServiceEditor'
+import {filterAvailableTranslationServices} from '@/src/services/translation/capabilities'
 import {createCustomScriptProviderDraft} from '@/src/ui/view-model/customScriptServiceEditor'
 import CompositeTranslationFields from './CompositeTranslationFields.vue'
 import CustomScriptProviderFields from './CustomScriptProviderFields.vue'
@@ -100,7 +101,7 @@ const restoreMatches = computed(() => {
 const canRestore = computed(() => restoreMatches.value.some(item => item.value === restore.selection))
 const fallbackConfig = new Config()
 const memberConfig = computed(() => props.config || fallbackConfig)
-const members = computed(() => localizeServiceOptions(getCompositeMemberOptions(memberConfig.value), memberConfig.value.customOpenAIProviders, translateLegacy))
+const members = computed(() => localizeServiceOptions(getCompositeMemberOptions(memberConfig.value, filterAvailableTranslationServices), memberConfig.value.customOpenAIProviders, translateLegacy))
 const compositeFormDraft = computed(() => ({...compositeDraft, name: draft.name}))
 const scriptFormDraft = computed(() => ({...scriptDraft, name: draft.name}))
 const ownedOpen = ref(props.modelValue)

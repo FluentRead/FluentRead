@@ -4,7 +4,7 @@ import type {UiLanguage} from '@/src/core/i18n';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 import {options} from '@/src/core/config/catalog';
 import {FREE_TRANSLATION_PROVIDERS} from '@/src/core/config/freeTranslation';
-import {createUiI18nContext, localizeServiceOptions} from '@/src/ui/i18n';
+import {configureUiI18nRuntimePorts, createUiI18nContext, localizeServiceOptions} from '@/src/ui/i18n';
 
 // 目录文案执行实际 UI 展示链；只隔离持久化、浏览器和资源加载端口。
 const configPort = vi.hoisted(() => ({language: 'zh-CN'}));
@@ -22,6 +22,14 @@ vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({
 
 // 扩展运行时按需加载界面语言；本文件验证全部语言的文案契约，因此一次注册全部资源包。
 registerAllUiLanguageBundles();
+configureUiI18nRuntimePorts({
+  getUiLanguage: () => configPort.language,
+  configReady: Promise.resolve(),
+  getConfigRevision: () => 0,
+  subscribeConfig: () => () => undefined,
+  requestConfigPatch: () => {throw new Error('Service copy checks must not persist configuration');},
+  ensureUiLanguageBundle: async () => true,
+});
 
 const languages: UiLanguage[] = ['en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'];
 const sources = ['免费', '推荐', 'B站翻译', '官方免费文本 API，Index-Translate-35B-A3B，无需密钥', '自动均衡', '自动分配', '实验候选', '网络问题通常几分钟后重试；限流按服务提示恢复；拦截可能需要几小时；日额度通常隔天恢复。', '实验性网页接口，可能触发访问验证', '官方网页接口，无需密钥', '阿里翻译'];

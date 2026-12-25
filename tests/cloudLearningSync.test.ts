@@ -36,7 +36,7 @@ import type {MaterialBackup, MaterialRecord} from '@/src/features/vocabulary/mat
 import {MaterialDatabase, MaterialRepository} from '@/src/features/vocabulary/materialRepository';
 import {PersonalCorrectionRepository} from '@/src/platform/storage/personalCorrectionRepository';
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
-import type {PersonalCorrectionSnapshot} from '@/src/services/personal-corrections/store';
+import type {PersonalCorrectionSnapshot} from '@/src/core/personal-corrections/store';
 import type {CloudSyncRemote} from '@/src/core/config/cloudSync';
 
 const UUID_1 = '11111111-1111-4111-8111-111111111111';

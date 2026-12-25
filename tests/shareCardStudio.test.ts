@@ -40,6 +40,7 @@ function fixture() {
     const themeExports: Record<string, any> = {};
     const themeCode = ts.transpileModule(readFileSync(resolve('src/ui/useThemeMode.ts'), 'utf8'), {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}}).outputText;
     new Function('require', 'exports', themeCode)((id: string) => modules[id], themeExports);
+    themeExports.configureThemeConfigSource({getConfig: () => plainConfig, subscribe: subscribeConfig});
     modules['@/src/ui/useThemeMode'] = themeExports;
     const filename = resolve('src/features/share-card/ui/ShareCardStudio.vue');
     const {descriptor} = parse(readFileSync(filename, 'utf8'), {filename});

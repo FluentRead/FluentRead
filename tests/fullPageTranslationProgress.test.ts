@@ -556,9 +556,9 @@ describe('进度面板组件实时订阅与显隐', () => {
     }).outputText;
     new Function('require', 'exports', themeCode)((id: string) => {
       if (id === 'vue') return vueModule;
-      if (id === '@/src/services/config/store') return storeModule;
       throw new Error(`Unexpected import in useThemeMode: ${id}`);
     }, themeExports);
+    themeExports.configureThemeConfigSource({getConfig: () => storeModule.config, subscribe: storeModule.subscribeConfig});
     const exports: Record<string, any> = {};
     new Function('require', 'exports', compiled)((id: string) => {
       if (id === 'vue') return vueModule;

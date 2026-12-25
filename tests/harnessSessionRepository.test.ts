@@ -8,7 +8,7 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {FluentReadHarnessSessionDatabase, HarnessSessionRepository} from '@/src/platform/storage/harnessSessionRepository';
-import {HARNESS_SESSION_TTL_MS, normalizeHarnessSession, normalizeHarnessStoredTurn} from '@/src/services/harness/sessions';
+import {HARNESS_SESSION_TTL_MS, normalizeHarnessSession, normalizeHarnessStoredTurn} from '@/src/core/harness/sessions';
 import type {HarnessSession, HarnessStoredTurn} from '@/src/services/harness/sessionTypes';
 
 const databases: FluentReadHarnessSessionDatabase[] = [];

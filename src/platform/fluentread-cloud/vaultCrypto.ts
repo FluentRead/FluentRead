@@ -6,6 +6,7 @@
  */
 import {gzip as pakoGzip, Inflate as PakoInflate} from 'pako';
 import {cancelResponseReader} from '@/src/platform/http/runtime';
+import {sha256HexAsync, toOwnedBufferView} from '@/src/shared/function/bytes';
 import {
     FLUENTREAD_CLOUD_CIPHER,
     FLUENTREAD_CLOUD_DEFAULT_MAX_PAYLOAD_BYTES,
@@ -189,15 +190,6 @@ const BASE64_BODY_RE = /^[A-Za-z0-9+/]+={0,2}$/u;
 const CANONICAL_PAD2_RE = /[AQgw]==$/u;
 const CANONICAL_PAD1_RE = /[AEIMQUYcgkosw048]=$/u;
 
-function toOwnedBufferView(input: Uint8Array): Uint8Array<ArrayBuffer> {
-    if (input.buffer instanceof ArrayBuffer && input.byteOffset === 0 && input.byteLength === input.buffer.byteLength) {
-        return input as Uint8Array<ArrayBuffer>;
-    }
-    const copy = new Uint8Array(new ArrayBuffer(input.byteLength));
-    copy.set(input);
-    return copy;
-}
-
 export function decodeBase64(value: unknown, expectedLength?: number): Uint8Array<ArrayBuffer> {
     if (
         typeof value !== 'string'
@@ -259,10 +251,7 @@ export function defaultEncodingForSlot(_slot: FluentReadCloudSlot): CloudSlotEnc
 }
 
 export async function sha256Hex(input: string | Uint8Array, runtime?: VaultCryptoRuntime): Promise<string> {
-    const cryptoApi = getCrypto(runtime);
-    const data = typeof input === 'string' ? encoder.encode(input) : toOwnedBufferView(input);
-    const digest = await cryptoApi.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    return sha256HexAsync(input, getCrypto(runtime).subtle);
 }
 
 async function deriveKek(

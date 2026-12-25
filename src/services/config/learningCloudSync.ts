@@ -31,9 +31,9 @@ import {
     type LearningSyncScope,
     type LearningSyncVocabularyEntry,
 } from '@/src/core/config/learningSync';
-import type {VocabularyBookExport, VocabularyExportOptions} from '@/src/features/vocabulary/learningModel';
-import type {MaterialBackup, MaterialRecord, MaterialReference} from '@/src/features/vocabulary/materialProtocol';
-import type {PersonalCorrectionStore} from '@/src/services/personal-corrections/store';
+import type {VocabularyBookExport, VocabularyExportOptions} from '@/src/core/learning/vocabularyTypes';
+import type {MaterialBackup, MaterialRecord, MaterialReference} from '@/src/core/learning/materialTypes';
+import type {PersonalCorrectionStore} from '@/src/core/personal-corrections/store';
 
 export interface LearningSyncVocabularyPort {
     exportData(options?: VocabularyExportOptions): Promise<VocabularyBookExport>;

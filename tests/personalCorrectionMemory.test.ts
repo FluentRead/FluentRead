@@ -31,7 +31,7 @@ import {createBaselineConfigAutoBackups} from '@/src/services/config/autoBackup'
 import {createMaterialId, correctionId, correctionMaterialId, correctionObject, correctionRevision, correctionText, emptyCorrectionState, lookupPersonalCorrection,
     PERSONAL_CORRECTION_LIMIT, PERSONAL_CORRECTION_PROJECT_LIMIT, PersonalCorrectionError, validateCorrectionInput, validateCorrectionQuery, validateCorrectionRecord, validateCorrectionScope, validateCorrectionState,
     type PersonalCorrectionInput, type PersonalCorrectionRecord, type PersonalCorrectionState} from '@/src/core/personal-corrections/public';
-import {emptyCorrectionSnapshot, validateCorrectionSnapshot, type PersonalCorrectionSnapshot, type PersonalCorrectionStore} from '@/src/services/personal-corrections/store';
+import {emptyCorrectionSnapshot, validateCorrectionSnapshot, type PersonalCorrectionSnapshot, type PersonalCorrectionStore} from '@/src/core/personal-corrections/store';
 import {PersonalCorrectionService} from '@/src/services/personal-corrections/service';
 import {PersonalCorrectionRepository, PERSONAL_CORRECTION_STORAGE_KEY} from '@/src/platform/storage/personalCorrectionRepository';
 import {createBackgroundConfigStorage, type ConfigStoragePort} from '@/src/platform/storage/configStorage';

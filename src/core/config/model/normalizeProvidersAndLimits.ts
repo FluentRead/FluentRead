@@ -43,7 +43,8 @@ import {normalizeTranslationCacheLimits} from '../translationCache';
 import {computeConfiguredCredentialServices, hasServiceCredentialFields} from '../validation';
 import {normalizeAreaVisionPrompt, normalizeModelVisionOverrides} from '../vision';
 import {normalizeWritingPreferences} from '../writing';
-import {hasOwn, isBooleanMapping, isRecord, normalizeStringMapping, setOwnProperty} from './clone';
+import {isRecord} from '@/src/shared/function/guards';
+import {hasOwn, isBooleanMapping, normalizeStringMapping, setOwnProperty} from './clone';
 import {type Config, systemRoleFactory, userRoleFactory} from './configClass';
 import {DEFAULT_NEW_API_URL} from './interactionDefaults';
 import {migrateModelIdentifiers} from './modelMigration';
@@ -235,7 +236,7 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
         const preserved: Record<string, boolean> = {};
         if (isRecord(source.configuredCredentialServices)) {
             for (const [service, configured] of Object.entries(source.configuredCredentialServices)) {
-                if ((configured as unknown) === true && isSupported(service)) {
+                if (configured === true && isSupported(service)) {
                     setOwnProperty(preserved, service, true);
                 }
             }

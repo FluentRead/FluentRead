@@ -24,7 +24,7 @@ import {createHarnessUsageEvent} from '@/src/services/harness/usage';
 import {PrivacyProtectionError} from '@/src/core/privacy/policy';
 import type {PrivacyPacket} from '@/src/core/privacy/session';
 import type {ModelUsageEvent} from '@/src/core/stats/modelUsageTypes';
-import type {WritingErrorCode, WritingProgress, WritingRequest, WritingResponse} from '@/src/features/writing-assistant/types';
+import type {WritingErrorCode, WritingProgress, WritingRequest, WritingResponse} from '@/src/core/harness/writingProtocol';
 
 const IDLE_STREAM_TIMEOUT_MS = 30000;
 const HARD_STREAM_TIMEOUT_MS = 120000;

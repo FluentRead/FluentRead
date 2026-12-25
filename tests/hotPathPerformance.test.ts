@@ -36,7 +36,7 @@ import {
     PERSONAL_CORRECTION_STORAGE_KEY,
 } from '@/src/platform/storage/personalCorrectionRepository';
 import {PersonalCorrectionService} from '@/src/services/personal-corrections/service';
-import {emptyCorrectionSnapshot} from '@/src/services/personal-corrections/store';
+import {emptyCorrectionSnapshot} from '@/src/core/personal-corrections/store';
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
 import {
     buildAdjacentVideoSubtitleContext,

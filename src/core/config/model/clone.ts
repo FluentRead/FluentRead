@@ -2,18 +2,15 @@
  * @file src/core/config/model/clone.ts
  *
  * 文件职责：提供配置归一化边界使用的迭代深克隆、安全自有属性检查与字符串/布尔映射规范化纯工具函数。
- * 主要内容：导出 cloneConfigValue、hasOwn、isRecord、isBooleanMapping、configuredString、normalizeStringMapping 与 normalizeStringList；迭代克隆避免深层嵌套栈溢出并保留共享引用、稀疏数组与普通数据原型。
- * 模块边界：本文件为 config/model 内部基础工具模块，零外部运行时依赖，不涉及具体配置字段语义或业务迁移规则。
+ * 主要内容：导出 cloneConfigValue、hasOwn、isBooleanMapping、configuredString、normalizeStringMapping 与 normalizeStringList，复用 shared/guards 的 isRecord；迭代克隆避免深层嵌套栈溢出并保留共享引用、稀疏数组与普通数据原型。
+ * 模块边界：本文件为 config/model 内部基础工具模块，仅复用 shared 通用守卫，不涉及具体配置字段语义或业务迁移规则。
  */
 
+import {isRecord} from '@/src/shared/function/guards';
 import type {IMapping} from './types';
 
 export function hasOwn(value: object, key: string): boolean {
     return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-export function isRecord(value: unknown): value is Record<string, string> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {

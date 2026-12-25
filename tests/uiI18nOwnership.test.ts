@@ -74,6 +74,14 @@ async function createActualStoreHarness() {
     const module: typeof import('@/src/ui/i18n') = directory
       ? await import(/* @vite-ignore */ resolve(directory,'i18n.ts'))
       : await import('@/src/ui/i18n')
+    module.configureUiI18nRuntimePorts({
+      getUiLanguage: () => store.config.uiLanguage,
+      configReady: store.configReady,
+      getConfigRevision: store.getConfigRevision,
+      subscribeConfig: store.subscribeConfig,
+      requestConfigPatch: (patch, sendMessage) => store.requestConfigPatch(patch, sendMessage as never),
+      ensureUiLanguageBundle: async () => true,
+    })
     const context=module.createUiI18nContext()
     const echoes: Array<{language:UiLanguage;revision:number}> = []
     const unsubscribe=store.subscribeConfig(next => echoes.push({language:next.uiLanguage,revision:store.getConfigRevision()}))

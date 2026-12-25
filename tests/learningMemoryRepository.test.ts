@@ -7,7 +7,7 @@
 import 'fake-indexeddb/auto';
 import {afterEach, describe, expect, it} from 'vitest';
 import {FluentReadLearningMemoryDatabase, LearningMemoryRepository} from '@/src/platform/storage/learningMemoryRepository';
-import {LEARNING_MEMORY_LIMIT, validateLearningMemoryId, validateLearningMemoryInput, type LearningMemoryInput} from '@/src/services/harness/learningMemory';
+import {LEARNING_MEMORY_LIMIT, validateLearningMemoryId, validateLearningMemoryInput, type LearningMemoryInput} from '@/src/core/harness/learningMemory';
 
 let sequence = 0;
 const databases: FluentReadLearningMemoryDatabase[] = [];

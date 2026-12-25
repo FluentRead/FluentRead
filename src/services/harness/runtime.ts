@@ -11,7 +11,7 @@ import {resolveHarnessPrompt, renderHarnessPrompt} from '@/src/core/harness/prom
 import {services} from '@/src/core/config/catalog';
 import {isApiKeyRequired} from '@/src/core/config/validation';
 import {createHarnessGenerator, normalizeHarnessModelError} from '@/src/services/harness/generation';
-import type {ReadingProgress, ReadingRequest, ReadingResponse} from '@/src/features/reading-assistant/types';
+import type {ReadingProgress, ReadingRequest, ReadingResponse} from '@/src/core/harness/readingProtocol';
 import {runHarnessLoop} from '@/src/core/harness/loop';
 import {buildReadingEvidence, EVIDENCE_INSTRUCTION, formatReadingEvidence, validateReadingEvidence, type ReadingEvidenceSource} from '@/src/core/harness/evidence';
 import type {HarnessMessage} from '@/src/core/harness/surface';
@@ -20,7 +20,7 @@ import {normalizePrivacyPolicy, PrivacyProtectionError} from '@/src/core/privacy
 import {createPrivacySession, type PrivacyPacket} from '@/src/core/privacy/session';
 import type {PrivacyActivityAction, PrivacyActivityInput} from '@/src/core/privacy/activity';
 import {getPrivacyActivityRepository} from '@/src/platform/storage/privacyActivityRepository';
-import {vocabularyStudyPrompt} from '@/src/features/vocabulary/public';
+import {vocabularyStudyPrompt} from '@/src/core/harness/vocabularyStudyPrompt';
 import {readMemory, type HarnessMemoryReader} from './memoryRecall';
 import {truncateUtf16} from '@/src/shared/function/truncateUtf16';
 export type {HarnessMemoryReader} from './memoryRecall';

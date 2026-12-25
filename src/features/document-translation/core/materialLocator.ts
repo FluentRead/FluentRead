@@ -8,27 +8,8 @@ import type {DocumentSegment, ParsedDocument} from './document';
 import {buildEpubCfiFromSpineSegment, isValidEpubCfi} from '@/src/core/epub/cfi';
 import {stripDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
 
-export interface DocumentSourceLocator {
-    version: 1;
-    /** 原文必须精确相等；不进行断词、大小写或 Unicode 归一化。 */
-    source: string;
-    /** 原生位置的稳定范围，展示文本 contextLabel 不参与身份。 */
-    scope?: string;
-    position?: string;
-    /** EPUB 规范 CFI 1.1 精确位置，缺省时无缝兼容旧版记录。 */
-    cfi?: string;
-    before?: string;
-    after?: string;
-}
-
-export interface DocumentMaterialReference {
-    version: 1;
-    /** 与 documentHistoryId 一致的本地文件内容摘要；不使用文件名或来源 URL。 */
-    materialId: string;
-    locator: DocumentSourceLocator;
-    /** 创建时共享原文、范围与原生位置的候选数；旧引用缺失时按精确原生位置或上下文保守恢复。 */
-    locatorOccurrences?: number;
-}
+import type {DocumentMaterialReference, DocumentSourceLocator} from '@/src/core/learning/materialTypes';
+export type {DocumentMaterialReference, DocumentSourceLocator};
 
 export const DOCUMENT_MATERIAL_REFERENCE_LIMITS = Object.freeze({source: 12000, context: 12000, scope: 2048, position: 512, cfi: 1024, total: 36000});
 

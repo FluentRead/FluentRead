@@ -2,8 +2,8 @@
  * @file src/ui/i18n/runtime.ts
  *
  * 文件职责：装配接入共享配置存储、按需语言资源包与旧文案 DOM 扫描的 Vue i18n 运行时上下文和插件。
- * 主要内容：提供 createUiI18nContext、createUiI18nPlugin 与 UiI18nPluginOptions，在安装插件时按需向 useUiI18n 注册配置驱动的回退工厂（避免纯组件导入 src/ui/i18n 门面时触发模块级副作用）；串行提交语言字段补丁、去重挂起语言包回调、同步授权 document 元信息，并在卸载或安装异常时幂等释放订阅与 observer。
- * 模块边界：这是 src/ui/i18n 下唯一依赖 services/config/store、webextension-polyfill 与 platform/i18n/uiLanguageBundles 的运行装配模块；普通 Vue 组件只通过 src/ui/i18n 门面消费 useUiI18n，不静态拉入本模块。
+ * 主要内容：提供 UiI18nRuntimePorts、configureUiI18nRuntimePorts、createUiI18nContext、createUiI18nPlugin 与 UiI18nPluginOptions，在安装插件时按需向 useUiI18n 注册配置驱动的回退工厂（避免纯组件导入 src/ui/i18n 门面时触发模块级副作用）；通过端口注入读取共享配置与按需语言资源包，串行提交语言字段补丁、去重挂起语言包回调、同步授权 document 元信息，并在卸载或安装异常时幂等释放订阅与 observer。
+ * 模块边界：这是 src/ui/i18n 的运行装配模块，不静态依赖 services/config/store 或 platform/i18n/uiLanguageBundles（由 src/app 组合根通过 configureUiI18nRuntimePorts 注入）；普通 Vue 组件只通过 src/ui/i18n 门面消费 useUiI18n。
  */
 
 import {
@@ -15,13 +15,6 @@ import {
 } from 'vue';
 import browser from 'webextension-polyfill';
 import {
-    config,
-    configReady,
-    requestConfigPatch,
-    getConfigRevision,
-    subscribeConfig,
-} from '@/src/services/config/store';
-import {
     DEFAULT_UI_LANGUAGE,
     hasUiLanguageBundle,
     normalizeUiLanguage,
@@ -30,11 +23,40 @@ import {
     type TranslationParams,
     type UiLanguage,
 } from '@/src/core/i18n';
-import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import {translateServiceLabel} from '@/src/core/i18n/serviceLabels';
 import {createUiI18nDirective, observeUiDocument} from './legacyDom';
 import {UI_I18N_KEY, registerUiI18nFallbackFactory} from './useUiI18n';
 import type {UiI18nContext} from './types';
+
+export interface UiI18nRuntimePorts {
+    getUiLanguage(): string | undefined;
+    configReady: Promise<unknown>;
+    getConfigRevision(): number;
+    subscribeConfig(listener: (nextConfig: {uiLanguage?: string}) => void): () => void;
+    requestConfigPatch(
+        patch: {uiLanguage: UiLanguage; uiLanguageSetupCompleted: boolean},
+        sendMessage: (message: unknown) => Promise<unknown>,
+    ): Promise<unknown>;
+    ensureUiLanguageBundle(language: UiLanguage): Promise<boolean>;
+}
+
+const DEFAULT_RUNTIME_PORTS: UiI18nRuntimePorts = {
+    getUiLanguage: () => DEFAULT_UI_LANGUAGE,
+    configReady: Promise.resolve(),
+    getConfigRevision: () => 0,
+    subscribeConfig: () => () => undefined,
+    requestConfigPatch: async () => {
+        throw new Error('UI i18n runtime ports are not configured');
+    },
+    ensureUiLanguageBundle: async () => false,
+};
+
+let runtimePorts: UiI18nRuntimePorts = DEFAULT_RUNTIME_PORTS;
+
+/** 由应用组合根注入配置仓库与语言包按需加载端口，使 src/ui/i18n 不反向依赖 services/platform。 */
+export function configureUiI18nRuntimePorts(ports: UiI18nRuntimePorts): void {
+    runtimePorts = ports;
+}
 
 /** 每种语言的未完成加载只绑定一个 Promise 回调；卸载的界面可以移除自己的监听。 */
 const pendingUiBundles = new Map<UiLanguage, {listeners: Set<(loaded: boolean) => void>}>();
@@ -51,7 +73,7 @@ function subscribePendingUiBundle(language: UiLanguage, listener: (loaded: boole
             current.listeners.clear();
             for (const notify of listeners) {try {notify(loaded);} catch { /* 一个已失效界面不能阻止其他界面。 */ }}
         };
-        try {void ensureUiLanguageBundle(language).then(finish, () => finish(false));}
+        try {void runtimePorts.ensureUiLanguageBundle(language).then(finish, () => finish(false));}
         catch (error) {pendingUiBundles.delete(language); throw error;}
     }
     owner.listeners.add(listener);
@@ -59,7 +81,7 @@ function subscribePendingUiBundle(language: UiLanguage, listener: (loaded: boole
 }
 
 export function createUiI18nContext(): UiI18nContext {
-    const languageState = ref<UiLanguage>(normalizeUiLanguage(config.uiLanguage || DEFAULT_UI_LANGUAGE));
+    const languageState = ref<UiLanguage>(normalizeUiLanguage(runtimePorts.getUiLanguage() || DEFAULT_UI_LANGUAGE));
     const bundleRevisionState = ref(0);
     let disposed = false;
     const pendingBundleLoads = new Map<UiLanguage, () => void>();
@@ -106,11 +128,11 @@ export function createUiI18nContext(): UiI18nContext {
         // 同 revision 的原语言是自己的回滚；外部同值的新 revision 不能复活旧请求。
         const owner = [...ownedWrites].find(change => {
             if (nextLanguage === change.language) {
-                change.baseRevision ??= getConfigRevision();
+                change.baseRevision ??= runtimePorts.getConfigRevision();
                 return true;
             }
             return nextLanguage === change.previousLanguage && change.baseRevision !== undefined
-                && getConfigRevision() === change.baseRevision;
+                && runtimePorts.getConfigRevision() === change.baseRevision;
         });
         if (!owner && nextLanguage !== languageState.value && currentChange) currentChange.invalidated = true;
         if (owner && currentChange && owner !== currentChange && !currentChange.invalidated
@@ -120,9 +142,9 @@ export function createUiI18nContext(): UiI18nContext {
         }
         applyLanguage(nextLanguage);
     };
-    const unsubscribe = subscribeConfig(nextConfig => applyConfigLanguage(nextConfig.uiLanguage));
-    void configReady.then(() => {
-        applyConfigLanguage(config.uiLanguage);
+    const unsubscribe = runtimePorts.subscribeConfig(nextConfig => applyConfigLanguage(nextConfig.uiLanguage));
+    void runtimePorts.configReady.then(() => {
+        applyConfigLanguage(runtimePorts.getUiLanguage());
     }).catch(() => undefined);
 
     const language = readonly(languageState);
@@ -149,7 +171,7 @@ export function createUiI18nContext(): UiI18nContext {
         const current = () => !disposed && currentChange === change && !change.invalidated;
         try {
             // 先取得资源，再预览最新选择；等待前驱存储期间也不能显示旧提交的回声。
-            const [loaded] = await Promise.all([ensureUiLanguageBundle(change.language), configReady]);
+            const [loaded] = await Promise.all([runtimePorts.ensureUiLanguageBundle(change.language), runtimePorts.configReady]);
             if (!current()) return false;
             // 主动选择必须真正取得资源；失败留在原语言，由选择器显示本地化的重试反馈。
             if (!loaded) throw new Error('UI language resources are unavailable');
@@ -161,14 +183,14 @@ export function createUiI18nContext(): UiI18nContext {
                 change.stage = 'persisting';
                 ownedWrites.add(change);
                 try {
-                    await requestConfigPatch(
+                    await runtimePorts.requestConfigPatch(
                         {uiLanguage: change.language, uiLanguageSetupCompleted: true},
                         browser.runtime.sendMessage.bind(browser.runtime),
                     );
                     return current();
                 } catch (error) {
                     if (!current() || (change.baseRevision !== undefined
-                        && getConfigRevision() !== change.baseRevision)) return false;
+                        && runtimePorts.getConfigRevision() !== change.baseRevision)) return false;
                     // 真实 store 通常已回读权威值；只在仍显示本次乐观值时恢复自己的前驱。
                     if (languageState.value === change.language) applyLanguage(change.previousLanguage);
                     throw error;

@@ -7,7 +7,7 @@
 import {correctionId, correctionMaterialId, correctionRevision, correctionText, lookupPersonalCorrection, lookupPersonalCorrectionBatch, PERSONAL_CORRECTION_LIMIT,
     PERSONAL_CORRECTION_PROJECT_LIMIT, PERSONAL_CORRECTION_UNDO_LIMIT, PersonalCorrectionError, validateCorrectionInput,
     type CorrectionQuery, type PersonalCorrectionInput, type PersonalCorrectionRecord, type PersonalCorrectionSaveResult} from '@/src/core/personal-corrections/public';
-import type {PersonalCorrectionSnapshot, PersonalCorrectionStore} from './store';
+import type {PersonalCorrectionSnapshot, PersonalCorrectionStore} from '@/src/core/personal-corrections/store';
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 export class PersonalCorrectionService {
     private queue: Promise<unknown> = Promise.resolve();

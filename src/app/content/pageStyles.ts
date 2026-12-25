@@ -15,6 +15,7 @@ import {AdoptedStyleSheetPool} from './adoptedStyleSheetPool';
 import {syncTranslationAppearanceCss} from './translationAppearance';
 import {buildTranslationAppearanceCss} from '@/src/core/config/translationAppearance';
 import {subscribeTranslationStyleRoots} from '@/src/features/full-page-translation/content/public';
+import {ensureAppShadowUiDefaults} from './shadowUiDefaults';
 
 export interface InstallPageStylesOptions {
     /** 延后注入文档级 <style> 与共享构造样式表池，直到首次翻译、高亮、词书或显式样式请求。 */
@@ -24,6 +25,7 @@ export interface InstallPageStylesOptions {
 export const ENSURE_PAGE_STYLES_EVENT = 'fluentread-ensure-page-styles';
 
 export function installPageStyles(ctx: ContentScriptContext, options?: InstallPageStylesOptions): () => void {
+    ensureAppShadowUiDefaults();
     const existing = document.getElementById('fluent-read-page-styles');
     if (existing) return () => undefined;
     let baseCss: string | null = null;

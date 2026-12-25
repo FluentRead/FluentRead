@@ -7,6 +7,8 @@
  * 模块边界：位于 src/core，不访问浏览器扩展 API、本地存储或网络；仅处理纯字符串、字节与清单数据结构。
  */
 import {CloudSyncError, isConditionalCloudVersion} from './cloudSync';
+import {base64UrlToBytes, bytesToBase64Url} from '@/src/shared/function/base64';
+import {sha256HexAsync, toOwnedBufferView} from '@/src/shared/function/bytes';
 
 export const BROWSER_SYNC_MANIFEST_KEY = 'fluentreadSync:m';
 export const BROWSER_SYNC_CHUNK_PREFIX = 'fluentreadSync:c:';
@@ -66,16 +68,6 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', {fatal: true});
 const CHUNK_KEY_PATTERN = /^fluentreadSync:c:(0|[1-9]\d*)$/u;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
-const BASE64URL_PATTERN = /^[A-Za-z0-9_-]*$/u;
-
-function toOwnedBufferView(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-    if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
-        return bytes as Uint8Array<ArrayBuffer>;
-    }
-    const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
-    copy.set(bytes);
-    return copy;
-}
 
 export function browserSyncChunkKey(index: number): string {
     return `${BROWSER_SYNC_CHUNK_PREFIX}${index}`;
@@ -114,31 +106,19 @@ export function measureBrowserSyncItemBytes(key: string, value: unknown): number
 }
 
 export function encodeBytesToBase64Url(bytes: Uint8Array): string {
-    let binary = '';
-    const step = 0x8000;
-    for (let offset = 0; offset < bytes.length; offset += step) {
-        const slice = bytes.subarray(offset, offset + step);
-        binary += String.fromCharCode(...slice);
-    }
-    return btoa(binary).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '');
+    return bytesToBase64Url(bytes);
 }
 
 export function decodeBase64UrlToBytes(encoded: string): Uint8Array {
-    if (!BASE64URL_PATTERN.test(encoded) || encoded.length % 4 === 1) {
+    try {
+        return base64UrlToBytes(encoded);
+    } catch {
         throw new BrowserSyncCodecError('corrupt', '浏览器同步分片编码损坏。');
     }
-    const base64 = encoded.replace(/-/gu, '+').replace(/_/gu, '/');
-    const padLength = (4 - (base64.length % 4)) % 4;
-    const binary = atob(base64 + '='.repeat(padLength));
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    return bytes;
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-    const view = toOwnedBufferView(bytes);
-    const digest = await crypto.subtle.digest('SHA-256', view);
-    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    return sha256HexAsync(bytes);
 }
 
 async function readStreamWithLimit(

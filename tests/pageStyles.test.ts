@@ -19,6 +19,7 @@ vi.mock('@/src/services/config/store', () => ({
         return () => mocks.listeners.delete(listener);
     },
 }));
+vi.mock('@/src/app/content/shadowUiDefaults', () => ({ensureAppShadowUiDefaults: vi.fn()}));
 
 describe('页面公共样式与译文外观生命周期', () => {
     let invalidations: Array<() => void>;

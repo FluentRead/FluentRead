@@ -27,6 +27,7 @@ import type {Config} from '@/src/core/config/model'
 import {getCompositeTranslationProvider} from '@/src/core/config/compositeTranslation'
 import {useUiI18n, localizeServiceOptions} from '@/src/ui/i18n'
 import {createCompositeTranslationDraft, getCompositeMemberOptions, validateCompositeTranslationDraft, type CompositeTranslationDraft, type CompositeTranslationDraftErrors} from '@/src/ui/view-model/compositeServiceEditor'
+import {filterAvailableTranslationServices} from '@/src/services/translation/capabilities'
 import {useSettingsActionContext} from '../../model/useSettingsActionContext'
 import CompositeTranslationFields from './CompositeTranslationFields.vue'
 
@@ -34,7 +35,7 @@ const props = withDefaults(defineProps<{config: Config; service: string; active?
 const emit = defineEmits<{remove: []}>()
 const {t, translateLegacy} = useUiI18n()
 const provider = computed(() => getCompositeTranslationProvider(props.config.compositeTranslationProviders, props.service))
-const members = computed(() => localizeServiceOptions(getCompositeMemberOptions(props.config), props.config.customOpenAIProviders, translateLegacy))
+const members = computed(() => localizeServiceOptions(getCompositeMemberOptions(props.config, filterAvailableTranslationServices), props.config.customOpenAIProviders, translateLegacy))
 const draft = reactive(createCompositeTranslationDraft(provider.value))
 const errors = ref<CompositeTranslationDraftErrors>({})
 const saved = ref(false)

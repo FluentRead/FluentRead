@@ -8,6 +8,7 @@ import {installOptionsApp} from '@/src/app/options';
 import OptionsApp from '@/src/app/options/OptionsApp.vue';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {createVueShadowUi, type VueShadowMount} from '@/src/platform/shadow-ui';
+import {ensureAppShadowUiDefaults} from '@/src/app/content/shadowUiDefaults';
 import type {ShadowRootContentScriptUi} from 'wxt/utils/content-script-ui/shadow-root';
 import {getUserscriptFunction} from './api';
 import {installUserscriptInterfaceFontPreviews, type UserscriptInterfaceFontPreviewMount} from './interfaceFontPreviews';
@@ -242,6 +243,7 @@ async function mountSettingsUi(ctx: unknown, options: OpenUserscriptSettingsOpti
         : undefined;
 
     const mountPromise = (async () => {
+        ensureAppShadowUiDefaults();
         const ui = await createVueShadowUi(ctx as never, {
             name: 'fluent-read-userscript-settings-ui',
             hostId: 'fluent-read-userscript-settings-container',

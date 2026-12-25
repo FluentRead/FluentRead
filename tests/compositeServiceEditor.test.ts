@@ -7,6 +7,7 @@
 import {describe, expect, it} from 'vitest'
 import {Config} from '@/src/core/config/model'
 import {services} from '@/src/core/config/catalog'
+import {filterAvailableTranslationServices} from '@/src/services/translation/capabilities'
 import {createCompositeTranslationDraft, getCompositeMemberOptions, validateCompositeTranslationDraft, type CompositeTranslationDraft} from '@/src/ui/view-model/compositeServiceEditor'
 
 const members = [{value: 'google', label: 'Google'}, {value: 'microsoft', label: 'Microsoft'}, {value: 'custom:work', label: 'Work'}]
@@ -15,18 +16,18 @@ const base = (): CompositeTranslationDraft => ({name: ' Everyday ', strategy: 's
 describe('组合翻译编辑草稿', () => {
   it('保留关闭成员的原选择与标签，改名保存不删除成员，重新启用后恢复候选', () => {
     const config = new Config(); config.disabledTranslationServices = ['google'];
-    const before = JSON.stringify(config); const options = getCompositeMemberOptions(config);
+    const before = JSON.stringify(config); const options = getCompositeMemberOptions(config, filterAvailableTranslationServices);
     expect(options.find(item => item.value === 'google')).toMatchObject({disabled: true});
     expect(validateCompositeTranslationDraft(base(), options)).toMatchObject({valid: true, draft: {services: ['google', 'microsoft']}});
     expect(JSON.stringify(config)).toBe(before);
     config.disabledTranslationServices = [];
-    expect(getCompositeMemberOptions(config).find(item => item.value === 'google')?.disabled).not.toBe(true);
+    expect(getCompositeMemberOptions(config, filterAvailableTranslationServices).find(item => item.value === 'google')?.disabled).not.toBe(true);
   })
   it('公开成员目录不提供未开放的ChatGPT，不改写已保存组合或模型', () => {
     const config = new Config(); config.model[services.chatgptPlan] = 'saved-account-model';
     config.compositeTranslationProviders = [{id: 'composite:saved', name: 'Saved', strategy: 'sequential', services: [services.chatgptPlan, services.microsoft], timeoutMs: 12000}];
     const before = JSON.stringify(config);
-    expect(getCompositeMemberOptions(config).some(member => member.value === services.chatgptPlan)).toBe(false);
+    expect(getCompositeMemberOptions(config, filterAvailableTranslationServices).some(member => member.value === services.chatgptPlan)).toBe(false);
     expect(JSON.stringify(config)).toBe(before);
     expect(createCompositeTranslationDraft(config.compositeTranslationProviders[0]).services).toEqual([services.chatgptPlan, services.microsoft]);
   })
@@ -35,9 +36,11 @@ describe('组合翻译编辑草稿', () => {
     config.disabledTranslationServices = []
     config.customOpenAIProviders = [{id: 'custom:work', name: 'Work', endpoint: 'https://example.test/v1', models: ['fixture']},
       {id: 'composite:nested', name: 'Invalid nested', endpoint: '', models: []}]
-    const result = getCompositeMemberOptions(config)
+    const result = getCompositeMemberOptions(config, filterAvailableTranslationServices)
     expect(result.map(member => member.value)).toEqual(expect.arrayContaining(['google', 'microsoft', 'custom:work']))
     expect(result.some(member => member.disabled || member.value.startsWith('composite:'))).toBe(false)
+    // Default filterAvailable keeps options unchanged without importing platform capabilities
+    expect(getCompositeMemberOptions(config).map(member => member.value)).toEqual(expect.arrayContaining(['google', 'microsoft', 'custom:work']))
   })
   it('空配置和已有组合生成独立草稿，编辑成员不回写原配置', () => {
     expect(createCompositeTranslationDraft()).toEqual({name: '', strategy: 'sequential', services: [], timeoutMs: 12000})

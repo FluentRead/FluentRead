@@ -4,19 +4,18 @@
  * 主要内容：规范化端点、请求头、Chat Completions 自定义生成参数与输出上限、思考开关和智谱签名，计算模型输入指纹，并对供应商错误中的凭据与网址参数脱敏。
  * 模块边界：只处理配置与错误值，不初始化 AI SDK、不发送网络请求；具体传输和密钥轮换由各运行环境的生成适配器负责。
  */
-import {signZhipuJwt} from '@/src/providers/translation/auth';
+import {signZhipuJwt} from '@/src/services/llm/auth';
 import type {Config} from '@/src/core/config/model';
 import {currentModelIds, services} from '@/src/core/config/catalog';
 import {tongyiTokenPlanUrl, urls} from '@/src/core/config/constants';
 import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {applyModelThinkingPreference, type ModelThinkingProtocol} from '@/src/services/translation/modelThinking';
-import {parseChatCompletionsEndpoint, resolveOpenAICompatibleEndpoint, type ResolvedOpenAICompatibleEndpoint} from '@/src/providers/translation/ai-sdk/endpoints';
-import {buildOpenAIApiEndpoint} from '@/src/providers/translation/responses-api';
-import {normalizeLlmTransportError} from '@/src/providers/translation/ai-sdk/transport-errors';
+import {buildOpenAIApiEndpoint, parseChatCompletionsEndpoint, resolveOpenAICompatibleEndpoint, type ResolvedOpenAICompatibleEndpoint} from '@/src/services/llm/endpoints';
+import {normalizeLlmTransportError} from '@/src/services/llm/transportErrors';
 import {isHarnessService} from '@/src/core/config/harness';
 import {BILIBILI_FREE_TRANSLATION_DOMAIN, BILIBILI_FREE_TRANSLATION_MODEL} from '@/src/core/config/freeTranslation';
 import {isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI';
-import {normalizeChatCompletionRequest} from '@/src/providers/translation/ai-sdk/chatCompletionRequest';
+import {normalizeChatCompletionRequest} from '@/src/services/llm/chatCompletionRequest';
 import {parseCustomBody} from '@/src/core/config/customBody';
 import {parseCustomHeaders} from '@/src/core/config/customHeaders';
 import {getServiceApiKeys} from '@/src/core/config/apiKeys';

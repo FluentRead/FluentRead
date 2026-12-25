@@ -771,7 +771,8 @@
       "tests/batch6NativeShims.test.ts",
       "tests/coreEngineAuditRegressions.test.ts",
       "tests/fullPagePointerGesture.test.ts",
-      "tests/selectionAudioHelpers.test.ts"
+      "tests/selectionAudioHelpers.test.ts",
+      "tests/registerUiPorts.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

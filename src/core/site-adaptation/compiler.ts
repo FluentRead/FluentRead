@@ -466,7 +466,7 @@ export function compileSiteRule(pack: SiteRulePack, rule: SiteRule): Translation
     let observedAttributes: string[] | null | undefined;
     let attributeDependencies: string[] | null | undefined;
     let hasScopeAnchors: string[] | null | undefined;
-    const siteAdapter: TranslationSiteAdapter = {
+    const siteAdapter: TranslationSiteAdapter & {observedAttributes: string[] | null} = {
         id: rule.id,
         priority: rule.priority,
         genericCandidatePolicy: mode === 'focus' ? 'targets-only' : 'allow',
@@ -595,7 +595,7 @@ function decorateBuiltinAdapter(adapter: TranslationSiteAdapter & {observedAttri
         adapter.preformattedProse = 'manpage';
         return adapter;
     }
-    let decorated = adapter;
+    let decorated: TranslationSiteAdapter = adapter;
     if (adapter.id === 'bbc-news') decorated = withBbcCreditCaptionProtection(adapter);
     else if (adapter.id === 'x') decorated = withXGifLabelProtection(adapter);
     else if (adapter.id === 'x-protected-chrome') decorated = withXProtectedChrome(adapter);

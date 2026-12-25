@@ -885,7 +885,7 @@ describe('mutationProcessor edge branches', () => {
         // 1. L134 binary-expr[3] & binary-expr[4]: trigger retry click -> remainingMs() with !owner
         const clickCases = [
             makeSnapshot({requestOverridesApplied: true, service: 'openai'}),
-            makeSnapshot({requestOverridesApplied: false, service: 'microsoft'}),
+            makeSnapshot({service: 'microsoft'}),
         ];
         for (const snap of clickCases) {
             const p = doc.createElement('p');

@@ -10,6 +10,15 @@ const env = vi.hoisted(() => {
   const {parseHTML} = require('linkedom') as typeof import('linkedom');
   const parsed = parseHTML('<!doctype html><html><body></body></html>');
   const w = parsed.window;
+  const raf = (cb: FrameRequestCallback) => {
+    queueMicrotask(() => cb(0));
+    return 1;
+  };
+  Object.defineProperty(w, 'requestAnimationFrame', {configurable: true, value: raf});
+  Object.defineProperty(w, 'getComputedStyle', {
+    configurable: true,
+    value: () => ({transitionDelay: '0s', transitionDuration: '0s', animationDelay: '0s', animationDuration: '0s', transitionProperty: 'none'}),
+  });
   Object.assign(globalThis, {
     window: w,
     document: w.document,
@@ -21,6 +30,7 @@ const env = vi.hoisted(() => {
     MouseEvent: w.MouseEvent,
     SVGElement: w.SVGElement,
   });
+  Object.defineProperty(globalThis, 'requestAnimationFrame', {configurable: true, writable: true, value: raf});
   return {win: w, doc: w.document as unknown as Document};
 });
 
@@ -208,6 +218,7 @@ describe('UiSelectLite (zero-Element-Plus combobox/listbox)', () => {
     await settle();
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     const popper = doc.querySelector<HTMLElement>('.fr-select-lite-popper')!;
+    expect(popper.getAttribute('data-placement')).toBe('bottom');
     expect(popper.style.getPropertyValue('--fluentread-popup-language-height')).toBe('400px');
 
     // Move across disabled option, Home, End, Enter
@@ -341,6 +352,7 @@ describe('UiSelectLite (zero-Element-Plus combobox/listbox)', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     // Inside pointerdown (popper + trigger) does not close
     const popper = doc.querySelector<HTMLElement>('.fr-select-lite-popper')!;
+    expect(popper.getAttribute('data-placement')).toBe('top');
     popper.dispatchEvent(new win.Event('pointerdown', {bubbles: true}));
     await settle();
     expect(trigger.getAttribute('aria-expanded')).toBe('true');

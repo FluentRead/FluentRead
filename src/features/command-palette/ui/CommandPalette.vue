@@ -5,17 +5,18 @@
  * 模块边界：组件不直接调用翻译或导航服务，也不持久化配置；所有命令目录、子选择项与动作执行均通过运行时传入的回调和快照驱动。
 -->
 <template>
-  <div
-    v-if="opened"
-    class="fr-palette-backdrop fr-shadow-tokens"
-    :class="{ 'fr-palette-dark': isDark, 'fr-dark-theme': isDark }"
-    :data-theme="isDark ? 'dark' : 'light'"
-    :lang="language"
-    data-testid="command-palette-backdrop"
-    @pointerdown.stop
-    @click.self="close"
-    @wheel.stop.passive
-  >
+  <Transition name="fr-palette">
+    <div
+      v-if="opened"
+      class="fr-palette-backdrop fr-shadow-tokens"
+      :class="{ 'fr-palette-dark': isDark, 'fr-dark-theme': isDark }"
+      :data-theme="isDark ? 'dark' : 'light'"
+      :lang="language"
+      data-testid="command-palette-backdrop"
+      @pointerdown.stop
+      @click.self="close"
+      @wheel.stop.passive
+    >
     <div
       class="fr-palette-dialog"
       role="dialog"
@@ -146,6 +147,7 @@
       </footer>
     </div>
   </div>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -413,10 +415,39 @@ defineExpose({
   flex-direction: column;
   overflow: hidden;
   border-radius: 14px;
-  border: 1px solid var(--fr-color-line, #e7eaf1);
-  background: var(--fr-color-surface, #ffffff);
-  color: var(--fr-color-ink, #172033);
-  box-shadow: var(--fr-shadow-lg, 0 24px 60px rgba(15, 23, 42, 0.22));
+  border: 1px solid var(--fr-color-line);
+  background: var(--fr-color-surface);
+  color: var(--fr-color-ink);
+  box-shadow: var(--fr-shadow-lg);
+}
+
+.fr-palette-enter-active,
+.fr-palette-leave-active {
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-palette-enter-active .fr-palette-dialog {
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-palette-leave-active {
+  pointer-events: none;
+  transition-duration: var(--fr-duration-instant, 120ms);
+}
+
+.fr-palette-leave-active .fr-palette-dialog {
+  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-palette-enter-from,
+.fr-palette-leave-to {
+  opacity: 0;
+}
+
+.fr-palette-enter-from .fr-palette-dialog,
+.fr-palette-leave-to .fr-palette-dialog {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
 }
 
 .fr-palette-header {
@@ -424,11 +455,11 @@ defineExpose({
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
-  border-bottom: 1px solid var(--fr-color-line, #e7eaf1);
+  border-bottom: 1px solid var(--fr-color-line);
 }
 
 .fr-palette-search-icon {
-  color: var(--fr-color-muted, #5d6678);
+  color: var(--fr-color-muted);
   font-size: 14px;
   flex-shrink: 0;
 }
@@ -438,20 +469,21 @@ defineExpose({
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border: 1px solid var(--fr-color-line, rgb(231 234 241));
+  border: 1px solid var(--fr-color-line);
   border-radius: 7px;
-  background: var(--fr-color-surface-soft, rgb(247 248 251));
-  color: var(--fr-color-ink, rgb(23 32 51));
+  background: var(--fr-color-surface-soft);
+  color: var(--fr-color-ink);
   font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-palette-back:hover {
-  background: var(--fr-color-surface-hover, rgb(238 241 246));
+  background: var(--fr-color-surface-hover);
 }
 
 .fr-palette-input {
@@ -466,26 +498,30 @@ defineExpose({
 }
 
 .fr-palette-close {
-  width: 26px;
-  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--fr-radius-xs, 6px);
   background: transparent;
-  color: var(--fr-color-muted, #5d6678);
+  color: var(--fr-color-muted);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-palette-close:hover {
-  background: var(--fr-color-surface-soft, #f7f8fb);
-  color: var(--fr-color-ink, #172033);
+  background: var(--fr-color-surface-soft);
+  color: var(--fr-color-ink);
 }
 
 .fr-palette-back:focus-visible,
 .fr-palette-close:focus-visible,
 .fr-palette-option:focus-visible {
-  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--fr-color-brand-strong, rgb(212 35 90)));
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--fr-color-brand-strong));
   outline-offset: 2px;
 }
 
@@ -504,7 +540,7 @@ defineExpose({
   padding: 4px 10px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--fr-color-muted, #5d6678);
+  color: var(--fr-color-muted);
   letter-spacing: 0.02em;
 }
 
@@ -521,11 +557,12 @@ defineExpose({
   color: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-palette-option.is-active {
-  background: var(--fr-color-brand-soft, #fff0f5);
-  border-color: var(--fr-color-brand-border, rgba(239, 71, 118, 0.32));
+  background: var(--fr-color-brand-soft);
+  border-color: var(--fr-color-brand-border);
 }
 
 .fr-palette-option-main {
@@ -538,12 +575,12 @@ defineExpose({
 .fr-palette-option-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--fr-color-ink, #172033);
+  color: var(--fr-color-ink);
 }
 
 .fr-palette-option-desc {
   font-size: 12px;
-  color: var(--fr-color-muted, #5d6678);
+  color: var(--fr-color-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -558,21 +595,21 @@ defineExpose({
 
 .fr-palette-badge {
   padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--fr-color-surface-soft, #f7f8fb);
-  color: var(--fr-color-muted, #5d6678);
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-color-surface-soft);
+  color: var(--fr-color-muted);
   font-size: 11px;
   font-weight: 500;
 }
 
 .fr-palette-badge.is-current {
-  background: var(--fr-color-brand-soft, rgb(255 240 245));
-  color: var(--fr-color-brand-strong, rgb(212 35 90));
+  background: var(--fr-color-brand-soft);
+  color: var(--fr-color-brand-strong);
   font-weight: 600;
 }
 
 .fr-palette-chevron {
-  color: var(--fr-color-muted, rgb(93 102 120));
+  color: var(--fr-color-muted);
   font-size: 14px;
   line-height: 1;
 }
@@ -580,24 +617,24 @@ defineExpose({
 .fr-palette-kbd {
   padding: 2px 6px;
   border-radius: 5px;
-  border: 1px solid var(--fr-color-line, #e7eaf1);
-  background: var(--fr-color-surface-soft, #f7f8fb);
-  color: var(--fr-color-muted, #5d6678);
+  border: 1px solid var(--fr-color-line);
+  background: var(--fr-color-surface-soft);
+  color: var(--fr-color-muted);
   font-size: 11px;
-  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--fr-font-mono);
 }
 
 .fr-palette-empty {
   margin: 24px 12px;
   text-align: center;
-  color: var(--fr-color-muted, #5d6678);
+  color: var(--fr-color-muted);
   font-size: 13px;
 }
 
 .fr-palette-footer {
   padding: 8px 14px;
-  border-top: 1px solid var(--fr-color-line, #e7eaf1);
-  color: var(--fr-color-muted, #5d6678);
+  border-top: 1px solid var(--fr-color-line);
+  color: var(--fr-color-muted);
   font-size: 11px;
 }
 
@@ -614,53 +651,76 @@ defineExpose({
 }
 
 .fr-palette-backdrop.fr-palette-dark .fr-palette-dialog {
-  background: var(--fr-color-surface, #1c2028);
-  border-color: var(--fr-color-line, #2f3542);
-  color: var(--fr-color-ink, #f1f3f7);
+  background: var(--fr-color-surface);
+  border-color: var(--fr-color-line);
+  color: var(--fr-color-ink);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-header,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-footer {
-  border-color: var(--fr-color-line, #2f3542);
+  border-color: var(--fr-color-line);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-back {
-  background: var(--fr-color-surface-soft, rgb(35 40 51));
-  border-color: var(--fr-color-line, rgb(47 53 66));
-  color: var(--fr-color-ink, rgb(241 243 247));
+  background: var(--fr-color-surface-soft);
+  border-color: var(--fr-color-line);
+  color: var(--fr-color-ink);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-back:hover {
-  background: var(--fr-color-surface-hover, rgb(43 49 62));
+  background: var(--fr-color-surface-hover);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-close:hover {
-  background: var(--fr-color-surface-hover, rgb(43 49 62));
-  color: var(--fr-color-ink, rgb(241 243 247));
+  background: var(--fr-color-surface-hover);
+  color: var(--fr-color-ink);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-back:focus-visible,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-close:focus-visible,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-option:focus-visible {
-  outline-color: var(--fr-color-brand-strong, rgb(255 133 171));
+  outline-color: var(--fr-color-brand-strong);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-option.is-active {
-  background: var(--fr-color-brand-soft, rgba(244, 101, 144, 0.16));
-  border-color: var(--fr-color-brand-border, rgba(244, 101, 144, 0.36));
+  background: var(--fr-color-brand-soft);
+  border-color: var(--fr-color-brand-border);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-option-title {
-  color: var(--fr-color-ink, #f1f3f7);
+  color: var(--fr-color-ink);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-option-desc,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-group-label,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-footer,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-empty,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-chevron {
-  color: var(--fr-color-muted, #b0b9ca);
+  color: var(--fr-color-muted);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-badge,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-kbd {
-  background: var(--fr-color-surface-soft, #232833);
-  border-color: var(--fr-color-line, #2f3542);
-  color: var(--fr-color-muted, #b0b9ca);
+  background: var(--fr-color-surface-soft);
+  border-color: var(--fr-color-line);
+  color: var(--fr-color-muted);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-badge.is-current {
-  background: var(--fr-color-brand-soft, rgba(244, 101, 144, 0.2));
-  color: var(--fr-color-brand-strong, rgb(255 133 171));
+  background: var(--fr-color-brand-soft);
+  color: var(--fr-color-brand-strong);
+}
+
+@media (any-pointer: coarse) {
+  .fr-palette-close {
+    width: 40px;
+    height: 40px;
+  }
+  .fr-palette-back {
+    min-height: 40px;
+    padding-inline: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fr-palette-enter-active,
+  .fr-palette-leave-active,
+  .fr-palette-enter-active .fr-palette-dialog,
+  .fr-palette-leave-active .fr-palette-dialog,
+  .fr-palette-back,
+  .fr-palette-close,
+  .fr-palette-option {
+    transition: none;
+  }
 }
 </style>

@@ -189,7 +189,7 @@
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-context-pill > span:last-child {
   overflow: hidden;
@@ -231,7 +231,7 @@
   line-height: 1;
   white-space: nowrap;
   max-width: 140px;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-pill-btn > span {
   overflow: hidden;
@@ -252,7 +252,7 @@
   height: 11px;
   color: var(--w-muted);
   flex-shrink: 0;
-  transition: transform 0.14s ease;
+  transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-pill-btn[aria-expanded='true'] .writing-caret {
   transform: rotate(180deg);
@@ -270,7 +270,7 @@
   background: transparent;
   color: var(--w-muted);
   flex-shrink: 0;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-icon-btn.sm {
   width: 24px;
@@ -377,7 +377,7 @@
   color: var(--w-muted);
   font-size: 11.5px;
   line-height: 1.2;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-context-clear:hover {
   background: var(--w-hover);
@@ -397,7 +397,7 @@
   font-size: 12px;
   line-height: 1.55;
   outline: none;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-context-editor:focus-visible {
   border-color: var(--w-brand-accent);
@@ -597,7 +597,7 @@
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
-  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-chip:hover,
 .writing-chip.is-active {
@@ -624,7 +624,7 @@
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-btn:hover:not(:disabled) {
   background: var(--w-hover);
@@ -685,7 +685,7 @@
   border-radius: 10px;
   background: var(--w-soft);
   flex-shrink: 0;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-composer:focus-within {
   background: var(--w-bg);
@@ -723,7 +723,7 @@
   background: var(--w-brand);
   color: var(--w-on-brand);
   flex-shrink: 0;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .writing-send-btn:hover:not(:disabled) {
   background: var(--w-brand-hover);

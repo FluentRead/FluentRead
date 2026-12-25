@@ -240,7 +240,7 @@
   line-height: 1.3;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--fr-duration-instant) var(--fr-card-ease), color var(--fr-duration-instant) var(--fr-card-ease), box-shadow var(--fr-duration-instant) var(--fr-card-ease), transform var(--fr-duration-instant) var(--fr-card-ease);
+  transition: background-color var(--fr-duration-instant) var(--fr-card-ease), color var(--fr-duration-instant) var(--fr-card-ease), transform var(--fr-duration-instant) var(--fr-card-ease);
 }
 .fr-study-toolbar button:disabled { cursor: wait; }
 .fr-study-toolbar button:hover:not(:disabled) {
@@ -296,7 +296,7 @@
   place-items: center;
   border-radius: var(--fr-radius-sm);
   color: var(--fr-card-muted);
-  transition: background-color var(--fr-duration-instant) var(--fr-card-ease), color var(--fr-duration-instant) var(--fr-card-ease), box-shadow var(--fr-duration-instant) var(--fr-card-ease), transform var(--fr-duration-instant) var(--fr-card-ease);
+  transition: background-color var(--fr-duration-instant) var(--fr-card-ease), color var(--fr-duration-instant) var(--fr-card-ease), transform var(--fr-duration-instant) var(--fr-card-ease);
 }
 .fr-action-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
 .fr-action-btn:hover:not(:disabled), .fr-close-btn:hover { background: var(--fr-card-hover); color: var(--fr-card-ink); }
@@ -697,7 +697,7 @@
 .fr-playback-progress-track { position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--fr-card-line); overflow: hidden; }
 .fr-playback-progress-track.is-seekable { cursor: pointer; }
 .fr-playback-progress-track.is-seekable:hover { height: 4px; }
-.fr-playback-progress-fill { display: block; height: 100%; background: var(--fr-card-brand); transition: width var(--fr-duration-instant) linear; }
+.fr-playback-progress-fill { display: block; height: 100%; background: var(--fr-card-brand); }
 .fr-playing-meta { display: inline-flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 6px; }
 .fr-playing-status button { flex: none; min-height: 26px; border: 1px solid var(--fr-card-active-border); border-radius: var(--fr-radius-sm); padding: 3px 10px; background: var(--fr-card-active-bg); color: var(--fr-card-active-ink); font: inherit; font-weight: 500; line-height: 1.3; cursor: pointer; transition: background-color var(--fr-duration-instant) var(--fr-card-ease), border-color var(--fr-duration-instant) var(--fr-card-ease), color var(--fr-duration-instant) var(--fr-card-ease); }
 .fr-playing-label { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding-block: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

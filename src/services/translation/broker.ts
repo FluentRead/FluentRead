@@ -288,7 +288,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                     return result;
                 } catch (error) {
                     throwIfRequestAborted(requestControl?.signal);
-                    if (error instanceof GlossaryRevisionChangedError
+                    if (error instanceof GlossaryRevisionChangedError || error instanceof PrivacyProtectionError
                         || (error instanceof Error && error.name === 'AbortError')) throw error;
                     lastError = error;
                     compositeRouting.record(profile.id, member, false, now() - startedAt);

@@ -232,6 +232,7 @@ export function createConfigPersistenceHandler<TConfig>(
     const latestReplaceSequenceByClient = new Map<string, number>();
     const committedSequenceByClient = new Map<string, number>();
     const activeRequestsByClient = new Map<string, Map<number, {
+        mode: ConfigPersistenceMode;
         keys: ReadonlySet<string>;
         result: Promise<number>;
     }>>();
@@ -254,12 +255,13 @@ export function createConfigPersistenceHandler<TConfig>(
         if (!request.sequence) return false;
         const latestReplaceSequence = latestReplaceSequenceByClient.get(request.clientId) || 0;
         if (request.sequence < latestReplaceSequence) return true;
-        if (request.mode !== 'patch') return false;
         const activeMap = activeRequestsByClient.get(request.clientId);
         if (!activeMap) return false;
-        const patchKeys = Object.keys(request.config);
+        const patchKeys = request.mode === 'patch' ? Object.keys(request.config) : null;
         for (const [sequence, entry] of activeMap) {
-            if (sequence > request.sequence && patchKeys.every((key) => entry.keys.has(key))) return true;
+            if (sequence <= request.sequence) continue;
+            if (entry.mode === 'replace') return true;
+            if (patchKeys && patchKeys.every((key) => entry.keys.has(key))) return true;
         }
         return false;
     }
@@ -280,12 +282,23 @@ export function createConfigPersistenceHandler<TConfig>(
                 if (isSupersededRequest(request)) {
                     return {success: true, revision: readRevision()};
                 }
-                if (request.mode === 'replace') {
-                    recordClientSequence(latestReplaceSequenceByClient, request.clientId, request.sequence);
-                }
             }
 
+            let activeEntry: {
+                mode: ConfigPersistenceMode;
+                keys: ReadonlySet<string>;
+                result: Promise<number>;
+            } | null = null;
+            const releaseActiveEntry = () => {
+                if (!activeEntry) return;
+                const clientActive = activeRequestsByClient.get(request.clientId);
+                if (clientActive?.get(request.sequence) === activeEntry) {
+                    clientActive.delete(request.sequence);
+                    if (clientActive.size === 0) activeRequestsByClient.delete(request.clientId);
+                }
+            };
             const persist = persistQueue.then(() => runMutation(async () => {
+                try {
                     // 步骤 1：队列轮到当前请求时再判断它是否已被更新的 replace 或覆盖全部同字段的 patch 取代。
                     if (isSupersededRequest(request)) {
                         return readRevision();
@@ -324,14 +337,23 @@ export function createConfigPersistenceHandler<TConfig>(
                             committedSequenceByClient.get(request.clientId) || 0,
                             request.sequence,
                         ));
+                        if (request.mode === 'replace') {
+                            recordClientSequence(latestReplaceSequenceByClient, request.clientId, Math.max(
+                                latestReplaceSequenceByClient.get(request.clientId) || 0,
+                                request.sequence,
+                            ));
+                        }
                     }
                     // 必须在同一个 mutation 临界区内捕获本次提交 revision；释放队列后
                     // 其他恢复可能立刻推进全局 revision，不能把它误报成本请求的版本。
                     return readRevision();
+                } finally {
+                    releaseActiveEntry();
+                }
                 }));
             persistQueue = persist.then(() => undefined, () => undefined);
-            const activeEntry = request.sequence
-                ? {keys: new Set(Object.keys(request.config)), result: persist}
+            activeEntry = request.sequence
+                ? {mode: request.mode, keys: new Set(Object.keys(request.config)), result: persist}
                 : null;
             if (activeEntry) {
                 let clientActive = activeRequestsByClient.get(request.clientId);
@@ -345,11 +367,7 @@ export function createConfigPersistenceHandler<TConfig>(
                 const committedRevision = await persist;
                 return {success: true, revision: committedRevision};
             } finally {
-                if (activeEntry) {
-                    const clientActive = activeRequestsByClient.get(request.clientId)!;
-                    clientActive.delete(request.sequence);
-                    if (clientActive.size === 0) activeRequestsByClient.delete(request.clientId);
-                }
+                releaseActiveEntry();
             }
         },
     };

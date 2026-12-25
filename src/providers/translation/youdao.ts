@@ -145,32 +145,37 @@ async function youdao(message: TranslationProviderRequest<string>): Promise<stri
 
   // 处理错误码
   if (result?.errorCode !== '0') {
-    const errorMessages: { [key: string]: string } = {
-      '101': '缺少必填的参数',
-      '102': '不支持的语言类型',
-      '103': '翻译文本过长',
-      '104': '不支持的API类型',
-      '105': '不支持的签名类型',
-      '106': '不支持的响应类型',
-      '107': '不支持的传输加密类型',
-      '108': 'appKey无效',
-      '109': 'batchLog格式不正确',
-      '110': '无相关服务的有效实例',
-      '111': '开发者账号无效',
-      '113': 'q不能为空',
-      '201': '解密失败',
-      '202': '签名检验失败',
-      '203': '访问IP地址不在可访问IP列表',
-      '301': '辞典查询失败',
-      '302': '翻译查询失败',
-      '303': '服务端的其它异常',
-      '401': '账户已经欠费',
-      '411': '访问频率受限',
-      '412': '长请求过于频繁'
+    const errorMeta: Record<string, {message: string; kind: 'authentication' | 'bad-request' | 'rate-limit' | 'provider'; retryable: boolean}> = {
+      '101': {message: '缺少必填的参数', kind: 'bad-request', retryable: false},
+      '102': {message: '不支持的语言类型', kind: 'bad-request', retryable: false},
+      '103': {message: '翻译文本过长', kind: 'bad-request', retryable: false},
+      '104': {message: '不支持的API类型', kind: 'bad-request', retryable: false},
+      '105': {message: '不支持的签名类型', kind: 'bad-request', retryable: false},
+      '106': {message: '不支持的响应类型', kind: 'bad-request', retryable: false},
+      '107': {message: '不支持的传输加密类型', kind: 'bad-request', retryable: false},
+      '108': {message: 'appKey无效', kind: 'authentication', retryable: false},
+      '109': {message: 'batchLog格式不正确', kind: 'bad-request', retryable: false},
+      '110': {message: '无相关服务的有效实例', kind: 'bad-request', retryable: false},
+      '111': {message: '开发者账号无效', kind: 'authentication', retryable: false},
+      '113': {message: 'q不能为空', kind: 'bad-request', retryable: false},
+      '201': {message: '解密失败', kind: 'provider', retryable: true},
+      '202': {message: '签名检验失败', kind: 'authentication', retryable: false},
+      '203': {message: '访问IP地址不在可访问IP列表', kind: 'authentication', retryable: false},
+      '301': {message: '辞典查询失败', kind: 'provider', retryable: true},
+      '302': {message: '翻译查询失败', kind: 'provider', retryable: true},
+      '303': {message: '服务端的其它异常', kind: 'provider', retryable: true},
+      '401': {message: '账户已经欠费', kind: 'authentication', retryable: false},
+      '411': {message: '访问频率受限', kind: 'rate-limit', retryable: true},
+      '412': {message: '长请求过于频繁', kind: 'rate-limit', retryable: true},
     };
 
-    const errorMsg = Object.hasOwn(errorMessages, result?.errorCode ?? '') ? errorMessages[result.errorCode] : '未知错误';
-    throw new Error(`有道翻译API错误: ${errorMsg}`);
+    const code = typeof result?.errorCode === 'string' ? result.errorCode : '';
+    const info = Object.hasOwn(errorMeta, code) ? errorMeta[code]! : undefined;
+    throw Object.assign(new Error(`有道翻译API错误: ${info?.message ?? '未知错误'}`), {
+      kind: info?.kind ?? 'provider',
+      retryable: info?.retryable ?? true,
+      ...(code ? {code} : {}),
+    });
   }
 
   // 返回翻译结果

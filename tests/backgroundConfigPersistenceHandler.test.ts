@@ -903,4 +903,57 @@ describe('background config persistence batch handler', () => {
         expect(dependencies.saveConfig).not.toHaveBeenCalled();
         expect(dependencies.getCurrentConfig().marker).toBe('current');
     });
+
+    it('失败的 replace 不会推进 latestReplaceSequenceByClient，也不吞掉后续或排队的较早 patch', async () => {
+        const saved: string[] = [];
+        let revision = 5;
+        const dependencies = createDependencies({
+            getCurrentRevision: () => revision,
+            saveConfig: vi.fn(async (config) => {
+                saved.push(String(config.marker));
+                revision += 1;
+            }),
+        });
+        const handler = createConfigPersistenceHandler(dependencies);
+
+        // replace(seq=5) 因 stale baseRevision 失败
+        await expect(handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'stale-replace'},
+            clientId: 'client-a',
+            sequence: 5,
+            baseRevision: 1,
+        }, {})).rejects.toThrow('配置已更新');
+
+        // 随后到达的 patch(seq=3) 不得被误判为 superseded 静默跳过
+        await expect(handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'patch',
+            config: {marker: 'kept-patch'},
+            expected: {marker: 'old'},
+            clientId: 'client-a',
+            sequence: 3,
+        }, {})).resolves.toEqual({success: true, revision: 6});
+        expect(saved).toEqual(['kept-patch']);
+
+        // 成功提交 replace(seq=6) 后，更早的 patch(seq=4) 才会被判定为 superseded
+        await expect(handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'ok-replace'},
+            clientId: 'client-a',
+            sequence: 6,
+            baseRevision: 6,
+        }, {})).resolves.toEqual({success: true, revision: 7});
+        await expect(handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'patch',
+            config: {marker: 'stale-patch'},
+            expected: {marker: 'old'},
+            clientId: 'client-a',
+            sequence: 4,
+        }, {})).resolves.toEqual({success: true, revision: 7});
+        expect(saved).toEqual(['kept-patch', 'ok-replace']);
+    });
 });

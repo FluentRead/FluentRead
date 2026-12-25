@@ -5,7 +5,7 @@
  * 模块边界：仅处理单次流式 HTTP 响应体解析，不读取全局配置、不发起网络请求、不持有页面状态；非流式响应仍由 aiHttp 复用 readJsonResponse。
  */
 
-import {abortErrorFromSignal} from '@/src/platform/http/runtime';
+import {abortErrorFromSignal, cancelResponseReader} from '@/src/platform/http/runtime';
 import type {TranslationModelUsageObservation} from '@/src/services/translation/types';
 
 export interface AiSseResult {
@@ -57,14 +57,20 @@ export async function readSseEvents(
         }
         if (cursor < text.length) pendingParts.push(text.slice(cursor));
     };
+    let rejectOnAbort!: (reason?: unknown) => void;
+    const abortPromise = new Promise<never>((_resolve, reject) => {
+        rejectOnAbort = reject;
+    });
+    void abortPromise.catch(() => undefined);
     const onAbort = () => {
         void reader.cancel().catch(() => undefined);
+        rejectOnAbort(abortErrorFromSignal(signal));
     };
     signal.addEventListener('abort', onAbort, {once: true});
     try {
         for (;;) {
             if (signal.aborted) throw abortErrorFromSignal(signal);
-            const {done, value} = await reader.read();
+            const {done, value} = await Promise.race([reader.read(), abortPromise]);
             if (signal.aborted) throw abortErrorFromSignal(signal);
             if (done) break;
             pushDecoded(decoder.decode(value, {stream: true}));
@@ -75,8 +81,7 @@ export async function readSseEvents(
         if (signal.aborted) throw abortErrorFromSignal(signal);
     } finally {
         signal.removeEventListener('abort', onAbort);
-        try { await reader.cancel(); } catch { /* 保留原始流错误。 */ }
-        finally { reader.releaseLock(); }
+        cancelResponseReader(reader);
     }
 }
 

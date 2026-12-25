@@ -95,6 +95,18 @@ describe('official site rule background wiring', () => {
         runtime.installOfficialSiteRuleMaintenance();
         await vi.waitFor(() => expect(warning).toHaveBeenCalledExactlyOnceWith('[FluentRead] 官方网站规则更新定时任务安装失败'));
     });
+
+    it('logs a warning instead of leaking an unhandled rejection when scheduled refresh fails', async () => {
+        const browser = mockBrowser();
+        const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const failure = new Error('network offline');
+        service.refresh.mockRejectedValueOnce(failure);
+        const runtime = await import('@/src/app/background/officialSiteRuleRuntime');
+        runtime.installOfficialSiteRuleMaintenance();
+        const [listener] = browser.alarms.onAlarm.addListener.mock.calls[0];
+        listener({name: 'fluentread-official-site-rule-refresh'});
+        await vi.waitFor(() => expect(warning).toHaveBeenCalledWith('[FluentRead] 官方网站规则定时更新失败', failure));
+    });
 });
 
 describe('official site rule client', () => {

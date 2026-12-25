@@ -6,7 +6,7 @@
  * 协议依据：Vercel AI SDK 7.0.165、openai-compatible 3.0.87 与 provider-utils 5.0.76（Apache-2.0）；产物保留上游版权和许可来源。
  */
 import {readRuntimeUserAgent} from '@/src/platform/browser/capabilities';
-import {cancelResponseReader, cancelUnreadResponseBody} from '@/src/platform/http/runtime';
+import {abortErrorFromSignal, cancelResponseReader, cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 import type {OpenAICompatibleCall, OpenAICompatibleExecution} from './openai-transport';
 import {readOpenAICompatibleText, type OpenAICompatibleMessageContent} from './openai-response-text';
 import {normalizeLlmTransportError, type LlmHttpFailure} from './transport-errors';
@@ -36,9 +36,9 @@ function httpFailure(response: Response, message: string, body?: string): HttpFa
     status, Object.fromEntries(response.headers.entries()), body);
 }
 
-// 对照 ai7.0.165/provider-utils5.0.76 的有限读取合同；先检查声明长度，随后按真实字节累计。
-async function readBody(response: Response): Promise<string> {
-  const limit = 2 * 1024 * 1024 * 1024;
+// 对照 ai7.0.165/provider-utils5.0.76 的有限读取合同；收紧上限至 16 MiB 并响应取消，先检查声明长度，随后按真实字节累计。
+async function readBody(response: Response, signal?: AbortSignal): Promise<string> {
+  const limit = 16 * 1024 * 1024;
   const declared = response.headers.get('content-length');
   if (declared !== null && parseInt(declared, 10) > limit) {
     cancelUnreadResponseBody(response);
@@ -48,15 +48,27 @@ async function readBody(response: Response): Promise<string> {
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
+  let rejectOnAbort!: (reason?: unknown) => void;
+  const abortPromise = signal && !signal.aborted
+    ? new Promise<never>((_resolve, reject) => { rejectOnAbort = reject; })
+    : null;
+  void abortPromise?.catch(() => undefined);
+  const onAbort = () => {
+    rejectOnAbort(abortErrorFromSignal(signal));
+    void reader.cancel().catch(() => undefined);
+  };
+  if (abortPromise) signal?.addEventListener('abort', onAbort, {once: true});
   try {
     for (;;) {
-      const chunk = await reader.read();
+      const chunk = abortPromise ? await Promise.race([reader.read(), abortPromise]) : await reader.read();
+      if (abortPromise && signal?.aborted) throw abortErrorFromSignal(signal);
       if (chunk.done) break;
       length += chunk.value.length;
       if (length > limit) throw new Error('Response exceeds the supported size');
       chunks.push(chunk.value);
     }
   } finally {
+    if (abortPromise) signal?.removeEventListener('abort', onAbort);
     cancelResponseReader(reader);
   }
   const bytes = new Uint8Array(length);
@@ -134,7 +146,7 @@ async function attempt(call: OpenAICompatibleCall, url: string, headers: Record<
   const preNormalizedText = call.consumeNormalizedText?.(response);
   if (preNormalizedText !== undefined) return preNormalizedText;
   let body: string;
-  try { body = await readBody(response); }
+  try { body = await readBody(response, call.signal); }
   catch (error) {
     if (isAbort(error)) throw error;
     throw httpFailure(response, response.ok ? 'Failed to process successful response' : 'Failed to process error response');
@@ -148,7 +160,7 @@ async function attempt(call: OpenAICompatibleCall, url: string, headers: Record<
   return readOpenAICompatibleText(choice.message.content);
 }
 
-function retryDelay(error: HttpFailure, fallback: number): number {
+function retryDelay(error: HttpFailure, fallback: number): number | null {
   const headers = error.responseHeaders;
   let milliseconds: number | undefined;
   if (headers?.['retry-after-ms']) {
@@ -158,6 +170,9 @@ function retryDelay(error: HttpFailure, fallback: number): number {
   if (headers?.['retry-after'] && milliseconds === undefined) {
     const value = parseFloat(headers['retry-after']);
     milliseconds = Number.isNaN(value) ? Date.parse(headers['retry-after']) - Date.now() : value * 1000;
+  }
+  if (milliseconds !== undefined && !Number.isNaN(milliseconds) && milliseconds >= 60_000 && milliseconds >= fallback) {
+    return null;
   }
   return milliseconds !== undefined && !Number.isNaN(milliseconds) && milliseconds >= 0
     && (milliseconds < 60_000 || milliseconds < fallback) ? milliseconds : fallback;
@@ -187,7 +202,9 @@ export const standaloneOpenAIExecution: OpenAICompatibleExecution = {
       try { return await attempt(call, url.toString(), headers); }
       catch (error) {
         if (!(error instanceof HttpFailure) || !error.isRetryable || retry >= call.maxRetries) throw error;
-        await waitRetry(retryDelay(error, 2000 * 2 ** retry), call.signal);
+        const delay = retryDelay(error, 2000 * 2 ** retry);
+        if (delay === null) throw error;
+        await waitRetry(delay, call.signal);
         return send(retry + 1);
       }
     };

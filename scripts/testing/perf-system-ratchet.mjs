@@ -52,8 +52,13 @@ export const BUNDLE_LIMITS = Object.freeze({
 });
 
 const SOURCE_FILE_RE = /\.(?:ts|mts|cts|js|mjs|cjs|vue)$/u;
+const BUILT_JS_FILE_RE = /\.(?:js|mjs)$/u;
 const HEX_COLOR_RE = /(?<!url\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\w-])/gu;
 const REL_JS_IMPORT_RE = /(?:from|import)\s*["'`]((?:\.\.?\/)[^"'`]+\.js)["'`]/gu;
+const SHARED_CHUNK_IMPORT_RE = /\bimport(?:\s+[A-Za-z_$][\w$]*\s*,\s*|\s*)\{([^}]*)\}\s*from\s*["']([^"']*shared-[^"'/]+\.esm\.js)["']/gu;
+const EXPORT_CLAUSE_RE = /\bexport\s*\{([^}]*)\}(?:\s*from\s*["'][^"']+["'])?/gu;
+const EXPORT_DECL_RE = /\bexport\s+(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][\w$]*)/gu;
+const SHARED_CHUNK_REL_RE = /^content-scripts\/chunks\/shared-[^/]+\.esm\.js$/u;
 
 export function parseArgs(argv) {
     const options = {
@@ -148,14 +153,18 @@ export function stripComments(source, isVueOrHtml = false) {
     return out;
 }
 
-function walkFiles(dir, out = []) {
+function walkMatchingFiles(dir, pattern, out = []) {
     if (!existsSync(dir)) return out;
     for (const entry of readdirSync(dir, {withFileTypes: true})) {
         const abs = path.join(dir, entry.name);
-        if (entry.isDirectory()) walkFiles(abs, out);
-        else if (entry.isFile() && SOURCE_FILE_RE.test(entry.name)) out.push(abs);
+        if (entry.isDirectory()) walkMatchingFiles(abs, pattern, out);
+        else if (entry.isFile() && pattern.test(entry.name)) out.push(abs);
     }
     return out;
+}
+
+function walkFiles(dir, out = []) {
+    return walkMatchingFiles(dir, SOURCE_FILE_RE, out);
 }
 
 function collectImportsForPackage(code, pkgName) {
@@ -363,9 +372,93 @@ function findRuntimeChunk(chunksDir) {
     return null;
 }
 
+function unquoteExportName(token) {
+    const trimmed = token.trim();
+    if (!trimmed) return '';
+    if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+        return trimmed.slice(1, -1);
+    }
+    return trimmed;
+}
+
+function parseNamedSpecifiers(listText, pickExported) {
+    const names = [];
+    for (const rawSpec of listText.split(',')) {
+        const spec = rawSpec.trim();
+        if (!spec) continue;
+        const asMatch = spec.match(/^(.+?)\s+as\s+(.+)$/u);
+        const picked = asMatch ? (pickExported ? asMatch[2] : asMatch[1]) : spec;
+        const name = unquoteExportName(picked);
+        if (name) names.push(name);
+    }
+    return names;
+}
+
+function collectModuleExports(source) {
+    const exports = new Set();
+    for (const m of source.matchAll(EXPORT_CLAUSE_RE)) {
+        for (const name of parseNamedSpecifiers(m[1], true)) exports.add(name);
+    }
+    for (const m of source.matchAll(EXPORT_DECL_RE)) {
+        exports.add(m[1]);
+    }
+    return exports;
+}
+
+function resolveBuiltImportRel(importerRel, specifier) {
+    if (specifier.startsWith('/')) return path.posix.normalize(specifier.replace(/^\/+/u, ''));
+    return path.posix.normalize(path.posix.join(path.posix.dirname(importerRel), specifier));
+}
+
+export function checkSharedChunkNamedImports(outputDir) {
+    const jsFiles = walkMatchingFiles(outputDir, BUILT_JS_FILE_RE);
+    const exportsByChunk = new Map();
+    const missing = [];
+    let checkedImports = 0;
+
+    for (const abs of jsFiles) {
+        const importerRel = path.relative(outputDir, abs).replaceAll(path.sep, '/');
+        const raw = readFileSync(abs, 'utf8');
+        if (!raw.includes('.esm.js')) continue;
+        for (const m of raw.matchAll(SHARED_CHUNK_IMPORT_RE)) {
+            const targetRel = resolveBuiltImportRel(importerRel, m[2]);
+            if (!SHARED_CHUNK_REL_RE.test(targetRel)) continue;
+            const importedNames = parseNamedSpecifiers(m[1], false);
+            if (importedNames.length === 0) continue;
+            if (!exportsByChunk.has(targetRel)) {
+                const targetAbs = path.join(outputDir, targetRel);
+                exportsByChunk.set(
+                    targetRel,
+                    existsSync(targetAbs) ? collectModuleExports(readFileSync(targetAbs, 'utf8')) : null,
+                );
+            }
+            const targetExports = exportsByChunk.get(targetRel);
+            for (const name of importedNames) {
+                checkedImports += 1;
+                if (targetExports === null) {
+                    missing.push({importer: importerRel, target: targetRel, name, reason: 'missing-chunk'});
+                } else if (!targetExports.has(name)) {
+                    missing.push({importer: importerRel, target: targetRel, name, reason: 'missing-export'});
+                }
+            }
+        }
+    }
+
+    return makeCheck(
+        'bundle:shared-chunk-named-imports',
+        'bundle',
+        missing.length === 0,
+        missing.length,
+        '== 0 missing exports',
+        {checkedChunks: exportsByChunk.size, checkedImports, missing},
+    );
+}
+
 export function checkBuiltBundle(outputDir, limits = BUNDLE_LIMITS) {
     const checks = [];
     const telemetry = {};
+
+    checks.push(checkSharedChunkNamedImports(outputDir));
 
     for (const forbiddenCss of ['content-scripts/content.css', 'content-scripts/neteaseMailFrame.css']) {
         const abs = path.join(outputDir, forbiddenCss);

@@ -20,7 +20,8 @@ import {
 } from './endpoints';
 import {LlmTransportError} from './transport-errors';
 import {createImageInputHttpError, readBoundedStreamText} from '@/src/platform/http/errors';
-import {cancelResponseReader, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
+import {cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
+import {readSseEvents} from '../aiSse';
 import {boundErrorResponse, OPENAI_ERROR_BODY_LIMIT} from './boundedErrorResponse';
 import {TranslationRequestCooldownError, type TranslationRequestLease} from '@/src/services/translation/requestScheduler';
 import {TRANSLATION_COMPACT_BATCH, TRANSLATION_STREAM_OBSERVER} from '@/src/services/translation/types';
@@ -97,7 +98,6 @@ interface OpenAICompatibleResponseBody {
 
 const PRE_NORMALIZED_TEXT_RESPONSES = new WeakMap<Response, string>();
 const NORMALIZED_RESPONSE_ENCODER = new TextEncoder();
-const SSE_TEXT_DECODER = new TextDecoder();
 
 interface OpenAISseChunk {
   model?: unknown;
@@ -147,21 +147,17 @@ function buildNormalizedTextResponse(
 async function readOpenAISseStream(
   response: Response,
   onTextDelta: (delta: string) => void,
+  signal?: AbortSignal,
 ): Promise<{response: Response; body: OpenAICompatibleResponseBody}> {
   if (!response.body) throw new LlmTransportError('流式翻译响应缺少数据体。', {kind: 'response', retryable: false});
-  const reader = response.body.getReader();
-  const pendingParts: string[] = [];
   const contentParts: string[] = [];
   const refusalParts: string[] = [];
   let finishReason: unknown = null;
   let usage: unknown;
   let model: unknown;
   let sawEvent = false;
-  const consumeEventLine = (rawLine: string) => {
-    const trimmed = rawLine.trim();
-    if (!trimmed.startsWith('data:')) return;
-    const payload = trimmed.slice(5).trim();
-    if (!payload || payload === '[DONE]') return;
+  const effectiveSignal = signal ?? new AbortController().signal;
+  await readSseEvents(response, effectiveSignal, (payload) => {
     let parsed: OpenAISseChunk;
     try { parsed = JSON.parse(payload) as OpenAISseChunk; } catch { return; }
     sawEvent = true;
@@ -177,37 +173,7 @@ async function readOpenAISseStream(
       contentParts.push(choice.delta.content);
       onTextDelta(choice.delta.content);
     }
-  };
-  const pushDecoded = (text: string) => {
-    let cursor = 0;
-    let newlineIdx = text.indexOf('\n', cursor);
-    while (newlineIdx !== -1) {
-      const segment = text.slice(cursor, newlineIdx);
-      if (pendingParts.length > 0) {
-        pendingParts.push(segment);
-        const complete = pendingParts.join('');
-        pendingParts.length = 0;
-        consumeEventLine(complete);
-      } else {
-        consumeEventLine(segment);
-      }
-      cursor = newlineIdx + 1;
-      newlineIdx = text.indexOf('\n', cursor);
-    }
-    if (cursor < text.length) pendingParts.push(text.slice(cursor));
-  };
-  try {
-    for (;;) {
-      const {done, value} = await reader.read();
-      if (done) break;
-      pushDecoded(SSE_TEXT_DECODER.decode(value, {stream: true}));
-    }
-    const tail = SSE_TEXT_DECODER.decode();
-    if (tail) pushDecoded(tail);
-    if (pendingParts.length > 0) consumeEventLine(pendingParts.join(''));
-  } finally {
-    cancelResponseReader(reader);
-  }
+  });
   if (!sawEvent) {
     throw new LlmTransportError('流式翻译响应未包含有效事件。', {kind: 'response', retryable: false});
   }
@@ -277,16 +243,18 @@ const OPENAI_TEXT_READ_TIMEOUT_MS = 30_000;
 async function normalizeSuccessfulTextResponse(
   response: Response,
   onTextDelta?: (delta: string) => void,
+  signal?: AbortSignal,
 ): Promise<{response: Response; body?: OpenAICompatibleResponseBody}> {
   if (!response.ok) return {response};
 
   if (onTextDelta && response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
-    return readOpenAISseStream(response, onTextDelta);
+    return readOpenAISseStream(response, onTextDelta, signal);
   }
 
   let rawText: string;
   try {
     if (response.body) {
+      // 非 SSE 响应保留有界正文等待（4 MiB / 30s），不因 deadline 提前取消尚未 EOF 的物理流。
       const text = await readBoundedStreamText(response.body, MAX_OPENAI_TEXT_RESPONSE_BYTES, OPENAI_TEXT_READ_TIMEOUT_MS);
       if (text === undefined) return {response};
       rawText = text;
@@ -358,7 +326,7 @@ function compatibilityFetch(
             drained = bounded.drained;
             response = await bounded.result;
           }
-          const normalized = await normalizeSuccessfulTextResponse(response, onTextDelta);
+          const normalized = await normalizeSuccessfulTextResponse(response, onTextDelta, callerSignal);
           return {response, normalized, cooldownError, startedAt: attemptStartedAt};
         })();
         // 给调用方返回有界错误不代表不合作的底层传输已结束；同时持有真实

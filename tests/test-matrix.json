@@ -777,7 +777,12 @@
       "tests/videoSubtitleStylesSplit.test.ts",
       "tests/documentComposablesModels.test.ts",
       "tests/documentComposablesReader.test.ts",
-      "tests/documentComposablesWorkflows.test.ts"
+      "tests/documentComposablesWorkflows.test.ts",
+      "tests/coreAndContentCoverageEdges.test.ts",
+      "tests/fullPageContentEdges.test.ts",
+      "tests/fullPageCoreCoverageEdges.test.ts",
+      "tests/fullPageMutationAndRendererEdges.test.ts",
+      "tests/fullPageStateEdges.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

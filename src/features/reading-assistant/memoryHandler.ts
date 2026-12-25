@@ -4,7 +4,7 @@
  * 主要内容：仅可信设置页可管理全部记忆，获准内容脚本只可主动新增；隐私窗口拒绝全部读写，删除代次保护等待配置期间的迟到保存。
  * 模块边界：不读网页或模型，不通过开关阻止用户管理已有数据；配置准备、网站资格、仓库和请求取消由组合根注入。
  */
-import {LearningMemoryError, validateLearningMemoryId, validateLearningMemoryInput, type LearningMemoryStore} from '@/src/services/harness/learningMemory';
+import {LearningMemoryError, validateLearningMemoryId, validateLearningMemoryInput, type LearningMemoryStore} from '@/src/core/harness/learningMemory';
 import type {ReadingSender} from './background';
 
 interface LearningMemoryHandlerDependencies {

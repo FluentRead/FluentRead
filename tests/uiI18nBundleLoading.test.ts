@@ -7,7 +7,7 @@ const store = vi.hoisted(() => {
     return {
         config: {uiLanguage: 'zh-CN'} as {uiLanguage?: string},
         listeners,
-        requestConfigPatch: vi.fn(async () => undefined),
+        requestConfigPatch: vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined),
         emit(next: {uiLanguage?: string}) {
             Object.assign(this.config, next);
             for (const listener of listeners) listener(this.config);
@@ -29,7 +29,7 @@ vi.mock('@/src/services/config/store', () => ({
 vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: loader.ensure}));
 
 import {registerUiLanguageBundle} from '@/src/core/i18n';
-import {createUiI18nContext, createUiI18nPlugin} from '@/src/ui/i18n';
+import {configureUiI18nRuntimePorts, createUiI18nContext, createUiI18nPlugin} from '@/src/ui/i18n';
 
 function deferred() {
     let resolve!: (value: boolean) => void;
@@ -42,6 +42,17 @@ beforeEach(() => {
     store.listeners.clear();
     store.requestConfigPatch.mockClear();
     loader.ensure.mockReset();
+    configureUiI18nRuntimePorts({
+        getUiLanguage: () => store.config.uiLanguage,
+        configReady: Promise.resolve(),
+        getConfigRevision: () => 0,
+        subscribeConfig: (listener) => {
+            store.listeners.add(listener);
+            return () => store.listeners.delete(listener);
+        },
+        requestConfigPatch: (patch, sendMessage) => store.requestConfigPatch(patch, sendMessage),
+        ensureUiLanguageBundle: loader.ensure,
+    });
 });
 
 afterEach(() => {

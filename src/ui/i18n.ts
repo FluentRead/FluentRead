@@ -10,5 +10,5 @@ export type {UiI18nContext} from './i18n/types';
 export type {LocalizableServiceOption, ServiceProfileSummary} from './i18n/localizeServiceOptions';
 export {localizeServiceOptions} from './i18n/localizeServiceOptions';
 export {UI_I18N_KEY, useUiI18n, registerUiI18nFallbackFactory} from './i18n/useUiI18n';
-export type {UiI18nPluginOptions} from './i18n/runtime';
-export {createUiI18nContext, createUiI18nPlugin} from './i18n/runtime';
+export type {UiI18nPluginOptions, UiI18nRuntimePorts} from './i18n/runtime';
+export {configureUiI18nRuntimePorts, createUiI18nContext, createUiI18nPlugin} from './i18n/runtime';

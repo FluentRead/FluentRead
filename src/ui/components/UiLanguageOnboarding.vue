@@ -112,7 +112,7 @@ import {
 import {useUiI18n} from '@/src/ui/i18n';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import {onboardingChineseMessages, onboardingEnglishMessages, onboardingProductNames, type OnboardingMessageKey} from '@/src/core/i18n/messages/onboarding';
-import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
+import {useActionContext} from '@/src/ui/composables/useActionContext';
 
 const props = withDefaults(defineProps<{
   initialLanguage: UiLanguage;
@@ -164,8 +164,8 @@ const confirming = ref(false);
 const committed = ref(false);
 const errorMessage = ref('');
 const pageExited = ref(false);
-const context = useSettingsActionContext(() => !pageExited.value, () => [props.initialLanguage]);
-const interactionContext = useSettingsActionContext(() => context.active.value && !confirming.value && !committed.value && step.value === 'language',
+const context = useActionContext(() => !pageExited.value, () => [props.initialLanguage]);
+const interactionContext = useActionContext(() => context.active.value && !confirming.value && !committed.value && step.value === 'language',
   () => [context.revision.value, selectedLanguage.value]);
 const scenarioInteractionActive = computed(() => context.active.value && !confirming.value && !committed.value && step.value === 'scenario');
 const isDefaultScenario = computed(() => selectedScenarios.value.length === 0);

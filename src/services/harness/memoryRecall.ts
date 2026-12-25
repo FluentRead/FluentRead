@@ -5,7 +5,7 @@
  * 模块边界：不采集网页、不写入记忆、不调用模型或向量服务；具体仓库由后台注入，开关与隐私窗口隔离由各 runtime 负责；共享读取等待有取消和超时边界。
  */
 import {hasMeaningfulQuery, rankRecords, type MemoryRecord} from '@/src/core/harness/memorySearch';
-import type {LearningMemory} from './learningMemory';
+import type {LearningMemory} from '@/src/core/harness/learningMemory';
 
 export function createLearningMemoryRecall(store: {list(): Promise<LearningMemory[]>}) {
     return async (query: string): Promise<LearningMemory[]> => {

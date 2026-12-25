@@ -167,9 +167,10 @@ describe('content UI localization boundaries', () => {
         }).outputText;
         new Function('require', 'exports', themeCode)((id: string) => {
             if (id === 'vue') return Vue;
-            if (id === '@/src/services/config/store') return store;
             throw new Error(`Unconfigured useThemeMode dependency: ${id}`);
         }, themeExports);
+        (themeExports as {configureThemeConfigSource: (source: {getConfig: () => unknown; subscribe: (fn: unknown) => () => void}) => void})
+            .configureThemeConfigSource({getConfig: () => store.config, subscribe: store.subscribeConfig});
         const mounted = ui.mount('src/features/vocabulary/ui/ReencounterPanel.vue', {state, close: () => {}, open: () => {}, pause: () => {}, disable: () => {}, retry: () => {}}, {
             'webextension-polyfill': {default: {runtime: {sendMessage: vi.fn(async () => ({success: true}))}}},
             '@/src/services/config/store': store,

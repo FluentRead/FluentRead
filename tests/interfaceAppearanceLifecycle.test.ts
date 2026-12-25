@@ -38,6 +38,10 @@ beforeEach(async () => {
   vi.stubGlobal('document', doc);vi.stubGlobal('caches', {open: vi.fn(async () => ({}))})
   vi.stubGlobal('FontFace', class {constructor(..._args: unknown[]) {}async load() {return this}})
   appearance = await import('@/src/ui/interfaceAppearance')
+  appearance.configureInterfaceFontRuntime({
+    createLoader: (deps) => {ports.deps = deps;return ports},
+    getCachedFonts: (open) => ports.getCached(open),
+  })
 })
 afterEach(() => {for (const release of releases.splice(0)) release();vi.unstubAllGlobals()})
 

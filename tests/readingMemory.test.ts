@@ -25,7 +25,7 @@ import {
 import {GLOSSARY_LIMITS} from '@/src/core/glossary';
 import {LEARNING_SYNC_FORMAT, LEARNING_SYNC_VERSION, validateLearningSyncBundle} from '@/src/core/config/learningSync';
 import {PersonalCorrectionService} from '@/src/services/personal-corrections/service';
-import type {PersonalCorrectionSnapshot, PersonalCorrectionStore} from '@/src/services/personal-corrections/store';
+import type {PersonalCorrectionSnapshot, PersonalCorrectionStore} from '@/src/core/personal-corrections/store';
 import {createPersonalCorrectionsClient} from '@/src/services/personal-corrections/client';
 import {PERSONAL_CORRECTIONS_MESSAGE} from '@/src/services/personal-corrections/protocol';
 import {createPersonalCorrectionHandler} from '@/src/app/background/personalCorrectionRuntime';

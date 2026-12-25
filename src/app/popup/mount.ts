@@ -18,9 +18,11 @@ import {
   resolveRuntimeInterfaceSkin,
 } from '@/src/ui/interfaceAppearance'
 import {ensureInterfaceSkinStyles} from '@/src/ui/interfaceSkinStyles'
+import {ensureAppUiPortsRegistered} from '@/src/app/ui/registerUiPorts'
 
 /** Popup 的唯一组装入口：配置就绪后才创建界面，避免默认布局先绘制。 */
 export async function mountPreparedPopupApp(selector: string): Promise<void> {
+  ensureAppUiPortsRegistered()
   const target = typeof window === 'undefined' ? undefined : window;
   const root = document.documentElement;
   let exited = false;

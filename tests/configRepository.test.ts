@@ -12,7 +12,7 @@ import {
     EncryptedConfigRepository,
     FluentReadConfigDatabase,
     createBrowserPersistentKeyMaterialProvider,
-    isSensitiveConfigKey,
+    isSensitiveStorageKey,
     type ConfigValueEncryptor,
     type PersistentKeyStorageArea,
 } from '@/src/platform/storage/configRepository';
@@ -512,19 +512,19 @@ describe('加密配置 IndexedDB repository', () => {
     });
 
     it('敏感键禁用明文缓存，写入与删除后立即驱逐公开键明文缓存', async () => {
-        expect(isSensitiveConfigKey('local:credentials')).toBe(true);
-        expect(isSensitiveConfigKey('local:webdavBackupConnection')).toBe(true);
-        expect(isSensitiveConfigKey('local:githubGistConnection')).toBe(true);
-        expect(isSensitiveConfigKey('local:fluentReadCloudSyncState')).toBe(true);
-        expect(isSensitiveConfigKey('session:credentials')).toBe(true);
-        expect(isSensitiveConfigKey('local:cloudSyncCustomPassphrase:google-drive')).toBe(true);
-        expect(isSensitiveConfigKey('local:customSecretEntry')).toBe(true);
-        expect(isSensitiveConfigKey('local:oauthTokenCache')).toBe(true);
-        expect(isSensitiveConfigKey('local:requireApiKey')).toBe(false);
-        expect(isSensitiveConfigKey('local:apiKeyRecoveryMs')).toBe(false);
-        expect(isSensitiveConfigKey('local:config')).toBe(false);
-        expect(isSensitiveConfigKey('local:configHistory')).toBe(false);
-        expect(isSensitiveConfigKey('token')).toBe(true);
+        expect(isSensitiveStorageKey('local:credentials')).toBe(true);
+        expect(isSensitiveStorageKey('local:webdavBackupConnection')).toBe(true);
+        expect(isSensitiveStorageKey('local:githubGistConnection')).toBe(true);
+        expect(isSensitiveStorageKey('local:fluentReadCloudSyncState')).toBe(true);
+        expect(isSensitiveStorageKey('session:credentials')).toBe(true);
+        expect(isSensitiveStorageKey('local:cloudSyncCustomPassphrase:google-drive')).toBe(true);
+        expect(isSensitiveStorageKey('local:customSecretEntry')).toBe(true);
+        expect(isSensitiveStorageKey('local:oauthTokenCache')).toBe(true);
+        expect(isSensitiveStorageKey('local:requireApiKey')).toBe(false);
+        expect(isSensitiveStorageKey('local:apiKeyRecoveryMs')).toBe(false);
+        expect(isSensitiveStorageKey('local:config')).toBe(false);
+        expect(isSensitiveStorageKey('local:configHistory')).toBe(false);
+        expect(isSensitiveStorageKey('token')).toBe(true);
 
         const decryptSpy = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
         const db = createDatabase();

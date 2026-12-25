@@ -7,6 +7,8 @@
  */
 
 export {
+    configureShadowUiDefaults,
     createVueShadowUi,
+    type ShadowUiDefaults,
     type VueShadowMount,
 } from './vue';

@@ -2,8 +2,8 @@
  * @file src/platform/shadow-ui/vue.ts
  *
  * 文件职责：把 Vue 应用挂载到扩展创建的隔离 Shadow DOM，并注入跨 feature 基础样式、共享构造样式表令牌与 feature 明确提供的局部样式。
- * 主要内容：定义 VueShadowMount 与 VueShadowUiOptions，预计算模块级浮层与全视口基础 CSS 常量；在浏览器支持 constructable CSSStyleSheet 与 adoptedStyleSheets 时懒建并复用跨 ShadowRoot 共享的 sharedTokensSheet，并通过 CSS @layer 保持与 feature 局部样式完全一致的层叠优先级，在旧环境或测试 DOM 中自动降级为内联 CSS 拼接；异步创建前后检查扩展上下文并释放失败构建资源。
- * 模块边界：本文件属于 platform 基础设施边界，只封装浏览器、网络、存储上下文或 Shadow DOM 机制；不决定翻译业务策略，不直接实现 feature，业务层通过类型化端口消费这里的能力。
+ * 主要内容：定义 VueShadowMount、VueShadowUiOptions 与 ShadowUiDefaults，通过 configureShadowUiDefaults 接收上层注入的共享设计令牌 CSS 与默认 App 配置回调；预计算模块级浮层与全视口基础 CSS 常量；在浏览器支持 constructable CSSStyleSheet 与 adoptedStyleSheets 时懒建并复用跨 ShadowRoot 共享的 sharedTokensSheet，并通过 CSS @layer 保持与 feature 局部样式完全一致的层叠优先级，在旧环境或测试 DOM 中自动降级为内联 CSS 拼接；异步创建前后检查扩展上下文并释放失败构建资源。
+ * 模块边界：本文件属于 platform 基础设施边界，只封装浏览器、网络、存储上下文或 Shadow DOM 机制；不静态依赖 src/ui，不决定翻译业务策略，不直接实现 feature，业务层通过类型化端口消费这里的能力。
  */
 
 import { createApp, type App as VueApp, type Component } from 'vue';
@@ -12,13 +12,18 @@ import {
   createShadowRootUi,
   type ShadowRootContentScriptUi,
 } from 'wxt/utils/content-script-ui/shadow-root';
-import {createUiI18nPlugin} from '@/src/ui/i18n';
 import {getRootCssZoom} from '@/src/platform/dom/visualViewport';
-import shadowTokensCss from '@/src/ui/styles/shadow-tokens.css?inline';
 
 export interface VueShadowMount {
   app: VueApp;
   instance: unknown;
+}
+
+export interface ShadowUiDefaults {
+  /** 跨 ShadowRoot 复用的设计令牌 CSS 字符串（由应用组装层注入）。 */
+  sharedTokensCss?: string;
+  /** 当挂载选项未提供 configureApp 时执行的默认 Vue App 配置回调。 */
+  defaultConfigureApp?: (app: VueApp, container: HTMLElement) => void;
 }
 
 export interface VueShadowUiOptions {
@@ -55,30 +60,53 @@ function buildShadowFoundationCss(viewport: boolean | undefined, hostPosition: '
   return `${SHADOW_FOUNDATION_PREFIX}${position}!important;width:0!important;height:0!important;overflow:visible!important;${zIndexRule}${SHADOW_FOUNDATION_SUFFIX}`;
 }
 
-const LAYERED_SHADOW_TOKENS_CSS = `@layer fr-t{${shadowTokensCss}}`;
-
+let layeredShadowTokensCss = '';
+let defaultConfigureApp: ShadowUiDefaults['defaultConfigureApp'];
 let sharedTokensSheet: CSSStyleSheet | null = null;
 let sharedTokensSheetCtor: typeof CSSStyleSheet | null = null;
+let sharedTokensSheetCss = '';
+
+/** 由应用组装层注入共享 Shadow UI 设计令牌 CSS 与默认 Vue 插件装配器。 */
+export function configureShadowUiDefaults(defaults: ShadowUiDefaults): void {
+  if ('sharedTokensCss' in defaults) {
+    const nextCss = defaults.sharedTokensCss ? `@layer fr-t{${defaults.sharedTokensCss}}` : '';
+    if (nextCss !== layeredShadowTokensCss) {
+      layeredShadowTokensCss = nextCss;
+      sharedTokensSheet = null;
+      sharedTokensSheetCtor = null;
+      sharedTokensSheetCss = '';
+    }
+  }
+  if ('defaultConfigureApp' in defaults) {
+    defaultConfigureApp = defaults.defaultConfigureApp;
+  }
+}
 
 function attachSharedTokensSheet(shadow: ShadowRoot | undefined): void {
-  if (!shadow) return;
+  if (!shadow || !layeredShadowTokensCss) return;
   if ('adoptedStyleSheets' in shadow) {
     try {
-      if (!sharedTokensSheet || sharedTokensSheetCtor !== CSSStyleSheet) {
+      if (
+        !sharedTokensSheet
+        || sharedTokensSheetCtor !== CSSStyleSheet
+        || sharedTokensSheetCss !== layeredShadowTokensCss
+      ) {
         const sheet = new CSSStyleSheet();
-        sheet.replaceSync(LAYERED_SHADOW_TOKENS_CSS);
+        sheet.replaceSync(layeredShadowTokensCss);
         sharedTokensSheet = sheet;
         sharedTokensSheetCtor = CSSStyleSheet;
+        sharedTokensSheetCss = layeredShadowTokensCss;
       }
       shadow.adoptedStyleSheets = [sharedTokensSheet, ...shadow.adoptedStyleSheets];
       return;
     } catch {
       sharedTokensSheet = null;
       sharedTokensSheetCtor = null;
+      sharedTokensSheetCss = '';
     }
   }
   const style = document.createElement('style');
-  style.textContent = LAYERED_SHADOW_TOKENS_CSS;
+  style.textContent = layeredShadowTokensCss;
   (shadow as ParentNode).append(style);
 }
 
@@ -188,7 +216,7 @@ export async function createVueShadowUi(
   const useConstructableTokens = typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype;
   const zIndex = options.zIndex ?? 2_147_483_647;
   const foundationCss = buildShadowFoundationCss(options.viewport, options.hostPosition, zIndex)
-    + (useConstructableTokens ? '' : LAYERED_SHADOW_TOKENS_CSS);
+    + (useConstructableTokens ? '' : layeredShadowTokensCss);
   // `viewport` 是 userscript 对 WXT Shadow UI 契约的扩展字段；扩展构建使用 WXT
   // 类型，userscript alias 使用本地兼容实现，因此在边界处保留运行时字段并收窄类型。
   const shadowUiOptions = {
@@ -217,7 +245,7 @@ export async function createVueShadowUi(
       stopZoomSync = observeShadowHostRootZoom(shadowHost);
       try {
         if (options.configureApp) options.configureApp(app, container);
-        else app.use(createUiI18nPlugin({shared: true}));
+        else defaultConfigureApp?.(app, container);
         if (ctx.isInvalid) throw new DOMException('扩展上下文已失效', 'AbortError');
         // 配置 hook 同步重装时，旧 app 不能再覆盖新 owner 的容器。
         if (currentMount === mounted) mounted.instance = app.mount(container);

@@ -6,7 +6,7 @@
  */
 import {describe, expect, it, vi} from 'vitest';
 import {createLearningMemoryHandler} from '@/src/features/reading-assistant/memoryHandler';
-import {LearningMemoryError, type LearningMemoryStore} from '@/src/services/harness/learningMemory';
+import {LearningMemoryError, type LearningMemoryStore} from '@/src/core/harness/learningMemory';
 
 const id = 'a0000000-0000-4000-8000-000000000001';
 const memory = {id, content: '先解释主干', kind: 'preference' as const, createdAt: 1, updatedAt: 1};

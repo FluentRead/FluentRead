@@ -61,7 +61,7 @@ import {createHarnessPrivacyGuard, createHarnessRuntime} from '@/src/services/ha
 import {buildReadingEvidence, EVIDENCE_INSTRUCTION, formatReadingEvidence, parseReadingEvidence} from '@/src/core/harness/evidence';
 import {getPrivacyActivityRepository} from '@/src/platform/storage/privacyActivityRepository';
 import type {PrivacyActivityInput} from '@/src/core/privacy/activity';
-import type {LearningMemory} from '@/src/services/harness/learningMemory';
+import type {LearningMemory} from '@/src/core/harness/learningMemory';
 import type {ReadingRequest} from '@/src/features/reading-assistant/types';
 
 function config(): Config {

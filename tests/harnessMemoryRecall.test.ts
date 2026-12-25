@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 import {createLearningMemoryRecall, readMemory} from '@/src/services/harness/memoryRecall';
-import type {LearningMemory} from '@/src/services/harness/learningMemory';
+import type {LearningMemory} from '@/src/core/harness/learningMemory';
 
 const now = Date.now();
 const entry = (id: string, content: string, kind: LearningMemory['kind'] = 'lesson', updatedAt = now): LearningMemory => ({id, content, kind, createdAt: now, updatedAt});

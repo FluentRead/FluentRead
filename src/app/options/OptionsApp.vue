@@ -221,6 +221,11 @@
   </div>
 </template>
 
+<script lang="ts">
+import {ensureAppUiPortsRegistered} from '@/src/app/ui/registerUiPorts'
+ensureAppUiPortsRegistered()
+</script>
+
 <script setup lang="ts">
 import '@/src/features/settings/ui/components/settings-navigation.css'
 import UiIcon from '@/src/ui/components/UiIcon.vue'
@@ -245,9 +250,6 @@ import {countModifiedSettings, type ModifiedSettingDestination} from '@/src/feat
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import SettingsNavigationIcon from '@/src/features/settings/ui/SettingsNavigationIcon.vue'
 import SettingsSectionNavigation from '@/src/features/settings/ui/components/SettingsSectionNavigation.vue'
-const SettingsSections = defineAsyncComponent(() => import('@/src/features/settings/ui/SettingsSections.vue'))
-const LearningCenter = defineAsyncComponent(() => import('@/src/features/settings/ui/LearningCenter.vue'))
-const ModifiedSettingsSummary = defineAsyncComponent(() => import('@/src/features/settings/ui/ModifiedSettingsSummary.vue'))
 import {useUiI18n} from '@/src/ui/i18n'
 import {
   config as runtimeConfig,
@@ -256,6 +258,9 @@ import {
 } from '@/src/services/config/store'
 import {applyInterfaceFont, applyInterfaceTheme, registerInterfaceAppearanceRoot} from '@/src/ui/interfaceAppearance'
 import {browserCapabilities} from '@/src/platform/browser/capabilities'
+const SettingsSections = defineAsyncComponent(() => import('@/src/features/settings/ui/SettingsSections.vue'))
+const LearningCenter = defineAsyncComponent(() => import('@/src/features/settings/ui/LearningCenter.vue'))
+const ModifiedSettingsSummary = defineAsyncComponent(() => import('@/src/features/settings/ui/ModifiedSettingsSummary.vue'))
 
 const props = defineProps<{
   appearanceRoot?: HTMLElement | null

@@ -14,8 +14,10 @@ vi.mock('wxt/utils/content-script-ui/shadow-root', () => ({
 vi.mock('webextension-polyfill', () => ({default: mocks.browser}));
 vi.mock('wxt/browser', () => ({browser: mocks.browser}));
 vi.mock('@/src/ui/i18n', () => ({createUiI18nPlugin: vi.fn(() => ({}))}));
+vi.mock('@/src/app/ui/registerUiPorts', () => ({ensureAppUiPortsRegistered: vi.fn(), ensureSharedUiPortsRegistered: vi.fn()}));
 
-import {createVueShadowUi} from '@/src/platform/shadow-ui';
+import {configureShadowUiDefaults, createVueShadowUi} from '@/src/platform/shadow-ui';
+import {ensureAppShadowUiDefaults} from '@/src/app/content/shadowUiDefaults';
 
 function shadowUi() {
   const attributes = new Map<string, string>();
@@ -35,6 +37,7 @@ function shadowUi() {
 }
 
 beforeEach(() => {
+  ensureAppShadowUiDefaults();
   mocks.createApp.mockReset();
   mocks.createShadowRootUi.mockReset();
 });
@@ -581,5 +584,39 @@ describe('Vue Shadow UI 平台适配器', () => {
       name: 'shared-zoom-3', hostId: 'shared-zoom-3', component: {},
     });
     expect(createdObservers).toHaveLength(2);
+  });
+
+  it('supports updating, clearing, and omitting Shadow UI defaults safely', async () => {
+    const fixture = shadowUi();
+    const app = {use: vi.fn(), mount: vi.fn(() => ({})), unmount: vi.fn()};
+    mocks.createApp.mockReturnValue(app);
+    mocks.createShadowRootUi.mockResolvedValue(fixture.ui);
+
+    // Restore defaults for any subsequent tests in the same worker
+    try {
+      configureShadowUiDefaults({sharedTokensCss: '', defaultConfigureApp: undefined});
+      await createVueShadowUi({} as never, {name: 'no-defaults', hostId: 'no-defaults', component: {}});
+      const [, optionsCleared] = mocks.createShadowRootUi.mock.calls.at(-1)!;
+      optionsCleared.onMount({});
+      expect(optionsCleared.css).not.toContain('@layer fr-t{');
+      expect(app.use).not.toHaveBeenCalled();
+
+      // Update CSS to non-empty value and confirm identical updates are idempotent while changed updates rebuild the layer
+      configureShadowUiDefaults({sharedTokensCss: ':host{--fr-test:1}'});
+      configureShadowUiDefaults({sharedTokensCss: ':host{--fr-test:1}'});
+      configureShadowUiDefaults({});
+      mocks.createShadowRootUi.mockResolvedValueOnce({...shadowUi().ui});
+      await createVueShadowUi({} as never, {name: 'custom-tokens', hostId: 'custom-tokens', component: {}});
+      expect(mocks.createShadowRootUi.mock.calls.at(-1)![1].css).toContain('@layer fr-t{:host{--fr-test:1}}');
+    } finally {
+      const [{createUiI18nPlugin}, {default: shadowTokensCss}] = await Promise.all([
+        import('@/src/ui/i18n'),
+        import('@/src/ui/styles/shadow-tokens.css?inline'),
+      ]);
+      configureShadowUiDefaults({
+        sharedTokensCss: shadowTokensCss,
+        defaultConfigureApp: (target) => { target.use(createUiI18nPlugin({shared: true})); },
+      });
+    }
   });
 });

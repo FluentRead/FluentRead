@@ -42,7 +42,8 @@ import {
     getLegacyApiKeyRequirementKey,
     parseApiKeyRequirementKey,
 } from '../validation';
-import {configuredString, hasOwn, isBooleanMapping, isRecord, normalizeStringMapping, setOwnProperty} from './clone';
+import {isRecord} from '@/src/shared/function/guards';
+import {configuredString, hasOwn, isBooleanMapping, normalizeStringMapping, setOwnProperty} from './clone';
 import type {Config} from './configClass';
 import {migrateModelIdentifier} from './modelMigration';
 import type {IMapping} from './types';

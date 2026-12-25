@@ -238,11 +238,15 @@ export function reconcileTightBilingualClipsBatch(
         preparedList.push({node, state, prepared});
     }
     let downgraded = 0;
-    for (const {node, prepared} of preparedList) {
-        withFullPageViewportAnchor(() => commitPreparedTranslationDisplayMode(prepared), [node]);
-        // 仅当前显示为双语时才会进入此处，因此请求的展示模式就是双语。
-        syncCompactOriginalTooltip(node, 'bilingual');
-        downgraded += 1;
+    if (preparedList.length > 0) {
+        withFullPageViewportAnchor(() => withBilingualRenderCommitBatch(() => {
+            for (const {node, prepared} of preparedList) {
+                commitPreparedTranslationDisplayMode(prepared);
+                // 仅当前显示为双语时才会进入此处，因此请求的展示模式就是双语。
+                syncCompactOriginalTooltip(node, 'bilingual');
+                downgraded += 1;
+            }
+        }), preparedList.map(({node}) => node));
     }
     return downgraded;
 }
@@ -309,13 +313,20 @@ export function syncPageTranslationDisplayMode(display: number, translationBefor
             ? (state.requestedDisplayMode ?? (state.compactSingle ? 'bilingual' : state.mode))
             : display === 0 ? 'single' : 'bilingual';
         if (forceOverride) state.requestedDisplayMode = requestedMode;
+        let markedCompactSingle = false;
+        const orderChanged = translationBeforeOriginal !== undefined
+            && Boolean(state.bilingualReplay?.translationBeforeOriginal) !== translationBeforeOriginal;
         if (state.kind === 'content' && state.phase === 'translated' && state.mode === 'single' &&
             requestedMode === 'bilingual' && !state.compactSingle && !state.syntheticSegment && owner.isConnected &&
             isCompactSingleTranslationCandidate(owner, getProtectionOptionsWithSlots(owner, state), getCurrentTranslationCore(state.scope).shouldStayOriginal)) {
             setCompactSingle(owner);
+            markedCompactSingle = true;
         }
         const prepared = prepareTranslationDisplayMode(owner, state, state.compactSingle ? 'single' : requestedMode,
             refresh, translationBeforeOriginal);
+        if (markedCompactSingle && !prepared && (refresh || orderChanged || !state.bilingualReplay)) {
+            state.compactSingle = undefined;
+        }
         if (prepared && prepared !== 'order-only') preparedWrites.push(prepared);
         if (state.kind === 'control' || state.compactSingle) tooltipUpdates.push({owner, requestedMode});
     }

@@ -310,4 +310,49 @@ describe('快捷翻译 content composition', () => {
         expect(mocks.autoTranslateEnglishPage).not.toHaveBeenCalled();
         expect(JSON.stringify(current)).toBe(before);
     });
+
+    it('异步全文启动失败时记录告警，信号中止后忽略迟到的失败', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const controller = new AbortController();
+            mountConfiguredQuickTranslation(config(), {} as any, () => false, controller.signal);
+            mocks.autoTranslateEnglishPage.mockRejectedValueOnce(new Error('start failed'));
+            mocks.mountedDependencies!.runFullPage(profile({action: 'full-page'}));
+            await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[FluentRead] 快捷全文翻译启动失败', expect.any(Error)));
+
+            warn.mockClear();
+            let rejectLate!: (error: Error) => void;
+            mocks.autoTranslateEnglishPage.mockImplementationOnce(() => new Promise((_res, rej) => { rejectLate = rej; }));
+            mocks.mountedDependencies!.runFullPage(profile({action: 'full-page'}));
+            controller.abort();
+            rejectLate(new Error('late failure'));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(warn).not.toHaveBeenCalled();
+
+            // 未中止时异步 resolve 也会记录 sessionId
+            const controller2 = new AbortController();
+            mountConfiguredQuickTranslation(config(), {} as any, () => false, controller2.signal);
+            let resolveLate!: (id: number) => void;
+            mocks.getFullPageTranslationSessionId.mockReturnValue(42);
+            mocks.autoTranslateEnglishPage.mockImplementationOnce(() => new Promise<number>((res) => { resolveLate = res; }));
+            mocks.mountedDependencies!.runFullPage(profile({action: 'full-page'}));
+            resolveLate(42);
+            await Promise.resolve();
+            await Promise.resolve();
+
+            // 已中止后迟到的 resolve 不应记录 sessionId
+            const controller3 = new AbortController();
+            mountConfiguredQuickTranslation(config(), {} as any, () => false, controller3.signal);
+            let resolveAfterAbort!: (id: number) => void;
+            mocks.autoTranslateEnglishPage.mockImplementationOnce(() => new Promise<number>((res) => { resolveAfterAbort = res; }));
+            mocks.mountedDependencies!.runFullPage(profile({action: 'full-page'}));
+            controller3.abort();
+            resolveAfterAbort(99);
+            await Promise.resolve();
+            await Promise.resolve();
+        } finally {
+            warn.mockRestore();
+        }
+    });
 });

@@ -92,4 +92,27 @@ describe('edX 课程 frame 组合根', () => {
         const mounted = ctx(); await startCourseCaptionFrameApp(mounted); Object.defineProperty(mounted, 'isInvalid', {value: true}); changed();
         expect(ports.unmount).toHaveBeenCalledOnce();
     });
+    it('配置变化后语言包异步加载失败仅告警且卸载后忽略延迟结果', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            await startCourseCaptionFrameApp(ctx());
+            ports.language.mockRejectedValueOnce(new Error('bundle offline'));
+            changed();
+            await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[FluentRead] 课程字幕语言包加载失败', expect.any(Error)));
+
+            // 卸载后迟到的 reject 与 resolve 都不应再告警或重挂载
+            warn.mockClear();
+            let rejectLate!: (error: Error) => void;
+            ports.language.mockImplementationOnce(() => new Promise((_res, rej) => { rejectLate = rej; }));
+            changed();
+            ports.actions!.dispose();
+            rejectLate(new Error('late error'));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(warn).not.toHaveBeenCalled();
+            expect(ports.mount).toHaveBeenCalledOnce();
+        } finally {
+            warn.mockRestore();
+        }
+    });
 });

@@ -115,6 +115,9 @@ export function installFullPagePointerGesture(options: FullPagePointerGestureOpt
     }, {signal, capture: true, passive: true});
 
     document.addEventListener('mouseup', cancelLongPress, {signal, capture: true});
+    document.addEventListener('wheel', cancelLongPress, {signal, capture: true, passive: true});
+    document.addEventListener('contextmenu', cancelLongPress, {signal, capture: true});
+    document.addEventListener('pointercancel', cancelLongPress, {signal, capture: true});
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) cancelLongPress();
     }, {signal});

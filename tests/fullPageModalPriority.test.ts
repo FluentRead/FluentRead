@@ -266,4 +266,35 @@ describe('full page modal priority', () => {
         ancestor.remove();
         expect(findActiveTranslationModal([shadow])).toBeNull();
     });
+
+    it('detects blocking mask when parent itself is a mask, handles detached modal root, and caps mask scanning', () => {
+        // 1. element 的 parentElement 本身就是遮罩
+        const w1 = dom('<html><body><div class="overlay" id="mask-parent"><div role="dialog" id="dlg"><p>Hi</p></div></div></body></html>');
+        const maskParent = w1.document.getElementById('mask-parent')!;
+        const dlg = w1.document.getElementById('dlg')!;
+        rect(maskParent, 0, 0, 1000, 800);
+        rect(dlg, 200, 100, 600, 500);
+        w1.getComputedStyle = ((el: Element) => el === maskParent
+            ? {display: 'block', visibility: 'visible', opacity: '0.5', position: 'fixed', zIndex: '10', backgroundColor: 'rgba(0,0,0,0.5)'}
+            : el === w1.document.body
+            ? {display: 'block', visibility: 'visible', opacity: '1', overflow: 'hidden'}
+            : {display: 'block', visibility: 'visible', opacity: '1', position: 'fixed', zIndex: '20'}) as unknown as typeof w1.getComputedStyle;
+        expect(findActiveTranslationModal([w1.document])).toBe(dlg);
+
+        // 2. 超过 MAX_MASK_CANDIDATES 个直接子级遮罩时停止扫描不抛错
+        const w2 = dom('<html><body><div id="wrap"><div role="dialog" id="dlg2"><p>Hi</p></div></div></body></html>');
+        const wrap = w2.document.getElementById('wrap')!;
+        const dlg2 = w2.document.getElementById('dlg2')!;
+        for (let i = 0; i < 50; i += 1) {
+            const decorative = w2.document.createElement('div');
+            decorative.className = 'overlay';
+            wrap.appendChild(decorative);
+            rect(decorative, 0, 0, 10, 10);
+        }
+        rect(dlg2, 200, 100, 600, 500);
+        w2.getComputedStyle = ((el: Element) => el === w2.document.body
+            ? {display: 'block', visibility: 'visible', opacity: '1', overflow: 'hidden'}
+            : {display: 'block', visibility: 'visible', opacity: '0', position: 'static', zIndex: '0'}) as unknown as typeof w2.getComputedStyle;
+        expect(findActiveTranslationModal([w2.document])).toBeNull();
+    });
 });

@@ -320,6 +320,68 @@ describe('CORE-03 lazy informationHighlight dynamic import edge cases', () => {
             });
             expect(notice).toHaveBeenCalledWith('error');
             runtime.unmount();
+
+            // 卸载前触发的动态 import reject 应在 unmount 后被静默忽略，且无 announce 时不弹错误通知
+            notice.mockClear();
+            const silentRuntime = createFreshRuntime({
+                document,
+                preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, enabled: false},
+                notice,
+            });
+            silentRuntime.mount(new AbortController().signal, () => true);
+            silentRuntime.setEnabled(true);
+            await vi.waitFor(() => expect(silentRuntime.getState()).toMatchObject({phase: 'error', errorCode: 'INFORMATION_HIGHLIGHT_LOAD_FAILED'}));
+            expect(notice).not.toHaveBeenCalled();
+            silentRuntime.unmount();
+
+            const abortedRuntime = createFreshRuntime({
+                document,
+                preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, enabled: false},
+                notice,
+            });
+            abortedRuntime.mount(new AbortController().signal, () => true);
+            abortedRuntime.setEnabled(true);
+            abortedRuntime.unmount();
+            await new Promise(resolve => setTimeout(resolve, 10));
+            expect(abortedRuntime.getState().phase).toBe('idle');
+            expect(notice).not.toHaveBeenCalled();
+
+            // 覆盖 changed() 收到 unsupported 状态时，announce=true 通知 'unsupported'，announce=false 静默
+            vi.doUnmock('@/src/features/information-highlight/public');
+            vi.resetModules();
+            let emitChanged: ((s: Record<string, unknown>) => void) | undefined;
+            vi.doMock('@/src/features/information-highlight/public', () => ({
+                installInformationHighlight: (_doc: unknown, _pref: unknown, opts: {changed: (s: Record<string, unknown>) => void}) => {
+                    emitChanged = opts.changed;
+                    return {
+                        setEnabled: () => ({enabled: false, phase: 'unsupported', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keyword'}),
+                        retry: () => ({enabled: false, phase: 'idle', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keyword'}),
+                        getState: () => ({enabled: false, phase: 'unsupported', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keyword'}),
+                        updatePreferences: () => undefined,
+                        dispose: () => undefined,
+                    };
+                },
+            }));
+            const {createInformationHighlightContentRuntime: createChangedRuntime} = await import('@/src/app/content/informationHighlight');
+            notice.mockClear();
+            const rt = createChangedRuntime({
+                document,
+                preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, hotkeyEnabled: true, hotkey: 'Alt+H'},
+                notice,
+            });
+            rt.mount(new AbortController().signal, () => true);
+            const hk = new window.Event('keydown', {bubbles: true, cancelable: true}) as KeyboardEvent;
+            Object.assign(hk, {key: 'h', code: 'KeyH', altKey: true, ctrlKey: false, shiftKey: false, metaKey: false, repeat: false});
+            Object.defineProperty(hk, 'isTrusted', {value: true});
+            document.dispatchEvent(hk);
+            await vi.waitFor(() => expect(emitChanged).toBeDefined());
+            emitChanged!({enabled: false, phase: 'unsupported', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keyword'});
+            expect(notice).toHaveBeenCalledWith('unsupported');
+            // 再次收到错误状态但 announce 已消费，不再重复通知
+            notice.mockClear();
+            emitChanged!({enabled: false, phase: 'error', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keyword'});
+            expect(notice).not.toHaveBeenCalled();
+            rt.unmount();
         } finally {
             vi.doUnmock('@/src/features/information-highlight/public');
             vi.resetModules();

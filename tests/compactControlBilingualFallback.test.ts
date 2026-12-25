@@ -605,5 +605,21 @@ describe('runtime 紧凑单译文与原文提示接线', () => {
         expect(getTranslationState(tab)!.mode).toBe('single');
         expect(tab.querySelector('.fluent-read-bilingual-content')).toBeNull();
         expect(readerFor(tab)()).toBe('Account settings');
+
+        // 显式覆盖且无 requestedDisplayMode 时，compactSingle 保留请求的 bilingual 语义 (displayMode.ts:313)
+        const tabState = getTranslationState(tab)!;
+        tabState.requestedDisplayMode = undefined;
+        tabState.bilingualReplay!.displayModeOverridden = true;
+        harness.tooltip.register.mockClear();
+        syncPageTranslationDisplayMode(0);
+        expect(harness.tooltip.register).toHaveBeenCalledWith(tab, expect.any(Function));
+
+        // P2-10: syncPageTranslationDisplayMode(refresh=true) 若 prepareTranslationDisplayMode 返回 null，回滚 compactSingle 标记
+        tabState.compactSingle = undefined;
+        tabState.bilingualReplay!.displayModeOverridden = false;
+        tabState.bilingualReplay!.sources = ['Mismatched source'];
+        harness.compactIds.add(tab.id);
+        syncPageTranslationDisplayMode(1, undefined, true);
+        expect(tabState.compactSingle).toBeUndefined();
     });
 });

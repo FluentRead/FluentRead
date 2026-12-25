@@ -123,19 +123,48 @@ function getOrCreateLazyCssMap(): Map<string, string> {
   return map;
 }
 
+const LAZY_CSS_AT_RULE_BLOCKS = /(\s*@(property|font-face)[\s\S]*?{[\s\S]*?})/gm;
+
+function splitLazyShadowCss(css: string): {shadowCss: string; documentCss: string} {
+  return {
+    documentCss: Array.from(css.matchAll(LAZY_CSS_AT_RULE_BLOCKS), (match) => match[0]).join('').trim(),
+    shadowCss: css.replace(LAZY_CSS_AT_RULE_BLOCKS, '').trim(),
+  };
+}
+
+function appendLazyDocumentCss(key: string, documentCss: string): void {
+  if (!documentCss) return;
+  const host = document.head ?? document.documentElement;
+  if (!host) return;
+  if (typeof host.querySelector === 'function') {
+    const existing = host.querySelector('style[data-fr-lazy-doc-css]')
+      ? Array.from(host.querySelectorAll('style[data-fr-lazy-doc-css]')).find(
+        (node) => node.getAttribute('data-fr-lazy-doc-css') === key && node.textContent === documentCss,
+      )
+      : undefined;
+    if (existing) return;
+  }
+  const style = document.createElement('style');
+  style.setAttribute('data-fr-lazy-doc-css', key);
+  style.textContent = documentCss;
+  (host as ParentNode).append(style);
+}
+
 function appendLazyCssToShadow(shadow: ShadowRoot, key: string, rawCss: string, skipFallbackKeys?: ReadonlySet<string>): void {
   const normalizedCss = rawCss.replaceAll(':root', ':host');
+  const split = splitLazyShadowCss(normalizedCss);
   if ('adoptedStyleSheets' in shadow && typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype) {
     try {
       const globals = globalThis as unknown as LazyCssGlobals;
       const cache = globals.__FLUENTREAD_LAZY_CSS_CACHE__ ??= new Map<string, LazyCssCachedEntry>();
       let parsed = cache.get(key);
-      if (!parsed || parsed.raw !== rawCss || parsed.ctor !== CSSStyleSheet) {
+      if (!parsed || parsed.raw !== rawCss || parsed.ctor !== CSSStyleSheet || parsed.documentCss === undefined) {
         const sheet = new CSSStyleSheet();
-        sheet.replaceSync(normalizedCss);
-        parsed = {raw: rawCss, ctor: CSSStyleSheet, sheet, shadowCss: normalizedCss};
+        sheet.replaceSync(split.shadowCss);
+        parsed = {raw: rawCss, ctor: CSSStyleSheet, sheet, shadowCss: split.shadowCss, documentCss: split.documentCss};
         cache.set(key, parsed);
       }
+      if (parsed.documentCss) appendLazyDocumentCss(key, parsed.documentCss);
       if (parsed.sheet && !shadow.adoptedStyleSheets.includes(parsed.sheet)) {
         shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, parsed.sheet];
       }
@@ -144,10 +173,12 @@ function appendLazyCssToShadow(shadow: ShadowRoot, key: string, rawCss: string, 
       // 降级为追加 <style> 元素。
     }
   }
+  if (split.documentCss) appendLazyDocumentCss(key, split.documentCss);
   if (skipFallbackKeys?.has(key)) return;
+  if (!split.shadowCss) return;
   const style = document.createElement('style');
   style.setAttribute('data-fr-lazy-css', key);
-  style.textContent = normalizedCss;
+  style.textContent = split.shadowCss;
   (shadow as ParentNode).append(style);
 }
 

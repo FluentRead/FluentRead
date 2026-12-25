@@ -670,6 +670,62 @@ describe('Vue Shadow UI 平台适配器', () => {
       globals.__FLUENTREAD_LAZY_CSS__!.set('FloatingBall-new.css', ':root{color:hotpink}');
       globals.__FLUENTREAD_LAZY_CSS__!.set('FloatingBall-new.css', ':root{color:hotpink}');
       globals.__FLUENTREAD_LAZY_CSS__!.set('Empty.css', '');
+      // 验证 @property 与 @font-face 会拆入 documentCss 并追加到 document（跨 ShadowRoot 去重），不会污染共享缓存
+      globals.__FLUENTREAD_LAZY_CSS__!.set(
+        'AtRules.css',
+        '@property --fr-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }\n@font-face { font-family: "FrLazy"; src: local("Arial"); }\n:root{--fr-lazy-color:rebeccapurple}',
+      );
+      const cachedAtRules = globals.__FLUENTREAD_LAZY_CSS_CACHE__!.get('AtRules.css') as {
+        shadowCss: string;
+        documentCss?: string;
+        sheet: FakeCSSStyleSheet | null;
+      };
+      expect(cachedAtRules.documentCss).toContain('@property --fr-angle');
+      expect(cachedAtRules.documentCss).toContain('@font-face');
+      expect(cachedAtRules.shadowCss).toBe(':host{--fr-lazy-color:rebeccapurple}');
+      expect(cachedAtRules.sheet?.cssText).toBe(':host{--fr-lazy-color:rebeccapurple}');
+      const docStyles = document.head.querySelectorAll('style[data-fr-lazy-doc-css="AtRules.css"]');
+      expect(docStyles).toHaveLength(1);
+      expect(docStyles[0].textContent).toContain('@property --fr-angle');
+      expect(docStyles[0].textContent).toContain('@font-face');
+      expect(fallbackShadow.querySelector('style[data-fr-lazy-css="AtRules.css"]')?.textContent).toBe(':host{--fr-lazy-color:rebeccapurple}');
+
+      // 仅含 @property 的样式只注入 documentCss，不在降级 ShadowRoot 中创建空 <style>
+      globals.__FLUENTREAD_LAZY_CSS__!.set(
+        'DocOnly.css',
+        '@property --fr-only-doc { syntax: "<number>"; inherits: false; initial-value: 1; }',
+      );
+      expect(document.head.querySelectorAll('style[data-fr-lazy-doc-css="DocOnly.css"]')).toHaveLength(1);
+      expect(fallbackShadow.querySelector('style[data-fr-lazy-css="DocOnly.css"]')).toBeNull();
+
+      // 若缓存中已有缺少 documentCss 的旧条目，刷新并重新写入拆分后的 documentCss
+      globals.__FLUENTREAD_LAZY_CSS_CACHE__!.set('StaleCache.css', {
+        raw: '@property --fr-stale { syntax: "*"; inherits: false; }.x{color:red}',
+        ctor: FakeCSSStyleSheet,
+        sheet: null,
+        shadowCss: '@property --fr-stale { syntax: "*"; inherits: false; }.x{color:red}',
+      });
+      globals.__FLUENTREAD_LAZY_CSS__!.set(
+        'StaleCache.css',
+        '@property --fr-stale { syntax: "*"; inherits: false; }.x{color:red}',
+      );
+      expect((globals.__FLUENTREAD_LAZY_CSS_CACHE__!.get('StaleCache.css') as {documentCss?: string}).documentCss).toContain('@property --fr-stale');
+
+      // 无 document.head 时仍可安全跳过不抛错，且无 querySelector 时仍可追加
+      const prevHead = Object.getOwnPropertyDescriptor(document, 'head');
+      const prevDocEl = Object.getOwnPropertyDescriptor(document, 'documentElement');
+      try {
+        Object.defineProperty(document, 'head', {configurable: true, value: null});
+        Object.defineProperty(document, 'documentElement', {configurable: true, value: null});
+        globals.__FLUENTREAD_LAZY_CSS__!.set('NoHead.css', '@property --fr-nh { syntax: "*"; inherits: false; }');
+        const noQueryHead = {append: vi.fn()};
+        Object.defineProperty(document, 'head', {configurable: true, value: noQueryHead});
+        globals.__FLUENTREAD_LAZY_CSS__!.set('NoQueryHead.css', '@property --fr-nq { syntax: "*"; inherits: false; }');
+        expect(noQueryHead.append).toHaveBeenCalledTimes(2);
+      } finally {
+        if (prevHead) Object.defineProperty(document, 'head', prevHead);
+        if (prevDocEl) Object.defineProperty(document, 'documentElement', prevDocEl);
+      }
 
       expect(shadowA.adoptedStyleSheets.some((s) => s.cssText.includes(':host{--fr-pre:1}'))).toBe(true);
       const appendedA = shadowA.adoptedStyleSheets.filter((s) => s.cssText.includes('hotpink'));

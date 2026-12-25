@@ -404,8 +404,6 @@ export async function startContentLoaderGate(
         }
     };
 
-    let attachStorageListener: () => void = () => undefined;
-
     const wakeAndBoot = (rethrow: boolean, handoffSnapshot?: GateConfigSnapshot): Promise<void> => {
         removeStorageListener();
         if (handoffSnapshot) storeGateConfigHandoff(handoffSnapshot);
@@ -513,7 +511,7 @@ export async function startContentLoaderGate(
         dispatchTarget.dispatchEvent(new EventCtor('fluentread-shadow-bridge-dispose'));
     }
 
-    attachStorageListener = (): void => {
+    function attachStorageListener(): void {
         if (!storageOnChanged || storageChangedListener) return;
         storageChangedListener = (changes, areaName) => {
             if (ctx.isInvalid || areaName !== 'local') return;

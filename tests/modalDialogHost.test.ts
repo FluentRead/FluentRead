@@ -890,4 +890,68 @@ describe('selection modal focused-card restoration', () => {
         expect(fixture.dialogFocus).not.toHaveBeenCalled();
         expect(fixture.nativeFocus).toHaveBeenCalledTimes(failure === 'focus throws' ? 1 : 0);
     });
+
+    it('uses parentTransform alone for the analytical Jacobian and caches it across repeated calibrations', () => {
+        const window = installDom();
+        const parent = window.document.createElement('div');
+        const slot = window.document.createElement('div');
+        parent.appendChild(slot);
+        window.document.body.appendChild(parent);
+        // 即使 slot 自身带 scale(0.5)，父容器 matrix(2,0,0,2,0,0) 仍决定 left/top 的位移雅可比。
+        window.getComputedStyle = ((el: Element) => {
+            if (el === parent) return {transform: 'matrix(2, 0, 0, 2, 0, 0)'};
+            return {transform: 'matrix(0.5, 0, 0, 0.5, 0, 0)'};
+        }) as unknown as typeof window.getComputedStyle;
+        const rectSpy = vi.spyOn(slot, 'getBoundingClientRect').mockImplementation(() => {
+            const left = Number.parseFloat(slot.style.left) || 0;
+            const top = Number.parseFloat(slot.style.top) || 0;
+            return {left: 40 + left * 2, top: 60 + top * 2, width: 0, height: 0} as DOMRect;
+        });
+        expect(calibrateModalDialogHostSlot(slot).aligned).toBe(true);
+        // 仅 1 次初读 + 1 次校验，无需任何探针写入！
+        expect(rectSpy).toHaveBeenCalledTimes(2);
+        expect(Number.parseFloat(slot.style.left)).toBeCloseTo(-20, 5);
+        expect(Number.parseFloat(slot.style.top)).toBeCloseTo(-30, 5);
+
+        // 复用缓存的雅可比再次校准
+        slot.style.left = '0px';
+        slot.style.top = '0px';
+        rectSpy.mockClear();
+        expect(calibrateModalDialogHostSlot(slot).aligned).toBe(true);
+        expect(rectSpy).toHaveBeenCalledTimes(2);
+
+        // 覆盖 matrix3d 解析、空 transform 以及 getComputedStyle 抛错回退分支
+        window.getComputedStyle = (() => ({transform: 'matrix3d(2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)'})) as unknown as typeof window.getComputedStyle;
+        slot.style.left = '0px';
+        slot.style.top = '0px';
+        rectSpy.mockImplementation(() => {
+            const left = Number.parseFloat(slot.style.left) || 0;
+            const top = Number.parseFloat(slot.style.top) || 0;
+            return {left: 20 + left * 2, top: 30 + top * 3, width: 0, height: 0} as DOMRect;
+        });
+        expect(calibrateModalDialogHostSlot(slot).aligned).toBe(true);
+
+        window.getComputedStyle = (() => ({transform: ''})) as unknown as typeof window.getComputedStyle;
+        slot.style.left = '0px';
+        slot.style.top = '0px';
+        rectSpy.mockImplementation(() => {
+            const left = Number.parseFloat(slot.style.left) || 0;
+            const top = Number.parseFloat(slot.style.top) || 0;
+            return {left: 10 + left, top: 15 + top, width: 0, height: 0} as DOMRect;
+        });
+        expect(calibrateModalDialogHostSlot(slot).aligned).toBe(true);
+
+        window.getComputedStyle = (() => { throw new Error('style unavailable'); }) as unknown as typeof window.getComputedStyle;
+        slot.style.left = '0px';
+        slot.style.top = '0px';
+        expect(calibrateModalDialogHostSlot(slot).aligned).toBe(true);
+
+        // 覆盖非法 matrix(...) 与 matrix3d(...) 回退为单位矩阵
+        for (const bad of ['matrix(1, NaN, 0, 1, 0, 0)', 'matrix(1, 0)', 'matrix3d(1, NaN, 0, 0, 0, 1, 0, 0)', 'matrix3d(1, 0, 0)']) {
+            window.getComputedStyle = (() => ({transform: bad})) as unknown as typeof window.getComputedStyle;
+            slot.style.left = '0px';
+            slot.style.top = '0px';
+            expect(calibrateModalDialogHostSlot(slot).aligned).toBe(true);
+        }
+    });
 });

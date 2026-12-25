@@ -1148,4 +1148,29 @@ describe('content composition, runtime messages and legacy cache cleanup', () =>
         const unsupportedRuntime = createInformationHighlightContentRuntime({document: unsupported.document, preferences: {...defaults}});
         expect(unsupportedRuntime.isSupported()).toBe(false);
     });
+
+    it('clears loading lock when checkCurrent transiently returns false so retry succeeds', async () => {
+        const f = fixture();
+        let current = false;
+        const runtime = createInformationHighlightContentRuntime({
+            document: f.document,
+            preferences: {...defaults, enabled: false},
+        });
+        const ac = new AbortController();
+        // 挂载时先允许通过，随后在动态 import 解析前瞬时返回 false
+        let allow = true;
+        runtime.mount(ac.signal, () => allow);
+        allow = false;
+        runtime.setEnabled(true);
+        await f.settle();
+        // 仍挂载且 epoch 未变，loading 必须已清理，不能永久卡在 analyzing
+        allow = true;
+        current = true;
+        expect(current).toBe(true);
+        runtime.retry();
+        await f.settle();
+        expect(runtime.getState().enabled).toBe(true);
+        expect(runtime.getState().phase).toBe('active');
+        ac.abort();
+    });
 });

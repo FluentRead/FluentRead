@@ -171,6 +171,28 @@ describe('YouTube 内嵌字幕组合根', () => {
             expect(bootstrapSource).not.toContain(forbidden);
         }
     });
+    it('配置变化后语言包异步加载失败仅告警且卸载后忽略延迟失败', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            await startYoutubeEmbedContentApp(ctx());
+            ports.language.mockRejectedValueOnce(new Error('bundle offline'));
+            changed();
+            await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[FluentRead] 视频字幕语言包加载失败', expect.any(Error)));
+
+            warn.mockClear();
+            let rejectLate!: (error: Error) => void;
+            ports.language.mockImplementationOnce(() => new Promise((_res, rej) => { rejectLate = rej; }));
+            changed();
+            ports.actions!.dispose();
+            rejectLate(new Error('late error'));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(warn).not.toHaveBeenCalled();
+            expect(ports.mount).toHaveBeenCalledOnce();
+        } finally {
+            warn.mockRestore();
+        }
+    });
 });
 
 describe('YouTube 内嵌 URL 识别', () => {

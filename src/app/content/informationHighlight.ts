@@ -86,8 +86,9 @@ export function createInformationHighlightContentRuntime(ports: {
         if (loading) return;
         const checkCurrent = activeIsCurrent!;
         loading = import('@/src/features/information-highlight/public').then(({installInformationHighlight}) => {
-            if (!mounted || epoch !== mountEpoch || !checkCurrent()) return;
+            if (!mounted || epoch !== mountEpoch) return;
             loading = undefined;
+            if (!checkCurrent()) return;
             const owner = installInformationHighlight(ports.document, preference, {
                 isCurrent: checkCurrent,
                 readTranslationRoot: ports.readTranslationRoot,

@@ -24,6 +24,7 @@
       type="button"
       class="library-remove"
       :aria-label="t('settings.services.library.removeNamedService', {service: item.label})"
+      :title="t('settings.services.library.removeNamedService', {service: item.label})"
       :disabled="removeDisabled"
       :data-service-remove="item.value"
       @click="$emit('remove', item.value)"
@@ -48,10 +49,13 @@ const { t } = useUiI18n()
 .library-item:hover { border-color: var(--line, #e3e6ed); background: var(--surface, #fff); }
 .library-item.active { border-color: color-mix(in srgb, var(--brand) 36%, var(--line)); background: var(--brand-soft); box-shadow: none; }
 .library-select { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; min-height: 44px; padding: 6px 4px 6px 8px; border: 0; background: transparent; color: var(--ink, #161b26); text-align: left; cursor: pointer; border-radius: var(--fr-control-radius, 8px); }
-.library-remove { display: grid; flex: none; place-items: center; width: 32px; height: 36px; margin-inline-end: 4px; padding: 0; border: 0; border-radius: var(--fr-radius-xs, 6px); color: var(--muted, #5b6476); opacity: .45; background: transparent; cursor: pointer; transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
+.library-remove { display: grid; flex: none; place-items: center; width: 32px; height: 36px; margin-inline-end: 4px; padding: 0; border: 0; border-radius: var(--fr-radius-xs, 6px); color: var(--muted, #5b6476); opacity: 0; background: transparent; cursor: pointer; transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
 .library-item:is(:hover, :focus-within) .library-remove:not(:disabled) { opacity: 1; }
 .library-remove:hover:not(:disabled) { color: var(--brand-strong, #d4235a); background: var(--brand-soft); }
-.library-remove:disabled { opacity: .25; cursor: default; }
+.library-remove:disabled { opacity: 0; cursor: default; pointer-events: none; }
+@media (hover: none), (any-pointer: coarse) {
+  .library-remove:not(:disabled) { opacity: .65; }
+}
 .library-name { display: flex; align-items: center; flex-wrap: wrap; flex: 1; gap: 3px 6px; min-width: 0; }
 .library-name strong { min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; font-size: 13px; font-weight: 600; }
 .library-metadata { display: flex; align-items: center; flex: 0 1 auto; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 100%; }
@@ -63,4 +67,10 @@ const { t } = useUiI18n()
 
 @media (min-width: 701px) and (max-width: 1100px) { .library-select { padding-inline: 4px; } }
 @media (max-width: 700px) { .library-select { padding: 6px; gap: 7px; } }
+@media (prefers-reduced-motion: reduce) {
+  .library-item,
+  .library-remove {
+    transition: none;
+  }
+}
 </style>

@@ -269,4 +269,5 @@ function updateNumber(field: 'backgroundOpacity' | 'lineOpacity' | 'lineThicknes
 @container (min-width: 700px) { .sentence-highlight-workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); } }
 @container (min-width: 1000px) { .sentence-highlight-options { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container (max-width: 340px) { .sentence-highlight-options { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .sentence-highlight-custom-chevron { transition: none; } }
 </style>

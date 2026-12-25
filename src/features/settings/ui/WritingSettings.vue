@@ -519,4 +519,10 @@ function restoreAllDisabledSites(): void {
 @media (max-width: 480px) {
   .writing-service-readout { justify-content: flex-start; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .writing-banner-action,
+  .writing-disabled-site button {
+    transition: none;
+  }
+}
 </style>

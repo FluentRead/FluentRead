@@ -5,7 +5,7 @@
 模块边界：只修改当前设置草稿；保存和原生工具栏同步由配置服务与后台运行时完成，用户脚本不挂载此设置。
 -->
 <template>
-  <SettingsItem :label="t('toolbar.click.label')" :description="t('toolbar.click.description')">
+  <SettingsItem class="toolbar-click-setting" :label="t('toolbar.click.label')" :description="t('toolbar.click.description')">
     <SegmentedControl
       v-model="props.config.toolbarClickAction"
       :options="options"
@@ -29,3 +29,16 @@ const options = computed(() => [
   {value: 'translate', label: t('toolbar.click.translate')},
 ]);
 </script>
+
+<style scoped>
+.toolbar-click-setting :deep(.settings-item-copy small),
+.toolbar-click-setting :deep(.settings-item-copy small):lang(zh) {
+  text-wrap: pretty;
+}
+@media (min-width: 701px) and (max-width: 900px) {
+  .toolbar-click-setting {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+  }
+}
+</style>

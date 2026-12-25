@@ -82,7 +82,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   padding: 0 10px 0 11px; border: 1px solid var(--line); border-radius: var(--fr-radius-sm, 8px);
   color: var(--ink); background: var(--surface); font-size: var(--fr-text-sm, 12px);
   cursor: pointer; white-space: nowrap;
-  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .landing-preset-button:hover { border-color: var(--fr-color-brand-border, var(--brand)); box-shadow: var(--fr-shadow-xs); }
 .landing-preset-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
@@ -148,7 +148,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   border: 1.5px dashed var(--fr-color-line-strong, var(--line));
   border-radius: var(--fr-radius-md, 10px); background: var(--surface-soft);
   cursor: pointer;
-  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .file-drop-zone:hover, .file-drop-zone.dragging {
   border-color: var(--brand);
@@ -203,7 +203,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 .landing-confirm-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 
 .import-progress { width: min(300px, 84%); height: 5px; margin-top: 4px; overflow: hidden; border-radius: var(--fr-radius-full, 9999px); background: var(--brand-soft); }
-.import-progress i { display: block; height: 100%; border-radius: inherit; background: var(--brand); transition: width .2s; }
+.import-progress i { display: block; height: 100%; border-radius: inherit; background: var(--brand); }
 .import-progress.indeterminate i { width: 35% !important; animation: import-slide 1.2s ease-in-out infinite alternate; }
 @keyframes import-slide { from { transform: translateX(-20%); } to { transform: translateX(210%); } }
 .import-cancel { margin-top: 10px; padding: 0; border: 0; color: var(--muted); background: none; font-size: var(--fr-text-sm, 12px); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -227,7 +227,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   background-image: var(--fr-color-brand-action-gradient, none);
   box-shadow: var(--fr-shadow-brand-action, none);
   font-weight: 600; cursor: pointer;
-  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .open-file-button { min-width: 148px; min-height: 38px; padding: 0 18px; font-size: var(--fr-text-base, 13px); }
 .open-file-button:disabled { cursor: wait; opacity: .65; }
@@ -374,7 +374,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 34px 10px 10px;
   border: 1px solid var(--line); border-radius: var(--fr-radius-md, 10px);
   color: var(--ink); background: var(--surface-soft); text-align: left; cursor: pointer;
-  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .history-open:hover:not(:disabled) { background: var(--surface); border-color: var(--fr-color-brand-border, var(--brand)); box-shadow: var(--fr-shadow-xs); }
 .history-open:disabled { cursor: wait; opacity: .6; }
@@ -595,7 +595,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   border: 1px solid color-mix(in srgb, var(--fr-warning) 30%, transparent);
   border-radius: var(--fr-radius-sm, 8px);
   color: var(--fr-warning); background: color-mix(in srgb, var(--fr-warning) 10%, transparent);
-  cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease;
+  cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .settings-changed-hint.is-inline { width: 18px; height: 18px; margin-left: 4px; border-radius: 50%; }
 .settings-changed-hint svg { width: 15px; height: 15px; }
@@ -603,7 +603,10 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 .settings-changed-hint:hover, .settings-changed-hint:focus-visible {
   background: color-mix(in srgb, var(--fr-warning) 18%, transparent);
   border-color: color-mix(in srgb, var(--fr-warning) 48%, transparent);
-  outline: none;
+}
+.settings-changed-hint:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
+  outline-offset: 2px;
 }
 .settings-changed-popover {
   position: absolute; z-index: 40; top: calc(100% + 6px); right: 0;
@@ -612,12 +615,15 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   background: var(--surface); color: var(--ink); box-shadow: var(--fr-shadow-md);
   font-size: var(--fr-text-xs, 11px); font-weight: 400; line-height: 1.5; white-space: normal;
   opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(-2px);
-  transition: opacity 150ms ease 0ms, transform 150ms ease 0ms, visibility 0ms linear 150ms;
+  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease) 0ms, transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease) 0ms, visibility 0ms linear var(--fr-duration-instant, 120ms);
 }
-.settings-changed-hint-wrap:hover .settings-changed-popover,
+.settings-changed-hint-wrap:hover .settings-changed-popover {
+  opacity: 1; visibility: visible; transform: translateY(0);
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease) 260ms, transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease) 260ms, visibility 0ms linear 260ms;
+}
 .settings-changed-hint-wrap:focus-within .settings-changed-popover {
   opacity: 1; visibility: visible; transform: translateY(0);
-  transition: opacity 160ms ease 260ms, transform 160ms ease 260ms, visibility 0ms linear 260ms;
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease) 0ms, transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease) 0ms, visibility 0ms linear 0ms;
 }
 .document-taskbar .article-source-link { display: inline-block; margin-top: 2px; color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); }
 
@@ -870,7 +876,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   border-radius: 0; background: var(--line);
 }
 .document-taskbar .task-progress.is-idle { opacity: .4; }
-.task-progress i { display: block; height: 100%; background: var(--brand); transition: width .2s var(--fr-ease-out, ease); }
+.task-progress i { display: block; height: 100%; background: var(--brand); }
 .task-progress.complete i { background: var(--fr-success); }
 
 /* Sleek Compact Taskbar Notices (<= 28px single-line tinted strip) */
@@ -996,7 +1002,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 .batch-file { min-width: 0; display: grid; gap: 3px; padding: 0; border: 0; text-align: left; background: transparent; color: var(--ink); cursor: pointer; }
 .batch-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fr-text-sm, 12px); font-weight: 600; }
 .batch-file .batch-progress { display: block; height: 2px; margin-top: 2px; overflow: hidden; border-radius: var(--fr-radius-full, 9999px); background: var(--line); }
-.batch-file .batch-progress b { display: block; height: 100%; border-radius: var(--fr-radius-full, 9999px); background: var(--brand); transition: width .2s; }
+.batch-file .batch-progress b { display: block; height: 100%; border-radius: var(--fr-radius-full, 9999px); background: var(--brand); }
 .batch-files .notice { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
 .document-batch button:disabled { cursor: default; opacity: .55; }
 
@@ -1575,7 +1581,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   background: var(--fr-color-brand-action-gradient, var(--fr-color-brand-action, var(--brand)));
   box-shadow: var(--fr-shadow-brand-action, none);
   font-size: var(--fr-text-base, 13px); font-weight: 600; line-height: 1.45; cursor: pointer;
-  transition: background var(--fr-duration-instant, 120ms) ease, box-shadow var(--fr-duration-instant, 120ms) ease, transform var(--fr-duration-instant, 120ms) ease;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .download-submit:hover:enabled {
   background: var(--fr-color-brand-action-gradient-hover, var(--fr-color-brand-action-hover, var(--brand-strong)));

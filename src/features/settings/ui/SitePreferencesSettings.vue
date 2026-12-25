@@ -788,4 +788,10 @@ async function undoRemove() {
     padding-left: 0;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .preference-row,
+  .preference-chip {
+    transition: none;
+  }
+}
 </style>

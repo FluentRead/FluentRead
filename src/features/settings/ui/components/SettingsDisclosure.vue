@@ -70,7 +70,30 @@ const initiallyOpen = props.defaultOpen
 .settings-disclosure-body { min-width: 0; border-radius: 0 0 var(--fr-card-radius, 14px) var(--fr-card-radius, 14px); }
 .settings-disclosure-body > :deep(.settings-group) { width: 100%; margin: 0; border: 0; border-start-start-radius: 0; border-start-end-radius: 0; box-shadow: none; }
 .settings-disclosure-body > :deep(.settings-item + .settings-item) { border-top: 1px solid var(--fr-card-border, var(--line)); }
+@supports (interpolate-size: allow-keywords) {
+  .settings-disclosure {
+    interpolate-size: allow-keywords;
+  }
+  .settings-disclosure::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition: block-size var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease),
+      opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease),
+      content-visibility var(--fr-duration-fast, 160ms) allow-discrete;
+  }
+  .settings-disclosure[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+}
 @media (max-width: 700px) {
   .settings-disclosure-summary { gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-disclosure-chevron,
+  .settings-disclosure::details-content {
+    transition: none;
+  }
 }
 </style>

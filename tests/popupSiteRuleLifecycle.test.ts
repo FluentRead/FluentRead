@@ -93,6 +93,10 @@ describe('PopupSiteRule 真实组件的网站规则与事件归属', () => {
     it('暂停提示优先于全局与单站开启提示，站点禁用仍可中断在途翻译', async () => {
         await mount({alwaysPaused: true, autoTranslate: true, alwaysTranslated: true, translating: true});
         expect(button('always').textContent).toContain('自动翻译已暂停');
+        expect(button('always').classList.contains('is-paused')).toBe(true);
+        expect(button('always').classList.contains('global-enabled')).toBe(false);
+        expect(button('always').getAttribute('data-paused')).toBe('true');
+        expect(button('always').querySelector('.site-rule-paused')).not.toBeNull();
         click('disabled');expect(disabled).toHaveBeenCalledWith(true);
     });
 

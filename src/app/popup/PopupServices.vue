@@ -10,44 +10,48 @@
 -->
 <template>
   <div ref="panel" class="popup-service-panel" data-i18n-ignore>
-    <div v-if="!editing" class="popup-service-toolbar">
-      <h2 class="service-overview-title">{{ t('popup.providers.title') }}</h2>
-      <button type="button" class="service-panel-close" :aria-label="t('common.close')" :onClick="panelActions.close">×</button>
-    </div>
-    <div v-if="!editing" class="popup-service-overview">
-      <div v-for="row in rows" :key="row.field.id" class="service-assignment-item"
-        :class="{'default-assignment-item': !row.field.feature, 'has-configure': row.canConfigure}">
-        <button type="button" class="service-assignment"
-          :class="{'default-assignment': !row.field.feature}" :data-feature-service="row.field.id"
-          :aria-label="`${t(`featureServices.${row.field.id}`)} · ${row.selectedLabel}`"
-          :title="row.warning || (!row.field.feature ? t('featureServices.defaultHelp') : row.selectedLabel)"
-          :onClick="row.open">
-          <span class="assignment-heading"><strong>{{ t(`featureServices.${row.field.id}`) }}</strong></span>
-          <span class="assignment-details">
-            <span v-if="row.warning" class="assignment-warning" role="img" :aria-label="row.warning" :title="row.warning">!</span>
-            <span class="assignment-value" :class="{'assignment-inherited': row.inherited}">
-              <span v-if="row.inherited" class="assignment-follow">{{ t('common.default') }}</span>
-              <span class="assignment-service"><ServiceIcon :service="row.service" :label="label(row.service)" size="small" /><span>{{ label(row.service) }}</span></span>
-            </span>
-            <small v-if="row.showModel" :title="row.model">{{ row.modelLabel }}</small>
-          </span>
-          <span class="assignment-chevron" aria-hidden="true">›</span>
-        </button>
-        <div v-if="row.canConfigure" class="service-assignment-configure-row">
-          <span class="service-assignment-warning-text">{{ row.warning }}</span>
-          <button
-            type="button"
-            class="service-configure-link"
-            :data-configure-service="row.service"
-            :data-configure-feature="row.field.id"
-            :aria-label="`${t('popup.services.configureAction')} · ${label(row.service)}`"
-            :title="row.warning"
-            :onClick="row.configure"
-          >{{ t('popup.services.configureAction') }} ↗</button>
+    <Transition :name="viewTransitionName" mode="out-in" @after-enter="flushPendingFocus">
+      <div v-if="!editing" key="overview" class="popup-service-overview-view">
+        <div class="popup-service-toolbar">
+          <h2 class="service-overview-title">{{ t('popup.providers.title') }}</h2>
+          <button type="button" class="service-panel-close" :aria-label="t('common.close')" :onClick="panelActions.close">×</button>
+        </div>
+        <div class="popup-service-overview">
+          <div v-for="row in rows" :key="row.field.id" class="service-assignment-item"
+            :class="{'default-assignment-item': !row.field.feature, 'has-configure': row.canConfigure}">
+            <button type="button" class="service-assignment"
+              :class="{'default-assignment': !row.field.feature}" :data-feature-service="row.field.id"
+              :aria-label="`${t(`featureServices.${row.field.id}`)} · ${row.selectedLabel}`"
+              :title="row.warning || (!row.field.feature ? t('featureServices.defaultHelp') : row.selectedLabel)"
+              :onClick="row.open">
+              <span class="assignment-heading"><strong>{{ t(`featureServices.${row.field.id}`) }}</strong></span>
+              <span class="assignment-details">
+                <span v-if="row.warning" class="assignment-warning" role="img" :aria-label="row.warning" :title="row.warning">!</span>
+                <span class="assignment-value" :class="{'assignment-inherited': row.inherited}">
+                  <span v-if="row.inherited" class="assignment-follow">{{ t('common.default') }}</span>
+                  <span class="assignment-service"><ServiceIcon :service="row.service" :label="label(row.service)" size="small" /><span>{{ label(row.service) }}</span></span>
+                </span>
+                <small v-if="row.aiUnsupported" class="assignment-ai-only-note">{{ t('featureServices.aiOnly') }}</small>
+                <small v-else-if="row.showModel" :title="row.model">{{ row.modelLabel }}</small>
+              </span>
+              <span class="assignment-chevron" aria-hidden="true">›</span>
+            </button>
+            <div v-if="row.canConfigure" class="service-assignment-configure-row">
+              <span class="service-assignment-warning-text">{{ row.warning }}</span>
+              <button
+                type="button"
+                class="service-configure-link"
+                :data-configure-service="row.service"
+                :data-configure-feature="row.field.id"
+                :aria-label="`${t('popup.services.configureAction')} · ${label(row.service)}`"
+                :title="row.warning"
+                :onClick="row.configure"
+              >{{ t('popup.services.configureAction') }} ↗</button>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
-    <section v-else class="popup-service-picker" :data-service-picker="editing.id" :aria-label="t(`featureServices.${editing.id}`)">
+      <section v-else :key="editing.id" class="popup-service-picker" :data-service-picker="editing.id" :aria-label="t(`featureServices.${editing.id}`)">
       <header class="service-picker-heading">
         <button type="button" class="service-picker-back" :aria-label="t('featureServices.back')" :onClick="panelActions.back">←</button>
         <strong>{{ t(`featureServices.${editing.id}`) }}</strong>
@@ -113,6 +117,7 @@
         >{{ t('popup.services.configureAction') }} ↗</button>
       </div>
     </section>
+    </Transition>
   </div>
 </template>
 <script setup lang="ts">
@@ -137,7 +142,10 @@ const {t, translateLegacy} = useUiI18n();
 const {active, capture, revision} = useSettingsActionContext(() => props.active, () => [props.config]);
 // 首屏聚焦当前与常用服务；完整目录按需展开，搜索仍直接检索全部可用服务。
 const query = ref(''), moreOpen = ref(false), viewRevision = ref(0);
+const viewDirection = ref<'forward' | 'back'>('forward');
+const viewTransitionName = computed(() => viewDirection.value === 'forward' ? 'service-view-forward' : 'service-view-back');
 const session = shallowRef<PickerSession | null>(null);
+let pendingFocusRestore: (() => boolean) | null = null;
 const editing = computed(() => session.value?.field || null);
 const searchInput = shallowRef<HTMLInputElement | null>(null);
 const results = shallowRef<HTMLElement | null>(null), panel = shallowRef<HTMLElement | null>(null);
@@ -158,19 +166,19 @@ function selectionMatches(config: Config, field: Field, value: string, service: 
   const current = field.feature ? getFeatureService(config, field.feature) : config.service;
   return current === value && (current || config.service) === service;
 }
-function warningDetails(feature?: FeatureServiceDefinition): {message: string; canConfigure: boolean} {
+function warningDetails(feature?: FeatureServiceDefinition): {message: string; canConfigure: boolean; aiUnsupported: boolean} {
   const config = props.config, service = effective(feature);
   if (isTranslationServiceDisabled(config.disabledTranslationServices, service)) {
-    return {message: t('settings.services.library.serviceDisabledMessage'), canConfigure: true};
+    return {message: t('settings.services.library.serviceDisabledMessage'), canConfigure: true, aiUnsupported: false};
   }
   if (feature && !isFeatureServiceSupported(feature, service, config.customOpenAIProviders)) {
-    return {message: `${t(`featureServices.${feature.id}`)} · ${t('featureServices.aiOnly')}`, canConfigure: false};
+    return {message: `${t(`featureServices.${feature.id}`)} · ${t('featureServices.aiOnly')}`, canConfigure: false, aiUnsupported: true};
   }
   const unavailable = getTranslationServiceUnavailableMessage(service);
-  if (unavailable) return {message: translateLegacy(unavailable), canConfigure: false};
+  if (unavailable) return {message: translateLegacy(unavailable), canConfigure: false, aiUnsupported: false};
   const model = feature ? getFeatureModel(config, feature) : config.model[service];
   const missing = getMissingCredentialMessage(service, config, model);
-  return missing ? {message: translateLegacy(missing), canConfigure: true} : {message: '', canConfigure: false};
+  return missing ? {message: translateLegacy(missing), canConfigure: true, aiUnsupported: false} : {message: '', canConfigure: false, aiUnsupported: false};
 }
 const rows = computed(() => {
   const token = viewRevision.value, current = capture(), config = props.config;
@@ -189,7 +197,7 @@ const rows = computed(() => {
     // 继承行的模型与默认服务相同时不重复展示，只有功能自带模型覆盖时才单独标出。
     return {field, selected: value, service, model, modelLabel, inherited, showModel: Boolean(model && !rowWarning && (!inherited || model !== defaultModel)),
       selectedLabel: modelLabel ? `${selectedLabel} · ${modelLabel}` : selectedLabel,
-      warning: rowWarning, canConfigure,
+      warning: rowWarning, canConfigure, aiUnsupported: details.aiUnsupported,
       open: () => {
         if (current() && token === viewRevision.value && !session.value && selectionMatches(config, field, value, service)) openPicker(field);
       },
@@ -278,7 +286,7 @@ const choiceGroups = computed(() => {
 });
 const showMoreToggle = computed(() => !query.value.trim() && moreChoices.value.length > 0);
 const setupChoiceActions = computed(() => choiceGroups.value.flatMap(group => group.items.filter(option => option.needsSetup)));
-function resetPicker() {session.value = null;query.value = '';moreOpen.value = false;viewRevision.value += 1;}
+function resetPicker() {session.value = null;query.value = '';moreOpen.value = false;viewRevision.value += 1;pendingFocusRestore = null;}
 watch(() => [revision.value, session.value && selected(session.value.field.feature), session.value && effective(session.value.field.feature)], () => {
   if (!active.value || (session.value && !ownsSession(session.value))) resetPicker();
 }, {flush: 'sync'});
@@ -314,6 +322,11 @@ function revealFocusedSearch(owner: () => boolean) {
   });
 }
 defineExpose({revealFocusedSearch, backToOverview});
+function flushPendingFocus() {
+  const task = pendingFocusRestore;
+  pendingFocusRestore = null;
+  task?.();
+}
 function focusAfterRender(current: () => boolean, before: Element | null, target: () => HTMLElement | null) {
   const root = panel.value, startedHere = before === document.body || Boolean(before && root?.contains(before));
   const scroller = root?.closest<HTMLElement>('.popup-services-drawer .el-drawer__body');
@@ -321,18 +334,26 @@ function focusAfterRender(current: () => boolean, before: Element | null, target
     && (document.activeElement === before || document.activeElement === document.body);
   // 两个视图复用同一个滚动容器；先清掉长列表位置，不能让下一帧直接落在概览末尾。
   if (canRestore() && scroller) scroller.scrollTop = 0;
-  void nextTick(() => {
-    if (!canRestore()) return;
+  const run = () => {
+    if (!canRestore()) return true;
     const destination = target();
-    if (destination && scroller?.isConnected && root?.closest('.popup-services-drawer .el-drawer__body') === scroller) {
+    if (!destination) return false;
+    if (scroller?.isConnected && root?.closest('.popup-services-drawer .el-drawer__body') === scroller) {
       revealInScroller(scroller, destination, root.querySelector('.popup-service-toolbar'));
     }
-    destination?.focus({preventScroll: true});
+    destination.focus({preventScroll: true});
+    return true;
+  };
+  pendingFocusRestore = run;
+  void nextTick(() => {
+    if (pendingFocusRestore !== run) return;
+    if (run()) pendingFocusRestore = null;
   });
 }
 function openPicker(field: Field) {
   if (!active.value || !fields.includes(field)) return;
   const before = document.activeElement, config = props.config;
+  viewDirection.value = 'forward';
   resetPicker();session.value = {field, config, selected: selected(field.feature), service: effective(field.feature), current: capture()};
   // 当前选中项始终在常用区内；转场回顶并只在当前抽屉内恢复搜索位置。
   focusAfterRender(ownView(), before, () => searchInput.value);
@@ -340,6 +361,7 @@ function openPicker(field: Field) {
 function backToOverview(value = session.value) {
   if (!value || !ownsSession(value)) return false;
   const before = document.activeElement, id = value.field.id;
+  viewDirection.value = 'back';
   resetPicker();focusAfterRender(ownView(), before, () => panel.value?.querySelector<HTMLButtonElement>(`[data-feature-service="${id}"]`) || null);
   return true;
 }
@@ -379,6 +401,19 @@ const panelActions = computed(() => {
 });
 </script>
 <style scoped>
+.popup-service-panel { overflow-x: clip; }
+.service-view-forward-enter-active,
+.service-view-forward-leave-active,
+.service-view-back-enter-active,
+.service-view-back-leave-active {
+  transition:
+    opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.service-view-forward-enter-from { opacity: 0; transform: translateX(10px); }
+.service-view-forward-leave-to { opacity: 0; transform: translateX(-10px); }
+.service-view-back-enter-from { opacity: 0; transform: translateX(-10px); }
+.service-view-back-leave-to { opacity: 0; transform: translateX(10px); }
 .popup-service-toolbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin-bottom: 8px; background: var(--surface); }
 .service-overview-title { flex: 1; min-width: 0; margin: 0; color: var(--ink); font-size: var(--fr-text-sm, 12px); font-weight: 600; line-height: var(--fr-leading-heading, 1.3); letter-spacing: var(--fr-tracking-heading, -0.015em); text-wrap: balance; overflow-wrap: anywhere; }
 .service-panel-close { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; color: var(--muted); background: var(--surface-soft); font-size: 22px; cursor: pointer; }
@@ -413,6 +448,7 @@ const panelActions = computed(() => {
 .assignment-inherited .assignment-service { color: var(--muted); }
 .assignment-details > small { grid-column: 2; max-width: 100%; overflow: hidden; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: 1.35; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .assignment-warning { grid-column: 1; grid-row: 1; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 600; font-variant-numeric: tabular-nums; }
+.assignment-ai-only-note { color: var(--brand-strong) !important; font-weight: 500; }
 .assignment-chevron { color: var(--muted); font-size: 16px; line-height: 1; }
 .service-picker-heading { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding-bottom: 10px; background: var(--surface); }
 .service-picker-heading > strong { min-width: 0; flex: 1; font-size: var(--fr-text-sm, 12px); line-height: var(--fr-leading-heading, 1.3); text-wrap: balance; }
@@ -447,9 +483,25 @@ const panelActions = computed(() => {
 .follow-choice { margin-bottom: 3px; border-color: var(--line); }
 .service-picker-more { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 34px; margin-top: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--surface-soft); font-size: var(--fr-text-xs, 11px); line-height: 1.35; cursor: pointer; }
 .service-picker-more small { margin-left: 4px; color: var(--muted); font-size: var(--fr-text-xs, 11px); font-variant-numeric: tabular-nums; }
-.service-picker-more-arrow { color: var(--muted); font-size: var(--fr-text-md, 14px); line-height: 1; transition: transform 160ms ease; transform: rotate(90deg); }
+.service-picker-more-arrow { color: var(--muted); font-size: var(--fr-text-md, 14px); line-height: 1; transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); transform: rotate(90deg); }
 .service-picker-more[aria-expanded="true"] .service-picker-more-arrow { transform: rotate(-90deg); }
 .service-picker-empty { padding: 15px 4px; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-ui, 1.45); text-align: center; }
 .service-picker-warning-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .service-picker-warning { margin: 0; flex: 1; min-width: 0; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-body, 1.6); overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .service-view-forward-enter-active,
+  .service-view-forward-leave-active,
+  .service-view-back-enter-active,
+  .service-view-back-leave-active,
+  .service-configure-link,
+  .service-picker-more-arrow {
+    transition: none;
+  }
+  .service-view-forward-enter-from,
+  .service-view-forward-leave-to,
+  .service-view-back-enter-from,
+  .service-view-back-leave-to {
+    transform: none;
+  }
+}
 </style>

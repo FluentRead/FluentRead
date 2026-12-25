@@ -9,10 +9,11 @@
     <div class="site-rule-actions">
       <button
         class="site-rule-button"
-        :class="{ enabled: props.alwaysTranslated, 'global-enabled': props.autoTranslate }"
+        :class="{ enabled: props.alwaysTranslated, 'global-enabled': props.autoTranslate && !props.alwaysPaused, 'is-paused': props.alwaysPaused }"
         data-setting="always-translate-site"
         :data-site-domain="props.domain"
         :data-enabled="props.alwaysTranslated"
+        :data-paused="props.alwaysPaused ? 'true' : undefined"
         type="button"
         role="switch"
         :aria-checked="props.alwaysTranslated"
@@ -23,8 +24,8 @@
         :disabled="!props.supported || props.translating || props.saving || props.autoTranslate || props.extensionDisabled"
         :onClick="actions.always"
       >
-        <span>{{ props.alwaysPaused ? '自动翻译已暂停' : props.autoTranslate ? '全局自动翻译' : props.alwaysTranslated ? '始终翻译已开启' : '始终翻译此网站' }}</span>
-        <i aria-hidden="true" :class="{'site-rule-saving': props.saving}" />
+        <span>{{ props.alwaysPaused ? translateLegacy('自动翻译已暂停') : props.autoTranslate ? translateLegacy('全局自动翻译') : props.alwaysTranslated ? translateLegacy('始终翻译已开启') : translateLegacy('始终翻译此网站') }}</span>
+        <i aria-hidden="true" :class="{'site-rule-saving': props.saving, 'site-rule-paused': props.alwaysPaused && !props.saving}" />
       </button>
       <button
         class="site-rule-button site-disable-rule-button"
@@ -42,7 +43,7 @@
         :disabled="!props.supported || props.saving"
         :onClick="actions.disabled"
       >
-        <span>{{ props.extensionDisabled ? '已禁用扩展' : '在此网站禁用扩展' }}</span>
+        <span>{{ props.extensionDisabled ? translateLegacy('已禁用扩展') : translateLegacy('在此网站禁用扩展') }}</span>
         <i aria-hidden="true" :class="{'site-rule-saving': props.saving}" />
       </button>
     </div>

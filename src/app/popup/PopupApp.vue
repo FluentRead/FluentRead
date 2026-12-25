@@ -69,7 +69,7 @@
           </a>
         </UiTooltip>
         <div class="brand-copy">
-          <strong>流畅阅读</strong>
+          <strong>{{ t('common.brand') }}</strong>
           <small
             class="brand-version"
             :class="{ 'is-disabled': !config.on }"
@@ -96,9 +96,9 @@
             <span>{{ t('popup.sponsorLabel') }}</span>
           </button>
         </UiTooltip>
-        <button class="settings-button" type="button" title="完整设置" aria-label="打开完整设置" :onClick="popupActions.settings">
+        <button class="settings-button" type="button" :title="translateLegacy('完整设置')" :aria-label="translateLegacy('打开完整设置')" :onClick="popupActions.settings">
           <svg viewBox="0 0 1024 1024" aria-hidden="true"><path fill="currentColor" d="M600.704 64a32 32 0 0 1 30.464 22.208l35.2 109.376c14.784 7.232 28.928 15.36 42.432 24.512l112.384-24.192a32 32 0 0 1 34.432 15.36L944.32 364.8a32 32 0 0 1-4.032 37.504l-77.12 85.12a357.12 357.12 0 0 1 0 49.024l77.12 85.248a32 32 0 0 1 4.032 37.504l-88.704 153.6a32 32 0 0 1-34.432 15.296L708.8 803.904c-13.44 9.088-27.648 17.28-42.368 24.512l-35.264 109.376A32 32 0 0 1 600.704 960H423.296a32 32 0 0 1-30.464-22.208L357.696 828.48a351.616 351.616 0 0 1-42.56-24.64l-112.32 24.256a32 32 0 0 1-34.432-15.36L79.68 659.2a32 32 0 0 1 4.032-37.504l77.12-85.248a357.12 357.12 0 0 1 0-48.896l-77.12-85.248A32 32 0 0 1 79.68 364.8l88.704-153.6a32 32 0 0 1 34.432-15.296l112.32 24.256c13.568-9.152 27.776-17.408 42.56-24.64l35.2-109.312A32 32 0 0 1 423.232 64H600.64zm-23.424 64H446.72l-36.352 113.088-24.512 11.968a294.113 294.113 0 0 0-34.816 20.096l-22.656 15.36-116.224-25.088-65.28 113.152 79.68 88.192-1.92 27.136a293.12 293.12 0 0 0 0 40.192l1.92 27.136-79.808 88.192 65.344 113.152 116.224-25.024 22.656 15.296a294.113 294.113 0 0 0 34.816 20.096l24.512 11.968L446.72 896h130.688l36.48-113.152 24.448-11.904a288.282 288.282 0 0 0 34.752-20.096l22.592-15.296 116.288 25.024 65.28-113.152-79.744-88.192 1.92-27.136a293.12 293.12 0 0 0 0-40.256l-1.92-27.136 79.808-88.128-65.344-113.152-116.288 24.96-22.592-15.232a287.616 287.616 0 0 0-34.752-20.096l-24.448-11.904L577.344 128zM512 320a192 192 0 1 1 0 384 192 192 0 0 1 0-384m0 64a128 128 0 1 0 0 256 128 128 0 0 0 0-256"/></svg>
-          <span>设置</span>
+          <span>{{ t('popup.settingsButton') }}</span>
         </button>
       </div>
     </header>
@@ -118,8 +118,8 @@
     <section v-if="moduleId === 'translation'" class="hero-card" data-popup-module="translation">
       <div class="language-pair">
         <label>
-          <span>源语言</span>
-          <PopupLanguageSelect aria-label="源语言" source v-model="config.from" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
+          <span>{{ t('popup.sourceLanguage') }}</span>
+          <PopupLanguageSelect :aria-label="translateLegacy('源语言')" source v-model="config.from" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
         </label>
         <UiTooltip
           :ref="setLanguageSwapTooltip"
@@ -152,8 +152,8 @@
           </button>
         </UiTooltip>
         <label>
-          <span>目标语言</span>
-          <PopupLanguageSelect data-testid="popup-target-language" aria-label="目标语言" v-model="config.to" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
+          <span>{{ t('popup.targetLanguage') }}</span>
+          <PopupLanguageSelect data-testid="popup-target-language" :aria-label="translateLegacy('目标语言')" v-model="config.to" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
         </label>
       </div>
 
@@ -179,10 +179,10 @@
           </button>
         </UiTooltip>
         <div v-if="credentialWarning" class="credential-warning" role="alert">
-          <span><strong>配置提醒</strong>{{ credentialWarning }}</span>
+          <span><strong>{{ translateLegacy('配置提醒') }}</strong>{{ translateLegacy(credentialWarning) }}</span>
           <button type="button" :title="translateLegacy(credentialWarning)"
             :aria-label="`${translateLegacy('去设置')} · ${translateLegacy(credentialWarning)}`"
-            :onClick="popupActions.serviceSettings"><span>去设置</span></button>
+            :onClick="popupActions.serviceSettings"><span>{{ translateLegacy('去设置') }}</span></button>
         </div>
       </div>
       <p v-if="safariFreePoolNoticeVisible" class="safari-free-pool-note" data-testid="safari-free-pool" role="status">
@@ -424,10 +424,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 .3a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.26c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.74.08-.74 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5.99.11-.77.42-1.3.76-1.6-2.67-.3-5.47-1.34-5.47-5.95 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.17 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.87.12 3.17.77.84 1.24 1.91 1.24 3.22 0 4.62-2.81 5.65-5.49 5.95.43.37.81 1.1.81 2.22v3.29c0 .32.22.69.83.57A12 12 0 0 0 12 .3" />
         </svg>
-        <span>开源项目</span>
+        <span>{{ t('popup.openSourceProject') }}</span>
         <span class="external-mark" aria-hidden="true">↗</span>
       </a>
-      <button type="button" :disabled="clearingCache" :title="translateLegacy(clearingCache ? '清理中…' : '清除缓存')" :onClick="popupActions.cache">{{ clearingCache ? '清理中…' : '清除缓存' }}</button>
+      <button type="button" :disabled="clearingCache" :title="clearingCache ? translateLegacy('清理中…') : t('popup.clearCache')" :onClick="popupActions.cache">{{ clearingCache ? translateLegacy('清理中…') : t('popup.clearCache') }}</button>
     </footer>
     </template>
 
@@ -955,7 +955,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   document: {
     id: 'document',
     label: '文档翻译',
-    summary: 'PDF / Word / …',
+    summary: 'PDF/Word/MD',
     iconTone: popupQuickFeatureIconTones.document,
     showStatus: false,
     className: 'document-feature-card',
@@ -1684,3 +1684,13 @@ function setAreaEnabled(enabled: boolean) {
   config.value.selectionAreaEnabled = enabled;
 }
 </script>
+<style scoped>
+@media (prefers-reduced-motion: reduce) {
+  .donation-fade-enter-active,
+  .donation-fade-leave-active,
+  .spinner {
+    transition: none;
+    animation: none;
+  }
+}
+</style>

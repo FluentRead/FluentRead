@@ -1085,6 +1085,7 @@ function run(request: WritingRequest, clearInstruction: boolean, label: string) 
     busy.value = false;
     pending.value = '';
     bufferedPending = '';
+    pendingSourceRequest = undefined;
     error.value = t('inputWriting.input.errorGeneric');
     errorCode.value = 'unavailable';
   }

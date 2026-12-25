@@ -1207,6 +1207,7 @@ const quotaSnapshotsTooltip = computed(() => {
 });
 
 function applySnapshot(snapshot: CloudSyncStatusSnapshot) {
+  if (!alive) return;
   status.value = snapshot;
   emit('cloudStatusUpdated', snapshot);
   if (snapshot.apiBaseUrl) syncEnvFromUrl(snapshot.apiBaseUrl);
@@ -1244,20 +1245,25 @@ async function triggerSyncNow() {
   busy.value = true;
   syncing.value = true;
   try {
-    applySnapshot(await client.syncNow());
+    const nextSnapshot = await client.syncNow();
+    if (alive) applySnapshot(nextSnapshot);
   } catch (error) {
+    if (!alive) return;
     errorMessage.value = describeError(error);
     if (
       error instanceof FluentReadCloudError
       && (error.code === 'VAULT_LOCKED' || error.code === 'PRECONDITION_FAILED' || error.code === 'QUOTA_EXCEEDED')
     ) {
       try {
-        applySnapshot(await client.getStatus());
+        const nextSnapshot = await client.getStatus();
+        if (alive) applySnapshot(nextSnapshot);
       } catch { /* 保持当前错误提示。 */ }
     }
   } finally {
-    syncing.value = false;
-    busy.value = false;
+    if (alive) {
+      syncing.value = false;
+      busy.value = false;
+    }
   }
 }
 
@@ -1292,11 +1298,12 @@ async function toggleAutoSync(value: boolean | string | number) {
   const enabled = Boolean(value);
   busy.value = true;
   try {
-    applySnapshot(await client.updatePreferences({autoSyncEnabled: enabled}));
+    const nextSnapshot = await client.updatePreferences({autoSyncEnabled: enabled});
+    if (alive) applySnapshot(nextSnapshot);
   } catch (error) {
-    errorMessage.value = describeError(error);
+    if (alive) errorMessage.value = describeError(error);
   } finally {
-    busy.value = false;
+    if (alive) busy.value = false;
   }
 }
 
@@ -1335,36 +1342,40 @@ async function confirmEnableCredentials() {
 async function changeRetention(mode: CloudKeyRetentionMode) {
   busy.value = true;
   try {
-    applySnapshot(await client.updatePreferences({retentionMode: mode}));
+    const nextSnapshot = await client.updatePreferences({retentionMode: mode});
+    if (alive) applySnapshot(nextSnapshot);
   } catch (error) {
-    errorMessage.value = describeError(error);
+    if (alive) errorMessage.value = describeError(error);
   } finally {
-    busy.value = false;
+    if (alive) busy.value = false;
   }
 }
 
 async function handleLockDevice() {
   busy.value = true;
   try {
-    applySnapshot(await client.lockDevice());
+    const nextSnapshot = await client.lockDevice();
+    if (alive) applySnapshot(nextSnapshot);
   } catch (error) {
-    errorMessage.value = describeError(error);
+    if (alive) errorMessage.value = describeError(error);
   } finally {
-    busy.value = false;
+    if (alive) busy.value = false;
   }
 }
 
 async function handleLogout() {
   busy.value = true;
   try {
-    applySnapshot(await client.logout());
+    const nextSnapshot = await client.logout();
+    if (!alive) return;
+    applySnapshot(nextSnapshot);
     clearInlineSetupForm();
     unlockPassphrase.value = '';
     unlockError.value = '';
   } catch (error) {
-    errorMessage.value = describeError(error);
+    if (alive) errorMessage.value = describeError(error);
   } finally {
-    busy.value = false;
+    if (alive) busy.value = false;
   }
 }
 

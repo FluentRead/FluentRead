@@ -120,13 +120,16 @@ export function useCloudVaultForms(options: UseCloudVaultFormsOptions) {
     options.syncing.value = true;
     try {
       const nextSnapshot = await options.client.setupVault(setupPassphrase.value, 'device');
+      if (!options.isAlive()) return;
       options.applySnapshot(nextSnapshot);
       clearInlineSetupForm();
     } catch (error) {
-      setupError.value = options.describeError(error);
+      if (options.isAlive()) setupError.value = options.describeError(error);
     } finally {
-      options.syncing.value = false;
-      options.busy.value = false;
+      if (options.isAlive()) {
+        options.syncing.value = false;
+        options.busy.value = false;
+      }
     }
   }
 
@@ -187,13 +190,14 @@ export function useCloudVaultForms(options: UseCloudVaultFormsOptions) {
         rotateNew.value,
         options.status.value?.retentionMode ?? 'device',
       );
+      if (!options.isAlive()) return;
       options.applySnapshot(nextSnapshot);
       rotateVisible.value = false;
       resetRotateDialog();
     } catch (error) {
-      rotateError.value = options.describeError(error);
+      if (options.isAlive()) rotateError.value = options.describeError(error);
     } finally {
-      options.busy.value = false;
+      if (options.isAlive()) options.busy.value = false;
     }
   }
 

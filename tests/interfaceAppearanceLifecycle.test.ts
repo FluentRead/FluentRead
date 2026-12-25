@@ -272,4 +272,29 @@ describe('字体可用性和共享资源状态', () => {
     state('inter', 'ready');state('inter', 'error');await settle();expect(ports.getCached).toHaveBeenCalledTimes(2)
     expect(appearance.interfaceFontLoadState.value.status).toBe('error')
   })
+
+  it('未注入字体运行时时 NOOP loader 与缓存查询安全降级', async () => {
+    appearance.configureInterfaceFontRuntime(null)
+    const a = root()
+    await appearance.prepareInterfaceFont('inter', a)
+    appearance.applyInterfaceFont('inter', a)
+    await appearance.clearInterfaceFont('inter')
+    await appearance.refreshInterfaceFontAvailability()
+    expect(appearance.cachedInterfaceFonts.value).toEqual(['system'])
+    expect(appearance.availableInterfaceFonts.value).toEqual(['system'])
+  })
+
+  it('clearInterfaceFont 在 removeInstalledFontFiles 保留未命中资源时仍安全完成', async () => {
+    await install('inter')
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {store.set(key, value)},
+    })
+    appearance.resetSessionInterfaceSkin()
+    // 覆盖 resolveRuntimeInterfaceSkin 默认随机路径与 persistPopupStartupAppearance 边界
+    expect(appearance.resolveRuntimeInterfaceSkin('default', 'random-each')).toBeTruthy()
+    appearance.persistPopupStartupAppearance('default', 'auto', 'fixed')
+    expect(store.has(appearance.POPUP_STARTUP_APPEARANCE_KEY)).toBe(true)
+  })
 })

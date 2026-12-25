@@ -4,6 +4,10 @@
  * 主要内容：执行真实缓存客户端模板，覆盖隐藏、缓存、配置替换、选择会话切换、查询、目录权限、九种功能模型和默认继承；验证B站免费阅读选项、固定模型与写作拒绝边界；通过实际抽屉祖先与受控 DOM 几何验证进入/返回的局部滚动及同步、迟到、焦点保护。
  * 模块边界：Linkedom 保留实际节点树，展示控件与焦点为受控端口；不调用翻译或验证系统输入法。
  */
+vi.mock('vue', async importOriginal => {
+  const actual = await importOriginal<typeof import('vue')>()
+  return {...actual, Transition: actual.defineComponent({inheritAttrs: false, setup: (_, {slots}) => () => slots.default?.()})}
+})
 import * as runtime from 'vue'
 import {parseHTML} from 'linkedom'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
@@ -237,8 +241,13 @@ describe('Popup 服务选择实际缓存模板', () => {
   it('文档独立模型凭据与网页默认分离，父级模型更新使提示重新计算', async () => {
     const config=runtime.reactive(new Config());config.documentService='openai';config.documentModel.openai='document-model';config.model.openai='default-model';config.requireApiKey[createApiKeyRequirementKey('openai','document-model')]=false;await mountPopup(config, {}, false);expect(row('document').querySelector('.assignment-warning')).toBeNull();expect(row('document').textContent).toContain('document-model');expect(row('default').querySelector('.assignment-warning')).not.toBeNull();config.documentModel.openai='other-model';await settle();expect(row('document').querySelector('.assignment-warning')).not.toBeNull()
   })
-  it('AI 能力提示属于对应功能，不把写作助手称作默认 AI 讲解', async () => {
-    await mountPopup();props.config.service='microsoft';await settle();expect(row('writing').querySelector('.assignment-warning')?.getAttribute('aria-label')).toBe('featureServices.writing · featureServices.aiOnly');expect(row('reading').querySelector('.assignment-warning')?.getAttribute('aria-label')).toBe('featureServices.reading · featureServices.aiOnly');await open('writing');expect(document.querySelector('.service-picker-warning')?.textContent).toBe('featureServices.writing · featureServices.aiOnly')
+  it('AI 能力提示属于对应功能，不把写作助手称作默认 AI 讲解，并展示简明仅支持 AI 语义标签', async () => {
+    await mountPopup();props.config.service='microsoft';await settle();expect(row('writing').querySelector('.assignment-warning')?.getAttribute('aria-label')).toBe('featureServices.writing · featureServices.aiOnly');expect(row('reading').querySelector('.assignment-warning')?.getAttribute('aria-label')).toBe('featureServices.reading · featureServices.aiOnly');expect(row('writing').querySelector('.assignment-ai-only-note')?.textContent).toBe('featureServices.aiOnly');expect(row('reading').querySelector('.assignment-ai-only-note')?.textContent).toBe('featureServices.aiOnly');await open('writing');expect(document.querySelector('.service-picker-warning')?.textContent).toBe('featureServices.writing · featureServices.aiOnly')
+  })
+  it('概览与选择面板切换后 flushPendingFocus 可安全执行且不重复抢占焦点', async () => {
+    await mountPopup();await open('input');focus.mockClear()
+    state.flushPendingFocus();expect(focus).not.toHaveBeenCalled()
+    pickerBack()();await settle();expect(focused).toBe(row('input'))
   })
   it('默认 active 调用关闭后可重新激活缓存组件，旧会话不复活', async () => {
     await mountPopup(undefined,{active:undefined});await open('input');const old=eventOf(option('deepseek'));eventOf(document.querySelector('.service-panel-close')!)();shown.value=false;await settle();shown.value=true;await settle();old();expect(props.config.inputBoxTranslationService).toBe('');await open('input');eventOf(option('deepseek'))();await settle();expect(props.config.inputBoxTranslationService).toBe('deepseek');expect(updates).toHaveBeenCalledOnce()

@@ -1777,4 +1777,102 @@ describe('完整 AI 字幕的有界窗口生产', () => {
     await settleYieldedWindows(emptyController);
     expect(emptyPreview).not.toHaveBeenCalled();
   });
+
+  it('覆盖快速解码切片缓冲回退、flushWorklet 中途消息转发与 flush 期间取消中断', async () => {
+    vi.useFakeTimers();
+    const scan = new FakeVideo();
+    installScanDom(scan);
+    const visible = new FakeVideo();
+    visible.duration = 1;
+    // 1. 返回带 byteOffset 的子视图触发 encoded.slice().buffer 回退（fullCapture.ts:773 false）
+    const backing = new Uint8Array(12);
+    const subview = backing.subarray(2, 10);
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      headers: new Headers({'content-length': '8'}),
+      body: {
+        getReader: () => {
+          let read = false;
+          return {
+            read: async () => {
+              if (read) return {done: true, value: undefined};
+              read = true;
+              return {done: false, value: subview};
+            },
+            cancel: async () => undefined,
+            releaseLock: () => undefined,
+          };
+        },
+      },
+    })));
+    const completed = vi.fn(async () => undefined);
+    const decodeController = new VideoAiFullCaptureController({
+      getVideo: () => visible as unknown as HTMLVideoElement,
+      getModel: () => 'tiny',
+      isSupported: () => true,
+      transcribe: async () => ({text: 'Decoded sliced buffer.', segments: [{startMs: 0, endMs: 900, text: 'Decoded sliced buffer.'}]}),
+      onTranscriptionComplete: completed,
+      onError: vi.fn(),
+      onStateChange: vi.fn(),
+    });
+    decodeController.start();
+    await tick(60);
+    expect(completed).toHaveBeenCalledOnce();
+    decodeController.destroy();
+
+    // 2. AudioWorkletNode flushWorklet 收到非 flushed 消息时转发给 previous handler，且 flush 期间取消立即终止 finishCapture
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 403})));
+    let activePort!: {onmessage: ((e: MessageEvent) => void) | null; postMessage: (m: unknown) => void; close: () => void};
+    let cancelDuringFlush = false;
+    let workletController!: VideoAiFullCaptureController;
+    const workletNode = {
+      connect: () => undefined,
+      disconnect: () => undefined,
+      get port() { return activePort; },
+    };
+    activePort = {
+      onmessage: null,
+      close: () => undefined,
+      postMessage: () => {
+        const flushHandler = activePort.onmessage;
+        // 先投递一条普通 PCM 帧，再在 flush 期间取消，随后触发迟到的 flushed 回调
+        flushHandler?.({data: {type: 'pcm'}} as MessageEvent);
+        if (cancelDuringFlush) {
+          workletController.cancel();
+        }
+        flushHandler?.({data: {type: 'flushed'}} as MessageEvent);
+      },
+    };
+    class WorkletAudioContext extends FakeAudioContext {
+      audioWorklet = {addModule: async () => undefined};
+    }
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    vi.stubGlobal('window', {AudioContext: WorkletAudioContext, setTimeout, clearTimeout});
+    vi.stubGlobal('AudioWorkletNode', class { constructor() { return workletNode; } });
+    vi.stubGlobal('browser', {runtime: {getURL: (p: string) => p}});
+    const playbackVideo = new FakeVideo();
+    playbackVideo.srcObject = new FakeMediaStream([new FakeTrack()]);
+    workletController = new VideoAiFullCaptureController({
+      getVideo: () => playbackVideo as unknown as HTMLVideoElement,
+      fallbackToPlayback: () => true,
+      pcmWorkletUrl: 'worklet.js',
+      getModel: () => 'tiny',
+      isSupported: () => true,
+      transcribe: async () => ({text: 'unused'}),
+      onTranscriptionComplete: async () => undefined,
+      onError: vi.fn(),
+      onStateChange: vi.fn(),
+    });
+    workletController.start();
+    await tick(40);
+    const installedHandler = activePort.onmessage!;
+    const wrappedPrev = vi.fn(installedHandler);
+    activePort.onmessage = wrappedPrev;
+    cancelDuringFlush = true;
+    expect(workletController.finishPlaybackCapture()).toBe(true);
+    await tick(40);
+    expect(wrappedPrev).toHaveBeenCalled();
+    expect(workletController.getPhase()).toBe('idle');
+    workletController.destroy();
+  });
 });

@@ -1611,6 +1611,41 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
             expect(sharedSignal.aborted).toBe(false);
             resolveShared('shared-ok');
             await expect(waiterB).resolves.toBe('shared-ok');
+
+            // 3. Synchronous start() throw releases waiter with abortReason === undefined (cacheStore.ts:128 false branch)
+            await expect(store.joinRefCountedPending(
+                store.pendingTranslations,
+                'sync-throw-key',
+                Date.now() + 500,
+                undefined,
+                undefined,
+                () => { throw new Error('sync start boom'); },
+            )).rejects.toThrow('sync start boom');
+
+            // 4. Signal aborted with undefined reason falls back to requestAbortError() (cacheStore.ts:131 right branch)
+            const fakeAbortListeners: Array<() => void> = [];
+            const undefinedReasonSignal = {
+                aborted: false,
+                reason: undefined,
+                addEventListener: (_type: string, fn: () => void) => { fakeAbortListeners.push(fn); },
+                removeEventListener: vi.fn(),
+            } as unknown as AbortSignal;
+            let undefSignal!: AbortSignal;
+            const pendingUndef = store.joinRefCountedPending(
+                store.pendingTranslations,
+                'undef-reason-key',
+                Date.now() + 500,
+                undefinedReasonSignal,
+                undefined,
+                async (signal) => {
+                    undefSignal = signal;
+                    return new Promise<string>(() => undefined);
+                },
+            ).catch(error => error);
+            (undefinedReasonSignal as {aborted: boolean}).aborted = true;
+            fakeAbortListeners.forEach(fn => fn());
+            await expect(pendingUndef).resolves.toMatchObject({name: 'AbortError'});
+            expect(undefSignal.aborted).toBe(true);
         } finally {
             vi.useRealTimers();
         }

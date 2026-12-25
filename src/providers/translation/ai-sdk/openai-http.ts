@@ -45,6 +45,10 @@ async function readBody(response: Response, signal?: AbortSignal): Promise<strin
     throw new Error('Response exceeds the supported size');
   }
   if (!response.body) return '';
+  if (signal?.aborted) {
+    cancelUnreadResponseBody(response);
+    throw abortErrorFromSignal(signal);
+  }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -148,7 +152,7 @@ async function attempt(call: OpenAICompatibleCall, url: string, headers: Record<
   let body: string;
   try { body = await readBody(response, call.signal); }
   catch (error) {
-    if (isAbort(error)) throw error;
+    if (call.signal?.aborted || isAbort(error)) throw error;
     throw httpFailure(response, response.ok ? 'Failed to process successful response' : 'Failed to process error response');
   }
   if (!response.ok) throw httpFailure(response, response.statusText, body);

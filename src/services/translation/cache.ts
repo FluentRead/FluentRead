@@ -494,9 +494,13 @@ class TranslationCache {
     const latestNow = records.reduce((max, item) => Math.max(max, item.createdAt), 0);
     const task = (async () => {
       let ok = false;
+      let cleared = false;
       try {
         await translationCacheDb.transaction('rw', translationCacheDb.entries, translationCacheDb.totals, async () => {
-          if (epoch !== this.clearEpoch) return;
+          if (epoch !== this.clearEpoch) {
+            cleared = true;
+            return;
+          }
           const totals = await this.readTotals();
           const keys = records.map((record) => record.key);
           const previousRecords = await translationCacheDb.entries.bulkGet(keys);
@@ -522,23 +526,25 @@ class TranslationCache {
           if (this.inFlightWrites.get(record.key) === record) this.inFlightWrites.delete(record.key);
         }
         this.inFlightWriteFlush = undefined;
-        this.writeRetryDelayMs = ok
-          ? 0
-          : this.writeRetryDelayMs === 0
-            ? TRANSLATION_CACHE_WRITE_COALESCE_MS
-            : Math.min(30_000, this.writeRetryDelayMs * 2);
+        if (!cleared) {
+          this.writeRetryDelayMs = ok
+            ? 0
+            : this.writeRetryDelayMs === 0
+              ? TRANSLATION_CACHE_WRITE_COALESCE_MS
+              : Math.min(30_000, this.writeRetryDelayMs * 2);
+        }
         for (const resolve of waiters) resolve(ok);
         if (this.pendingWrites.size > 0) {
           if (this.writeFlushTimer !== undefined) {
             clearTimeout(this.writeFlushTimer);
             this.writeFlushTimer = undefined;
           }
-          if (ok) {
+          if (ok || cleared) {
             void this.drainWriteBuffer();
           } else {
             this.writeFlushTimer = setTimeout(() => {
               this.writeFlushTimer = undefined;
-              if (!this.inFlightWriteFlush && this.pendingWrites.size > 0) void this.drainWriteBuffer();
+              void this.drainWriteBuffer();
             }, this.writeRetryDelayMs);
           }
         }

@@ -632,4 +632,31 @@ describe('Safari persistent storage.local 回退防膨胀保护', () => {
         await expect(withFallbackClear.clearRecipients()).rejects.toThrow('warn sink down');
         await expect(withFallbackClear.queryTabs()).resolves.toEqual([]);
     });
+
+    it('[P2-02] preserves valid positive-integer revision on local:config broadcasts, drops invalid values, and takes max when coalesced', async () => {
+        const page = harness([21]);
+        const loading = deferred<unknown>();
+        page.readSessionRecipients.mockReturnValueOnce(loading.promise);
+
+        const first = page.runtime.broadcastTabMessage({...configChanged, revision: 5});
+        const second = page.runtime.broadcastTabMessage({...configChanged, revision: 3});
+        const third = page.runtime.broadcastTabMessage({...configChanged, revision: 0});
+        loading.resolve([21]);
+        await Promise.all([first, second, third]);
+        expect(deliveries(page.sendTabMessage)).toEqual([
+            {tabId: 21, message: {...configChanged, revision: 5}},
+        ]);
+
+        page.sendTabMessage.mockClear();
+        await page.runtime.broadcastTabMessage({...configChanged, revision: -2});
+        await page.runtime.broadcastTabMessage({...configChanged, revision: 1.5});
+        await page.runtime.broadcastTabMessage({...configChanged, revision: '9'});
+        await page.runtime.broadcastTabMessage({...configChanged, revision: 12, extra: 'stripped'});
+        expect(deliveries(page.sendTabMessage)).toEqual([
+            {tabId: 21, message: configChanged},
+            {tabId: 21, message: configChanged},
+            {tabId: 21, message: configChanged},
+            {tabId: 21, message: {...configChanged, revision: 12}},
+        ]);
+    });
 });

@@ -716,4 +716,26 @@ describe('Offscreen TTS media progress', () => {
         expect(state.notifications).toEqual([]);
         expect(state.player.stop(r)).toBe(true);
     });
+
+    it('继续向后播放触发 evictPlayedStreamChunks 跳过已驱逐分片，且 seek 到已驱逐位置夹紧回退到首个存活分片', async () => {
+        const bytes = (n: number) => new Uint8Array([n, n + 1]);
+        const state = fixture();
+        const r = route('stream-evict-skip-and-seek');
+        const ctrl = await state.player.playStream(r, {audioBytes: bytes(1), durationSeconds: 1});
+        for (let i = 2; i <= 7; i += 1) {
+            ctrl.appendChunk({audioBytes: bytes(i), durationSeconds: 1});
+        }
+        state.audios.forEach(a => { a.duration = 1; });
+        // 播完 0 -> 1 -> 2 -> 3 -> 4 -> 5：后续推进时 chunk 0 已被驱逐（覆盖 evictPlayedStreamChunks 的 !chunk.audio 分支）
+        for (let i = 0; i <= 5; i += 1) {
+            state.audios[i]!.onended?.(new Event('ended'));
+            await Promise.resolve();
+        }
+        expect(state.revokeObjectUrl).toHaveBeenCalledTimes(4);
+        // 此时当前在 chunk 6，chunk 0/1/2/3 已释放；后退 5 秒落入 chunk 1（audio === null），应回退到 chunk 4
+        state.audios[6]!.currentTime = 0;
+        expect(state.player.seek({...r, offsetSeconds: -5})).toBe(true);
+        expect(state.audios[4]!.play).toHaveBeenCalledTimes(2);
+        expect(state.player.stop(r)).toBe(true);
+    });
 });

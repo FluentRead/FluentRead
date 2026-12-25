@@ -455,8 +455,7 @@ export class SelectionTtsPlayer {
     }
 
     private evictPlayedStreamChunks(playback: PreparedPlayback): void {
-        const chunks = playback.chunks;
-        if (!chunks) return;
+        const chunks = playback.chunks!;
         const evictBefore = playback.currentChunkIndex - MAX_RETAINED_PREVIOUS_STREAM_CHUNKS;
         for (let index = 0; index < evictBefore; index += 1) {
             const chunk = chunks[index]!;
@@ -1111,7 +1110,7 @@ export class ReadAlongStreamPlayer {
         const nextScheduled: ScheduledReadAlongChunk[] = [];
         for (let index = 0; index < this.scheduled.length; index += 1) {
             const item = this.scheduled[index]!;
-            if (index === 0 && now >= item.startAt) {
+            if (now >= item.startAt) {
                 const consumed = Math.min(item.duration, Math.max(0, (now - item.startAt) * oldRate));
                 const remaining = Math.max(0, item.duration - consumed);
                 item.source.playbackRate.value = this.rate;

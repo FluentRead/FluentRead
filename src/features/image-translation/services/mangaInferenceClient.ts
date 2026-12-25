@@ -137,8 +137,15 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             const releaseResidency = residency && engineId ? residency.acquire(engineId, evictResidentWorker) : undefined;
             let timeout: ReturnType<typeof setTimeout>;
             let drain: ReturnType<typeof setTimeout> | undefined;
-            let canceled = false, settled = false;
+            let canceled = false, settled = false, cancelPosted = false;
             let currentStage: Parameters<MangaInferenceProgress>[0] | undefined;
+            const postCancelAndDrain = () => {
+                if (cancelPosted) return;
+                cancelPosted = true;
+                try { current.postMessage({type: 'cancel', requestId, cpu}); }
+                catch { /* 取消通知发送失败时，仍由收尾看守在期限后硬终止。 */ }
+                drain = setTimeout(() => finish(undefined, true), CANCEL_DRAIN_MS);
+            };
             function watch(ms: number) {
                 clearTimeout(timeout);
                 timeout = setTimeout(() => finish(
@@ -176,9 +183,7 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
                 // 外层 request() 已通过 signal 监听器立即向调用方 reject AbortError，此处仅保活后台预热下载。
                 // 推理优先通过协作取消提前结束，仅在单次原生内核无法及时响应时回退硬终止。
                 if (!message.type.startsWith('prepare') && currentStage !== 'preparing') {
-                    try { current.postMessage({type: 'cancel', requestId, cpu}); }
-                    catch { /* 取消通知发送失败时，仍由收尾看守在期限后硬终止。 */ }
-                    drain = setTimeout(() => finish(undefined, true), CANCEL_DRAIN_MS);
+                    postCancelAndDrain();
                 }
             };
             active = {reject: error => finish(error, true)};
@@ -196,6 +201,9 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
                 if (response.stage) {
                     currentStage = response.stage;
                     if (!canceled) stage = response.stage;
+                    else if (!message.type.startsWith('prepare') && response.stage !== 'preparing') {
+                        postCancelAndDrain();
+                    }
                     // 下载是网络等待；不能因为大模型超过 15 秒就误判为 GPU 挂起并重复下载。LaMa 约 197 MB，冷启动着色器编译允许 45 秒。
                     const gpuInitTimeoutMs = message.type === 'prepare-inpaint' || message.type === 'inpaint' ? 45_000 : 15_000;
                     watch(response.stage === 'preparing' ? 120_000 : cpu ? 120_000 : response.stage === 'initializing' ? gpuInitTimeoutMs : 60_000);
@@ -289,6 +297,7 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
                 const next = materialize?await owned():input();
                 if (!materialize && (
                     (next.type === 'inpaint' && next.patch?.image instanceof Float32Array && next.patch.image.byteLength === 0)
+                    || (next.type === 'segment' && next.source?.pixels instanceof Uint8ClampedArray && next.source.pixels.byteLength === 0)
                     || (next.type === 'apply-patch' && next.applyPatch !== undefined && (next.applyPatch.pixels.byteLength === 0 || next.applyPatch.output.byteLength === 0))
                 )) {
                     throw error;

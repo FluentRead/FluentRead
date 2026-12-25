@@ -170,7 +170,8 @@ export function startOffscreenApp(): void {
         (instance) => instance.dispose(),
     );
     let closeLocalMediaBootstrap: (() => void) | undefined;
-    const pendingBootstrapPongs: string[] = [];
+    const MAX_BOOTSTRAP_PONGS = 32;
+    const pendingBootstrapPongs = new Set<string>();
     const videoTranscription = createLazyLoader<VideoTranscriptionModule>(
         async () => {
             const mod = await import('@/src/features/video-subtitle/offscreen/transcription');
@@ -190,19 +191,26 @@ export function startOffscreenApp(): void {
             if (bootstrapClosed) return;
             bootstrapClosed = true;
             bootstrapChannel.onmessage = null;
-            for (const requestId of pendingBootstrapPongs.splice(0)) {
+            for (const requestId of pendingBootstrapPongs) {
                 try {
                     bootstrapChannel.postMessage({kind: 'pong', requestId} satisfies LocalMediaBinaryChannelMessage);
                 } catch { /* 发送端已关闭时忽略迟到 pong。 */ }
             }
+            pendingBootstrapPongs.clear();
             bootstrapChannel.close();
         };
         bootstrapChannel.onmessage = (event: MessageEvent<unknown>) => {
             const data = event.data as Partial<LocalMediaBinaryChannelMessage> | null;
             if (!data || data.kind !== 'ping' || typeof data.requestId !== 'string') return;
-            pendingBootstrapPongs.push(data.requestId);
-            void videoTranscription.load().catch(() => {
-                pendingBootstrapPongs.length = 0;
+            if (!pendingBootstrapPongs.has(data.requestId)) {
+                if (pendingBootstrapPongs.size >= MAX_BOOTSTRAP_PONGS) {
+                    pendingBootstrapPongs.delete(pendingBootstrapPongs.values().next().value!);
+                }
+                pendingBootstrapPongs.add(data.requestId);
+            }
+            void videoTranscription.load().catch((error) => {
+                console.warn('[FluentRead] 视频转写模块引导加载失败', error);
+                pendingBootstrapPongs.clear();
             });
         };
     }
@@ -493,6 +501,7 @@ export function startOffscreenApp(): void {
         chrome.runtime.onMessage.removeListener?.(listener);
         removePageListener?.();
         listener.dispose();
+        downloads.dispose();
         downloadNotifications.dispose();
         readingAnnotation.dispose();
         ttsPlayer.dispose();

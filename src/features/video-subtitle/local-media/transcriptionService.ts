@@ -86,7 +86,7 @@ export function createDirectBinaryTranscriptionTransport(
 
     const ensureHandshake = (): Promise<boolean> => {
         if (readyPromise) return readyPromise;
-        readyPromise = new Promise<boolean>((resolve) => {
+        const pendingHandshake = new Promise<boolean>((resolve) => {
             const requestId = `ping:${crypto.randomUUID()}`;
             const timer = setTimeout(() => {
                 pending.delete(requestId);
@@ -97,8 +97,12 @@ export function createDirectBinaryTranscriptionTransport(
                 timer,
             });
             channel.postMessage({kind: 'ping', requestId} satisfies LocalMediaBinaryChannelMessage);
+        }).then((ok) => {
+            if (!ok && readyPromise === pendingHandshake) readyPromise = null;
+            return ok;
         });
-        return readyPromise;
+        readyPromise = pendingHandshake;
+        return pendingHandshake;
     };
 
     return {

@@ -685,11 +685,15 @@ export class VideoAiFullCaptureController {
         }, FULL_CAPTURE_FINALIZE_DELAY_MS);
       };
       audioVideo.addEventListener('ended', handleVideoEnded);
+      const initialPlaybackRate = video.playbackRate;
       const discontinuity = () => this.fail(new Error('媒体位置或倍速已改变，请重新开始本地字幕'));
-      if (playback) {video.addEventListener('seeking', discontinuity); video.addEventListener('ratechange', discontinuity);}
+      const onRateChange = () => {
+        if (Math.abs(video.playbackRate - initialPlaybackRate) > 1e-3) discontinuity();
+      };
+      if (playback) {video.addEventListener('seeking', discontinuity); video.addEventListener('ratechange', onRateChange);}
       this.videoEndedCleanup = () => {
         audioVideo.removeEventListener('ended', handleVideoEnded);
-        if (playback) {video.removeEventListener('seeking', discontinuity); video.removeEventListener('ratechange', discontinuity);}
+        if (playback) {video.removeEventListener('seeking', discontinuity); video.removeEventListener('ratechange', onRateChange);}
       };
 
       await context.resume();
@@ -761,7 +765,11 @@ export class VideoAiFullCaptureController {
       // 浏览器不支持 16 kHz 时自动回退默认采样率并由下方重采样统一转换。
       decodeContext = createAudioContext(AudioContextClass, {sampleRate: VIDEO_AI_SAMPLE_RATE});
       const decoded = await Promise.race([
-        decodeContext.decodeAudioData(encoded.buffer),
+        decodeContext.decodeAudioData(
+          encoded.buffer instanceof ArrayBuffer && encoded.byteOffset === 0 && encoded.byteLength === encoded.buffer.byteLength
+            ? encoded.buffer
+            : encoded.slice().buffer,
+        ),
         interrupted,
       ]);
       // decode 与取消可在同一 turn 竞争；成功分支已赢得 race 也不代表会话仍有效。
@@ -868,9 +876,31 @@ export class VideoAiFullCaptureController {
     void this.finishCapture(this.session); return true;
   }
 
+  private async flushWorklet(): Promise<void> {
+    const node = this.processorNode as AudioWorkletNode;
+    await new Promise<void>((resolve) => {
+      const previous = node.port.onmessage;
+      const done = () => {
+        window.clearTimeout(timer);
+        if (this.processorNode === node) node.port.onmessage = previous;
+        resolve();
+      };
+      const timer = window.setTimeout(done, 40);
+      node.port.onmessage = (event) => {
+        previous?.call(node.port, event);
+        done();
+      };
+      try { node.port.postMessage({type: 'flush'}); } catch { done(); }
+    });
+  }
+
   private async finishCapture(session: number): Promise<void> {
     if (!this.isCurrentSession(session) || this.phase !== 'capturing') return;
     this.clearFinalizeTimer();
+    if (this.processorNode && 'port' in this.processorNode && typeof this.processorNode.port.postMessage === 'function') {
+      await this.flushWorklet();
+      if (!this.isCurrentSession(session) || this.phase !== 'capturing') return;
+    }
     this.stopAudioGraph();
     const capturedSamples = this.audioBlocksStartSample + this.bufferedSamples;
     if (capturedSamples === 0 || !this.audioHasSpeech) {

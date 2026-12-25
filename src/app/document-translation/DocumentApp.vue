@@ -5452,7 +5452,7 @@ onUnmounted(() => {
   documentReencounter = undefined;
   clearGlossaryReview();
   clearTaskbarToast();
-  materialEpoch++; clearTimeout(materialPositionTimer);
+  materialEpoch++; clearTimeout(materialPositionTimer); clearTimeout(historyTimer); historyTimer = undefined;
   configEditor.dispose();
   importWorkflow.dispose();
   recognitionWorkflow.dispose();

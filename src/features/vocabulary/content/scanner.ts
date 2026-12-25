@@ -92,9 +92,10 @@ export function installReencounterScanner(document: Document, callbacks: {
       schedule();
     });
     observer.observe(root, {childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: ['hidden', 'aria-hidden', 'contenteditable', 'translate', 'class', 'style', 'inert']});
+      attributeFilter: ['hidden', 'aria-hidden', 'contenteditable', 'translate', 'inert']});
     observers.set(root, observer);
   }
+  const nestedScrollBaselines = new WeakMap<Element, {x: number; y: number; width: number; height: number}>();
   let lastScanScrollX = Number.NaN;
   let lastScanScrollY = Number.NaN;
   let lastScanWidth = Number.NaN;
@@ -230,6 +231,18 @@ export function installReencounterScanner(document: Document, callbacks: {
         && Math.abs(vp.x - lastScanScrollX) < thresholdX) {
         return;
       }
+    }
+    if (target instanceof view.Element && !isDocumentScroll) {
+      const current = {x: target.scrollLeft, y: target.scrollTop, width: target.clientWidth, height: target.clientHeight};
+      const previous = nestedScrollBaselines.get(target);
+      const thresholdY = Math.max(80, current.height * 0.25);
+      const thresholdX = Math.max(80, current.width * 0.25);
+      if (previous && previous.width === current.width && previous.height === current.height
+        && Math.abs(current.y - previous.y) < thresholdY
+        && Math.abs(current.x - previous.x) < thresholdX) {
+        return;
+      }
+      nestedScrollBaselines.set(target, current);
     }
     schedule();
   }

@@ -575,6 +575,10 @@ function drainQueue(): void {
   void (async () => {
     try {
       if (prepareJob) {
+        if (prepareJob.streamId && activeStreamId && activeStreamId !== prepareJob.streamId) {
+          prepareJob.reject(new Error('另一个标签页正在使用本地 AI 字幕，请先停止后再试'));
+          return;
+        }
         activePrepareJob = prepareJob;
         if (prepareJob.streamId) {
           activeStreamId = prepareJob.streamId;
@@ -672,16 +676,19 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
     drainQueue();
   });
   pendingPrepareEntries.set(requestKey, {promise: request, job: createdJob});
-  void request.then(
-    () => {
-      // 同键准备在 Map 非空时只复用该 Promise；此回调是唯一移除入口。
+  const cleanupEntry = () => {
+    if (pendingPrepareEntries.get(requestKey)?.job === createdJob) {
       pendingPrepareEntries.delete(requestKey);
-    },
-    () => {
-      pendingPrepareEntries.delete(requestKey);
-    },
-  );
+    }
+  };
+  void request.then(cleanupEntry, cleanupEntry);
   return request;
+}
+
+function deletePendingPrepareEntry(job: PendingPrepareJob): void {
+  for (const [key, entry] of pendingPrepareEntries) {
+    if (entry.job === job) pendingPrepareEntries.delete(key);
+  }
 }
 
 /** 只保留一个待处理分片；Worker 超时会被 terminate，绝不继续堆积音频。 */
@@ -742,6 +749,7 @@ export async function cancelLocalVideoTranscription(
   for (let index = pendingPrepare.length - 1; index >= 0; index -= 1) {
     if (pendingPrepare[index].streamId !== normalizedStreamId) continue;
     const [job] = pendingPrepare.splice(index, 1);
+    deletePendingPrepareEntry(job);
     job.reject(new Error('本地视频 AI 字幕已取消'));
   }
   if (currentTranscriptionStreamId === normalizedStreamId || transcriptionWorker) {
@@ -778,6 +786,7 @@ export function cancelVideoAiModelPrepare(model?: unknown): boolean {
     if (job.keepWarm) continue;
     if (targetModel !== undefined && job.model !== targetModel) continue;
     pendingPrepare.splice(index, 1);
+    deletePendingPrepareEntry(job);
     job.abortController.abort();
     job.reject(new DOMException('模型下载已取消', 'AbortError'));
     cancelled = true;
@@ -802,6 +811,7 @@ export function disposeLocalVideoTranscriber(): void {
   }
   while (pendingPrepare.length > 0) {
     const job = pendingPrepare.shift()!;
+    deletePendingPrepareEntry(job);
     job.abortController.abort();
     job.reject(cancelError);
   }

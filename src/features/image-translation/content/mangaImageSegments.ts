@@ -176,7 +176,7 @@ export function createMangaImageSegments(ports: Omit<Parameters<typeof createMan
                     return {fingerprint: key, bitmap: bitmap!, users: 0, evicted: false};
                 })().then(strip => {
                     if (pendingStrips.get(key) === current) pendingStrips.delete(key);
-                    if (disposed || current.controller.signal.aborted) {
+                    if (disposed || current.controller.signal.aborted || current.waiters.size === 0) {
                         strip.bitmap?.close();
                         rejectAll(new DOMException('已取消', 'AbortError'));
                         return;

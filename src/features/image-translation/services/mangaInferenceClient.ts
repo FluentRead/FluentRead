@@ -172,9 +172,9 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             const abort = () => {
                 canceled = true;
                 stage = 'canceled';
-                // prepare 没有页面推理，可复用正在进行的下载和初始化；原有阶段看守仍生效。
+                // prepare 没有页面推理，且推理请求处于 preparing 下载阶段时也不硬杀正在下载的模型；原有阶段看守仍生效。
                 // 推理优先通过协作取消提前结束，仅在单次原生内核无法及时响应时回退硬终止。
-                if (!message.type.startsWith('prepare')) {
+                if (!message.type.startsWith('prepare') && currentStage !== 'preparing') {
                     try { current.postMessage({type: 'cancel', requestId, cpu}); }
                     catch { /* 取消通知发送失败时，仍由收尾看守在期限后硬终止。 */ }
                     drain = setTimeout(() => finish(undefined, true), CANCEL_DRAIN_MS);
@@ -286,6 +286,12 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
                 if (owner !== generation || cpu || signal?.aborted || message.type.startsWith('dispose')||error instanceof MangaSegmentationProtocolError||error instanceof MangaModelAssetError||isOnnxJspiUnsupportedError(error)) throw error;
                 cpu = true; progress?.('initializing');
                 const next = materialize?await owned():input();
+                if (!materialize && (
+                    (next.type === 'inpaint' && next.patch?.image instanceof Float32Array && next.patch.image.byteLength === 0)
+                    || (next.type === 'apply-patch' && next.applyPatch !== undefined && (next.applyPatch.pixels.byteLength === 0 || next.applyPatch.output.byteLength === 0))
+                )) {
+                    throw error;
+                }
                 if (!signal?.aborted) for (const kind of preserved) ports.add(kind);
                 return await send(next);
             }

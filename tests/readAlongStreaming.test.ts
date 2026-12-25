@@ -763,17 +763,23 @@ describe('ReadAlongStreamPlayer, Offscreen ttsRoutes & background port relay', (
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'pause', generation: 1})).toBe(true);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'pause', generation: 1})).toBe(false);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'set-rate', generation: 1, rate: 1.5})).toBe(true);
+        expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'set-rate', generation: 1, rate: 1.5})).toBe(true);
         expect(ctx.sources[0]!.playbackRate.value).toBe(1.5);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'set-rate', generation: 1})).toBe(false);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'resume', generation: 1})).toBe(true);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'resume', generation: 1})).toBe(false);
 
-        // 播放完毕触发 Behind=1 回收与 ended 状态（覆盖 disconnect 异常容错）。
+        // 播放完毕触发 Behind=1 回收与 ended 状态（覆盖 disconnect 异常容错）；调速会重排后续分片节点，因此第 2 块对应最新节点。
         const bytesBeforeEvict = player.getBufferedBytes();
+        const rescheduledSecond = ctx.sources[2]!;
+        expect(rescheduledSecond.playbackRate.value).toBe(1.5);
+        expect(rescheduledSecond.startedAt).toBeCloseTo(1.2 + (1.0 + READ_ALONG_GAPLESS_LEAD_SECONDS + 0.5 - 1.2) / 1.5, 5);
+        ctx.sources[1]!.onended?.(); // 旧节点已停用，不应影响队列
+        expect(player.getBufferedBytes()).toBe(bytesBeforeEvict);
         ctx.sources[0]!.disconnect = () => { throw new Error('already disconnected'); };
         ctx.sources[0]!.onended?.();
         expect(player.getBufferedBytes()).toBe(bytesBeforeEvict); // Behind=1 保留 1 块
-        ctx.sources[1]!.onended?.();
+        rescheduledSecond.onended?.();
         expect(player.getBufferedBytes()).toBe(bytesBeforeEvict / 2); // 超过 Behind=1 立即回收前一块
         expect(events.at(-1)).toMatchObject({type: 'READ_ALONG_STATE', phase: 'ended'});
 

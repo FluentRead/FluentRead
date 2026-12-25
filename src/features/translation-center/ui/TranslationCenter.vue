@@ -17,30 +17,26 @@
         <h3 v-if="surface !== 'sidebar'" id="translation-input-title" class="sr-only">{{ ct('input') }}</h3>
         <div class="translation-center-toolbar">
           <div class="language-picker-group">
-            <UiSelect
+            <UiSelectLite
               id="translation-center-source"
-              v-model="sourceLanguage"
+              :model-value="sourceLanguage"
+              :options="sourceSelectOptions"
               :aria-label="ct('source')"
               :title="languageLabel(sourceLanguage)"
               :wrap-label="false"
               :show-search-icon="false"
+              :search-placeholder="t('select.search')"
+              :no-match-text="t('select.noMatch')"
+              :no-data-text="t('select.noData')"
               filterable
+              ignore-i18n
               @visible-change="sourceMenuOpen = $event"
-              @change="persistTranslationCenterConfig('source')"
+              @update:model-value="handleSourceLanguageChange"
             >
               <template #label>
                 <span data-i18n-ignore>{{ sourceMenuOpen ? t('select.search') : languageLabel(sourceLanguage).split(' / ')[0] }}</span>
               </template>
-              <template v-if="sourceMenuOpen">
-                <ElOption
-                  v-for="item in sourceLanguageOptions"
-                  :key="item.value"
-                  :value="item.value"
-                  data-i18n-ignore
-                  :label="languageLabel(item.value)"
-                />
-              </template>
-            </UiSelect>
+            </UiSelectLite>
           </div>
           <button
             class="language-swap-button icon-button"
@@ -53,30 +49,26 @@
             <UiIcon name="swap" :size="16" />
           </button>
           <div class="language-picker-group">
-            <UiSelect
+            <UiSelectLite
               id="translation-center-target"
-              v-model="targetLanguage"
+              :model-value="targetLanguage"
+              :options="targetSelectOptions"
               :aria-label="ct('target')"
               :title="languageLabel(targetLanguage)"
               :wrap-label="false"
               :show-search-icon="false"
+              :search-placeholder="t('select.search')"
+              :no-match-text="t('select.noMatch')"
+              :no-data-text="t('select.noData')"
               filterable
+              ignore-i18n
               @visible-change="targetMenuOpen = $event"
-              @change="persistTranslationCenterConfig('target')"
+              @update:model-value="handleTargetLanguageChange"
             >
               <template #label>
                 <span data-i18n-ignore>{{ targetMenuOpen ? t('select.search') : languageLabel(targetLanguage).split(' / ')[0] }}</span>
               </template>
-              <template v-if="targetMenuOpen">
-                <ElOption
-                  v-for="item in targetLanguageOptions"
-                  :key="item.value"
-                  :value="item.value"
-                  data-i18n-ignore
-                  :label="getMultilingualTargetLanguageLabel(item.value, item.label, language)"
-                />
-              </template>
-            </UiSelect>
+            </UiSelectLite>
           </div>
           <button
             v-if="surface !== 'sidebar' && sourceText"
@@ -251,75 +243,77 @@
                 <UiIcon v-if="surface === 'sidebar'" name="chevron-down" :size="13" />
               </button>
 
-              <div
-                v-if="servicePickerOpen"
-                id="translation-service-picker"
-                class="service-picker-popover"
-                role="dialog"
-                :aria-label="ct('manageTitle')"
-                @keydown.esc.stop.prevent="closePicker(true)"
-              >
-                <header class="service-picker-header">
-                  <div>
-                    <strong>{{ ct('manageTitle') }}</strong>
+              <Transition name="fr-popover-fade">
+                <div
+                  v-if="servicePickerOpen"
+                  id="translation-service-picker"
+                  class="service-picker-popover"
+                  role="dialog"
+                  :aria-label="ct('manageTitle')"
+                  @keydown.esc.stop.prevent="closePicker(true)"
+                >
+                  <header class="service-picker-header">
+                    <div>
+                      <strong>{{ ct('manageTitle') }}</strong>
+                    </div>
+                    <button
+                      class="service-picker-close icon-button"
+                      type="button"
+                      :aria-label="ct('close')"
+                      @click="closePicker(true)"
+                    >
+                      <UiIcon name="close" :size="16" />
+                    </button>
+                  </header>
+                  <label class="service-picker-search">
+                    <UiIcon name="search" :size="16" />
+                    <input
+                      ref="serviceSearch"
+                      v-model.trim="serviceSearchQuery"
+                      type="search"
+                      :placeholder="ct('search')"
+                      :aria-label="ct('search')"
+                    />
+                  </label>
+                  <div class="service-picker-groups">
+                    <section v-for="group in filteredServiceGroups" :key="group.key" class="service-picker-group">
+                      <div class="service-picker-group-heading">
+                        <strong>{{ group.label }}</strong>
+                        <span v-if="surface !== 'sidebar'">{{ group.items.length }}</span>
+                      </div>
+                      <div v-for="item in group.items" :key="item.value" class="service-picker-row">
+                        <button
+                          type="button"
+                          class="service-picker-option"
+                          :aria-pressed="selectedServiceValues.has(item.value)"
+                          :disabled="selectedServiceValues.has(item.value) && cards.length <= 1"
+                          @click="toggleService(item.value)"
+                        >
+                          <ServiceIcon :service="item.value" :label="item.label" size="small" />
+                          <span class="service-picker-option-copy">
+                            <strong data-i18n-ignore>{{ item.label }}</strong>
+                            <small data-i18n-ignore>{{ item.model || serviceCategory(item.value) }}</small>
+                          </span>
+                          <UiIcon :name="selectedServiceValues.has(item.value) ? 'check' : 'plus'" :size="16" />
+                        </button>
+                        <button
+                          v-if="item.warning"
+                          class="picker-configure text-button"
+                          type="button"
+                          :aria-label="ct('configureNamed', {service: item.label})"
+                          @click="configureService(item.value)"
+                        >
+                          {{ ct('needsConfig') }}<UiIcon name="external" :size="12" />
+                        </button>
+                      </div>
+                    </section>
+                    <p v-if="!filteredServiceGroups.length" class="picker-empty">{{ ct('noMatch') }}</p>
                   </div>
-                  <button
-                    class="service-picker-close icon-button"
-                    type="button"
-                    :aria-label="ct('close')"
-                    @click="closePicker(true)"
-                  >
-                    <UiIcon name="close" :size="16" />
-                  </button>
-                </header>
-                <label class="service-picker-search">
-                  <UiIcon name="search" :size="16" />
-                  <input
-                    ref="serviceSearch"
-                    v-model.trim="serviceSearchQuery"
-                    type="search"
-                    :placeholder="ct('search')"
-                    :aria-label="ct('search')"
-                  />
-                </label>
-                <div class="service-picker-groups">
-                  <section v-for="group in filteredServiceGroups" :key="group.key" class="service-picker-group">
-                    <div class="service-picker-group-heading">
-                      <strong>{{ group.label }}</strong>
-                      <span v-if="surface !== 'sidebar'">{{ group.items.length }}</span>
-                    </div>
-                    <div v-for="item in group.items" :key="item.value" class="service-picker-row">
-                      <button
-                        type="button"
-                        class="service-picker-option"
-                        :aria-pressed="selectedServiceValues.has(item.value)"
-                        :disabled="selectedServiceValues.has(item.value) && cards.length <= 1"
-                        @click="toggleService(item.value)"
-                      >
-                        <ServiceIcon :service="item.value" :label="item.label" size="small" />
-                        <span class="service-picker-option-copy">
-                          <strong data-i18n-ignore>{{ item.label }}</strong>
-                          <small data-i18n-ignore>{{ item.model || serviceCategory(item.value) }}</small>
-                        </span>
-                        <UiIcon :name="selectedServiceValues.has(item.value) ? 'check' : 'plus'" :size="16" />
-                      </button>
-                      <button
-                        v-if="item.warning"
-                        class="picker-configure text-button"
-                        type="button"
-                        :aria-label="ct('configureNamed', {service: item.label})"
-                        @click="configureService(item.value)"
-                      >
-                        {{ ct('needsConfig') }}<UiIcon name="external" :size="12" />
-                      </button>
-                    </div>
-                  </section>
-                  <p v-if="!filteredServiceGroups.length" class="picker-empty">{{ ct('noMatch') }}</p>
+                  <footer v-if="surface !== 'sidebar'" class="service-picker-footer">
+                    {{ ct('selected', {count: cards.length}) }}
+                  </footer>
                 </div>
-                <footer v-if="surface !== 'sidebar'" class="service-picker-footer">
-                  {{ ct('selected', {count: cards.length}) }}
-                </footer>
-              </div>
+              </Transition>
             </div>
           </div>
         </div>
@@ -509,9 +503,8 @@
 <script setup lang="ts">
 import {computed, nextTick, onMounted, onUnmounted, reactive, ref} from 'vue';
 import browser from 'webextension-polyfill';
-import {ElOption} from 'element-plus';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
-import UiSelect from '@/src/ui/components/UiSelect.vue';
+import UiSelectLite from '@/src/ui/components/UiSelectLite.vue';
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import {useUiI18n} from '@/src/ui/i18n';
 import {filterAvailableTranslationServices, isTranslationServiceAvailable} from '@/src/services/translation/capabilities';
@@ -606,6 +599,19 @@ const hiddenUnavailableServices = computed(() => {
 });
 const sourceLanguageOptions = computed(() => options.from);
 const targetLanguageOptions = computed(() => options.to);
+const sourceSelectOptions = computed(() =>
+  sourceMenuOpen.value
+    ? sourceLanguageOptions.value.map(item => ({value: item.value, label: languageLabel(item.value)}))
+    : [],
+);
+const targetSelectOptions = computed(() =>
+  targetMenuOpen.value
+    ? targetLanguageOptions.value.map(item => ({
+        value: item.value,
+        label: getMultilingualTargetLanguageLabel(item.value, item.label, language.value),
+      }))
+    : [],
+);
 const selectedServiceValues = computed(() => new Set(cards.value.map(card => card.service)));
 const sameLanguage = computed(() => sourceLanguage.value === targetLanguage.value);
 const canTranslate = computed(() =>
@@ -854,6 +860,16 @@ function toggleService(service: string): void {
 function configureService(service: string): void {
   closePicker(false);
   emit('configure-service', service);
+}
+
+function handleSourceLanguageChange(value: string): void {
+  sourceLanguage.value = value;
+  persistTranslationCenterConfig('source');
+}
+
+function handleTargetLanguageChange(value: string): void {
+  targetLanguage.value = value;
+  persistTranslationCenterConfig('target');
 }
 
 function swapLanguages(): void {
@@ -1140,9 +1156,9 @@ onUnmounted(() => {
 }
 .translation-panel-heading h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fr-text-md, 14px);
   line-height: 1.4;
-  font-weight: 650;
+  font-weight: 600;
   white-space: nowrap;
 }
 .translation-center-toolbar {
@@ -1169,7 +1185,7 @@ onUnmounted(() => {
   border: 1px solid transparent;
   border-radius: 7px;
   cursor: pointer;
-  transition: color .14s, background-color .14s, border-color .14s;
+  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .icon-button:hover:not(:disabled) {
   color: var(--ink);
@@ -1297,7 +1313,7 @@ onUnmounted(() => {
   color: var(--skin-action-text, #fff);
   background: var(--brand-strong);
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: var(--fr-text-base, 13px);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -1404,7 +1420,7 @@ onUnmounted(() => {
   color: var(--brand-strong);
   background: transparent;
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: var(--fr-text-sm, 12px);
   line-height: 1.4;
 }
 .text-button:hover:not(:disabled) {
@@ -1421,7 +1437,7 @@ onUnmounted(() => {
   color: var(--muted);
   background: var(--surface-soft);
   border-radius: 8px;
-  font-size: 11.5px;
+  font-size: var(--fr-text-sm, 12px);
   line-height: 1.5;
 }
 .results-stale-copy {
@@ -1433,7 +1449,7 @@ onUnmounted(() => {
 .stale-refresh-all {
   flex: none;
   white-space: nowrap;
-  font-weight: 550;
+  font-weight: 600;
 }
 /* 显式 max-content 行高 + 移除卡片 overflow: hidden，彻底避免定高 Grid 压缩长译文卡片。 */
 .translation-result-list {
@@ -1461,7 +1477,7 @@ onUnmounted(() => {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
-  transition: border-color .15s, box-shadow .15s;
+  transition: border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
 }
 .translation-result-card.is-dragging { opacity: .55; }
 .translation-result-card.is-drag-over {
@@ -1519,7 +1535,7 @@ onUnmounted(() => {
   border-radius: 4px;
   background: var(--surface-soft);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1528,16 +1544,16 @@ onUnmounted(() => {
 .translation-result-card-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   flex: none;
 }
 .translation-result-card-actions .icon-button {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 6px;
 }
 .card-secondary-action {
-  opacity: .68;
+  opacity: .72;
 }
 .translation-result-card:hover .card-secondary-action,
 .translation-result-card:focus-within .card-secondary-action {
@@ -1546,7 +1562,7 @@ onUnmounted(() => {
 .result-meta {
   padding: 0 4px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fr-text-xs, 11px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1555,17 +1571,17 @@ onUnmounted(() => {
   border-radius: 5px;
   color: var(--muted);
   background: var(--surface-soft);
-  font-size: 10.5px;
+  font-size: var(--fr-text-xs, 11px);
   white-space: nowrap;
 }
 .result-state.loading { color: var(--brand-strong); }
 .result-state.error { color: var(--fr-danger); }
 .drag-handle {
-  width: 22px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   cursor: grab;
   touch-action: none;
-  opacity: .55;
+  opacity: .72;
 }
 .translation-result-card:hover .drag-handle,
 .translation-result-card:focus-within .drag-handle {
@@ -1625,7 +1641,7 @@ onUnmounted(() => {
   padding-top: 6px;
   border-top: 1px dashed var(--line);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fr-text-xs, 11px);
   line-height: 1.4;
 }
 .translation-result-error {
@@ -1679,7 +1695,7 @@ onUnmounted(() => {
   gap: 10px;
   flex: none;
 }
-.service-picker-header strong { font-size: 13.5px; }
+.service-picker-header strong { font-size: var(--fr-text-md, 14px); }
 .service-picker-header p {
   margin: 4px 0 10px;
   color: var(--muted);
@@ -1755,13 +1771,13 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
 }
 .picker-configure {
   padding: 6px;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
 }
 .service-picker-footer {
   flex: none;
@@ -1782,14 +1798,49 @@ onUnmounted(() => {
   color: var(--skin-action-text, #fff);
   background: var(--fr-color-brand-action, var(--brand-strong));
 }
+.fr-popover-fade-enter-active,
+.fr-popover-fade-leave-active {
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.fr-popover-fade-leave-active {
+  pointer-events: none;
+}
+.fr-popover-fade-enter-from,
+.fr-popover-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+}
 @keyframes comparison-pulse {
   from { opacity: .35; transform: scaleY(.55); }
   to { opacity: 1; transform: scaleY(1); }
 }
+@media (any-pointer: coarse) {
+  .card-secondary-action,
+  .drag-handle {
+    opacity: 1;
+  }
+  .icon-button,
+  .translation-result-card-actions .icon-button,
+  .drag-handle {
+    width: 40px;
+    height: 40px;
+  }
+  .results-layout-control button {
+    width: 36px;
+    height: 36px;
+  }
+  .icon-pill-button,
+  .add-service-button {
+    min-height: 40px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .loading-bars i { animation: none; }
   .translation-result-card,
-  .icon-button { transition: none; }
+  .icon-button,
+  .fr-popover-fade-enter-active,
+  .fr-popover-fade-leave-active { transition: none; }
 }
 @media (max-width: 1200px) {
   .translation-center { padding: 12px; }
@@ -1814,7 +1865,7 @@ onUnmounted(() => {
   .translation-results-panel { padding: 10px; border-radius: 10px; }
   .translation-result-list.is-grid { grid-template-columns: minmax(0, 1fr); }
   .results-heading { flex-wrap: wrap; gap: 6px; }
-  .results-heading h3 { font-size: 13.5px; }
+  .results-heading h3 { font-size: var(--fr-text-md, 14px); }
   .service-picker-popover { width: 320px; max-width: calc(100vw - 40px); max-height: 460px; }
   .service-identity small { max-width: 100px; }
   .translation-result-content { padding: 10px 12px 12px; }

@@ -29,11 +29,10 @@ vi.mock('@/src/services/translation/capabilities', () => ({
   isTranslationServiceAvailable: (service: string) => service !== 'chromeTranslator',
 }));
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language: vue.ref('zh-CN'), translateLegacy: (value: string) => value, t: (key: string, params: any) => translate(key, 'zh-CN', params)})}));
-vi.mock('element-plus', () => ({ElOption: {props: ['value', 'label'], setup: (props: any) => () => vue.h('option', {value: props.value}, props.label)}}));
-vi.mock('@/src/ui/components/UiSelect.vue', () => ({default: {props: ['modelValue'], emits: ['update:modelValue', 'change', 'visible-change'], setup: (props: any, context: any) => () => vue.h('select', {
-  value: props.modelValue, onFocus: () => context.emit('visible-change', true), onBlur: () => context.emit('visible-change', false),
-  onChange: (event: Event) => {const value = (event.target as HTMLSelectElement).value; context.emit('update:modelValue', value); context.emit('change', value);},
-}, [context.slots.label?.(), context.slots.default?.()])}}));
+vi.mock('@/src/ui/components/UiSelectLite.vue', () => ({default: {props: ['modelValue', 'options'], emits: ['update:modelValue', 'visibleChange'], setup: (props: any, context: any) => () => vue.h('select', {
+  value: props.modelValue, onFocus: () => context.emit('visibleChange', true), onBlur: () => context.emit('visibleChange', false),
+  onChange: (event: Event) => {const value = (event.target as HTMLSelectElement).value; context.emit('update:modelValue', value);},
+}, [context.slots.label?.(), ...(props.options || []).map((item: any) => vue.h('option', {value: item.value}, item.label))])}}));
 vi.mock('@/src/ui/components/UiIcon.vue', () => ({default: {render: () => null}}));
 vi.mock('@/src/ui/components/ServiceIcon.vue', () => ({default: {render: () => null}}));
 const deferred = () => {let resolve!: (text: string) => void; const promise = new Promise<string>(done => {resolve = done;}); return {promise, resolve};};
@@ -43,7 +42,12 @@ beforeEach(async () => {
   requestPatch = vi.fn().mockResolvedValue(undefined); translateText = vi.fn().mockResolvedValue('translated'); copy = vi.fn().mockResolvedValue(undefined);
   const {document, window} = parseHTML('<html><body></body></html>'); document.body.style.userSelect = 'text';
   Object.assign(document, {elementFromPoint: vi.fn()});
-  vi.stubGlobal('window', new EventTarget());
+  const windowStub = Object.assign(new EventTarget(), {
+    getComputedStyle: () => ({transitionDelay: '0s', transitionDuration: '0s', animationDelay: '0s', animationDuration: '0s', transitionProperty: 'none'}),
+  });
+  vi.stubGlobal('window', windowStub);
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {cb(0); return 0;});
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
   vi.stubGlobal('navigator', {platform: 'MacIntel', clipboard: {writeText: copy}});
   vi.stubGlobal('document', document);
   vi.stubGlobal('Document', window.Document);

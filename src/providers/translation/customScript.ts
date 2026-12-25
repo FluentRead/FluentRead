@@ -52,7 +52,7 @@ function createTransport(signal: AbortSignal, timeoutMs: number, failure: Transp
                 cancelUnreadResponseBody(response);
                 throw createHttpStatusError(response, '脚本翻译服务请求失败');
             }
-            if (Number(response.headers.get('content-length')) > CUSTOM_SCRIPT_MAX_RESPONSE_CHARS) {
+            if (Number(response.headers.get('content-length')) > CUSTOM_SCRIPT_MAX_RESPONSE_BYTES) {
                 cancelUnreadResponseBody(response);
                 throw new Error(RESPONSE_TOO_LARGE_MESSAGE);
             }

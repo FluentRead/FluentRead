@@ -169,7 +169,9 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                         'abort',
                         () => {
                             controller.abort();
-                            reject(requestAbortError());
+                            reject(execution.abortSignal?.reason instanceof TranslationProviderDeadlineError
+                                ? execution.abortSignal.reason
+                                : requestAbortError());
                         },
                         {once: true, signal: externalAbortListenerCleanup.signal},
                     );

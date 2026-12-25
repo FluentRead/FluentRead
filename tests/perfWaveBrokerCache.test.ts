@@ -1534,4 +1534,85 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
         vi.doUnmock('@/src/platform/storage/privacyActivityRepository');
         vi.resetModules();
     });
+
+    it('BG-09: joinRefCountedPending aborts sharedController when sole waiter times out, keeps running when another waiter remains', async () => {
+        vi.useFakeTimers();
+        try {
+            const {createBrokerCacheStore} = await import('@/src/services/translation/broker/cacheStore');
+            const {createTranslationIdentityPolicy} = await import('@/src/services/translation/requestIdentity');
+            const {servicesType} = await import('@/src/core/config/catalog');
+            const {buildTranslationCacheKey} = await import('@/src/services/translation/cache');
+            const identity = createTranslationIdentityPolicy({
+                serviceTypes: servicesType,
+                resolveConfiguredModel: (m?: string) => m || 'm',
+                endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://x.invalid/v1', baseURL: 'https://x.invalid/v1'}), aiSdkTransportProfile: 'p'},
+                buildTranslationCacheKey,
+            });
+            const store = createBrokerCacheStore({
+                deps: {
+                    ready: Promise.resolve(),
+                    getConfig: () => normalizeConfig({service: 'openai'}),
+                    providers: {},
+                    cache: {get: async () => null, set: async () => true, clear: async () => undefined, cleanup: async () => undefined},
+                    serviceTypes: servicesType,
+                    endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://x.invalid/v1', baseURL: 'https://x.invalid/v1'}), aiSdkTransportProfile: 'p'},
+                    promptBuilder: {buildPageSummaryPrompt: (p: string) => p, buildPageSummarySystemPrompt: () => 's'},
+                    getMissingCredentialMessage: () => null,
+                    getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+                    resolveConfiguredModel: (m?: string) => m || 'm',
+                    buildTranslationCacheKey,
+                },
+                now: () => Date.now(),
+                warn: () => undefined,
+                identity,
+            });
+
+            // 1. Sole waiter times out -> sharedSignal is aborted
+            let soleSignal!: AbortSignal;
+            const sole = store.joinRefCountedPending(
+                store.pendingTranslations,
+                'sole-key',
+                Date.now() + 50,
+                undefined,
+                undefined,
+                async (signal) => {
+                    soleSignal = signal;
+                    return new Promise<string>(() => undefined);
+                },
+            ).catch(error => error);
+            await vi.advanceTimersByTimeAsync(50);
+            await expect(sole).resolves.toMatchObject({name: 'TranslationProviderDeadlineError'});
+            expect(soleSignal.aborted).toBe(true);
+
+            // 2. Waiter A times out while waiter B remains -> sharedSignal stays alive and B receives result
+            let sharedSignal!: AbortSignal;
+            let resolveShared!: (value: string) => void;
+            const waiterA = store.joinRefCountedPending(
+                store.pendingTranslations,
+                'pair-key',
+                Date.now() + 50,
+                undefined,
+                undefined,
+                async (signal) => {
+                    sharedSignal = signal;
+                    return new Promise<string>((resolve) => { resolveShared = resolve; });
+                },
+            ).catch(error => error);
+            const waiterB = store.joinRefCountedPending(
+                store.pendingTranslations,
+                'pair-key',
+                Date.now() + 500,
+                undefined,
+                undefined,
+                async () => 'never-called',
+            );
+            await vi.advanceTimersByTimeAsync(50);
+            await expect(waiterA).resolves.toMatchObject({name: 'TranslationProviderDeadlineError'});
+            expect(sharedSignal.aborted).toBe(false);
+            resolveShared('shared-ok');
+            await expect(waiterB).resolves.toBe('shared-ok');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

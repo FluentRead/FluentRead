@@ -18,7 +18,7 @@ const translatedText = '这一段解释翻译如何工作。';
 function setup(members: string[] = [services.google, services.microsoft]) {
     const config = Object.assign(new Config(), {
         service: group, useCache: true, enableAIContext: false, from: 'en', to: 'zh-Hans',
-        compositeTranslationProviders: [{id: group, name: '组合测试', strategy: 'sequential' as const,
+        compositeTranslationProviders: [{id: group, name: '组合测试', strategy: 'sequential' as 'sequential' | 'smart',
             services: members, timeoutMs: 1_000}],
     });
     config.token.openai = 'fixture-composite-openai';
@@ -682,5 +682,22 @@ describe('组合翻译真实 broker 接入', () => {
             {signal: controller.signal, ownershipKey: 'composite-bounded-abort'},
         ))).rejects.toMatchObject({name: 'AbortError'});
         expect(seen).toBe(1);
+    });
+
+    it('stops composite fallback immediately on PrivacyProtectionError without polluting routing health', async () => {
+        const {PrivacyProtectionError} = await import('@/src/core/privacy/policy');
+        const h = setup([services.google, services.microsoft]);
+        h.config.compositeTranslationProviders[0]!.strategy = 'smart';
+        h.providers.google = vi.fn(async () => { throw new PrivacyProtectionError('PRIVACY_CONTENT_BLOCKED'); });
+        h.providers.microsoft = vi.fn(async () => 'should-not-run');
+        await expect(h.broker.translateWithCache({origin: 'secret text', useCache: false}))
+            .rejects.toBeInstanceOf(PrivacyProtectionError);
+        expect(h.providers.microsoft).not.toHaveBeenCalled();
+
+        // Subsequent request still treats member 1 as healthy (not penalized by PrivacyProtectionError)
+        h.providers.google = vi.fn(async () => '谷歌译文');
+        await expect(h.broker.translateWithCache({origin: 'normal text', useCache: false}))
+            .resolves.toBe('谷歌译文');
+        expect(h.providers.microsoft).not.toHaveBeenCalled();
     });
 });

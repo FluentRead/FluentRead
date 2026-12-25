@@ -22,11 +22,22 @@ import {MATERIAL_CHANGED_MESSAGE} from '@/src/features/vocabulary/materialProtoc
 import {createMaterialBackgroundHandler} from '@/src/features/vocabulary/materialBackground';
 import {isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
 
-/** 扩展后台拥有持久撤销，并限制仅设置页能读取或操作删除票据。 */
+type SenderWithIncognito = Parameters<typeof isTrustedSettingsSender>[0] & {
+    incognito?: boolean;
+    tab?: {id?: number; incognito?: boolean};
+};
+
+function isPrivateSender(sender: SenderWithIncognito | undefined): boolean {
+    return browser.extension.inIncognitoContext === true
+        || sender?.incognito === true
+        || sender?.tab?.incognito === true;
+}
+
+/** 扩展后台拥有持久撤销，并限制仅非无痕设置页能读取或操作删除票据。 */
 export function createBrowserVocabularyUndoOptions() {
     return {
         vocabularyUndo: new VocabularyPersistentUndo(vocabularyBookDb),
-        isTrustedUndoSender: (sender: Parameters<typeof isTrustedSettingsSender>[0]) => browser.extension.inIncognitoContext !== true
+        isTrustedUndoSender: (sender: SenderWithIncognito | undefined) => !isPrivateSender(sender)
             && isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('options.html')),
     };
 }
@@ -43,7 +54,8 @@ export function createBrowserMaterialHandler(dependencies: {
         ready: dependencies.ready,
         isPrivateContext: () => browser.extension.inIncognitoContext === true,
         isExtensionUrl: url => url.startsWith(browser.runtime.getURL('/')),
-        isTrustedWorkspace: sender => isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('/options.html')),
+        isTrustedWorkspace: (sender: SenderWithIncognito | undefined) => !isPrivateSender(sender)
+            && isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('/options.html')),
         canCapture: (kind, sourceUrl) => {
             if (sourceUrl && (!config.on || isExtensionDisabledOnSite(sourceUrl, config.disabledExtensionDomains))) return false;
             // 独立材料保存与位置更新不依赖 AI 或词书；memoryEnabled 只控制模型回忆。

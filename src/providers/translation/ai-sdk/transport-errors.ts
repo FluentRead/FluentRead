@@ -202,7 +202,7 @@ export function normalizeLlmTransportError(
   )
     || /invalid prompt|messages? must|prompt must|请求体.*(?:无效|格式)/u.test(normalized);
   const detail = sanitizeProviderDetail(message || '网络请求失败', apiKey);
-  return new LlmTransportError(
+  const result = new LlmTransportError(
     timedOut
       ? '当前翻译服务请求超时，请稍后重试。'
       : aborted
@@ -211,16 +211,16 @@ export function normalizeLlmTransportError(
           ? `大模型请求配置无效：${detail}`
           : formatServiceError(service, detail),
     {
-      kind: timedOut
+      kind: timedOut || aborted
         ? 'timeout'
-        : aborted
-          ? 'timeout'
-          : invalidRequest
-            ? 'bad-request'
-            : network
-              ? 'network'
-              : 'response',
+        : invalidRequest
+          ? 'bad-request'
+          : network
+            ? 'network'
+            : 'response',
       retryable: !aborted && !invalidRequest && (timedOut || network),
     },
   );
+  if (aborted) result.name = 'AbortError';
+  return result;
 }

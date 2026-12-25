@@ -111,8 +111,14 @@ describe('脚本翻译 provider 适配器', () => {
 
     it('拒绝超过上限的响应，无论大小来自 Content-Length 还是实际正文（含 chunked 流截断、取消与无 body 回退）', async () => {
         setRuntimeFetch(fetchMock);
-        fetchMock.mockResolvedValueOnce(new Response('x', {headers: {'Content-Length': String(CUSTOM_SCRIPT_MAX_RESPONSE_CHARS + 1)}}));
+        fetchMock.mockResolvedValueOnce(new Response('x', {headers: {'Content-Length': String(CUSTOM_SCRIPT_MAX_RESPONSE_CHARS * 4 + 1)}}));
         await expect(customScript(request())).rejects.toThrow('脚本翻译服务响应过大');
+        // 多字节 CJK 响应字节数大于字符上限但未超过 4x 字节上限时应正常解析通过
+        const cjkText = '汉'.repeat(40_000);
+        fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({text: cjkText}), {
+            headers: {'content-type': 'application/json', 'Content-Length': '120011'},
+        }));
+        await expect(customScript(request())).resolves.toBe(cjkText);
         fetchMock.mockResolvedValueOnce(new Response('x'.repeat(CUSTOM_SCRIPT_MAX_RESPONSE_CHARS + 1)));
         await expect(customScript(request())).rejects.toThrow('脚本翻译服务响应过大');
 

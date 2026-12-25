@@ -42,7 +42,11 @@ export function createOfficialSiteRuleHandlers<TContext extends ConfigPersistenc
 export function installOfficialSiteRuleMaintenance(): void {
     if (!officialSiteRuleUpdatesEnabled) return;
     browser.alarms.onAlarm.addListener((alarm: {name: string}) => {
-        if (alarm.name === ALARM) void ruleUpdates().refresh();
+        if (alarm.name === ALARM) {
+            void ruleUpdates().refresh().catch((error) => {
+                console.warn('[FluentRead] 官方网站规则定时更新失败', error);
+            });
+        }
     });
     void Promise.resolve().then(() => browser.alarms.get(ALARM)).then(async (current: unknown) => {
         if (!current) await browser.alarms.create(ALARM, {delayInMinutes: 1, periodInMinutes: 6 * 60});

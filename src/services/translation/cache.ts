@@ -300,9 +300,11 @@ class TranslationCache {
   private inFlightTouchFlush: Promise<void> | undefined;
   /** 写后合并缓冲：立即进入 L1 内存，短窗口或满 64 条时合批落盘。 */
   private readonly pendingWrites = new Map<string, TranslationCacheRecord>();
+  private readonly inFlightWrites = new Map<string, TranslationCacheRecord>();
   private pendingWriteWaiters: Array<(ok: boolean) => void> = [];
   private writeFlushTimer: ReturnType<typeof setTimeout> | undefined;
   private inFlightWriteFlush: Promise<void> | undefined;
+  private writeRetryDelayMs = 0;
   private limits = normalizeTranslationCacheLimits(undefined);
   private clearEpoch = 0;
   private contentRevision = 0;
@@ -487,6 +489,7 @@ class TranslationCache {
     const waiters = this.pendingWriteWaiters;
     this.pendingWrites.clear();
     this.pendingWriteWaiters = [];
+    for (const record of records) this.inFlightWrites.set(record.key, record);
     const epoch = this.clearEpoch;
     const latestNow = records.reduce((max, item) => Math.max(max, item.createdAt), 0);
     const task = (async () => {
@@ -515,14 +518,29 @@ class TranslationCache {
       } catch (error) {
         console.warn('[FluentRead] translation cache write failed:', error);
       } finally {
+        for (const record of records) {
+          if (this.inFlightWrites.get(record.key) === record) this.inFlightWrites.delete(record.key);
+        }
         this.inFlightWriteFlush = undefined;
+        this.writeRetryDelayMs = ok
+          ? 0
+          : this.writeRetryDelayMs === 0
+            ? TRANSLATION_CACHE_WRITE_COALESCE_MS
+            : Math.min(30_000, this.writeRetryDelayMs * 2);
         for (const resolve of waiters) resolve(ok);
         if (this.pendingWrites.size > 0) {
           if (this.writeFlushTimer !== undefined) {
             clearTimeout(this.writeFlushTimer);
             this.writeFlushTimer = undefined;
           }
-          void this.drainWriteBuffer();
+          if (ok) {
+            void this.drainWriteBuffer();
+          } else {
+            this.writeFlushTimer = setTimeout(() => {
+              this.writeFlushTimer = undefined;
+              if (!this.inFlightWriteFlush && this.pendingWrites.size > 0) void this.drainWriteBuffer();
+            }, this.writeRetryDelayMs);
+          }
         }
       }
     })();
@@ -575,7 +593,7 @@ class TranslationCache {
     }
     return new Promise<boolean>((resolve) => {
       this.pendingWriteWaiters.push(resolve);
-      if (this.pendingWrites.size >= TRANSLATION_CACHE_WRITE_COALESCE_MAX_ENTRIES) {
+      if (this.pendingWrites.size >= TRANSLATION_CACHE_WRITE_COALESCE_MAX_ENTRIES && this.writeRetryDelayMs === 0) {
         if (this.writeFlushTimer !== undefined) {
           clearTimeout(this.writeFlushTimer);
           this.writeFlushTimer = undefined;
@@ -586,7 +604,7 @@ class TranslationCache {
       this.writeFlushTimer ??= setTimeout(() => {
         this.writeFlushTimer = undefined;
         if (!this.inFlightWriteFlush && this.pendingWrites.size > 0) void this.drainWriteBuffer();
-      }, TRANSLATION_CACHE_WRITE_COALESCE_MS);
+      }, this.writeRetryDelayMs || TRANSLATION_CACHE_WRITE_COALESCE_MS);
     });
   }
 
@@ -601,6 +619,10 @@ class TranslationCache {
       await this.deleteRecords([key], totals);
       await translationCacheDb.totals.put(totals);
     });
+  }
+
+  private readPendingRecord(key: string): TranslationCacheRecord | undefined {
+    return this.pendingWrites.get(key) ?? this.inFlightWrites.get(key);
   }
 
   async get(key: string, now = Date.now()): Promise<string | null> {
@@ -618,6 +640,15 @@ class TranslationCache {
       }
       this.touch(memoryRecord, now);
       return memoryRecord.translation;
+    }
+    const pendingRecord = this.readPendingRecord(key);
+    if (pendingRecord) {
+      if (isExpired(pendingRecord, now)) {
+        if (this.pendingWrites.get(key) === pendingRecord) this.pendingWrites.delete(key);
+        return null;
+      }
+      this.touch(pendingRecord, now);
+      return pendingRecord.translation;
     }
 
     try {
@@ -710,6 +741,16 @@ class TranslationCache {
         } else {
           this.touch(memoryRecord, now);
           results[index] = memoryRecord.translation;
+        }
+        continue;
+      }
+      const pendingRecord = this.readPendingRecord(key);
+      if (pendingRecord) {
+        if (isExpired(pendingRecord, now)) {
+          if (this.pendingWrites.get(key) === pendingRecord) this.pendingWrites.delete(key);
+        } else {
+          this.touch(pendingRecord, now);
+          results[index] = pendingRecord.translation;
         }
         continue;
       }
@@ -853,7 +894,9 @@ class TranslationCache {
     this.touchFlushTimer = undefined;
     clearTimeout(this.writeFlushTimer);
     this.writeFlushTimer = undefined;
+    this.writeRetryDelayMs = 0;
     this.pendingWrites.clear();
+    this.inFlightWrites.clear();
     const waiters = this.pendingWriteWaiters;
     this.pendingWriteWaiters = [];
     for (const resolve of waiters) resolve(false);

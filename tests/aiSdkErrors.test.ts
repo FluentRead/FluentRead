@@ -244,4 +244,12 @@ describe('AI SDK provider error normalization', () => {
         expect(error).toMatchObject({kind, retryable});
         expect(error.message).toContain(message);
     });
+
+    it('caller-aborted AbortError preserves AbortError name and reports cancelled outcome', async () => {
+        const {modelUsageOutcome} = await import('@/src/services/translation/broker/telemetry');
+        const error = normalizeAiSdkError(services.custom, new DOMException('aborted', 'AbortError'), undefined, true);
+        expect(error.name).toBe('AbortError');
+        expect(error).toMatchObject({kind: 'timeout', retryable: false});
+        expect(modelUsageOutcome(error)).toBe('cancelled');
+    });
 });

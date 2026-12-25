@@ -993,4 +993,47 @@ describe('translation cache definite oversize rejection', () => {
       vi.useRealTimers();
     }
   });
+
+  it('serves pendingWrites on get/getMany after L1 eviction, skips expired pending writes, and backs off on write failure', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const targetKey = 'pending-evicted';
+      const expiredKey = 'pending-expired';
+      // 写入目标条目后灌入超过 L1 4MB 上限的缓冲，使其被 L1 驱逐但仍在 pendingWrites 中
+      const pTarget = translationCache.setDeferred(targetKey, '待落盘译文', 1_000);
+      const pExpired = translationCache.setDeferred(expiredKey, '已过期译文', 1_000);
+      const largeValue = 'x'.repeat(200_000);
+      const fillers: Promise<boolean>[] = [];
+      for (let i = 0; i < 24; i += 1) {
+        fillers.push(translationCache.setDeferred(`fill-${i}`, largeValue, 1_000));
+      }
+
+      // L1 已被驱逐，仍应从 pendingWrites 命中（非 expired），且过期条目返回 null 并清除
+      await expect(translationCache.get(targetKey, 1_001)).resolves.toBe('待落盘译文');
+      await expect(translationCache.getMany([targetKey, expiredKey], 1_001)).resolves.toEqual(['待落盘译文', '已过期译文']);
+      await expect(translationCache.get(expiredKey, 1_000 + TRANSLATION_CACHE_TTL_MS)).resolves.toBeNull();
+      await expect(translationCache.getMany([expiredKey], 1_000 + TRANSLATION_CACHE_TTL_MS)).resolves.toEqual([null]);
+
+      // 模拟 IDB 持续失败时，新写入不会触发无限紧循环，而是走退避定时器
+      const txSpy = vi.spyOn(translationCacheDb, 'transaction').mockRejectedValue(new Error('disk full'));
+      try {
+        await vi.advanceTimersByTimeAsync(120);
+        await Promise.all([pTarget, pExpired, ...fillers]);
+        const callsAfterFirstFail = txSpy.mock.calls.length;
+        const pBurst = Array.from({length: 64}, (_, i) => translationCache.setDeferred(`burst-${i}`, 'v', 2_000));
+        expect(txSpy.mock.calls.length).toBe(callsAfterFirstFail);
+        await vi.advanceTimersByTimeAsync(120);
+        await Promise.all(pBurst);
+        expect(txSpy.mock.calls.length).toBe(callsAfterFirstFail + 1);
+        expect(warnSpy).toHaveBeenCalled();
+      } finally {
+        txSpy.mockRestore();
+      }
+    } finally {
+      warnSpy.mockRestore();
+      await translationCache.clear();
+      vi.useRealTimers();
+    }
+  });
 });

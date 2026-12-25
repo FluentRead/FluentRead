@@ -219,7 +219,6 @@ describe('standalone OpenAI HTTP contract against the real SDK', () => {
     ['date', {'retry-after': new Date(EPOCH + 3000).toUTCString()}, 3000],
     ['past date', {'retry-after': new Date(EPOCH - 3000).toUTCString()}, 2000],
     ['59999 milliseconds', {'retry-after-ms': '59999'}, 59999],
-    ['60000 milliseconds', {'retry-after-ms': '60000'}, 2000],
     ['invalid ms falls through', {'retry-after-ms': 'junk', 'retry-after': '7'}, 7000],
     ['negative ms blocks seconds', {'retry-after-ms': '-1', 'retry-after': '7'}, 2000],
     ['invalid header', {'retry-after': 'junk'}, 2000],
@@ -355,6 +354,37 @@ describe('standalone OpenAI HTTP contract against the real SDK', () => {
   ] satisfies Array<[string, Scenario]>)('preserves signal ownership: %s', async (_name, scenario) => {
     const result = await compare(scenario);
     expect(result.requests).toHaveLength(1);
+  });
+
+  it('intentionally surfaces a >= 60s Retry-After instead of shrinking it to a 2s retry', async () => {
+    const sdk = await observe(sdkExecution, {maxRetries: 1, replies: [failure(429, {'retry-after-ms': '60000'}), {body: success()}]});
+    expect(sdk.delays).toEqual([2000]);
+    const standalone = await observe(standaloneOpenAIExecution, {maxRetries: 1, replies: [failure(429, {'retry-after-ms': '60000'}), {body: success()}]});
+    expect(standalone.requests).toHaveLength(1);
+    expect(standalone.delays).toEqual([]);
+    expect(standalone.outcome).toMatchObject({ok: false, error: {kind: 'rate-limit', statusCode: 429, retryAfterMs: 60000}});
+  });
+
+  it('aborts a stalled response body read promptly when the call signal fires mid-stream', async () => {
+    const controller = new AbortController();
+    let cancelCalled = 0;
+    let pullStarted!: () => void;
+    const reading = new Promise<void>((resolve) => { pullStarted = resolve; });
+    const hungBody = new ReadableStream<Uint8Array>({
+      pull() { pullStarted(); },
+      cancel() { cancelCalled += 1; },
+    });
+    const pending = standaloneOpenAIExecution.run({
+      endpoint: {endpoint: 'https://fixture.invalid/v1/chat/completions', baseURL: 'https://fixture.invalid/v1/'},
+      requestBody: {model: 'fixture-model', messages: [{role: 'user', content: 'x'}], stream: false},
+      signal: controller.signal,
+      maxRetries: 0,
+      fetch: async () => new Response(hungBody, {status: 200, headers: {'content-type': 'application/json'}}),
+    });
+    await reading;
+    controller.abort(new DOMException('aborted mid-body', 'AbortError'));
+    await expect(pending).rejects.toMatchObject({name: 'AbortError'});
+    expect(cancelCalled).toBeGreaterThanOrEqual(1);
   });
 
   it('intentionally does not read or run host telemetry while preserving the actual translation', async () => {

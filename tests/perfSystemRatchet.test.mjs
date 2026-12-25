@@ -10,6 +10,7 @@ import {
     BUNDLE_LIMITS,
     checkBuiltBundle,
     checkNativeShimsAndHygiene,
+    checkSharedChunkNamedImports,
     checkZeroCallerHelpers,
     parseArgs,
     REQUIRED_HELPERS,
@@ -194,6 +195,39 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
         'bundle:lazy-chunk:editors',
         'bundle:no-element-plus:popup.html',
         'bundle:popup-drawer-size',
+    ]);
+});
+
+test('checkSharedChunkNamedImports passes when all named imports are exported and catches missing exports or chunks', async (t) => {
+    const root = await makeTempDir(t, 'fr-ratchet-shared-imports-');
+    const outDir = path.join(root, '.output/chrome-mv3');
+    await writeFixtureFiles(outDir, {
+        'content-scripts/chunks/shared-core.esm.js': [
+            'function alpha(){return 1;}',
+            'export function beta(){return 2;}',
+            'export{alpha, alpha as aliasedAlpha};',
+            'export{gamma as reexportedGamma}from"./other.js";',
+        ].join('\n'),
+        'background.js': 'import{alpha as a,aliasedAlpha,beta,reexportedGamma}from"/content-scripts/chunks/shared-core.esm.js";console.log(a,aliasedAlpha,beta,reexportedGamma);',
+        'chunks/page.js': 'import foo,{beta as b}from"../content-scripts/chunks/shared-core.esm.js";console.log(foo,b);',
+    });
+
+    const ok = checkSharedChunkNamedImports(outDir);
+    assert.equal(ok.passed, true, JSON.stringify(ok));
+    assert.equal(ok.value, 0);
+    assert.equal(ok.checkedChunks, 1);
+    assert.equal(ok.checkedImports, 5);
+
+    await writeFixtureFiles(outDir, {
+        'background.js': 'import{alpha,isPolicyConfigKeyName as p}from"/content-scripts/chunks/shared-core.esm.js";console.log(alpha,p);',
+        'chunks/missing.mjs': 'import{nope}from"../content-scripts/chunks/shared-missing.esm.js";console.log(nope);',
+    });
+    const bad = checkSharedChunkNamedImports(outDir);
+    assert.equal(bad.passed, false);
+    assert.equal(bad.value, 2);
+    assert.deepEqual(bad.missing, [
+        {importer: 'background.js', target: 'content-scripts/chunks/shared-core.esm.js', name: 'isPolicyConfigKeyName', reason: 'missing-export'},
+        {importer: 'chunks/missing.mjs', target: 'content-scripts/chunks/shared-missing.esm.js', name: 'nope', reason: 'missing-chunk'},
     ]);
 });
 

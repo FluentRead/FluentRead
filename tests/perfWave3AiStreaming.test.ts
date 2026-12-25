@@ -1332,4 +1332,89 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         vi.doUnmock('@/src/platform/storage/credentialContext');
         vi.resetModules();
     });
+
+    it('2f. BG-01/BG-06/BG-11: interleaved UTF-8 SSE decoding, non-blocking abort with hanging cancel(), and no duplicate fallback emits', async () => {
+        // 1. BG-01: two interleaved SSE streams splitting 3-byte Chinese UTF-8 characters across chunk boundaries
+        const encoder = new TextEncoder();
+        const makeUtf8Sse = (text: string) => {
+            const raw = encoder.encode(`data: ${JSON.stringify({choices: [{delta: {content: text}}]})}\n\n`);
+            const mid = Math.floor(raw.length / 2);
+            let step = 0;
+            const stream = new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    if (step === 0) {
+                        step = 1;
+                        controller.enqueue(raw.subarray(0, mid));
+                    } else if (step === 1) {
+                        step = 2;
+                        controller.enqueue(raw.subarray(mid));
+                    } else {
+                        controller.close();
+                    }
+                },
+            });
+            return new Response(stream, {status: 200, headers: {'content-type': 'text/event-stream'}});
+        };
+        const cfgStream = Object.freeze({
+            ...createTranslationProviderConfigSnapshot(normalizeConfig({
+                service: 'openai',
+                token: {openai: 'sk-test'},
+                model: {openai: 'gpt-4o-mini'},
+            })),
+            [TRANSLATION_COMPACT_BATCH]: true as const,
+            [TRANSLATION_COMPACT_BATCH_STREAM]: true as const,
+        });
+        const chineseA = '中文第一条测试内容😀';
+        const chineseB = '日本語と한국어テスト🚀';
+        let fetchCount = 0;
+        vi.stubGlobal('fetch', vi.fn(async () => (++fetchCount === 1 ? makeUtf8Sse(chineseA) : makeUtf8Sse(chineseB))));
+        const [resA, resB] = await Promise.all([
+            translateOpenAICompatible(attachTranslationProviderConfig({
+                origin: JSON.stringify(['a']),
+                serviceOverride: 'openai',
+                [TRANSLATION_STREAM_OBSERVER]: () => undefined,
+            }, cfgStream), standaloneOpenAIExecution),
+            translateOpenAICompatible(attachTranslationProviderConfig({
+                origin: JSON.stringify(['b']),
+                serviceOverride: 'openai',
+                [TRANSLATION_STREAM_OBSERVER]: () => undefined,
+            }, cfgStream), standaloneOpenAIExecution),
+        ]);
+        expect(resA).toBe(chineseA);
+        expect(resB).toBe(chineseB);
+        vi.unstubAllGlobals();
+
+        // 2. BG-06: readSseEvents aborts promptly when cancel() returns a never-resolving Promise and releases lock
+        const {readSseEvents} = await import('@/src/providers/translation/aiSse');
+        const hangStream = new ReadableStream<Uint8Array>({
+            start() {},
+            cancel() {
+                return new Promise<void>(() => undefined);
+            },
+        });
+        const hangResponse = new Response(hangStream, {status: 200, headers: {'content-type': 'text/event-stream'}});
+        const controller = new AbortController();
+        const readPromise = readSseEvents(hangResponse, controller.signal, () => undefined);
+        controller.abort();
+        await expect(readPromise).rejects.toMatchObject({name: 'AbortError'});
+        expect(hangStream.locked).toBe(false);
+
+        // 3. BG-11: streaming JSONL emits each segment once; JSON array fallback also emits each segment once
+        const seen: Array<[number, string]> = [];
+        const parser = createIncrementalJsonlSegmentParser(3, (index, text) => seen.push([index, text]));
+        parser.push('{"i":0,"t":"甲"}\n');
+        parser.push('{"i":1,"t":"乙"}\n');
+        expect(seen).toEqual([[0, '甲'], [1, '乙']]);
+        parser.push('{"i":2,"t":"丙"}');
+        expect(parser.finish()).toEqual(['甲', '乙', '丙']);
+        expect(seen).toEqual([[0, '甲'], [1, '乙'], [2, '丙']]);
+
+        const fallbackSeen: Array<[number, string]> = [];
+        const fbParser = createIncrementalJsonlSegmentParser(2, (index, text) => fallbackSeen.push([index, text]));
+        // Pretty-printed JSON array: line `[1, "乙"]` parses during streaming while `[0, "甲"],` does not;
+        // finish() falls back to parseCompactBatch and must emit only missing index 0 (no duplicate index 1).
+        fbParser.push('[\n  [0, "甲"],\n  [1, "乙"]\n]');
+        expect(fbParser.finish()).toEqual(['甲', '乙']);
+        expect(fallbackSeen).toEqual([[1, '乙'], [0, '甲']]);
+    });
 });

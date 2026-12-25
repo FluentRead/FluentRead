@@ -1091,10 +1091,10 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/shared/function/truncateUtf16.ts',
             'src/shared/function/sha256.ts',
             'src/ui/translationLoadingIndicator.ts',
+            'src/core/config/sensitiveKeys.ts',
         ],
         aliasLocalFiles: [
             'src/core/config/model.ts',
-            'src/core/config/sensitiveKeys.ts',
         ],
     }),
     defineBridgeBundle('text-processing', {

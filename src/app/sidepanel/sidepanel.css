@@ -7,8 +7,8 @@
 @import '../../ui/styles/tokens.css';
 
 /* Edge 原生侧栏可自动反转页面颜色；only 让浅色与深色都遵守扩展自己的主题。 */
-:root { color-scheme: only light; font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); font-synthesis: none; color: var(--ink); background: var(--fr-color-canvas); --el-color-primary: var(--brand); }
-:root.dark { color-scheme: only dark; background: var(--fr-color-canvas); }
+:root { color-scheme: only light; font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); font-synthesis: none; text-autospace: normal; font-optical-sizing: auto; line-height: var(--fr-leading-ui, 1.45); color: var(--ink); background: var(--fr-color-canvas); --el-color-primary: var(--brand); }
+:root.dark { color-scheme: only dark; background: var(--fr-color-canvas); -webkit-font-smoothing: antialiased; }
 :root { --el-text-color-primary: var(--ink); --el-text-color-regular: var(--ink); --el-text-color-placeholder: var(--muted); --el-bg-color: var(--surface); --el-bg-color-overlay: var(--surface); --el-fill-color-blank: var(--surface); --el-fill-color-light: var(--surface-soft); --el-border-color: var(--line); --el-border-color-light: var(--line); }
 * { box-sizing: border-box; }
 html, body, #app { width: 100%; height: 100%; min-width: 0; margin: 0; }
@@ -17,11 +17,12 @@ button, input, textarea { font: inherit; }
 button { color: inherit; }
 .sidepanel-shell { display: flex; flex-direction: column; height: 100dvh; min-height: 0; color: var(--ink); background: var(--surface-soft); }
 .sidepanel-header { display: flex; flex: none; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px; background: var(--surface); }
-.sidepanel-header h1 { flex: 1; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.sidepanel-header h1 { flex: 1; min-width: 0; margin: 0; font-size: var(--fr-text-base, 13px); font-weight: 600; line-height: var(--fr-leading-heading, 1.3); letter-spacing: var(--fr-tracking-heading, -0.015em); text-wrap: balance; overflow-wrap: anywhere; }
 .sidepanel-header button { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; color: var(--muted); background: transparent; cursor: pointer; }
 .sidepanel-header button:hover { color: var(--ink); background: var(--surface-soft); }
 .sidepanel-header button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.sidepanel-error { margin: 8px 12px 0; color: var(--fr-danger); font-size: 12px; line-height: 1.6; }
+.sidepanel-error { margin: 8px 12px 0; color: var(--fr-danger); font-size: var(--fr-text-sm, 12px); line-height: var(--fr-leading-body, 1.6); text-wrap: pretty; }
+:root:lang(zh) .sidepanel-error { line-height: var(--fr-leading-cjk, 1.75); text-wrap: wrap; }
 
 /* 原生面板高度由浏览器决定；单一滚动区让短窗口仍能到达输入、停止与全部结果。 */
 .sidepanel-shell .translation-center.is-sidebar { flex: 1; height: auto; padding: 10px 12px; gap: 8px; overflow-y: auto; scrollbar-width: thin; background: var(--surface); }
@@ -29,7 +30,8 @@ button { color: inherit; }
 .sidepanel-shell .translation-center.is-sidebar .translation-input-panel, .sidepanel-shell .translation-center.is-sidebar .translation-results-panel { min-height: 0; padding: 0; gap: 0; border: 0; border-radius: 0; background: transparent; }
 .sidepanel-shell .translation-center.is-sidebar .translation-center-toolbar { margin: 0 0 8px; gap: 6px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-editor, .sidepanel-shell .translation-center.is-sidebar .translation-editor textarea { min-height: 128px; height: 144px; flex: none; }
-.sidepanel-shell .translation-center.is-sidebar .translation-editor textarea { padding: 10px 36px 10px 12px; line-height: 1.7; }
+.sidepanel-shell .translation-center.is-sidebar .translation-editor textarea { padding: 10px 36px 10px 12px; line-height: var(--fr-leading-body, 1.6); }
+:root:lang(zh) .sidepanel-shell .translation-center.is-sidebar .translation-editor textarea { line-height: var(--fr-leading-cjk, 1.75); }
 .sidepanel-shell .translation-center.is-sidebar .sidebar-clear-button { position: absolute; top: 5px; right: 5px; width: 26px; height: 26px; }
 .sidepanel-shell .translation-center.is-sidebar .input-notice { margin-top: 6px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-input-footer { padding-top: 6px; }
@@ -42,20 +44,28 @@ button { color: inherit; }
 .sidepanel-shell .translation-center.is-sidebar .sidebar-copy-button { order: 1; flex: none; white-space: nowrap; }
 .sidepanel-shell .translation-center.is-sidebar .add-service-button { max-width: 100%; min-width: 0; min-height: 28px; padding: 3px 0; border: 0; color: var(--muted); }
 .sidepanel-shell .translation-center.is-sidebar .add-service-button > .fr-ui-icon { flex: none; }
-.sidepanel-shell .translation-center.is-sidebar .service-picker-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.sidepanel-shell .translation-center.is-sidebar .service-picker-count { flex: none; padding: 0 5px; border-radius: 4px; background: var(--surface-soft); font-size: 11px; }
+.sidepanel-shell .translation-center.is-sidebar .service-picker-label { min-width: 0; overflow: hidden; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
+.sidepanel-shell .translation-center.is-sidebar .service-picker-count { flex: none; padding: 0 5px; border-radius: 4px; background: var(--surface-soft); font-size: var(--fr-text-xs, 11px); line-height: 1.35; font-variant-numeric: tabular-nums; }
 .sidepanel-shell .translation-center.is-sidebar .results-stale-notice { margin: 0 0 8px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-list { flex: none; overflow: visible; padding: 0; gap: 8px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-card { padding: 8px 10px; background: var(--surface-soft); }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-card-header { position: static; min-height: 26px; padding: 0; border-bottom: 0; border-radius: 0; background: transparent; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-service-name { flex: 1; }
 .sidepanel-shell .translation-center.is-sidebar .service-identity { display: flex; align-items: baseline; gap: 6px; width: 100%; }
-.sidepanel-shell .translation-center.is-sidebar .service-identity strong { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sidepanel-shell .translation-center.is-sidebar .service-identity small { min-width: 0; max-width: none; flex: 1; padding: 0; background: transparent; }
+.sidepanel-shell .translation-center.is-sidebar .service-identity strong { min-width: 0; flex: 0 1 auto; overflow: hidden; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.sidepanel-shell .translation-center.is-sidebar .service-identity small { min-width: 0; max-width: none; flex: 1; padding: 0; background: transparent; line-height: 1.35; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-placeholder { min-height: 44px; margin: 0; padding: 6px 0 0; }
 .sidepanel-shell .translation-center.is-sidebar .needs-configuration { margin: 6px 0 0; padding: 6px 8px; background: var(--surface); }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-content,
-.sidepanel-shell .translation-center.is-sidebar .translation-result-error { padding: 6px 0 0; }
+.sidepanel-shell .translation-center.is-sidebar .translation-result-error { max-width: var(--fr-measure-prose, 62ch); padding: 6px 0 0; line-height: var(--fr-leading-body, 1.6); text-wrap: pretty; }
+:root:lang(zh) .sidepanel-shell .translation-center.is-sidebar .translation-result-content,
+:root:lang(zh) .sidepanel-shell .translation-center.is-sidebar .translation-result-error { max-width: var(--fr-measure-cjk, 40ic); line-height: var(--fr-leading-cjk, 1.75); text-wrap: wrap; }
+.sidepanel-shell ol > li::marker { font-variant-numeric: tabular-nums; }
+.sidepanel-shell code { font-family: var(--fr-font-mono); font-size: 0.85em; }
+.sidepanel-shell kbd { font-family: var(--fr-font-mono); font-size: 0.8em; font-variant-numeric: tabular-nums; line-height: 1.35; }
+.sidepanel-shell :is(sup, sub) { position: relative; font-size: 0.75em; line-height: 0; vertical-align: baseline; }
+.sidepanel-shell sup { top: -0.45em; }
+.sidepanel-shell sub { bottom: -0.25em; }
 /* 服务菜单脱离内容滚动区，短面板里搜索与关闭始终可达。 */
 .sidepanel-shell .translation-center.is-sidebar .service-picker-popover { position: fixed; inset: 44px 10px auto; width: auto; max-width: none; max-height: calc(100dvh - 56px); padding: 12px; }
 .sidepanel-shell .translation-center.is-sidebar .service-picker-header { align-items: center; margin-bottom: 8px; }

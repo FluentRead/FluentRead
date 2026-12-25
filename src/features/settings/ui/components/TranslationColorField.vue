@@ -228,20 +228,25 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
   min-width: 0;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 8px;
+  gap: 4px 8px;
 }
 
 .translation-color-copy strong {
   color: var(--ink);
-  font-size: 11.5px;
-  font-weight: 700;
-  line-height: 1.45;
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 600;
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 .translation-color-copy small {
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.5;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
+  text-wrap: pretty;
+}
+
+.translation-color-copy small:lang(zh) {
+  text-wrap: wrap;
 }
 
 /* 色块在空间不足时于组内换行，自定义取色器固定跟在第一行末尾。 */
@@ -265,13 +270,14 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
   height: 26px;
   padding: 0 11px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   color: var(--muted);
   background: var(--surface);
   cursor: pointer;
   font: inherit;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 600;
+  line-height: var(--fr-leading-ui, 1.45);
   transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
 }
 
@@ -285,7 +291,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
   flex: none;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: var(--translation-swatch);
   cursor: pointer;
   transition: transform 140ms ease, box-shadow 140ms ease;
@@ -297,7 +303,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
 .translation-color-swatch > i {
   position: absolute;
   inset: 8px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: #fff;
   box-shadow: 0 0 0 1px rgba(15, 23, 42, .28);
   opacity: 0;
@@ -324,12 +330,12 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
   width: 26px;
   height: 26px;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
 }
 
 .translation-color-custom :deep(.el-color-picker__color),
 .translation-color-custom :deep(.el-color-picker__color-inner) {
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
 }
 
 /* 未使用自定义色时显示彩虹色环，表示可以选择任意颜色。 */
@@ -356,11 +362,13 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
   border-radius: 7px;
   color: var(--ink);
   background: var(--surface);
-  font: inherit;
-  font-size: 10.5px;
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
+  font-variant-numeric: tabular-nums;
 }
 
 .translation-color-value:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-.translation-color-value[aria-invalid="true"] { border-color: #dc2626; }
-.translation-color-error { color: #b91c1c; font-size: 10.5px; }
+.translation-color-value[aria-invalid="true"] { border-color: var(--fr-danger); }
+.translation-color-error { color: var(--fr-danger); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-ui, 1.45); }
 </style>

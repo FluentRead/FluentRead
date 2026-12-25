@@ -59,6 +59,19 @@
   --fr-text-2xl: 24px;
   --fr-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
+  /* 行高、字距与阅读行宽语义 Token（无单位行高 + 跨语种阅读行宽上限） */
+  --fr-leading-tight: 1.2;
+  --fr-leading-heading: 1.3;
+  --fr-leading-ui: 1.45;
+  --fr-leading-body: 1.6;
+  --fr-leading-cjk: 1.75;
+  --fr-tracking-display: -0.02em;
+  --fr-tracking-heading: -0.015em;
+  --fr-tracking-body: 0;
+  --fr-tracking-label: 0.06em;
+  --fr-measure-prose: 62ch;
+  --fr-measure-cjk: 40ic;
+
   /* 层级阴影（默认主卡片使用极轻阴影增加透气感，主操作按钮带克制同色漫射，浮层与模态按层级递进） */
   --fr-shadow-xs: 0 1px 3px rgba(23, 32, 51, .04);
   --fr-shadow-brand-action: 0 4px 12px rgba(233, 50, 103, .20);
@@ -142,6 +155,7 @@
   --fr-shadow-md: 0 10px 30px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .18);
   --fr-shadow-lg: 0 22px 52px rgba(0, 0, 0, .48), 0 4px 12px rgba(0, 0, 0, .24);
   color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
 }
 
 /* 设置卡片的窄屏密度统一在变量层切换；具体皮肤可用同名变量保留自己的间距。 */
@@ -228,4 +242,14 @@
   --fr-cloud-onedrive-fg: #38bdf8;
   --fr-cloud-onedrive-deep: #0ea5e9;
   --fr-cloud-onedrive-bg: rgba(56, 189, 248, .14);
+}
+
+/* 本地度量校准回退字体：纯 local() 零网络请求，按 Inter 指标对齐本地 Arial，降低字体切换时的行宽跳动。 */
+@font-face {
+  font-family: 'FluentRead InterFallback';
+  src: local('Arial');
+  size-adjust: 106.92%;
+  ascent-override: 90.61%;
+  descent-override: 22.56%;
+  line-gap-override: 0%;
 }

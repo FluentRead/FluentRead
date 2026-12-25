@@ -4,9 +4,10 @@
  * 主要内容：设置页已有容器与显式使用 fr-settings-controls 的组件组合共享 Element Plus 控件外观，开关保留 44px 高的操作区域、清晰滑块位置与可见键盘焦点；独立开关行的悬停与指针反馈对应 SettingsItem 的点击转发；设置行中的添加操作共享紧凑的品牌色按钮。
  * 模块边界：只改变明确加入设置控件范围的外观，不修改开关值、可访问名称、键盘行为或业务状态，也不要求复用方挂载完整 Options 页面骨架。
  */
+:is(.settings-app .settings-card, .fr-settings-controls) :is(input, select, textarea, button, .el-input__inner, .el-textarea__inner, .el-select__input, .el-select__selected-item) { font-feature-settings: inherit; font-variation-settings: inherit; letter-spacing: inherit; }
 :is(.settings-app .settings-card, .fr-settings-controls) :is(.el-input__wrapper, .el-select__wrapper) { border-radius: 8px; box-shadow: none; }
 :is(.settings-app .settings-card, .fr-settings-controls) .el-switch { --el-switch-on-color: var(--brand); min-width: 52px; width: auto !important; height: 44px !important; gap: 8px; justify-content: flex-end; border-radius: 8px; }
-:is(.settings-app .settings-card, .fr-settings-controls) .el-switch__core { min-width: 48px !important; width: 48px !important; height: 28px !important; border-radius: 999px; }
+:is(.settings-app .settings-card, .fr-settings-controls) .el-switch__core { min-width: 48px !important; width: 48px !important; height: 28px !important; border-radius: var(--fr-radius-full, 9999px); }
 :is(.settings-app .settings-card, .fr-settings-controls) .el-switch__action { left: 3px; width: 20px; height: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.14); }
 :is(.settings-app .settings-card, .fr-settings-controls) .el-switch.is-checked .el-switch__action { left: calc(100% - 23px); }
 :is(.settings-app .settings-card, .fr-settings-controls) .el-switch:not(.is-disabled):hover { background: var(--surface-soft); }
@@ -26,8 +27,9 @@
   color: var(--brand-strong);
   background: var(--brand-soft);
   font: inherit;
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 600;
+  line-height: var(--fr-leading-ui, 1.45);
   white-space: nowrap;
   cursor: pointer;
 }

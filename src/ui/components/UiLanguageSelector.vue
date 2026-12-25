@@ -110,8 +110,10 @@ onBeforeUnmount(() => window.removeEventListener('pagehide', handlePageHide));
   min-width: 0;
   align-items: center;
   gap: 8px;
-  color: var(--muted, #687287);
-  font-size: 11px;
+  color: var(--muted);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 .ui-language-selector.compact {
@@ -121,6 +123,12 @@ onBeforeUnmount(() => window.removeEventListener('pagehide', handlePageHide));
 .ui-language-select {
   width: 100%;
   min-width: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+.ui-language-select :deep(.el-select__selected-item),
+.ui-language-select :deep(.el-select__input) {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
 .ui-language-label {
@@ -130,8 +138,9 @@ onBeforeUnmount(() => window.removeEventListener('pagehide', handlePageHide));
 }
 
 .ui-language-error {
-  color: #c52f58;
-  font-size: 10px;
+  color: var(--fr-danger);
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 
@@ -142,9 +151,11 @@ onBeforeUnmount(() => window.removeEventListener('pagehide', handlePageHide));
   align-items: center;
   justify-content: space-between;
   gap: 14px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
 .ui-language-option > span:first-child {
+  line-height: var(--fr-leading-ui, 1.45);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -155,5 +166,13 @@ onBeforeUnmount(() => window.removeEventListener('pagehide', handlePageHide));
     align-items: flex-start;
     flex-wrap: wrap;
   }
+}
+</style>
+
+<style>
+.ui-language-select-popper,
+.ui-language-select-popper .el-select-dropdown__item,
+.ui-language-select-popper .ui-language-option {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 </style>

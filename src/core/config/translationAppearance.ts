@@ -360,9 +360,11 @@ export const MAX_TRANSLATION_CUSTOM_CSS_LENGTH = 2000;
 /** 只允许影响译文外观的属性，禁止选择器、定位、外部资源和宿主页面规则。 */
 const TRANSLATION_CUSTOM_CSS_PROPERTIES = new Set([
     'color', 'background', 'background-color', 'font-size', 'font-weight', 'font-family', 'font-style',
-    'line-height', 'letter-spacing', 'opacity', 'text-decoration', 'text-decoration-color',
-    'text-decoration-style', 'text-decoration-thickness', 'text-shadow', 'border', 'border-color',
-    'border-radius', 'box-shadow', 'padding',
+    'font-optical-sizing', 'font-variant-numeric', 'line-height', 'letter-spacing', 'opacity',
+    'text-decoration', 'text-decoration-color', 'text-decoration-style', 'text-decoration-thickness',
+    'text-underline-offset', 'text-decoration-skip-ink', 'text-shadow', 'text-wrap', 'text-autospace',
+    'hanging-punctuation', 'border', 'border-color', 'border-radius', 'box-shadow', 'padding',
+    'margin', 'margin-block',
 ]);
 
 function normalizeTranslationCustomCss(value: unknown): string {

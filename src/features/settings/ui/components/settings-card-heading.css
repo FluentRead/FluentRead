@@ -26,10 +26,11 @@
   max-width: 100%;
   margin: 0;
   color: var(--ink);
-  font-size: var(--fr-card-title-size, 16px);
-  font-weight: 650;
-  line-height: 1.4;
-  letter-spacing: -.01em;
+  font-size: var(--fr-card-title-size, 15px);
+  font-weight: 600;
+  line-height: var(--fr-leading-heading, 1.3);
+  letter-spacing: var(--fr-tracking-heading, -0.015em);
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 .settings-card-heading > p {
@@ -38,11 +39,18 @@
 .settings-card-heading > p,
 .settings-card-heading-copy > p {
   min-width: 0;
+  max-width: min(100%, var(--fr-measure-prose, 62ch));
   margin: 0;
   color: var(--muted);
   font-size: var(--fr-card-description-size, 12px);
-  line-height: 1.55;
+  line-height: var(--fr-leading-ui, 1.45);
+  text-wrap: pretty;
   overflow-wrap: anywhere;
+}
+.settings-card-heading > p:lang(zh),
+.settings-card-heading-copy > p:lang(zh) {
+  max-width: min(100%, var(--fr-measure-cjk, 40ic));
+  text-wrap: wrap;
 }
 summary.settings-card-heading::after {
   flex: none;

@@ -13,15 +13,74 @@
 /* 双语模式，block 强制换行。基础规则必须位于预设之前，否则会用透明背景覆盖卡片和标记的底色。 */
 .fluent-read-bilingual-content {
     display: block;
-    word-break: break-word; /* 允许在单词内断行，避免超出容器边界 */
     text-wrap: wrap; /* 译文独立换行，同时保留宿主 pre-line/pre-wrap 的空白与显式断行语义 */
-    margin: 8px 0 !important; /* 统一与原文的上下间距，覆盖宿主段落样式 */
+    margin-block: var(--fluent-read-bilingual-gap-start, 0.35em) var(--fluent-read-bilingual-gap-end, 0.65em) !important; /* 按字号比例设置内紧外松间距，让译文紧邻所属原文 */
+    margin-inline: 0 !important;
     color: inherit;
     /* 显式自有变量保留父级文字色依赖，避开 Chromium 对 color-mix 中直接 currentColor 的失效缓存。 */
     --fluent-read-translation-inherited-color: currentColor;
     background: transparent;
     box-sizing: border-box;
     overflow-wrap: break-word; /* 处理长单词或 URL 的断行 */
+    text-autospace: normal;
+    font-kerning: normal;
+    font-optical-sizing: auto;
+}
+
+.fluent-read-single-content {
+    text-autospace: normal;
+    font-kerning: normal;
+    font-optical-sizing: auto;
+}
+
+/* 拉丁等非 CJK 块级译文使用 pretty 断行减少末行孤词；CJK 保持自然折行并启用标点悬挂。 */
+:where(.fluent-read-bilingual-content:not(:lang(zh), :lang(ja), :lang(ko))) {
+    text-wrap: pretty;
+}
+
+:where(.fluent-read-bilingual-content:is(:lang(zh), :lang(ja), :lang(ko))) {
+    text-wrap: wrap;
+    hanging-punctuation: first allow-end;
+}
+
+:where(.fluent-read-single-content:is(:lang(zh), :lang(ja), :lang(ko))) {
+    hanging-punctuation: first allow-end;
+}
+
+/* 仅在常见正文块级语境下保障行高底线，避免紧促原站行高挤压译文，同时不干扰按钮、导航与行内徽标；低优先级以便预设覆盖。 */
+:where(p, li, dd, blockquote, figcaption, td, th) > :where(.fluent-read-bilingual-content:not(:lang(zh), :lang(ja), :lang(ko))) {
+    line-height: 1.6;
+}
+
+:where(p, li, dd, blockquote, figcaption, td, th) > :where(.fluent-read-bilingual-content:is(:lang(zh), :lang(ja), :lang(ko))) {
+    line-height: 1.75;
+}
+
+/* 标题译文平衡换行，减少末行孤词或孤字。 */
+:where(h1, h2, h3, h4, h5, h6) :where(.fluent-read-bilingual-content) {
+    text-wrap: balance;
+}
+
+/* 避免 CJK <em> 触发合成伪斜体，改为字重强调。 */
+:is(.fluent-read-bilingual-content, .fluent-read-single-content):is(:lang(zh), :lang(ja), :lang(ko)) em {
+    font-style: normal;
+    font-weight: 600;
+}
+
+/* 保护译文内上下标不撑开所在行高，保持均匀行距；跳过数学公式内部节点。 */
+:is(.fluent-read-bilingual-content, .fluent-read-single-content) :is(sup, sub):not(math *, mjx-container *, .katex *, .MathJax *) {
+    line-height: 0;
+    vertical-align: baseline;
+    position: relative;
+    font-size: 0.75em;
+}
+
+:is(.fluent-read-bilingual-content, .fluent-read-single-content) sup:not(math *, mjx-container *, .katex *, .MathJax *) {
+    top: -0.45em;
+}
+
+:is(.fluent-read-bilingual-content, .fluent-read-single-content) sub:not(math *, mjx-container *, .katex *, .MathJax *) {
+    bottom: -0.2em;
 }
 
 @media print {
@@ -93,14 +152,14 @@
 }
 
 .fluent-display-elegant {
-    font-family: "Georgia", serif;
+    font-family: "Georgia", "Songti SC", "Noto Serif CJK SC", "Hiragino Mincho ProN", "SimSun", serif;
     color: inherit;
-    line-height: 1.6;
-    letter-spacing: 0.3px;
+    line-height: 1.65;
+    letter-spacing: 0.02em;
 }
 
 .fluent-display-dimmed {
-    opacity: 0.7;
+    opacity: 0.78;
 }
 
 .fluent-display-transparent-mode {
@@ -127,49 +186,60 @@
 /* 下划线按每行文字绘制，不用段落边框代替，避免只出现最后一行和行尾留白。 */
 .fluent-display-solid-underline {
     text-decoration: underline solid var(--fluent-read-translation-line, #409eff);
-    text-decoration-thickness: 2px;
-    text-underline-offset: 4px;
+    text-decoration-thickness: max(1.5px, 0.08em);
+    text-underline-offset: 0.2em;
+    text-decoration-skip-ink: auto;
 }
 
 .fluent-display-dot-underline {
     text-decoration: underline dotted var(--fluent-read-translation-line, #409eff);
-    text-decoration-thickness: 2px;
-    text-underline-offset: 4px;
+    text-decoration-thickness: max(1.5px, 0.08em);
+    text-underline-offset: 0.2em;
+    text-decoration-skip-ink: auto;
 }
 
 .fluent-display-wavy {
     text-decoration: wavy underline var(--fluent-read-translation-line, #409eff);
-    text-underline-offset: 4px;
+    text-decoration-thickness: max(1.2px, 0.07em);
+    text-underline-offset: 0.2em;
+    text-decoration-skip-ink: auto;
 }
 
 .fluent-display-double-underline {
     text-decoration: underline double var(--fluent-read-translation-line, #409eff);
-    text-underline-offset: 3px;
+    text-decoration-thickness: max(1px, 0.06em);
+    text-underline-offset: 0.2em;
+    text-decoration-skip-ink: auto;
 }
 
 .fluent-display-dashed-underline {
     text-decoration: underline dashed var(--fluent-read-translation-line, #409eff);
-    text-decoration-thickness: 1.5px;
-    text-underline-offset: 4px;
+    text-decoration-thickness: max(1.5px, 0.08em);
+    text-underline-offset: 0.2em;
+    text-decoration-skip-ink: auto;
 }
 
 .fluent-display-clean {
     text-decoration: underline solid var(--fluent-read-translation-line, #e4e7ed);
-    text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
+    text-decoration-thickness: max(1px, 0.06em);
+    text-underline-offset: 0.18em;
+    text-decoration-skip-ink: auto;
     padding-bottom: 2px;
-    margin-bottom: 2px;
 }
 
 .fluent-display-quote {
-    border-left: 4px solid var(--fluent-read-translation-line, #409eff);
-    padding-left: 8px;
+    border-inline-start: 4px solid var(--fluent-read-translation-line, #409eff);
+    padding-inline-start: 0.65em;
     font-style: italic;
 }
 
+.fluent-display-quote:is(:lang(zh), :lang(ja), :lang(ko)) {
+    font-style: normal;
+}
+
 .fluent-display-side-bar {
-    border-left: 3px solid var(--fluent-read-translation-line, #409eff);
-    padding-left: 10px;
+    border-inline-start: 3px solid var(--fluent-read-translation-line, #409eff);
+    padding-inline-start: 0.7em;
 }
 
 .fluent-display-border {
@@ -281,7 +351,8 @@
 .fluent-display-tech {
     --fluent-read-preset-hue: 265;
     --fluent-read-preset-chroma: .03;
-    font-family: "Consolas", monospace;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+    font-size: 0.92em;
     background: var(--fluent-read-translation-surface, var(--fluent-read-preset-paper, #eef2ff));
     padding: 5px 9px;
     border-radius: 5px;
@@ -298,7 +369,7 @@
 .fluent-display-muted-note {
     font-size: 0.92em;
     line-height: 1.6;
-    opacity: 0.76;
+    opacity: 0.8;
 }
 
 .fluent-display-kaiti {
@@ -350,10 +421,11 @@
 }
 
 .fluent-display-gradient-bar {
-    border-style: solid;
-    border-width: 0 0 0 3px;
+    border-width: 0;
+    border-inline-start-style: solid;
+    border-inline-start-width: 3px;
     border-image: linear-gradient(to bottom, var(--fluent-read-translation-line, #4f8cff), #a855f7 55%, #ec4899) 1;
-    padding-left: 10px;
+    padding-inline-start: 0.7em;
 }
 
 /* 标记：底色跟随网页文字颜色 */
@@ -366,11 +438,12 @@
 .fluent-display-line-pill {
     background: transparent;
     line-height: 1.8;
+    overflow: visible;
 }
 
 .fluent-display-line-pill > .fluent-read-translation-text {
     display: inline !important;
-    padding: 0.12em 0.5em;
+    padding: 0.14em 0.5em;
     border-radius: 0.5em;
     background: var(--fluent-read-translation-fill-soft, color-mix(in srgb, currentColor 10%, transparent));
     -webkit-box-decoration-break: clone;
@@ -641,20 +714,21 @@
 /* 终端自带深色表面与浅色文字，浅色和深色网页上观感一致。 */
 .fluent-display-terminal {
     position: relative;
-    font-family: ui-monospace, SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    font-family: ui-monospace, SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei", monospace;
     font-size: 0.94em;
     line-height: 1.6;
     background: var(--fluent-read-translation-surface, #102c3e);
     color: var(--fluent-read-translation-surface-ink, #b9f3d4);
     border: 1px solid #2d6a7c;
     border-radius: 6px;
-    padding: 6px 12px 6px 2em;
+    padding-block: 6px;
+    padding-inline: 2em 12px;
 }
 
 .fluent-display-terminal::before {
     content: "❯";
     position: absolute;
-    left: 0.75em;
+    inset-inline-start: 0.75em;
     top: 6px;
     color: var(--fluent-read-translation-line, #38bdf8);
     text-indent: 0;

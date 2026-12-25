@@ -128,7 +128,15 @@ defineExpose({
 }
 .fluentread-select .el-select__wrapper.is-disabled { opacity: .6; cursor: not-allowed; }
 .fluentread-select .el-select__selected-item,
-.fluentread-select .el-select__input { color: var(--ink, #172033); font-size: 13px; }
+.fluentread-select .el-select__input {
+  color: var(--ink, #172033);
+  font-family: inherit;
+  font-feature-settings: inherit;
+  font-variation-settings: inherit;
+  letter-spacing: inherit;
+  font-size: var(--fr-text-base, 13px);
+  line-height: var(--fr-leading-ui, 1.45);
+}
 /* 焦点由外层完整控件显示；皮肤的全局输入焦点规则也不能在内部重复绘制矩形；菜单关闭时隐藏筛选输入光标避免遮挡当前选项。 */
 .fluentread-select .el-select__input:focus-visible { outline: none !important; }
 .fluentread-select:not(.fluentread-select--menu-open) .el-select__input { caret-color: transparent; }
@@ -143,7 +151,7 @@ defineExpose({
   overflow: visible;
   white-space: normal;
   text-overflow: clip;
-  line-height: 1.4;
+  line-height: var(--fr-leading-ui, 1.45);
   overflow-wrap: anywhere;
 }
 .fluentread-select--wrap-label .el-select__placeholder > span { white-space: normal; }
@@ -180,8 +188,10 @@ defineExpose({
   padding: 8px 34px 8px 12px;
   border-radius: 9px;
   color: var(--ink, #172033);
-  font-size: 13px;
-  line-height: 1.5;
+  font-feature-settings: inherit;
+  letter-spacing: inherit;
+  font-size: var(--fr-text-base, 13px);
+  line-height: var(--fr-leading-ui, 1.45);
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -189,7 +199,7 @@ defineExpose({
 .fluentread-select-popper .el-select-dropdown__item.is-selected {
   color: var(--brand-strong, #dc315f);
   background: var(--brand-soft, #fff0f4);
-  font-weight: 650;
+  font-weight: 600;
 }
 .fluentread-select-popper .el-select-dropdown__item.is-selected.is-hovering { background: var(--brand-soft, #fff0f4); }
 /* 单选和多选共用无文字的勾选标记；多选标签仍由 Element Plus 管理。 */
@@ -207,10 +217,11 @@ defineExpose({
   transform: translateY(-65%) rotate(45deg);
 }
 .fluentread-select-popper .el-select-dropdown__item.is-disabled { color: var(--muted, #737c8f); cursor: not-allowed; }
-.fluentread-select-popper .el-select-group__title { height: auto; padding: 10px 12px 5px; color: var(--muted, #737c8f); font-size: 11px; font-weight: 600; line-height: 1.5; }
+.fluentread-select-popper .el-select-group__title { height: auto; padding: 10px 12px 5px; color: var(--muted, #737c8f); font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: var(--fr-leading-ui, 1.45); letter-spacing: var(--fr-tracking-label, 0.06em); }
 .fluentread-select-popper .el-select-group__wrap:not(:last-of-type) { padding-bottom: 9px; }
 .fluentread-select-popper .el-select-group__wrap:not(:last-of-type)::after { right: 12px; bottom: 2px; left: 12px; background: var(--line, #e5e8ef); }
-.fluentread-select-popper .el-select-dropdown__empty { margin: 0; padding: 24px 16px; color: var(--muted, #737c8f); font-size: 13px; }
+.fluentread-select-popper .el-select-dropdown__empty { margin: 0; padding: 24px 16px; color: var(--muted, #737c8f); font-size: var(--fr-text-base, 13px); line-height: var(--fr-leading-ui, 1.45); text-wrap: pretty; }
+.fluentread-select-popper .el-select-dropdown__empty:lang(zh) { text-wrap: wrap; }
 .fluentread-select-popper .el-popper__arrow::before { border-color: var(--line, #e5e8ef); background: var(--surface, #fff); }
 @media (prefers-reduced-motion: reduce) {
   .fluentread-select .el-select__wrapper { transition: none; }

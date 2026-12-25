@@ -489,8 +489,13 @@ function resetAppearance(): void {
   border-radius: 12px;
   color: var(--ink);
   background: color-mix(in srgb, var(--brand) 7%, var(--surface));
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: var(--fr-text-sm, 12px);
+  line-height: var(--fr-leading-ui, 1.45);
+  text-wrap: pretty;
+}
+
+.translation-style-mode-note:lang(zh) {
+  text-wrap: wrap;
 }
 
 .translation-style-mode-note button {
@@ -527,15 +532,15 @@ function resetAppearance(): void {
 }
 
 .translation-style-saved { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.translation-style-saved > strong { color: var(--ink); font-size: 12.5px; }
+.translation-style-saved > strong { color: var(--ink); font-size: var(--fr-text-base, 13px); font-weight: 600; line-height: var(--fr-leading-heading, 1.3); text-wrap: balance; }
 .translation-style-saved-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 7px; }
 .translation-style-saved-card {
   position: relative; display: grid; min-width: 0; gap: 7px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px;
   color: var(--ink); background: var(--surface); cursor: pointer; font: inherit; text-align: left;
 }
-.translation-style-saved-card-copy { display: grid; min-width: 0; gap: 3px; padding-right: 18px; }
-.translation-style-saved-card strong { overflow: hidden; font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
-.translation-style-saved-card small { color: var(--muted); font-size: 10px; }
+.translation-style-saved-card-copy { display: grid; min-width: 0; gap: 4px; padding-right: 18px; }
+.translation-style-saved-card strong { overflow: hidden; font-size: var(--fr-text-sm, 12px); line-height: var(--fr-leading-ui, 1.45); text-overflow: ellipsis; white-space: nowrap; }
+.translation-style-saved-card small { color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-ui, 1.45); }
 .translation-style-saved-card.selected { border-color: var(--brand); background: var(--brand-soft); }
 .translation-style-saved-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
@@ -550,7 +555,10 @@ function resetAppearance(): void {
 
 .translation-style-gallery-heading strong {
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--fr-text-base, 13px);
+  font-weight: 600;
+  line-height: var(--fr-leading-heading, 1.3);
+  text-wrap: balance;
 }
 
 .translation-style-categories.segmented-control {
@@ -629,9 +637,9 @@ function resetAppearance(): void {
 .translation-style-card-name {
   min-width: 0;
   padding: 0 20px 0 4px;
-  font-size: 11.5px;
-  font-weight: 650;
-  line-height: 1.35;
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 600;
+  line-height: var(--fr-leading-ui, 1.45);
   overflow-wrap: anywhere;
 }
 
@@ -644,7 +652,7 @@ function resetAppearance(): void {
   height: 13px;
   place-items: center;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: var(--surface);
 }
 
@@ -657,7 +665,7 @@ function resetAppearance(): void {
 .translation-style-card-check > i {
   width: 4px;
   height: 4px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: #fff;
   opacity: 0;
 }
@@ -704,7 +712,7 @@ function resetAppearance(): void {
   display: grid;
   flex: 1 1 200px;
   min-width: 0;
-  gap: 2px;
+  gap: 4px;
 }
 
 .translation-style-font-align-title {
@@ -712,14 +720,20 @@ function resetAppearance(): void {
   align-items: center;
   gap: 6px;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--fr-text-sm, 12px);
   font-weight: 600;
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 .translation-style-font-align-copy > small {
   color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.45;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
+  text-wrap: pretty;
+}
+
+.translation-style-font-align-copy > small:lang(zh) {
+  text-wrap: wrap;
 }
 
 .translation-style-font-note {
@@ -734,8 +748,13 @@ function resetAppearance(): void {
   border-radius: 9px;
   color: var(--muted);
   background: color-mix(in srgb, var(--brand) 5%, var(--surface));
-  font-size: 10.5px;
-  line-height: 1.45;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
+  text-wrap: pretty;
+}
+
+.translation-style-font-note:lang(zh) {
+  text-wrap: wrap;
 }
 
 .translation-style-font-note button {
@@ -764,26 +783,27 @@ function resetAppearance(): void {
 }
 .translation-appearance-disclosure:hover { background: color-mix(in srgb, var(--brand) 4%, var(--surface-soft)); }
 .translation-appearance-disclosure:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
-.translation-appearance-disclosure-copy { display: grid; flex: 1; min-width: 0; gap: 3px; }
-.translation-appearance-disclosure-copy strong { font-size: 12.5px; }
-.translation-appearance-disclosure-copy small { color: var(--muted); font-size: 10.5px; line-height: 1.45; }
-.translation-appearance-status { flex: none; color: var(--brand-strong); font-size: 10.5px; font-weight: 700; }
+.translation-appearance-disclosure-copy { display: grid; flex: 1; min-width: 0; gap: 4px; }
+.translation-appearance-disclosure-copy strong { font-size: var(--fr-text-base, 13px); font-weight: 600; line-height: var(--fr-leading-heading, 1.3); }
+.translation-appearance-disclosure-copy small { color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-ui, 1.45); text-wrap: pretty; }
+.translation-appearance-disclosure-copy small:lang(zh) { text-wrap: wrap; }
+.translation-appearance-status { flex: none; color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 700; line-height: var(--fr-leading-ui, 1.45); font-variant-numeric: tabular-nums; }
 .translation-appearance-chevron { width: 16px; height: 16px; flex: none; transition: transform 150ms ease; }
 .translation-appearance-disclosure[aria-expanded="true"] .translation-appearance-chevron { transform: rotate(180deg); }
 .translation-appearance-content { display: grid; gap: 16px; padding: 14px 16px 16px; border-top: 1px solid var(--line); }
 
 .translation-profile-editor { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.translation-profile-editor > label { color: var(--ink); font-size: 11.5px; font-weight: 700; }
+.translation-profile-editor > label { color: var(--ink); font-size: var(--fr-text-sm, 12px); font-weight: 600; line-height: var(--fr-leading-ui, 1.45); }
 .translation-profile-editor-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .translation-profile-editor-row input { flex: 1 1 190px; min-width: 0; min-height: 34px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); }
-.translation-profile-editor button { min-height: 32px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--brand-strong); background: var(--surface); cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; }
+.translation-profile-editor button { min-height: 32px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--brand-strong); background: var(--surface); cursor: pointer; font: inherit; font-size: var(--fr-text-xs, 11px); font-weight: 700; line-height: var(--fr-leading-ui, 1.45); }
 .translation-profile-editor button:hover:not(:disabled) { border-color: var(--brand); background: var(--brand-soft); }
 .translation-profile-editor button:disabled { opacity: .5; cursor: default; }
-.translation-profile-editor .translation-profile-save { border-color: var(--brand); color: #fff; background: var(--brand); }
+.translation-profile-editor .translation-profile-save { border-color: var(--brand); color: var(--fr-on-brand, var(--el-color-white)); background: var(--brand); }
 .translation-profile-editor .translation-profile-save:hover:not(:disabled) { color: var(--brand-strong); }
 .translation-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .translation-profile-editor .translation-profile-delete { color: var(--muted); }
-.translation-profile-editor > small { color: var(--muted); font-size: 10px; }
+.translation-profile-editor > small { color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-ui, 1.45); }
 
 .translation-appearance-heading {
   display: flex;
@@ -795,8 +815,8 @@ function resetAppearance(): void {
 
 .translation-appearance-heading small {
   color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.55;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 .translation-appearance-reset {
@@ -811,8 +831,9 @@ function resetAppearance(): void {
   background: var(--surface);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 700;
+  line-height: var(--fr-leading-ui, 1.45);
   transition: border-color 140ms ease, background 140ms ease;
 }
 
@@ -848,9 +869,9 @@ function resetAppearance(): void {
   justify-content: space-between;
   gap: 8px;
   color: var(--ink);
-  font-size: 11.5px;
-  font-weight: 700;
-  line-height: 1.45;
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 600;
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 .translation-appearance-range b {
@@ -900,8 +921,9 @@ function resetAppearance(): void {
 .translation-appearance-percent-input:focus-within { outline: 2px solid var(--brand); outline-offset: 1px; }
 
 .translation-custom-css { display: grid; min-width: 0; gap: 7px; }
-.translation-custom-css label { color: var(--ink); font-size: 11.5px; font-weight: 700; }
-.translation-custom-css small { color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+.translation-custom-css label { color: var(--ink); font-size: var(--fr-text-sm, 12px); font-weight: 600; line-height: var(--fr-leading-ui, 1.45); }
+.translation-custom-css small { color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-ui, 1.45); text-wrap: pretty; }
+.translation-custom-css small:lang(zh) { text-wrap: wrap; }
 .translation-custom-css textarea {
   box-sizing: border-box;
   width: 100%;
@@ -912,11 +934,13 @@ function resetAppearance(): void {
   border-radius: 9px;
   color: var(--ink);
   background: var(--surface);
-  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-body, 1.6);
 }
 .translation-custom-css textarea:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-.translation-custom-css textarea[aria-invalid="true"] { border-color: #dc2626; }
-.translation-custom-css .translation-custom-css-error { color: #b91c1c; }
+.translation-custom-css textarea[aria-invalid="true"] { border-color: var(--fr-danger); }
+.translation-custom-css .translation-custom-css-error { color: var(--fr-danger); }
 
 .translation-appearance-choice :deep(.segmented-control button) {
   min-height: 30px;
@@ -937,8 +961,8 @@ function resetAppearance(): void {
 }
 /* 样式本身就是信息：单层卡片保留真实缩略效果，不再叠放装饰性内框。 */
 .translation-style-card-sample { border: 0; border-radius: 4px; padding: 8px 2px; box-shadow: none; }
-.translation-style-card-name { padding-left: 0; font-size: 11px; font-weight: 500; color: var(--muted); }
-.translation-style-card.selected .translation-style-card-name { color: var(--brand-strong); font-weight: 650; }
+.translation-style-card-name { padding-left: 0; font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: var(--fr-leading-ui, 1.45); color: var(--muted); }
+.translation-style-card.selected .translation-style-card-name { color: var(--brand-strong); font-weight: 600; }
 .translation-style-card-check { right: 9px; bottom: 9px; }
 .translation-style-categories.segmented-control { display: flex; flex-wrap: wrap; min-width: min(100%, 220px); max-width: 400px; }
 .translation-style-categories :deep(button) { flex: 1 0 auto; white-space: nowrap; }
@@ -950,8 +974,8 @@ function resetAppearance(): void {
   margin-top: 6px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
-  font-size: 13px;
-  font-weight: 550;
+  font-size: var(--fr-text-base, 13px);
+  font-weight: 500;
   color: var(--ink);
 }
 @container (max-width: 480px) { .translation-style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .translation-style-order { flex-wrap: wrap; } }

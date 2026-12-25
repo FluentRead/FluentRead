@@ -971,6 +971,9 @@ watch(() => presentation.value.toolsDisplay, () => {
   width: var(--fr-ball-size);
   height: var(--fr-ball-size);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  text-autospace: normal;
   user-select: none;
   pointer-events: none;
   transform: translate3d(var(--fr-drag-x, var(--fr-ball-x)), var(--fr-drag-y, var(--fr-ball-y)), 0);
@@ -984,6 +987,7 @@ watch(() => presentation.value.toolsDisplay, () => {
   --fr-accent: #ff7fa3;
   --fr-active: rgba(239, 71, 118, 0.18);
   --fr-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+  -webkit-font-smoothing: antialiased;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -994,6 +998,7 @@ watch(() => presentation.value.toolsDisplay, () => {
     --fr-accent: #ff7fa3;
     --fr-active: rgba(239, 71, 118, 0.18);
     --fr-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+    -webkit-font-smoothing: antialiased;
   }
 }
 
@@ -1206,23 +1211,26 @@ watch(() => presentation.value.toolsDisplay, () => {
 
 .translation-indicator {
   position: absolute;
-  right: 2px;
-  bottom: 2px;
+  right: 1px;
+  bottom: 1px;
   display: grid;
-  width: 14px;
-  height: 14px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 2px;
+  box-sizing: border-box;
   place-items: center;
   border: 1px solid var(--fr-surface);
-  border-radius: 50%;
+  border-radius: 9999px;
   background: #15803d;
   color: #fff;
-  font: 700 9px/1 system-ui, sans-serif;
+  font: 700 11px/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
 .fr-floating-ball[data-position="right"] .floating-ball-main .translation-indicator,
 .fr-floating-ball[data-position="right"] .floating-ball-manga .translation-indicator {
-  left: 2px;
+  left: 1px;
   right: auto;
 }
 
@@ -1231,15 +1239,15 @@ watch(() => presentation.value.toolsDisplay, () => {
 .fr-floating-ball .floating-ball-manga .translation-indicator.is-counter {
   left: 50%;
   right: auto;
-  bottom: -2px;
+  bottom: -3px;
   transform: translateX(-50%);
   width: auto;
-  min-width: 16px;
-  height: 12px;
-  padding: 0 3px;
+  min-width: 20px;
+  height: 15px;
+  padding: 0 4px;
   box-sizing: border-box;
-  border-radius: 999px;
-  font-size: 8px;
+  border-radius: 9999px;
+  font-size: 11px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

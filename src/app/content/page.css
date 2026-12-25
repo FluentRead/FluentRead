@@ -89,7 +89,7 @@
     border: 1px solid rgba(66, 138, 223, 0.28) !important;
     align-items: center !important;
     gap: 0.26em !important;
-    border-radius: 999px !important;
+    border-radius: 9999px !important;
     color: #2f78c9 !important;
     background: rgba(66, 138, 223, 0.08) !important;
     box-shadow: none !important;
@@ -98,7 +98,7 @@
     font-style: normal !important;
     font-weight: 600 !important;
     letter-spacing: normal !important;
-    line-height: 1.2 !important;
+    line-height: 1.35 !important;
     text-decoration: none !important;
     text-transform: none !important;
     white-space: nowrap !important;
@@ -205,7 +205,7 @@
 
 .fluent-input-translating {
     animation: fluent-read-input-box-translating 3s infinite ease-in-out;
-    transition: all 0.3s ease;
+    transition: box-shadow 0.3s ease;
 }
 
 .fluent-input-success {

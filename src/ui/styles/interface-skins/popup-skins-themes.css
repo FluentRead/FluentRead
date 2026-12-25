@@ -334,7 +334,7 @@
 .popup-skin-scope[data-interface-skin="brutalist"] .preview-feature-icon {
   box-shadow: 1.5px 1.5px 0 var(--skin-line);
   transform: rotate(-4deg);
-  transition: transform 140ms var(--fr-ease-out, ease);
+  transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 :root[data-popup-root][data-interface-skin="brutalist"] .feature-card:nth-child(even) .feature-icon,
 .popup-skin-scope[data-interface-skin="brutalist"] .preview-feature:nth-child(even) .preview-feature-icon {
@@ -342,6 +342,18 @@
 }
 :root[data-popup-root][data-interface-skin="brutalist"] .feature-card:hover .feature-icon {
   transform: rotate(0deg) scale(1.06);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-popup-root][data-interface-skin="brutalist"] .feature-card .feature-icon,
+  .popup-skin-scope[data-interface-skin="brutalist"] .preview-feature-icon {
+    transition: none;
+  }
+  :root[data-popup-root][data-interface-skin="brutalist"] .feature-card:hover .feature-icon {
+    transform: rotate(-4deg);
+  }
+  :root[data-popup-root][data-interface-skin="brutalist"] .feature-card:nth-child(even):hover .feature-icon {
+    transform: rotate(4deg);
+  }
 }
 
 :root.dark[data-popup-root][data-interface-skin="brutalist"],

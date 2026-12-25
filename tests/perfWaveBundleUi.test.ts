@@ -552,7 +552,16 @@ describe('Wave 2 UiTooltip lightweight accessible tooltip', () => {
         const {document, window} = dom;
         Object.defineProperty(window, 'innerWidth', {configurable: true, value: 360});
         Object.defineProperty(window, 'innerHeight', {configurable: true, value: 400});
-        for (const [k, v] of Object.entries({document, window, HTMLElement: window.HTMLElement, Node: window.Node, Event: window.Event})) {
+        const raf = (cb: FrameRequestCallback) => {
+            queueMicrotask(() => cb(0));
+            return 1;
+        };
+        Object.defineProperty(window, 'requestAnimationFrame', {configurable: true, value: raf});
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: () => ({transitionDelay: '0s', transitionDuration: '0s', animationDelay: '0s', animationDuration: '0s', transitionProperty: 'none'}),
+        });
+        for (const [k, v] of Object.entries({document, window, HTMLElement: window.HTMLElement, Node: window.Node, Event: window.Event, requestAnimationFrame: raf})) {
             vi.stubGlobal(k, v);
         }
 
@@ -589,26 +598,42 @@ describe('Wave 2 UiTooltip lightweight accessible tooltip', () => {
         app.mount(document.getElementById('mount') as unknown as HTMLElement);
         await nextTick();
 
+        const flush = async () => {
+            await nextTick();
+            await Promise.resolve();
+            await Promise.resolve();
+            await nextTick();
+        };
         const triggerWrap = document.querySelector('.ui-tooltip-trigger') as unknown as HTMLElement;
         const triggerBtn = document.getElementById('trig') as unknown as HTMLElement;
         let mockRect = {top: 100, bottom: 130, left: 100, right: 160, width: 60, height: 30};
-        triggerBtn.getBoundingClientRect = () => mockRect as DOMRect;
+        const visibilityDuringMeasure: string[] = [];
+        triggerBtn.getBoundingClientRect = () => {
+            const currentPopper = document.querySelector('.ui-tooltip-popper') as unknown as HTMLElement | null;
+            if (currentPopper) visibilityDuringMeasure.push(currentPopper.style.getPropertyValue('visibility'));
+            return mockRect as DOMRect;
+        };
 
         // 1. Hover with showAfter delay: leaving before delay cancels showTimer cleanly
+        triggerBtn.setAttribute('aria-describedby', 'existing-desc');
         triggerWrap.dispatchEvent(new window.Event('mouseenter'));
         triggerWrap.dispatchEvent(new window.Event('mouseleave'));
         await vi.advanceTimersByTimeAsync(250);
         await nextTick();
         expect(document.querySelector('.ui-tooltip-popper')).toBeNull();
 
-        // Hover and let showAfter elapse
+        // Hover and let showAfter elapse: hidden before positioning completes, visible & linked after
         triggerWrap.dispatchEvent(new window.Event('mouseenter'));
         expect(document.querySelector('.ui-tooltip-popper')).toBeNull();
         await vi.advanceTimersByTimeAsync(200);
         await nextTick();
-        await nextTick();
         let popper = document.querySelector('.ui-tooltip-popper') as unknown as HTMLElement;
         expect(popper).not.toBeNull();
+        expect(visibilityDuringMeasure[0]).toBe('hidden');
+        const tooltipId = popper.getAttribute('id');
+        expect(tooltipId).toBeTruthy();
+        expect(triggerBtn.getAttribute('aria-describedby')).toBe(`existing-desc ${tooltipId}`);
+        expect(popper.style.getPropertyValue('visibility')).toBe('visible');
         expect(popper.getAttribute('data-popper-placement')).toBe('top');
         expect(popper.querySelector('.el-popper__arrow')).not.toBeNull();
 
@@ -631,6 +656,8 @@ describe('Wave 2 UiTooltip lightweight accessible tooltip', () => {
         await vi.advanceTimersByTimeAsync(100);
         await nextTick();
         expect(document.querySelector('.ui-tooltip-popper')).toBeNull();
+        expect(triggerBtn.getAttribute('aria-describedby')).toBe('existing-desc');
+        triggerBtn.removeAttribute('aria-describedby');
 
         // 4. Trigger focusin -> immediate show (showAfter=0) + dark effect + top-start near top edge flips to bottom-start
         showAfter.value = 0;
@@ -648,8 +675,9 @@ describe('Wave 2 UiTooltip lightweight accessible tooltip', () => {
         document.dispatchEvent(Object.assign(new window.Event('keydown'), {key: 'Enter'}));
         expect(document.querySelector('.ui-tooltip-popper')).not.toBeNull();
         document.dispatchEvent(Object.assign(new window.Event('keydown'), {key: 'Escape'}));
-        await nextTick();
+        await flush();
         expect(document.querySelector('.ui-tooltip-popper')).toBeNull();
+        expect(triggerBtn.getAttribute('aria-describedby')).toBeNull();
 
         // 5. bottom-end near bottom edge flips to top-end; trigger focusout to popper keeps open; popper leave hides
         placement.value = 'bottom-end';
@@ -679,33 +707,34 @@ describe('Wave 2 UiTooltip lightweight accessible tooltip', () => {
         popper.dispatchEvent(new window.Event('mouseenter'));
         popper.dispatchEvent(new window.Event('mouseleave'));
         triggerWrap.dispatchEvent(new window.Event('mouseleave'));
-        await nextTick();
+        await flush();
         expect(document.querySelector('.ui-tooltip-popper')).toBeNull();
 
         // 7. disabled immediately closes open tooltip and blocks re-opening; expose hide/onClose works
         triggerWrap.dispatchEvent(new window.Event('focusin'));
-        await nextTick();
+        await flush();
         expect(document.querySelector('.ui-tooltip-popper')).not.toBeNull();
         disabled.value = true;
-        await nextTick();
+        await flush();
         expect(document.querySelector('.ui-tooltip-popper')).toBeNull();
         triggerWrap.dispatchEvent(new window.Event('mouseenter'));
-        await nextTick();
+        await flush();
         expect(document.querySelector('.ui-tooltip-popper')).toBeNull();
         disabled.value = false;
-        await nextTick();
+        await flush();
         triggerWrap.dispatchEvent(new window.Event('mouseenter'));
-        await nextTick();
+        await flush();
+        triggerBtn.removeAttribute('aria-describedby');
         tooltipApi.value?.onClose();
-        await nextTick();
+        await flush();
         expect(document.querySelector('.ui-tooltip-popper')).toBeNull();
 
         // 8. Re-open then immediate hide before nextTick (updatePosition early return), plus focusout within trigger + outside + unmount
         enterable.value = true;
-        await nextTick();
+        await flush();
         triggerWrap.dispatchEvent(new window.Event('focusin'));
         tooltipApi.value?.hide();
-        await nextTick();
+        await flush();
         expect(document.querySelector('.ui-tooltip-popper')).toBeNull();
         triggerWrap.dispatchEvent(new window.Event('focusin'));
         await nextTick();

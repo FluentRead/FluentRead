@@ -335,3 +335,36 @@ describe('后台进度通知的有限等待和快照合并', () => {
         } finally {vi.useRealTimers();}
     });
 });
+
+describe('DownloadProgressPublisher dispose 生命周期', () => {
+    it('dispose 清理活跃心跳定时器、阻止后续回调重启并保持幂等', async () => {
+        vi.useFakeTimers();
+        try {
+            const sent: unknown[] = [];
+            let resolveRun!: () => void;
+            const publisher = createDownloadProgressPublisher(
+                message => sent.push(message),
+                {intervalMs: 100, heartbeatIntervalMs: 15_000},
+            );
+            const tracking = publisher.track('model-a', report => new Promise<void>(resolve => {
+                report({loaded: 10, total: 100});
+                resolveRun = resolve;
+            }));
+            expect(sent).toHaveLength(1);
+            publisher.dispose();
+            publisher.dispose();
+            publisher.report('model-a', {loaded: 50, total: 100}, {force: true});
+            publisher.finish('model-a');
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(sent).toHaveLength(1);
+            expect(vi.getTimerCount()).toBe(0);
+            resolveRun();
+            await tracking;
+            await expect(publisher.track('model-b', async report => {
+                report({loaded: 1, total: 2});
+                return 'done';
+            })).resolves.toBe('done');
+            expect(sent).toHaveLength(1);
+        } finally {vi.useRealTimers();}
+    });
+});

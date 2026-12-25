@@ -515,6 +515,39 @@ describe('Offscreen 消息静态路由', () => {
             .toEqual({success: false, error: 'Offscreen OCR languages 包含不支持的语言'});
         expect((await dispatch({type: 'FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN', languages: [1]})).response)
             .toEqual({success: false, error: 'Offscreen OCR languages 包含不支持的语言'});
+
+        // 下载与删除互斥：下载进行中拒绝删除，删除进行中也拒绝下载。
+        const removeOcr = vi.fn(async () => undefined);
+        const removeManga = vi.fn(async () => undefined);
+        const mutexHandler = createOffscreenMessageListener({
+            translate: mocks.translate,
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            fetchImage: mocks.fetchImage,
+            translateImage: mocks.translateImage,
+            translateArea: mocks.translateArea,
+            downloadOcrLanguages: mocks.downloadOcrLanguages,
+            removeOcrLanguages: removeOcr,
+            removeMangaModels: removeManga,
+        });
+        let finishDownload!: () => void;
+        mocks.downloadOcrLanguages.mockImplementationOnce(() => new Promise<undefined>(resolve => { finishDownload = () => resolve(undefined); }));
+        const pendingDownload = dispatch({type: 'FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN', languages: ['eng']}, mutexHandler);
+        await Promise.resolve();
+        expect((await dispatch({type: 'FLUENT_READ_IMAGE_OCR_REMOVE_OFFSCREEN', languages: ['eng']}, mutexHandler)).response)
+            .toMatchObject({success: false, error: '图片识别正在运行，请完成后再清除语言包'});
+        expect((await dispatch({type: 'FLUENT_READ_MANGA_MODEL_REMOVE_OFFSCREEN'}, mutexHandler)).response)
+            .toMatchObject({success: false, error: '图片识别正在运行，请完成后再清除语言包'});
+        finishDownload();
+        expect((await pendingDownload).response).toEqual({success: true});
+        let finishRemove!: () => void;
+        removeOcr.mockImplementationOnce(() => new Promise<undefined>(resolve => { finishRemove = () => resolve(undefined); }));
+        const pendingRemove = dispatch({type: 'FLUENT_READ_IMAGE_OCR_REMOVE_OFFSCREEN', languages: ['eng']}, mutexHandler);
+        await Promise.resolve();
+        expect((await dispatch({type: 'FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN', languages: ['eng']}, mutexHandler)).response)
+            .toMatchObject({success: false, error: '正在清除语言包，请稍后重试'});
+        finishRemove();
+        expect((await pendingRemove).response).toEqual({success: true});
+        mutexHandler.dispose();
     });
 
     it('取消 active 图片操作会中止 Worker signal，迟到结果不会再次响应', async () => {

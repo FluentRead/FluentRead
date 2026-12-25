@@ -120,8 +120,12 @@ export function createLocalTranslationDownloadManager(dependencies: LocalTransla
             let lastBytes = states.get(model)!.downloadedBytes;
             let lastAt = Date.now();
             if (controller.signal.aborted) throw new DOMException('Paused', 'AbortError');
-            const abortOnWriteFailure = () => controller.abort();
+            let hasWriteFailure = false;
             const runController = new AbortController();
+            const abortOnWriteFailure = () => {
+                hasWriteFailure = true;
+                runController.abort();
+            };
             const abortRun = () => runController.abort();
             controller.signal.addEventListener('abort', abortRun, {once: true});
             const downloadFile = async (file: TranslationArtifact, signal: AbortSignal): Promise<void> => {
@@ -188,6 +192,7 @@ export function createLocalTranslationDownloadManager(dependencies: LocalTransla
             } finally {
                 controller.signal.removeEventListener('abort', abortRun);
             }
+            if (hasWriteFailure) throw new DOMException('Storage write failed', 'QuotaExceededError');
             if (hasError) throw firstError;
             if (controller.signal.aborted) throw new DOMException('Paused', 'AbortError');
             update(model, {phase: 'ready', downloadedBytes: states.get(model)!.totalBytes, bytesPerSecond: 0, error: undefined, needsReverification: undefined});

@@ -541,29 +541,37 @@ async function synthesizeStreamWithModel(
         });
     };
 
-    while (true) {
-        const next = await readNext();
-        if (next.done) break;
-        const item = next.value;
-        const rate = item.audio.sampling_rate;
-        if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 0x7fffffff
-            || (samplingRate !== undefined && samplingRate !== rate)) {
-            throw new Error('本地 TTS 音频采样率无效或不一致');
-        }
-        const pcm = normalizeStreamPcm(item.audio.audio);
-        samplingRate = rate;
-        const duration = pcm.length / rate;
-        const {cue, nextCursor} = resolveChunkCue(text, item.text, cursor, seconds, duration);
-        cursor = nextCursor;
-        seconds += duration;
-        flushPending(false);
-        const phonemes = typeof item.phonemes === 'string' && item.phonemes.trim() ? item.phonemes.trim() : undefined;
-        if (request.immediateFirstChunk === true && chunkIndex === 0) {
-            // 首块直出：跳过 1-chunk 前瞻缓冲，让播放端在 ~200–400ms 内立即启动 AudioContext 队列。
-            pending = {pcm, samplingRate: rate, cue, phonemes};
+    try {
+        while (true) {
+            throwIfCancelled(request.requestId);
+            const next = await readNext();
+            throwIfCancelled(request.requestId);
+            if (next.done) break;
+            const item = next.value;
+            const rate = item.audio.sampling_rate;
+            if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 0x7fffffff
+                || (samplingRate !== undefined && samplingRate !== rate)) {
+                throw new Error('本地 TTS 音频采样率无效或不一致');
+            }
+            const pcm = normalizeStreamPcm(item.audio.audio);
+            samplingRate = rate;
+            const duration = pcm.length / rate;
+            const {cue, nextCursor} = resolveChunkCue(text, item.text, cursor, seconds, duration);
+            cursor = nextCursor;
+            seconds += duration;
             flushPending(false);
-        } else {
-            pending = {pcm, samplingRate: rate, cue, phonemes};
+            const phonemes = typeof item.phonemes === 'string' && item.phonemes.trim() ? item.phonemes.trim() : undefined;
+            if (request.immediateFirstChunk === true && chunkIndex === 0) {
+                // 首块直出：跳过 1-chunk 前瞻缓冲，让播放端在 ~200–400ms 内立即启动 AudioContext 队列。
+                pending = {pcm, samplingRate: rate, cue, phonemes};
+                flushPending(false);
+            } else {
+                pending = {pcm, samplingRate: rate, cue, phonemes};
+            }
+        }
+    } finally {
+        if (cancelledRequestIds.has(request.requestId)) {
+            void Promise.resolve(stream.return?.()).catch(() => undefined);
         }
     }
 
@@ -584,7 +592,7 @@ async function synthesizeStream(request: WorkerRequest): Promise<void> {
     try {
         await synthesizeStreamWithModel(model, request, text, voice, speed);
     } catch (error) {
-        if (backend !== 'webgpu' || isLocalCacheError(error)) throw error;
+        if (isCancelledError(error) || backend !== 'webgpu' || isLocalCacheError(error)) throw error;
         gpuUnavailable = true;
         await disposeModel();
         throw retryWithCpuError(error);

@@ -313,6 +313,36 @@ describe('漫画独立 Worker 客户端', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it('recognize 处于 preparing 阶段取消时不硬杀下载 Worker；已 detached 缓冲重试时拒绝发送空缓冲', async () => {
+        const {client, workers} = harness();
+        const abort = new AbortController();
+        const pending = observe(client.request({type: 'recognize', image: 'page'}, abort.signal));
+        await flush();
+        workers[0].emit({requestId: 1, stage: 'preparing', percent: 25});
+        abort.abort();
+        vi.advanceTimersByTime(5_000);
+        await flush();
+        expect(workers[0].postMessage).toHaveBeenCalledTimes(1);
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+        workers[0].emit({requestId: 1, success: true, result: {results: []}});
+        await expect(pending).resolves.toMatchObject({status: 'rejected'});
+
+        const detachedPatch = {
+            image: new Float32Array(4),
+            mask: new Float32Array(4),
+            size: 2,
+            x: 0, y: 0, width: 2, height: 2,
+        };
+        const {client: patchClient, workers: patchWorkers} = harness();
+        const patchReq = observe(patchClient.request({type: 'inpaint', patch: detachedPatch as never, transferInputs: true}));
+        await flush();
+        Object.defineProperty(detachedPatch.image, 'byteLength', {value: 0, configurable: true});
+        patchWorkers[0].emit({success: false, error: 'GPU inpaint failed'});
+        await flush();
+        await expect(patchReq).resolves.toMatchObject({status: 'rejected', reason: {message: 'GPU inpaint failed'}});
+        expect(patchWorkers).toHaveLength(1);
+    });
+
     it('Worker 构造失败允许一次 CPU 重建，失败后队列仍能继续', async () => {
         const {client, workers, createWorker} = harness();
         createWorker.mockImplementationOnce(() => { throw new Error('GPU worker unavailable'); });

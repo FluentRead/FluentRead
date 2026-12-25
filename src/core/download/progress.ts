@@ -170,6 +170,8 @@ export interface DownloadProgressPublisher {
     finish(id: string): void;
     /** 运行一次下载并保证无论成功、失败还是取消都会发出结束通知。 */
     track<T>(id: string, run: (report: (progress: DownloadProgress, options?: {force?: boolean}) => void) => Promise<T>): Promise<T>;
+    /** 清理全部活跃心跳定时器并阻止后续回调重启定时器；重复调用幂等。 */
+    dispose(): void;
 }
 
 /**
@@ -191,6 +193,7 @@ export function createDownloadProgressPublisher(
     const latestProgress = new Map<string, DownloadProgress>();
     const activeTrackCounts = new Map<string, number>();
     const heartbeats = new Map<string, ReturnType<typeof setInterval>>();
+    let disposed = false;
 
     const stopHeartbeat = (id: string) => {
         const timer = heartbeats.get(id);
@@ -201,7 +204,7 @@ export function createDownloadProgressPublisher(
     };
 
     const startHeartbeat = (id: string) => {
-        if (!heartbeatIntervalMs || heartbeats.has(id)) return;
+        if (disposed || !heartbeatIntervalMs || heartbeats.has(id)) return;
         const timer = setInterval(() => {
             const latest = latestProgress.get(id);
             const lastAt = publishedAt.get(id);
@@ -214,6 +217,7 @@ export function createDownloadProgressPublisher(
 
     const publisher: DownloadProgressPublisher = {
         report(id, progress, reportOptions) {
+            if (disposed) return;
             const at = now();
             const previous = publishedAt.get(id);
             const transfer = JSON.stringify(progress.transfer);
@@ -233,23 +237,38 @@ export function createDownloadProgressPublisher(
             publishedAt.delete(id);
             transfers.delete(id);
             latestProgress.delete(id);
+            if (disposed) return;
             send({type: DOWNLOAD_PROGRESS_MESSAGE, id});
         },
         async track(id, run) {
+            if (disposed) return run(() => undefined);
             const count = (activeTrackCounts.get(id) ?? 0) + 1;
             activeTrackCounts.set(id, count);
             startHeartbeat(id);
             try {
                 return await run((progress, reportOptions) => publisher.report(id, progress, reportOptions));
             } finally {
-                const remaining = activeTrackCounts.get(id)! - 1;
-                if (remaining <= 0) {
-                    activeTrackCounts.delete(id);
-                    publisher.finish(id);
-                } else {
-                    activeTrackCounts.set(id, remaining);
+                const current = activeTrackCounts.get(id);
+                if (current !== undefined) {
+                    const remaining = current - 1;
+                    if (remaining <= 0) {
+                        activeTrackCounts.delete(id);
+                        publisher.finish(id);
+                    } else {
+                        activeTrackCounts.set(id, remaining);
+                    }
                 }
             }
+        },
+        dispose() {
+            if (disposed) return;
+            disposed = true;
+            for (const timer of heartbeats.values()) clearInterval(timer);
+            heartbeats.clear();
+            publishedAt.clear();
+            transfers.clear();
+            latestProgress.clear();
+            activeTrackCounts.clear();
         },
     };
     return publisher;

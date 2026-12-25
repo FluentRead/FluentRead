@@ -1067,24 +1067,29 @@ describe('Glossary real template workflows', () => {
     await click(document.querySelectorAll('.glossary-library-order button')[2]);expect(config.glossaryLibraries[0].id).toBe(libraryId);
   });
 
-  it.each(['CSV','TSV','JSON','TBX'])('exports a real library as %s and always releases the object URL', async format => {
+  it.each(['CSV','TSV','JSON','TBX'])('exports a real library as %s and defers releasing the object URL', async format => {
     await state.persist({glossaryLibraries: [fixture('a/b')]});
     await click(document.querySelector('.glossary-settings-toggle'));
+    vi.useFakeTimers();
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:glossary-export');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const anchorClick = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(function (this: HTMLElement) {
       expect(this.getAttribute('download')).toBe(`a_b.${format.toLowerCase()}`);
     });
-    await input(document.querySelector(`[aria-label="${tr('glossary.exportFormat')}"]`), format);
-    await click(button('glossary.export'));
-    const blob = create.mock.calls[0][0] as Blob;expect(await blob.text()).toContain('token');
-    expect(revoke).toHaveBeenCalledWith('blob:glossary-export');
-    anchorClick.mockRestore();create.mockRestore();revoke.mockRestore();
+    try {
+      await input(document.querySelector(`[aria-label="${tr('glossary.exportFormat')}"]`), format);
+      await click(button('glossary.export'));
+      const blob = create.mock.calls[0][0] as Blob;expect(await blob.text()).toContain('token');
+      expect(revoke).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);
+      expect(revoke).toHaveBeenCalledWith('blob:glossary-export');
+    } finally {anchorClick.mockRestore();create.mockRestore();revoke.mockRestore();vi.useRealTimers();}
   });
 
   it('releases the glossary download URL when the click fails', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
     await click(document.querySelector('.glossary-settings-toggle'));
+    vi.useFakeTimers();
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:glossary-sensitive');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const anchor = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(() => {throw new Error('download failed');});
@@ -1093,9 +1098,10 @@ describe('Glossary real template workflows', () => {
       expect(create).toHaveBeenCalledOnce();expect(revoke).toHaveBeenCalledWith('blob:glossary-sensitive');
       expect(document.querySelector('[role="alert"]')?.textContent).toBe(tr('glossary.exportFailed'));
       anchor.mockImplementation(() => {});await click(button('glossary.export'));
-      expect(create).toHaveBeenCalledTimes(2);expect(revoke).toHaveBeenCalledTimes(2);
+      expect(create).toHaveBeenCalledTimes(2);expect(revoke).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(60_000);expect(revoke).toHaveBeenCalledTimes(2);
       expect(document.querySelector('[role="alert"]')).toBeNull();
-    } finally {anchor.mockRestore();create.mockRestore();revoke.mockRestore();}
+    } finally {anchor.mockRestore();create.mockRestore();revoke.mockRestore();vi.useRealTimers();}
   });
 
   it('shows a recoverable fixed error when creating the glossary URL fails', async () => {
@@ -1126,18 +1132,21 @@ describe('Glossary real template workflows', () => {
   it('does not turn a successful glossary download into an error when cleanup throws', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
     await click(document.querySelector('.glossary-settings-toggle'));
+    vi.useFakeTimers();
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:glossary-sensitive');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {throw new Error('cleanup');});
     const anchor = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(() => {});
     try {
-      await click(button('glossary.export'));expect(revoke).toHaveBeenCalledWith('blob:glossary-sensitive');
+      await click(button('glossary.export'));expect(revoke).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);expect(revoke).toHaveBeenCalledWith('blob:glossary-sensitive');
       expect(document.querySelector('[role="alert"]')).toBeNull();
-    } finally {anchor.mockRestore();create.mockRestore();revoke.mockRestore();}
+    } finally {anchor.mockRestore();create.mockRestore();revoke.mockRestore();vi.useRealTimers();}
   });
 
   it('keeps a newer synchronously reentered export success when the older click fails', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
     await click(document.querySelector('.glossary-settings-toggle'));
+    vi.useFakeTimers();
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:old').mockReturnValueOnce('blob:new');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});let nested = false;
     const anchor = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(() => {
@@ -1145,14 +1154,16 @@ describe('Glossary real template workflows', () => {
     });
     try {
       await click(button('glossary.export'));expect(create).toHaveBeenCalledTimes(2);
-      expect(revoke).toHaveBeenCalledWith('blob:old');expect(revoke).toHaveBeenCalledWith('blob:new');
+      expect(revoke).toHaveBeenCalledWith('blob:old');expect(revoke).not.toHaveBeenCalledWith('blob:new');
+      vi.advanceTimersByTime(60_000);expect(revoke).toHaveBeenCalledWith('blob:new');
       expect(document.querySelector('[role="alert"]')).toBeNull();
-    } finally {anchor.mockRestore();create.mockRestore();revoke.mockRestore();}
+    } finally {anchor.mockRestore();create.mockRestore();revoke.mockRestore();vi.useRealTimers();}
   });
 
   it('keeps a newer synchronously reentered export failure when the older click succeeds', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
     await click(document.querySelector('.glossary-settings-toggle'));
+    vi.useFakeTimers();
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:old').mockReturnValueOnce('blob:new');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});let nested = false;
     const anchor = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(() => {
@@ -1161,9 +1172,10 @@ describe('Glossary real template workflows', () => {
     });
     try {
       await click(button('glossary.export'));expect(create).toHaveBeenCalledTimes(2);
-      expect(revoke).toHaveBeenCalledWith('blob:old');expect(revoke).toHaveBeenCalledWith('blob:new');
+      expect(revoke).toHaveBeenCalledWith('blob:new');expect(revoke).not.toHaveBeenCalledWith('blob:old');
+      vi.advanceTimersByTime(60_000);expect(revoke).toHaveBeenCalledWith('blob:old');
       expect(document.querySelector('[role="alert"]')?.textContent).toBe(tr('glossary.exportFailed'));
-    } finally {anchor.mockRestore();create.mockRestore();revoke.mockRestore();}
+    } finally {anchor.mockRestore();create.mockRestore();revoke.mockRestore();vi.useRealTimers();}
   });
 
   it('adds and edits entries from the empty state, exposes duplicate recovery and deletes via actual table actions', async () => {

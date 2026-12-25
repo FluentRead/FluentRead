@@ -1697,6 +1697,12 @@ describe('HTML live and long-media playback capture', () => {
     const f = live(); f.controller.start();
     for (let n = 0; n < 8; n++) await Promise.resolve();
     expect(f.source.listenerCount(event)).toBe(1);
+    if (event === 'ratechange') {
+      f.source.emit(event);
+      expect(f.controller.getPhase()).toBe('capturing');
+      expect(f.error).not.toHaveBeenCalled();
+      f.source.playbackRate = 1.5;
+    }
     f.source.emit(event);
     expect(f.controller.getPhase()).toBe('error'); expect(f.error).toHaveBeenCalledOnce();
     expect(f.complete).not.toHaveBeenCalled(); expect(f.source.listenerCount(event)).toBe(0);
@@ -1832,5 +1838,21 @@ describe('HTML live and long-media playback capture', () => {
     expect(transcribe.mock.calls[0]![0].startMs).toBe(10_800);
     expect(complete).toHaveBeenCalledOnce();
     controller.destroy();
+  });
+
+  it('flushes AudioWorklet trailing PCM before stopping audio graph on finishPlaybackCapture', async () => {
+    const f = worklet();
+    expect(f.controller.start()).toBe(true);
+    await vi.waitFor(() => expect(Worklet.last.port.onmessage).toBeTypeOf('function'));
+    const port = Worklet.last.port as {postMessage?: ReturnType<typeof vi.fn>; onmessage: ((ev: {data: unknown}) => void) | null};
+    const flushed = new Float32Array(512).fill(0.08);
+    port.postMessage = vi.fn((msg: {type: string}) => {
+      if (msg.type === 'flush') port.onmessage?.({data: {pcm: flushed, sampleRate: 16_000}});
+    });
+    port.onmessage?.({data: {pcm: new Float32Array(160_000).fill(0.04), sampleRate: 16_000}});
+    expect(f.controller.finishPlaybackCapture()).toBe(true);
+    await vi.waitFor(() => expect(f.controller.getPhase()).toBe('ready'));
+    expect(port.postMessage).toHaveBeenCalledWith({type: 'flush'});
+    f.controller.destroy();
   });
 });

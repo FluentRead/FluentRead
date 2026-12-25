@@ -682,4 +682,38 @@ describe('Offscreen TTS media progress', () => {
         await pendingPlay;
         expect(statePausedStart.notifyProgress).not.toHaveBeenCalled();
     });
+
+    it('流式播放超过保留窗口后及时释放旧分片 URL，跨分片 seek 夹紧到最早存活分片且暂停后 play 拒绝不销毁会话', async () => {
+        const bytes = (n: number) => new Uint8Array([n, n + 1]);
+        const state = fixture();
+        const r = route('stream-window-evict');
+        const ctrl = await state.player.playStream(r, {audioBytes: bytes(1), durationSeconds: 2});
+        for (let i = 2; i <= 5; i += 1) {
+            ctrl.appendChunk({audioBytes: bytes(i), durationSeconds: 2});
+        }
+        // 依次播完 0 -> 1 -> 2 -> 3，超出保留窗口（2 个已播分片）的 chunk 0 与 chunk 1 被立即释放。
+        state.audios[0]!.onended?.(new Event('ended'));
+        await Promise.resolve();
+        state.audios[1]!.onended?.(new Event('ended'));
+        await Promise.resolve();
+        expect(state.revokeObjectUrl).not.toHaveBeenCalled();
+        state.audios[2]!.onended?.(new Event('ended'));
+        await Promise.resolve();
+        expect(state.revokeObjectUrl).toHaveBeenCalledTimes(1);
+        state.audios[3]!.onended?.(new Event('ended'));
+        await Promise.resolve();
+        expect(state.revokeObjectUrl).toHaveBeenCalledTimes(2);
+        // 此时 chunk 0/1 已释放，当前在 chunk 4；向后跳转 5 秒落入 chunk 1 -> 夹紧到 chunk 2（最早存活分片）。
+        state.audios[4]!.currentTime = 0;
+        const seekPlayGate = deferred<void>();
+        state.audios[2]!.play.mockReturnValueOnce(seekPlayGate.promise);
+        expect(state.player.seek({...r, offsetSeconds: -5})).toBe(true);
+        // 跨分片 seek 启动 play() 挂起期间用户 pause，随后 play() 拒绝不得销毁会话。
+        expect(state.player.pause(r)).toBe(true);
+        seekPlayGate.reject(new Error('late seek play rejection'));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(state.notifications).toEqual([]);
+        expect(state.player.stop(r)).toBe(true);
+    });
 });

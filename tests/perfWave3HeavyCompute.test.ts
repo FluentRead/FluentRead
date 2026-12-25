@@ -710,9 +710,9 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         const pQueuedDisposed = pool.runLayout({atoms: [], graphics: [], width: 100, height: 100});
         inflightAbort.abort();
         qAbort.abort();
+        await expect(pInflight1).rejects.toThrow(/取消/u);
         await expect(pQueuedAborted).rejects.toThrow(/取消/u);
         pool.dispose();
-        await expect(pInflight1).rejects.toThrow(/释放/u);
         await expect(pInflight2).rejects.toThrow(/释放/u);
         await expect(pQueuedDisposed).rejects.toThrow(/释放/u);
         // After dispose, falls back cleanly

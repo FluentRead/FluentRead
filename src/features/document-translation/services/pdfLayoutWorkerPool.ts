@@ -140,9 +140,21 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
     let nextId = 1;
     let disposed = false;
     let spawnExhausted = false;
+    let runtimeWorkerErrors = 0;
+    const MAX_RUNTIME_WORKER_ERRORS = 3;
 
     const cleanupTask = (task: QueuedTask) => {
         if (task.signal && task.onAbort) task.signal.removeEventListener('abort', task.onAbort);
+    };
+
+    const terminateSlot = (slot: WorkerSlot) => {
+        slot.busy = false;
+        slot.activeId = null;
+        slot.worker.onmessage = null;
+        slot.worker.onerror = null;
+        slot.worker.terminate();
+        const slotIndex = slots.indexOf(slot);
+        if (slotIndex >= 0) slots.splice(slotIndex, 1);
     };
 
     const settleFallback = (task: QueuedTask, forceRejectOnDetached = false) => {
@@ -189,14 +201,9 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
                 inflight.delete(active.task.id);
                 settleFallback(active.task, true);
             }
-            slot.busy = false;
-            slot.activeId = null;
-            worker.onmessage = null;
-            worker.onerror = null;
-            worker.terminate();
-            const slotIndex = slots.indexOf(slot);
-            if (slotIndex >= 0) slots.splice(slotIndex, 1);
-            spawnExhausted = true;
+            terminateSlot(slot);
+            runtimeWorkerErrors += 1;
+            if (runtimeWorkerErrors >= MAX_RUNTIME_WORKER_ERRORS) spawnExhausted = true;
             dispatch();
         };
         slots.push(slot);
@@ -261,6 +268,15 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
                     queue.splice(queueIndex, 1);
                     cleanupTask(task);
                     reject(new DOMException('PDF 计算任务已取消', 'AbortError'));
+                    return;
+                }
+                const active = inflight.get(task.id);
+                if (active) {
+                    inflight.delete(task.id);
+                    terminateSlot(active.slot);
+                    cleanupTask(task);
+                    reject(new DOMException('PDF 计算任务已取消', 'AbortError'));
+                    dispatch();
                 }
             };
             task = {

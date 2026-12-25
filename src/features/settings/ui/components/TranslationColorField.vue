@@ -294,7 +294,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
   border-radius: var(--fr-radius-full, 9999px);
   background: var(--translation-swatch);
   cursor: pointer;
-  transition: transform 140ms ease, box-shadow 140ms ease;
+  transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .translation-color-swatch:hover { transform: scale(1.1); }
@@ -371,4 +371,11 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
 .translation-color-value:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .translation-color-value[aria-invalid="true"] { border-color: var(--fr-danger); }
 .translation-color-error { color: var(--fr-danger); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-ui, 1.45); }
+@media (prefers-reduced-motion: reduce) {
+  .translation-color-default,
+  .translation-color-swatch,
+  .translation-color-swatch > i {
+    transition: none;
+  }
+}
 </style>

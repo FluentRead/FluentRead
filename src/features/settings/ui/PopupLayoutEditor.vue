@@ -374,7 +374,7 @@ function finishDrag(): void {
   border-radius: 999px;
   color: var(--muted);
   background: var(--surface-soft);
-  font-size: 8px;
+  font-size: var(--fr-text-xs, 11px);
   text-align: center;
 }
 
@@ -405,7 +405,7 @@ function finishDrag(): void {
   background: var(--surface);
   box-shadow: 0 2px 8px rgba(31, 40, 61, .025);
   cursor: grab;
-  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .popup-layout-item:active {
@@ -502,7 +502,7 @@ function finishDrag(): void {
 .popup-layout-copy small,
 .popup-layout-hidden-copy small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -528,7 +528,7 @@ function finishDrag(): void {
 
 .popup-layout-add {
   padding: 4px 7px;
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   white-space: nowrap;
 }
 
@@ -602,7 +602,7 @@ function finishDrag(): void {
 .popup-layout-help {
   margin: 0 1px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   line-height: 1.45;
 }
 
@@ -644,6 +644,12 @@ function finishDrag(): void {
     right: 5px;
     bottom: -5px;
     left: 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popup-layout-item {
+    transition: none;
   }
 }
 </style>

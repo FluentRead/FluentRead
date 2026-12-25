@@ -91,6 +91,12 @@
                 <UiIcon name="external" :size="14" />
               </a>
             </div>
+            <p
+              v-if="service !== defaultService && defaultServiceOption"
+              class="detail-editing-hint"
+              data-testid="service-editing-default-hint"
+              role="status"
+            >{{ t('settings.services.library.viewing') }} · {{ t('settings.services.library.default') }}: {{ defaultServiceOption.label }}</p>
           </div>
           <div class="hero-service-actions">
             <button
@@ -283,6 +289,11 @@ const selectedService = computed(() => allServices.value.find(item => item.value
     const saved = catalogOptions.services.find(item => item.value === services.chatgptPlan)!
     return {...saved, label: translateLegacy(saved.label)}
   })() : undefined))
+const defaultServiceOption = computed(() => allServices.value.find(item => item.value === props.defaultService)
+  || (() => {
+    const saved = catalogOptions.services.find(item => item.value === props.defaultService)
+    return saved ? {...saved, label: translateLegacy(saved.label)} : undefined
+  })())
 const publicPlanBlocked = computed(() => props.service === services.chatgptPlan && !chatGPTPlanDevelopmentEnabled)
 const searching = computed(() => Boolean(serviceQuery.value.trim()))
 const groupsElement = ref<HTMLElement | null>(null)
@@ -579,7 +590,9 @@ watch(() => props.service, (service) => {
 }
 .detail-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
 .detail-title-row h4 { margin: 0; font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; }
-.detail-hero p { margin: 5px 0 0; color: var(--muted, #737c8f); font-size: 12px; line-height: 1.6; }
+.detail-hero p { margin: 5px 0 0; color: var(--muted, #737c8f); font-size: var(--fr-text-sm, 12px); line-height: 1.6; }
+.detail-editing-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fr-text-sm, 12px); font-weight: 500; }
+.detail-editing-hint::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--brand); }
 .service-description { max-width: 760px; margin: 0 0 12px; color: var(--muted, #737c8f); font-size: 12px; line-height: 1.65; }
 .service-website-link { display: inline-flex; align-items: center; gap: 4px; color: var(--brand-strong); font-size: 12px; font-weight: 550; text-decoration: none; }
 .service-website-link:hover { color: var(--brand-strong, #bd2853); text-decoration: underline; }
@@ -628,6 +641,29 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--brand-strong, #
 .credential-guide-link.is-primary { border-color: color-mix(in srgb, var(--brand) 36%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
 .credential-guide-link.is-primary:hover { border-color: var(--fr-color-brand-action, var(--brand-strong)); color: #fff; background: var(--fr-color-brand-action, var(--brand-strong)); }
 .credential-guide-link:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
+@supports (interpolate-size: allow-keywords) {
+  .credential-guide { interpolate-size: allow-keywords; }
+  .credential-guide::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition: block-size var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease),
+      opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease),
+      content-visibility var(--fr-duration-fast, 160ms) allow-discrete;
+  }
+  .credential-guide[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .credential-guide-chevron,
+  .credential-guide::details-content,
+  .service-add-button,
+  .credential-guide-link {
+    transition: none;
+  }
+}
 
 :global(:root.dark .credential-guide) { border-color: var(--line); background: var(--surface-soft); }
 :global(:root.dark .credential-guide-summary-copy strong), :global(:root.dark .credential-guide-steps) { color: var(--ink); }

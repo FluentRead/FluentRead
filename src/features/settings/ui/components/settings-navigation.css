@@ -40,3 +40,6 @@
 .settings-subnavigation > button[aria-current] { color: var(--brand-strong, #d4235a); background: var(--brand-soft, #fff0f5); font-weight: 600; }
 .settings-subnavigation > button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: -2px; border-radius: var(--fr-radius-xs, 6px); box-shadow: none; }
 .settings-subnavigation > button:disabled { cursor: default; opacity: .6; }
+@media (prefers-reduced-motion: reduce) {
+  .settings-subnavigation > button { transition: none; }
+}

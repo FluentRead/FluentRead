@@ -568,4 +568,7 @@ summary:focus-visible {
     gap: 8px;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .word-row { transition: none; }
+}
 </style>

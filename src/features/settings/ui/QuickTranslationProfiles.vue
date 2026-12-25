@@ -721,7 +721,7 @@ function profileSwitchLabel(profile: QuickTranslationProfile): string {
   border: 1px solid var(--line, #e5e8ef);
   border-radius: 11px;
   background: var(--surface, #fff);
-  transition: border-color 150ms ease, background 150ms ease;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .profile-card:hover,
@@ -771,8 +771,8 @@ kbd {
   border-radius: 8px;
   color: var(--brand-strong, #dc315f);
   background: var(--brand-soft, #fff0f4);
-  font-size: 10px;
-  font-weight: 750;
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 700;
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -799,14 +799,14 @@ kbd {
 }
 
 .service-summary strong {
-  font-size: 11.5px;
+  font-size: var(--fr-text-sm, 12px);
   line-height: 1.35;
 }
 
 .service-summary small {
   margin-top: 2px;
   color: var(--muted, #737c8f);
-  font-size: 9.5px;
+  font-size: var(--fr-text-xs, 11px);
 }
 
 .service-summary small.warning {
@@ -816,9 +816,9 @@ kbd {
 .summary-chevron {
   flex: none;
   color: var(--muted, #737c8f);
-  font-size: 13px;
+  font-size: var(--fr-text-base, 13px);
   transform: rotate(0deg);
-  transition: transform 150ms ease;
+  transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .is-expanded .summary-chevron {
@@ -837,8 +837,8 @@ kbd {
   color: #b42b50;
   background: transparent;
   cursor: pointer;
-  font-size: 10px;
-  font-weight: 650;
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 600;
 }
 
 .delete-button:hover {
@@ -864,7 +864,7 @@ kbd {
 
 .editor-field > span {
   color: var(--muted, #737c8f);
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 700;
 }
 
@@ -881,7 +881,7 @@ kbd {
 .field-hint {
   margin-top: -2px;
   color: var(--muted, #737c8f);
-  font-size: 9px;
+  font-size: var(--fr-text-xs, 11px);
 }
 
 .field-warning {
@@ -925,7 +925,7 @@ kbd {
 
 .hotkey-button small {
   color: var(--muted, #737c8f);
-  font-size: 9px;
+  font-size: var(--fr-text-xs, 11px);
 }
 
 @media (max-width: 900px) {
@@ -982,6 +982,13 @@ kbd {
 
   .profile-switch {
     margin-left: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-card,
+  .summary-chevron {
+    transition: none;
   }
 }
 </style>

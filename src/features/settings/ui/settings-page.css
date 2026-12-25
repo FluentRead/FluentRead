@@ -487,7 +487,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
   .settings-app .sidebar .search-box { height: 34px; margin-bottom: 8px; }
   .settings-app .sidebar nav {
     flex: 1 1 auto;
-    min-height: 0; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 2px 2px 4px;
+    min-height: 0; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 2px 2px 24px;
     align-content: start; overscroll-behavior-y: contain;
     scrollbar-gutter: stable; scrollbar-width: thin;
   }
@@ -617,10 +617,23 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
 
 /* 侧栏底部「已修改项」低调辅助入口与搜索落地焦点高亮提示 */
 .settings-app .sidebar .sidebar-footer {
+  position: relative;
   flex: none;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--fr-border-subtle, var(--line));
+}
+@media (min-width: 701px) {
+  .settings-app .sidebar .sidebar-footer::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 28px;
+    background: linear-gradient(to top, var(--surface) 14%, transparent 100%);
+    pointer-events: none;
+  }
 }
 .settings-app .sidebar .modified-summary-trigger {
   display: inline-flex;

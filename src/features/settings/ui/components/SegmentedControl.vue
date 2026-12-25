@@ -127,7 +127,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
   overflow-wrap: break-word;
   word-break: normal;
   line-height: 1.4;
-  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .segmented-control.compact { padding: 3px; border-radius: var(--fr-control-radius, 8px); }
@@ -142,4 +142,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
 }
 .segmented-control button:disabled { cursor: not-allowed; opacity: .55; }
 .segmented-control button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  .segmented-control button { transition: none; }
+}
 </style>

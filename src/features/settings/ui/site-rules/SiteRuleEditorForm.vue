@@ -526,4 +526,9 @@ const wt = (key: SiteRulesWorkspaceMessageKey, values?: Readonly<Record<string, 
     grid-template-columns: minmax(0, 1fr);
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .mode-card {
+    transition: none;
+  }
+}
 </style>

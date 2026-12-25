@@ -591,7 +591,7 @@ function resetAppearance(): void {
   cursor: pointer;
   font: inherit;
   text-align: left;
-  transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .translation-style-card:hover {
@@ -979,4 +979,11 @@ function resetAppearance(): void {
   color: var(--ink);
 }
 @container (max-width: 480px) { .translation-style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .translation-style-order { flex-wrap: wrap; } }
+@media (prefers-reduced-motion: reduce) {
+  .translation-style-card,
+  .translation-appearance-chevron,
+  .translation-appearance-reset {
+    transition: none;
+  }
+}
 </style>

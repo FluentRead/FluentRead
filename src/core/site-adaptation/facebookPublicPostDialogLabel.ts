@@ -62,12 +62,49 @@ function nativeText(node: Node, checkAncestors = true): string {
     return result;
 }
 
-function findNativeElementsById(doc: Document, token: string): Element[] {
+function isOwnedSelf(element: Element): boolean {
+    return element.getAttribute('data-fr-translation-owned') === 'true';
+}
+
+function nextElementAfter(node: Element, root: Element): Element | null {
+    let current: Element | null = node;
+    while (current && current !== root && !current.nextElementSibling) current = current.parentElement;
+    return current && current !== root ? current.nextElementSibling : null;
+}
+
+/** 有界遍历原生后代元素，遇到自有译文子树直接跳过，避免 querySelectorAll('*') 与逐节点 closest。 */
+export function facebookEveryNativeElement(
+    root: Element,
+    predicate: (element: Element) => boolean,
+    includeRoot = true,
+    maxNodes = 256,
+): boolean {
+    if (includeRoot && !predicate(root)) return false;
+    let node: Element | null = root.firstElementChild;
+    let visited = 0;
+    while (node) {
+        if (++visited > maxNodes) return false;
+        if (isOwnedSelf(node)) {
+            node = nextElementAfter(node, root);
+            continue;
+        }
+        if (!predicate(node)) return false;
+        node = node.firstElementChild ?? nextElementAfter(node, root);
+    }
+    return true;
+}
+
+function findNativeElementsById(doc: Document, dialog: Element, token: string): Element[] {
+    const direct = doc.getElementById(token);
+    if (!direct) return [];
+    if (!isOwned(direct) && direct.closest(dialogSelector) !== dialog) return [direct];
     const selector = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
         ? `#${CSS.escape(token)}`
         : `[id="${token.replace(/\\/gu, '\\\\').replace(/"/gu, '\\"')}"]`;
     const matches: Element[] = [];
-    for (const candidate of doc.querySelectorAll(selector)) {
+    // 已定位直属目标在当前 dialog 内时，优先在 dialog 子树内查重，避免全文档 querySelectorAll。
+    const scope = isOwned(direct) ? doc : dialog;
+    for (const candidate of scope.querySelectorAll(selector)) {
         if (candidate.id === token && !isOwned(candidate)) matches.push(candidate);
     }
     return matches;
@@ -90,10 +127,11 @@ export {isOwned as isFacebookOwned, nativeElements as facebookNativeElements, re
 
 /** heading/span 的普通包装可变化，但不能因文字相同而吞掉链接、控件、换行或引用结构。 */
 function isPlainLabel(heading: Element): boolean {
-    const elements = [heading, ...nativeElements(heading, '*')];
-    return elements.every(element => (element === heading || element.localName === 'span')
-        && !interactiveAttributes.some(attribute => element.hasAttribute(attribute)))
-        && nativeText(heading).trim().length > 0;
+    return facebookEveryNativeElement(
+        heading,
+        element => (element === heading || element.localName === 'span')
+            && !interactiveAttributes.some(attribute => element.hasAttribute(attribute)),
+    ) && nativeText(heading).trim().length > 0;
 }
 
 export interface FacebookPublicPostContext {
@@ -121,7 +159,7 @@ function computeFacebookPublicPostContext(heading: Element): FacebookPublicPostC
     if (tokens.length === 0 || new Set(tokens).size !== tokens.length) return null;
     const targets: Element[] = [];
     for (const token of tokens) {
-        const matches = findNativeElementsById(dialog.ownerDocument, token);
+        const matches = findNativeElementsById(dialog.ownerDocument, dialog, token);
         if (matches.length !== 1 || !belongsToDialog(matches[0]!)) return null;
         targets.push(matches[0]!);
     }

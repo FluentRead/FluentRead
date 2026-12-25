@@ -410,7 +410,7 @@ const bilingualArtifactClasses = [
 ] as const;
 
 type ClipStyleLike = Partial<CSSStyleDeclaration> & {getPropertyValue: (name: string) => string};
-type TightBilingualClipMeasurements = Pick<TranslationLayoutMeasurements, 'style' | 'rect'>;
+type TightBilingualClipMeasurements = Pick<TranslationLayoutMeasurements, 'style' | 'rect'> & Partial<Pick<TranslationLayoutMeasurements, 'boxMetrics'>>;
 
 function isBilingualArtifactElement(element: Element): boolean {
     if (element.getAttribute('data-fr-translation-owned') === 'true') return true;
@@ -769,7 +769,10 @@ export function hasTightBilingualClip(
         const clipsOverflow = hiddenClipValues.has(overflowY);
         const elementTag = getElementTagName(element);
         if (clipsOverflow || (!ownerRequiresHardClip && !strictCompactProseTags.has(elementTag) && !compactListOrCellTags.has(elementTag))) {
-            const clientHeight = element.clientHeight;
+            const box = measurements?.boxMetrics
+                ? measurements.boxMetrics(element)
+                : {clientHeight: element.clientHeight, scrollHeight: element.scrollHeight};
+            const clientHeight = box?.clientHeight ?? 0;
             let innerHeight: number | null = null;
             if (clientHeight > 0) {
                 const verticalPadding =
@@ -783,7 +786,7 @@ export function hasTightBilingualClip(
             }
             const effectiveLineHeight = getEffectiveLineHeight(style);
             if (innerHeight !== null && innerHeight > 0 && innerHeight <= effectiveLineHeight * 1.9) {
-                if (clipsOverflow && clientHeight > 0 && element.scrollHeight > clientHeight + 1) return true;
+                if (clipsOverflow && clientHeight > 0 && box!.scrollHeight > clientHeight + 1) return true;
                 const ownerRect = getElementRect(owner, measurements);
                 const currentRect = element === owner ? ownerRect : getElementRect(element, measurements);
                 if (ownerRect && currentRect && ownerRect.height > 0 && currentRect.height > 0 &&

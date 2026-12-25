@@ -1423,7 +1423,10 @@ describe('content composition root 的真实页面入口联动', () => {
         key(page, 'keyup', {key: 'Alt', code: 'AltLeft'});
         expect(features.handleTranslation).toHaveBeenCalledWith(30, 40, {inputSource: 'mouse-shortcut'});
         const event = key(doc.body, 'keydown', {key: 'h', code: 'KeyH', altKey: true}); expect(event.defaultPrevented).toBe(true);
-        vi.advanceTimersByTime(180); await settle();
+        await vi.advanceTimersByTimeAsync(0); await settle(); await vi.advanceTimersByTimeAsync(180); await settle();
+        await vi.waitFor(async () => {
+            expect(await message({type: 'GET_INFORMATION_HIGHLIGHT_STATE'})).toMatchObject({success: true, state: {enabled: true, processedParagraphs: 1}});
+        });
         expect(send.mock.calls.some(([payload]) => payload.type === 'SCORE_INFORMATION_HIGHLIGHT')).toBe(false);
         const stateReply = await message({type: 'GET_INFORMATION_HIGHLIGHT_STATE'});
         expect(stateReply).toMatchObject({success: true, state: {enabled: true, processedParagraphs: 1}});
@@ -1444,7 +1447,10 @@ describe('content composition root 的真实页面入口联动', () => {
         const liveConfig = mocks.config as unknown as Config;
         liveConfig.informationHighlight = {...liveConfig.informationHighlight, enabled: true, clickToTranslate: true};
         mocks.subscribeConfig.mock.calls[0][0](mocks.config);
-        vi.advanceTimersByTime(180); await settle();
+        await vi.waitFor(async () => {
+            await vi.advanceTimersByTimeAsync(180); await settle();
+            expect(await message({type: 'GET_INFORMATION_HIGHLIGHT_STATE'})).toMatchObject({success: true, state: {enabled: true, processedParagraphs: 1}});
+        });
 
         const paragraph = doc.querySelector('p')!;
         const dispatchClick = () => {

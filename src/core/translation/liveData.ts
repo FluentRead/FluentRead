@@ -7,7 +7,9 @@
 
 const number = String.raw`[+-]?\p{Nd}+(?:[.,\s]\p{Nd}+)*`;
 const unit = String.raw`(?:milliseconds?|msecs?\.?|ms|seconds?|secs?\.?|s|minutes?|mins?\.?|m|hours?|hrs?\.?|h|days?|d|毫秒|秒[钟鐘]?|分[钟鐘鍾]?|小[时時]|[时時]|天)`;
-const duration = new RegExp(String.raw`^(?:in\s+)?(?:${number}\s*${unit}\s*[,，]?\s*)+(?:ago|前|后|後)?$`, 'iu');
+const durationPrefix = /^in /iu;
+const durationSegment = new RegExp(String.raw`${number} ?${unit}`, 'iuy');
+const durationSuffix = /(?:ago|前|后|後)$/iuy;
 const numeric = new RegExp(String.raw`^[\p{Sc}]?\s*${number}\s*(?:[%‰]|[kmb])?$`, 'iu');
 const meridiem = String.raw`(?:a\.?m\.?|p\.?m\.?)`;
 const localizedMeridiem = String.raw`(?:上午|下午|凌晨|早上|晚上|中午)`;
@@ -24,6 +26,27 @@ const localizedDate = new RegExp(String.raw`^${localizedDateValue}(?:\s*(?:${loc
 const socialDate = String.raw`(?:${localizedDateValue}|${numericDateValue})`;
 // 仅跳过完整日期展示，不据年/月/日这类共享汉字推断正文语言。
 const localizedTimestamp = new RegExp(String.raw`^(?:${clockValue}\s*·\s*${socialDate}|${socialDate}\s*·\s*${clockValue})$`, 'iu');
+
+/** 线性时间匹配规范化后的时长串，避免嵌套可选量词触发指数级 ReDoS。 */
+function isDurationText(text: string): boolean {
+    let pos = durationPrefix.test(text) ? 3 : 0;
+    let count = 0;
+    while (pos < text.length) {
+        durationSegment.lastIndex = pos;
+        if (!durationSegment.exec(text)) break;
+        count += 1;
+        pos = durationSegment.lastIndex;
+        if (text[pos] === ' ') pos += 1;
+        if (text[pos] === ',' || text[pos] === '，') {
+            pos += 1;
+            if (text[pos] === ' ') pos += 1;
+        }
+    }
+    if (count === 0) return false;
+    if (pos === text.length) return true;
+    durationSuffix.lastIndex = pos;
+    return Boolean(durationSuffix.exec(text));
+}
 
 /** 仅匹配整个展示值；“The task takes 5 minutes” 等正文继续翻译。 */
 export function isNonTranslatableLiveData(value: string): boolean {
@@ -49,5 +72,5 @@ export function isNonTranslatableLiveData(value: string): boolean {
     if (!mayHaveDigit) return false;
     const text = (ascii ? value : value.normalize('NFKC')).replace(/[\s\u3000]+/gu, ' ').trim();
     return text !== '' && text.length <= 128 && (numeric.test(text) || clock.test(text) || dateTime.test(text) ||
-        localizedClock.test(text) || localizedDate.test(text) || localizedTimestamp.test(text) || duration.test(text));
+        localizedClock.test(text) || localizedDate.test(text) || localizedTimestamp.test(text) || isDurationText(text));
 }

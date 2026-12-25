@@ -106,15 +106,20 @@ function extractRightmostCompound(selector: string): string {
 function parseRightmostHint(selector: string): RightmostSelectorHint | null {
     if (selector.includes('\\') || selector.includes('/*') || selector.includes('&') || !/^[\x20-\x7e]+$/u.test(selector)) return null;
     const compound = extractRightmostCompound(selector);
+    if (!compound) return null;
     let tag: string | undefined;
     let id: string | undefined;
     const classes: string[] = [];
     const attrs: string[] = [];
     let i = 0;
     if (compound[0] === '*') {
+        if (compound[1] === '|') return null;
         i = 1;
+    } else if (compound[0] === '|') {
+        return null;
     } else if (/^[a-zA-Z]/u.test(compound)) {
-        const match = /^[a-zA-Z][a-zA-Z0-9-]*/u.exec(compound)!;
+        const match = /^[a-zA-Z][a-zA-Z0-9-]*/u.exec(compound);
+        if (!match || compound[match[0].length] === '|') return null;
         tag = match[0].toLowerCase();
         i = match[0].length;
     }
@@ -122,19 +127,23 @@ function parseRightmostHint(selector: string): RightmostSelectorHint | null {
         const ch = compound[i]!;
         const slice = compound.slice(i);
         if (ch === '.') {
-            const match = /^\.([a-zA-Z_-][a-zA-Z0-9_-]*)/u.exec(slice)!;
+            const match = /^\.([a-zA-Z_-][a-zA-Z0-9_-]*)/u.exec(slice);
+            if (!match) return null;
             classes.push(match[1]!);
             i += match[0].length;
         } else if (ch === '#') {
-            const match = /^#([a-zA-Z_-][a-zA-Z0-9_-]*)/u.exec(slice)!;
+            const match = /^#([a-zA-Z_-][a-zA-Z0-9_-]*)/u.exec(slice);
+            if (!match) return null;
             id = match[1]!;
             i += match[0].length;
         } else if (ch === '[') {
-            const match = /^\[\s*([a-zA-Z_-][a-zA-Z0-9_-]*)(?:\s*[~|^$*]?=\s*(?:"[^"]*"|'[^']*'|[^\s\]"']+)\s*(?:[isIS]\s*)?)?\s*\]/u.exec(slice)!;
+            const match = /^\[\s*([a-zA-Z_-][a-zA-Z0-9_-]*)(?:\s*[~|^$*]?=\s*(?:"[^"]*"|'[^']*'|[^\s\]"']+)\s*(?:[isIS]\s*)?)?\s*\]/u.exec(slice);
+            if (!match) return null;
             attrs.push(match[1]!.toLowerCase());
             i += match[0].length;
-        } else {
-            const match = /^::?([a-zA-Z-]+)/u.exec(slice)!;
+        } else if (ch === ':') {
+            const match = /^::?([a-zA-Z-]+)/u.exec(slice);
+            if (!match) return null;
             const pseudoName = match[1]!.toLowerCase();
             i += match[0].length;
             if (compound[i] === '(') {
@@ -159,6 +168,8 @@ function parseRightmostHint(selector: string): RightmostSelectorHint | null {
                     i += 1;
                 }
             }
+        } else {
+            return null;
         }
     }
     if (!tag && !id && classes.length === 0 && attrs.length === 0) return null;

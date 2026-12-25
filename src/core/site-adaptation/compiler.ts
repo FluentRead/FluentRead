@@ -605,6 +605,22 @@ function decorateBuiltinAdapter(adapter: TranslationSiteAdapter): TranslationSit
     }
     if (decorated !== adapter) {
         const extra = DECORATED_BUILTIN_EXTRA_ATTRIBUTES[adapter.id]!;
+        if (Object.getOwnPropertyDescriptor(decorated, 'observedAttributes')?.configurable !== false) {
+            let resolvedObserved: string[] | null | undefined;
+            Object.defineProperty(decorated, 'observedAttributes', {
+                enumerable: true,
+                configurable: true,
+                get(): string[] | null {
+                    if (resolvedObserved === undefined) {
+                        const base = adapter.observedAttributes;
+                        resolvedObserved = base === null
+                            ? null
+                            : [...new Set([...(base ?? []), ...extra])];
+                    }
+                    return resolvedObserved;
+                },
+            });
+        }
         let resolvedDeps: string[] | null | undefined;
         Object.defineProperty(decorated, 'attributeDependencies', {
             enumerable: true,

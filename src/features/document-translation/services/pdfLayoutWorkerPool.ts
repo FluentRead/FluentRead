@@ -274,14 +274,12 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
                     reject(new DOMException('PDF 计算任务已取消', 'AbortError'));
                     return;
                 }
-                const active = inflight.get(task.id);
-                if (active) {
-                    inflight.delete(task.id);
-                    terminateSlot(active.slot);
-                    cleanupTask(task);
-                    reject(new DOMException('PDF 计算任务已取消', 'AbortError'));
-                    dispatch();
-                }
+                const active = inflight.get(task.id)!;
+                inflight.delete(task.id);
+                terminateSlot(active.slot);
+                cleanupTask(task);
+                reject(new DOMException('PDF 计算任务已取消', 'AbortError'));
+                dispatch();
             };
             task = {
                 id,

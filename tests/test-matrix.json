@@ -774,7 +774,10 @@
       "tests/selectionAudioHelpers.test.ts",
       "tests/registerUiPorts.test.ts",
       "tests/fullPageLayoutObserverLifecycle.test.ts",
-      "tests/videoSubtitleStylesSplit.test.ts"
+      "tests/videoSubtitleStylesSplit.test.ts",
+      "tests/documentComposablesModels.test.ts",
+      "tests/documentComposablesReader.test.ts",
+      "tests/documentComposablesWorkflows.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

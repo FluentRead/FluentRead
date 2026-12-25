@@ -327,7 +327,11 @@ export function useDocumentRichPreview(options: UseDocumentRichPreviewOptions) {
     richPreviewTimer = undefined;
   }
 
+  let richPreviewInitialized = false;
   watch([richPreviewDocument, richSegmentRange, options.isDark, options.richBilingualLayout, options.richReadingTheme, options.richFontFamily], () => {
+    const nextHtml = buildRichPreview();
+    if (richPreviewInitialized && nextHtml === richFrameHtml.value) return;
+    richPreviewInitialized = true;
     clearTimeout(richPreviewTimer);
     richPreviewTimer = undefined;
     stopRichFrameListeners?.();
@@ -335,7 +339,7 @@ export function useDocumentRichPreview(options: UseDocumentRichPreviewOptions) {
     pendingRichSegmentIds.clear();
     options.richOutline.value = [];
     activeRichHeadingIndex.value = -1;
-    richFrameHtml.value = buildRichPreview();
+    richFrameHtml.value = nextHtml;
   }, {immediate: true});
 
   watch([options.effectivePreviewMode, options.translating], () => refreshRichPreview(true));

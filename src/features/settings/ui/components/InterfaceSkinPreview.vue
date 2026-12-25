@@ -189,7 +189,8 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   overflow: hidden;
   color: var(--ink);
   font-size: var(--fr-text-base, 13px);
-  font-weight: 650;
+  font-weight: 600;
+  line-height: var(--fr-leading-ui, 1.45);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -205,6 +206,7 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   background: var(--surface-soft);
   font-size: var(--fr-text-xs, 11px);
   font-weight: 600;
+  line-height: var(--fr-leading-ui, 1.45);
   white-space: nowrap;
 }
 
@@ -415,8 +417,13 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   margin: 0;
   color: var(--muted);
   font-size: var(--fr-text-sm, 12px);
-  line-height: 1.5;
+  line-height: var(--fr-leading-ui, 1.45);
+  text-wrap: pretty;
   overflow-wrap: anywhere;
+}
+
+.skin-stage-description:lang(zh) {
+  text-wrap: wrap;
 }
 
 .skin-stage-chips {
@@ -435,6 +442,7 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   background: var(--surface-soft);
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 .skin-stage-chip.is-mono {

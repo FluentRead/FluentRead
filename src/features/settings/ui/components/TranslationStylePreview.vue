@@ -178,7 +178,7 @@ function selectPageFont(value: string | number): void {
   padding: 7px 8px 7px 12px;
   border-bottom: 1px solid var(--line);
 }
-.translation-style-preview-toolbar > strong { color: var(--ink); font-size: 11.5px; }
+.translation-style-preview-toolbar > strong { color: var(--ink); font-size: var(--fr-text-sm, 12px); font-weight: 600; line-height: var(--fr-leading-ui, 1.45); }
 
 .translation-style-preview-controls {
   display: flex;
@@ -201,7 +201,8 @@ function selectPageFont(value: string | number): void {
   min-height: 24px;
   padding: 0 9px;
   border-radius: 7px;
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 /* 预览模拟网站本身的配色，不跟随扩展皮肤，避免误判网页上的实际效果。 */
@@ -249,23 +250,31 @@ function selectPageFont(value: string | number): void {
   border-top: 1px solid var(--line);
   color: var(--ink);
   background: var(--surface);
-  font-size: 11.5px;
-  line-height: 1.45;
+  font-size: var(--fr-text-sm, 12px);
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 .translation-style-preview-badge {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   color: var(--brand-strong);
   background: var(--brand-soft);
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 700;
+  line-height: var(--fr-leading-ui, 1.45);
+  font-variant-numeric: tabular-nums;
 }
 
 .translation-style-preview-caption small {
   flex-basis: 100%;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
+  text-wrap: pretty;
+}
+
+.translation-style-preview-caption small:lang(zh) {
+  text-wrap: wrap;
 }
 
 @media (max-width: 460px) {

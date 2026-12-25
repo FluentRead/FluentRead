@@ -33,6 +33,7 @@
 
 .popup-skin-scope[data-popup-theme="dark"] {
   color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
   --fr-color-page: #14171c;
   --fr-color-surface: #1b1f26;
   --fr-color-surface-soft: #222731;
@@ -92,6 +93,7 @@
 .popup-skin-scope[data-interface-skin="blueprint"],
 .popup-skin-scope[data-interface-skin="starlight"] {
   color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
   --fr-color-danger: #ff7b93;
   --fr-success-indicator: #4ade80;
 }
@@ -151,6 +153,8 @@
   color: var(--skin-ink);
   background: var(--skin-page-bg, var(--skin-page));
   font-family: var(--skin-font-family, inherit);
+  text-autospace: normal;
+  font-optical-sizing: auto;
 }
 
 .popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-popup {
@@ -160,6 +164,8 @@
   color: var(--skin-ink);
   background: var(--skin-page-bg, var(--skin-page));
   font-family: var(--skin-font-family, inherit);
+  text-autospace: normal;
+  font-optical-sizing: auto;
   box-shadow: var(--skin-preview-shadow, 0 10px 26px rgba(15, 23, 42, 0.08));
 }
 
@@ -169,6 +175,7 @@
 .popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-brand strong,
 .popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-feature strong {
   font-family: var(--skin-heading-font, var(--skin-font-family, inherit));
+  text-wrap: balance;
 }
 
 /* 顶部栏与快捷入口按钮 */
@@ -180,6 +187,7 @@
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .brand small,
 .popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-brand small {
   color: var(--skin-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .settings-button,
@@ -427,6 +435,7 @@
 .popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-footer {
   border-color: var(--skin-line);
   color: var(--skin-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .opensource-link,

@@ -53,6 +53,22 @@
   --fr-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --fr-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
+  /* 行高、字距与阅读行宽语义 Token（与 src/ui/styles/tokens.css 1:1 对齐） */
+  --fr-leading-tight: 1.2;
+  --fr-leading-heading: 1.3;
+  --fr-leading-ui: 1.45;
+  --fr-leading-body: 1.6;
+  --fr-leading-cjk: 1.75;
+  --fr-tracking-display: -0.02em;
+  --fr-tracking-heading: -0.015em;
+  --fr-tracking-body: 0;
+  --fr-tracking-label: 0.06em;
+  --fr-measure-prose: 62ch;
+  --fr-measure-cjk: 40ic;
+
+  text-autospace: normal;
+  font-optical-sizing: auto;
+
   /* 层级阴影 */
   --fr-shadow-xs: 0 1px 3px rgba(23, 32, 51, .04);
   --fr-shadow-brand-action: 0 4px 12px rgba(233, 50, 103, .20);
@@ -121,6 +137,7 @@
   --fr-info: #9bc5f2;
   --fr-info-soft: #1f3045;
   color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -157,5 +174,6 @@
     --fr-info: #9bc5f2;
     --fr-info-soft: #1f3045;
     color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
   }
 }

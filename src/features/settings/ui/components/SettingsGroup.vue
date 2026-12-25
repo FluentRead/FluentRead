@@ -39,9 +39,13 @@ defineProps<{
   box-shadow: var(--fr-card-shadow, none);
 }
 
+.settings-group + .settings-group {
+  margin-top: var(--fr-space-6, 24px);
+}
+
 .settings-group-heading {
   margin: 0;
-  padding: var(--fr-card-heading-padding-block, 16px) var(--fr-card-padding-inline, 20px);
+  padding: calc(var(--fr-card-heading-padding-block, 16px) + 4px) var(--fr-card-padding-inline, 20px) calc(var(--fr-card-heading-padding-block, 16px) - 4px);
   border-bottom: 1px solid var(--fr-card-border, var(--line));
   border-radius: calc(var(--fr-card-radius, 14px) - 1px) calc(var(--fr-card-radius, 14px) - 1px) 0 0;
 }
@@ -67,8 +71,12 @@ defineProps<{
   box-shadow: none !important;
 }
 
-.settings-group-body :deep(:is(.settings-item, .el-row) + :is(.settings-item, .el-row)) {
-  border-top: 1px solid var(--fr-card-border, var(--line)) !important;
+.settings-group-body :deep(:is(.settings-item, .el-row):first-child) {
+  padding-top: calc(var(--fr-settings-row-padding-block, 14px) + 4px);
+}
+
+.settings-group-body :deep(:is(.settings-item, .el-row):last-child) {
+  padding-bottom: calc(var(--fr-settings-row-padding-block, 14px) + 4px);
 }
 
 .settings-group-body :deep(.el-row:hover) {

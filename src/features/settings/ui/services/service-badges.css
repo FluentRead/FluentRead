@@ -11,14 +11,15 @@
   min-height: 20px;
   min-width: 0;
   max-width: 100%;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border: 1px solid var(--line, #e3e6ed);
   border-radius: var(--fr-radius-xs, 6px);
   color: var(--muted, #5b6476);
   background: var(--surface-soft, #f6f7f9);
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
-  line-height: 16px;
+  line-height: var(--fr-leading-ui, 1.45);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

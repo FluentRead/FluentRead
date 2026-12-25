@@ -1,13 +1,21 @@
 /**
  * @file src/ui/styles/interface-font.css
- * 文件职责：为 Popup 和 Options 提供共享的字体变量与控件继承规则。
- * 主要内容：默认系统无衬线字体；用户选择后由字体服务按需注册 FontFace。
- * 模块边界：只作用于扩展自有页面，无静态远程字体规则，不预加载未选方案。
+ * 文件职责：为 Popup、Sidepanel 和 Options 提供共享的界面字体变量、光学排版特性、中日文强调防伪斜体与暗色抗锯齿规则。
+ * 主要内容：声明默认系统无衬线字体栈（并挂载在 tokens.css 中定义的纯本地度量校准回退字体），开启 text-autospace 与 font-optical-sizing，规范表单控件字体继承、CJK 语义强调与暗色防光晕平滑渲染。
+ * 模块边界：只作用于扩展自有页面，无静态远程字体规则或预加载声明，所有按需字体由字体服务在运行期动态注册，不注入宿主网页。
  */
 :root {
-  --interface-font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --interface-font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'FluentRead InterFallback', sans-serif;
   --el-font-family: var(--interface-font-family);
   font-family: var(--interface-font-family);
+  text-autospace: normal;
+  font-optical-sizing: auto;
+}
+
+:root.dark,
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  -webkit-font-smoothing: antialiased;
 }
 
 :root body,
@@ -17,4 +25,12 @@
 :root select,
 :root textarea {
   font-family: var(--interface-font-family);
+  font-feature-settings: inherit;
+  letter-spacing: inherit;
+}
+
+:lang(zh) em,
+:lang(ja) em {
+  font-style: normal;
+  font-weight: 600;
 }

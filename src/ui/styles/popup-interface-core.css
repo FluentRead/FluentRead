@@ -24,8 +24,9 @@
 :root[data-popup-root] .popup-shell .translate-label {
   min-width: 0;
   overflow-wrap: anywhere;
-  line-height: 1.25;
+  line-height: 1.35;
   text-align: center;
+  text-wrap: balance;
   white-space: normal;
 }
 
@@ -34,5 +35,6 @@
 }
 
 :root[data-popup-root] .popup-shell .feature-card strong {
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }

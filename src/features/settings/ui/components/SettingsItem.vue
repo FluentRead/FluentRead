@@ -62,15 +62,15 @@ const props = withDefaults(defineProps<{
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   overflow-wrap: anywhere;
 }
 
 .settings-item-copy :deep(strong) {
   color: var(--ink);
-  font-size: 13px;
-  font-weight: 550;
-  line-height: 1.45;
+  font-size: var(--fr-text-base, 13px);
+  font-weight: 500;
+  line-height: var(--fr-leading-ui, 1.45);
 }
 
 /* 自定义文案插槽也可复用标签行样式，因此从文案区向下穿透匹配。 */
@@ -84,9 +84,17 @@ const props = withDefaults(defineProps<{
 .settings-item-copy :deep(.settings-item-label .field-help) { margin: -3px 0; }
 
 .settings-item-copy :deep(small) {
+  max-width: min(100%, var(--fr-measure-prose, 62ch));
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.55;
+  font-size: var(--fr-text-sm, 12px);
+  line-height: var(--fr-leading-body, 1.6);
+  text-wrap: pretty;
+}
+
+.settings-item-copy :deep(small):lang(zh) {
+  max-width: min(100%, var(--fr-measure-cjk, 40ic));
+  line-height: var(--fr-leading-cjk, 1.75);
+  text-wrap: wrap;
 }
 
 .settings-item-control {

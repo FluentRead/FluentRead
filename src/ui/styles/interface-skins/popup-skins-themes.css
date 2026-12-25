@@ -35,7 +35,7 @@
   --skin-panel-radius: 18px;
   --skin-preview-radius: 18px;
   --skin-control-radius: 12px;
-  --skin-action-radius: 999px;
+  --skin-action-radius: 9999px;
   --skin-feature-radius: 15px;
   --skin-icon-radius: 50%;
   --skin-panel-border: 1px solid rgba(255, 255, 255, 0.84);
@@ -85,7 +85,7 @@
   --skin-panel-radius: 18px;
   --skin-preview-radius: 18px;
   --skin-control-radius: 12px;
-  --skin-action-radius: 999px;
+  --skin-action-radius: 9999px;
   --skin-feature-radius: 15px;
   --skin-icon-radius: 50%;
   --skin-panel-border: 1px solid rgba(186, 224, 255, 0.22);
@@ -577,7 +577,7 @@
   --skin-action-bg: #34d36e;
   --skin-action-hover: #4ade80;
   --skin-action-text: #04140a;
-  --skin-font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --skin-font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
   --skin-panel-radius: 2px;
   --skin-preview-radius: 2px;
   --skin-control-radius: 2px;
@@ -701,7 +701,7 @@
   --skin-panel-radius: 18px;
   --skin-preview-radius: 18px;
   --skin-control-radius: 12px;
-  --skin-action-radius: 999px;
+  --skin-action-radius: 9999px;
   --skin-feature-radius: 15px;
   --skin-icon-radius: 50%;
   --skin-panel-shadow: 0 6px 20px rgba(212, 53, 111, 0.10);
@@ -743,7 +743,7 @@
   --skin-panel-radius: 18px;
   --skin-preview-radius: 18px;
   --skin-control-radius: 12px;
-  --skin-action-radius: 999px;
+  --skin-action-radius: 9999px;
   --skin-feature-radius: 15px;
   --skin-icon-radius: 50%;
   --skin-panel-shadow: 0 8px 22px rgba(0, 0, 0, 0.40);
@@ -1145,7 +1145,7 @@
   --skin-panel-radius: 15px;
   --skin-preview-radius: 15px;
   --skin-control-radius: 10px;
-  --skin-action-radius: 999px;
+  --skin-action-radius: 9999px;
   --skin-feature-radius: 12px;
   --skin-icon-radius: 50%;
   --skin-panel-backdrop: blur(10px);

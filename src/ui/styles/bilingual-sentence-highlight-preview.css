@@ -7,40 +7,56 @@
 .bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="rose"] .is-sentence-highlighted {
   background-color: rgba(239, 71, 118, .20);
   text-decoration: underline rgba(239, 71, 118, .72);
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: max(1px, 0.06em);
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: auto;
 }
 .bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="mint"] .is-sentence-highlighted {
   background-color: rgba(45, 182, 153, .20);
   text-decoration: underline rgba(35, 160, 135, .80);
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: max(1px, 0.06em);
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: auto;
 }
 .bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="sky"] .is-sentence-highlighted {
   background-color: rgba(83, 151, 235, .22);
   text-decoration: underline rgba(83, 151, 235, .85);
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: max(1px, 0.06em);
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: auto;
 }
 .bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="underline"] .is-sentence-highlighted {
   background-color: transparent;
   text-decoration: underline rgba(130, 116, 224, .90);
-  text-decoration-thickness: 2px;
+  text-decoration-thickness: max(1.5px, 0.09em);
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: auto;
 }
 .bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="amber"] .is-sentence-highlighted {
   background-color: rgba(245, 178, 65, .23);
   text-decoration: underline rgba(202, 133, 26, .85);
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: max(1px, 0.06em);
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: auto;
 }
 .bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="lavender"] .is-sentence-highlighted {
   background-color: rgba(167, 139, 250, .22);
   text-decoration: underline rgba(139, 111, 219, .85);
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: max(1px, 0.06em);
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: auto;
 }
 .bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="slate"] .is-sentence-highlighted {
   background-color: rgba(148, 163, 184, .18);
   text-decoration: underline rgba(120, 138, 160, .85);
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: max(1px, 0.06em);
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: auto;
 }
 .bilingual-highlight-preview[data-fr-bilingual-sentence-highlight-style="dotted"] .is-sentence-highlighted {
   background-color: transparent;
   text-decoration: underline dotted rgba(83, 151, 235, .90);
-  text-decoration-thickness: 2px;
+  text-decoration-thickness: max(1.5px, 0.09em);
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: auto;
 }

@@ -906,4 +906,52 @@ describe('Google pending authorization ownership', () => {
         await createGoogleDriveSync(f4.ports).commit(previewId, customPass, 'upload', {}, 1, 'c4', {keyMode: 'custom'});
         expect(f4.ports.api.write).toHaveBeenCalledOnce();
     }, 15_000);
+
+    it('records remoteCommitPendingLocalSync when remote write succeeds but local apply or snapshot check fails', async () => {
+        const f = await synced();
+        f.local = config({...f.local, to: 'ja'});
+        const preview = await f.service.prepare(password, 1, 'c1', false);
+        const readSyncState = () => f.state as {baseline: string; remoteCommitPendingLocalSync?: true};
+        const origBaseline = readSyncState().baseline;
+
+        // 1. 远端写入完成后本地配置突变
+        const origWrite = f.ports.api.write;
+        vi.mocked(f.ports.api.write).mockImplementationOnce(async (s, content, prev) => {
+            const file = await origWrite(s, content, prev);
+            f.local = config({...f.local, to: 'ko'});
+            return file;
+        });
+        await expect(f.service.commit(preview.id, password, 'merge', Object.fromEntries(preview.changes.map(c => [c.id, 'remote'])), 1, 'c1'))
+            .rejects.toThrow('云端已更新，但本机配置已变化');
+        expect(readSyncState().remoteCommitPendingLocalSync).toBe(true);
+        expect(readSyncState().baseline).toBe(origBaseline);
+        expect((await f.service.status()).remoteCommitPendingLocalSync).toBe(true);
+
+        // 2. 下次成功提交后自动清除 remoteCommitPendingLocalSync
+        const preview2 = await f.service.prepare(password, 1, 'c1', false);
+        await f.service.commit(preview2.id, password, 'upload', {}, 1, 'c1');
+        expect(readSyncState().remoteCommitPendingLocalSync).toBeUndefined();
+        expect((await f.service.status()).remoteCommitPendingLocalSync).toBeUndefined();
+    });
+
+    it('rejects before remote write if local snapshot changed prior to upload, and marks pending sync on apply failure after remote write', async () => {
+        const f = await synced();
+        f.local = config({...f.local, to: 'ja'});
+        const p1 = await f.service.prepare(password, 1, 'c1', false);
+        vi.mocked(f.ports.api.write).mockClear();
+        let calls = 0;
+        vi.mocked(f.ports.snapshot).mockImplementation(async () => {
+            calls += 1;
+            return calls === 1 ? structuredClone(f.local) : config({...f.local, to: 'es'});
+        });
+        await expect(f.service.commit(p1.id, password, 'upload', {}, 1, 'c1')).rejects.toThrow('本机配置已变化');
+        expect(f.ports.api.write).not.toHaveBeenCalled();
+
+        vi.mocked(f.ports.snapshot).mockImplementation(async () => structuredClone(f.local));
+        const p2 = await f.service.prepare(password, 1, 'c1', false);
+        vi.mocked(f.ports.apply).mockRejectedValueOnce(new Error('disk full'));
+        await expect(f.service.commit(p2.id, password, 'merge', Object.fromEntries(p2.changes.map(c => [c.id, 'remote'])), 1, 'c1'))
+            .rejects.toThrow('云端已更新，但本机保存失败');
+        expect((f.state as {remoteCommitPendingLocalSync?: true}).remoteCommitPendingLocalSync).toBe(true);
+    });
 });

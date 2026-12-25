@@ -25,6 +25,12 @@ function resolveStartupLanguage(locale: string): StartupLanguage {
   }
   return Object.hasOwn(startupCopy, primary) ? primary as StartupLanguage : 'en';
 }
+const STARTUP_FEEDBACK_TIMEOUT_MS = 4_000;
+
+function hasWarmupFailure(): boolean {
+  return Boolean((globalThis as {__fluentReadPopupWarmupFailed?: boolean}).__fluentReadPopupWarmupFailed);
+}
+
 export function createPopupStartupFeedback(selector: string) {
   let disposed = false;
   const copy = startupCopy[resolveStartupLanguage(navigator.language)];
@@ -32,14 +38,28 @@ export function createPopupStartupFeedback(selector: string) {
     if (disposed) return;
     const root = document.querySelector(selector);
     if (!root) return;
-    const section = document.createElement('section');section.className = 'popup-startup-recovery';section.setAttribute('role', 'status');
+    const section = document.createElement('section');
+    section.className = 'popup-startup-recovery';
+    section.setAttribute('role', 'status');
+    section.style.display = 'flex';
+    section.style.flexDirection = 'column';
+    section.style.alignItems = 'center';
+    section.style.justifyContent = 'center';
+    section.style.textAlign = 'center';
+    section.style.boxSizing = 'border-box';
+    section.style.width = '100%';
+    section.style.minHeight = 'min(100vh, max(320px, 60vh))';
+    section.style.margin = '0 auto';
+    section.style.padding = '24px';
+    section.style.gap = '8px';
     const title = document.createElement('strong');title.textContent = failed ? copy.failed : copy.waiting;
-    const detail = document.createElement('p');detail.textContent = copy.preferences;
+    const detail = document.createElement('p');detail.textContent = copy.preferences;detail.style.margin = '0';
     const retry = document.createElement('button');retry.type = 'button';retry.textContent = copy.reopen;
+    retry.style.marginTop = '8px';retry.style.padding = '6px 14px';retry.style.cursor = 'pointer';
     retry.addEventListener('click', () => {if (!disposed) location.reload();});
     section.append(title, detail, retry);root.replaceChildren(section);
   }
-  const timer = setTimeout(() => render(false), 5000);
+  const timer = setTimeout(() => render(hasWarmupFailure()), STARTUP_FEEDBACK_TIMEOUT_MS);
   function dispose() {disposed = true;clearTimeout(timer);window.removeEventListener('pagehide', dispose);}
   window.addEventListener('pagehide', dispose);
   return {fail: () => {clearTimeout(timer);render(true);}, dispose};

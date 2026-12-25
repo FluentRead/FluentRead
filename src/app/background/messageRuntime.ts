@@ -63,6 +63,7 @@ import {VIDEO_SUBTITLE_FRAME_INJECT_MESSAGE} from '@/src/features/video-subtitle
 import {MATERIAL_MESSAGE} from '@/src/features/vocabulary/materialProtocol';
 import {VOCABULARY_BOOK_CHANGED_MESSAGE, VOCABULARY_BOOK_MESSAGE} from '@/src/features/vocabulary/protocol';
 import {createLazyBackgroundHandlers, createLazySingleBackgroundHandler} from './lazyMessageHandlers';
+import {isTrustedSettingsSender} from './handlers/trustedSettingsSender';
 import type {BackgroundRuntimeContext, BackgroundMessageRuntimeOptions} from './messageRuntimeTypes';
 export type {BackgroundMessageRuntimeOptions} from './messageRuntimeTypes';
 const AREA_TYPES = ['fluentReadAreaCapture', 'fluentReadAreaTranslateCapture', 'fluentReadAreaCancel'] as const;
@@ -90,7 +91,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
     const harnessHandler = safeSubRuntime<BackgroundMessageHandler<BackgroundRuntimeContext> | null>(
         'harness', () => installHarnessBackgroundRuntime(writingRuntime?.cancelAll), null,
     );
-    const isOptionsUrl = (url: string) => url.startsWith(browser.runtime.getURL('/options.html'));
+    const optionsUrl = browser.runtime.getURL('/options.html'), isOptionsUrl = (url: string) => isTrustedSettingsSender({url, id: browser.runtime.id}, browser.runtime.id, optionsUrl);
     const sendTabMessage = (tabId: number, message: unknown, sendOptions?: {frameId?: number}) => browser.tabs.sendMessage(tabId, message, sendOptions);
     const handlers: Array<BackgroundMessageHandler<BackgroundRuntimeContext>> = [
         createLazySingleBackgroundHandler<BackgroundRuntimeContext>('fluentReadDictionaryAnki', () => createDictionaryRuntimeHandler()),

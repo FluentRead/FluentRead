@@ -993,4 +993,22 @@ describe('free pool availability waits keep global attempt capacity usable', () 
         expect(load).toHaveBeenCalledTimes(2);
         expect(snapshot.some(item => item.identity === 'persisted-cooldown')).toBe(true);
     });
+
+    it('唯一候选探测失败进入冷却时立即唤醒等待者，避免干等到 deadline', async () => {
+        let rejectFirst!: (error: unknown) => void;
+        const translate = vi.fn(() => new Promise<string>((_res, rej) => { rejectFirst = rej; }));
+        const run = createFreeFallbackRunner(2, {random: () => 0});
+        const sole = {...candidate('sole-line', translate), maxConcurrency: 1};
+        const first = run([sole], {...ownerOptions, timeoutMs: 2_000, cooldownMs: 30_000}).catch(error => error);
+        await settleImmediateWork();
+        const second = run([sole], {...ownerOptions, timeoutMs: 8_000, cooldownMs: 30_000}).catch(error => error);
+        await settleImmediateWork();
+        expect(translate).toHaveBeenCalledTimes(1);
+        rejectFirst(failure(503));
+        const [err1, err2] = await Promise.all([first, second]);
+        expect(String(err1)).toContain('HTTP 503');
+        expect(String(err2)).toContain('所选服务正在冷却');
+        expect(translate).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

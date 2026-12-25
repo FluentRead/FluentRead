@@ -44,18 +44,49 @@
     } catch {
         // 无缓存或存储受限时保留默认启动背景，不能阻断预唤醒或模块加载。
     }
+    try {
+        const head = globals.document?.head;
+        if (head && typeof globals.document.createElement === 'function' && !globals.document.getElementById?.('fr-popup-startup-center')) {
+            const style = globals.document.createElement('style');
+            style.id = 'fr-popup-startup-center';
+            style.textContent = 'html[data-popup-root]:has(#app > .popup-startup, #app > .popup-startup-recovery){width:100%;min-width:var(--interface-popup-width,320px);min-height:max(460px,100vh)}'
+                + 'html[data-popup-root]:has(#app > .popup-startup, #app > .popup-startup-recovery) body.popup-page,'
+                + 'html[data-popup-root]:has(#app > .popup-startup, #app > .popup-startup-recovery) #app{width:100%;min-height:max(460px,100vh)}'
+                + 'html[data-popup-root] .popup-startup,html[data-popup-root] .popup-startup-recovery{min-height:max(460px,100vh);width:100%;box-sizing:border-box}';
+            head.appendChild(style);
+        }
+    } catch {
+        // 样式注入失败不影响默认占位与预唤醒。
+    }
     const message = {type: 'popupStartup'};
+    const markWarmupFailed = () => {
+        globals.__fluentReadPopupWarmupFailed = true;
+    };
     try {
         if (globals.browser?.runtime) {
             globals.__fluentReadPopupWarmup = Promise.resolve(globals.browser.runtime.sendMessage(message))
-                .catch(() => undefined);
+                .catch(() => {
+                    markWarmupFailed();
+                    return undefined;
+                });
         } else if (globals.chrome?.runtime) {
             const runtime = globals.chrome.runtime;
             globals.__fluentReadPopupWarmup = new Promise(resolve => {
-                runtime.sendMessage(message, response => resolve(runtime.lastError ? undefined : response));
-            }).catch(() => undefined);
+                runtime.sendMessage(message, response => {
+                    if (runtime.lastError) {
+                        markWarmupFailed();
+                        resolve(undefined);
+                        return;
+                    }
+                    resolve(response);
+                });
+            }).catch(() => {
+                markWarmupFailed();
+                return undefined;
+            });
         }
     } catch {
+        markWarmupFailed();
         // 正常配置读取负责失败回退，预唤醒不能阻断 HTML 或模块加载。
     }
 })();

@@ -105,6 +105,13 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
     const {getEffectiveRequestModel, isPromptBasedAI, isAIContextEnabled} = identity;
     const legacyBatchUntil = new Map<string, number>();
 
+    function getRecoveryConcurrency(execution: TranslationRequestExecution): number {
+        const serviceLimit = execution.config.serviceRequestLimits?.[execution.service]?.enabled
+            ? execution.config.serviceRequestLimits[execution.service]?.limits.maxConcurrentTranslations
+            : undefined;
+        return normalizeMaxConcurrentTranslations(serviceLimit ?? MAX_RECOVERY_CONCURRENCY);
+    }
+
     function shouldRecoverPageContextLeak(
         execution: TranslationRequestExecution,
         origin: string,
@@ -375,14 +382,19 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
             leakRepairIndexes.push(index);
         }
         if (leakRepairIndexes.length > 0) {
-            await Promise.all(leakRepairIndexes.map(async (index) => {
-                parsed[index] = await callSingleProviderWithoutPageContext(
-                    execution,
-                    {...message, origin: message.origin[index]},
-                    requestDeadline,
-                    pageContext,
-                );
-            }));
+            await mapWithBoundedConcurrency(
+                leakRepairIndexes,
+                getRecoveryConcurrency(execution),
+                execution.abortSignal,
+                async (index) => {
+                    parsed[index] = await callSingleProviderWithoutPageContext(
+                        execution,
+                        {...message, origin: message.origin[index]},
+                        requestDeadline,
+                        pageContext,
+                    );
+                },
+            );
         }
         const invalidRepairIndexes: number[] = [];
         for (let index = 0; index < parsed.length; index += 1) {
@@ -392,17 +404,22 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
             invalidRepairIndexes.push(index);
         }
         if (invalidRepairIndexes.length > 0) {
-            await Promise.all(invalidRepairIndexes.map(async (index) => {
-                const origin = message.origin[index];
-                const repaired = await recoverInvalidResult(
-                    execution, {...message, origin}, parsed[index], requestDeadline, '', pageContext, usedContextFreeRequest, true,
-                );
-                // 单槽恢复不能把上一次完整协议包当作译文；来源已避让本包标记，出现即表示串槽。
-                if (packet && [...packet.starts, ...packet.ends].some(marker => repaired.includes(marker))) {
-                    throw new TranslationSlotResponseError(AI_MULTI_SEGMENT_REPAIR_FAILED);
-                }
-                parsed[index] = repaired;
-            }));
+            await mapWithBoundedConcurrency(
+                invalidRepairIndexes,
+                getRecoveryConcurrency(execution),
+                execution.abortSignal,
+                async (index) => {
+                    const origin = message.origin[index];
+                    const repaired = await recoverInvalidResult(
+                        execution, {...message, origin}, parsed[index], requestDeadline, '', pageContext, usedContextFreeRequest, true,
+                    );
+                    // 单槽恢复不能把上一次完整协议包当作译文；来源已避让本包标记，出现即表示串槽。
+                    if (packet && [...packet.starts, ...packet.ends].some(marker => repaired.includes(marker))) {
+                        throw new TranslationSlotResponseError(AI_MULTI_SEGMENT_REPAIR_FAILED);
+                    }
+                    parsed[index] = repaired;
+                },
+            );
         }
         return parsed;
     }
@@ -474,13 +491,9 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
         }
         if (execution.compositeMember && !supportsTranslationBatch(execution.service)) {
             // 单条协议的成员有界并发执行，仍只在整批校验成功后发布组合批次缓存。
-            const serviceLimit = execution.config.serviceRequestLimits?.[execution.service]?.enabled
-                ? execution.config.serviceRequestLimits[execution.service]?.limits.maxConcurrentTranslations
-                : undefined;
-            const recoveryConcurrency = normalizeMaxConcurrentTranslations(serviceLimit ?? MAX_RECOVERY_CONCURRENCY);
             const translated = await mapWithBoundedConcurrency(
                 message.origin,
-                recoveryConcurrency,
+                getRecoveryConcurrency(execution),
                 execution.abortSignal,
                 (origin) => {
                     const single = {...message, origin};
@@ -544,22 +557,32 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
                 leakRepairs.push({index, origin});
             }
             if (leakRepairs.length > 0) {
-                await Promise.all(leakRepairs.map(async ({index, origin}) => {
-                    results[index] = await callSingleProviderWithoutPageContext(
-                        execution,
-                        {...message, origin},
-                        requestDeadline,
-                        pageContext,
-                    );
-                }));
+                await mapWithBoundedConcurrency(
+                    leakRepairs,
+                    getRecoveryConcurrency(execution),
+                    execution.abortSignal,
+                    async ({index, origin}) => {
+                        results[index] = await callSingleProviderWithoutPageContext(
+                            execution,
+                            {...message, origin},
+                            requestDeadline,
+                            pageContext,
+                        );
+                    },
+                );
             }
         }
-        // 机器与 AI 数组共用逐项质量恢复；仅 AI 的无上下文重试清空提示上下文，多槽修复并发完成。
+        // 机器与 AI 数组共用逐项质量恢复；仅 AI 的无上下文重试清空提示上下文，多槽修复有界并发完成。
         const finalized = Array.from(results, value => value ?? '');
-        return Promise.all(finalized.map((value, index) => recoverInvalidResult(
-            execution, {...message, origin: message.origin[index] ?? ''}, value ?? '',
-            requestDeadline, promptBasedAI && startWithoutPageContext ? '' : context, pageContext,
-        )));
+        return mapWithBoundedConcurrency(
+            finalized,
+            getRecoveryConcurrency(execution),
+            execution.abortSignal,
+            (value, index) => recoverInvalidResult(
+                execution, {...message, origin: message.origin[index] ?? ''}, value ?? '',
+                requestDeadline, promptBasedAI && startWithoutPageContext ? '' : context, pageContext,
+            ),
+        );
     }
 
     return {

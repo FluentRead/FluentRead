@@ -214,13 +214,13 @@ describe('Popup 启动提示', () => {
 });
 
 function createStorageWatchHarness() {
-    const watchers = new Map<string, (value: unknown) => void>();
+    const watchers = new Map<string, (value: unknown, previousValue?: unknown) => void>();
     const unsubscribers = new Map<string, ReturnType<typeof vi.fn>>();
     const storage: ConfigStoragePort = {
         getItem: vi.fn(),
         setItem: vi.fn(),
         removeItem: vi.fn(),
-        watch: vi.fn((key: string, listener: (value: unknown) => void) => {
+        watch: vi.fn((key: string, listener: (value: unknown, previousValue?: unknown) => void) => {
             watchers.set(key, listener);
             const unsubscribe = vi.fn();
             unsubscribers.set(key, unsubscribe);
@@ -302,5 +302,66 @@ describe('后台配置变化广播', () => {
             '[FluentRead] 扩展配置变化广播失败',
             '[FluentRead] 网页配置变化广播失败',
         ]);
+    });
+
+    it('按字段序无关轻量指纹去重、尾沿合并连续配置广播、透传 revision 并短路相同凭据', async () => {
+        vi.useFakeTimers();
+        try {
+            const harness = createStorageWatchHarness();
+            const sendRuntimeMessage = vi.fn().mockResolvedValue(undefined);
+            const broadcastTabMessage = vi.fn().mockResolvedValue(undefined);
+            const dispose = installConfigStorageBroadcast(harness.storage, {
+                sendRuntimeMessage,
+                broadcastTabMessage,
+                queryTabs: vi.fn().mockResolvedValue([]),
+                sendTabMessage: vi.fn().mockResolvedValue(undefined),
+                warn: vi.fn(),
+            });
+
+            // 连续 3 次配置变化 -> 尾沿合并为 1 次网页广播（仅含 type/key），extension runtime 消息透传最新 revision
+            harness.watchers.get('local:config')?.({a: 1, b: {x: 1, y: 2}, __fluentConfigRevision: 2});
+            harness.watchers.get('local:config')?.({a: 1, b: {x: 1, y: 3}, __fluentConfigRevision: 3});
+            harness.watchers.get('local:config')?.({b: {y: 3, x: 1}, a: 1, count: 99, __fluentConfigRevision: 3});
+            expect(sendRuntimeMessage).toHaveBeenLastCalledWith({
+                type: CONFIG_STORAGE_CHANGED_MESSAGE,
+                key: 'local:config',
+                revision: 3,
+            });
+            expect(broadcastTabMessage).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(100);
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(1);
+            expect(broadcastTabMessage).toHaveBeenCalledWith(
+                {type: CONFIG_STORAGE_CHANGED_MESSAGE, key: 'local:config'},
+                expect.any(AbortSignal),
+            );
+
+            // 键序变化且仅忽略 count / __fluentCountOperations -> 不再次广播
+            harness.watchers.get('local:config')?.({
+                __fluentConfigRevision: 3,
+                __fluentCountOperations: [{id: 'c1'}],
+                count: 100,
+                b: {x: 1, y: 3},
+                a: 1,
+            });
+            await vi.advanceTimersByTimeAsync(200);
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(1);
+
+            // 凭据值完全相同时短路不向网页广播
+            harness.watchers.get('local:credentials')?.({token: {openai: 'sk-same'}}, {token: {openai: 'sk-same'}});
+            await vi.advanceTimersByTimeAsync(200);
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(1);
+
+            // 模型/轮换等缓存敏感变更立即广播，不等待尾沿合并窗口
+            harness.watchers.get('local:config')?.({b: {y: 3, x: 1}, a: 1, apiKeyRotationEnabled: {openai: true}, __fluentConfigRevision: 4});
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(2);
+
+            // dispose() 清理未触发的合并定时器
+            harness.watchers.get('local:config')?.({a: 2, apiKeyRotationEnabled: {openai: true}, __fluentConfigRevision: 5});
+            dispose();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

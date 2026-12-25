@@ -131,6 +131,32 @@ function isUnknownPageContextError(error: unknown): boolean {
   return error instanceof TranslationRequestError && error.code === TRANSLATION_PAGE_CONTEXT_UNKNOWN_CODE;
 }
 
+function isStreamDisconnectedError(error: unknown): boolean {
+  return error instanceof TranslationRequestError && error.code === 'TRANSLATION_STREAM_DISCONNECTED';
+}
+
+function createStreamDisconnectedError(): TranslationRequestError {
+  return new TranslationRequestError({
+    marker: TRANSLATION_ERROR_MARKER,
+    message: '流式翻译通道已断开',
+    kind: 'network',
+    retryable: true,
+    code: 'TRANSLATION_STREAM_DISCONNECTED',
+  });
+}
+
+function invokeSegmentSafely(
+  onSegment: (index: number, text: string) => void,
+  index: number,
+  text: string,
+): void {
+  try {
+    onSegment(index, text);
+  } catch (error) {
+    console.warn('[FluentRead] 流式翻译分段回调异常:', error);
+  }
+}
+
 interface ActiveStreamPortRequest {
   onSegment: (index: number, text: string) => void;
   resolve: (value: unknown) => void;
@@ -160,7 +186,7 @@ function getOrCreateTranslationStreamPort(): StreamPortLike | null {
     const entry = activeStreamRequests.get(event.requestId);
     if (!entry) return;
     if (event.type === 'segment' && typeof event.index === 'number' && typeof event.text === 'string') {
-      entry.onSegment(event.index, event.text);
+      invokeSegmentSafely(entry.onSegment, event.index, event.text);
       return;
     }
     if (event.type === 'done') {
@@ -183,7 +209,7 @@ function getOrCreateTranslationStreamPort(): StreamPortLike | null {
     const pending = [...activeStreamRequests.values()];
     activeStreamRequests.clear();
     for (const entry of pending) {
-      entry.reject(new Error('流式翻译通道已断开'));
+      entry.reject(createStreamDisconnectedError());
     }
   });
   return port;
@@ -740,11 +766,25 @@ export async function translateTextBatchStreaming(
   const priority: TranslationRequestPriority = opts.priority ?? 'batch';
   throwIfAborted(signal);
 
-  const pendingIndexes = copiedOrigins.flatMap((origin, index) => (
+  let pendingIndexes = copiedOrigins.flatMap((origin, index) => (
     skipLanguageDetection || !shouldSkipTranslationForTarget(origin, targetLanguage, excludedLanguages) ? [index] : []
   ));
+  if (!skipLanguageDetection && pendingIndexes.length > 0) {
+    const evidenceByText = new Map<string, Promise<boolean>>();
+    const skipped = await Promise.all(pendingIndexes.map(index => {
+      const origin = copiedOrigins[index]!;
+      let check = evidenceByText.get(origin);
+      if (!check) {
+        check = shouldSkipTranslationWithEvidence(origin, targetLanguage, excludedLanguages, signal);
+        evidenceByText.set(origin, check);
+      }
+      return check;
+    }));
+    throwIfAborted(signal);
+    pendingIndexes = pendingIndexes.filter((_index, resultIndex) => !skipped[resultIndex]);
+  }
   if (pendingIndexes.length === 0) {
-    copiedOrigins.forEach((text, index) => onSegment(index, text));
+    copiedOrigins.forEach((text, index) => invokeSegmentSafely(onSegment, index, text));
     return copiedOrigins;
   }
   assertTranslationCredentials(selectedService, selectedModel);
@@ -758,6 +798,7 @@ export async function translateTextBatchStreaming(
   );
   throwIfAborted(signal);
   const {newlyRegisteredId, ...pageContextWire} = buildPageContextWireFields(pageContext);
+  const startedAt = Date.now();
   const basePayload: TranslationRequestMessage = {
     ...fields,
     priority,
@@ -767,11 +808,52 @@ export async function translateTextBatchStreaming(
     aiMultiSegment: true,
     requestTimeoutMs: Math.max(1_000, timeout - TRANSLATION_RESPONSE_GRACE_MS),
   };
+  const emittedIndexes = new Set<number>();
+  const trackedOnSegment = (index: number, translation: string) => {
+    emittedIndexes.add(index);
+    invokeSegmentSafely(onSegment, index, translation);
+  };
+  const fallbackInLease = async (
+    lease: TranslationQueueLease,
+    payload: TranslationRequestMessage,
+    originalError: unknown,
+  ): Promise<string[]> => {
+    const remainingBudget = timeout - (Date.now() - startedAt);
+    if (signal?.aborted || remainingBudget <= TRANSLATION_RESPONSE_GRACE_MS + 1_000) {
+      throw originalError;
+    }
+    const response = await waitForRequest({
+      ...payload,
+      requestTimeoutMs: Math.max(1_000, remainingBudget - TRANSLATION_RESPONSE_GRACE_MS),
+    }, remainingBudget, signal, lease, Boolean(signal));
+    const batchResult = unwrapTranslationResponse<string[]>(response);
+    if (!Array.isArray(batchResult)
+      || batchResult.length !== pendingOrigins.length
+      || Array.from({length: pendingOrigins.length}, (_, index) => batchResult[index])
+        .some(item => typeof item !== 'string')) {
+      throw new Error('批量翻译返回格式异常');
+    }
+    const merged = [...copiedOrigins];
+    pendingIndexes.forEach((originalIndex, resultIndex) => {
+      merged[originalIndex] = batchResult[resultIndex]!;
+    });
+    merged.forEach((text, index) => {
+      if (!emittedIndexes.has(index)) invokeSegmentSafely(onSegment, index, text);
+    });
+    return merged;
+  };
 
   let streamResult: string[];
   try {
     streamResult = await enqueueTranslation(
-      lease => sendStreamingPortRequest(basePayload, timeout, signal, lease, pendingIndexes, copiedOrigins, onSegment),
+      async lease => {
+        try {
+          return await sendStreamingPortRequest(basePayload, timeout, signal, lease, pendingIndexes, copiedOrigins, trackedOnSegment);
+        } catch (error) {
+          if (isStreamDisconnectedError(error)) return await fallbackInLease(lease, basePayload, error);
+          throw error;
+        }
+      },
       queueSession,
       signal,
       undefined,
@@ -782,16 +864,25 @@ export async function translateTextBatchStreaming(
     if (!pageContext || !basePayload.pageContextId || basePayload.pageContext || !isUnknownPageContextError(error)) {
       throw error;
     }
-    // Service Worker 重启淘汰内存表后随流式请求附带 pageContext + pageContextId 单次重发并重新登记。
+    // Service Worker 重启淘汰内存表后随流式请求附带 pageContext + pageContextId 单次重发并重新登记，扣除已耗预算。
     getDocumentPageContextIds().delete(pageContext);
     const refreshedId = sha256Hex(pageContext).slice(0, 16);
+    const remainingBudget = Math.max(1_000, timeout - (Date.now() - startedAt));
     const recoveryPayload: TranslationRequestMessage = {
       ...basePayload,
       pageContext,
       pageContextId: refreshedId,
+      requestTimeoutMs: Math.max(1_000, remainingBudget - TRANSLATION_RESPONSE_GRACE_MS),
     };
     streamResult = await enqueueTranslation(
-      lease => sendStreamingPortRequest(recoveryPayload, timeout, signal, lease, pendingIndexes, copiedOrigins, onSegment),
+      async lease => {
+        try {
+          return await sendStreamingPortRequest(recoveryPayload, remainingBudget, signal, lease, pendingIndexes, copiedOrigins, trackedOnSegment);
+        } catch (recoveryError) {
+          if (isStreamDisconnectedError(recoveryError)) return await fallbackInLease(lease, recoveryPayload, recoveryError);
+          throw recoveryError;
+        }
+      },
       queueSession,
       signal,
       undefined,

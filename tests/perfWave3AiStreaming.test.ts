@@ -1013,12 +1013,26 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         await expect(timeoutP).rejects.toThrow('翻译请求超时');
         vi.useRealTimers();
         throwOnPost = false;
-        // Disconnect rejects active stream requests
+        // Disconnect falls back to translateTextBatch transparently with remaining budget and isolates onSegment throws
         postedBefore = mockPort.postMessage.mock.calls.length;
-        const discP = cMod.translateTextBatchStreaming(['Eng6'], 'T', {skipLanguageDetection: true}, () => undefined);
+        const discSegs: Array<[number, string]> = [];
+        const discP = cMod.translateTextBatchStreaming(['Eng6', 'Eng7'], 'T', {skipLanguageDetection: true}, (i, t) => {
+            discSegs.push([i, t]);
+            if (i === 0) throw new Error('segment callback failed');
+        });
+        const discReq = await waitNextPostedRequest(postedBefore);
+        // Simulate one segment received (and throwing in callback) before port disconnect
+        clientPortMsg!({type: 'segment', requestId: discReq.requestId, index: 0, text: 'S0'});
+        clientPortDisc!();
+        await expect(discP).resolves.toEqual(['FB:Eng6', 'FB:Eng7']);
+        expect(discSegs).toEqual([[0, 'S0'], [1, 'FB:Eng7']]);
+
+        // Disconnect with insufficient remaining budget rejects with typed stream disconnected error
+        postedBefore = mockPort.postMessage.mock.calls.length;
+        const shortDiscP = cMod.translateTextBatchStreaming(['EngShort'], 'T', {skipLanguageDetection: true, timeout: 1500}, () => undefined);
         await waitNextPostedRequest(postedBefore);
         clientPortDisc!();
-        await expect(discP).rejects.toThrow('流式翻译通道已断开');
+        await expect(shortDiscP).rejects.toThrow('流式翻译通道已断开');
         // Userscript env returns null from getOrCreateTranslationStreamPort -> falls back to translateTextBatch
         vi.stubEnv('BROWSER', 'userscript');
         expect(await cMod.translateTextBatchStreaming(['U1'], 'T', {skipLanguageDetection: true}, () => undefined)).toEqual(['FB:U1']);
@@ -1041,7 +1055,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         const q1Req = await waitNextPostedRequest(postedBefore);
         postedBefore = mockPort.postMessage.mock.calls.length;
         clientPortDisc!();
-        await expect(firstQueuedP).rejects.toThrow('流式翻译通道已断开');
+        await expect(firstQueuedP).resolves.toEqual(['FB:Q1']);
         const q2Req = await waitNextPostedRequest(postedBefore);
         expect(q2Req.requestId).not.toBe(q1Req.requestId);
         clientPortMsg!({type: 'done', requestId: q2Req.requestId, result: ['重连成功']});
@@ -1054,7 +1068,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         await waitNextPostedRequest(postedBefore);
         hasConnect = false;
         clientPortDisc!();
-        await expect(holdP).rejects.toThrow('流式翻译通道已断开');
+        await expect(holdP).resolves.toEqual(['FB:Hold']);
         await expect(unavailableP).rejects.toThrow('翻译流式通道不可用');
         hasConnect = true;
         clientCfg.maxConcurrentTranslations = 0;

@@ -898,6 +898,7 @@ export default defineConfig({
                 'src/features/selection-translation/protocol.ts',
                 'src/features/selection-translation/content/runtime.ts',
                 'src/features/selection-translation/content/modalDialogHost.ts',
+                'src/features/selection-translation/content/selectionAudioHelpers.ts',
                 'src/features/selection-translation/content/selectionTtsContentController.ts',
                 'src/features/selection-translation/background/ttsHandler.ts',
                 'src/features/selection-translation/background/offscreenAdapter.ts',

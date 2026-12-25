@@ -52,7 +52,13 @@ export async function startCourseCaptionFrameApp(ctx: ContentScriptContext): Pro
     if (disposed || ctx.isInvalid) { cleanup(); return; }
     unsubscribe = subscribeConfig(() => {
         reconcile();
-        void ensureUiLanguageBundle(config.uiLanguage).then(reconcile);
+        void ensureUiLanguageBundle(config.uiLanguage)
+            .then(() => {
+                if (!disposed && !ctx.isInvalid) reconcile();
+            })
+            .catch((error) => {
+                if (!disposed && !ctx.isInvalid) console.warn('[FluentRead] 课程字幕语言包加载失败', error);
+            });
     });
     reconcile();
 }

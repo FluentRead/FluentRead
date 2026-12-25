@@ -25,6 +25,8 @@ const REMOVABLE_ORPHAN_ARTIFACT_SELECTOR = [
 ].join(',');
 const normalizedOwnerClassMutations = new WeakSet<HTMLElement>();
 const OWNED_ARTIFACT_SELECTOR = '[data-fr-translation-owned="true"]';
+const MAX_EQUIVALENT_CLONE_NODES = 1000;
+const MAX_EQUIVALENT_TEXT_LENGTH = 20_000;
 
 function asHTMLElement(node: Element | null): HTMLElement | null {
     if (!node) return null;
@@ -113,6 +115,26 @@ function containsTranslationOwnerOrArtifact(
     return false;
 }
 
+function isWithinEquivalenceBudget(nodes: NodeList): boolean {
+    let count = 0;
+    for (let index = 0; index < nodes.length; index += 1) {
+        const node = nodes[index]!;
+        count += 1;
+        if (count > MAX_EQUIVALENT_CLONE_NODES) return false;
+        if (node.nodeType === 1) {
+            const ownerDoc = node.ownerDocument;
+            if (ownerDoc && typeof ownerDoc.createTreeWalker === 'function') {
+                const walker = ownerDoc.createTreeWalker(node, 1);
+                while (walker.nextNode()) {
+                    count += 1;
+                    if (count > MAX_EQUIVALENT_CLONE_NODES) return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 /** 同父级、同原文的替换属于框架重挂，不改变 AI 页面上下文。 */
 export function isTextEquivalentHostReplacement(
     mutation: MutationRecord,
@@ -125,13 +147,17 @@ export function isTextEquivalentHostReplacement(
         && !containsTranslationOwnerOrArtifact(mutation.removedNodes, resolveRemovedOwners)) {
         return false;
     }
+    if (!isWithinEquivalenceBudget(mutation.addedNodes) || !isWithinEquivalenceBudget(mutation.removedNodes)) {
+        return false;
+    }
     const text = (nodes: NodeList) => Array.from(nodes)
         .map(normalizedNodeText)
         .join('')
         .replace(/\s+/g, ' ')
         .trim();
     const addedText = text(mutation.addedNodes);
-    return addedText.length > 0 && addedText === text(mutation.removedNodes);
+    if (addedText.length === 0 || addedText.length > MAX_EQUIVALENT_TEXT_LENGTH) return false;
+    return addedText === text(mutation.removedNodes);
 }
 
 /** 在候选发现前清理 dirty root 中的双语、加载与失败孤儿。 */
@@ -169,7 +195,7 @@ export function clearOrphanedTranslationArtifacts(root: Node): void {
         const htmlOwner = asHTMLElement(owner);
         if (htmlOwner) clearTranslationFailedHost(htmlOwner);
     });
-    queryRoot.querySelectorAll('[data-fr-translation-segment="true"]').forEach((segment) => {
+    queryRoot.querySelectorAll('[data-fr-translation-segment="true"], [data-fr-translation-manual="true"]').forEach((segment) => {
         if (!segment.parentNode || getTranslationState(asHTMLElement(segment) as HTMLElement)) return;
         segment.replaceWith(...Array.from(segment.childNodes));
     });

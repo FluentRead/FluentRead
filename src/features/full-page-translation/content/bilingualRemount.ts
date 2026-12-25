@@ -132,6 +132,27 @@ function syntheticRunIndexes(
     return indexes.some((index) => index < 0) ? null : indexes;
 }
 
+const inertSignatureDocs = new WeakMap<Document, Document>();
+
+/** 在无浏览上下文的惰性 HTML 文档中复制候选节点，兼顾真实浏览器与 linkedom（避免空 documentElement）。 */
+export function createInertCloneSpan(ownerDoc: Document, nodes: readonly Node[]): HTMLElement {
+    let inertDoc = inertSignatureDocs.get(ownerDoc);
+    if (!inertDoc) {
+        inertDoc = typeof ownerDoc.implementation?.createHTMLDocument === 'function'
+            ? ownerDoc.implementation.createHTMLDocument('')
+            : ownerDoc.cloneNode(false) as Document;
+        if (!inertDoc.documentElement) {
+            const html = inertDoc.createElement('html');
+            html.append(inertDoc.createElement('head'), inertDoc.createElement('body'));
+            inertDoc.appendChild(html);
+        }
+        inertSignatureDocs.set(ownerDoc, inertDoc);
+    }
+    const segment = inertDoc.createElement('span');
+    nodes.forEach((node) => segment.appendChild(inertDoc.importNode(node, true)));
+    return segment;
+}
+
 function syntheticCandidateStructureSignature(
     owner: HTMLElement,
     nodes: readonly Node[],
@@ -140,8 +161,7 @@ function syntheticCandidateStructureSignature(
 ): string | null {
     const indexes = syntheticRunIndexes(owner, nodes);
     if (!indexes) return null;
-    const segment = owner.ownerDocument.createElement('span');
-    nodes.forEach((node) => segment.appendChild(node.cloneNode(true)));
+    const segment = createInertCloneSpan(owner.ownerDocument, nodes);
     const core = getCurrentTranslationCore(scope);
     const protectionOptions = core.textOptions(allowTopLevelApplicationShell
         ? {allowTopLevelApplicationShell: true, protectedElement: segment}

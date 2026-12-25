@@ -100,7 +100,7 @@ export function installFullPagePointerGesture(options: FullPagePointerGestureOpt
             longPressOrigin = {x: event.clientX, y: event.clientY};
             longPressTimer = setTimeout(() => {
                 cancelLongPress();
-                if (getActiveGesture() === 'LongPress' && !hasNonEmptySelection()) {
+                if (!signal.aborted && getActiveGesture() === 'LongPress' && !hasNonEmptySelection()) {
                     toggleFullPage();
                 }
             }, FULL_PAGE_LONG_PRESS_DELAY_MS);
@@ -112,8 +112,14 @@ export function installFullPagePointerGesture(options: FullPagePointerGestureOpt
         if (Math.hypot(event.clientX - longPressOrigin.x, event.clientY - longPressOrigin.y) > FULL_PAGE_LONG_PRESS_MOVE_THRESHOLD_PX) {
             cancelLongPress();
         }
-    }, {signal, capture: true});
+    }, {signal, capture: true, passive: true});
 
     document.addEventListener('mouseup', cancelLongPress, {signal, capture: true});
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) cancelLongPress();
+    }, {signal});
+    document.addEventListener('fluentread-route-change', cancelLongPress, {signal});
+    window.addEventListener('blur', cancelLongPress, {signal});
+    signal.addEventListener('abort', cancelLongPress, {once: true});
     return cancelLongPress;
 }

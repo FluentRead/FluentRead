@@ -1142,4 +1142,66 @@ describe('content loader gatekeeper: boot, parking, wake-up, message forwarding 
             delete holder.__FLUENTREAD_IMPORT_CONTENT_RUNTIME__;
         }
     });
+
+    it('recovers after a transient wakeAndBoot(false) failure and isolates throwing sendResponse callbacks', async () => {
+        let shouldFail = true;
+        const runtimeHandler = vi.fn<ContentRuntimeMessageHandler>((_m, _s, sendResponse) => {
+            sendResponse({status: 'success', recovered: true});
+            return true;
+        });
+        const fb = createFakeBrowser({
+            localGet: async () => ({publicConfigProjection: {on: false}}),
+        });
+        await startContentLoaderGate(createFakeContext().ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: createFakeWindow('https://example.com/recover'),
+            browser: fb.browser,
+            loadRuntime: async () => {
+                if (shouldFail) throw new Error('temporary wake error');
+                return {
+                    startContentApp: async (_c, _cap, onHandler) => { onHandler?.(runtimeHandler); },
+                };
+            },
+        });
+
+        // First wake fails -> replies failed AND stays attached so retry succeeds
+        const firstTry = fb.emitRuntimeMessage({type: 'contextMenuTranslate', action: 'fullPage'});
+        await vi.waitFor(() => expect(firstTry.sendResponse).toHaveBeenCalledWith({status: 'failed'}));
+        expect(fb.storageListeners.size).toBe(1);
+        expect(fb.runtimeListeners.size).toBe(1);
+
+        // Second wake succeeds and delivers queued messages even when one sendResponse throws
+        shouldFail = false;
+        const secondLoad = deferred<ContentRuntimeModule>();
+        const fb2 = createFakeBrowser({
+            localGet: async () => ({publicConfigProjection: {on: false}}),
+        });
+        await startContentLoaderGate(createFakeContext().ctx, undefined, {
+            document: {contentType: 'text/html', documentElement: null},
+            window: createFakeWindow('https://example.com/isolate'),
+            browser: fb2.browser,
+            loadRuntime: () => secondLoad.promise,
+        });
+        const throwingSendResponse = vi.fn(() => { throw new Error('port closed'); });
+        const goodSendResponse = vi.fn();
+        for (const listener of [...fb2.runtimeListeners]) {
+            listener({type: 'contextMenuTranslate', action: 'fullPage'}, {id: 'ext'}, throwingSendResponse);
+            listener({type: 'openCommandPalette'}, {id: 'ext'}, goodSendResponse);
+        }
+        const handler2: ContentRuntimeMessageHandler = (msg, _s, sendResponse) => {
+            if ((msg as {type?: string}).type === 'contextMenuTranslate') {
+                sendResponse({status: 'success'});
+                return true;
+            }
+            return false;
+        };
+        secondLoad.resolve({
+            startContentApp: async (_c, _cap, onHandler) => { onHandler?.(handler2); },
+        });
+        await vi.waitFor(() => expect(goodSendResponse).toHaveBeenCalledWith(undefined));
+        expect(throwingSendResponse).toHaveBeenCalledWith({status: 'success'});
+
+        const secondTry = fb.emitRuntimeMessage({type: 'contextMenuTranslate', action: 'fullPage'});
+        await vi.waitFor(() => expect(secondTry.sendResponse).toHaveBeenCalledWith({status: 'success', recovered: true}));
+    });
 });

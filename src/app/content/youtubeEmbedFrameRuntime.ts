@@ -66,7 +66,13 @@ export async function startYoutubeEmbedContentApp(ctx: ContentScriptContext): Pr
         mountVideoSubtitle = videoModule.mountVideoSubtitleTranslation;
         unsubscribe = subscribeConfig(nextConfig => {
             reconcile();
-            void ensureUiLanguageBundle(nextConfig.uiLanguage).then(reconcile);
+            void ensureUiLanguageBundle(nextConfig.uiLanguage)
+                .then(() => {
+                    if (!disposed && !ctx.isInvalid) reconcile();
+                })
+                .catch((error) => {
+                    if (!disposed && !ctx.isInvalid) console.warn('[FluentRead] 视频字幕语言包加载失败', error);
+                });
         });
         reconcile();
     } catch (error) {

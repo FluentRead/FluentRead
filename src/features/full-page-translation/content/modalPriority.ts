@@ -95,24 +95,44 @@ function isFixedOrAbsolute(element: HTMLElement): boolean {
         element.style.position === 'fixed' || element.style.position === 'absolute';
 }
 
+const MAX_MASK_CANDIDATES = 48;
+
+function isBlockingMaskNode(mask: Element, element: HTMLElement, view: Window): boolean {
+    if (mask === element) return false;
+    if (isOwned(mask)) return false;
+    if (!isVisible(mask as HTMLElement)) return false;
+    if (!isFixedOrAbsolute(mask as HTMLElement)) return false;
+    const rect = (mask as HTMLElement).getBoundingClientRect()!;
+    const width = view.innerWidth;
+    const height = view.innerHeight;
+    return width > 0 && height > 0 && rect.width >= width * 0.8 && rect.height >= height * 0.8 &&
+        rect.left < width && rect.right > 0 && rect.top < height && rect.bottom > 0;
+}
+
 function hasBlockingMask(element: HTMLElement): boolean {
-    const document = element.ownerDocument;
-    const candidates = new Set<Element>();
+    const view = element.ownerDocument.defaultView!;
     const root = element.parentElement ?? element.getRootNode();
-    if (root.nodeType === 1 && matches(root as Element, MASK_SELECTOR)) candidates.add(root as Element);
-    // HTMLElement 的根只能是 Element、Document 或 DocumentFragment，均实现 ParentNode。
-    (root as ParentNode).querySelectorAll(MASK_SELECTOR).forEach((node) => candidates.add(node));
-    for (const mask of candidates) {
-        if (mask === element) continue;
-        if (isOwned(mask)) continue;
-        if (!isVisible(mask as HTMLElement)) continue;
-        if (!isFixedOrAbsolute(mask as HTMLElement)) continue;
-        const rect = (mask as HTMLElement).getBoundingClientRect()!;
-        const view = document.defaultView!;
-        const width = view.innerWidth;
-        const height = view.innerHeight;
-        if (width > 0 && height > 0 && rect.width >= width * 0.8 && rect.height >= height * 0.8 &&
-            rect.left < width && rect.right > 0 && rect.top < height && rect.bottom > 0) return true;
+    if (root.nodeType === 1 && matches(root as Element, MASK_SELECTOR) && isBlockingMaskNode(root as Element, element, view)) {
+        return true;
+    }
+    const checked = new Set<Element>();
+    // 优先检查直接兄弟节点（覆盖绝大多数组件库遮罩），未命中再有界扫描后代，避免装饰 .overlay 风暴。
+    const directChildren = (root as ParentNode).children;
+    if (directChildren) {
+        for (let i = 0; i < directChildren.length && checked.size < MAX_MASK_CANDIDATES; i += 1) {
+            const child = directChildren[i]!;
+            if (!matches(child, MASK_SELECTOR)) continue;
+            checked.add(child);
+            if (isBlockingMaskNode(child, element, view)) return true;
+        }
+    }
+    if (checked.size >= MAX_MASK_CANDIDATES) return false;
+    const descendants = (root as ParentNode).querySelectorAll(MASK_SELECTOR);
+    for (let i = 0; i < descendants.length && checked.size < MAX_MASK_CANDIDATES; i += 1) {
+        const mask = descendants[i]!;
+        if (checked.has(mask)) continue;
+        checked.add(mask);
+        if (isBlockingMaskNode(mask, element, view)) return true;
     }
     return false;
 }

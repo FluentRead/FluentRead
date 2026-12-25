@@ -117,7 +117,7 @@ import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {createHoverRemountDispatch} from './hoverRemountDispatch';
 import {personalCorrectionIsCurrent, registerPersonalCorrectionResult} from './personalCorrections';
 import {resolveSiteAttributeMutationRoots} from '@/src/core/site-adaptation/compiler';
-import {createScopeRevalidationRegistry, isElementNode, isNoopMutationRecord, asHTMLElement, mutationTargetElement, isConnectedMutationRoot, createMutationRescanSelector, createTranslationAttributeMutationFilter, getCachedSiteMutationMetadata, computePruneScheduleDelayMs, shouldReconnectObservationRoots, mutationRootContains as nodeContains, collapseMutationRescanRoot as broadRescanRoot} from './mutationObservation';
+import {allMutationNodesMatch, createScopeRevalidationRegistry, isElementNode, isNoopMutationRecord, asHTMLElement, mutationTargetElement, isConnectedMutationRoot, createMutationRescanSelector, createTranslationAttributeMutationFilter, getCachedSiteMutationMetadata, computePruneScheduleDelayMs, shouldReconnectObservationRoots, mutationRootContains as nodeContains, collapseMutationRescanRoot as broadRescanRoot} from './mutationObservation';
 import {isWithinTranslationModal, mayChangeTranslationModal} from './modalPriority';
 import {refreshModalSession} from './modalSession';
 import {createAttributeMutationBatch, createNonlocalAttributeRevalidation} from './attributeMutationBatch';
@@ -1601,7 +1601,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
                     siteChildListRoots!.add(root); enqueueFullPageRescan(session, root);
                 }
             }
-            if (core.adapters.length && mutationElement) {
+            if (core.adapters.length && mutationElement && !allMutationNodesMatch(mutation, n => n.nodeType !== 1 || isTranslationArtifact(n))) {
                 for (const scopedRoot of resolveSiteAttributeMutationRoots(mutationElement, siteAttributes, hasScopeAnchors, document.documentElement)) adapterScopeRoots.add(scopedRoot);
             }
             const changedTarget = statefulTarget !== undefined ? statefulTarget : (mutationElement ? resolveStatefulMutationTarget(mutationElement) : false);

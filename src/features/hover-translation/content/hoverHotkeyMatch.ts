@@ -134,6 +134,7 @@ export function addPressedKey(
 ): void {
     if (event.altKey) pressed.add('alt'); else pressed.delete('alt');
     if (event.ctrlKey || (event.metaKey && !isMac)) pressed.add('control'); else pressed.delete('control');
+    if (event.metaKey && isMac) pressed.add('meta'); else pressed.delete('meta');
     if (event.shiftKey) pressed.add('shift'); else pressed.delete('shift');
     addPressedHotkeyEventKey(event, pressed, keyByCode);
 }
@@ -147,5 +148,6 @@ export function removeReleasedKey(
     deletePressedHotkeyEventKey(event, pressed, keyByCode);
     if (!event.altKey) pressed.delete('alt');
     if (!event.ctrlKey && (isMac || !event.metaKey)) pressed.delete('control');
+    if (!event.metaKey || !isMac) pressed.delete('meta');
     if (!event.shiftKey) pressed.delete('shift');
 }

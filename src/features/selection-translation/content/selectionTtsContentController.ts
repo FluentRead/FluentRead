@@ -122,11 +122,14 @@ export class SelectionTtsContentController {
     }
 
     stop(notifyRemote = true): void {
-        const stoppedClientRequestId = this.activeClientRequestId ?? this.pendingClientRequestId;
+        const activeId = this.activeClientRequestId;
+        const pendingId = this.pendingClientRequestId;
         this.activeClientRequestId = null;
         this.pendingClientRequestId = null;
         this.generation += 1;
-        if (notifyRemote && stoppedClientRequestId !== null) this.stopRemote(stoppedClientRequestId);
+        if (!notifyRemote) return;
+        if (activeId !== null) this.stopRemote(activeId);
+        if (pendingId !== null && pendingId !== activeId) this.stopRemote(pendingId);
     }
 
     private stopRemote(clientRequestId: string): void {

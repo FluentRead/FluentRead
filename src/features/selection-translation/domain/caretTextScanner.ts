@@ -8,8 +8,22 @@
 const TEXT_NODE = 3;
 const ELEMENT_NODE = 1;
 const MAX_SHADOW_ROOTS = 64;
+const MAX_SCAN_ELEMENTS = 2000;
 const MAX_PIERCED_LAYERS = 8;
 const MAX_CJK_RUN = 40;
+
+let cachedSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedWordSegmenter: Intl.Segmenter | null = null;
+
+function getWordSegmenter(): Intl.Segmenter | null {
+    const ctor = typeof Intl.Segmenter === 'function' ? Intl.Segmenter : undefined;
+    if (!ctor) return null;
+    if (cachedSegmenterCtor !== ctor) {
+        cachedSegmenterCtor = ctor;
+        cachedWordSegmenter = new ctor(undefined, {granularity: 'word'});
+    }
+    return cachedWordSegmenter;
+}
 
 const NON_PROSE_ANCESTORS = 'rt, rp, script, style, textarea, input, select';
 const WORD_CHARACTER = /^[\p{L}\p{M}\p{N}]$/u;
@@ -36,21 +50,36 @@ export interface PointTextScan {
     script: 'space' | 'cjk';
 }
 
-/** 递归收集元素子树内全部开放 ShadowRoot，数量封顶，供 caretPositionFromPoint({shadowRoots}) 使用。 */
+/** 递归收集元素子树内全部开放 ShadowRoot，数量与遍历元素数均封顶，供 caretPositionFromPoint({shadowRoots}) 使用。 */
 export function collectOpenShadowRoots(root: Element | ShadowRoot, limit = MAX_SHADOW_ROOTS): ShadowRoot[] {
     const found: ShadowRoot[] = [];
     const pending: Array<Element | ShadowRoot> = [root];
-    for (let head = 0; head < pending.length; head += 1) {
-        const current = pending[head]!;
-        const candidates: Iterable<Element> = current.nodeType === ELEMENT_NODE
-            ? [current as Element, ...current.querySelectorAll('*')]
-            : current.querySelectorAll('*');
-        for (const element of candidates) {
-            const shadowRoot = element.shadowRoot;
-            if (!shadowRoot) continue;
-            if (found.length >= limit) return found;
+    let scanned = 0;
+    const visit = (element: Element): boolean => {
+        scanned += 1;
+        const shadowRoot = element.shadowRoot;
+        if (shadowRoot) {
+            if (found.length >= limit) return false;
             found.push(shadowRoot);
             pending.push(shadowRoot);
+        }
+        return scanned < MAX_SCAN_ELEMENTS;
+    };
+    for (let head = 0; head < pending.length; head += 1) {
+        const current = pending[head]!;
+        if (current.nodeType === ELEMENT_NODE && !visit(current as Element)) return found;
+        const ownerDoc = current.ownerDocument;
+        if (ownerDoc && typeof ownerDoc.createTreeWalker === 'function') {
+            const walker = ownerDoc.createTreeWalker(current, ELEMENT_NODE);
+            let node = walker.nextNode();
+            while (node) {
+                if (!visit(node as Element)) return found;
+                node = walker.nextNode();
+            }
+        } else {
+            for (const element of current.querySelectorAll('*')) {
+                if (!visit(element)) return found;
+            }
         }
     }
     return found;
@@ -125,7 +154,7 @@ function withPiercedOverlays<T>(doc: Document, x: number, y: number, attempt: ()
     if (direct !== null) return direct;
     const elements = elementsAtPoint(doc, x, y);
     if (elements.length === 0) return null;
-    const previousStyles = new Map<HTMLElement, string | null>();
+    const previousPointerEvents = new Map<HTMLElement, {value: string; priority: string; hadStyle: boolean}>();
     try {
         let next = 0;
         for (let layer = 0; layer < MAX_PIERCED_LAYERS; layer += 1) {
@@ -134,7 +163,13 @@ function withPiercedOverlays<T>(doc: Document, x: number, y: number, attempt: ()
                 const element = elements[next] as HTMLElement;
                 next += 1;
                 if (typeof element.style?.setProperty !== 'function' || !isTransparentCover(element, doc)) continue;
-                previousStyles.set(element, element.hasAttribute('style') ? element.getAttribute('style') : null);
+                previousPointerEvents.set(element, {
+                    value: element.style.getPropertyValue('pointer-events'),
+                    priority: typeof element.style.getPropertyPriority === 'function'
+                        ? element.style.getPropertyPriority('pointer-events')
+                        : '',
+                    hadStyle: element.hasAttribute('style'),
+                });
                 element.style.setProperty('pointer-events', 'none', 'important');
                 pierced = true;
             }
@@ -144,9 +179,13 @@ function withPiercedOverlays<T>(doc: Document, x: number, y: number, attempt: ()
         }
         return null;
     } finally {
-        for (const [element, style] of previousStyles) {
-            if (style === null) element.removeAttribute('style');
-            else element.setAttribute('style', style);
+        for (const [element, prev] of previousPointerEvents) {
+            if (prev.value) {
+                element.style.setProperty('pointer-events', prev.value, prev.priority);
+            } else {
+                element.style.removeProperty('pointer-events');
+                if (!prev.hadStyle && !element.style.cssText) element.removeAttribute('style');
+            }
         }
     }
 }
@@ -230,9 +269,10 @@ function segmentCjkWord(chars: readonly string[], offsets: readonly number[], hi
     let end = hit + 1;
     while (start > 0 && hit - start < MAX_CJK_RUN && CJK_CHARACTER.test(chars[start - 1]!)) start -= 1;
     while (end < chars.length && end - hit < MAX_CJK_RUN && CJK_CHARACTER.test(chars[end]!)) end += 1;
-    if (typeof Intl.Segmenter !== 'function') return [hit, hit + 1];
+    const segmenter = getWordSegmenter();
+    if (!segmenter) return [hit, hit + 1];
     const run = chars.slice(start, end).join('');
-    const piece = new Intl.Segmenter(undefined, {granularity: 'word'}).segment(run).containing(offsets[hit]! - offsets[start]!);
+    const piece = segmenter.segment(run).containing(offsets[hit]! - offsets[start]!);
     if (!piece?.isWordLike) return [hit, hit + 1];
     const wordStart = offsets[start]! + piece.index;
     const first = offsets.indexOf(wordStart);

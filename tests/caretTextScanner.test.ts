@@ -131,14 +131,16 @@ describe('caretTextScanner', () => {
 
         const scan = scanTextAtPoint(document, 15, 10);
         expect(scan?.word).toBe('target');
-        expect(cover1.getAttribute('style')).toBe('color: red');
+        expect(cover1.style.getPropertyValue('color')).toBe('red');
+        expect(cover1.style.getPropertyValue('pointer-events') || '').toBe('');
         expect(cover2.hasAttribute('style')).toBe(false);
         expect(cover3.hasAttribute('style')).toBe(false);
 
         // 穿透上限与无更多可穿透层时返回 null 且不泄露样式
         (document as any).caretPositionFromPoint = () => null;
         expect(scanTextAtPoint(document, 15, 10)).toBeNull();
-        expect(cover1.getAttribute('style')).toBe('color: red');
+        expect(cover1.style.getPropertyValue('color')).toBe('red');
+        expect(cover1.style.getPropertyValue('pointer-events') || '').toBe('');
         expect(cover2.hasAttribute('style')).toBe(false);
 
         // 超过 MAX_PIERCED_LAYERS 层透明遮罩后停止穿透

@@ -162,4 +162,23 @@ describe('selection TTS content controller', () => {
         expect(independent.currentGeneration()).toBe(0);
         expect(controller.currentGeneration()).toBe(2);
     });
+
+    it('stop() stops both active and pending UUIDs when both are present simultaneously', async () => {
+        const {controller, stopRemote} = fixture(['active-1', 'pending-2']);
+        const first = controller.beginRemoteRequest();
+        expect(controller.completeRemoteRequest(first, {success: true, transport: 'offscreen'})).toBe('offscreen');
+        controller.beginRemoteRequest();
+        expect(controller.getState()).toMatchObject({
+            activeClientRequestId: 'active-1',
+            pendingClientRequestId: 'pending-2',
+        });
+
+        controller.stop();
+        await flushStops();
+        expect(stopRemote.mock.calls).toEqual([['active-1'], ['pending-2']]);
+        expect(controller.getState()).toMatchObject({
+            activeClientRequestId: null,
+            pendingClientRequestId: null,
+        });
+    });
 });

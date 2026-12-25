@@ -769,7 +769,9 @@
       "tests/batch5UiArchitecture.test.ts",
       "tests/fuzzResilienceAndRegressions.test.ts",
       "tests/batch6NativeShims.test.ts",
-      "tests/coreEngineAuditRegressions.test.ts"
+      "tests/coreEngineAuditRegressions.test.ts",
+      "tests/fullPagePointerGesture.test.ts",
+      "tests/selectionAudioHelpers.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

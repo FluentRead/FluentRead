@@ -78,7 +78,11 @@ export function mountConfiguredQuickTranslation(
             };
             const started = autoTranslateEnglishPage(invocation);
             if (started !== undefined && typeof started !== 'number') {
-                void started.then(recordSession);
+                void started.then((sessionId) => {
+                    if (!signal.aborted) recordSession(sessionId);
+                }).catch((error) => {
+                    if (!signal.aborted) console.warn('[FluentRead] 快捷全文翻译启动失败', error);
+                });
             } else {
                 recordSession(started);
             }

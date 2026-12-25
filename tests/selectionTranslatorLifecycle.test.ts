@@ -6015,7 +6015,9 @@ describe('rendered speech controls consume native completion events', () => {
         vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:selection-audio');const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
         fixture.browser.runtime.sendMessage.mockImplementation(message=>Promise.resolve(message.type==='selectionTts'
             ?route==='edge-page'?{success:true,transport:'page',audioBase64:btoa('audio')}: {success:false}
-            :message.type==='selectionTtsGoogle'?{success:false}:{success:true,zoom:1}));
+            :message.type==='selectionTtsGoogle'
+                ? (route==='google-page'?{success:true,transport:'page',audioBase64:btoa('audio')}:{success:false})
+                :{success:true,zoom:1}));
         const text=route==='dictionary'?'hello':'Read this complete source.';
         Object.assign(fixture.state,{snapshot:{text,parts:[{kind:'text',text}],range:{}},selectedText:text,translationResult:'完整译文',showTooltip:true});
         if(route==='dictionary')fixture.state.wordCard={word:'hello',normalizedWord:'hello',meanings:[],sources:[],phonetics:[{text:'/hello/',audio:'https://dictionary.test/hello.mp3',label:'美式'}]};
@@ -6045,7 +6047,10 @@ describe('rendered speech controls consume native completion events', () => {
         vi.stubGlobal('SpeechSynthesisUtterance',route==='browser'?class {constructor(public text:string){objects.push(this)}}:undefined);
         Object.assign(fixture.window.speechSynthesis,{getVoices:()=>[],speak:vi.fn()});
         vi.spyOn(console,'warn').mockImplementation(()=>{});vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:selection-error');const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
-        fixture.browser.runtime.sendMessage.mockImplementation(message=>Promise.resolve(message.type==='selectionTts'&&route==='edge-page'?{success:true,transport:'page',audioBase64:btoa('audio')}:message.type==='selectionTts'||message.type==='selectionTtsGoogle'?{success:false}:{success:true,zoom:1}));
+        fixture.browser.runtime.sendMessage.mockImplementation(message=>Promise.resolve(
+            message.type==='selectionTts'&&route==='edge-page'?{success:true,transport:'page',audioBase64:btoa('audio')}
+            :message.type==='selectionTtsGoogle'&&route==='google-page'?{success:true,transport:'page',audioBase64:btoa('audio')}
+            :message.type==='selectionTts'||message.type==='selectionTtsGoogle'?{success:false}:{success:true,zoom:1}));
         const text=route==='dictionary'?'hello':'Read this complete source.';
         Object.assign(fixture.state,{snapshot:{text,parts:[{kind:'text',text}],range:{}},selectedText:text,translationResult:'完整译文',showTooltip:true});
         if(route==='dictionary')fixture.state.wordCard={word:'hello',normalizedWord:'hello',meanings:[],sources:[],phonetics:[{text:'/hello/',audio:'https://dictionary.test/hello.mp3',label:'美式'}]};

@@ -108,48 +108,73 @@ function getProtectionOptionsWithSlots(
 }
 
 /** 按目标模式复用已提交的原译文槽重绘当前工件；不触碰原文提示登记。 */
-function presentTranslationDisplayMode(node: HTMLElement, state: TranslationState, mode: TranslationDisplayMode,
-    refresh: boolean, translationBeforeOriginal?: boolean): boolean {
+function prepareTranslationDisplayMode(node: HTMLElement, state: TranslationState, mode: TranslationDisplayMode,
+    refresh: boolean, translationBeforeOriginal?: boolean): {
+        node: HTMLElement;
+        state: TranslationState;
+        mode: TranslationDisplayMode;
+        currentReplay: NonNullable<TranslationState['bilingualReplay']>;
+        parts: ReturnType<typeof collectLiveTranslationTextSlots>;
+        core: ReturnType<typeof getCurrentTranslationCore>;
+        boundary: ReturnType<typeof getTranslationStateProtectionBoundary>;
+        protection: TranslationTextProtectionOptions | undefined;
+    } | 'order-only' | null {
     const replay = state.bilingualReplay;
     const orderChanged = translationBeforeOriginal !== undefined && Boolean(replay?.translationBeforeOriginal) !== translationBeforeOriginal;
     if (!node.isConnected || state.kind !== 'content' || state.phase !== 'translated' || !replay ||
-        (!refresh && state.mode === mode && !orderChanged)) return false;
+        (!refresh && state.mode === mode && !orderChanged)) return null;
     if ((!statefulSourceAndTextSlotsAreCurrent(node, state) && !refreshBilingualTranslationSkeleton(node, state)) ||
-        !isTranslationArtifactCurrent(node, state)) return false;
+        !isTranslationArtifactCurrent(node, state)) return null;
     const core = getCurrentTranslationCore(state.scope);
     const boundary = getTranslationStateProtectionBoundary(node, state);
     const protection = getTranslationTextProtectionOptions(state.allowTopLevelApplicationShell, node, state.scope);
     const parts = collectLiveTranslationTextSlots(node, core.shouldStayOriginal, boundary,
         getProtectionOptionsWithSlots(node, state, protection));
     if (parts.length !== replay.sources.length || replay.translations.length !== parts.length ||
-        parts.some((part, index) => part.source !== replay.sources[index])) return false;
+        parts.some((part, index) => part.source !== replay.sources[index])) return null;
 
     const currentReplay = orderChanged ? {...replay, translationBeforeOriginal} : replay;
-    if (orderChanged) {
+    if (orderChanged && !refresh && state.mode === mode && mode === 'single') {
         state.bilingualReplay = currentReplay;
-        // 仅译文下无需重建闭合文本槽；回到双语时使用最新顺序。
-        if (!refresh && state.mode === mode && mode === 'single') return true;
+        return 'order-only';
     }
+    return {node, state, mode, currentReplay, parts, core, boundary, protection};
+}
 
-    withFullPageViewportAnchor(() => {
-        resetTranslationPresentation(node, state, mode);
-        if (mode === 'single') {
-            setLiveTranslationSourceSnapshot(node, parts.map(({node: source}) => source));
-            setSingleTextSlotHosts(node, appendSingleTranslationSlots(node,
-                buildSingleTranslationSlots(node, parts, currentReplay.translations), currentReplay));
-        } else {
-            // 必须先解包自有文本槽：原始 Text 身份不变，安全骨架仍从当前宿主属性构建。
-            const snapshot = createTranslationSourceSnapshot(node, core.shouldStayOriginal, boundary,
-                protection, core.shouldOmitFromTranslation);
-            const text = applyTranslationsToSnapshot(snapshot, currentReplay.translations);
-            const content = appendBilingualTranslation(node, text, {...currentReplay,
-                sourceSkeleton: snapshot.clone, sourceText: currentReplay.sources.join('\n')});
-            setBilingualContent(node, content, currentReplay);
-        }
-        setRenderedStyleAttribute(node);
-    }, [node]);
+function commitPreparedTranslationDisplayMode(
+    prepared: Exclude<ReturnType<typeof prepareTranslationDisplayMode>, 'order-only' | null>,
+    deferClipCheck?: HTMLElement[],
+): void {
+    const {node, state, mode, currentReplay, parts, core, boundary, protection} = prepared;
+    state.bilingualReplay = currentReplay;
+    resetTranslationPresentation(node, state, mode);
+    if (mode === 'single') {
+        setLiveTranslationSourceSnapshot(node, parts.map(({node: source}) => source));
+        setSingleTextSlotHosts(node, appendSingleTranslationSlots(node,
+            buildSingleTranslationSlots(node, parts, currentReplay.translations), currentReplay));
+    } else {
+        // 必须先解包自有文本槽：原始 Text 身份不变，安全骨架仍从当前宿主属性构建。
+        const snapshot = createTranslationSourceSnapshot(node, core.shouldStayOriginal, boundary,
+            protection, core.shouldOmitFromTranslation);
+        const text = applyTranslationsToSnapshot(snapshot, currentReplay.translations);
+        const content = appendBilingualTranslation(node, text, {...currentReplay,
+            sourceSkeleton: snapshot.clone, sourceText: currentReplay.sources.join('\n')});
+        setBilingualContent(node, content, currentReplay);
+    }
+    setRenderedStyleAttribute(node);
     // 重新挂出的双语译文在截断复核与渲染隔离完成后再检查紧裁切，必要时降级为紧凑单译文。
-    if (mode === 'bilingual') runAfterBilingualRenderCommit(() => reconcileTightBilingualClip(node));
+    if (mode === 'bilingual') {
+        if (deferClipCheck) deferClipCheck.push(node);
+        else runAfterBilingualRenderCommit(() => reconcileTightBilingualClip(node));
+    }
+}
+
+function presentTranslationDisplayMode(node: HTMLElement, state: TranslationState, mode: TranslationDisplayMode,
+    refresh: boolean, translationBeforeOriginal?: boolean): boolean {
+    const prepared = prepareTranslationDisplayMode(node, state, mode, refresh, translationBeforeOriginal);
+    if (!prepared) return false;
+    if (prepared === 'order-only') return true;
+    withFullPageViewportAnchor(() => commitPreparedTranslationDisplayMode(prepared), [node]);
     return true;
 }
 
@@ -183,21 +208,51 @@ export function refreshTranslationPresentation(node: HTMLElement, state: Transla
 }
 
 /**
+ * 双语提交后的批量紧裁切回退：先统一只读测量全部候选，再统一降级为紧凑单译文，
+ * 避免每段交替读写触发布局抖动。无法重绘时撤销标记，保持现有双语工件。
+ */
+export function reconcileTightBilingualClipsBatch(
+    nodes: readonly HTMLElement[],
+    measurements?: TightBilingualClipMeasurements,
+): number {
+    const toDowngrade: Array<{node: HTMLElement; state: TranslationState}> = [];
+    for (const node of nodes) {
+        const state = getTranslationState(node);
+        if (!state || state.phase !== 'translated' || state.mode !== 'bilingual' || state.kind !== 'content' ||
+            state.compactSingle || !state.bilingualReplay || !node.isConnected) continue;
+        if (hasTightBilingualClip(node, measurements)) toDowngrade.push({node, state});
+    }
+    if (toDowngrade.length === 0) return 0;
+    const preparedList: Array<{
+        node: HTMLElement;
+        state: TranslationState;
+        prepared: Exclude<ReturnType<typeof prepareTranslationDisplayMode>, 'order-only' | null>;
+    }> = [];
+    for (const {node, state} of toDowngrade) {
+        setCompactSingle(node);
+        const prepared = prepareTranslationDisplayMode(node, state, 'single', false);
+        if (!prepared || prepared === 'order-only') {
+            state.compactSingle = undefined;
+            continue;
+        }
+        preparedList.push({node, state, prepared});
+    }
+    let downgraded = 0;
+    for (const {node, prepared} of preparedList) {
+        withFullPageViewportAnchor(() => commitPreparedTranslationDisplayMode(prepared), [node]);
+        // 仅当前显示为双语时才会进入此处，因此请求的展示模式就是双语。
+        syncCompactOriginalTooltip(node, 'bilingual');
+        downgraded += 1;
+    }
+    return downgraded;
+}
+
+/**
  * 双语提交后的紧裁切回退：外部样式表把短标签固定在单行高度并裁掉双语内容时，
  * 原位改用紧凑单译文并释放布局租约；无法重绘时撤销标记，保持现有双语工件。
  */
 export function reconcileTightBilingualClip(node: HTMLElement, measurements?: TightBilingualClipMeasurements): boolean {
-    const state = getTranslationState(node);
-    if (!state || state.phase !== 'translated' || state.mode !== 'bilingual' || state.kind !== 'content' ||
-        state.compactSingle || !state.bilingualReplay || !node.isConnected || !hasTightBilingualClip(node, measurements)) return false;
-    setCompactSingle(node);
-    if (!presentTranslationDisplayMode(node, state, 'single', false)) {
-        state.compactSingle = undefined;
-        return false;
-    }
-    // 仅当前显示为双语时才会进入此处，因此请求的展示模式就是双语。
-    syncCompactOriginalTooltip(node, 'bilingual');
-    return true;
+    return reconcileTightBilingualClipsBatch([node], measurements) > 0;
 }
 
 let cachedSiteDisplayHref: string | undefined;
@@ -240,15 +295,41 @@ export function refreshTranslationDisplayMode(node: HTMLElement, state: Translat
     return true;
 }
 
-/** 只遍历现有活动所有者，包含开放 ShadowRoot；失败态与未完成请求交给各自原生命周期。 */
+/** 只遍历现有活动所有者，包含开放 ShadowRoot；拆分为「只读准备 → 统一写入 → 批后收尾」三阶段消除交替回流。 */
 export function syncPageTranslationDisplayMode(display: number, translationBeforeOriginal?: boolean, refresh = false, forceOverride = false): void {
     const owners = getTranslationOwnersWithin(document);
     if (owners.length === 0) return;
-    // 整页切换共用单次视口锚点与单批截断/隔离复核，避免每段交替重排。
+    // 阶段 1：统一只读准备，先完成紧凑单译文判定与来源快照读取，不穿插 DOM 写入。
+    const preparedWrites: Array<Exclude<ReturnType<typeof prepareTranslationDisplayMode>, 'order-only' | null>> = [];
+    const tooltipUpdates: Array<{owner: HTMLElement; requestedMode: TranslationDisplayMode}> = [];
+    for (const owner of owners) {
+        const state = getTranslationState(owner)!;
+        const overridden = Boolean(state.bilingualReplay?.displayModeOverridden || state.displayModeOverridden);
+        const requestedMode: TranslationDisplayMode = overridden && !forceOverride
+            ? (state.requestedDisplayMode ?? (state.compactSingle ? 'bilingual' : state.mode))
+            : display === 0 ? 'single' : 'bilingual';
+        if (forceOverride) state.requestedDisplayMode = requestedMode;
+        if (state.kind === 'content' && state.phase === 'translated' && state.mode === 'single' &&
+            requestedMode === 'bilingual' && !state.compactSingle && !state.syntheticSegment && owner.isConnected &&
+            isCompactSingleTranslationCandidate(owner, getProtectionOptionsWithSlots(owner, state), getCurrentTranslationCore(state.scope).shouldStayOriginal)) {
+            setCompactSingle(owner);
+        }
+        const prepared = prepareTranslationDisplayMode(owner, state, state.compactSingle ? 'single' : requestedMode,
+            refresh, translationBeforeOriginal);
+        if (prepared && prepared !== 'order-only') preparedWrites.push(prepared);
+        if (state.kind === 'control' || state.compactSingle) tooltipUpdates.push({owner, requestedMode});
+    }
+    // 阶段 2 & 3：统一 DOM 写入 + 批后单次批量紧裁切复核。
+    const pendingClipChecks: HTMLElement[] = [];
     withFullPageViewportAnchor(() => withBilingualRenderCommitBatch(() => {
-        for (const owner of owners) {
-            // 活动索引在同步枚举时只返回仍有状态的 owner，中间不跨越异步或宿主回调。
-            syncTranslationDisplayMode(owner, getTranslationState(owner)!, display, refresh, translationBeforeOriginal, forceOverride);
+        for (const prepared of preparedWrites) {
+            commitPreparedTranslationDisplayMode(prepared, pendingClipChecks);
+        }
+        for (const {owner, requestedMode} of tooltipUpdates) {
+            syncCompactOriginalTooltip(owner, requestedMode);
+        }
+        if (pendingClipChecks.length > 0) {
+            runAfterBilingualRenderCommit(() => reconcileTightBilingualClipsBatch(pendingClipChecks));
         }
     }), owners);
 }

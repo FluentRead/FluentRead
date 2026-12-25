@@ -25,12 +25,18 @@ export interface FullPageRouteLifecycleSession extends FullPageRequestSessionSta
     pending: Map<Node, unknown>;
     pendingMetadata: Map<Node, unknown>;
     candidateAnchors?: Map<Node, HTMLElement>;
+    inFlightCandidates?: Map<Node, unknown>;
     surfaceScrollPositions?: WeakMap<EventTarget, number>;
     observedCandidates?: Map<HTMLElement, Map<Node, unknown>>;
     visibleCandidateAnchors?: WeakSet<HTMLElement>;
     candidateOwnerKeys?: Map<HTMLElement, Set<Node>>;
     observer?: Pick<IntersectionObserver, 'unobserve'>;
     statefulTargetsByAncestor?: Map<Element, Set<HTMLElement>>;
+    statefulAttributeTimers?: Map<HTMLElement, {timer: number; boundaryTimer?: number}>;
+    statefulAttributeRescanTargets?: WeakSet<HTMLElement>;
+    pruneTimer?: number | null;
+    pruneIterator?: Iterator<unknown> | null;
+    pruneRequested?: boolean;
     modalDirty: boolean;
 }
 
@@ -67,6 +73,21 @@ export function resetFullPageRouteSession<TSession extends FullPageRouteLifecycl
     session.observedCandidates?.clear();
     if (session.visibleCandidateAnchors) session.visibleCandidateAnchors = new WeakSet();
     session.candidateOwnerKeys?.clear();
+    if (session.statefulAttributeTimers) {
+        for (const pending of session.statefulAttributeTimers.values()) {
+            clearTimeout(pending.timer);
+            if (pending.boundaryTimer !== undefined) clearTimeout(pending.boundaryTimer);
+        }
+        session.statefulAttributeTimers.clear();
+    }
+    if (session.statefulAttributeRescanTargets) session.statefulAttributeRescanTargets = new WeakSet();
+    if (session.pruneTimer !== undefined && session.pruneTimer !== null) {
+        clearTimeout(session.pruneTimer);
+        session.pruneTimer = null;
+    }
+    if (session.pruneIterator !== undefined) session.pruneIterator = null;
+    if (session.pruneRequested !== undefined) session.pruneRequested = false;
+    session.inFlightCandidates?.clear();
     if (session.statefulTargetsByAncestor && hooks.unregisterDisconnectedTarget) {
         const disconnectedTargets = new Set<HTMLElement>();
         for (const targets of session.statefulTargetsByAncestor.values()) {

@@ -31,6 +31,8 @@ export interface DriveSyncState {
     lastSyncedAt: number | null;
     lastSyncedAccount?: DriveAccount;
     cleanupPending?: true;
+    /** 远端密文已成功提交，但本机配置或学习资产未能完成应用；下次同步须提示完成本机同步。 */
+    remoteCommitPendingLocalSync?: true;
     prepared?: {
         id: string;
         expiresAt: number;
@@ -54,6 +56,7 @@ export interface DriveSyncStatus {
     account: DriveAccount | null;
     lastSyncedAt: number | null;
     cleanupPending?: true;
+    remoteCommitPendingLocalSync?: true;
 }
 
 export interface CloudBackupDeletePreview {
@@ -179,6 +182,9 @@ export function readState(value: unknown): DriveSyncState {
         ...(lastAccount && typeof lastAccount.id === 'string' && typeof lastAccount.email === 'string'
             ? {lastSyncedAccount: {id: lastAccount.id, email: lastAccount.email}} : {}),
         ...('cleanupPending' in value && value.cleanupPending === true ? {cleanupPending: true as const} : {}),
+        ...('remoteCommitPendingLocalSync' in value && value.remoteCommitPendingLocalSync === true
+            ? {remoteCommitPendingLocalSync: true as const}
+            : {}),
         ...(prepared && typeof prepared.id === 'string' && typeof prepared.expiresAt === 'number' && typeof prepared.content === 'string'
             ? {prepared} : {}),
     };

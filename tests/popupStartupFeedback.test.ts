@@ -21,9 +21,9 @@ beforeEach(() => {
 afterEach(() => {feedback?.dispose();feedback = undefined;vi.useRealTimers();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 describe('popup startup recovery feedback', () => {
-  it('keeps the original startup placeholder for fast reads and presents one manual recovery after five seconds', () => {
+  it('keeps the original startup placeholder for fast reads and presents one manual recovery after four seconds', () => {
     feedback = createPopupStartupFeedback('#app');
-    vi.advanceTimersByTime(4999);expect(document.querySelector('.original-spinner')).not.toBeNull();
+    vi.advanceTimersByTime(3999);expect(document.querySelector('.original-spinner')).not.toBeNull();
     expect(document.querySelector('button')).toBeNull();expect(reload).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     const root = document.querySelector('#app')!;
@@ -33,8 +33,17 @@ describe('popup startup recovery feedback', () => {
     root.querySelector('button')!.dispatchEvent(new window.Event('click'));expect(reload).toHaveBeenCalledOnce();
   });
 
+  it('shows failure recovery after four seconds when popup warmup already failed', () => {
+    vi.stubGlobal('__fluentReadPopupWarmupFailed', true);
+    feedback = createPopupStartupFeedback('#app');
+    vi.advanceTimersByTime(4000);
+    const root = document.querySelector('#app')!;
+    expect(root.textContent).toContain('暂时无法打开流畅阅读');
+    expect(root.querySelectorAll('button')).toHaveLength(1);
+  });
+
   it('replaces a slow-load message with safe failure guidance and never exposes errors or private configuration', () => {
-    feedback = createPopupStartupFeedback('#app');vi.advanceTimersByTime(5000);
+    feedback = createPopupStartupFeedback('#app');vi.advanceTimersByTime(4000);
     (feedback.fail as (error?: unknown) => void)(new Error('Bearer SECRET https://private.example/body?token=SECRET'));
     const root = document.querySelector('#app')!;
     expect(root.textContent).toContain('暂时无法打开流畅阅读');
@@ -53,7 +62,7 @@ describe('popup startup recovery feedback', () => {
   });
 
   it.each(['en-US', 'pt-BR', ''])('uses a comprehensible English fallback for %s', language => {
-    vi.stubGlobal('navigator', {language});feedback = createPopupStartupFeedback('#app');vi.advanceTimersByTime(5000);
+    vi.stubGlobal('navigator', {language});feedback = createPopupStartupFeedback('#app');vi.advanceTimersByTime(4000);
     expect(document.querySelector('#app')!.textContent).toContain('Still loading your settings');
     feedback.fail();expect(document.querySelector('#app')!.textContent).toContain('Could not open FluentRead');
     expect(document.querySelector('button')!.textContent).toBe('Reopen');
@@ -70,7 +79,7 @@ describe('popup startup recovery feedback', () => {
     {locale: 'es-ES', waiting: 'Cargando tu configuración…', failed: 'No se pudo abrir FluentRead', detail: 'Tus preferencias se conservan', button: 'Volver a abrir'},
   ])('renders waiting, safe failure and manual recovery in $locale', ({locale, waiting, failed, detail, button}) => {
     vi.stubGlobal('navigator', {language: locale});feedback = createPopupStartupFeedback('#app');
-    vi.advanceTimersByTime(5000);expect(document.querySelector('strong')!.textContent).toBe(waiting);
+    vi.advanceTimersByTime(4000);expect(document.querySelector('strong')!.textContent).toBe(waiting);
     expect(document.querySelector('p')!.textContent).toContain(detail);expect(document.querySelector('button')!.textContent).toBe(button);
     feedback.fail();expect(document.querySelector('strong')!.textContent).toBe(failed);
     expect(document.querySelector('p')!.textContent).toContain(detail);expect(reload).not.toHaveBeenCalled();
@@ -96,7 +105,7 @@ describe('popup startup recovery feedback', () => {
   });
 
   it.each(['dispose', 'pagehide'] as const)('%s prevents late failures, timer writes and old recovery buttons from acting', cause => {
-    feedback = createPopupStartupFeedback('#app');vi.advanceTimersByTime(5000);
+    feedback = createPopupStartupFeedback('#app');vi.advanceTimersByTime(4000);
     const button = document.querySelector('button')!;
     if (cause === 'dispose') feedback.dispose();else window.dispatchEvent(new window.Event('pagehide'));
     document.querySelector('#app')!.textContent = 'New app owns this root';
@@ -105,11 +114,11 @@ describe('popup startup recovery feedback', () => {
     expect(reload).not.toHaveBeenCalled();expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('can be disposed before the five-second timer and handles a missing root safely', () => {
+  it('can be disposed before the four-second timer and handles a missing root safely', () => {
     feedback = createPopupStartupFeedback('#app');feedback.dispose();
     vi.advanceTimersByTime(60_000);expect(document.querySelector('.original-spinner')).not.toBeNull();
     feedback = createPopupStartupFeedback('#missing');
-    expect(() => {vi.advanceTimersByTime(5000);feedback!.fail();}).not.toThrow();
+    expect(() => {vi.advanceTimersByTime(4000);feedback!.fail();}).not.toThrow();
     expect(document.querySelector('.original-spinner')).not.toBeNull();expect(reload).not.toHaveBeenCalled();
   });
 });

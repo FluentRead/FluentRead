@@ -262,7 +262,7 @@ describe('Options startup lifecycle', () => {
             const add=vi.spyOn(window,'addEventListener'),remove=vi.spyOn(window,'removeEventListener');
             // 真实 Vue mount 接管根节点；其余测试将 Vue 作为可观测显示端口。
             ports.mount.mockImplementation(()=>{document.querySelector('#app')!.replaceChildren();});
-            await startPage();await vi.advanceTimersByTimeAsync(5000);
+            await startPage();await vi.advanceTimersByTimeAsync(4000);
             expect(document.querySelector('strong')?.textContent).toBe('正在读取设置…');const button=document.querySelector('button')!;
             gate.resolve();await vi.waitFor(()=>expect(ports.mount).toHaveBeenCalledOnce());
             expect(document.querySelector('[role=status]')).toBeNull();expectListenersReleased(add,remove);expect(vi.getTimerCount()).toBe(0);

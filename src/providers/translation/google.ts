@@ -393,6 +393,9 @@ async function executeGoogleTexts(texts: readonly string[], fromLang: string, to
     const failures: string[] = [];
     const failureStatuses: Array<number | undefined> = [];
     const structuralFailures: boolean[] = [];
+    const rateLimitRetries = new Map<string, number>();
+    const GOOGLE_MAX_EXPLICIT_429_RETRIES = 2;
+    const GOOGLE_MAX_BACKOFF_429_RETRIES = 3;
     const ranked = prioritizeGoogleProviders(providers, ++googleSelectionSequence % GOOGLE_EXPLORATION_INTERVAL === 0);
     // 只有 HTML 入口消费同图邻文；先尝试它，仍尊重共享冷却和限流，再沿原排序回退。
     if (import.meta.env.BROWSER !== 'userscript' && imageContext) {
@@ -445,9 +448,21 @@ async function executeGoogleTexts(texts: readonly string[], fromLang: string, to
             const xsrfRejected = (error as {googleXsrfRejected?: boolean}).googleXsrfRejected;
             if (statusCode === 429) {
                 // 429 属于所有 Google 入口共享的访问限制，不能立即换域名继续请求。
-                // gate 在真实 HTTP 时记录恢复时间；预算不足的 gate 错误直接交给免费池。
-                index -= 1;
-                continue;
+                // gate 在真实 HTTP 时记录恢复时间；显式短 Retry-After 最多重试 2 次，无 Retry-After 沿 gate 指数退避最多 3 次。
+                const retries = rateLimitRetries.get(provider.endpoint) ?? 0;
+                const retryAfterMs = (error as {retryAfterMs?: unknown}).retryAfterMs;
+                const maxRetries = typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs)
+                    ? GOOGLE_MAX_EXPLICIT_429_RETRIES
+                    : GOOGLE_MAX_BACKOFF_429_RETRIES;
+                if (retries < maxRetries) {
+                    rateLimitRetries.set(provider.endpoint, retries + 1);
+                    index -= 1;
+                    continue;
+                }
+                failures.push(`${provider.name}: ${getErrorMessage(error)}`);
+                failureStatuses.push(statusCode);
+                structuralFailures.push(false);
+                break;
             }
             // 参数、语言或过大输入错误属于这次请求，不应淘汰正常接口。
             // 合批结构异常可能只影响多项响应，允许 broker 随后逐段恢复；单项与网络故障仍冷却。

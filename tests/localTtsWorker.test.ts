@@ -496,28 +496,56 @@ describe('local TTS worker device fallback', () => {
     });
 
     it('skips initialization rest on WebGPU and skips inference rest only on the first WASM chunk', async () => {
-        const gpuModel = modelFrom(() => audioChunks([0.5]));
-        mocks.fromPretrained.mockResolvedValueOnce(gpuModel);
-        const gpuScope = await start();
-        await send(gpuScope, {requestId: 60, type: 'prepare'}, 1);
-        expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {skipRest: true});
+        const originalCores = Object.getOwnPropertyDescriptor(globalThis.navigator, 'hardwareConcurrency');
+        const setCores = (value: number) => {
+            Object.defineProperty(globalThis.navigator, 'hardwareConcurrency', {
+                value,
+                configurable: true,
+            });
+        };
+        try {
+            const gpuModel = modelFrom(() => audioChunks([0.5]));
+            mocks.fromPretrained.mockResolvedValueOnce(gpuModel);
+            const gpuScope = await start();
+            await send(gpuScope, {requestId: 60, type: 'prepare'}, 1);
+            expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {skipRest: true});
 
-        mocks.paceLocalInitialization.mockClear();
-        mocks.paceLocalInference.mockClear();
-        const wasmModel = modelFrom(async function* () {
-            yield {text: 'One.', audio: {audio: new Float32Array([0.5, -1.5, 1.5]), sampling_rate: 24_000}};
-            yield {text: 'Two.', audio: {audio: new Float32Array([0.25]), sampling_rate: 24_000}};
-        });
-        mocks.fromPretrained.mockResolvedValueOnce(wasmModel);
-        const wasmScope = await start();
-        const response = await send(wasmScope, {requestId: 61, type: 'synthesize', device: 'wasm', text: 'One. Two.'}, 1);
-        expect(response.success).toBe(true);
-        expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {});
-        expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({skipRest: true});
-        expect(mocks.paceLocalInference.mock.calls[1][1]).toEqual({});
-        const wav = new DataView(response.audio as ArrayBuffer);
-        expect(wav.getInt16(46, true)).toBe(-32768);
-        expect(wav.getInt16(48, true)).toBe(32767);
+            // 低核 CPU（4 核）后续块不设置 maxRestMs 封顶，保留保守节流策略。
+            setCores(4);
+            mocks.paceLocalInitialization.mockClear();
+            mocks.paceLocalInference.mockClear();
+            const wasmModel = modelFrom(async function* () {
+                yield {text: 'One.', audio: {audio: new Float32Array([0.5, -1.5, 1.5]), sampling_rate: 24_000}};
+                yield {text: 'Two.', audio: {audio: new Float32Array([0.25]), sampling_rate: 24_000}};
+            });
+            mocks.fromPretrained.mockResolvedValueOnce(wasmModel);
+            const wasmScope = await start();
+            const response = await send(wasmScope, {requestId: 61, type: 'synthesize', device: 'wasm', text: 'One. Two.'}, 1);
+            expect(response.success).toBe(true);
+            expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {});
+            expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({skipRest: true});
+            expect(mocks.paceLocalInference.mock.calls[1][1]).toEqual({});
+            const wav = new DataView(response.audio as ArrayBuffer);
+            expect(wav.getInt16(46, true)).toBe(-32768);
+            expect(wav.getInt16(48, true)).toBe(32767);
+
+            // >=6 核 CPU 后续块使用 16ms 协作让出上限。
+            setCores(8);
+            mocks.paceLocalInference.mockClear();
+            const multiCoreModel = modelFrom(async function* () {
+                yield {text: 'One.', audio: {audio: new Float32Array([0.5]), sampling_rate: 24_000}};
+                yield {text: 'Two.', audio: {audio: new Float32Array([0.25]), sampling_rate: 24_000}};
+            });
+            mocks.fromPretrained.mockResolvedValueOnce(multiCoreModel);
+            const multiCoreScope = await start();
+            const multiCoreRes = await send(multiCoreScope, {requestId: 62, type: 'synthesize', device: 'wasm', text: 'One. Two.'}, 1);
+            expect(multiCoreRes.success).toBe(true);
+            expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({skipRest: true});
+            expect(mocks.paceLocalInference.mock.calls[1][1]).toEqual({maxRestMs: 16});
+        } finally {
+            if (originalCores) Object.defineProperty(globalThis.navigator, 'hardwareConcurrency', originalCores);
+            else delete (globalThis.navigator as {hardwareConcurrency?: number}).hardwareConcurrency;
+        }
     });
 
     it('encodes identical WAV bytes on little-endian bulk path and big-endian DataView fallback, and reuses/recovers cache handles', async () => {

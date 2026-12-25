@@ -1143,3 +1143,10 @@ it('同图批译放宽 Google 总超时与备用入口单次超时（45s / 4s）
     expect(hosts()).toEqual([HTML, LIST]);
     expect(vi.getTimerCount()).toBe(0);
 });
+
+it('显式短 Retry-After 的连续 429 最多重试 2 次后快速失败，避免循环敲打 Google', async () => {
+    fetchMock.mockImplementation(async () => response('rate limited', 429, {'Retry-After': '1'}));
+    await expect(flush(api.translateGoogleText('Hello', 'en', 'zh'))).rejects.toMatchObject({statusCode: 429});
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+});

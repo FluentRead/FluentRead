@@ -576,6 +576,7 @@ function drainQueue(): void {
     try {
       if (prepareJob) {
         if (prepareJob.streamId && activeStreamId && activeStreamId !== prepareJob.streamId) {
+          deletePendingPrepareEntry(prepareJob);
           prepareJob.reject(new Error('另一个标签页正在使用本地 AI 字幕，请先停止后再试'));
           return;
         }

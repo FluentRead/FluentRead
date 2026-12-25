@@ -304,11 +304,14 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
         });
     }
 
-    function wakeAvailabilityWaiter(identity: string): void {
+    function wakeAvailabilityWaiter(identity: string, notifyCooldown = false): void {
         const state = health.get(identity);
-        if (!state || state.retryAt > Date.now()) return;
+        if (!state || (!notifyCooldown && state.retryAt > Date.now())) return;
         for (const [wake, identities] of [...availabilityWaiters]) {
-            if (identities.has(identity)) wake();
+            if (!identities.has(identity)) continue;
+            // 候选进入冷却时，仅在等待者关注的所有候选均已冷却时唤醒以快速失败，避免误醒仍在等间隔的其他请求。
+            if (notifyCooldown && [...identities].some(item => (health.get(item)?.retryAt ?? 0) <= Date.now())) continue;
+            wake();
         }
     }
 
@@ -420,6 +423,7 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
                         state.failures = Math.min(100, state.failures + 1);
                         state.category = cooldown.category;
                         persistHealth();
+                        wakeAvailabilityWaiter(candidate.identity, true);
                     }
                     failures.push(`${candidate.label}: ${safeFailure(error)}`);
                     outcome = {error};

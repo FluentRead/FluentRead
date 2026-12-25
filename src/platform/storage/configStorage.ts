@@ -110,9 +110,13 @@ interface VerifiedLegacyCleanupMarker {
 
 type LegacyCleanupMarker = UnverifiedLegacyCleanupMarker | VerifiedLegacyCleanupMarker;
 
+export interface ConfigStorageReadOptions {
+    minRevision?: number;
+}
+
 export interface ConfigStoragePort {
     readonly writeOwner?: boolean;
-    getItem<T>(key: string): Promise<T | null>;
+    getItem<T>(key: string, options?: ConfigStorageReadOptions): Promise<T | null>;
     setItem<T>(key: string, value: T): Promise<void>;
     /** 可选原子条件写；缺少此能力时自动基线/投影仅驻内存，显式捕获再普通写入。 */
     setItemIfUnchanged?<T>(key: string, expectedValue: unknown, value: T): Promise<boolean>;
@@ -514,10 +518,16 @@ type SettledConfigStorageRead =
     | {ok: true; value: unknown}
     | {ok: false; error: unknown};
 
-function isChangedMessage(value: unknown): value is {type: typeof CONFIG_STORAGE_CHANGED_MESSAGE; key: string} {
+function isChangedMessage(value: unknown): value is {type: typeof CONFIG_STORAGE_CHANGED_MESSAGE; key: string; revision?: number} {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const candidate = value as {type?: unknown; key?: unknown};
+    const candidate = value as {type?: unknown; key?: unknown; revision?: unknown};
     return candidate.type === CONFIG_STORAGE_CHANGED_MESSAGE && typeof candidate.key === 'string';
+}
+
+function getChangedMessageRevision(message: {revision?: number}): number {
+    return typeof message.revision === 'number' && Number.isSafeInteger(message.revision) && message.revision > 0
+        ? message.revision
+        : 0;
 }
 
 function isProjectionRecord(value: unknown): value is Record<string, unknown> {
@@ -533,6 +543,7 @@ export function createRemoteConfigStorage(
     let lastPrimaryComparable: {ref: unknown; serialized: string} | null = null;
     const latestReadRequests = new Map<string, Promise<SettledConfigStorageRead>>();
     const pendingNotificationKeys = new Set<string>();
+    const minRevisions = new Map<string, number>();
     const publicProjection = options.publicProjection;
     let stopProjectionWatch: (() => void) | null = null;
 
@@ -570,6 +581,8 @@ export function createRemoteConfigStorage(
         if (stopProjectionWatch || !publicProjection?.watch) return;
         stopProjectionWatch = publicProjection.watch((nextProjection) => {
             if (!isProjectionRecord(nextProjection)) return;
+            const requiredRevision = minRevisions.get(CONFIG_PRIMARY_INDEXED_DB_KEY) ?? 0;
+            if (requiredRevision > 0 && getConfigRevisionFast(nextProjection) < requiredRevision) return;
             const previous = values.get(CONFIG_PRIMARY_INDEXED_DB_KEY);
             if (previous !== undefined) {
                 const check = primaryValuesEqual(previous, nextProjection);
@@ -600,16 +613,20 @@ export function createRemoteConfigStorage(
         }
     };
 
-    const readItem = async <T>(key: string, notify = false): Promise<T | null> => {
+    const readItem = async <T>(key: string, notify = false, requestedMinRevision = 0): Promise<T | null> => {
         // 变更通知是键级意图，不能绑定在某一个具体读请求上。否则随后发起的
         // 显式 getItem 会成为 latest owner，但因自身 notify=false 而吞掉 watch 更新。
         if (notify) pendingNotificationKeys.add(key);
+        const requiredRevision = Math.max(requestedMinRevision, minRevisions.get(key) ?? 0);
         const previous = values.get(key);
         const request = (async (): Promise<SettledConfigStorageRead> => {
             if (key === CONFIG_PRIMARY_INDEXED_DB_KEY && publicProjection) {
                 try {
                     const projected = await publicProjection.get();
-                    if (isProjectionRecord(projected)) return {ok: true, value: projected};
+                    if (isProjectionRecord(projected)
+                        && (requiredRevision <= 0 || getConfigRevisionFast(projected) >= requiredRevision)) {
+                        return {ok: true, value: projected};
+                    }
                 } catch {
                     // 受限上下文（如 Chrome content script 下的 TRUSTED_CONTEXTS）回退至受控后台消息读取。
                 }
@@ -627,6 +644,10 @@ export function createRemoteConfigStorage(
         const stable = await waitForStableRead(key, request);
         if (!stable.result.ok) throw stable.result.error;
         const value = stable.result.value;
+        const resolvedRevision = getConfigRevisionFast(value);
+        if (resolvedRevision > (minRevisions.get(key) ?? 0)) {
+            minRevisions.set(key, resolvedRevision);
+        }
         // 较早请求无论先到还是晚到，都必须等待当前最新请求并返回它的结果；只有
         // 最后发起请求的 owner 可以更新缓存或通知 watch，避免初始化采用陈旧快照。
         if (stable.owner) {
@@ -650,13 +671,22 @@ export function createRemoteConfigStorage(
         return value as T | null;
     };
 
-    const getItem = <T>(key: string): Promise<T | null> => readItem<T>(key);
+    const getItem = <T>(key: string, options?: ConfigStorageReadOptions): Promise<T | null> => {
+        const minRevision = typeof options?.minRevision === 'number' && Number.isSafeInteger(options.minRevision) && options.minRevision > 0
+            ? options.minRevision
+            : 0;
+        return readItem<T>(key, false, minRevision);
+    };
 
     runtime.onMessage.addListener((message) => {
         if (!isChangedMessage(message)) return;
+        const changedRevision = getChangedMessageRevision(message);
+        if (changedRevision > (minRevisions.get(message.key) ?? 0)) {
+            minRevisions.set(message.key, changedRevision);
+        }
         const bucket = listeners.get(message.key);
         if (!bucket?.size) return;
-        void readItem(message.key, true)
+        void readItem(message.key, true, changedRevision)
             .catch(error => console.warn('[FluentRead] 配置变更同步失败', error));
     });
 

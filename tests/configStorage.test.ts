@@ -987,4 +987,39 @@ describe('远程配置 storage port', () => {
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('公开配置投影写入失败'), expect.any(Error));
         warn.mockRestore();
     });
+
+    it('minRevision guard skips stale publicConfigProjection on read, changed message, and watch push', async () => {
+        const messageListeners: Array<(msg: unknown) => void> = [];
+        let watchPush: ((next: Record<string, unknown> | null) => void) | undefined;
+        const sendMessage = vi.fn(async () => ({success: true, value: {to: 'de', __fluentConfigRevision: 2}}));
+        const publicProjection = {
+            get: vi.fn(async () => ({to: 'en', __fluentConfigRevision: 1})),
+            set: vi.fn(async () => undefined),
+            watch: vi.fn((cb: (next: Record<string, unknown> | null) => void) => {
+                watchPush = cb;
+                return () => undefined;
+            }),
+        };
+        const remote = createRemoteConfigStorage(
+            {sendMessage, onMessage: {addListener: fn => messageListeners.push(fn)}},
+            {publicProjection},
+        );
+        const observed: Array<unknown> = [];
+        remote.watch('local:config', (next) => observed.push(next));
+
+        // 显式 minRevision 高于投影版本 -> 回退后台消息读取最新快照
+        expect(await remote.getItem('local:config', {minRevision: 2})).toEqual({to: 'de', __fluentConfigRevision: 2});
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+
+        // 后台广播带更高 revision -> 跳过陈旧投影并回退后台读取
+        sendMessage.mockResolvedValueOnce({success: true, value: {to: 'fr', __fluentConfigRevision: 3}});
+        messageListeners.forEach(fn => fn({type: CONFIG_STORAGE_CHANGED_MESSAGE, key: 'local:config', revision: 3}));
+        await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+        expect(observed.at(-1)).toEqual({to: 'fr', __fluentConfigRevision: 3});
+
+        // 陈旧的 projection watch 推送（revision 1 < 3）被忽略
+        const countBefore = observed.length;
+        watchPush?.({to: 'en', __fluentConfigRevision: 1});
+        expect(observed).toHaveLength(countBefore);
+    });
 });

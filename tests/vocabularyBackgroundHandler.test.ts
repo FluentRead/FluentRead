@@ -21,7 +21,7 @@ import {
 function protocolTypeDiagnostics(body: string): string[] {
     const file = resolve(process.cwd(), '.vocabulary-protocol-contract.ts');
     const options: ts.CompilerOptions = {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,
-        moduleResolution:ts.ModuleResolutionKind.Bundler,strict:true,skipLibCheck:true,noEmit:true,types:[]};
+        moduleResolution:ts.ModuleResolutionKind.Bundler,paths:{'@/*':['./*']},strict:true,skipLibCheck:true,noEmit:true,types:[]};
     const host = ts.createCompilerHost(options); const original = host.getSourceFile.bind(host);
     host.getSourceFile = (name,languageVersion,onError,createNew) => name === file
         ? ts.createSourceFile(name,body,languageVersion,true) : original(name,languageVersion,onError,createNew);

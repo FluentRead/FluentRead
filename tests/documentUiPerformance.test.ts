@@ -4,6 +4,7 @@
  * 主要内容：覆盖 delimitedReader/docxReader/jsonReader 的 WeakMap 结构索引与按页增量译文叠加、richPreviewSync 的 O(1) 节点索引与行内 Markdown 单段补丁、preview.ts 超大富文档四格式自动分页切片、epubPreviewAssets 零拷贝图片 Blob、useDocumentTasks 的 markRaw 译文数组与 rAF/后台 32ms 合帧调度器、DocumentSegmentEditor 的惰性索引与大文档 150ms 搜索防抖、PdfReader 的 readingPlans/outlineItems 缓存，以及 pdfPreview 的范围传输加载路径。
  * 模块边界：仅测试 UI 与阅读器纯模块及受控组件行为，不依赖真实网络或浏览器扩展宿主环境。
  */
+import {dirname, resolve} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import JSZip from 'jszip';
@@ -523,17 +524,30 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
                 translateLegacy: (text: string) => text,
             }),
         };
-        const exports: Record<string, any> = {};
-        new Function('require', 'exports', compiledApp)((id: string) => {
+        const localModuleCache = new Map<string, Record<string, any>>();
+        const loadModule = (id: string, fromFile: string): any => {
             if (id === 'vue') return {...vue, onMounted: () => {}, onUnmounted: (fn: () => void) => unload.push(fn)};
             if (id === './index' || id === '@/src/app/document-translation' || id === '@/src/core/translation/result') return api;
             if (id === './downloadCopy') return downloadCopy;
             if (id === './glossaryCopy') return glossaryCopy;
-            if (id === './materialResume') return materialResume;
+            if (id === './materialResume' || id === '../materialResume') return materialResume;
             if (id === 'webextension-polyfill') return {runtime: {sendMessage: vi.fn()}, extension: {inIncognitoContext: false}};
             if (id.startsWith('element-plus') || id.endsWith('.css') || id.endsWith('.vue')) return {};
+            if (id.startsWith('./') || id.startsWith('../')) {
+                const candidate = resolve(dirname(fromFile), `${id}.ts`);
+                if (localModuleCache.has(candidate)) return localModuleCache.get(candidate)!;
+                const localExports: Record<string, any> = {};
+                localModuleCache.set(candidate, localExports);
+                const code = ts.transpileModule(readFileSync(candidate, 'utf8'), {
+                    compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true},
+                }).outputText;
+                new Function('require', 'exports', code)((subId: string) => loadModule(subId, candidate), localExports);
+                return localExports;
+            }
             return req(id);
-        }, exports);
+        };
+        const exports: Record<string, any> = {};
+        new Function('require', 'exports', compiledApp)((id: string) => loadModule(id, resolve(appFile)), exports);
         const scope = vue.effectScope();
         const state = scope.run(() => vue.proxyRefs(exports.default.setup({}, {expose: () => {}})))!;
         await nextTick();
@@ -651,7 +665,10 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
             await state.loadFiles([makeFile('massive.txt', hugeTxt.length, hugeTxt)]);
             await nextTick();
             expect(state.richPaginated).toBe(true);
-            expect(state.richSegmentRange).toEqual({start: 0, end: RICH_PREVIEW_PAGE_SIZE});
+            const firstPageHtml = state.buildRichPreview();
+            expect(firstPageHtml).toContain('Paragraph 0');
+            expect(firstPageHtml).toContain(`Paragraph ${RICH_PREVIEW_PAGE_SIZE - 1}`);
+            expect(firstPageHtml).not.toContain(`Paragraph ${RICH_PREVIEW_PAGE_SIZE}`);
             expect(state.readerPageCount).toBe(Math.ceil(3_050 / RICH_PREVIEW_PAGE_SIZE));
             expect(state.largeFileNoticeMessage).toContain('document.landing.largeFileNotice');
             // Triggering a segment edit and flushing history commits through historyCommitter -> saveChecked({payloadSkipped: true})

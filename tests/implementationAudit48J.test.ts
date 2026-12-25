@@ -14,6 +14,7 @@ import {normalizeShareCardPreferences, SHARE_CARD_THEMES} from '@/src/core/confi
 import {cardGraphemes, cardSourceDomain, cleanCardText, validateCardExcerpt, wrapCardText} from '@/src/features/share-card/core';
 import {renderShareCard} from '@/src/features/share-card/render';
 import {canCopyCardImage, copyCardImage, shareCardFilename} from '@/src/features/share-card/export';
+import {configureThemeConfigSource} from '@/src/ui/useThemeMode';
 
 const ports = vi.hoisted(() => ({config: null as any, ready: Promise.resolve(), patch: vi.fn(), create: vi.fn(), notice: vi.fn(), send: vi.fn(), brandOverride: null as {value: string | undefined} | null, listeners: new Set<(next: any) => void>()}));
 function notifyConfig() {for (const listener of [...ports.listeners]) listener(ports.config);}
@@ -32,6 +33,10 @@ beforeEach(() => {
     ports.brandOverride = ref(undefined);
     ports.listeners.clear();
     ports.config = reactive({on: true, theme: 'auto', uiLanguage:'en', shareCard:normalizeShareCardPreferences()}); ports.ready = Promise.resolve();
+    configureThemeConfigSource({
+        getConfig: () => ports.config,
+        subscribe: (listener) => {ports.listeners.add(listener); return () => ports.listeners.delete(listener);},
+    });
     ports.patch.mockReset().mockImplementation(async ({shareCard}) => {ports.config.shareCard = shareCard; notifyConfig();});
     ports.create.mockReset();ports.notice.mockReset();ports.send.mockReset();
 });

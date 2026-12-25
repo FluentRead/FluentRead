@@ -17,8 +17,8 @@ const ports = vi.hoisted(() => ({createApp: vi.fn(), translateSelection: vi.fn((
     subscribeConfig: vi.fn(() => () => {}),
 }));
 vi.mock('vue', async original => ({...await original<object>(), createApp: ports.createApp}));
-vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(), subscribeConfig: ports.subscribeConfig}));
-vi.mock('@/src/ui/i18n', () => ({createUiI18nPlugin: () => ({install() {}})}));
+vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(), getConfigRevision: () => 0, requestConfigPatch: vi.fn(), subscribeConfig: ports.subscribeConfig}));
+vi.mock('@/src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: () => ({install() {}})}));
 vi.mock('webextension-polyfill', () => ({default: {}}));
 vi.mock('@/src/features/selection-translation/ui/SelectionTranslator.vue', () => ({default: {name: 'ExistingSelectionTranslator'}}));
 vi.mock('@/src/features/selection-translation/content/contextMenuBridge', () => ({translateSelectionFromContextMenu: ports.translateSelection}));

@@ -68,6 +68,7 @@ import * as scenarioPresets from '@/src/core/config/scenarioPresets';
 import brandTaglines from '@/src/core/i18n/messages/brand-taglines.json';
 import {createLegacyCorrectionText, correctionRows} from '@/src/core/i18n/messages/legacy-corrections';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
+import {useActionContext} from '@/src/ui/composables/useActionContext';
 import {layoutMangaTranslationText} from '@/src/features/image-translation/services/mangaTypography';
 import {drawMangaTranslations} from '@/src/features/image-translation/services/mangaRendering';
 
@@ -141,6 +142,7 @@ function loadClientComponent(file: 'src/ui/components/UiLanguageOnboarding.vue' 
         '@/src/ui/components/UiIcon.vue': {default: Vue.defineComponent({props: ['name', 'size'], setup: () => () => Vue.h('span', {'data-ui-icon': 'true'})})},
         '@/src/ui/i18n': {useUiI18n: () => ({language: ports.language, setLanguage: ports.setLanguage, t: (key: string) => key})},
         '@/src/features/settings/model/useSettingsActionContext': {useSettingsActionContext},
+        '@/src/ui/composables/useActionContext': {useActionContext},
         'webextension-polyfill': {default: browser}, '@/src/services/config/store': {config: ports.config, subscribeConfig: ports.subscribe, requestConfigPatch: vi.fn()},
         '@/src/core/i18n/language': i18n,
         '@/src/ui/interfaceAppearance': {applyInterfaceSkin: ports.appearance, applyInterfaceFont: ports.appearance, applyInterfaceTheme: ports.appearance},

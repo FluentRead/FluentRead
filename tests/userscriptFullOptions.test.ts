@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/src/app/options', () => ({installOptionsApp: vi.fn()}));
 vi.mock('@/src/app/options/OptionsApp.vue', () => ({default: {name: 'OptionsApp'}}));
+vi.mock('@/src/app/content/shadowUiDefaults', () => ({ensureAppShadowUiDefaults: vi.fn()}));
 vi.mock('@/src/platform/shadow-ui', () => ({createVueShadowUi: mocks.createVueShadowUi}));
 
 const previewCss = (family = 'FluentRead Preview Inter', weight = '400', source = 'data:font/woff2;base64,d09GMg==') =>

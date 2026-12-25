@@ -2,6 +2,7 @@ import {parseHTML} from 'linkedom';
 import * as Vue from 'vue';
 import {vi} from 'vitest';
 import {translate as translateMessage} from '@/src/core/i18n';
+import {configureThemeConfigSource} from '@/src/ui/useThemeMode';
 import AreaTranslator from '@/src/features/area-translation/ui/AreaTranslator.vue';
 
 let ports: ReturnType<typeof createPorts>;
@@ -23,6 +24,10 @@ vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({translateLegacy: (text: stri
 /** 仅替代扩展通信、剪贴板和可见视口；组件模板、生命周期、几何与配置判断使用生产实现。 */
 export function mountAreaTranslator(component: typeof AreaTranslator = AreaTranslator) {
   ports = createPorts();
+  configureThemeConfigSource({
+    getConfig: () => ports.config as any,
+    subscribe: (callback) => {ports.subscription = () => callback(ports.config as any); return ports.stopConfig;},
+  });
   const {window, document} = parseHTML('<html><head><title>Area fixture</title></head><body><h1>Title</h1></body></html>');
   Object.defineProperty(document, 'visibilityState', {value: 'visible', configurable: true});
   const media = {matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()};

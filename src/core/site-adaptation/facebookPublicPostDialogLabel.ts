@@ -102,9 +102,8 @@ function findNativeElementsById(doc: Document, dialog: Element, token: string): 
         ? `#${CSS.escape(token)}`
         : `[id="${token.replace(/\\/gu, '\\\\').replace(/"/gu, '\\"')}"]`;
     const matches: Element[] = [];
-    // 已定位直属目标在当前 dialog 内时，优先在 dialog 子树内查重，避免全文档 querySelectorAll。
-    const scope = isOwned(direct) ? doc : dialog;
-    for (const candidate of scope.querySelectorAll(selector)) {
+    // 保留 getElementById 提前返回快路径，但查重仍须覆盖整份文档，避免漏掉 dialog 外后续同 ID 元素。
+    for (const candidate of doc.querySelectorAll(selector)) {
         if (candidate.id === token && !isOwned(candidate)) matches.push(candidate);
     }
     return matches;

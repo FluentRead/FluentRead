@@ -578,7 +578,7 @@
       <div v-if="otpStep === 'email'" class="fr-cloud-form">
         <el-input
           id="fr-cloud-otp-email-input"
-          ref="otpEmailInputRef"
+          :ref="setOtpEmailInputRef"
           v-model="otpEmail"
           type="email"
           :placeholder="tc('otp.emailPlaceholder')"
@@ -879,8 +879,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch} from 'vue';
-import browser from 'webextension-polyfill';
+import {computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch} from 'vue';
 import {ElAlert, ElInput, ElSwitch, ElTooltip} from 'element-plus';
 import 'element-plus/es/components/alert/style/css';
 import 'element-plus/es/components/input/style/css';
@@ -890,28 +889,28 @@ import './cloud-sync/cloud-sync.css';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {useUiI18n} from '@/src/ui/i18n';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
-import {fluentReadCloudMessages, formatFluentReadCloudMessage, type FluentReadCloudMessageKey} from '@/src/core/i18n/messages/fluentreadCloud';
+import {formatFluentReadCloudMessage, type FluentReadCloudMessageKey} from '@/src/core/i18n/messages/fluentreadCloud';
 import {
-  evaluateCloudPassphraseStrength,
-  FLUENTREAD_CLOUD_DEFAULT_API_URL,
   FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT,
   FLUENTREAD_CLOUD_DEFAULT_MAX_STORAGE_BYTES,
-  FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN,
-  FLUENTREAD_CLOUD_DEV_API_URL,
   FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH,
-  FLUENTREAD_CLOUD_PROD_API_URL,
-  FLUENTREAD_CLOUD_RESET_CONFIRM_SERVER_TOKEN,
-  FLUENTREAD_CLOUD_TEST_API_URL,
   fluentReadCloudBridge,
   FluentReadCloudError,
   type CloudConflictResolutionStrategy,
-  type CloudErrorCode,
   type CloudKeyRetentionMode,
-  type CloudPassphraseStrengthLevel,
-  type CloudStepUpPurpose,
   type CloudSyncStatusSnapshot,
   type FluentReadCloudBridge,
 } from '@/src/services/config/fluentReadCloudBridge';
+import {
+  describeCloudError,
+  ERROR_CODE_KEYS,
+  formatBytes,
+  formatExactTime as formatCloudExactTime,
+} from './cloud-sync/cloudSyncFormatters';
+import {useCloudEnvDialog, type EnvPreset} from './cloud-sync/useCloudEnvDialog';
+import {useCloudOtpFlow} from './cloud-sync/useCloudOtpFlow';
+import {useCloudStepUpFlow} from './cloud-sync/useCloudStepUpFlow';
+import {useCloudVaultForms} from './cloud-sync/useCloudVaultForms';
 import SettingsDisclosure from './components/SettingsDisclosure.vue';
 import SegmentedControl, {type SegmentedOption} from './components/SegmentedControl.vue';
 import FieldHelp from './components/FieldHelp.vue';
@@ -919,7 +918,6 @@ import ZkPipelineGraphic from './cloud/ZkPipelineGraphic.vue';
 import PassphraseFuseIcon from './cloud/PassphraseFuseIcon.vue';
 import SyncStateBadge, {type SyncBadgeState} from './cloud/SyncStateBadge.vue';
 
-type EnvPreset = 'default' | 'dev' | 'test' | 'custom';
 const FLUENTREAD_CLOUD_REPO_URL = 'https://github.com/FluentRead/fluentread-cloud';
 
 const props = withDefaults(defineProps<{
@@ -956,70 +954,166 @@ const busy = ref(false);
 const syncing = ref(false);
 const errorMessage = ref('');
 let alive = true;
+let deactivated = false;
 let statusRefreshSeq = 0;
 
-// 统一服务地址弹层草稿态（点「保存并使用」一次性校验、保存并关闭）
-const envDialogVisible = ref(false);
-const envPreset = ref<EnvPreset>(
-  props.devPresetsEnabled && FLUENTREAD_CLOUD_DEFAULT_API_URL === FLUENTREAD_CLOUD_DEV_API_URL ? 'dev' : 'default',
-);
-const envDraftPreset = ref<EnvPreset>(envPreset.value);
-const customApiUrl = ref('');
-const activeApiBaseUrl = ref<string>(props.devPresetsEnabled ? FLUENTREAD_CLOUD_DEFAULT_API_URL : FLUENTREAD_CLOUD_PROD_API_URL);
-const checkingHealth = ref(false);
-const healthMessage = ref('');
-const healthTone = ref<'success' | 'danger'>('success');
+const describeError = (error: unknown): string => describeCloudError(error, tc);
 
-// 邮箱 + OTP 登录弹窗
-const otpVisible = ref(false);
-const otpStep = ref<'email' | 'code'>('email');
-const otpEmail = ref('');
-const otpEmailInputRef = ref<{focus?: () => void} | HTMLInputElement | null>(null);
-const otpDigits = ref<string[]>(['', '', '', '', '', '']);
-const otpError = ref('');
-const otpCountdown = ref(0);
-const otpCellRefs = ref<Array<HTMLInputElement | null>>([null, null, null, null, null, null]);
-let otpTimer: ReturnType<typeof setInterval> | null = null;
-let deactivated = false;
+const {
+  envDialogVisible,
+  envDraftPreset,
+  customApiUrl,
+  activeApiBaseUrl,
+  checkingHealth,
+  healthMessage,
+  healthTone,
+  activeEndpointHost,
+  envOptions,
+  draftPresetEndpointUrl,
+  isDraftCurrentEndpoint,
+  canSaveEnvSelection,
+  syncEnvFromUrl,
+  openEnvDialog,
+  selectDraftEnvPreset,
+  saveEnvSelection,
+  checkEndpointHealth,
+} = useCloudEnvDialog({
+  client,
+  busy,
+  errorMessage,
+  showDevPresets,
+  isAlive: () => alive,
+  tc,
+  describeError,
+  applySnapshot,
+});
 
-// 内联首次加密密钥设置表单（默认长期记住本机，不再弹出二级窗口）
-const setupPassphrase = ref('');
-const setupConfirm = ref('');
-const setupAck = ref(false);
-const setupError = ref('');
+const {
+  otpVisible,
+  otpStep,
+  otpEmail,
+  otpEmailInputRef,
+  otpDigits,
+  otpError,
+  otpCountdown,
+  emailValid,
+  otpComplete,
+  clearOtpTimer,
+  focusOtpEmailInput,
+  openOtpDialog,
+  resetOtpDialog,
+  setOtpCellRef,
+  submitRequestOtp,
+  handleOtpCellInput,
+  handleOtpCellKeydown,
+  handleOtpPaste,
+  submitVerifyOtp,
+} = useCloudOtpFlow({
+  client,
+  busy,
+  activeApiBaseUrl,
+  requireEmailDataCollectionPermission: () => props.requireEmailDataCollectionPermission,
+  isAlive: () => alive,
+  tc,
+  describeError,
+  applySnapshot,
+  onNeedsSetup: () => clearInlineSetupForm(),
+});
 
-// 设备解锁卡片
-const unlockPassphrase = ref('');
-const unlockError = ref('');
-const unlockWrongKey = ref(false);
+function setOtpEmailInputRef(el: unknown): void {
+  otpEmailInputRef.value = (el as {focus?: () => void} | HTMLInputElement | null) ?? null;
+}
 
-// 更换密钥弹窗
-const rotateVisible = ref(false);
-const rotateCurrent = ref('');
-const rotateNew = ref('');
-const rotateConfirm = ref('');
-const rotateError = ref('');
+const {
+  sendingStepUpOtp,
+  resetVisible,
+  resetConfirmInput,
+  resetOtpCode,
+  resetOtpSent,
+  resetOtpCountdown,
+  resetError,
+  canSubmitReset,
+  deleteAccountVisible,
+  deleteConfirmInput,
+  deleteOtpCode,
+  deleteOtpSent,
+  deleteOtpCountdown,
+  deleteError,
+  canSubmitDeleteAccount,
+  requestStepUpCode,
+  openResetDialog,
+  resetResetDialog,
+  submitResetVault,
+  openDeleteAccountDialog,
+  resetDeleteAccountDialog,
+  submitDeleteAccount,
+  dispose: disposeStepUpFlow,
+} = useCloudStepUpFlow({
+  client,
+  busy,
+  isAlive: () => alive,
+  tc,
+  describeError,
+  applySnapshot,
+  onCleared: () => {
+    clearInlineSetupForm();
+    clearUnlockState();
+  },
+});
+
+const {
+  setupPassphrase,
+  setupConfirm,
+  setupAck,
+  setupError,
+  setupLengthValid,
+  setupStrength,
+  setupWeakPattern,
+  setupStrengthText,
+  setupMismatch,
+  canSubmitSetup,
+  setupProgress,
+  setupFuseState,
+  unlockPassphrase,
+  unlockError,
+  unlockWrongKey,
+  unlockPassphraseValid,
+  unlockProgress,
+  unlockFuseState,
+  rotateVisible,
+  rotateCurrent,
+  rotateNew,
+  rotateConfirm,
+  rotateError,
+  rotateLengthValid,
+  rotateStrength,
+  rotateWeakPattern,
+  rotateMismatch,
+  canSubmitRotate,
+  rotateProgress,
+  rotateFuseState,
+  strengthLabel,
+  clearInlineSetupForm,
+  clearUnlockState,
+  submitSetupVault,
+  submitUnlock,
+  openRotateDialog,
+  resetRotateDialog,
+  submitRotatePassphrase,
+  disposeVaultForms,
+} = useCloudVaultForms({
+  client,
+  busy,
+  syncing,
+  status,
+  isAlive: () => alive,
+  tc,
+  describeError,
+  applySnapshot,
+});
 
 // API 密钥显式确认弹窗
 const credsConsentVisible = ref(false);
-
-// 二次验证码（重置保险库 / 永久删除账号）
-const sendingStepUpOtp = ref(false);
-const resetVisible = ref(false);
-const resetConfirmInput = ref('');
-const resetOtpCode = ref('');
-const resetOtpSent = ref(false);
-const resetOtpCountdown = ref(0);
-const resetError = ref('');
-let resetOtpTimer: ReturnType<typeof setInterval> | null = null;
-
-const deleteAccountVisible = ref(false);
-const deleteConfirmInput = ref('');
-const deleteOtpCode = ref('');
-const deleteOtpSent = ref(false);
-const deleteOtpCountdown = ref(0);
-const deleteError = ref('');
-let deleteOtpTimer: ReturnType<typeof setInterval> | null = null;
 
 watch(busy, value => {
   if (value) statusRefreshSeq++;
@@ -1033,120 +1127,11 @@ const loggedOutHelpText = computed(() => tc('loggedOut.help', {
   snapshots: FLUENTREAD_CLOUD_DEFAULT_MAX_SNAPSHOTS_PER_SLOT,
 }));
 
-const activeEndpointHost = computed(() => {
-  try {
-    return new URL(activeApiBaseUrl.value).host || activeApiBaseUrl.value;
-  } catch {
-    return activeApiBaseUrl.value;
-  }
-});
-
-const envOptions = computed<SegmentedOption[]>(() => {
-  const options: SegmentedOption[] = [
-    {label: tc('env.default'), value: 'default', testId: 'fr-cloud-env-default'},
-  ];
-  if (showDevPresets.value) {
-    options.push(
-      {label: tc('env.dev'), value: 'dev', testId: 'fr-cloud-env-dev'},
-      {label: tc('env.test'), value: 'test', testId: 'fr-cloud-env-test'},
-    );
-  }
-  options.push({label: tc('env.custom'), value: 'custom', testId: 'fr-cloud-env-custom'});
-  return options;
-});
-
-const draftPresetEndpointUrl = computed(() => {
-  if (envDraftPreset.value === 'dev') return FLUENTREAD_CLOUD_DEV_API_URL;
-  if (envDraftPreset.value === 'test') return FLUENTREAD_CLOUD_TEST_API_URL;
-  return FLUENTREAD_CLOUD_PROD_API_URL;
-});
-
-const isDraftCurrentEndpoint = computed(() => {
-  if (envDraftPreset.value === 'custom') {
-    const normalized = customApiUrl.value.trim().replace(/\/+$/, '');
-    return Boolean(normalized) && normalized === activeApiBaseUrl.value;
-  }
-  return draftPresetEndpointUrl.value === activeApiBaseUrl.value;
-});
-
-const canSaveEnvSelection = computed(() => {
-  if (envDraftPreset.value !== 'custom') return true;
-  return customApiUrl.value.trim().length > 0;
-});
-
 const retentionOptions = computed<SegmentedOption[]>(() => [
   {label: tc('advanced.retentionDevice'), value: 'device', testId: 'fr-cloud-retention-device'},
   {label: tc('advanced.retentionSession'), value: 'session', testId: 'fr-cloud-retention-session'},
   {label: tc('advanced.retentionNone'), value: 'none', testId: 'fr-cloud-retention-none'},
 ]);
-
-const emailValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(otpEmail.value.trim()));
-const otpCode = computed(() => otpDigits.value.join(''));
-const otpComplete = computed(() => /^\d{6}$/.test(otpCode.value));
-
-const setupLengthValid = computed(() => setupPassphrase.value.trim().length >= FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH);
-const setupStrengthResult = computed(() => evaluateCloudPassphraseStrength(setupPassphrase.value));
-const setupStrength = computed(() => setupStrengthResult.value.level);
-const setupWeakPattern = computed(() => setupStrengthResult.value.isWeakPattern);
-const setupStrengthText = computed(() => strengthLabel(setupStrength.value));
-const setupMismatch = computed(() => Boolean(setupConfirm.value && setupPassphrase.value !== setupConfirm.value));
-const canSubmitSetup = computed(() => (
-  setupLengthValid.value
-  && !setupWeakPattern.value
-  && setupPassphrase.value === setupConfirm.value
-  && setupAck.value
-));
-const setupProgress = computed(() => Math.min(1, setupPassphrase.value.trim().length / FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH));
-const setupFuseState = computed<'idle' | 'typing' | 'locked' | 'error'>(() => {
-  if (setupError.value || setupMismatch.value || (setupLengthValid.value && setupWeakPattern.value)) return 'error';
-  if (setupLengthValid.value && !setupWeakPattern.value && setupPassphrase.value === setupConfirm.value) return 'locked';
-  return setupPassphrase.value ? 'typing' : 'idle';
-});
-
-const unlockPassphraseValid = computed(() => unlockPassphrase.value.trim().length >= FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH);
-const unlockProgress = computed(() => Math.min(1, unlockPassphrase.value.trim().length / FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH));
-const unlockFuseState = computed<'idle' | 'typing' | 'locked' | 'error'>(() => {
-  if (unlockWrongKey.value) return 'error';
-  if (unlockPassphraseValid.value) return 'locked';
-  return unlockPassphrase.value ? 'typing' : 'idle';
-});
-
-const rotateLengthValid = computed(() => rotateNew.value.trim().length >= FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH);
-const rotateStrengthResult = computed(() => evaluateCloudPassphraseStrength(rotateNew.value));
-const rotateStrength = computed(() => rotateStrengthResult.value.level);
-const rotateWeakPattern = computed(() => rotateStrengthResult.value.isWeakPattern);
-const rotateMismatch = computed(() => Boolean(rotateConfirm.value && rotateNew.value !== rotateConfirm.value));
-const canSubmitRotate = computed(() => (
-  rotateCurrent.value.trim().length >= FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH
-  && rotateLengthValid.value
-  && !rotateWeakPattern.value
-  && rotateNew.value === rotateConfirm.value
-));
-const rotateProgress = computed(() => Math.min(1, rotateNew.value.trim().length / FLUENTREAD_CLOUD_MIN_PASSPHRASE_LENGTH));
-const rotateFuseState = computed<'idle' | 'typing' | 'locked' | 'error'>(() => {
-  if (rotateError.value || rotateMismatch.value || (rotateLengthValid.value && rotateWeakPattern.value)) return 'error';
-  if (canSubmitRotate.value) return 'locked';
-  return rotateNew.value ? 'typing' : 'idle';
-});
-
-const canSubmitReset = computed(() => {
-  const normalized = resetConfirmInput.value.trim();
-  const tokenOk = normalized === '清空'
-    || normalized.toUpperCase() === 'RESET'
-    || normalized.toUpperCase() === FLUENTREAD_CLOUD_RESET_CONFIRM_SERVER_TOKEN
-    || normalized === tc('reset.token');
-  return tokenOk && /^\d{6}$/.test(resetOtpCode.value.trim());
-});
-
-const canSubmitDeleteAccount = computed(() => {
-  const normalized = deleteConfirmInput.value.trim();
-  const tokenOk = normalized === '删除'
-    || normalized === fluentReadCloudMessages['zh-TW']['deleteAccount.token']
-    || normalized.toUpperCase() === 'DELETE'
-    || normalized.toUpperCase() === FLUENTREAD_CLOUD_DELETE_ACCOUNT_CONFIRM_SERVER_TOKEN
-    || normalized === tc('deleteAccount.token');
-  return tokenOk && /^\d{6}$/.test(deleteOtpCode.value.trim());
-});
 
 const badgeState = computed<SyncBadgeState>(() => {
   if (syncing.value || status.value?.syncState === 'syncing') return 'syncing';
@@ -1166,13 +1151,7 @@ const statusTitle = computed(() => {
   return tc('dashboard.statusIdle');
 });
 
-function formatExactTime(ts: number): string {
-  try {
-    return new Intl.DateTimeFormat(language.value, {hour: '2-digit', minute: '2-digit', month: '2-digit', day: '2-digit'}).format(new Date(ts));
-  } catch {
-    return new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
-  }
-}
+const formatExactTime = (ts: number): string => formatCloudExactTime(ts, language.value);
 
 const shortSyncTime = computed(() => {
   const ts = status.value?.lastSyncedAt;
@@ -1227,105 +1206,6 @@ const quotaSnapshotsTooltip = computed(() => {
   });
 });
 
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) {
-    const kb = bytes / 1024;
-    return `${kb.toFixed(Number.isInteger(kb) ? 0 : 1)} KB`;
-  }
-  const mb = bytes / (1024 * 1024);
-  return `${mb.toFixed(Number.isInteger(mb) ? 0 : 1)} MB`;
-}
-
-function strengthLabel(strength: CloudPassphraseStrengthLevel): string {
-  if (strength === 'strong') return tc('strength.strong');
-  if (strength === 'fair') return tc('strength.fair');
-  if (strength === 'weak') return tc('strength.weak');
-  return tc('strength.tooShort');
-}
-
-const ERROR_CODE_KEYS: Partial<Record<CloudErrorCode | 'PRIVACY_CONSENT_REQUIRED', FluentReadCloudMessageKey>> = {
-  INVALID_OTP: 'error.INVALID_OTP',
-  RATE_LIMITED: 'error.RATE_LIMITED',
-  UNAUTHORIZED: 'error.UNAUTHORIZED',
-  ACCOUNT_SUSPENDED: 'error.ACCOUNT_SUSPENDED',
-  REGISTRATION_CLOSED: 'error.REGISTRATION_CLOSED',
-  EMAIL_NOT_ALLOWED: 'error.EMAIL_NOT_ALLOWED',
-  REGISTRATION_LIMIT_REACHED: 'error.REGISTRATION_LIMIT_REACHED',
-  INSTANCE_STORAGE_FULL: 'error.INSTANCE_STORAGE_FULL',
-  WRONG_PASSPHRASE: 'error.WRONG_PASSPHRASE',
-  INVALID_PASSPHRASE: 'error.INVALID_PASSPHRASE',
-  VAULT_LOCKED: 'error.VAULT_LOCKED',
-  PRECONDITION_FAILED: 'error.PRECONDITION_FAILED',
-  CONFLICT_PENDING: 'error.CONFLICT_PENDING',
-  QUOTA_EXCEEDED: 'error.QUOTA_EXCEEDED',
-  PAYLOAD_TOO_LARGE: 'error.PAYLOAD_TOO_LARGE',
-  NETWORK_ERROR: 'error.NETWORK_ERROR',
-  INVALID_API_URL: 'error.INVALID_API_URL',
-  INSECURE_API_URL: 'error.INSECURE_API_URL',
-  ENDPOINT_NOT_FOUND: 'error.ENDPOINT_NOT_FOUND',
-  INVALID_INPUT: 'error.INVALID_INPUT',
-  PRIVACY_CONSENT_REQUIRED: 'error.PRIVACY_CONSENT_REQUIRED',
-  ROLLBACK_DETECTED: 'error.ROLLBACK_DETECTED',
-  IDEMPOTENCY_CONFLICT: 'error.IDEMPOTENCY_CONFLICT',
-  UNAVAILABLE: 'error.UNAVAILABLE',
-  SERVER_ERROR: 'error.SERVER_ERROR',
-};
-
-function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase();
-  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
-}
-
-function validateCustomApiUrl(input: string): {ok: true; url: string} | {ok: false; reason: 'invalid' | 'https-required'} {
-  const trimmed = input.trim().replace(/\/+$/, '');
-  if (!trimmed) return {ok: false, reason: 'invalid'};
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return {ok: false, reason: 'invalid'};
-  }
-  if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) {
-    return {ok: false, reason: 'invalid'};
-  }
-  if (parsed.protocol === 'https:') {
-    return {ok: true, url: trimmed};
-  }
-  if (parsed.protocol === 'http:') {
-    return isLoopbackHost(parsed.hostname)
-      ? {ok: true, url: trimmed}
-      : {ok: false, reason: 'https-required'};
-  }
-  return {ok: false, reason: 'invalid'};
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof FluentReadCloudError) {
-    const mapped = ERROR_CODE_KEYS[error.code];
-    if (mapped) return tc(mapped);
-    if (error.message) return error.message;
-  }
-  return error instanceof Error && error.message ? error.message : tc('error.SERVER_ERROR');
-}
-
-function syncEnvFromUrl(url: string) {
-  const normalized = url.trim().replace(/\/+$/, '');
-  const fallbackUrl = showDevPresets.value ? FLUENTREAD_CLOUD_DEFAULT_API_URL : FLUENTREAD_CLOUD_PROD_API_URL;
-  activeApiBaseUrl.value = normalized || fallbackUrl;
-  if (showDevPresets.value && activeApiBaseUrl.value === FLUENTREAD_CLOUD_DEV_API_URL) {
-    envPreset.value = 'dev';
-  } else if (showDevPresets.value && activeApiBaseUrl.value === FLUENTREAD_CLOUD_TEST_API_URL) {
-    envPreset.value = 'test';
-  } else if (activeApiBaseUrl.value === FLUENTREAD_CLOUD_PROD_API_URL) {
-    envPreset.value = 'default';
-  } else {
-    envPreset.value = 'custom';
-    customApiUrl.value = activeApiBaseUrl.value;
-  }
-}
-
 function applySnapshot(snapshot: CloudSyncStatusSnapshot) {
   status.value = snapshot;
   emit('cloudStatusUpdated', snapshot);
@@ -1356,343 +1236,6 @@ async function refreshStatus() {
     if (alive && seq === statusRefreshSeq) errorMessage.value = describeError(error);
   }
   if (alive && seq === statusRefreshSeq) await refreshQuotaIfActiveAndUnlocked();
-}
-
-function openEnvDialog() {
-  healthMessage.value = '';
-  envDraftPreset.value = envPreset.value;
-  if (envPreset.value === 'custom') {
-    customApiUrl.value = activeApiBaseUrl.value;
-  }
-  envDialogVisible.value = true;
-}
-
-function selectDraftEnvPreset(preset: EnvPreset) {
-  envDraftPreset.value = preset;
-  healthMessage.value = '';
-}
-
-function resolveDraftEndpointTarget(): {ok: true; url: string} | {ok: false; message: string} {
-  if (envDraftPreset.value !== 'custom') {
-    return {ok: true, url: draftPresetEndpointUrl.value};
-  }
-  const checked = validateCustomApiUrl(customApiUrl.value);
-  if (!checked.ok) {
-    return {
-      ok: false,
-      message: checked.reason === 'https-required' ? tc('env.httpsRequired') : tc('env.invalidUrl'),
-    };
-  }
-  return {ok: true, url: checked.url};
-}
-
-async function saveEnvSelection() {
-  if (busy.value) return;
-  if (isDraftCurrentEndpoint.value) {
-    envDialogVisible.value = false;
-    return;
-  }
-  const target = resolveDraftEndpointTarget();
-  if (!target.ok) {
-    healthTone.value = 'danger';
-    healthMessage.value = target.message;
-    return;
-  }
-  healthMessage.value = '';
-  const ok = await persistApiBaseUrl(target.url);
-  if (ok && alive) {
-    envDialogVisible.value = false;
-  }
-}
-
-async function persistApiBaseUrl(url: string): Promise<boolean> {
-  const previousUrl = activeApiBaseUrl.value;
-  activeApiBaseUrl.value = url;
-  busy.value = true;
-  try {
-    const nextSnapshot = await client.updatePreferences({apiBaseUrl: url});
-    if (!alive) return false;
-    applySnapshot(nextSnapshot);
-    return true;
-  } catch (error) {
-    if (!alive) return false;
-    activeApiBaseUrl.value = previousUrl;
-    syncEnvFromUrl(previousUrl);
-    const message = describeError(error);
-    if (envDialogVisible.value) {
-      healthTone.value = 'danger';
-      healthMessage.value = message;
-    } else {
-      errorMessage.value = message;
-    }
-    return false;
-  } finally {
-    if (alive) busy.value = false;
-  }
-}
-
-async function checkEndpointHealth() {
-  checkingHealth.value = true;
-  healthMessage.value = '';
-  try {
-    const target = resolveDraftEndpointTarget();
-    if (!target.ok) {
-      healthTone.value = 'danger';
-      healthMessage.value = target.message;
-      return;
-    }
-    const res = await client.checkHealth(target.url);
-    if (res.ok) {
-      healthTone.value = 'success';
-      healthMessage.value = res.env ? tc('env.healthyEnv', {env: res.env}) : tc('env.healthy');
-    } else {
-      healthTone.value = 'danger';
-      healthMessage.value = tc('env.unhealthy');
-    }
-  } catch {
-    healthTone.value = 'danger';
-    healthMessage.value = tc('env.unhealthy');
-  } finally {
-    checkingHealth.value = false;
-  }
-}
-
-function clearOtpTimer() {
-  if (otpTimer !== null) {
-    clearInterval(otpTimer);
-    otpTimer = null;
-  }
-}
-
-function startOtpCountdown(seconds = 60) {
-  clearOtpTimer();
-  otpCountdown.value = Math.max(0, Math.floor(seconds));
-  if (otpCountdown.value <= 0) return;
-  otpTimer = setInterval(() => {
-    otpCountdown.value = Math.max(0, otpCountdown.value - 1);
-    if (otpCountdown.value <= 0) clearOtpTimer();
-  }, 1000);
-}
-
-function focusOtpEmailInput() {
-  if (alive && otpVisible.value && otpStep.value === 'email') {
-    otpEmailInputRef.value?.focus?.();
-  }
-}
-
-function openOtpDialog() {
-  otpError.value = '';
-  otpStep.value = 'email';
-  otpDigits.value = ['', '', '', '', '', ''];
-  otpVisible.value = true;
-  void nextTick(focusOtpEmailInput);
-}
-
-function resetOtpDialog() {
-  clearOtpTimer();
-  otpStep.value = 'email';
-  otpDigits.value = ['', '', '', '', '', ''];
-  otpError.value = '';
-  otpCountdown.value = 0;
-}
-
-function setOtpCellRef(index: number, el: HTMLInputElement | null) {
-  otpCellRefs.value[index] = el;
-}
-
-async function requestEmailDataCollectionPermission(): Promise<boolean> {
-  if (!props.requireEmailDataCollectionPermission) return true;
-  const permissionsApi = browser?.permissions as {request?: (perms: Record<string, unknown>) => Promise<boolean>} | undefined;
-  if (typeof permissionsApi?.request !== 'function') return true;
-  try {
-    return Boolean(await permissionsApi.request({data_collection: ['personallyIdentifyingInfo']}));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error ?? '');
-    if (/data_collection/i.test(message)) return true;
-    return false;
-  }
-}
-
-async function submitRequestOtp() {
-  if (!emailValid.value) {
-    otpError.value = tc('otp.invalidEmail');
-    return;
-  }
-  otpError.value = '';
-  // 必须在用户手势同步链路中先请求 Firefox 可选邮箱数据收集权限，避免 await 其他异步后丢失手势。
-  const consentGranted = await requestEmailDataCollectionPermission();
-  if (!alive) return;
-  if (!consentGranted) {
-    otpError.value = tc('error.PRIVACY_CONSENT_REQUIRED');
-    return;
-  }
-  busy.value = true;
-  try {
-    const res = await client.requestOtp(otpEmail.value.trim(), activeApiBaseUrl.value);
-    if (!alive) return;
-    otpStep.value = 'code';
-    otpDigits.value = ['', '', '', '', '', ''];
-    startOtpCountdown(Math.min(60, res.expiresInSec || 60));
-    await nextTick();
-    if (alive) otpCellRefs.value[0]?.focus();
-  } catch (error) {
-    if (alive) otpError.value = describeError(error);
-  } finally {
-    if (alive) busy.value = false;
-  }
-}
-
-function handleOtpCellInput(index: number, event: Event) {
-  const input = event.target as HTMLInputElement;
-  const digits = input.value.replace(/\D/g, '');
-  const next = [...otpDigits.value];
-  if (digits.length > 1) {
-    const startIndex = digits.length >= 6 ? 0 : index;
-    const slice = digits.slice(0, 6 - startIndex);
-    for (let i = 0; i < slice.length; i++) {
-      next[startIndex + i] = slice[i]!;
-    }
-    otpDigits.value = next;
-    input.value = next[index] ?? '';
-    otpError.value = '';
-    const focusIndex = Math.min(5, startIndex + slice.length);
-    otpCellRefs.value[focusIndex]?.focus();
-    if (otpComplete.value) {
-      void submitVerifyOtp();
-    }
-    return;
-  }
-  const digit = digits.slice(-1);
-  next[index] = digit;
-  otpDigits.value = next;
-  input.value = digit;
-  otpError.value = '';
-  if (digit && index < 5) {
-    otpCellRefs.value[index + 1]?.focus();
-  }
-  if (otpComplete.value) {
-    void submitVerifyOtp();
-  }
-}
-
-function handleOtpCellKeydown(index: number, event: KeyboardEvent) {
-  if (event.key === 'ArrowLeft' && index > 0) {
-    event.preventDefault();
-    otpCellRefs.value[index - 1]?.focus();
-    return;
-  }
-  if (event.key === 'ArrowRight' && index < 5) {
-    event.preventDefault();
-    otpCellRefs.value[index + 1]?.focus();
-    return;
-  }
-  if (event.key === 'Home') {
-    event.preventDefault();
-    otpCellRefs.value[0]?.focus();
-    return;
-  }
-  if (event.key === 'End') {
-    event.preventDefault();
-    otpCellRefs.value[5]?.focus();
-    return;
-  }
-  if (event.key === 'Backspace' && !otpDigits.value[index] && index > 0) {
-    const next = [...otpDigits.value];
-    next[index - 1] = '';
-    otpDigits.value = next;
-    otpCellRefs.value[index - 1]?.focus();
-  }
-}
-
-function handleOtpPaste(event: ClipboardEvent) {
-  const text = event.clipboardData?.getData('text') ?? '';
-  const digits = text.replace(/\D/g, '').slice(0, 6);
-  if (!digits) return;
-  event.preventDefault();
-  const next = ['', '', '', '', '', ''];
-  for (let i = 0; i < digits.length; i++) next[i] = digits[i]!;
-  otpDigits.value = next;
-  otpError.value = '';
-  const focusIndex = Math.min(5, digits.length);
-  otpCellRefs.value[focusIndex]?.focus();
-  if (digits.length === 6) {
-    void submitVerifyOtp();
-  }
-}
-
-function clearInlineSetupForm() {
-  setupPassphrase.value = '';
-  setupConfirm.value = '';
-  setupAck.value = false;
-  setupError.value = '';
-}
-
-async function submitVerifyOtp() {
-  if (!otpComplete.value || busy.value) {
-    if (!otpComplete.value) otpError.value = tc('otp.invalidCode');
-    return;
-  }
-  otpError.value = '';
-  busy.value = true;
-  try {
-    const nextSnapshot = await client.verifyOtp(otpEmail.value.trim(), otpCode.value, activeApiBaseUrl.value);
-    applySnapshot(nextSnapshot);
-    otpVisible.value = false;
-    resetOtpDialog();
-    if (nextSnapshot.authState === 'needs-setup') {
-      clearInlineSetupForm();
-    }
-  } catch (error) {
-    otpError.value = describeError(error);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function submitSetupVault() {
-  if (!canSubmitSetup.value || busy.value) return;
-  setupError.value = '';
-  busy.value = true;
-  syncing.value = true;
-  try {
-    const nextSnapshot = await client.setupVault(setupPassphrase.value, 'device');
-    applySnapshot(nextSnapshot);
-    clearInlineSetupForm();
-  } catch (error) {
-    setupError.value = describeError(error);
-  } finally {
-    syncing.value = false;
-    busy.value = false;
-  }
-}
-
-async function submitUnlock() {
-  if (!unlockPassphraseValid.value || busy.value) return;
-  unlockError.value = '';
-  unlockWrongKey.value = false;
-  busy.value = true;
-  syncing.value = true;
-  try {
-    const nextSnapshot = await client.unlockVault(unlockPassphrase.value, status.value?.retentionMode ?? 'device');
-    if (!alive) return;
-    applySnapshot(nextSnapshot);
-    if (!(nextSnapshot.authState === 'locked' && nextSnapshot.syncState === 'conflict')) {
-      unlockPassphrase.value = '';
-    }
-  } catch (error) {
-    if (!alive) return;
-    if (error instanceof FluentReadCloudError && error.code === 'WRONG_PASSPHRASE') {
-      unlockWrongKey.value = true;
-      unlockError.value = tc('unlock.wrongKey');
-    } else {
-      unlockError.value = describeError(error);
-    }
-  } finally {
-    if (alive) {
-      syncing.value = false;
-      busy.value = false;
-    }
-  }
 }
 
 async function triggerSyncNow() {
@@ -1825,168 +1368,6 @@ async function handleLogout() {
   }
 }
 
-function openRotateDialog() {
-  rotateCurrent.value = '';
-  rotateNew.value = '';
-  rotateConfirm.value = '';
-  rotateError.value = '';
-  rotateVisible.value = true;
-}
-
-function resetRotateDialog() {
-  rotateCurrent.value = '';
-  rotateNew.value = '';
-  rotateConfirm.value = '';
-  rotateError.value = '';
-}
-
-async function submitRotatePassphrase() {
-  if (!canSubmitRotate.value || busy.value) return;
-  rotateError.value = '';
-  busy.value = true;
-  try {
-    const nextSnapshot = await client.rotatePassphrase(rotateCurrent.value, rotateNew.value, status.value?.retentionMode ?? 'device');
-    applySnapshot(nextSnapshot);
-    rotateVisible.value = false;
-    resetRotateDialog();
-  } catch (error) {
-    rotateError.value = describeError(error);
-  } finally {
-    busy.value = false;
-  }
-}
-
-function clearStepUpTimer(purpose: CloudStepUpPurpose) {
-  if (purpose === 'vault_reset') {
-    if (resetOtpTimer !== null) {
-      clearInterval(resetOtpTimer);
-      resetOtpTimer = null;
-    }
-  } else if (deleteOtpTimer !== null) {
-    clearInterval(deleteOtpTimer);
-    deleteOtpTimer = null;
-  }
-}
-
-function startStepUpCountdown(purpose: CloudStepUpPurpose, seconds = 60) {
-  clearStepUpTimer(purpose);
-  const clamped = Math.max(0, Math.floor(seconds));
-  if (purpose === 'vault_reset') {
-    resetOtpCountdown.value = clamped;
-    if (clamped <= 0) return;
-    resetOtpTimer = setInterval(() => {
-      resetOtpCountdown.value = Math.max(0, resetOtpCountdown.value - 1);
-      if (resetOtpCountdown.value <= 0) clearStepUpTimer('vault_reset');
-    }, 1000);
-  } else {
-    deleteOtpCountdown.value = clamped;
-    if (clamped <= 0) return;
-    deleteOtpTimer = setInterval(() => {
-      deleteOtpCountdown.value = Math.max(0, deleteOtpCountdown.value - 1);
-      if (deleteOtpCountdown.value <= 0) clearStepUpTimer('account_delete');
-    }, 1000);
-  }
-}
-
-async function requestStepUpCode(purpose: CloudStepUpPurpose) {
-  if (busy.value || sendingStepUpOtp.value) return;
-  if (purpose === 'vault_reset') resetError.value = '';
-  else deleteError.value = '';
-  sendingStepUpOtp.value = true;
-  try {
-    const res = await client.requestStepUpOtp(purpose);
-    if (!alive) return;
-    if (purpose === 'vault_reset') resetOtpSent.value = true;
-    else deleteOtpSent.value = true;
-    startStepUpCountdown(purpose, Math.min(60, res.expiresInSec || 60));
-  } catch (error) {
-    if (!alive) return;
-    const message = describeError(error);
-    if (purpose === 'vault_reset') resetError.value = message;
-    else deleteError.value = message;
-  } finally {
-    if (alive) sendingStepUpOtp.value = false;
-  }
-}
-
-function openResetDialog() {
-  resetConfirmInput.value = '';
-  resetOtpCode.value = '';
-  resetOtpSent.value = false;
-  resetOtpCountdown.value = 0;
-  clearStepUpTimer('vault_reset');
-  resetError.value = '';
-  resetVisible.value = true;
-}
-
-function resetResetDialog() {
-  clearStepUpTimer('vault_reset');
-  resetConfirmInput.value = '';
-  resetOtpCode.value = '';
-  resetOtpSent.value = false;
-  resetOtpCountdown.value = 0;
-  resetError.value = '';
-}
-
-async function submitResetVault() {
-  if (!canSubmitReset.value || busy.value) return;
-  resetError.value = '';
-  busy.value = true;
-  try {
-    const nextSnapshot = await client.resetVault(resetConfirmInput.value.trim(), resetOtpCode.value.trim());
-    applySnapshot(nextSnapshot);
-    resetVisible.value = false;
-    resetResetDialog();
-    clearInlineSetupForm();
-    unlockPassphrase.value = '';
-    unlockError.value = '';
-    unlockWrongKey.value = false;
-  } catch (error) {
-    resetError.value = describeError(error);
-  } finally {
-    busy.value = false;
-  }
-}
-
-function openDeleteAccountDialog() {
-  deleteConfirmInput.value = '';
-  deleteOtpCode.value = '';
-  deleteOtpSent.value = false;
-  deleteOtpCountdown.value = 0;
-  clearStepUpTimer('account_delete');
-  deleteError.value = '';
-  deleteAccountVisible.value = true;
-}
-
-function resetDeleteAccountDialog() {
-  clearStepUpTimer('account_delete');
-  deleteConfirmInput.value = '';
-  deleteOtpCode.value = '';
-  deleteOtpSent.value = false;
-  deleteOtpCountdown.value = 0;
-  deleteError.value = '';
-}
-
-async function submitDeleteAccount() {
-  if (!canSubmitDeleteAccount.value || busy.value) return;
-  deleteError.value = '';
-  busy.value = true;
-  try {
-    const nextSnapshot = await client.deleteAccount(deleteConfirmInput.value.trim(), deleteOtpCode.value.trim());
-    applySnapshot(nextSnapshot);
-    deleteAccountVisible.value = false;
-    resetDeleteAccountDialog();
-    clearInlineSetupForm();
-    unlockPassphrase.value = '';
-    unlockError.value = '';
-    unlockWrongKey.value = false;
-  } catch (error) {
-    deleteError.value = describeError(error);
-  } finally {
-    busy.value = false;
-  }
-}
-
 onMounted(() => {
   void refreshStatus();
 });
@@ -2005,612 +1386,9 @@ onActivated(() => {
 onBeforeUnmount(() => {
   alive = false;
   clearOtpTimer();
-  clearStepUpTimer('vault_reset');
-  clearStepUpTimer('account_delete');
-  clearInlineSetupForm();
-  unlockPassphrase.value = '';
-  rotateCurrent.value = '';
-  rotateNew.value = '';
-  rotateConfirm.value = '';
-  resetOtpCode.value = '';
-  deleteOtpCode.value = '';
+  disposeStepUpFlow();
+  disposeVaultForms();
 });
 </script>
 
-<style scoped>
-.fr-cloud { display: flex; flex-direction: column; gap: 10px; color: var(--ink, var(--fr-color-ink)); }
-.fr-tabular { font-variant-numeric: tabular-nums; }
-.fr-btn-icon { margin-inline-end: 6px; }
-
-.fr-cloud-logged-out { display: flex; flex-direction: column; gap: 10px; }
-.fr-cloud-logged-out-hero { margin-bottom: 0; }
-.fr-cloud-logged-out-hero .cloud-hero-meta { gap: 4px 6px; }
-.fr-cloud-hero-help { width: 20px; height: 20px; }
-.fr-cloud-inline-alert { margin: 0; }
-.fr-cloud-action-footer { margin-top: 2px; }
-
-.fr-cloud-endpoint-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 5px 10px;
-  border: 1px solid var(--line, var(--fr-color-line));
-  border-radius: var(--fr-radius-full, 9999px);
-  background: var(--surface-soft, var(--fr-color-surface-soft));
-  color: var(--muted, var(--fr-color-muted));
-  font: inherit;
-  font-size: var(--fr-text-xs, 11px);
-  font-weight: 500;
-  line-height: 1.4;
-  cursor: pointer;
-  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
-    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
-    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
-}
-.fr-cloud-endpoint-chip:hover:not(:disabled) {
-  color: var(--ink, var(--fr-color-ink));
-  border-color: var(--fr-color-line-strong, var(--line));
-  background: var(--surface, var(--fr-color-surface));
-}
-.fr-cloud-endpoint-chip:focus-visible {
-  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
-  outline-offset: 2px;
-}
-.fr-cloud-endpoint-chip:disabled { opacity: 0.5; cursor: not-allowed; }
-.fr-cloud-endpoint-icon { width: 13px; height: 13px; flex-shrink: 0; }
-.fr-cloud-endpoint-host {
-  font-family: var(--fr-font-mono, monospace);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fr-cloud-endpoint-action {
-  color: var(--brand-strong, var(--fr-color-brand-strong));
-  flex-shrink: 0;
-}
-
-/* 内联前置聚焦卡片（needs-setup / locked） */
-.fr-cloud-focus-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--line, var(--fr-color-line));
-  border-radius: var(--fr-radius-lg, 12px);
-  background: var(--surface-soft, var(--fr-color-surface-soft));
-}
-.fr-cloud-focus-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.fr-cloud-focus-email {
-  font-size: var(--fr-text-sm, 12px);
-  color: var(--muted, var(--fr-color-muted));
-  overflow-wrap: anywhere;
-}
-.fr-cloud-focus-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.fr-cloud-focus-title {
-  font-size: var(--fr-text-md, 14px);
-  font-weight: 600;
-  color: var(--ink, var(--fr-color-ink));
-}
-.fr-cloud-inline-setup-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-.fr-cloud-inline-setup-fields :deep(.el-input) {
-  width: 100%;
-  max-width: none;
-}
-.fr-cloud-setup-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-top: 4px;
-}
-
-.fr-cloud-unlock-head { display: flex; align-items: center; gap: 12px; }
-.fr-cloud-unlock-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.fr-cloud-unlock-form :deep(.el-input) { flex: 1 1 240px; width: 100%; max-width: none; min-width: 0; }
-.fr-cloud-unlock-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 4px;
-  border-top: 1px solid var(--line, var(--fr-color-line));
-}
-
-/* 已解锁仪表盘 */
-.fr-cloud-dashboard { display: flex; flex-direction: column; gap: 10px; }
-.fr-cloud-hero { margin-bottom: 0; padding: 12px 14px; }
-.fr-cloud-hero-title { width: fit-content; cursor: help; }
-.fr-cloud-hero-meta {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.45;
-  color: var(--muted, var(--fr-color-muted));
-  overflow-wrap: anywhere;
-}
-.fr-cloud-status-main { display: flex; align-items: center; gap: 10px; flex: 1 1 200px; min-width: 0; }
-.fr-cloud-shield-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px;
-  border: 0;
-  border-radius: var(--fr-radius-xs, 6px);
-  background: transparent;
-  color: var(--fr-success);
-  cursor: help;
-}
-.fr-cloud-shield-mark:focus-visible,
-.fr-cloud-inline-lock:focus-visible,
-.fr-cloud-focusable-tip:focus-visible {
-  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
-  outline-offset: 2px;
-  border-radius: var(--fr-radius-xs, 6px);
-}
-.fr-cloud-scope-creds-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-}
-.fr-cloud-inline-lock {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px;
-  border: 0;
-  border-radius: var(--fr-radius-xs, 6px);
-  background: transparent;
-  color: var(--muted, var(--fr-color-muted));
-  cursor: help;
-  flex-shrink: 0;
-}
-
-.fr-cloud-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 9px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--fr-radius-md, 10px);
-}
-.fr-cloud-strip.is-inline-cta {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.fr-cloud-strip.is-warning {
-  background: var(--fr-warning-soft);
-  border-color: color-mix(in srgb, var(--fr-warning) 35%, transparent);
-  color: var(--fr-warning);
-}
-.fr-cloud-strip.is-danger {
-  background: var(--fr-danger-soft);
-  border-color: color-mix(in srgb, var(--fr-danger) 35%, transparent);
-  color: var(--fr-danger);
-}
-.fr-cloud-strip-inline-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fr-text-sm, 12px);
-}
-.fr-cloud-strip-inline-head strong { font-weight: 600; color: var(--ink, var(--fr-color-ink)); }
-.fr-cloud-strip.is-danger .fr-cloud-strip-inline-head strong { color: var(--fr-danger); }
-.fr-cloud-strip-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-
-.fr-cloud-scope-pill { cursor: pointer; min-height: 40px; padding: 6px 10px; }
-.fr-cloud-scope-pill.is-locked { cursor: default; }
-.fr-cloud-scope-check {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  flex-shrink: 0;
-  accent-color: var(--brand, var(--fr-color-brand));
-  cursor: pointer;
-}
-.fr-cloud-scope-pill.is-locked .fr-cloud-scope-check { cursor: default; }
-.fr-cloud-sub-scope {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.fr-cloud-sub-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--line, var(--fr-color-line));
-  border-radius: var(--fr-radius-full, 9999px);
-  background: var(--surface-soft, var(--fr-color-surface-soft));
-  color: var(--muted, var(--fr-color-muted));
-  font-size: var(--fr-text-xs, 11px);
-  font-weight: 500;
-  cursor: pointer;
-  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
-    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
-}
-.fr-cloud-sub-chip.is-active {
-  border-color: var(--fr-color-brand-border, var(--brand-strong));
-  background: var(--brand-soft, var(--fr-color-brand-soft));
-  color: var(--ink, var(--fr-color-ink));
-}
-.fr-cloud-sub-chip:has(input:focus-visible) {
-  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
-  outline-offset: 2px;
-}
-
-.fr-cloud-stepup-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.fr-cloud-stepup-row :deep(.el-input) {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.fr-cloud-utility-grid { margin-top: 0; }
-.fr-cloud-compact-card { min-height: 0; padding: 10px 12px; justify-content: center; gap: 8px; }
-.fr-cloud-utility-inline {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.fr-cloud-quota-value {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fr-text-sm, 12px);
-  color: var(--muted, var(--fr-color-muted));
-  cursor: help;
-  white-space: nowrap;
-}
-.fr-cloud-quota-alert {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  font-size: var(--fr-text-xs, 11px);
-  font-weight: 600;
-}
-.fr-cloud-quota-alert.is-warning { color: var(--fr-warning); }
-.fr-cloud-quota-alert.is-danger { color: var(--fr-danger); }
-
-.fr-cloud-quota-meter { display: flex; align-items: center; }
-.fr-cloud-quota-track { flex: 1; height: 4px; border-radius: var(--fr-radius-full, 9999px); background: var(--fr-color-surface-hover, var(--surface-soft)); overflow: hidden; }
-.fr-cloud-quota-fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--fr-radius-full, 9999px);
-  background: var(--brand, var(--fr-color-brand));
-  transition: width var(--fr-duration-normal, 220ms) var(--fr-ease-out, ease-out);
-}
-.fr-cloud-quota-fill.is-warning { background: var(--fr-warning); }
-.fr-cloud-quota-fill.is-danger { background: var(--fr-danger); }
-
-/* 折叠「更多」 */
-.fr-cloud-disclosure {
-  width: 100%;
-  margin: 0;
-  border: 1px solid var(--line, var(--fr-color-line));
-  border-radius: var(--fr-radius-md, 10px);
-  background: var(--surface, var(--fr-color-surface));
-  box-shadow: none;
-  --fr-card-radius: var(--fr-radius-md, 10px);
-  --fr-card-padding-inline: 12px;
-  --fr-card-heading-padding-block: 8px;
-}
-.fr-cloud-disclosure :deep(.settings-disclosure-summary) { min-height: 40px; }
-.fr-cloud-disclosure :deep(.settings-disclosure-body) { padding: 10px 12px 12px; }
-.fr-cloud-adv-rows { display: flex; flex-direction: column; gap: 10px; }
-.fr-cloud-adv-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.fr-cloud-adv-row > :deep(.segmented-control) {
-  width: auto;
-  flex: 0 1 auto;
-}
-.fr-cloud-adv-row > :deep(.segmented-control button) {
-  white-space: nowrap;
-  padding-inline: 10px;
-}
-.fr-cloud-adv-label {
-  flex-shrink: 0;
-  white-space: nowrap;
-  font-size: var(--fr-text-sm, 12px);
-  font-weight: 500;
-  color: var(--muted, var(--fr-color-muted));
-}
-.fr-cloud-adv-endpoint-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.fr-cloud-adv-endpoint-host {
-  font-family: var(--fr-font-mono, monospace);
-  font-size: var(--fr-text-xs, 11px);
-  color: var(--ink, var(--fr-color-ink));
-  padding: 2px 8px;
-  border-radius: var(--fr-radius-xs, 6px);
-  background: var(--surface-soft, var(--fr-color-surface-soft));
-  overflow-wrap: anywhere;
-}
-.fr-cloud-adv-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line, var(--fr-color-line));
-}
-.fr-cloud-adv-logout { margin-inline-start: auto; }
-.fr-cloud-adv-danger {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed color-mix(in srgb, var(--fr-danger) 24%, transparent);
-}
-
-/* 统一服务地址弹层（无嵌套方框） */
-.fr-cloud-env-body { gap: 14px; }
-.fr-cloud-env-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.fr-cloud-env-url-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 12px;
-  border: 1px solid var(--line, var(--fr-color-line));
-  border-radius: var(--fr-radius-sm, 8px);
-  background: var(--surface-soft, var(--fr-color-surface-soft));
-}
-.fr-cloud-env-url-code {
-  color: var(--ink, var(--fr-color-ink));
-  font-family: var(--fr-font-mono, monospace);
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  user-select: all;
-}
-.fr-cloud-env-active-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: var(--fr-radius-full, 9999px);
-  background: var(--fr-success-soft, var(--surface));
-  color: var(--fr-success);
-  font-size: var(--fr-text-xs, 11px);
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.fr-cloud-env-card-hint {
-  margin: 0;
-  font-size: var(--fr-text-xs, 11px);
-  line-height: 1.5;
-  color: var(--muted, var(--fr-color-muted));
-}
-.fr-cloud-env-custom-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 10px;
-}
-.fr-cloud-env-repo-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--fr-text-xs, 11px);
-  font-weight: 500;
-  line-height: 1.45;
-  color: var(--brand-strong, var(--fr-color-brand-strong));
-  text-decoration: none;
-  border-radius: var(--fr-radius-xs, 6px);
-  flex-shrink: 0;
-}
-.fr-cloud-env-repo-link:hover { text-decoration: underline; }
-.fr-cloud-env-repo-link:focus-visible {
-  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
-  outline-offset: 2px;
-}
-.fr-cloud-env-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.fr-cloud-env-status-slot {
-  flex: 1 1 110px;
-  min-width: 0;
-  text-align: left;
-}
-.fr-cloud-env-footer-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
-}
-.fr-cloud-env-footer-actions :deep(.el-button) {
-  flex-shrink: 0;
-  white-space: nowrap;
-  margin: 0;
-}
-.fr-cloud-health-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: var(--fr-text-xs, 11px);
-  line-height: 1.4;
-}
-.fr-cloud-health-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--fr-radius-full, 9999px);
-  background: currentColor;
-  flex-shrink: 0;
-}
-.fr-cloud-health-status.is-success { color: var(--fr-success); }
-.fr-cloud-health-status.is-danger { color: var(--fr-danger); }
-
-.fr-cloud-danger-link {
-  padding: 2px 6px;
-  border: 0;
-  border-radius: var(--fr-radius-xs, 6px);
-  background: transparent;
-  color: var(--fr-danger);
-  font: inherit;
-  font-size: var(--fr-text-sm, 12px);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
-}
-.fr-cloud-danger-link:hover:not(:disabled),
-.fr-cloud-danger-link:focus-visible:not(:disabled) {
-  background: var(--fr-danger-soft);
-}
-.fr-cloud-danger-link:focus-visible {
-  outline: var(--fr-focus-width, 2px) solid var(--fr-danger);
-  outline-offset: 2px;
-}
-.fr-cloud-danger-link:disabled { opacity: 0.55; cursor: not-allowed; }
-
-.fr-cloud-danger-btn {
-  --el-button-text-color: var(--fr-danger);
-  --el-button-bg-color: var(--fr-danger-soft);
-  --el-button-border-color: color-mix(in srgb, var(--fr-danger) 35%, transparent);
-  --el-button-hover-text-color: var(--fr-danger);
-  --el-button-hover-bg-color: color-mix(in srgb, var(--fr-danger) 16%, var(--fr-danger-soft));
-  --el-button-hover-border-color: color-mix(in srgb, var(--fr-danger) 60%, transparent);
-  --el-button-active-text-color: var(--fr-danger);
-  --el-button-active-bg-color: color-mix(in srgb, var(--fr-danger) 22%, var(--fr-danger-soft));
-  --el-button-active-border-color: var(--fr-danger);
-  --el-button-disabled-text-color: color-mix(in srgb, var(--fr-danger) 50%, transparent);
-  --el-button-disabled-bg-color: var(--fr-danger-soft);
-  --el-button-disabled-border-color: color-mix(in srgb, var(--fr-danger) 20%, transparent);
-  color: var(--fr-danger);
-  background: var(--fr-danger-soft);
-  border-color: color-mix(in srgb, var(--fr-danger) 35%, transparent);
-}
-.fr-cloud-danger-btn.is-emphasized {
-  font-weight: 600;
-  border-color: color-mix(in srgb, var(--fr-danger) 60%, transparent);
-}
-
-.fr-cloud-form { display: flex; flex-direction: column; gap: 10px; }
-.fr-cloud-field { display: flex; flex-direction: column; gap: 5px; }
-.fr-cloud-muted { margin: 0; font-size: var(--fr-text-sm, 12px); line-height: 1.5; color: var(--muted, var(--fr-color-muted)); }
-.fr-cloud-field-error { margin: 0; font-size: var(--fr-text-sm, 12px); color: var(--fr-danger); }
-
-.fr-cloud-otp-sent-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fr-text-sm, 12px); color: var(--muted, var(--fr-color-muted)); }
-.fr-cloud-otp-cells { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
-.fr-cloud-otp-cell {
-  height: 44px;
-  border: 1px solid var(--fr-color-line-strong, var(--line));
-  border-radius: var(--fr-radius-sm, 8px);
-  background: var(--surface, var(--fr-color-surface));
-  color: var(--ink, var(--fr-color-ink));
-  font-family: var(--fr-font-mono, monospace);
-  font-size: var(--fr-text-xl, 18px);
-  font-weight: 600;
-  text-align: center;
-  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
-}
-.fr-cloud-otp-cell:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; border-color: var(--brand, var(--fr-color-brand)); }
-.fr-cloud-otp-resend-row { display: flex; justify-content: flex-end; }
-
-.fr-cloud-fuse-header { display: flex; align-items: center; gap: 10px; }
-.fr-cloud-callout {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--fr-radius-sm, 8px);
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.5;
-}
-.fr-cloud-callout p { margin: 0; }
-.fr-cloud-callout.is-warning {
-  background: var(--fr-warning-soft);
-  border-color: color-mix(in srgb, var(--fr-warning) 35%, transparent);
-  color: var(--ink, var(--fr-color-ink));
-}
-.fr-cloud-callout.is-danger {
-  background: var(--fr-danger-soft);
-  border-color: color-mix(in srgb, var(--fr-danger) 35%, transparent);
-  color: var(--fr-danger);
-}
-
-.fr-cloud-strength-row { display: flex; align-items: center; gap: 8px; }
-.fr-cloud-strength-bars { display: inline-flex; gap: 4px; }
-.fr-cloud-strength-bars i { display: block; width: 22px; height: 3px; border-radius: var(--fr-radius-full, 9999px); background: var(--fr-color-line-strong, var(--line)); }
-.fr-cloud-strength-bars.is-too-short i:first-child,
-.fr-cloud-strength-bars.is-weak i:first-child { background: var(--fr-danger); }
-.fr-cloud-strength-bars.is-fair i:nth-child(-n+2) { background: var(--fr-warning); }
-.fr-cloud-strength-bars.is-strong i { background: var(--fr-success); }
-.fr-cloud-strength-label { font-size: var(--fr-text-xs, 11px); font-weight: 600; color: var(--muted, var(--fr-color-muted)); }
-.fr-cloud-strength-label.is-too-short, .fr-cloud-strength-label.is-weak { color: var(--fr-danger); }
-.fr-cloud-strength-label.is-fair { color: var(--fr-warning); }
-.fr-cloud-strength-label.is-strong { color: var(--fr-success); }
-
-.fr-cloud-ack {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.45;
-  color: var(--ink, var(--fr-color-ink));
-  cursor: pointer;
-}
-.fr-cloud-ack input { margin: 0; accent-color: var(--brand, var(--fr-color-brand)); }
-.fr-cloud-ack-icon { color: var(--fr-warning); flex-shrink: 0; }
-
-.fr-cloud-dialog-footer { display: flex; justify-content: flex-end; gap: 8px; }
-
-@media (max-width: 600px) {
-  .fr-cloud-inline-setup-fields { grid-template-columns: 1fr; }
-  .fr-cloud-strip.is-inline-cta { align-items: flex-start; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .fr-cloud-quota-fill, .fr-cloud-otp-cell, .fr-cloud-danger-link, .fr-cloud-endpoint-chip, .fr-cloud-sub-chip, .fr-cloud-env-repo-link { transition: none; }
-}
-</style>
+<style scoped src="./cloud-sync/fluent-read-cloud-sync.css"></style>

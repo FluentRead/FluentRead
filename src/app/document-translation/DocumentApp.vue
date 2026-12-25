@@ -1202,8 +1202,6 @@
 </template>
 
 <script lang="ts" setup>
-import {captureDocumentMaterialLocator, resolveMaterialDocumentResume} from './materialResume';
-
 import {ElOption} from 'element-plus';
 import 'element-plus/es/components/select/style/css';
 import {markRaw, computed, defineAsyncComponent, defineComponent, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch, type PropType} from 'vue';
@@ -1211,34 +1209,14 @@ import DocumentSegmentEditor from './DocumentSegmentEditor.vue';
 const PdfSourceEditor = defineAsyncComponent(() => import('./PdfSourceEditor.vue'));
 import browser from 'webextension-polyfill';
 import {
-  materialCapture,
-  materialGet,
-  materialGeneration,
   MATERIAL_RESUME_PARAMETER,
-  createDocumentMaterialId,
-  mountDocumentReencounter,
-  personalCorrections,
   isReadingMemoryEnabled,
-  promoteTermToGlossary,
-  resolvePersonalCorrectionBatch,
-  type MaterialRecord,
-  type MaterialSelection,
 } from './index';
 import {
   Config,
   useConfigEditor,
   PdfReader,
-  syncRichPreview,
-  patchRichPreviewSegments,
-  richPreviewInterval,
-  collectRichOutline,
-  findActiveRichOutlineIndex,
   scrollRichOutline,
-  markRichPreviewBusy,
-  richPreviewPosition,
-  resolveEpubChapterAssets,
-  loadEpubNestedToc,
-  type EpubTocItem,
   formatJsonPath,
   buildDelimitedGrid,
   paginateDelimitedRows,
@@ -1254,21 +1232,15 @@ import {
   buildJsonOutline,
   buildJsonGroupedRows,
   buildJsonTreeNodes,
-  formatSubtitleDuration,
   extractSubtitleMetadata,
   buildSubtitleTimelineOutline,
-  parseSubtitleRichText,
-  trackWebArticleReading,
   createReaderArticleFile,
   normalizeReaderArticlePayload,
   normalizeWebArticleUrl,
   READER_ARTICLE_PARAMETER,
   WEB_ARTICLE_PARAMETER,
-  installDocumentZoomGestures,
   hasPdfPagesNeedingOcr,
-  pdfPagesNeedingOcr,
   recognizePdfDocument,
-  remapPdfTranslationState,
   pdfSourceEditTarget,
   correctPdfSourceLines,
   restorePdfSourceLines,
@@ -1277,12 +1249,7 @@ import {
   type RichOutlineItem,
   type PdfExportProgress,
   hasDistinctTranslation,
-  TranslationRequestError,
-  serializeTranslationError,
   buildGlossaryRevision,
-  findGlossaryMatches,
-  getGlossaryScopeReason,
-  resolveGlossaryEntries,
   DOCUMENT_MAX_BYTES,
   RICH_DOCUMENT_MAX_BYTES,
   PPTX_MAX_BYTES,
@@ -1291,30 +1258,16 @@ import {
   LARGE_TEXT_WARNING_BYTES,
   LARGE_DOCUMENT_WARNING_SEGMENTS,
   DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES,
-  RICH_PREVIEW_PAGINATION_THRESHOLD,
-  RICH_PREVIEW_PAGE_SIZE,
-  renderInlineMarkdownPreviewHtml,
   DOCUMENT_QUICK_SAMPLES,
-  computeHistoryProgress,
   extractDocumentSourceHost,
-  filterDocumentHistory,
   formatDocumentFileSize,
   formatDocumentTranslatedTime,
   getDocumentFormatTone,
   readTranslatedServiceFromFingerprint,
   createDocumentDownload,
-  createPdfFigureImagePorts,
-  createPdfFigureImageWorkflow,
   collectPdfFigureImageTargets,
-  buildFigureGlossaryEntryDraft,
-  buildFigurePersonalCorrectionInput,
-  type PdfFigureImageTarget,
-  type PdfFigureProgress,
-  type PdfTranslatedFigureImage,
-  asArrayBufferBytes,
   createPdfPageRecognizer,
   documentRetryBackoff,
-  pdfPagesWithOcrRegions,
   recognizeHybridPdfRegions,
   generateDocumentArchive,
   createDocumentImportWorkflow,
@@ -1334,67 +1287,43 @@ import {
   type PdfWorkspaceMessageKey,
   createDocumentHistory,
   createDocumentHistoryCommitter,
-  createDocumentPreviewHtml,
   fetchOnlinePdf,
   readPdfSourceFragment,
   releasePdfDocument,
   filterAvailableTranslationServices,
   filterEnabledTranslationServices,
-  isTranslationServiceDisabled,
-  documentSegmentMarkupSources,
   formatDocumentReaderText,
   getDocumentAcceptAttribute,
   getDocumentEmptyReaderHint,
   getDocumentMimeType,
   getDocxPartLabel as docxPartLabel,
-  getCustomOpenAIProvider,
-  getMissingCredentialMessage,
   getMultilingualTargetLanguageLabel,
-  getTranslationServiceUnavailableMessage,
   isRichDocumentFormat,
   isSubtitleDocumentFormat,
   configReady,
   options,
-  parseDocument,
   restoreSubtitleTags,
   parseDocumentFile,
   requestConfigPatch,
-  resolveConfiguredModel,
   runtimeConfig,
-  servicesType,
   subscribeConfig,
   translateDocumentSegments,
-  translatePdfFigureLabels,
   withCustomOpenAIServiceOptions,
-  getAvailableServiceModels,
   featureServiceDefinitions,
-  getFeatureModelOverrideById,
-  setFeatureModelOverride,
   withCompositeTranslationServiceOptions,
   getCompositeTranslationConfigFingerprint,
-  hasCompositeTranslationAIContext,
-  isCompositeTranslationProviderId,
   GlossaryLibrarySelect,
   documentGlossaryDestinations,
-  extractDocumentGlossaryCandidates,
-  filterDocumentGlossaryCandidates,
-  planDocumentGlossaryUpdate,
-  type DocumentGlossaryChoice,
-  supportsTranslationGlossary,
   useUiI18n,
   useDocumentTasks,
   countCompletedTranslations,
   createDocumentTaskState,
-  type DocumentTranslationUpdate,
   type DocumentRenderMode,
   type DocumentBilingualLayout,
   type DocumentReadingTheme,
   type DocumentReadingFontFamily,
-  type DocumentHistorySummary,
   type DocumentQueueItem,
   type PdfReadingPresentation,
-  type PdfAnnotation,
-  normalizePdfAnnotations,
   type ParsedDocument,
   documentSegmentsInColumns,
   normalizeDelimitedColumns,
@@ -1402,84 +1331,46 @@ import {
   ElSelect,
   UiIcon,
   ReadAlongBar,
-  READ_ALONG_PORT_NAME,
-  buildReadAlongQueue,
-  createReadAlongController,
-  createReadAlongHighlighter,
-  type ReadAlongController,
-  type ReadAlongPortLike,
-  type ReadAlongStateSnapshot,
-  type ReadAlongTrack,
   BILINGUAL_ARCHIVE_MANIFEST_MIME,
-  exportDocumentBilingualArchive,
   restoreDocumentFromBilingualArchive,
   SegmentedControl,
 } from '@/src/app/document-translation';
 import {getDocumentDownloadCopy, getDocumentDownloadErrorCopy} from './downloadCopy';
 import {getDocumentGlossaryCopy} from './glossaryCopy';
+import {buildDocumentConfigPatch} from './model/documentModelOverrides';
+import {readSavedAppearance, writeSavedAppearance} from './model/documentAppearance';
+import {
+  compatibleTranslationSettings,
+  computeDocumentRequestEvidence,
+  documentFailureSummary as formatDocumentFailureSummary,
+  requestEvidenceKindLabel as formatRequestEvidenceKindLabel,
+  type DocumentRequestEvidenceKind,
+  type DocumentRequestEvidenceState,
+  type RawRequestEvidence,
+} from './model/documentRequestEvidence';
+import {useDocumentFocusAndMenus} from './composables/useDocumentFocusAndMenus';
+import {useDocumentMaterialSync} from './composables/useDocumentMaterialSync';
+import {useDocumentHistory, DOCUMENT_PARSED_VERSION as PARSED_VERSION} from './composables/useDocumentHistory';
+import {useDocumentReadAlong} from './composables/useDocumentReadAlong';
+import {useDocumentPdfFigures} from './composables/useDocumentPdfFigures';
+import {useDocumentReadingMemory} from './composables/useDocumentReadingMemory';
+import {useDocumentReaderZoom} from './composables/useDocumentReaderZoom';
+import {useDocumentGlossaryReview, type GlossaryRetranslation} from './composables/useDocumentGlossaryReview';
+import {useDocumentExportFlow, type OriginalDocumentDownloadSource} from './composables/useDocumentExportFlow';
+import {buildDocumentOutlineRows, type DocumentOutlineRow} from './model/documentOutlineBuilder';
+import {useDocumentRichPreview, RICH_PREVIEW_PAGE_SIZE} from './composables/useDocumentRichPreview';
+import {useDocumentReadingPriority} from './composables/useDocumentReadingPriority';
+import {useDocumentLocateSegment} from './composables/useDocumentLocateSegment';
+import {useDocumentTranslationBatch} from './composables/useDocumentTranslationBatch';
+import {buildInitialJsonExpandedPaths, buildSubtitleDisplayRows, delimitedCellCoord, docxRunClasses} from './model/documentStructuredView';
+import {useDocumentSettingsModel} from './composables/useDocumentSettingsModel';
+import {executeDocumentTranslation} from './composables/useDocumentTranslationRunner';
+import {useDocumentEpubAssets} from './composables/useDocumentEpubAssets';
+import {useDocumentBatchQueue} from './composables/useDocumentBatchQueue';
 
 const READER_PAGE_SIZE = 80;
 
-type DocumentConfigPatch = Partial<Pick<Config,
-  'from' | 'to' | 'documentService' | 'documentModel' | 'documentCustomModel' | 'documentGlossaryIds' | 'documentTranslateImages' | 'featureModels'
->>;
-type DocumentModelMapping = Config['documentModel'];
 const documentFeatureDefinition = featureServiceDefinitions.find((item) => item.id === 'document')!;
-type DocumentRequestEvidenceKind = 'definition' | 'nearby' | 'section_opening' | 'previous_machine' | 'user_confirmed';
-interface DocumentRequestEvidenceItem {kind: DocumentRequestEvidenceKind; blockId: string; section: string; position: string; source: string; translation?: string}
-interface DocumentRequestGlossaryTerm {library: string; source: string; target: string; occurrences: number}
-interface DocumentRequestEvidenceState {
-  segmentCount: number;
-  contextEnabled: boolean;
-  section: string;
-  positions: string[];
-  contextItems: DocumentRequestEvidenceItem[];
-  glossaryOccurrences: number;
-  glossaryTermCount: number;
-  glossaryLibraryCount: number;
-  glossaryTerms: DocumentRequestGlossaryTerm[];
-  omittedGlossaryTerms: number;
-}
-
-function sameDocumentModelMapping(left: DocumentModelMapping, right: DocumentModelMapping): boolean {
-  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-  return [...keys].every((key) => left[key] === right[key]);
-}
-
-function mergeChangedDocumentModelMapping(
-  latest: DocumentModelMapping,
-  previous: DocumentModelMapping,
-  next: DocumentModelMapping,
-): DocumentModelMapping {
-  const merged = {...latest};
-  const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
-  keys.forEach((key) => {
-    if (previous[key] === next[key]) return;
-    if (Object.prototype.hasOwnProperty.call(next, key)) merged[key] = next[key];
-    else delete merged[key];
-  });
-  return merged;
-}
-
-function sameDocumentFeatureModels(left?: Config['featureModels'], right?: Config['featureModels']): boolean {
-  return sameDocumentModelMapping(left?.document || {}, right?.document || {});
-}
-
-function mergeChangedDocumentFeatureModels(
-  latest: Config['featureModels'] | undefined,
-  previous: Config['featureModels'] | undefined,
-  next: Config['featureModels'] | undefined,
-): Config['featureModels'] {
-  const merged = {...(latest || {})};
-  const nextDocument = mergeChangedDocumentModelMapping(
-    latest?.document || {},
-    previous?.document || {},
-    next?.document || {},
-  );
-  if (Object.keys(nextDocument).length > 0) merged.document = nextDocument;
-  else delete merged.document;
-  return merged;
-}
 
 const config = reactive(new Config());
 const {language, t, translateLegacy} = useUiI18n();
@@ -1524,19 +1415,8 @@ const downloadPdfQualityPreset = ref<PdfExportQualityPreset>('balanced');
 const downloadPdfPageRange = ref('');
 const downloadPdfIncludeAnnotations = ref(true);
 const downloadPdfPresentationOverride = ref<PdfReadingPresentation | null>(null);
-const openActionMenu = ref<'translate' | 'download' | null>(null);
 const translateSplitRef = ref<HTMLElement | null>(null);
 const downloadSplitRef = ref<HTMLElement | null>(null);
-function closeActionMenus(): void {openActionMenu.value = null;}
-function toggleActionMenu(menu: 'translate' | 'download'): void {
-  openActionMenu.value = openActionMenu.value === menu ? null : menu;
-}
-function handleActionMenuOutsidePointer(event: Event): void {
-  if (!openActionMenu.value) return;
-  const target = event.target as Node | null;
-  if (target && (translateSplitRef.value?.contains?.(target) || downloadSplitRef.value?.contains?.(target))) return;
-  closeActionMenus();
-}
 function selectDownloadPdfPresentation(value: PdfReadingPresentation): void {
   downloadPdfPresentation.value = value;
   downloadPdfPresentationOverride.value = value;
@@ -1546,119 +1426,34 @@ const outlineHost = ref<HTMLElement | null>(null);
 const pdfOutlineRevision = ref(0);
 // 窄屏初次打开时先留出正文空间；只读取一次宽度，之后保留用户选择。多文件或导入失败仍自动展开文件页。
 const sidebarOpen = ref(!window.matchMedia('(max-width: 760px)').matches);
-// 专注阅读隐藏本页的全部控件，并尽量让浏览器进入全屏；退出全屏或按 Esc 即恢复。
-const focusMode = ref(false);
-function setFocusMode(value: boolean): void {
-  focusMode.value = value;
-  try {
-    if (value) void window.document.documentElement.requestFullscreen?.()?.catch?.(() => undefined);
-    else if (window.document.fullscreenElement) void window.document.exitFullscreen?.()?.catch?.(() => undefined);
-  } catch { /* 浏览器不允许全屏时仍然隐藏控件。 */ }
-}
-function leaveFocusOnEscape(event: KeyboardEvent): void {
-  if (event.defaultPrevented) return;
-  if (event.key === 'Escape' && openActionMenu.value) {
-    event.preventDefault();
-    closeActionMenus();
-    return;
-  }
-  if (event.key === 'Escape' && focusMode.value) {
-    setFocusMode(false);
-    return;
-  }
-  if (!parsedDocument.value) return;
-  const active = window.document?.activeElement as HTMLElement | null;
-  const role = active?.getAttribute?.('role');
-  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable || role === 'textbox' || role === 'combobox')) return;
-  if (documentSettingsDialog.value?.open || downloadDialog.value?.open || confirmDialog.value?.open || Boolean(window.document?.querySelector?.('dialog[open]'))) return;
-  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') {
-    event.preventDefault();
-    sidebarOpen.value = !sidebarOpen.value;
-    return;
-  }
-  const digit = event.code === 'Digit1' || event.key === '1' ? '1'
-    : event.code === 'Digit2' || event.key === '2' ? '2'
-      : event.code === 'Digit3' || event.key === '3' ? '3' : '';
-  if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && canCompare.value && digit) {
-    event.preventDefault();
-    previewMode.value = digit === '1' ? 'source' : digit === '2' ? 'bilingual' : 'translated';
-  }
-}
-function leaveFocusWithFullscreen(): void {if (!window.document.fullscreenElement && focusMode.value) focusMode.value = false;}
+const {
+  openActionMenu,
+  focusMode,
+  closeActionMenus,
+  toggleActionMenu,
+  handleActionMenuOutsidePointer,
+  setFocusMode,
+  leaveFocusOnEscape,
+  leaveFocusWithFullscreen,
+  clearTaskbarToast,
+  showTaskbarToast,
+} = useDocumentFocusAndMenus({
+  translateSplitRef,
+  downloadSplitRef,
+  hasParsedDocument: () => Boolean(parsedDocument.value),
+  hasOpenModalDialog: () => Boolean(documentSettingsDialog.value?.open || downloadDialog.value?.open || confirmDialog.value?.open),
+  sidebarOpen,
+  previewMode,
+  canCompare: () => canCompare.value,
+  downloadNotice: computed({get: () => downloadNotice.value, set: value => {downloadNotice.value = value;}}),
+  isDisposed: () => disposed,
+});
 const sidebarTab = ref<'files' | 'outline'>('outline');
 /** 文档级上下文覆盖只作用于当前打开文档，不写入全局设置或翻译历史。 */
 const documentAIContextOverride = ref<boolean | null>(null);
-interface RawRequestEvidence {
-  segments: readonly ParsedDocument['segments'][number][];
-  discourseContext?: string;
-  enableAIContext: boolean;
-  sourceLanguage: string;
-  targetLanguage: string;
-  glossaryIds: string[] | null;
-  glossaryEnabled: boolean;
-  glossarySupported: boolean;
-  glossaryLibraries: Config['glossaryLibraries'];
-}
 const rawRequestEvidence = shallowRef<RawRequestEvidence | null>(null);
 const requestEvidence = computed<DocumentRequestEvidenceState | null>({
-  get: () => {
-    const raw = rawRequestEvidence.value;
-    if (!raw) return null;
-    const {segments, discourseContext, enableAIContext, sourceLanguage, targetLanguage, glossaryIds, glossaryEnabled, glossarySupported, glossaryLibraries} = raw;
-    const kinds: readonly DocumentRequestEvidenceKind[] = ['definition', 'nearby', 'section_opening', 'previous_machine', 'user_confirmed'];
-    let section = segments.find(segment => segment.contextLabel?.trim())?.contextLabel?.slice(0, 160) ?? '';
-    let positions = [...new Set(segments.map(segment => [segment.contextLabel, segment.pathLabel, segment.timeStart, `段落 ${segment.id + 1}`]
-      .filter(Boolean).join(' · ')))].slice(0, 8);
-    let contextItems: DocumentRequestEvidenceItem[] = [];
-    if (discourseContext) {
-      try {
-        const parsed: unknown = JSON.parse(discourseContext);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          const record = parsed as Record<string, unknown>;
-          if (record.version === 1) {
-            if (!section && typeof record.section === 'string' && !/^(?:document|section:\d+)$/u.test(record.section)) section = record.section.slice(0, 160);
-            const rawPositions = Array.isArray(record.positions) ? record.positions : [record.position];
-            positions = [...new Set([...positions, ...rawPositions.filter((position): position is string => typeof position === 'string' && Boolean(position.trim())).map(position => position.slice(0, 160))])].slice(0, 8);
-            if (Array.isArray(record.evidence)) {
-              contextItems = record.evidence.flatMap((value): DocumentRequestEvidenceItem[] => {
-                if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-                const item = value as Record<string, unknown>;
-                if (!kinds.includes(item.kind as DocumentRequestEvidenceKind)
-                  || typeof item.blockId !== 'string' || typeof item.section !== 'string' || typeof item.position !== 'string'
-                  || typeof item.source !== 'string' || !item.source.trim()
-                  || (item.translation !== undefined && typeof item.translation !== 'string')) return [];
-                return [{kind: item.kind as DocumentRequestEvidenceKind, blockId: item.blockId.slice(0, 160),
-                  section: item.section.slice(0, 160), position: item.position.slice(0, 160), source: item.source.slice(0, 480),
-                  ...(typeof item.translation === 'string' && item.translation ? {translation: item.translation.slice(0, 480)} : {})}];
-              }).slice(0, 8);
-            }
-          }
-        }
-      } catch { /* 不显示无法核对的上下文协议 */ }
-    }
-    const glossaryContext = {text: segments.map(segment => segment.source), sourceLanguage, targetLanguage, pageUrl: undefined, glossaryIds};
-    const glossaryTerms = glossaryEnabled && glossarySupported
-      ? resolveGlossaryEntries(glossaryLibraries, glossaryContext).terms.flatMap(term => {
-        const library = glossaryLibraries.find(candidate => getGlossaryScopeReason(candidate, glossaryContext) === 'eligible'
-          && candidate.entries.some(entry => entry.source === term.source && entry.target === term.target && entry.caseSensitive === term.caseSensitive));
-        return library ? [{...term, library: library.name}] : [];
-      }) : [];
-    const matchedTerms = new Map<string, DocumentRequestGlossaryTerm>();
-    let glossaryOccurrences = 0;
-    for (const segment of segments) {
-      for (const {entry} of findGlossaryMatches(segment.source.normalize('NFC'), glossaryTerms)) {
-        const key = JSON.stringify([entry.library, entry.source, entry.target]);
-        const existing = matchedTerms.get(key);
-        if (existing) existing.occurrences += 1;
-        else matchedTerms.set(key, {library: entry.library, source: entry.source, target: entry.target, occurrences: 1});
-        glossaryOccurrences += 1;
-      }
-    }
-    const allGlossaryTerms = [...matchedTerms.values()].sort((left, right) => right.occurrences - left.occurrences || left.source.localeCompare(right.source));
-    return {segmentCount: segments.length, contextEnabled: enableAIContext, section, positions, contextItems,
-      glossaryOccurrences, glossaryTermCount: matchedTerms.size, glossaryLibraryCount: new Set(allGlossaryTerms.map(term => term.library)).size,
-      glossaryTerms: allGlossaryTerms.slice(0, 8), omittedGlossaryTerms: Math.max(0, allGlossaryTerms.length - 8)};
-  },
+  get: () => computeDocumentRequestEvidence(rawRequestEvidence.value),
   set: value => {if (!value) rawRequestEvidence.value = null;},
 });
 const recognitionProgress = ref('');
@@ -1684,28 +1479,12 @@ watch([activeDocumentId, readerTab], ([documentId, tab], [previousDocumentId]) =
   if (tab === 'edit') editorRequested.value = true;
   else editorFocusSegmentId.value = null;
 });
-const APPEARANCE_STORAGE_KEY = 'fluentread.documentReader.appearance';
-function readSavedAppearance(): {bilingualLayout: DocumentBilingualLayout; readingTheme: DocumentReadingTheme; fontFamily: DocumentReadingFontFamily} {
-  try {
-    const raw = globalThis.localStorage?.getItem(APPEARANCE_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      const bilingualLayout: DocumentBilingualLayout = parsed.bilingualLayout === 'stacked' ? 'stacked' : 'split';
-      const readingTheme: DocumentReadingTheme = parsed.readingTheme === 'light' || parsed.readingTheme === 'sepia' || parsed.readingTheme === 'green' || parsed.readingTheme === 'dark' ? parsed.readingTheme : 'auto';
-      const fontFamily: DocumentReadingFontFamily = parsed.fontFamily === 'serif' ? 'serif' : 'sans';
-      return {bilingualLayout, readingTheme, fontFamily};
-    }
-  } catch { /* 无法读取本地外观偏好时沿用默认值。 */ }
-  return {bilingualLayout: 'split', readingTheme: 'auto', fontFamily: 'sans'};
-}
 const savedAppearance = readSavedAppearance();
 const richBilingualLayout = ref<DocumentBilingualLayout>(savedAppearance.bilingualLayout);
 const richReadingTheme = ref<DocumentReadingTheme>(savedAppearance.readingTheme);
 const richFontFamily = ref<DocumentReadingFontFamily>(savedAppearance.fontFamily);
 watch([richBilingualLayout, richReadingTheme, richFontFamily], ([bilingualLayout, readingTheme, fontFamily]) => {
-  try {
-    globalThis.localStorage?.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({bilingualLayout, readingTheme, fontFamily}));
-  } catch { /* 存储不可用时仅保留当前会话外观。 */ }
+  writeSavedAppearance({bilingualLayout, readingTheme, fontFamily});
 });
 const lightThemeLabel = computed(() => translateLegacy(options.theme.find(item => item.value === 'light')?.label || 'Light'));
 const richThemeChoices = computed<Array<{value: DocumentReadingTheme; label: string}>>(() => [
@@ -1748,27 +1527,6 @@ let pendingRemoval: DocumentQueueItem | null = null;
 const partialExportAcknowledged = ref(false);
 const downloadError = ref('');
 const downloadNotice = ref('');
-let taskbarToastTimer: ReturnType<typeof setTimeout> | undefined;
-function clearTaskbarToast(): void {
-  if (taskbarToastTimer !== undefined) {
-    clearTimeout(taskbarToastTimer);
-    taskbarToastTimer = undefined;
-  }
-  downloadNotice.value = '';
-}
-function showTaskbarToast(message: string, autoHideMs = 6000): void {
-  if (taskbarToastTimer !== undefined) {
-    clearTimeout(taskbarToastTimer);
-    taskbarToastTimer = undefined;
-  }
-  downloadNotice.value = message;
-  if (autoHideMs > 0) {
-    taskbarToastTimer = setTimeout(() => {
-      taskbarToastTimer = undefined;
-      if (!disposed && downloadNotice.value === message) downloadNotice.value = '';
-    }, autoHideMs);
-  }
-}
 const originalDownloadError = ref('');
 const readingModes = [{value: 'source', label: '原文'}, {value: 'bilingual', label: '双语'}, {value: 'translated', label: '译文'}] as const;
 const isDragging = ref(false);
@@ -1792,17 +1550,7 @@ const epubChapterIndex = ref(0);
 const docxPartIndex = ref(0);
 const xlsxSheetIndex = ref(0);
 const hydrated = ref(false);
-type GlossaryRetranslation = {document: ParsedDocument; fingerprint: string; pending: Set<number>};
-const glossaryRetranslation = shallowRef<GlossaryRetranslation | null>(null);
 let activeGlossaryRetranslation: GlossaryRetranslation | null = null;
-const glossaryReviewOpen = ref(false);
-const glossarySaving = ref(false);
-const glossarySuggesting = ref(false);
-const glossaryReviewError = ref('');
-const glossaryNotice = ref('');
-const glossaryDestinationId = ref('');
-const glossaryChoices = ref<(DocumentGlossaryChoice & {selected: boolean})[]>([]);
-let glossaryController: AbortController | null = null;
 const colorSchemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
 const systemDark = ref(colorSchemeMedia.matches);
 const isDark = computed({
@@ -1896,255 +1644,96 @@ const historyCommitter = createDocumentHistoryCommitter<DocumentQueueItem>(async
   if (result.payloadSkipped && activeDocumentId.value === owner.id) rememberOpenDocument(null);
   return true;
 });
-const historyEntries = ref<DocumentHistorySummary[]>([]);
-const historyQuery = ref('');
 const landingSettingsOpen = ref(false);
-const historyLoading = ref(true);
-const historyError = ref('');
-const historyMutationPending = ref(false);
-let historyRequestEpoch = 0;
 const materialPrivate = browser.extension?.inIncognitoContext === true;
-const materialSaving = ref(false);
-const documentMaterialId = ref('');
-const materialPdfReader = ref<{resumePage(page: number): Promise<void>; resumeLocation(segmentIndex: number): Promise<boolean>; cancelMaterialResume(): void; resolveMaterialSelection(range: Range): number | undefined; captureMaterialLocation(): number | undefined; markSelection(range: Range, kind: 'highlight' | 'underline'): boolean} | null>(null);
-let pendingMaterialResume: MaterialRecord | undefined;
-let materialPositionTimer: ReturnType<typeof setTimeout> | undefined;
-let materialEpoch = 0;
-let materialResumeRevision = 0;
-let materialPositionCaptureAllowed = false;
-let interruptMaterialResume: (() => void) | undefined;
-/** 恢复引起的页码变化不写回定位；只有用户开始阅读后才记录新位置。 */
-function markMaterialReadingIntent(event: Event): void {
-  if (!event.isTrusted) return;
-  interruptMaterialResume?.();
-  if (documentMaterialId.value && !pendingMaterialResume) materialPositionCaptureAllowed = true;
-}
-function materialReadingPointerDown(event: PointerEvent): void {focusNativeReader(event); markMaterialReadingIntent(event);}
-/** 阅读器仅返回当前模型索引；完整原文引用由持有已核验文件摘要与模型的组合根创建。 */
-function captureDocumentMaterialSelection(range: Range, quote: string): MaterialSelection | undefined {
-  const item = activeTask.value, doc = parsedDocument.value, reader = materialPdfReader.value;
-  if (disposed || !config.on || materialPrivate || !item?.historyId || item.historyReadUnavailable || item.historyConflict || !doc || doc.binary?.kind !== 'pdf' || typeof reader?.resolveMaterialSelection !== 'function') return;
-  const index = reader.resolveMaterialSelection(range);
-  const locator = index === undefined ? undefined : captureDocumentMaterialLocator(item.historyId, doc, index, READER_PAGE_SIZE);
-  if (!locator?.documentReference) return;
-  return {source: {kind: 'document', fingerprint: item.historyId, title: doc.fileName, ...(item.sourceUrl ? {url: item.sourceUrl} : {})},
-    locator: {...locator, quote: quote.slice(0, 6000)}};
-}
-function markDocumentSelection(range: Range, kind: 'highlight' | 'underline'): boolean {
-  return !disposed && config.on && isPdfDocument.value && materialPdfReader.value?.markSelection(range, kind) || false;
-}
-defineExpose({captureDocumentMaterialSelection, markDocumentSelection});
-function documentMaterialSelection(): MaterialSelection | undefined {
-  const item = activeTask.value; const doc = parsedDocument.value;
-  if (!item?.historyId || item.historyReadUnavailable || item.historyConflict || !doc) return;
-  const index = isPdfDocument.value ? materialPdfReader.value?.captureMaterialLocation?.()
-    : isDocxDocument.value ? currentDocxPart.value?.paragraphSegments[(readerPage.value - 1) * READER_PAGE_SIZE]?.segmentIndex
-      : isXlsxDocument.value ? currentXlsxSheet.value?.cellSegments[(readerPage.value - 1) * READER_PAGE_SIZE]?.segmentIndex
-        : isEpubDocument.value ? currentEpubChapter.value?.segmentOffset : (readerPage.value - 1) * READER_PAGE_SIZE;
-  // PDF 没有可见段落或完整引用时不生成页首/粗略位置，自动保存也不能覆盖旧精确定位。
-  if (isPdfDocument.value && index === undefined) return;
-  const exact = index === undefined ? undefined : captureDocumentMaterialLocator(item.historyId, doc, index, READER_PAGE_SIZE);
-  if (isPdfDocument.value && !exact?.documentReference) return;
-  return {source: {kind: 'document', fingerprint: item.historyId, title: doc.fileName, ...(item.sourceUrl ? {url: item.sourceUrl} : {})},
-    locator: exact ?? {kind: 'document', fingerprint: item.historyId, page: isPdfDocument.value ? pdfPage.value : readerPage.value,
-      ...(isEpubDocument.value ? {section: `epub:${epubChapterIndex.value}`} : isDocxDocument.value ? {section: `docx:${docxPartIndex.value}`} : isXlsxDocument.value ? {section: `xlsx:${xlsxSheetIndex.value}`} : {})}};
-}
-async function saveDocumentMaterial(): Promise<void> {
-  if (!config.on || materialPrivate || materialSaving.value) return;
-  if (activeTask.value?.historyReadUnavailable || activeTask.value?.historyConflict) {downloadNotice.value = t('document.historyOpenUnavailable'); return;}
-  const selection = documentMaterialSelection();
-  if (!selection) {downloadNotice.value = '当前段落尚未显示，请等待页面加载或滚动到文字后重试；原阅读位置已保留。'; return;}
-  const owner = materialEpoch; const capturedAt = Date.now(); materialSaving.value = true;
-  try {const generation = await materialGeneration(); if (disposed || owner !== materialEpoch || !config.on) return;
-    const record = await materialCapture({...selection, generation, capturedAt});
-    if (!disposed && owner === materialEpoch) {pendingMaterialResume = undefined; materialPositionCaptureAllowed = true; documentMaterialId.value = record.id; downloadNotice.value = '已保存本机学习位置，可从学习中心继续阅读。';}
-  } catch (error) {if (owner === materialEpoch) downloadNotice.value = error instanceof Error ? error.message : '学习材料保存失败，请重试。';}
-  finally {if (owner === materialEpoch) materialSaving.value = false;}
-}
-async function applyMaterialResume(): Promise<void> {
-  const record = pendingMaterialResume; const item = activeTask.value; const doc = parsedDocument.value;
-  if (!record || !item?.historyId || !doc || disposed) return;
-  if (item.historyId !== record.source.fingerprint) {importError.value = '所选文件与材料内容指纹不一致。请选择原文件；同名文件不会覆盖原材料。'; return;}
-  const request = ++materialResumeRevision; const owner = materialEpoch; const locator = record.locator;
-  materialPositionCaptureAllowed = false;
-  const position = resolveMaterialDocumentResume(locator, item.historyId, doc, READER_PAGE_SIZE);
-  if (position.status === 'unresolved' || position.status === 'unlocated') {
-    documentMaterialId.value = record.id;
-    downloadNotice.value = position.status === 'unresolved'
-      ? '原文位置已变化或无法唯一匹配，已保留原定位。请找到原文后点击「更新学习位置」。'
-      : '旧材料未保存可用的阅读位置。请找到原文后点击「更新学习位置」。';
-    return;
-  }
-  const section = position.section; const page = position.page;
-  if (section?.startsWith('epub:') || section && /^\d+$/u.test(section)) epubChapterIndex.value = Math.min(Math.max(0, Number(section.replace(/^epub:/u, '')) || 0), Math.max(0, epubChapters.value.length - 1));
-  if (section?.startsWith('docx:')) docxPartIndex.value = Math.min(Math.max(0, Number(section.slice(5)) || 0), Math.max(0, docxParts.value.length - 1));
-  if (section?.startsWith('xlsx:')) xlsxSheetIndex.value = Math.min(Math.max(0, Number(section.slice(5)) || 0), Math.max(0, xlsxSheets.value.length - 1));
-  await nextTick(); if (disposed || request !== materialResumeRevision || owner !== materialEpoch || doc !== parsedDocument.value || pendingMaterialResume !== record) return;
-  // PdfReader 公共出口按需加载独立 chunk；普通 nextTick 不代表异步组件的公开 ref 已就绪。
-  const pdfReader = materialPdfReader.value;
-  if (doc.binary?.kind === 'pdf' && (typeof pdfReader?.resumePage !== 'function' || position.status === 'exact' && (typeof pdfReader?.resumeLocation !== 'function' || typeof pdfReader?.cancelMaterialResume !== 'function'))) return;
-  documentMaterialId.value = record.id;
-  downloadNotice.value = position.status === 'coarse' ? '已恢复保存的页码或章节，请核对原文；开始阅读后记录新的位置。' : '';
-  readerPage.value = Math.max(1, Math.min(page, readerPageCount.value));
-  await nextTick(); if (disposed || request !== materialResumeRevision || owner !== materialEpoch || doc !== parsedDocument.value || pendingMaterialResume !== record) return;
-  if (doc.binary?.kind === 'pdf') {
-    let restored: boolean;
-    if (position.status === 'exact') {
-      const interrupt = () => {
-        if (disposed || request !== materialResumeRevision || owner !== materialEpoch || doc !== parsedDocument.value || pendingMaterialResume !== record) return;
-        materialResumeRevision += 1; interruptMaterialResume = undefined;
-        pdfReader!.cancelMaterialResume(); pendingMaterialResume = undefined;
-        downloadNotice.value = '已停止自动定位，继续记录当前阅读位置。';
-      };
-      interruptMaterialResume = interrupt;
-      try {restored = await pdfReader!.resumeLocation(position.segmentIndex);}
-      finally {if (interruptMaterialResume === interrupt) interruptMaterialResume = undefined;}
-    } else {await pdfReader!.resumePage(page); restored = true;}
-    if (disposed || request !== materialResumeRevision || owner !== materialEpoch || doc !== parsedDocument.value || pendingMaterialResume !== record) return;
-    if (!restored) {downloadNotice.value = '原段落布局尚未就绪，已保留阅读位置。请重新打开这份材料重试。'; return;}
-  }
-  pendingMaterialResume = undefined;
-}
-async function restoreMaterialDocument(id: string): Promise<void> {
-  const owner = materialEpoch;
-  try {const record = await materialGet(id); if (disposed || owner !== materialEpoch) return;
-    if (!record || record.kind !== 'document' || !record.source.fingerprint) throw new Error('材料已移除或文档来源不完整，请从学习工作区检查。');
-    pendingMaterialResume = record;
-    const loaded = await history.loadChecked(record.source.fingerprint); if (disposed || owner !== materialEpoch) return;
-    if (loaded.status === 'unavailable') {importError.value = t('document.historyOpenUnavailable');return;}
-    const existing = loaded.record;
-    if (!existing) {importError.value = '本机文件记录已移除。请选择原文件，FluentRead 会按内容指纹找回阅读位置与学习记录。';return;}
-    await openHistory(existing); await applyMaterialResume();
-  } catch (error) {if (!disposed && owner === materialEpoch) importError.value = error instanceof Error ? error.message : '恢复材料失败，请重新打开或选择原文件。';}
-  finally {if (!disposed && (owner === materialEpoch || pendingMaterialResume?.id === id || documentMaterialId.value === id)) restoring.value = false;}
-}
-watch(activeDocumentId, () => {materialEpoch++; materialPositionCaptureAllowed = false; clearTimeout(materialPositionTimer); documentMaterialId.value = ''; materialSaving.value = false; void nextTick(applyMaterialResume);});
-watch(materialPdfReader, reader => {if (typeof reader?.resumePage === 'function' && pendingMaterialResume) void applyMaterialResume();}, {flush: 'post'});
-/** 阅读器沿用已有 scroll/updateViewport 通知；防抖结束后读取当前 DOM，不缓存另一套段落状态。 */
-function queueMaterialPositionCapture(): void {
-  clearTimeout(materialPositionTimer);
-  const allowed = () => !disposed && config.on && Boolean(documentMaterialId.value) && materialPositionCaptureAllowed && !materialPrivate && !pendingMaterialResume;
-  if (!allowed()) return;
-  const owner = materialEpoch;
-  const timer = setTimeout(async () => {
-    try {
-      if (owner !== materialEpoch || materialPositionTimer !== timer || !allowed()) return;
-      const selection = documentMaterialSelection();
-      if (!selection) return;
-      const generation = await materialGeneration();
-      if (owner !== materialEpoch || materialPositionTimer !== timer || !allowed()) return;
-      await materialCapture({...selection, positionOnly: true, generation, capturedAt: Date.now()});
-    } catch { /* 已移除、归档、未布局或隐私禁用时保留原定位。 */ }
-  }, 1000);
-  materialPositionTimer = timer;
-}
-watch([pdfPage, readerPage, epubChapterIndex, docxPartIndex, xlsxSheetIndex], queueMaterialPositionCapture);
-let historyTimer: ReturnType<typeof setTimeout> | undefined;
-async function refreshHistory(): Promise<void> {
-  const epoch = ++historyRequestEpoch;
-  historyLoading.value = true;
-  const result = await history.listChecked();
-  if (disposed || epoch !== historyRequestEpoch) return;
-  historyLoading.value = false;
-  if (result.status === 'unavailable') {historyError.value = 'document.historyListUnavailable';return;}
-  historyEntries.value = result.entries;
-  if (result.entries.length <= 4) historyQuery.value = '';
-  historyError.value = '';
-}
-function persistHistory(): void {
-  if (historyTimer !== undefined) {clearTimeout(historyTimer); historyTimer = undefined;}
-  if (!historyAvailable) return;
-  for (const item of documentQueue.value) {
-    if (!item.document || !item.historyId || item.historyReadUnavailable || item.historyConflict || item.revision === item.savedRevision) continue;
-    const rawSize = item.bytes?.byteLength ?? item.originalFile?.size ?? 0;
-    if (!item.bytes && rawSize > DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES) {
-      item.historyPayloadSkipped = true;
-      continue;
-    }
-    if (!item.bytes) continue;
-    const segments = taskSegments(item);
-    const completed = countCompletedTranslations(item.translations, segments);
-    void historyCommitter.save(item, {id: item.historyId, name: item.name, format: item.document.format, size: rawSize, sourceUrl: item.sourceUrl, mimeType: item.mimeType || '',
-      total: segments.length, completed, updatedAt: Date.now(), bytes: item.bytes, translations: [...toRaw(item.translations)],
-      ...(item.delimitedColumns ? {delimitedColumns: [...item.delimitedColumns]} : {}), ...(item.bypassCache ? {bypassCache: true} : {}), ...(item.pdfAnnotations ? {pdfAnnotations: toRaw(item.pdfAnnotations)} : {}), retainedRevisions: item.retainedRevisions ? toRaw(item.retainedRevisions) : undefined, fingerprint: item.fingerprint, parsed: toRaw(item.document), parsedVersion: PARSED_VERSION}).then(written => {if (written && !parsedDocument.value) void refreshHistory();});
-  }
-}
-/** 批注沿用文件任务和历史版本校验；存储不可用时仍可下载本次副本。 */
-function updatePdfAnnotations(annotations: PdfAnnotation[]): void {
-  const task = activeTask.value;
-  if (!task || task.document?.binary?.kind !== 'pdf') return;
-  task.pdfAnnotations = normalizePdfAnnotations(annotations, task.document.binary.pages.length);
-  task.revision += 1;
-  persistHistory();
-}
-function scheduleHistorySave(): void {
-  if (!historyAvailable || historyTimer !== undefined) return;
-  historyTimer = setTimeout(persistHistory, 5000);
-}
-// 刷新后回到正在阅读的文档：当前标签页记住它在本地历史里的标识，新开的标签页仍从首页开始。
-const SESSION_KEY = 'fluentread.document.open';
-/** PDF 版面解析升级（含内嵌光栅插图边界、裁剪文本过滤与表格结构增强）后重解析旧快照，按原文及位置恢复校订。 */
-const PARSED_VERSION = 27;
-function rememberOpenDocument(id: string | undefined | null): void {
-  try {
-    if (id) globalThis.sessionStorage?.setItem(SESSION_KEY, id);
-    else globalThis.sessionStorage?.removeItem(SESSION_KEY);
-  } catch { /* 无法使用会话存储时刷新回到首页。 */ }
-}
-function openDocumentId(): string | null {
-  try {return historyAvailable ? globalThis.sessionStorage?.getItem(SESSION_KEY) ?? null : null;} catch {return null;}
-}
-// 刷新时先保持阅读界面的底色而不是闪回首页；本地快照还原后直接显示原来的文档。
-const restoring = ref(Boolean(openDocumentId()));
-async function restoreOpenDocument(): Promise<void> {
-  const id = openDocumentId();
-  try {
-    if (id && !parsedDocument.value) await openHistory({id} as DocumentHistorySummary);
-  } finally {restoring.value = false;}
-}
-async function openHistory(entry: DocumentHistorySummary): Promise<void> {
-  if (disposed || queueBusy.value) return;
-  pendingLandingConfirmation = false;
-  awaitingImportConfirmation.value = false;
-  await importWorkflow.openHistory(entry.id);
-}
-async function changeHistory(operation: () => Promise<boolean | {status: 'removed' | 'conflict' | 'unavailable'}>): Promise<void> {
-  if (historyMutationPending.value) return;
-  historyMutationPending.value = true;
-  ++historyRequestEpoch;
-  historyLoading.value = false;
-  const confirmed = await operation();
-  if (disposed) return;
-  historyMutationPending.value = false;
-  if (typeof confirmed !== 'boolean' && confirmed.status === 'conflict') {historyError.value = 'document.historyRemoveConflict';return;}
-  if (confirmed === false || typeof confirmed !== 'boolean' && confirmed.status === 'unavailable') {historyError.value = 'document.historyChangeUnavailable';return;}
-  await refreshHistory();
-}
-async function removeHistory(entry: DocumentHistorySummary): Promise<void> {
-  await changeHistory(() => entry.historyVersion ? history.removeChecked(entry.id, entry.historyVersion) : Promise.resolve({status: 'unavailable'}));
-}
-async function clearHistory(): Promise<void> {
-  await changeHistory(() => history.clear());
-}
-function historyFormat(entry: DocumentHistorySummary): string {
-  return entry.format === 'markdown' ? 'MD' : entry.format.toUpperCase();
-}
-function historyStatus(entry: DocumentHistorySummary): string {
-  const date = new Date(entry.updatedAt).toLocaleDateString(language.value, {month: 'short', day: 'numeric'});
-  const status = entry.pendingOcrPages ? t('document.pdfReading.scanned') : !entry.completed ? translateLegacy('尚未翻译') : entry.completed >= entry.total ? translateLegacy('翻译完成') : `${entry.completed} / ${entry.total}`;
-  return [status, formatDocumentFileSize(entry.size), extractDocumentSourceHost(entry.sourceUrl), date].filter(Boolean).join(' · ');
-}
-const visibleHistoryItems = computed(() => filterDocumentHistory(historyEntries.value, historyEntries.value.length > 4 ? historyQuery.value : '').map(entry => {
-  const progress = computeHistoryProgress(entry);
-  return {
-    entry,
-    formatLabel: historyFormat(entry),
-    formatTone: getDocumentFormatTone(entry.format),
-    progress,
-    progressBadge: progress.tone === 'ocr' ? 'OCR' : progress.tone === 'complete' ? '100%' : progress.tone === 'progress' ? `${progress.percent}%` : '',
-    detailLine: historyStatus(entry),
-  };
-}));
+const {
+  historyEntries,
+  historyQuery,
+  historyLoading,
+  historyError,
+  historyMutationPending,
+  restoring,
+  rememberOpenDocument,
+  refreshHistory,
+  persistHistory,
+  updatePdfAnnotations,
+  scheduleHistorySave,
+  restoreOpenDocument,
+  openHistory,
+  removeHistory,
+  clearHistory,
+  historyStatus,
+  visibleHistoryItems,
+  dispose: disposeHistory,
+} = useDocumentHistory({
+  historyAvailable,
+  history,
+  historyCommitter,
+  documentQueue,
+  activeTask,
+  parsedDocument,
+  language,
+  isDisposed: () => disposed,
+  isQueueBusy: () => queueBusy.value,
+  taskSegments,
+  openHistoryById: (id) => importWorkflow.openHistory(id),
+  onBeforeOpenHistory: () => {
+    pendingLandingConfirmation = false;
+    awaitingImportConfirmation.value = false;
+  },
+  t,
+  translateLegacy,
+});
+const {
+  materialSaving,
+  documentMaterialId,
+  materialPdfReader,
+  markMaterialReadingIntent,
+  materialReadingPointerDown,
+  captureDocumentMaterialSelection,
+  documentMaterialSelection,
+  markDocumentSelection,
+  saveDocumentMaterial,
+  applyMaterialResume,
+  restoreMaterialDocument,
+  queueMaterialPositionCapture,
+  dispose: disposeMaterialSync,
+} = useDocumentMaterialSync({
+  readerPageSize: READER_PAGE_SIZE,
+  materialPrivate,
+  isDisposed: () => disposed,
+  isExtensionEnabled: () => Boolean(config.on),
+  activeDocumentId,
+  activeTask,
+  parsedDocument,
+  isPdfDocument: computed(() => parsedDocument.value?.binary?.kind === 'pdf'),
+  isDocxDocument: computed(() => parsedDocument.value?.binary?.kind === 'docx' || parsedDocument.value?.binary?.kind === 'doc'),
+  isXlsxDocument: computed(() => parsedDocument.value?.binary?.kind === 'xlsx' || parsedDocument.value?.binary?.kind === 'xls'),
+  isEpubDocument: computed(() => parsedDocument.value?.binary?.kind === 'epub'),
+  pdfPage,
+  readerPage,
+  readerPageCount: computed(() => readerPageCount.value),
+  epubChapterIndex,
+  epubChaptersLength: () => epubChapters.value.length,
+  docxPartIndex,
+  docxPartsLength: () => docxParts.value.length,
+  xlsxSheetIndex,
+  xlsxSheetsLength: () => xlsxSheets.value.length,
+  getCurrentSegmentIndex: () => isDocxDocument.value
+    ? currentDocxPart.value?.paragraphSegments[(readerPage.value - 1) * READER_PAGE_SIZE]?.segmentIndex
+    : isXlsxDocument.value
+      ? currentXlsxSheet.value?.cellSegments[(readerPage.value - 1) * READER_PAGE_SIZE]?.segmentIndex
+      : isEpubDocument.value
+        ? currentEpubChapter.value?.segmentOffset
+        : (readerPage.value - 1) * READER_PAGE_SIZE,
+  downloadNotice,
+  importError,
+  restoring,
+  historyLoadChecked: (fingerprint) => history.loadChecked(fingerprint) as Promise<{status: string; record?: {id: string}}>,
+  openHistory: (entry) => openHistory(entry as Parameters<typeof openHistory>[0]),
+  focusNativeReader: (event) => focusNativeReader(event),
+  historyOpenUnavailableText: () => t('document.historyOpenUnavailable'),
+});
 
 function wsText(key: PdfWorkspaceMessageKey, values?: Record<string, string | number>): string {
   return getPdfWorkspaceMessage(language.value, key, values);
@@ -2222,38 +1811,47 @@ const recognitionWorkflow = createDocumentRecognitionWorkflow({
   createRecognizer: language => createPdfPageRecognizer(language),
   onProgress: progress => {recognitionProgress.value = progress ? t('document.pdfReading.recognizing', progress) : '';},
 });
-const pdfFigureWorkflow = createPdfFigureImageWorkflow(createPdfFigureImagePorts());
-const pdfFigurePendingKeys = ref<ReadonlySet<string>>(new Set());
-const pdfFigureErrors = ref<Readonly<Record<string, string>>>({});
-const pdfFigureLineFeedback = ref<Readonly<Record<string, Readonly<Record<number, {tone: 'success' | 'error'; message: string}>>>>>({});
-const pdfFigureProgress = ref<PdfFigureProgress | null>(null);
-function clearPdfFigureUiState(): void {
-  pdfFigurePendingKeys.value = new Set();
-  pdfFigureErrors.value = {};
-  pdfFigureLineFeedback.value = {};
-  pdfFigureProgress.value = null;
-}
-function setPdfFigureLineFeedback(key: string, lineIndex: number, tone: 'success' | 'error', message: string): void {
-  pdfFigureLineFeedback.value = {
-    ...pdfFigureLineFeedback.value,
-    [key]: {...(pdfFigureLineFeedback.value[key] ?? {}), [lineIndex]: {tone, message}},
-  };
-}
-function setPdfFigurePending(key: string, pending: boolean): void {
-  const next = new Set(pdfFigurePendingKeys.value);
-  if (pending) next.add(key);
-  else next.delete(key);
-  pdfFigurePendingKeys.value = next;
-}
-function setPdfFigureError(key: string, message?: string): void {
-  if (!message) {
-    if (!(key in pdfFigureErrors.value)) return;
-    const {[key]: _cleared, ...rest} = pdfFigureErrors.value;
-    pdfFigureErrors.value = rest;
-    return;
-  }
-  pdfFigureErrors.value = {...pdfFigureErrors.value, [key]: message};
-}
+const {
+  pdfFigureWorkflow,
+  pdfFigurePendingKeys,
+  pdfFigureErrors,
+  pdfFigureLineFeedback,
+  pdfFigureProgress,
+  clearPdfFigureUiState,
+  setPdfFigurePending,
+  setPdfFigureError,
+  createPdfFigureTextTranslator,
+  commitPdfFigureResult,
+  handleTranslatePdfFigure,
+  handleEditPdfFigureLine,
+  handleSavePdfFigureMemory,
+  handlePromotePdfFigureGlossary,
+  handleTranslateAllPdfFigures,
+} = useDocumentPdfFigures({
+  config,
+  isDisposed: () => disposed,
+  isHydrated: () => hydrated.value,
+  hasCredentialWarning: () => Boolean(credentialWarning.value),
+  isQueueBusy: () => queueBusy.value,
+  canTranslatePdfFigures: computed(() => canTranslatePdfFigures.value),
+  canSaveDocumentMemory: computed(() => canSaveDocumentMemory.value),
+  canPromoteDocumentGlossary: computed(() => canPromoteDocumentGlossary.value),
+  translatedPdfFigureCount: computed(() => translatedPdfFigureCount.value),
+  parsedDocument,
+  activeTask,
+  pdfFigureImages,
+  taskFingerprint,
+  currentFingerprint: computed(() => currentFingerprint.value),
+  editRevision,
+  effectiveDocumentService: computed(() => effectiveDocumentService.value),
+  documentUsesModel: computed(() => documentUsesModel.value),
+  documentModelValue: computed(() => documentModelValue.value),
+  documentBatchTranslation,
+  bypassCache,
+  pdfPage,
+  showTaskbarToast,
+  t,
+});
 const exportWorkflow = createDocumentExportWorkflow({
   createDownload: (document, translations, mode, options) => createDocumentDownload(document, translations, mode, options),
   createArchive: async () => {const {default: JSZip} = await import('jszip');return new JSZip();},
@@ -2290,70 +1888,40 @@ const exportWorkflow = createDocumentExportWorkflow({
   onNoticeExpired: () => {clearTaskbarToast();},
 });
 
-function queueStatus(item: DocumentQueueItem): string {
-  if (!item.document) return t('document.batch.importFailed');
-  if (!item.document.segments.length && item.document.binary?.kind === 'pdf') return t('document.pdfReading.selectableSource');
-  if (item.id === activeDocumentId.value) return `${translateLegacy(statusLabel.value)} · ${progress.value}%`;
-  if (completeItem(item)) return translateLegacy('翻译完成');
-  const segments = taskSegments(item);
-  const done = countCompletedTranslations(item.translations, segments);
-  return `${translateLegacy(item.state === 'failed' ? '翻译中断' : item.state === 'paused' ? '已暂停' : '等待翻译')} · ${done}/${segments.length}`;
-}
-
-async function startBatch(): Promise<void> {
-  if (!config.on || queueBusy.value || !hydrated.value || credentialWarning.value) return;
-  const pending = documentQueue.value.filter(item => item.document && !completeItem(item));
-  // 已有译文的语言或术语设置不同，留给单文件的重译确认处理，避免批量按钮抹掉校订。
-  if (pending.some(item => item.translations.some(text => text?.trim()) && !compatibleTranslationSettings(item.fingerprint, currentFingerprint.value))) {
-    batchNotice.value = t('document.batch.settingsChanged');
-    return;
-  }
-  const generation = ++batchGeneration;
-  const fingerprint = currentFingerprint.value;
-  batchRunning.value = true;
-  batchNotice.value = '';
-  try {
-    for (const item of pending) {
-      if (generation !== batchGeneration) break;
-      if (!compatibleTranslationSettings(fingerprint, currentFingerprint.value)) {
-        batchNotice.value = t('document.batch.externalSettings');
-        break;
-      }
-      selectDocument(item);
-      await startTranslation(settingsChanged.value);
-    }
-  } finally {
-    if (generation === batchGeneration) batchRunning.value = false;
-  }
-}
-
-function removeDocument(item: DocumentQueueItem, confirmed = false): void {
-  if (queueBusy.value) return;
-  if (!confirmed && item.revision > item.downloaded) {
-    pendingRemoval = item;
-    pendingAction.value = 'remove';
-    confirmDialog.value?.showModal();
-    return;
-  }
-  releaseDocumentPreview(item.document);
-  documentQueue.value = documentQueue.value.filter(entry => entry.id !== item.id);
-  if (item.id === activeDocumentId.value) {
-    const next = documentQueue.value.find(entry => entry.document);
-    if (next) selectDocument(next);
-    else {
-      rememberOpenDocument(null);
-      documentTasks.clearSelection();
-      settledTranslations.value = [];
-    }
-  }
-}
-
-async function downloadBatch(): Promise<void> {
-  if (disposed || queueBusy.value) return;
-  const completed = documentQueue.value.filter(completeItem);
-  const hasPdf = completed.some(item => item.document?.binary?.kind === 'pdf');
-  await exportWorkflow.batch(completed, outputMode.value, 'layout', hasPdf ? {pdfQualityPreset: downloadPdfQualityPreset.value} : undefined);
-}
+const {queueStatus, startBatch, removeDocument, downloadBatch} = useDocumentBatchQueue({
+  config,
+  isDisposed: () => disposed,
+  isHydrated: () => hydrated.value,
+  isQueueBusy: () => queueBusy.value,
+  hasCredentialWarning: () => Boolean(credentialWarning.value),
+  settingsChanged: () => settingsChanged.value,
+  documentQueue,
+  activeDocumentId,
+  batchRunning,
+  batchNotice,
+  outputMode,
+  downloadPdfQualityPreset,
+  pendingAction,
+  confirmDialog,
+  settledTranslations,
+  statusLabel: () => statusLabel.value,
+  progress: () => progress.value,
+  currentFingerprint: () => currentFingerprint.value,
+  completeItem,
+  taskSegments,
+  compatibleTranslationSettings,
+  getBatchGeneration: () => batchGeneration,
+  nextBatchGeneration: () => ++batchGeneration,
+  setPendingRemoval: (item) => {pendingRemoval = item;},
+  selectDocument,
+  startTranslation,
+  releaseDocumentPreview,
+  rememberOpenDocument,
+  clearSelection: () => documentTasks.clearSelection(),
+  exportBatch: (completed, mode, pdfPres, extra) => exportWorkflow.batch(completed, mode, pdfPres, extra as Parameters<typeof exportWorkflow.batch>[3]),
+  t,
+  translateLegacy,
+});
 
 const accept = getDocumentAcceptAttribute();
 const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
@@ -2441,7 +2009,6 @@ const landingPresetTooltip = computed(() => {
       : 'document.landing.presetReady';
   return `${t(statusKey)} · ${landingServiceDisplay.value} · ${landingLanguageDisplay.value}`;
 });
-type OriginalDocumentDownloadSource = {fileName: string; blob: File} | {fileName: string; bytes: Uint8Array; mimeType: string};
 const originalDownloadSource = computed<OriginalDocumentDownloadSource | null>(() => {
   const item = activeTask.value;
   if (!item?.document) return null;
@@ -2481,87 +2048,31 @@ const serviceOptions = computed(() => filterEnabledTranslationServices(filterAva
   label: translateLegacy(item.label),
   description: item.description ? translateLegacy(item.description) : item.description,
 })), config.disabledTranslationServices));
-const effectiveDocumentService = computed(() => config.documentService || config.service);
-// 不可用只影响可选性；旧服务必须显示真实名称，不把 ChatGPT 或本地模型误写成 Chrome。
-const unavailableDocumentServiceLabel = computed(() =>
-  config.customOpenAIProviders.find(item => item.id === effectiveDocumentService.value)?.name
-  || config.compositeTranslationProviders.find(item => item.id === effectiveDocumentService.value)?.name
-  || translateLegacy(options.services.find(item => item.value === effectiveDocumentService.value)?.label || effectiveDocumentService.value),
-);
-// “跟随默认”后面写明当前默认的是哪个服务，读者不必去设置页确认。
-const followDefaultLabel = computed(() => {
-  const name = serviceOptions.value.find(item => item.value === config.service)?.label
-    || translateLegacy(options.services.find(item => item.value === config.service)?.label || config.service);
-  return name ? `${t('featureServices.followDefault')} · ${name}` : t('featureServices.followDefault');
-});
-const activeDocumentModels = computed(() => config.documentService ? config.documentModel : config.model);
-const activeDocumentCustomModels = computed(() => config.documentService ? config.documentCustomModel : config.customModel);
-const documentServiceUnavailableMessage = computed(() => isTranslationServiceDisabled(config.disabledTranslationServices, effectiveDocumentService.value)
-  ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(effectiveDocumentService.value));
-const selectedCustomOpenAIProvider = computed(() => getCustomOpenAIProvider(
-  config.customOpenAIProviders,
-  effectiveDocumentService.value,
-));
-const documentIsCustomOpenAIProvider = computed(() => Boolean(selectedCustomOpenAIProvider.value));
-const documentUsesModel = computed(() => documentIsCustomOpenAIProvider.value
-  || servicesType.isUseModel(effectiveDocumentService.value));
-const documentProviderDefaultModel = computed(() => resolveConfiguredModel(
-  config.model[effectiveDocumentService.value],
-  config.customModel[effectiveDocumentService.value],
-).trim());
-const documentModelOptions = computed(() => {
-  const service = effectiveDocumentService.value;
-  const legacyModel = config.documentService
-    ? resolveConfiguredModel(config.documentModel[service], config.documentCustomModel[service])
-    : '';
-  const overrideModel = getFeatureModelOverrideById(config, 'document', service);
-  return getAvailableServiceModels(config, service, [overrideModel, legacyModel]);
-});
-const documentDefaultModelLabel = computed(() => documentProviderDefaultModel.value
-  ? t('featureModels.useProviderDefaultWithModel', {model: documentProviderDefaultModel.value})
-  : t('featureModels.useProviderDefault'));
-const selectedDocumentModelSelection = computed({
-  get: () => getFeatureModelOverrideById(config, 'document', effectiveDocumentService.value),
-  set: (value: string) => {
-    setFeatureModelOverride(config, documentFeatureDefinition, value, effectiveDocumentService.value);
-  },
-});
-const selectedDocumentModel = computed({
-  get: () => selectedDocumentModelSelection.value
-    || documentProviderDefaultModel.value
-    || (config.documentService
-      ? resolveConfiguredModel(config.documentModel[effectiveDocumentService.value], config.documentCustomModel[effectiveDocumentService.value])
-      : '')
-    || documentModelOptions.value[0]
-    || '',
-  set: (value: string) => {
-    setFeatureModelOverride(config, documentFeatureDefinition, value, effectiveDocumentService.value);
-  },
-});
-const documentModelValue = computed(() => selectedDocumentModel.value);
-const documentAIContextPreference = computed({
-  get: () => documentAIContextOverride.value ?? config.enableAIContext,
-  set: (enabled: boolean) => {documentAIContextOverride.value = enabled; requestEvidence.value = null;},
-});
-const documentAIContextSupported = computed(() => servicesType.isUseAIContext(effectiveDocumentService.value, documentModelValue.value)
-  || hasCompositeTranslationAIContext(config, effectiveDocumentService.value));
-const documentAIContextEnabled = computed(() => Boolean(documentAIContextPreference.value && documentAIContextSupported.value));
-const documentSupportsGlossary = computed(() => isCompositeTranslationProviderId(effectiveDocumentService.value)
-  || supportsTranslationGlossary(effectiveDocumentService.value, selectedDocumentModel.value));
-const credentialWarning = computed(() => {
-  if (documentServiceUnavailableMessage.value) return documentServiceUnavailableMessage.value;
-  if (documentUsesModel.value && !documentModelValue.value.trim()) {
-    return documentIsCustomOpenAIProvider.value
-      ? '这个自定义服务尚未保存模型，请先前往服务设置添加模型。'
-      : '文档翻译模型尚未配置，请先选择模型或填写自定义模型名称。';
-  }
-
-  const credentialConfig = {
-    ...config,
-    model: {...config.model, [effectiveDocumentService.value]: activeDocumentModels.value[effectiveDocumentService.value]},
-    customModel: {...config.customModel, [effectiveDocumentService.value]: activeDocumentCustomModels.value[effectiveDocumentService.value]},
-  };
-  return getMissingCredentialMessage(effectiveDocumentService.value, credentialConfig);
+const {
+  effectiveDocumentService,
+  unavailableDocumentServiceLabel,
+  followDefaultLabel,
+  documentServiceUnavailableMessage,
+  documentIsCustomOpenAIProvider,
+  documentUsesModel,
+  documentModelOptions,
+  documentDefaultModelLabel,
+  selectedDocumentModelSelection,
+  selectedDocumentModel,
+  documentModelValue,
+  documentAIContextPreference,
+  documentAIContextSupported,
+  documentAIContextEnabled,
+  documentSupportsGlossary,
+  credentialWarning,
+} = useDocumentSettingsModel({
+  config,
+  documentFeatureDefinition,
+  serviceOptions: computed(() => serviceOptions.value),
+  documentAIContextOverride,
+  clearRequestEvidence: () => {requestEvidence.value = null;},
+  t,
+  translateLegacy,
 });
 // 字幕的样式标签被翻译服务改写时（实体或括号写法）先还原，阅读视图才能像原文一样把它们当作样式而不是文字。
 const rowForSegment = (segment: ParsedDocument['segments'][number]) => ({
@@ -2589,19 +2100,8 @@ const translationProgressLabel = computed(() => t('document.translationProgress.
 }));
 /** 默认只显示现有错误分类的短提示；完整供应商原因按需展开，重试复用工具栏唯一主按钮。 */
 const translationFailureVisible = computed(() => Boolean(runState.value === 'failed' && errorMessage.value && !credentialWarning.value && !configSaveError.value));
-function documentFailureSummary(message: string): string {
-  const {kind} = serializeTranslationError(message);
-  return t(kind === 'unknown' ? 'document.translationRecovery.interrupted' : kind === 'bad-request' || kind === 'provider' ? 'document.translationRecovery.unavailable' : `translationStats.errorKind.${kind}`);
-}
-function requestEvidenceKindLabel(kind: DocumentRequestEvidenceKind): string {
-  switch (kind) {
-    case 'definition': return t('document.requestEvidence.kind.definition');
-    case 'nearby': return t('document.requestEvidence.kind.nearby');
-    case 'section_opening': return t('document.requestEvidence.kind.sectionOpening');
-    case 'previous_machine': return t('document.requestEvidence.kind.previousMachine');
-    case 'user_confirmed': return t('document.requestEvidence.kind.userConfirmed');
-  }
-}
+const documentFailureSummary = (message: string): string => formatDocumentFailureSummary(message, t);
+const requestEvidenceKindLabel = (kind: DocumentRequestEvidenceKind): string => formatRequestEvidenceKindLabel(kind, t);
 // PDF 打开即左右对照，其他格式从翻译开始进入所选方式：译文页先显示原页，各段译文到达后逐段替换。
 const canCompare = computed(() => translating.value || hasTranslation.value || (isPdfDocument.value && Boolean(parsedDocument.value?.segments.length)));
 const effectivePreviewMode = computed(() => canCompare.value ? previewMode.value : 'source');
@@ -2611,20 +2111,6 @@ const currentFingerprint = computed(() => JSON.stringify({
   glossaryIds: config.documentGlossaryIds, glossaryRevision: buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled),
   documentAIContext: documentAIContextEnabled.value,
 }));
-/** 跨服务与模型切换保留续译；同一组合内部的配置变化仍遵循原有重译确认，语言与术语始终参与兼容判断。 */
-function compatibleTranslationSettings(previous: string, current: string): boolean {
-  const readSettings = (fingerprint: string) => {
-    try {
-      const value = JSON.parse(fingerprint);
-      return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
-    } catch {return undefined;}
-  };
-  const before = readSettings(previous), after = readSettings(current);
-  if (!before || !after) return previous === current;
-  const contentSettings = (value: Record<string, unknown>) => JSON.stringify([value.from, value.to, value.glossaryIds, value.glossaryRevision, value.documentAIContext]);
-  return contentSettings(before) === contentSettings(after)
-    && (before.service !== after.service || before.compositeConnection === after.compositeConnection);
-}
 const settingsChanged = computed(() => Boolean(taskFingerprint.value && !compatibleTranslationSettings(taskFingerprint.value, currentFingerprint.value)));
 const pdfOutlineTranslationKey = computed(() => `${activeDocumentId.value ?? ''}|${taskFingerprint.value || currentFingerprint.value}|${pdfOutlineRevision.value}`);
 async function translatePdfOutlineTitles(titles: readonly string[], signal: AbortSignal): Promise<readonly string[]> {
@@ -2798,432 +2284,103 @@ const documentHeading = computed(() => {
   const name = parsedDocument.value?.fileName || '';
   return articleSourceUrl.value ? name.replace(/\.html$/u, '') : name;
 });
-const epubChapters = computed(() => parsedDocument.value?.binary?.kind === 'epub'
-  ? parsedDocument.value.binary.chapters
-  : []);
-const currentEpubChapter = computed(() => epubChapters.value[epubChapterIndex.value]);
-const epubNestedToc = ref<EpubTocItem[]>([]);
-const epubResolvedHtml = ref<string | null>(null);
-let epubAssetsRevoke: (() => void) | null = null;
-let epubAssetRevision = 0;
-let epubAssetPending = false;
-let epubTocRevision = 0;
-let pendingEpubFragment = '';
-let pendingRichLocateSegmentId: number | null = null;
-
-function revokeEpubAssets(): void {
-  epubAssetRevision += 1;
-  epubAssetPending = false;
-  epubAssetsRevoke?.();
-  epubAssetsRevoke = null;
-  epubResolvedHtml.value = null;
-}
-
-function stepEpubChapter(delta: -1 | 1): void {
-  const next = epubChapterIndex.value + delta;
-  if (next >= 0 && next < epubChapters.value.length) {
-    readAlongController?.stop();
-    readAlongHighlighter.clear();
-    epubChapterIndex.value = next;
-  }
-}
-
-function resolveEpubRelativeHref(basePath: string, href: string): {path: string; fragment: string} | null {
-  const trimmed = href.trim();
-  if (!trimmed || /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(trimmed)) return null;
-  try {
-    const base = `https://epub.invalid/${basePath.split('/').map(encodeURIComponent).join('/')}`;
-    const url = new URL(trimmed, base);
-    return {path: decodeURIComponent(url.pathname.slice(1)), fragment: decodeURIComponent(url.hash.slice(1))};
-  } catch {
-    return null;
-  }
-}
-
-watch(parsedDocument, document => {
-  epubTocRevision += 1;
-  epubNestedToc.value = [];
-  pendingEpubFragment = '';
-  pendingRichLocateSegmentId = null;
-  revokeEpubAssets();
-  if (document?.binary?.kind !== 'epub' || !document.binary.bytes?.byteLength) return;
-  const revision = epubTocRevision;
-  const {bytes, chapters} = document.binary;
-  void loadEpubNestedToc(bytes, chapters).then(items => {
-    if (!disposed && revision === epubTocRevision && parsedDocument.value === document) epubNestedToc.value = items;
-  }).catch(() => undefined);
-}, {immediate: true});
-
-watch([parsedDocument, currentEpubChapter], ([document, chapter]) => {
-  revokeEpubAssets();
-  if (document?.binary?.kind !== 'epub' || !chapter || !document.binary.bytes?.byteLength) return;
-  const revision = epubAssetRevision;
-  epubAssetPending = true;
-  void resolveEpubChapterAssets(document.binary.bytes, chapter.path, chapter.source).then(resolved => {
-    if (disposed || revision !== epubAssetRevision || parsedDocument.value !== document || currentEpubChapter.value !== chapter) {
-      resolved.revoke();
-      return;
-    }
-    epubAssetPending = false;
-    epubAssetsRevoke = resolved.revoke;
-    if (resolved.blobUrls.length || resolved.inlineCss) {
-      epubResolvedHtml.value = resolved.html;
-    } else {
-      if (pendingEpubFragment) {const fragment = pendingEpubFragment; pendingEpubFragment = ''; scrollRichFragment(fragment);}
-      if (pendingRichLocateSegmentId !== null) {const targetId = pendingRichLocateSegmentId; pendingRichLocateSegmentId = null; scrollRichSegment(targetId);}
-    }
-  }).catch(() => {
-    if (revision === epubAssetRevision) {
-      epubAssetPending = false;
-      if (pendingEpubFragment) {const fragment = pendingEpubFragment; pendingEpubFragment = ''; scrollRichFragment(fragment);}
-      if (pendingRichLocateSegmentId !== null) {const targetId = pendingRichLocateSegmentId; pendingRichLocateSegmentId = null; scrollRichSegment(targetId);}
-    }
-  });
-}, {immediate: true});
-
-const richPreviewDocument = computed<ParsedDocument | null>(() => {
-  const document = parsedDocument.value;
-  if (!document) return null;
-  if (document.binary?.kind === 'epub') {
-    const chapter = currentEpubChapter.value;
-    return chapter ? parseDocument('chapter.html', epubResolvedHtml.value ?? chapter.source) : null;
-  }
-  return ['html', 'markdown', 'txt', 'tex'].includes(document.format) ? document : null;
+const {
+  epubChapters,
+  currentEpubChapter,
+  epubNestedToc,
+  epubResolvedHtml,
+  isEpubAssetPending,
+  getPendingEpubFragment,
+  setPendingEpubFragment,
+  clearPendingEpubFragment,
+  getPendingRichLocateSegmentId,
+  setPendingRichLocateSegmentId,
+  clearPendingRichLocateSegmentId,
+  revokeEpubAssets,
+  stepEpubChapter,
+} = useDocumentEpubAssets({
+  parsedDocument,
+  epubChapterIndex,
+  isDisposed: () => disposed,
+  onChapterChangedStopReadAlong: () => {stopReadAlong();},
+  scrollRichFragment: (fragment) => scrollRichFragment(fragment),
+  scrollRichSegment: (segmentId) => scrollRichSegment(segmentId),
 });
-const richPaginated = computed(() => isRichDocument.value && !isEpubDocument.value && (parsedDocument.value?.segments.length ?? 0) > RICH_PREVIEW_PAGINATION_THRESHOLD);
-const richSegmentRange = computed(() => {
-  if (!richPaginated.value) return undefined;
-  const start = (readerPage.value - 1) * RICH_PREVIEW_PAGE_SIZE;
-  return {start, end: start + RICH_PREVIEW_PAGE_SIZE};
+
+const {
+  richFrame,
+  richFrameHtml,
+  activeRichHeadingIndex,
+  richPreviewDocument,
+  richPaginated,
+  pendingRichSegmentIds,
+  getLoadedRichDocument,
+  scrollRichFragment,
+  scrollRichSegment,
+  buildRichPreview,
+  scheduleRichPreview,
+  handleRichFrameLoad,
+  resetRichFrameState,
+  dispose: disposeRichPreview,
+} = useDocumentRichPreview({
+  parsedDocument,
+  activeTask,
+  translatedSegments,
+  settledTranslations,
+  translating,
+  isRichDocument: computed(() => isRichDocument.value),
+  isEpubDocument: computed(() => isEpubDocument.value),
+  currentEpubChapter: computed(() => currentEpubChapter.value),
+  epubChapters: computed(() => epubChapters.value),
+  epubChapterIndex,
+  epubResolvedHtml,
+  isEpubAssetPending,
+  getPendingEpubFragment,
+  clearPendingEpubFragment,
+  setPendingEpubFragment,
+  getPendingRichLocateSegmentId,
+  clearPendingRichLocateSegmentId,
+  readerPage,
+  effectivePreviewMode: computed(() => effectivePreviewMode.value),
+  richBilingualLayout,
+  richReadingTheme,
+  richFontFamily,
+  isDark: computed(() => isDark.value),
+  articleSourceUrl: computed(() => articleSourceUrl.value),
+  richOutline,
+  downloadNotice,
+  history,
+  applyRichReaderZoom: () => applyRichReaderZoom(),
+  bindReaderZoomGestures: () => bindReaderZoomGestures(),
+  syncRichReadAlongSafePadding: (frameDoc) => syncRichReadAlongSafePadding(frameDoc),
+  onFrameAttachReadAlong: (frameDoc) => {if (readAlongOpen.value) syncRichReadAlongSafePadding(frameDoc);},
+  translateLegacy,
 });
-/** 富文本预览的完整 HTML：直接读取逐段写入的译文，翻译进行中也能反映最新进度；超大文档按页切片避免挂载数万 DOM 节点。 */
-function buildRichPreview(): string {
-  const document = richPreviewDocument.value;
-  if (!document) return '';
-  const chapter = currentEpubChapter.value;
-  const translations = toRaw(translatedSegments.value);
-  const html = createDocumentPreviewHtml(
-    document,
-    chapter ? translations.slice(chapter.segmentOffset, chapter.segmentOffset + chapter.segmentCount) : translations,
-    effectivePreviewMode.value,
-    {
-      bilingualLayout: richBilingualLayout.value,
-      readingTheme: richReadingTheme.value,
-      fontFamily: richFontFamily.value,
-      ...(articleSourceUrl.value ? {allowRemoteImages: true} : {}),
-      ...(richSegmentRange.value ? {segmentRange: richSegmentRange.value} : {}),
-    },
-  );
-  // 跟随界面且暗色时保留原有暗色阅读底色（#202632），同时覆写全部 --reader-* 语义变量，不改变原文件或导出内容。
-  return richReadingTheme.value === 'auto' && isDark.value ? html.replace(/<\/head\s*>/iu, `<style>
-    :root { color-scheme: dark; --reader-bg: #202632; --reader-ink: #e8edf7; --reader-source: #c3cede; --reader-muted: #9aa7bd; --reader-surface: #272f3d; --reader-code-bg: #1a202b; --reader-border: #364154; --reader-accent: #ff8bad; --reader-pending: #2f3848; color: var(--reader-ink); background: var(--reader-bg); }
-    html, body { background: var(--reader-bg); color: var(--reader-ink); }
-    h1,h2,h3,h4,h5,h6,.reader-source,.reader-translation,.fluentread-translation,[data-fluent-read-document-translation="true"] { color: var(--reader-ink); }
-    blockquote { color: var(--reader-muted); } a,.reader-link { color: var(--reader-accent); }
-    pre,code,.document-security-note { color: var(--reader-ink); background: var(--reader-surface); border-color: var(--reader-border); }
-    td,th { border-color: var(--reader-border); }
-    body[data-translating] article[data-reader-mode="bilingual"] .reader-unit.is-pending::after { background: var(--reader-pending); }
-  </style></head>`) : html;
-}
-const richFrame = ref<HTMLIFrameElement | null>(null);
-const richFrameHtml = ref('');
-const activeRichHeadingIndex = ref(-1);
-type ReaderZoomPoint = {clientX: number; clientY: number};
-type ReaderZoomSurface = {content: HTMLElement; viewport: HTMLElement; xScroller: HTMLElement; yScroller: HTMLElement; document: Document; frame: boolean};
-let readerZoomDisposer: (() => void) | undefined;
-let loadedRichDocument: Document | null = null;
-let stopArticleReading: (() => void) | undefined;
-let stopRichFrameListeners: (() => void) | undefined;
-let readerZoomRevision = 0;
-
-/** 缩放只影响正文，工具栏和滚动视口保持原尺寸。 */
-function applyRichReaderZoom(): void {
-  richFrame.value?.contentDocument?.body?.style.setProperty('zoom', String(readerScale.value));
-}
-/** 不同格式和窄窗口的横向、纵向滚动容器可能不同。 */
-function nativeReaderScroller(content: HTMLElement, axis: 'x' | 'y'): HTMLElement {
-  const viewport = readingContent.value!;
-  for (let element = content.parentElement; element && viewport.contains(element); element = element.parentElement) {
-    const style = element.ownerDocument.defaultView?.getComputedStyle?.(element);
-    const overflow = axis === 'x' ? style?.overflowX : style?.overflowY;
-    const overflows = axis === 'x' ? element.scrollWidth > element.clientWidth + 1 : element.scrollHeight > element.clientHeight + 1;
-    if (overflows && (element === viewport || overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay')) return element;
-    if (element === viewport) break;
-  }
-  return viewport;
-}
-function readerZoomSurface(): ReaderZoomSurface | null {
-  if (isRichDocument.value) {
-    const document = richFrame.value?.contentDocument;
-    const scroller = document?.scrollingElement as HTMLElement | null;
-    return document?.body && scroller ? {content: document.body, viewport: scroller, xScroller: scroller, yScroller: scroller, document, frame: true} : null;
-  }
-  const viewport = readingContent.value;
-  const content = viewport?.querySelector?.<HTMLElement>('.docx-page,[data-native-zoom-content]');
-  if (!viewport || !content) return null;
-  return {content, viewport, xScroller: nativeReaderScroller(content, 'x'), yScroller: nativeReaderScroller(content, 'y'), document: content.ownerDocument, frame: false};
-}
-function clearReaderZoomGestures(): void {
-  readerZoomRevision += 1;
-  readerZoomDisposer?.();
-  readerZoomDisposer = undefined;
-}
-
-/** 保留指针下的正文位置；键盘和工具栏缩放以当前视口中央为锚点。 */
-function setReaderScale(value: number, point?: ReaderZoomPoint): void {
-  if (!parsedDocument.value || isPdfDocument.value || readerTab.value !== 'read' || !Number.isFinite(value)) return;
-  const next = Math.round(Math.min(3, Math.max(.5, value)) * 10000) / 10000;
-  if (next === readerScale.value) return;
-  const surface = readerZoomSurface();
-  let anchor: {element: Element; x: number; y: number; point: ReaderZoomPoint} | undefined;
-  if (surface && typeof surface.content.getBoundingClientRect === 'function') {
-    const viewport = surface.frame ? {left: 0, top: 0, width: surface.viewport.clientWidth, height: surface.viewport.clientHeight} : surface.viewport.getBoundingClientRect();
-    const position = point || {clientX: viewport.left + viewport.width / 2, clientY: viewport.top + viewport.height / 2};
-    const hit = surface.document.elementFromPoint?.(position.clientX, position.clientY);
-    const unit = hit?.closest('p,h1,h2,h3,h4,h5,h6,img,pre,td,th,[data-reader-unit],.json-table-row,.docx-paragraph') || surface.content;
-    const element = surface.content.contains(unit) ? unit : surface.content;
-    const rect = element.getBoundingClientRect();
-    if (rect.width && rect.height) anchor = {element, point: position, x: (position.clientX - rect.left) / rect.width, y: (position.clientY - rect.top) / rect.height};
-  }
-  readerScale.value = next;
-  applyRichReaderZoom();
-  const revision = ++readerZoomRevision;
-  void nextTick().then(() => {
-    if (revision !== readerZoomRevision || !surface || !anchor || !anchor.element.isConnected || readerTab.value !== 'read') return;
-    const rect = anchor.element.getBoundingClientRect();
-    const xScroller = surface.frame ? surface.xScroller : nativeReaderScroller(surface.content, 'x');
-    const yScroller = surface.frame ? surface.yScroller : nativeReaderScroller(surface.content, 'y');
-    xScroller.scrollLeft += rect.left + rect.width * anchor.x - anchor.point.clientX;
-    yScroller.scrollTop += rect.top + rect.height * anchor.y - anchor.point.clientY;
-  });
-}
-function resetReaderZoom(): void {
-  // 工具栏复位也应撤销尚未提交的触控板手势。
-  bindReaderZoomGestures();
-  setReaderScale(1);
-}
-function stepReaderZoom(direction: 1 | -1): void {
-  const steps = [.5, .75, 1, 1.25, 1.5, 2, 3];
-  const next = direction > 0 ? steps.find(value => value > readerScale.value + .001) : steps.reverse().find(value => value < readerScale.value - .001);
-  if (next !== undefined) {bindReaderZoomGestures(); setReaderScale(next);}
-}
-function bindReaderZoomGestures(): void {
-  clearReaderZoomGestures();
-  if (!parsedDocument.value || isPdfDocument.value || readerTab.value !== 'read') return;
-  const target = isRichDocument.value
-    ? loadedRichDocument === richFrame.value?.contentDocument ? loadedRichDocument?.documentElement : null
-    : readingContent.value;
-  if (!target?.ownerDocument) return;
-  readerZoomDisposer = installDocumentZoomGestures(target, {
-    getScale: () => readerScale.value, setScale: setReaderScale, minScale: .5, maxScale: 3, reset: resetReaderZoom,
-  });
-}
-function focusNativeReader(event: PointerEvent): void {
-  if (isRichDocument.value || isPdfDocument.value || readerTab.value !== 'read') return;
-  const target = event.composedPath().find(node => (node as Node)?.nodeType === 1) as Element | undefined;
-  if (target?.closest('button,a,input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[data-fluent-read-ui]')) return;
-  readingContent.value?.focus?.({preventScroll: true});
-}
-function scrollRichFragment(fragment: string): void {
-  const doc = richFrame.value?.contentDocument;
-  if (!doc || !fragment) return;
-  const target = doc.getElementById?.(fragment) ?? doc.getElementsByName?.(fragment)?.[0];
-  target?.scrollIntoView?.({block: 'start', behavior: 'smooth'});
-}
-
-function scrollRichSegment(segmentId: number): void {
-  const doc = richFrame.value?.contentDocument;
-  if (!doc) return;
-  const chapter = currentEpubChapter.value;
-  const localId = chapter ? segmentId - chapter.segmentOffset : segmentId;
-  doc.querySelector?.(`[data-segment-id="${localId}"]`)?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
-}
-
-function handleRichFrameLoad(): void {
-  stopArticleReading?.();
-  stopArticleReading = undefined;
-  stopRichFrameListeners?.();
-  stopRichFrameListeners = undefined;
-  const frameDoc = richFrame.value?.contentDocument || null;
-  loadedRichDocument = frameDoc;
-  syncRichReadAlongSafePadding(frameDoc);
-  if (readAlongOpen.value) readAlongHighlighter.attach(frameDoc);
-  refreshRichPreview(true);
-  bindReaderZoomGestures();
-  const frameWindow = richFrame.value?.contentWindow;
-  const cleanups: Array<() => void> = [];
-  if (frameWindow && typeof frameWindow.addEventListener === 'function') {
-    let active = true;
-    let scrollRaf = 0;
-    let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-    const updateActiveHeading = () => {
-      scrollRaf = 0;
-      scrollTimer = undefined;
-      if (!active) return;
-      activeRichHeadingIndex.value = findActiveRichOutlineIndex(richFrame.value);
-    };
-    const onScroll = () => {
-      if (scrollRaf || scrollTimer !== undefined) return;
-      if (typeof requestAnimationFrame === 'function') scrollRaf = requestAnimationFrame(updateActiveHeading);
-      else scrollTimer = setTimeout(updateActiveHeading, 16);
-    };
-    frameWindow.addEventListener('scroll', onScroll, {passive: true});
-    cleanups.push(() => {
-      active = false;
-      frameWindow.removeEventListener('scroll', onScroll);
-      if (scrollRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scrollRaf);
-      if (scrollTimer !== undefined) clearTimeout(scrollTimer);
-    });
-  }
-  if (isEpubDocument.value && frameDoc && typeof frameDoc.addEventListener === 'function') {
-    const onEpubLinkClick = (event: Event) => {
-      const target = (event.target as Element | null)?.closest?.('a[href]');
-      if (!target) return;
-      const href = target.getAttribute('href') || '';
-      if (!href) return;
-      if (href.startsWith('#')) {
-        event.preventDefault();
-        let decoded = href.slice(1);
-        try {decoded = decodeURIComponent(decoded);} catch { /* 保留原始锚点片段。 */ }
-        scrollRichFragment(decoded);
-        return;
-      }
-      const chapter = currentEpubChapter.value;
-      if (!chapter) return;
-      const resolved = resolveEpubRelativeHref(chapter.path, href);
-      if (!resolved) return;
-      event.preventDefault();
-      const targetIndex = epubChapters.value.findIndex(item => item.path === resolved.path || item.path.toLowerCase() === resolved.path.toLowerCase());
-      if (targetIndex < 0) return;
-      if (targetIndex === epubChapterIndex.value) {
-        if (resolved.fragment) scrollRichFragment(resolved.fragment);
-      } else {
-        pendingEpubFragment = resolved.fragment;
-        epubChapterIndex.value = targetIndex;
-      }
-    };
-    frameDoc.addEventListener('click', onEpubLinkClick);
-    cleanups.push(() => frameDoc.removeEventListener('click', onEpubLinkClick));
-  } else if (!isEpubDocument.value && !(articleSourceUrl.value && activeTask.value?.historyId) && frameDoc && typeof frameDoc.addEventListener === 'function') {
-    const onRichLinkClick = (event: Event) => {
-      const target = (event.target as Element | null)?.closest?.('a[href]');
-      if (!target) return;
-      const href = target.getAttribute('href') || '';
-      if (!href) return;
-      event.preventDefault();
-      if (href.startsWith('#')) {
-        let decoded = href.slice(1);
-        try {decoded = decodeURIComponent(decoded);} catch { /* 保留原始锚点片段。 */ }
-        scrollRichFragment(decoded);
-        return;
-      }
-      const externalUrl = normalizeWebArticleUrl(href);
-      if (externalUrl) {
-        void browser.tabs.create({url: externalUrl}).catch(() => {downloadNotice.value = translateLegacy('无法打开原网页');});
-      }
-    };
-    frameDoc.addEventListener('click', onRichLinkClick);
-    cleanups.push(() => frameDoc.removeEventListener('click', onRichLinkClick));
-  }
-  if (cleanups.length) stopRichFrameListeners = () => cleanups.forEach(fn => fn());
-  if (pendingEpubFragment) {
-    const fragment = pendingEpubFragment;
-    if (!epubAssetPending) pendingEpubFragment = '';
-    scrollRichFragment(fragment);
-  }
-  if (pendingRichLocateSegmentId !== null) {
-    const targetId = pendingRichLocateSegmentId;
-    if (!epubAssetPending) pendingRichLocateSegmentId = null;
-    scrollRichSegment(targetId);
-  }
-  const id = activeTask.value?.historyId;
-  if (articleSourceUrl.value && id && frameDoc) {
-    stopArticleReading = trackWebArticleReading(frameDoc, id, history, url => {
-      void browser.tabs.create({url}).catch(() => {downloadNotice.value = translateLegacy('无法打开原网页');});
-    });
-  }
-}
+const {
+  applyRichReaderZoom,
+  clearReaderZoomGestures,
+  resetReaderZoom,
+  stepReaderZoom,
+  bindReaderZoomGestures,
+  focusNativeReader,
+} = useDocumentReaderZoom({
+  parsedDocument,
+  isPdfDocument: computed(() => isPdfDocument.value),
+  isRichDocument: computed(() => isRichDocument.value),
+  readerTab,
+  readerScale,
+  readingContent,
+  richFrame,
+  getLoadedRichDocument,
+});
 watch([parsedDocument, readerTab], ([document], [previousDocument]) => {
   clearReaderZoomGestures();
   if (document !== previousDocument) {
     readerScale.value = 1;
-    loadedRichDocument = null;
-    stopArticleReading?.();
-    stopArticleReading = undefined;
-    stopRichFrameListeners?.();
-    stopRichFrameListeners = undefined;
-    activeRichHeadingIndex.value = -1;
+    resetRichFrameState();
   }
-  const revision = readerZoomRevision;
-  void nextTick().then(() => {if (revision === readerZoomRevision) bindReaderZoomGestures();});
+  void nextTick().then(() => bindReaderZoomGestures());
 }, {flush: 'sync'});
-
-let richPreviewTimer: ReturnType<typeof setTimeout> | undefined;
-const pendingRichSegmentIds = new Set<number>();
-/** 译文或阅读方式变化时原位更新预览框：流式译文优先按片段 ID 原位补丁，结构或模式切换再整页同步。 */
-function refreshRichPreview(forceFull = false): void {
-  clearTimeout(richPreviewTimer);
-  richPreviewTimer = undefined;
-  const doc = richPreviewDocument.value;
-  if (!doc) return;
-  if (!forceFull && pendingRichSegmentIds.size > 0) {
-    const chapter = currentEpubChapter.value;
-    const range = richSegmentRange.value;
-    const rawTranslations = toRaw(translatedSegments.value);
-    const updates: Array<{id: number; source?: string; translation: string}> = [];
-    for (const globalId of pendingRichSegmentIds) {
-      if (chapter) {
-        if (globalId < chapter.segmentOffset || globalId >= chapter.segmentOffset + chapter.segmentCount) continue;
-        const localId = globalId - chapter.segmentOffset;
-        updates.push({id: localId, source: doc.segments[localId]?.source, translation: rawTranslations[globalId] || ''});
-      } else {
-        if (range && (globalId < range.start || globalId >= range.end)) continue;
-        updates.push({id: globalId, source: doc.segments[globalId]?.source, translation: rawTranslations[globalId] || ''});
-      }
-    }
-    pendingRichSegmentIds.clear();
-    const format = parsedDocument.value?.format;
-    if (updates.length === 0) {
-      markRichPreviewBusy(richFrame.value, translating.value);
-      return;
-    }
-    if (patchRichPreviewSegments(richFrame.value, updates, {
-      mode: effectivePreviewMode.value,
-      format: format === 'markdown' || format === 'txt' || format === 'html' || format === 'epub' ? format : undefined,
-      ...(format === 'markdown' ? {renderInlineMarkdown: renderInlineMarkdownPreviewHtml} : {}),
-    })) {
-      markRichPreviewBusy(richFrame.value, translating.value);
-      return;
-    }
-  }
-  pendingRichSegmentIds.clear();
-  const html = buildRichPreview();
-  if (!syncRichPreview(richFrame.value, html)) {richFrameHtml.value = html; return;}
-  applyRichReaderZoom();
-  markRichPreviewBusy(richFrame.value, translating.value);
-  richOutline.value = collectRichOutline(richFrame.value);
-  activeRichHeadingIndex.value = findActiveRichOutlineIndex(richFrame.value);
-}
-/** 翻译进行中逐段到达的译文按节流间隔刷新：先译完的先显示，不必等全文结束。 */
-function scheduleRichPreview(): void {
-  if (richPreviewTimer !== undefined || !richPreviewDocument.value) return;
-  richPreviewTimer = setTimeout(() => refreshRichPreview(false), richPreviewInterval(richPreviewDocument.value.segments.length));
-}
-// 换文档、换章节、超大富文档翻页、换主题或阅读外观时整页载入一次；之后的译文与阅读方式变化都原位更新。
-watch([richPreviewDocument, richSegmentRange, isDark, richBilingualLayout, richReadingTheme, richFontFamily], () => {
-  clearTimeout(richPreviewTimer);
-  richPreviewTimer = undefined;
-  stopRichFrameListeners?.();
-  stopRichFrameListeners = undefined;
-  pendingRichSegmentIds.clear();
-  richOutline.value = [];
-  activeRichHeadingIndex.value = -1;
-  richFrameHtml.value = buildRichPreview();
-}, {immediate: true});
-watch([effectivePreviewMode, translating], () => refreshRichPreview(true));
-watch(settledTranslations, () => {
-  if (!translating.value) refreshRichPreview(true);
-});
 // 只有带目录的文档才有“目录”页；其余文档始终显示文件页，避免停在不存在的页签上。
 /** Word 文档的多级目录取自标题样式与大纲层级；翻译停下后显示它们的译文。 */
 const docxOutline = computed<RichOutlineItem[]>(() => {
@@ -3268,92 +2425,30 @@ async function reviewPdfOcrSource() {
   if (parsedDocument.value !== document) return;
   await materialPdfReader.value?.resumePage?.(page);
 }
-interface DocumentOutlineRow {
-  key: string;
-  level: number;
-  label: string;
-  title: string;
-  item?: RichOutlineItem;
-  chapter?: number;
-  fragment?: string;
-  isChapter?: boolean;
-  page?: number;
-  segmentId?: number;
-  coverage?: {completed: number; total: number};
-  current: boolean;
-}
 const jsonOutlineEntries = computed(() => isJsonDocument.value && parsedDocument.value && typeof buildJsonOutline === 'function'
   ? buildJsonOutline(parsedDocument.value, settledTranslations.value, READER_PAGE_SIZE) : []);
 const subtitleTimelineBuckets = computed(() => isSubtitleDocument.value && parsedDocument.value && typeof buildSubtitleTimelineOutline === 'function'
   ? buildSubtitleTimelineOutline(activeSegments.value, settledTranslations.value, {pageSize: READER_PAGE_SIZE}) : []);
 const outlineHasLanguageToggle = computed(() => isRichDocument.value || isDocxDocument.value);
 
-/**
- * 侧栏目录的行。ePub 列出全部章节（融合嵌套 TOC 层级与锚点），当前章节下接着各级标题；
- * Markdown/HTML/DOCX 展示标题目录并高亮视口活跃项；JSON 展示命名空间目录，长字幕展示时间轴分段。
- */
-const outlineRows = computed<DocumentOutlineRow[]>(() => {
-  const label = (item: RichOutlineItem) => richOutlineLanguage.value === 'translated' && item.translation ? item.translation : item.source;
-  const headings = (offset: number): DocumentOutlineRow[] => documentOutline.value.map(item => ({
-    key: `h${item.index}`, level: item.level + offset, label: label(item), title: item.source, item,
-    current: !isDocxDocument.value && activeRichHeadingIndex.value === item.index,
-  }));
-  if (isJsonDocument.value) {
-    return jsonOutlineEntries.value.map((entry, idx) => ({
-      key: `j${idx}-${entry.path}`, level: 1, label: entry.key, title: entry.path,
-      page: entry.page, segmentId: entry.startSegmentIndex,
-      coverage: !translating.value ? {completed: entry.completed, total: entry.total} : undefined,
-      current: readerPage.value === entry.page && idx === jsonOutlineEntries.value.findIndex(item => item.page === readerPage.value),
-    }));
-  }
-  if (isSubtitleDocument.value) {
-    if (subtitleTimelineBuckets.value.length <= 1) return [];
-    const activeIdx = subtitleTimelineBuckets.value.findIndex(item => item.page === readerPage.value);
-    return subtitleTimelineBuckets.value.map((bucket, idx) => ({
-      key: bucket.id, level: 1, label: bucket.label, title: bucket.label,
-      page: bucket.page, segmentId: bucket.firstSegmentId,
-      coverage: !translating.value ? {completed: bucket.completed, total: bucket.total} : undefined,
-      current: idx === activeIdx,
-    }));
-  }
-  if (!isEpubDocument.value) return headings(0);
-  const segments = parsedDocument.value!.segments, wanted = richOutlineLanguage.value === 'translated';
-  const tocByChapter = new Map<number, EpubTocItem[]>();
-  for (const tocItem of epubNestedToc.value) {
-    if (tocItem.chapterIndex < 0) continue;
-    const list = tocByChapter.get(tocItem.chapterIndex) ?? [];
-    list.push(tocItem);
-    tocByChapter.set(tocItem.chapterIndex, list);
-  }
-  return epubChapters.value.flatMap((chapter, index) => {
-    const current = index === epubChapterIndex.value;
-    const tocEntries = tocByChapter.get(index) ?? [];
-    const primaryToc = tocEntries[0];
-    const displayTitle = primaryToc?.title || chapter.title;
-    const name = displayTitle.toLocaleLowerCase();
-    const heading = segments.slice(chapter.segmentOffset, chapter.segmentOffset + Math.min(3, chapter.segmentCount)).find(segment => segment.source.toLocaleLowerCase().includes(name));
-    const chapterSegments = segments.slice(chapter.segmentOffset, chapter.segmentOffset + chapter.segmentCount);
-    const coverage = !translating.value && chapter.segmentCount > 0
-      ? {completed: countCompletedTranslations(settledTranslations.value, chapterSegments), total: chapter.segmentCount}
-      : undefined;
-    const baseLevel = Math.max(1, primaryToc?.level ?? 1);
-    const row: DocumentOutlineRow = {
-      key: `c${index}`, level: baseLevel,
-      label: (wanted && heading && settledTranslations.value[heading.id]) || displayTitle,
-      title: displayTitle, chapter: index, fragment: primaryToc?.fragment || undefined,
-      isChapter: true, coverage, current,
-    };
-    const subTocRows: DocumentOutlineRow[] = tocEntries.slice(1).map((sub, subIdx) => ({
-      key: `c${index}-t${subIdx}`, level: Math.max(baseLevel + 1, sub.level ?? baseLevel + 1),
-      label: sub.title, title: sub.title, chapter: index, fragment: sub.fragment || undefined,
-      isChapter: false, current: false,
-    }));
-    const currentHeadings = current && !subTocRows.length
-      ? headings(baseLevel).filter(entry => entry.title !== row.title && entry.title !== heading?.source)
-      : [];
-    return [row, ...subTocRows, ...currentHeadings];
-  });
-});
+const outlineRows = computed<DocumentOutlineRow[]>(() => buildDocumentOutlineRows({
+  isJsonDocument: isJsonDocument.value,
+  isSubtitleDocument: isSubtitleDocument.value,
+  isEpubDocument: isEpubDocument.value,
+  isDocxDocument: isDocxDocument.value,
+  translating: translating.value,
+  readerPage: readerPage.value,
+  epubChapterIndex: epubChapterIndex.value,
+  activeRichHeadingIndex: activeRichHeadingIndex.value,
+  richOutlineLanguage: richOutlineLanguage.value,
+  documentOutline: documentOutline.value,
+  jsonOutlineEntries: jsonOutlineEntries.value,
+  subtitleTimelineBuckets: subtitleTimelineBuckets.value,
+  epubChapters: epubChapters.value,
+  epubNestedToc: epubNestedToc.value,
+  parsedDocument: parsedDocument.value,
+  settledTranslations: settledTranslations.value,
+}));
 
 function expandJsonAncestorsForSegment(segmentId: number): void {
   const entries = parsedDocument.value?.jsonEntries;
@@ -3379,7 +2474,7 @@ async function activateOutlineRow(row: DocumentOutlineRow): Promise<void> {
     if (row.chapter === epubChapterIndex.value) {
       if (row.fragment) scrollRichFragment(row.fragment);
     } else {
-      pendingEpubFragment = row.fragment || '';
+      setPendingEpubFragment(row.fragment || '');
       epubChapterIndex.value = row.chapter;
     }
     return;
@@ -3423,15 +2518,6 @@ const currentDocxPaginated = computed(() => typeof paginateDocxBlocks === 'funct
   : {page: 1, pageSize: READER_PAGE_SIZE, totalPages: 1, totalBlocks: 0, blocks: [], pageRanges: []});
 const docxParagraphShowsSource = (paragraph: DocxRichParagraph) => effectivePreviewMode.value !== 'translated' || Boolean(paragraph.translationText && !paragraph.hasDistinctTranslation);
 const docxParagraphShowsTranslation = (paragraph: DocxRichParagraph) => effectivePreviewMode.value !== 'source' && (!paragraph.translationText || paragraph.hasDistinctTranslation);
-function docxRunClasses(run: DocxInlineRun): Record<string, boolean> {
-  return {
-    'docx-run-bold': Boolean(run.bold),
-    'docx-run-italic': Boolean(run.italic),
-    'docx-run-underline': Boolean(run.underline),
-    'docx-run-strike': Boolean(run.strike),
-    'docx-run-code': Boolean(run.code),
-  };
-}
 const DocxRunList = defineComponent({
   name: 'DocxRunList',
   props: {
@@ -3470,9 +2556,6 @@ const delimitedVisibleRows = computed(() => {
   const header = paged.headerRow ?? grid.headerRow;
   return paged.page === 1 && header ? [header, ...paged.rows] : paged.rows;
 });
-function delimitedCellCoord(cell: DelimitedGridCell): string {
-  return `R${cell.row + 1}C${cell.column + 1}`;
-}
 function delimitedCellShowsSource(cell: DelimitedGridCell): boolean {
   return effectivePreviewMode.value !== 'translated' || Boolean(cell.translation && !hasDistinctTranslation(cell.raw, cell.translation));
 }
@@ -3502,17 +2585,7 @@ function toggleJsonTreePath(path: string): void {
 }
 watch(parsedDocument, document => {
   jsonTreeVisibleLimit.value = 200;
-  if (document?.format !== 'json' || document.jsonValue === undefined) {
-    jsonExpandedPaths.value = new Set(['$']);
-    return;
-  }
-  const expanded = new Set<string>(['$']);
-  if (document.jsonValue && typeof document.jsonValue === 'object' && !Array.isArray(document.jsonValue)) {
-    for (const key of Object.keys(document.jsonValue as Record<string, unknown>).slice(0, 10)) {
-      expanded.add(/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(key) ? `$.${key}` : `$[${JSON.stringify(key)}]`);
-    }
-  }
-  jsonExpandedPaths.value = expanded;
+  jsonExpandedPaths.value = buildInitialJsonExpandedPaths(document);
 }, {immediate: true});
 
 const subtitleMetadata = computed(() => isSubtitleDocument.value && parsedDocument.value
@@ -3522,120 +2595,51 @@ const subtitleLrcMeta = computed(() => {
   return lrc && (lrc.title || lrc.artist || lrc.album) ? lrc : null;
 });
 const subtitleRows = computed(() => previewRows.value);
-const subtitleDisplayRows = computed(() => {
-  const format = parsedDocument.value?.format;
-  const cues = subtitleMetadata.value?.cues;
-  return subtitleRows.value.map(row => {
-    const plainSource = readerText(row.source);
-    const plainTranslation = row.translation ? readerText(row.translation) : '';
-    const distinct = Boolean(plainTranslation) && hasDistinctTranslation(plainSource, plainTranslation);
-    const showSource = effectivePreviewMode.value !== 'translated' || (Boolean(plainTranslation) && !distinct);
-    const showTranslation = effectivePreviewMode.value !== 'source' && (!plainTranslation || distinct);
-    const metrics = formatSubtitleDuration(row.timeStart, row.timeEnd, plainSource);
-    const sourceRich = parseSubtitleRichText(format, row.source);
-    const translationRich = distinct ? parseSubtitleRichText(format, row.translation) : {runs: []};
-    const cueMeta = cues?.get(row.index);
-    return {
-      ...row,
-      showSource,
-      showTranslation,
-      durationLabel: metrics.durationLabel,
-      speaker: cueMeta?.actor || sourceRich.speaker || '',
-      style: cueMeta?.style || '',
-      sourceRuns: sourceRich.runs.length ? sourceRich.runs : [{text: plainSource}],
-      translationRuns: translationRich.runs.length ? translationRich.runs : (distinct ? [{text: plainTranslation}] : []),
-    };
-  });
-});
+const subtitleDisplayRows = computed(() => buildSubtitleDisplayRows(
+  subtitleRows.value,
+  parsedDocument.value?.format,
+  subtitleMetadata.value?.cues,
+  effectivePreviewMode.value,
+  readerText,
+));
 
 function editSegmentInProofread(segmentId: number): void {
   editorFocusSegmentId.value = segmentId;
   readerTab.value = 'edit';
 }
 
-async function locateSegmentInReader(segmentId: number): Promise<void> {
-  const doc = parsedDocument.value;
-  if (!doc) return;
-  readerTab.value = 'read';
-  editorFocusSegmentId.value = null;
-  await nextTick();
-  if (isPdfDocument.value) {
-    const pageEntry = doc.binary?.kind === 'pdf'
-      ? doc.binary.pages.find(page => page.segmentIndexes.includes(segmentId))
-      : undefined;
-    if (typeof materialPdfReader.value?.resumeLocation === 'function') {
-      const ok = await materialPdfReader.value.resumeLocation(segmentId);
-      if (ok) return;
-    }
-    if (pageEntry) await materialPdfReader.value?.resumePage?.(pageEntry.pageNumber);
-    return;
-  }
-  if (isEpubDocument.value) {
-    const targetChapter = epubChapters.value.findIndex(chapter => segmentId >= chapter.segmentOffset && segmentId < chapter.segmentOffset + chapter.segmentCount);
-    if (targetChapter < 0) return;
-    if (targetChapter === epubChapterIndex.value) {
-      scrollRichSegment(segmentId);
-    } else {
-      pendingRichLocateSegmentId = segmentId;
-      epubChapterIndex.value = targetChapter;
-    }
-    return;
-  }
-  if (isRichDocument.value) {
-    if (richPaginated.value) {
-      const targetPage = Math.floor(segmentId / RICH_PREVIEW_PAGE_SIZE) + 1;
-      if (targetPage !== readerPage.value) {
-        pendingRichLocateSegmentId = segmentId;
-        readerPage.value = targetPage;
-        return;
-      }
-    }
-    scrollRichSegment(segmentId);
-    return;
-  }
-  if (isDocxDocument.value) {
-    const partIndex = docxParts.value.findIndex(part => part.paragraphSegments.some(item => item.segmentIndex === segmentId));
-    if (partIndex >= 0) {
-      docxPartIndex.value = partIndex;
-      await nextTick();
-      readerPage.value = findDocxBlockPage(currentDocxAllBlocks.value, segmentId, READER_PAGE_SIZE);
-      await nextTick();
-      window.document.querySelector?.(`.docx-paragraph[data-segment="${segmentId}"]`)?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
-    }
-    return;
-  }
-  if (isXlsxDocument.value) {
-    const sheetIndex = xlsxSheets.value.findIndex(sheet => sheet.cellSegments.some(item => item.segmentIndex === segmentId));
-    if (sheetIndex >= 0) {
-      xlsxSheetIndex.value = sheetIndex;
-      await nextTick();
-      const cellIdx = xlsxSheets.value[sheetIndex].cellSegments.findIndex(item => item.segmentIndex === segmentId);
-      readerPage.value = cellIdx >= 0 ? Math.floor(cellIdx / READER_PAGE_SIZE) + 1 : 1;
-      await nextTick();
-      window.document.querySelector?.(`[data-segment="${segmentId}"]`)?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
-    }
-    return;
-  }
-  if (doc.delimitedColumns && delimitedViewMode.value === 'grid' && delimitedGrid.value) {
-    const rowIdx = delimitedGrid.value.rows.findIndex(row => row.cells.some(cell => cell.segmentId === segmentId));
-    readerPage.value = rowIdx >= 0 ? Math.floor(rowIdx / DELIMITED_PAGE_SIZE) + 1 : 1;
-    await nextTick();
-    window.document.querySelector?.(`[data-segment="${segmentId}"]`)?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
-    return;
-  }
-  if (isJsonDocument.value && jsonViewMode.value === 'tree') {
-    expandJsonAncestorsForSegment(segmentId);
-    await nextTick();
-    window.document.querySelector?.(`[data-segment="${segmentId}"]`)?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
-    return;
-  }
-  const activeIdx = activeSegments.value.findIndex(segment => segment.id === segmentId);
-  if (activeIdx >= 0) {
-    readerPage.value = Math.floor(activeIdx / READER_PAGE_SIZE) + 1;
-    await nextTick();
-    window.document.querySelector?.(`[data-segment="${segmentId}"]`)?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
-  }
-}
+const locateSegmentInReader = useDocumentLocateSegment({
+  readerPageSize: READER_PAGE_SIZE,
+  richPreviewPageSize: RICH_PREVIEW_PAGE_SIZE,
+  delimitedPageSize: DELIMITED_PAGE_SIZE,
+  parsedDocument,
+  readerTab,
+  readerPage,
+  isPdfDocument: computed(() => isPdfDocument.value),
+  isEpubDocument: computed(() => isEpubDocument.value),
+  isRichDocument: computed(() => isRichDocument.value),
+  isDocxDocument: computed(() => isDocxDocument.value),
+  isXlsxDocument: computed(() => isXlsxDocument.value),
+  isJsonDocument: computed(() => isJsonDocument.value),
+  richPaginated,
+  epubChapters: computed(() => epubChapters.value),
+  epubChapterIndex,
+  docxParts: computed(() => docxParts.value),
+  docxPartIndex,
+  xlsxSheets: computed(() => xlsxSheets.value),
+  xlsxSheetIndex,
+  delimitedViewMode,
+  jsonViewMode,
+  getDelimitedGridRows: () => delimitedGrid.value?.rows,
+  getCurrentDocxAllBlocks: () => currentDocxAllBlocks.value,
+  getActiveSegments: () => activeSegments.value,
+  resumePdfLocation: async (segmentId) => typeof materialPdfReader.value?.resumeLocation === 'function' ? materialPdfReader.value.resumeLocation(segmentId) : false,
+  resumePdfPage: async (pageNumber) => {await materialPdfReader.value?.resumePage?.(pageNumber);},
+  scrollRichSegment,
+  setPendingRichLocateSegmentId,
+  expandJsonAncestorsForSegment,
+  clearEditorFocus: () => {editorFocusSegmentId.value = null;},
+});
 
 const xlsxSheets = computed(() => parsedDocument.value?.binary?.kind === 'xlsx' || parsedDocument.value?.binary?.kind === 'xls'
   ? parsedDocument.value.binary.sheets
@@ -3672,65 +2676,18 @@ watch(readerPageCount, count => {
   if (readerPage.value > count) readerPage.value = count;
 });
 
-const pdfSegmentPages = computed(() => {
-  const binary = parsedDocument.value?.binary;
-  if (binary?.kind !== 'pdf') return null;
-  const map = new Map<number, number>();
-  binary.pages.forEach((page, index) => page.segmentIndexes.forEach(segment => { if (!map.has(segment)) map.set(segment, index); }));
-  return {map, count: binary.pages.length};
+const {readingPriorityKey, prioritizeReadingPosition} = useDocumentReadingPriority({
+  readerPageSize: READER_PAGE_SIZE,
+  parsedDocument,
+  pdfPage,
+  readerPage,
+  isRichDocument: computed(() => isRichDocument.value),
+  richFrame,
+  getCurrentEpubChapter: () => currentEpubChapter.value,
+  getCurrentDocxPart: () => currentDocxPart.value,
+  getCurrentXlsxSheet: () => currentXlsxSheet.value,
+  getActiveSegments: () => activeSegments.value,
 });
-interface ReadingPrioritySnapshot {
-  readonly pages: typeof pdfSegmentPages.value;
-  readonly total: number;
-  readonly start: number;
-}
-let previousReadingPriority: ReadingPrioritySnapshot | undefined;
-/** 标识涵盖排名实际使用的页码映射、全文长度与阅读锚点；富文本滚动按当前片段粒度读取。 */
-function readingPriorityKey(): ReadingPrioritySnapshot {
-  const pages = pdfSegmentPages.value;
-  const total = parsedDocument.value?.segments.length || 1;
-  let start: number;
-  if (pages) start = pdfPage.value - 1;
-  else {
-    // ePub 从当前章节，Word 从当前部分的当前页，字幕与表格从当前页的第一段开始。
-    const offset = (readerPage.value - 1) * READER_PAGE_SIZE;
-    const chapter = currentEpubChapter.value;
-    const anchor = chapter?.segmentOffset
-      ?? (currentDocxPart.value ? currentDocxPart.value.paragraphSegments[offset]?.segmentIndex ?? 0
-        : currentXlsxSheet.value ? currentXlsxSheet.value.cellSegments[offset]?.segmentIndex ?? 0
-          : isRichDocument.value ? 0 : activeSegments.value[offset]?.id ?? 0);
-    const scrolled = isRichDocument.value ? Math.floor(richPreviewPosition(richFrame.value) * (chapter ? chapter.segmentCount : total)) : 0;
-    start = anchor + scrolled;
-  }
-  if (previousReadingPriority?.pages === pages && previousReadingPriority.total === total && previousReadingPriority.start === start) return previousReadingPriority;
-  return previousReadingPriority = {pages, total, start};
-}
-/** 从正在阅读的位置开始向后翻译，读到哪里先译哪里；前面的内容排在全文末尾之后。 */
-function prioritizeReadingPosition<T extends {id: number}>(pending: readonly T[]): T[] {
-  const {pages, total, start} = readingPriorityKey();
-  if (pages) {
-    const rank = (segment: T) => ((pages.map.get(segment.id) ?? 0) - start + pages.count) % pages.count;
-    return [...pending].sort((left, right) => rank(left) - rank(right) || left.id - right.id);
-  }
-  if (!start) return [...pending];
-  // 待译队列通常按 id 递增；单趟 O(N) 切分 [id >= start, id < start] 避免对数万片段执行 O(N log N) 排序。
-  let ascending = true;
-  for (let i = 1; i < pending.length; i += 1) {
-    if (pending[i].id < pending[i - 1].id) {ascending = false; break;}
-  }
-  if (ascending) {
-    const tail: T[] = [];
-    const head: T[] = [];
-    for (let i = 0; i < pending.length; i += 1) {
-      const item = pending[i];
-      if (item.id >= start) tail.push(item);
-      else head.push(item);
-    }
-    return [...tail, ...head];
-  }
-  const rank = (segment: T) => (segment.id - start + total) % total;
-  return [...pending].sort((left, right) => rank(left) - rank(right));
-}
 
 function releaseDocumentPreview(document: ParsedDocument | null): void {
   if (document?.binary?.kind === 'pdf') releasePdfDocument(document.binary.bytes);
@@ -3765,37 +2722,7 @@ const configEditor = useConfigEditor({
   // 同一轮模型选择保留 documentModel/documentCustomModel 的原子 patch，
   // 独立模型映射继续基于最新运行时配置合并，不能覆盖其他服务的修改。
   saveDraft: (value, previous) => {
-    const patch: DocumentConfigPatch = {};
-    if (value.from !== previous.from) patch.from = value.from;
-    if (value.to !== previous.to) patch.to = value.to;
-    if (value.documentService !== previous.documentService) patch.documentService = value.documentService;
-    if (value.documentTranslateImages !== previous.documentTranslateImages) {
-      patch.documentTranslateImages = value.documentTranslateImages;
-    }
-    if (JSON.stringify(value.documentGlossaryIds) !== JSON.stringify(previous.documentGlossaryIds)) {
-      patch.documentGlossaryIds = value.documentGlossaryIds === null ? null : [...value.documentGlossaryIds];
-    }
-    if (!sameDocumentModelMapping(value.documentModel, previous.documentModel)) {
-      patch.documentModel = mergeChangedDocumentModelMapping(
-        runtimeConfig.documentModel,
-        previous.documentModel,
-        value.documentModel,
-      );
-    }
-    if (!sameDocumentModelMapping(value.documentCustomModel, previous.documentCustomModel)) {
-      patch.documentCustomModel = mergeChangedDocumentModelMapping(
-        runtimeConfig.documentCustomModel,
-        previous.documentCustomModel,
-        value.documentCustomModel,
-      );
-    }
-    if (!sameDocumentFeatureModels(value.featureModels, previous.featureModels)) {
-      patch.featureModels = mergeChangedDocumentFeatureModels(
-        runtimeConfig.featureModels,
-        previous.featureModels,
-        value.featureModels,
-      );
-    }
+    const patch = buildDocumentConfigPatch(value, previous, runtimeConfig);
     return Object.keys(patch).length === 0 ? Promise.resolve()
       : requestConfigPatch(patch, browser.runtime.sendMessage.bind(browser.runtime));
   },
@@ -3923,16 +2850,11 @@ function resetDocument(): void {
   downloadPdfPresentationOverride.value = null;
   closeActionMenus();
   const hadDocument = Boolean(parsedDocument.value);
-  readAlongController?.stop();
-  readAlongHighlighter.clear();
-  readAlongOpen.value = false;
-  pendingEpubFragment = '';
-  pendingRichLocateSegmentId = null;
+  closeReadAlongBar();
+  clearPendingEpubFragment();
+  clearPendingRichLocateSegmentId();
   discardPendingTranslationBatch();
-  stopArticleReading?.();
-  stopArticleReading = undefined;
-  stopRichFrameListeners?.();
-  stopRichFrameListeners = undefined;
+  resetRichFrameState();
   revokeEpubAssets();
   persistHistory();
   documentAIContextOverride.value = null;
@@ -4028,115 +2950,51 @@ function translateFromSettings(): void {
   requestTranslation();
 }
 
-function clearGlossaryReview(): void {
-  glossaryController?.abort();
-  glossaryController = null;
-  glossaryReviewOpen.value = false;
-  glossarySuggesting.value = false;
-  glossaryChoices.value = [];
-  glossaryReviewError.value = '';
-}
-
-function returnFromGlossaryReview(): void {
-  clearGlossaryReview();
-  void nextTick(() => glossaryReviewButton.value?.focus?.());
-}
-
-async function extractGlossaryCandidates(): Promise<void> {
-  const document = parsedDocument.value;
-  if (!document || !canExtractGlossary.value || queueBusy.value) return;
-  clearGlossaryReview();
-  glossaryReviewOpen.value = true;
-  void nextTick(() => documentSettingsHeading.value?.focus?.());
-  glossaryDestinationId.value = glossaryDestinations.value[0]?.id ?? '';
-  const candidates = filterDocumentGlossaryCandidates(config, extractDocumentGlossaryCandidates(activeSegments.value));
-  glossaryChoices.value = candidates.map(candidate => ({...candidate, target: '', selected: false}));
-  if (!candidates.length) return;
-  if (credentialWarning.value) {
-    glossaryReviewError.value = glossaryCopy.value.suggestionUnavailable;
-    return;
-  }
-  const controller = glossaryController = new AbortController();
-  glossarySuggesting.value = true;
-  try {
-    const result = await translateDocumentSegments(candidates.map(({source}, id) => ({id, source})), {
-      fileName: document.fileName, signal: controller.signal, glossaryIds: [],
-      sourceLanguage: config.from === 'auto' ? 'en' : config.from, targetLanguage: config.to,
-      serviceOverride: effectiveDocumentService.value, modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
-    });
-    if (glossaryController !== controller) return;
-    glossaryChoices.value.forEach((choice, id) => {choice.target = result[id]?.trim().slice(0, 200) ?? '';});
-  } catch {
-    if (glossaryController === controller) glossaryReviewError.value = glossaryCopy.value.suggestionUnavailable;
-  } finally {
-    if (glossaryController === controller) {
-      glossaryController = null;
-      glossarySuggesting.value = false;
-    }
-  }
-}
-
-async function applyGlossaryChoices(): Promise<void> {
-  const document = parsedDocument.value;
-  if (!document || !canApplyGlossary.value) return;
-  if (settingsChanged.value) {
-    glossaryReviewError.value = glossaryCopy.value.settingsChanged;
-    return;
-  }
-  const choices = glossaryChoices.value.filter(choice => choice.selected);
-  const destinationId = glossaryDestinationId.value;
-  const reviewedFingerprint = currentFingerprint.value;
-  const reviewedColumns = columnScope.value;
-  glossarySaving.value = true;
-  glossaryReviewError.value = '';
-  glossaryNotice.value = '';
-  try {
-    await configEditor.save();
-    if (disposed || parsedDocument.value !== document) return;
-    if (reviewedFingerprint !== currentFingerprint.value || reviewedColumns !== columnScope.value || settingsChanged.value) {
-      glossaryReviewError.value = glossaryCopy.value.settingsChanged;
-      return;
-    }
-    const plan = planDocumentGlossaryUpdate(runtimeConfig, document.segments, choices, destinationId, glossaryCopy.value.libraryName);
-    if ('error' in plan) {
-      glossaryReviewError.value = glossaryCopy.value[plan.error];
-      return;
-    }
-    const {affectedIds, ...patch} = plan;
-    const fingerprint = JSON.stringify({...JSON.parse(currentFingerprint.value), glossaryIds: patch.documentGlossaryIds,
-      glossaryRevision: buildGlossaryRevision(patch.glossaryLibraries, patch.glossaryEnabled)});
-    await requestConfigPatch(patch, browser.runtime.sendMessage.bind(browser.runtime));
-    await nextTick();
-    if (disposed || parsedDocument.value !== document) return;
-    if (currentFingerprint.value !== fingerprint || reviewedColumns !== columnScope.value || !config.on || credentialWarning.value) {
-      glossaryNotice.value = glossaryCopy.value.changedAfterSave;
-      documentSettingsDialog.value?.close();
-      return;
-    }
-    documentSettingsDialog.value?.close();
-    // 当前未选且未翻译的表格列会在第一次翻译时使用新词库。已有旧译文继续等待该列被选中。
-    const pending = reactive(new Set([...affectedIds].filter(id => !reviewedColumns || reviewedColumns.has(id) || Boolean(translatedSegments.value[id]?.trim()))));
-    glossaryNotice.value = glossaryCopy.value.saved;
-    if (!pending.size) {
-      taskFingerprint.value = fingerprint;
-      editRevision.value += 1;
-      scheduleHistorySave();
-      return;
-    }
-    const task = {document, fingerprint, pending};
-    glossaryRetranslation.value = task;
-    if (pendingGlossaryRetranslation.value) void startTranslation(false, task);
-  } catch {
-    if (!disposed && parsedDocument.value === document) glossaryReviewError.value = glossaryCopy.value.saveFailed;
-  } finally {
-    glossarySaving.value = false;
-  }
-}
-
-function resumeGlossaryRetranslation(): void {
-  const task = pendingGlossaryRetranslation.value;
-  if (task && !queueBusy.value) void startTranslation(false, task);
-}
+const {
+  glossaryRetranslation,
+  glossaryReviewOpen,
+  glossarySaving,
+  glossarySuggesting,
+  glossaryReviewError,
+  glossaryNotice,
+  glossaryDestinationId,
+  glossaryChoices,
+  clearGlossaryReview,
+  returnFromGlossaryReview,
+  extractGlossaryCandidates,
+  applyGlossaryChoices,
+  resumeGlossaryRetranslation,
+} = useDocumentGlossaryReview({
+  config,
+  runtimeConfig,
+  isDisposed: () => disposed,
+  isQueueBusy: () => queueBusy.value,
+  hasCredentialWarning: () => Boolean(credentialWarning.value),
+  settingsChanged: computed(() => settingsChanged.value),
+  parsedDocument,
+  activeSegments,
+  translatedSegments,
+  columnScope,
+  currentFingerprint: computed(() => currentFingerprint.value),
+  taskFingerprint,
+  editRevision,
+  effectiveDocumentService: computed(() => effectiveDocumentService.value),
+  documentUsesModel: computed(() => documentUsesModel.value),
+  documentModelValue: computed(() => documentModelValue.value),
+  canExtractGlossary: computed(() => canExtractGlossary.value),
+  canApplyGlossary: computed(() => canApplyGlossary.value),
+  glossaryDestinations: computed(() => glossaryDestinations.value),
+  glossaryCopy: computed(() => glossaryCopy.value as unknown as Record<string, string> & {
+    suggestionUnavailable: string; settingsChanged: string; libraryName: string; changedAfterSave: string; saved: string; saveFailed: string;
+  }),
+  documentSettingsDialog,
+  documentSettingsHeading,
+  glossaryReviewButton,
+  saveConfigEditor: () => configEditor.save(),
+  scheduleHistorySave,
+  startTranslation: (restart, task) => startTranslation(restart, task),
+  hasPendingGlossaryRetranslation: () => pendingGlossaryRetranslation.value,
+});
 
 function requestReset(): void {
   if (openingFile.value || preparingDownload.value || batchRunning.value) return;
@@ -4170,73 +3028,25 @@ function clearConfirmation(): void {
   pendingRemoval = null;
 }
 
-let pendingTranslationBatch: DocumentTranslationUpdate[] = [];
-let pendingTranslationById = new Map<number, string>();
-let translationFlushRaf: number | undefined;
-let translationFlushTimer: ReturnType<typeof setTimeout> | undefined;
-let translationBatchOwnerId: number | null = null;
-let translationBatchRequestId = 0;
-
-function cancelScheduledTranslationFlush(): void {
-  if (translationFlushRaf !== undefined) {
-    window.cancelAnimationFrame?.(translationFlushRaf);
-    translationFlushRaf = undefined;
-  }
-  if (translationFlushTimer !== undefined) {
-    clearTimeout(translationFlushTimer);
-    translationFlushTimer = undefined;
-  }
-}
-
-function discardPendingTranslationBatch(): void {
-  cancelScheduledTranslationFlush();
-  pendingTranslationBatch = [];
-  pendingTranslationById.clear();
-  pendingRichSegmentIds.clear();
-  translationBatchOwnerId = null;
-  translationBatchRequestId = 0;
-}
-
-function flushTranslationBatch(): void {
-  cancelScheduledTranslationFlush();
-  if (disposed || !pendingTranslationBatch.length) return;
-  const ownerId = translationBatchOwnerId;
-  const batchRequestId = translationBatchRequestId;
-  const batch = pendingTranslationBatch;
-  pendingTranslationBatch = [];
-  pendingTranslationById.clear();
-  translationBatchOwnerId = null;
-  translationBatchRequestId = 0;
-  if ((ownerId !== null && ownerId !== activeDocumentId.value) || (batchRequestId !== 0 && batchRequestId !== translationRequestId)) return;
-  setDocumentTranslationBatch(batch);
-  if (activeTask.value && batch.some(entry => entry.translation.trim())) activeTask.value.translatedAt = Date.now();
-  scheduleHistorySave();
-  scheduleRichPreview();
-}
-
-function enqueueTranslationSegment(id: number, translation: string, requestId: number): void {
-  const ownerId = activeDocumentId.value;
-  if ((translationBatchOwnerId !== null && translationBatchOwnerId !== ownerId) || (translationBatchRequestId !== 0 && translationBatchRequestId !== requestId)) {
-    discardPendingTranslationBatch();
-  }
-  translationBatchOwnerId = ownerId;
-  translationBatchRequestId = requestId;
-  const previous = pendingTranslationById.has(id)
-    ? pendingTranslationById.get(id)!
-    : (toRaw(translatedSegments.value)[id] ?? '');
-  liveCompletedSegments.value += Number(Boolean(translation.trim())) - Number(Boolean(previous.trim()));
-  pendingTranslationById.set(id, translation);
-  pendingTranslationBatch.push({id, translation});
-  if (richPreviewDocument.value) pendingRichSegmentIds.add(id);
-  editRevision.value += 1;
-  if (translationFlushRaf === undefined && translationFlushTimer === undefined) {
-    const hidden = window.document?.visibilityState === 'hidden';
-    if (!hidden && typeof window.requestAnimationFrame === 'function') {
-      translationFlushRaf = window.requestAnimationFrame(flushTranslationBatch);
-    }
-    translationFlushTimer = setTimeout(flushTranslationBatch, 32);
-  }
-}
+const {
+  discardPendingTranslationBatch,
+  flushTranslationBatch,
+  enqueueTranslationSegment,
+} = useDocumentTranslationBatch({
+  isDisposed: () => disposed,
+  activeDocumentId,
+  getCurrentRequestId: () => translationRequestId,
+  translatedSegments,
+  liveCompletedSegments,
+  editRevision,
+  hasRichPreview: () => Boolean(richPreviewDocument.value),
+  addPendingRichSegmentId: (id) => pendingRichSegmentIds.add(id),
+  clearPendingRichSegmentIds: () => pendingRichSegmentIds.clear(),
+  setDocumentTranslationBatch,
+  markActiveTaskTranslated: () => {if (activeTask.value) activeTask.value.translatedAt = Date.now();},
+  scheduleHistorySave,
+  scheduleRichPreview,
+});
 
 function pauseTranslation(): void {
   flushTranslationBatch();
@@ -4261,559 +3071,81 @@ function pauseAndChangeService(): void {
   openDocumentSettings();
 }
 
-function createPdfFigureTextTranslator(
-  document: ParsedDocument,
-  settings: {
-    serviceOverride: string;
-    modelOverride?: string;
-    sourceLanguage: string;
-    targetLanguage: string;
-    batchTranslation: boolean;
-    useCache?: boolean;
-  },
-  glossaryIds: string[] | null,
-  glossaryRevision: string,
-) {
-  return async (texts: readonly string[], signal?: AbortSignal, figureContext?: string): Promise<readonly string[]> => {
-    if (!texts.length) return [];
-    return translatePdfFigureLabels(texts, {
-      fileName: document.fileName,
-      ...(figureContext ? {figureContext} : {}),
-      serviceOverride: settings.serviceOverride,
-      modelOverride: settings.modelOverride,
-      sourceLanguage: settings.sourceLanguage,
-      targetLanguage: settings.targetLanguage,
-      glossaryIds,
-      glossaryRevision,
-      ...(settings.useCache === false ? {useCache: false} : {}),
-      signal,
-    });
-  };
-}
-
-function commitPdfFigureResult(document: ParsedDocument, figure: PdfTranslatedFigureImage): void {
-  if (disposed || parsedDocument.value !== document) return;
-  setPdfFigurePending(figure.key, false);
-  setPdfFigureError(figure.key);
-  pdfFigureImages.value = {...pdfFigureImages.value, [figure.key]: figure};
-  if (!taskFingerprint.value) taskFingerprint.value = currentFingerprint.value;
-  editRevision.value += 1;
-}
-
-async function handleTranslatePdfFigure(target: PdfFigureImageTarget): Promise<void> {
-  const document = parsedDocument.value;
-  if (disposed || !config.on || !hydrated.value || credentialWarning.value || queueBusy.value
-    || !document || document.binary?.kind !== 'pdf' || pdfFigurePendingKeys.value.has(target.key)) return;
-  const glossaryIds = config.documentGlossaryIds === null ? null : [...config.documentGlossaryIds];
-  const glossaryRevision = buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled);
-  const retranslate = Boolean(pdfFigureImages.value[target.key]);
-  const settings = {
-    serviceOverride: effectiveDocumentService.value,
-    ...(bypassCache.value || retranslate ? {useCache: false} : {}),
-    modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
-    sourceLanguage: config.from,
-    targetLanguage: config.to,
-    batchTranslation: documentBatchTranslation.value,
-  };
-  await pdfFigureWorkflow.translateSingle(document, target, {
-    sourceLanguage: settings.sourceLanguage,
-    targetLanguage: settings.targetLanguage,
-    serviceId: settings.serviceOverride,
-    ...(settings.modelOverride ? {modelId: settings.modelOverride} : {}),
-    glossaryRevision,
-    ...(settings.useCache === false ? {useCache: false} : {}),
-    translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
-    isCurrent: () => !disposed && parsedDocument.value === document,
-    onFigureStart: item => {
-      if (disposed || parsedDocument.value !== document) return;
-      setPdfFigurePending(item.key, true);
-      setPdfFigureError(item.key);
-    },
-    onFigureComplete: figure => commitPdfFigureResult(document, figure),
-    onFigureError: (item, error) => {
-      if (disposed || parsedDocument.value !== document) return;
-      setPdfFigurePending(item.key, false);
-      setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
-    },
-  });
-  if (!disposed && parsedDocument.value === document) setPdfFigurePending(target.key, false);
-}
-
-async function handleEditPdfFigureLine(payload: {target: PdfFigureImageTarget; lineIndex: number; text: string}): Promise<void> {
-  const document = parsedDocument.value;
-  const figure = pdfFigureImages.value[payload.target.key];
-  if (disposed || queueBusy.value || !document || document.binary?.kind !== 'pdf' || !figure || pdfFigurePendingKeys.value.has(payload.target.key)) return;
-  const glossaryRevision = buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled);
-  setPdfFigurePending(payload.target.key, true);
-  setPdfFigureError(payload.target.key);
-  try {
-    await pdfFigureWorkflow.rerenderCorrected(document, figure, payload.lineIndex, payload.text, {
-      sourceLanguage: config.from || 'auto',
-      targetLanguage: config.to,
-      serviceId: effectiveDocumentService.value,
-      ...(documentUsesModel.value && documentModelValue.value ? {modelId: documentModelValue.value} : {}),
-      glossaryRevision,
-      isCurrent: () => !disposed && parsedDocument.value === document,
-      onFigureComplete: updated => commitPdfFigureResult(document, updated),
-      onFigureError: error => {
-        if (disposed || parsedDocument.value !== document) return;
-        const message = error instanceof Error ? error.message : String(error);
-        setPdfFigureError(payload.target.key, message);
-        setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', message);
-      },
-    });
-  } finally {
-    if (!disposed && parsedDocument.value === document) setPdfFigurePending(payload.target.key, false);
-  }
-}
-
-async function handleSavePdfFigureMemory(payload: {target: PdfFigureImageTarget; lineIndex: number}): Promise<void> {
-  const doc = parsedDocument.value, task = activeTask.value;
-  const figure = pdfFigureImages.value[payload.target.key];
-  const line = figure?.lines[payload.lineIndex];
-  if (disposed || queueBusy.value || !doc || !task?.historyId || !figure || !line || !canSaveDocumentMemory.value) return;
-  const materialId = createDocumentMaterialId(task.historyId);
-  try {
-    const state = await personalCorrections.list();
-    if (disposed || parsedDocument.value !== doc) return;
-    const activeProjectId = state.memberships.find(item => item.materialId === materialId)?.projectId;
-    const project = activeProjectId ? state.projects.find(item => item.id === activeProjectId) : undefined;
-    const scope = project
-      ? {kind: 'project' as const, id: project.id, label: project.label}
-      : {kind: 'material' as const, id: materialId, label: (doc.fileName || t('readingMemory.memoryScopeDocument')).slice(0, 80)};
-    const input = buildFigurePersonalCorrectionInput({
-      sourceText: line.sourceText,
-      translatedText: line.translatedText,
-      pageNumber: figure.pageNumber,
-      regionId: figure.regionId,
-      fileName: doc.fileName,
-      materialId,
-      sourceLanguage: config.from || 'auto',
-      targetLanguage: config.to,
-      scope,
-    });
-    await personalCorrections.save(input);
-    if (!disposed && parsedDocument.value === doc) {
-      const message = t('readingMemory.savedToMemory');
-      setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'success', message);
-      showTaskbarToast(message);
-    }
-  } catch (error) {
-    if (!disposed && parsedDocument.value === doc) {
-      const message = error instanceof Error ? error.message : t('readingMemory.saveMemoryFailed');
-      setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', message);
-      showTaskbarToast(message);
-    }
-  }
-}
-
-async function handlePromotePdfFigureGlossary(payload: {target: PdfFigureImageTarget; lineIndex: number}): Promise<void> {
-  const doc = parsedDocument.value;
-  const figure = pdfFigureImages.value[payload.target.key];
-  const line = figure?.lines[payload.lineIndex];
-  if (disposed || queueBusy.value || !doc || !figure || !line || !canPromoteDocumentGlossary.value) return;
-  const draft = buildFigureGlossaryEntryDraft({
-    sourceText: line.sourceText,
-    translatedText: line.translatedText,
-    sourceLanguage: config.from || 'auto',
-    targetLanguage: config.to,
-  });
-  if (!draft) {
-    setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', t('readingMemory.promoteFailed'));
-    return;
-  }
-  try {
-    const plan = await promoteTermToGlossary({
-      source: draft.source,
-      target: draft.target,
-      sourceLanguage: draft.sourceLanguage,
-      targetLanguage: draft.targetLanguage,
-      surface: 'document',
-    });
-    if (!disposed && parsedDocument.value === doc) {
-      if (plan.ok) {
-        const message = t(plan.action === 'unchanged' ? 'readingMemory.alreadyInGlossary' : 'readingMemory.promotedToGlossary');
-        setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'success', message);
-        showTaskbarToast(message);
-      } else {
-        const message = t(plan.reason === 'limit-exceeded' ? 'readingMemory.promoteLimitExceeded' : 'readingMemory.promoteFailed');
-        setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', message);
-        showTaskbarToast(message);
-      }
-    }
-  } catch (error) {
-    if (!disposed && parsedDocument.value === doc) {
-      const message = error instanceof Error ? error.message : t('readingMemory.promoteFailed');
-      setPdfFigureLineFeedback(payload.target.key, payload.lineIndex, 'error', message);
-      showTaskbarToast(message);
-    }
-  }
-}
-
-async function handleTranslateAllPdfFigures(): Promise<void> {
-  const document = parsedDocument.value;
-  if (disposed || !canTranslatePdfFigures.value || !document || document.binary?.kind !== 'pdf' || pdfFigurePendingKeys.value.size > 0) return;
-  const glossaryIds = config.documentGlossaryIds === null ? null : [...config.documentGlossaryIds];
-  const glossaryRevision = buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled);
-  const settings = {
-    serviceOverride: effectiveDocumentService.value,
-    ...(bypassCache.value ? {useCache: false} : {}),
-    modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
-    sourceLanguage: config.from,
-    targetLanguage: config.to,
-    batchTranslation: documentBatchTranslation.value,
-  };
-  const targets = collectPdfFigureImageTargets(document);
-  const hasUnattemptedFigures = targets.some(target => !pdfFigureImages.value[target.key]);
-  const retryAllUnchanged = !hasUnattemptedFigures && targets.length > 0 && translatedPdfFigureCount.value === 0;
-  await pdfFigureWorkflow.translateAll(document, {
-    sourceLanguage: settings.sourceLanguage,
-    targetLanguage: settings.targetLanguage,
-    serviceId: settings.serviceOverride,
-    ...(settings.modelOverride ? {modelId: settings.modelOverride} : {}),
-    glossaryRevision,
-    ...(settings.useCache === false || retryAllUnchanged ? {useCache: false} : {}),
-    currentPage: pdfPage.value,
-    existing: retryAllUnchanged ? {} : pdfFigureImages.value,
-    translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
-    isCurrent: () => !disposed && parsedDocument.value === document,
-    onProgress: value => {
-      if (!disposed && parsedDocument.value === document) pdfFigureProgress.value = value;
-    },
-    onFigureStart: item => {
-      if (disposed || parsedDocument.value !== document) return;
-      setPdfFigurePending(item.key, true);
-      setPdfFigureError(item.key);
-    },
-    onFigureComplete: figure => commitPdfFigureResult(document, figure),
-    onFigureError: (item, error) => {
-      if (disposed || parsedDocument.value !== document) return;
-      setPdfFigurePending(item.key, false);
-      setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
-    },
-  });
-}
-
 async function startTranslation(restart = false, glossaryTask?: GlossaryRetranslation): Promise<void> {
-  let document = parsedDocument.value;
-  if (!glossaryTask && isPdfDocument.value && pdfScopeMode.value === 'range' && !pdfTranslationScope.value.valid) {
-    showError(wsText('pdf.scope.rangeInvalid', {max: pdfPageCount.value}));
-    return;
-  }
-  const activePdfScope = !glossaryTask && isPdfDocument.value && pdfTranslationScope.value.restricted ? pdfTranslationScope.value : null;
-  // 扫描版 PDF 还没有任何文字：先逐页识别，再翻译识别出的段落。
-  const scanned = !glossaryTask && (activePdfScope ? activePdfScope.pendingOcrPageIndexes.length > 0 : needsOcr.value);
-  if (!config.on || !document || !(activeSegments.value.length || scanned) || translating.value || !hydrated.value || preparingDownload.value || credentialWarning.value) return;
-  let segmentIds: ReadonlySet<number> | undefined = columnScope.value ?? activePdfScope?.segmentIds;
-  const retranslateIds = glossaryTask ? new Set([...glossaryTask.pending].filter(id => !segmentIds || segmentIds.has(id))) : undefined;
-  if (retranslateIds?.size === 0) return;
-  if (restart) {
-    const initialScope = segmentIds;
-    if (initialScope && !settingsChanged.value) {
-      translatedSegments.value = translatedSegments.value.map((text, id) => initialScope.has(id) ? '' : text);
-      confirmedTranslationIds.value = confirmedTranslationIds.value.filter(id => !initialScope.has(id));
-      if (activePdfScope && Object.keys(pdfFigureImages.value).length > 0) {
-        const scopedPages = new Set(activePdfScope.pageNumbers);
-        const keptFigures: Record<string, PdfTranslatedFigureImage> = {};
-        let clearedFigure = false;
-        for (const [key, figure] of Object.entries(pdfFigureImages.value)) {
-          if (scopedPages.has(figure.pageNumber)) {
-            clearedFigure = true;
-            setPdfFigureError(key);
-          } else {
-            keptFigures[key] = figure;
-          }
-        }
-        if (clearedFigure) pdfFigureImages.value = keptFigures;
-      }
-    } else {
-      translatedSegments.value = [];
-      confirmedTranslationIds.value = [];
-      if (activeTask.value) activeTask.value.translatedAt = undefined;
-      pdfFigureImages.value = {};
-      clearPdfFigureUiState();
-    }
-    settledTranslations.value = [...translatedSegments.value];
-    bypassCache.value = true;
-    pdfOutlineRevision.value += 1;
-    editRevision.value += 1;
-    scheduleHistorySave();
-  }
-  if (!glossaryTask) {
-    if (glossaryRetranslation.value?.document === document) glossaryRetranslation.value = null;
-    taskFingerprint.value = currentFingerprint.value;
-  }
-  activeGlossaryRetranslation = glossaryTask ?? null;
-  const glossaryIds = config.documentGlossaryIds === null ? null : [...config.documentGlossaryIds];
-  const glossaryRevision = buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled);
-  const glossaryEnabled = config.glossaryEnabled;
-  const glossarySupported = documentSupportsGlossary.value;
-  const glossaryLibraries = toRaw(config.glossaryLibraries).map(library => ({
-    ...library, domains: [...library.domains], entries: library.entries.map(entry => ({...entry})),
-  }));
-  requestEvidence.value = null;
-  // OCR 可能持续较久；整个任务使用同一文件身份与设置快照，外部配置更新不混入正在处理的文件。
-  const settings = {serviceOverride: effectiveDocumentService.value,
-    ...(bypassCache.value || glossaryTask ? {useCache: false} : {}),
-    modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
-    sourceLanguage: config.from, targetLanguage: config.to, batchTranslation: documentBatchTranslation.value,
-    materialId: activeTask.value?.historyId || `document:${activeDocumentId.value}`,
-    enableAIContext: documentAIContextEnabled.value};
-  runState.value = 'ready';
-  liveCompletedSegments.value = completedSegments.value;
-  translating.value = true;
-  errorMessage.value = '';
-  clearTaskbarToast();
-  retryWaiting.value = 0;
-  const controller = new AbortController();
-  const requestId = ++translationRequestId;
-  abortController = controller;
-  let ocrIncompleteCount = 0;
-  try {
-    const commitRecognition = (recognized: ParsedDocument) => {
-      if (recognized === document) return;
-      // 必须先冲刷流式译文微任务批次，再按页块身份迁移译文，防止已译页在下一页检查点落地时丢字。
-      flushTranslationBatch();
-      const retained = remapPdfTranslationState(document!, recognized, translatedSegments.value, confirmedTranslationIds.value);
-      document = markRaw(recognized);
-      parsedDocument.value = document;
-      translatedSegments.value = retained.translations;
-      settledTranslations.value = [...retained.translations];
-      confirmedTranslationIds.value = retained.confirmedTranslationIds;
-      liveCompletedSegments.value = countCompletedTranslations(retained.translations);
-      editRevision.value += 1;
-      scheduleHistorySave();
-    };
-    let streamingTranslationQueue = Promise.resolve();
-    const enqueueStreamedPageTranslation = (event: {
-      pageNumber: number;
-      document: ParsedDocument;
-      newSegmentIds: number[];
-      completedPages: number;
-      totalPages: number;
-    }) => {
-      if (requestId !== translationRequestId || controller.signal.aborted) return;
-      commitRecognition(event.document);
-      if (!event.newSegmentIds.length || event.completedPages >= event.totalPages) return;
-      const scopedIds = activePdfScope
-        ? resolvePdfTranslationScope(document!, pdfScopeMode.value, pdfPage.value, pdfScopeRangeInput.value).segmentIds
-        : undefined;
-      const targetIds = event.newSegmentIds.filter(id => (!scopedIds || scopedIds.has(id)) && !translatedSegments.value[id]?.trim());
-      if (!targetIds.length) return;
-      const pageSegmentSet = new Set(targetIds);
-      const snapshotDoc = document!;
-      streamingTranslationQueue = streamingTranslationQueue.then(async () => {
-        if (requestId !== translationRequestId || parsedDocument.value !== snapshotDoc || controller.signal.aborted) return;
-        await translateDocumentSegments(snapshotDoc.segments, {
-          fileName: snapshotDoc.fileName,
-          ...settings,
-          glossaryIds, glossaryRevision,
-          initialTranslations: [...translatedSegments.value],
-          segmentIds: pageSegmentSet,
-          confirmedTranslationIds: [...confirmedTranslationIds.value],
-          signal: controller.signal,
-          retryBackoff: documentRetryBackoff,
-          onFailure: ({reason}) => {
-            if (requestId !== translationRequestId || parsedDocument.value !== snapshotDoc || controller.signal.aborted) return;
-            runState.value = 'failed';
-            showError(reason);
-          },
-          onSegment: ({id, translation}) => {
-            if (requestId !== translationRequestId || parsedDocument.value !== snapshotDoc || controller.signal.aborted) return;
-            if (!retryWaiting.value) retryNotice.value = '';
-            enqueueTranslationSegment(id, translation, requestId);
-          },
-        });
-        flushTranslationBatch();
-      }).catch(() => { /* 单页流式翻译失败由最终翻译阶段或 onFailure 统一兜底 */ });
-    };
-
-    const hybridRegionPages = !glossaryTask && isPdfDocument.value
-      ? pdfPagesWithOcrRegions(document).filter(index => {
-        if (activePdfScope && !activePdfScope.pageIndexes.includes(index)) return false;
-        const page = document?.binary?.kind === 'pdf' ? document.binary.pages[index] : undefined;
-        return Boolean(page && !page.ocrRecognized);
-      })
-      : [];
-
-    if (scanned) {
-      activeRecognitionStreamHooks = {
-        priorityPage: () => pdfPage.value,
-        onPageRecognized: enqueueStreamedPageTranslation,
-      };
-      let recognized: ParsedDocument | null = null;
-      try {
-        recognized = await recognitionWorkflow.recognize(document, {
-          sourceLanguage: settings.sourceLanguage, signal: controller.signal, startPage: pdfPage.value - 1,
-          ...(activePdfScope ? {pageIndexes: [...activePdfScope.pendingOcrPageIndexes]} : {}),
-          isCurrent: () => requestId === translationRequestId && parsedDocument.value === document,
-          onCheckpoint: commitRecognition,
-        });
-      } finally {
-        activeRecognitionStreamHooks = null;
-      }
-      if (!recognized) return;
-      recognitionProgress.value = '';
-      commitRecognition(recognized);
-      await streamingTranslationQueue;
-      if (activePdfScope) {
-        segmentIds = resolvePdfTranslationScope(document, pdfScopeMode.value, pdfPage.value, pdfScopeRangeInput.value).segmentIds;
-      }
-      if (!document.segments.length) {
-        throw new Error(t('document.pdfReading.ocrEmpty'));
-      }
-      const remainingOcrPages = activePdfScope
-        ? pdfPagesNeedingOcr(document).filter(index => activePdfScope.pageIndexes.includes(index))
-        : pdfPagesNeedingOcr(document);
-      if (remainingOcrPages.length) {
-        ocrIncompleteCount = remainingOcrPages.length;
-        showError(t('document.pdfReading.ocrIncomplete', {count: remainingOcrPages.length}));
-      }
-    } else if (hybridRegionPages.length) {
-      const hybridRecognized = await recognizeHybridPdfRegions(document, settings.sourceLanguage, {
-        signal: controller.signal,
-        startPage: pdfPage.value - 1,
-        pageIndexes: hybridRegionPages,
-        priorityPage: () => pdfPage.value,
-        continueOnError: true,
-        onProgress: progress => {
-          if (requestId === translationRequestId && !controller.signal.aborted) {
-            recognitionProgress.value = t('document.pdfReading.recognizing', progress);
-          }
-        },
-        onCheckpoint: checkpoint => {
-          if (requestId === translationRequestId && !controller.signal.aborted) commitRecognition(checkpoint);
-        },
-        onPageRecognized: enqueueStreamedPageTranslation,
-      });
-      if (requestId !== translationRequestId || controller.signal.aborted) return;
-      recognitionProgress.value = '';
-      commitRecognition(hybridRecognized);
-      await streamingTranslationQueue;
-      if (activePdfScope) {
-        segmentIds = resolvePdfTranslationScope(document, pdfScopeMode.value, pdfPage.value, pdfScopeRangeInput.value).segmentIds;
-      }
-    }
-    const current = document;
-    const documentMaterialKey = activeTask.value?.historyId ? createDocumentMaterialId(activeTask.value.historyId) : undefined;
-    await translateDocumentSegments(document.segments, {
-      fileName: document.fileName,
-      ...settings,
-      personalCorrectionMaterialId: documentMaterialKey,
-      glossaryIds, glossaryRevision,
-      initialTranslations: [...translatedSegments.value],
-      ...(segmentIds ? {segmentIds} : {}),
-      ...(retranslateIds ? {retranslateIds} : {}),
-      confirmedTranslationIds: [...confirmedTranslationIds.value],
-      signal: controller.signal,
-      // 文档层统一退避重试，单批请求与等待默认最多十分钟，保留更长的服务预算；失败时显示原因。
-      retryBackoff: documentRetryBackoff,
-      onRetry: ({delayMs, reason}) => {
-        if (requestId === translationRequestId && !controller.signal.aborted) retryNotice.value = `${translateLegacy('翻译服务暂时没有响应，将自动重试')} · ${Math.ceil(delayMs / 1000)}s · ${reason}`;
-      },
-      onRetryStateChange: ({waiting}) => {
-        if (requestId !== translationRequestId || parsedDocument.value !== current || controller.signal.aborted) return;
-        retryWaiting.value = waiting;
-        if (!waiting) retryNotice.value = '';
-      },
-      // 一批失败时先说明原因并提供切换入口；已发出的其它成功结果仍可提交，用户显式暂停才终止它们。
-      onFailure: ({reason}) => {
-        if (requestId !== translationRequestId || parsedDocument.value !== current || controller.signal.aborted) return;
-        runState.value = 'failed';
-        showError(reason);
-      },
-      onRequestPrepared: ({segments, discourseContext}) => {
-        if (requestId !== translationRequestId || parsedDocument.value !== current || controller.signal.aborted) return;
-        rawRequestEvidence.value = {
-          segments, discourseContext, enableAIContext: settings.enableAIContext,
-          sourceLanguage: settings.sourceLanguage || '', targetLanguage: settings.targetLanguage || '',
-          glossaryIds, glossaryEnabled, glossarySupported, glossaryLibraries,
-        };
-      },
-      // 默认合并多段，使用 feature 的有界批量与并发；开关只作用于当前文档。
-      prioritize: prioritizeReadingPosition,
-      priorityKey: readingPriorityKey,
-      onSegment: ({id, translation}) => {
-        if (requestId !== translationRequestId || parsedDocument.value !== current || controller.signal.aborted) return;
-        if (glossaryTask) {
-          if (!translation.trim()) return;
-          glossaryTask.pending.delete(id);
-          confirmedTranslationIds.value = confirmedTranslationIds.value.filter(confirmed => confirmed !== id);
-        }
-        if (!retryWaiting.value) retryNotice.value = '';
-        enqueueTranslationSegment(id, translation, requestId);
-      },
-    });
-    flushTranslationBatch();
-    if (!glossaryTask
-      && current.binary?.kind === 'pdf'
-      && config.documentTranslateImages
-      && requestId === translationRequestId
-      && parsedDocument.value === current
-      && !controller.signal.aborted
-      && collectPdfFigureImageTargets(current).length > 0) {
-      await pdfFigureWorkflow.translateAll(current, {
-        sourceLanguage: settings.sourceLanguage,
-        targetLanguage: settings.targetLanguage,
-        serviceId: settings.serviceOverride,
-        ...(settings.modelOverride ? {modelId: settings.modelOverride} : {}),
-        glossaryRevision,
-        ...(settings.useCache === false ? {useCache: false} : {}),
-        ...(activePdfScope ? {pageNumbers: new Set(activePdfScope.pageNumbers)} : {}),
-        currentPage: pdfPage.value,
-        existing: pdfFigureImages.value,
-        translateTexts: createPdfFigureTextTranslator(current, settings, glossaryIds, glossaryRevision),
-        signal: controller.signal,
-        isCurrent: () => !disposed && requestId === translationRequestId && parsedDocument.value === current && !controller.signal.aborted,
-        onProgress: value => {
-          if (!disposed && requestId === translationRequestId && parsedDocument.value === current) {
-            pdfFigureProgress.value = value;
-          }
-        },
-        onFigureStart: item => {
-          if (disposed || requestId !== translationRequestId || parsedDocument.value !== current) return;
-          setPdfFigurePending(item.key, true);
-          setPdfFigureError(item.key);
-        },
-        onFigureComplete: figure => commitPdfFigureResult(current, figure),
-        onFigureError: (item, error) => {
-          if (disposed || requestId !== translationRequestId || parsedDocument.value !== current) return;
-          setPdfFigurePending(item.key, false);
-          setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
-        },
-      });
-    }
-    if (ocrIncompleteCount > 0 && requestId === translationRequestId && parsedDocument.value === current && !controller.signal.aborted) {
-      runState.value = 'failed';
-    }
-    if (glossaryTask && !glossaryTask.pending.size && requestId === translationRequestId && parsedDocument.value === current) {
-      taskFingerprint.value = glossaryTask.fingerprint;
-      glossaryRetranslation.value = null;
-      glossaryNotice.value = glossaryCopy.value.saved;
-      editRevision.value += 1;
-    }
-  } catch (error) {
-    flushTranslationBatch();
-    if (requestId !== translationRequestId || parsedDocument.value !== document) return;
-    if (error instanceof TranslationRequestError && error.code === 'TRANSLATION_DISABLED') {
-      pauseTranslation();
-      return;
-    }
-    runState.value = 'failed';
-    showError(error instanceof Error ? error.message : String(error));
-  } finally {
-    if (requestId === translationRequestId) {
-      flushTranslationBatch();
-      activeGlossaryRetranslation = null;
-      translating.value = false;
-      retryNotice.value = '';
-      retryWaiting.value = 0;
-      recognitionProgress.value = '';
-      pdfFigureProgress.value = null;
-      if (abortController === controller) abortController = null;
-      persistHistory();
-    }
-  }
+  return executeDocumentTranslation({
+    config,
+    isDisposed: () => disposed,
+    isHydrated: () => hydrated.value,
+    isPreparingDownload: () => preparingDownload.value,
+    hasCredentialWarning: () => Boolean(credentialWarning.value),
+    isPdfDocument: () => isPdfDocument.value,
+    needsOcr: () => needsOcr.value,
+    settingsChanged: () => settingsChanged.value,
+    pdfPageCount: () => pdfPageCount.value,
+    pdfTranslationScope: () => pdfTranslationScope.value,
+    pdfScopeMode,
+    pdfScopeRangeInput,
+    pdfPage,
+    parsedDocument,
+    activeDocumentId,
+    activeTask,
+    activeSegments: () => activeSegments.value,
+    columnScope: () => columnScope.value,
+    translatedSegments,
+    settledTranslations,
+    confirmedTranslationIds,
+    pdfFigureImages,
+    pdfFigureProgress,
+    taskFingerprint,
+    currentFingerprint: () => currentFingerprint.value,
+    bypassCache,
+    pdfOutlineRevision,
+    editRevision,
+    glossaryRetranslation,
+    rawRequestEvidence,
+    documentSupportsGlossary: () => documentSupportsGlossary.value,
+    effectiveDocumentService: () => effectiveDocumentService.value,
+    documentUsesModel: () => documentUsesModel.value,
+    documentModelValue: () => documentModelValue.value,
+    documentBatchTranslation: () => documentBatchTranslation.value,
+    documentAIContextEnabled: () => documentAIContextEnabled.value,
+    completedSegments: () => completedSegments.value,
+    liveCompletedSegments,
+    translating,
+    runState,
+    errorMessage,
+    retryWaiting,
+    retryNotice,
+    recognitionProgress,
+    documentRetryBackoff,
+    glossarySavedMessage: () => glossaryCopy.value.saved,
+    getTranslationRequestId: () => translationRequestId,
+    nextTranslationRequestId: () => ++translationRequestId,
+    setAbortController: (controller) => {abortController = controller;},
+    getAbortController: () => abortController,
+    setActiveGlossaryRetranslation: (task) => {activeGlossaryRetranslation = task;},
+    setActiveRecognitionStreamHooks: (hooks) => {activeRecognitionStreamHooks = hooks;},
+    recognizePdf: (doc, opts) => recognitionWorkflow.recognize(doc, opts as Parameters<typeof recognitionWorkflow.recognize>[1]),
+    pdfFigureTranslateAll: (doc, opts) => pdfFigureWorkflow.translateAll(doc, opts as unknown as Parameters<typeof pdfFigureWorkflow.translateAll>[1]),
+    createPdfFigureTextTranslator,
+    commitPdfFigureResult,
+    setPdfFigurePending,
+    setPdfFigureError,
+    clearPdfFigureUiState,
+    setGlossaryNotice: (message) => {glossaryNotice.value = message;},
+    flushTranslationBatch,
+    enqueueTranslationSegment,
+    scheduleHistorySave,
+    persistHistory,
+    clearTaskbarToast,
+    pauseTranslation,
+    showError,
+    prioritizeReadingPosition,
+    readingPriorityKey,
+    wsText: (key, values) => wsText(key as PdfWorkspaceMessageKey, values),
+    t,
+    translateLegacy,
+  }, restart, glossaryTask);
 }
 
 function openSourceEditor(segmentIndex?: number): void {
@@ -4926,180 +3258,88 @@ function editSegment(index: number, value: string): void {
 
 const canSaveDocumentMemory = computed(() => !materialPrivate && Boolean(activeTask.value?.historyId) && isReadingMemoryEnabled(config));
 const canPromoteDocumentGlossary = computed(() => !materialPrivate && config.on === true);
-const busyMemorySegmentIds = ref<ReadonlySet<number>>(new Set());
-const segmentMemoryFeedback = ref<Record<number, {kind: 'success' | 'error'; text: string}>>({});
-let readingMemoryRefreshEpoch = 0;
-let stopPersonalCorrectionsSubscription: (() => void) | undefined;
-let documentReencounter: {dispose(): void; refresh(): void} | undefined;
-
-watch(parsedDocument, () => {
-  busyMemorySegmentIds.value = new Set();
-  segmentMemoryFeedback.value = {};
+const {
+  busyMemorySegmentIds,
+  segmentMemoryFeedback,
+  saveSegmentToReadingMemory,
+  promoteSegmentToGlossary,
+  subscribe: subscribeReadingMemory,
+  dispose: disposeReadingMemory,
+} = useDocumentReadingMemory({
+  config,
+  isDisposed: () => disposed,
+  isQueueBusy: () => queueBusy.value,
+  isTranslating: () => translating.value,
+  canSaveDocumentMemory,
+  canPromoteDocumentGlossary,
+  parsedDocument,
+  activeTask,
+  translatedSegments,
+  confirmedTranslationIds,
+  editRevision,
+  readingContent,
+  isPdfDocument: computed(() => isPdfDocument.value),
+  isEpubDocument: computed(() => isEpubDocument.value),
+  isDocxDocument: computed(() => isDocxDocument.value),
+  isXlsxDocument: computed(() => isXlsxDocument.value),
+  pdfPage,
+  readerPage,
+  epubChapterIndex,
+  docxPartIndex,
+  xlsxSheetIndex,
+  hasRichPreview: () => Boolean(richPreviewDocument.value),
+  addPendingRichSegmentIds: (ids) => ids.forEach(id => pendingRichSegmentIds.add(id)),
+  setDocumentTranslationBatch,
+  scheduleHistorySave,
+  showTaskbarToast,
+  t,
 });
 
-function setSegmentMemoryBusy(index: number, busy: boolean): void {
-  const next = new Set(busyMemorySegmentIds.value);
-  if (busy) next.add(index);
-  else next.delete(index);
-  busyMemorySegmentIds.value = next;
-}
-
-function setSegmentMemoryFeedback(index: number, kind: 'success' | 'error', text: string): void {
-  segmentMemoryFeedback.value = {...segmentMemoryFeedback.value, [index]: {kind, text}};
-}
-
-watch(readingContent, (container, previous) => {
-  if (previous === container) return;
-  documentReencounter?.dispose();
-  documentReencounter = undefined;
-  if (!disposed && container) {
-    documentReencounter = mountDocumentReencounter({
-      root: container,
-      getDocumentContext: () => ({
-        fingerprint: activeTask.value?.historyId || undefined,
-        page: isPdfDocument.value ? pdfPage.value : readerPage.value,
-        section: isEpubDocument.value ? `epub:${epubChapterIndex.value}` : isDocxDocument.value ? `docx:${docxPartIndex.value}` : isXlsxDocument.value ? `xlsx:${xlsxSheetIndex.value}` : undefined,
-        title: parsedDocument.value?.fileName,
-      }),
-    }, {
-      subscribeConfig: () => () => undefined,
-      enabled: () => config.on !== false && config.vocabularyReencounterEnabled === true,
-      getTargetLanguage: () => config.to,
-    });
-  }
+const {
+  positionDownloadPanel,
+  closeDownloadOnBackdrop,
+  openDownload,
+  directDownload,
+  requestDownload,
+  backToDownloadChoices,
+  confirmPartialDownload,
+  downloadOriginalDocument,
+  exportBilingualArchiveSnapshot,
+} = useDocumentExportFlow({
+  config,
+  isDisposed: () => disposed,
+  isQueueBusy: () => queueBusy.value,
+  parsedDocument,
+  activeTask,
+  translatedSegments,
+  isPdfDocument: computed(() => isPdfDocument.value),
+  hasTranslation: computed(() => hasTranslation.value),
+  translationComplete: computed(() => translationComplete.value),
+  effectivePreviewMode: computed(() => effectivePreviewMode.value),
+  outputMode,
+  pdfPresentation,
+  downloadDialog,
+  downloadButton,
+  downloadOpen,
+  downloadMode,
+  downloadPdfPresentation,
+  downloadPdfPresentationOverride,
+  pendingDownloadMode,
+  partialExportAcknowledged,
+  preparingDownload,
+  downloadError,
+  downloadNotice,
+  downloadProgress,
+  downloadPdfProgress,
+  originalDownloadError,
+  originalDownloadSource,
+  downloadPdfExportOptions: computed(() => downloadPdfExportOptions.value),
+  effectiveDownloadPdfPresentation: computed(() => effectiveDownloadPdfPresentation.value),
+  closeActionMenus,
+  saveDownloadBlob,
+  executeSingleExport: () => downloadDocument(),
+  t,
 });
-watch(() => [config.on, config.vocabularyReencounterEnabled], () => {documentReencounter?.refresh();});
-
-async function saveSegmentToReadingMemory(index: number): Promise<void> {
-  const doc = parsedDocument.value, task = activeTask.value;
-  if (disposed || queueBusy.value || busyMemorySegmentIds.value.has(index) || !doc || !task?.historyId || !canSaveDocumentMemory.value) return;
-  const segment = doc.segments.find(item => item.id === index);
-  const translation = translatedSegments.value[index]?.trim() || '';
-  if (!segment || !translation) return;
-  const materialId = createDocumentMaterialId(task.historyId);
-  const context = (segment.contextLabel || '').trim().slice(0, 512);
-  setSegmentMemoryBusy(index, true);
-  try {
-    const state = await personalCorrections.list();
-    if (disposed || parsedDocument.value !== doc) return;
-    const activeProjectId = state.memberships.find(item => item.materialId === materialId)?.projectId;
-    const project = activeProjectId ? state.projects.find(item => item.id === activeProjectId) : undefined;
-    const scope = project
-      ? {kind: 'project' as const, id: project.id, label: project.label}
-      : {kind: 'material' as const, id: materialId, label: (doc.fileName || t('readingMemory.memoryScopeDocument')).slice(0, 80)};
-    await personalCorrections.save({
-      scope,
-      source: segment.source,
-      translation,
-      sourceLanguage: config.from || 'auto',
-      targetLanguage: config.to,
-      context,
-    });
-    if (!disposed && parsedDocument.value === doc) {
-      const message = t('readingMemory.savedToMemory');
-      setSegmentMemoryFeedback(index, 'success', message);
-      showTaskbarToast(message);
-    }
-  } catch (error) {
-    if (!disposed && parsedDocument.value === doc) {
-      const message = error instanceof Error ? error.message : t('readingMemory.saveMemoryFailed');
-      setSegmentMemoryFeedback(index, 'error', message);
-      showTaskbarToast(message);
-    }
-  } finally {
-    if (!disposed && parsedDocument.value === doc) setSegmentMemoryBusy(index, false);
-  }
-}
-
-async function promoteSegmentToGlossary(index: number): Promise<void> {
-  const doc = parsedDocument.value;
-  if (disposed || queueBusy.value || busyMemorySegmentIds.value.has(index) || !doc || !canPromoteDocumentGlossary.value) return;
-  const segment = doc.segments.find(item => item.id === index);
-  const translation = translatedSegments.value[index]?.trim() || '';
-  if (!segment || !translation) return;
-  const displaySource = formatDocumentReaderText(
-    doc.format,
-    documentSegmentMarkupSources(doc).get(segment.id) ?? segment.source,
-    segment.docxInline,
-  );
-  setSegmentMemoryBusy(index, true);
-  try {
-    const plan = await promoteTermToGlossary({
-      source: displaySource,
-      target: translation,
-      sourceLanguage: config.from || 'auto',
-      targetLanguage: config.to,
-      surface: 'document',
-    });
-    if (!disposed && parsedDocument.value === doc) {
-      if (plan.ok) {
-        const message = t(plan.action === 'unchanged' ? 'readingMemory.alreadyInGlossary' : 'readingMemory.promotedToGlossary');
-        setSegmentMemoryFeedback(index, 'success', message);
-        showTaskbarToast(message);
-      } else {
-        const message = t(plan.reason === 'limit-exceeded' ? 'readingMemory.promoteLimitExceeded' : 'readingMemory.promoteFailed');
-        setSegmentMemoryFeedback(index, 'error', message);
-        showTaskbarToast(message);
-      }
-    }
-  } catch (error) {
-    if (!disposed && parsedDocument.value === doc) {
-      const message = error instanceof Error ? error.message : t('readingMemory.promoteFailed');
-      setSegmentMemoryFeedback(index, 'error', message);
-      showTaskbarToast(message);
-    }
-  } finally {
-    if (!disposed && parsedDocument.value === doc) setSegmentMemoryBusy(index, false);
-  }
-}
-
-async function refreshDocumentReadingMemory(): Promise<void> {
-  const doc = parsedDocument.value, task = activeTask.value;
-  if (disposed || translating.value || !doc || !task?.historyId || !canSaveDocumentMemory.value) return;
-  const epoch = ++readingMemoryRefreshEpoch;
-  const materialId = createDocumentMaterialId(task.historyId);
-  const confirmed = new Set(confirmedTranslationIds.value);
-  const candidates = doc.segments.filter(segment => !confirmed.has(segment.id) && segment.source.trim());
-  if (!candidates.length) return;
-  const queries = candidates.map(segment => ({
-    source: segment.source,
-    sourceLanguage: config.from || 'auto',
-    targetLanguage: config.to,
-    context: (segment.contextLabel || '').trim().slice(0, 512),
-    materialId,
-  }));
-  const matches = await resolvePersonalCorrectionBatch(queries);
-  if (disposed || epoch !== readingMemoryRefreshEpoch || translating.value || parsedDocument.value !== doc || activeTask.value !== task) return;
-  const updates: Array<{id: number; translation: string}> = [];
-  candidates.forEach((segment, position) => {
-    const exact = matches[position]?.exact;
-    if (exact && exact.translation !== translatedSegments.value[segment.id]) {
-      updates.push({id: segment.id, translation: exact.translation});
-    }
-  });
-  if (!updates.length) return;
-  setDocumentTranslationBatch(updates);
-  if (richPreviewDocument.value) updates.forEach(item => pendingRichSegmentIds.add(item.id));
-  editRevision.value += 1;
-  scheduleHistorySave();
-}
-
-// 面板保持在下载入口旁；窄屏、展开错误和浏览器缩放后仍完整位于视口中。
-function positionDownloadPanel(): void {
-  const panel = downloadDialog.value, button = downloadButton.value;
-  if (!downloadOpen.value || !panel?.open || !button?.getBoundingClientRect) return;
-  const anchor = button.getBoundingClientRect(), width = panel.offsetWidth, height = panel.offsetHeight;
-  // 定位只更新当前面板的样式，视口变化时不再为坐标触发整页 Vue 重渲染。
-  panel.style.left = `${Math.max(12, Math.min(anchor.right - width, window.innerWidth - width - 12))}px`;
-  panel.style.top = `${anchor.bottom + 6 + height <= window.innerHeight - 12 ? anchor.bottom + 6 : Math.max(12, anchor.top - height - 6)}px`;
-}
-
-function closeDownloadOnBackdrop(event: MouseEvent): void {
-  const panel = downloadDialog.value;
-  if (!panel || event.target !== panel || preparingDownload.value) return;
-  const rect = panel.getBoundingClientRect();
-  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) panel.close();
-}
 
 // 仅打开时订阅面板尺寸依赖，关闭后不为定位而逐段读取流式更新的译文。
 watch(() => downloadOpen.value ? [downloadMode.value, downloadPdfPresentation.value, pendingDownloadMode.value, preparingDownload.value, downloadProgress.value, downloadError.value, originalDownloadError.value, hasTranslation.value, translatedPdfFigureCount.value, settingsChanged.value, language.value] : null, () => {void nextTick(positionDownloadPanel);});
@@ -5107,248 +3347,35 @@ watch(preparingDownload, busy => {void nextTick(() => {
   if (downloadOpen.value) downloadDialog.value?.querySelector?.<HTMLButtonElement>(busy ? '.download-cancel' : pendingDownloadMode.value ? '.download-confirmation .ghost-button' : '.download-submit')?.focus();
 });});
 
-function openDownload(preserveError = false): void {
-  closeActionMenus();
-  if (!parsedDocument.value || (!originalDownloadSource.value && (queueBusy.value || !hasTranslation.value))) return;
-  if (downloadOpen.value) return;
-  // 生成过程中仍可打开窗口保存原文，不能重置当前导出的选择、确认或进度。
-  if (!preparingDownload.value) {
-    downloadMode.value = outputMode.value;
-    downloadPdfPresentation.value = downloadPdfPresentationOverride.value ?? pdfPresentation.value;
-    pendingDownloadMode.value = null;
-    partialExportAcknowledged.value = false;
-    if (!preserveError) downloadError.value = '';
-    downloadProgress.value = '';
-    downloadPdfProgress.value = null;
-  }
-  originalDownloadError.value = '';
-  downloadOpen.value = true;
-  downloadDialog.value?.showModal();
-  void nextTick(positionDownloadPanel);
-}
-
-async function directDownload(mode: DocumentRenderMode): Promise<void> {
-  closeActionMenus();
-  if (!hasTranslation.value || queueBusy.value || preparingDownload.value) return;
-  if (isPdfDocument.value && !downloadPdfExportOptions.value.valid) {
-    openDownload();
-    return;
-  }
-  outputMode.value = mode;
-  downloadMode.value = mode;
-  downloadError.value = '';
-  downloadProgress.value = '';
-  downloadPdfProgress.value = null;
-  partialExportAcknowledged.value = true;
-  await downloadDocument();
-}
-
-async function requestDownload(mode: DocumentRenderMode): Promise<void> {
-  if (!hasTranslation.value || queueBusy.value) return;
-  outputMode.value = mode;
-  if (!translationComplete.value) {
-    pendingDownloadMode.value = mode;
-    await nextTick();
-    downloadDialog.value?.querySelector?.<HTMLButtonElement>('.download-confirmation .ghost-button')?.focus();
-    return;
-  }
-  await downloadDocument();
-}
-
-function backToDownloadChoices(): void {
-  pendingDownloadMode.value = null;
-  void nextTick(() => downloadDialog.value?.querySelector?.<HTMLInputElement>('input[name="document-download-version"]:checked')?.focus());
-}
-
-async function confirmPartialDownload(): Promise<void> {
-  if (!pendingDownloadMode.value || queueBusy.value) return;
-  outputMode.value = pendingDownloadMode.value;
-  partialExportAcknowledged.value = true;
-  await downloadDocument();
-}
-
-function downloadOriginalDocument(): void {
-  const source = originalDownloadSource.value;
-  if (!source) return;
-  originalDownloadError.value = '';
-  try {
-    const blob = 'bytes' in source ? new Blob([asArrayBufferBytes(source.bytes)], {type: source.mimeType}) : source.blob;
-    saveDownloadBlob(blob, source.fileName);
-    if (!preparingDownload.value) downloadDialog.value?.close();
-  } catch (error) {
-    originalDownloadError.value = error instanceof Error ? error.message : String(error);
-  }
-}
-
-const readAlongOpen = ref(false);
-const readAlongScrollPaused = ref(false);
-const readAlongState = ref<ReadAlongStateSnapshot>({
-  phase: 'idle',
-  track: 'bilingual-alternating',
-  rate: 1,
-  followViewport: true,
-  activeIndex: -1,
-  totalCount: 0,
+const {
+  readAlongOpen,
+  readAlongScrollPaused,
+  readAlongState,
+  syncRichReadAlongSafePadding,
+  toggleReadAlongBar,
+  closeReadAlongBar,
+  startReadAlong,
+  pauseReadAlong,
+  resumeReadAlong,
+  stopReadAlong,
+  stepReadAlong,
+  changeReadAlongTrack,
+  changeReadAlongRate,
+  toggleReadAlongFollow,
+  returnToReadAlongActive,
+  dispose: disposeReadAlong,
+} = useDocumentReadAlong({
+  parsedDocument,
+  translatedSegments,
+  isRichDocument: computed(() => isRichDocument.value),
+  isEpubDocument: computed(() => isEpubDocument.value),
+  epubChapterIndex,
+  readerTab,
+  richFrame,
+  getSourceLanguage: () => config.from || 'auto',
+  getTargetLanguage: () => config.to || 'zh-CN',
+  t,
 });
-let readAlongController: ReadAlongController | null = null;
-const readAlongHighlighter = createReadAlongHighlighter({
-  onUserScrollInterrupt: () => readAlongController?.markUserScrollInterrupt(),
-  reducedMotion: () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true,
-});
-
-function createWebSpeechReadAlongFallback() {
-  return (
-    utterance: {text: string; language: string},
-    rate: number,
-    callbacks: {onStart: () => void; onBoundary: (charIndex: number) => void; onEnd: () => void; onError: (message: string) => void},
-  ) => {
-    const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
-    const UtteranceCtor = typeof window !== 'undefined' ? window.SpeechSynthesisUtterance : undefined;
-    if (!synth || typeof UtteranceCtor !== 'function') {
-      callbacks.onError(t('readAlong.error.webSpeechUnsupported'));
-      return () => undefined;
-    }
-    const speech = new UtteranceCtor(utterance.text);
-    speech.lang = utterance.language;
-    speech.rate = rate;
-    let active = true;
-    speech.onstart = () => { if (active) callbacks.onStart(); };
-    speech.onboundary = (event: SpeechSynthesisEvent) => { if (active && typeof event.charIndex === 'number') callbacks.onBoundary(event.charIndex); };
-    speech.onend = () => { if (active) callbacks.onEnd(); };
-    speech.onerror = (event: SpeechSynthesisErrorEvent) => { if (active) callbacks.onError(event.error || t('readAlong.error.webSpeechFailed')); };
-    synth.cancel();
-    synth.speak(speech);
-    return () => {
-      active = false;
-      try { synth.cancel(); } catch { /* 忽略清理错误 */ }
-    };
-  };
-}
-
-function ensureReadAlongController(): ReadAlongController {
-  if (readAlongController) return readAlongController;
-  const sessionId = `doc-ra-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  readAlongController = createReadAlongController({
-    sessionId,
-    connectPort: () => {
-      try {
-        if (typeof browser?.runtime?.connect === 'function') {
-          return browser.runtime.connect({name: READ_ALONG_PORT_NAME}) as unknown as ReadAlongPortLike;
-        }
-      } catch {
-        // 扩展端口不可用时自动回退至 Web Speech。
-      }
-      return null;
-    },
-    fallbackSpeak: createWebSpeechReadAlongFallback(),
-    highlighter: readAlongHighlighter,
-    onStateChange: (snapshot) => { readAlongState.value = snapshot; },
-    onFollowPausedChange: (paused) => { readAlongScrollPaused.value = paused; },
-  });
-  return readAlongController;
-}
-
-function syncReadAlongQueue(): void {
-  const doc = parsedDocument.value;
-  const controller = ensureReadAlongController();
-  if (!doc) {
-    controller.setQueue([]);
-    return;
-  }
-  const targetDoc = isRichDocument.value ? (richFrame.value?.contentDocument ?? null) : window.document;
-  readAlongHighlighter.attach(targetDoc);
-  const queue = buildReadAlongQueue(doc, translatedSegments.value, {
-    track: readAlongState.value.track,
-    sourceLanguage: config.from || 'auto',
-    targetLanguage: config.to || 'zh-CN',
-    ...(isEpubDocument.value ? {chapterIndex: epubChapterIndex.value} : {}),
-  });
-  controller.setQueue(queue);
-}
-
-function syncRichReadAlongSafePadding(frameDoc: Document | null = richFrame.value?.contentDocument ?? null): void {
-  const body = frameDoc?.body;
-  if (!body) return;
-  if (readAlongOpen.value && readerTab.value === 'read' && parsedDocument.value) {
-    body.style.paddingBottom = '92px';
-  } else {
-    body.style.removeProperty('padding-bottom');
-  }
-}
-
-function toggleReadAlongBar(): void {
-  if (readAlongOpen.value) {
-    closeReadAlongBar();
-    return;
-  }
-  readAlongOpen.value = true;
-  syncRichReadAlongSafePadding();
-  syncReadAlongQueue();
-}
-
-function closeReadAlongBar(): void {
-  readAlongController?.stop();
-  readAlongHighlighter.clear();
-  readAlongOpen.value = false;
-  syncRichReadAlongSafePadding();
-}
-
-function startReadAlong(): void { ensureReadAlongController().play(); }
-function pauseReadAlong(): void { readAlongController?.pause(); }
-function resumeReadAlong(): void { readAlongController?.resume(); }
-function stopReadAlong(): void { readAlongController?.stop(); }
-function stepReadAlong(delta: -1 | 1): void { readAlongController?.step(delta); }
-function changeReadAlongTrack(track: ReadAlongTrack): void {
-  ensureReadAlongController().setTrack(track);
-  syncReadAlongQueue();
-}
-function changeReadAlongRate(rate: number): void { ensureReadAlongController().setRate(rate); }
-function toggleReadAlongFollow(): void { ensureReadAlongController().setFollowViewport(!readAlongState.value.followViewport); }
-function returnToReadAlongActive(): void { readAlongController?.returnToActive(); }
-
-watch([parsedDocument, epubChapterIndex], () => {
-  syncRichReadAlongSafePadding();
-  if (!readAlongOpen.value) return;
-  readAlongController?.stop();
-  readAlongHighlighter.clear();
-  syncReadAlongQueue();
-});
-
-watch(readerTab, () => {
-  syncRichReadAlongSafePadding();
-});
-
-function exportBilingualArchiveSnapshot(): void {
-  const task = activeTask.value;
-  if (disposed || !task?.document || queueBusy.value) return;
-  originalDownloadError.value = '';
-  try {
-    const result = exportDocumentBilingualArchive({
-      document: task.document,
-      translations: translatedSegments.value,
-      sourceLanguage: config.from || 'auto',
-      targetLanguage: config.to || 'zh-CN',
-      generatorVersion: browser?.runtime?.getManifest?.()?.version || '0.0.44',
-      sourceUrl: task.sourceUrl,
-      defaultView: effectivePreviewMode.value === 'source' ? 'source' : effectivePreviewMode.value === 'translated' ? 'translated' : 'bilingual',
-      annotations: task.pdfAnnotations ?? [],
-      labels: {
-        bilingual: t('bilingualArchive.viewMode.bilingual'),
-        source: t('bilingualArchive.viewMode.source'),
-        translated: t('bilingualArchive.viewMode.translated'),
-        appendixTitle: t('bilingualArchive.appendixTitle'),
-        sourceLink: t('bilingualArchive.sourceLink'),
-      },
-    });
-    const blob = new Blob([asArrayBufferBytes(result.bytes)], {type: 'text/html;charset=utf-8'});
-    saveDownloadBlob(blob, result.fileName);
-    downloadNotice.value = t('bilingualArchive.exportSuccess', {fileName: result.fileName});
-    if (!preparingDownload.value) downloadDialog.value?.close();
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    originalDownloadError.value = t('bilingualArchive.exportError', {reason});
-  }
-}
 
 function pdfExportProgress(progress: PdfExportProgress): string {
   return progress.phase === 'saving' ? t('document.export.saving')
@@ -5401,7 +3428,7 @@ onMounted(() => {
   window.addEventListener('keydown', leaveFocusOnEscape);
   window.addEventListener('pointerdown', handleActionMenuOutsidePointer, true);
   window.document.addEventListener?.('fullscreenchange', leaveFocusWithFullscreen);
-  stopPersonalCorrectionsSubscription = personalCorrections.subscribe(() => {void refreshDocumentReadingMemory();});
+  subscribeReadingMemory();
   void refreshHistory();
   let materialUrl: URL | undefined;
   try {materialUrl = new URL(window.location.href);} catch { /* 只在完整浏览器页面解析继续阅读参数。 */ }
@@ -5439,28 +3466,21 @@ async function openStashedReaderArticle(id: string): Promise<void> {
 
 onUnmounted(() => {
   clearReaderZoomGestures();
-  stopRichFrameListeners?.();
-  stopRichFrameListeners = undefined;
+  disposeRichPreview();
   revokeEpubAssets();
-  clearTimeout(richPreviewTimer);
   window.removeEventListener('resize', positionDownloadPanel);
   disposed = true;
-  readingMemoryRefreshEpoch += 1;
-  stopPersonalCorrectionsSubscription?.();
-  stopPersonalCorrectionsSubscription = undefined;
-  documentReencounter?.dispose();
-  documentReencounter = undefined;
+  disposeReadingMemory();
   clearGlossaryReview();
   clearTaskbarToast();
-  materialEpoch++; clearTimeout(materialPositionTimer); clearTimeout(historyTimer); historyTimer = undefined;
+  disposeMaterialSync();
+  disposeHistory();
   configEditor.dispose();
   importWorkflow.dispose();
   recognitionWorkflow.dispose();
   pdfFigureWorkflow.dispose();
   exportWorkflow.dispose();
-  readAlongController?.dispose();
-  readAlongController = null;
-  readAlongHighlighter.dispose();
+  disposeReadAlong();
   resetDocument();
   window.document?.documentElement?.classList?.remove('dark');
   colorSchemeMedia.removeEventListener?.('change', applyTheme);
@@ -5470,4 +3490,6 @@ onUnmounted(() => {
   window.removeEventListener('pointerdown', handleActionMenuOutsidePointer, true);
   window.document.removeEventListener?.('fullscreenchange', leaveFocusWithFullscreen);
 });
+
+defineExpose({captureDocumentMaterialSelection, documentMaterialSelection, markDocumentSelection, applyMaterialResume, historyStatus, buildRichPreview});
 </script>

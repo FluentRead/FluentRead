@@ -4,7 +4,7 @@
  * 主要内容：持有激活实例与页面快照；快捷键只开关当前页面（在输入框和编辑器里打字时不接管），并通过注入的通知端口反馈开启、关闭、错误或不支持；设置中的开关决定页面挂载、配置变化和路由切换后是否自动高亮，消息仍可临时开关当前页；未激活页面始终返回关闭状态。
  * 模块边界：只通过 feature public 与纯数据 protocol 装配，不调用后台、模型或网络服务，不写配置，不接触宿主原文。
  */
-import {installInformationHighlight, type InformationHighlightController} from '@/src/features/information-highlight/public';
+import type {InformationHighlightController} from '@/src/features/information-highlight/public';
 import type {InformationHighlightState} from '@/src/features/information-highlight/protocol';
 import {normalizeInformationHighlightPreferences, type InformationHighlightPreferences} from '@/src/core/config/informationHighlight';
 import {readVisibleTranslationRoot} from '@/src/features/full-page-translation/content/public';
@@ -51,7 +51,16 @@ export function createInformationHighlightContentRuntime(ports: {
     canToggle?(): boolean;
     notice?(message: InformationHighlightNotice): void;
 }): InformationHighlightContentRuntime {
-    let controller: InformationHighlightController | undefined, preference = normalizeInformationHighlightPreferences(ports.preferences);
+    let controller: InformationHighlightController | undefined;
+    let preference = normalizeInformationHighlightPreferences(ports.preferences);
+    let mounted = false;
+    let mountEpoch = 0;
+    let activeIsCurrent: (() => boolean) | undefined;
+    let loading: Promise<void> | undefined;
+    let desiredEnabled = false;
+    // 只有快捷键开启的会话才提示问题，且每次开启最多提示一次；自动高亮在后台页面保持安静。
+    let announce = false;
+    let lastError: string | undefined;
     const listeners = new Set<(state: InformationHighlightState) => void>();
     const idle = (): InformationHighlightState => ({enabled: false, phase: 'idle', sessionId: '0', processedParagraphs: 0,
         queuedParagraphs: 0, highlightedSpans: 0, mode: preference.mode});
@@ -66,55 +75,124 @@ export function createInformationHighlightContentRuntime(ports: {
         const view = ports.document.defaultView as (Window & {Highlight?: unknown; CSS?: {highlights?: unknown}}) | null;
         return Boolean(view?.Highlight && view.CSS?.highlights);
     };
-    function unmount(): void {controller?.dispose(); controller = undefined; emitState(idle());}
+    const snapshot = (): InformationHighlightState => {
+        if (controller) return controller.getState();
+        if (!mounted) return idle();
+        if (lastError) return {...idle(), phase: 'error', errorCode: lastError};
+        if (desiredEnabled) return {...idle(), enabled: true, phase: 'analyzing'};
+        return idle();
+    };
+    const ensureLoaded = (epoch: number): void => {
+        if (loading) return;
+        const checkCurrent = activeIsCurrent!;
+        loading = import('@/src/features/information-highlight/public').then(({installInformationHighlight}) => {
+            if (!mounted || epoch !== mountEpoch || !checkCurrent()) return;
+            loading = undefined;
+            const owner = installInformationHighlight(ports.document, preference, {
+                isCurrent: checkCurrent,
+                readTranslationRoot: ports.readTranslationRoot,
+                translateRange: ports.translateRange,
+                changed(state) {
+                    emitState(state);
+                    if (state.phase !== 'error' && state.phase !== 'unsupported') return;
+                    if (!announce) return;
+                    announce = false;
+                    ports.notice?.(state.phase === 'unsupported' ? 'unsupported' : 'error');
+                },
+            });
+            controller = owner;
+            if (desiredEnabled) owner.setEnabled(true);
+        }, () => {
+            if (!mounted || epoch !== mountEpoch) return;
+            loading = undefined;
+            desiredEnabled = false;
+            lastError = 'INFORMATION_HIGHLIGHT_LOAD_FAILED';
+            emitState(snapshot());
+            if (announce) {
+                announce = false;
+                ports.notice?.('error');
+            }
+        });
+    };
+    const applyEnabled = (enabled: boolean): InformationHighlightState => {
+        if (!mounted) return idle();
+        lastError = undefined;
+        if (controller) return controller.setEnabled(enabled);
+        desiredEnabled = enabled;
+        if (!enabled) {
+            const next = idle();
+            emitState(next);
+            return next;
+        }
+        if (!isSupported()) {
+            desiredEnabled = false;
+            const unsupported: InformationHighlightState = {...idle(), phase: 'unsupported'};
+            emitState(unsupported);
+            if (announce) {
+                announce = false;
+                ports.notice?.('unsupported');
+            }
+            return unsupported;
+        }
+        const next = snapshot();
+        emitState(next);
+        ensureLoaded(mountEpoch);
+        return next;
+    };
+    function unmount(): void {
+        mountEpoch += 1;
+        mounted = false;
+        activeIsCurrent = undefined;
+        loading = undefined;
+        desiredEnabled = false;
+        announce = false;
+        lastError = undefined;
+        controller?.dispose();
+        controller = undefined;
+        emitState(idle());
+    }
     return {
         mount(signal, isCurrent) {
-            if (signal.aborted || !isCurrent() || controller) return;
-            // 只有快捷键开启的会话才提示问题，且每次开启最多提示一次；自动高亮在后台页面保持安静。
-            let announce = false;
-            const owner = installInformationHighlight(ports.document, preference, {isCurrent, readTranslationRoot: ports.readTranslationRoot,
-                translateRange: ports.translateRange, changed(state) {
-                emitState(state);
-                if (state.phase !== 'error' && state.phase !== 'unsupported') return;
-                if (!announce) return;
-                announce = false;
-                ports.notice?.(state.phase === 'unsupported' ? 'unsupported' : 'error');
-            }});
-            controller = owner;
+            if (signal.aborted || !isCurrent() || mounted) return;
+            mountEpoch += 1;
+            const epoch = mountEpoch;
+            mounted = true;
+            activeIsCurrent = isCurrent;
+            lastError = undefined;
             autoEnabled = resolveAutoEnabled();
-            if (autoEnabled) owner.setEnabled(true);
+            if (autoEnabled) applyEnabled(true);
             // 快捷键只切换这个页面的会话，不写配置；网站停用或页面挂起时不接管按键。
             ports.document.addEventListener('keydown', event => {
-                if (!event.isTrusted || event.repeat || controller !== owner || !isCurrent() || ports.canToggle?.() === false
+                if (!event.isTrusted || event.repeat || !mounted || mountEpoch !== epoch || !isCurrent() || ports.canToggle?.() === false
                     || !preference.hotkeyEnabled || !matchesConfiguredHotkey(event, 'custom', preference.hotkey)) return;
                 // 正在输入框或编辑器里打字：不带 Ctrl/Command 的组合键可能是在输入字符（macOS 的 Option 组合），不抢走。
                 const target = event.composedPath()[0] as Element | undefined;
                 if (!event.ctrlKey && !event.metaKey && target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
                 event.preventDefault(); event.stopPropagation();
-                const enable = !owner.getState().enabled;
+                const enable = !snapshot().enabled;
                 announce = enable;
-                const state = owner.setEnabled(enable);
+                const state = applyEnabled(enable);
                 if (state.enabled === enable && state.phase !== 'unsupported') ports.notice?.(enable ? 'on' : 'off');
             }, {capture: true, signal});
-            signal.addEventListener('abort', () => {owner.dispose(); if (controller === owner) {controller = undefined; emitState(idle());}}, {once: true});
+            signal.addEventListener('abort', () => {if (mountEpoch === epoch) unmount();}, {once: true});
         },
         unmount,
-        getState: () => controller?.getState() ?? idle(),
-        setEnabled: enabled => controller?.setEnabled(enabled) ?? idle(),
-        retry: () => controller?.retry() ?? idle(),
+        getState: snapshot,
+        setEnabled: applyEnabled,
+        retry: () => controller ? controller.retry() : applyEnabled(true),
         updatePreferences(next, href) {
             preference = normalizeInformationHighlightPreferences(next);
             const nextAutoEnabled = resolveAutoEnabled(href);
             const toggled = autoEnabled !== nextAutoEnabled;
             autoEnabled = nextAutoEnabled;
             controller?.updatePreferences(preference);
-            if (toggled) controller?.setEnabled(nextAutoEnabled);
+            if (toggled) applyEnabled(nextAutoEnabled);
         },
         // 路由切换结束上一页的临时会话；按新路由站点规则与全局开关决定是否自动高亮。
         routeChanged(href) {
-            controller?.setEnabled(false);
+            applyEnabled(false);
             autoEnabled = resolveAutoEnabled(href);
-            if (autoEnabled) controller?.setEnabled(true);
+            if (autoEnabled) applyEnabled(true);
         },
         isSupported,
         subscribe(listener) {

@@ -69,8 +69,8 @@ function fixture(html = '<article><p id="paragraph">The extraordinary algorithm 
         getClientRects() {return [{left: start * 10, right: end * 10, top: 20, bottom: 40, width: (end - start) * 10, height: 20}];},
     } as unknown as Range;};
     const flush = async () => {const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(0)); for (let i = 0; i < 6; i++) await Promise.resolve();};
-    // 1440ms 覆盖页面只改样式时放慢后的最长稳定窗口。
-    const settle = async () => {vi.advanceTimersByTime(1440); for (let i = 0; i < 350; i++) await flush();};
+    // 1440ms 覆盖页面只改样式时放慢后的最长稳定窗口；先推进微任务与动态 import 再触发防抖计时器。
+    const settle = async () => {await vi.advanceTimersByTimeAsync(1440); for (let i = 0; i < 350; i++) await flush(); await vi.advanceTimersByTimeAsync(1440); for (let i = 0; i < 350; i++) await flush();};
     const mutate = (target: Node, type = 'characterData', addedNodes: Node[] = [], removedNodes: Node[] = []) => {
         for (const entry of observers) if (entry.root === target.getRootNode() && !entry.disconnect.mock.calls.length) entry.callback([{target, type, addedNodes, removedNodes} as unknown as MutationRecord], {} as MutationObserver);
     };

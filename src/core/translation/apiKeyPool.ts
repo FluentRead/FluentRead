@@ -103,13 +103,31 @@ function normalizeCooldownMs(value: number | undefined, fallback: number): numbe
   return value !== undefined && Number.isFinite(value) ? Math.max(1000, value) : fallback;
 }
 
+const INVALID_API_KEY_CODE_RE = /(^|[_-])(api[_-]?key[_-]?invalid|invalid[_-]?api[_-]?key|invalid[_-]?token)([_-]|$)/;
+const API_KEY_SUBJECT_RE = /\b(?:api[ _-]?key|access token|auth token)\b/;
+const API_KEY_STATUS_RE = /\b(?:invalid|not valid|expired)\b/;
+const API_KEY_SHORT_STATUS_RE = /\b(?:invalid|expired)\b/;
+const TOKEN_STATUS_RE = /\btoken (?:is )?(?:invalid|not valid|expired)\b|\b(?:invalid|expired) token(?:[.!,:;]|$)/;
+
+function hasInvalidApiKeyMessage(message: string): boolean {
+  if (TOKEN_STATUS_RE.test(message)) return true;
+  if (!API_KEY_SUBJECT_RE.test(message) || !API_KEY_STATUS_RE.test(message)) return false;
+  for (const line of message.split('\n')) {
+    const subject = API_KEY_SUBJECT_RE.exec(line);
+    if (!subject) continue;
+    if (API_KEY_STATUS_RE.test(line.slice(subject.index + subject[0].length))) return true;
+    const status = API_KEY_SHORT_STATUS_RE.exec(line);
+    if (status && API_KEY_SUBJECT_RE.test(line.slice(status.index + status[0].length))) return true;
+  }
+  return false;
+}
+
 export function classifyApiKeyFailure(input: ApiKeyFailureInput): ApiKeyFailureClass {
   const kind = input.kind;
   if (kind === 'cancelled' || input.name === 'AbortError') return 'none';
   const code = input.code?.toLowerCase() ?? '';
   const message = input.message?.toLowerCase() ?? '';
-  if (/(^|[_-])(api[_-]?key[_-]?invalid|invalid[_-]?api[_-]?key|invalid[_-]?token)([_-]|$)/.test(code)
-    || /\b(?:api[ _-]?key|access token|auth token)\b.*\b(?:invalid|not valid|expired)\b|\b(?:invalid|expired)\b.*\b(?:api[ _-]?key|access token|auth token)\b|\btoken (?:is )?(?:invalid|not valid|expired)\b|\b(?:invalid|expired) token(?:[.!,:;]|$)/.test(message)) return 'cooldown';
+  if (INVALID_API_KEY_CODE_RE.test(code) || hasInvalidApiKeyMessage(message)) return 'cooldown';
   if (kind === 'config') return 'none';
   if (kind === 'auth' || kind === 'quota' || kind === 'rate-limit') return 'cooldown';
   if (/(^|[_-])(auth(?:entication|orization)?|quota|rate(?:[_-]?limit)?)([_-]|$)/.test(code)) return 'cooldown';
@@ -284,47 +302,49 @@ export function createApiKeyRotation(options: ApiKeyRotationOptions = {}): ApiKe
   const maxScopes = options.maxScopes === undefined || !Number.isFinite(options.maxScopes)
     ? 64
     : Math.max(1, Math.floor(options.maxScopes));
-  const pools = new Map<string, {pool: ApiKeyPool; touchedAt: number}>();
+  const pools = new Map<string, ApiKeyPool>();
 
-  function getPool(scopeId: string, keyIds: readonly string[], now: number): ApiKeyPool {
+  function getPool(scopeId: string, keyIds: readonly string[]): ApiKeyPool {
     if (typeof scopeId !== 'string' || !scopeId.trim()) throw new TypeError('API key rotation 需要非空 scope id');
-    let entry = pools.get(scopeId);
-    if (!entry) {
+    let pool = pools.get(scopeId);
+    if (!pool) {
       if (pools.size >= maxScopes) {
-        const oldest = [...pools.entries()].sort((left, right) => left[1].touchedAt - right[1].touchedAt)[0]!;
-        pools.delete(oldest[0]);
+        const oldestKey = pools.keys().next().value!;
+        pools.delete(oldestKey);
       }
-      entry = {pool: createApiKeyPool(keyIds, options), touchedAt: now};
-      pools.set(scopeId, entry);
+      pool = createApiKeyPool(keyIds, options);
+      pools.set(scopeId, pool);
     } else {
-      entry.touchedAt = now;
-      entry.pool.sync(keyIds);
+      // Move entry to MRU end in O(1) using Map insertion order.
+      pools.delete(scopeId);
+      pools.set(scopeId, pool);
+      pool.sync(keyIds);
     }
-    return entry.pool;
+    return pool;
   }
 
   return {
     pick(scopeId, keyIds, excludedKeyIds = [], nowInput) {
       const now = normalizeTime(nowInput);
-      return getPool(scopeId, keyIds, now).lease(excludedKeyIds, now);
+      return getPool(scopeId, keyIds).lease(excludedKeyIds, now);
     },
     success(scopeId, key, nowInput) {
       const now = normalizeTime(nowInput);
-      const entry = pools.get(scopeId);
-      if (!entry) return false;
-      if (typeof key === 'string') return entry.pool.reportSuccessForKey(key, now);
-      return entry.pool.reportSuccess(key, now);
+      const pool = pools.get(scopeId);
+      if (!pool) return false;
+      if (typeof key === 'string') return pool.reportSuccessForKey(key, now);
+      return pool.reportSuccess(key, now);
     },
     fail(scopeId, key, kind, nowInput, retryAfterMs) {
       const now = normalizeTime(nowInput);
-      const entry = pools.get(scopeId);
-      if (!entry) return false;
-      if (typeof key === 'string') return entry.pool.reportFailureForKey(key, kind, now, retryAfterMs);
-      return entry.pool.reportFailure(key, kind, now, retryAfterMs);
+      const pool = pools.get(scopeId);
+      if (!pool) return false;
+      if (typeof key === 'string') return pool.reportFailureForKey(key, kind, now, retryAfterMs);
+      return pool.reportFailure(key, kind, now, retryAfterMs);
     },
     nextRetry(scopeId, keyIds, excludedKeyIds = [], nowInput) {
       const now = normalizeTime(nowInput);
-      const pool = getPool(scopeId, keyIds, now);
+      const pool = getPool(scopeId, keyIds);
       const excluded = new Set(excludedKeyIds);
       const states = pool.getState(now).filter((state) => !excluded.has(state.keyId));
       if (states.some((state) => state.weight > 0)) return 0;

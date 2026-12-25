@@ -62,6 +62,35 @@ describe('synchronous translation layout measurements', () => {
         expect(createTranslationLayoutMeasurements().style(owner)).toBeUndefined();
     });
 
+    it('boxMetrics 缓存共享父容器高度并随 invalidate 刷新，异常读数也只探测一次', () => {
+        const {document} = parseHTML('<html><body><div id="parent"></div></body></html>');
+        const parent = document.getElementById('parent')!;
+        let clientReads = 0;
+        let scrollReads = 0;
+        let heightValue = 20;
+        Object.defineProperties(parent, {
+            clientHeight: {configurable: true, get() {clientReads += 1; return heightValue;}},
+            scrollHeight: {configurable: true, get() {scrollReads += 1; return 80;}},
+        });
+        const measurements = createTranslationLayoutMeasurements();
+        expect(measurements.boxMetrics(parent)).toEqual({clientHeight: 20, scrollHeight: 80});
+        expect(measurements.boxMetrics(parent)).toEqual({clientHeight: 20, scrollHeight: 80});
+        expect(clientReads).toBe(1);
+        expect(scrollReads).toBe(1);
+        heightValue = 80;
+        measurements.invalidate();
+        expect(measurements.boxMetrics(parent)).toEqual({clientHeight: 80, scrollHeight: 80});
+        expect(clientReads).toBe(2);
+        expect(scrollReads).toBe(2);
+
+        const broken = document.createElement('div');
+        let brokenReads = 0;
+        Object.defineProperty(broken, 'clientHeight', {configurable: true, get() {brokenReads += 1; throw new Error('no layout');}});
+        expect(measurements.boxMetrics(broken)).toBeUndefined();
+        expect(measurements.boxMetrics(broken)).toBeUndefined();
+        expect(brokenReads).toBe(1);
+    });
+
     it('未知几何不能据此扩大容器', () => {
         const {document, window} = parseHTML('<html><body><main><p>Source.</p></main></body></html>');
         Object.defineProperty(window, 'getComputedStyle', {value: () => style(), configurable: true});

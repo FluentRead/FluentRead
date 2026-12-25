@@ -213,13 +213,18 @@ function hasSubstantialLatinProse(value: string): boolean {
         && words.filter(word => /^\p{Ll}[\p{Ll}\p{M}]+$/u.test(word)).length >= 4;
 }
 
-function isClearlyForeignLatinProse(origin: string, result: string, targetLanguage: string): boolean {
+function isClearlyForeignLatinProse(
+    origin: string,
+    result: string,
+    targetLanguage: string,
+    getOriginLanguage: () => ReturnType<typeof identifyTextLanguage>,
+): boolean {
     // 少量中文旁的品牌、引用或技术词保持保守；常见中文结果不额外生成识别副本。
     if (/\p{Script=Han}/u.test(result) || !/\p{Script=Latin}/u.test(result)) return false;
     const source = createLanguageDetectionCopy(origin).text;
     const translated = createLanguageDetectionCopy(result).text;
     if (!hasSubstantialLatinProse(source) || !hasSubstantialLatinProse(translated)) return false;
-    const sourceLanguage = identifyTextLanguage(origin);
+    const sourceLanguage = getOriginLanguage();
     if (sourceLanguage.status !== 'identified'
         || sourceLanguage.languages.some(language => isLanguageCodeMatch(language, targetLanguage))) return false;
     const resultLanguage = identifyTextLanguage(result);
@@ -305,7 +310,12 @@ function hasAtLeastKanaChars(value: string, minimum: number): boolean {
 }
 
 /** 原文归属必须可信，且引文之外仍有大量外语正文；比例不能独立作为错语种依据。 */
-function hasDominantForeignResidue(origin: string, result: string, targetLanguage: string): boolean {
+function hasDominantForeignResidue(
+    origin: string,
+    result: string,
+    targetLanguage: string,
+    getOriginLanguage: () => ReturnType<typeof identifyTextLanguage>,
+): boolean {
     if (!hasAtLeastForeignResidueChars(result, 60)) return false;
     const translated = residueDetectionCopy(outsideQuotedText(result));
     const han = (translated.match(/\p{Script=Han}/gu) ?? []).length;
@@ -314,7 +324,7 @@ function hasDominantForeignResidue(origin: string, result: string, targetLanguag
     // 无汉字的 Latin 正文继续使用原有统计判定，不扩大不确定混合段落。
     if (arabic < 60 && (han === 0 || latin < 60 || latin <= han * 6)) return false;
     const source = residueDetectionCopy(origin);
-    const identification = identifyTextLanguage(origin);
+    const identification = getOriginLanguage();
     if (identification.status !== 'identified'
         || identification.languages.some(language => isLanguageCodeMatch(language, targetLanguage))) return false;
     if (arabic >= 60 && arabic > han * 6 && (source.match(/\p{Script=Arabic}/gu) ?? []).length >= 60) return true;
@@ -332,8 +342,10 @@ export function isClearlyWrongLanguageResponse(origin: string, result: string, t
     if (!origin.trim() || !result.trim()) return false;
     if (isLikelyCorruptedMojibakeResponse(origin, result)) return true;
     if (!getChineseScript(targetLanguage)) return false;
-    if (isClearlyForeignLatinProse(origin, result, targetLanguage)) return true;
-    if (hasDominantForeignResidue(origin, result, targetLanguage)) return true;
+    let cachedOriginLanguage: ReturnType<typeof identifyTextLanguage> | undefined;
+    const getOriginLanguage = () => cachedOriginLanguage ??= identifyTextLanguage(origin);
+    if (isClearlyForeignLatinProse(origin, result, targetLanguage, getOriginLanguage)) return true;
+    if (hasDominantForeignResidue(origin, result, targetLanguage, getOriginLanguage)) return true;
     if (!hasAtLeastKanaChars(result, 16)) return false;
     const unquoted = outsideQuotedText(result);
     const kanaCount = (unquoted.match(KANA_CHARACTERS) ?? []).length;

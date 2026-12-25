@@ -7,9 +7,21 @@
  */
 
 import {normalizeExcludedTags} from '@/src/core/config/pageTranslation';
+import {builtinSiteRulePack} from '../site-adaptation/catalog';
+import {createComposedSiteRuleIndex} from '../site-adaptation/compiler';
+import type {HostnameSuffixIndex} from '../site-adaptation/hostIndex';
 import {TranslationCandidateCore} from './engine';
-import {getDefaultTranslationAdapters} from './registry';
 import type {TranslationCandidate, TranslationScope, TranslationSiteAdapter} from './types';
+
+let builtinRuleIndex: HostnameSuffixIndex | null = null;
+function getBuiltinAdaptersForUrl(url: URL): readonly TranslationSiteAdapter[] {
+    builtinRuleIndex ??= createComposedSiteRuleIndex(builtinSiteRulePack, {
+        enabled: true,
+        disabledRuleIds: [],
+        custom: {version: 1, rules: []},
+    });
+    return builtinRuleIndex.matchAdapters(url);
+}
 
 let cachedHref = '';
 const cachedCores = new Map<TranslationScope, TranslationCandidateCore>();
@@ -69,9 +81,10 @@ export function getCurrentTranslationCore(scope: TranslationScope = 'content'): 
     }
     let core = cachedCores.get(scope);
     if (!core) {
+        const url = new URL(href);
         core = new TranslationCandidateCore({
-            url: new URL(href),
-            adapters: currentAdapters ?? getDefaultTranslationAdapters(),
+            url,
+            adapters: currentAdapters ?? getBuiltinAdaptersForUrl(url),
             scope,
             includeSidebarRegions: currentIncludeSidebarRegions,
             excludedSelectors: currentExcludedSelectors,

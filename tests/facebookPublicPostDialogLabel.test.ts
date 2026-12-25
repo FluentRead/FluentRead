@@ -79,7 +79,7 @@ describe('Facebook 原生 post dialog label 的内置能力', () => {
         expect(isFacebookPublicPostDialogLabel(note)).toBe(false);
     });
 
-    it.each(['missing-idref', 'empty-idref', 'near-id', 'missing-id', 'duplicate-id', 'duplicate-token',
+    it.each(['missing-idref', 'empty-idref', 'near-id', 'missing-id', 'duplicate-id', 'external-duplicate-id', 'duplicate-token',
         'two-heading-targets', 'non-heading-idref', 'outside-span-idref', 'external-idref',
         'missing-article', 'two-articles', 'missing-message', 'two-messages', 'message-outside-main',
         'body-heading', 'two-ui-headings', 'no-dialog', 'second-dialog', 'detached-dialog', 'detached-other-dialog',
@@ -91,6 +91,7 @@ describe('Facebook 原生 post dialog label 的内置能力', () => {
             if (problem === 'near-id') dialog.setAttribute('aria-labelledby', `${label.id}-near`);
             if (problem === 'missing-id') label.removeAttribute('id');
             if (problem === 'duplicate-id') dialog.appendChild(label.cloneNode(true));
+            if (problem === 'external-duplicate-id') document.body.appendChild(label.cloneNode(true));
             if (problem === 'duplicate-token') dialog.setAttribute('aria-labelledby', `${label.id} ${label.id}`);
             if (problem === 'two-heading-targets') {heading.id = 'heading-id'; dialog.setAttribute('aria-labelledby', `${label.id} heading-id`);}
             if (problem === 'non-heading-idref') dialog.setAttribute('aria-labelledby', 'native-post');

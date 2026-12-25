@@ -5,9 +5,9 @@
  * 模块边界：这是纯同步状态机，不订阅配置、不读取浏览器或全局 DOM；内容应用负责持有和释放生命周期。
  */
 import {createComposedSiteRuleIndex} from './compiler';
-import {HostnameSuffixIndex} from './hostIndex';
+import type {HostnameSuffixIndex, IndexedSiteRuleEntry} from './hostIndex';
 import {normalizeSiteAdaptationSettings} from './schema';
-import type {SiteRulePack} from './types';
+import type {SiteAdaptationSettings, SiteRulePack} from './types';
 import type {TranslationSiteAdapter} from '../translation/types';
 
 export interface SiteAdaptationSession {
@@ -16,32 +16,89 @@ export interface SiteAdaptationSession {
     matchAdapters(url: URL): readonly TranslationSiteAdapter[];
 }
 
-/** 发布前失效旧会话，避免在途请求穿越更新后的保护区。 */
+function sameJsonValue(left: unknown, right: unknown): boolean {
+    if (left === right) return true;
+    if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null) return false;
+    if (Array.isArray(left) || Array.isArray(right)) {
+        if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+        for (let i = 0; i < left.length; i += 1) {
+            if (!sameJsonValue(left[i], right[i])) return false;
+        }
+        return true;
+    }
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    if (leftKeys.length !== rightKeys.length) return false;
+    const leftRecord = left as Record<string, unknown>;
+    const rightRecord = right as Record<string, unknown>;
+    for (const key of leftKeys) {
+        if (!Object.prototype.hasOwnProperty.call(rightRecord, key) || !sameJsonValue(leftRecord[key], rightRecord[key])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function idsKey(entries: readonly {readonly rule: {readonly id: string}}[]): string {
+    if (entries.length === 0) return '';
+    let key = entries[0]!.rule.id;
+    for (let i = 1; i < entries.length; i += 1) key += `\0${entries[i]!.rule.id}`;
+    return key;
+}
+
+function createDeferredAdapters(index: HostnameSuffixIndex): TranslationSiteAdapter[] {
+    let lastHref = '';
+    let lastMatchedOrders: Set<number> | null = null;
+    const matchesOrder = (url: URL, order: number): boolean => {
+        if (lastHref !== url.href || lastMatchedOrders === null) {
+            lastHref = url.href;
+            lastMatchedOrders = new Set(index.matchEntries(url).map((entry) => entry.order));
+        }
+        return lastMatchedOrders.has(order);
+    };
+    return index.getEntries().map((entry: IndexedSiteRuleEntry): TranslationSiteAdapter => ({
+        id: entry.rule.id,
+        priority: entry.rule.priority,
+        allScopes: entry.rule.allScopes,
+        matches: (url) => matchesOrder(url, entry.order),
+        decide: (element, context) => index.getOrCompile(entry).decide(element, context),
+        shouldStayOriginal: (element, context) => index.getOrCompile(entry).shouldStayOriginal?.(element, context) === true,
+        shouldOmitFromTranslation: (element, context) => index.getOrCompile(entry).shouldOmitFromTranslation?.(element, context) === true,
+        shouldIgnoreMutation: (element, context) => index.getOrCompile(entry).shouldIgnoreMutation?.(element, context) === true,
+        get observedAttributes() { return index.getOrCompile(entry).observedAttributes; },
+        get attributeDependencies() { return index.getOrCompile(entry).attributeDependencies; },
+        get forceTranslate() { return index.getOrCompile(entry).forceTranslate; },
+    }));
+}
+
+/** 发布前失效旧会话，避免在途请求穿越更新后的保护区；先提交内部状态并在端口抛错时原子回滚。 */
 export function createSiteAdaptationSession(pack: SiteRulePack, ports: {
     invalidate(): void;
     apply(adapters: readonly TranslationSiteAdapter[]): void;
 }): SiteAdaptationSession {
-    let previous: string | null = null;
+    let hasPrevious = false;
+    let previousSettings: SiteAdaptationSettings | null = null;
     let ruleIndex: HostnameSuffixIndex | null = null;
     let urlScoped = false;
     let routeHref: string | null = null;
     let matchedRules: string | null = null;
-    const idsKey = (entries: readonly {readonly rule: {readonly id: string}}[]): string =>
-        JSON.stringify(entries.map((entry) => entry.rule.id));
     return {
         update(value, url) {
             const settings = normalizeSiteAdaptationSettings(value);
-            const key = JSON.stringify(settings);
-            if (key === previous) return false;
+            if (previousSettings !== null && sameJsonValue(settings, previousSettings)) return false;
             const nextIndex = createComposedSiteRuleIndex(pack, settings);
             const effectiveHref = url?.href ?? routeHref;
             const effectiveUrl = effectiveHref !== null ? new URL(effectiveHref) : null;
             const matchedEntries = effectiveUrl ? nextIndex.matchEntries(effectiveUrl) : null;
             const nextAdapters = matchedEntries
                 ? nextIndex.compileMatchedEntries(matchedEntries)
-                : nextIndex.getEntries().map((entry) => nextIndex.getOrCompile(entry));
-            if (previous !== null) ports.invalidate();
-            ports.apply(nextAdapters);
+                : createDeferredAdapters(nextIndex);
+            const prevHasPrevious = hasPrevious;
+            const prevSettings = previousSettings;
+            const prevRuleIndex = ruleIndex;
+            const prevUrlScoped = urlScoped;
+            const prevRouteHref = routeHref;
+            const prevMatchedRules = matchedRules;
             ruleIndex = nextIndex;
             urlScoped = effectiveUrl !== null;
             // 配置回调可能先于同一批次的路由事件。一次失效后同步最新 URL，
@@ -50,21 +107,42 @@ export function createSiteAdaptationSession(pack: SiteRulePack, ports: {
             if (matchedEntries !== null) {
                 matchedRules = idsKey(matchedEntries);
             }
-            previous = key;
+            previousSettings = settings;
+            hasPrevious = true;
+            try {
+                if (prevHasPrevious) ports.invalidate();
+                ports.apply(nextAdapters);
+            } catch (error) {
+                hasPrevious = prevHasPrevious;
+                previousSettings = prevSettings;
+                ruleIndex = prevRuleIndex;
+                urlScoped = prevUrlScoped;
+                routeHref = prevRouteHref;
+                matchedRules = prevMatchedRules;
+                throw error;
+            }
             return true;
         },
         routeChanged(url) {
             const entries = ruleIndex ? ruleIndex.matchEntries(url) : [];
             const nextRules = idsKey(entries);
             const changed = matchedRules !== null && matchedRules !== nextRules;
-            if (changed) {
-                ports.invalidate();
-                if (urlScoped && ruleIndex) {
-                    ports.apply(ruleIndex.compileMatchedEntries(entries));
-                }
-            }
+            const prevRouteHref = routeHref;
+            const prevMatchedRules = matchedRules;
             routeHref = url.href;
             matchedRules = nextRules;
+            if (changed) {
+                try {
+                    ports.invalidate();
+                    if (urlScoped && ruleIndex) {
+                        ports.apply(ruleIndex.compileMatchedEntries(entries));
+                    }
+                } catch (error) {
+                    routeHref = prevRouteHref;
+                    matchedRules = prevMatchedRules;
+                    throw error;
+                }
+            }
             return changed;
         },
         matchAdapters(url) {

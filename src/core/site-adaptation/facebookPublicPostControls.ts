@@ -11,6 +11,7 @@ import {
     isFacebookOwned as isOwned, facebookNativeElements as nativeElements,
     facebookNativeChildren as children, facebookNativeTextValue as text,
     facebookOnlyNativeChild as onlyChild, facebookControlSemanticAttributes as blockedAttributes,
+    facebookEveryNativeElement as everyNativeElement,
     readFacebookSyncCache,
 } from './facebookPublicPostDialogLabel';
 import {hasFacebookPublicPostReplyCard} from './facebookPublicPostReplySummary';
@@ -69,7 +70,7 @@ function computeFacebookPublicPostControl(element: Element): boolean {
     if (!context || button.closest('[role="article"]') !== context.article) return false;
     if (sort) return isCommentSort(button, span, context.article);
     if (button.hasAttribute('aria-haspopup') || button.hasAttribute('aria-expanded')
-        || ![span, ...nativeElements(span, '*')].every(node => plain(node, 'span') && !node.hasAttribute('aria-hidden'))) return false;
+        || !everyNativeElement(span, node => plain(node, 'span') && !node.hasAttribute('aria-hidden'))) return false;
     const inner = onlyChild(span, 'span');
     return Boolean(inner && (share ? span.getAttribute('dir') === 'auto'
         : inner.getAttribute('dir') === 'auto' && hasFacebookPublicPostReplyCard(button)));

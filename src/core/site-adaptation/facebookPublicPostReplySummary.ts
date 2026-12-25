@@ -11,6 +11,7 @@ import {
     isFacebookOwned as isOwned, facebookNativeElements as nativeElements,
     facebookNativeChildren as children, facebookNativeTextValue as text,
     facebookOnlyNativeChild as onlyChild, facebookControlSemanticAttributes as blockedAttributes,
+    facebookEveryNativeElement as everyNativeElement,
     readFacebookSyncCache,
 } from './facebookPublicPostDialogLabel';
 import type {SynchronousDomReadCache} from '../translation/dom';
@@ -26,7 +27,7 @@ function wrapper(element: Element, tag = 'div'): boolean {
 }
 
 function textSlot(element: Element, separator = false): boolean {
-    return [element, ...nativeElements(element, '*')].every(node =>
+    return everyNativeElement(element, node =>
         (node === element || node.localName === 'span')
         && !blockedAttributes.some(attribute => node.hasAttribute(attribute))
         && (separator || !node.hasAttribute('aria-hidden')));
@@ -37,8 +38,17 @@ function avatarSlot(element: Element): boolean {
     if (!container || !wrapper(element) || !wrapper(container)) return false;
     const svg = onlyChild(container, 'svg');
     if (!svg || svg.getAttribute('aria-hidden') !== 'true' || svg.getAttribute('role') !== 'none') return false;
-    return text(svg) === '' && nativeElements(svg, '*').every(node => ['mask', 'circle', 'g', 'image'].includes(node.localName))
-        && nativeElements(svg, 'mask').length === 1 && nativeElements(svg, 'image').length === 1;
+    if (text(svg) !== '') return false;
+    let maskCount = 0;
+    let imageCount = 0;
+    const valid = everyNativeElement(svg, node => {
+        const tag = node.localName;
+        if (tag === 'mask') maskCount += 1;
+        else if (tag === 'image') imageCount += 1;
+        else if (tag !== 'circle' && tag !== 'g') return false;
+        return true;
+    }, false);
+    return valid && maskCount === 1 && imageCount === 1;
 }
 
 function computeFacebookPublicPostReplyCard(button: Element): boolean {
@@ -91,8 +101,8 @@ function computeFacebookPublicPostReplySummary(element: Element): boolean {
         profile.closest('[role="article"]') === context.article && !profile.closest(bodySelector));
     if (profiles.length !== 1) return false;
     const links = nativeElements(profiles[0]!, 'h3 a[role="link"]');
-    if (links.length !== 1 || !nativeElements(links[0]!, '*').every(node =>
-        ['b', 'span'].includes(node.localName) && !blockedAttributes.some(attribute => node.hasAttribute(attribute)))) return false;
+    if (links.length !== 1 || !everyNativeElement(links[0]!, node =>
+        ['b', 'span'].includes(node.localName) && !blockedAttributes.some(attribute => node.hasAttribute(attribute)), false)) return false;
     const name = text(links[0]!);
     return name.length > 0 && text(author) === `${name}回复了`;
 }

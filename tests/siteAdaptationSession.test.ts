@@ -167,5 +167,22 @@ describe('网站适配会话切换', () => {
         expect(adapter.observedAttributes).toEqual(expect.arrayContaining(['id', 'class']));
         expect(adapter.attributeDependencies).toEqual(expect.arrayContaining(['id', 'class']));
         expect(adapter.forceTranslate).toEqual(['#forced']);
+
+        // 覆盖空规则列表的 idsKey('') 与多规则 idsKey('a\0b') 分支
+        expect(session.update({enabled: false}, new URL('https://example.test/empty'))).toBe(true);
+        expect(applied).toHaveLength(0);
+        const multiSession = createSiteAdaptationSession(
+            {
+                version: 1,
+                profiles: {},
+                rules: [
+                    {...pack.rules[0]!, id: 'r1'},
+                    {...pack.rules[0]!, id: 'r2'},
+                ],
+            },
+            {invalidate: vi.fn(), apply: (adapters) => { applied = [...adapters]; }},
+        );
+        expect(multiSession.update({enabled: true}, new URL('https://example.test/articles/1'))).toBe(true);
+        expect(applied.length).toBeGreaterThanOrEqual(2);
     });
 });

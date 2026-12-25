@@ -767,11 +767,7 @@ export class VideoAiFullCaptureController {
       // 浏览器不支持 16 kHz 时自动回退默认采样率并由下方重采样统一转换。
       decodeContext = createAudioContext(AudioContextClass, {sampleRate: VIDEO_AI_SAMPLE_RATE});
       const decoded = await Promise.race([
-        decodeContext.decodeAudioData(
-          encoded.buffer instanceof ArrayBuffer && encoded.byteOffset === 0 && encoded.byteLength === encoded.buffer.byteLength
-            ? encoded.buffer
-            : encoded.slice().buffer,
-        ),
+        decodeContext.decodeAudioData(encoded.buffer),
         interrupted,
       ]);
       // decode 与取消可在同一 turn 竞争；成功分支已赢得 race 也不代表会话仍有效。

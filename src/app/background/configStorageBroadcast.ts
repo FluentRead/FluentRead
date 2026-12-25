@@ -167,7 +167,7 @@ export function installConfigStorageBroadcast(
                         runtime.warn('[FluentRead] 扩展配置变化广播失败', error);
                     }
                 });
-                let tabMessage: unknown = baseMessage;
+                let tabMessage: unknown = revision > 0 ? {...baseMessage, revision} : baseMessage;
                 if (key === 'local:config') {
                     const fingerprint = computeTabConfigFingerprint(value);
                     if (fingerprint === lastTabConfigFingerprint) return;

@@ -1011,4 +1011,31 @@ describe('free pool availability waits keep global attempt capacity usable', () 
         expect(translate).toHaveBeenCalledTimes(1);
         expect(vi.getTimerCount()).toBe(0);
     });
+
+    it('双候选请求中仅一条进入冷却时，不误醒仍在等待另一条健康线路并发槽位的请求', async () => {
+        const hangA = deferred<string>();
+        const holdB = deferred<string>();
+        const translateA = vi.fn(() => hangA.promise);
+        const translateB = vi.fn(() => holdB.promise);
+        const run = createFreeFallbackRunner(3, {random: () => 0});
+        const a = {...candidate('line-a', translateA), maxConcurrency: 1};
+        const b = {...candidate('line-b', translateB), maxConcurrency: 1};
+
+        // a 忽略 abort 并在 100ms 超时触发 wakeAvailabilityWaiter('line-a', true)，此时 work.settlement 尚未完成，waiter 仍在 availabilityWaiters
+        const reqA = run([a], {...ownerOptions, timeoutMs: 100, cooldownMs: 30_000}).catch(error => error);
+        const reqB = run([b], {...ownerOptions, timeoutMs: 2_000, cooldownMs: 30_000});
+        await settleImmediateWork();
+        const waiter = run([a, b], {...ownerOptions, timeoutMs: 5_000, cooldownMs: 30_000});
+        await settleImmediateWork();
+
+        await vi.advanceTimersByTimeAsync(100);
+        expect(String(await reqA)).toContain('请求超时');
+        await settleImmediateWork();
+
+        holdB.resolve('来自 B');
+        hangA.resolve('late A');
+        await expect(reqB).resolves.toBe('来自 B');
+        await expect(waiter).resolves.toBe('来自 B');
+        expect(translateB).toHaveBeenCalledTimes(2);
+    });
 });

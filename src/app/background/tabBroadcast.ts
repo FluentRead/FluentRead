@@ -39,15 +39,21 @@ function boundRecipientIds(ids: Iterable<number>, maxRecipients: number): number
     const sorted = [...new Set(ids)].sort((left, right) => left - right);
     return sorted.length > maxRecipients ? sorted.slice(sorted.length - maxRecipients) : sorted;
 }
-type Invalidation = {type: string; key?: 'local:config'; reason?: VocabularyBookChangedMessage['reason']; entryId?: string};
+type Invalidation = {type: string; key?: 'local:config'; revision?: number; reason?: VocabularyBookChangedMessage['reason']; entryId?: string};
 interface InvalidationOwner {message: Invalidation; sequence: number; signal?: AbortSignal; waiters: Array<() => void>}
 const VOCABULARY_REASONS = new Set<VocabularyBookChangedMessage['reason']>([
     'upsert', 'note', 'review', 'manual-mastered', 'relearn', 'remove', 'undo', 'clear', 'import',
 ]);
+function readPositiveRevision(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
 function invalidationIntent(message: unknown): Invalidation {
     if (message && typeof message === 'object' && !Array.isArray(message)) {
-        const {type, key, reason, entryId} = message as {type?: unknown; key?: unknown; reason?: unknown; entryId?: unknown};
-        if (type === CONFIG_STORAGE_CHANGED_MESSAGE && key === 'local:config') return {type, key};
+        const {type, key, revision, reason, entryId} = message as {type?: unknown; key?: unknown; revision?: unknown; reason?: unknown; entryId?: unknown};
+        if (type === CONFIG_STORAGE_CHANGED_MESSAGE && key === 'local:config') {
+            const validRevision = readPositiveRevision(revision);
+            return validRevision !== undefined ? {type, key, revision: validRevision} : {type, key};
+        }
         if (type === 'fluentReadReadingModelInputsChanged' || type === TRANSLATION_CACHE_CLEARED_MESSAGE
             || type === PERSONAL_CORRECTIONS_CHANGED) return {type};
         if (type === VOCABULARY_BOOK_CHANGED_MESSAGE && VOCABULARY_REASONS.has(reason as VocabularyBookChangedMessage['reason'])) {
@@ -184,8 +190,14 @@ export function createTabBroadcastRuntime(dependencies: TabBroadcastDependencies
             const intent = invalidationIntent(message);
             const key = `${intent.type}:${intent.key ?? ''}`;
             const owners = pendingIntents.get(key) ?? new Map<AbortSignal | undefined, InvalidationOwner>();
-            const owner: InvalidationOwner = owners.get(signal) ?? {message: intent, sequence: 0, signal, waiters: []};
-            owner.message = intent;
+            const existing = owners.get(signal);
+            const owner: InvalidationOwner = existing ?? {message: intent, sequence: 0, signal, waiters: []};
+            if (existing && intent.type === CONFIG_STORAGE_CHANGED_MESSAGE && intent.key === 'local:config') {
+                const maxRevision = Math.max(existing.message.revision ?? 0, intent.revision ?? 0);
+                owner.message = maxRevision > 0 ? {...intent, revision: maxRevision} : intent;
+            } else {
+                owner.message = intent;
+            }
             owner.sequence = ++intentSequence;
             const completion = new Promise<void>(resolve => {owner.waiters.push(resolve);});
             owners.set(signal, owner);

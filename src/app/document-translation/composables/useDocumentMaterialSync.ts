@@ -139,7 +139,7 @@ export function useDocumentMaterialSync(options: UseDocumentMaterialSyncOptions)
       locator: exact ?? {
         kind: 'document',
         fingerprint: item.historyId,
-        page: options.isPdfDocument.value ? options.pdfPage.value : options.readerPage.value,
+        page: options.readerPage.value,
         ...(options.isEpubDocument.value
           ? {section: `epub:${options.epubChapterIndex.value}`}
           : options.isDocxDocument.value

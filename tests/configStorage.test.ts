@@ -1036,5 +1036,11 @@ describe('远程配置 storage port', () => {
         expect(await remote.getItem('local:config', {minRevision: 10})).toBeNull();
         publicProjection.get.mockResolvedValueOnce({to: 'pt', __fluentConfigRevision: 1});
         expect(await remote.getItem('local:config')).toEqual({to: 'pt', __fluentConfigRevision: 1});
+
+        // 投影无 revision（resolvedRevision === 0）且当前无下限时，不提升 minRevisions（覆盖 configStorage.ts:652 false）
+        sendMessage.mockResolvedValueOnce({success: true, value: null});
+        expect(await remote.getItem('local:config', {minRevision: 10})).toBeNull();
+        publicProjection.get.mockResolvedValueOnce({to: 'ru'});
+        expect(await remote.getItem('local:config')).toEqual({to: 'ru'});
     });
 });

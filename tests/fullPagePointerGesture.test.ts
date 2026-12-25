@@ -79,5 +79,22 @@ describe('fullPagePointerGesture lifecycle cleanup and passive listeners', () =>
         controller.abort();
         vi.advanceTimersByTime(600);
         expect(toggleFullPage).toHaveBeenCalledTimes(1);
+
+        // 5. wheel (passive), contextmenu, and pointercancel cancel long press
+        const ctrl2 = new AbortController();
+        installFullPagePointerGesture({
+            signal: ctrl2.signal,
+            getActiveGesture: () => 'LongPress',
+            toggleFullPage,
+        });
+        const wheelCall = addDocSpy.mock.calls.find(([type]) => type === 'wheel');
+        expect(wheelCall?.[2]).toMatchObject({capture: true, passive: true});
+        for (const cancelType of ['wheel', 'contextmenu', 'pointercancel'] as const) {
+            document.dispatchEvent(createMouseEvent(DomEvent, 'mousedown'));
+            document.dispatchEvent(new DomEvent(cancelType, {bubbles: true, cancelable: true}));
+            vi.advanceTimersByTime(600);
+            expect(toggleFullPage).toHaveBeenCalledTimes(1);
+        }
+        ctrl2.abort();
     });
 });

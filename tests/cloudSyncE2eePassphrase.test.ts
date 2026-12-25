@@ -426,4 +426,16 @@ describe('Zero-Knowledge Custom E2EE Passphrase & Downgrade Resistance', () => {
             });
         }
     });
+
+    it('decryptRemotePayload rejects custom envelope in app mode and defaults legacyPassphrase when upgrading from app mode', async () => {
+        const {decryptRemotePayload} = await import('@/src/services/config/remoteConfigSyncTypes');
+        const payload = {format: 'test', value: 42};
+        const customEnvelope = await encryptDriveConfig(payload, CUSTOM_PASS, {keyMode: 'custom'});
+        await expect(decryptRemotePayload(customEnvelope, 'app', GOOGLE_DRIVE_APPLICATION_PASSPHRASE))
+            .rejects.toMatchObject({code: 'passphrase-required'});
+
+        const appEnvelope = await encryptDriveConfig(payload, GOOGLE_DRIVE_APPLICATION_PASSPHRASE, {keyMode: 'app'});
+        const upgraded = await decryptRemotePayload(appEnvelope, 'custom', CUSTOM_PASS);
+        expect(upgraded).toEqual({payload, remoteKeyMode: 'app', remoteEnvelopeVersion: 1});
+    });
 });

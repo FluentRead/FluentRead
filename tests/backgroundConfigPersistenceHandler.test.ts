@@ -68,6 +68,55 @@ describe('background config persistence handler', () => {
         expect(dependencies.saveConfig).toHaveBeenCalledTimes(clients.length + 2);
     });
 
+    it('超上限淘汰时跳过自身与在途客户端，并在积压超过 1 条时连续回收多余基线', async () => {
+        const gates = new Map<string, () => void>();
+        const started = new Map<string, () => void>();
+        const waitStarted = (id: string) => new Promise<void>(resolve => { started.set(id, resolve); });
+        const dependencies = createDependencies({
+            saveConfig: vi.fn(async (cfg: TestConfig) => {
+                const key = cfg.marker;
+                started.get(key)?.();
+                const pending = gates.get(key);
+                if (pending) {
+                    gates.delete(key);
+                    await new Promise<void>(resolve => { gates.set(key, () => { gates.delete(key); pending(); resolve(); }); });
+                }
+            }),
+        });
+        const handler = createConfigPersistenceHandler(dependencies);
+        const send = (clientId: string, sequence: number) => handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            config: {marker: `${clientId}#${sequence}`},
+            clientId,
+            sequence,
+        }, {});
+
+        // 1. 先让全部 512 个 base 客户端提交 seq 1（填满 committedSequenceByClient）
+        const baseIds = Array.from({length: CONFIG_PERSIST_CLIENT_SEQUENCE_LIMIT}, (_, i) => `base-${i}`);
+        await Promise.all(baseIds.map(id => send(id, 1)));
+
+        // 2. 阻塞 persistQueue（overflow-1 持有队列，overflow-2 紧随其后）
+        gates.set('overflow-1#1', () => undefined);
+        const overflow1Started = waitStarted('overflow-1#1');
+        const overflow1 = send('overflow-1', 1);
+        await overflow1Started;
+        const overflow2 = send('overflow-2', 1);
+
+        // 3. 当 overflow-1 与 overflow-2 都在队前时，把全部 512 个 base 客户端的 seq 2 写入 activeRequestsByClient
+        const activeSeq2 = baseIds.map(id => send(id, 2));
+
+        // 4. 释放 overflow-1：此时 map 内 512 个 base-* 全部 active，overflow-1 与 overflow-2 提交时无法淘汰任何旧项 -> map 临时增至 514
+        gates.get('overflow-1#1')!();
+        await Promise.all([overflow1, overflow2, ...activeSeq2]);
+
+        // 5. 全部 512 个 active 结束后，提交 overflow-3 触发连续删除直到 map.size <= 512
+        await send('overflow-3', 1);
+
+        // overflow-1 与 overflow-2（最早非 active）已被淘汰，重发 seq 1 会真正再次落盘
+        await send('overflow-1', 1);
+        expect(dependencies.saveConfig).toHaveBeenCalledTimes(CONFIG_PERSIST_CLIENT_SEQUENCE_LIMIT * 2 + 4);
+    });
+
     it('按扩展 sender 权限保存配置，并记录历史', async () => {
         const dependencies = createDependencies();
         const router = createBackgroundMessageRouter([

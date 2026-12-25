@@ -139,6 +139,7 @@ export function useCloudOtpFlow(options: UseCloudOtpFlowOptions) {
         otpCode.value,
         options.activeApiBaseUrl.value,
       );
+      if (!options.isAlive()) return;
       options.applySnapshot(nextSnapshot);
       otpVisible.value = false;
       resetOtpDialog();
@@ -146,9 +147,9 @@ export function useCloudOtpFlow(options: UseCloudOtpFlowOptions) {
         options.onNeedsSetup();
       }
     } catch (error) {
-      otpError.value = options.describeError(error);
+      if (options.isAlive()) otpError.value = options.describeError(error);
     } finally {
-      options.busy.value = false;
+      if (options.isAlive()) options.busy.value = false;
     }
   }
 

@@ -144,14 +144,15 @@ export function useCloudStepUpFlow(options: UseCloudStepUpFlowOptions) {
     options.busy.value = true;
     try {
       const nextSnapshot = await options.client.resetVault(resetConfirmInput.value.trim(), resetOtpCode.value.trim());
+      if (!options.isAlive()) return;
       options.applySnapshot(nextSnapshot);
       resetVisible.value = false;
       resetResetDialog();
       options.onCleared();
     } catch (error) {
-      resetError.value = options.describeError(error);
+      if (options.isAlive()) resetError.value = options.describeError(error);
     } finally {
-      options.busy.value = false;
+      if (options.isAlive()) options.busy.value = false;
     }
   }
 
@@ -183,14 +184,15 @@ export function useCloudStepUpFlow(options: UseCloudStepUpFlowOptions) {
         deleteConfirmInput.value.trim(),
         deleteOtpCode.value.trim(),
       );
+      if (!options.isAlive()) return;
       options.applySnapshot(nextSnapshot);
       deleteAccountVisible.value = false;
       resetDeleteAccountDialog();
       options.onCleared();
     } catch (error) {
-      deleteError.value = options.describeError(error);
+      if (options.isAlive()) deleteError.value = options.describeError(error);
     } finally {
-      options.busy.value = false;
+      if (options.isAlive()) options.busy.value = false;
     }
   }
 

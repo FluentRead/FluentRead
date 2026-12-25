@@ -1196,4 +1196,46 @@ describe('compactOriginalTooltip', () => {
     expect(docRemove.mock.calls.length - removeBeforePageHide).toBe(9);
     expect(winRemove.mock.calls.length - winRemoveBeforePageHide).toBe(2);
   });
+
+  it('handles ambiguous multi-owner controls, re-registration with replaced control, and non-descendant lookups', () => {
+    const {doc, docAdd, winAdd} = installDom();
+    const container = doc.createElement('button');
+    const icon = doc.createElement('svg');
+    const first = doc.createElement('span');
+    const second = doc.createElement('span');
+    const unrelated = doc.createElement('div');
+    container.append(icon, first, second);
+    doc.body.append(container, unrelated);
+    setRect(first, {left: 10, top: 100, right: 60, bottom: 120, width: 50, height: 20});
+    setRect(second, {left: 70, top: 100, right: 120, bottom: 120, width: 50, height: 20});
+
+    // 同一个控件下存在两个已登记 span 时，悬停图标不展示歧义提示
+    registerCompactOriginalTooltip(first, () => 'First');
+    registerCompactOriginalTooltip(second, () => 'Second');
+    getListener(docAdd, 'pointerover')(dispatch(icon, 'pointerover', {composedPath: () => [icon, container, doc.body]}));
+    vi.advanceTimersByTime(260);
+    expect(doc.getElementById('fluent-read-original-tooltip-container')).toBeNull();
+
+    // 重新挂载到另一个 button（触发 prev !== next 索引迁移）并清理旧控件集合
+    const otherBtn = doc.createElement('button');
+    const otherIcon = doc.createElement('svg');
+    otherBtn.append(otherIcon);
+    doc.body.append(otherBtn);
+    otherBtn.append(first);
+    registerCompactOriginalTooltip(first, () => 'First moved');
+    getListener(docAdd, 'pointerover')(dispatch(otherIcon, 'pointerover', {composedPath: () => [otherIcon, otherBtn, doc.body]}));
+    vi.advanceTimersByTime(260);
+    expect(doc.getElementById('fluent-read-original-tooltip-container')).not.toBeNull();
+
+    // 非子代节点的悬停不会匹配已登记候选
+    getListener(docAdd, 'pointerover')(dispatch(unrelated, 'pointerover', {composedPath: () => [unrelated, doc.body]}));
+    vi.advanceTimersByTime(260);
+
+    // 卸载全部节点触发监听解绑
+    first.remove();
+    second.remove();
+    getListener(winAdd, 'pagehide')(dispatch(doc, 'pagehide'));
+    unregisterCompactOriginalTooltip(first);
+    unregisterCompactOriginalTooltip(second);
+  });
 });

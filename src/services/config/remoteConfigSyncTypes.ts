@@ -31,7 +31,7 @@ export interface DriveSyncState {
     lastSyncedAt: number | null;
     lastSyncedAccount?: DriveAccount;
     cleanupPending?: true;
-    /** 远端密文已成功提交，但本机配置或学习资产未能完成应用；下次同步须提示完成本机同步。 */
+    /** 远端密文已成功提交，但本机配置或学习资产未能完成应用；已通过 DriveSyncStatus 暴露，UI 提示横幅与下次预览流程消费作为后续任务处理。 */
     remoteCommitPendingLocalSync?: true;
     prepared?: {
         id: string;

@@ -78,8 +78,7 @@ export function useDocumentReadingMemory(options: UseDocumentReadingMemoryOption
     }
   }
 
-  watch(options.readingContent, (container, previous) => {
-    if (previous === container) return;
+  watch(options.readingContent, (container) => {
     documentReencounter?.dispose();
     documentReencounter = undefined;
     if (!options.isDisposed() && container) {

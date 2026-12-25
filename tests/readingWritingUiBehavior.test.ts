@@ -6,8 +6,13 @@ import './helpers/vueDomFixture';
  * 模块边界：DOM 布局、浏览器消息与观察器为受控端口，不复制组件方法或访问私有 setup。
  */
 import {parseHTML} from 'linkedom';
-import {createRenderer, h, nextTick, shallowReactive, markRaw, type App, type Component} from 'vue';
+import {createRenderer, h, nextTick, ref, shallowReactive, shallowRef, markRaw, type App, type Component} from 'vue';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {useWritingMenuNav} from '@/src/features/writing-assistant/ui/composables/useWritingMenuNav';
+import {fallbackExecCopy, useWritingCopy} from '@/src/features/writing-assistant/ui/composables/useWritingCopy';
+import {useWritingPanelKeyboard} from '@/src/features/writing-assistant/ui/composables/useWritingPanelKeyboard';
+import {useWritingVersions} from '@/src/features/writing-assistant/ui/composables/useWritingVersions';
+import type {WritingErrorCode} from '@/src/features/writing-assistant/types';
 import WritingLanguagePicker from '@/src/features/writing-assistant/ui/WritingLanguagePicker.vue';
 import WritingPopover from '@/src/features/writing-assistant/ui/WritingPopover.vue';
 import WritingPanel from '@/src/features/writing-assistant/ui/WritingPanel.vue';
@@ -1195,4 +1200,279 @@ it('keeps WritingPanel generation running across temporary collapse (active=fals
   expect(ports.streams[1].disconnected).toBe(true);
   expect(close).toHaveBeenCalledOnce();
   ui.unmount();
+});
+
+describe('writing UI composables edge coverage', () => {
+  const makeKey = (key: string, shiftKey = false) =>
+    Object.assign(new win.Event('keydown', {bubbles: true, cancelable: true}), {key, shiftKey}) as unknown as KeyboardEvent;
+
+  it('covers useWritingMenuNav blur, focus restore, openHeaderMenu, toggleInsertOptions and keyboard navigation', async () => {
+    const langWrapEl = doc.createElement('div');
+    const langTriggerEl = doc.createElement('button');
+    const moreWrapEl = doc.createElement('div');
+    const moreTriggerEl = doc.createElement('button');
+    const insertWrapEl = doc.createElement('div');
+    const insertToggleEl = doc.createElement('button');
+    const langWrap = shallowRef<HTMLElement | undefined>(langWrapEl);
+    const langTrigger = shallowRef<HTMLButtonElement | undefined>(langTriggerEl);
+    const moreWrap = shallowRef<HTMLElement | undefined>(moreWrapEl);
+    const moreTrigger = shallowRef<HTMLButtonElement | undefined>(moreTriggerEl);
+    const insertWrap = shallowRef<HTMLElement | undefined>(insertWrapEl);
+    const insertToggleBtn = shallowRef<HTMLButtonElement | undefined>(insertToggleEl);
+    const item1 = doc.createElement('button');
+    item1.setAttribute('role', 'menuitem');
+    const item2 = doc.createElement('button');
+    item2.setAttribute('role', 'menuitem');
+    moreWrapEl.append(item1, item2);
+    doc.body.append(langWrapEl, langTriggerEl, moreWrapEl, moreTriggerEl, insertWrapEl, insertToggleEl);
+
+    const nav = useWritingMenuNav({langWrap, langTrigger, moreWrap, moreTrigger, insertWrap, insertToggleBtn});
+
+    const langFocus = vi.spyOn(langTriggerEl, 'focus');
+    nav.languagePickerOpen.value = true;
+    nav.closeLanguagePicker(false);
+    expect(nav.languagePickerOpen.value).toBe(false);
+    expect(langFocus).not.toHaveBeenCalled();
+
+    const langChild = doc.createElement('span');
+    langWrapEl.append(langChild);
+    nav.languagePickerOpen.value = true;
+    nav.closeLangOnBlur({relatedTarget: langChild} as unknown as FocusEvent);
+    expect(nav.languagePickerOpen.value).toBe(true);
+    nav.closeLangOnBlur({relatedTarget: doc.body} as unknown as FocusEvent);
+    expect(nav.languagePickerOpen.value).toBe(false);
+
+    nav.headerMenuOpen.value = true;
+    await nav.toggleHeaderMenu();
+    expect(nav.headerMenuOpen.value).toBe(false);
+
+    const item1Focus = vi.spyOn(item1, 'focus');
+    nav.openHeaderMenu();
+    await nextTick();
+    expect(nav.headerMenuOpen.value).toBe(true);
+    expect(item1Focus).toHaveBeenCalled();
+
+    nav.closeMoreOnBlur({relatedTarget: item1} as unknown as FocusEvent);
+    expect(nav.headerMenuOpen.value).toBe(true);
+    nav.closeMoreOnBlur({relatedTarget: doc.body} as unknown as FocusEvent);
+    expect(nav.headerMenuOpen.value).toBe(false);
+
+    moreWrap.value = undefined;
+    nav.handleHeaderMenuKeydown(makeKey('ArrowDown'));
+    moreWrap.value = insertWrapEl;
+    nav.handleHeaderMenuKeydown(makeKey('ArrowUp'));
+
+    const freshMore = doc.createElement('div');
+    freshMore.append(item1, item2);
+    doc.body.append(freshMore);
+    moreWrap.value = freshMore;
+    item1.focus();
+    nav.handleHeaderMenuKeydown(makeKey('ArrowDown'));
+    nav.handleHeaderMenuKeydown(makeKey('Escape'));
+    expect(nav.headerMenuOpen.value).toBe(false);
+    nav.handleInsertKeydown(makeKey('ArrowDown'));
+    nav.handleInsertKeydown(makeKey('Escape'));
+
+    const insertChild = doc.createElement('span');
+    insertWrapEl.append(insertChild);
+    await nav.toggleInsertOptions(true);
+    expect(nav.insertOptionsOpen.value).toBe(true);
+    await nav.toggleInsertOptions();
+    expect(nav.insertOptionsOpen.value).toBe(false);
+    nav.insertOptionsOpen.value = true;
+    nav.closeInsertOnBlur({relatedTarget: insertChild} as unknown as FocusEvent);
+    expect(nav.insertOptionsOpen.value).toBe(true);
+    nav.closeInsertOnBlur({relatedTarget: doc.body} as unknown as FocusEvent);
+    expect(nav.insertOptionsOpen.value).toBe(false);
+  });
+
+  it('covers useWritingCopy fallbackExecCopy throw, missing execCommand, races and auto-clear timer', async () => {
+    vi.useFakeTimers();
+
+    const appendSpy = vi.spyOn(doc.body, 'appendChild').mockImplementationOnce(() => {throw new Error('dom blocked');});
+    expect(fallbackExecCopy('hello')).toBe(false);
+    appendSpy.mockRestore();
+
+    const result = ref('Hello **world**');
+    const canUseBilingual = ref(true);
+    const notice = ref('');
+    const noticeRetryable = ref(false);
+    const error = ref('');
+    const errorCode = ref<WritingErrorCode | null>(null);
+    const applyFailed = ref(false);
+    const lastFailedBilingual = ref(false);
+    let current = true;
+
+    const copyApi = useWritingCopy({
+      result,
+      canUseBilingual,
+      referenceText: () => 'Ref',
+      plainTextOutput: () => true,
+      notice,
+      noticeRetryable,
+      error,
+      errorCode,
+      applyFailed,
+      lastFailedBilingual,
+      t: (k) => k,
+      capturePanelAction: () => () => current,
+      closeInsertOptions: vi.fn(),
+    });
+
+    expect(copyApi.replyText(false)).toBe('Hello world');
+
+    result.value = '   ';
+    await copyApi.copy();
+    expect(copyApi.copied.value).toBe(false);
+
+    result.value = 'Copied text';
+    vi.stubGlobal('navigator', {});
+    Object.defineProperty(doc, 'execCommand', {configurable: true, value: () => true});
+    await copyApi.copy();
+    expect(copyApi.copied.value).toBe(true);
+    expect(notice.value).toBe('inputWriting.writing.copied');
+
+    notice.value = 'other notice';
+    vi.advanceTimersByTime(1500);
+    expect(copyApi.copied.value).toBe(false);
+    expect(notice.value).toBe('other notice');
+
+    await copyApi.copy();
+    vi.advanceTimersByTime(1500);
+    expect(copyApi.copied.value).toBe(false);
+    expect(notice.value).toBe('');
+
+    vi.stubGlobal('navigator', {});
+    Object.defineProperty(doc, 'execCommand', {configurable: true, value: () => false});
+    await copyApi.copy();
+    expect(error.value).toBe('inputWriting.input.tooltipCopyFailed');
+    expect(errorCode.value).toBe('unknown');
+
+    Object.defineProperty(doc, 'execCommand', {configurable: true, value: undefined});
+    expect(fallbackExecCopy('no exec')).toBe(false);
+
+    let resolveWrite!: () => void;
+    vi.stubGlobal('navigator', {clipboard: {writeText: () => new Promise<void>((r) => {resolveWrite = r;})}});
+    const pending = copyApi.copy();
+    current = false;
+    resolveWrite();
+    await pending;
+    expect(copyApi.copied.value).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it('covers useWritingPanelKeyboard focus fallback, Escape picker, and Tab wrapping', () => {
+    const panelEl = doc.createElement('div');
+    const panel = shallowRef<HTMLElement | undefined>(panelEl);
+    const instructionInput = shallowRef<HTMLTextAreaElement | undefined>(undefined);
+    const setupPrimaryBtn = shallowRef<HTMLButtonElement | undefined>(undefined);
+    const moreTrigger = shallowRef<HTMLButtonElement | undefined>(undefined);
+    const insertToggleBtn = shallowRef<HTMLButtonElement | undefined>(undefined);
+    const languagePickerOpen = ref(false);
+    const closeLanguagePicker = vi.fn();
+    doc.body.append(panelEl);
+
+    const kb = useWritingPanelKeyboard({
+      panel,
+      instructionInput,
+      setupPrimaryBtn,
+      moreTrigger,
+      insertToggleBtn,
+      isDisposed: () => false,
+      isActive: () => true,
+      showSetupCard: ref(false),
+      languagePickerOpen,
+      headerMenuOpen: ref(false),
+      insertOptionsOpen: ref(false),
+      contextOpen: ref(false),
+      editing: ref(false),
+      busy: ref(false),
+      hasDraft: ref(false),
+      result: ref(''),
+      instruction: ref(''),
+      hasApplyDraft: () => false,
+      closeLanguagePicker,
+      submitComposer: vi.fn(),
+      applyPrimary: vi.fn(),
+      copyPrimary: vi.fn(),
+      stop: vi.fn(),
+      closePanel: vi.fn(),
+    });
+
+    const panelFocus = vi.spyOn(panelEl, 'focus');
+    kb.focusInitialTarget();
+    expect(panelFocus).toHaveBeenCalledTimes(1);
+
+    languagePickerOpen.value = true;
+    kb.handlePanelKeydown(makeKey('Escape'));
+    expect(closeLanguagePicker).toHaveBeenCalledWith(true);
+    languagePickerOpen.value = false;
+
+    kb.handlePanelKeydown(makeKey('Tab'));
+    expect(panelFocus).toHaveBeenCalledTimes(2);
+
+    const b1 = doc.createElement('button');
+    const b2 = doc.createElement('button');
+    const r = rect(0, 0, 10, 10);
+    Object.defineProperty(b1, 'offsetParent', {configurable: true, value: null});
+    Object.defineProperty(b2, 'offsetParent', {configurable: true, value: null});
+    b1.getClientRects = () => [r] as unknown as DOMRectList;
+    b2.getClientRects = () => [] as unknown as DOMRectList;
+    panelEl.append(b1, b2);
+    instructionInput.value = b2 as unknown as HTMLTextAreaElement;
+
+    const b1Focus = vi.spyOn(b1, 'focus');
+    const b2Focus = vi.spyOn(b2, 'focus');
+    Object.defineProperty(doc, 'activeElement', {configurable: true, value: null});
+    kb.handlePanelKeydown(makeKey('Tab'));
+    expect(b1Focus).toHaveBeenCalled();
+
+    Object.defineProperty(doc, 'activeElement', {configurable: true, value: b1});
+    kb.handlePanelKeydown(makeKey('Tab', true));
+    expect(b2Focus).toHaveBeenCalled();
+
+    Object.defineProperty(doc, 'activeElement', {configurable: true, value: b2});
+    const shiftTab = makeKey('Tab', true);
+    kb.handlePanelKeydown(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(false);
+
+    Object.defineProperty(doc, 'activeElement', {configurable: true, value: b1});
+    const tab = makeKey('Tab');
+    kb.handlePanelKeydown(tab);
+    expect(tab.defaultPrevented).toBe(false);
+  });
+
+  it('covers useWritingVersions empty summary, label formatting and deduplication fields', () => {
+    const result = ref('');
+    const resultService = ref('');
+    const resultModel = ref('');
+    const resultLanguage = ref('');
+    const requestedLanguage = ref('en');
+    const api = useWritingVersions({
+      result,
+      resultService,
+      resultModel,
+      resultLanguage,
+      requestedLanguage,
+      onSwitchResetFeedback: vi.fn(),
+    });
+
+    expect(api.versionSummary.value).toBe('');
+    api.saveVersion('Draft', 'openai', 'gpt-4o-mini', '', false);
+    expect(api.versionSummary.value).toBe('1/1');
+    api.saveVersion('Draft', 'openai', 'gpt-4o-mini', '', false);
+    expect(api.versions.value).toHaveLength(1);
+    api.saveVersion('Draft', 'claude', 'gpt-4o-mini', '', false);
+    expect(api.versions.value).toHaveLength(2);
+    api.saveVersion('Draft', 'claude', 'sonnet', '', false);
+    expect(api.versions.value).toHaveLength(3);
+    requestedLanguage.value = 'zh-CN';
+    api.saveVersion('Draft', 'claude', 'sonnet', '', false);
+    expect(api.versions.value).toHaveLength(4);
+    api.saveVersion('Draft', 'claude', 'sonnet', 'Partial', true);
+    expect(api.versions.value).toHaveLength(5);
+    expect(api.versionSummary.value).toBe('5/5 · Partial');
+    api.saveVersion('Draft 2', 'claude', 'sonnet', 'Final', false);
+    expect(api.versions.value).toHaveLength(5);
+  });
 });

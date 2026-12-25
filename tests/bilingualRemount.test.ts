@@ -2107,4 +2107,23 @@ describe('synthetic 行内候选熔断映射', () => {
             )).toBe(true);
         }
     });
+
+    it('createInertCloneSpan handles missing createHTMLDocument and empty documentElement', async () => {
+        const {createInertCloneSpan} = await import('@/src/features/full-page-translation/content/bilingualRemount');
+        const {document: localDoc} = parseHTML('<html><body><span id="s">Hello</span></body></html>');
+        const span = localDoc.getElementById('s')!;
+        const clonedDoc = {
+            documentElement: null as Element | null,
+            createElement: (tag: string) => localDoc.createElement(tag),
+            appendChild: function (node: Element) { this.documentElement = node; return node; },
+            importNode: (node: Node, deep: boolean) => localDoc.importNode(node, deep),
+        };
+        const fakeOwnerDoc = {
+            implementation: undefined,
+            cloneNode: () => clonedDoc,
+        } as unknown as Document;
+        const result = createInertCloneSpan(fakeOwnerDoc, [span]);
+        expect(result.textContent).toBe('Hello');
+        expect(clonedDoc.documentElement?.tagName.toLowerCase()).toBe('html');
+    });
 });

@@ -468,4 +468,32 @@ describe('man7 shared source column width', () => {
         expectWidth(secondContent, expectedWidth(body));
         expect(childrenSpy).toHaveBeenCalledTimes(1);
     });
+
+    it('reuses cached cross-section fallback width and bails out safely when getComputedStyle returns null', () => {
+        const f = fixture('       Short.\n');
+        plainGeometry(f);
+        const other = f.document.createElement('pre');
+        other.getBoundingClientRect = () => ({left: 0, width: 800, height: 100} as DOMRect);
+        f.document.body.appendChild(other);
+        addParagraph(f, body, other);
+        const secondShort = addParagraph(f, '       Also short.\n', f.pre);
+        const secondContent = f.document.createElement('span');
+        secondContent.className = 'fluent-read-bilingual-content';
+        secondContent.setAttribute('data-fr-translation-owned', 'true');
+        secondContent.getBoundingClientRect = () => ({left: 10, width: 200, height: 20} as DOMRect);
+        secondShort.appendChild(secondContent);
+        const qsaSpy = vi.spyOn(f.document, 'querySelectorAll');
+        withManpageLayoutBatch(() => {
+            alignManpageTranslation(f.paragraph, f.content);
+            alignManpageTranslation(secondShort, secondContent);
+        });
+        expect(qsaSpy).toHaveBeenCalledTimes(1);
+
+        // getComputedStyle 返回 null（例如脱离或受限文档）时安全跳过写入
+        const fNull = fixture(body);
+        plainGeometry(fNull);
+        Object.defineProperty(fNull.document.defaultView!, 'getComputedStyle', {configurable: true, value: () => null});
+        alignManpageTranslation(fNull.paragraph, fNull.content);
+        expect(fNull.content.style.getPropertyValue('padding-left')).toBeFalsy();
+    });
 });

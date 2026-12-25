@@ -716,7 +716,18 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         createdPorts[0]!.onmessage?.({data: {id: 99999, ok: true, result: {blocks: [], preservedRegions: []}}} as unknown as MessageEvent<PdfComputeWorkerResponse>);
         createdPorts[0]!.onerror?.({message: 'idle error'});
 
-        // Queued task abort, inflight task abort (no-op on queue), & pool dispose cancel inflight/queued tasks
+        // 3 consecutive runtime worker errors exhaust spawning and fall back cleanly
+        const exhaustPool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: makeMockWorker});
+        for (let i = 0; i < 3; i += 1) {
+            triggerNextOnError = true;
+            expect((await exhaustPool.runLayout({atoms: [], graphics: [], width: 100, height: 100})).blocks).toEqual([]);
+        }
+        expect(exhaustPool.size).toBe(0);
+        expect((await exhaustPool.runLayout({atoms: [], graphics: [], width: 100, height: 100})).blocks).toEqual([]);
+        expect(exhaustPool.size).toBe(0);
+        exhaustPool.dispose();
+
+        // Queued task abort, inflight task abort, & pool dispose cancel inflight/queued tasks
         holdNext = true;
         const inflightAbort = new AbortController();
         const pInflight1 = pool.runLayout({atoms: [], graphics: [], width: 100, height: 100}, inflightAbort.signal);
@@ -724,13 +735,18 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         const qAbort = new AbortController();
         const pQueuedAborted = pool.runLayout({atoms: [], graphics: [], width: 100, height: 100}, qAbort.signal);
         const pQueuedDisposed = pool.runLayout({atoms: [], graphics: [], width: 100, height: 100});
-        inflightAbort.abort();
+        // Abort the queued task FIRST while both slots are still busy so it is removed directly from queue
         qAbort.abort();
-        await expect(pInflight1).rejects.toThrow(/取消/u);
         await expect(pQueuedAborted).rejects.toThrow(/取消/u);
+        // Now abort inflight slot 0 (which terminates slot 0 and dispatches pQueuedDisposed into a new slot)
+        inflightAbort.abort();
+        await expect(pInflight1).rejects.toThrow(/取消/u);
+        // Add another task that remains queued when dispose() runs
+        const pStillQueued = pool.runLayout({atoms: [], graphics: [], width: 100, height: 100});
         pool.dispose();
         await expect(pInflight2).rejects.toThrow(/释放/u);
         await expect(pQueuedDisposed).rejects.toThrow(/释放/u);
+        await expect(pStillQueued).rejects.toThrow(/释放/u);
         // After dispose, falls back cleanly
         expect((await pool.runLayout({atoms: [], graphics: [], width: 100, height: 100})).blocks).toEqual([]);
 

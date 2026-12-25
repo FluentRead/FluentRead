@@ -975,4 +975,38 @@ describe('Google pending authorization ownership', () => {
             warn.mockRestore();
         }
     });
+
+    it('preserves cleanupPending and omits lastSyncedAccount when marking remoteCommitPendingLocalSync', async () => {
+        // Force a merge that writes remote AND changes local when lastSyncedAccount is absent & cleanupPending is true
+        const f2 = fixture();
+        f2.state = {
+            version: 1,
+            connected: false,
+            accountId: 'acct',
+            baseline: '',
+            lastSyncedAt: null,
+            cleanupPending: true,
+        };
+        const seedContent = await encryptDriveConfig(driveSyncPayload(config({...f2.local, to: 'de'}), false), password);
+        f2.remote = {file: {id: 'file-1', version: '1', modifiedTime: ''}, content: seedContent};
+        f2.local = config({...f2.local, to: 'fr', from: 'en'});
+        const p2 = await f2.service.prepare(password, 1, 'c1', false);
+        const origReadState = vi.mocked(f2.ports.readState).getMockImplementation()!;
+        let commitReads = 0;
+        vi.mocked(f2.ports.readState).mockImplementation(async () => {
+            const current = await origReadState() as Record<string, unknown>;
+            commitReads += 1;
+            // commit calls readState once before local apply; inject cleanupPending to verify markRemoteCommitPendingLocalSync preserves it
+            return commitReads === 1 ? {...current, cleanupPending: true} : current;
+        });
+        vi.mocked(f2.ports.apply).mockRejectedValueOnce(new Error('apply failed'));
+        const choices = Object.fromEntries(p2.changes.map((c, idx) => [c.id, idx === 0 ? 'remote' : 'local']));
+        await expect(f2.service.commit(p2.id, password, 'merge', choices, 1, 'c1'))
+            .rejects.toThrow('云端已更新，但本机保存失败');
+        const pendingWrite = vi.mocked(f2.ports.writeState).mock.calls
+            .map(([nextState]) => nextState as unknown as Record<string, unknown>)
+            .find((nextState) => nextState.remoteCommitPendingLocalSync === true);
+        expect(pendingWrite).toMatchObject({cleanupPending: true, remoteCommitPendingLocalSync: true});
+        expect(pendingWrite?.lastSyncedAccount).toBeUndefined();
+    });
 });

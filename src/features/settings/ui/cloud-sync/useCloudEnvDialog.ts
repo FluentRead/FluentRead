@@ -193,6 +193,7 @@ export function useCloudEnvDialog(options: UseCloudEnvDialogOptions) {
         return;
       }
       const res = await options.client.checkHealth(target.url);
+      if (!options.isAlive()) return;
       if (res.ok) {
         healthTone.value = 'success';
         healthMessage.value = res.env
@@ -203,10 +204,11 @@ export function useCloudEnvDialog(options: UseCloudEnvDialogOptions) {
         healthMessage.value = options.tc('env.unhealthy');
       }
     } catch {
+      if (!options.isAlive()) return;
       healthTone.value = 'danger';
       healthMessage.value = options.tc('env.unhealthy');
     } finally {
-      checkingHealth.value = false;
+      if (options.isAlive()) checkingHealth.value = false;
     }
   }
 

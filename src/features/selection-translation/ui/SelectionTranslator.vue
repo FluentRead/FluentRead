@@ -3154,7 +3154,7 @@ function finishMouseSelectionGesture(event: PointerEvent): void {
   selectionPointerAnchor = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
     ? {x: event.clientX, y: event.clientY} : null;
   const liveSelection = readSelectionSnapshot(undefined, event);
-  if (!liveSelection || isUserSelectNone(getComposedEventTarget(event))
+  if (!liveSelection || isUserSelectNone(liveSelection.range.startContainer)
     || (!changedDuringGesture && priorSelection && isSameSelection(priorSelection, liveSelection))) {
     rejectMouseSelectionGesture();
     return;

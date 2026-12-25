@@ -125,21 +125,14 @@ function parseLinear2x2(transform: string): [number, number, number, number] {
 
 function readTransformKey(slot: HTMLElement, view: Window): {key: string; a: number; b: number; c: number; d: number; determinant: number} {
     let parentTransform = 'none';
-    let slotTransform = 'none';
     try {
         if (slot.parentElement) parentTransform = view.getComputedStyle(slot.parentElement).transform || 'none';
-        slotTransform = view.getComputedStyle(slot).transform || 'none';
     } catch {
         // 样式读取失败时退回单位矩阵估算，必要时再执行单次探针校准。
     }
-    const [pa, pb, pc, pd] = parseLinear2x2(parentTransform);
-    const [sa, sb, sc, sd] = parseLinear2x2(slotTransform);
-    // 组合父容器与 slot 自身线性变换，零探针写入求逆偏移。
-    const a = pa * sa + pb * sc;
-    const b = pa * sb + pb * sd;
-    const c = pc * sa + pd * sc;
-    const d = pc * sb + pd * sd;
-    return {key: `${parentTransform}|${slotTransform}`, a, b, c, d, determinant: a * d - b * c};
+    const [a, b, c, d] = parseLinear2x2(parentTransform);
+    // 仅由父包含块的线性变换决定 left/top 到屏幕坐标的雅可比矩阵。
+    return {key: parentTransform, a, b, c, d, determinant: a * d - b * c};
 }
 
 function applyOffsetStep(slot: HTMLElement, left: number, top: number, errorX: number, errorY: number, j: Jacobian2x2): void {

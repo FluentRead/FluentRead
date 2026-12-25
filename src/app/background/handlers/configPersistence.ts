@@ -283,6 +283,8 @@ export function createConfigPersistenceHandler<TConfig>(
                 }
                 const superseding = findSupersedingActiveRequest(request);
                 if (superseding) {
+                    // 契约保留 skip-time revision：被更高序号取代的旧请求等待高序号落盘（若失败同步拒绝），
+                    // 成功后仍返回跳过时刻捕获的 revision，避免将后续写入版本误报给旧请求调用方。
                     const revisionAtSkip = readRevision();
                     await superseding.result;
                     return {success: true, revision: revisionAtSkip};
@@ -301,6 +303,7 @@ export function createConfigPersistenceHandler<TConfig>(
             const queueTask = persistQueue.then(() => runMutation(async () => {
                 try {
                     // 步骤 1：队列轮到当前请求时再判断它是否已被更新的 replace 或覆盖全部同字段的 patch 取代。
+                    // 与前置快路径一致，保留 skip-time revision 契约并等待取代请求真正落盘。
                     const supersedingBeforeReady = findSupersedingActiveRequest(request);
                     if (supersedingBeforeReady) {
                         return {revision: readRevision(), awaitResult: supersedingBeforeReady.result};

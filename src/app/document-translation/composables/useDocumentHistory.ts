@@ -128,7 +128,7 @@ export function useDocumentHistory(options: UseDocumentHistoryOptions) {
         parsed: toRaw(item.document),
         parsedVersion: DOCUMENT_PARSED_VERSION,
       }).then(written => {
-        if (written && !options.parsedDocument.value) void refreshHistory();
+        if (!options.isDisposed() && written && !options.parsedDocument.value) void refreshHistory();
       });
     }
   }

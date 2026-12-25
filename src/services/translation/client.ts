@@ -865,9 +865,12 @@ export async function translateTextBatchStreaming(
       throw error;
     }
     // Service Worker 重启淘汰内存表后随流式请求附带 pageContext + pageContextId 单次重发并重新登记，扣除已耗预算。
+    const remainingBudget = timeout - (Date.now() - startedAt);
+    if (signal?.aborted || remainingBudget <= TRANSLATION_RESPONSE_GRACE_MS + 1_000) {
+      throw error;
+    }
     getDocumentPageContextIds().delete(pageContext);
     const refreshedId = sha256Hex(pageContext).slice(0, 16);
-    const remainingBudget = Math.max(1_000, timeout - (Date.now() - startedAt));
     const recoveryPayload: TranslationRequestMessage = {
       ...basePayload,
       pageContext,

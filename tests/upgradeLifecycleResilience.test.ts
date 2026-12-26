@@ -748,6 +748,145 @@ describe('P0-3: Background SW fault isolation & early message registration', () 
         expect(writingCancelAll).toHaveBeenCalledOnce();
         expect(writingDispose).not.toHaveBeenCalled();
     });
+
+    it.each([
+        {browser: 'firefox', manifestVersion: 2 as const, scheme: 'moz-extension'},
+        {browser: 'safari', manifestVersion: 2 as const, scheme: 'safari-web-extension'},
+        {browser: 'chrome', manifestVersion: 3 as const, scheme: 'chrome-extension'},
+    ])('installBackgroundMessageRuntime 在 $browser MV$manifestVersion 按契约注册、直投并清理零 IPC 页面监听', async ({browser, manifestVersion, scheme}) => {
+        vi.doUnmock('@/src/app/background/messageRuntime');
+        vi.resetModules();
+        const addMessageListener = vi.fn();
+        const sendMessage = vi.fn(async () => undefined);
+        const clearTranslationCache = vi.fn(async () => undefined);
+        const browserMock = {
+            runtime: {
+                id: `ext-${browser}`,
+                getURL: (path: string) => `${scheme}://ext-${browser}/${path.replace(/^\//u, '')}`,
+                getManifest: () => ({version: '0.0.45', action: {default_popup: 'popup.html'}}),
+                sendMessage,
+                onMessage: {addListener: addMessageListener},
+                onConnect: {addListener: vi.fn()},
+            },
+            tabs: {
+                sendMessage: vi.fn(),
+                onRemoved: {addListener: vi.fn()},
+                onUpdated: {addListener: vi.fn()},
+            },
+            commands: {onCommand: {addListener: vi.fn()}},
+            storage: {
+                local: {get: vi.fn(async () => ({})), set: vi.fn(async () => undefined)},
+                onChanged: {addListener: vi.fn()},
+            },
+            alarms: {
+                onAlarm: {addListener: vi.fn()},
+                get: vi.fn(async () => undefined),
+                create: vi.fn(async () => undefined),
+            },
+            extension: {inIncognitoContext: false},
+        };
+        const bgWindow = new EventTarget() as EventTarget & {__fluentReadExtensionPageMessage?: unknown};
+        const addEventListenerSpy = vi.spyOn(bgWindow, 'addEventListener');
+        vi.stubGlobal('window', bgWindow);
+        vi.stubGlobal('browser', browserMock);
+        vi.doMock('webextension-polyfill', () => ({default: browserMock}));
+        vi.doMock('@/src/platform/storage/configStorageRuntime', () => ({
+            configStorage: {
+                writeOwner: true,
+                getItem: vi.fn(async () => null),
+                setItem: vi.fn(async () => undefined),
+                removeItem: vi.fn(async () => undefined),
+                watch: vi.fn(() => () => undefined),
+            },
+            createBrowserPublicConfigProjectionPort: vi.fn(() => ({
+                read: vi.fn(async () => null),
+                write: vi.fn(async () => undefined),
+            })),
+            isBackgroundContext: () => true,
+        }));
+        vi.doMock('@/src/services/config/store', async (importOriginal) => {
+            const actual = await importOriginal<typeof import('@/src/services/config/store')>();
+            return {
+                ...actual,
+                config: {
+                    ...actual.config,
+                    on: true, from: 'auto', to: 'zh-CN', service: 'google',
+                    glossaryLibraries: [], glossaryEnabled: false,
+                    vocabularyBookEnabled: false, vocabularyReencounterEnabled: false,
+                },
+                configReady: Promise.resolve(),
+                subscribeConfig: vi.fn(() => () => undefined),
+            };
+        });
+        vi.doMock('@/src/features/vocabulary/repository', () => ({vocabularyBook: {}, vocabularyBookDb: {}}));
+        vi.doMock('@/src/app/translation/runtime', () => ({
+            bulkLookupTranslationCache: vi.fn(),
+            clearTranslationCache,
+            getTranslationCacheStats: vi.fn(),
+            translateWithCache: vi.fn(),
+        }));
+        vi.doMock('@/src/app/background/materialRuntimes', () => ({installMaterialRuntimes: vi.fn()}));
+        vi.doMock('@/src/app/background/writingRuntime', () => ({installWritingBackgroundRuntime: vi.fn()}));
+        vi.doMock('@/src/app/background/harnessRuntime', () => ({installHarnessBackgroundRuntime: vi.fn(() => null)}));
+        vi.doMock('@/src/app/background/configStorageRuntime', () => ({
+            createConfigImageOcrLanguageStorage: vi.fn(() => ({load: vi.fn(), save: vi.fn()})),
+            installBrowserTabBroadcastRuntime: vi.fn(() => ({
+                registerContentReceiver: vi.fn(),
+                queryTabs: vi.fn(async () => []),
+                sendTabMessage: vi.fn(async () => undefined),
+                broadcastTabMessage: vi.fn(async () => undefined),
+                removeTab: vi.fn(async () => undefined),
+            })),
+            installBrowserConfigStorageBroadcast: vi.fn(),
+        }));
+        vi.doMock('@/src/features/selection-translation/background/pageZoomHandler', () => ({
+            createSelectionPageZoomBrowserPort: vi.fn(() => ({
+                getZoom: vi.fn(async () => 1),
+                installZoomChangeListener: vi.fn(),
+            })),
+            createSelectionPageZoomHandler: vi.fn(() => ({type: 'selectionPageZoom', handle: vi.fn()})),
+        }));
+
+        try {
+            const {resolveBrowserCapabilities} = await import('@/src/platform/browser/capabilities');
+            const {createExtensionPageRuntime} = await import('@/src/platform/offscreen/extensionPageMessaging');
+            const {installBackgroundMessageRuntime} = await import('@/src/app/background/messageRuntime');
+            const {TabTranslationStateStore} = await import('@/src/app/background/tabTranslationState');
+            addMessageListener.mockClear();
+            sendMessage.mockClear();
+            installBackgroundMessageRuntime({
+                capabilities: resolveBrowserCapabilities({browser, manifestVersion}),
+                tabTranslationStates: new TabTranslationStateStore(),
+                onFullPageStateChanged: vi.fn(),
+            });
+
+            // extensionDom 目标会注册 readAlongPortRelay 与主消息路由两个 onMessage 监听。
+            expect(addMessageListener).toHaveBeenCalledTimes(2);
+            const routerListener = addMessageListener.mock.calls[1]![0];
+            if (browser === 'chrome') {
+                expect(bgWindow.__fluentReadExtensionPageMessage).toBeUndefined();
+                expect(addEventListenerSpy).not.toHaveBeenCalledWith('pagehide', expect.any(Function), expect.anything());
+                return;
+            }
+            expect(bgWindow.__fluentReadExtensionPageMessage).toBe(routerListener);
+            expect(addEventListenerSpy).toHaveBeenCalledWith('pagehide', expect.any(Function), {once: true});
+            const pageRuntime = createExtensionPageRuntime(
+                () => ({id: browserMock.runtime.id}),
+                () => bgWindow as {__fluentReadExtensionPageMessage?: any},
+                () => browserMock.runtime.getURL('/offscreen.html'),
+            );
+            await expect(new Promise((resolveResponse) => {
+                pageRuntime.sendMessage({type: 'clearTranslationCache'}, resolveResponse);
+            })).resolves.toEqual({success: true});
+            expect(clearTranslationCache).toHaveBeenCalledOnce();
+            expect(sendMessage).not.toHaveBeenCalled();
+
+            bgWindow.dispatchEvent(new Event('pagehide'));
+            expect(bgWindow.__fluentReadExtensionPageMessage).toBeUndefined();
+        } finally {
+            vi.doUnmock('@/src/platform/storage/configStorageRuntime');
+        }
+    });
 });
 
 describe('P1-2: Content script lazy video-subtitle loading', () => {

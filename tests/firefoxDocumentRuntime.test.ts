@@ -46,7 +46,7 @@ function createSubject(overrides: Partial<OffscreenMessageDependencies> = {}, br
         expect(document.querySelectorAll('iframe')).toHaveLength(1);
         expect(listener(message, {}, callback)).toBe(true);
     };
-    if (browser === 'safari') {
+    if (browser === 'safari' || browser === 'firefox') {
         const createElement = document.createElement.bind(document);
         document.createElement = ((tag: string) => {
             const element = createElement(tag);
@@ -61,7 +61,7 @@ function createSubject(overrides: Partial<OffscreenMessageDependencies> = {}, br
     const runtime: OffscreenRuntimeApi & {getURL: typeof getURL} = {
         getURL: path => `${browser === 'safari' ? 'safari-web-extension' : 'moz-extension'}://test/${path.replace(/^\//u, '')}`,
         sendMessage: vi.fn((message, callback) => {
-            if (browser === 'safari') throw new Error('Safari 原生消息不会投递给同页 iframe');
+            if (browser === 'safari' || browser === 'firefox') throw new Error(`${browser} 同源页面消息不应走原生 runtime.sendMessage`);
             deliver(message, callback);
         }),
     };
@@ -451,7 +451,8 @@ describe('shared offscreen composition through actual message routing', () => {
         let listener!: ReturnType<typeof createOffscreenMessageListener>; const sent: any[] = [];
         const readLastError = vi.fn(() => undefined), runtimeId = 'composed-offscreen';
         const parentTarget: ExtensionPageMessageTarget = {};
-        const offscreenUrl = 'safari-web-extension://fixture/offscreen.html';
+        const scheme = browser === 'safari' ? 'safari-web-extension' : 'moz-extension';
+        const offscreenUrl = `${scheme}://fixture/offscreen.html`;
         Object.assign(windowPort, {parent: parentTarget, location: {href: offscreenUrl}});
         installExtensionPageMessageListener(parentTarget, (message, sender, reply) => {
             expect(sender).toEqual({id: runtimeId, url: offscreenUrl});
@@ -460,17 +461,14 @@ describe('shared offscreen composition through actual message routing', () => {
         });
         vi.stubGlobal('chrome', {runtime: {id: runtimeId, getURL: (path: string) => `chrome-extension://fixture/${path}`,
             onMessage: {addListener: (value: typeof listener) => {listener = value;}},
-            sendMessage: (value: any, callback: (response?: unknown) => void) => {
-                if (browser === 'safari') throw new Error('Safari 原生消息不会投递给同页 iframe');
-                sent.push(value);
-                callback(value?.type === 'fluentReadImageTranslateTexts' ? {success: true, translations: ['你好']} : undefined);
+            sendMessage: () => {
+                throw new Error(`${browser} 同源页面消息不应走原生 runtime.sendMessage`);
             }, get lastError() {return readLastError();}}});
         (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
-        const pageRuntime = createExtensionPageRuntime(() => ({id: runtimeId}), () => windowPort as unknown as ExtensionPageMessageTarget, () => 'safari-web-extension://fixture/safari-background.html');
+        const pageRuntime = createExtensionPageRuntime(() => ({id: runtimeId}), () => windowPort as unknown as ExtensionPageMessageTarget, () => `${scheme}://fixture/background.html`);
         const send = (type: string, data: Record<string, unknown> = {}) => new Promise<any>(resolve => {
             const message = {target: 'offscreen', type, ...data};
-            if (browser === 'safari') pageRuntime.sendMessage(message, resolve);
-            else expect(listener(message, {id: runtimeId}, resolve)).toBe(true);
+            pageRuntime.sendMessage(message, resolve);
         });
         try {
             expect(await send('READING_ANNOTATION', {requestId: 'reading', text: '日本語', language: 'ja'})).toMatchObject({success: true, result: {text: 'nihongo'}});
@@ -510,7 +508,7 @@ describe('shared offscreen composition through actual message routing', () => {
             expect(await translateImageTextsInExtension(['Hello'], 'Page', `img-${browser}`)).toEqual({translations: ['你好'], targetLanguage: undefined});
             expect(sent).toContainEqual(expect.objectContaining({type: 'fluentReadImageTranslateTexts', requestId: `img-${browser}`}));
             expect(sent.some(message => message.type === 'fluentReadDownloadProgress')).toBe(true);
-            if (browser === 'firefox') expect(readLastError).toHaveBeenCalled();
+            expect(readLastError).not.toHaveBeenCalled();
             const route = {tabId: 7, clientRequestId: 'speech-playback', frameId: 2, ownerUrl: 'https://fixture.invalid/reader'};
             const revision = await send('READ_SELECTION_TTS_REVISION');
             const reservation = await send('RESERVE_SELECTION_TTS', {...route, expectedRevision: revision.revision});
@@ -520,7 +518,7 @@ describe('shared offscreen composition through actual message routing', () => {
         } finally {windowPort.dispatchEvent(new Event('pagehide'));}
         expect(workers[0].terminate).toHaveBeenCalledOnce(); expect(disposeChrome).toHaveBeenCalledWith(windowPort);
         expect(disposeOcr).toHaveBeenCalledOnce(); expect(translation.disposeLocalTranslationWorker).toHaveBeenCalledOnce(); expect(speech.disposeLocalTtsWorker).toHaveBeenCalledOnce();
-        if (browser === 'safari') expect((windowPort as unknown as ExtensionPageMessageTarget).__fluentReadExtensionPageMessage).toBeUndefined();
+        expect((windowPort as unknown as ExtensionPageMessageTarget).__fluentReadExtensionPageMessage).toBeUndefined();
     });
 });
 
@@ -599,6 +597,7 @@ describe('offscreen 本地模型进度通知边界', () => {
             onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
             sendMessage: (_m: unknown, cb: () => void) => cb(), lastError: undefined}});
         (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        expect((page as unknown as ExtensionPageMessageTarget).__fluentReadExtensionPageMessage).toBeUndefined();
         const send = (type: string, data: Record<string, unknown> = {}) => new Promise<any>(resolve => {
             expect(listener({target: 'offscreen', type, ...data}, {id: 'lazy-all'}, resolve)).toBe(true);
         });

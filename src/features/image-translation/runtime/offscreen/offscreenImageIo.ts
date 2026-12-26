@@ -119,7 +119,12 @@ export async function translateImageTextsInExtension(
     requestId: string | undefined,
     signal?: AbortSignal,
     imageLabelSlots?: number[],
-): Promise<{translations: string[]; targetLanguage?: string; unchangedReason?: 'same-target-language'}> {
+): Promise<{
+    translations: string[];
+    targetLanguage?: string;
+    unchangedReason?: 'same-target-language';
+    failedRegionIndexes?: number[];
+}> {
     const operationId = requestId || `legacy-image-text-${++legacyImageTextRequestSequence}`;
     const runtime = getBackgroundRuntime();
     const response = await new Promise<any>((resolve, reject) => {
@@ -179,7 +184,19 @@ export async function translateImageTextsInExtension(
     }
     const targetLanguage = typeof response.targetLanguage === 'string' ? response.targetLanguage : undefined;
     const unchangedReason = response.unchangedReason === 'same-target-language' ? 'same-target-language' as const : undefined;
-    return {translations: response.translations, targetLanguage, ...(unchangedReason ? {unchangedReason} : {})};
+    const failedRegionIndexes: number[] | undefined = Array.isArray(response.failedRegions)
+        ? [...new Set<number>(
+            (response.failedRegions as unknown[])
+                .map(entry => (entry && typeof entry === 'object' ? (entry as {index?: unknown}).index : undefined))
+                .filter((index): index is number => Number.isSafeInteger(index) && (index as number) >= 0 && (index as number) < texts.length),
+        )]
+        : undefined;
+    return {
+        translations: response.translations,
+        targetLanguage,
+        ...(unchangedReason ? {unchangedReason} : {}),
+        ...(failedRegionIndexes?.length ? {failedRegionIndexes} : {}),
+    };
 }
 
 export interface CroppedImageResult {

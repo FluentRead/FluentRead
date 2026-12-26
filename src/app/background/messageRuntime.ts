@@ -154,7 +154,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         const handleStreamPort = createTranslationStreamPortHandler({translate: translateWithCache, serializeError: serializeTranslationError, pageContextRegistry});
         browser.runtime?.onConnect?.addListener((port: {name?: string}) => { if (port?.name === TRANSLATION_STREAM_PORT_NAME) handleStreamPort(port as unknown as TranslationStreamPortLike); });
     }, undefined);
-    if (capabilities.browser === 'safari') {
+    if (capabilities.browser === 'safari' || capabilities.browser === 'firefox') {
         safeSubRuntime('safariPageMessage', () => {
             const removePageListener = installExtensionPageMessageListener(window as unknown as ExtensionPageMessageTarget, listener);
             window.addEventListener('pagehide', removePageListener, {once: true});

@@ -4046,6 +4046,130 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
         sendMessage.mockImplementation((msg, cb) => cb(msg.type === 'fluentReadImageTranslateTexts' ? {success: true, translations: ['无源框']} : undefined));
         await translateImageInOffscreen('empty-sources-fallback', 'en', 'Doc');
     });
+
+    it('部分段翻译失败时仅渲染成功段、保护失败段像素并在 readingLines 上保留 translationFailed（Hybrid renderPlan、位图回退、全败与漫画）', async () => {
+        const w = 240;
+        const h = 160;
+        // 1. Hybrid ImageRenderPlan (preferRenderPlan: true): failed line must not appear in textBlocks/vectorErases/highlightErases/texturePatches
+        ordinaryAlphaCanvas(w, h, opaqueAlphaPixels(w, h));
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: '100%', bbox: {x0: 10, y0: 10, x1: 60, y1: 30}},
+            {text: 'First translated heading', bbox: {x0: 10, y0: 40, x1: 200, y1: 66}},
+            {text: 'Second failed caption', bbox: {x0: 10, y0: 120, x1: 200, y1: 146}},
+        ]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {
+                success: true,
+                translations: ['第一条成功译文', '意外被改写的失败段'],
+                failedRegions: [{index: 1, error: 'rate limit'}],
+            }
+            : undefined));
+        const hybridRes = await translateImageInOffscreen(
+            'partial-hybrid', 'en', 'Page', undefined, 'partial-hybrid', false, 'paddle', undefined, undefined, {preferRenderPlan: true},
+        );
+        expect(hybridRes.image).toBe('');
+        expect(hybridRes.imageUnchanged).toBeUndefined();
+        expect(hybridRes.renderPlan?.textBlocks).toHaveLength(1);
+        expect(hybridRes.renderPlan?.textBlocks[0]).toMatchObject({
+            sourceText: 'First translated heading',
+            text: '第一条成功译文',
+        });
+        const failedBox = {x0: 10, y0: 120, x1: 200, y1: 146};
+        const overlapsFailed = (box: {x0: number; y0: number; x1: number; y1: number}) => (
+            box.x0 < failedBox.x1 && failedBox.x0 < box.x1 && box.y0 < failedBox.y1 && failedBox.y0 < box.y1
+        );
+        expect(hybridRes.renderPlan?.vectorErases.some(r => overlapsFailed({x0: r.x, y0: r.y, x1: r.x + r.width, y1: r.y + r.height}))).toBe(false);
+        expect(hybridRes.renderPlan?.highlightErases.some(r => overlapsFailed({x0: r.x, y0: r.y, x1: r.x + r.width, y1: r.y + r.height}))).toBe(false);
+        expect(hybridRes.renderPlan?.texturePatches.some(r => overlapsFailed({x0: r.x, y0: r.y, x1: r.x + r.width, y1: r.y + r.height}))).toBe(false);
+        expect(hybridRes.lines).toHaveLength(3);
+        expect(hybridRes.lines[0]).toMatchObject({text: '100%', sourceText: '100%'});
+        expect(hybridRes.lines[0]?.translationFailed).toBeUndefined();
+        expect(hybridRes.lines[1]).toMatchObject({text: '第一条成功译文', sourceText: 'First translated heading'});
+        expect(hybridRes.lines[1]?.translationFailed).toBeUndefined();
+        expect(hybridRes.lines[2]).toMatchObject({
+            text: 'Second failed caption',
+            sourceText: 'Second failed caption',
+            translationFailed: true,
+        });
+
+        // 2. Bitmap fallback path + overlapping translated neighbor skipped because failed line is protected original (clampEligible=false)
+        ordinaryAlphaCanvas(w, h, opaqueAlphaPixels(w, h));
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Overlap candidate', bbox: {x0: 10, y0: 40, x1: 200, y1: 66}},
+            {text: 'Protected failed line', bbox: {x0: 10, y0: 60, x1: 200, y1: 86}},
+            {text: 'Safe bitmap line', bbox: {x0: 10, y0: 115, x1: 200, y1: 140}, vertical: true},
+        ]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {
+                success: true,
+                translations: ['会撞到失败段的译文', '不应该写入的失败段', '安全竖排译文'],
+                failedRegions: [{index: 1, error: 'timeout'}],
+            }
+            : undefined));
+        mocks.draw.mockClear();
+        const bitmapRes = await translateImageInOffscreen('partial-bitmap', 'en', 'Page', undefined, 'partial-bitmap', false, 'paddle');
+        expect(bitmapRes.image).toBeTruthy();
+        expect(bitmapRes.imageUnchanged).toBeUndefined();
+        expect(mocks.draw).toHaveBeenCalledTimes(1);
+        expect(mocks.draw.mock.calls[0]?.[1]).toBe('安全竖排译文');
+        expect(bitmapRes.lines[0]).toMatchObject({renderSkipped: true});
+        expect(bitmapRes.lines[0]?.translationFailed).toBeUndefined();
+        expect(bitmapRes.lines[1]).toMatchObject({
+            text: 'Protected failed line',
+            sourceText: 'Protected failed line',
+            translationFailed: true,
+        });
+        expect(bitmapRes.lines[1]?.renderSkipped).toBeUndefined();
+        expect(bitmapRes.lines[2]).toMatchObject({text: '安全竖排译文', sourceText: 'Safe bitmap line'});
+
+        // 3. All translatable regions failed -> imageUnchanged: true with translationFailed: true
+        ordinaryAlphaCanvas(w, h, opaqueAlphaPixels(w, h));
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Only failed line', bbox: {x0: 10, y0: 40, x1: 200, y1: 66}},
+        ]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {
+                success: true,
+                translations: ['Should stay original'],
+                failedRegions: [{index: 0, error: 'rate limit'}],
+            }
+            : undefined));
+        const allFailedRes = await translateImageInOffscreen(
+            'partial-all-failed', 'en', 'Page', undefined, 'partial-all-failed', false, 'paddle', undefined, undefined, {preferRenderPlan: true},
+        );
+        expect(allFailedRes.imageUnchanged).toBe(true);
+        expect(allFailedRes.renderPlan).toBeUndefined();
+        expect(allFailedRes.lines[0]).toMatchObject({
+            text: 'Only failed line',
+            sourceText: 'Only failed line',
+            translationFailed: true,
+        });
+
+        // 4. Manga patch path
+        mocks.draw.mockClear();
+        mocks.repair.mockImplementationOnce(async (pixels: Uint8ClampedArray) => pixels);
+        imageOptions.push({width: w, height: h});
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Bubble one text', bbox: {x0: 10, y0: 10, x1: 100, y1: 40}, fontSize: 16},
+            {text: 'Bubble two failed', bbox: {x0: 10, y0: 90, x1: 100, y1: 120}, fontSize: 16},
+        ]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {
+                success: true,
+                translations: ['气泡一译文', 'Bubble two failed'],
+                failedRegions: [{index: 1, error: 'upstream 503'}],
+            }
+            : undefined));
+        const mangaRes = await translateImageInOffscreen('partial-manga', 'ja', 'Page', undefined, 'partial-manga', true, 'paddle');
+        expect(mangaRes.mangaPatches?.patches.length).toBeGreaterThan(0);
+        expect(mangaRes.mangaPatches?.patches.some(p => p.y < 120 && p.y + p.height > 90)).toBe(false);
+        expect(mangaRes.lines[0]?.translationFailed).toBeUndefined();
+        expect(mangaRes.lines[1]).toMatchObject({
+            text: 'Bubble two failed',
+            sourceText: 'Bubble two failed',
+            translationFailed: true,
+        });
+    });
 });
 
 

@@ -6285,4 +6285,52 @@ describe('translation broker', () => {
         }
     });
 
+    it('共享 pending 遭遇早于自身截止时间的 TranslationProviderDeadlineError 时允许单条与批量等待者各恢复一轮', async () => {
+        const {TranslationProviderDeadlineError} = await import('@/src/services/translation/requestDeadline');
+        let releaseSingle!: () => void;
+        const singleGate = new Promise<void>(resolve => { releaseSingle = resolve; });
+        mocks.service.mockReset()
+            .mockImplementationOnce(async () => {
+                await singleGate;
+                throw new TranslationProviderDeadlineError();
+            })
+            .mockResolvedValueOnce('恢复单条');
+        const singleA = translateWithCache({origin: 'Shared single retry', useCache: false, requestTimeoutMs: 5_000}).catch(err => err);
+        const singleB = translateWithCache({origin: 'Shared single retry', useCache: false, requestTimeoutMs: 5_000});
+        await Promise.resolve();
+        await Promise.resolve();
+        releaseSingle();
+        await expect(singleA).resolves.toBeInstanceOf(TranslationProviderDeadlineError);
+        await expect(singleB).resolves.toBe('恢复单条');
+
+        const providers = mocks.providers as Record<string, typeof mocks.service>;
+        const batchService = 'google';
+        const hadGoogle = Object.hasOwn(providers, batchService);
+        const prevGoogle = providers[batchService];
+        const hadMachine = mocks.machineServices.has(batchService);
+        providers[batchService] = mocks.service;
+        mocks.machineServices.add(batchService);
+        try {
+            let releaseBatch!: () => void;
+            const batchGate = new Promise<void>(resolve => { releaseBatch = resolve; });
+            mocks.service.mockReset()
+                .mockImplementationOnce(async () => {
+                    await batchGate;
+                    throw new TranslationProviderDeadlineError();
+                })
+                .mockResolvedValueOnce(['恢复批1', '恢复批2']);
+            const batchA = translateWithCache({origin: ['Shared batch 1', 'Shared batch 2'], serviceOverride: batchService, useCache: false, requestTimeoutMs: 5_000}).catch(err => err);
+            const batchB = translateWithCache({origin: ['Shared batch 1', 'Shared batch 2'], serviceOverride: batchService, useCache: false, requestTimeoutMs: 5_000});
+            await Promise.resolve();
+            await Promise.resolve();
+            releaseBatch();
+            await expect(batchA).resolves.toBeInstanceOf(TranslationProviderDeadlineError);
+            await expect(batchB).resolves.toEqual(['恢复批1', '恢复批2']);
+        } finally {
+            if (hadGoogle) providers[batchService] = prevGoogle;
+            else delete providers[batchService];
+            if (!hadMachine) mocks.machineServices.delete(batchService);
+        }
+    });
+
 });

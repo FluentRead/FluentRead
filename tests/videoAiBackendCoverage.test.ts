@@ -295,6 +295,11 @@ describe('video transcription offscreen transport branches', () => {
     vi.stubGlobal('navigator', {gpu: {requestAdapter: gpuAdapter}});
     await expect(prepareLocalVideoTranscriptionModel('small')).resolves.toMatchObject({model: 'small', dtype: 'fp16'});
     expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('small', 'fp16', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    // WebGPU 可用但无 shader-f16 时，worker 请求 q4（small 为 fp32 encoder + q4 decoder），预下载必须同为 q4。
+    vi.stubGlobal('navigator', {gpu: {requestAdapter: vi.fn(async () => ({info: {vendor: 'apple'}, features: {has: () => false}}))}});
+    await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'q4'});
+    expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('base', 'q4', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    vi.stubGlobal('navigator', {gpu: {requestAdapter: gpuAdapter}});
     // 当会话已确认粘滞到单线程 WASM 时，预下载跳过 WebGPU 探测并直接下载 q8。
     const lockWarm = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true, streamId: 'warm-stream'});
     await tick();

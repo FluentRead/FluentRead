@@ -357,6 +357,12 @@ describe('视频 AI Worker timestamp parser', () => {
         await waitForWorkerMessages(scope, 5);
         expect(scope.postMessage.mock.calls[4][0].encoderDtype).toBeUndefined();
         expect(scope.postMessage.mock.calls[4][0].decoderDtype).toBeUndefined();
+        // A silent request for the model that is actually held reports that session's diagnostics.
+        scope.onmessage({data: {requestId: 6, type: 'transcribe', model: 'base', audio: new Float32Array(16_000)}});
+        await waitForWorkerMessages(scope, 6);
+        expect(scope.postMessage.mock.calls[5][0]).toMatchObject({
+            success: true, model: 'base', text: '', encoderDtype: expectedSmallDtype, decoderDtype: expectedSmallDtype,
+        });
         vi.unstubAllGlobals();
     });
 
@@ -780,6 +786,44 @@ describe('视频 AI Worker timestamp parser', () => {
         } finally {vi.unstubAllGlobals();}
     });
 
+    it('显式语种窗口真实复用编码器时如实报告 encoderReuse，且不伪造语种检测元数据', async () => {
+        vi.resetModules();
+        const scope = createWorkerScope();
+        vi.stubGlobal('self', scope);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 1});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: false, f16: false, info: ''});
+        const encoders: any[] = [];
+        const transcriber: any = vi.fn(async (_audio, options) => {
+            expect(options.encoder_outputs).toBe(encoders[0]);
+            return {text: 'Explicit language sentence.', chunks: []};
+        });
+        transcriber.processor = vi.fn(async () => ({input_features: new workerMocks.Tensor('float32', new Float32Array([.1]), [1, 80, 3000])}));
+        transcriber.processor.feature_extractor = {config: {sampling_rate: 16_000, chunk_length: 30, hop_length: 160}};
+        transcriber.model = vi.fn();
+        Object.assign(transcriber.model, {
+            config: {model_type: 'whisper', is_encoder_decoder: true, is_multilingual: true, decoder_start_token_id: 0},
+            main_input_name: 'input_features', forward_params: ['input_features', 'decoder_input_ids'],
+            generation_config: {lang_to_id: {'<|en|>': 1}},
+            _prepare_encoder_decoder_kwargs_for_generation: vi.fn(async () => {
+                const encoder = new workerMocks.Tensor('float32', new Float32Array([.1]), [1, 1500, 384]);
+                encoders.push(encoder);
+                return {encoder_outputs: encoder};
+            }),
+        });
+        workerMocks.pipeline.mockReset().mockResolvedValue(transcriber);
+        try {
+            (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
+            scope.onmessage({data: {requestId: 1, type: 'transcribe', model: 'base', sourceLanguage: 'en', audio: new Float32Array(16_000).fill(.04)}});
+            await waitForWorkerMessages(scope, 1);
+            const response = scope.postMessage.mock.calls[0][0];
+            expect(response).toMatchObject({success: true, text: 'Explicit language sentence.', encoderReuse: true});
+            expect(response.detectedLanguage).toBeUndefined();
+            expect(response.languageDetectionMs).toBeUndefined();
+            expect(encoders).toHaveLength(1);
+            expect(encoders[0].disposed).toBe(true);
+        } finally {vi.unstubAllGlobals();}
+    });
+
     it('多线程 WASM 下异常重复和配置错误不触发 retryWithCpu，真实推理故障才请求单线程重试', async () => {
         const repeated = '全套 不' + '吻'.repeat(50);
         const transcriber: any = vi.fn(async () => ({text: repeated, chunks: []}));
@@ -864,7 +908,8 @@ describe('视频 AI Worker timestamp parser', () => {
             const response = scope.postMessage.mock.calls[0][0];
             expect(response.detectedLanguage).toBeUndefined();
             expect(response.languageDetectionMs).toBeUndefined();
-            expect(response.encoderReuse).toBeUndefined();
+            // 显式语种窗口未复用编码器时如实报告 false，而不是省略。
+            expect(response.encoderReuse).toBe(false);
         }
         vi.unstubAllGlobals();
     });

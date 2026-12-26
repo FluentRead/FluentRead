@@ -567,10 +567,11 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
   };
 }
 
-async function resolvePreferredDownloadDtype(): Promise<'fp16' | 'q8'> {
+/** 预下载的权重必须与 worker 运行期请求一致：WebGPU+f16 → fp16；WebGPU 无 f16 → q4；其余 → q8（WASM）。 */
+async function resolvePreferredDownloadDtype(): Promise<'fp16' | 'q4' | 'q8'> {
   if (preferredDevice !== 'wasm') {
     const gpu = await probeWebGpuAdapter();
-    if (gpu.available && gpu.f16) return 'fp16';
+    if (gpu.available) return gpu.f16 ? 'fp16' : 'q4';
   }
   return 'q8';
 }

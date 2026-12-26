@@ -557,7 +557,7 @@ async function transcribeAudioOnce(
   try {
     // 同一窗内的编码复用、语言检测与解码属于单次窗口任务，只在整窗外围安排一次
     // CPU 间歇（WebGPU 跳过人工休眠），避免子步骤之间被重复插入休眠。
-    const {output, languageDetection, interrupted, repetitionAborted} = await paceLocalInference(async () => {
+    const {output, languageDetection, encoderReused, interrupted, repetitionAborted} = await paceLocalInference(async () => {
       let detected: Awaited<ReturnType<typeof resolveWhisperSourceLanguage>> | undefined;
       let explicitWindow: Awaited<ReturnType<typeof prepareExplicitWindowReuse>> | undefined;
       if (!explicitSourceLanguage) {
@@ -612,6 +612,7 @@ async function transcribeAudioOnce(
             detectionMs: detected.detectionMs,
             encoderReuse: Boolean(detected.encoder),
           } : undefined,
+          encoderReused: Boolean(activeEncoder),
           interrupted: stoppingCriteria.interrupted,
           repetitionAborted: liveRepetitionCriteria.interrupted,
         };
@@ -683,7 +684,8 @@ async function transcribeAudioOnce(
       detectedLanguage: detectionMeta?.language,
       languageConfidence: detectionMeta?.confidence,
       languageDetectionMs: detectionMeta?.detectionMs,
-      encoderReuse: detectionMeta?.encoderReuse,
+      // 以本窗是否真实复用了编码器为准（显式语种/锁定语种/退化重试同样可能复用）。
+      encoderReuse: encoderReused,
     };
     return result;
   } finally {
@@ -706,6 +708,13 @@ async function transcribeAudio(request: WorkerRequest): Promise<WorkerTranscript
       backend: transcriberBackend,
       threads: transcriberBackend === 'wasm' ? transcriberThreads : undefined,
       dtype: transcriberDtype,
+      // 静音早返不加载模型：仅当当前常驻会话正是所请求模型时才附带其精度/GPU 诊断，
+      // 避免把其他模型（如 Base）的会话误归因到未加载的模型（如 Small）。
+      ...(transcriberModelId === getVideoLocalTranscriptionModelId(model) ? {
+        gpuInfo: transcriberGpuInfo || undefined,
+        encoderDtype: transcriberEncoderDtype,
+        decoderDtype: transcriberDtype,
+      } : {}),
       inferenceMs: 0,
       audioDurationMs: prepared.sourceDurationMs,
     };

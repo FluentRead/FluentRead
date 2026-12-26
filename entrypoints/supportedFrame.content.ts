@@ -6,7 +6,6 @@
  */
 import {startEmbeddedFrameApp} from '@/src/app/content/embeddedFrameRuntime';
 import {startQqMailFrameApp} from '@/src/app/content/qqMailFrameRuntime';
-import {startCourseCaptionFrameApp} from '@/src/app/content/courseCaptionFrame';
 
 export default defineContentScript({
     matches: [
@@ -21,6 +20,8 @@ export default defineContentScript({
     allFrames: true,
     runAt: 'document_end',
     cssInjectionMode: 'ui',
-    main: ctx => window.location.hostname === 'courses.edx.org' ? startCourseCaptionFrameApp(ctx) : window.location.hostname === 'mail.qq.com'
-        ? startQqMailFrameApp(ctx) : startEmbeddedFrameApp(ctx),
+    main: ctx => window.location.hostname === 'courses.edx.org'
+        ? import('@/src/app/content/courseCaptionFrame').then(mod => mod.startCourseCaptionFrameApp(ctx))
+        : window.location.hostname === 'mail.qq.com'
+            ? startQqMailFrameApp(ctx) : startEmbeddedFrameApp(ctx),
 });

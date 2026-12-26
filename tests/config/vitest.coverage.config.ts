@@ -1661,6 +1661,9 @@ export default defineConfig({
                 'src/features/video-subtitle/offscreen/senseVoiceRunner.ts',
                 'src/shared/image/areaRect.ts',
                 'src/features/image-translation/ocr/mangaOcrDetection.ts',
+                'src/features/video-subtitle/bridgeEvents.ts',
+                'src/features/video-subtitle/content/courseraTrackUpgrade.ts',
+                'src/features/video-subtitle/content/youtubeTrackHelpers.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

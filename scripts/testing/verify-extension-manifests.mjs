@@ -553,10 +553,18 @@ export function verifyFrameUiStyles(manifest, files, scripts, browser) {
     const esmSource = scripts['content-scripts/chunks/supportedFrame.esm.js'];
     assert(typeof loaderSource === 'string' && !loaderSource.includes('__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__'),
         `${browser} 共用子 frame 加载器缺失或残留只写全局 __FLUENTREAD_SUPPORTED_FRAME_CSS_URL__`);
+    const courseChunkMatch = typeof esmSource === 'string'
+        ? esmSource.match(/import\s*\(\s*(["'`])\.\/(courseCaptionFrame-[^"'`\s]+\.js)\1\s*\)/u)
+        : null;
+    const courseChunkPath = courseChunkMatch ? `content-scripts/chunks/${courseChunkMatch[2]}` : null;
+    const courseChunkSource = courseChunkPath ? scripts[courseChunkPath] : undefined;
+    const supportedCssSources = [esmSource, courseChunkSource].filter(source => typeof source === 'string');
+    const supportedCssPattern = /\.getURL\s*\(\s*(["'`])\/?content-scripts\/supportedFrame\.css\1\s*\)/u;
     assert(typeof esmSource === 'string' && files.includes(supportedCss)
-        && /\.getURL\s*\(\s*(["'`])\/?content-scripts\/supportedFrame\.css\1\s*\)/u.test(esmSource),
+        && (!courseChunkPath || typeof courseChunkSource === 'string')
+        && supportedCssSources.some(source => supportedCssPattern.test(source)),
         `${browser} 共用子 frame 缺少 edX 学习面板样式或实际加载地址`);
-    const combinedSupportedSource = `${loaderSource}\n${esmSource}`;
+    const combinedSupportedSource = [loaderSource, ...supportedCssSources].join('\n');
     const cssLiterals = [...combinedSupportedSource.matchAll(/(["'`])(\/?content-scripts\/[^"'`\s]+\.css)\1/gu)]
         .map(match => match[2].replace(/^\//u, ''));
     assert(cssLiterals.every(url => url === supportedCss)

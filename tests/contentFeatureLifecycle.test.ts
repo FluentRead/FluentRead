@@ -450,7 +450,7 @@ describe('content 页面总开关与 SPA 路由生命周期', () => {
         expect(active).toBe(false);
         expect(setBridges).toHaveBeenLastCalledWith(false);
         expect(disposeFeatures).toHaveBeenCalled();
-        expect(disposeVideo).not.toHaveBeenCalled();
+        expect(disposeVideo).toHaveBeenCalledOnce();
 
         activation.resolve();
         await Promise.all([activating, disabling]);

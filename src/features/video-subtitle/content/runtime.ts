@@ -70,18 +70,12 @@ import { config, requestConfigPatch, subscribeConfig } from '@/src/services/conf
 import {type Config, normalizeVideoSubtitleOffsetMs} from '@/src/core/config/model';
 import { translateVideoText, translateVideoTextBatch } from '@/src/services/translation/client';
 import {subscribeVideoReadingMemoryChanges, translateVideoSubtitleWithMemory, translateVideoSubtitlesBatchWithMemory} from './readingMemory';
-import {
-  buildYoutubeTimedTextUrl,
-  chooseYoutubeCaptionTrackForLocation,
-  finalizeVideoSubtitleCues,
-  parseYoutubeTimedTextResponse,
-  type VideoSubtitleCue,
-} from './youtubeSubtitleData';
-import {validateYoutubeTimedTextMessage} from './youtubeTimedTextMessage';
+import {finalizeVideoSubtitleCues, parseYoutubeTimedTextResponse, type VideoSubtitleCue} from './youtubeSubtitleData';
+import {consumeYoutubeBridgeMessage, createYoutubeTrackStore, resolveYoutubeTimedTextUrl} from './youtubeTrackHelpers';
+import {hasCourseraCourseTrack, mountCourseraWithTrackUpgrade} from './courseraTrackUpgrade';
 import {YOUTUBE_BRIDGE_REPLAY_EVENT} from './youtubeTimedTextBridgeCore';
 import {getVideoPretranslationWindowMs} from './serviceProfile';
 import {createHtmlHlsSubtitleDiscoverer, isSameXVideoPage, parseXVideoBridgeMessage, X_VIDEO_MEDIA_RESOURCES_MESSAGE} from './xVideoSubtitleData';
-import {querySelectorAllDeep} from '@/src/shared/dom/shadowQuery';
 import {normalizeVideoLocalTranscriptionModel, normalizeVideoAiRecognitionMetadata} from '@/src/features/video-subtitle/transcription';
 import {finalizeVideoAiCuesForPlayback} from './video-ai/cueTimeline';
 import {
@@ -108,7 +102,7 @@ import {createVideoPlayerBinding, type VideoPlayerBinding} from './videoPlayerBi
 import {getVideoTranscriptionCacheRequest, getVideoTranscriptionMediaTransition, VideoMediaSwitchGuard, VideoTranscriptionCacheClient} from './transcriptionCacheClient';
 import type {VideoAiSubtitleCacheSource} from '../transcriptionCache';
 import {getCaptionPlatform} from './platforms';
-import {getBilibiliPart, getCourseCaptionRequest} from './courseCaptionData';
+import {getBilibiliPart} from './courseCaptionData';
 import {mountPlatformCaptions} from './platformRuntime';
 import {createYoutubeNativeCaptionVisibility} from './youtubeNativeCaptionVisibility';
 import {createMemoizedBilibiliAiSource} from './bilibiliAiSource';
@@ -147,10 +141,7 @@ const isMediaSubtitlePage = () => isXVideoPage() || isHtmlMediaPage();
 
 function mountVideoSubtitleRuntime(): () => void {
   const platform = getCaptionPlatform(window.location);
-  // Coursera 只在播放器已发布可读取的完整轨时使用课程入口，其余播放器沿用 HTML 媒体路径。
-  const courseraHasTrack = import.meta.env.BROWSER !== 'userscript' && platform === 'coursera'
-    && querySelectorAllDeep(document, 'video').some(video => getCourseCaptionRequest('coursera', new URL(window.location.href), video as HTMLVideoElement));
-  if (platform && (platform !== 'coursera' || courseraHasTrack)) return mountPlatformCaptions({
+  const startPlatform = () => mountPlatformCaptions({
     document, window, config, subscribe: subscribeConfig,
     createBilibiliAi: platform === 'bilibili' && browserCapabilities.extensionDom && window.location.protocol === 'https:' && typeof OfflineAudioContext === 'function'
       ? (getVideo, changed) => createMemoizedBilibiliAiSource({
@@ -167,6 +158,16 @@ function mountVideoSubtitleRuntime(): () => void {
     iconUrl: browser.runtime.getURL('icon/128.png'),
     openSettings: () => { void sendRuntimeMessage({type: 'openOptionsPage', section: 'settings-video'}).catch(() => undefined); },
   });
+  // Coursera 只在播放器已发布可读取的完整轨时使用课程入口，未就绪时监听异步 track 挂载后升级。
+  if (platform && platform !== 'coursera') return startPlatform();
+  if (import.meta.env.BROWSER !== 'userscript' && platform === 'coursera') {
+    if (hasCourseraCourseTrack(document, window.location.href)) return startPlatform();
+    return mountCourseraWithTrackUpgrade(document, () => window.location.href, mountFallbackVideoSubtitleRuntime, startPlatform);
+  }
+  return mountFallbackVideoSubtitleRuntime();
+}
+
+function mountFallbackVideoSubtitleRuntime(): () => void {
   // X 是 SPA：内容脚本可能先在 /home 加载，之后才无刷新进入 /status。
   // 在 X 域常驻控制器，信息流、个人主页和帖子共用当前视频定位。
   if (!isSupportedVideoPage() && !isXHostPage()) return () => undefined;
@@ -194,7 +195,8 @@ function mountVideoSubtitleRuntime(): () => void {
   let stableCaptionStartedAt: number | undefined;
   let subtitleOffsetMs = normalizeVideoSubtitleOffsetMs(config.videoSubtitleOffsetMs);
   const capturedSubtitleTracks = new TimedTextTrackCache(() => pretranslationTrackKey);
-  const humanCaptions = new YoutubeHumanCaptions((input, init) => fetch(input, init), () => { if (!destroyed) { resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync(); } });
+  const youtubeTrackStore = createYoutubeTrackStore();
+  const humanCaptions = new YoutubeHumanCaptions((input, init) => fetch(input, init), () => { if (!destroyed) { resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync(); } }, {trackStore: youtubeTrackStore});
   const videoMemoryPorts = () => ({getHref: () => window.location.href, getSourceLanguageFallback: () => config.from, getTargetLanguage: () => config.to, getCues: () => asrTrack?.context ?? pretranslationCues, translate: translateVideoText, translateBatch: translateVideoTextBatch, config});
   const translateSubtitleWithMemory = (text: string, signal?: AbortSignal, sourceLang?: string, prefetch?: boolean): Promise<string> => translateVideoSubtitleWithMemory(text, signal, sourceLang, videoMemoryPorts(), prefetch === undefined ? undefined : {prefetch});
   const videoTranslator = new VideoTranslationCache((text, signal, prefetch) => translateSubtitleWithMemory(text, signal, isMediaSubtitlePage() ? config.videoSourceLanguage : undefined, prefetch), {translateBatch: (texts, signal, prefetch) => translateVideoSubtitlesBatchWithMemory(texts, signal, isMediaSubtitlePage() ? config.videoSourceLanguage : undefined, videoMemoryPorts(), prefetch === undefined ? undefined : {prefetch})});
@@ -661,9 +663,8 @@ function mountVideoSubtitleRuntime(): () => void {
     }
 
     if (isMediaSubtitlePage()) { htmlHlsSubtitles.sync(observedVideo, config.videoSourceLanguage); return; }
-    const track = chooseYoutubeCaptionTrackForLocation(document, window.location, config.from);
-    if (!track) return;
-    const url = buildYoutubeTimedTextUrl(track);
+    const url = resolveYoutubeTimedTextUrl(document, window.location, config.from, youtubeTrackStore);
+    if (!url) return;
     const key = getTimedTextCacheKey(url);
     if (key === pretranslationTrackKey && pretranslationCues.length > 0) return;
     if (pretranslationTrackRequest) return;
@@ -933,18 +934,14 @@ function mountVideoSubtitleRuntime(): () => void {
 
   const handleTimedTextMessage = (event: MessageEvent) => {
     if (event.source !== window || event.origin !== window.location.origin) return;
-    const validated = validateYoutubeTimedTextMessage(event.data, window.location.href);
-    if (!validated) return;
-    // 人工目标轨由独立时间轴消费，不能把它当作播放器的原文轨替换。
-    if (humanCaptions.ownsUrl(validated.url)) return;
-    const key = getTimedTextCacheKey(validated.url);
-    const entry = validated;
-    capturedSubtitleTracks.set(key, entry);
-    // 仅原文模式不请求翻译，但仍消费原始时间轴，让自有字幕层显示完整 cue。
-    if (canReadVideo()) {
-      setPretranslationTrack(key, entry);
-      scheduleUpdate();
-    }
+    const outcome = consumeYoutubeBridgeMessage(event.data, window.location.href, youtubeTrackStore, url => humanCaptions.ownsUrl(url));
+    if (!outcome) return;
+    if (outcome.potChanged) pretranslationTrackBackoff.reset();
+    if (outcome.kind === 'original') {
+      const key = getTimedTextCacheKey(outcome.entry.url);
+      capturedSubtitleTracks.set(key, outcome.entry);
+      if (canReadVideo()) { setPretranslationTrack(key, outcome.entry); scheduleUpdate(); }
+    } else if (outcome.refreshOriginal && canReadVideo()) { ensurePretranslationTrack(); if (outcome.kind === 'player') scheduleUpdate(); }
   };
 
   const downloads = createVideoSubtitleDownloads({
@@ -1455,10 +1452,10 @@ function mountVideoSubtitleRuntime(): () => void {
   videoTimelineEventNames.forEach((eventName) => document.addEventListener(eventName, handleVideoTimelineEvent, true));
   window.addEventListener('message', handleTimedTextMessage);
   window.addEventListener('message', handleXSubtitleResourceMessage);
-  syncPlayerUi();
-  // MAIN-world 桥在 document_start 捕获，而本 runtime 会等待配置与 DOM 就绪。
-  // 先完成监听和页面状态初始化，再取回早到响应，避免滚动历史落入无时间轴回退。
+  // MAIN-world 桥在 document_start 捕获；先完成监听并回放早到响应，
+  // 再执行 syncPlayerUi，避免消费前重复发起 timedtext fetch。
   if (isYouTubeVideoPage()) document.dispatchEvent(new CustomEvent(YOUTUBE_BRIDGE_REPLAY_EVENT));
+  syncPlayerUi();
 
   const unsubscribeConfig = subscribeConfig((nextConfig) => {
     reading.syncConfig(nextConfig);
@@ -1535,7 +1532,7 @@ function mountVideoSubtitleRuntime(): () => void {
     learningPlacement.dispose();
     aiModelSetup.reset(); karaoke.destroy();
     nativeCaptionVisibility.destroy();
-    humanCaptions.clear();
+    humanCaptions.clear(); youtubeTrackStore.clear();
     downloads.destroy();
     nativeFullscreen.destroy();
     aiSubtitleSession.dispose();

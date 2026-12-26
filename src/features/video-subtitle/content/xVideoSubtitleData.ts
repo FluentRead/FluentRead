@@ -119,7 +119,7 @@ export function isXVideoMediaVariantUrl(value: unknown): value is string {
 
 /** video_info 可在多种 GraphQL 包装下；只输出 URL/码率/推文 ID，不把原 JSON 带出 MAIN world。 */
 export function parseXVideoMediaVariants(text: unknown): XVideoMediaVariant[] {
-  if (typeof text !== 'string' || text.length > 2_000_000) return [];
+  if (typeof text !== 'string' || text.length > 2_000_000 || !text.includes('"video_info"')) return [];
   let root: unknown;
   try { root = JSON.parse(text); } catch { return []; }
   const pending: Array<{node: unknown; tweetId?: string}> = [{node: root}];

@@ -248,6 +248,9 @@ describe('Wave 0+1 Heavy Compute: Local AI Threading & Cooperative Pacer Helpers
         vi.stubGlobal('crossOriginIsolated', true);
         vi.stubGlobal('SharedArrayBuffer', class {});
         expect(localHighThroughputWasmThreads(16, 16)).toBe(6);
+        expect(localHighThroughputWasmThreads(12, 16)).toBe(6);
+        expect(localHighThroughputWasmThreads(11, 16)).toBe(4);
+        expect(localHighThroughputWasmThreads(10, 16)).toBe(4);
         expect(localHighThroughputWasmThreads(8, 8)).toBe(4);
         expect(localHighThroughputWasmThreads(4, 8)).toBe(2);
         expect(localHighThroughputWasmThreads(8, 4)).toBe(1);

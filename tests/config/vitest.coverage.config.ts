@@ -468,6 +468,7 @@ export default defineConfig({
                 'src/core/tts/speechProgress.ts',
                 'src/core/tts/backoff.ts',
                 'src/core/tts/audioCache.ts',
+                'src/platform/tts/persistentAudioCache.ts',
                 'src/features/selection-translation/services/youdaoTts.ts',
                 'src/features/selection-translation/services/googleTts.ts',
                 'src/features/selection-translation/services/openAiTts.ts',

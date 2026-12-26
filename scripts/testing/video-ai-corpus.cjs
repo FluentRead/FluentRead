@@ -60,7 +60,7 @@ async function loadVideoAiCorpus(manifestFile, {ffmpeg = '/opt/homebrew/bin/ffmp
     const metric = sample.metric || (languages.some(language => ['zh', 'ja', 'ko', 'mixed'].includes(language.split(/[-_]/)[0])) ? 'cer' : 'wer');
     assert.ok(['cer', 'wer'].includes(metric), 'Corpus metric must be cer or wer');
     assert.ok((metric === 'wer' ? words : characters)(sample.reference).length > 0, 'Corpus reference has no scoreable units');
-    assert.ok(Array.isArray(sample.models || ['tiny', 'base', 'small']) && (sample.models || ['tiny', 'base', 'small']).every(model => ['tiny', 'base', 'small'].includes(model)), 'Invalid corpus model selection');
+    assert.ok(Array.isArray(sample.models || SUPPORTED_MODELS) && (sample.models || SUPPORTED_MODELS).every(model => SUPPORTED_MODELS.includes(model)), 'Invalid corpus model selection');
     const streamGroup = sample.streamGroup || sample.languageSessionKey;
     if (streamGroup !== undefined) assert.match(streamGroup, /^[a-z0-9][a-z0-9._-]{0,63}$/i);
     const repeat = sample.repeat ?? 1;
@@ -68,7 +68,7 @@ async function loadVideoAiCorpus(manifestFile, {ffmpeg = '/opt/homebrew/bin/ffmp
     clips.push({id: sample.id, reference: sample.reference, explicitLanguages, language: sample.language, metric,
       source: sample.source, sourceSha256: sample.sha256, sourceBytes: actual.bytes, pcm16Sha256, inputPcm16Sha256: sha(bytes),
       referenceSha256: sha(Buffer.from(sample.reference)), audioPcm16Base64: bytes.toString('base64'),
-      audioSeconds: bytes.length / 32000, spokenAudioSeconds: durationMs / 1000, models: sample.models || ['tiny', 'base', 'small'], natural: true, streamGroup, repeat});
+      audioSeconds: bytes.length / 32000, spokenAudioSeconds: durationMs / 1000, models: sample.models || SUPPORTED_MODELS, natural: true, streamGroup, repeat});
   }
   return {manifestSha256: sha(manifestBytes), manifestFile: realManifest, clips};
 }
@@ -94,15 +94,30 @@ function editMetric(reference, actual, tokenize) {
 const characters = value => Array.from(String(value).replace(/[\s\p{P}\p{S}]/gu, ''));
 const words = value => String(value).toLowerCase().replace(/[\p{P}\p{S}]/gu, ' ').trim().split(/\s+/).filter(Boolean);
 function scoreClip(clip, text) {return editMetric(clip.reference, text, clip.metric === 'wer' ? words : characters);}
+const SUPPORTED_MODELS = ['tiny', 'base', 'small', 'sensevoice-small'];
+const CANONICAL_MODEL_IDS = {
+  tiny: 'onnx-community/whisper-tiny',
+  base: 'onnx-community/whisper-base',
+  small: 'onnx-community/whisper-small',
+  'sensevoice-small': 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
+};
+function canonicalModelId(model) {
+  assert.ok(Object.hasOwn(CANONICAL_MODEL_IDS, model), 'Unsupported benchmark model');
+  return CANONICAL_MODEL_IDS[model];
+}
+function productionWindowSecondsForModel(model) {
+  canonicalModelId(model);
+  return model === 'tiny' ? 10 : 14;
+}
 function modelResultMetadata(requestedModel, result = {}) {
-  assert.ok(['tiny', 'base', 'small'].includes(requestedModel), 'Unsupported benchmark model');
+  const requestedModelId = canonicalModelId(requestedModel);
   const validDtype = value => ['fp32', 'fp16', 'q4', 'q8'].includes(value) ? value : null;
   const encoderDtype = validDtype(result.encoderDtype), decoderDtype = validDtype(result.decoderDtype);
-  return {requestedModelId: 'onnx-community/whisper-' + requestedModel,
-    actualModelId: result.model === requestedModel ? 'onnx-community/whisper-' + result.model : null,
+  return {requestedModelId,
+    actualModelId: result.model === requestedModel ? canonicalModelId(result.model) : null,
     workerReportedModel: result.model ?? null, encoderDtype, decoderDtype,
     precisionReportedComplete: encoderDtype !== null && decoderDtype !== null,
     legacyDtype: result.dtype ?? null,
     expectedSmallPrecision: requestedModel === 'small' ? {encoder_model: 'q8', decoder_model_merged: 'q8'} : undefined};
 }
-module.exports = {loadVideoAiCorpus, languageModes, corpusCases, scoreClip, characters, words, modelResultMetadata};
+module.exports = {loadVideoAiCorpus, languageModes, corpusCases, scoreClip, characters, words, canonicalModelId, productionWindowSecondsForModel, modelResultMetadata};

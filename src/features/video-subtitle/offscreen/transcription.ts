@@ -567,10 +567,14 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
   };
 }
 
-async function resolvePreferredDownloadDtype(): Promise<'fp16' | 'q8'> {
+/** 预下载的权重必须与 worker 运行期请求一致：Small+WebGPU → q4（fp32+q4）；Tiny/Base WebGPU+f16 → fp16（fp32+fp16）；无 f16 → q4；其余 → q8（WASM）。 */
+async function resolvePreferredDownloadDtype(model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): Promise<'fp16' | 'q4' | 'q8'> {
   if (preferredDevice !== 'wasm') {
     const gpu = await probeWebGpuAdapter();
-    if (gpu.available && gpu.f16) return 'fp16';
+    if (gpu.available) {
+      if (model === 'small') return 'q4';
+      return gpu.f16 ? 'fp16' : 'q4';
+    }
   }
   return 'q8';
 }
@@ -584,7 +588,7 @@ async function prepareLocalVideoTranscriptionModelNow(
   customMirrorUrl?: string,
 ): Promise<LocalVideoTranscriptionPreparation> {
   if (!keepWarm) {
-    const targetDtype = model === 'sensevoice-small' ? 'q8' : await resolvePreferredDownloadDtype();
+    const targetDtype = model === 'sensevoice-small' ? 'q8' : await resolvePreferredDownloadDtype(model);
     await cacheVideoAiModelFiles(model, targetDtype, onProgress, {
       preference,
       signal,

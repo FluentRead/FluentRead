@@ -1974,7 +1974,8 @@ describe('video player menu composition', () => {
     expect(css).toContain('width: min(276px, calc(100% - 12px))');
     expect(css).toContain('#ab[data-platform="x"][data-layout="wide"]:not([data-presentation="viewport"])');
     expect(css).toContain('width: min(352px, calc(100% - 12px))');
-    expect(css).toContain('grid-template-columns: repeat(3, minmax(0, 1fr)) !important;');
+    expect(css).toMatch(/#ab \.fluent-read-video-model-options\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\) !important;/s);
+    expect(css).toMatch(/#ab \.fluent-read-video-menu-downloads\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\) !important;/s);
     expect(css).not.toContain('grid-area: 2 / 2 / 4 / 3');
     expect(css).toContain('margin: -5px -5px 4px !important;');
     expect(css).toContain('.fluent-read-video-menu-tools-toggle');

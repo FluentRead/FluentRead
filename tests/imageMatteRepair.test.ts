@@ -286,3 +286,50 @@ describe('完整RGBA静区与原矩形组件的有界观察',()=>{
         expect(()=>planImageMatteRepair(p,48,48,source)).toThrow(failure);
     });
 });
+
+describe('细笔画recognition fringeCore与近端inkCore保留边界',()=>{
+    const white=[255,255,255,255] as const,black=[0,0,0,255] as const;
+    const mid=[100,100,100,255] as const,light=[200,200,200,255] as const;
+    function fringeFixture(y0=14,y1=26,extraLight=false,bg:Color=white){
+        const p=page(bg);
+        for(let y=y0;y<y1;y++)dot(p,20,y,black);
+        for(const x of [21,22,23])dot(p,x,20,mid);
+        dot(p,24,20,light);dot(p,25,20,light);
+        if(extraLight)dot(p,26,20,light);
+        return p;
+    }
+    it('recognition轻微单侧裁切按五成覆盖复核并区分fringeCore等级1与2',()=>{
+        const p=fringeFixture(),before=p.slice(),fit={remaining:34};
+        const r=planImageMatteCandidate(p,48,48,box,fit,'recognition')!;
+        expect(r).toBeDefined();expect(fit.remaining).toBe(0);expect(p).toEqual(before);
+        expect(r.inkCore).toBeUndefined();expect(r.fringeCore).toBeDefined();
+        const atCore=(x:number,y:number)=>r.fringeCore![(y-r.top)*r.width+x-r.left];
+        expect(atCore(20,20)).toBe(2);expect(atCore(21,20)).toBe(1);expect(atCore(23,20)).toBe(1);
+        expect(atCore(24,20)).toBe(0);expect(atCore(25,20)).toBe(0);
+        expect(value(r,24,20)).toBe(1);expect(value(r,25,20)).toBe(1);
+    });
+    it('recognition在非不透明底、双侧裁切、cut越界、预算耗尽与二次薄边失败时撤回',()=>{
+        expect(planImageMatteCandidate(fringeFixture(14,26,false,background),48,48,box,budget(),'recognition')).toBeUndefined();
+        expect(planImageMatteCandidate(fringeFixture(14,34),48,48,box,budget(),'recognition')).toBeUndefined();
+        expect(planImageMatteCandidate(fringeFixture(15,26),48,48,box,budget(),'recognition')).toBeUndefined();
+        expect(planImageMatteCandidate(fringeFixture(14,21),48,48,box,budget(),'recognition')).toBeUndefined();
+        const shortFit={remaining:17};
+        expect(planImageMatteCandidate(fringeFixture(),48,48,box,shortFit,'recognition')).toBeUndefined();
+        expect(shortFit.remaining).toBe(-1);
+        expect(planImageMatteCandidate(fringeFixture(14,26,true),48,48,box,budget(),'recognition')).toBeUndefined();
+    });
+    it('薄边通过时仅decoration或双侧越界保留inkCore且区分近端核心与薄AA',()=>{
+        const p=fixture(white,black);dot(p,23,20,[153,153,153,255]);
+        const deco=planImageMatteCandidate(p,48,48,box,budget(),'decoration')!;
+        expect(deco.fringeCore).toBeUndefined();expect(deco.inkCore).toBeDefined();
+        const atInkCore=(r:typeof deco,x:number,y:number)=>r.inkCore![(y-r.top)*r.width+x-r.left];
+        expect(atInkCore(deco,20,20)).toBe(1);expect(atInkCore(deco,23,20)).toBe(0);expect(atInkCore(deco,24,24)).toBe(0);
+
+        const both=page(white);for(let y=15;y<=32;y++)dot(both,20,y,black);
+        const bothResult=planImageMatteCandidate(both,48,48,box,budget())!;
+        expect(bothResult.inkCore).toBeDefined();expect(atInkCore(bothResult,20,15)).toBe(1);
+
+        const topOnly=page(white);for(let y=15;y<=25;y++)dot(topOnly,20,y,black);
+        expect(planImageMatteCandidate(topOnly,48,48,box,budget(),'recognition')?.inkCore).toBeUndefined();
+    });
+});

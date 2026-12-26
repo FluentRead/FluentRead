@@ -841,7 +841,7 @@ describe('userscript browser shim injection', () => {
             expect(Object.hasOwn(projected, key)).toBe(false);
         }
         const videoAsrKeys = Object.keys(extension).filter(key => key.startsWith('video.ai') || key.startsWith('video.model'));
-        expect(videoAsrKeys).toHaveLength(35);
+        expect(videoAsrKeys).toHaveLength(38);
         for (const key of videoAsrKeys) {
             expect(extension[key]).toBeTruthy();
             expect(Object.hasOwn(projected, key)).toBe(false);

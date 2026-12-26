@@ -17,6 +17,7 @@ import {
 } from '@/src/features/video-subtitle/transcription';
 import {
   VIDEO_AI_FP16_MODEL_FILES,
+  VIDEO_AI_FP32_FP16_MODEL_FILES,
   VIDEO_AI_MODEL_REVISION,
   VIDEO_AI_Q4_MODEL_FILES,
   VIDEO_AI_Q8_MODEL_FILES,
@@ -37,6 +38,7 @@ import {
 
 export {
   VIDEO_AI_FP16_MODEL_FILES,
+  VIDEO_AI_FP32_FP16_MODEL_FILES,
   VIDEO_AI_MODEL_REVISION,
   VIDEO_AI_Q4_MODEL_FILES,
   VIDEO_AI_Q8_MODEL_FILES,
@@ -233,7 +235,7 @@ export async function cacheVideoAiModelFiles(
   const files = isSenseVoice
     ? VIDEO_AI_SENSEVOICE_MODEL_FILES
     : dtype === 'fp16'
-      ? VIDEO_AI_FP16_MODEL_FILES
+      ? (normalizedModel === 'small' ? VIDEO_AI_SMALL_MODEL_FILES : VIDEO_AI_FP32_FP16_MODEL_FILES)
       : dtype === 'q8'
         ? VIDEO_AI_Q8_MODEL_FILES
         : normalizedModel === 'small'
@@ -326,7 +328,7 @@ export async function cacheVideoAiModelFiles(
         }
       }, {
         timeoutMs: normalizedModel === 'small' || isSenseVoice ? 300_000 : MODEL_FILE_DOWNLOAD_TIMEOUT_MS,
-        maxBytes: (isSenseVoice || (normalizedModel === 'small' && (file === 'onnx/encoder_model.onnx' || file === 'onnx/decoder_model_merged_fp16.onnx')) ? 384 : 256) * 1024 * 1024,
+        maxBytes: (isSenseVoice || (normalizedModel === 'small' && file === 'onnx/encoder_model.onnx') ? 384 : 256) * 1024 * 1024,
         signal: controller.signal,
         onProgress: progress.advance,
         onSourceStatus: tracker.transfer,

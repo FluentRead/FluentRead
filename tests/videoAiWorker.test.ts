@@ -323,13 +323,13 @@ describe('视频 AI Worker timestamp parser', () => {
         (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
         scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'small'}});
         await waitForWorkerMessages(scope, 1);
-        const expectedSmallDtype = isFp16 ? 'fp16' : (isWebGpu ? 'q4' : 'q8');
-        const expectedSmallEncoder = isFp16 ? 'fp16' : (isWebGpu ? 'fp32' : 'q8');
+        const expectedSmallDtype = isWebGpu ? 'q4' : 'q8';
+        const expectedSmallEncoder = isWebGpu ? 'fp32' : 'q8';
         expect(workerMocks.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', 'onnx-community/whisper-small', expect.objectContaining({
             device: isWebGpu ? 'webgpu' : 'wasm',
-            dtype: mode === 'webgpu-fallback' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : expectedSmallDtype,
+            dtype: isWebGpu ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q8',
             session_options: isWebGpu
-                ? {enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential', preferredOutputLocation: {last_hidden_state: 'gpu-buffer'}}
+                ? {enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'}
                 : {extra: {optimization: {disable_specified_optimizers: 'QDQSelectorActionTransformer'}}, enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'},
         }));
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -346,11 +346,13 @@ describe('视频 AI Worker timestamp parser', () => {
             success: true, model: 'small', encoderDtype: expectedSmallEncoder, decoderDtype: expectedSmallDtype,
         }));
         expect(scope.postMessage.mock.calls[2][0].detectedLanguage).toBeUndefined();
+        const expectedBaseDtype = isFp16 ? 'fp16' : (isWebGpu ? 'q4' : 'q8');
+        const expectedBaseEncoder = isFp16 ? 'fp32' : (isWebGpu ? 'q4' : 'q8');
         scope.onmessage({data: {requestId: 4, type: 'prepare', model: 'base'}});
         await waitForWorkerMessages(scope, 4);
         expect(small.dispose).toHaveBeenCalledOnce();
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
-            success: true, model: 'base', encoderDtype: expectedSmallDtype, decoderDtype: expectedSmallDtype,
+            success: true, model: 'base', encoderDtype: expectedBaseEncoder, decoderDtype: expectedBaseDtype,
         }));
         // A silent Small request has not loaded Small and must not attribute Base's held session to it.
         scope.onmessage({data: {requestId: 5, type: 'transcribe', model: 'small', audio: new Float32Array(16_000)}});
@@ -361,7 +363,7 @@ describe('视频 AI Worker timestamp parser', () => {
         scope.onmessage({data: {requestId: 6, type: 'transcribe', model: 'base', audio: new Float32Array(16_000)}});
         await waitForWorkerMessages(scope, 6);
         expect(scope.postMessage.mock.calls[5][0]).toMatchObject({
-            success: true, model: 'base', text: '', encoderDtype: expectedSmallDtype, decoderDtype: expectedSmallDtype,
+            success: true, model: 'base', text: '', encoderDtype: expectedBaseEncoder, decoderDtype: expectedBaseDtype,
         });
         vi.unstubAllGlobals();
     });
@@ -824,6 +826,26 @@ describe('视频 AI Worker timestamp parser', () => {
         } finally {vi.unstubAllGlobals();}
     });
 
+    it('Whisper 不支持语种（如 yue）直接抛出参数错误，不触发 WebGPU 降级或污染后端选择', async () => {
+        vi.resetModules();
+        const scope = createWorkerScope();
+        vi.stubGlobal('self', scope);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 4});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: true, f16: true, info: 'Apple / MTL / GPU'});
+        const transcriber: any = vi.fn(async () => {
+            throw new Error('Language "yue" is not supported.');
+        });
+        workerMocks.pipeline.mockReset().mockResolvedValue(transcriber);
+        try {
+            (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
+            scope.onmessage({data: {requestId: 1, type: 'transcribe', model: 'base', sourceLanguage: 'yue', audio: new Float32Array(16_000).fill(0.04)}});
+            await waitForWorkerMessages(scope, 1);
+            const response = scope.postMessage.mock.calls[0][0];
+            expect(response).toMatchObject({success: false, error: 'Language "yue" is not supported.'});
+            expect(response).not.toHaveProperty('retryWithCpu');
+        } finally {vi.unstubAllGlobals();}
+    });
+
     it('多线程 WASM 下异常重复和配置错误不触发 retryWithCpu，真实推理故障才请求单线程重试', async () => {
         const repeated = '全套 不' + '吻'.repeat(50);
         const transcriber: any = vi.fn(async () => ({text: repeated, chunks: []}));
@@ -968,7 +990,7 @@ describe('视频 AI Worker timestamp parser', () => {
         expect(workerMocks.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', expect.any(String), expect.objectContaining({
             device: 'webgpu',
             dtype: 'q4',
-            session_options: expect.objectContaining({enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential', preferredOutputLocation: {last_hidden_state: 'gpu-buffer'}}),
+            session_options: expect.objectContaining({enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'}),
         }));
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
             success: true,
@@ -1465,9 +1487,9 @@ describe('视频 AI Worker timestamp parser', () => {
                     await waitForWorkerMessages(scope, 1);
                     const opts = workerMocks.pipeline.mock.calls[0][2];
                     expect(opts.device).toBe('webgpu');
-                    expect(opts.dtype).toBe('fp16');
+                    expect(opts.dtype).toEqual({encoder_model: 'fp32', decoder_model_merged: 'fp16'});
                     expect(opts.session_options).not.toHaveProperty('preferredOutputLocation');
-                    expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'webgpu', dtype: 'fp16', encoderDtype: 'fp16', decoderDtype: 'fp16'}));
+                    expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'webgpu', dtype: 'fp16', encoderDtype: 'fp32', decoderDtype: 'fp16'}));
                 } else {
                     scope.onmessage({data: {
                         requestId: 1, type: 'transcribe', model: 'base',

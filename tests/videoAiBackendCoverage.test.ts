@@ -290,11 +290,13 @@ describe('video transcription offscreen transport branches', () => {
     installWorker();
     await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'q8'});
     expect(cacheVideoAiModelFiles).toHaveBeenCalledWith('base', 'q8', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
-    // WebGPU 支持 shader-f16 时预下载 fp16 权重，与运行期保持一致。
+    // WebGPU 可用时 Small 统一预下载 q4（fp32 encoder + q4 decoder），Tiny/Base+f16 预下载 fp16（fp32 encoder + fp16 decoder）。
     const gpuAdapter = vi.fn(async () => ({info: {vendor: 'apple'}, features: {has: (f: string) => f === 'shader-f16'}}));
     vi.stubGlobal('navigator', {gpu: {requestAdapter: gpuAdapter}});
-    await expect(prepareLocalVideoTranscriptionModel('small')).resolves.toMatchObject({model: 'small', dtype: 'fp16'});
-    expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('small', 'fp16', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    await expect(prepareLocalVideoTranscriptionModel('small')).resolves.toMatchObject({model: 'small', dtype: 'q4'});
+    expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('small', 'q4', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'fp16'});
+    expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('base', 'fp16', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
     // WebGPU 可用但无 shader-f16 时，worker 请求 q4（small 为 fp32 encoder + q4 decoder），预下载必须同为 q4。
     vi.stubGlobal('navigator', {gpu: {requestAdapter: vi.fn(async () => ({info: {vendor: 'apple'}, features: {has: () => false}}))}});
     await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'q4'});

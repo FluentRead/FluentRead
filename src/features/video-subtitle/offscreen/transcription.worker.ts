@@ -207,23 +207,28 @@ async function createLocalTranscriber(
     let gpuTranscriber: LocalTranscriber | null = null;
     try {
       const useFp16 = webGpuF16Supported;
-      const gpuDtype: 'fp16' | 'q4' = useFp16 ? 'fp16' : 'q4';
+      // Apple M4 Metal WebGPU 下 encoder_model_fp16.onnx 会产生严重乱码；Small 统一用 fp32+q4，Tiny/Base 有 f16 用 fp32+fp16，无 f16 用 q4。
+      const useSmallGpu = model === 'small';
+      const gpuDtype: 'fp16' | 'q4' = useSmallGpu || !useFp16 ? 'q4' : 'fp16';
+      const encoderDtype: VideoAiModelDtype = useSmallGpu || useFp16 ? 'fp32' : 'q4';
       const createPipeline = () => pipeline('automatic-speech-recognition', modelId, {
         session_options: {
           enableCpuMemArena: false,
           enableMemPattern: false,
           executionMode: 'sequential',
-          // v4.2.0 session.js 仅对 decoder_model_merged 覆写 present.*；encoder_model 保留此 GPU-pin 设置，避免每 token 回传 encoder_hidden_states。
-          ...(!env.backends.onnx.wasm?.proxy ? {preferredOutputLocation: {last_hidden_state: 'gpu-buffer' as const}} : {}),
         },
         device: 'webgpu',
-        dtype: useFp16 ? 'fp16' : (model === 'small' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q4'),
+        dtype: useSmallGpu
+          ? {encoder_model: 'fp32', decoder_model_merged: 'q4'}
+          : useFp16
+            ? {encoder_model: 'fp32', decoder_model_merged: 'fp16'}
+            : 'q4',
         revision: VIDEO_AI_MODEL_REVISION,
       }) as unknown as Promise<LocalTranscriber>;
       gpuTranscriber = await initializeOnnxPipeline(createPipeline, true);
       transcriberBackend = 'webgpu';
       transcriberDtype = gpuDtype;
-      transcriberEncoderDtype = useFp16 ? 'fp16' : (model === 'small' ? 'fp32' : 'q4');
+      transcriberEncoderDtype = encoderDtype;
       transcriberGpuInfo = webGpuProbeInfo;
       transcriberThreads = 0;
       console.info(`[FluentRead] 本地视频 Worker 使用 WebGPU/${gpuDtype} 推理`, transcriberGpuInfo);
@@ -341,6 +346,8 @@ async function runModelInference<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } catch (error) {
+    // 语种不支持属于请求参数错误，不能触发 WebGPU/WASM 线程降级或污染会话后端选择。
+    if (error instanceof Error && /^Language "[^"]+" is not supported/.test(error.message)) throw error;
     if (transcriberBackend === 'webgpu') throw new WebGpuFallbackError(error);
     if (transcriberBackend === 'wasm' && transcriberThreads > 1) throw new WasmThreadFallbackError(error);
     throw error;

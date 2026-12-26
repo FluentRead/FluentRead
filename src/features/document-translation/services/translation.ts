@@ -15,6 +15,7 @@ import {
     buildDocumentDiscourseBlocks,
     computeRetryBackoffDelay,
     extractPartialBatchTranslations,
+    resolveBatchProfileLimit,
     stripInventedPictographs,
     takeTranslationBatch,
 } from '@/src/features/document-translation/core/translationPolicies';
@@ -116,6 +117,12 @@ export interface DocumentTranslationRequestOptions {
     documentBatch?: boolean;
 }
 
+export interface DocumentBatchProfile {
+    items?: number;
+    characters?: number;
+    concurrency?: number;
+}
+
 /**
  * 文档翻译只依赖这一组端口，不读取 WXT storage 或具体 provider。
  * 入口层负责把当前配置、批量能力和翻译客户端注入进来。
@@ -132,6 +139,8 @@ export interface DocumentTranslationGateway {
     supportsBatch(service: string): boolean;
     /** AI 多段能力由组合根按服务和固定模型判断，feature 不读取全局 enableAIMultiSegment。 */
     supportsAIMultiSegment?(service: string, model?: string): boolean;
+    /** 按冻结服务和模型返回文档批处理的默认容量与并发上限；显式调用参数只能进一步收紧。 */
+    getBatchProfile?(service: string, model?: string): DocumentBatchProfile;
     /** 可选门控：在阅读记忆关闭时直接跳过数千段查询对象构建与材料标识哈希。 */
     isPersonalCorrectionsEnabled?(): boolean;
     /** 在调用 provider 前批量查找个人校订；命中结果直接回填并作为用户确认证据，绝不写入公共翻译缓存。 */
@@ -376,6 +385,10 @@ export function createDocumentSegmentTranslator(
             : () => undefined;
         const singleRequestTimeout = gateway.getRequestTimeout?.(service, false);
         const batchRequestTimeout = gateway.getRequestTimeout?.(service, true);
+        const batchProfile = gateway.getBatchProfile?.(service, model);
+        const defaultBatchItems = resolveBatchProfileLimit(batchProfile?.items, BATCH_ITEM_LIMIT);
+        const defaultBatchCharacters = resolveBatchProfileLimit(batchProfile?.characters, BATCH_CHARACTER_LIMIT);
+        const defaultBatchConcurrency = resolveBatchProfileLimit(batchProfile?.concurrency, BATCH_CONCURRENCY);
         const enableAIContext = options.enableAIContext === true;
         const blocks = enableAIContext ? Object.freeze(buildDocumentDiscourseBlocks(segments).map(block => Object.freeze(block))) : undefined;
         const reuseKeys = new Map<number, string>();
@@ -428,6 +441,7 @@ export function createDocumentSegmentTranslator(
         const cooldown = createDocumentRetryCooldown(retryStop.signal);
         let waitingRetries = 0;
         let callbacksActive = true;
+        let releaseRamp: VoidFunction | undefined;
         const reportRetryWaiting = (started: boolean) => {
             if (!callbacksActive || options.signal?.aborted) return;
             waitingRetries += started ? 1 : -1;
@@ -435,6 +449,7 @@ export function createDocumentSegmentTranslator(
         };
         const abortRetries = () => {
             retryStop.abort();
+            releaseRamp?.();
             if (waitingRetries > 0) {
                 waitingRetries = 0;
                 options.onRetryStateChange?.({waiting: 0});
@@ -572,6 +587,7 @@ export function createDocumentSegmentTranslator(
                 failure = paused
                     ? error : new Error(`第 ${id + 1} 段文档翻译失败：${getErrorMessage(error)}`);
                 retryStop.abort();
+                releaseRamp?.();
                 if (!paused) options.onFailure?.({id, reason: failure.message});
             };
             const finishWorkers = async (workers: Promise<void>[]) => {
@@ -593,17 +609,33 @@ export function createDocumentSegmentTranslator(
                 if (typeof received !== 'string' || !received.trim()) throw new Error('翻译服务返回空译文，请重试');
                 return received;
             }, options, () => stopped, retryStop.signal, reportRetryWaiting, cooldown, 1, 0, deadlineAt, singleRequestTimeout);
+            const maxBatchConcurrency = boundedBatchLimit(options.batchConcurrency, defaultBatchConcurrency);
             // AI 篇章模式保留逐段按序提交，后文才能使用当前任务已完成的前文译法。
             const aiMultiSegment = batchTranslation && !enableAIContext && Boolean(gateway.supportsAIMultiSegment?.(service, model));
             if (batchTranslation && (gateway.supportsBatch(service) || aiMultiSegment)) {
-                const itemLimit = boundedBatchLimit(options.batchLimits?.items, BATCH_ITEM_LIMIT);
-                const characterLimit = boundedBatchLimit(options.batchLimits?.characters, BATCH_CHARACTER_LIMIT);
+                const itemLimit = boundedBatchLimit(options.batchLimits?.items, defaultBatchItems);
+                const characterLimit = boundedBatchLimit(options.batchLimits?.characters, defaultBatchCharacters);
                 // 同时发出几批请求：先出结果的那一批先显示，整篇的等待时间按并发数缩短；任何一批失败后其余批次不再认领新片段。
                 // 从未成功过的服务不理解多段槽协议时立即降级逐段；已验证支持多段的服务允许偶发槽异常，连续失败达上限后再永久降级。
                 let singleFallback = false;
                 let hadBatchSuccess = false;
                 let consecutiveInvalidBatches = 0;
-                const batchWorker = async () => {
+                const needsSlowStart = aiMultiSegment && maxBatchConcurrency > BATCH_CONCURRENCY;
+                let openRampGate: (() => void) | undefined;
+                const rampGate = needsSlowStart ? new Promise<void>(resolve => { openRampGate = resolve; }) : undefined;
+                const unlockRamp = () => {
+                    const resolve = openRampGate;
+                    if (!resolve) return;
+                    openRampGate = undefined;
+                    resolve();
+                };
+                releaseRamp = unlockRamp;
+                const batchWorker = async (workerIndex: number) => {
+                if (workerIndex >= BATCH_CONCURRENCY) {
+                    await rampGate;
+                    if (stopped || options.signal?.aborted || cursor >= queue.length) return;
+                }
+                try {
                 while (cursor < queue.length && !stopped) {
                     throwIfAborted(options.signal);
                     const single = singleFallback;
@@ -647,6 +679,7 @@ export function createDocumentSegmentTranslator(
                         if (!single) {
                             hadBatchSuccess = true;
                             consecutiveInvalidBatches = 0;
+                            unlockRamp();
                         }
                         result.forEach((translation, index) => commit(batch[index].id, translation));
                         reportProgress();
@@ -696,12 +729,21 @@ export function createDocumentSegmentTranslator(
                         return;
                     }
                 }
+                } finally {
+                    unlockRamp();
+                }
                 };
-                await finishWorkers(Array.from({length: boundedBatchLimit(options.batchConcurrency, BATCH_CONCURRENCY)}, () => batchWorker()));
+                try {
+                    const workerCount = Math.min(maxBatchConcurrency, queue.length);
+                    await finishWorkers(Array.from({length: workerCount}, (_, workerIndex) => batchWorker(workerIndex)));
+                } finally {
+                    releaseRamp = undefined;
+                    unlockRamp();
+                }
                 return translations;
             }
 
-            const workerCount = Math.min(enableAIContext ? 1 : BATCH_CONCURRENCY, queue.length);
+            const workerCount = Math.min(enableAIContext ? 1 : maxBatchConcurrency, queue.length);
             const worker = async () => {
                 while (!stopped) {
                     throwIfAborted(options.signal);

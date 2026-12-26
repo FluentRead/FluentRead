@@ -594,10 +594,12 @@ export async function parsePdf(
                 signal?.throwIfAborted();
                 const displayViewport = page.getViewport({scale: 1});
                 // /Rotate 是页面展示元数据，不能让原本横排的正文被竖排过滤器误删。
-                const textContent = await awaitDocumentRead(page.getTextContent(), signal);
+                const [textContent, operators] = await Promise.all([
+                    awaitDocumentRead(page.getTextContent(), signal),
+                    typeof page.getOperatorList === 'function' ? awaitDocumentRead(page.getOperatorList(), signal) : Promise.resolve(undefined),
+                ]);
                 signal?.throwIfAborted();
                 const items = textContent.items.filter((item): item is PdfTextItem => 'str' in item);
-                const operators = typeof page.getOperatorList === 'function' ? await awaitDocumentRead(page.getOperatorList(), signal) : undefined;
                 const styles = operators ? pdfMathGlyphStyles(items, textContent.styles as Record<string, PdfTextStyle>, operators, pdfJs.OPS, page.commonObjs) : textContent.styles as Record<string, PdfTextStyle>;
                 const canonicalViewport = displayViewport.rotation ? page.getViewport({scale: 1, rotation: 0}) : displayViewport;
                 return {displayViewport, canonicalViewport, items, operators, styles};
@@ -605,21 +607,8 @@ export async function parsePdf(
                 page.cleanup();
             }
         };
-        const inflight = new Map<number, Promise<Awaited<ReturnType<typeof extractPage>>>>();
-        const schedulePage = (target: number) => {
-            if (target > pdf.numPages || inflight.has(target) || signal?.aborted) return;
-            const pending = extractPage(target);
-            // 防止前置页失败或取消时，在途预取页产生未处理的 Promise 拒绝。
-            void pending.catch(() => undefined);
-            inflight.set(target, pending);
-        };
-        for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-            signal?.throwIfAborted();
-            for (let ahead = 0; ahead < PDF_PARSE_PREFETCH_WINDOW; ahead += 1) {
-                schedulePage(pageNumber + ahead);
-            }
-            const extracted = await inflight.get(pageNumber)!;
-            inflight.delete(pageNumber);
+        const preparePage = async (pageNumber: number) => {
+            const extracted = await extractPage(pageNumber);
             signal?.throwIfAborted();
             const {displayViewport, canonicalViewport, items, operators, styles} = extracted;
             const {viewport, atoms, ...orientation} = pdfPageTextGeometry(
@@ -636,42 +625,64 @@ export async function parsePdf(
                 {atoms: visibleAtoms, graphics, width: viewport.width, height: viewport.height},
                 signal,
             );
-            const verticalFigureBlocks = !('sourceRotation' in orientation && orientation.sourceRotation)
-                ? extractVerticalFigureLabels(
-                    items,
-                    styles,
-                    viewport,
-                    preservedRegions.filter(region => region.kind === 'figure'),
-                    graphics,
-                )
-                : [];
-            const layoutBlocks = verticalFigureBlocks.length
-                ? [
-                    ...horizontalBlocks,
-                    ...verticalFigureBlocks.map((block, offset) => ({...block, readingOrder: horizontalBlocks.length + offset})),
-                ]
-                : horizontalBlocks;
-            const {blocks, segmentIndexes} = pdfPageSegments(layoutBlocks, pageNumber, segments);
-            const classified = classifyPdfPage({atoms, blocks: layoutBlocks, graphics, width: viewport.width, height: viewport.height});
-            const layoutBoundaries = graphics.filter(shape => shape.kind === 'path' &&
-                (shape.width >= 12 && shape.height <= 5 || shape.height >= 12 && shape.width <= 5)).slice(0, MAX_LAYOUT_BOUNDARIES);
-            pages.push({
-                pageNumber,
-                width: displayViewport.width,
-                height: displayViewport.height,
-                ...orientation,
-                segmentIndexes,
-                blocks,
-                preservedRegions,
-                layoutBoundaries,
-                classification: classified.classification,
-                ...(classified.ocrRegions.length ? {ocrRegions: classified.ocrRegions} : {}),
-                // 至少半页的图像并集，且没有原生正文（容许独立页码及图像外少量边缘文字），或损坏 ToUnicode 乱码页。
-                ...(classified.scanned ? {scanned: true} : {}),
-            });
-            onProgress?.({completed: pageNumber, total: pdf.numPages});
-            // 按 16ms 时间片协作让出主线程，兼顾导入进度/取消响应与吞吐效率。
-            await yieldIfNeeded();
+            return {displayViewport, items, styles, viewport, atoms, orientation, graphics, horizontalBlocks, preservedRegions};
+        };
+        const inflight = new Map<number, Promise<Awaited<ReturnType<typeof preparePage>>>>();
+        const schedulePage = (target: number) => {
+            if (target > pdf.numPages || inflight.has(target) || signal?.aborted) return;
+            const pending = preparePage(target);
+            // 防止前置页失败或取消时，在途预取页产生未处理的 Promise 拒绝。
+            void pending.catch(() => undefined);
+            inflight.set(target, pending);
+        };
+        try {
+            for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+                signal?.throwIfAborted();
+                for (let ahead = 0; ahead < PDF_PARSE_PREFETCH_WINDOW; ahead += 1) {
+                    schedulePage(pageNumber + ahead);
+                }
+                const {displayViewport, items, styles, viewport, atoms, orientation, graphics, horizontalBlocks, preservedRegions} = await inflight.get(pageNumber)!;
+                inflight.delete(pageNumber);
+                signal?.throwIfAborted();
+                const verticalFigureBlocks = !('sourceRotation' in orientation && orientation.sourceRotation)
+                    ? extractVerticalFigureLabels(
+                        items,
+                        styles,
+                        viewport,
+                        preservedRegions.filter(region => region.kind === 'figure'),
+                        graphics,
+                    )
+                    : [];
+                const layoutBlocks = verticalFigureBlocks.length
+                    ? [
+                        ...horizontalBlocks,
+                        ...verticalFigureBlocks.map((block, offset) => ({...block, readingOrder: horizontalBlocks.length + offset})),
+                    ]
+                    : horizontalBlocks;
+                const {blocks, segmentIndexes} = pdfPageSegments(layoutBlocks, pageNumber, segments);
+                const classified = classifyPdfPage({atoms, blocks: layoutBlocks, graphics, width: viewport.width, height: viewport.height});
+                const layoutBoundaries = graphics.filter(shape => shape.kind === 'path' &&
+                    (shape.width >= 12 && shape.height <= 5 || shape.height >= 12 && shape.width <= 5)).slice(0, MAX_LAYOUT_BOUNDARIES);
+                pages.push({
+                    pageNumber,
+                    width: displayViewport.width,
+                    height: displayViewport.height,
+                    ...orientation,
+                    segmentIndexes,
+                    blocks,
+                    preservedRegions,
+                    layoutBoundaries,
+                    classification: classified.classification,
+                    ...(classified.ocrRegions.length ? {ocrRegions: classified.ocrRegions} : {}),
+                    // 至少半页的图像并集，且没有原生正文（容许独立页码及图像外少量边缘文字），或损坏 ToUnicode 乱码页。
+                    ...(classified.scanned ? {scanned: true} : {}),
+                });
+                onProgress?.({completed: pageNumber, total: pdf.numPages});
+                // 按 16ms 时间片协作让出主线程，兼顾导入进度/取消响应与吞吐效率。
+                await yieldIfNeeded();
+            }
+        } finally {
+            inflight.clear();
         }
     } catch (error) {
         signal?.throwIfAborted();

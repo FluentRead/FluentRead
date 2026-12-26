@@ -51,6 +51,7 @@ export interface AiSdkTranslationRequest extends TranslationProviderRequestConte
   thinkingOverride?: ModelThinkingPreference;
   targetLanguage?: string;
   requestTimeoutMs?: number;
+  maxRetries?: number;
   abortSignal?: AbortSignal;
 }
 
@@ -526,9 +527,11 @@ async function translateSingle(
       }),
       consumeNormalizedText: consumePreNormalizedOpenAIText,
       signal: abortContext.signal,
-      maxRetries: current.translationMaxRetries === undefined
-        ? AI_SDK_MAX_RETRIES
-        : normalizeTranslationMaxRetries(current.translationMaxRetries),
+      maxRetries: typeof request.maxRetries === 'number'
+        ? normalizeTranslationMaxRetries(request.maxRetries)
+        : current.translationMaxRetries === undefined
+          ? AI_SDK_MAX_RETRIES
+          : normalizeTranslationMaxRetries(current.translationMaxRetries),
     }, execution, service,
     [apiKey, ...Object.values(customHeaders)], abortContext.abortedByCaller, compactBatch);
   } finally {

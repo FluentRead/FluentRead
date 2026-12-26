@@ -1,5 +1,5 @@
 import {parseHTML} from 'linkedom';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, degrees} from 'pdf-lib';
 import {normalizePdfAnnotations, PDF_ANNOTATION_COLORS, PDF_ANNOTATION_LIMIT, pdfHypothesisUrl, type PdfAnnotation} from '@/src/features/document-translation/core/pdfAnnotations';
 import {
@@ -59,9 +59,13 @@ describe('native PDF annotation export', () => {
         const prior = original.context.register(original.context.obj({Type: 'Annot', Subtype: 'Text', Rect: [30, 50, 40, 60], Contents: PDFHexString.fromText('Existing note')}));
         page.node.addAnnot(prior);
         const bytes = await original.save(), before = bytes.slice();
-        const output = await exportPdfAnnotations(bytes, [mark(), mark({id: 'underline', kind: 'underline', color: 'green', note: ''}), mark({page: 100})]);
-        expect(bytes).toEqual(before);
-        const exported = await PDFDocument.load(output), restored = exported.getPages()[0];
+        const loadSpy = vi.spyOn(PDFDocument, 'load');
+        try {
+            const output = await exportPdfAnnotations(bytes, [mark(), mark({id: 'underline', kind: 'underline', color: 'green', note: ''}), mark({page: 100})]);
+            expect(loadSpy).toHaveBeenCalledWith(bytes);
+            expect(loadSpy.mock.calls[0]?.[0]).toBe(bytes);
+            expect(bytes).toEqual(before);
+            const exported = await PDFDocument.load(output), restored = exported.getPages()[0];
         expect(restored.getCropBox()).toEqual(page.getCropBox()); expect(restored.getRotation()).toEqual(page.getRotation());
         expect(restored.node.Annots()!.size()).toBe(3);
         const annotation = restored.node.Annots()!.lookup(1, PDFDict);
@@ -75,6 +79,9 @@ describe('native PDF annotation export', () => {
         const underline = restored.node.Annots()!.lookup(2, PDFDict);
         expect(underline.lookup(PDFName.of('Subtype'), PDFName).toString()).toBe('/Underline');
         expect(underline.lookup(PDFName.of('Contents'), PDFHexString).decodeText()).toBe('Selected words');
+        } finally {
+            loadSpy.mockRestore();
+        }
     });
     it('handles multiline marks, crop/media intersection and invalid crop fallbacks without dropping original pages', async () => {
         const original = await PDFDocument.create(); const a = original.addPage([100, 200]); a.setCropBox(-10, 20, 150, 150);

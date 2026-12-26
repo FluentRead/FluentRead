@@ -222,15 +222,37 @@ describe('DeepL 取消边界', () => {
 
     it('正文读取期间取消，即使响应最终完整也不发布结果或启动下一个分包', async () => {
         const controller = new AbortController();
-        const origin = Array.from({length: 33}, (_, index) => `item ${index}`);
+        const origin = Array.from({length: 101}, (_, index) => `item ${index}`);
         const bytes = new TextEncoder().encode(JSON.stringify({translations:
-            Array.from({length: 32}, () => ({text: '译文'}))}));
-        const stream = new ReadableStream<Uint8Array>({
-            pull(output) {controller.abort(); output.enqueue(bytes); output.close();},
-        }, {highWaterMark: 0});
-        fetchMock.mockResolvedValue(new Response(stream));
+            Array.from({length: 50}, () => ({text: '译文'}))}));
+        let callIndex = 0;
+        fetchMock.mockImplementation(async () => {
+            callIndex += 1;
+            if (callIndex === 1) {
+                const stream = new ReadableStream<Uint8Array>({
+                    pull(output) {controller.abort(); output.enqueue(bytes); output.close();},
+                }, {highWaterMark: 0});
+                return new Response(stream);
+            }
+            return new Promise<Response>(resolve => {
+                const respond = () => resolve(new Response(JSON.stringify({translations:
+                    Array.from({length: 50}, () => ({text: '译文'}))})));
+                if (controller.signal.aborted) respond();
+                else controller.signal.addEventListener('abort', respond, {once: true});
+            });
+        });
         await expect(deepl(withProviderSnapshot({origin, abortSignal: controller.signal}, mockConfig)))
             .rejects.toMatchObject({name: 'AbortError'});
-        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('按 DeepL 原生上限 50 项与 128 KiB UTF-8 分包，而非旧的 32 项回退', async () => {
+        fetchMock.mockImplementation(async (_url, init) => Response.json({
+            translations: JSON.parse(String(init?.body)).text.map((source: string) => ({text: `译:${source}`})),
+        }));
+        const origins = Array.from({length: 51}, (_, index) => `item ${index}`);
+        await expect(deepl(withProviderSnapshot({origin: origins}, mockConfig)))
+            .resolves.toEqual(origins.map(source => `译:${source}`));
+        expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).text.length)).toEqual([50, 1]);
     });
 });

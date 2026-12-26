@@ -172,11 +172,15 @@ export function createPdfPaperWorkbench(ports: PdfPaperWorkbenchPorts): PdfPaper
             const pdf = await lease.promise;
             if (disposed || runGeneration !== generation || typeof pdf.getPage !== 'function') return;
             const pdfPage = await pdf.getPage(pageNumber);
-            if (disposed || runGeneration !== generation) return;
-            const links = await extractPdfPageInternalLinks(pdf, pdfPage, pageModel, doc.binary.pages);
-            if (disposed || runGeneration !== generation || !links.length) return;
-            currentIndex = indexer!.mergeLinks(pageNumber, links);
-            emitState();
+            try {
+                if (disposed || runGeneration !== generation) return;
+                const links = await extractPdfPageInternalLinks(pdf, pdfPage, pageModel, doc.binary.pages);
+                if (disposed || runGeneration !== generation || !links.length) return;
+                currentIndex = indexer!.mergeLinks(pageNumber, links);
+                emitState();
+            } finally {
+                (pdfPage as {cleanup?: () => void}).cleanup?.();
+            }
         } catch {
             // 单页 PDF 内部链接读取失败不影响正文与文本正则回退索引。
         } finally {

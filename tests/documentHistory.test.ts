@@ -1367,4 +1367,197 @@ describe('document history storage', () => {
             expect(raced.version.startsWith('g:')).toBe(true);
         }
     });
+
+    it('reuses payload after reopening via loadChecked, scopes metadata-only saves to [documents, metadata], and falls back when IDB diverges', async () => {
+        const factory = new IDBFactory();
+        const writer = createDocumentHistory(factory);
+        const rawBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+        const doc = pdf([['Reopened paragraph']]);
+        doc.binary.bytes = rawBytes.slice();
+        expect(await writer.save(record('reopen-pdf', 1, {bytes: rawBytes, parsed: doc, parsedVersion: 27}))).toBe(true);
+
+        const txLog: Array<{stores: string[]; mode: IDBTransactionMode}> = [];
+        let payloadPuts = 0;
+        const origPut = IDBObjectStore.prototype.put;
+        const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+            if (this.name === 'payloads') payloadPuts += 1;
+            return origPut.apply(this, args);
+        });
+        const spyFactory = {
+            open: (name: string, version?: number) => {
+                const req = factory.open(name, version);
+                req.addEventListener('success', () => {
+                    const db = req.result;
+                    const origTx = db.transaction.bind(db);
+                    db.transaction = ((stores: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) => {
+                        txLog.push({stores: Array.isArray(stores) ? [...stores] : [stores], mode: mode ?? 'readonly'});
+                        return origTx(stores, mode, options);
+                    }) as typeof db.transaction;
+                });
+                return req;
+            },
+        } as unknown as IDBFactory;
+
+        try {
+            const reopened = createDocumentHistory(spyFactory);
+            const loaded = await reopened.loadChecked('reopen-pdf');
+            expect(loaded.status).toBe('ok');
+            if (loaded.status !== 'ok' || !loaded.record) throw new Error('expected record');
+            txLog.length = 0;
+            payloadPuts = 0;
+
+            const saved = await reopened.saveChecked(
+                {...loaded.record, translations: ['重开后编辑']},
+                loaded.version,
+            );
+            expect(saved.status).toBe('saved');
+            expect(payloadPuts).toBe(0);
+            expect(txLog).toEqual([{stores: ['documents', 'metadata'], mode: 'readwrite'}]);
+
+            // External version change / stale expected version returns conflict on the fast [documents, metadata] path.
+            if (saved.status !== 'saved') throw new Error('expected saved');
+            expect(await reopened.saveChecked({...loaded.record, translations: ['stale']}, loaded.version)).toEqual({status: 'conflict'});
+
+            // Re-cache via loadChecked, then corrupt payloadBytes externally with the SAME storageVersion to exercise fallback.
+            const reloaded = await reopened.loadChecked('reopen-pdf');
+            if (reloaded.status !== 'ok' || !reloaded.record) throw new Error('expected record');
+            const rawDb = await new Promise<IDBDatabase>((resolve, reject) => {
+                const req = factory.open('FluentReadDocumentHistory', 3);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const rawMeta = await new Promise<any>((resolve, reject) => {
+                const req = rawDb.transaction('documents', 'readonly').objectStore('documents').get('reopen-pdf');
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            await new Promise<void>((resolve, reject) => {
+                const tx = rawDb.transaction('documents', 'readwrite');
+                tx.objectStore('documents').put({...rawMeta, payloadBytes: rawMeta.payloadBytes + 1});
+                tx.oncomplete = () => resolve();
+                tx.onabort = () => reject(tx.error);
+            });
+            txLog.length = 0;
+            payloadPuts = 0;
+            const recovered = await reopened.saveChecked({...reloaded.record, translations: ['恢复后保存']}, reloaded.version);
+            expect(recovered.status).toBe('saved');
+            expect(payloadPuts).toBe(1);
+            expect(txLog).toEqual([
+                {stores: ['documents', 'metadata'], mode: 'readwrite'},
+                {stores: ['documents', 'metadata', 'payloads'], mode: 'readwrite'},
+            ]);
+
+            // Explicit storageVersion mismatch against cached record (conflict on fast path when IDB updated externally).
+            if (recovered.status !== 'saved') throw new Error('expected saved');
+            const updatedMeta = await new Promise<any>((resolve, reject) => {
+                const req = rawDb.transaction('documents', 'readonly').objectStore('documents').get('reopen-pdf');
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            await new Promise<void>((resolve, reject) => {
+                const tx = rawDb.transaction('documents', 'readwrite');
+                tx.objectStore('documents').put({...updatedMeta, storageVersion: 'v:external'});
+                tx.oncomplete = () => resolve();
+                tx.onabort = () => reject(tx.error);
+            });
+            const conflict = await reopened.saveChecked({...reloaded.record, translations: ['外部冲突']}, recovered.version);
+            expect(conflict).toEqual({status: 'conflict'});
+
+            // Legacy record with existing split payload populates cachedPayloads on upgrade.
+            await new Promise<void>((resolve, reject) => {
+                const legacy = {...updatedMeta};
+                delete legacy.storageVersion;
+                const tx = rawDb.transaction('documents', 'readwrite');
+                tx.objectStore('documents').put(legacy);
+                tx.oncomplete = () => resolve();
+                tx.onabort = () => reject(tx.error);
+            });
+            const upgradedHistory = createDocumentHistory(spyFactory);
+            const upgraded = await upgradedHistory.loadChecked('reopen-pdf');
+            if (upgraded.status !== 'ok' || !upgraded.record) throw new Error('expected upgraded record');
+            txLog.length = 0;
+            payloadPuts = 0;
+            const afterUpgrade = await upgradedHistory.saveChecked({...upgraded.record, translations: ['升级后复用']}, upgraded.version);
+            expect(afterUpgrade.status).toBe('saved');
+            expect(payloadPuts).toBe(0);
+            expect(txLog).toEqual([{stores: ['documents', 'metadata'], mode: 'readwrite'}]);
+
+            // Explicit hasPayload: false with empty bytes preserves payloadSkipped: true in both saveChecked and save.
+            const missing = await reopened.loadChecked('oversized-meta');
+            if (missing.status !== 'ok') throw new Error('expected ok');
+            const skippedChecked = await reopened.saveChecked(
+                record('oversized-meta', 10, {size: 150 * 1024 * 1024, bytes: new Uint8Array(0), hasPayload: false, translations: ['轻量译文']}),
+                missing.version,
+            );
+            expect(skippedChecked).toMatchObject({status: 'saved', payloadSkipped: true});
+            const loadedSkipped = await reopened.loadChecked('oversized-meta');
+            expect(loadedSkipped.status === 'ok' && loadedSkipped.record?.hasPayload).toBe(false);
+            expect(await reopened.save(record('oversized-save', 11, {size: 150 * 1024 * 1024, bytes: new Uint8Array(0), hasPayload: false}))).toBe(true);
+            expect((await reopened.load('oversized-save'))?.hasPayload).toBe(false);
+            rawDb.close();
+        } finally {
+            putSpy.mockRestore();
+        }
+    });
+
+    it('scopes loadArticleProgress to readonly [metadata] and saveArticleProgress to [documents, metadata], degrading on read error', async () => {
+        const factory = new IDBFactory();
+        const txLog: Array<{stores: string[]; mode: IDBTransactionMode}> = [];
+        const spyFactory = {
+            open: (name: string, version?: number) => {
+                const req = factory.open(name, version);
+                req.addEventListener('success', () => {
+                    const db = req.result;
+                    const origTx = db.transaction.bind(db);
+                    db.transaction = ((stores: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) => {
+                        txLog.push({stores: Array.isArray(stores) ? [...stores] : [stores], mode: mode ?? 'readonly'});
+                        return origTx(stores, mode, options);
+                    }) as typeof db.transaction;
+                });
+                return req;
+            },
+        } as unknown as IDBFactory;
+        const history = createDocumentHistory(spyFactory);
+        expect(await history.save(record('prog-doc', 1))).toBe(true);
+        txLog.length = 0;
+        expect(await history.saveArticleProgress('prog-doc', 0.55)).toBe(true);
+        expect(txLog).toEqual([{stores: ['documents', 'metadata'], mode: 'readwrite'}]);
+        txLog.length = 0;
+        expect(await history.loadArticleProgress('prog-doc')).toBe(0.55);
+        expect(txLog).toEqual([{stores: ['metadata'], mode: 'readonly'}]);
+
+        const failingReadFactory = {
+            open: () => {
+                const opened = {result: {
+                    close: () => undefined,
+                    transaction: () => ({
+                        oncomplete: null,
+                        onabort: null,
+                        abort: () => undefined,
+                        objectStore: () => ({
+                            get: () => {
+                                const req: any = {error: new Error('meta read failed')};
+                                queueMicrotask(() => req.onerror?.());
+                                return req;
+                            },
+                        }),
+                    }),
+                }} as unknown as IDBOpenDBRequest;
+                queueMicrotask(() => opened.onsuccess?.(new Event('success')));
+                return opened;
+            },
+        } as unknown as IDBFactory;
+        expect(await createDocumentHistory(failingReadFactory).loadArticleProgress('prog-doc')).toBeUndefined();
+    });
+
+    it('keeps first matching pageNumber when previous PDF pages contain duplicates', () => {
+        const current = pdf([null]);
+        const previous = pdf([['First OCR'], ['Duplicate OCR']]);
+        previous.binary.pages[0].scanned = false;
+        previous.binary.pages[1].scanned = false;
+        previous.binary.pages[1].pageNumber = 1;
+        const saved = record('dup-page', 1, {bytes: previous.binary.bytes.slice(), parsed: previous});
+        const {document: restored} = restoreDocumentHistoryPdfOcr(saved, current);
+        expect(restored.segments.map(segment => segment.source)).toEqual(['First OCR']);
+    });
 });

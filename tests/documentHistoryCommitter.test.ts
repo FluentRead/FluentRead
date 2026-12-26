@@ -306,4 +306,54 @@ describe('document history durable revision ownership', () => {
         else expect(saved.status).toBe('conflict');
         expect((await second.list()).length).toBeLessThanOrEqual(20);
     });
+
+    it('coalesces superseded queued revisions per document and keeps at most one in-flight plus latest pending snapshot', async () => {
+        const firstGate = deferred<boolean>();
+        const save = vi.fn<(value: DocumentHistoryRecord) => Promise<boolean>>()
+            .mockReturnValueOnce(firstGate.promise)
+            .mockResolvedValueOnce(true);
+        const writer = createDocumentHistoryCommitter(save);
+        const task = {revision: 1, savedRevision: 0};
+
+        const p1 = writer.save(task, record('doc', 'Rev 1'));
+        task.revision = 2;
+        const p2 = writer.save(task, record('doc', 'Rev 2'));
+        expect(writer.save(task, record('doc', 'Rev 2 dup'))).toBe(p2);
+        task.revision = 3;
+        const p3 = writer.save(task, record('doc', 'Rev 3'));
+        task.revision = 4;
+        const p4 = writer.save(task, record('doc', 'Rev 4'));
+
+        await flush();
+        expect(save).toHaveBeenCalledTimes(1);
+        firstGate.resolve(true);
+
+        expect(await Promise.all([p1, p2, p3, p4])).toEqual([true, true, true, true]);
+        expect(save.mock.calls.map(([value]) => value.translations[0])).toEqual(['Rev 1', 'Rev 4']);
+        expect(task.savedRevision).toBe(4);
+    });
+
+    it('propagates failure of the superseding write and settles a superseded different owner with false', async () => {
+        const firstGate = deferred<boolean>();
+        const save = vi.fn<(value: DocumentHistoryRecord) => Promise<boolean>>()
+            .mockReturnValueOnce(firstGate.promise)
+            .mockResolvedValueOnce(false);
+        const writer = createDocumentHistoryCommitter(save);
+        const ownerA: {revision: number; savedRevision?: number} = {revision: 1, savedRevision: 0};
+        const ownerB: {revision: number; savedRevision?: number} = {revision: 2, savedRevision: 0};
+
+        const p1 = writer.save(ownerA, record('shared', 'A1'));
+        const pB = writer.save(ownerB, record('shared', 'B2'));
+        ownerA.revision = 3;
+        const pA3 = writer.save(ownerA, record('shared', 'A3'));
+        expect(await pB).toBe(false);
+        expect(ownerB.savedRevision).toBe(0);
+
+        firstGate.resolve(true);
+        expect(await p1).toBe(true);
+        expect(ownerA.savedRevision).toBe(1);
+        expect(await pA3).toBe(false);
+        expect(ownerA.savedRevision).toBe(1);
+        expect(save.mock.calls.map(([value]) => value.translations[0])).toEqual(['A1', 'A3']);
+    });
 });

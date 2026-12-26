@@ -50,18 +50,30 @@ describe('downloaded PDF chapter outlines', () => {
         const titles = flatten((await readOutline(await output.save())).items);
         expect(titles).toHaveLength(63); expect(titles[0]).toBe('Level 2'); expect(titles.at(-1)).toBe('Level 64');
     });
-    it('retains fully translated raster export when optional source-bookmark extraction encounters encryption', async () => {
+    it('skips PDFDocument.load on pure-raster translated export and retains encrypted fallback when loading source is needed', async () => {
         const {document} = await fixture();
-        const load = vi.spyOn(PDFDocument, 'load').mockRejectedValueOnce(new EncryptedPDFError());
+        const load = vi.spyOn(PDFDocument, 'load');
         try {
-            const result = await createDocumentDownload(document, ['导言', '细节', '总结'], 'translated', {pdfPageRasterizer: async () => png});
-            expect((await readOutline(result.data as Uint8Array)).items.map(item => item.title)).toEqual(['导言', '总结']);
+            // Pure-raster translated export (all pages changed, no pdfVectorLayout) skips PDFDocument.load entirely.
+            const pureRaster = await createDocumentDownload(document, ['导言', '细节', '总结'], 'translated', {pdfPageRasterizer: async () => png});
+            expect(load).not.toHaveBeenCalled();
+            expect((await readOutline(pureRaster.data as Uint8Array)).items.map(item => item.title)).toEqual(['导言', '总结']);
+
+            // Vector translated export with raster fallback still loads source for vector layout, and tolerates EncryptedPDFError.
+            load.mockRejectedValueOnce(new EncryptedPDFError());
+            const encryptedVectorFallback = await createDocumentDownload(document, ['导言', '细节', '总结'], 'translated', {
+                pdfVectorLayout: true,
+                pdfPageRasterizer: async () => png,
+            });
+            expect(load).toHaveBeenCalledTimes(1);
+            expect((await readOutline(encryptedVectorFallback.data as Uint8Array)).items.map(item => item.title)).toEqual(['导言', '总结']);
+
             const sourceError = new EncryptedPDFError(); load.mockRejectedValueOnce(sourceError);
             await expect(createDocumentDownload(document, ['导言', '细节', '总结'], 'bilingual', {pdfPageRasterizer: async () => png})).rejects.toBe(sourceError);
             const unexpected = new Error('Unrelated source failure'); load.mockRejectedValueOnce(unexpected);
-            await expect(createDocumentDownload(document, ['导言', '细节', '总结'], 'translated', {pdfPageRasterizer: async () => png})).rejects.toBe(unexpected);
+            await expect(createDocumentDownload(document, ['导言', '细节', '总结'], 'translated', {pdfVectorLayout: true, pdfPageRasterizer: async () => png})).rejects.toBe(unexpected);
             load.mockRejectedValueOnce('Non-error source failure');
-            await expect(createDocumentDownload(document, ['导言', '细节', '总结'], 'translated', {pdfPageRasterizer: async () => png})).rejects.toBe('Non-error source failure');
+            await expect(createDocumentDownload(document, ['导言', '细节', '总结'], 'translated', {pdfVectorLayout: true, pdfPageRasterizer: async () => png})).rejects.toBe('Non-error source failure');
         } finally {load.mockRestore();}
     });
     it.each(['translated', 'bilingual'] as const)('writes translated hierarchical headings with source fallback in %s layout', async mode => {

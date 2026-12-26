@@ -14,6 +14,7 @@ import {createHttpStatusError, createProviderCodeError} from '@/src/platform/htt
 import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
 import {resolveCloudLanguages} from './cloud/languages';
+import {NATIVE_BATCH_PROVIDER_LIMITS} from '@/src/core/translation/nativeBatch';
 import {readNativeBatchJson, translateNativeTextBatch} from './native-batch';
 
 type AzureTranslatorResponse =
@@ -64,7 +65,7 @@ async function azureTranslator(message: TranslationProviderRequest<string | stri
         return Array.isArray(result) ? result.map(item =>
             Array.isArray(item?.translations) && item.translations.length === 1
                 ? item.translations[0]?.text : undefined) : undefined;
-    }, message.abortSignal, 'Azure 翻译返回格式异常', enableNativeBatch);
+    }, message.abortSignal, 'Azure 翻译返回格式异常', enableNativeBatch, NATIVE_BATCH_PROVIDER_LIMITS.azureTranslator);
 }
 
 export default azureTranslator;

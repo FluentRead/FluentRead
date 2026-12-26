@@ -14,6 +14,7 @@ import {createHttpStatusError, createProviderCodeError} from '@/src/platform/htt
 import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
 import {resolveCloudLanguages} from './cloud/languages';
+import {NATIVE_BATCH_PROVIDER_LIMITS} from '@/src/core/translation/nativeBatch';
 import {readNativeBatchJson, translateNativeTextBatch} from './native-batch';
 
 export const GOOGLE_CLOUD_TRANSLATION_URL: string = urls[services.googleCloudTranslation];
@@ -61,7 +62,7 @@ async function googleCloudTranslation(message: TranslationProviderRequest<string
         if (result?.error) throw createProviderCodeError('谷歌云翻译错误', result.error.code);
         return Array.isArray(result?.data?.translations)
             ? result.data.translations.map(item => item?.translatedText) : undefined;
-    }, message.abortSignal, '谷歌云翻译返回格式异常', enableNativeBatch);
+    }, message.abortSignal, '谷歌云翻译返回格式异常', enableNativeBatch, NATIVE_BATCH_PROVIDER_LIMITS.googleCloudTranslation);
 }
 
 export default googleCloudTranslation;

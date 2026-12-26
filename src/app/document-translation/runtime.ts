@@ -20,7 +20,7 @@ import {
     type PdfExportExtendedOptions,
 } from '@/src/features/document-translation/services/pdf-export/pdfExportPresets';
 import {normalizePdfRotation, pdfCanonicalToDisplayRect, type PdfRect} from '@/src/features/document-translation/core/pdfCoordinates';
-import {createDocumentSegmentTranslator} from '@/src/features/document-translation/services/translation';
+import {createDocumentSegmentTranslator, type DocumentBatchProfile} from '@/src/features/document-translation/services/translation';
 import {
     acquirePdfDocument,
     canvasToImageBytes,
@@ -48,11 +48,42 @@ import {
 import {config, configReady} from '@/src/services/config/store';
 import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
+import {normalizeMaxConcurrentTranslations} from '@/src/core/config/scheduling';
 import {isReadingMemoryEnabled, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
 import type {
     DocumentRenderMode,
     ParsedDocument,
 } from '@/src/features/document-translation/core/document';
+
+const DOCUMENT_MAX_CONCURRENCY = 10;
+
+/** 按冻结服务、模型与用户全局并发上限计算文档翻译批处理默认容量和并发数。 */
+export function resolveDocumentBatchProfile(
+    service: string,
+    model?: string,
+    maxConcurrentTranslations?: number,
+): DocumentBatchProfile {
+    const concurrency = Math.min(
+        DOCUMENT_MAX_CONCURRENCY,
+        normalizeMaxConcurrentTranslations(maxConcurrentTranslations),
+    );
+    if (service === services.azureTranslator) {
+        return {items: 250, characters: 45_000, concurrency};
+    }
+    if (service === services.googleCloudTranslation) {
+        return {items: 128, characters: 28_000, concurrency};
+    }
+    if (service === services.deepL) {
+        return {items: 50, characters: 100_000, concurrency};
+    }
+    if (service === services.google) {
+        return {items: 32, characters: 10_000, concurrency: Math.min(2, concurrency)};
+    }
+    if (servicesType.isUseAIContext(service, model)) {
+        return {items: 24, characters: 6_000, concurrency};
+    }
+    return {concurrency};
+}
 
 /** WXT 组合根：把运行时配置和翻译 API 注入纯文档业务服务。 */
 export const translateDocumentSegments = createDocumentSegmentTranslator({
@@ -68,6 +99,7 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
     getRequestTimeout: (service, batch) => getTranslationTimeout(service, undefined, batch),
     supportsBatch: (service) => service === services.freeTranslation || supportsNativeTranslationBatch(service),
     supportsAIMultiSegment: (service, model) => servicesType.isUseAIContext(service, model),
+    getBatchProfile: (service, model) => resolveDocumentBatchProfile(service, model, config.maxConcurrentTranslations),
     isPersonalCorrectionsEnabled: () => isReadingMemoryEnabled(config),
     lookupPersonalCorrections: async (queries, signal) => {
         const lookups = await resolvePersonalCorrectionBatch(queries, {signal});

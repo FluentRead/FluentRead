@@ -8,7 +8,7 @@ import {PDFDocument, PDFHexString} from 'pdf-lib';
 import {normalizePdfAnnotations, PDF_ANNOTATION_COLORS, type PdfAnnotation} from '../core/pdfAnnotations';
 
 export async function exportPdfAnnotations(bytes: Uint8Array, input: readonly PdfAnnotation[]): Promise<Uint8Array> {
-    const document = await PDFDocument.load(bytes.slice());
+    const document = await PDFDocument.load(bytes);
     const pages = document.getPages();
     const annotations = normalizePdfAnnotations(input, pages.length);
     for (const annotation of annotations) {

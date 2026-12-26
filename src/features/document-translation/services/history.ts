@@ -308,9 +308,15 @@ export function restoreDocumentHistoryPdfOcr(
     if (!(record.bytes instanceof Uint8Array) || !(previous.bytes instanceof Uint8Array)
         || !bytesEqual(binary.bytes, record.bytes) || !bytesEqual(binary.bytes, previous.bytes)) return {document};
     const oldSegments = snapshot.segments;
+    const previousPagesByNumber = new Map<number, PdfDocumentPage>();
+    for (const candidate of previous.pages) {
+        if (candidate && typeof candidate === 'object' && !previousPagesByNumber.has(candidate.pageNumber)) {
+            previousPagesByNumber.set(candidate.pageNumber, candidate);
+        }
+    }
     const restored = binary.pages.map(page => {
         if (![page.width, page.height].every(value => Number.isFinite(value) && value > 0)) return undefined;
-        const cached = previous.pages.find(candidate => candidate && typeof candidate === 'object' && candidate.pageNumber === page.pageNumber);
+        const cached = previousPagesByNumber.get(page.pageNumber);
         if (!cached || cached.width !== page.width || cached.height !== page.height
             || (cached.sourceRotation ?? cached.rotation ?? 0) !== (page.rotation ?? page.sourceRotation ?? 0)
             || !Array.isArray(cached.blocks) || !cached.blocks.every(block => block && typeof block === 'object'
@@ -395,11 +401,11 @@ function stripStoredParsedBinaryBytes(parsed: unknown, bytes: Uint8Array): {pars
     return {parsed: {...snapshot, binary: {...binaryRecord, bytes: EMPTY_BYTES}}, shared: true};
 }
 
-function prepareSplitRecordForStorage(
+function prepareMetaForStorage(
     record: DocumentHistoryRecord,
     storageVersion: string,
     payloadSkipped: boolean,
-): {meta: StoredDocumentHistoryRecord; payload: StoredDocumentHistoryPayload | null; payloadBytes: number} {
+): {meta: StoredDocumentHistoryRecord; payloadBytes: number} {
     const {
         bypassCache,
         bytes,
@@ -423,13 +429,22 @@ function prepareSplitRecordForStorage(
         translations: [...record.translations],
         retainedRevisions: normalizeDocumentRetainedRevisions(Array.isArray(record.retainedRevisions) ? record.retainedRevisions : []),
     };
+    return {meta, payloadBytes};
+}
+
+function prepareSplitRecordForStorage(
+    record: DocumentHistoryRecord,
+    storageVersion: string,
+    payloadSkipped: boolean,
+): {meta: StoredDocumentHistoryRecord; payload: StoredDocumentHistoryPayload | null; payloadBytes: number} {
+    const {meta, payloadBytes} = prepareMetaForStorage(record, storageVersion, payloadSkipped);
     if (payloadSkipped) return {meta, payload: null, payloadBytes: 0};
-    const {parsed, shared} = stripStoredParsedBinaryBytes(rawParsed, bytes);
+    const {parsed, shared} = stripStoredParsedBinaryBytes(record.parsed, record.bytes);
     const payload: StoredDocumentHistoryPayload = {
         id: record.id,
-        bytes,
+        bytes: record.bytes,
         ...(parsed !== undefined ? {parsed} : {}),
-        ...(parsedVersion !== undefined ? {parsedVersion} : {}),
+        ...(record.parsedVersion !== undefined ? {parsedVersion: record.parsedVersion} : {}),
         ...(shared ? {parsedBinaryShared: true} : {}),
     };
     return {meta, payload, payloadBytes};
@@ -529,10 +544,10 @@ export function createDocumentHistory(
         return database.transaction(STORE, 'readonly').objectStore(STORE);
     };
     /** 撤销资格贯穿数据库打开等待与真实事务；请求成功还不代表事务已经提交。 */
-    const write = async (signal: AbortSignal, enqueue: (target: IDBObjectStore, meta: IDBObjectStore, payloads: IDBObjectStore) => void): Promise<void> => {
+    const writeTransaction = async (signal: AbortSignal, stores: string[], enqueue: (transaction: IDBTransaction) => void): Promise<void> => {
         const database = await open(signal);
         signal.throwIfAborted();
-        const transaction = database.transaction([STORE, META, PAYLOADS], 'readwrite');
+        const transaction = database.transaction(stores, 'readwrite');
         const settled = new Promise<void>((resolve, reject) => {
             transaction.oncomplete = () => resolve();
             transaction.onabort = () => reject(transaction.error);
@@ -542,9 +557,34 @@ export function createDocumentHistory(
         };
         signal.addEventListener('abort', abort, {once: true});
         try {
-            try {enqueue(transaction.objectStore(STORE), transaction.objectStore(META), transaction.objectStore(PAYLOADS));} catch {abort();}
+            try {enqueue(transaction);} catch {abort();}
             await settled;
         } finally {signal.removeEventListener('abort', abort);}
+    };
+    const write = (signal: AbortSignal, enqueue: (target: IDBObjectStore, meta: IDBObjectStore, payloads: IDBObjectStore) => void): Promise<void> =>
+        writeTransaction(signal, [STORE, META, PAYLOADS], transaction => enqueue(transaction.objectStore(STORE), transaction.objectStore(META), transaction.objectStore(PAYLOADS)));
+    const writeMeta = (signal: AbortSignal, enqueue: (target: IDBObjectStore, meta: IDBObjectStore) => void): Promise<void> =>
+        writeTransaction(signal, [STORE, META], transaction => enqueue(transaction.objectStore(STORE), transaction.objectStore(META)));
+    const readTransaction = async <T>(signal: AbortSignal, stores: string[], run: (transaction: IDBTransaction, fail: (error: unknown) => void) => () => T): Promise<T> => {
+        const database = await open(signal);
+        signal.throwIfAborted();
+        return new Promise<T>((resolve, reject) => {
+            const transaction = database.transaction(stores, 'readonly');
+            const fail = (error: unknown) => {
+                signal.removeEventListener('abort', abort);
+                reject(error);
+            };
+            const abort = () => {
+                try {transaction.abort();} catch { /* 已完成事务无需撤销。 */ }
+            };
+            const finish = run(transaction, fail);
+            signal.addEventListener('abort', abort, {once: true});
+            transaction.oncomplete = () => {
+                signal.removeEventListener('abort', abort);
+                try {resolve(finish());} catch (error) {reject(error);}
+            };
+            transaction.onabort = () => fail(transaction.error);
+        });
     };
     /** 历史记录是锦上添花：任何存储错误都退化为默认值，绝不打断文档流程。 */
     const guarded = async <T>(fallback: T, work: (signal: AbortSignal) => Promise<T>, effectiveTimeoutMs = timeoutMs): Promise<T> => {
@@ -648,47 +688,42 @@ export function createDocumentHistory(
         generationRequest.onsuccess = complete;
     };
     const loadChecked: DocumentHistory['loadChecked'] = id => guarded<Awaited<ReturnType<DocumentHistory['loadChecked']>>>({status: 'unavailable'}, async signal => {
-        const database = await open(signal);
-        signal.throwIfAborted();
-        const snapshot = await new Promise<{record: StoredDocumentHistoryRecord | null; payload: StoredDocumentHistoryPayload | null; generation: string}>((resolve, reject) => {
-            const transaction = database.transaction([STORE, META, PAYLOADS], 'readonly');
-            const recordRequest = transaction.objectStore(STORE).get(id);
-            const generationRequest = transaction.objectStore(META).get(GENERATION);
-            const payloadRequest = transaction.objectStore(PAYLOADS).get(id);
-            const fail = (error: unknown) => {
-                signal.removeEventListener('abort', abort);
-                reject(error);
-            };
-            const abort = () => {
-                try {transaction.abort();} catch { /* 已完成事务无需撤销。 */ }
-            };
-            recordRequest.onerror = () => fail(recordRequest.error);
-            generationRequest.onerror = () => fail(generationRequest.error);
-            payloadRequest.onerror = () => fail(payloadRequest.error);
-            signal.addEventListener('abort', abort, {once: true});
-            transaction.oncomplete = () => {
-                signal.removeEventListener('abort', abort);
-                const generation = generationRequest.result?.value;
-                if (typeof generation !== 'string' || !generation.startsWith('g:')) {
-                    reject(new Error('Invalid history generation'));
-                    return;
-                }
-                resolve({
-                    record: (recordRequest.result as StoredDocumentHistoryRecord | undefined) ?? null,
-                    payload: (payloadRequest.result as StoredDocumentHistoryPayload | undefined) ?? null,
-                    generation,
-                });
-            };
-            transaction.onabort = () => fail(transaction.error);
-        });
+        const snapshot = await readTransaction<{record: StoredDocumentHistoryRecord | null; payload: StoredDocumentHistoryPayload | null; generation: string}>(
+            signal,
+            [STORE, META, PAYLOADS],
+            (transaction, fail) => {
+                const recordRequest = transaction.objectStore(STORE).get(id);
+                const generationRequest = transaction.objectStore(META).get(GENERATION);
+                const payloadRequest = transaction.objectStore(PAYLOADS).get(id);
+                recordRequest.onerror = () => fail(recordRequest.error);
+                generationRequest.onerror = () => fail(generationRequest.error);
+                payloadRequest.onerror = () => fail(payloadRequest.error);
+                return () => {
+                    const generation = generationRequest.result?.value;
+                    if (typeof generation !== 'string' || !generation.startsWith('g:')) {
+                        throw new Error('Invalid history generation');
+                    }
+                    return {
+                        record: (recordRequest.result as StoredDocumentHistoryRecord | undefined) ?? null,
+                        payload: (payloadRequest.result as StoredDocumentHistoryPayload | undefined) ?? null,
+                        generation,
+                    };
+                };
+            },
+        );
         if (!snapshot.record || documentHistoryVersion(snapshot.record as DocumentHistoryRecord) !== 'legacy') {
-            return {
-                status: 'ok',
-                record: snapshot.record ? hydrateDocumentHistoryRecord(snapshot.record, snapshot.payload) : null,
-                version: snapshot.record ? snapshot.record.storageVersion! : snapshot.generation,
-            };
+            if (!snapshot.record) return {status: 'ok', record: null, version: snapshot.generation};
+            const record = hydrateDocumentHistoryRecord(snapshot.record, snapshot.payload);
+            const version = snapshot.record.storageVersion!;
+            if (snapshot.record.hasPayload !== false && snapshot.payload !== null) {
+                cachedPayloads.set(id, {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version});
+            } else {
+                cachedPayloads.delete(id);
+            }
+            return {status: 'ok', record, version};
         }
         let result: Awaited<ReturnType<DocumentHistory['loadChecked']>> = {status: 'unavailable'};
+        let cacheEntry: {bytes: Uint8Array; parsed: unknown; parsedVersion: number | undefined; version: string} | undefined;
         await write(signal, (target, meta, payloads) => {
             const payloadRequest = payloads.get(id);
             let pending = 2;
@@ -697,7 +732,11 @@ export function createDocumentHistory(
             const finish = () => {
                 if (--pending) return;
                 const payload = (payloadRequest.result as StoredDocumentHistoryPayload | undefined) ?? null;
-                result = {status: 'ok', record: loadedRecord ? hydrateDocumentHistoryRecord(loadedRecord, payload) : null, version: loadedVersion};
+                const record = loadedRecord ? hydrateDocumentHistoryRecord(loadedRecord, payload) : null;
+                result = {status: 'ok', record, version: loadedVersion};
+                cacheEntry = loadedRecord && record && loadedRecord.hasPayload !== false && payload !== null
+                    ? {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version: loadedVersion}
+                    : undefined;
             };
             payloadRequest.onsuccess = finish;
             readVersion(target, meta, id, (record, version) => {
@@ -706,37 +745,51 @@ export function createDocumentHistory(
                 finish();
             });
         });
+        if (cacheEntry) cachedPayloads.set(id, cacheEntry);
+        else cachedPayloads.delete(id);
         return result;
     });
     type CheckedSave = Awaited<ReturnType<DocumentHistory['saveChecked']>>;
-    const saveChecked: DocumentHistory['saveChecked'] = (record, expected) => {
-        if (!record.id) return Promise.resolve({status: 'unavailable'});
-        const payloadSkipped = record.bytes.byteLength > maxSingleFileBytes;
+    const saveChecked: DocumentHistory['saveChecked'] = async (record, expected) => {
+        if (!record.id) return {status: 'unavailable'};
+        const payloadSkipped = record.hasPayload === false || record.bytes.byteLength > maxSingleFileBytes;
         const payloadBytes = payloadSkipped ? 0 : record.bytes.byteLength;
         const cached = cachedPayloads.get(record.id);
         const likelyReusePayload = Boolean(!payloadSkipped && cached && cached.version === expected
             && cached.bytes === record.bytes && cached.parsed === record.parsed && cached.parsedVersion === record.parsedVersion);
+        const version = `v:${globalThis.crypto.randomUUID()}`;
+        if (likelyReusePayload) {
+            const fastResult = await guarded<CheckedSave | 'miss'>({status: 'unavailable'}, async signal => {
+                const {meta} = prepareMetaForStorage(record, version, false);
+                let conflict = false;
+                let miss = false;
+                await writeMeta(signal, (target, metaStore) => readVersion(target, metaStore, record.id, (current, actual) => {
+                    if (actual !== expected) {conflict = true; return;}
+                    if (!current || current.hasPayload !== true || current.payloadBytes !== payloadBytes || cached!.version !== current.storageVersion) {
+                        miss = true;
+                        return;
+                    }
+                    nextOrder(target, metaStore, order => {
+                        target.put({...meta, storageOrder: order});
+                    });
+                }));
+                if (conflict) return {status: 'conflict'};
+                if (miss) return 'miss';
+                cachedPayloads.set(record.id, {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version});
+                return {status: 'saved', version};
+            }, timeoutMs);
+            if (fastResult !== 'miss') return fastResult;
+            cachedPayloads.delete(record.id);
+        }
         return guarded<CheckedSave>({status: 'unavailable'}, async signal => {
-            const version = `v:${globalThis.crypto.randomUUID()}`;
             const prepared = prepareSplitRecordForStorage(record, version, payloadSkipped);
             let conflict = false;
-            await write(signal, (target, meta, payloads) => readVersion(target, meta, record.id, (current, actual) => {
-                if (actual !== expected) {conflict = true;return;}
-                nextOrder(target, meta, order => {
-                    const canReusePayload = Boolean(
-                        !payloadSkipped
-                        && current
-                        && current.hasPayload === true
-                        && current.payloadBytes === prepared.payloadBytes
-                        && cached
-                        && cached.version === current.storageVersion
-                        && cached.bytes === record.bytes
-                        && cached.parsed === record.parsed
-                        && cached.parsedVersion === record.parsedVersion,
-                    );
+            await write(signal, (target, metaStore, payloads) => readVersion(target, metaStore, record.id, (current, actual) => {
+                if (actual !== expected) {conflict = true; return;}
+                nextOrder(target, metaStore, order => {
                     if (payloadSkipped) {
                         payloads.delete(record.id);
-                    } else if (!canReusePayload) {
+                    } else {
                         payloads.put(prepared.payload!);
                     }
                     target.put({...prepared.meta, storageOrder: order});
@@ -745,7 +798,7 @@ export function createDocumentHistory(
                         try {previousBytes = storedPayloadBytes(current);} catch {previousBytes = undefined;}
                     }
                     if (!current || previousBytes === undefined || prepared.payloadBytes > previousBytes) {
-                        enforceLimit(target, meta, payloads, record.id, signal);
+                        enforceLimit(target, metaStore, payloads, record.id, signal);
                     }
                 });
             }));
@@ -756,7 +809,7 @@ export function createDocumentHistory(
             }
             cachedPayloads.set(record.id, {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version});
             return {status: 'saved', version};
-        }, likelyReusePayload ? timeoutMs : payloadWriteTimeout(payloadBytes));
+        }, payloadWriteTimeout(payloadBytes));
     };
 
     return {
@@ -767,7 +820,7 @@ export function createDocumentHistory(
         saveChecked,
         save: record => {
             if (!record.id) return Promise.resolve(false);
-            const payloadSkipped = record.bytes.byteLength > maxSingleFileBytes;
+            const payloadSkipped = record.hasPayload === false || record.bytes.byteLength > maxSingleFileBytes;
             const payloadBytes = payloadSkipped ? 0 : record.bytes.byteLength;
             return guarded(false, async signal => {
                 const version = `v:${globalThis.crypto.randomUUID()}`;
@@ -805,18 +858,17 @@ export function createDocumentHistory(
         }),
         remove: id => guarded(false, async signal => {await write(signal, (target, meta, payloads) => {deleteEntry(target, meta, payloads, id);meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});});return true;}),
         // 位置与文档属于同一历史生命周期，单独写入以避免滚动引发译文校订的跨标签冲突。
-        loadArticleProgress: id => guarded<number | undefined>(undefined, async signal => {
+        loadArticleProgress: id => guarded<number | undefined>(undefined, signal => readTransaction(signal, [META], (transaction, fail) => {
+            const read = transaction.objectStore(META).get(ARTICLE_PROGRESS_PREFIX + id);
             let position: number | undefined;
-            await write(signal, (_target, meta) => {
-                const read = meta.get(ARTICLE_PROGRESS_PREFIX + id);
-                read.onsuccess = () => {position = normalizeWebArticleProgress(read.result?.value);};
-            });
-            return position;
-        }),
+            read.onerror = () => fail(read.error);
+            read.onsuccess = () => {position = normalizeWebArticleProgress(read.result?.value);};
+            return () => position;
+        })),
         saveArticleProgress: (id, position) => guarded(false, async signal => {
             if (normalizeWebArticleProgress(position) === undefined) return false;
             let saved = false;
-            await write(signal, (target, meta) => {
+            await writeMeta(signal, (target, meta) => {
                 const read = target.getKey(id);
                 read.onsuccess = () => {
                     if (read.result === undefined) return;

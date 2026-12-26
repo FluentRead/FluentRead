@@ -40,11 +40,11 @@ jobs:
       total_issues: ${{ steps.audit.outputs.total_issues }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - name: Audit i18n message catalogs
@@ -79,7 +79,7 @@ jobs:
           exit "$exit_code"
       - name: Upload i18n sync report and translation todo pack
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: i18n-sync-report
           path: |
@@ -103,7 +103,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Download i18n sync report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: i18n-sync-report
           path: reports/i18n

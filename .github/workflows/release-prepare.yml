@@ -33,11 +33,11 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - name: Generate release notes and validate version bump
@@ -79,7 +79,7 @@ jobs:
             cat reports/release/prepare/store-notes.md
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload prepared release notes artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-prepare-notes
           path: reports/release/prepare/

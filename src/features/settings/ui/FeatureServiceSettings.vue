@@ -1,6 +1,6 @@
 <!--
  * @file src/features/settings/ui/FeatureServiceSettings.vue
- * 文件职责：在通用设置中默认展开各功能的翻译服务与独立模型分配，沿用默认服务与服务默认模型，摘要提示独立配置与需要处理的状态。
+ * 文件职责：在通用设置中默认展开各功能的翻译服务与独立模型分配，沿用默认服务与服务默认模型，标题栏仅在需要处理配置问题时显示提醒状态。
  * 主要内容：按当前配置和功能选择限定缓存事件，复验服务能力，缓存各行模型与凭据提示；支持多模型服务的每一行直接在服务选择器下方提供“跟随服务默认”与显式模型选择（与文档、输入框、阅读和写作保持同一数据源）；关闭的功能服务保留为不可选的当前值并显示已关闭提示；标题旁仅在没有操作提示时显示 AI 服务限制，下一行展示有效模型，阅读单独支持B站免费讲解，写作保留通用AI限制；配置连接定位到翻译服务页，默认选择保持独立。
  * 模块边界：仅修改父级传入的配置草稿，复用现有字段与自动保存；不保存第二份映射，不发起翻译或测试连接请求。
  -->
@@ -8,7 +8,7 @@
   <SettingsDisclosure class="feature-services" default-open data-testid="feature-services" data-i18n-ignore
     :title="t('featureServices.open')" :description="t('featureServices.shortHelp')"
     :status-tone="summaryWarning ? 'warning' : 'neutral'">
-    <template #status><span class="feature-services-status" :title="summaryWarning || summaryServices">{{ summaryWarning ? t('featureServices.needsSetup') : summaryServices }}</span></template>
+    <template v-if="summaryWarning" #status><span class="feature-services-status" :title="summaryWarning">{{ t('featureServices.needsSetup') }}</span></template>
     <SettingsGroup>
       <SettingsItem v-for="row in rows" :key="row.feature.id" :label="t(`featureServices.${row.feature.id}`)">
         <template #copy>
@@ -141,10 +141,6 @@ const rows = computed(() => visibleFeatureServiceDefinitions.value.map(feature =
     },
   };
 }));
-const summaryServices = computed(() => {
-  const independent = rows.value.filter(row => row.selected || row.modelOverride);
-  return independent.length ? independent.map(row => t(`featureServices.${row.feature.id}`)).join(' · ') : t('featureServices.followDefault');
-});
 // 仅忽略未启用且未单独配置的 AI 功能能力说明；继承服务的缺凭据和已启用功能的问题仍在摘要提醒。
 const summaryWarning = computed(() => rows.value.filter(row => row.needsAttention).map(row => `${t(`featureServices.${row.feature.id}`)} · ${row.warning}`).join('\n'));
 </script>

@@ -455,7 +455,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
   right: var(--fr-card-padding-inline, 20px);
   left: var(--fr-card-padding-inline, 20px);
   height: 1px;
-  background: var(--fr-border-subtle, var(--line));
+  background: var(--fr-color-line, var(--line));
   pointer-events: none;
 }
 @media (max-width: 1100px) and (min-width: 701px) {

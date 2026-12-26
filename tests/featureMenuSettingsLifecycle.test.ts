@@ -91,20 +91,19 @@ async function mountFeature(config = runtime.reactive(new Config()), values: Rec
 async function mountMenu(config: Config = runtime.reactive(Object.assign(new Config(), {disableImageTranslator: false, disableSelectionTranslator: false, selectionTranslatorMode: 'bilingual'})), values: Record<string, unknown> = {}) {await mount(menuPath, {config, ...values})}
 
 describe('功能服务分配实际缓存模板归属', () => {
-  it('默认展开并显示继承摘要，独立服务的缺配置状态仍可发现且不改变配置', async () => {
+  it('默认展开且无警告时不显示状态摘要，独立服务的缺配置状态仍可发现且不改变配置', async () => {
     const config = runtime.reactive(new Config()); config.service = 'microsoft'; config.harness.enabled = false; config.writing.enabled = false; await mountFeature(config)
     expect(document.querySelector('details.feature-services')?.hasAttribute('open')).toBe(true)
-    expect(state.summaryServices).toBe('featureServices.followDefault')
+    expect(document.querySelector('.feature-services-status')).toBeNull()
     expect(state.summaryWarning).toBe('')
     config.selectionTranslationService = 'openai'; await settle()
     const snapshot = JSON.stringify(config)
-    expect(state.summaryServices).toBe('featureServices.selection')
     expect(state.summaryWarning).toContain('API Key')
     expect(document.querySelector('.feature-services-status')?.textContent).toBe('featureServices.needsSetup')
     expect(JSON.stringify(config)).toBe(snapshot)
     config.token.openai = 'fixture'; await settle()
     expect(state.summaryWarning).toBe('')
-    expect(document.querySelector('.feature-services-status')?.textContent).toBe('featureServices.selection')
+    expect(document.querySelector('.feature-services-status')).toBeNull()
     expect(config.selectionTranslationService).toBe('openai')
     expect(updates).not.toHaveBeenCalled()
   })
@@ -206,7 +205,7 @@ describe('功能服务分配实际缓存模板归属', () => {
     await settle()
     expect(config.featureModels.video?.openai).toBe('gpt-6.1-sol')
     expect(state.rows.find((row: any) => row.feature.id === 'video').model).toBe('gpt-6.1-sol')
-    expect(state.summaryServices).toContain('featureServices.video')
+    expect(document.querySelector('.feature-services-status')).toBeNull()
 
     // Changing provider default keeps video pinned while hover follows the new provider default.
     config.model.openai = 'gpt-6-luna'

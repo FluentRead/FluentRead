@@ -36,7 +36,7 @@ defineProps<{
   border: 0;
   border-radius: var(--fr-radius-lg, 12px);
   background: var(--fr-color-surface-soft, var(--surface-soft));
-  box-shadow: var(--fr-shadow-ring, 0 0 0 0.5px var(--line));
+  box-shadow: var(--fr-shadow-ring, 0 0 0 1px var(--line));
 }
 
 .settings-group + .settings-group {
@@ -59,7 +59,7 @@ defineProps<{
   bottom: 0;
   left: var(--fr-card-padding-inline, 20px);
   height: 1px;
-  background: var(--fr-border-subtle, var(--line));
+  background: var(--fr-color-line, var(--line));
   pointer-events: none;
 }
 
@@ -104,7 +104,7 @@ defineProps<{
   right: var(--fr-card-padding-inline, 20px);
   left: var(--fr-card-padding-inline, 20px);
   height: 1px;
-  background: var(--fr-border-subtle, var(--line));
+  background: var(--fr-color-line, var(--line));
   pointer-events: none;
 }
 

@@ -170,6 +170,17 @@ export function createMeasureTelemetry(): MeasureTelemetry {
     };
 }
 
+export interface TokenRefMeasureCache {
+    readonly tokenWidthRef: Map<string, number>;
+    readonly graphemeCache: Map<string, Array<{text: string; widthRef: number}>>;
+    hanUnitRef: number;
+}
+
+/** 创建单段落内跨排版重试复用的 32px 参考字号 token 宽度缓存。 */
+export function createTokenRefMeasureCache(): TokenRefMeasureCache {
+    return {tokenWidthRef: new Map(), graphemeCache: new Map(), hanUnitRef: -1};
+}
+
 export interface SecantLayoutOptions {
     readonly text: string;
     readonly width: number;
@@ -182,6 +193,7 @@ export interface SecantLayoutOptions {
     readonly sourceLinePitch?: number;
     readonly lineSpacing?: number;
     readonly telemetry?: MeasureTelemetry;
+    readonly measureCache?: TokenRefMeasureCache;
 }
 
 export interface ImageTextLayoutResult {
@@ -245,20 +257,19 @@ export function layoutImageTextSecant(
     ctx.direction = getImageTextDirection(normalized);
     applyFont(REFERENCE_FONT_SIZE);
 
-    const tokenWidthRef = new Map<string, number>();
-    let hanUnitRef = -1;
-    const graphemeCache = new Map<string, Array<{text: string; widthRef: number}>>();
+    const refCache = options.measureCache ?? createTokenRefMeasureCache();
+    const {tokenWidthRef, graphemeCache} = refCache;
 
     const getRefWidth = (token: string): number => {
         if (PURE_HAN_RE.test(token)) {
-            if (hanUnitRef < 0) {
-                hanUnitRef = measureRaw(token[0]).width;
+            if (refCache.hanUnitRef < 0) {
+                refCache.hanUnitRef = measureRaw(token[0]).width;
                 if (telemetry) {
                     telemetry.uniqueTokensMeasured += 1;
                     telemetry.hanProbeShared = true;
                 }
             }
-            return hanUnitRef * token.length;
+            return refCache.hanUnitRef * token.length;
         }
         const cached = tokenWidthRef.get(token);
         if (cached !== undefined) return cached;
@@ -580,6 +591,7 @@ export interface TextBlockLayoutInput {
     readonly isBodyText?: boolean;
     readonly sourceLinePitch?: number;
     readonly telemetry?: MeasureTelemetry;
+    readonly measureCache?: TokenRefMeasureCache;
 }
 
 /** 结合字体风格映射的高层文本块排版入口。 */
@@ -598,5 +610,6 @@ export function computeTextBlockLayout(
         isBodyText: input.isBodyText,
         sourceLinePitch: input.sourceLinePitch,
         telemetry: input.telemetry,
+        measureCache: input.measureCache,
     });
 }

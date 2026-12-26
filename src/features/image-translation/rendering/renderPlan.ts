@@ -28,7 +28,7 @@ import {
 } from './harmonization';
 import {encodeDirtyRectPatchPng, type ImageIoPorts, type ImageSourceLike} from './imageIo';
 import {drawRenderTextBlocks} from './textBlockDraw';
-import {computeTextBlockLayout, normalizeCjkLatinOpticalSpacing, type MeasureTelemetry} from './typography';
+import {computeTextBlockLayout, createTokenRefMeasureCache, normalizeCjkLatinOpticalSpacing, type MeasureTelemetry} from './typography';
 import {MIN_LEGIBLE_FONT_SIZE} from './typographyCore';
 
 const PATCH_ENCODE_CONCURRENCY = 4;
@@ -292,6 +292,7 @@ export async function buildImageRenderPlan(
 
         let renderBox = effectiveBox;
         if (measureCtx) {
+            const measureCache = createTokenRefMeasureCache();
             let laidOut = computeTextBlockLayout(measureCtx, {
                 text: translated,
                 width: boxWidth,
@@ -302,6 +303,7 @@ export async function buildImageRenderPlan(
                 isBodyText,
                 sourceLinePitch,
                 telemetry,
+                measureCache,
             });
             if (backgroundKind === 'solid' && laidOut.fontSize > 0 && laidOut.fontSize < MIN_LEGIBLE_FONT_SIZE) {
                 const expandedBox = expandBoxWithinFlatMargin(
@@ -324,6 +326,7 @@ export async function buildImageRenderPlan(
                         isBodyText,
                         sourceLinePitch,
                         telemetry,
+                        measureCache,
                     });
                     if (expandedLayout.fontSize > laidOut.fontSize) {
                         renderBox = expandedBox;

@@ -1657,6 +1657,7 @@ export default defineConfig({
                 'src/features/video-subtitle/offscreen/speechPacker.ts',
                 'src/features/video-subtitle/offscreen/streamingPipeline.ts',
                 'src/shared/image/areaRect.ts',
+                'src/features/image-translation/ocr/mangaOcrDetection.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

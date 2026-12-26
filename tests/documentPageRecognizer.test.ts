@@ -587,14 +587,14 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
         }));
 
         // 4. Empty vision result for unsupported script throws; for English falls back to local PaddleOCR
-        bridge.translateStructured.mockResolvedValueOnce({regions: []});
+        bridge.translateStructured.mockResolvedValueOnce({regions: [], scaledRegions: []});
         await expect(hybridPorts.recognizeAndRender({
             image: 'data:image/png;base64,ko-empty', width: 200, height: 100,
             sourceLanguage: 'ko', targetLanguage: 'zh-Hans', translateTexts,
         })).rejects.toThrow('本地 PaddleOCR 暂不支持韩语文字识别');
 
         offscreenMocks.renderFigure.mockClear();
-        bridge.translateStructured.mockResolvedValueOnce({regions: []});
+        bridge.translateStructured.mockResolvedValueOnce({regions: [], scaledRegions: []});
         await visionPorts.recognizeAndRender({
             image: 'data:image/png;base64,en-empty', width: 200, height: 100,
             sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,
@@ -635,14 +635,14 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
         mockedConfig.imageTranslationOcrEngine = 'vision';
         offscreenMocks.renderFigure.mockClear();
         const configVisionPorts = createPdfFigureImagePorts({visionOcrBridge: bridge});
-        bridge.translateStructured.mockResolvedValueOnce({regions: []});
+        bridge.translateStructured.mockResolvedValueOnce({regions: [], scaledRegions: []});
         await configVisionPorts.recognizeAndRender({
             image: 'data:image/png;base64,cfg-vision', width: 200, height: 100,
             sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,
         });
         expect(bridge.translateStructured).toHaveBeenCalledTimes(1);
         mockedConfig.imageTranslationOcrEngine = 'hybrid';
-        bridge.translateStructured.mockResolvedValueOnce({regions: []});
+        bridge.translateStructured.mockResolvedValueOnce({regions: [], scaledRegions: []});
         await configVisionPorts.recognizeAndRender({
             image: 'data:image/png;base64,cfg-hybrid', width: 200, height: 100,
             sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,

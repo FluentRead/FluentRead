@@ -11,6 +11,7 @@ import {config, configReady} from '@/src/services/config/store';
 import {getServiceApiKeys} from '@/src/core/config/apiKeys';
 import {TtsAudioCache} from '@/src/core/tts/audioCache';
 import {TtsCircuitBreaker} from '@/src/core/tts/backoff';
+import {createBrowserTtsAudioStore} from '@/src/platform/tts/persistentAudioCache';
 import {localTtsOffscreenAdapter} from '@/src/features/local-tts/background/offscreenAdapter';
 import {selectionTtsOffscreenAdapter} from '@/src/features/selection-translation/background/offscreenAdapter';
 import {createSelectionTtsSynthesizer} from '@/src/features/selection-translation/background/selectionTtsSynthesis';
@@ -43,7 +44,8 @@ export function createSelectionTtsRuntimeHandlers(
     }
     const selectionTtsTransport = createCapabilityGatedSelectionTtsTransport(capabilities, selectionTtsOffscreenAdapter);
     const ttsCircuitBreaker = new TtsCircuitBreaker();
-    const ttsAudioCache = new TtsAudioCache();
+    const persistentStore = typeof caches !== 'undefined' ? createBrowserTtsAudioStore() : undefined;
+    const ttsAudioCache = new TtsAudioCache(persistentStore ? {persistentStore} : undefined);
     const selectionTtsSynthesizer = createSelectionTtsSynthesizer({
         ready: configReady,
         getMode: () => config.selectionTtsMode,

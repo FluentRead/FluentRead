@@ -246,6 +246,10 @@ export function encodePcm16ToWav(pcmChunks: readonly Uint8Array[], sampleRate = 
 
 function decodeBase64PcmChunk(base64: string): Uint8Array {
     try {
+        const fromBase64 = (Uint8Array as unknown as {fromBase64?: (value: string) => Uint8Array}).fromBase64;
+        if (typeof fromBase64 === 'function') {
+            return fromBase64(base64);
+        }
         const binary = atob(base64);
         const bytes = new Uint8Array(binary.length);
         for (let index = 0; index < binary.length; index++) {

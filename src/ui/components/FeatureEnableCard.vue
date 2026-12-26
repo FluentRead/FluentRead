@@ -20,21 +20,29 @@ defineProps<{modelValue: boolean; title: string; description?: string; disabled?
 const emit = defineEmits<{'update:modelValue': [value: boolean]}>();
 </script>
 <style scoped>
-.feature-enable-card { margin: 0 0 var(--fr-card-gap, 20px); border: var(--fr-card-outline, 1px solid var(--line, #d7dce5)); border-radius: var(--fr-card-radius, 14px); background: var(--fr-card-background, var(--surface, #fff)); box-shadow: var(--fr-card-shadow, none); overflow: hidden; }
-.feature-enable-card.enabled { background: var(--fr-card-background, var(--surface, #fff)); }
-.feature-enable-card button { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; min-height: 74px; padding: 16px var(--fr-card-padding-inline, 20px); border: 0; color: var(--ink, #161b26); background: transparent; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
-.feature-enable-card button:hover:not(:disabled) { background: var(--surface-soft, #f6f7f9); }
-.feature-enable-card button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: -3px; }
+.feature-enable-card { margin: 0 0 var(--fr-card-gap, 20px); border: 0; border-radius: var(--fr-card-radius, var(--fr-radius-lg, 12px)); background: var(--fr-card-background, var(--surface, var(--fr-color-surface))); box-shadow: var(--fr-shadow-ring, var(--fr-card-shadow, none)); overflow: hidden; }
+.feature-enable-card.enabled { background: var(--fr-card-background, var(--surface, var(--fr-color-surface))); }
+.feature-enable-card button { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; min-height: 74px; padding: 16px var(--fr-card-padding-inline, 20px); border: 0; color: var(--ink, var(--fr-color-ink)); background: transparent; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
+.feature-enable-card button:hover:not(:disabled) { background: var(--surface-soft, var(--fr-color-surface-soft)); }
+.feature-enable-card button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong, var(--fr-color-brand-strong))); outline-offset: -3px; }
 .feature-enable-copy { display: block; min-width: 0; flex: 1; }
 .feature-enable-control { display: flex; align-items: center; gap: 10px; flex: none; }
 .feature-enable-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 26px; }
 .feature-enable-heading strong { font-size: var(--fr-text-md, 14px); font-weight: 600; }
-.feature-enable-description { display: block; margin-top: 3px; color: var(--muted, #5b6476); font-size: var(--fr-text-sm, 12px); line-height: 1.55; }
-.feature-enable-card i { display: flex; box-sizing: border-box; flex: none; align-items: center; width: 48px; height: 28px; padding: 3px; border: 1px solid color-mix(in srgb, var(--muted, #5b6476) 55%, transparent); border-radius: var(--fr-radius-full, 9999px); background: color-mix(in srgb, var(--muted, #5b6476) 42%, var(--surface, #fff)); transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
-.feature-enable-card b { width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .16); transition: transform var(--fr-duration-normal, 220ms) var(--fr-ease-in-out, ease); }
-.enabled i { background: var(--brand, #ef4776); border-color: var(--brand, #ef4776); }
-.enabled b { transform: translateX(20px); }
+.feature-enable-description { display: block; margin-top: 3px; color: var(--muted, var(--fr-color-muted)); font-size: var(--fr-text-sm, 12px); line-height: 1.55; }
+.feature-enable-card i { display: flex; box-sizing: border-box; flex: none; align-items: center; width: 48px; height: 28px; padding: 3px; border: 1px solid color-mix(in srgb, var(--muted, var(--fr-color-muted)) 55%, transparent); border-radius: var(--fr-radius-full, 9999px); background: color-mix(in srgb, var(--muted, var(--fr-color-muted)) 42%, var(--surface, var(--fr-color-surface))); transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
+.feature-enable-card b { width: 20px; height: 20px; border-radius: 50%; background: var(--fr-on-brand, var(--fr-color-surface)); box-shadow: 0 1px 3px rgba(0, 0, 0, .16); transform: translate3d(0, 0, 0); transition: transform var(--fr-duration-normal, 220ms) var(--fr-ease-in-out, ease); }
+.enabled i { background: var(--brand, var(--fr-color-brand)); border-color: var(--brand, var(--fr-color-brand)); }
+.enabled b { transform: translate3d(20px, 0, 0); }
 .feature-enable-card button:disabled { opacity: .55; cursor: not-allowed; }
+@media (forced-colors: active) { .feature-enable-card { border: 1px solid CanvasText; } }
 @media (max-width: 600px) { .feature-enable-card button { gap: 12px; padding: 15px var(--fr-card-padding-inline, 16px); } }
-@media (prefers-reduced-motion: reduce) { .feature-enable-card b { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .feature-enable-card button,
+  .feature-enable-card i,
+  .feature-enable-card b { transition: none; }
+}
+:root[data-reduced-motion="true"] .feature-enable-card button,
+:root[data-reduced-motion="true"] .feature-enable-card i,
+:root[data-reduced-motion="true"] .feature-enable-card b { transition: none; }
 </style>

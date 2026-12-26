@@ -4,7 +4,7 @@
  * 主要内容：复用品牌与皮肤变量、同心圆角与克制模态阴影，提供适度留白、轻量边框、稳定的底部操作和受限正文滚动；原生详情按需展开，短窗口与窄屏仍可操作。
  * 模块边界：仅由设置页面样式入口引入，作用于自有 Element Plus 弹窗及确认框；不注入宿主页面，不改变确认、取消、焦点和业务事件。
  */
-.el-overlay .el-dialog { max-width: calc(100vw - 28px); padding: var(--fr-space-5, 20px); border: 1px solid var(--line); border-radius: var(--fr-menu-radius, 12px); background: var(--surface); box-shadow: var(--fr-shadow-lg, var(--fr-menu-shadow)); color: var(--ink); }
+.el-overlay .el-dialog { max-width: calc(100vw - 28px); padding: var(--fr-space-5, 20px); border: 0; border-radius: var(--fr-radius-sheet, var(--fr-menu-radius, 14px)); background: var(--surface); box-shadow: var(--fr-shadow-ring), var(--fr-shadow-lg, var(--fr-menu-shadow)); color: var(--ink); }
 .el-overlay .el-dialog:not(.custom-openai-provider-dialog) { display: flex; flex-direction: column; max-height: calc(92dvh - 24px); margin-block: min(8vh, 48px) 24px; }
 .el-overlay .el-dialog.is-align-center { margin-block: auto; }
 .el-overlay .el-dialog .el-dialog__header { flex: none; margin: 0 0 12px; padding: 0 34px 0 0; }
@@ -19,7 +19,7 @@
 .el-overlay :is(.el-dialog, .el-message-box) .el-button:active:not(:disabled) { transform: scale(.985); }
 .el-overlay :is(.el-dialog, .el-message-box) .el-button--primary { background: var(--fr-color-brand-action-gradient, var(--fr-color-brand-action, var(--brand))); border-color: var(--fr-color-brand-action, var(--brand)); box-shadow: var(--fr-shadow-brand-action, none); }
 .el-overlay :is(.el-dialog, .el-message-box) .el-button--primary:not(:disabled):hover { background: var(--fr-color-brand-action-gradient-hover, var(--fr-color-brand-action-hover, var(--brand-strong))); border-color: var(--fr-color-brand-action-hover, var(--brand-strong)); box-shadow: var(--fr-shadow-brand-action-hover, var(--fr-shadow-brand-action, none)); }
-.el-overlay .el-message-box { width: 460px; max-width: calc(100vw - 28px); max-height: calc(100dvh - 40px); padding: var(--fr-space-5, 20px); overflow-y: auto; border: 1px solid var(--line); border-radius: var(--fr-menu-radius, 12px); background: var(--surface); box-shadow: var(--fr-shadow-lg, var(--fr-menu-shadow)); color: var(--ink); }
+.el-overlay .el-message-box { width: 460px; max-width: calc(100vw - 28px); max-height: calc(100dvh - 40px); padding: var(--fr-space-5, 20px); overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: var(--fr-radius-sheet, var(--fr-menu-radius, 14px)); background: var(--surface); box-shadow: var(--fr-shadow-ring), var(--fr-shadow-lg, var(--fr-menu-shadow)); color: var(--ink); }
 .el-overlay .el-message-box__header { padding: 0 30px 0 0; }
 .el-overlay .el-message-box__title { color: var(--ink); font-size: var(--fr-text-lg, 15px); font-weight: 600; line-height: var(--fr-leading-heading, 1.3); letter-spacing: var(--fr-tracking-heading, -0.015em); text-wrap: balance; }
 .el-overlay .el-message-box__headerbtn { top: 16px; right: 16px; width: 28px; height: 28px; }
@@ -54,9 +54,17 @@
   .el-overlay .el-dialog .el-dialog__footer { white-space: normal; }
   .el-overlay :is(.el-dialog, .el-message-box) .el-button { max-width: 100%; white-space: normal; }
 }
+@media (forced-colors: active) {
+  .el-overlay .el-dialog,
+  .el-overlay .el-message-box { border: 1px solid CanvasText; }
+}
 @media (prefers-reduced-motion: reduce) {
   .el-overlay :is(.el-dialog, .el-message-box) .el-button,
   .el-overlay .el-dialog .el-dialog__headerbtn,
   .el-dialog details.fr-dialog-disclosure > summary::after,
   .fr-backup-export-option { transition: none; }
 }
+:root[data-reduced-motion="true"] .el-overlay :is(.el-dialog, .el-message-box) .el-button,
+:root[data-reduced-motion="true"] .el-overlay .el-dialog .el-dialog__headerbtn,
+:root[data-reduced-motion="true"] .el-dialog details.fr-dialog-disclosure > summary::after,
+:root[data-reduced-motion="true"] .fr-backup-export-option { transition: none; }

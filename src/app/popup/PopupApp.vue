@@ -561,7 +561,7 @@ import {getEmbeddedPopupTabId, closePopupSurface} from './embedded';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {useSafariFreePool} from './useSafariFreePool';
 import {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
-import {applyInterfaceFont, applyInterfaceSkin, persistPopupStartupAppearance, resolveRuntimeInterfaceSkin} from '@/src/ui/interfaceAppearance';
+import {applyInterfaceFont, applyInterfaceReducedMotion, applyInterfaceSkin, persistPopupStartupAppearance, resolveRuntimeInterfaceSkin} from '@/src/ui/interfaceAppearance';
 import {ensureInterfaceSkinStyles} from '@/src/ui/interfaceSkinStyles';
 import { requestTranslationCacheClear } from './cache';
 import {TranslationCacheRequestTimeoutError} from '@/src/services/translation/cacheRequest';
@@ -1314,6 +1314,7 @@ async function hydrate() {
   activeInterfaceSkin.value = resolveRuntimeInterfaceSkin(config.value.interfaceSkin, config.value.interfaceSkinMode);
   applyInterfaceSkin(activeInterfaceSkin.value);
   applyInterfaceFont(config.value.interfaceFont);
+  applyInterfaceReducedMotion(config.value.animations === false);
   hydrated.value = true;
   if (isSafari.value && !showLanguageOnboarding.value) {
     await nextTick();
@@ -1365,6 +1366,7 @@ watch([() => config.value.interfaceSkin, () => config.value.interfaceSkinMode], 
   persistPopupStartupAppearance(resolved, config.value.theme, mode);
 });
 watch(() => config.value.interfaceFont, font => applyInterfaceFont(font));
+watch(() => config.value.animations, animations => applyInterfaceReducedMotion(animations === false));
 watch(popupUsesContentHeight, applyPopupHeightMode, {immediate: true});
 const handleSystemThemeChange = () => { if (config.value.theme === 'auto') applyTheme('auto'); };
 if (typeof darkMode.addEventListener === 'function') darkMode.addEventListener('change', handleSystemThemeChange);

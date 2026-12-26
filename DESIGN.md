@@ -30,3 +30,4 @@
 - **克制排版与字重**：仅使用标准字重（`400 / 500 / 600 / 700`）与 `≥ 11px` 字号阶梯（`--fr-text-xs` 至 `--fr-text-2xl`），数字指标统一 `font-variant-numeric: tabular-nums`。
 - **物理一致与降噪动效**：使用 `--fr-ease-out`、`120ms–220ms` 克制时长与显式属性过渡（禁止全局 `* { transition }`、`transition: all` 与 hover 上浮跳动），完整响应 `@media (prefers-reduced-motion: reduce)` 与应用动画开关，所有交互元素声明 `:focus-visible` 焦点环。
 - **可执行门禁**：色彩、字号、字重、过渡与无障碍约束由 `tests/architecture/agentRuleEnforcement.test.ts` 与 `tests/designSystemTokens.test.ts` 强制守护。
+- **UI 工艺实操技能**：组件几何、同心圆角、亚像素层次、纯 GPU 动效与零依赖静态审计脚本见 [.agents/skills/fluentread-ui-craft/SKILL.md](./.agents/skills/fluentread-ui-craft/SKILL.md)（静态审计：`python3 .agents/skills/fluentread-ui-craft/scripts/audit_fluentread_ui.py .`）。

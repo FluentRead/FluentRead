@@ -52,7 +52,7 @@ const props = withDefaults(defineProps<{
   gap: var(--fr-settings-row-gap, 24px);
   min-height: var(--fr-settings-row-min-height, 66px);
   padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px);
-  transition: background 150ms ease;
+  transition: background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
 }
 
 .settings-item:hover { background: transparent; }
@@ -162,4 +162,5 @@ const props = withDefaults(defineProps<{
 @media (prefers-reduced-motion: reduce) {
   .settings-item { transition: none; }
 }
+:global(:root[data-reduced-motion="true"]) .settings-item { transition: none; }
 </style>

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
 const { createRuntimeDiagnostics, finalizeRun, redact } = require('./runtime-diagnostics.cjs');
 const {browserReport} = require('./report-summary.cjs');
@@ -13,6 +14,7 @@ const {
   launchFocusSafePersistentContext,
   newPageWithoutForeground,
   resolveBackgroundDisplayTarget,
+  resolveCompatibleBrowserPath,
 } = require('./focus-safe-browser.cjs');
 
 function fail(message) {
@@ -22,7 +24,7 @@ function fail(message) {
 function parseArgs(argv) {
   const args = {
     timeout: 60000,
-    browserPath: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    browserPath: '',
     reportFormat: 'summary',
     keepProfile: false,
     headless: false,
@@ -146,10 +148,37 @@ async function selectDefaultTargetLanguage(page, languageCombobox, label, timeou
   }, label, { timeout });
 }
 
-async function waitForWorker(context, timeout, errors, label = 'service-worker') {
-  let workers = context.serviceWorkers();
-  if (workers.length === 0) workers = [await context.waitForEvent('serviceworker', { timeout })];
-  const worker = workers[0];
+function extensionIdFromManifestKey(manifest) {
+  if (typeof manifest?.key !== 'string' || !manifest.key.trim()) return null;
+  try {
+    const digest = crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest();
+    let id = '';
+    for (let index = 0; index < 16; index += 1) {
+      const byte = digest[index];
+      id += String.fromCharCode(97 + ((byte >> 4) & 0x0f), 97 + (byte & 0x0f));
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+async function waitForWorker(context, timeout, errors, label = 'service-worker', expectedExtensionId = null) {
+  const matchesTarget = worker => {
+    const match = worker.url().match(/^chrome-extension:\/\/([^/]+)/);
+    if (!match) return false;
+    return !expectedExtensionId || match[1] === expectedExtensionId;
+  };
+  let worker = context.serviceWorkers().find(matchesTarget);
+  const deadline = Date.now() + timeout;
+  while (!worker) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      fail(`未在 ${timeout}ms 内等到目标扩展 Service Worker${expectedExtensionId ? `（期望 ID：${expectedExtensionId}）` : ''}；当前：${context.serviceWorkers().map(item => item.url()).join(', ') || '无'}`);
+    }
+    const nextWorker = await context.waitForEvent('serviceworker', { timeout: remaining });
+    if (matchesTarget(nextWorker)) worker = nextWorker;
+  }
   const match = worker.url().match(/^chrome-extension:\/\/([^/]+)/);
   if (!match) fail(`无法从 Service Worker URL 获取扩展 ID：${worker.url()}`);
   return { worker, extensionId: match[1] };
@@ -446,7 +475,7 @@ async function main() {
   const extensionDir = path.resolve(args.extensionDir);
   const manifestPath = path.join(extensionDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) fail(`找不到扩展清单：${manifestPath}`);
-  if (!fs.existsSync(args.browserPath)) fail(`找不到浏览器：${args.browserPath}`);
+  if (args.browserPath && !fs.existsSync(args.browserPath)) fail(`找不到浏览器：${args.browserPath}`);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const popupPath = extensionPage(manifest, 'popup');
@@ -470,9 +499,16 @@ async function main() {
   fs.mkdirSync(crashDumpsDir, { recursive: true });
 
   const { chromium } = loadPlaywright(args.playwrightRoot);
+  const resolvedBrowser = await resolveCompatibleBrowserPath({
+    browserPath: args.browserPath,
+    browserArgs: [`--load-extension=${extensionDir}`],
+    chromium,
+  });
   const result = {
     ok: false,
-    browser: 'Microsoft Edge',
+    browser: resolvedBrowser.browserName,
+    browserPath: resolvedBrowser.browserPath,
+    browserVersion: resolvedBrowser.version,
     extensionDir,
     profileDir,
     popupPath,
@@ -504,7 +540,7 @@ async function main() {
     browserSession = await launchFocusSafePersistentContext({
       chromium,
       profileDir,
-      browserPath: args.browserPath,
+      browserPath: resolvedBrowser.browserPath,
       headless: args.headless,
       background: args.background,
       displayTarget,
@@ -526,7 +562,8 @@ async function main() {
     result.focusPolicy = browserSession.focusPolicy;
     result.windowPlacement = browserSession.windowPlacement;
 
-    const { worker, extensionId } = await waitForWorker(context, Math.min(args.timeout, 30000), result.errors);
+    const expectedExtensionId = extensionIdFromManifestKey(manifest);
+    const { worker, extensionId } = await waitForWorker(context, Math.min(args.timeout, 30000), result.errors, 'service-worker', expectedExtensionId);
     result.extensionId = extensionId;
     diagnostics.setExtensionId(extensionId);
     const popupUrl = `chrome-extension://${extensionId}/${popupPath}`;

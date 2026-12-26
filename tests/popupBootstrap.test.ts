@@ -2,12 +2,12 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Event as DomEvent, parseHTML} from 'linkedom';
 
 const ports = vi.hoisted(() => ({
-    config: {uiLanguageSetupCompleted: false, uiLanguage: 'en-US', interfaceFont: 'system', interfaceSkin: 'default', interfaceSkinMode: 'fixed', theme: 'auto'},
+    config: {uiLanguageSetupCompleted: false, uiLanguage: 'en-US', interfaceFont: 'system', interfaceSkin: 'default', interfaceSkinMode: 'fixed', theme: 'auto', animations: true},
     ready: Promise.resolve() as Promise<void>, hydration: 'ready' as 'loading' | 'ready' | 'blocked',
     mainGate: undefined as Promise<void> | undefined, onboardingGate: undefined as Promise<void> | undefined,
     mainLoaded: vi.fn(), onboardingLoaded: vi.fn(), ensureBundle: vi.fn(async (_language: unknown) => {}), font: vi.fn(async (_font: unknown) => {}),
     skin: vi.fn((_skin: unknown) => 'default'), resolveSkin: vi.fn((skin: unknown, _mode?: unknown) => String(skin || 'default')),
-    theme: vi.fn((_dark: unknown) => {}), persistStartupAppearance: vi.fn((_skin: unknown, _theme: unknown, _mode?: unknown) => {}),
+    theme: vi.fn((_dark: unknown) => {}), reducedMotion: vi.fn((_reduced: unknown) => {}), persistStartupAppearance: vi.fn((_skin: unknown, _theme: unknown, _mode?: unknown) => {}),
     subscribe: vi.fn((listener: (next: typeof ports.config) => void) => {listener(ports.config); return () => {};}),
     browser: 'chrome', platform: vi.fn(), currentTab: vi.fn(), tabViews: vi.fn(), tabApi: 'present' as 'present' | 'missing-tabs' | 'missing-method', unmountCallbacks: [] as Array<()=>void>,
     createApp: vi.fn(), plugin: vi.fn(() => ({kind: 'i18n'})), use: vi.fn(), component: vi.fn(), mount: vi.fn(), anonymousElement: false,
@@ -33,7 +33,7 @@ vi.mock('../src/ui/components/UiSelect.vue', () => ({default: {kind: 'ui-select'
 vi.mock('../src/services/config/store', () => ({config: ports.config, get configReady() {return ports.ready;}, getConfigRevision: () => 0, requestConfigPatch: vi.fn(), getConfigHydrationStatus: () => ports.hydration, subscribeConfig: ports.subscribe}));
 vi.mock('../src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: ports.plugin}));
 vi.mock('../src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureBundle, prepareUiLanguageBundleForBoot: ports.ensureBundle}));
-vi.mock('../src/ui/interfaceAppearance', () => ({configureInterfaceFontRuntime: vi.fn(), prepareInterfaceFont: ports.font, applyInterfaceSkin: ports.skin, applyInterfaceTheme: ports.theme, persistPopupStartupAppearance: ports.persistStartupAppearance, resolveRuntimeInterfaceSkin: ports.resolveSkin}));
+vi.mock('../src/ui/interfaceAppearance', () => ({configureInterfaceFontRuntime: vi.fn(), prepareInterfaceFont: ports.font, applyInterfaceSkin: ports.skin, applyInterfaceTheme: ports.theme, applyInterfaceReducedMotion: ports.reducedMotion, persistPopupStartupAppearance: ports.persistStartupAppearance, resolveRuntimeInterfaceSkin: ports.resolveSkin}));
 function deferred() {let resolve!: () => void, reject!: (error: Error) => void; const promise = new Promise<void>((yes, no) => {resolve = yes;reject = no;}); return {promise, resolve, reject};}
 function pageTransition(type: 'pagehide' | 'pageshow', persisted: boolean) {
     const event = new Event(type); Object.defineProperty(event, 'persisted', {value: persisted}); window.dispatchEvent(event);
@@ -42,9 +42,9 @@ type Bootstrap = typeof import('../src/app/popup/mount');
 let bootstrap: Bootstrap;
 beforeEach(async () => {
     vi.resetModules(); vi.clearAllMocks(); ports.ready = Promise.resolve(); ports.hydration = 'ready'; ports.mainGate = undefined; ports.onboardingGate = undefined;
-    Object.assign(ports.config, {uiLanguageSetupCompleted: false, uiLanguage: 'en-US', interfaceFont: 'system', interfaceSkin: 'default', interfaceSkinMode: 'fixed', theme: 'auto'});
+    Object.assign(ports.config, {uiLanguageSetupCompleted: false, uiLanguage: 'en-US', interfaceFont: 'system', interfaceSkin: 'default', interfaceSkinMode: 'fixed', theme: 'auto', animations: true});
     ports.font.mockReset().mockResolvedValue(undefined); ports.ensureBundle.mockReset().mockResolvedValue(undefined);
-    ports.skin.mockReset(); ports.resolveSkin.mockReset().mockImplementation((skin: unknown) => String(skin || 'default')); ports.theme.mockReset(); ports.persistStartupAppearance.mockReset();
+    ports.skin.mockReset(); ports.resolveSkin.mockReset().mockImplementation((skin: unknown) => String(skin || 'default')); ports.theme.mockReset(); ports.reducedMotion.mockReset(); ports.persistStartupAppearance.mockReset();
     ports.subscribe.mockReset().mockImplementation((listener: (next: typeof ports.config) => void) => {listener(ports.config); return () => {};});
     ports.browser='chrome';ports.platform.mockReset().mockResolvedValue({os:'mac'});ports.unmountCallbacks=[];ports.anonymousElement=false;
     ports.tabApi='present';ports.currentTab.mockReset().mockResolvedValue(undefined);ports.tabViews.mockReset().mockReturnValue([]);
@@ -322,6 +322,13 @@ describe('Popup fresh configuration bootstrap', () => {
         expect(ports.resolveSkin).toHaveBeenCalledWith('default', 'random-daily');
         expect(ports.skin).toHaveBeenCalledWith('matcha');
         expect(ports.persistStartupAppearance).toHaveBeenCalledWith('matcha', 'light', 'random-daily');
+    });
+    it.each([[false, true], [true, false]] as const)('在挂载前按 animations=%s 同步减少动效状态 (%s)', async (animations, expectedReduced) => {
+        ports.config.uiLanguageSetupCompleted = true;
+        ports.config.animations = animations;
+        await bootstrap.mountPreparedPopupApp('#owned');
+        expect(ports.reducedMotion).toHaveBeenCalledWith(expectedReduced);
+        expect(ports.reducedMotion.mock.invocationCallOrder[0]).toBeLessThan(ports.mount.mock.invocationCallOrder[0]);
     });
     it.each([
         ['light', false, false],

@@ -496,6 +496,7 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
             applyInterfaceSkin: vi.fn(),
             applyInterfaceTheme: vi.fn(),
             configureInterfaceFontRuntime: vi.fn(),
+            applyInterfaceReducedMotion: vi.fn(),
             persistPopupStartupAppearance: vi.fn(),
             prepareInterfaceFont: vi.fn(async () => undefined),
             resolveRuntimeInterfaceSkin: vi.fn(() => 'default'),

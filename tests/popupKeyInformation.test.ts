@@ -59,7 +59,7 @@ vi.mock('@/src/services/config/store', () => ({get config() {return config;}, co
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language, bundleRevision,
   t: (key: string, params?: Parameters<typeof translate>[2]) => translate(key, language.value, params),
   translateLegacy: (text: string) => translateLegacyText(text, language.value)})}));
-vi.mock('@/src/ui/interfaceAppearance', () => ({applyInterfaceFont() {}, applyInterfaceSkin() {}, persistPopupStartupAppearance() {}, resolveRuntimeInterfaceSkin: (skin: unknown) => skin || 'default'}));
+vi.mock('@/src/ui/interfaceAppearance', () => ({applyInterfaceFont() {}, applyInterfaceSkin() {}, applyInterfaceReducedMotion() {}, persistPopupStartupAppearance() {}, resolveRuntimeInterfaceSkin: (skin: unknown) => skin || 'default'}));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', areaTranslation: true, imageTranslation: true}}));
 vi.mock('@element-plus/icons-vue', () => ({Coffee: {render: () => null}, Setting: {render: () => null}}));
 vi.mock('@/src/ui/components/UiTooltip.vue', () => ({__esModule: true, default: {inheritAttrs: false,

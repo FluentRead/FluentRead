@@ -443,8 +443,8 @@ function handleCancel() {
 .custom-hotkey-dialog {
   display: flex; flex-direction: column; width: min(500px, 100%);
   max-height: calc(100dvh - 40px); min-height: 0; overflow: hidden;
-  border: 1px solid var(--line); border-radius: 16px; outline: none;
-  color: var(--ink); background: var(--surface); box-shadow: 0 16px 48px rgba(23,32,51,.16);
+  border: 0; border-radius: var(--fr-radius-sheet, 14px); outline: none;
+  color: var(--ink); background: var(--surface); box-shadow: var(--fr-shadow-ring), var(--fr-shadow-lg);
 }
 .dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px 16px; border-bottom: 1px solid var(--line); }
 .dialog-heading, .section-heading { min-width: 0; }
@@ -452,52 +452,60 @@ function handleCancel() {
 .dialog-heading h2 { font-size: var(--fr-text-xl, 18px); letter-spacing: var(--fr-tracking-heading, -0.015em); }
 .dialog-heading p { margin: 4px 0 0; color: var(--muted); font-size: var(--fr-text-sm, 12px); line-height: var(--fr-leading-body, 1.6); text-wrap: pretty; }
 .dialog-heading p:lang(zh) { text-wrap: wrap; }
-.dialog-close { display: grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; color: var(--muted); background: transparent; cursor: pointer; }
+.dialog-close { display: grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--fr-radius-sm, 8px); color: var(--muted); background: transparent; cursor: pointer; transition: color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
 .dialog-close:hover { color: var(--ink); background: var(--surface-soft); }
 .dialog-body { display: grid; gap: 20px; min-height: 0; padding: 20px 22px; overflow-y: auto; overscroll-behavior: contain; }
 .recording-card { display: grid; gap: 12px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .section-heading h3 { font-size: var(--fr-text-base, 13px); }
-.state-badge { flex: none; padding: 2px 8px; border-radius: 6px; color: var(--muted); background: var(--surface-soft); font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: var(--fr-leading-ui, 1.45); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.state-badge { flex: none; padding: 2px 8px; border-radius: var(--fr-radius-xs, 6px); color: var(--muted); background: var(--surface-soft); font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: var(--fr-leading-ui, 1.45); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .state-badge.active, .state-badge.ready { color: var(--brand-strong); background: var(--brand-soft); }
 .hotkey-input-field {
   display: flex; align-items: center; justify-content: center; width: 100%; min-height: 72px;
-  padding: 14px; border: 1px dashed var(--line); border-radius: 10px;
+  padding: 14px; border: 1px dashed var(--line); border-radius: var(--fr-radius-md, 10px);
   color: var(--muted); background: var(--surface-soft); cursor: pointer; font: inherit;
-  transition: border-color 160ms ease, background 160ms ease;
+  transition: border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .hotkey-input-field:hover { border-color: var(--brand); }
 .hotkey-input-field.recording { border-style: solid; border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
 .hotkey-input-field.error, .hotkey-status.error { border-color: color-mix(in srgb,var(--fr-danger) 35%,var(--line)); color: var(--fr-danger); background: var(--fr-danger-soft); }
 .hotkey-input-field.warning, .hotkey-status.warning { border-color: color-mix(in srgb,var(--fr-warning) 35%,var(--line)); color: var(--fr-warning); background: var(--fr-warning-soft); }
 .hotkey-input-field.success { border-style: solid; border-color: var(--line); color: var(--ink); background: var(--surface-soft); }
-.placeholder, .recording-text { font-size: 13px; }
+.placeholder, .recording-text { font-size: var(--fr-text-base, 13px); }
 .recording-text { display: inline-flex; align-items: center; gap: 8px; }
 .recording-icon { animation: hotkey-spin 1s linear infinite; }
 @keyframes hotkey-spin { to { transform: rotate(360deg); } }
 .hotkey-display kbd, .preset-button kbd { font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace); font-size: var(--fr-text-sm, 12px); font-weight: 500; line-height: var(--fr-leading-ui, 1.45); font-variant-numeric: tabular-nums; }
-.hotkey-display kbd { padding: 7px 12px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 7px; color: var(--ink); background: var(--surface); font-size: 16px; }
+.hotkey-display kbd { padding: 7px 12px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: var(--fr-radius-xs, 6px); color: var(--ink); background: var(--surface); font-size: 16px; }
 .field-hint { margin: 0; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-body, 1.6); text-wrap: pretty; }
 .field-hint:lang(zh) { text-wrap: wrap; }
-.hotkey-status { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border: 1px solid transparent; border-radius: 8px; font-size: var(--fr-text-sm, 12px); line-height: var(--fr-leading-ui, 1.45); text-wrap: pretty; }
+.hotkey-status { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border: 1px solid transparent; border-radius: var(--fr-radius-sm, 8px); font-size: var(--fr-text-sm, 12px); line-height: var(--fr-leading-ui, 1.45); text-wrap: pretty; }
 .hotkey-status:lang(zh) { text-wrap: wrap; }
 .hotkey-status.success { color: var(--fr-success); background: var(--fr-success-soft); }
 .preset-section { display: grid; gap: 10px; }
 .preset-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.preset-button { display: flex; min-height: 36px; align-items: center; justify-content: center; padding: 7px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); cursor: pointer; }
+.preset-button { display: flex; min-height: 36px; align-items: center; justify-content: center; padding: 7px; border: 1px solid var(--line); border-radius: var(--fr-radius-sm, 8px); color: var(--ink); background: var(--surface); cursor: pointer; transition: border-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
 .preset-button:hover { border-color: var(--brand); background: var(--surface-soft); }
 .preset-button.selected { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
 .dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 22px; border-top: 1px solid var(--line); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-left: auto; }
-.clear-button, .secondary-button, .primary-button { min-height: 36px; padding: 0 14px; border-radius: 8px; cursor: pointer; font: inherit; font-size: var(--fr-text-sm, 12px); font-weight: 500; line-height: var(--fr-leading-ui, 1.45); }
+.clear-button, .secondary-button, .primary-button { min-height: 36px; padding: 0 14px; border-radius: var(--fr-radius-sm, 8px); cursor: pointer; font: inherit; font-size: var(--fr-text-sm, 12px); font-weight: 500; line-height: var(--fr-leading-ui, 1.45); transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
 .clear-button { padding: 0; border: 0; color: var(--fr-danger); background: transparent; }
 .clear-button:hover { text-decoration: underline; }
 .secondary-button { border: 1px solid var(--line); color: var(--ink); background: var(--surface); }
 .secondary-button:hover { background: var(--surface-soft); }
-.primary-button { border: 1px solid var(--brand); color: var(--fr-on-brand, var(--el-color-white)); background: var(--brand); }
-.primary-button:hover:not(:disabled) { background: var(--brand-strong); border-color: var(--brand-strong); }
+.primary-button { border: 1px solid var(--fr-color-brand-action, var(--brand)); color: var(--fr-on-brand, var(--fr-color-surface)); background: var(--fr-color-brand-action, var(--brand)); }
+.primary-button:hover:not(:disabled) { background: var(--fr-color-brand-action-hover, var(--brand-strong)); border-color: var(--fr-color-brand-action-hover, var(--brand-strong)); }
 .primary-button:disabled { border-color: var(--line); color: var(--muted); background: var(--surface-soft); cursor: not-allowed; }
-.custom-hotkey-dialog button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.dialog-close:active:not(:disabled),
+.hotkey-input-field:active:not(:disabled),
+.preset-button:active:not(:disabled),
+.secondary-button:active:not(:disabled),
+.primary-button:active:not(:disabled) { transform: scale(0.985); }
+.custom-hotkey-dialog button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .custom-hotkey-dialog { border: 1px solid CanvasText; }
+}
 @media (max-width: 560px) {
   .custom-hotkey-overlay { padding: 12px; }
   .custom-hotkey-dialog { max-height: calc(100dvh - 24px); }
@@ -511,5 +519,15 @@ function handleCancel() {
   .dialog-actions button { flex: 1; }
   .clear-button { align-self: flex-start; }
 }
-@media (prefers-reduced-motion: reduce) { .recording-icon { animation: none; } .hotkey-input-field { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .recording-icon { animation: none; }
+  .dialog-close, .hotkey-input-field, .preset-button, .clear-button, .secondary-button, .primary-button { transition: none; }
+}
+:root[data-reduced-motion="true"] .recording-icon { animation: none; }
+:root[data-reduced-motion="true"] .dialog-close,
+:root[data-reduced-motion="true"] .hotkey-input-field,
+:root[data-reduced-motion="true"] .preset-button,
+:root[data-reduced-motion="true"] .clear-button,
+:root[data-reduced-motion="true"] .secondary-button,
+:root[data-reduced-motion="true"] .primary-button { transition: none; }
 </style>

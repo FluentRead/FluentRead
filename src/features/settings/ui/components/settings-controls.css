@@ -5,15 +5,35 @@
  * 模块边界：只改变明确加入设置控件范围的外观，不修改开关值、可访问名称、键盘行为或业务状态，也不要求复用方挂载完整 Options 页面骨架。
  */
 :is(.settings-app .settings-card, .fr-settings-controls) :is(input, select, textarea, button, .el-input__inner, .el-textarea__inner, .el-select__input, .el-select__selected-item) { font-feature-settings: inherit; font-variation-settings: inherit; letter-spacing: inherit; }
-:is(.settings-app .settings-card, .fr-settings-controls) :is(.el-input__wrapper, .el-select__wrapper) { border-radius: 8px; box-shadow: none; }
-:is(.settings-app .settings-card, .fr-settings-controls) .el-switch { --el-switch-on-color: var(--brand); min-width: 52px; width: auto !important; height: 44px !important; gap: 8px; justify-content: flex-end; border-radius: 8px; }
-:is(.settings-app .settings-card, .fr-settings-controls) .el-switch__core { min-width: 48px !important; width: 48px !important; height: 28px !important; border-radius: var(--fr-radius-full, 9999px); }
-:is(.settings-app .settings-card, .fr-settings-controls) .el-switch__action { left: 3px; width: 20px; height: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.14); }
-:is(.settings-app .settings-card, .fr-settings-controls) .el-switch.is-checked .el-switch__action { left: calc(100% - 23px); }
-:is(.settings-app .settings-card, .fr-settings-controls) .el-switch:not(.is-disabled):hover { background: var(--surface-soft); }
+:is(.settings-app .settings-card, .fr-settings-controls) :is(.el-input__wrapper, .el-select__wrapper) { border-radius: var(--fr-control-radius, 8px); box-shadow: none; }
+:is(.settings-app .settings-card, .fr-settings-controls) .el-switch { --el-switch-on-color: var(--brand); min-width: 52px; width: auto !important; height: 44px !important; gap: 8px; justify-content: flex-end; border-radius: var(--fr-control-radius, 8px); }
+:is(.settings-app .settings-card, .fr-settings-controls) .el-switch__core {
+  min-width: 48px !important;
+  width: 48px !important;
+  height: 28px !important;
+  border-radius: var(--fr-radius-full, 9999px);
+  transition:
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease),
+    border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
+}
+:is(.settings-app .settings-card, .fr-settings-controls) .el-switch__core .el-switch__action {
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  box-shadow: var(--fr-shadow-thumb, 0 1px 3px rgba(0, 0, 0, .14));
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease),
+    color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
+}
+:is(.settings-app .settings-card, .fr-settings-controls) .el-switch.is-checked .el-switch__core .el-switch__action {
+  left: 3px;
+  transform: translate3d(20px, 0, 0);
+}
+:is(.settings-app .settings-card, .fr-settings-controls) .el-switch:not(.is-disabled):hover { background: var(--fr-nav-hover, var(--fr-color-surface-hover)); }
 :is(.settings-app .settings-card, .fr-settings-controls) .el-switch:focus-within { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand)); outline-offset: 2px; }
 :is(.settings-app, .fr-settings-controls) .settings-item:has(> .settings-item-control > .el-switch:not(.is-disabled)) { cursor: pointer; }
-:is(.settings-app, .fr-settings-controls) .settings-item:has(> .settings-item-control > .el-switch:not(.is-disabled)):hover { background: var(--surface-soft); }
+:is(.settings-app, .fr-settings-controls) .settings-item:has(> .settings-item-control > .el-switch:not(.is-disabled)):hover { background: var(--fr-nav-hover, var(--fr-color-surface-hover)); }
 
 .settings-add-button {
   display: inline-flex;
@@ -23,7 +43,7 @@
   min-height: 32px;
   padding: 5px 12px;
   border: 1px solid color-mix(in srgb, var(--brand) 28%, transparent);
-  border-radius: 8px;
+  border-radius: var(--fr-control-radius, 8px);
   color: var(--brand-strong);
   background: var(--brand-soft);
   font: inherit;
@@ -32,11 +52,19 @@
   line-height: var(--fr-leading-ui, 1.45);
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    border-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .settings-add-button:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--brand) 48%, transparent);
   background: color-mix(in srgb, var(--brand) 12%, transparent);
+}
+
+.settings-add-button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .settings-add-button:focus-visible {
@@ -54,3 +82,14 @@
 }
 
 .settings-add-button:disabled { cursor: not-allowed; opacity: .5; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.settings-app .settings-card, .fr-settings-controls) .el-switch__core,
+  :is(.settings-app .settings-card, .fr-settings-controls) .el-switch__core .el-switch__action,
+  .settings-add-button { transition: none; }
+  .settings-add-button:active:not(:disabled) { transform: none; }
+}
+:root[data-reduced-motion="true"] :is(.settings-app .settings-card, .fr-settings-controls) .el-switch__core,
+:root[data-reduced-motion="true"] :is(.settings-app .settings-card, .fr-settings-controls) .el-switch__core .el-switch__action,
+:root[data-reduced-motion="true"] .settings-add-button { transition: none; }
+:root[data-reduced-motion="true"] .settings-add-button:active:not(:disabled) { transform: none; }

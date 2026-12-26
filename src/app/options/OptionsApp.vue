@@ -256,7 +256,7 @@ import {
   configReady,
   subscribeConfig,
 } from '@/src/services/config/store'
-import {applyInterfaceFont, applyInterfaceTheme, registerInterfaceAppearanceRoot} from '@/src/ui/interfaceAppearance'
+import {applyInterfaceFont, applyInterfaceReducedMotion, applyInterfaceTheme, registerInterfaceAppearanceRoot} from '@/src/ui/interfaceAppearance'
 import {browserCapabilities} from '@/src/platform/browser/capabilities'
 const SettingsSections = defineAsyncComponent(() => import('@/src/features/settings/ui/SettingsSections.vue'))
 const LearningCenter = defineAsyncComponent(() => import('@/src/features/settings/ui/LearningCenter.vue'))
@@ -534,6 +534,7 @@ const unsubscribeInterfaceConfig = subscribeConfig((nextConfig) => {
   configSnapshot.value = {...nextConfig}
   syncInterfaceTheme(nextConfig.theme)
   applyInterfaceFont(nextConfig.interfaceFont, props.appearanceRoot)
+  applyInterfaceReducedMotion(nextConfig.animations === false, props.appearanceRoot)
 })
 
 void configReady
@@ -542,11 +543,13 @@ void configReady
     configSnapshot.value = {...runtimeConfig}
     syncInterfaceTheme(runtimeConfig.theme)
     applyInterfaceFont(runtimeConfig.interfaceFont, props.appearanceRoot)
+    applyInterfaceReducedMotion(runtimeConfig.animations === false, props.appearanceRoot)
   })
   .catch(() => {
     if (disposed) return
     syncInterfaceTheme('auto')
     applyInterfaceFont('system', props.appearanceRoot)
+    applyInterfaceReducedMotion(false, props.appearanceRoot)
   })
 
 type SearchResult = {id: string; sectionId: string; targetId?: string; panelId?: string; label: string; searchDescription: string}

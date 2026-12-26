@@ -5,7 +5,16 @@
 模块边界：本组件只接收通用标签和值并发出选择事件，不包含任何 FluentRead 配置字段含义，也不负责保存配置或展示页面说明。
 -->
 <template>
-  <div ref="groupElement" class="segmented-control" :class="{ compact }" role="radiogroup" :aria-label="label" :aria-disabled="disabled">
+  <div
+    ref="groupElement"
+    class="segmented-control"
+    :class="{ compact, disabled }"
+    :style="trackStyle"
+    role="radiogroup"
+    :aria-label="label"
+    :aria-disabled="disabled"
+  >
+    <span v-if="activeIndex >= 0" class="segmented-thumb" aria-hidden="true" />
     <button
       v-for="(option, index) in options"
       :key="String(option.value)"
@@ -26,7 +35,7 @@
 </template>
 
 <script setup lang="ts">
-import {onBeforeUnmount, onDeactivated, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, onDeactivated, ref, watch} from 'vue'
 
 export type SegmentedOption = {
   label: string
@@ -51,6 +60,11 @@ const emit = defineEmits<{
 }>()
 
 const groupElement = ref<HTMLElement | null>(null)
+const activeIndex = computed(() => props.options.findIndex(option => option.value === props.modelValue))
+const trackStyle = computed(() => ({
+  '--seg-count': String(Math.max(1, props.options.length)),
+  '--seg-index': String(Math.max(0, activeIndex.value)),
+}))
 let pendingFocus: number | null = null
 
 function cancelPendingFocus() {
@@ -101,17 +115,40 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
 
 <style scoped>
 .segmented-control {
+  position: relative;
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
   width: 100%;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: var(--fr-radius-md, 10px);
-  background: var(--surface-soft);
+  padding: 2px;
+  border: 0;
+  border-radius: var(--fr-control-radius, 8px);
+  background: var(--fr-field-bg, var(--surface-soft));
+}
+
+.segmented-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  z-index: 0;
+  width: calc((100% - 4px) / var(--seg-count, 1));
+  border-radius: var(--fr-radius-xs, 6px);
+  background: var(--fr-color-surface, var(--surface));
+  box-shadow: var(--fr-shadow-thumb, var(--fr-shadow-xs));
+  transform: translate3d(calc(var(--seg-index, 0) * 100%), 0, 0);
+  transition: transform var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  will-change: transform;
+  pointer-events: none;
+}
+
+.segmented-control.disabled .segmented-thumb {
+  opacity: .65;
 }
 
 .segmented-control button {
+  position: relative;
+  z-index: 1;
   min-width: 0;
   min-height: 34px;
   padding: 6px 10px;
@@ -127,22 +164,54 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
   overflow-wrap: break-word;
   word-break: normal;
   line-height: 1.4;
-  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+  transition:
+    color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
-.segmented-control.compact { padding: 3px; border-radius: var(--fr-control-radius, 8px); }
+.segmented-control.compact { padding: 2px; border-radius: var(--fr-control-radius, 8px); }
 .segmented-control.compact button { min-height: 30px; padding: 4px 7px; border-radius: var(--fr-radius-xs, 6px); font-size: var(--fr-text-sm, 12px); font-weight: 500; }
 
 .segmented-control button:hover:not(:disabled) { color: var(--ink); }
+.segmented-control button:active:not(:disabled) { transform: scale(0.985); }
 .segmented-control button.active {
-  color: var(--brand-strong);
-  background: var(--surface);
-  font-weight: 600;
-  box-shadow: var(--fr-shadow-xs, 0 1px 2px rgba(22, 27, 38, .06));
+  color: var(--ink);
+  font-weight: 500;
+}
+.segmented-control:is(.translation-style-categories, .writing-segmented) .segmented-thumb {
+  display: none;
+}
+.segmented-control:is(.translation-style-categories, .writing-segmented) button.active {
+  background: var(--fr-color-surface, var(--surface));
+  box-shadow: var(--fr-shadow-thumb, var(--fr-shadow-xs));
 }
 .segmented-control button:disabled { cursor: not-allowed; opacity: .55; }
 .segmented-control button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
+  .segmented-thumb,
   .segmented-control button { transition: none; }
+  .segmented-control button:active:not(:disabled) { transform: none; }
+}
+:global(:root[data-reduced-motion="true"]) .segmented-thumb,
+:global(:root[data-reduced-motion="true"]) .segmented-control button,
+:host([data-reduced-motion="true"]) .segmented-thumb,
+:host([data-reduced-motion="true"]) .segmented-control button { transition: none; }
+:global(:root[data-reduced-motion="true"]) .segmented-control button:active:not(:disabled),
+:host([data-reduced-motion="true"]) .segmented-control button:active:not(:disabled) { transform: none; }
+
+@media (forced-colors: active) {
+  .segmented-control { border: 1px solid CanvasText; }
+  .segmented-thumb { display: none; }
+  .segmented-control button.active {
+    background: Highlight;
+    color: HighlightText;
+    outline: 1px solid HighlightText;
+  }
+  .segmented-control button:focus-visible { outline: 2px solid Highlight; }
+}
+
+@media (any-pointer: coarse) {
+  .segmented-control button,
+  .segmented-control.compact button { min-height: 44px; }
 }
 </style>

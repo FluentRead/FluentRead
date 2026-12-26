@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
 const { createRuntimeDiagnostics, finalizeRun, redact } = require('./runtime-diagnostics.cjs');
 const {browserReport} = require('./report-summary.cjs');
@@ -12,6 +13,7 @@ const {
   launchFocusSafePersistentContext,
   newPageWithoutForeground,
   resolveBackgroundDisplayTarget,
+  resolveCompatibleBrowserPath,
 } = require('./focus-safe-browser.cjs');
 
 // 统一抛出可读错误，由入口处负责打印堆栈并设置退出码。
@@ -28,7 +30,7 @@ function parseArgs(argv) {
     injectedSelector: '#fluent-read-page-styles',
     expectedHotkey: 'Control',
     timeout: 120000,
-    browserPath: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    browserPath: '',
     reportFormat: 'summary',
     keepProfile: false,
     headless: false,
@@ -119,18 +121,42 @@ function assertDedicatedProfile(profileDir, suppliedProfile) {
   }
 }
 
+function extensionIdFromManifestKey(manifest) {
+  if (typeof manifest?.key !== 'string' || !manifest.key.trim()) return null;
+  try {
+    const digest = crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest();
+    let id = '';
+    for (let index = 0; index < 16; index += 1) {
+      const byte = digest[index];
+      id += String.fromCharCode(97 + ((byte >> 4) & 0x0f), 97 + (byte & 0x0f));
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 // 通过插件弹窗页读取 chrome.storage.local，避免直接接触网页上下文。
-async function readExtensionConfig(context, timeout) {
-  let workers = context.serviceWorkers();
-  if (workers.length === 0) {
+async function readExtensionConfig(context, timeout, expectedExtensionId = null) {
+  const matchesTarget = worker => {
+    const match = worker.url().match(/^chrome-extension:\/\/([^/]+)/);
+    if (!match) return false;
+    return !expectedExtensionId || match[1] === expectedExtensionId;
+  };
+  let worker = context.serviceWorkers().find(matchesTarget);
+  const deadline = Date.now() + Math.min(timeout, 30000);
+  while (!worker) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return { extensionId: null, config: null };
     try {
-      workers = [await context.waitForEvent('serviceworker', { timeout: Math.min(timeout, 30000) })];
+      const nextWorker = await context.waitForEvent('serviceworker', { timeout: remaining });
+      if (matchesTarget(nextWorker)) worker = nextWorker;
     } catch {
       return { extensionId: null, config: null };
     }
   }
 
-  const workerUrl = workers[0].url();
+  const workerUrl = worker.url();
   const match = workerUrl.match(/^chrome-extension:\/\/([^/]+)/);
   if (!match) return { extensionId: null, config: null };
 
@@ -233,7 +259,9 @@ async function main() {
   const extensionDir = path.resolve(args.extensionDir);
   const manifestPath = path.join(extensionDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) fail(`找不到插件清单：${manifestPath}`);
-  if (!fs.existsSync(args.browserPath)) fail(`找不到浏览器可执行文件：${args.browserPath}`);
+  if (args.browserPath && !fs.existsSync(args.browserPath)) fail(`找不到浏览器可执行文件：${args.browserPath}`);
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const expectedExtensionId = extensionIdFromManifestKey(manifest);
 
   const artifactsDir = args.artifactsDir ? path.resolve(args.artifactsDir) : fs.mkdtempSync(path.join(os.tmpdir(), 'fluentread-toggle-evidence-'));
   fs.mkdirSync(artifactsDir, { recursive: true });
@@ -247,12 +275,19 @@ async function main() {
   if (suppliedProfile) fs.mkdirSync(profileDir, { recursive: true });
   assertDedicatedProfile(profileDir, suppliedProfile);
   const { chromium } = loadPlaywright(args.playwrightRoot);
+  const resolvedBrowser = await resolveCompatibleBrowserPath({
+    browserPath: args.browserPath,
+    browserArgs: [`--load-extension=${extensionDir}`],
+    chromium,
+  });
   let context;
   let browserSession;
   let browserClosed = false;
   const result = {
     ok: false,
-    browser: 'Microsoft Edge',
+    browser: resolvedBrowser.browserName,
+    browserPath: resolvedBrowser.browserPath,
+    browserVersion: resolvedBrowser.version,
     extensionDir,
     profileDir,
     profileMode: suppliedProfile ? 'supplied-dedicated' : 'generated-temporary',
@@ -275,7 +310,7 @@ async function main() {
     browserSession = await launchFocusSafePersistentContext({
       chromium,
       profileDir,
-      browserPath: args.browserPath,
+      browserPath: resolvedBrowser.browserPath,
       headless: args.headless,
       background: args.background,
       displayTarget,
@@ -302,7 +337,7 @@ async function main() {
     await page.waitForSelector(args.injectedSelector, { state: 'attached', timeout: Math.min(args.timeout, 45000) });
     await waitForStableTarget(page, args.selector, args.timeout);
 
-    const { extensionId, config } = await readExtensionConfig(context, args.timeout);
+    const { extensionId, config } = await readExtensionConfig(context, args.timeout, expectedExtensionId);
     result.extensionId = extensionId;
     result.config = publicConfig(config);
     if (!config) fail('无法从 chrome.storage.local 读取 FluentRead 配置');

@@ -12,17 +12,19 @@
   min-width: 0;
   margin: 0;
   padding: 4px;
-  border: 1px solid var(--line, #e3e6ed);
+  border: 0;
   border-radius: var(--fr-radius-md, 10px);
-  background: var(--surface, #fff);
+  background: var(--fr-field-bg, var(--surface-soft));
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
 }
-.settings-subnavigation { overflow-x: auto; scrollbar-width: thin; overscroll-behavior-x: contain; }
 .settings-subnavigation > button {
   flex: none;
   padding: 6px 12px;
   border: 0;
   border-radius: var(--fr-radius-xs, 6px);
-  color: var(--muted, #5b6476);
+  color: var(--fr-color-muted, var(--muted));
   background: transparent;
   font: inherit;
   font-feature-settings: inherit;
@@ -34,12 +36,44 @@
   white-space: nowrap;
   overflow-wrap: normal;
   cursor: pointer;
-  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+  transition:
+    color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
-.settings-subnavigation > button:hover { color: var(--ink, #161b26); background: var(--surface-soft, #f6f7f9); }
-.settings-subnavigation > button[aria-current] { color: var(--brand-strong, #d4235a); background: var(--brand-soft, #fff0f5); font-weight: 600; }
-.settings-subnavigation > button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: -2px; border-radius: var(--fr-radius-xs, 6px); box-shadow: none; }
+.settings-subnavigation > button:hover:not([aria-current]):not(:disabled) {
+  color: var(--fr-color-ink, var(--ink));
+  background: var(--fr-nav-hover, var(--fr-color-surface-hover));
+}
+.settings-subnavigation > button:active:not(:disabled) {
+  transform: scale(0.985);
+}
+.settings-subnavigation > button[aria-current] {
+  color: var(--fr-color-ink, var(--ink));
+  background: var(--fr-color-surface, var(--surface));
+  box-shadow: var(--fr-shadow-thumb, var(--fr-shadow-xs));
+  font-weight: 500;
+}
+.settings-subnavigation > button:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
+  outline-offset: -2px;
+  border-radius: var(--fr-radius-xs, 6px);
+  box-shadow: none;
+}
 .settings-subnavigation > button:disabled { cursor: default; opacity: .6; }
 @media (prefers-reduced-motion: reduce) {
   .settings-subnavigation > button { transition: none; }
+  .settings-subnavigation > button:active:not(:disabled) { transform: none; }
+}
+:root[data-reduced-motion="true"] .settings-subnavigation > button { transition: none; }
+:root[data-reduced-motion="true"] .settings-subnavigation > button:active:not(:disabled) { transform: none; }
+
+@media (forced-colors: active) {
+  .settings-subnavigation { border: 1px solid CanvasText; }
+  .settings-subnavigation > button[aria-current] {
+    background: Highlight;
+    color: HighlightText;
+    outline: 1px solid HighlightText;
+  }
+  .settings-subnavigation > button:focus-visible { outline: 2px solid Highlight; }
 }

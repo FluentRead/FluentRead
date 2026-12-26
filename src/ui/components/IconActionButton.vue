@@ -115,9 +115,14 @@ onMounted(() => {
   background: transparent;
   cursor: pointer;
   transition:
-    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
-    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
-    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
+    color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    border-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
+}
+
+.fr-icon-action:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .fr-icon-action.is-sm { width: 28px; height: 28px; }
@@ -184,4 +189,7 @@ onMounted(() => {
   .fr-icon-action { transition: none; }
   .fr-icon-action-spinner { animation: none; }
 }
+
+:root[data-reduced-motion="true"] .fr-icon-action { transition: none; }
+:root[data-reduced-motion="true"] .fr-icon-action-spinner { animation: none; }
 </style>

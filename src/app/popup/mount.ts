@@ -11,6 +11,7 @@ import {createUiI18nPlugin} from '@/src/ui/i18n'
 import {config, configReady, getConfigHydrationStatus} from '@/src/services/config/store'
 import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles'
 import {
+  applyInterfaceReducedMotion,
   applyInterfaceSkin,
   applyInterfaceTheme,
   persistPopupStartupAppearance,
@@ -122,6 +123,7 @@ export async function mountPreparedPopupApp(selector: string): Promise<void> {
     const applyPreMountAppearance = () => {
       const resolvedSkin = resolveRuntimeInterfaceSkin(config.interfaceSkin, config.interfaceSkinMode);
       applyInterfaceSkin(resolvedSkin);
+      applyInterfaceReducedMotion(config.animations === false);
       if (config.theme === 'dark' || config.theme === 'light') {
         applyInterfaceTheme(config.theme === 'dark');
       } else if (root.dataset.fluentreadStartupTheme === '1') {

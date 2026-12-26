@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {rewriteMangaOnnxFields,type MangaOnnxFieldRecipe} from '@/src/features/image-translation/services/mangaOnnxFields';
+import {rewriteMangaOnnxFields,type MangaOnnxFieldRecipe} from '@/src/features/image-translation/ocr/mangaOnnxFields';
 import {concat,field,scalar,model} from './helpers/mangaOnnxFixture';
 const removed=field(1,new Uint8Array([2,3])),kept=field(5,new Uint8Array([7,8,9])),added=field(5,new Uint8Array([4,5]));
 const recipe=(changes:Partial<MangaOnnxFieldRecipe>={}):MangaOnnxFieldRecipe=>({requiredModelFields:[scalar(1,6)],graphCounts:{1:1,5:1},remove:[{name:'shape',bytes:removed}],append:[added],...changes});

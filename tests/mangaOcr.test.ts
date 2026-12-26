@@ -2,30 +2,30 @@ vi.mock('@/src/shared/onnx/resources', async original => ({...await original<any
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-const mocks = vi.hoisted(() => ({assets:vi.fn(),remove:vi.fn(),initialize:vi.fn(),recognize:vi.fn(),retryRecognition:vi.fn(),destroy:vi.fn(),options:vi.fn(),
+const mocks = vi.hoisted(() => ({assets:vi.fn(),assetsForLang:vi.fn(),optionalEn:vi.fn(),remove:vi.fn(),initialize:vi.fn(),recognize:vi.fn(),retryRecognition:vi.fn(),destroy:vi.fn(),options:vi.fn(),
     gpu:vi.fn(),cpuCreate:vi.fn(),sessions:[] as any[],detectors:[] as any[],recognitors:[] as any[],recognitionProcessor:vi.fn(),recognitionRun:vi.fn(),createProcessor:vi.fn(),inpaintDispose:vi.fn(),bitmapClose:vi.fn(),contexts:[] as any[],canvases:[] as any[],
     workerPrepare:vi.fn(),workerRequest:vi.fn(),workerRelease:vi.fn(),workerDispose:vi.fn(),encode:vi.fn(),planDeskew:vi.fn(),trimDeskew:vi.fn(),detectionRun:vi.fn(),pace:vi.fn((operation:()=>Promise<unknown>)=>operation()),
     tensorConstruct:vi.fn(),wasm:{numThreads:0,wasmPaths:undefined as unknown,proxy:true}}));
-vi.mock('@/src/features/image-translation/services/mangaOcrAssets', async importOriginal => ({...await importOriginal<any>(),loadMangaOcrAssets:mocks.assets,removeMangaOcrAssets:mocks.remove}));
+vi.mock('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets', async importOriginal => ({...await importOriginal<any>(),loadMangaOcrAssets:mocks.assets,loadMangaOcrAssetsForLanguage:mocks.assetsForLang,loadOptionalEnInt8Assets:mocks.optionalEn,removeMangaOcrAssets:mocks.remove}));
 vi.mock('onnxruntime-web/webgpu',()=>({env:{wasm:mocks.wasm},InferenceSession:{create:mocks.cpuCreate}}));
-vi.mock('@/src/shared/onnx/webgpu',()=>({probeWebGpu:mocks.gpu}));
+vi.mock('@/src/shared/onnx/webgpu',()=>({probeWebGpu:mocks.gpu,probeWebGpuAdapter:mocks.gpu}));
 vi.mock('ppu-paddle-ocr/web',()=>({
     RecognitionService:class{platform={ort:{Tensor:class{constructor(public type:unknown,public data:unknown,public dims:unknown){mocks.tensorConstruct(this);}dispose=vi.fn();},InferenceSession:{}},canvas:{createProcessor:(canvas:unknown)=>mocks.recognitionProcessor(canvas)}};constructor(public session:unknown,public options:unknown,public debugging:unknown={}){mocks.recognitors.push(this);}async run(...args:unknown[]){return mocks.recognitionRun.apply(this,args);}},
     DetectionService:class{platform={canvas:{createProcessor:(canvas:unknown)=>mocks.createProcessor(canvas)}};constructor(public session:unknown,public options:unknown){mocks.detectors.push(this);}async run(...args:unknown[]){return mocks.detectionRun.apply(this,args);}},
     PaddleOcrService:class{constructor(public options:any){mocks.options(options)}recognitor={run:mocks.retryRecognition};detectionSession=mocks.sessions[0];recognitionSession=mocks.sessions[1];async initialize(){return mocks.initialize();}recognize=mocks.recognize;destroy=mocks.destroy;}
 }));
-vi.mock('@/src/features/image-translation/services/mangaInpainting',()=>({mangaInpaintingRuntime:{dispose:mocks.inpaintDispose}}));
-vi.mock('@/src/features/image-translation/services/mangaInferenceClient',async original=>({...await original<any>(),mangaInferenceClient:{prepare:mocks.workerPrepare,request:mocks.workerRequest,release:mocks.workerRelease,dispose:mocks.workerDispose}}));
-vi.mock('@/src/features/image-translation/services/imageEncoding',()=>({encodeImageCanvas:mocks.encode}));
-vi.mock('@/src/features/image-translation/services/mangaOcrDeskew',async original=>({...await original<any>(),planMangaOcrDeskew:mocks.planDeskew,trimMangaOcrDeskew:mocks.trimDeskew}));
-import {createBrowserMangaOcr, createMangaOcrRuntime, mangaOcrRuntime, removeMangaModels, disposeMangaModels,padMangaOcrDetectionBox,shouldRotateMangaOcrRetry,shouldRescanTallMangaLatin,planMangaRubyRescueCrops,shouldSkipMangaBubbleReOcr,isLowContrastOcrWatermark,sanitizeImageOcrItem} from '@/src/features/image-translation/services/mangaOcr';
-import * as mangaOcrColor from '@/src/features/image-translation/services/mangaOcrColor';
-import {planMangaOcrTiles, mergeMangaOcrTiles,collectMangaOcrTileNumericEvidence} from '@/src/features/image-translation/services/mangaOcrTiles';
-import * as mangaWhitespace from '@/src/features/image-translation/services/mangaRecognitionWhitespace';
-import {collectMangaRegions} from '@/src/features/image-translation/services/mangaBubbles';
-import {getMangaViewWordBoundaryProvenance} from '@/src/features/image-translation/services/mangaViewWordBoundary';
-import {getImageDetectionEvidence} from '@/src/features/image-translation/services/imageDetectionEvidence';
-import {getImageParagraphGapEvidence} from '@/src/features/image-translation/services/imageParagraphGapEvidence';
+vi.mock('@/src/features/image-translation/inpainting/mangaInpainting',()=>({mangaInpaintingRuntime:{dispose:mocks.inpaintDispose}}));
+vi.mock('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient',async original=>({...await original<any>(),mangaInferenceClient:{prepare:mocks.workerPrepare,request:mocks.workerRequest,release:mocks.workerRelease,dispose:mocks.workerDispose}}));
+vi.mock('@/src/features/image-translation/core/imageEncoding',()=>({encodeImageCanvas:mocks.encode}));
+vi.mock('@/src/features/image-translation/ocr/mangaOcrDeskew',async original=>({...await original<any>(),planMangaOcrDeskew:mocks.planDeskew,trimMangaOcrDeskew:mocks.trimDeskew}));
+import {createBrowserMangaOcr, createMangaOcrRuntime, mangaOcrRuntime,padMangaOcrDetectionBox,shouldRotateMangaOcrRetry,shouldRescanTallMangaLatin,planMangaRubyRescueCrops,shouldSkipMangaBubbleReOcr,isLowContrastOcrWatermark,sanitizeImageOcrItem} from '@/src/features/image-translation/ocr/mangaOcr';
+import {removeMangaModels, disposeMangaModels} from '@/src/features/image-translation/runtime/offscreen/mangaModelLifecycle';
+import * as mangaOcrColor from '@/src/features/image-translation/ocr/mangaOcrColor';
+import {planMangaOcrTiles, mergeMangaOcrTiles,collectMangaOcrTileNumericEvidence} from '@/src/features/image-translation/ocr/mangaOcrTiles';
+import * as mangaWhitespace from '@/src/features/image-translation/ocr/mangaRecognitionWhitespace';
+import {collectMangaRegions} from '@/src/features/image-translation/ocr/mangaBubbles';
+import {getMangaViewWordBoundaryProvenance} from '@/src/features/image-translation/ocr/mangaViewWordBoundary';
+import {getImageParagraphGapEvidence} from '@/src/features/image-translation/layout/imageParagraphGapEvidence';
 // 原生会话端口仍用fake推理，feeds保持SDK真实固定输入域，不以空对象绕过门禁。
 const recognitionFeeds=()=>({x:{type:'float32',dims:[1,3,48,8]}});
 const opaquePixels=()=>{const pixels=new Uint8ClampedArray(200*200*4);for(let index=3;index<pixels.length;index+=4)pixels[index]=255;return pixels;};
@@ -33,146 +33,7 @@ const response = {results:[{text:'Hello world',confidence:0.99,box:{x:10,y:10,wi
 const deferred = <T,>() => {let resolve!:(v:T)=>void,reject!:(e:unknown)=>void;const promise=new Promise<T>((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
 const tick = async () => {for(let i=0;i<6;i++)await Promise.resolve()};
 beforeEach(()=>{vi.stubGlobal('WebAssembly',{...WebAssembly,Suspending:function(){},promising:function(){}});mocks.detectionRun.mockReset().mockResolvedValue([]);});
-describe('同次原比例检测侧车生产与私有绑定',()=>{
-    function detectorFixture(transparent=true){
-        const probabilities=new Float32Array(224*224);probabilities[15*224+15]=.9;
-        const output:Record<string,{data:Float32Array|Uint8Array;dims:number[]}>={probability:{data:probabilities,dims:[1,1,224,224]}};
-        const feeds:{x?:{type:string;dims:number[]}}={x:{type:'float32',dims:[1,3,224,224]}};
-        const run=vi.fn(async()=>output),session={run,outputNames:['probability']};mocks.sessions=[session];
-        mocks.detectionRun.mockImplementation(async function(this:any){await this.session.run(feeds);return [];});
-        mocks.recognize.mockImplementation(async function(this:any,canvas:unknown){await this.detector.run(canvas);return response;});
-        if(transparent){
-            const original=vi.mocked(document.createElement).getMockImplementation()!;let first=true;
-            vi.mocked(document.createElement).mockImplementation(()=>{const canvas=original('canvas');if(first){first=false;const data=opaquePixels();data[3]=0;mocks.contexts.at(-1).getImageData.mockReturnValue({data});}return canvas;});
-        }
-        return {probabilities,output,run,session,feeds};
-    }
-    it('复用一次SDK推理原概率，只打包原比例内容，公开后处理与原文字保持',async()=>{
-        const fixture=detectorFixture(),port=await createBrowserMangaOcr();
-        const page=await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true});
-        expect(page.results).toEqual(response.results);expect(fixture.run).toHaveBeenCalledOnce();
-        expect(page.imageDetectionFrames).toHaveLength(1);const frame=page.imageDetectionFrames![0];
-        expect(frame).toMatchObject({pageWidth:200,pageHeight:200,x:0,y:0,width:200,height:200});
-        expect(frame.bits).toHaveLength(5000);expect(frame.bits[(15*200+15)>>3]&(1<<((15*200+15)&7))).not.toBe(0);
-        expect(fixture.probabilities).toHaveLength(224*224);expect(fixture.probabilities[15*224+15]).toBeCloseTo(.9);await port.destroy();
-    });
-    it('普通漫画不请求侧车，不复制检测张量或更改既有推理数量',async()=>{
-        const fixture=detectorFixture(),port=await createBrowserMangaOcr();
-        const page=await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box'});
-        expect(page.imageDetectionFrames).toBeUndefined();expect(fixture.run).toHaveBeenCalledOnce();expect(page.results).toEqual(response.results);await port.destroy();
-    });
-    it('没有候选行的不透明图像不打包检测侧车',async()=>{
-        const fixture=detectorFixture(false),port=await createBrowserMangaOcr();
-        const page=await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true});
-        expect(page.imageDetectionFrames).toBeUndefined();expect(fixture.run).toHaveBeenCalledOnce();expect(page.results).toEqual(response.results);await port.destroy();
-    });
-    it.each(['image','manga','unobserved-canvas','changed-height'] as const)(
-        '不透明图片只对拥有当次检测帧的普通图片保存裁切行局部数据：%s',async mode=>{
-            const fixture=detectorFixture(false),pixels=opaquePixels().fill(255);
-            pixels[(45*200+35)*4]=0;
-            const original=vi.mocked(document.createElement).getMockImplementation()!;
-            vi.mocked(document.createElement).mockImplementationOnce(()=>{
-                const canvas=original('canvas');
-                mocks.contexts.at(-1).getImageData.mockReturnValue({data:pixels});
-                return canvas;
-            });
-            const line={x0:35,y0:50,x1:95,y1:68};
-            fixture.probabilities[55*224+40]=.9;
-            mocks.createProcessor.mockImplementation(()=>({findRegions:vi.fn(()=>[{bbox:line,area:1080}])}));
-            mocks.detectionRun.mockImplementation(async function(this:any,canvas:{width:number;height:number}){
-                await this.session.run(fixture.feeds);
-                if(mode==='changed-height')canvas.height++;
-                return this.platform.canvas.createProcessor({width:224,height:224}).findRegions().map(({bbox}:any)=>
-                    ({x:bbox.x0,y:bbox.y0,width:bbox.x1-bbox.x0,height:bbox.y1-bbox.y0}));
-            });
-            if(mode==='unobserved-canvas')mocks.recognize.mockImplementation(async function(this:any){
-                await this.detector.run({width:200,height:200});return response;
-            });
-            const port=await createBrowserMangaOcr();
-            try{
-                const page=await port.recognize('opaque label',{flatten:true,noCache:true,strategy:'per-box',
-                    ...(mode==='manga'?{}:{imageDetectionEvidence:true as const})});
-                expect(fixture.run).toHaveBeenCalledOnce();
-                if(mode==='image'){
-                    expect(page.imageDetectionFrames).toHaveLength(1);
-                    const frame=page.imageDetectionFrames![0],index=15*80+15;
-                    expect(frame).toMatchObject({pageWidth:200,pageHeight:200,x:25,y:40,width:80,height:38});
-                    expect(frame.bits[index>>>3]&(1<<(index&7))).not.toBe(0);
-                }else expect(page.imageDetectionFrames).toBeUndefined();
-                expect(mocks.contexts[0].getImageData).toHaveBeenCalledOnce();
-                expect(mocks.contexts[0].fillRect).not.toHaveBeenCalled();
-                expect(page.results).toEqual(response.results);
-                if(mode==='image'){
-                    const manga=await port.recognize('opaque label',{flatten:true,noCache:true,strategy:'per-box'});
-                    expect(manga.imageDetectionFrames).toBeUndefined();
-                }
-            }finally{await port.destroy();}
-        },
-    );
-    it('维度不符或检测中原Canvas变更都不产生可借用侧车',async()=>{
-        const fixture=detectorFixture();fixture.output.probability.dims=[1,1,192,224];
-        const port=await createBrowserMangaOcr();expect((await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true})).imageDetectionFrames).toBeUndefined();
-        fixture.output.probability.dims=[1,1,224,224];
-        mocks.detectionRun.mockImplementation(async function(this:any,canvas:any){canvas.width++;await this.session.run({x:{type:'float32',dims:[1,3,224,224]}});return [];});
-        expect((await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true})).imageDetectionFrames).toBeUndefined();await port.destroy();
-    });
-    it.each(['auto','missing',0] as const)('SDK公开检测选项没有可证明正数比例时仍识别，但不借检测侧车：%s',async limit=>{
-        const fixture=detectorFixture();
-        // 在SDK公开构造选项入口模拟auto/省略/无效数值；不触碰派生类私有缓存。
-        mocks.options.mockImplementationOnce(options=>{
-            if(limit==='missing')delete options.detection.maxSideLength;
-            else options.detection.maxSideLength=limit;
-        });
-        const port=await createBrowserMangaOcr(),page=await port.recognize('unknown resize',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true});
-        expect(page.results).toEqual(response.results);expect(page.imageDetectionFrames).toBeUndefined();
-        expect(fixture.run).toHaveBeenCalledOnce();expect(fixture.probabilities[15*224+15]).toBeCloseTo(.9);await port.destroy();
-    });
-    it('明确缩小的SDK输入不冒充原比例帧，即使输入输出填充尺寸彼此相同',async()=>{
-        const fixture=detectorFixture();mocks.options.mockImplementationOnce(options=>{options.detection.maxSideLength=100;});
-        fixture.feeds.x!.dims=[1,3,128,128];fixture.output.probability={data:new Float32Array(128*128),dims:[1,1,128,128]};
-        const port=await createBrowserMangaOcr(),page=await port.recognize('scaled detector',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true});
-        expect(page.results).toEqual(response.results);expect(page.imageDetectionFrames).toBeUndefined();expect(fixture.run).toHaveBeenCalledOnce();await port.destroy();
-    });
-    it.each(['missing-x','input-rank','input-batch','input-channels','missing-output','output-rank','output-batch','output-channels','output-width','output-not-float32','changed-height','different-canvas'] as const)(
-        '公开推理端口无法证明同一原比例平面时不发布侧车且保留原SDK结果：%s',async mismatch=>{
-            const fixture=detectorFixture();
-            if(mismatch==='missing-x')delete fixture.feeds.x;
-            if(mismatch==='input-rank')fixture.feeds.x!.dims=[1,3,224];
-            if(mismatch==='input-batch')fixture.feeds.x!.dims[0]=2;
-            if(mismatch==='input-channels')fixture.feeds.x!.dims[1]=1;
-            if(mismatch==='missing-output')delete fixture.output.probability;
-            if(mismatch==='output-rank')fixture.output.probability.dims=[1,224,224];
-            if(mismatch==='output-batch')fixture.output.probability.dims[0]=2;
-            if(mismatch==='output-channels')fixture.output.probability.dims[1]=2;
-            if(mismatch==='output-width')fixture.output.probability.dims[3]=192;
-            if(mismatch==='output-not-float32')fixture.output.probability.data=new Uint8Array(224*224);
-            if(mismatch==='changed-height')mocks.detectionRun.mockImplementation(async function(this:any,canvas:any){canvas.height++;await this.session.run(fixture.feeds);return [];});
-            if(mismatch==='different-canvas')mocks.recognize.mockImplementation(async function(this:any,canvas:any){await this.detector.run({width:canvas.width,height:canvas.height});return response;});
-            const port=await createBrowserMangaOcr(),page=await port.recognize('unproven detector plane',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true});
-            expect(page.results).toEqual(response.results);expect(page.imageDetectionFrames).toBeUndefined();expect(fixture.run).toHaveBeenCalledOnce();
-            expect(fixture.probabilities[15*224+15]).toBeCloseTo(.9);await port.destroy();
-        },
-    );
-    it('session未声明首输出名时只读取SDK固定检测输出名，不执行第二次推理',async()=>{
-        const fixture=detectorFixture();fixture.session.outputNames=[];
-        fixture.output['sigmoid_0.tmp_0']=fixture.output.probability;delete fixture.output.probability;
-        const port=await createBrowserMangaOcr(),page=await port.recognize('default output name',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true});
-        expect(page.results).toEqual(response.results);expect(page.imageDetectionFrames).toHaveLength(1);
-        expect(page.imageDetectionFrames![0].bits[(15*200+15)>>3]&(1<<((15*200+15)&7))).not.toBe(0);
-        expect(fixture.run).toHaveBeenCalledOnce();expect(fixture.run).toHaveBeenCalledWith(fixture.feeds);await port.destroy();
-    });
-    it('绑定实际regions数组与同图，不把bits混进文字、阅读或结构克隆',async()=>{
-        const bits=new Uint8Array(5000);bits[(15*200+15)>>3]|=1<<((15*200+15)&7);
-        const port={recognize:vi.fn(async(_image:string,_options:unknown)=>({...response,imageDetectionFrames:[{pageWidth:200,pageHeight:200,x:0,y:0,width:200,height:200,bits}]})),destroy:vi.fn()};
-        const runtime=createMangaOcrRuntime(async()=>port),regions=await runtime.recognize('same','en',200,200,undefined,undefined,undefined,'image');
-        const evidence=getImageDetectionEvidence(regions,'same',200,200)!;
-        expect(evidence.forBox({x0:14,y0:14,x1:16,y1:16},{left:6,top:6,width:18,height:18})!(15,15)).toBe(true);
-        expect(getImageDetectionEvidence([...regions],'same',200,200)).toBeUndefined();expect(getImageDetectionEvidence(regions,'other',200,200)).toBeUndefined();
-        expect(JSON.stringify(regions)).not.toMatch(/imageDetection|bits|core/u);
-        expect(port.recognize.mock.calls[0][1]).toMatchObject({imageDetectionEvidence:true});await runtime.dispose();
-    });
-});
-beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();vi.stubGlobal('WebAssembly',{...WebAssembly,Suspending:function(){},promising:function(){}});mocks.contexts=[];mocks.canvases=[];mocks.sessions=[];mocks.detectors=[];mocks.recognitors=[];mocks.recognitionProcessor.mockReset();mocks.createProcessor.mockReset();mocks.gpu.mockResolvedValue({available:false,info:''});mocks.assets.mockResolvedValue({charactersDictionary:new ArrayBuffer(4)});mocks.initialize.mockResolvedValue(undefined);mocks.destroy.mockResolvedValue(undefined);mocks.remove.mockResolvedValue(undefined);mocks.inpaintDispose.mockResolvedValue(undefined);mocks.recognize.mockResolvedValue(response);vi.stubGlobal('GPUDevice',class{get adapterInfo(){return {};}});vi.stubGlobal('chrome',{runtime:{getURL:(p:string)=>'chrome-extension://test'+p}});vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array([1,2,3]))));
+beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();vi.stubGlobal('WebAssembly',{...WebAssembly,Suspending:function(){},promising:function(){}});mocks.contexts=[];mocks.canvases=[];mocks.sessions=[];mocks.detectors=[];mocks.recognitors=[];mocks.recognitionProcessor.mockReset();mocks.createProcessor.mockReset();mocks.gpu.mockResolvedValue({available:false,info:''});mocks.assets.mockResolvedValue({charactersDictionary:new ArrayBuffer(4)});mocks.assetsForLang.mockReset();mocks.optionalEn.mockReset().mockResolvedValue(undefined);mocks.initialize.mockResolvedValue(undefined);mocks.destroy.mockResolvedValue(undefined);mocks.remove.mockResolvedValue(undefined);mocks.inpaintDispose.mockResolvedValue(undefined);mocks.recognize.mockResolvedValue(response);vi.stubGlobal('GPUDevice',class{get adapterInfo(){return {};}});vi.stubGlobal('chrome',{runtime:{getURL:(p:string)=>'chrome-extension://test'+p}});vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array([1,2,3]))));
     mocks.recognitionRun.mockReset().mockImplementation((...args:unknown[])=>mocks.retryRecognition(...args));mocks.retryRecognition.mockReset().mockResolvedValue([]);mocks.planDeskew.mockReset().mockReturnValue(undefined);mocks.trimDeskew.mockReset().mockReturnValue(undefined);mocks.workerPrepare.mockReset().mockResolvedValue(undefined);mocks.workerRequest.mockReset().mockResolvedValue(response);mocks.workerRelease.mockReset().mockResolvedValue(undefined);mocks.encode.mockReset().mockResolvedValue('data:image/png;base64,rasterized');
     vi.stubGlobal('createImageBitmap',vi.fn(async()=>({width:200,height:200,close:mocks.bitmapClose})));
     vi.stubGlobal('document',{createElement:vi.fn(()=>{const ctx={drawImage:vi.fn(),fillRect:vi.fn(),putImageData:vi.fn(),translate:vi.fn(),rotate:vi.fn(),getImageData:vi.fn(()=>({data:opaquePixels()}))};const canvas={width:0,height:0,getContext:vi.fn(()=>ctx)};mocks.contexts.push(ctx);mocks.canvases.push(canvas);return canvas;})});
@@ -211,10 +72,9 @@ describe('原批次结束后的检测核心接纳',()=>{
         const f=fixture(true),port=await createBrowserMangaOcr();const page=await port.recognize('cloned',{flatten:true,noCache:true,strategy:'per-box'});
         expect(page.results).toEqual(f.raw);expect(page.results[0].box).not.toBe(f.boxes[0]);await port.destroy();
     });
-    it('低于核心门槛的检测边缘仍原样进入透明修补侧车',async()=>{
-        const f=fixture(false,true),port=await createBrowserMangaOcr();const page=await port.recognize('alpha-core',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true});
-        expect(page.results.map(x=>x.text)).toEqual(['OK']);expect(page.numericEvidence?.[0].text).toBe('17');expect(page.imageDetectionFrames).toHaveLength(1);
-        const frame=page.imageDetectionFrames![0],index=15*200+15;expect(frame.bits[index>>3]&(1<<(index&7))).not.toBe(0);expect(f.data[15*224+15]).toBeCloseTo(.1);await port.destroy();
+    it('含透明像素页面不缓存不透明 pagePixelsForDetection，仍保留原检测结果',async()=>{
+        const f=fixture(false,true),port=await createBrowserMangaOcr();const page=await port.recognize('transparent',{flatten:true,noCache:true,strategy:'per-box'});
+        expect(page.results.map(x=>x.text)).toEqual(['OK']);expect(f.run).toHaveBeenCalledOnce();await port.destroy();
     });
 });
 
@@ -331,7 +191,7 @@ describe('普通图片的段落静区证明生产与实际结果绑定',()=>{
             const canvas=factory('canvas');mocks.contexts.at(-1).getImageData.mockReturnValue({data:pixels});return canvas;
         });
         mocks.recognize.mockResolvedValue({results});
-        return{pixels,results,options:{flatten:true as const,noCache:true as const,strategy:'per-box' as const,imageDetectionEvidence:true as const}};
+        return{pixels,results,options:{flatten:true as const,noCache:true as const,strategy:'per-box' as const,mangaParagraphGapEvidence:true as const}};
     }
     it.each([255,224])('alpha=%s复用既有整图读取，证明随结果graph克隆后只绑定实际数组和原图',async alpha=>{
         const f=paragraphFixture(alpha),port=await createBrowserMangaOcr(),page=await port.recognize('source',f.options);
@@ -342,7 +202,7 @@ describe('普通图片的段落静区证明生产与实际结果绑定',()=>{
         expect(mocks.contexts[0].fillRect).toHaveBeenCalledTimes(alpha===255?0:1);
         if(alpha!==255)expect(mocks.contexts[0].fillRect).toHaveBeenCalledWith(0,0,200,200);
         expect(f.pixels[3]).toBe(alpha);
-        expect(page.results).toEqual(f.results);expect(page.results[0]).toBe(f.results[0]);expect(page.imageDetectionFrames).toBeUndefined();
+        expect(page.results).toEqual(f.results);expect(page.results[0]).toBe(f.results[0]);
         const cloned=structuredClone(page);
         // structured clone必须保留同一消息graph内部的原端点引用；不接受按坐标重建的替代对象。
         expect(cloned.imageParagraphGapProofs![0].previous).toBe(cloned.results[0]);
@@ -362,7 +222,7 @@ describe('普通图片的段落静区证明生产与实际结果绑定',()=>{
     it('漫画段落侧车复用同次原图像素，不请求普通图片检测帧',async()=>{
         paragraphFixture();const port=await createBrowserMangaOcr();
         const page=await port.recognize('manga source',{flatten:true,noCache:true,strategy:'per-box',mangaParagraphGapEvidence:true});
-        expect(page.imageParagraphGapProofs).toHaveLength(1);expect(page.imageDetectionFrames).toBeUndefined();
+        expect(page.imageParagraphGapProofs).toHaveLength(1);
         expect(mocks.recognize).toHaveBeenCalledOnce();expect(mocks.canvases).toHaveLength(1);
         expect(mocks.contexts.flatMap(context=>context.getImageData.mock.calls)).toEqual([[0,0,200,200]]);
         await port.destroy();
@@ -385,7 +245,7 @@ it('方向复识别覆盖原数字时保留原始物理证据，避免重跑模�
     mocks.retryRecognition.mockResolvedValueOnce([{text:'SALE',confidence:.95,box:{...source.box}}]);
     const port=await createBrowserMangaOcr(),page=await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box'});
     expect(page.results).toEqual([{text:'SALE',confidence:.95,box:source.box}]);expect(page.numericEvidence).toEqual([source]);
-    const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
+    const {collectMangaRegions}=await import('@/src/features/image-translation/ocr/mangaBubbles');
     expect(collectMangaRegions(page,'en',200,200,'image').filter(item=>item.guardOnly).map(item=>item.bbox))
         .toEqual([{x0:30,y0:20,x1:50,y1:120}]);
     expect(mocks.recognize).toHaveBeenCalledOnce();expect(mocks.retryRecognition).toHaveBeenCalledOnce();await port.destroy();
@@ -524,7 +384,7 @@ it('真实瓦片编排在全图去重前保留跨瓦片冲突数字，并映回�
     const source={naturalWidth:2400,naturalHeight:200} as HTMLImageElement,port=await createBrowserMangaOcr();
     const page=await port.recognize('tiles',{flatten:true,noCache:true,strategy:'per-box',decodedImage:source});
     expect(page.results.map(item=>item.text)).toEqual(['SALE']);expect(page.numericEvidence).toEqual([first]);
-    const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
+    const {collectMangaRegions}=await import('@/src/features/image-translation/ocr/mangaBubbles');
     expect(collectMangaRegions(page,'en',2400,200,'image').filter(item=>item.guardOnly).map(item=>item.bbox))
         .toEqual([{x0:900,y0:20,x1:940,y1:30}]);
     expect(mocks.recognize).toHaveBeenCalledTimes(2);expect(mocks.canvases.every(c=>c.width===0&&c.height===0)).toBe(true);await port.destroy();
@@ -537,7 +397,7 @@ it('放大气泡的数字证据按真实缩放还原为原图物理框',async()=
     mocks.recognize.mockResolvedValueOnce(response).mockResolvedValueOnce({results:[{text:'90%',confidence:.8,box:{x:15,y:30,width:90,height:30}}]});
     const port=await createBrowserMangaOcr(),page=await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box'});
     expect(page.bubbles?.[0].numericEvidence?.[0].box).toEqual({x:35,y:50,width:30,height:10});
-    const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
+    const {collectMangaRegions}=await import('@/src/features/image-translation/ocr/mangaBubbles');
     expect(collectMangaRegions(page,'en',200,200,'image').filter(item=>item.guardOnly).map(item=>item.bbox))
         .toEqual([{x0:35,y0:50,x1:65,y1:60}]);
     expect(mocks.recognize).toHaveBeenCalledTimes(2);expect(mocks.canvases.every(c=>c.width===0&&c.height===0)).toBe(true);await port.destroy();
@@ -1128,7 +988,7 @@ describe('大气泡只输出布局归属',()=>{
         if(cancelled)await expect(result).rejects.toMatchObject({name:'AbortError'});
         else {
             const page=await result;
-            expect(page).toEqual({...ownerPage,bubbles:[],layoutBubbles:[{bbox:{x0:39,y0:66,x1:162,y1:135},members:[1,2]}]});
+            expect(page).toEqual({...ownerPage,bubbles:[],isOpaque:true,layoutBubbles:[{bbox:{x0:39,y0:66,x1:162,y1:135},members:[1,2]}]});
             expect(page.results[0]).toBe(ownerPage.results[0]);
             expect(page.layoutBubbles?.[0].members.map(index=>page.results[index])).toEqual([ownerPage.results[1],ownerPage.results[2]]);
         }
@@ -1669,14 +1529,14 @@ describe('漫画本地神经 OCR 会话',()=>{
         vi.mocked(createImageBitmap).mockResolvedValueOnce(svgBitmap);
         mocks.workerRequest.mockImplementationOnce(async(_msg,_sig,_prog,_inFactory,materialize)=>{
             const materialized=await materialize();
-            expect(materialized).toEqual({type:'recognize',bitmap:svgBitmap,profile:'manga',mangaParagraphGapEvidence:true});
+            expect(materialized).toEqual({type:'recognize',bitmap:svgBitmap,profile:'manga',sourceLanguage:'en',mangaParagraphGapEvidence:true});
             return response;
         });
         expect(await mangaOcrRuntime.recognize(image,'en',460,250,controller.signal,progress,source)).toHaveLength(1);
         expect(mocks.encode).not.toHaveBeenCalled();
         expect(mocks.contexts[0].drawImage).toHaveBeenCalledWith(source,0,0);
         expect(createImageBitmap).toHaveBeenCalledWith(mocks.canvases[0]);
-        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',profile:'manga',mangaParagraphGapEvidence:true},controller.signal,progress,undefined,expect.any(Function));
+        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',profile:'manga',sourceLanguage:'en',mangaParagraphGapEvidence:true},controller.signal,progress,undefined,expect.any(Function));
         expect(mocks.canvases[0]).toMatchObject({width:0,height:0});
         expect(source).toMatchObject({naturalWidth:460,naturalHeight:250,width:230,height:125,src:image});expect(close).not.toHaveBeenCalled();
         expect(fetch).not.toHaveBeenCalled();
@@ -1689,7 +1549,7 @@ describe('漫画本地神经 OCR 会话',()=>{
         vi.mocked(createImageBitmap).mockResolvedValueOnce(rasterBitmap);
         mocks.workerRequest.mockImplementationOnce(async(_msg,_sig,_prog,_inFactory,materialize)=>{
             const materialized=await materialize();
-            expect(materialized).toEqual({type:'recognize',bitmap:rasterBitmap,profile:'manga',mangaParagraphGapEvidence:true});
+            expect(materialized).toEqual({type:'recognize',bitmap:rasterBitmap,profile:'manga',sourceLanguage:'en',mangaParagraphGapEvidence:true});
             return response;
         });
         expect(await mangaOcrRuntime.recognize(image,'en',200,200,controller.signal,progress,source)).toHaveLength(1);
@@ -1714,7 +1574,7 @@ describe('漫画本地神经 OCR 会话',()=>{
         try {
             const source={naturalWidth:200,naturalHeight:200,src:'data:image/png;base64,fallback'} as HTMLImageElement;
             expect(await mangaOcrRuntime.recognize('data:image/png;base64,fallback','en',200,200,undefined,undefined,source)).toHaveLength(1);
-            expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'data:image/png;base64,fallback',profile:'manga',mangaParagraphGapEvidence:true},undefined,undefined);
+            expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'data:image/png;base64,fallback',profile:'manga',sourceLanguage:'en',mangaParagraphGapEvidence:true},undefined,undefined);
         } finally {
             vi.stubGlobal('createImageBitmap',orig);
         }
@@ -1723,13 +1583,13 @@ describe('漫画本地神经 OCR 会话',()=>{
     it('普通图片与漫画分别请求布局侧车，不把图片检测帧混进漫画OCR',async()=>{
         const image='data:image/png;base64,image-profile',controller=new AbortController(),progress=vi.fn();
         expect(await mangaOcrRuntime.recognize(image,'en',200,200,controller.signal,progress,undefined,'image')).toHaveLength(1);
-        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image,profile:'image',imageDetectionEvidence:true},controller.signal,progress);
+        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image,profile:'image',sourceLanguage:'en'},controller.signal,progress);
         expect(mocks.encode).not.toHaveBeenCalled();expect(document.createElement).not.toHaveBeenCalled();
         // 圈选与扫描文档显式跳过单图检测与段落间距侧车，减少传输与像素扫描开销。
         expect(await mangaOcrRuntime.recognize(image,'en',200,200,controller.signal,progress,undefined,'image',{skipImageEvidence:true})).toHaveLength(1);
-        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image,profile:'image'},controller.signal,progress);
+        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image,profile:'image',sourceLanguage:'en'},controller.signal,progress);
         expect(await mangaOcrRuntime.recognize('default manga','en',200,200)).toHaveLength(1);
-        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'default manga',profile:'manga',mangaParagraphGapEvidence:true},undefined,undefined);
+        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'default manga',profile:'manga',sourceLanguage:'en',mangaParagraphGapEvidence:true},undefined,undefined);
         expect(mocks.workerPrepare).toHaveBeenCalledOnce();
         // 显式指定内置 PaddleOCR 不支持的语系时立即拒绝，不触发推理请求。
         await expect(mangaOcrRuntime.recognize('unsupported','ko',200,200))
@@ -1775,7 +1635,7 @@ describe('漫画本地神经 OCR 会话',()=>{
         expect(mocks.canvases[0]).toMatchObject({width:0,height:0});
         expect(mocks.workerRelease).not.toHaveBeenCalled();expect(source.src).toBe(image);
         expect(await mangaOcrRuntime.recognize('data:image/png;base64,next','en',200,200)).toHaveLength(1);
-        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'data:image/png;base64,next',profile:'manga',mangaParagraphGapEvidence:true},undefined,undefined);
+        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'data:image/png;base64,next',profile:'manga',sourceLanguage:'en',mangaParagraphGapEvidence:true},undefined,undefined);
         expect(mocks.workerPrepare).toHaveBeenCalledOnce();
     });
 
@@ -1794,17 +1654,17 @@ describe('漫画本地神经 OCR 会话',()=>{
 
     it('默认 Worker 代理转发图片、取消信号与阶段，复用端口并在空闲后释放',async()=>{
         const controller=new AbortController(),progress=vi.fn();
-        mocks.workerPrepare.mockImplementationOnce(async(kind,signal,notify)=>{
-            expect(kind).toBe('ocr');expect(signal).toBe(controller.signal);
+        mocks.workerPrepare.mockImplementationOnce(async(kind,signal,notify,sourceLanguage)=>{
+            expect(kind).toBe('ocr');expect(signal).toBe(controller.signal);expect(sourceLanguage).toBe('en');
             notify('preparing',35);notify('initializing');
         });
         mocks.workerRequest.mockImplementationOnce(async(_message,_signal,notify)=>{notify('recognizing',72);return response;});
         expect(await mangaOcrRuntime.recognize('first','en',200,200,controller.signal,progress)).toHaveLength(1);
-        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',image:'first',profile:'manga',mangaParagraphGapEvidence:true},controller.signal,progress);
+        expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',image:'first',profile:'manga',sourceLanguage:'en',mangaParagraphGapEvidence:true},controller.signal,progress);
         expect(progress.mock.calls).toEqual([['preparing',0],['preparing',35],['initializing'],['recognizing'],['recognizing',72]]);
         await mangaOcrRuntime.recognize('second','en',200,200);
         expect(mocks.workerPrepare).toHaveBeenCalledOnce();
-        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'second',profile:'manga',mangaParagraphGapEvidence:true},undefined,undefined);
+        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'second',profile:'manga',sourceLanguage:'en',mangaParagraphGapEvidence:true},undefined,undefined);
         expect(mocks.assets).not.toHaveBeenCalled();expect(mocks.initialize).not.toHaveBeenCalled();
         expect(fetch).not.toHaveBeenCalled();expect(createImageBitmap).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(179999);expect(mocks.workerRelease).not.toHaveBeenCalled();
@@ -1831,7 +1691,7 @@ describe('漫画本地神经 OCR 会话',()=>{
         const pending=deferred<typeof response>(),controller=new AbortController(),queuedController=new AbortController();
         mocks.workerRequest.mockReturnValueOnce(pending.promise);
         const first=mangaOcrRuntime.recognize('active','en',200,200,controller.signal);
-        await tick();expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',image:'active',profile:'manga',mangaParagraphGapEvidence:true},controller.signal,undefined);
+        await tick();expect(mocks.workerRequest).toHaveBeenCalledWith({type:'recognize',image:'active',profile:'manga',sourceLanguage:'en',mangaParagraphGapEvidence:true},controller.signal,undefined);
         const queued=mangaOcrRuntime.recognize('queued','en',200,200,queuedController.signal);
         const queuedCancelled=expect(queued).rejects.toMatchObject({name:'AbortError'});
         queuedController.abort();await queuedCancelled;expect(mocks.workerRequest).toHaveBeenCalledOnce();
@@ -1905,7 +1765,7 @@ describe('漫画本地神经 OCR 会话',()=>{
         mocks.recognize.mockImplementationOnce(async()=>{await detection.run(feeds,options);return recognition.run(feeds);});
         const port=await createBrowserMangaOcr();
         expect((await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box'})).results).toEqual(response.results);
-        expect(mocks.wasm.numThreads).toBe(2);
+        expect(mocks.wasm.numThreads).toBe(4);
         expect(mocks.pace).toHaveBeenCalledTimes(2);expect(detectionRun).toHaveBeenCalledOnce();expect(recognitionRun).toHaveBeenCalledOnce();
         await port.destroy();
     });
@@ -1939,7 +1799,7 @@ describe('漫画本地神经 OCR 会话',()=>{
         const assets={detection:new ArrayBuffer(2),recognition:new ArrayBuffer(3),charactersDictionary:new ArrayBuffer(4)};mocks.assets.mockResolvedValue(assets);
         const port=await createBrowserMangaOcr();mocks.recognize.mockImplementationOnce(async()=>detection.run());
         await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box'});
-        expect(mocks.options.mock.calls[0][0].session.executionProviders).toEqual(['webgpu','wasm']);
+        expect(mocks.options.mock.calls[0][0].session.executionProviders).toEqual([{name:'webgpu',preferredLayout:'NCHW',validationMode:'wgpuOnly'},'wasm']);
         expect(mocks.cpuCreate).toHaveBeenCalledWith(assets.detection,{executionProviders:['wasm'],graphOptimizationLevel:'all',extra:{session:{set_denormal_as_zero:'1',flush_to_zero:'1'}}});await port.destroy();
         const controller=new AbortController(),second={run:vi.fn().mockRejectedValue(new Error('GPU')),release:vi.fn(async()=>{})};mocks.sessions=[undefined,second];
         const next=await createBrowserMangaOcr();mocks.cpuCreate.mockImplementationOnce(async()=>{controller.abort();return cpu;});
@@ -2331,7 +2191,7 @@ it.each(['manga','image'] as const)('原始高置信数字证据在 %s 不被误
     const port=await createBrowserMangaOcr();
     const page=await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box'});
     expect(page.results).toEqual([number]);expect(page.numericEvidence).toEqual([number]);
-    const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
+    const {collectMangaRegions}=await import('@/src/features/image-translation/ocr/mangaBubbles');
     const lines=collectMangaRegions(page,'en',200,200,profile);
     expect(lines).toHaveLength(1);expect(lines[0]).toMatchObject({text:'08:45'});expect(lines[0].numericUncertain).toBeUndefined();
     await port.destroy();
@@ -2351,7 +2211,7 @@ describe('普通图片跳过气泡复识、水平拆分与 Worker 性能优化',
         const verticalJa={text:'風の音',confidence:.99,box:{x:110,y:40,width:20,height:100}};
         mocks.recognize.mockResolvedValueOnce({results:[verticalJa]});
         const port=await createBrowserMangaOcr();
-        const page=await port.recognize('ui-screenshot',{flatten:true,noCache:true,strategy:'per-box',profile:'image',imageDetectionEvidence:true});
+        const page=await port.recognize('ui-screenshot',{flatten:true,noCache:true,strategy:'per-box',profile:'image'});
         expect(mocks.recognize).toHaveBeenCalledOnce();
         expect(page.bubbles).toEqual([]);
         expect(page.layoutBubbles).toBeUndefined();
@@ -2472,7 +2332,7 @@ describe('普通图片跳过气泡复识、水平拆分与 Worker 性能优化',
         const source={naturalWidth:w,naturalHeight:h} as HTMLImageElement;
         const port=await createBrowserMangaOcr();
         expect(mocks.options.mock.calls.at(-1)![0].detection.maxSideLength).toBe(1920);
-        const page=await port.recognize('1600p',{flatten:true,noCache:true,strategy:'per-box',profile:'image',imageDetectionEvidence:true,decodedImage:source});
+        const page=await port.recognize('1600p',{flatten:true,noCache:true,strategy:'per-box',profile:'image',decodedImage:source});
         expect(mocks.recognize).toHaveBeenCalledOnce();
         expect(page.results).toEqual([{text:'CHECK THE SOUTH GATE',confidence:.997,box:{x:36,y:66,width:104,height:20}}]);
         await port.destroy();
@@ -3073,4 +2933,238 @@ describe('普通图片低对比水印过滤、图标误识清理与 90°-CCW 竖
         expect(res5.results).toEqual([]);
         await port.destroy();
     });
+
+    it('覆盖 direct preprocessDetection、noCache recognize 绕过、透明 directRgba 合成与超宽行切分拼接', async () => {
+        const w = 1500, h = 80;
+        const pixels = fillImage(w, h, [255, 255, 255, 255]);
+        for (let y = 16; y < 48; y++) for (let x = 20; x < 1460; x++) if ((x % 80) < 40) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
+        // Set transparent and translucent pixels to cover directRgba matte loop + isOpaque: false
+        pixels[3] = 0;
+        pixels[7] = 128;
+
+        const origCreate = vi.mocked(document.createElement).getMockImplementation()!;
+        vi.mocked(document.createElement).mockImplementation((() => {
+            const c = origCreate('canvas');
+            mocks.contexts.at(-1).getImageData.mockReturnValue({data: pixels});
+            return c;
+        }) as typeof document.createElement);
+
+        const recSession = {run: vi.fn(), release: vi.fn(), inputMetadata: [{shape: [-1, 3, 48, -1]}]};
+        mocks.sessions = [{run: vi.fn(), release: vi.fn(), outputNames: ['prob']}, recSession];
+        const port = await createBrowserMangaOcr();
+        const detector = mocks.detectors.at(-1);
+        const recognitor = mocks.recognitors.at(-1);
+
+        // preprocessDetection fallback when debug=true or activeDetectionPixels undefined
+        const detBase = Object.getPrototypeOf(Object.getPrototypeOf(detector));
+        const preFallback = vi.fn(async () => ({tensor: new Float32Array(0), width: 32, height: 32, resizeRatio: 1, originalWidth: 32, originalHeight: 32}));
+        Object.defineProperty(detBase, 'preprocessDetection', {value: preFallback, configurable: true, writable: true});
+        const portPre = await createBrowserMangaOcr();
+        const recPre = mocks.recognitors.at(-1);
+        const detPixels = fillImage(128, 64, [240, 240, 240, 255]);
+        vi.mocked(document.createElement).mockImplementation((() => {
+            const c = origCreate('canvas');
+            mocks.contexts.at(-1).getImageData.mockReturnValue({data: detPixels});
+            return c;
+        }) as typeof document.createElement);
+        mocks.detectionRun.mockImplementationOnce(async function (this: any, canvas: {width: number; height: number}) {
+            const direct = await this.preprocessDetection(canvas);
+            expect(direct.resizeRatio).toBe(1);
+            expect(direct.tensor.length).toBeGreaterThan(0);
+            this.debugging = {debug: true};
+            await this.preprocessDetection(canvas);
+            this.debugging = {debug: false};
+            return [];
+        });
+        mocks.recognize.mockImplementationOnce(async function (this: any, canvas: {width: number; height: number}) {
+            await this.detector.run(canvas);
+            return {results: []};
+        });
+        const detPage = await portPre.recognize('det-pre', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: {naturalWidth: 128, naturalHeight: 64} as HTMLImageElement});
+        expect(detPage.isOpaque).toBe(true);
+        expect(preFallback).toHaveBeenCalledOnce();
+        delete (detBase as {preprocessDetection?: unknown}).preprocessDetection;
+
+        // noCache recognize bypass when recognize is NOT an own property (empty boxes and non-empty boxes)
+        let capturedService: any;
+        const portBypass = await createBrowserMangaOcr();
+        mocks.recognize.mockImplementationOnce(function (this: any) { capturedService = this; return {results: []}; });
+        await portBypass.recognize('capture-svc', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: {naturalWidth: 128, naturalHeight: 64} as HTMLImageElement});
+        delete capturedService.recognize;
+        mocks.detectionRun.mockResolvedValueOnce([]);
+        const emptyBypass = await portBypass.recognize('bypass-empty', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: {naturalWidth: 128, naturalHeight: 64} as HTMLImageElement});
+        expect(emptyBypass.results).toEqual([]);
+        mocks.detectionRun.mockResolvedValueOnce([{x: 10, y: 10, width: 64, height: 32}]);
+        mocks.recognitionRun.mockResolvedValueOnce([{text: 'OK', confidence: 0.9, box: {x: 10, y: 10, width: 64, height: 32}}]);
+        const nonEmptyBypass = await portBypass.recognize('bypass-hit', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: {naturalWidth: 128, naturalHeight: 64} as HTMLImageElement});
+        expect(nonEmptyBypass.results.map(r => r.text)).toEqual(['OK']);
+        mocks.detectionRun.mockResolvedValueOnce([{x: 10, y: 10, width: 64, height: 32}]);
+        mocks.recognitionRun.mockResolvedValueOnce([]);
+        const zeroResBypass = await portBypass.recognize('bypass-zero-rec', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: {naturalWidth: 128, naturalHeight: 64} as HTMLImageElement});
+        expect(zeroResBypass.results).toEqual([]);
+        await portBypass.destroy();
+
+        // transparent image directRgba + ultra-wide split + stitchSplitLineTexts + empty confs
+        vi.mocked(document.createElement).mockImplementation((() => {
+            const c = origCreate('canvas');
+            mocks.contexts.at(-1).getImageData.mockReturnValue({data: pixels});
+            return c;
+        }) as typeof document.createElement);
+        const dict = ['', 'N', 'e', 's', 't', ' '];
+        const C = 6, T = 8;
+        recognitor.runInference = vi.fn(async (tensor: {dims: number[]}) => {
+            const batch = tensor.dims[0];
+            const data = new Float32Array(batch * T * C);
+            for (let r = 0; r < batch; r++) {
+                for (let t = 0; t < T; t++) data[(r * T + t) * C] = 0.95;
+                data[(r * T + 1) * C] = 0; data[(r * T + 1) * C + 1] = 0.9;
+                data[(r * T + 2) * C] = 0; data[(r * T + 2) * C + 2] = 0.9;
+                data[(r * T + 3) * C] = 0; data[(r * T + 3) * C + 3] = 0.9;
+                data[(r * T + 4) * C] = 0; data[(r * T + 4) * C + 4] = 0.9;
+            }
+            return {dims: [batch, T, C] as const, data};
+        });
+        mocks.recognize.mockImplementationOnce(async (canvas: unknown) => ({
+            results: await recognitor.run(canvas, [{x: 20, y: 16, width: 1440, height: 32}], dict, 'per-box', {spaceRecovery: true, minimumConfidence: 0.5}),
+        }));
+        const widePage = await port.recognize('transparent-wide', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: {naturalWidth: w, naturalHeight: h} as HTMLImageElement});
+        expect((widePage as {isOpaque?: boolean}).isOpaque).toBe(false);
+        expect(widePage.results).toHaveLength(1);
+        expect(widePage.results[0].text).toContain('Nest');
+
+        // empty dictionary fallback branch
+        recognitor.options.charactersDictionary = [];
+        recognitor.runInference = vi.fn(async () => ({dims: [1, 2, 2] as const, data: new Float32Array(4)}));
+        mocks.recognize.mockImplementationOnce(async (canvas: unknown) => ({
+            results: await recognitor.run(canvas, [{x: 20, y: 16, width: 64, height: 32}], [], 'per-box', {spaceRecovery: false, minimumConfidence: 0}),
+        }));
+        await port.recognize('empty-dict', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: {naturalWidth: w, naturalHeight: h} as HTMLImageElement});
+        expect(detector).toBeDefined();
+        await portPre.destroy();
+        await port.destroy();
+        void recPre;
+    });
 });
+
+describe('438 类英文 INT8 懒加载二级会话与按页路由', () => {
+    it('英文冷启动仅加载 EN 包，检测 CPU 回退保持英文路径，跨语言懒创建 CJK 二级会话并在销毁时释放', async () => {
+        mocks.gpu.mockResolvedValue({available: true, f16: false});
+        const detSession = {run: vi.fn().mockRejectedValueOnce(new Error('det GPU lost')).mockResolvedValue({out: {dims: [1, 1, 2], data: new Float32Array(2)}}), release: vi.fn(async () => undefined), outputNames: ['out']};
+        const enPrimarySession = {run: vi.fn().mockRejectedValueOnce(new Error('en GPU lost')).mockResolvedValue({out: {dims: [1, 1, 2], data: new Float32Array(2)}}), release: vi.fn(async () => undefined), outputNames: ['out']};
+        const detCpu = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined)};
+        const enCpu = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined)};
+        const cjkRelease = vi.fn(async () => undefined);
+        const cjkSecondary = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: cjkRelease, outputNames: ['out']};
+        mocks.sessions = [detSession, enPrimarySession];
+        const dictBytes = new TextEncoder().encode('\nA\nB\n').buffer;
+        const cjkDictBytes = new TextEncoder().encode('\n中\n文\n').buffer;
+        mocks.assetsForLang.mockImplementation(async (_lang, opts) => {
+            opts?.onProgress?.(42);
+            return {detection: new ArrayBuffer(2), recognition: new ArrayBuffer(3), charactersDictionary: dictBytes, selectedModel: {id: 'en-v5-int8'}};
+        });
+        mocks.assets.mockResolvedValue({detection: new ArrayBuffer(2), recognition: new ArrayBuffer(4), charactersDictionary: cjkDictBytes});
+        mocks.optionalEn.mockResolvedValueOnce(undefined);
+        mocks.cpuCreate.mockReset().mockResolvedValueOnce(detCpu).mockResolvedValueOnce(cjkSecondary);
+        const progress = vi.fn();
+        const port = await createBrowserMangaOcr(undefined, progress, undefined, 'en');
+        expect(progress).toHaveBeenCalledWith('preparing', 42);
+        // Same EN page stays on primary EN slot without creating secondary session.
+        mocks.recognize.mockImplementationOnce(async function (this: any) {
+            await this.detectionSession.run({x: {type: 'float32', dims: [1, 3, 224, 224]}});
+            return {results: []};
+        });
+        await port.recognize('en-1', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'en'});
+        expect(mocks.assetsForLang).toHaveBeenCalledTimes(2);
+        // Switch to zh-CN -> creates secondary CJK session using wasm (cpuFallbackActive=true after det fallback).
+        mocks.recognize.mockImplementationOnce(async function (this: any) {
+            expect(this.options.recognition.charactersDictionary).toEqual(['', '中', '文', '']);
+            return {results: []};
+        });
+        await port.recognize('zh-1', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'zh-CN'});
+        expect(mocks.cpuCreate).toHaveBeenNthCalledWith(2, expect.any(ArrayBuffer), expect.objectContaining({executionProviders: ['wasm'], graphOptimizationLevel: 'all'}));
+        // Switch back to EN -> reuses primary slot and triggers enRecognition CPU fallback error when EN pack vanishes.
+        mocks.recognize.mockImplementationOnce(async function (this: any) {
+            await expect(this.recognitionSession.run({x: {type: 'float32', dims: [1, 3, 48, 8]}})).rejects.toThrow('英文识别模型不可用');
+            return {results: []};
+        });
+        await expect(port.recognize('en-2', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'en'})).rejects.toThrow('英文识别模型不可用');
+        // Destroy releases secondary CJK session before primary service.destroy().
+        await port.destroy();
+        expect(cjkRelease).toHaveBeenCalledOnce();
+        expect(mocks.destroy).toHaveBeenCalledOnce();
+        expect(enCpu.run).not.toHaveBeenCalled();
+    });
+
+    it('CJK 冷启动在 EN 未缓存时无缝回退，已缓存时懒创建 EN 二级会话并处理创建后取消与销毁', async () => {
+        mocks.gpu.mockResolvedValue({available: true, f16: false});
+        mocks.cpuCreate.mockReset();
+        const cjkPrimary = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined), outputNames: ['out']};
+        const abortedRelease = vi.fn(async () => undefined);
+        const enSecondaryAborted = {run: vi.fn(), release: abortedRelease, outputNames: ['out']};
+        const enRelease = vi.fn(async () => undefined);
+        const enSecondary = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: enRelease, outputNames: ['out']};
+        const enDict = new TextEncoder().encode('\nH\ni\n').buffer;
+        mocks.sessions = [undefined, cjkPrimary];
+        const port = await createBrowserMangaOcr();
+        // EN cache missing -> stays on CJK with zero secondary session creation.
+        mocks.optionalEn.mockResolvedValueOnce(undefined);
+        await port.recognize('en-fallback', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'en'});
+        expect(mocks.cpuCreate).not.toHaveBeenCalled();
+        // Abort immediately after secondary session creation -> releases session and throws AbortError.
+        const controller = new AbortController();
+        mocks.optionalEn.mockResolvedValueOnce({recognition: new ArrayBuffer(3), charactersDictionary: enDict});
+        mocks.cpuCreate.mockImplementationOnce(async () => { controller.abort(); return enSecondaryAborted; });
+        await expect(port.recognize('en-abort', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'en', signal: controller.signal})).rejects.toMatchObject({name: 'AbortError'});
+        expect(abortedRelease).toHaveBeenCalledOnce();
+        // Valid cached EN -> lazily creates secondary EN session (with resolvedSession GPU options) and reuses it.
+        mocks.optionalEn.mockResolvedValueOnce({recognition: new ArrayBuffer(3), charactersDictionary: enDict});
+        mocks.cpuCreate.mockResolvedValueOnce(enSecondary);
+        mocks.recognize.mockImplementationOnce(async function (this: any) {
+            expect(this.options.recognition.charactersDictionary).toEqual(['', 'H', 'i', '']);
+            return {results: []};
+        });
+        await port.recognize('en-live', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'en'});
+        expect(mocks.cpuCreate).toHaveBeenLastCalledWith(expect.any(ArrayBuffer), expect.objectContaining({executionProviders: [{name: 'webgpu', preferredLayout: 'NCHW', validationMode: 'wgpuOnly'}, 'wasm']}));
+        await port.recognize('en-reuse', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'en'});
+        expect(mocks.cpuCreate).toHaveBeenCalledTimes(2);
+        await port.destroy();
+        expect(enRelease).toHaveBeenCalledOnce();
+    });
+
+    it('二级 EN 会话的 GPU 回退闭包成功读取英文权重并切换到 CPU 会话', async () => {
+        mocks.gpu.mockResolvedValue({available: true, f16: false});
+        mocks.cpuCreate.mockReset();
+        const cjkPrimary = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined), outputNames: ['out']};
+        const enRelease = vi.fn(async () => undefined);
+        const enSecondary = {run: vi.fn().mockRejectedValueOnce(new Error('secondary gpu lost')).mockResolvedValue({out: {dims: [1, 1, 2], data: new Float32Array(2)}}), release: enRelease, outputNames: ['out']};
+        const enCpu = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined)};
+        const enDict = new TextEncoder().encode('\nH\ni\n').buffer;
+        mocks.sessions = [undefined, cjkPrimary];
+        const port = await createBrowserMangaOcr();
+        mocks.optionalEn.mockResolvedValue({recognition: new ArrayBuffer(3), charactersDictionary: enDict});
+        mocks.cpuCreate.mockResolvedValueOnce(enSecondary).mockResolvedValueOnce(enCpu);
+        await port.recognize('en-init', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'en'});
+        await expect(enSecondary.run({x: {type: 'float32', dims: [1, 3, 48, 8]}})).resolves.toEqual({out: {dims: [1, 1, 2], data: new Float32Array(2)}});
+        expect(enCpu.run).toHaveBeenCalledOnce();
+        await port.destroy();
+        expect(enRelease).toHaveBeenCalledOnce();
+    });
+
+    it('取消期间释放二级 EN 会话抛错时不掩盖原始 AbortError', async () => {
+        mocks.gpu.mockResolvedValue({available: true, f16: false});
+        mocks.cpuCreate.mockReset();
+        const cjkPrimary = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined), outputNames: ['out']};
+        const abortedRelease = vi.fn(async () => { throw new Error('release boom'); });
+        const enSecondaryAborted = {run: vi.fn(), release: abortedRelease, outputNames: ['out']};
+        const enDict = new TextEncoder().encode('\nH\ni\n').buffer;
+        mocks.sessions = [undefined, cjkPrimary];
+        const port = await createBrowserMangaOcr();
+        const controller = new AbortController();
+        mocks.optionalEn.mockResolvedValueOnce({recognition: new ArrayBuffer(3), charactersDictionary: enDict});
+        mocks.cpuCreate.mockImplementationOnce(async () => { controller.abort(); return enSecondaryAborted; });
+        await expect(port.recognize('en-abort-release-fail', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'en', signal: controller.signal})).rejects.toMatchObject({name: 'AbortError'});
+        expect(abortedRelease).toHaveBeenCalledOnce();
+        await port.destroy();
+    });
+});
+

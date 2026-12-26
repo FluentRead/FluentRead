@@ -44,7 +44,9 @@ vi.mock('@/src/features/document-translation/ui/pdfPreview', () => ({
 }));
 vi.mock('@/src/features/image-translation/ocr', () => ({
     recognizeDocumentImage: mocks.recognize,
-    repairScannedDocumentRegion: mocks.repair,
+}));
+vi.mock('@/src/features/image-translation/inpainting/pipeline', () => ({
+    runUnifiedBackgroundRepairSync: mocks.repair,
 }));
 
 import {
@@ -192,8 +194,8 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
             };
             mocks.renderSourceCanvas.mockResolvedValueOnce(sourceCanvas);
             mocks.repair
-                .mockReturnValueOnce({pixels: new Uint8ClampedArray(0), repairedBoxes: 0, strategies: [], dirtyRects: []})
-                .mockImplementationOnce((rgba: Uint8ClampedArray) => ({pixels: rgba, repairedBoxes: 1, strategies: ['ruled-paper'], dirtyRects: []}));
+                .mockReturnValueOnce({pixels: new Uint8ClampedArray(0), modifiedBoxes: []})
+                .mockImplementationOnce((rgba: Uint8ClampedArray) => ({pixels: rgba, modifiedBoxes: [{x0: 0, y0: 0, x1: 10, y1: 10}]}));
             mocks.canvasToImageBytes.mockResolvedValueOnce(new Uint8Array([137, 80, 78, 71]));
 
             const patches = await repairer({
@@ -215,11 +217,11 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
             });
             expect(ensureLease).toHaveBeenCalledOnce();
             expect(mocks.canvasToImageBytes).toHaveBeenLastCalledWith(expect.anything(), undefined, 'png');
-            // 第二个块仅向 repairScannedDocumentRegion 传入收紧后的 eraseRects，而非整块外框
-            const secondRepairBoxes = mocks.repair.mock.calls[1]?.[3];
-            expect(secondRepairBoxes).toHaveLength(1);
-            expect(secondRepairBoxes[0].width).toBe(120);
-            expect(secondRepairBoxes[0].height).toBe(20);
+            // 第二个块仅向 runUnifiedBackgroundRepairSync 传入收紧后的 eraseRects，而非整块外框
+            const secondRepairRegions = mocks.repair.mock.calls[1]?.[3];
+            expect(secondRepairRegions).toHaveLength(1);
+            expect(secondRepairRegions[0].bbox.x1 - secondRepairRegions[0].bbox.x0).toBe(120);
+            expect(secondRepairRegions[0].bbox.y1 - secondRepairRegions[0].bbox.y0).toBe(20);
             expect(patches).toEqual([{
                 blockIndex: 1,
                 x: 20,
@@ -243,7 +245,7 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
                     }),
                 };
                 mocks.renderSourceCanvas.mockResolvedValueOnce(rotCanvas);
-                mocks.repair.mockImplementationOnce((rgba: Uint8ClampedArray) => ({pixels: rgba, repairedBoxes: 1, strategies: ['exact-flat'], dirtyRects: []}));
+                mocks.repair.mockImplementationOnce((rgba: Uint8ClampedArray) => ({pixels: rgba, modifiedBoxes: [{x0: 0, y0: 0, x1: 10, y1: 10}]}));
                 mocks.canvasToImageBytes.mockResolvedValueOnce(new Uint8Array([137, 80, 78, 71]));
                 const rotPatches = await repairer({
                     pageNumber: 1,
@@ -274,7 +276,7 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
                 height: 1600,
                 getContext: () => ({getImageData: (_x: number, _y: number, w: number, h: number) => ({data: new Uint8ClampedArray(w * h * 4), width: w, height: h})}),
             });
-            mocks.repair.mockReturnValueOnce({pixels: new Uint8ClampedArray(0), repairedBoxes: 0, strategies: [], dirtyRects: []});
+            mocks.repair.mockReturnValueOnce({pixels: new Uint8ClampedArray(0), modifiedBoxes: []});
             expect(await repairer({pageNumber: 1, width: 600, height: 800, sourceBytes: bytes, blocks: [{x: 20, y: 40, width: 100, height: 20}]})).toEqual([]);
 
             vi.stubGlobal('document', {createElement: () => ({width: 0, height: 0, getContext: () => null})});
@@ -283,7 +285,7 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
                 height: 1600,
                 getContext: () => ({getImageData: (_x: number, _y: number, w: number, h: number) => ({data: new Uint8ClampedArray(w * h * 4), width: w, height: h})}),
             });
-            mocks.repair.mockImplementationOnce((rgba: Uint8ClampedArray) => ({pixels: rgba, repairedBoxes: 1, strategies: ['exact-flat'], dirtyRects: []}));
+            mocks.repair.mockImplementationOnce((rgba: Uint8ClampedArray) => ({pixels: rgba, modifiedBoxes: [{x0: 0, y0: 0, x1: 10, y1: 10}]}));
             expect(await repairer({pageNumber: 1, width: 600, height: 800, sourceBytes: bytes, blocks: [{x: 20, y: 40, width: 100, height: 20}]})).toEqual([]);
 
             // createDocumentDownload 在浏览器 DOM 下默认装配 pdfBlockRasterizer 与 pdfBackgroundRepairer，无 DOM 时安全跳过

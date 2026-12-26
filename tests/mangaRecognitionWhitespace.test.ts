@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {createMangaRecognitionWhitespace as create,findClippedTerminalPeriodEvidence,MANGA_RECOGNITION_WHITESPACE_LIMITS as LIMIT,type MangaWhitespaceReceipt,type MangaWhitespaceRun} from '@/src/features/image-translation/services/mangaRecognitionWhitespace';
+import {createMangaRecognitionWhitespace as create,findClippedTerminalPeriodEvidence,MANGA_RECOGNITION_WHITESPACE_LIMITS as LIMIT,type MangaWhitespaceReceipt,type MangaWhitespaceRun} from '@/src/features/image-translation/ocr/mangaRecognitionWhitespace';
 
 const C=LIMIT.classes;
 const dictionary=Array<string>(C).fill('日');dictionary[0]=dictionary[C-1]='';
@@ -392,7 +392,7 @@ describe('共享页累计工作量不因run结束退款',()=>{
     it('同批后续候选也不得越过共享T上限，未获准行不扫描',()=>{
         const boxes=[box(),box(),box()],{controller}=start({boxes});borrowed(controller,0);borrowed(controller,1);borrowed(controller,2);const r=finish(controller,boxes,output(800,3));expect(r.result.map(x=>x.text)).toEqual(['AB12 CD','AB12 CD','AB12CD']);
     });
-    it('constants冻结且完全无Canvas、模型或会话端口',()=>{expect(Object.isFrozen(LIMIT)).toBe(true);expect(Object.keys(create()).sort()).toEqual(['applyToSdkResults','beginPage','beginRun','bindInput','endPage','endRun','observeBorrowedRead','observeOutput']);});
+    it('constants冻结且完全无Canvas、模型或会话端口',()=>{expect(Object.isFrozen(LIMIT)).toBe(true);expect(Object.keys(create()).sort()).toEqual(['applyToSdkResults','beginPage','beginRun','bindInput','endPage','endRun','observeBorrowedRead','observeOutput','refineDirectRow']);});
     it('非恒色裁图的共享直方图按一次扫描筛除超4096色、半透明、并列主色与零预算状态',()=>{
         // 超过 4096 色直接一次扫描早退，不读 logits
         const busy=chromaticImage(120,'busy-border');
@@ -526,5 +526,37 @@ describe('共享页累计工作量不因run结束退款',()=>{
         controller.observeOutput(input,{dims:[1,T,C],data});
         expect(controller.applyToSdkResults([{text:'AB12CD',box:boxes[0]}])[0].text).toBe('AB12 CD');
         controller.endRun();controller.endPage();
+    });
+
+    it('refineDirectRow 覆盖守卫、无效裁图、padded seqLen 恢复与无空隙回退',()=>{
+        const controller=create();
+        const emptyTrace={indices:new Uint32Array(0),spaces:new Float32Array(0),valid:0,paddedWidth:128};
+        const validCrop=image(120);
+        // inactive
+        expect(controller.refineDirectRow(validCrop,120,'AB12CD',[],emptyTrace,dictionary)).toBe('AB12CD');
+        controller.beginPage();
+        // bad dict & bad width/length
+        expect(controller.refineDirectRow(validCrop,120,'AB12CD',[],emptyTrace,[])).toBe('AB12CD');
+        expect(controller.refineDirectRow(validCrop,4,'AB12CD',[],emptyTrace,dictionary)).toBe('AB12CD');
+        // invalid alpha -> project() returns undefined
+        const transparent=image(120);transparent[3]=0;
+        expect(controller.refineDirectRow(transparent,120,'AB12CD',[],emptyTrace,dictionary)).toBe('AB12CD');
+        // gaps === 0 and valid === 0 -> withTerminalPeriod fallback
+        expect(controller.refineDirectRow(validCrop,120,'ABC',[],emptyTrace,dictionary)).toBe('ABC');
+        // valid trace with padded seqLen recovers missing space
+        const T=32,valid=30,indices=new Uint32Array(valid),spaces=new Float32Array(valid);
+        for(const [t,code] of [[2,65],[4,66],[6,49],[8,50],[22,67],[24,68]] as const)indices[t]=code;
+        spaces[15]=0.4;
+        expect(controller.refineDirectRow(validCrop,120,'AB12CD',[],{indices,spaces,valid,paddedWidth:128,seqLen:T},dictionary)).toBe('AB12 CD');
+        // nearFlatGaps path when projection.gaps is empty and trace.valid > 0
+        const nearFlat=new Uint8ClampedArray(200*48*4);
+        for(let y=0;y<48;y++)for(let x=0;x<200;x++){const d=((x*5+y*7)%9)-4;nearFlat.set([250+d,244,232-d,255],(y*200+x)*4);}
+        for(const [x0,x1] of [[8,14],[16,22],[32,38],[40,46],[56,62],[64,70],[80,86],[88,94],[104,110],[112,118]])
+            for(let y=10;y<38;y++)for(let x=x0;x<x1;x++)nearFlat.set([20,20,20,255],(y*200+x)*4);
+        const nfIndices=new Uint32Array(50),nfSpaces=new Float32Array(50);
+        for(const [t,ch] of [[2,'a'],[4,'b'],[8,'c'],[10,'d'],[14,'1'],[16,'2'],[20,'e'],[22,'f'],[26,'a'],[28,'b']] as const)nfIndices[t]=ch.charCodeAt(0);
+        nfIndices[6]=C-1;nfSpaces[6]=0.99;nfSpaces[18]=0.2;
+        expect(controller.refineDirectRow(nearFlat,200,'a b cd 12 ef ab',[],{indices:nfIndices,spaces:nfSpaces,valid:50,paddedWidth:200},dictionary)).toBe('ab cd 12 ef ab');
+        controller.endPage();
     });
 });

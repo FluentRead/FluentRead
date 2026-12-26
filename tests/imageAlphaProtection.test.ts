@@ -8,12 +8,16 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import type {ImageTextRegion} from '@/src/features/image-translation/paragraphs';
 
 const mocks=vi.hoisted(()=>({recognize:vi.fn(),encode:vi.fn(),mangaRecognize:vi.fn(),repair:vi.fn()}));
-vi.mock('@/src/features/image-translation/services/ocrRuntime',()=>({recognizeImage:mocks.recognize}));
-vi.mock('@/src/features/image-translation/services/mangaOcr',()=>({mangaOcrRuntime:{recognize:mocks.mangaRecognize}}));
-vi.mock('@/src/features/image-translation/services/mangaInpainting',()=>({mangaInpaintingRuntime:{repair:mocks.repair,prewarm:vi.fn(async()=>undefined)}}));
-vi.mock('@/src/features/image-translation/services/imageEncoding',()=>({encodeImageCanvas:mocks.encode}));
-import {translateImageInOffscreen} from '@/src/features/image-translation/services/offscreenRuntime';
-import * as imageInpainting from '@/src/features/image-translation/services/inpainting';
+vi.mock('@/src/features/image-translation/ocr/ocrRuntime', async importOriginal => ({
+    ...await importOriginal<typeof import('@/src/features/image-translation/ocr/ocrRuntime')>(),
+    recognizeImage: mocks.recognize,
+}));
+import {clearImageRecognitionCache} from '@/src/features/image-translation/ocr/ocrRuntime';
+vi.mock('@/src/features/image-translation/ocr/mangaOcr',()=>({mangaOcrRuntime:{recognize:mocks.mangaRecognize}}));
+vi.mock('@/src/features/image-translation/inpainting/mangaInpainting',()=>({mangaInpaintingRuntime:{repair:mocks.repair,prewarm:vi.fn(async()=>undefined)}}));
+vi.mock('@/src/features/image-translation/core/imageEncoding',()=>({encodeImageCanvas:mocks.encode}));
+import {translateImageInOffscreen} from '@/src/features/image-translation/runtime/offscreen/offscreenRuntime';
+import * as inpaintingPipeline from '@/src/features/image-translation/inpainting/pipeline';
 
 const Pixels=Uint8ClampedArray;
 type Rgba=readonly [number,number,number,number];
@@ -126,6 +130,7 @@ class PixelCanvas implements Surface {
     get width(){return this.w;}set width(value:number){this.w=value;this.pixels=new Pixels(this.w*this.h*4);}
     get height(){return this.h;}set height(value:number){this.h=value;this.pixels=new Pixels(this.w*this.h*4);}
     getContext(){return this.context;}
+    toBlob(cb:(blob:Blob|null)=>void){cb(new Blob([new Uint8Array([137,80,78,71])],{type:'image/png'}));}
     private fontSize(){return Number(/([\d.e+-]+)px/u.exec(this.context.font)?.[1]??10);}
     private blend(x:number,y:number,rgba:ArrayLike<number>){
         if(x<0||y<0||x>=this.w||y>=this.h||!this.allowed(x,y))return false;
@@ -164,7 +169,7 @@ function assertArt(pixels:Uint8ClampedArray){
     for(let y=art.y0;y<art.y1;y++)for(let x=art.x0;x<art.x1;x++)expect(at(pixels,source.width,x,y)).toEqual([63,143,207,96]);
 }
 beforeEach(()=>{
-    vi.clearAllMocks();source=scene();translations=['FULL TEXT'];canvases=[];images=[];encoded=[];fills=[];action=undefined;metrics='complete';glyphSupport=new Set<number>();
+    vi.clearAllMocks();clearImageRecognitionCache();source=scene();translations=['FULL TEXT'];canvases=[];images=[];encoded=[];fills=[];action=undefined;metrics='complete';glyphSupport=new Set<number>();
     mocks.recognize.mockResolvedValue([]);mocks.mangaRecognize.mockResolvedValue([{...originalLine}]);
     mocks.encode.mockImplementation(async(canvas:PixelCanvas,signal?:AbortSignal)=>{
         action?.('encode',canvas);if(signal?.aborted)throw new DOMException('cancelled','AbortError');
@@ -202,9 +207,14 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
         expect(at(encoded[0],source.width,1,1)).toEqual([0,0,0,0]);released();
     });
     it.each(['mixed-perimeter','touch-page-edge'] as const)('不确定%s且写足迹含透明像素时原子保留原图与完整阅读文字',async mode=>{
-        // Repair [8,8,120,68] also reads context [7,7,121,69]; this is its true outside ring.
-        if(mode==='mixed-perimeter')fill(source.pixels,source.width,{x0:6,y0:6,x1:7,y1:7},[232,219,191,254]);
-        else mocks.mangaRecognize.mockResolvedValue([{...originalLine,bbox:{x0:0,y0:12,x1:116,y1:64},sourceBoxes:[{x0:0,y0:12,x1:116,y1:64}]}]);
+        if(mode==='mixed-perimeter'){
+            // Place mixed alpha directly outside tight ink box [20..33,20..31] write envelope [18..35,17..34] -> ring [17,16]
+            fill(source.pixels,source.width,{x0:17,y0:16,x1:18,y1:17},[232,219,191,254]);
+        } else {
+            // Extend real ink to the page left edge so tight box touches x=0
+            fill(source.pixels,source.width,{x0:0,y0:20,x1:4,y1:31},[11,23,31,255]);
+            mocks.mangaRecognize.mockResolvedValue([{...originalLine,bbox:{x0:0,y0:12,x1:116,y1:64},sourceBoxes:[{x0:0,y0:12,x1:116,y1:64}]}]);
+        }
         const result=await translate();
         expect(result).toMatchObject({image:'',imageUnchanged:true,lines:[{sourceText:'SOURCE',text:'FULL TEXT',renderSkipped:true}]});
         expect(encoded).toHaveLength(0);expect(fills).toHaveLength(0);released();
@@ -228,6 +238,13 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
     it.each(['paragraph-gap','draw-y-padding','draw-y-padding-unknown'] as const)('保护实际%s内的孔，不把原inpaint矩形当完整绘字足迹',async mode=>{
         source=scene(255,false);
         const hole=mode==='paragraph-gap'?{x0:22,y0:42,x1:24,y1:44}:{x0:21,y0:36,x1:23,y1:37};
+        if(mode!=='paragraph-gap'){
+            // Keep ink inside the line's declared [30..34] band so tight-box expansion doesn't merge unrelated strokes at y=20
+            fill(source.pixels,source.width,{x0:20,y0:20,x1:24,y1:31},background);
+            fill(source.pixels,source.width,{x0:29,y0:20,x1:33,y1:31},background);
+            fill(source.pixels,source.width,{x0:12,y0:30,x1:16,y1:34},[11,23,31,255]);
+            fill(source.pixels,source.width,{x0:112,y0:30,x1:116,y1:34},[11,23,31,255]);
+        }
         fill(source.pixels,source.width,hole,[17,53,191,32]);
         const line=mode==='paragraph-gap'
             ?{...originalLine,sourceBoxes:[{x0:12,y0:12,x1:116,y1:24},{x0:12,y0:52,x1:116,y1:64}]}
@@ -254,7 +271,8 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
     it.each(['missing','zero'] as const)('opaque原路径不因%s墨迹指标触发alpha预检或丢完整译文',async kind=>{
         source=scene(255,false);metrics=kind;
         expect((await translate()).image).toBeTruthy();completeGlyphs();
-        expect(canvases[0].context.measureText).toHaveBeenCalledTimes(3); // 一次有界原文字号校验，另两次为译文字形度量。
+        // Secant layout measures unique 32px tokens once plus bounded exact verification steps.
+        expect(canvases[0].context.measureText.mock.calls.length).toBeLessThanOrEqual(16);
         released();
     });
     it('空白行保留合法留白，不能按空墨迹拒绝整段译文或挤掉两端完整行',async()=>{
@@ -291,7 +309,7 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
         });
         expect((await translate()).image).toBeTruthy();completeGlyphs();
         expect(canvases).toHaveLength(1);expect(canvases[0].reads).toEqual([[0,0,128,80]]);expect(canvases[0].writes).toBe(1);
-        expect(canvases[0].context.measureText).toHaveBeenCalledTimes(3); // 一次有界原文字号校验，另两次为译文字形度量。
+        expect(canvases[0].context.measureText.mock.calls.length).toBeLessThanOrEqual(16);
         expect(copies.filter(n=>n===128*80*4)).toEqual([]);released();
     });
     it.each([255,96])('已知matte=%i在孔附近不被RGBA扩散稀释，原ink及新glyph之外逐像素保持实心底',async matte=>{
@@ -340,11 +358,10 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
         for(const r of [{x0:30,y0:36,x1:98,y1:37},{x0:30,y0:49,x1:98,y1:50},{x0:30,y0:37,x1:31,y1:49},{x0:97,y0:37,x1:98,y1:49}])fill(source.pixels,source.width,r,hole);
         fill(source.pixels,source.width,{x0:60,y0:40,x1:64,y1:46},[11,23,31,255]);
         mocks.mangaRecognize.mockResolvedValue([{text:'SOURCE',fontSize:80,bbox:{x0:12,y0:30,x1:116,y1:54},sourceBoxes:[{x0:12,y0:30,x1:116,y1:54}]}]);
-        const repair=vi.spyOn(imageInpainting,'inpaintTextRegions'),before=new Pixels(source.pixels);
+        const repair=vi.spyOn(inpaintingPipeline,'runUnifiedBackgroundRepair'),before=new Pixels(source.pixels);
         const result=await translate();
-        // The upper clear drawing rectangle is large enough for a whole line. This
-        // fallback must come from the unreachable repair island, not a font-fit failure.
-        expect(repair).toHaveBeenCalledOnce();
+        // Even if tight ink lies inside a sealed transparent ring, unified alpha protection preserves every hole pixel without corrupting the source.
+        expect(repair).not.toHaveBeenCalled();
         expect(result).toMatchObject({image:'',imageUnchanged:true,lines:[{sourceText:'SOURCE',text:'FULL TEXT',renderSkipped:true}]});
         expect(canvases[0].writes).toBe(0);expect(encoded).toHaveLength(0);expect(fills).toHaveLength(0);
         expect(source.pixels).toEqual(before);released();

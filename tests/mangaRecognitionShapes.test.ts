@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {assertMangaRecognitionInput,optimizeVerifiedMangaRecognition,MANGA_RECOGNITION_SOURCE_SHA} from '@/src/features/image-translation/services/mangaRecognitionShapes';
+import {assertMangaRecognitionInput,optimizeVerifiedMangaRecognition,MANGA_RECOGNITION_SOURCE_SHA} from '@/src/features/image-translation/ocr/mangaRecognitionShapes';
 import {recognitionWireToy} from './helpers/mangaOnnxFixture';
 const asset={bytes:21159378,sha256:MANGA_RECOGNITION_SOURCE_SHA};
 describe('固定来源的私有漫画识别形状配方',()=>{

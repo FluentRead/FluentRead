@@ -7,7 +7,7 @@ import {createOpenOptionsPageHandler} from '@/src/features/settings/background';
 import {IMAGE_LOCAL_FAILURES, imageLocalFailureMessage, imageTranslationFailureCode, imageTranslationFailureResponse, createImageTranslationFailure} from '@/src/features/image-translation/failure';
 import {createImageControls, IMAGE_CONTROLS_CSS} from '@/src/features/image-translation/content/controls';
 import {IMAGE_READER_CSS} from '@/src/features/image-translation/content/textReader';
-import {sendCancellableImageOperation, prepareImageOcrLanguages} from '@/src/features/image-translation/services/client';
+import {sendCancellableImageOperation, prepareImageOcrLanguages} from '@/src/features/image-translation/runtime/content/client';
 import {imageTranslationProgressTransport} from '@/src/features/image-translation/background/offscreenAdapter';
 import {getImageLabelSlots, getTranslationRequestControl, attachTranslationGlossaryContext} from '@/src/services/translation/requestSnapshot';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
@@ -121,7 +121,7 @@ it('图片上下文限制为四个邻段和标题，批译不重复附送整图�
 it('AI 图片邻文走篇章通道，重复短句保留各自位置且已是目标语言的正文不重译', async () => {
     const translateTexts = vi.fn(async (request: {origin:string;discourseContext:string}) => {
         const reference = JSON.parse(request.discourseContext);
-        return `译区${reference.currentRegion}`;
+        return `译区${String(reference.position).replace('region:', '')}`;
     });
     const current = setup({getTranslationService:()=> 'openai',supportsBatchTranslation:()=>true,isTextContextEnabled:()=>true,translateTexts,
         getGlossaryConfig:()=>({glossaryEnabled:false,glossaryLibraries:[],from:'en',to:'zh-CN'})});
@@ -130,10 +130,26 @@ it('AI 图片邻文走篇章通道，重复短句保留各自位置且已是目�
         .resolves.toMatchObject({success:true,translations:['路线说明','译区2','译区3','译区4','译区5','译区6']});
     const calls = translateTexts.mock.calls.map(([request])=>request);
     expect(calls.filter(request=>request.origin==='RIGHT.')).toHaveLength(2);
-    expect(JSON.parse(calls[1].discourseContext)).toEqual({source:'neighboring image OCR',currentRegion:3,neighbors:[
-        {region:1,text:'路线说明'},{region:2,text:'TURN TOWARD THE EAST.'},{region:4,text:'LATER AT THE QUIZ.'},{region:5,text:'IS YOUR ANSWER CORRECT?'}]});
-    expect(JSON.parse(calls[4].discourseContext)).toEqual({source:'neighboring image OCR',currentRegion:6,neighbors:[
-        {region:4,text:'LATER AT THE QUIZ.'},{region:5,text:'IS YOUR ANSWER CORRECT?'}]});
+    expect(JSON.parse(calls[1].discourseContext)).toMatchObject({
+        version: 1,
+        section: 'image-ocr',
+        position: 'region:3',
+        evidence: [
+            {kind: 'nearby', blockId: 'region-1', position: 'region:1', source: '路线说明'},
+            {kind: 'nearby', blockId: 'region-2', position: 'region:2', source: 'TURN TOWARD THE EAST.'},
+            {kind: 'nearby', blockId: 'region-4', position: 'region:4', source: 'LATER AT THE QUIZ.'},
+            {kind: 'nearby', blockId: 'region-5', position: 'region:5', source: 'IS YOUR ANSWER CORRECT?'},
+        ],
+    });
+    expect(JSON.parse(calls[4].discourseContext)).toMatchObject({
+        version: 1,
+        section: 'image-ocr',
+        position: 'region:6',
+        evidence: [
+            {kind: 'nearby', blockId: 'region-4', position: 'region:4', source: 'LATER AT THE QUIZ.'},
+            {kind: 'nearby', blockId: 'region-5', position: 'region:5', source: 'IS YOUR ANSWER CORRECT?'},
+        ],
+    });
     for (const request of calls) {
         expect(request).toMatchObject({pageContext:'',enableAIContext:true});
         expect(request.discourseContext).not.toContain('Unrelated webpage title');
@@ -199,11 +215,13 @@ it('图片篇章证据限制 JSON 编码预算且不截断 Unicode 码点，单�
     const texts = ['Emoji '+ '😀'.repeat(500), 'Control '+ '\u0001'.repeat(500), 'CURRENT SENTENCE.', 'Long '+ 'x'.repeat(500), 'Short text.'];
     await current.handler(IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE).handle({type:IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,texts});
     for (const [request] of translateTexts.mock.calls as unknown as Array<[{discourseContext:string}]>) {
-        expect(request.discourseContext.length).toBeLessThan(2200);
+        expect(request.discourseContext.length).toBeLessThan(2401);
         const reference = JSON.parse(request.discourseContext);
-        for (const row of reference.neighbors) {
-            expect(row.text.length).toBeLessThanOrEqual(240);
-            expect(/[\uD800-\uDBFF]$/u.test(row.text)).toBe(false);
+        expect(reference.version).toBe(1);
+        for (const row of reference.evidence) {
+            expect(row.kind).toBe('nearby');
+            expect(row.source.length).toBeLessThanOrEqual(240);
+            expect(/[\uD800-\uDBFF]$/u.test(row.source)).toBe(false);
         }
     }
     translateTexts.mockClear();
@@ -232,7 +250,7 @@ it('AI 图片上下文开关在任务开始读取一次，关闭时继续数组�
 it('AI 相同短句按位置乱序完成仍正确回填，失败显示真实位置并取消同一图片余下请求', async () => {
     const waits = new Map<number,ReturnType<typeof deferred<string>>>(), requests: object[] = [];
     const translateTexts = vi.fn((request: {discourseContext:string}) => {
-        const index = JSON.parse(request.discourseContext).currentRegion;
+        const index = Number(String(JSON.parse(request.discourseContext).position).replace('region:', ''));
         const wait = deferred<string>(); waits.set(index,wait); requests.push(request); return wait.promise;
     });
     const current = setup({supportsBatchTranslation:()=>true,isTextContextEnabled:()=>true,translateTexts});

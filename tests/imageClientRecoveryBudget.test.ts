@@ -3,7 +3,7 @@
  * 定时器与单调时钟同步推进，墙钟跳变单独设置，不将系统时间调整当作真实耗时。
  */
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {translateImageInExtension} from '@/src/features/image-translation/services/client';
+import {translateImageInExtension} from '@/src/features/image-translation/runtime/content/client';
 import {IMAGE_PROGRESS_MESSAGE_TYPE} from '@/src/features/image-translation/progress';
 
 type Message = {type: string; requestId: string; timeoutMs?: number; manga?: boolean};

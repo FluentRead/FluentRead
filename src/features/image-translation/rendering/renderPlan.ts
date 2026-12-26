@@ -1,0 +1,336 @@
+/**
+ * @file src/features/image-translation/rendering/renderPlan.ts
+ * 文件职责：将单遍版面 IR 与背景修补分类结果编译为轻量化、可序列化的 ImageRenderPlan，并提供按需整图合成绘制入口。
+ * 主要内容：纯色与高亮区域仅产出矢量填充描述符实现零像素字节传输；仅对纹理区域按有限并发裁剪编码无损 PNG 脏矩形补丁；调用整页字号与字重协调、单行全大写标题垂直余量扩张、背景感知平滑字色与描边抑制、字体族匹配及带最小可读字号下限的快速割线排版生成结构化文本块，并保留 sourceText 供双语悬停与复制；synthesizeCompositeCanvas 按矢量擦除、高亮保留、纹理补丁顺序合成并委托 drawRenderTextBlocks 绘制文本。
+ * 模块边界：协调 harmonization、typography、typographyCore、textBlockDraw 与 imageIo 模块，兼容 sceneIr 的 ImageRenderPlan 契约；不直接操作宿主页 DOM、不调用翻译接口或管理扩展消息。
+ */
+import type {
+    HighlightEraseSpan,
+    ImageBox,
+    ImageRenderPlan,
+    LayoutParagraph,
+    PageLayoutIR,
+    RenderTextBlock,
+    TexturePatchDescriptor,
+    VectorEraseRect,
+} from '../core/sceneIr';
+import {
+    formatRgbColor,
+    getRgbRelativeLuminance,
+    harmonizeParagraphFontSizes,
+    harmonizeParagraphFontWeights,
+    resolveComfortableLineHeight,
+    resolveImageFontFamily,
+    selectContrastingTextColor,
+    shouldDrawBackgroundStroke,
+    type HarmonizationCandidate,
+    type RegionBackgroundKind,
+} from './harmonization';
+import {encodeDirtyRectPatchPng, type ImageIoPorts, type ImageSourceLike} from './imageIo';
+import {drawRenderTextBlocks} from './textBlockDraw';
+import {computeTextBlockLayout, type MeasureTelemetry} from './typography';
+import {MIN_LEGIBLE_FONT_SIZE} from './typographyCore';
+
+const PATCH_ENCODE_CONCURRENCY = 4;
+
+export interface HybridRenderTextBlock extends RenderTextBlock {
+    readonly sourceText?: string;
+    readonly drawStroke: boolean;
+    readonly lines?: readonly string[];
+    readonly fontFamily?: string;
+    readonly strokeWidth?: number;
+}
+
+export interface HybridImageRenderPlan extends Omit<ImageRenderPlan, 'textBlocks'> {
+    readonly textBlocks: readonly HybridRenderTextBlock[];
+}
+
+export interface RepairClassification {
+    readonly vectorEraseRects?: readonly VectorEraseRect[];
+    readonly highlightEraseSpans?: readonly HighlightEraseSpan[];
+    readonly texturedBoxes?: readonly ImageBox[];
+    readonly paragraphBackgroundKinds?: Readonly<Record<number, RegionBackgroundKind>>;
+}
+
+export interface BuildRenderPlanInput {
+    readonly layout: PageLayoutIR;
+    readonly repair: RepairClassification;
+    readonly translations: readonly string[] | Readonly<Record<number, string>>;
+    readonly repairedSource?: ImageSourceLike;
+    readonly measureCtx?: CanvasRenderingContext2D;
+    readonly ioPorts?: ImageIoPorts;
+    readonly telemetry?: MeasureTelemetry;
+}
+
+function boxesIntersect(a: ImageBox, b: ImageBox): boolean {
+    return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
+function resolveTranslation(
+    translations: BuildRenderPlanInput['translations'],
+    paragraph: LayoutParagraph,
+    index: number,
+): string {
+    const raw = Array.isArray(translations)
+        ? translations[index]
+        : (translations as Readonly<Record<number, string>>)[paragraph.id];
+    return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function isSingleLineAllCaps(text: string, rowCount: number): boolean {
+    if (rowCount !== 1) return false;
+    let upper = 0;
+    for (const ch of text) {
+        if (ch >= 'a' && ch <= 'z') return false;
+        if (ch >= 'A' && ch <= 'Z') upper += 1;
+    }
+    return upper >= 2;
+}
+
+function expandAllCapsVerticalBox(
+    paragraph: LayoutParagraph,
+    allParagraphs: readonly LayoutParagraph[],
+    pageHeight: number,
+    backgroundKind: RegionBackgroundKind,
+    rowCount: number,
+): ImageBox {
+    if (backgroundKind !== 'solid' || !isSingleLineAllCaps(paragraph.text, rowCount)) {
+        return paragraph.bbox;
+    }
+    const base = paragraph.bbox;
+    const baseH = Math.max(1, base.y1 - base.y0);
+    const capH = paragraph.capHeight > 0 ? paragraph.capHeight : baseH;
+    const pad = Math.round(capH * 0.18);
+    if (pad <= 0 || baseH >= capH + pad * 2) return base;
+    let y0 = Math.max(0, base.y0 - pad);
+    let y1 = Math.min(pageHeight, base.y1 + pad);
+    for (const other of allParagraphs) {
+        if (other.id === paragraph.id) continue;
+        if (other.bbox.x1 <= base.x0 || other.bbox.x0 >= base.x1) continue;
+        if (other.bbox.y1 <= base.y0) y0 = Math.max(y0, other.bbox.y1 + 1);
+        else if (other.bbox.y0 >= base.y1) y1 = Math.min(y1, other.bbox.y0 - 1);
+    }
+    return y0 === base.y0 && y1 === base.y1
+        ? base
+        : {x0: base.x0, y0: Math.min(y0, base.y0), x1: base.x1, y1: Math.max(y1, base.y1)};
+}
+
+function estimateInitialFontSize(paragraph: LayoutParagraph, bbox: ImageBox): number {
+    const boxHeight = Math.max(1, bbox.y1 - bbox.y0);
+    const rowCount = Math.max(1, paragraph.sourceBoxes.length);
+    const raw = paragraph.baselinePitch > 0
+        ? paragraph.baselinePitch / 1.24
+        : paragraph.capHeight > 0
+            ? paragraph.capHeight / 0.72
+            : paragraph.xHeight > 0
+                ? paragraph.xHeight / 0.52
+                : boxHeight / rowCount;
+    return Math.max(MIN_LEGIBLE_FONT_SIZE, Math.min(boxHeight * 1.15, raw));
+}
+
+async function encodeTexturePatches(
+    texturedBoxes: readonly ImageBox[],
+    repairedSource: ImageSourceLike,
+    ioPorts?: ImageIoPorts,
+): Promise<TexturePatchDescriptor[]> {
+    const results = new Array<TexturePatchDescriptor>(texturedBoxes.length);
+    let nextIndex = 0;
+    const workerCount = Math.min(PATCH_ENCODE_CONCURRENCY, texturedBoxes.length);
+    const workers = Array.from({length: workerCount}, async () => {
+        while (nextIndex < texturedBoxes.length) {
+            const current = nextIndex;
+            nextIndex += 1;
+            results[current] = await encodeDirtyRectPatchPng(repairedSource, texturedBoxes[current], ioPorts);
+        }
+    });
+    await Promise.all(workers);
+    return results;
+}
+
+function classifyParagraphBackground(
+    paragraph: LayoutParagraph,
+    repair: RepairClassification,
+    texturedBoxes: readonly ImageBox[],
+    highlightErases: readonly HighlightEraseSpan[],
+): RegionBackgroundKind {
+    const explicit = repair.paragraphBackgroundKinds?.[paragraph.id];
+    if (explicit) return explicit;
+    if (texturedBoxes.some(box => boxesIntersect(paragraph.bbox, box))) return 'textured';
+    const hitsHighlight = highlightErases.some(span =>
+        boxesIntersect(paragraph.bbox, {
+            x0: span.x,
+            y0: span.y,
+            x1: span.x + span.width,
+            y1: span.y + span.height,
+        }),
+    );
+    if (hitsHighlight || paragraph.secondaryBg) return 'highlight-segments';
+    return 'solid';
+}
+
+/** 将 PageLayoutIR、修补分类和译文编译为可序列化的混合渲染计划。 */
+export async function buildImageRenderPlan(
+    input: BuildRenderPlanInput,
+): Promise<HybridImageRenderPlan> {
+    const {layout, repair, translations, repairedSource, measureCtx, ioPorts, telemetry} = input;
+    const vectorErases: VectorEraseRect[] = [...(repair.vectorEraseRects ?? [])];
+    const highlightErases: HighlightEraseSpan[] = [...(repair.highlightEraseSpans ?? [])];
+    const texturedBoxes: readonly ImageBox[] = repair.texturedBoxes ?? [];
+
+    const texturePatches: TexturePatchDescriptor[] = texturedBoxes.length > 0 && repairedSource
+        ? await encodeTexturePatches(texturedBoxes, repairedSource, ioPorts)
+        : [];
+
+    const activeEntries: Array<{
+        paragraph: LayoutParagraph;
+        effectiveBox: ImageBox;
+        translated: string;
+        backgroundKind: RegionBackgroundKind;
+        isBodyText: boolean;
+        rowCount: number;
+    }> = [];
+    const candidates: HarmonizationCandidate[] = [];
+
+    for (let index = 0; index < layout.paragraphs.length; index += 1) {
+        const paragraph = layout.paragraphs[index];
+        if (paragraph.preserveSource || paragraph.isLogoOrIcon) continue;
+        const translated = resolveTranslation(translations, paragraph, index);
+        if (!translated) continue;
+        const rowCount = Math.max(1, paragraph.sourceBoxes.length);
+        const isBodyText = rowCount >= 2 || translated.length >= 24;
+        const backgroundKind = classifyParagraphBackground(paragraph, repair, texturedBoxes, highlightErases);
+        const effectiveBox = expandAllCapsVerticalBox(paragraph, layout.paragraphs, layout.height, backgroundKind, rowCount);
+        activeEntries.push({paragraph, effectiveBox, translated, backgroundKind, isBodyText, rowCount});
+        candidates.push({
+            id: paragraph.id,
+            bbox: effectiveBox,
+            columnId: paragraph.columnId,
+            rowCount,
+            xHeight: paragraph.xHeight,
+            capHeight: paragraph.capHeight,
+            baselinePitch: paragraph.baselinePitch > 0 ? paragraph.baselinePitch : undefined,
+            fontStyle: paragraph.fontStyle,
+            fontWeight: paragraph.fontWeight,
+            estimatedFontSize: estimateInitialFontSize(paragraph, effectiveBox),
+            isHeading: paragraph.fontWeight >= 600 && !isBodyText,
+        });
+    }
+
+    const harmonizedSizes = harmonizeParagraphFontSizes(candidates);
+    const harmonizedWeights = harmonizeParagraphFontWeights(candidates);
+    const textBlocks: HybridRenderTextBlock[] = [];
+
+    for (const entry of activeEntries) {
+        const {paragraph, effectiveBox, translated, backgroundKind, isBodyText, rowCount} = entry;
+        const boxWidth = Math.max(1, effectiveBox.x1 - effectiveBox.x0);
+        const boxHeight = Math.max(1, effectiveBox.y1 - effectiveBox.y0);
+        const fontFamily = resolveImageFontFamily(paragraph.fontStyle);
+        const maxFontSize = harmonizedSizes.get(paragraph.id)!;
+        const fontWeight = harmonizedWeights.get(paragraph.id)!;
+        const sourceLinePitch = paragraph.baselinePitch > 0 ? paragraph.baselinePitch : undefined;
+
+        let fontSize = maxFontSize;
+        let lineHeight = resolveComfortableLineHeight({
+            fontSize,
+            lineCount: rowCount,
+            boxHeight,
+            isBodyText,
+            sourceLinePitch,
+        });
+        let lines: readonly string[] | undefined;
+
+        if (measureCtx) {
+            const laidOut = computeTextBlockLayout(measureCtx, {
+                text: translated,
+                width: boxWidth,
+                height: boxHeight,
+                maxFontSize,
+                fontFamily,
+                fontWeight,
+                isBodyText,
+                sourceLinePitch,
+                telemetry,
+            });
+            fontSize = laidOut.fontSize;
+            lineHeight = laidOut.lineHeight;
+            lines = laidOut.lines;
+        }
+
+        const color = selectContrastingTextColor(paragraph.primaryBg, paragraph.inkColor, paragraph.secondaryBg);
+        const drawStroke = shouldDrawBackgroundStroke({
+            backgroundKind,
+            inkRgb: paragraph.inkColor,
+            backgroundRgb: paragraph.primaryBg,
+            secondaryBackgroundRgb: paragraph.secondaryBg,
+        });
+        const isLightText = color === '#ffffff'
+            || (color === formatRgbColor(paragraph.inkColor) && getRgbRelativeLuminance(paragraph.inkColor) > 0.45);
+        const strokeColor = drawStroke ? (isLightText ? '#111827' : '#ffffff') : undefined;
+
+        textBlocks.push({
+            id: paragraph.id,
+            text: translated,
+            sourceText: paragraph.text,
+            bbox: effectiveBox,
+            align: paragraph.align,
+            fontSize,
+            lineHeight,
+            fontWeight,
+            fontStyle: paragraph.fontStyle,
+            fontFamily,
+            color,
+            backgroundColor: formatRgbColor(paragraph.primaryBg),
+            drawStroke,
+            ...(strokeColor ? {strokeColor} : {}),
+            ...(lines ? {lines} : {}),
+            ...(backgroundKind === 'highlight-segments' ? {preserveHighlight: true} : {}),
+        });
+    }
+
+    return {
+        width: layout.width,
+        height: layout.height,
+        isOpaquePage: layout.isOpaquePage,
+        mode: texturePatches.length === 0 ? 'vector-overlay' : 'dirty-patches',
+        vectorErases,
+        highlightErases,
+        texturePatches,
+        textBlocks,
+    };
+}
+
+/** 按原图、矢量擦除、高亮保留、纹理补丁与条件描边文本的顺序合成单张导出画布。 */
+export function synthesizeCompositeCanvas(
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+    width: number,
+    height: number,
+    source: ImageSourceLike,
+    plan: HybridImageRenderPlan | ImageRenderPlan,
+    patchBitmaps: readonly ImageSourceLike[] = [],
+): void {
+    ctx.save();
+    try {
+        ctx.drawImage(source as CanvasImageSource, 0, 0, width, height);
+
+        for (const rect of plan.vectorErases) {
+            ctx.fillStyle = formatRgbColor(rect.fill);
+            ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+        }
+
+        for (const span of plan.highlightErases) {
+            ctx.fillStyle = formatRgbColor(span.highlight);
+            ctx.fillRect(span.x, span.y, span.width, span.height);
+        }
+
+        for (let index = 0; index < plan.texturePatches.length; index += 1) {
+            const bitmap = patchBitmaps[index];
+            if (!bitmap) continue;
+            const patch = plan.texturePatches[index];
+            ctx.drawImage(bitmap as CanvasImageSource, patch.x, patch.y, patch.width, patch.height);
+        }
+
+        drawRenderTextBlocks(ctx, plan.textBlocks);
+    } finally {
+        ctx.restore();
+    }
+}

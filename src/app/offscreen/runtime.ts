@@ -191,6 +191,33 @@ export function startOffscreenApp(): void {
     const downloads = createDownloadProgressPublisher((message) => {
         runtime.sendMessage(message, () => void runtime.lastError);
     }, {heartbeatIntervalMs: 15_000});
+    const IMAGE_OP_KEEP_ALIVE_INTERVAL_MS = 15_000;
+    let activeImageOps = 0;
+    let imageKeepAliveTimer: ReturnType<typeof setInterval> | undefined;
+    let runtimeDisposed = false;
+    const stopImageKeepAlive = () => {
+        if (imageKeepAliveTimer !== undefined) {
+            clearInterval(imageKeepAliveTimer);
+            imageKeepAliveTimer = undefined;
+        }
+    };
+    const emitImageKeepAlive = () => {
+        try {
+            runtime.sendMessage({type: 'fluentReadOffscreenKeepAlive'}, () => void runtime.lastError);
+        } catch { /* 已失效的 runtime 忽略心跳。 */ }
+    };
+    const withImageKeepAlive = async <T>(operation: () => Promise<T>): Promise<T> => {
+        activeImageOps++;
+        if (!runtimeDisposed && imageKeepAliveTimer === undefined) {
+            imageKeepAliveTimer = setInterval(emitImageKeepAlive, IMAGE_OP_KEEP_ALIVE_INTERVAL_MS);
+        }
+        try {
+            return await operation();
+        } finally {
+            activeImageOps = Math.max(0, activeImageOps - 1);
+            if (activeImageOps === 0) stopImageKeepAlive();
+        }
+    };
     const videoAiKeepAlive = createVideoAiKeepAlive(() => {
         runtime.sendMessage({type: DOWNLOAD_PROGRESS_MESSAGE, id: VIDEO_AI_KEEP_ALIVE_ID}, () => void runtime.lastError);
     });
@@ -369,8 +396,13 @@ export function startOffscreenApp(): void {
             (chromeTranslation.getLoaded() ?? await chromeTranslation.load()).translateBatchWithChromeApi(items, self as ChromeTranslationEnvironment, signal, options),
         ttsPlayer,
         readAlongPlayer,
-        translateImage: async (...args) => (await imageTranslation.load()).translateImageInOffscreen(...args),
-        translateArea: async (...args) => (await imageTranslation.load()).translateAreaInOffscreen(...args),
+        translateImage: (image, sourceLanguage, title, signal, requestId, manga, ocrEngine, mangaViewport, inferenceBackend, preferRenderPlan) =>
+            withImageKeepAlive(async () => (await imageTranslation.load()).translateImageInOffscreen(
+                image, sourceLanguage, title, signal, requestId, manga, ocrEngine, mangaViewport, inferenceBackend,
+                preferRenderPlan === undefined ? undefined : {preferRenderPlan},
+            )),
+        renderPreRecognizedImage: (input) => withImageKeepAlive(async () => (await imageTranslation.load()).renderPreRecognizedImageInOffscreen(input)),
+        translateArea: (...args) => withImageKeepAlive(async () => (await imageTranslation.load()).translateAreaInOffscreen(...args)),
         cropArea: async (image, selection, signal) => (await imageTranslation.load()).cropAreaInOffscreen(image, selection, signal),
         fetchImage: async (...args) => (await imageTranslation.load()).fetchImageInOffscreen(...args),
         // 后台按语言逐个请求；标识与界面按语言订阅的键一致。
@@ -481,7 +513,7 @@ export function startOffscreenApp(): void {
                             inference: loadedImage.mangaInferenceClient.getDiagnostics(),
                         };
                     }
-                    const {mangaOcrModelStatus} = await import('@/src/features/image-translation/services/mangaOcrAssets');
+                    const {mangaOcrModelStatus} = await import('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets');
                     return {...await mangaOcrModelStatus()};
                 };
                 const readLocalTtsOverview = async () => {
@@ -593,6 +625,9 @@ export function startOffscreenApp(): void {
         ? installExtensionPageMessageListener(window as unknown as ExtensionPageMessageTarget, listener)
         : undefined;
     window.addEventListener('pagehide', () => {
+        runtimeDisposed = true;
+        activeImageOps = 0;
+        stopImageKeepAlive();
         chrome.runtime.onMessage.removeListener?.(listener);
         removePageListener?.();
         listener.dispose();

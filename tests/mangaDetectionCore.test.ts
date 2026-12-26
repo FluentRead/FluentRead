@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {createMangaDetectionCore,MANGA_DETECTION_CORE_LIMITS as limits} from '@/src/features/image-translation/services/mangaDetectionCore';
+import {createMangaDetectionCore,MANGA_DETECTION_CORE_LIMITS as limits} from '@/src/features/image-translation/ocr/mangaDetectionCore';
 type Core=ReturnType<typeof createMangaDetectionCore>;
 const rect={x0:10,y0:10,x1:20,y1:20};
 const box=()=>({x:10,y:10,width:10,height:10});

@@ -37,41 +37,42 @@ const ocrMocks = vi.hoisted(() => ({
     drawTranslatedImageText: vi.fn(),
     getImageSourceTextStyle: vi.fn(),
     getImageTextBackgroundColor: vi.fn(),
+    getImageTextBackgroundRgb: vi.fn(),
     harmonizeImageSiblingFontSizes: vi.fn(),
     mightNeedRareImageFont: vi.fn(),
     prepareRareImageFont: vi.fn(),
-    detectImageSingleLineAlignment: vi.fn(),
+    inferNormalImageAlignments: vi.fn(),
+    isAmbiguousEqualWidthParagraph: vi.fn(),
 }));
 
-vi.mock('@/src/features/image-translation/services/ocrRuntime', () => ({
+vi.mock('@/src/features/image-translation/ocr/ocrRuntime', () => ({
     recognizeImage: ocrMocks.recognizeImage,
 }));
-vi.mock('@/src/features/image-translation/services/inpainting', () => ({
-    inpaintTextRegions: ocrMocks.inpaintTextRegions,
-}));
-vi.mock('@/src/features/image-translation/services/sourceAppearance', () => ({
+vi.mock('@/src/features/image-translation/rendering/sourceAppearance', () => ({
     observeImageSourceAppearances: ocrMocks.observeImageSourceAppearances,
 }));
-vi.mock('@/src/features/image-translation/services/rendering', () => ({
+vi.mock('@/src/features/image-translation/rendering/rendering', () => ({
     drawTranslatedImageText: ocrMocks.drawTranslatedImageText,
     getImageSourceTextStyle: ocrMocks.getImageSourceTextStyle,
     getImageTextBackgroundColor: ocrMocks.getImageTextBackgroundColor,
+    getImageTextBackgroundRgb: ocrMocks.getImageTextBackgroundRgb,
     harmonizeImageSiblingFontSizes: ocrMocks.harmonizeImageSiblingFontSizes,
 }));
-vi.mock('@/src/features/image-translation/services/imageTextFont', () => ({
+vi.mock('@/src/features/image-translation/rendering/imageTextFont', () => ({
     IMAGE_TEXT_FONT: 'sans-serif',
     mightNeedRareImageFont: ocrMocks.mightNeedRareImageFont,
     prepareRareImageFont: ocrMocks.prepareRareImageFont,
 }));
-vi.mock('@/src/features/image-translation/services/sourceAlignment', () => ({
-    detectImageSingleLineAlignment: ocrMocks.detectImageSingleLineAlignment,
+vi.mock('@/src/features/image-translation/layout/sourceAlignment', () => ({
+    inferNormalImageAlignments: ocrMocks.inferNormalImageAlignments,
+    isAmbiguousEqualWidthParagraph: ocrMocks.isAmbiguousEqualWidthParagraph,
 }));
 
 import {
     hasDiagramVisualBarrier,
     renderTranslatedDocumentFigure,
     rerenderDocumentFigureLines,
-} from '@/src/features/image-translation/services/documentFigureRender';
+} from '@/src/features/image-translation/runtime/offscreen/documentFigureRender';
 
 // Valid minimal 1x1 white PNG for PDF embedding tests.
 const MINIMAL_PNG = Uint8Array.from([
@@ -744,9 +745,11 @@ describe('documentFigureRender', () => {
         ocrMocks.observeImageSourceAppearances.mockReturnValue(new Map());
         ocrMocks.getImageSourceTextStyle.mockReturnValue({fontSize: 16, inkBounds: undefined, orientation: undefined});
         ocrMocks.getImageTextBackgroundColor.mockReturnValue('rgb(255,255,255)');
+        ocrMocks.getImageTextBackgroundRgb.mockReturnValue([255, 255, 255]);
         ocrMocks.harmonizeImageSiblingFontSizes.mockImplementation((items: Array<{effectiveFontSize: number}>) =>
             items.map(item => item.effectiveFontSize));
-        ocrMocks.detectImageSingleLineAlignment.mockReturnValue('center');
+        ocrMocks.inferNormalImageAlignments.mockReturnValue(new Map());
+        ocrMocks.isAmbiguousEqualWidthParagraph.mockReturnValue(false);
     });
 
     afterEach(() => {
@@ -797,14 +800,28 @@ describe('documentFigureRender', () => {
 
         const mockCtx = {
             font: '',
+            direction: 'ltr',
+            textAlign: 'left',
+            textBaseline: 'alphabetic',
             fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 0,
+            lineJoin: 'round',
             fillRect: vi.fn(),
+            beginPath: vi.fn(),
+            rect: vi.fn(),
+            clip: vi.fn(),
+            fillText: vi.fn(),
+            strokeText: vi.fn(),
             drawImage: vi.fn(),
             getImageData: vi.fn(() => ({data: new Uint8ClampedArray(pixels), width, height})),
             putImageData: vi.fn(),
             save: vi.fn(),
             restore: vi.fn(),
-            measureText: vi.fn((_text: string) => ({width: options.measureWidth ?? 40})),
+            measureText: vi.fn((_text: string) => {
+                const w = options.measureWidth ?? 40;
+                return {width: w, actualBoundingBoxLeft: 0, actualBoundingBoxRight: w, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3};
+            }),
         };
         let canvasCount = 0;
         const createElement = vi.fn(() => {
@@ -918,9 +935,18 @@ describe('documentFigureRender', () => {
         paintRect(pixels, w, {x0: 151, y0: 70, x1: 152, y1: 91}, [20, 20, 20, 255]);
 
         const {mockCtx} = installMockImageAndCanvas({width: w, height: h, pixels, measureWidth: 260, naturalSize: false});
-        mockCtx.measureText.mockImplementation((text: string) => ({width: text === '矩阵乘法运算' ? 260 : 30}));
+        mockCtx.measureText.mockImplementation((text: string) => {
+            const width = text === '矩阵乘法运算' ? 260 : 30;
+            return {
+                width,
+                actualBoundingBoxLeft: 0,
+                actualBoundingBoxRight: width,
+                actualBoundingBoxAscent: 10,
+                actualBoundingBoxDescent: 2,
+            };
+        });
         ocrMocks.mightNeedRareImageFont.mockReturnValue(true);
-        ocrMocks.detectImageSingleLineAlignment.mockReturnValue(undefined);
+        ocrMocks.inferNormalImageAlignments.mockReturnValue(new Map());
         ocrMocks.recognizeImage.mockResolvedValue([
             // Padded OCR coordinates (+10px border) restored back to original figure pixel space
             {text: 'pad-only', bbox: {x0: 0, y0: 0, x1: 8, y1: 8}},
@@ -981,31 +1007,16 @@ describe('documentFigureRender', () => {
                 includeMangaNumericConfidence: true,
             }),
         );
-        expect(ocrMocks.observeImageSourceAppearances).toHaveBeenCalledWith(
-            expect.any(Uint8ClampedArray),
-            w,
-            h,
-            expect.any(Array),
-            expect.any(Function),
-            {includeNearFlatMetrics: true},
-        );
-        expect(ocrMocks.inpaintTextRegions).toHaveBeenCalledWith(
-            expect.any(Uint8ClampedArray),
-            w,
-            h,
-            expect.any(Array),
-            true,
-            undefined,
-            expect.any(Map),
-        );
         expect(ocrMocks.prepareRareImageFont).toHaveBeenCalledTimes(1);
-        expect(ocrMocks.harmonizeImageSiblingFontSizes).toHaveBeenCalledTimes(1);
-        expect(ocrMocks.detectImageSingleLineAlignment).toHaveBeenCalledTimes(1);
-        expect(ocrMocks.drawTranslatedImageText).toHaveBeenCalledTimes(3);
-        // Vertical label passes 17th `vertical: true` arg and skips horizontal box expansion
-        expect(ocrMocks.drawTranslatedImageText.mock.calls[2][16]).toBe(true);
-        expect(ocrMocks.drawTranslatedImageText.mock.calls[2][2]).toBe(188);
-        expect(ocrMocks.drawTranslatedImageText.mock.calls[2][4]).toBe(20);
+        expect(mockCtx.putImageData).toHaveBeenCalledTimes(1);
+        // Horizontal translated labels paint via unified secant layout (fillText + rect clip);
+        // vertical Y-axis label continues through drawTranslatedImageText with `vertical: true`.
+        const paintedTexts = mockCtx.fillText.mock.calls.map(call => call[0]);
+        expect(paintedTexts).toEqual(['矩阵乘法运算', '归一化指数']);
+        expect(ocrMocks.drawTranslatedImageText).toHaveBeenCalledTimes(1);
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[0][16]).toBe(true);
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[0][2]).toBe(188);
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[0][4]).toBe(20);
         expect(result.lines.filter(line => !line.skipped).map(line => line.translatedText)).toEqual([
             '矩阵乘法运算',
             '归一化指数',
@@ -1026,7 +1037,7 @@ describe('documentFigureRender', () => {
         // Diamond/rounded corner pixel at top row (y=21) only, leaving mid rows uniform
         paintRect(pixels, w, {x0: 14, y0: 21, x1: 16, y1: 22}, [10, 10, 10, 255]);
 
-        installMockImageAndCanvas({width: w, height: h, pixels, padNoContext: true});
+        const {mockCtx} = installMockImageAndCanvas({width: w, height: h, pixels, padNoContext: true});
         ocrMocks.inpaintTextRegions.mockImplementation((buf: Uint8ClampedArray) => buf);
         ocrMocks.recognizeImage.mockResolvedValue([
             {text: '0.1', guardOnly: true, bbox: {x0: 25, y0: 4, x1: 65, y1: 14}},
@@ -1075,27 +1086,21 @@ describe('documentFigureRender', () => {
             expect.objectContaining({decodedImage: expect.any(Object), dimensions: {width: w, height: h}}),
         );
         // Sibling midpoint clamping: LeftLabel [20..80] & RightLabel [100..160] have midpoint 90 -> Left x1 <= 88, Right x0 >= 92
-        const leftCall = ocrMocks.drawTranslatedImageText.mock.calls[0];
-        const rightCall = ocrMocks.drawTranslatedImageText.mock.calls[1];
-        const leftX1 = leftCall[2] + leftCall[4];
-        const rightX0 = rightCall[2];
+        const leftRect = mockCtx.rect.mock.calls[0];
+        const rightRect = mockCtx.rect.mock.calls[1];
+        const leftX1 = leftRect[0] + leftRect[2];
+        const rightX0 = rightRect[0];
         expect(leftX1).toBeLessThanOrEqual(88);
         expect(rightX0).toBeGreaterThanOrEqual(92);
         // Diamond top-corner pixel at x=14..15 capped LeftLabel's left expansion at >= 19
-        expect(leftCall[2]).toBeGreaterThanOrEqual(19);
-        // Multi-line horizontal box passes preferredLineHeight = 24; same-y0 horizontal fragments pass undefined
-        expect(ocrMocks.drawTranslatedImageText.mock.calls[2][15]).toBe(24);
-        expect(ocrMocks.drawTranslatedImageText.mock.calls[3][15]).toBeUndefined();
+        expect(leftRect[0]).toBeGreaterThanOrEqual(19);
+        expect(mockCtx.fillText.mock.calls.map(call => call[0])).toEqual(['左标签', '右标签', '多行标签', '同行碎片']);
 
-        // Single region with no obstacles -> maskClamps is undefined, transparent interior falls back to getImageTextBackgroundColor, pad toDataURL throws -> safe fallback
+        // Single region with no obstacles -> pad toDataURL throws -> safe unpadded fallback still paints cleanly
         vi.clearAllMocks();
         ocrMocks.mightNeedRareImageFont.mockReturnValue(false);
-        ocrMocks.inpaintTextRegions.mockImplementation((buf: Uint8ClampedArray) => buf);
-        ocrMocks.observeImageSourceAppearances.mockReturnValue(new Map());
-        ocrMocks.getImageSourceTextStyle.mockReturnValue({fontSize: 14, inkBounds: undefined, orientation: {radians: 0.1}});
-        ocrMocks.getImageTextBackgroundColor.mockReturnValue('rgb(255,255,255)');
         const transparentPixels = makeSolidPixels(120, 80, [0, 0, 0, 0]);
-        installMockImageAndCanvas({width: 120, height: 80, pixels: transparentPixels, padToDataUrlThrow: true});
+        const {mockCtx: soloCtx} = installMockImageAndCanvas({width: 120, height: 80, pixels: transparentPixels, padToDataUrlThrow: true});
         ocrMocks.recognizeImage.mockResolvedValue([{text: 'Solo', bbox: {x0: 20, y0: 20, x1: 80, y1: 40}}]);
         await renderTranslatedDocumentFigure({
             image: 'data:image/png;base64,SOLO',
@@ -1106,16 +1111,8 @@ describe('documentFigureRender', () => {
             groupLines: (lines) => [{text: 'Solo', bbox: lines[0].bbox, sourceBoxes: [lines[0].bbox], translatable: true, fontSize: 14}],
             translateTexts: async () => ['单标签'],
         });
-        expect(ocrMocks.inpaintTextRegions).toHaveBeenCalledWith(
-            expect.any(Uint8ClampedArray),
-            120,
-            80,
-            expect.any(Array),
-            true,
-            undefined,
-            undefined,
-        );
-        expect(ocrMocks.getImageTextBackgroundColor).toHaveBeenCalledTimes(1);
+        expect(soloCtx.putImageData).toHaveBeenCalledTimes(1);
+        expect(soloCtx.fillText.mock.calls.map(call => call[0])).toEqual(['单标签']);
     });
 
     it('handles unchanged short-circuits, abort errors, image decode failure, missing context, and PNG encode failure', async () => {
@@ -1296,7 +1293,7 @@ describe('documentFigureRender', () => {
         ocrMocks.observeImageSourceAppearances.mockReturnValue(new Map());
         ocrMocks.getImageSourceTextStyle.mockReturnValue({fontSize: 14, inkBounds: undefined, orientation: undefined});
         ocrMocks.harmonizeImageSiblingFontSizes.mockImplementation((items: Array<{effectiveFontSize: number}>) => items.map(item => item.effectiveFontSize));
-        installMockImageAndCanvas({width: 240, height: 160});
+        const {mockCtx: richCtx} = installMockImageAndCanvas({width: 240, height: 160});
         const richLines = [
             {
                 sourceText: 'Scaled Dot-Product Attention',
@@ -1327,19 +1324,203 @@ describe('documentFigureRender', () => {
             lines: richLines,
         });
         expect(richRerender.lines).toEqual(richLines);
-        const passedRegions = ocrMocks.inpaintTextRegions.mock.calls[0][3];
-        expect(passedRegions[0]).toMatchObject({
-            sourceBoxes: richLines[0].sourceBoxes,
-            fontSize: 14,
-            textAlign: 'left',
+        expect(richCtx.putImageData).toHaveBeenCalledTimes(1);
+        expect(richCtx.fillText.mock.calls.map(call => call[0])).toEqual(['缩放点积注意力']);
+        expect(richCtx.textAlign).toBe('left');
+        expect(ocrMocks.drawTranslatedImageText).toHaveBeenCalledTimes(1);
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[0][16]).toBe(true);
+    });
+
+    it('groups stitched same-row boxes for line pitch, preserves explicit alignment, and propagates detected bold weight', async () => {
+        const w = 320;
+        const h = 280;
+        const pixels = makeSolidPixels(w, h, [255, 255, 255, 255]);
+        const boldBox = {x0: 20, y0: 20, x1: 220, y1: 75}; // coreH=55
+        const wideBoldBox = {x0: 20, y0: 200, x1: 220, y1: 255}; // coreH=55
+        for (let x = boldBox.x0; x < boldBox.x1; x += 13) {
+            paintRect(pixels, w, {x0: x, y0: boldBox.y0, x1: Math.min(boldBox.x1, x + 9), y1: boldBox.y1}, [0, 0, 0, 255]);
+            paintRect(pixels, w, {x0: x, y0: wideBoldBox.y0, x1: Math.min(wideBoldBox.x1, x + 9), y1: wideBoldBox.y1}, [0, 0, 0, 255]);
+        }
+        const {mockCtx} = installMockImageAndCanvas({width: w, height: h, pixels});
+        const fonts: string[] = [];
+        Object.defineProperty(mockCtx, 'font', {
+            get: () => fonts.at(-1) ?? '',
+            set: (value: string) => { fonts.push(value); },
+            configurable: true,
         });
-        expect(passedRegions[1]).toMatchObject({
-            vertical: true,
-            quarterTurn: -1,
-            fontSize: 14,
+        const alignments: string[] = [];
+        Object.defineProperty(mockCtx, 'textAlign', {
+            get: () => alignments.at(-1) ?? 'left',
+            set: (value: string) => { alignments.push(value); },
+            configurable: true,
         });
-        expect(ocrMocks.drawTranslatedImageText.mock.calls[0][8]).toBe('left');
-        expect(ocrMocks.drawTranslatedImageText.mock.calls[1][16]).toBe(true);
+        const stitchedSources = [
+            {x0: 20, y0: 100, x1: 90, y1: 120},
+            {x0: 100, y0: 100, x1: 200, y1: 120},
+            {x0: 20, y0: 132, x1: 200, y1: 152},
+        ];
+        const res = await rerenderDocumentFigureLines({
+            image: 'data:image/png;base64,BOLD',
+            width: w,
+            height: h,
+            targetLanguage: 'zh-CN',
+            lines: [
+                {
+                    sourceText: 'Bold Title',
+                    translatedText: '加粗标题',
+                    bbox: boldBox,
+                    sourceBoxes: [boldBox],
+                    fontSize: 48,
+                },
+                {
+                    sourceText: 'A19\nA18',
+                    translatedText: '芯片说明',
+                    bbox: {x0: 20, y0: 100, x1: 200, y1: 152},
+                    sourceBoxes: stitchedSources,
+                    fontSize: 20,
+                    textAlign: 'left',
+                },
+                {
+                    sourceText: 'Explicit Left',
+                    translatedText: '保留左对齐',
+                    bbox: {x0: 20, y0: 170, x1: 180, y1: 190},
+                    sourceBoxes: [{x0: 20, y0: 170, x1: 180, y1: 190}],
+                    fontSize: 16,
+                    textAlign: 'left',
+                },
+                {
+                    sourceText: 'NonFinite Pitch',
+                    translatedText: '无效行距',
+                    bbox: {x0: 200, y0: 170, x1: 300, y1: 190},
+                    sourceBoxes: [
+                        {x0: 200, y0: Number.NaN, x1: 300, y1: Number.NaN},
+                        {x0: 200, y0: 170, x1: 300, y1: 190},
+                    ],
+                    fontSize: 16,
+                },
+                {
+                    sourceText: 'Fallback Bold',
+                    translatedText: '回退粗体',
+                    bbox: wideBoldBox,
+                    sourceBoxes: [wideBoldBox],
+                    fontSize: 48,
+                },
+            ],
+        });
+        expect(res.unchanged).toBeUndefined();
+        expect(fonts.some(font => font.startsWith('700 '))).toBe(true);
+        expect(mockCtx.fillText.mock.calls.map(call => call[0])).toEqual([
+            '加粗标题',
+            '芯片说明',
+            '保留左对齐',
+            '无效行距',
+            '回退粗体',
+        ]);
+        expect(alignments).toContain('left');
+    });
+
+    it('enables background-aware stroke on textured regions with light/dark ink and supports right alignment', async () => {
+        const w = 240;
+        const h = 160;
+        const pixels = makeSolidPixels(w, h, [255, 255, 255, 255]);
+        // High-frequency textured patch behind dark text (box 1) and dark textured patch behind light text (box 2)
+        for (let y = 0; y < 80; y += 1) {
+            for (let x = 0; x < w; x += 1) {
+                const v = ((x * 29 + y * 53) % 90) + 150;
+                pixels.set([v, (v + 30) % 255, 220, 255], (y * w + x) * 4);
+            }
+        }
+        paintRect(pixels, w, {x0: 24, y0: 24, x1: 110, y1: 42}, [10, 12, 16, 255]);
+        for (let y = 80; y < h; y += 1) {
+            for (let x = 0; x < w; x += 1) {
+                const v = ((x * 29 + y * 53) % 70) + 110;
+                pixels.set([v, (v + 20) % 255, 195, 255], (y * w + x) * 4);
+            }
+        }
+        paintRect(pixels, w, {x0: 24, y0: 100, x1: 110, y1: 118}, [245, 245, 248, 255]);
+        const {mockCtx} = installMockImageAndCanvas({width: w, height: h, pixels});
+        const res = await rerenderDocumentFigureLines({
+            image: 'data:image/png;base64,TEX',
+            width: w,
+            height: h,
+            targetLanguage: 'zh-CN',
+            lines: [
+                {
+                    sourceText: 'Dark on Noise',
+                    translatedText: '深字纹理',
+                    bbox: {x0: 20, y0: 20, x1: 120, y1: 46},
+                    sourceBoxes: [{x0: 20, y0: 20, x1: 120, y1: 46}],
+                    fontSize: 16,
+                    textAlign: 'right',
+                },
+                {
+                    sourceText: 'Light on Noise',
+                    translatedText: '浅字纹理',
+                    bbox: {x0: 20, y0: 96, x1: 120, y1: 122},
+                    sourceBoxes: [{x0: 20, y0: 96, x1: 120, y1: 122}],
+                    fontSize: 16,
+                    textAlign: 'center',
+                },
+                {
+                    sourceText: 'Bold Vert',
+                    translatedText: '竖轴',
+                    bbox: {x0: 180, y0: 20, x1: 200, y1: 120},
+                    sourceBoxes: [{x0: 180, y0: 20, x1: 200, y1: 120}],
+                    fontSize: 14,
+                    vertical: true,
+                },
+            ],
+        });
+        expect(res.unchanged).toBeUndefined();
+        expect(mockCtx.strokeText).toHaveBeenCalledTimes(2);
+        expect(mockCtx.fillText.mock.calls.map(call => call[0])).toEqual(['深字纹理', '浅字纹理']);
+        expect(ocrMocks.drawTranslatedImageText).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back cleanly for invalid style fontSize, degenerate clamped boxes, and propagates bold weight on vertical labels', async () => {
+        const w = 280;
+        const h = 160;
+        const pixels = makeSolidPixels(w, h, [255, 255, 255, 255]);
+        // Paint thick dark vertical stems inside the vertical label region so analyzePageGlyphs classifies bold (700)
+        const boldVertBox = {x0: 140, y0: 20, x1: 260, y1: 75};
+        for (let x = boldVertBox.x0; x < boldVertBox.x1; x += 13) {
+            paintRect(pixels, w, {x0: x, y0: boldVertBox.y0, x1: Math.min(boldVertBox.x1, x + 9), y1: boldVertBox.y1}, [0, 0, 0, 255]);
+        }
+        installMockImageAndCanvas({width: w, height: h, pixels});
+        ocrMocks.getImageSourceTextStyle.mockReturnValueOnce({fontSize: 0, inkBounds: undefined, orientation: undefined});
+        const res = await rerenderDocumentFigureLines({
+            image: 'data:image/png;base64,EDGE',
+            width: w,
+            height: h,
+            targetLanguage: 'zh-CN',
+            lines: [
+                {
+                    sourceText: 'ZeroStyle',
+                    translatedText: '回退字号',
+                    bbox: {x0: 20, y0: 20, x1: 100, y1: 44},
+                    sourceBoxes: [{x0: 20, y0: 20, x1: 100, y1: 44}],
+                    fontSize: 0,
+                },
+                {
+                    sourceText: 'Degenerate',
+                    translatedText: '退化框',
+                    bbox: {x0: 10, y0: 20, x1: 10, y1: 40},
+                    sourceBoxes: [{x0: 10, y0: 20, x1: 10, y1: 40}],
+                    fontSize: 16,
+                },
+                {
+                    sourceText: 'Bold Vert',
+                    translatedText: '粗竖轴',
+                    bbox: boldVertBox,
+                    sourceBoxes: [boldVertBox],
+                    fontSize: 20,
+                    vertical: true,
+                },
+            ],
+        });
+        expect(res.unchanged).toBeUndefined();
+        expect(ocrMocks.drawTranslatedImageText).toHaveBeenCalledTimes(1);
+        expect(ocrMocks.drawTranslatedImageText.mock.calls[0][17]).toBe(700);
     });
 });
 

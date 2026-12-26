@@ -7,8 +7,8 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {BaseDetectionService} from '../node_modules/ppu-paddle-ocr/core/base-detection.service.js';
 import {BasePaddleOcrService} from '../node_modules/ppu-paddle-ocr/core/base-paddle-ocr.service.js';
-import {createMangaInferenceClient} from '@/src/features/image-translation/services/mangaInferenceClient';
-import type {MangaInferenceMessage, MangaInferenceResponse} from '@/src/features/image-translation/services/mangaInferenceClient';
+import {createMangaInferenceClient} from '@/src/features/image-translation/runtime/offscreen/mangaInferenceClient';
+import type {MangaInferenceMessage, MangaInferenceResponse} from '@/src/features/image-translation/runtime/offscreen/mangaInferenceClient';
 
 type Outcome = 'empty' | 'preprocess' | 'postprocess' | 'missing-output' | 'device';
 class Tensor { dispose() {} }

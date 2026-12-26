@@ -1,9 +1,10 @@
 /**
  * @file src/features/image-translation/content/runtimeOverlay.ts
- * 文件职责：实现网页图片译图覆盖层与原生局部变换参考盒的几何校准、外观同步、裁切与遮挡处理。
- * 主要内容：导出 detachLocalBitmapHost、placeLocalBitmap、hideImageOverlay、ignorePreviewInputLayer、updateBitmapAppearance 与 updateOverlayPosition。
- * 模块边界：操作 runtimeStore、覆盖层 DOM 与译图外观；不发起网络/翻译任务，状态销毁和重试通过 runtimeStore.hooks 回调执行。
+ * 文件职责：实现网页图片译图覆盖层、混合合成器宿主与原生局部变换参考盒的几何校准、外观同步、裁切与遮挡处理。
+ * 主要内容：导出 attachHybridCompositorToOverlay、getOverlayHybridCompositor、detachLocalBitmapHost、placeLocalBitmap、hideImageOverlay、ignorePreviewInputLayer、updateBitmapAppearance 与 updateOverlayPosition。
+ * 模块边界：操作 runtimeStore、覆盖层 DOM、混合合成器呈现参数与译图外观；不发起网络/翻译任务，不反向导入 runtimeCache，状态销毁和重试通过 runtimeStore.hooks 回调执行。
  */
+import type {HybridCompositorHandle} from './hybridCompositor';
 import {
     canShareImageOverflowClipping,
     isImagePresentationOccluded,
@@ -31,6 +32,27 @@ import {
 } from './runtimeState';
 
 const imageStyleWrites = new WeakMap<CSSStyleDeclaration, Map<string, [requested: string, serialized: string]>>();
+const overlayHybridCompositors = new WeakMap<ImageTranslationState, HybridCompositorHandle>();
+
+/** 注册或解除与状态绑定的混合合成器，供覆盖层统一驱动遮挡、裁切与外观同步。 */
+export function attachHybridCompositorToOverlay(
+    state: ImageTranslationState,
+    handle: HybridCompositorHandle | undefined,
+): void {
+    if (handle && !handle.isDestroyed()) overlayHybridCompositors.set(state, handle);
+    else overlayHybridCompositors.delete(state);
+}
+
+/** 读取当前仍存活且受覆盖层管理的混合合成器句柄。 */
+export function getOverlayHybridCompositor(state: ImageTranslationState): HybridCompositorHandle | undefined {
+    const handle = overlayHybridCompositors.get(state);
+    if (!handle) return undefined;
+    if (handle.isDestroyed()) {
+        overlayHybridCompositors.delete(state);
+        return undefined;
+    }
+    return handle;
+}
 
 export function detachLocalBitmapHost(state: ImageTranslationState): void {
     const host = state.localBitmapHost;
@@ -225,6 +247,7 @@ function placeLocalBitmap(
 export function hideImageOverlay(state: ImageTranslationState, keepLocal = false): void {
     updateImageStyle(state.overlay.style, 'display', 'none');
     if (keepLocal) return;
+    getOverlayHybridCompositor(state)?.setVisible(false);
     if (state.localBitmapHost && state.translatedImage) updateImageStyle(state.translatedImage.style, 'visibility', 'hidden');
     restoreOriginalImage(state);
 }
@@ -366,6 +389,53 @@ function applyVisibleOverlayAndBitmap(
     updateImageStyle(feedbackStyle, 'top', `${(edgeFeedback ? top - rect.top + 8 : (top + bottom) / 2 - rect.top) / hostScaleY}px`);
     updateImageStyle(feedbackStyle, 'max-height', `${Math.max(0, bottom - top - 16) / hostScaleY}px`);
     updateImageStyle(feedbackStyle, 'max-width', `${Math.max(0, right - left - 16) / hostScaleX}px`);
+    const compositor = state.phase === 'translated' ? getOverlayHybridCompositor(state) : undefined;
+    if (compositor) {
+        const peeking = (state.manga && (runtimeStore.mangaPeekingOriginal || state.mangaOriginalShown))
+            || (!state.manga && state.peekingOriginal);
+        const fitting = state.presentation.kind === 'background'
+            ? surfaceStyleToBitmap(style)
+            : {objectFit: style.objectFit || 'fill', objectPosition: style.objectPosition || '50% 50%'};
+        const scaleX = surface.offsetWidth ? rect.width / surface.offsetWidth / hostScaleX : 1;
+        const scaleY = surface.offsetHeight ? rect.height / surface.offsetHeight / hostScaleY : 1;
+        const useTransformStage = metrics.transformed && surface.offsetWidth > 0 && surface.offsetHeight > 0;
+        const parsePx = (value?: string) => Number.parseFloat(value || '0') || 0;
+        const clipPath = `inset(${(top - rect.top) / hostScaleY}px ${(rect.right - right) / hostScaleX}px ${(rect.bottom - bottom) / hostScaleY}px ${(left - rect.left) / hostScaleX}px)`;
+        compositor.syncPresentation({
+            visible: !peeking && !mangaEdgeClipped,
+            left: (rect.left - (hostRect?.left ?? 0)) / hostScaleX,
+            top: (rect.top - (hostRect?.top ?? 0)) / hostScaleY,
+            width: rect.width / hostScaleX,
+            height: rect.height / hostScaleY,
+            clipPath,
+            opacity: metrics.opacity,
+            borderRadius: style.borderRadius || '0px',
+            filter: style.filter || 'none',
+            imageClipPath: style.clipPath || 'none',
+            transform: useTransformStage ? style.transform || '' : '',
+            transformOrigin: useTransformStage ? style.transformOrigin || '' : '',
+            translate: useTransformStage ? style.getPropertyValue('translate') : '',
+            rotate: useTransformStage ? style.getPropertyValue('rotate') : '',
+            scale: useTransformStage ? style.getPropertyValue('scale') : '',
+            stageWidth: useTransformStage ? surface.offsetWidth : 0,
+            stageHeight: useTransformStage ? surface.offsetHeight : 0,
+            objectFit: fitting.objectFit,
+            objectPosition: fitting.objectPosition,
+            paddingTop: parsePx(style.paddingTop),
+            paddingRight: parsePx(style.paddingRight),
+            paddingBottom: parsePx(style.paddingBottom),
+            paddingLeft: parsePx(style.paddingLeft),
+            borderTop: parsePx(style.borderTopWidth),
+            borderRight: parsePx(style.borderRightWidth),
+            borderBottom: parsePx(style.borderBottomWidth),
+            borderLeft: parsePx(style.borderLeftWidth),
+            scaleX,
+            scaleY,
+            theme: resolveControlTheme(),
+            container: localHost ?? document.documentElement,
+            insideLink: Boolean(state.image.closest?.('a[href]')),
+        });
+    }
     if (!bitmap) return;
     if ((state.manga && (runtimeStore.mangaPeekingOriginal || state.mangaOriginalShown)) || (!state.manga && state.peekingOriginal)) {
         updateImageStyle(bitmap.style, 'visibility', 'hidden');

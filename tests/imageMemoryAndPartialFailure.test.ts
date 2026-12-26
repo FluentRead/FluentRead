@@ -5,7 +5,7 @@ import {
     releaseTranslatedSurfaceResources,
 } from '@/src/features/image-translation/content/imageMemoryCache';
 import {translateImageTexts} from '@/src/features/image-translation/background/imageTextTranslator';
-import {translateImageTextsInExtension} from '@/src/features/image-translation/services/offscreenImageIo';
+import {translateImageTextsInExtension} from '@/src/features/image-translation/runtime/offscreen/offscreenImageIo';
 import {IMAGE_OCR_I18N_MESSAGES, translateImageOcrMessage} from '@/src/core/i18n/messages/image-ocr';
 import {createImageRoutes} from '@/src/app/offscreen/routes/imageRoutes';
 
@@ -412,7 +412,7 @@ describe('模块化 image-ocr i18n 与 imageRoutes ocrEngine 路由契约', () =
         expect(translateImageOcrMessage('unknown-locale', 'visionLlmBadge')).toBe(IMAGE_OCR_I18N_MESSAGES['zh-CN'].visionLlmBadge);
     });
 
-    it('imageRoutes 只接受 paddle 或省略 ocrEngine 并拒绝非法或非离屏枚举', async () => {
+    it('imageRoutes 接受 paddle/hybrid/vision 或省略 ocrEngine 并拒绝非法或过时枚举', async () => {
         const translateImage = vi.fn(async () => ({image: 'data:image/png;base64,ok', lines: []}));
         const routes = createImageRoutes({
             fetchImage: vi.fn(),
@@ -422,7 +422,7 @@ describe('模块化 image-ocr i18n 与 imageRoutes ocrEngine 路由契约', () =
         } as never);
 
         const responses: unknown[] = [];
-        for (const engine of ['paddle', undefined, 'auto', 'vision', 'tesseract', 'invalid-engine']) {
+        for (const engine of ['paddle', 'hybrid', 'vision', undefined, 'auto', 'tesseract', 'invalid-engine']) {
             await new Promise<void>(resolve => {
                 routes.FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN(
                     {image: 'data:image/png;base64,a', sourceLanguage: 'en', ...(engine === undefined ? {} : {ocrEngine: engine})},
@@ -431,9 +431,10 @@ describe('模块化 image-ocr i18n 与 imageRoutes ocrEngine 路由契约', () =
                 );
             });
         }
-        expect(responses[0]).toMatchObject({success: true});
-        expect(responses[1]).toMatchObject({success: true});
-        for (const rejected of responses.slice(2)) {
+        for (const accepted of responses.slice(0, 4)) {
+            expect(accepted).toMatchObject({success: true});
+        }
+        for (const rejected of responses.slice(4)) {
             expect(rejected).toMatchObject({success: false, error: '图片识别方式无效'});
         }
     });

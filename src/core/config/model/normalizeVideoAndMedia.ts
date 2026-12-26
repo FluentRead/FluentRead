@@ -93,8 +93,14 @@ export function normalizeVideoAndMediaConfig(normalized: Config, source: Partial
         normalized.disableImageTranslator = true;
     }
     normalized.imageTranslationMangaEnabled = typeof normalized.imageTranslationMangaEnabled === 'boolean' ? normalized.imageTranslationMangaEnabled : true;
-    // 图片与漫画识别已统一至 PaddleOCR，旧配置中的 tesseract 或非法值无缝归一为 paddle。
-    normalized.imageTranslationOcrEngine = 'paddle';
+    // 保留 paddle / hybrid / vision 三档引擎；旧配置中的 tesseract 或非法/空值无缝归一为默认 hybrid。
+    normalized.imageTranslationOcrEngine = (
+        normalized.imageTranslationOcrEngine === 'paddle'
+        || normalized.imageTranslationOcrEngine === 'hybrid'
+        || normalized.imageTranslationOcrEngine === 'vision'
+    )
+        ? normalized.imageTranslationOcrEngine
+        : 'hybrid';
     normalized.imageTranslationInferenceBackend = normalized.imageTranslationInferenceBackend === 'cpu' ? 'cpu' : 'auto';
     normalized.imageTranslationMangaPromptEnabled = typeof normalized.imageTranslationMangaPromptEnabled === 'boolean' ? normalized.imageTranslationMangaPromptEnabled : true;
     normalized.imageTranslationMangaDownloadConfirmed = normalized.imageTranslationMangaDownloadConfirmed === true;

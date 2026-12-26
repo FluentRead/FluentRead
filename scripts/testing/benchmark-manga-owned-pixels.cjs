@@ -25,7 +25,7 @@ const beforeCommit=execFileSync('git',['rev-parse','--verify',args['--before-ref
 const source=(file,before)=>before?execFileSync('git',['show',`${beforeCommit}:${file}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,file),'utf8');
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 const median=values=>[...values].sort((a,b)=>a-b)[Math.floor(values.length/2)];
-const file='src/features/image-translation/services/mangaInpainting.ts',owner='src/features/image-translation/services/offscreenRuntime.ts';
+const file='src/features/image-translation/inpainting/mangaInpainting.ts',owner='src/features/image-translation/runtime/offscreen/offscreenRuntime.ts';
 function parse(text){return ts.createSourceFile('benchmark.ts',text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);}
 function extract(text,name){
  const file=parse(text),node=file.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);
@@ -44,11 +44,11 @@ function ownerParts(text){
  return {options:new Function('return '+option)(),copySource:copy.getText(file),copy:new Function('sourcePixels','pixels',copy.getText(file))};
 }
 function load(before){
- const inpainting=source(file,before),rendering=source('src/features/image-translation/services/mangaRendering.ts',before);
+ const inpainting=source(file,before),rendering=source('src/features/image-translation/rendering/mangaRendering.ts',before);
  const core=source('src/features/image-translation/core.ts',before),result=source('src/core/translation/result.ts',before);
  const code=['hasTranslationContent','hasDistinctTranslation'].map(name=>extract(result,name)).join('\n')+'\n'
   +['normalizeTranslationComparison','selectChangedTranslations'].map(name=>extract(core,name)).join('\n')+'\n'
-  +extract(source('src/features/image-translation/services/rendering.ts',before),'getImageTextBackgroundColor')+'\n'
+  +extract(source('src/features/image-translation/rendering/rendering.ts',before),'getImageTextBackgroundColor')+'\n'
   +extract(rendering,'mangaRegionBackground')+'\n'
   +extract(source('src/features/image-translation/mangaPatchResult.ts',before),'mangaMaskBoxes')+'\nconst maskBoxes=mangaMaskBoxes;\n'
   +['createMangaPatch','applyMangaPatch','createMangaInpaintingRuntime'].map(name=>extract(inpainting,name)).join('\n');

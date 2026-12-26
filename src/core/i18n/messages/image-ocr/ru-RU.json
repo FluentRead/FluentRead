@@ -1,6 +1,20 @@
 {
-  "engineCapabilityTitle": "Локальный PaddleOCR · AI Vision для доп. письменностей",
-  "engineCapabilityDescription": "Китайский, японский, английский и латиница распознаются офлайн через PaddleOCR; корейский, русский, арабский и иврит — через ИИ-зрение.",
+  "engineCapabilityTitle": "3 режима распознавания · Быстрый локальный / Умный гибридный / Облачное зрение",
+  "engineCapabilityDescription": "По умолчанию «Умный гибридный»: локальный PaddleOCR для CJK и латиницы и автопереключение на AI Vision для сложной вёрстки и доп. письменностей.",
   "visionLlmBadge": "AI Vision",
-  "legacyPackHint": "Устаревшие языковые пакеты ниже сохранены для очистки кэша и совместимости."
+  "legacyPackHint": "Устаревшие языковые пакеты ниже сохранены для очистки кэша и совместимости.",
+  "engineLabel": "Движок распознавания",
+  "engineOptionPaddle": "Быстрый локальный",
+  "engineOptionPaddleDesc": "Только офлайн PaddleOCR — низкая задержка и без затрат на облако.",
+  "engineOptionHybrid": "Умный гибридный (рекомендуется)",
+  "engineOptionHybridDesc": "Сначала локально, с автоматическим переходом на AI Vision для сложных сцен.",
+  "engineOptionVision": "Облачное зрение",
+  "engineOptionVisionDesc": "Всегда использует настроенную модель AI Vision для максимальной точности.",
+  "engineStatusPaddle": "PaddleOCR",
+  "engineStatusHybrid": "Умный гибридный",
+  "engineStatusVision": "Облачное зрение",
+  "engineCompactTitlePaddle": "PaddleOCR (локальный)",
+  "engineCompactTitleHybrid": "Умный гибридный (рекомендуется)",
+  "engineCompactTitleVision": "Облачное зрение (AI Vision)",
+  "engineSaveError": "Не удалось переключить движок. Повторите попытку."
 }

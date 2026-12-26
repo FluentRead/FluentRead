@@ -6,7 +6,7 @@ import {
 import {
     fetchImageInExtension,
     translateImageInExtension,
-} from '@/src/features/image-translation/services/client';
+} from '@/src/features/image-translation/runtime/content/client';
 
 const {sendMessage} = vi.hoisted(() => ({sendMessage: vi.fn()}));
 
@@ -138,7 +138,7 @@ describe('图片翻译内容脚本客户端', () => {
                 value: {getRandomValues: () => { throw new Error('random unavailable'); }},
             });
             vi.resetModules();
-            const fallbackClient = await import('@/src/features/image-translation/services/client');
+            const fallbackClient = await import('@/src/features/image-translation/runtime/content/client');
             sendMessage.mockResolvedValue({success: true, image: 'data:image/png;base64,AA=='});
 
             await fallbackClient.fetchImageInExtension('https://example.test/a.png');

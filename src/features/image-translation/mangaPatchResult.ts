@@ -5,7 +5,7 @@
  * 模块边界：无 DOM、存储、模型与网络副作用；调用方负责来源身份、任务取消和画布合成。
  */
 import type {OcrLine} from './core';
-import type {MangaRegion} from './services/mangaRegions';
+import type {MangaRegion} from './core/mangaRegions';
 export interface MangaPatchRect {x: number; y: number; width: number; height: number}
 export interface MangaPatchPacket {width: number; height: number; patches: Array<MangaPatchRect & {image: string}>}
 export interface MangaCompressedPage {width: number; height: number; patches: Array<MangaPatchRect & {bytes: Uint8Array}>; lines: Array<OcrLine & {backgroundColor: string; sourceText?: string; renderSkipped?: true; numericUncertain?: true}>}

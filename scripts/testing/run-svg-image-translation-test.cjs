@@ -53,7 +53,7 @@ let session, page, readUi;
     }, engine);
     assert.equal(report.config.defaults.ocrEngine, 'paddle', 'Fresh configuration must exercise default Paddle engine');
     if (modelsDir) {
-        const metadataSource = fs.readFileSync(path.resolve(__dirname, '../../src/features/image-translation/services/mangaOcrAssets.ts'), 'utf8');
+        const metadataSource = fs.readFileSync(path.resolve(__dirname, '../../src/features/image-translation/runtime/offscreen/mangaOcrAssets.ts'), 'utf8');
         const root = /const ROOT = '([^']+)'/.exec(metadataSource)?.[1];
         const assets = [...metadataSource.matchAll(/path: '([^']+)', bytes: (\d+),\s*sha256: '([a-f0-9]{64})'/g)].map(match => ({path:match[1],bytes:Number(match[2]),sha256:match[3]}));
         assert.ok(root); assert.equal(assets.length, 3);

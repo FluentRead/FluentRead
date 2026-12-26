@@ -4,7 +4,7 @@
  * 字面颜色与离散边界是独立控制，不加载模型或把人工支持当作产品擦除许可。
  */
 import {describe,expect,it,vi} from 'vitest';
-import {createImageTextSegmentationInput as input,createImageTextSegmentationSupport as support} from '@/src/features/image-translation/services/imageTextSegmentation';
+import {createImageTextSegmentationInput as input,createImageTextSegmentationSupport as support} from '@/src/features/image-translation/ocr/imageTextSegmentation';
 const SIDE=1024,PLANE=SIDE*SIDE;
 const box={x0:20,y0:20,x1:24,y1:24},observation={left:12,top:12,width:20,height:20};
 const channels=(tensor:Float32Array,x:number,y:number)=>[tensor[y*SIDE+x],tensor[PLANE+y*SIDE+x],tensor[2*PLANE+y*SIDE+x]];
@@ -86,7 +86,7 @@ describe('ImageTextSegmentation：固定像素协议',()=>{
         expect(evidence.forBox(source,obs)).toBeUndefined();
     });
     it('异步缩放对切片视图执行拷贝并总在 finally 中归零 OffscreenCanvas 尺寸', async () => {
-        const {createImageTextSegmentationInputAsync} = await import('@/src/features/image-translation/services/imageTextSegmentation');
+        const {createImageTextSegmentationInputAsync} = await import('@/src/features/image-translation/ocr/imageTextSegmentation');
         const createdCanvases: Array<{width: number; height: number}> = [];
         const close = vi.fn();
         vi.stubGlobal('ImageData', class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });

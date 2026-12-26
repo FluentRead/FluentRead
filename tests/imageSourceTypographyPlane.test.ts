@@ -1,8 +1,8 @@
 import {describe,expect,it} from 'vitest';
-import {createImageTypographyPlane,type ImageTypographyGlyph} from '@/src/features/image-translation/services/sourceTypographyPlane';
-import type {ImageSourceTypographyGeometry} from '@/src/features/image-translation/services/sourceTypographyGeometry';
-import {layoutImageTranslationText} from '@/src/features/image-translation/services/rendering';
-import {layoutMangaTranslationText} from '@/src/features/image-translation/services/mangaTypography';
+import {createImageTypographyPlane,type ImageTypographyGlyph} from '@/src/features/image-translation/layout/sourceTypographyPlane';
+import type {ImageSourceTypographyGeometry} from '@/src/features/image-translation/layout/sourceTypographyGeometry';
+import {layoutImageTranslationText} from '@/src/features/image-translation/rendering/rendering';
+import {layoutMangaTranslationText} from '@/src/features/image-translation/rendering/mangaTypography';
 
 const box={x0:20,y0:30,x1:220,y1:150};
 const geometry=():ImageSourceTypographyGeometry=>({owner:{text:'SOURCE',bbox:box},sourceText:'SOURCE',radians:-Math.PI/18,originX:120,originY:90,bounds:{x0:-80,y0:-20,x1:80,y1:20},width:160,height:40,count:1,heightGain:10});

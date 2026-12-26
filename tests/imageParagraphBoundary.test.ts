@@ -8,11 +8,11 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { produceImageParagraphGapProofs, createImageParagraphGapConsumer, bindImageParagraphGapEvidence, getImageParagraphGapEvidence } from '@/src/features/image-translation/services/imageParagraphGapEvidence';
+import { produceImageParagraphGapProofs, createImageParagraphGapConsumer, bindImageParagraphGapEvidence, getImageParagraphGapEvidence } from '@/src/features/image-translation/layout/imageParagraphGapEvidence';
 import { groupImageParagraphs, type ImageTextRegion } from '@/src/features/image-translation/paragraphs';
-import type { MangaOcrPage } from '@/src/features/image-translation/services/mangaBubbles';
-import type { MangaRegion } from '@/src/features/image-translation/services/mangaRegions';
-import { imageMaskBoxes } from '@/src/features/image-translation/services/inpainting';
+import type { MangaOcrPage } from '@/src/features/image-translation/ocr/mangaBubbles';
+import type { MangaRegion } from '@/src/features/image-translation/core/mangaRegions';
+import { imageMaskBoxes } from '@/src/features/image-translation/core/imageMaskBox';
 import { mangaMaskBoxes } from '@/src/features/image-translation/mangaPatchResult';
 const digest = (data: Uint8Array | Uint8ClampedArray) => createHash('sha256').update(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)).digest('hex');
 describe('实际纸面边界和段落归属', () => {

@@ -55,8 +55,8 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue';
 import browser from 'webextension-polyfill';
 import {useUiI18n} from '@/src/ui/i18n';
-import {importMangaModel,MANGA_TEXT_SEGMENTATION_ASSET,type MangaDownloadState} from '../services/mangaOcrAssets';
-import type {MangaInferenceDiagnostics} from '../services/mangaInferenceClient';
+import {importMangaModel,MANGA_TEXT_SEGMENTATION_ASSET,type MangaDownloadState} from '../runtime/offscreen/mangaOcrAssets';
+import type {MangaInferenceDiagnostics} from '../runtime/offscreen/mangaInferenceClient';
 const props = withDefaults(defineProps<{showInpainting?: boolean; embedded?: boolean; imageRecognition?: boolean; mangaRecognition?: boolean}>(), {
   showInpainting: true, embedded: false, imageRecognition: true, mangaRecognition: true,
 });

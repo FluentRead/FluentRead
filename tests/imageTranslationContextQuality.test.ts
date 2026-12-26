@@ -371,7 +371,8 @@ describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原
             ],
             title: '',
         });
-        expect(uiCheck.translateTexts.mock.calls[0]![0]).not.toHaveProperty('discourseContext');
+        expect(String(uiCheck.translateTexts.mock.calls[0]![0].discourseContext)).not.toContain('same image UI dialog');
+        expect(String(uiCheck.translateTexts.mock.calls[0]![0].discourseContext)).toContain('split lines or fragments');
 
         uiCheck.translateTexts.mockClear();
         const mangaUiMessage = attachTranslationGlossaryContext({
@@ -383,7 +384,8 @@ describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原
         }, {context: 'page'});
         await uiCheck.textHandler.handle(mangaUiMessage);
         expect(uiCheck.translateTexts.mock.calls[0]![0]).toMatchObject({mangaContext: true});
-        expect(uiCheck.translateTexts.mock.calls[0]![0]).not.toHaveProperty('discourseContext');
+        expect(String(uiCheck.translateTexts.mock.calls[0]![0].discourseContext)).not.toContain('same image UI dialog');
+        expect(String(uiCheck.translateTexts.mock.calls[0]![0].discourseContext)).toContain('comic/manga text');
     });
 
     it('超长标题按 Unicode 码点截断至 240 字符且不拆断代理对，空标题不附加 pageContext', async () => {
@@ -410,14 +412,23 @@ describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原
             supportsAIMultiSegment: () => true,
             isTextContextEnabled: () => true,
         });
-        const manyLabels = Array.from({length: 26}, (_, index) => `Option label ${index + 1}`);
-        const resCount = await textHandler.handle({type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE, texts: manyLabels, title: ''}) as {
+        const manyLabels = ['OpenAI API', ...Array.from({length: 25}, (_, index) => `Option label ${index + 1}`)];
+        const resCount = await textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: manyLabels,
+            title: 'Docs',
+            pageContext: {alt: 'API diagram', figcaption: 'Fig 2', surroundingContext: 'Context text'},
+            forceRetranslate: true,
+        }) as {
             translations: string[];
         };
         expect(translateTexts).toHaveBeenCalledTimes(2);
         expect(translateTexts.mock.calls[0]![0].origin).toHaveLength(24);
         expect(translateTexts.mock.calls[1]![0].origin).toHaveLength(2);
-        expect(translateTexts.mock.calls[0]![0]).toMatchObject({aiMultiSegment: true, enableAIContext: true});
+        expect(translateTexts.mock.calls[0]![0]).toMatchObject({aiMultiSegment: true, enableAIContext: true, useCache: false});
+        expect(String(translateTexts.mock.calls[0]![0].pageContext)).toContain('Image alt text: API diagram');
+        expect(String(translateTexts.mock.calls[1]![0].discourseContext)).toContain('Keep terminology consistent');
+        expect(String(translateTexts.mock.calls[1]![0].discourseContext)).toContain('OpenAI API');
         expect(resCount.translations).toEqual(manyLabels.map(label => `译:${label}`));
 
         translateTexts.mockClear();
@@ -426,6 +437,63 @@ describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原
         expect(translateTexts).toHaveBeenCalledTimes(2);
         expect(translateTexts.mock.calls[0]![0].origin).toEqual([longTexts[0]]);
         expect(translateTexts.mock.calls[1]![0].origin).toEqual([longTexts[1]]);
+
+        // 覆盖结构化 pageContext 的超长截断、空字段、无 supportsAIMultiSegment 时携带 extra metadata 以及 manga/non-string worker 分支
+        const extraMeta = setupHandlers({
+            getTranslationService: () => 'openai',
+            isTextContextEnabled: () => true,
+        });
+        await extraMeta.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['One', 'Two'],
+            title: 'Fallback Title',
+            pageContext: {title: '   ', alt: 'A'.repeat(200), figcaption: 'F'.repeat(120), surroundingContext: 'S'.repeat(120)},
+            bypassTranslationCache: true,
+        });
+        expect(String(extraMeta.translateTexts.mock.calls[0]![0].pageContext).length).toBeLessThanOrEqual(240);
+        expect(extraMeta.translateTexts.mock.calls[0]![0].useCache).toBe(false);
+        extraMeta.translateTexts.mockClear();
+        await extraMeta.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['One'],
+            title: '',
+            pageContext: {alt: 'Alt only'},
+        });
+        expect(String(extraMeta.translateTexts.mock.calls[0]![0].pageContext)).toContain('Alt only');
+        extraMeta.translateTexts.mockClear();
+        await extraMeta.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['One'],
+            title: '',
+            pageContext: {},
+        });
+        expect(extraMeta.translateTexts.mock.calls[0]![0].pageContext).toBe('');
+
+        const mangaFallback = setupHandlers({
+            getTranslationService: () => 'openai',
+            supportsAIMultiSegment: () => true,
+            isTextContextEnabled: () => true,
+            translateTexts: vi.fn(async (req: {aiMultiSegment?: boolean}) => {
+                if (req.aiMultiSegment) throw Object.assign(new Error('bad'), {name: 'AIMultiSegmentResponseError'});
+                return '漫画译文';
+            }),
+        });
+        await mangaFallback.textHandler.handle(attachTranslationGlossaryContext({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Hi', 'Bye'],
+            sourceLanguage: 'en',
+            glossaryRevision: 'rev-1',
+            manga: true,
+        }, {context: 'page'}));
+        const nonStringWorker = setupHandlers({
+            getTranslationService: () => 'openai',
+            isTextContextEnabled: () => true,
+            translateTexts: vi.fn(async () => ['not-a-string']),
+        });
+        await expect(nonStringWorker.textHandler.handle({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['Single line'],
+        })).rejects.toThrow('provider 未返回字符串译文');
     });
 
     it('aiMultiSegment 遇到协议/槽位错误或畸形返回时优雅回退至并行逐段池，并遵守 AI 上下文开关；非协议错误直接失败', async () => {
@@ -461,7 +529,11 @@ describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原
                 pageContext: 'Page title: Slicer Settings',
                 enableAIContext: true,
             });
-            expect(fallbackRequest.discourseContext).toContain('neighboring image OCR');
+            expect(JSON.parse(String(fallbackRequest.discourseContext))).toMatchObject({
+                version: 1,
+                section: 'image-ocr',
+                evidence: [expect.objectContaining({kind: 'nearby', source: 'Auto'})],
+            });
         }
 
         // 关闭 AI 上下文时，aiMultiSegment 回退逐段池也不得强开 enableAIContext 或携带宿主标题/邻文
@@ -543,7 +615,11 @@ describe('3. 提示词 AI 有界多段、标题上下文、协议回退与非原
             pageContext: 'Page title: Printer Settings',
             enableAIContext: true,
         });
-        expect(String(compositeCalls[0]!.discourseContext)).toContain('neighboring image OCR');
+        expect(JSON.parse(String(compositeCalls[0]!.discourseContext))).toMatchObject({
+            version: 1,
+            section: 'image-ocr',
+            evidence: [expect.objectContaining({kind: 'nearby', source: 'Auto'})],
+        });
     });
 
     it('freeTranslation 批次经 handler 预先去重并重映射 imageLabelSlots，Google 批次折叠重复独立 pre 槽位同时保留标签与句序', async () => {
@@ -1767,5 +1843,59 @@ describe('5. Google 界面对话框短标签分组协议（labelContext + google
         const splitRequest = translateTexts.mock.calls[0]![0];
         expect(splitRequest.origin).toEqual(['Plate Settings', 'Plate type', 'Cancel']);
         expect(getImageLabelSlots(splitRequest)).toEqual([0, 1]);
+    });
+
+    it('covers parseImagePromptPageContext title/imgAlt fields and fallback workerConcurrency (4 for manga+context, 3 otherwise)', async () => {
+        const measureConcurrency = async (manga: boolean) => {
+            let active = 0;
+            let peak = 0;
+            const release: Array<() => void> = [];
+            const {textHandler} = setupHandlers({
+                getTranslationService: () => 'custom-seq',
+                isTextContextEnabled: () => true,
+                supportsBatchTranslation: () => false,
+                getGlossaryConfig: () => ({glossaryEnabled: false, glossaryLibraries: [], from: 'en', to: 'zh-Hans'}),
+                translateTexts: async (request) => {
+                    active += 1;
+                    peak = Math.max(peak, active);
+                    await new Promise<void>(resolve => {
+                        release.push(resolve);
+                        if (active >= (manga ? 4 : 3)) {
+                            const pending = release.splice(0);
+                            pending.forEach(fn => fn());
+                        } else {
+                            setTimeout(() => {
+                                const idx = release.indexOf(resolve);
+                                if (idx >= 0) {
+                                    release.splice(idx, 1);
+                                    resolve();
+                                }
+                            }, 20);
+                        }
+                    });
+                    active -= 1;
+                    return Array.isArray(request.origin) ? request.origin.map(item => `译:${item}`) : `译:${request.origin}`;
+                },
+            });
+            const message = attachTranslationGlossaryContext({
+                type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+                texts: ['One', 'Two', 'Three', 'Four', 'Five', 'Six'],
+                sourceLanguage: 'en',
+                glossaryRevision: 'rev-c',
+                title: 'Fallback title',
+                manga,
+                pageContext: {
+                    title: manga ? 'Explicit page title' : '   ',
+                    imgAlt: 'Diagram alt text',
+                    figcaption: 'Figure 1',
+                },
+            }, {context: 'page'});
+            const res = await textHandler.handle(message) as {translations: string[]};
+            expect(res.translations).toEqual(['译:One', '译:Two', '译:Three', '译:Four', '译:Five', '译:Six']);
+            return peak;
+        };
+
+        expect(await measureConcurrency(true)).toBe(4);
+        expect(await measureConcurrency(false)).toBe(3);
     });
 });

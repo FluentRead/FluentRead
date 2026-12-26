@@ -393,7 +393,7 @@ describe('shared offscreen composition through actual message routing', () => {
             expect(await send('VIDEO_AI_REMOVE_MODEL', {model: 'tiny'})).toMatchObject({success: true}); expect(video.removeLocalVideoTranscriptionModel).toHaveBeenCalledWith('tiny');
             expect(await send('FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN', {languages: ['eng']})).toMatchObject({success: true});
             expect(downloadOcr).toHaveBeenCalledWith(['eng'], undefined, expect.any(Function));
-            const {translateImageTextsInExtension} = await import('@/src/features/image-translation/services/offscreenImageIo');
+            const {translateImageTextsInExtension} = await import('@/src/features/image-translation/runtime/offscreen/offscreenImageIo');
             expect(await translateImageTextsInExtension(['Hello'], 'Page', `img-${browser}`)).toEqual({translations: ['你好'], targetLanguage: undefined});
             expect(sent).toContainEqual(expect.objectContaining({type: 'fluentReadImageTranslateTexts', requestId: `img-${browser}`}));
             expect(sent.some(message => message.type === 'fluentReadDownloadProgress')).toBe(true);
@@ -442,6 +442,7 @@ describe('offscreen 本地模型进度通知边界', () => {
         const imageMocks = {
             configureImageOffscreenBackgroundRuntime: vi.fn(),
             translateImageInOffscreen: vi.fn(async () => ({image: 'data:image/png;base64,AA==', lines: []})),
+            renderPreRecognizedImageInOffscreen: vi.fn(async () => ({image: 'data:image/png;base64,BB==', lines: [{text: '你好'}]})),
             translateAreaInOffscreen: vi.fn(async () => ({image: 'data:image/png;base64,AA==', lines: []})),
             cropAreaInOffscreen: vi.fn(async () => ({image: 'data:image/png;base64,AA==', lines: []})),
             fetchImageInOffscreen: vi.fn(async () => 'data:image/png;base64,AA=='),
@@ -490,6 +491,8 @@ describe('offscreen 本地模型进度通知边界', () => {
         });
         const selection = {left: 0, top: 0, width: 10, height: 10, viewportWidth: 100, viewportHeight: 100};
         expect(await send('FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en'})).toMatchObject({success: true});
+        expect(await send('FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en', regions: [{bbox: [10, 10, 100, 50], source: 'Hi', translation: '你好'}]})).toMatchObject({success: true, image: 'data:image/png;base64,BB==', lines: [{text: '你好'}]});
+        expect(imageMocks.renderPreRecognizedImageInOffscreen).toHaveBeenCalledOnce();
         expect(await send('FLUENT_READ_AREA_TRANSLATE_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en', selection})).toMatchObject({success: true});
         expect(await send('FLUENT_READ_AREA_CROP_OFFSCREEN', {image: 'data:image/png;base64,AA==', selection})).toMatchObject({success: true});
         expect(await send('FLUENT_READ_IMAGE_FETCH_OFFSCREEN', {url: 'https://example.com/a.png'})).toMatchObject({success: true});
@@ -505,6 +508,79 @@ describe('offscreen 本地模型进度通知边界', () => {
         expect(imageMocks.disposeMangaModels).toHaveBeenCalledOnce();
         expect(disposeVideo).toHaveBeenCalledOnce();
         expect(localTts.disposeLocalTtsWorker).toHaveBeenCalledOnce();
+    });
+
+    it('emits ref-counted 15s MV3 keep-alive pulses during active image/manga operations and clears timer on settle or pagehide', async () => {
+        vi.resetModules();
+        vi.useFakeTimers();
+        const gates: Array<{resolve: (v: unknown) => void; reject: (e: unknown) => void}> = [];
+        const makePending = () => new Promise((resolve, reject) => { gates.push({resolve, reject}); });
+        const sent: unknown[] = [];
+        let shouldThrow = false;
+        vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', manifestVersion: 3}}));
+        vi.doMock('@/src/app/offscreen/imageTranslation', () => ({
+            configureImageOffscreenBackgroundRuntime: vi.fn(),
+            translateImageInOffscreen: vi.fn(() => makePending()),
+            renderPreRecognizedImageInOffscreen: vi.fn(() => makePending()),
+            translateAreaInOffscreen: vi.fn(() => makePending()),
+            cropAreaInOffscreen: vi.fn(),
+            fetchImageInOffscreen: vi.fn(),
+            downloadImageOcrLanguages: vi.fn(),
+            removeImageOcrLanguages: vi.fn(),
+            mangaOcrModelStatus: vi.fn(),
+            mangaInferenceClient: {getDownloadState: vi.fn(), getDiagnostics: vi.fn()},
+            removeMangaModels: vi.fn(),
+            disposeImageOcrWorker: vi.fn(),
+            disposeMangaModels: vi.fn(),
+        }));
+        const page = new EventTarget(); vi.stubGlobal('window', page); vi.stubGlobal('self', page);
+        let listener!: ReturnType<typeof createOffscreenMessageListener>;
+        vi.stubGlobal('chrome', {
+            runtime: {
+                id: 'keepalive-test',
+                getURL: (p: string) => `chrome-extension://id/${p}`,
+                onMessage: {addListener: (fn: typeof listener) => { listener = fn; }},
+                sendMessage: (m: unknown, cb: () => void) => {
+                    if (shouldThrow) throw new Error('sw disconnected');
+                    sent.push(m);
+                    cb();
+                },
+                lastError: undefined,
+            },
+        });
+        (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
+        const send = (type: string, data: Record<string, unknown> = {}) => new Promise<any>(resolve => {
+            expect(listener({target: 'offscreen', type, ...data}, {id: 'keepalive-test'}, resolve)).toBe(true);
+        });
+        const op1 = send('FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en'});
+        const op2 = send('FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en', regions: [{bbox: [1, 1, 10, 10], source: 'a', translation: 'b'}]});
+        await vi.advanceTimersByTimeAsync(14_999);
+        expect(sent).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sent).toEqual([{type: 'fluentReadOffscreenKeepAlive'}]);
+        // Settling one of two concurrent ops keeps the single heartbeat timer alive.
+        gates[0].resolve({success: true});
+        await op1;
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(sent).toHaveLength(2);
+        // Throwing sendMessage inside heartbeat does not break active operations.
+        shouldThrow = true;
+        await vi.advanceTimersByTimeAsync(15_000);
+        shouldThrow = false;
+        // Rejecting the final op clears the heartbeat timer in finally.
+        gates[1].reject(new Error('repair failed'));
+        expect(await op2).toMatchObject({success: false});
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(sent).toHaveLength(2);
+        // pagehide clears an active timer immediately.
+        const op3 = send('FLUENT_READ_AREA_TRANSLATE_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en', selection: {left: 0, top: 0, width: 10, height: 10, viewportWidth: 100, viewportHeight: 100}});
+        await vi.advanceTimersByTimeAsync(0);
+        page.dispatchEvent(new Event('pagehide'));
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(sent).toHaveLength(2);
+        gates[2].resolve({success: true});
+        await op3;
+        vi.useRealTimers();
     });
 
     it('clears failed lazy offscreen loader promise for retry and disposes late-resolving runtimes after pagehide', async () => {
@@ -921,7 +997,7 @@ describe('offscreen 本地模型进度通知边界', () => {
             hardwareModuleLoaded();
             return {probeEdgeHardwareCapabilities: probeHardware};
         });
-        vi.doMock('@/src/features/image-translation/services/mangaOcrAssets', () => ({
+        vi.doMock('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets', () => ({
             mangaOcrModelStatus: mangaAssetsStatus,
         }));
         vi.doMock('@/src/features/local-tts/offscreen/modelCache', () => ({
@@ -1083,7 +1159,7 @@ describe('offscreen 本地模型进度通知边界', () => {
 
         page.dispatchEvent(new Event('pagehide'));
         vi.doUnmock('@/src/platform/browser/edgeHardwareProbe');
-        vi.doUnmock('@/src/features/image-translation/services/mangaOcrAssets');
+        vi.doUnmock('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets');
         vi.doUnmock('@/src/features/local-tts/offscreen/modelCache');
         resetMirrorProbeResults();
     });
@@ -1094,7 +1170,7 @@ describe('offscreen 本地模型进度通知边界', () => {
         const disposeChannel = vi.fn();
         vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', manifestVersion: 3}}));
         vi.doMock('@/src/platform/browser/edgeHardwareProbe', () => ({probeEdgeHardwareCapabilities: vi.fn(async () => ({webgpu: true, browserTranslationApi: false}))}));
-        vi.doMock('@/src/features/image-translation/services/mangaOcrAssets', () => ({mangaOcrModelStatus: vi.fn(async () => ({ready: false, inpaintingReady: false, segmentationReady: false}))}));
+        vi.doMock('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets', () => ({mangaOcrModelStatus: vi.fn(async () => ({ready: false, inpaintingReady: false, segmentationReady: false}))}));
         vi.doMock('@/src/features/local-tts/offscreen/modelCache', () => ({isLocalTtsModelCached: vi.fn(async () => false)}));
         vi.doMock('@/src/features/local-translation/offscreen/translation', () => {
             translationLoaded();
@@ -1231,7 +1307,7 @@ describe('offscreen 本地模型进度通知边界', () => {
         expect(channels[1]!.close).toHaveBeenCalledOnce();
 
         vi.doUnmock('@/src/platform/browser/edgeHardwareProbe');
-        vi.doUnmock('@/src/features/image-translation/services/mangaOcrAssets');
+        vi.doUnmock('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets');
         vi.doUnmock('@/src/features/local-tts/offscreen/modelCache');
         vi.doUnmock('@/src/features/video-subtitle/offscreen/directMediaSource');
     });

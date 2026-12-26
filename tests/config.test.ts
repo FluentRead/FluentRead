@@ -154,16 +154,20 @@ describe('浏览器默认译文字体配置', () => {
     });
 });
 describe('单图本地识别方式配置', () => {
-    it('新配置、缺失、历史 tesseract 与非法值统一归一为 PaddleOCR 且不改变漫画开关', () => {
-        expect(new Config().imageTranslationOcrEngine).toBe('paddle');
-        expect(normalizeConfig({} as never).imageTranslationOcrEngine).toBe('paddle');
-        for(const value of [undefined,null,'unknown','tesseract',{},true])expect(normalizeConfig({imageTranslationOcrEngine:value} as never).imageTranslationOcrEngine).toBe('paddle');
-        for (const engine of ['paddle', 'tesseract'] as const) {
+    it('新配置、缺失、历史 tesseract 与非法值统一归一为 hybrid，有效三档枚举在序列化与归一后保留且不改变漫画开关', () => {
+        expect(new Config().imageTranslationOcrEngine).toBe('hybrid');
+        expect(normalizeConfig({} as never).imageTranslationOcrEngine).toBe('hybrid');
+        for(const value of [undefined,null,'unknown','tesseract',{},true])expect(normalizeConfig({imageTranslationOcrEngine:value} as never).imageTranslationOcrEngine).toBe('hybrid');
+        for (const engine of ['paddle', 'hybrid', 'vision'] as const) {
             const original={imageTranslationOcrEngine:engine,imageTranslationMangaEnabled:false};
-            const value=normalizeConfig(original);expect(value.imageTranslationOcrEngine).toBe('paddle');
-            expect(normalizeConfig(JSON.parse(JSON.stringify(value))).imageTranslationOcrEngine).toBe('paddle');
+            const value=normalizeConfig(original);expect(value.imageTranslationOcrEngine).toBe(engine);
+            expect(normalizeConfig(JSON.parse(JSON.stringify(value))).imageTranslationOcrEngine).toBe(engine);
             expect(value.imageTranslationMangaEnabled).toBe(false);expect(original).toEqual({imageTranslationOcrEngine:engine,imageTranslationMangaEnabled:false});
         }
+        const legacy={imageTranslationOcrEngine:'tesseract' as const,imageTranslationMangaEnabled:false};
+        const migrated=normalizeConfig(legacy);expect(migrated.imageTranslationOcrEngine).toBe('hybrid');
+        expect(normalizeConfig(JSON.parse(JSON.stringify(migrated))).imageTranslationOcrEngine).toBe('hybrid');
+        expect(migrated.imageTranslationMangaEnabled).toBe(false);expect(legacy).toEqual({imageTranslationOcrEngine:'tesseract',imageTranslationMangaEnabled:false});
     });
 });
 describe('图片本地处理后端配置兼容', () => {

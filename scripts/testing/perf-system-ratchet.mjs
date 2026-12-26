@@ -4,14 +4,21 @@
  * @file scripts/testing/perf-system-ratchet.mjs
  * 文件职责：全系统性能回归棘轮（ratchet），在源码与构建产物上执行确定性只读校验并输出结构化 scorecard。
  * 主要内容：
- * - 零调用助手棘轮：校验 7 个历史零调用助手（localCooperativePacerOptions、createWhisperAutoLanguageLock、
+ * - 零调用助手棘轮：校验 11 个关键助手（localCooperativePacerOptions、createWhisperAutoLanguageLock、
  *   installLocalMediaBinaryChannel、preparePreprocessedOcrInputAsync、runStrip、compileSharedWasmModule、
- *   localHighThroughputWasmThreads）在 src/ 中均至少存在 1 个生产调用点；
+ *   localHighThroughputWasmThreads、createNeuralLamaPort、encodeVisionUploadJpeg、selectRecognitionModel、
+ *   synthesizeCompositeCanvas）在 src/ 中均至少存在 1 个生产调用点；
  * - 原生 shim 与卫生棘轮：校验 src/ 与 entrypoints/ 中 @ctrl/tinycolor、x-fetch、crypto-js 均为 0 导入；
  *   src/providers/translation/gemini.ts 中 0 JSON.parse(；src/ui/components/UiSelectLite.vue 中 0 原始 #hex 颜色；
  *   PopupDrawer.ts、PopupLanguageSelect.vue、sidepanel/index.ts、TranslationCenter.vue 中 0 element-plus 导入；
+ * - 图片翻译专项棘轮：校验 src/features/image-translation/services 与已退役的 inpainting.ts / backgroundRepairPipeline.ts 均已移除、
+ *   handlers.ts 无 renderSkipped: true 死胡同、offscreenAdapter.ts 在 createImageMirrorStateSync 的 EDGE_AI_SYNC_MIRROR_STATE 前
+ *   存在摘要/纪元去重守卫且使用 getDocumentEpoch、handlers.ts 的 IMAGE_CANCEL_MESSAGE_TYPE 通过 cancelOperation 转发且
+ *   offscreenAdapter.ts::cancelOperation 通过 sendIfPresent 发送 OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE、
+ *   modelRouter.ts 识别输出预算 <= 64 MiB 且 computeSafeRecBatchSize 至少存在 1 个生产调用点、
+ *   src/features/image-translation/ 对 area-translation 零值/类型反向导入；
  * - 构建产物棘轮（当 --output-dir 或默认 .output/chrome-mv3 存在时执行）：
- *   content-scripts/content.css 与 neteaseMailFrame.css 不存在（0 B）；
+ *   content-scripts/content.css 与 neteaseMailFrame.css 不存在（0 B）；content-scripts 下零 onnxruntime-web 引用；
  *   content.esm.js 静态 JS 闭包 <= 15,000 B；popup.html（含动态 PopupApp）与 sidepanel.html（含动态 SidepanelApp）闭包无 vendor-element-plus；
  *   PopupDrawer-*.js <= 4,000 B；FloatingBall、WritingPanel、editors 保持动态分包且不被 startContentApp 静态拉入。
  * 模块边界：纯 Node ESM 只读静态与产物检查，不安装依赖、不修改源码或产物、不启动浏览器。
@@ -32,6 +39,15 @@ export const REQUIRED_HELPERS = Object.freeze([
     {name: 'runStrip', callPattern: /\.runStrip\s*\(/gu},
     {name: 'compileSharedWasmModule', callPattern: /\bcompileSharedWasmModule\s*\(/gu},
     {name: 'localHighThroughputWasmThreads', callPattern: /\blocalHighThroughputWasmThreads\s*\(/gu},
+    {name: 'createNeuralLamaPort', callPattern: /\bcreateNeuralLamaPort\s*\(/gu},
+    {name: 'encodeVisionUploadJpeg', callPattern: /\bencodeVisionUploadJpeg\s*\(/gu},
+    {name: 'selectRecognitionModel', callPattern: /\bselectRecognitionModel\s*\(/gu},
+    {name: 'synthesizeCompositeCanvas', callPattern: /\bsynthesizeCompositeCanvas\s*\(/gu},
+]);
+
+export const RETIRED_IMAGE_FILES = Object.freeze([
+    'src/features/image-translation/inpainting/inpainting.ts',
+    'src/features/image-translation/inpainting/backgroundRepairPipeline.ts',
 ]);
 
 export const FORBIDDEN_PACKAGES = Object.freeze(['@ctrl/tinycolor', 'x-fetch', 'crypto-js']);
@@ -51,6 +67,8 @@ export const BUNDLE_LIMITS = Object.freeze({
     contentEsmMaxBytes: 15_000,
     popupDrawerMaxBytes: 4_000,
 });
+
+export const MAX_REC_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 const SOURCE_FILE_RE = /\.(?:ts|mts|cts|js|mjs|cjs|vue)$/u;
 const BUILT_JS_FILE_RE = /\.(?:js|mjs)$/u;
@@ -316,6 +334,277 @@ export function checkNativeShimsAndHygiene(root, cache = new Map()) {
             {file: rel, matches: found},
         ));
     }
+
+    return checks;
+}
+
+function parseByteBudgetExpression(expr) {
+    const cleaned = expr.replace(/[\s_]+/gu, '');
+    if (!cleaned) return Number.NaN;
+    const parts = cleaned.split('*');
+    let total = 1;
+    for (const part of parts) {
+        if (!/^\d+$/u.test(part)) return Number.NaN;
+        const factor = Number(part);
+        if (!Number.isSafeInteger(factor) || factor <= 0) return Number.NaN;
+        total *= factor;
+    }
+    return Number.isSafeInteger(total) ? total : Number.NaN;
+}
+
+function collectAnyImportsMatching(code, fragment) {
+    if (!code.includes(fragment)) return [];
+    const escaped = fragment.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const re = new RegExp(
+        `(?:\\b(?:import|export)\\s+(?:type\\s+)?(?:\\{[^}]{0,600}\\}\\s+from\\s+|[^;\\n]{0,600}?\\s+from\\s+)?|\\bimport\\s*\\(\\s*|\\brequire\\s*\\(\\s*)["'][^"']*${escaped}[^"']*["']`,
+        'gu',
+    );
+    const matches = [];
+    for (const m of code.matchAll(re)) matches.push(m[0].trim().slice(0, 120));
+    return matches;
+}
+
+function countAllFiles(dir) {
+    if (!existsSync(dir)) return 0;
+    let total = 0;
+    for (const entry of readdirSync(dir, {withFileTypes: true})) {
+        const abs = path.join(dir, entry.name);
+        if (entry.isDirectory()) total += countAllFiles(abs);
+        else if (entry.isFile()) total += 1;
+    }
+    return total;
+}
+
+function extractBraceBlock(code, openBraceIdx) {
+    if (openBraceIdx < 0 || code[openBraceIdx] !== '{') return '';
+    let depth = 0;
+    for (let i = openBraceIdx; i < code.length; i += 1) {
+        const ch = code[i];
+        if (ch === '"' || ch === "'") {
+            const quote = ch;
+            i += 1;
+            while (i < code.length) {
+                if (code[i] === '\\') i += 2;
+                else if (code[i] === quote) break;
+                else i += 1;
+            }
+            continue;
+        }
+        if (ch === '`') {
+            i += 1;
+            while (i < code.length) {
+                if (code[i] === '\\') {
+                    i += 2;
+                } else if (code[i] === '$' && code[i + 1] === '{') {
+                    const inner = extractBraceBlock(code, i + 1);
+                    if (!inner) return '';
+                    i += 1 + inner.length;
+                } else if (code[i] === '`') {
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if (ch === '{') depth += 1;
+        else if (ch === '}') {
+            depth -= 1;
+            if (depth === 0) return code.slice(openBraceIdx, i + 1);
+        }
+    }
+    return '';
+}
+
+export function checkImageTranslationRatchets(root, cache = new Map()) {
+    const checks = [];
+    const getCode = (abs) => {
+        if (!cache.has(abs)) {
+            const rel = path.relative(root, abs).replaceAll(path.sep, '/');
+            cache.set(abs, {rel, raw: readFileSync(abs, 'utf8'), stripped: null});
+        }
+        return getStrippedCode(cache.get(abs));
+    };
+
+    const servicesRel = 'src/features/image-translation/services';
+    const servicesAbs = path.join(root, servicesRel);
+    const servicesExists = existsSync(servicesAbs);
+    const servicesFileCount = servicesExists && statSync(servicesAbs).isDirectory()
+        ? countAllFiles(servicesAbs)
+        : (servicesExists ? 1 : 0);
+    checks.push(makeCheck(
+        'image:services-dir-absent',
+        'image-translation',
+        !servicesExists,
+        servicesExists ? `${servicesFileCount} files (dir exists)` : 0,
+        'absent (0 files)',
+        {path: servicesRel, exists: servicesExists, fileCount: servicesFileCount},
+    ));
+
+    for (const rel of RETIRED_IMAGE_FILES) {
+        const abs = path.join(root, rel);
+        const exists = existsSync(abs);
+        checks.push(makeCheck(
+            `image:retired-file-absent:${rel}`,
+            'image-translation',
+            !exists,
+            exists ? 'exists' : 0,
+            'absent',
+            {path: rel},
+        ));
+    }
+
+    const handlersRel = 'src/features/image-translation/background/handlers.ts';
+    const handlersAbs = path.join(root, handlersRel);
+    const handlersExists = existsSync(handlersAbs);
+    const handlersCode = handlersExists ? getCode(handlersAbs) : null;
+    if (handlersCode !== null) {
+        const hits = (handlersCode.match(/\brenderSkipped\s*:\s*true\b/gu) || []).length;
+        checks.push(makeCheck(
+            'image:no-render-skipped-dead-end',
+            'image-translation',
+            hits === 0,
+            hits,
+            '== 0 literal renderSkipped: true',
+            {file: handlersRel},
+        ));
+    } else {
+        checks.push(makeCheck('image:no-render-skipped-dead-end', 'image-translation', false, 'missing', 'file exists', {file: handlersRel}));
+    }
+
+    const adapterRel = 'src/features/image-translation/background/offscreenAdapter.ts';
+    const adapterAbs = path.join(root, adapterRel);
+    const adapterExists = existsSync(adapterAbs);
+    const adapterCode = adapterExists ? getCode(adapterAbs) : null;
+    if (adapterCode !== null) {
+        const syncIdx = adapterCode.indexOf('EDGE_AI_SYNC_MIRROR_STATE');
+        const before = syncIdx >= 0 ? adapterCode.slice(0, syncIdx) : '';
+        const hasGuard = syncIdx >= 0
+            && /\bif\s*\([^)]*\b(?:lastSyncedDigest|lastSyncedEpoch|mirrorSyncEpoch)\b[^)]*\)\s*return\b/u.test(before);
+        checks.push(makeCheck(
+            'image:mirror-sync-guard',
+            'image-translation',
+            hasGuard,
+            hasGuard ? 'guarded' : (syncIdx < 0 ? 'sync-message-missing' : 'guard-missing'),
+            'digest/epoch guard before EDGE_AI_SYNC_MIRROR_STATE',
+            {file: adapterRel},
+        ));
+
+        const syncFnIdx = adapterCode.indexOf('createImageMirrorStateSync');
+        const nextExportIdx = syncFnIdx >= 0 ? adapterCode.indexOf('\nexport ', syncFnIdx + 1) : -1;
+        const mirrorSlice = syncFnIdx >= 0
+            ? adapterCode.slice(syncFnIdx, nextExportIdx >= 0 ? nextExportIdx : adapterCode.length)
+            : '';
+        const localSyncIdx = mirrorSlice.indexOf('EDGE_AI_SYNC_MIRROR_STATE');
+        const hasEpoch = localSyncIdx >= 0
+            && /\bgetDocumentEpoch\s*(?:\?\.)?\s*\(/u.test(mirrorSlice.slice(0, localSyncIdx));
+        checks.push(makeCheck(
+            'image:mirror-sync-epoch',
+            'image-translation',
+            hasEpoch,
+            hasEpoch ? 'epoch-keyed' : (syncFnIdx < 0 ? 'mirror-sync-fn-missing' : (localSyncIdx < 0 ? 'sync-message-missing' : 'epoch-missing')),
+            'getDocumentEpoch used in createImageMirrorStateSync before EDGE_AI_SYNC_MIRROR_STATE',
+            {file: adapterRel},
+        ));
+    } else {
+        checks.push(makeCheck('image:mirror-sync-guard', 'image-translation', false, 'missing', 'file exists', {file: adapterRel}));
+        checks.push(makeCheck('image:mirror-sync-epoch', 'image-translation', false, 'missing', 'file exists', {file: adapterRel}));
+    }
+
+    let handlersHasCancelOperation = false;
+    if (handlersCode !== null) {
+        const cancelTypeIdx = handlersCode.search(/\btype\s*:\s*IMAGE_CANCEL_MESSAGE_TYPE\b/u);
+        const handlerOpenIdx = cancelTypeIdx >= 0 ? handlersCode.lastIndexOf('{', cancelTypeIdx) : -1;
+        const handlerBlock = extractBraceBlock(handlersCode, handlerOpenIdx);
+        handlersHasCancelOperation = /\bdependencies\.cancelOperation\s*\(/u.test(handlerBlock);
+    }
+    let adapterHasOffscreenCancel = false;
+    if (adapterCode !== null) {
+        const cancelOpMatch = adapterCode.match(/\basync\s+cancelOperation\s*\([^)]*\)/u);
+        const cancelOpOpenIdx = cancelOpMatch
+            ? adapterCode.indexOf('{', cancelOpMatch.index + cancelOpMatch[0].length)
+            : -1;
+        const cancelOpBlock = extractBraceBlock(adapterCode, cancelOpOpenIdx);
+        adapterHasOffscreenCancel = /\bOFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE\b/u.test(cancelOpBlock)
+            && /\bsendIfPresent\b/u.test(cancelOpBlock);
+    }
+    const cancelForwardingOk = handlersHasCancelOperation && adapterHasOffscreenCancel;
+    let cancelForwardingStatus = 'ok';
+    if (handlersCode === null && adapterCode === null) cancelForwardingStatus = 'missing-both';
+    else if (handlersCode === null) cancelForwardingStatus = 'missing-handlers';
+    else if (adapterCode === null) cancelForwardingStatus = 'missing-adapter';
+    else if (!handlersHasCancelOperation && !adapterHasOffscreenCancel) cancelForwardingStatus = 'missing-both-links';
+    else if (!handlersHasCancelOperation) cancelForwardingStatus = 'missing-handler-cancel';
+    else if (!adapterHasOffscreenCancel) cancelForwardingStatus = 'missing-adapter-cancel';
+    checks.push(makeCheck(
+        'image:cancel-operation-forwarding',
+        'image-translation',
+        cancelForwardingOk,
+        cancelForwardingStatus,
+        'handlers.ts forwards via cancelOperation to OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE',
+        {
+            handlersFile: handlersRel,
+            adapterFile: adapterRel,
+            handlersHasCancelOperation,
+            adapterHasOffscreenCancel,
+        },
+    ));
+
+    const routerRel = 'src/features/image-translation/ocr/modelRouter.ts';
+    const routerAbs = path.join(root, routerRel);
+    if (existsSync(routerAbs)) {
+        const code = getCode(routerAbs);
+        const match = code.match(/\bexport\s+const\s+DEFAULT_REC_MAX_OUTPUT_BYTES\s*=\s*([^;\n]+);/u);
+        const bytes = match ? parseByteBudgetExpression(match[1]) : Number.NaN;
+        const ok = Number.isFinite(bytes) && bytes > 0 && bytes <= MAX_REC_OUTPUT_BYTES;
+        checks.push(makeCheck(
+            'image:rec-batch-budget',
+            'image-translation',
+            ok,
+            Number.isFinite(bytes) ? bytes : (match ? match[1].trim() : 'missing'),
+            `<= ${MAX_REC_OUTPUT_BYTES} B`,
+            {file: routerRel},
+        ));
+    } else {
+        checks.push(makeCheck('image:rec-batch-budget', 'image-translation', false, 'missing', 'file exists', {file: routerRel}));
+    }
+
+    const imageSources = loadRawSources(root, ['src/features/image-translation'], cache);
+    const declRe = /\bexport\s+(?:async\s+)?function\s+computeSafeRecBatchSize\s*\(/gu;
+    const callers = [];
+    const reverseHits = [];
+    for (const entry of imageSources) {
+        if (entry.raw.includes('computeSafeRecBatchSize')) {
+            const code = getStrippedCode(entry);
+            if (code.includes('computeSafeRecBatchSize')) {
+                const withoutDecls = code.replace(declRe, 'export function __DECL__(');
+                const count = (withoutDecls.match(/\bcomputeSafeRecBatchSize\s*\(/gu) || []).length;
+                if (count > 0) callers.push({file: entry.rel, count});
+            }
+        }
+        if (entry.raw.includes('area-translation')) {
+            const found = collectAnyImportsMatching(getStrippedCode(entry), 'area-translation');
+            if (found.length > 0) reverseHits.push({file: entry.rel, count: found.length, matches: found.slice(0, 5)});
+        }
+    }
+    const totalCallers = callers.reduce((sum, c) => sum + c.count, 0);
+    checks.push(makeCheck(
+        'image:compute-safe-rec-batch-caller',
+        'image-translation',
+        totalCallers >= 1,
+        totalCallers,
+        '>= 1 production caller',
+        {callers},
+    ));
+    const totalReverse = reverseHits.reduce((sum, h) => sum + h.count, 0);
+    checks.push(makeCheck(
+        'image:no-reverse-area-translation-import',
+        'image-translation',
+        totalReverse === 0,
+        totalReverse,
+        '== 0 value/type imports',
+        {hits: reverseHits},
+    ));
 
     return checks;
 }
@@ -595,6 +884,23 @@ export function checkBuiltBundle(outputDir, limits = BUNDLE_LIMITS) {
         ));
     }
 
+    const contentScriptJsFiles = walkMatchingFiles(path.join(outputDir, 'content-scripts'), BUILT_JS_FILE_RE);
+    const onnxHits = [];
+    for (const abs of contentScriptJsFiles) {
+        const raw = readFileSync(abs, 'utf8');
+        if (raw.includes('onnxruntime-web')) {
+            onnxHits.push(path.relative(outputDir, abs).replaceAll(path.sep, '/'));
+        }
+    }
+    checks.push(makeCheck(
+        'bundle:no-onnx-in-content-scripts',
+        'bundle',
+        onnxHits.length === 0,
+        onnxHits.length,
+        '== 0 onnxruntime-web references',
+        {checkedFiles: contentScriptJsFiles.length, hits: onnxHits},
+    ));
+
     // 采集全量包体积遥测（用于前后 scorecard 对比，不作为阻断阈值）。
     telemetry.totalBytes = directoryBytes(outputDir);
     const aiDir = path.join(outputDir, 'fluent-read-ai');
@@ -623,6 +929,7 @@ export function runRatchet(options = {}) {
     const sourceCache = new Map();
     const helperChecks = checkZeroCallerHelpers(root, sourceCache);
     const hygieneChecks = checkNativeShimsAndHygiene(root, sourceCache);
+    const imageChecks = checkImageTranslationRatchets(root, sourceCache);
     let bundleChecks = [];
     let telemetry = {};
     let bundleStatus = 'skipped';
@@ -637,7 +944,7 @@ export function runRatchet(options = {}) {
         bundleChecks = [makeCheck('bundle:output-dir', 'bundle', false, 'missing', 'directory exists', {outputDir})];
     }
 
-    const checks = [...helperChecks, ...hygieneChecks, ...bundleChecks];
+    const checks = [...helperChecks, ...hygieneChecks, ...imageChecks, ...bundleChecks];
     const failed = checks.filter(c => !c.passed);
 
     return {

@@ -1,16 +1,17 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {loadMangaInpaintAsset, loadMangaOcrAssets, mangaOcrModelStatus, removeMangaOcrAssets, importMangaModel, MANGA_INPAINT_ASSET, MANGA_OCR_ASSETS, MANGA_OCR_CACHE} from '@/src/features/image-translation/services/mangaOcrAssets';
-import {createBrowserMangaOcr, createMangaOcrRuntime, mangaOcrRuntime, removeMangaModels} from '@/src/features/image-translation/services/mangaOcr';
-import {createBrowserMangaInpainter, createMangaInpaintingRuntime, mangaInpaintingRuntime} from '@/src/features/image-translation/services/mangaInpainting';
+import {loadMangaInpaintAsset, loadMangaOcrAssets, mangaOcrModelStatus, removeMangaOcrAssets, importMangaModel, MANGA_INPAINT_ASSET, MANGA_OCR_ASSETS, MANGA_OCR_CACHE} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
+import {createBrowserMangaOcr, createMangaOcrRuntime, mangaOcrRuntime} from '@/src/features/image-translation/ocr/mangaOcr';
+import {removeMangaModels} from '@/src/features/image-translation/runtime/offscreen/mangaModelLifecycle';
+import {createBrowserMangaInpainter, createMangaInpaintingRuntime, mangaInpaintingRuntime} from '@/src/features/image-translation/inpainting/mangaInpainting';
 import {createOffscreenMessageListener} from '@/src/app/offscreen/messageRouter';
-import {startMangaInferenceWorker} from '@/src/features/image-translation/services/mangaInference.worker';
-import type {MangaInferenceMessage, MangaInferenceResponse} from '@/src/features/image-translation/services/mangaInferenceClient';
+import {startMangaInferenceWorker} from '@/src/features/image-translation/runtime/offscreen/mangaInference.worker';
+import type {MangaInferenceMessage, MangaInferenceResponse} from '@/src/features/image-translation/runtime/offscreen/mangaInferenceClient';
 import * as ort from 'onnxruntime-web/webgpu';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createVirtualModelResponsePort, virtualModelBuffer} from './helpers/virtualModelResponse';
 // 本组显式虚拟容量不含真实 ONNX wire；仅控制纯模型变换端口，保留实际资源校验/入库/取消/删除生命周期。
-vi.mock('@/src/features/image-translation/services/mangaRecognitionShapes',async original=>({...await original<any>(),optimizeVerifiedMangaRecognition:(buffer:ArrayBuffer)=>buffer}));
+vi.mock('@/src/features/image-translation/ocr/mangaRecognitionShapes',async original=>({...await original<any>(),optimizeVerifiedMangaRecognition:(buffer:ArrayBuffer)=>buffer}));
 
 const sdk = vi.hoisted(() => ({sessions: [] as any[], detectors: [] as Array<{session: unknown; options: unknown}>, detectionSession: undefined as any, create: vi.fn(), initialize: vi.fn(), recognize: vi.fn(), destroy: vi.fn()}));
 vi.mock('onnxruntime-web/webgpu', () => ({env: {wasm: {}}, InferenceSession: {create: sdk.create}, Tensor: class {

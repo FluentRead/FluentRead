@@ -10,7 +10,7 @@ import {
     splitHorizontalDetectionBoxWithBounds,
     type DetectionBBox,
     type HorizontalSplitPixels,
-} from '@/src/features/image-translation/services/mangaDetectionHorizontalSplit';
+} from '@/src/features/image-translation/ocr/mangaDetectionHorizontalSplit';
 
 function makeCanvas(width: number, height: number, fill: readonly [number, number, number] = [255, 255, 255]) {
     const data = new Uint8ClampedArray(width * height * 4);

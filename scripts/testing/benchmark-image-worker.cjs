@@ -38,23 +38,23 @@ export const InferenceSession={create:async()=>({inputNames:['images'],outputNam
  },release:async()=>{}})};
 `;
 async function bundle(label,worker){
-    const feature=path.join(root,'src/features/image-translation/services');
-    const entry=worker?`import {startMangaInferenceWorker} from './mangaInference.worker';
+    const feature=path.join(root,'src/features/image-translation');
+    const entry=worker?`import {startMangaInferenceWorker} from './runtime/offscreen/mangaInference.worker';
         self.addEventListener('unhandledrejection',event=>self.postMessage({benchmarkError:String(event.reason)}));
         startMangaInferenceWorker();`:
-        `export {createMangaInferenceClient} from './mangaInferenceClient';export {createImageTextSegmentationInput} from './imageTextSegmentation';`;
+        `export {createMangaInferenceClient} from './runtime/offscreen/mangaInferenceClient';export {createImageTextSegmentationInput} from './ocr/imageTextSegmentation';`;
     const result=await build({stdin:{contents:entry,resolveDir:feature,sourcefile:`${label}-${worker?'worker':'page'}.ts`,loader:'ts'},
         bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',logLevel:'silent',
         plugins:[{name:'controlled-inference-only',setup(api){
-            if(label==='before')api.onLoad({filter:/\/src\/features\/image-translation\/services\/(mangaInferenceClient|mangaInference\.worker|imageTextSegmentation)\.ts$/},args=>({
+            if(label==='before')api.onLoad({filter:/\/src\/features\/image-translation\/(runtime\/offscreen\/(mangaInferenceClient|mangaInference\.worker)|ocr\/imageTextSegmentation)\.ts$/},args=>({
                 contents:execFileSync('git',['show',`${base}:${path.relative(root,args.path)}`],{cwd:root,encoding:'utf8'}),loader:'ts',resolveDir:path.dirname(args.path),
             }));
             if(worker){
                 api.onResolve({filter:/^onnxruntime-web\/webgpu$/},()=>({path:'ort',namespace:'fixture'}));
-                api.onResolve({filter:/^\.\/manga(Ocr|Inpainting|OcrAssets)$/},args=>args.importer.endsWith('/mangaInference.worker.ts')?{path:args.path,namespace:'fixture'}:undefined);
+                api.onResolve({filter:/^(?:\.\.\/\.\.\/(?:ocr\/mangaOcr|inpainting\/mangaInpainting)|\.\/mangaOcrAssets)$/},args=>args.importer.endsWith('/mangaInference.worker.ts')?{path:args.path,namespace:'fixture'}:undefined);
                 api.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path==='ort'?fixtureOrt:
                     args.path==='./mangaOcrAssets'?'export const loadMangaTextSegmentationAsset=async()=>new ArrayBuffer(1);':
-                    args.path==='./mangaOcr'?'export const createBrowserMangaOcr=()=>{throw new Error("unexpected OCR");};':
+                    args.path==='../../ocr/mangaOcr'?'export const createBrowserMangaOcr=()=>{throw new Error("unexpected OCR");};':
                     'export const createBrowserMangaInpainter=()=>{throw new Error("unexpected inpainting");};',loader:'js'}));
             }
         }}]});

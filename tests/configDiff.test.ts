@@ -93,6 +93,9 @@ describe('配置差异预览', () => {
         expect(group(buildConfigDiff({imageTranslationOcrEngine: 'tesseract'}, {imageTranslationOcrEngine: 'paddle'}), 'imageTranslation')?.changes).toEqual([
             {key: 'imageTranslationOcrEngine', label: '图片识别方式', before: 'Tesseract（轻量模型）', after: 'PaddleOCR（标准模型）'},
         ]);
+        expect(group(buildConfigDiff({imageTranslationOcrEngine: 'hybrid'}, {imageTranslationOcrEngine: 'vision'}), 'imageTranslation')?.changes).toEqual([
+            {key: 'imageTranslationOcrEngine', label: '图片识别方式', before: '智能混合（推荐）', after: '云端视觉'},
+        ]);
         expect(group(buildConfigDiff({imageTranslationInferenceBackend: 'auto'}, {imageTranslationInferenceBackend: 'cpu'}), 'imageTranslation')?.changes).toEqual([
             {key: 'imageTranslationInferenceBackend', label: '本地处理后端', before: '自动', after: 'CPU（WASM）'},
         ]);

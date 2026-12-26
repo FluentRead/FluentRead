@@ -27,7 +27,7 @@ function defaultImageTranslationModelCacheDirectory({cwd, env = process.env} = {
     } catch {return path.join(path.resolve(invocationDirectory), '.cache', 'image-translation-models');}
 }
 
-function readImageTranslationModelManifest(metadataFile = path.resolve(__dirname, '../../src/features/image-translation/services/mangaOcrAssets.ts'), {includeSeg = false} = {}) {
+function readImageTranslationModelManifest(metadataFile = path.resolve(__dirname, '../../src/features/image-translation/runtime/offscreen/mangaOcrAssets.ts'), {includeSeg = false} = {}) {
     if (typeof includeSeg !== 'boolean') throw new Error('includeSeg must be a boolean');
     const source = fs.readFileSync(metadataFile, 'utf8');
     const root = /const ROOT = '([^']+)'/.exec(source)?.[1];

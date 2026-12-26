@@ -108,7 +108,7 @@
           aria-valuemin="0"
           aria-valuemax="100"
         >
-          <i class="read-along-progress-fill" :style="{width: `${overallPercent}%`}" />
+          <i class="read-along-progress-fill" :style="{transform: `scaleX(${overallPercent / 100})`}" />
         </div>
       </div>
 
@@ -361,21 +361,20 @@ onUnmounted(() => {
   border: 1px solid transparent;
   border-radius: var(--fr-radius-sm, 8px);
   background: var(--fr-color-brand-action-gradient, var(--fr-color-brand-action, var(--brand)));
-  color: var(--fr-color-on-brand, var(--skin-action-text, white));
+  color: var(--fr-on-brand, var(--fr-color-surface));
   box-shadow: var(--fr-shadow-brand-action, none);
   font-size: var(--fr-text-sm, 12px);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
-    box-shadow var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
+  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
+    opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
 }
 
 .read-along-primary-btn:hover:not(:disabled) {
   background: var(--fr-color-brand-action-gradient-hover, var(--fr-color-brand-action-hover, var(--brand-strong)));
-  box-shadow: var(--fr-shadow-brand-action-hover, var(--fr-shadow-brand-action, none));
 }
 
 .read-along-primary-btn:active:not(:disabled),
@@ -406,7 +405,7 @@ onUnmounted(() => {
   background: var(--fr-color-surface-soft, var(--surface-soft));
   color: var(--fr-color-ink, var(--ink));
   cursor: pointer;
-  transition: background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
+  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
@@ -508,10 +507,12 @@ onUnmounted(() => {
 
 .read-along-progress-fill {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: var(--fr-color-brand, var(--brand));
-  transition: width var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out);
+  transform-origin: left center;
+  transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out);
 }
 
 .read-along-controls {
@@ -548,7 +549,7 @@ onUnmounted(() => {
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
+  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out);
 }
 
@@ -559,8 +560,8 @@ onUnmounted(() => {
 .read-along-seg-btn.selected {
   background: var(--fr-color-surface, var(--surface));
   color: var(--fr-color-brand-strong, var(--brand-strong));
-  font-weight: 600;
-  box-shadow: var(--fr-shadow-xs);
+  font-weight: 500;
+  box-shadow: var(--fr-shadow-thumb, var(--fr-shadow-xs));
 }
 
 .read-along-rate-control {
@@ -583,7 +584,7 @@ onUnmounted(() => {
   white-space: nowrap;
   cursor: pointer;
   transition: border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
-    background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out);
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out);
 }
 
 .read-along-rate-select:hover {
@@ -609,7 +610,7 @@ onUnmounted(() => {
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
+  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out);
 }
@@ -624,14 +625,14 @@ onUnmounted(() => {
   border-color: var(--fr-color-brand-border, var(--line));
   background: var(--fr-color-brand-soft, var(--brand-soft));
   color: var(--fr-color-brand-strong, var(--brand-strong));
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .read-along-return-btn {
   border-color: var(--fr-color-brand-border, var(--line));
   background: var(--fr-color-brand-soft, var(--brand-soft));
   color: var(--fr-color-brand-strong, var(--brand-strong));
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .read-along-bar button:focus-visible,
@@ -683,6 +684,53 @@ onUnmounted(() => {
   .read-along-bar *,
   .read-along-progress-fill {
     transition: none !important;
+    animation: none !important;
+  }
+}
+
+:global(:root[data-reduced-motion="true"]) .read-along-bar *,
+:global(:root[data-reduced-motion="true"]) .read-along-progress-fill {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (forced-colors: active) {
+  .read-along-bar {
+    border: 1px solid CanvasText;
+  }
+
+  .read-along-bar button,
+  .read-along-rate-select {
+    border: 1px solid ButtonText;
+    forced-color-adjust: auto;
+  }
+
+  .read-along-bar button:focus-visible,
+  .read-along-rate-select:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
+@media (any-pointer: coarse) {
+  .read-along-primary-btn,
+  .read-along-icon-btn,
+  .read-along-follow-btn,
+  .read-along-return-btn,
+  .read-along-rate-select {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .read-along-segmented {
+    height: auto;
+  }
+
+  .read-along-seg-btn {
+    min-height: 40px;
+  }
+
+  .read-along-rate-select {
+    font-size: 16px;
   }
 }
 </style>

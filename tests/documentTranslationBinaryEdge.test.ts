@@ -9,21 +9,12 @@ import {readEpubHeadingTranslations, readEpubNavigation, renderEpubNavigation, r
 import {pdfLayoutLines, type PdfLayoutAtom} from '@/src/features/document-translation/core/pdfLayoutAnalysis';
 import {
     assertArchiveSafety,
-    chapterTitle,
     createDocumentDownload,
-    docxParagraphRole,
-    docxParagraphText,
-    docxPartTitle,
-    docxTextNodes,
     median,
     normalizeZipPath,
     parseBinaryDocument,
     parseDocumentFile,
     parseXmlAttributes,
-    pdfTextAtoms,
-    pdfTextBlocks,
-    pdfTextLines,
-    renderDocxPart,
     resolveZipPath,
     xmlDecode,
     xmlEscape,
@@ -31,6 +22,9 @@ import {
     type PdfTextItem,
     type PdfTextLine,
 } from '@/src/features/document-translation/services/binary';
+import {pdfTextAtoms, pdfTextBlocks, pdfTextLines} from '@/src/features/document-translation/services/pdfParse';
+import {chapterTitle} from '@/src/features/document-translation/services/epubBinary';
+import {docxParagraphRole, docxParagraphText, docxPartTitle, docxTextNodes, renderDocxPart} from '@/src/features/document-translation/services/docxBinary';
 
 async function zipBytes(files: Record<string, string>): Promise<Uint8Array> {
     const zip = new JSZip();

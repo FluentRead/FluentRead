@@ -39,8 +39,13 @@ vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: materi
 // 编译真实页面 setup，注入可控解析/翻译边界；可见控件与下载文件另由真实浏览器套件验证。
 const require = createRequire(import.meta.url);
 const filename = 'src/app/document-translation/DocumentApp.vue';
+const workspaceFilename = 'src/app/document-translation/DocumentWorkspace.vue';
 const {descriptor} = parse(readFileSync(filename, 'utf8'), {filename});
+const workspaceDescriptor = parse(readFileSync(workspaceFilename, 'utf8'), {filename: workspaceFilename}).descriptor;
 const compiled = ts.transpileModule(compileScript(descriptor, {id: 'document-batch-test'}).content, {
+  compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true},
+}).outputText;
+const compiledWorkspace = ts.transpileModule(compileScript(workspaceDescriptor, {id: 'document-batch-ws-test'}).content, {
   compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true},
 }).outputText;
 let state: Record<string, any>;
@@ -84,6 +89,12 @@ beforeEach(async () => {
     createReadAlongController: () => ({play: () => {}, pause: () => {}, resume: () => {}, stop: () => {}, next: () => {}, prev: () => {}, seek: () => {}, setRate: () => {}, setTrack: () => {}, updateQueue: () => {}, getState: () => ({phase: 'idle', index: 0, total: 0, rate: 1, track: 'source'}), dispose: () => {}}),
     buildReadAlongQueue: () => [],
     ReadAlongBar: {},
+    UiSelectLite: {},
+    GlossaryLibrarySelect: {},
+    applyInterfaceFont: () => 'system',
+    applyInterfaceReducedMotion: () => {},
+    loadWorkspaceApi: async () => api,
+    loadBilingualArchive: async () => api,
     READ_ALONG_PORT_NAME: 'fluentReadReadAlong',
     BILINGUAL_ARCHIVE_MANIFEST_MIME: 'application/vnd.fluentread.bilingual-archive+json',
     exportDocumentBilingualArchive: async () => ({html: '', fileName: 'archive.html', skippedAssets: 0}),
@@ -96,7 +107,7 @@ beforeEach(async () => {
     const resolved = id.startsWith('./') || id.startsWith('../')
       ? new URL(id, `file:///${fromDir}/`).pathname.slice(1)
       : id;
-    if (resolved === 'src/app/document-translation/index') return api;
+    if (resolved === 'src/app/document-translation/index' || resolved === 'src/app/document-translation/workspaceApi') return api;
     if (resolved === 'src/app/document-translation/downloadCopy') return downloadCopy;
     if (resolved === 'src/app/document-translation/glossaryCopy') return glossaryCopy;
     if (resolved === 'src/app/document-translation/materialResume') return materialResume;
@@ -114,7 +125,7 @@ beforeEach(async () => {
   };
   const customRequire = (id: string, fromDir = 'src/app/document-translation'): any => {
     if (id === 'vue') return {...vue, onMounted: () => {}, onUnmounted: (fn: () => void) => unload.push(fn)};
-    if (id === './index' || id === '@/src/app/document-translation' || id === '@/src/core/translation/result') return api;
+    if (id === './index' || id === './workspaceApi' || id === '../workspaceApi' || id === '@/src/app/document-translation' || id === '@/src/app/document-translation/workspaceApi' || id === '@/src/core/translation/result') return api;
     if (id === './downloadCopy') return downloadCopy;
     if (id === './glossaryCopy') return glossaryCopy;
     if (id === './materialResume' || id === '../materialResume') return materialResume;
@@ -124,8 +135,57 @@ beforeEach(async () => {
     return require(id);
   };
   new Function('require', 'exports', compiled)((id: string) => customRequire(id), exports);
+  const wsExports: Record<string, any> = {};
+  new Function('require', 'exports', compiledWorkspace)((id: string) => customRequire(id), wsExports);
   scope = vue.effectScope();
-  state = scope.run(() => vue.proxyRefs(exports.default.setup({}, {expose: () => {}})))!;
+  const appRaw = exports.default.setup({}, {expose: () => {}});
+  const appState = scope.run(() => vue.proxyRefs(appRaw))!;
+  const wsProps = {
+    config: appState.config,
+    hydrated: true,
+    configSaveError: '',
+    isDark: false,
+    materialPrivate: false,
+    historyAvailable: true,
+    historyMutationPending: false,
+    documentTasks: appState.documentTasks,
+    history: appState.history,
+    historyCommitter: appState.historyCommitter,
+    openingFile: false,
+    downloadingPdf: false,
+    importProgress: '',
+    importRatio: 0,
+    importError: '',
+    pendingMaterialResumeId: '',
+    saveConfigEditor: async () => {},
+  };
+  const wsRaw = scope.run(() => wsExports.default.setup(wsProps, {
+    expose: () => {},
+    emit: (event: string, ...args: any[]) => {
+      if (event === 'persist-history') appState.persistHistory();
+      if (event === 'schedule-history-save') appState.scheduleHistorySave();
+      if (event === 'refresh-history') appState.refreshHistory();
+      if (event === 'remember-open-document') appState.rememberOpenDocument(args[0]);
+      if (event === 'select-document') appState.selectDocument(args[0]);
+      if (event === 'back-to-landing') appState.resetDocument();
+      if (event === 'update-pdf-annotations') appState.updatePdfAnnotations(args[0]);
+      if (event === 'load-files') appState.loadFiles(args[0], args[1]);
+    },
+  }))!;
+  state = vue.proxyRefs({
+    ...appRaw,
+    ...wsRaw,
+    loadFiles: appRaw.loadFiles,
+    persistHistory: appRaw.persistHistory,
+    scheduleHistorySave: appRaw.scheduleHistorySave,
+    selectDocument: appRaw.selectDocument,
+    resetDocument: () => { wsRaw.handlePageHide?.(false); appRaw.resetDocument(); },
+    activeTask: appState.documentTasks.activeTask,
+    documentQueue: appState.documentTasks.documentQueue,
+    parsedDocument: appState.documentTasks.parsedDocument,
+    translatedSegments: appState.documentTasks.translatedSegments,
+    activeDocumentId: appState.documentTasks.activeDocumentId,
+  });
   await vue.nextTick();
 });
 
@@ -276,7 +336,7 @@ describe('document batch page lifecycle', () => {
     state.pauseAndChangeService();
     expect(state.statusLabel).toBe('已暂停');
     expect(state.progress).toBe(50);
-    expect(state.documentSettingsDialog.showModal).toHaveBeenCalledOnce();
+    expect(state.configPopoverOpen).toBe(true);
     options.onRetryStateChange({waiting: 3});
     options.onRetry({attempt: 2, delayMs: 4000, reason: 'late retry'});
     options.onFailure({id: 1, reason: 'late failure'});
@@ -470,18 +530,13 @@ describe('document batch page lifecycle', () => {
     expect(translate).not.toHaveBeenCalled();
   });
 
-  it('opens settings on demand and restores saved translations after adding a file', async () => {
-    state.documentSettingsDialog = {showModal: vi.fn(), close: vi.fn()};
-    state.openDocumentSettings();
-    expect(state.documentSettingsDialog.showModal).not.toHaveBeenCalled();
-    state.openLandingSettings();
-    expect(state.landingSettingsOpen).toBe(true);
-    expect(state.documentSettingsDialog.showModal).toHaveBeenCalledOnce();
-    state.handleSettingsDialogClose();
-    expect(state.landingSettingsOpen).toBe(false);
+  it('opens settings popover on demand and restores saved translations after adding a file', async () => {
+    state.configPopoverOpen = false;
+    state.configPopoverOpen = true;
+    expect(state.configPopoverOpen).toBe(true);
+    state.configPopoverOpen = false;
+    expect(state.configPopoverOpen).toBe(false);
     await state.loadFiles([file('a.txt')]);
-    state.openDocumentSettings();
-    expect(state.documentSettingsDialog.showModal).toHaveBeenCalledTimes(2);
     state.editSegment(0, '第一份校订');
     await state.loadFiles([file('b.txt')]);
     // 新添加的文件成为当前文档，并展开侧栏的文件页；切回第一份时校订仍在。

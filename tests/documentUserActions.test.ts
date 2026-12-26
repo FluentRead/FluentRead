@@ -61,12 +61,12 @@ vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({
     language: ref('zh-CN'), translateLegacy: (text: string) => text,
     t: (key: string, values?: Record<string, unknown>) => values ? `${key} ${JSON.stringify(values)}` : key,
 })}));
-vi.mock('@/src/ui/components/UiSelect.vue', () => ({default: {
-    props: ['modelValue', 'disabled'], emits: ['update:modelValue', 'change'],
-    setup: (props: {modelValue: unknown; disabled: boolean}, {slots, emit}: any) => () => h('select', {
-        value: props.modelValue, disabled: props.disabled,
-        onChange: (event: any) => {emit('update:modelValue', event.target.value); emit('change', event.target.value);},
-    }, slots.default?.()),
+vi.mock('@/src/ui/components/UiSelectLite.vue', () => ({default: {
+    props: ['modelValue', 'options', 'multiple', 'disabled', 'placeholder', 'wrapLabel'], emits: ['update:modelValue', 'visibleChange'],
+    setup: (props: {modelValue: unknown; options?: Array<{value: unknown; label: string; disabled?: boolean}>; disabled: boolean}, {attrs, emit}: any) => () => h('select', {
+        ...attrs, value: props.modelValue, disabled: props.disabled,
+        onChange: (event: any) => emit('update:modelValue', event.target.value),
+    }, (props.options || []).map(item => h('option', {value: item.value, disabled: item.disabled}, item.label))),
 }}));
 vi.mock('@/src/ui/components/GlossaryLibrarySelect.vue', () => ({default: {
     props: ['modelValue'], emits: ['update:modelValue'],
@@ -74,11 +74,6 @@ vi.mock('@/src/ui/components/GlossaryLibrarySelect.vue', () => ({default: {
         'aria-label': 'document glossary port', onClick: () => emit('update:modelValue', []),
     }, '停用文档术语'),
 }}));
-vi.mock('element-plus', () => ({ElOption: {
-    props: ['label', 'value', 'disabled'],
-    setup: (props: any) => () => h('option', {value: props.value, disabled: props.disabled}, props.label),
-}}));
-vi.mock('element-plus/es/components/select/style/css', () => ({}));
 
 // A host implementing Vue's element/directive/event contract; no setup-state access,
 // SFC extraction, replacement business functions, or native browser/App operations.
@@ -94,6 +89,7 @@ function host(tag: string): Host {
         text: '', style: {}, value: '', checked: false, open: false, click: vi.fn(),
         getAttribute: (name: string) => entry.props[name],
         getRootNode: () => ({activeElement: null}),
+        contains: (other: Host) => walk(entry).includes(other),
         showModal: () => {entry.open = true;},
         close: () => {if (entry.open) {entry.open = false; void fire(entry, 'close');}},
     });
@@ -130,7 +126,7 @@ let revoked: string[];
 let cleanups: Array<() => void>;
 let actions: Promise<unknown>[];
 let browserTimers: Set<ReturnType<typeof setTimeout>>;
-const flush = async () => {for (let i = 0; i < 10; i += 1) {await Promise.resolve(); await nextTick();}};
+const flush = async () => {await vi.dynamicImportSettled(); for (let i = 0; i < 10; i += 1) {await Promise.resolve(); await nextTick();}};
 async function fire(node: Host, eventName: string, changes: Record<string, unknown> = {}): Promise<void> {
     Object.assign(node, changes);
     const event = new Event(eventName, {cancelable: true});
@@ -150,12 +146,42 @@ function find(predicate: (node: Host) => boolean, within = root): Host {
 const labelled = (label: string, within = root) => find(node => node.props['aria-label'] === label, within);
 const dialog = (heading: string) => find(node => node.tag === 'dialog' && node.props['aria-labelledby'] === heading);
 const button = (label: string, within = root) => find(node => node.tag === 'button' && (textOf(node) === label || node.props['aria-label'] === label), within);
-const taskbar = () => find(node => node.props['aria-label'] === '当前文档与翻译任务');
+const taskbar = () => find(node => node.props['data-testid'] === 'workspace-topbar' || node.props['aria-label'] === '当前文档与翻译任务');
 const translateButton = () => find(node => node.tag === 'button' && node.props['data-testid'] === 'translate-split-primary', taskbar());
+const pauseButton = () => find(node => node.tag === 'button' && node.props['data-testid'] === 'translate-split-primary' && textOf(node).startsWith('暂停'), taskbar());
 const editor = () => labelled('全量译文校订');
 const textarea = (id: number) => find(node => node.tag === 'textarea', find(node => node.props['data-segment-id'] === id, editor()));
 const search = () => find(node => node.tag === 'input' && node.type === 'search', editor());
 const pendingFilter = () => find(node => node.tag === 'input' && node.type === 'checkbox', editor());
+async function openMoreMenu() {
+    if (!walk(root).some(node => node.props['data-testid'] === 'workspace-more-menu')) {
+        await fire(find(node => node.props['data-testid'] === 'workspace-more-button'), 'click');
+    }
+}
+async function openProofreadEditor() {
+    if (!walk(root).some(node => node.props['aria-label'] === '全量译文校订')) {
+        await openMoreMenu();
+        await fire(find(node => node.props['data-testid'] === 'more-toggle-editor'), 'click');
+    }
+}
+async function openConfigPopover() {
+    if (!walk(root).some(node => node.props['data-testid'] === 'document-config-popover')) {
+        const pill = walk(root).find(node => node.props['data-testid'] === 'workspace-config-pill' || node.props['data-testid'] === 'landing-preset-button');
+        expect(pill, 'config pill absent').toBeTruthy();
+        await fire(pill!, 'click');
+    }
+}
+async function openActivityPopover() {
+    const pill = walk(root).find(node => node.props['data-testid'] === 'document-activity-pill');
+    if (pill && !walk(root).some(node => node.props['data-testid'] === 'document-activity-popover')) {
+        await fire(pill, 'click');
+    }
+}
+async function activityText(): Promise<string> {
+    await openActivityPopover();
+    const pop = walk(root).find(node => node.props['data-testid'] === 'document-activity-popover');
+    return textOf(taskbar()) + (pop ? ` ${textOf(pop)}` : '');
+}
 // Node's Event has a read-only legacy returnValue; the browser BeforeUnloadEvent
 // port has a writable one. Preserve the actual consumer assignment and prevention.
 const beforeUnload = () => Object.defineProperty(new Event('beforeunload', {cancelable: true}), 'returnValue', {value: undefined, writable: true});
@@ -178,16 +204,10 @@ async function importFiles(...inputs: File[]) {
     const input = find(node => node.tag === 'input' && node.type === 'file');
     await fire(input, 'change', {files: inputs, value: 'fake-path'});
     expect(input.value).toBe('');
-    await vi.waitFor(() => expect(
-        walk(root).some(node => node.tag === 'h1' && textOf(node) === inputs[0].name)
-        || walk(root).some(node => node.props['data-testid'] === 'landing-confirm-enter'),
-    ).toBe(true));
-    const enterButton = walk(root).find(node => node.props['data-testid'] === 'landing-confirm-enter');
-    if (enterButton) await fire(enterButton, 'click');
     await vi.waitFor(() => expect(walk(root).some(node => node.tag === 'h1' && textOf(node) === inputs[0].name)).toBe(true));
 }
 async function edit(id: number, value: string) {
-    await fire(button('校订译文'), 'click');
+    await openProofreadEditor();
     await fire(textarea(id), 'input', {value});
 }
 async function selectFile(name: string) {
@@ -206,8 +226,14 @@ async function requestDownloadVersion(mode: 'bilingual' | 'translated', within: 
     await fire(find(node => node.props.class === 'download-submit', within), 'click');
 }
 async function downloadReady() {
-    await fire(find(node => node.props['data-testid'] === 'download-split-caret', taskbar()), 'click');
-    await fire(find(node => node.props['data-testid'] === 'download-menu-more', taskbar()), 'click');
+    const caret = walk(root).find(node => node.props['data-testid'] === 'download-split-caret');
+    if (caret) {
+        await fire(caret, 'click');
+        await fire(find(node => node.props['data-testid'] === 'download-menu-more', taskbar()), 'click');
+    } else {
+        await openMoreMenu();
+        await fire(find(node => node.tag === 'button' && (node.props['data-testid'] === 'more-open-download' || textOf(node).includes('更多下载') || textOf(node).includes('更多导出'))), 'click');
+    }
     return dialog('download-document-heading');
 }
 beforeEach(async () => {
@@ -260,20 +286,23 @@ describe('document user actions: configuration consumers', () => {
     it('defaults to batching for each document and retains a local opt-out without saving global settings', async () => {
         const globalBatching = ports.config.enableAIMultiSegment;
         await importFiles(file('batch-first.txt', 'First passage.\n\nSecond passage.'), file('batch-second.txt', 'Third passage.\n\nFourth passage.'));
-        const localToggle = () => find(node => node.tag === 'input' && node.type === 'checkbox', find(node => String(node.props.class).includes('document-batch-translation')));
+        await openConfigPopover();
+        const localToggle = () => find(node => node.tag === 'input' && node.type === 'checkbox', find(node => String(node.props.class).includes('fr-doc-toggle-row') && !node.props['data-testid']));
         expect(localToggle().checked).toBe(true);
         await fire(localToggle(), 'change', {checked: false});
         await fire(translateButton(), 'click');
         await vi.waitFor(() => expect(ports.single).toHaveBeenCalledTimes(2));
         expect(ports.batch).not.toHaveBeenCalled();
-        await vi.waitFor(() => expect(button('下载', taskbar()).props.disabled).toBe(false));
+        await vi.waitFor(() => expect(find(node => node.props['data-testid'] === 'download-split-primary', taskbar()).props.disabled).toBe(false));
         await selectFile('batch-second.txt');
+        await openConfigPopover();
         expect(localToggle().checked).toBe(true);
         await fire(translateButton(), 'click');
         await vi.waitFor(() => expect(ports.batch).toHaveBeenCalledOnce());
         expect(ports.batch.mock.calls[0][0]).toEqual(['Third passage.', 'Fourth passage.']);
         await flush();
         await selectFile('batch-first.txt');
+        await openConfigPopover();
         expect(localToggle().checked).toBe(false);
         expect(ports.config.enableAIMultiSegment).toBe(globalBatching);
         expect(ports.send).not.toHaveBeenCalled();
@@ -281,13 +310,14 @@ describe('document user actions: configuration consumers', () => {
 
     it('retains the latest successful language after an older failed save and its authoritative current-state rollback broadcast', async () => {
         await importFiles(file('late-save.txt'));
+        await openConfigPopover();
         const old = deferred<unknown>(undefined); ports.send.mockReturnValueOnce(old.promise);
-        await fire(labelled('文档目标语言'), 'change', {value: 'ja'});
-        await fire(labelled('文档目标语言'), 'change', {value: 'fr'});
+        await fire(labelled('目标语言'), 'change', {value: 'ja'});
+        await fire(labelled('目标语言'), 'change', {value: 'fr'});
         broadcast({to: 'fr'}); await flush();
         old.reject(new Error('old request failed')); await flush();
         broadcast({to: 'fr'}); await flush();
-        expect(labelled('文档目标语言').value).toBe('fr');
+        expect(labelled('目标语言').value).toBe('fr');
         expect(textOf(root)).not.toContain('设置未能保存');
         expect(ports.send).toHaveBeenCalledTimes(2);
         await fire(translateButton(), 'click');
@@ -297,16 +327,16 @@ describe('document user actions: configuration consumers', () => {
     it('saves document service, language and explicit empty glossary selection through the rendered form and uses them in translation', async () => {
         broadcast({glossaryEnabled: true}); await flush();
         await importFiles(file('form.txt'));
-        await fire(button('翻译设置', taskbar()), 'click');
-        expect(dialog('document-settings-heading').open).toBe(true);
-        await fire(labelled('文档翻译服务'), 'change', {value: 'freeTranslation'});
-        await fire(labelled('文档源语言'), 'change', {value: 'en'});
+        await openConfigPopover();
+        expect(walk(root).some(node => node.props['data-testid'] === 'document-config-popover')).toBe(true);
+        await fire(labelled('翻译服务'), 'change', {value: 'freeTranslation'});
+        await fire(labelled('源语言'), 'change', {value: 'en'});
         await fire(labelled('document glossary port'), 'click');
         expect(ports.send.mock.calls.map(([message]) => message.patch)).toEqual([
             {documentService: 'freeTranslation'}, {from: 'en'}, {documentGlossaryIds: []},
         ]);
-        await fire(button('开始翻译', dialog('document-settings-heading')), 'click');
-        expect(dialog('document-settings-heading').open).toBe(false);
+        await fire(find(node => node.tag === 'button' && String(node.props.class).includes('fr-doc-popover-close'), find(node => node.props['data-testid'] === 'document-config-popover')), 'click');
+        await fire(translateButton(), 'click');
         await vi.waitFor(() => expect(ports.batch).toHaveBeenCalledWith(['Original text.'], 'form.txt', expect.objectContaining({
             serviceOverride: 'freeTranslation', sourceLanguage: 'en', glossaryIds: [], glossaryContext: 'document',
         })));
@@ -322,32 +352,29 @@ describe('document user actions: configuration consumers', () => {
         expect(translateButton().props.disabled).toBe(false);
         broadcast({on: false}); await flush();
         expect(translateButton().props.disabled).toBe(true);
-        await fire(button('通用设置'), 'click');
-        expect(ports.tabs).toHaveBeenCalledWith({url: 'chrome-extension://document-actions/options.html#settings-general'});
-        await fire(labelled('调整文档翻译设置'), 'click');
-        expect(dialog('document-settings-heading').open).toBe(true);
-        await fire(button('返回文档', dialog('document-settings-heading')), 'click');
-        expect(dialog('document-settings-heading').open).toBe(false);
-        await fire(button('服务连接设置 ↗'), 'click');
-        expect(ports.tabs).toHaveBeenLastCalledWith({url: 'chrome-extension://document-actions/options.html#settings-services'});
+        await openMoreMenu();
+        await fire(find(node => node.tag === 'button' && textOf(node).includes('前往全局设置')), 'click');
+        expect(ports.tabs).toHaveBeenCalledWith({url: 'chrome-extension://document-actions/options.html#settings-services'});
+        await openConfigPopover();
+        await fire(find(node => node.tag === 'button' && String(node.props.class).includes('fr-doc-popover-close'), find(node => node.props['data-testid'] === 'document-config-popover')), 'click');
+        expect(walk(root).some(node => node.props['data-testid'] === 'document-config-popover')).toBe(false);
         expect(ports.send).not.toHaveBeenCalled();
     });
 
     it('retains a failed language draft across authority updates and retries it with the next user edit', async () => {
         await importFiles(file('save.txt'));
+        await openConfigPopover();
         ports.send.mockRejectedValueOnce(new Error('storage unavailable'));
-        await fire(labelled('文档目标语言'), 'change', {value: 'fr'});
+        await fire(labelled('目标语言'), 'change', {value: 'fr'});
         expect(ports.send).toHaveBeenCalledWith({patch: {to: 'fr'}});
         expect(textOf(root)).toContain('设置未能保存');
-        await fire(button('调整设置', taskbar()), 'click');
-        expect(dialog('document-settings-heading').open).toBe(true);
         broadcast({to: 'zh-CN'}); await flush();
-        expect(labelled('文档目标语言').value).toBe('fr');
+        expect(labelled('目标语言').value).toBe('fr');
         expect(ports.config.to).toBe('zh-CN');
         expect(textOf(root)).toContain('设置未能保存');
         expect(ports.send).toHaveBeenCalledOnce();
         const retry = deferred<unknown>(undefined); ports.send.mockReturnValueOnce(retry.promise);
-        await fire(labelled('文档源语言'), 'change', {value: 'en'});
+        await fire(labelled('源语言'), 'change', {value: 'en'});
         expect(ports.send).toHaveBeenLastCalledWith({patch: {from: 'en', to: 'fr'}});
         expect(textOf(root)).toContain('设置未能保存');
         expect(ports.config.to).toBe('zh-CN');
@@ -356,32 +383,33 @@ describe('document user actions: configuration consumers', () => {
         expect(ports.send).toHaveBeenCalledTimes(2);
         retry.resolve(undefined); await flush();
         expect(textOf(root)).not.toContain('设置未能保存');
-        expect(labelled('文档目标语言').value).toBe('fr');
+        expect(labelled('目标语言').value).toBe('fr');
         expect(ports.config.to).toBe('fr');
     });
 
     it('keeps a newer failure visible when an older save succeeds late', async () => {
         await importFiles(file('save-order.txt'));
+        await openConfigPopover();
         const older = deferred<unknown>(undefined);
         ports.send.mockReturnValueOnce(older.promise).mockRejectedValueOnce(new Error('new failure'));
-        await fire(labelled('文档源语言'), 'change', {value: 'en'});
-        await fire(labelled('文档目标语言'), 'change', {value: 'fr'});
+        await fire(labelled('源语言'), 'change', {value: 'en'});
+        await fire(labelled('目标语言'), 'change', {value: 'fr'});
         expect(textOf(root)).toContain('设置未能保存');
         older.resolve(undefined); await flush();
         expect(textOf(root)).toContain('设置未能保存');
         broadcast({from: 'en', to: 'de'}); await flush();
-        expect(labelled('文档目标语言').value).toBe('fr');
+        expect(labelled('目标语言').value).toBe('fr');
         expect(ports.config.to).toBe('de');
         expect(textOf(root)).toContain('设置未能保存');
         expect(ports.send).toHaveBeenCalledTimes(2);
         const latest = deferred<unknown>(undefined); ports.send.mockReturnValueOnce(latest.promise);
-        await fire(labelled('文档源语言'), 'change', {value: 'ja'});
+        await fire(labelled('源语言'), 'change', {value: 'ja'});
         expect(ports.send).toHaveBeenLastCalledWith({patch: {from: 'ja', to: 'fr'}});
         expect(textOf(root)).toContain('设置未能保存');
         broadcast({from: 'ja', to: 'fr'}); await flush();
         latest.resolve(undefined); await flush();
         expect(textOf(root)).not.toContain('设置未能保存');
-        expect(labelled('文档目标语言').value).toBe('fr');
+        expect(labelled('目标语言').value).toBe('fr');
         expect(ports.config.to).toBe('fr');
         expect(ports.send).toHaveBeenCalledTimes(3);
     });
@@ -390,20 +418,22 @@ describe('document user actions: configuration consumers', () => {
         broadcast({documentService: 'openai', token: {openai: 'fixture-key'}, customModels: {openai: ['local-model']}, documentModel: {openai: 'gpt-5-mini'},
             documentCustomModel: {openai: '', deepseek: 'retained'}}); await flush();
         await importFiles(file('model.txt'));
-        expect(walk(labelled('文档翻译模型')).some(node => node.tag === 'option' && node.props.value === 'local-model')).toBe(true);
-        await fire(labelled('文档翻译模型'), 'change', {value: 'local-model'});
+        await openConfigPopover();
+        expect(walk(labelled('模型')).some(node => node.tag === 'option' && node.props.value === 'local-model')).toBe(true);
+        await fire(labelled('模型'), 'change', {value: 'local-model'});
         expect(ports.send).toHaveBeenLastCalledWith({patch: {
             documentModel: {openai: customModelString}, documentCustomModel: {openai: 'local-model', deepseek: 'retained'},
             featureModels: {document: {openai: 'local-model'}},
         }});
         expect(ports.config.documentModel.openai).toBe('gpt-5-mini');
-        await fire(labelled('文档翻译模型'), 'change', {value: models.get('openai')![0]});
+        await fire(labelled('模型'), 'change', {value: models.get('openai')![0]});
         expect(ports.send.mock.calls.at(-1)![0].patch.documentModel.openai).toBe(models.get('openai')![0]);
         expect(ports.send.mock.calls.at(-1)![0].patch.featureModels.document.openai).toBe(models.get('openai')![0]);
         await fire(translateButton(), 'click');
         expect(ports.batch).toHaveBeenCalledWith(['Original text.'], 'model.txt', expect.objectContaining({modelOverride: models.get('openai')![0], aiMultiSegment: true}));
         // Choosing "Use provider default" clears the document model override so it follows the provider default.
-        await fire(labelled('文档翻译模型'), 'change', {value: ''});
+        await openConfigPopover();
+        await fire(labelled('模型'), 'change', {value: ''});
         expect(ports.send.mock.calls.at(-1)![0].patch.featureModels).toEqual({});
     });
 });
@@ -436,7 +466,7 @@ describe('document user actions: download consumers', () => {
         expect(ports.download).toHaveBeenCalledOnce();
         expect(blobs).toHaveLength(0);
         await selectFile('zip-progress-first.txt');
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('T:Original text.');
     });
 
@@ -611,7 +641,7 @@ describe('document user actions: download consumers', () => {
         const zip = await JSZip.loadAsync(await blobs[0].arrayBuffer());
         expect(await zip.file('1/zip-first.translated.txt')!.async('string')).toBe('T:Original text.');
         await selectFile('zip-first.txt');
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('T:Original text.');
     });
 });
@@ -678,7 +708,7 @@ describe('document user actions: real editor events and parent consumers', () =>
 
     it('clamps a pending-only last page after its focused final row is translated and blurred', async () => {
         await importFiles(file('clamp.json', JSON.stringify(Array.from({length: 41}, (_, i) => `Source ${i}`))));
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         await fire(pendingFilter(), 'change', {checked: true});
         await fire(button('下一页', labelled('校订分页')), 'click');
         expect(walk(editor()).filter(node => node.tag === 'textarea')).toHaveLength(1);
@@ -697,7 +727,7 @@ describe('document user actions: real editor events and parent consumers', () =>
 
     it('pages all 81 JSON strings, resets page on search, searches paths and translation, and clamps after pending edits', async () => {
         await importFiles(file('large.json', JSON.stringify(Object.fromEntries(Array.from({length: 81}, (_, i) => [`key${i}`, `Source ${i}`])))));
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(walk(editor()).filter(node => node.tag === 'textarea')).toHaveLength(40);
         expect(button('上一页', labelled('校订分页')).props.disabled).toBe(true);
         await fire(button('下一页', labelled('校订分页')), 'click');
@@ -752,14 +782,14 @@ describe('document user actions: real editor events and parent consumers', () =>
         await fire(textarea(1), 'focus');
         await selectFile('editor-second.json');
         expect(walk(root).some(node => node.props['aria-label'] === '全量译文校订')).toBe(false);
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(search().value).toBe('');
         expect(pendingFilter().checked).toBe(false);
         await fire(search(), 'input', {value: 'First'});
         expect(walk(editor()).filter(node => node.tag === 'textarea')).toHaveLength(1);
         await selectFile('editor-first.json');
         expect(walk(root).some(node => node.props['aria-label'] === '全量译文校订')).toBe(false);
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(search().value).toBe('');
         expect(textarea(0).value).toBe('Saved first');
         expect(textarea(1).value).toBe('');
@@ -840,7 +870,7 @@ describe('document user actions: real editor events and parent consumers', () =>
         await importFiles(file('editor-busy.txt'));
         const late = deferred<string[]>(['late']); ports.batch.mockReturnValueOnce(late.promise);
         await fire(translateButton(), 'click');
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).props.disabled).toBe(true);
         expect(textOf(editor())).toContain('暂停后即可校订');
         broadcast({on: false}); await flush();
@@ -1086,7 +1116,7 @@ describe('document user actions: real editor events and parent consumers', () =>
 describe('document user actions: confirmation and task consumers', () => {
     it('opens the actual file-input port from landing and add-file actions while preserving the selected document', async () => {
         const input = find(node => node.tag === 'input' && node.type === 'file');
-        await fire(button('选择文件'), 'click');
+        await fire(labelled('document.landing.dropAria'), 'click');
         expect(input.click).toHaveBeenCalledOnce();
         await importFiles(file('picked-first.txt'));
         await fire(button('添加文件'), 'click');
@@ -1109,31 +1139,32 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(ports.batch.mock.calls.map(call => call[1])).toEqual(['failed.txt', 'succeeded.txt']);
         await selectFile('failed.txt');
         expect(textOf(taskbar())).toContain('翻译中断');
-        expect(textOf(taskbar())).toContain('offline');
+        expect(await activityText()).toContain('offline');
         await fire(button('document.batch.start'), 'click');
         await vi.waitFor(() => expect(textOf(root)).toContain('document.batch.completed {"count":2}'));
         expect(ports.batch.mock.calls.map(call => call[1])).toEqual(['failed.txt', 'succeeded.txt', 'failed.txt']);
-        expect(textOf(taskbar())).not.toContain('offline');
+        expect(await activityText()).not.toContain('offline');
         await selectFile('succeeded.txt');
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('T:Original text.');
     });
 
     it('protects a partial reviewed file from batch retranslation after a language change', async () => {
         await importFiles(file('partial.txt', 'First\n\nSecond'), file('pending.txt'));
         await edit(0, 'reviewed first');
-        await fire(labelled('文档目标语言'), 'change', {value: 'fr'});
+        await openConfigPopover();
+        await fire(labelled('目标语言'), 'change', {value: 'fr'});
         await fire(button('document.batch.start'), 'click');
         expect(textOf(root)).toContain('document.batch.settingsChanged');
         expect(ports.batch).not.toHaveBeenCalled();
         expect(textarea(0).value).toBe('reviewed first');
         await selectFile('pending.txt');
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('');
     });
 
     it('imports via real drag events, reports an unsupported queue entry and removes it without harming the valid file', async () => {
-        const zone = labelled('文档拖放区域');
+        const zone = labelled('document.landing.dropAria');
         await fire(zone, 'dragover');
         expect(String(zone.props.class)).toContain('dragging');
         await fire(zone, 'dragleave');
@@ -1143,13 +1174,9 @@ describe('document user actions: confirmation and task consumers', () => {
         zone.props.onDrop(drop); await flush();
         await vi.waitFor(() => expect(textOf(root)).toContain('valid.txt'));
         expect(drop.defaultPrevented).toBe(true);
-        const enterButton = walk(root).find(node => node.props['data-testid'] === 'landing-confirm-enter');
-        if (enterButton) await fire(enterButton, 'click');
-        expect(textOf(root)).toContain('暂不支持该文件格式');
+        expect(await activityText()).toContain('暂不支持该文件格式');
         await fire(labelled('document.batch.remove invalid.exe'), 'click');
         expect(textOf(root)).not.toContain('invalid.exe');
-        const confirmEnter = walk(root).find(node => node.props['data-testid'] === 'landing-confirm-enter');
-        if (confirmEnter) await fire(confirmEnter, 'click');
         expect(textOf(taskbar())).toContain('valid.txt');
         expect(translateButton().props.disabled).toBe(false);
     });
@@ -1166,30 +1193,29 @@ describe('document user actions: confirmation and task consumers', () => {
         await fire(labelled('document.batch.remove second.txt'), 'click');
         await fire(button('document.batch.remove', confirmation), 'click');
         expect(textOf(root)).not.toContain('second.txt');
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('first reviewed');
     });
 
-    it('closes a reset confirmation without discarding work, then accepts reset through the real settings dialog', async () => {
+    it('closes a reset confirmation without discarding work, then accepts reset through the real back button', async () => {
         await importFiles(file('reset.txt')); await edit(0, 'keep until confirmed');
-        await fire(labelled('调整文档翻译设置'), 'click');
-        await fire(button('更换文件', dialog('document-settings-heading')), 'click');
+        await fire(find(node => node.props['data-testid'] === 'workspace-back-button'), 'click');
         const confirmation = dialog('confirm-document-heading');
         await fire(button('返回文档', confirmation), 'click');
         expect(textarea(0).value).toBe('keep until confirmed');
-        await fire(labelled('调整文档翻译设置'), 'click');
-        await fire(button('更换文件', dialog('document-settings-heading')), 'click');
+        await fire(find(node => node.props['data-testid'] === 'workspace-back-button'), 'click');
         await fire(button('打开新文件', confirmation), 'click');
-        expect(textOf(root)).toContain('把文件拖到这里');
+        expect(textOf(root)).toContain('document.landing.dropTitle');
         expect(walk(root).some(node => node.tag === 'textarea')).toBe(false);
         await importFiles(file('new.txt'));
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('');
     });
 
     it('restarts only after accepting the settings confirmation and replaces the reviewed result with the new language', async () => {
         await importFiles(file('restart.txt')); await edit(0, 'reviewed');
-        await fire(labelled('文档目标语言'), 'change', {value: 'fr'});
+        await openConfigPopover();
+        await fire(labelled('目标语言'), 'change', {value: 'fr'});
         await fire(translateButton(), 'click');
         const confirmation = dialog('confirm-document-heading');
         expect(ports.batch).not.toHaveBeenCalled();
@@ -1212,12 +1238,12 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(ports.batch).toHaveBeenCalledTimes(2);
         expect(ports.batch.mock.calls.map(call => call[0].length)).toEqual([16, 2]);
         expect(labelled('document.translationProgress.label').props['aria-valuenow']).toBe(88);
-        await fire(button('暂停翻译'), 'click');
+        await fire(pauseButton(), 'click');
         const signal = ports.batch.mock.calls[1][2].signal;
         expect(signal.aborted).toBe(true);
         late.resolve(['late 16', 'late 17']); await flush();
         expect(textOf(taskbar())).toContain('已暂停');
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(16).value).toBe('');
         await edit(0, 'manual kept');
         await fire(translateButton(), 'click');
@@ -1230,11 +1256,11 @@ describe('document user actions: confirmation and task consumers', () => {
         await importFiles(file('retry.txt'));
         ports.batch.mockRejectedValueOnce(new Error('provider offline'));
         await fire(translateButton(), 'click');
-        expect(textOf(taskbar())).toContain('第 1 段文档翻译失败：provider offline');
+        expect(await activityText()).toContain('第 1 段文档翻译失败：provider offline');
         expect(textOf(translateButton())).toBe('document.translationRecovery.retry');
         await fire(translateButton(), 'click');
         expect(textOf(taskbar())).toContain('翻译完成');
-        expect(textOf(taskbar())).not.toContain('provider offline');
+        expect(await activityText()).not.toContain('provider offline');
         expect(ports.batch).toHaveBeenCalledTimes(2);
     });
 
@@ -1245,18 +1271,19 @@ describe('document user actions: confirmation and task consumers', () => {
         ports.batch.mockRejectedValueOnce(new Error('429 rate limited'));
         await fire(translateButton(), 'click');
         // 没有点击任何按钮：页面仍在翻译，并说明正在等待重试及原因。
-        await vi.waitFor(() => expect(textOf(taskbar())).toContain('429 rate limited'));
-        expect(textOf(taskbar())).toContain('翻译服务暂时没有响应，将自动重试'); expect(textOf(taskbar())).toContain('2s'); expect(textOf(taskbar())).toContain('document.translationProgress.waitingRetry');
+        await vi.waitFor(async () => expect(await activityText()).toContain('429 rate limited'));
+        const waitingText = await activityText();
+        expect(waitingText).toContain('翻译服务暂时没有响应，将自动重试'); expect(waitingText).toContain('2s'); expect(waitingText).toContain('document.translationProgress.waitingRetry');
         expect(waits).toEqual([2000]); expect(ports.batch).toHaveBeenCalledTimes(1);
         release!(); await vi.waitFor(() => expect(textOf(taskbar())).toContain('翻译完成'));
-        expect(ports.batch).toHaveBeenCalledTimes(2); expect(textOf(taskbar())).not.toContain('429 rate limited');
+        expect(ports.batch).toHaveBeenCalledTimes(2); expect(await activityText()).not.toContain('429 rate limited');
         // 预算用尽后停下，并给出最后一次失败的原因。
         Object.assign(documentRetryBackoff, {maxWaitMs: 6000, sleep: async (milliseconds: number) => {waits.push(milliseconds);}});
         await importFiles(file('down.txt'));
         ports.batch.mockReset().mockRejectedValue(new Error('service unavailable'));
         await fire(translateButton(), 'click');
-        await vi.waitFor(() => expect(textOf(taskbar())).toContain('第 1 段文档翻译失败：service unavailable'));
-        expect(waits.slice(1)).toEqual([2000, 4000]); expect(textOf(taskbar())).toContain('翻译中断'); expect(textOf(taskbar())).not.toContain('将自动重试');
+        await vi.waitFor(async () => expect(await activityText()).toContain('第 1 段文档翻译失败：service unavailable'));
+        expect(waits.slice(1)).toEqual([2000, 4000]); expect(textOf(taskbar())).toContain('翻译中断'); expect(await activityText()).not.toContain('将自动重试');
     });
 
     it('honors a 90-second rate-limit hint and completes the actual batch automatically without another click', async () => {
@@ -1270,19 +1297,20 @@ describe('document user actions: confirmation and task consumers', () => {
         })));
         await fire(translateButton(), 'click');
         await vi.waitFor(() => expect(waits).toEqual([90_000]));
-        expect(textOf(taskbar())).toContain('document.translationProgress.waitingRetry');
-        expect(textOf(taskbar())).toContain('将自动重试');
-        expect(textOf(taskbar())).toContain('90s');
-        expect(button('暂停翻译', taskbar()).props.disabled).not.toBe(true);
+        const waitingText = await activityText();
+        expect(waitingText).toContain('document.translationProgress.waitingRetry');
+        expect(waitingText).toContain('将自动重试');
+        expect(waitingText).toContain('90s');
+        expect(pauseButton().props.disabled).not.toBe(true);
         expect(ports.batch).toHaveBeenCalledOnce();
         pendingWait.resolve();
         await vi.waitFor(() => expect(textOf(taskbar())).toContain('翻译完成'));
         expect(ports.batch).toHaveBeenCalledTimes(2);
         expect(ports.batch.mock.calls[1][0]).toEqual(['First batched passage.', 'Second batched passage.']);
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('T:First batched passage.');
         expect(textarea(1).value).toBe('T:Second batched passage.');
-        expect(textOf(taskbar())).not.toContain('将自动重试');
+        expect(await activityText()).not.toContain('将自动重试');
     });
 
     it('pauses a long rate-limit wait immediately and never sends a late retry even when the test sleep ignores abort', async () => {
@@ -1295,15 +1323,15 @@ describe('document user actions: confirmation and task consumers', () => {
             message: '429 wait for quota', kind: 'rate-limit', retryable: true, statusCode: 429, retryAfterMs: 90_000,
         })));
         await fire(translateButton(), 'click');
-        await vi.waitFor(() => expect(textOf(taskbar())).toContain('90s'));
-        await fire(button('暂停翻译', taskbar()), 'click');
+        await vi.waitFor(async () => expect(await activityText()).toContain('90s'));
+        await fire(pauseButton(), 'click');
         expect(waitingSignal?.aborted).toBe(true);
         expect(textOf(taskbar())).toContain('已暂停');
-        expect(textOf(taskbar())).not.toContain('将自动重试');
+        expect(await activityText()).not.toContain('将自动重试');
         expect(textOf(translateButton())).toBe('继续翻译');
         pendingWait.resolve(); await flush();
         expect(ports.batch).toHaveBeenCalledOnce();
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('');
         expect(textOf(taskbar())).toContain('已暂停');
     });
@@ -1345,7 +1373,7 @@ describe('document user actions: confirmation and task consumers', () => {
         await fire(button('document.batch.pause'), 'click');
         await selectFile('queue-second.txt');
         pending.resolve(['late']); await flush();
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('');
         await selectFile('queue-first.txt');
         expect(textOf(taskbar())).toContain('已暂停');
@@ -1353,7 +1381,7 @@ describe('document user actions: confirmation and task consumers', () => {
         await vi.waitFor(() => expect(textOf(root)).toContain('document.batch.completed {"count":2}'));
         await selectFile('queue-first.txt');
         expect(textOf(taskbar())).toContain('翻译完成');
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('T:Original text.');
         expect(ports.batch).toHaveBeenCalledTimes(3);
     });
@@ -1367,7 +1395,7 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(textOf(root)).toContain('document.batch.externalSettings');
         expect(ports.batch).toHaveBeenCalledOnce();
         expect(language).not.toBe('fr');
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('first snapshot');
         await selectFile('snapshot-second.txt');
         expect(textOf(taskbar())).toContain('准备就绪');
@@ -1438,17 +1466,19 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(bilingualContent).toContain('First paragraph.');
         expect(bilingualContent).toContain('T:First paragraph.');
 
-        // 2. Download caret opens menu; clicking Translate caret enforces mutual exclusion.
+        // 2. Download caret opens menu; clicking More menu enforces mutual exclusion.
         await fire(find(node => node.props['data-testid'] === 'download-split-caret', taskbar()), 'click');
         expect(walk(root).some(node => node.props['data-testid'] === 'download-split-menu')).toBe(true);
-        await fire(find(node => node.props['data-testid'] === 'translate-split-caret', taskbar()), 'click');
+        await fire(find(node => node.props['data-testid'] === 'workspace-more-button', taskbar()), 'click');
         expect(walk(root).some(node => node.props['data-testid'] === 'download-split-menu')).toBe(false);
-        expect(walk(root).some(node => node.props['data-testid'] === 'translate-split-menu')).toBe(true);
+        expect(walk(root).some(node => node.props['data-testid'] === 'workspace-more-menu')).toBe(true);
 
-        // 3. Escape dismisses open split menu without exiting focus mode.
-        win.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+        // 3. Escape dismisses open menu without exiting focus mode.
+        const moreMenu = find(node => node.props['data-testid'] === 'workspace-more-menu');
+        const escEvent = Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'});
+        moreMenu.props.onKeydown(escEvent);
         await flush();
-        expect(walk(root).some(node => node.props['data-testid'] === 'translate-split-menu')).toBe(false);
+        expect(walk(root).some(node => node.props['data-testid'] === 'workspace-more-menu')).toBe(false);
 
         // 4. Outside pointerdown dismisses open split menu.
         await fire(find(node => node.props['data-testid'] === 'download-split-caret', taskbar()), 'click');
@@ -1466,13 +1496,13 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(translatedContent).toContain('T:First paragraph.');
         expect(translatedContent).not.toContain('\nFirst paragraph.');
 
-        // 6. Translate caret menu "retranslate all" clears old translations and starts fresh translation.
+        // 6. More menu "retranslate all" clears old translations and starts fresh translation.
         ports.batch.mockImplementationOnce(async (sources: string[]) => sources.map(source => `R:${source}`));
-        await fire(find(node => node.props['data-testid'] === 'translate-split-caret', taskbar()), 'click');
-        await fire(find(node => node.props['data-testid'] === 'translate-menu-retranslate-all', taskbar()), 'click');
+        await openMoreMenu();
+        await fire(find(node => node.tag === 'button' && textOf(node).includes('重新翻译'), find(node => node.props['data-testid'] === 'workspace-more-menu')), 'click');
         await vi.waitFor(() => expect(ports.batch).toHaveBeenCalledTimes(2));
         await vi.waitFor(() => expect(textOf(taskbar())).toContain('翻译完成'));
-        await fire(button('校订译文'), 'click');
+        await openProofreadEditor();
         expect(textarea(0).value).toBe('R:First paragraph.');
         expect(textarea(1).value).toBe('R:Second paragraph.');
     });

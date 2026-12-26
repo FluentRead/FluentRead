@@ -5,7 +5,7 @@
  * 主要内容：定义每份文件的译文、人工确认、重译缓存策略、修订、导出和历史读取失败状态，使用 markRaw 隔离大译文数组的深层 Vue 代理开销，提供无额外数组分配的译文完成计数辅助、基于 requestAnimationFrame 与后台标签 32ms 定时回退的批次合帧调度器 createTranslationBatchScheduler、单次响应式提交整批译文的 applyDocumentTranslations/setDocumentTranslationBatch、基于批次增量 O(1) 更新的 completedCount/hasTranslation 及最近批次变更片段信号（translationBatchVersion/lastBatchSegmentIds），以可写 computed 将当前任务字段交给页面；没有打开文件时使用独立空状态，切换不复制译文或修订，清空后不保留旧任务引用。
  * 模块边界：只管理文档 feature 的页面模型，不发起网络、OCR、解析、历史保存或下载；异步提交资格和资源释放由任务运行时与页面生命周期负责，配置草稿独立管理。
  */
-import {computed, markRaw, reactive, ref, shallowRef, toRaw, type WritableComputedRef} from 'vue';
+import {computed, markRaw, reactive, ref, shallowRef, toRaw, triggerRef, watch, type WritableComputedRef} from 'vue';
 import type {ParsedDocument} from '../core/document';
 import type {PdfAnnotation} from '../core/pdfAnnotations';
 import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
@@ -58,8 +58,17 @@ export function createDocumentTaskState(): DocumentTaskState {
     return {
         document: null, translations: markRaw([]), confirmedTranslationIds: [], fingerprint: '',
         state: 'ready', revision: 0, downloaded: 0, error: '', batchTranslation: true, bypassCache: false,
-        pdfFigureImages: {},
+        pdfFigureImages: markRaw({}),
     };
+}
+
+export function markTaskAssetsRaw(item: DocumentQueueItem): DocumentQueueItem {
+    item.translations = markRaw(toRaw(item.translations));
+    item.pdfFigureImages = markRaw(toRaw(item.pdfFigureImages));
+    if (item.document) item.document = markRaw(toRaw(item.document));
+    if (item.originalFile) item.originalFile = markRaw(toRaw(item.originalFile));
+    if (item.bytes) item.bytes = markRaw(toRaw(item.bytes));
+    return item;
 }
 
 export interface TranslationBatchScheduler {
@@ -121,28 +130,45 @@ export function countCompletedTranslations(
     return completed;
 }
 
-/** 一次响应式替换提交整批译文并返回已完成片段数的精确增量，避免逐段写入反复触发视图重算。 */
+const taskMutationListeners = new WeakMap<object, () => void>();
+
+function applyBatchInPlace(
+    task: Pick<DocumentTaskState, 'translations'>,
+    entries: readonly DocumentTranslationUpdate[],
+    scopedSegmentIds?: ReadonlySet<number>,
+): {delta: number; changed: boolean; changedIds: number[]} {
+    if (!entries.length) return {delta: 0, changed: false, changedIds: []};
+    const current = toRaw(task.translations);
+    const frozen = Object.isFrozen(current);
+    let target: string[] | undefined = frozen ? undefined : current;
+    let delta = 0;
+    let changed = false;
+    const changedIds: number[] = [];
+    for (const {id, translation} of entries) {
+        const source = target ?? current;
+        const previous = source[id] ?? '';
+        if (previous === translation) continue;
+        if (!target) target = current.slice();
+        const had = previous.trim().length > 0;
+        const has = translation.trim().length > 0;
+        if (had !== has && (!scopedSegmentIds || scopedSegmentIds.has(id))) delta += has ? 1 : -1;
+        target[id] = translation;
+        changed = true;
+        changedIds.push(id);
+    }
+    if (changed && frozen && target) task.translations = markRaw(target);
+    return {delta, changed, changedIds};
+}
+
+/** 原位更新 markRaw 译文后备数组并返回已完成片段数的精确增量，避免流式译文到达时高频 slice 拷贝整表。 */
 export function applyDocumentTranslations(
     task: Pick<DocumentTaskState, 'translations'>,
     entries: readonly DocumentTranslationUpdate[],
     scopedSegmentIds?: ReadonlySet<number>,
 ): number {
-    if (!entries.length) return 0;
-    const current = toRaw(task.translations);
-    let next: string[] | undefined;
-    let delta = 0;
-    for (const {id, translation} of entries) {
-        const source = next ?? current;
-        const previous = source[id] ?? '';
-        if (previous === translation) continue;
-        if (!next) next = current.slice();
-        const had = previous.trim().length > 0;
-        const has = translation.trim().length > 0;
-        if (had !== has && (!scopedSegmentIds || scopedSegmentIds.has(id))) delta += has ? 1 : -1;
-        next[id] = translation;
-    }
-    if (next) task.translations = markRaw(next);
-    return delta;
+    const result = applyBatchInPlace(task, entries, scopedSegmentIds);
+    if (result.changed) taskMutationListeners.get(toRaw(task))?.();
+    return result.delta;
 }
 
 /** 字段引用始终指向队列中的任务，页面与任务列表不维护互相拷贝的第二份状态。 */
@@ -151,11 +177,36 @@ export function useDocumentTasks() {
     const activeDocumentId = ref<number | null>(null);
     const emptyState = reactive(createDocumentTaskState());
     const activeTask = computed(() => documentQueue.value.find(item => item.id === activeDocumentId.value) ?? null);
+    const currentTask = () => activeTask.value ?? emptyState;
+    const translatedSegments = shallowRef<string[]>(emptyState.translations);
     const translationBatchVersion = ref(0);
+    const externalMutationVersion = ref(0);
     const lastBatchSegmentIds = shallowRef<readonly number[]>([]);
-    let cachedCompleted: {task: DocumentTaskState; raw: string[]; segments: readonly {id: number}[] | undefined; count: number} | null = null;
-    let pendingBatch: {task: DocumentTaskState; previousRaw: string[]; nextRaw: string[]; segments: readonly {id: number}[] | undefined; delta: number} | null = null;
+    let syncingFromTask = false;
+    let cachedCompleted: {task: DocumentTaskState; raw: string[]; version: number; extVersion: number; segments: readonly {id: number}[] | undefined; count: number} | null = null;
+    let pendingBatch: {task: DocumentTaskState; raw: string[]; fromVersion: number; toVersion: number; extVersion: number; segments: readonly {id: number}[] | undefined; delta: number} | null = null;
     const segmentIdSetCache = new WeakMap<readonly {id: number}[], ReadonlySet<number>>();
+    const notifyExternalMutation = () => {
+        externalMutationVersion.value += 1;
+    };
+
+    watch(() => toRaw(currentTask()), rawTask => {
+        taskMutationListeners.set(rawTask, notifyExternalMutation);
+    }, {immediate: true, flush: 'sync'});
+
+    watch(() => currentTask().translations, next => {
+        if (translatedSegments.value === next) return;
+        syncingFromTask = true;
+        translatedSegments.value = next;
+        syncingFromTask = false;
+    }, {flush: 'sync'});
+
+    watch(translatedSegments, next => {
+        if (syncingFromTask) return;
+        const task = currentTask();
+        if (task.translations === next) return;
+        task.translations = markRaw(next);
+    }, {flush: 'sync'});
 
     function segmentIdsFor(segments: readonly {id: number}[] | undefined): ReadonlySet<number> | undefined {
         if (!segments) return undefined;
@@ -167,60 +218,82 @@ export function useDocumentTasks() {
         return cached;
     }
 
-    function field<K extends keyof DocumentTaskState>(key: K): WritableComputedRef<DocumentTaskState[K]> {
+    function field<K extends keyof DocumentTaskState>(key: K, raw = false): WritableComputedRef<DocumentTaskState[K]> {
         return computed({
-            get: () => (activeTask.value ?? emptyState)[key],
-            set: value => { (activeTask.value ?? emptyState)[key] = value; },
+            get: () => currentTask()[key],
+            set: value => {
+                currentTask()[key] = raw && value && typeof value === 'object' ? markRaw(value) : value;
+            },
         });
     }
 
     const parsedDocument = field('document');
-    const translatedSegments = computed<string[]>({
-        get: () => (activeTask.value ?? emptyState).translations,
-        set: value => { (activeTask.value ?? emptyState).translations = markRaw(value); },
-    });
     const completedCount = computed(() => {
+        const version = translationBatchVersion.value;
+        const extVersion = externalMutationVersion.value;
         const translations = translatedSegments.value;
         const segments = parsedDocument.value?.segments;
-        const rawTask = toRaw(activeTask.value ?? emptyState);
+        const rawTask = toRaw(currentTask());
         const raw = toRaw(translations);
         if (
             pendingBatch
             && pendingBatch.task === rawTask
-            && pendingBatch.nextRaw === raw
+            && pendingBatch.raw === raw
+            && pendingBatch.toVersion === version
+            && pendingBatch.extVersion === extVersion
             && pendingBatch.segments === segments
             && cachedCompleted
             && cachedCompleted.task === rawTask
-            && cachedCompleted.raw === pendingBatch.previousRaw
+            && cachedCompleted.raw === raw
+            && cachedCompleted.version === pendingBatch.fromVersion
+            && cachedCompleted.extVersion === extVersion
             && cachedCompleted.segments === segments
         ) {
             const count = cachedCompleted.count + pendingBatch.delta;
-            cachedCompleted = {task: rawTask, raw, segments, count};
+            cachedCompleted = {task: rawTask, raw, version, extVersion, segments, count};
             pendingBatch = null;
             return count;
         }
         pendingBatch = null;
         const count = countCompletedTranslations(raw, segments);
-        cachedCompleted = {task: rawTask, raw, segments, count};
+        cachedCompleted = {task: rawTask, raw, version, extVersion, segments, count};
         return count;
     });
     const hasTranslation = computed(() => completedCount.value > 0);
 
     function setDocumentTranslationBatch(entries: readonly DocumentTranslationUpdate[]): number {
-        const task = activeTask.value ?? emptyState;
+        const task = currentTask();
         const rawTask = toRaw(task);
         const previousRaw = toRaw(task.translations);
         const segments = task.document?.segments;
-        const delta = applyDocumentTranslations(task, entries, segmentIdsFor(segments));
-        const nextRaw = toRaw(task.translations);
-        if (nextRaw !== previousRaw) {
-            if (pendingBatch && pendingBatch.task === rawTask && pendingBatch.nextRaw === previousRaw && pendingBatch.segments === segments) {
-                pendingBatch = {...pendingBatch, nextRaw, delta: pendingBatch.delta + delta};
+        const {delta, changed, changedIds} = applyBatchInPlace(task, entries, segmentIdsFor(segments));
+        if (changed) {
+            const nextRaw = toRaw(task.translations);
+            const fromVersion = translationBatchVersion.value;
+            const toVersion = fromVersion + 1;
+            const extVersion = externalMutationVersion.value;
+            if (
+                pendingBatch
+                && pendingBatch.task === rawTask
+                && pendingBatch.raw === previousRaw
+                && nextRaw === previousRaw
+                && pendingBatch.toVersion === fromVersion
+                && pendingBatch.extVersion === extVersion
+                && pendingBatch.segments === segments
+            ) {
+                pendingBatch = {...pendingBatch, toVersion, delta: pendingBatch.delta + delta};
             } else {
-                pendingBatch = {task: rawTask, previousRaw, nextRaw, segments, delta};
+                pendingBatch = {task: rawTask, raw: nextRaw, fromVersion, toVersion, extVersion, segments, delta};
             }
-            lastBatchSegmentIds.value = entries.map(entry => entry.id);
-            translationBatchVersion.value += 1;
+            lastBatchSegmentIds.value = changedIds;
+            translationBatchVersion.value = toVersion;
+            if (nextRaw !== previousRaw) {
+                syncingFromTask = true;
+                translatedSegments.value = nextRaw;
+                syncingFromTask = false;
+            } else {
+                triggerRef(translatedSegments);
+            }
         }
         return delta;
     }
@@ -245,6 +318,6 @@ export function useDocumentTasks() {
         confirmedTranslationIds: field('confirmedTranslationIds'), taskFingerprint: field('fingerprint'),
         runState: field('state'), editRevision: field('revision'), downloadedRevision: field('downloaded'),
         errorMessage: field('error'), documentBatchTranslation: field('batchTranslation'),
-        bypassCache: field('bypassCache'), pdfFigureImages: field('pdfFigureImages'),
+        bypassCache: field('bypassCache'), pdfFigureImages: field('pdfFigureImages', true),
     };
 }

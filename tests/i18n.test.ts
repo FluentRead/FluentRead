@@ -1098,7 +1098,7 @@ describe('i18n 全量界面扫描', () => {
 
   it('新增稳定资源必须提供实际译文，不能继承 English 掩盖遗漏', () => {
     // ms、token/s 是国际通用的计量符号，无需在各语言中改写。
-    const common = new Set(['inputTranslation.intervalUnit', 'modelUsage.card.speedUnit', 'common.brand', 'metadata.popupTitle', 'settings.advanced.translationLoadingStyleOptionAria', 'reading.generatingAction',
+    const common = new Set(['inputTranslation.intervalUnit', 'modelUsage.card.speedUnit', 'common.brand', 'document.landing.brandName', 'metadata.popupTitle', 'settings.advanced.translationLoadingStyleOptionAria', 'reading.generatingAction',
       // 品牌名与纯排版模板在多数语言下与英文一致，强行改写反而破坏菜单文案。
       'settings.interface.font.options.inter.label',
       'readAlong.backend.kokoroWebgpu', 'readAlong.backend.kokoroWasm',

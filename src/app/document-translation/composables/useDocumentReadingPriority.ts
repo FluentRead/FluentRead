@@ -5,7 +5,7 @@
  * 模块边界：纯调度辅助模块，不修改翻译结果或 DOM，仅通过回调读取当前页码与滚动进度。
  */
 import {computed, type Ref} from 'vue';
-import {richPreviewPosition, type ParsedDocument} from '@/src/app/document-translation';
+import {richPreviewPosition, type ParsedDocument} from '../workspaceApi';
 
 export interface ReadingPrioritySnapshot {
   readonly pages: {map: Map<number, number>; count: number} | null;

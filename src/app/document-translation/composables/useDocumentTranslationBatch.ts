@@ -22,6 +22,154 @@ export interface UseDocumentTranslationBatchOptions {
   scheduleRichPreview: () => void;
 }
 
+export type DocumentTranslationMode = 'full' | 'viewport-jit';
+
+export interface VisiblePageRange {
+  readonly firstPage: number;
+  readonly lastPage: number;
+  readonly currentPage: number;
+}
+
+export interface ViewportWindowDocument {
+  readonly segments: ReadonlyArray<{readonly id: number}>;
+  readonly binary?: {
+    readonly kind: string;
+    readonly pages?: ReadonlyArray<{readonly pageNumber: number; readonly segmentIndexes: readonly number[]}>;
+  };
+}
+
+/** 计算 visiblePage ± radius 窗口内尚未翻译的片段 ID（可见页优先，随后向前后扩散）。 */
+export function computeViewportWindowSegmentIds(
+  document: ViewportWindowDocument | null,
+  range: VisiblePageRange,
+  translations: readonly string[],
+  radius = 2,
+  options?: {pageSize?: number; scopeIds?: ReadonlySet<number>},
+): number[] {
+  if (!document) return [];
+  const scopeIds = options?.scopeIds;
+  const seen = new Set<number>();
+  const result: number[] = [];
+  const pushIfPending = (id: number) => {
+    if (seen.has(id)) return;
+    if (scopeIds && !scopeIds.has(id)) return;
+    if (translations[id]?.trim()) return;
+    seen.add(id);
+    result.push(id);
+  };
+  if (document.binary?.kind === 'pdf' && document.binary.pages?.length) {
+    const pages = document.binary.pages;
+    const total = pages.length;
+    const first = Math.max(1, Math.min(total, range.firstPage));
+    const last = Math.max(first, Math.min(total, range.lastPage));
+    const order: number[] = [];
+    for (let page = first; page <= last; page += 1) order.push(page);
+    for (let step = 1; step <= radius; step += 1) {
+      if (last + step <= total) order.push(last + step);
+      if (first - step >= 1) order.push(first - step);
+    }
+    for (const pageNumber of order) {
+      const page = pages[pageNumber - 1];
+      if (!page) continue;
+      for (const id of page.segmentIndexes) pushIfPending(id);
+    }
+    return result;
+  }
+  const pageSize = options?.pageSize ?? 80;
+  const total = document.segments.length;
+  if (!total) return [];
+  const minPage = Math.max(1, range.firstPage - radius);
+  const maxPage = Math.max(minPage, range.lastPage + radius);
+  const start = Math.max(0, (minPage - 1) * pageSize);
+  const end = Math.min(total, maxPage * pageSize);
+  for (let index = start; index < end; index += 1) {
+    pushIfPending(document.segments[index].id);
+  }
+  return result;
+}
+
+export interface ViewportJitScheduler {
+  start(range: VisiblePageRange): void;
+  updateRange(range: VisiblePageRange): void;
+  stop(): void;
+  isActive(): boolean;
+  getWindowKey(): string;
+  dispose(): void;
+}
+
+/** 随读即译调度器：防抖追踪视口页范围，仅翻译当前窗口 ±2 页并在滚动出窗时中止陈旧任务。 */
+export function createViewportJitScheduler(options: {
+  debounceMs?: number;
+  radius?: number;
+  runWindow: (range: VisiblePageRange, signal: AbortSignal) => Promise<void>;
+}): ViewportJitScheduler {
+  const debounceMs = options.debounceMs ?? 120;
+  const radius = options.radius ?? 2;
+  let active = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let controller: AbortController | null = null;
+  let currentWindowKey = '';
+  let lastRange: VisiblePageRange = {firstPage: 1, lastPage: 1, currentPage: 1};
+
+  const windowKeyOf = (range: VisiblePageRange) =>
+    `${Math.max(1, range.firstPage - radius)}-${range.lastPage + radius}`;
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+
+  const abortInFlight = () => {
+    if (controller) {
+      controller.abort();
+      controller = null;
+    }
+  };
+
+  const launch = (range: VisiblePageRange) => {
+    clearTimer();
+    abortInFlight();
+    lastRange = range;
+    currentWindowKey = windowKeyOf(range);
+    const nextController = new AbortController();
+    controller = nextController;
+    void options.runWindow(range, nextController.signal).finally(() => {
+      if (controller === nextController) controller = null;
+    });
+  };
+
+  const stop = () => {
+    active = false;
+    clearTimer();
+    abortInFlight();
+    currentWindowKey = '';
+  };
+
+  return {
+    start(range: VisiblePageRange) {
+      active = true;
+      launch(range);
+    },
+    updateRange(range: VisiblePageRange) {
+      lastRange = range;
+      if (!active) return;
+      const nextKey = windowKeyOf(range);
+      if (nextKey === currentWindowKey && controller) return;
+      clearTimer();
+      abortInFlight();
+      timer = setTimeout(() => {
+        launch(lastRange);
+      }, debounceMs);
+    },
+    stop,
+    isActive: () => active,
+    getWindowKey: () => currentWindowKey,
+    dispose: stop,
+  };
+}
+
 export function useDocumentTranslationBatch(options: UseDocumentTranslationBatchOptions) {
   let pendingTranslationBatch: Array<{id: number; translation: string}> = [];
   const pendingTranslationById = new Map<number, string>();

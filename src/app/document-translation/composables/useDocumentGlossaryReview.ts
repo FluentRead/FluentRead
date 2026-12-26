@@ -16,7 +16,7 @@ import {
   type Config,
   type DocumentGlossaryChoice,
   type ParsedDocument,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export type GlossaryRetranslation = {
   document: ParsedDocument;

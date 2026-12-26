@@ -8,7 +8,7 @@ import type {
   DocumentBilingualLayout,
   DocumentReadingFontFamily,
   DocumentReadingTheme,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export const APPEARANCE_STORAGE_KEY = 'fluentread.documentReader.appearance';
 

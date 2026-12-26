@@ -7,7 +7,8 @@
 import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
 import {PDFDocument, rgb, StandardFonts} from 'pdf-lib';
-import {parseBinaryDocument, pdfPageSegments, pdfTextAtoms, type PdfTextStyle} from '@/src/features/document-translation/services/binary';
+import {parseBinaryDocument, type PdfTextStyle} from '@/src/features/document-translation/services/binary';
+import {pdfPageSegments, pdfTextAtoms} from '@/src/features/document-translation/services/pdfParse';
 import {analyzePdfPageLayout, extractPdfGraphicsShapes, type PdfLayoutAtom} from '@/src/features/document-translation/core/pdfLayoutAnalysis';
 import {pdfOverlayBlocks} from '@/src/features/document-translation/core/pdfBlockFit';
 import type {DocumentSegment, PdfDocumentPage} from '@/src/features/document-translation/core/document';

@@ -16,7 +16,7 @@ import {
   type ReadAlongPortLike,
   type ReadAlongStateSnapshot,
   type ReadAlongTrack,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export interface UseDocumentReadAlongOptions {
   parsedDocument: Ref<ParsedDocument | null>;

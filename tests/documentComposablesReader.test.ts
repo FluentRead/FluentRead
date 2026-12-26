@@ -8,7 +8,7 @@ import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {markRaw, nextTick, reactive, ref, shallowRef, toRaw} from 'vue';
 import {Config} from '@/src/core/config/model';
-import {parseDocument, type DocumentHistorySummary, type DocumentQueueItem, type ParsedDocument, type RichOutlineItem} from '@/src/app/document-translation';
+import {parseDocument, type DocumentHistorySummary, type DocumentQueueItem, type ParsedDocument, type RichOutlineItem} from '@/src/app/document-translation/workspaceApi';
 
 const mocks = vi.hoisted(() => ({
   tabsCreate: vi.fn(async () => undefined),
@@ -531,11 +531,26 @@ describe('useDocumentRichPreview (including P1-02 regression)', () => {
     settledTranslations.value = ['y'];
     await nextTick();
 
+    // Cover fast 100ms in-place patch scheduling and handleRichFrameLoad skipping redundant full rebuild when synced
+    parsedDocument.value = parseDocument('fast.md', '# Fast\n\nBody');
+    await nextTick();
+    const fastFrame = markRaw(makeHtmlFrame(api.richFrameHtml.value));
+    api.richFrame.value = fastFrame as unknown as HTMLIFrameElement;
+    api.handleRichFrameLoad();
+    // Second handleRichFrameLoad on identical frameDoc + HTML skips full rebuild path
+    api.handleRichFrameLoad();
+    api.pendingRichSegmentIds.add(0);
+    api.scheduleRichPreview();
+    vi.advanceTimersByTime(100);
+    // Cover null contentDocument branch inside refreshRichPreview sync
+    api.richFrame.value = markRaw({contentDocument: null, contentWindow: null}) as unknown as HTMLIFrameElement;
+    api.refreshRichPreview(true);
+
     // Unsupported format returns null richPreviewDocument
     parsedDocument.value = parseDocument('data.csv', 'a,b\n1,2');
     await nextTick();
     expect(api.richPreviewDocument.value).toBeNull();
-    expect(api.getLoadedRichDocument()).toBe(mdFrame.contentDocument);
+    expect(api.getLoadedRichDocument()).toBe(fastFrame.contentDocument);
     api.dispose();
   });
 });

@@ -666,6 +666,9 @@ describe('options UI composition architecture', () => {
 
   it('uses saved dynamic service profiles across document, comparison, history, usage and shared icons', () => {
     const document = source('src/app/document-translation/DocumentApp.vue')
+    const documentWorkspace = source('src/app/document-translation/DocumentWorkspace.vue')
+    const configPopover = source('src/app/document-translation/components/DocumentConfigPopover.vue')
+    const workspaceZh = source('src/core/i18n/messages/pdf-workspace/zh-CN.json')
     const documentSettingsModel = source('src/app/document-translation/composables/useDocumentSettingsModel.ts')
     const translationCenter = source('src/features/translation-center/ui/TranslationCenter.vue')
     const configManagement = source('src/features/settings/ui/ConfigManagement.vue')
@@ -673,8 +676,11 @@ describe('options UI composition architecture', () => {
     const serviceIcon = source('src/ui/components/ServiceIcon.vue')
 
     expect(documentSettingsModel).toContain('getAvailableServiceModels(config, service')
-    expect(document).toContain('管理模型 ↗')
+    expect(workspaceZh).toContain('管理模型 ↗')
+    expect(configPopover).toContain('manageModels')
     expect(document).not.toContain('aria-label="文档自定义模型名称"')
+    expect(documentWorkspace).not.toContain('aria-label="文档自定义模型名称"')
+    expect(configPopover).not.toContain('aria-label="文档自定义模型名称"')
     expect(documentSettingsModel).toContain("'这个自定义服务尚未保存模型，请先前往服务设置添加模型。'")
     expect(translationCenter).toContain('isConfiguredCustomOpenAIProvider(customOpenAIProviders.value, service)')
     expect(configManagement).toContain('getCustomOpenAIProviderLabel(value.customOpenAIProviders, value.service)')

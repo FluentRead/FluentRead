@@ -344,52 +344,83 @@ watch(() => props.document.binary?.bytes, () => {
   resetSelection();
 });
 watch(noteInput, input => input?.focus({preventScroll: true}), {flush: 'post'});
-watch(() => props.open, open => {if (!open) rowActions.value = undefined;});
+let selectionListening = false;
+function syncSelectionListener(active: boolean): void {
+  const shouldListen = active && !disposed;
+  if (shouldListen === selectionListening) return;
+  selectionListening = shouldListen;
+  if (shouldListen) globalThis.document.addEventListener('selectionchange', captureSelection);
+  else globalThis.document.removeEventListener('selectionchange', captureSelection);
+}
+watch(() => props.open, open => {
+  if (open) {
+    captureSelection();
+    syncSelectionListener(true);
+  } else {
+    rowActions.value = undefined;
+    syncSelectionListener(false);
+  }
+});
 watch(editedAnnotation, annotation => {
   if (!annotation && noteEditor.value?.type === 'edit') clearComposer();
 });
 function onPointerDown(event: Event): void {if (!noteEditor.value && props.root?.contains(event.target as Node)) resetSelection();}
-onMounted(() => {globalThis.document.addEventListener('selectionchange', captureSelection); globalThis.document.addEventListener('pointerup', captureSelection); globalThis.document.addEventListener('pointerdown', onPointerDown, true);});
-onBeforeUnmount(() => {disposed = true; generation += 1; clearUrls(); globalThis.document.removeEventListener('selectionchange', captureSelection); globalThis.document.removeEventListener('pointerup', captureSelection); globalThis.document.removeEventListener('pointerdown', onPointerDown, true);});
+onMounted(() => {
+  if (props.open) {
+    captureSelection();
+    syncSelectionListener(true);
+  }
+  globalThis.document.addEventListener('pointerup', captureSelection);
+  globalThis.document.addEventListener('pointerdown', onPointerDown, true);
+});
+onBeforeUnmount(() => {
+  disposed = true;
+  generation += 1;
+  clearUrls();
+  syncSelectionListener(false);
+  globalThis.document.removeEventListener('pointerup', captureSelection);
+  globalThis.document.removeEventListener('pointerdown', onPointerDown, true);
+});
 </script>
 
 <style scoped>
 .pdf-menu.pdf-annotations {position: static; flex: none; justify-self: start;}
-.pdf-annotations > .pdf-menu-button {display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: auto; height: 30px; padding: 0 7px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer;}
+.pdf-annotations > .pdf-menu-button {display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; height: 30px; padding: 0 var(--fr-space-2); border: 0; border-radius: var(--fr-radius-sm); background: transparent; color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer; transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);}
+.pdf-annotations > .pdf-menu-button small {font-size: var(--fr-text-xs); font-variant-numeric: tabular-nums;}
 .pdf-menu-button:hover, .open > .pdf-menu-button {color: var(--brand-strong); background: var(--brand-soft);}
-.pdf-menu-panel {position: absolute; top: calc(100% + 8px); inset-inline-end: 0; z-index: 12; width: min(320px, calc(100vw - 16px)); max-width: calc(100vw - 16px); box-sizing: border-box; max-height: min(600px, 60dvh); overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--surface); box-shadow: 0 12px 36px #10182824; font: 12px/1.5 system-ui, sans-serif;}
+.pdf-menu-panel {position: absolute; top: calc(100% + 8px); inset-inline-end: 0; z-index: 12; width: min(320px, calc(100vw - 16px)); max-width: calc(100vw - 16px); box-sizing: border-box; max-height: min(600px, 60dvh); overflow: auto; padding: var(--fr-space-3); border: 1px solid var(--line); border-radius: var(--fr-radius-lg); color: var(--ink); background: var(--fr-surface-elevated); box-shadow: var(--fr-shadow-md); font-family: var(--interface-font-family, system-ui, sans-serif); font-size: var(--fr-text-sm); line-height: 1.5;}
 .pdf-annotation-hint, .pdf-annotation-error {margin: 6px 0; color: var(--muted);}
-.pdf-annotation-error {color: var(--brand-strong);}
-blockquote {margin: 0 0 6px; padding: 4px 8px; border-inline-start: 2px solid var(--brand); max-height: 56px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;}
-textarea {display: block; width: 100%; box-sizing: border-box; resize: vertical; min-height: 48px; max-height: 160px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--surface); font: inherit;}
-.pdf-menu-panel button {inline-size: auto; block-size: auto; min-block-size: 28px; padding: 3px 7px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer;}
-.pdf-menu-panel button:hover:not(:disabled) {background: var(--surface-soft);}
+.pdf-annotation-error {color: var(--fr-danger);}
+blockquote {margin: 0 0 6px; padding: var(--fr-space-1) var(--fr-space-2); border-inline-start: 2px solid var(--brand); max-height: 56px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;}
+textarea {display: block; width: 100%; box-sizing: border-box; resize: vertical; min-height: 48px; max-height: 160px; padding: 6px var(--fr-space-2); border: 1px solid var(--line); border-radius: var(--fr-radius-xs); color: var(--ink); background: var(--surface); font: inherit;}
+.pdf-menu-panel button {inline-size: auto; block-size: auto; min-block-size: 28px; padding: var(--fr-space-1) var(--fr-space-2); border: 0; border-radius: var(--fr-radius-xs); background: transparent; color: inherit; font: inherit; font-weight: 500; cursor: pointer; transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);}
+.pdf-menu-panel button:hover:not(:disabled) {background: var(--fr-color-surface-hover);}
 .pdf-menu-panel button:disabled {opacity: .55; cursor: default;}
-.pdf-annotation-actions, .pdf-annotation-footer, .pdf-annotation-note-actions, .pdf-annotation-row-actions {display: flex; align-items: center; flex-wrap: wrap; gap: 4px;}
+.pdf-annotation-actions, .pdf-annotation-footer, .pdf-annotation-note-actions, .pdf-annotation-row-actions {display: flex; align-items: center; flex-wrap: wrap; gap: var(--fr-space-1);}
 .pdf-annotation-actions > button[aria-pressed="true"], .pdf-annotation-more[aria-expanded="true"] {color: var(--brand-strong); background: var(--brand-soft);}
-.pdf-annotation-colors {display: flex; align-items: center; gap: 6px; margin-inline-end: 4px;}
-.pdf-annotation-colors button {inline-size: 18px; block-size: 18px; min-block-size: 18px; border: 1px solid var(--line); border-radius: 50%; padding: 0;}
-.pdf-annotation-colors button[aria-pressed="true"] {outline: 2px solid var(--ink); outline-offset: 1px;}
+.pdf-annotation-colors {display: flex; align-items: center; gap: 6px; margin-inline-end: var(--fr-space-1);}
+.pdf-annotation-colors button {inline-size: 18px; block-size: 18px; min-block-size: 18px; border: 1px solid var(--line); border-radius: var(--fr-radius-full); padding: 0;}
+.pdf-annotation-colors button[aria-pressed="true"] {outline: var(--fr-focus-width) solid var(--ink); outline-offset: 1px;}
 .pdf-annotation-note {margin: 6px 0;}
 .pdf-annotation-note-actions {justify-content: flex-end; margin-top: 6px;}
 .pdf-menu-panel .pdf-annotation-save {background: var(--brand-soft); color: var(--brand-strong); font-weight: 600;}
-.pdf-annotation-translation {display: flex; gap: 6px; align-items: center; margin-top: 4px;}
+.pdf-annotation-translation {display: flex; gap: 6px; align-items: center; margin-top: var(--fr-space-1);}
 .pdf-annotation-list {list-style: none; padding: 0; margin: 0; max-height: 220px; overflow: auto;}
-.pdf-annotation-composer + .pdf-annotation-list {margin-top: 8px; border-top: 1px solid var(--line);}
-.pdf-annotation-list li {padding: 4px 0;}
+.pdf-annotation-composer + .pdf-annotation-list {margin-top: var(--fr-space-2); border-top: 1px solid var(--line);}
+.pdf-annotation-list li {padding: var(--fr-space-1) 0;}
 .pdf-annotation-list li + li {border-top: 1px solid var(--line);}
-.pdf-annotation-row {display: flex; align-items: flex-start; gap: 4px;}
-.pdf-annotation-row-actions {justify-content: flex-end; margin-top: 4px;}
-.pdf-annotation-list .pdf-annotation-location {flex: 1; min-width: 0; text-align: start; padding-inline-start: 8px; border-inline-start: 2px solid var(--annotation-color);}
+.pdf-annotation-row {display: flex; align-items: flex-start; gap: var(--fr-space-1);}
+.pdf-annotation-row-actions {justify-content: flex-end; margin-top: var(--fr-space-1);}
+.pdf-annotation-list .pdf-annotation-location {flex: 1; min-width: 0; text-align: start; padding-inline-start: var(--fr-space-2); border-inline-start: 2px solid var(--annotation-color);}
 .pdf-annotation-primary, .pdf-annotation-excerpt {display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: pre-line; overflow-wrap: anywhere;}
 .pdf-annotation-primary {font-weight: 600;}
 .pdf-annotation-excerpt, .pdf-annotation-location small {color: var(--muted);}
 .pdf-annotation-excerpt {-webkit-line-clamp: 1;}
-.pdf-annotation-location small {display: block;}
+.pdf-annotation-location small {display: block; font-size: var(--fr-text-xs); font-variant-numeric: tabular-nums;}
 .pdf-menu-panel .pdf-annotation-more {min-inline-size: 28px; color: var(--muted); font-size: 16px;}
-.pdf-menu-panel .pdf-annotation-delete {color: var(--brand-strong);}
-.pdf-annotation-footer {justify-content: space-between; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px;}
+.pdf-menu-panel .pdf-annotation-delete {color: var(--fr-danger);}
+.pdf-annotation-footer {justify-content: space-between; border-top: 1px solid var(--line); margin-top: 6px; padding-top: var(--fr-space-1);}
 .pdf-menu-panel .pdf-annotation-download {color: var(--brand-strong);}
 .pdf-annotation-announcement {position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;}
-button:focus-visible, textarea:focus-visible {outline: 2px solid var(--brand); outline-offset: 2px;}
+@media (prefers-reduced-motion:reduce){.pdf-annotations button{transition:none;}}
 </style>

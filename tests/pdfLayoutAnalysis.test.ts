@@ -490,7 +490,7 @@ const pageElevenMathGeometry = {
 describe('isolated mathematical labels with local PDF geometry', () => {
     it('replays actual page-eleven type, three arrow labels and U return without protecting either surrounding paragraph', async () => {
         const before = JSON.stringify(pageElevenMathGeometry), result = analyzePdfPageLayout(pageElevenMathGeometry);
-        const {pdfPageSegments} = await import('@/src/features/document-translation/services/binary');
+        const {pdfPageSegments} = await import('@/src/features/document-translation/services/pdfParse');
         const segments: Array<import('@/src/features/document-translation/core/document').DocumentSegment> = [];
         const registered = pdfPageSegments(result.blocks, 11, segments);
         const protectedIndexes = result.blocks.flatMap((block, index) => block.source === 'track' || block.source === 'recover' || block.source === 'recoverΓ: 𝜕Γ → 𝜕Γ' ? [index] : []);
@@ -506,7 +506,7 @@ describe('isolated mathematical labels with local PDF geometry', () => {
     it('replays actual page-ten glyphs and excludes both mathematical labels from provider segments while retaining definition and theorem prose', async () => {
         const before = JSON.stringify(pageTenMathGeometry);
         const result = analyzePdfPageLayout(pageTenMathGeometry);
-        const {pdfPageSegments} = await import('@/src/features/document-translation/services/binary');
+        const {pdfPageSegments} = await import('@/src/features/document-translation/services/pdfParse');
         const segments: Array<import('@/src/features/document-translation/core/document').DocumentSegment> = [];
         const registered = pdfPageSegments(result.blocks, 10, segments);
         for (const label of ['trackΓ', 'track']) {

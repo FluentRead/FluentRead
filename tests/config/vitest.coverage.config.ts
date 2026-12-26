@@ -1673,6 +1673,8 @@ export default defineConfig({
                 'src/app/document-translation/components/DocumentExportMenu.vue',
                 'src/app/document-translation/components/WorkspaceTopbar.vue',
                 'src/app/document-translation/index.ts',
+                'src/features/video-subtitle/content/liveCaptionDebounce.ts',
+                'src/features/video-subtitle/content/videoBatchTranslate.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

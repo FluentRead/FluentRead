@@ -20,7 +20,7 @@ import {
     createRuntimeAbortContext,
     runtimeFetch,
 } from '@/src/platform/http/runtime';
-import type {TranslationProviderRequest} from '@/src/services/translation/types';
+import type {TranslationProviderRequest, TranslationRequestPriority} from '@/src/services/translation/types';
 import type {TranslationRequestLease} from '@/src/services/translation/requestScheduler';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {FREE_TRANSLATION_TOTAL_TIMEOUT_MS} from '@/src/core/config/freeTranslation';
@@ -49,6 +49,7 @@ const GOOGLE_FAILURE_COOLDOWN_MS = 30_000;
 const GOOGLE_BATCH_MAX_ITEMS = 32;
 const GOOGLE_BATCH_MAX_CHARACTERS = 10_000;
 const GOOGLE_BATCH_WINDOW_MS = 120;
+const GOOGLE_BATCH_EXPLICIT_WINDOW_MS = 0;
 const GOOGLE_EXPLORATION_INTERVAL = 10;
 const googleRequestGate = createGoogleRequestGate();
 
@@ -207,12 +208,13 @@ async function fetchGoogleResponse(
     deadlineAt: number,
     callerSignal: AbortSignal,
     attemptTimeoutMs = GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS,
+    priority?: TranslationRequestPriority,
 ): Promise<{responseBody: string}> {
-    let lease = await googleRequestGate.acquire(callerSignal, deadlineAt);
+    let lease = await googleRequestGate.acquire(callerSignal, deadlineAt, priority);
     // 其他在途响应可能在交付许可后的微任务中返回 429；真实 fetch 前再核对暂停版本。
     while (!lease.isCurrent()) {
         lease.finish(false, false);
-        lease = await googleRequestGate.acquire(callerSignal, deadlineAt);
+        lease = await googleRequestGate.acquire(callerSignal, deadlineAt, priority);
     }
     // 许可交付后的微任务边界仍可能取消；不得因排队结束而发出失去所有者的请求。
     if (callerSignal.aborted) {
@@ -291,12 +293,13 @@ async function translateGoogleBatch(
     deadlineAt: number,
     callerSignal: AbortSignal,
     attemptTimeoutMs = GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS,
+    priority?: TranslationRequestPriority,
 ): Promise<string[]> {
     const {responseBody} = await fetchGoogleResponse(endpoint, {
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
         body: new URLSearchParams({'f.req': createGoogleBatchRequest(texts, fromLang, toLang)}).toString(),
-    }, deadlineAt, callerSignal, attemptTimeoutMs);
+    }, deadlineAt, callerSignal, attemptTimeoutMs, priority);
     try {
         // RPC 响应可能乱序；只按请求编号还原，不按服务端返回顺序猜测文本槽。
         const translations = new Array<string>(texts.length);
@@ -325,7 +328,8 @@ async function translateGoogleBatch(
 type ImageContextInput = boolean | readonly number[];
 
 async function translateGoogleHtml(
-    texts: readonly string[], fromLang: string, toLang: string, deadlineAt: number, signal: AbortSignal, imageContext: ImageContextInput,
+    texts: readonly string[], fromLang: string, toLang: string, deadlineAt: number, signal: AbortSignal,
+    imageContext: ImageContextInput, priority?: TranslationRequestPriority,
 ): Promise<string[]> {
     const imagePlan = import.meta.env.BROWSER !== 'userscript' && imageContext
         ? createGoogleImageContext(texts, escapeGoogleText, imageContext === true ? undefined : imageContext)
@@ -338,7 +342,7 @@ async function translateGoogleHtml(
         headers: {'Content-Type': 'application/json+protobuf', 'X-Goog-API-Key': GOOGLE_BROWSER_PUBLIC_KEY},
         // pre 保留换行、缩进和空行；原文始终作为转义后的纯文本，不执行任意 HTML。
         body: JSON.stringify([[documents, fromLang, toLang], 'wt_lib']),
-    }, deadlineAt, signal, import.meta.env.BROWSER !== 'userscript' && imageContext ? 4_000 : GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS);
+    }, deadlineAt, signal, import.meta.env.BROWSER !== 'userscript' && imageContext ? 4_000 : GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS, priority);
     try {
         const translations = requireGoogleTexts(getArrayItem(JSON.parse(responseBody), 0), documents.length);
         if (parseImageResponse) return parseImageResponse(translations, texts, decodeGoogleText, imagePlan?.labelSlots);
@@ -347,7 +351,7 @@ async function translateGoogleHtml(
         const failure = createGoogleParseError(new Error('返回格式或译文数量异常'), responseBody);
         // 语境改变语气或槽位时先沿用同一引擎逐项翻译，避免直接换接口又损失普通译文质量。
         if (import.meta.env.BROWSER !== 'userscript' && imageContext && isNativeBatchResponseError(failure)) {
-            return translateGoogleHtml(texts, fromLang, toLang, deadlineAt, signal, false);
+            return translateGoogleHtml(texts, fromLang, toLang, deadlineAt, signal, false, priority);
         }
         throw failure;
     }
@@ -355,7 +359,7 @@ async function translateGoogleHtml(
 
 async function translateGoogleList(
     texts: readonly string[], fromLang: string, toLang: string, deadlineAt: number, signal: AbortSignal,
-    attemptTimeoutMs = GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS,
+    attemptTimeoutMs = GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS, priority?: TranslationRequestPriority,
 ): Promise<string[]> {
     const url = new URL(GOOGLE_TRANSLATE_LIST_URL);
     url.search = new URLSearchParams({client: 'gtx', sl: fromLang, tl: toLang, dt: 't'}).toString();
@@ -365,7 +369,7 @@ async function translateGoogleList(
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
         body: body.toString(),
-    }, deadlineAt, signal, attemptTimeoutMs);
+    }, deadlineAt, signal, attemptTimeoutMs, priority);
     try {
         const result: unknown = JSON.parse(responseBody);
         // auto 源语言时服务端可返回 [译文, 检测语言]，显式源语言时返回字符串。
@@ -376,18 +380,19 @@ async function translateGoogleList(
 }
 
 async function executeGoogleTexts(texts: readonly string[], fromLang: string, toLang: string, signal: AbortSignal,
-    deadline = Date.now() + GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS, imageContext: ImageContextInput = false, preferHtml = false): Promise<string[]> {
+    deadline = Date.now() + GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS, imageContext: ImageContextInput = false,
+    preferHtml = false, priority?: TranslationRequestPriority): Promise<string[]> {
     const attemptTimeoutMs = import.meta.env.BROWSER !== 'userscript' && imageContext
         ? GOOGLE_IMAGE_ATTEMPT_TIMEOUT_MS
         : GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS;
     const providers: GoogleProvider[] = [
         {name: '浏览器批量接口', endpoint: GOOGLE_TRANSLATE_HTML_URL, baseWeight: 1.2,
-            translate: timeout => translateGoogleHtml(texts, fromLang, toLang, timeout, signal, imageContext)},
+            translate: timeout => translateGoogleHtml(texts, fromLang, toLang, timeout, signal, imageContext, priority)},
         {name: '网页批量接口', endpoint: GOOGLE_TRANSLATE_LIST_URL, baseWeight: 1,
-            translate: timeout => translateGoogleList(texts, fromLang, toLang, timeout, signal, attemptTimeoutMs)},
+            translate: timeout => translateGoogleList(texts, fromLang, toLang, timeout, signal, attemptTimeoutMs, priority)},
         ...GOOGLE_TRANSLATE_BATCH_URLS.map((endpoint, index) => ({
             name: index === 0 ? '主网页 RPC' : '备用网页 RPC', endpoint, baseWeight: index === 0 ? 0.8 : 0.7,
-            translate: (timeout: number) => translateGoogleBatch(endpoint, texts, fromLang, toLang, timeout, signal, attemptTimeoutMs),
+            translate: (timeout: number) => translateGoogleBatch(endpoint, texts, fromLang, toLang, timeout, signal, attemptTimeoutMs, priority),
         })),
     ];
     const failures: string[] = [];
@@ -502,13 +507,21 @@ async function executeGoogleTexts(texts: readonly string[], fromLang: string, to
 
 type PendingGoogleText = {
     text: string; escapedCharacters: number; fromLang: string; toLang: string; pairKey: string; signal: AbortSignal; deadlineAt: number;
-    lease?: TranslationRequestLease;
+    lease?: TranslationRequestLease; priority?: TranslationRequestPriority;
     settled: boolean; resolve: (text: string) => void; reject: (error: unknown) => void;
     removeAbortListener: () => void; cancelBatch?: () => void;
 };
 const pendingTexts = new Set<PendingGoogleText>();
 const pendingPairStats = new Map<string, {count: number; characters: number}>();
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
+let flushTimerDelay = Infinity;
+
+function scheduleFlush(delayMs: number): void {
+    if (flushTimer !== undefined && flushTimerDelay <= delayMs) return;
+    clearTimeout(flushTimer);
+    flushTimerDelay = delayMs;
+    flushTimer = setTimeout(flushGoogleTexts, delayMs);
+}
 
 function settleGoogleText(task: PendingGoogleText, result: string | Error, failed: boolean): void {
     if (task.settled) return;
@@ -523,6 +536,7 @@ function settleGoogleText(task: PendingGoogleText, result: string | Error, faile
         if (pendingTexts.size === 0) {
             clearTimeout(flushTimer);
             flushTimer = undefined;
+            flushTimerDelay = Infinity;
         }
     }
     if (failed) task.reject(result);
@@ -535,8 +549,9 @@ function dispatchGoogleBatch(tasks: PendingGoogleText[]): void {
         // 独立调用者取消只移除自身；全部调用者离开后才终止共享网络请求。
         if (tasks.every(item => item.settled)) controller.abort();
     };
+    const batchPriority: TranslationRequestPriority = tasks.some(task => task.priority === 'interactive') ? 'interactive' : 'batch';
     const transport = executeGoogleTexts(tasks.map(task => task.text), tasks[0]!.fromLang, tasks[0]!.toLang, controller.signal,
-        Math.max(...tasks.map(task => task.deadlineAt)));
+        Math.max(...tasks.map(task => task.deadlineAt)), false, false, batchPriority);
     // 同一 owner 的数组槽共享租约，只登记一次；不同 owner 各自保留外层及免费池许可。
     for (const lease of new Set(tasks.map(task => task.lease))) lease?.holdUntil(transport);
     void transport.then(results => tasks.forEach((task, index) => settleGoogleText(task, results[index]!, false)),
@@ -546,6 +561,7 @@ function dispatchGoogleBatch(tasks: PendingGoogleText[]): void {
 function flushGoogleTexts(): void {
     clearTimeout(flushTimer);
     flushTimer = undefined;
+    flushTimerDelay = Infinity;
     const tasks = [...pendingTexts];
     pendingTexts.clear();
     pendingPairStats.clear();
@@ -569,14 +585,15 @@ function flushGoogleTexts(): void {
 
 function enqueueGoogleText(
     text: string, fromLang: string, toLang: string, signal: AbortSignal,
-    subscribeAbort: (callback: VoidFunction) => VoidFunction, deadlineAt: number, lease?: TranslationRequestLease,
+    subscribeAbort: (callback: VoidFunction) => VoidFunction, deadlineAt: number,
+    lease?: TranslationRequestLease, priority?: TranslationRequestPriority,
 ): Promise<string> {
     if (signal?.aborted) return Promise.reject(abortErrorFromSignal(signal));
     if (!hasTranslationContent(text)) return Promise.resolve(text);
     const escapedCharacters = escapeGoogleText(text).length + 11;
     const pairKey = `${fromLang}\u0000${toLang}`;
     return new Promise((resolve, reject) => {
-        const task: PendingGoogleText = {text, escapedCharacters, fromLang, toLang, pairKey, signal, deadlineAt, lease,
+        const task: PendingGoogleText = {text, escapedCharacters, fromLang, toLang, pairKey, signal, deadlineAt, lease, priority,
             settled: false, resolve, reject, removeAbortListener: subscribeAbort(() => {
                 settleGoogleText(task, abortErrorFromSignal(signal), true);
                 task.cancelBatch?.();
@@ -590,7 +607,7 @@ function enqueueGoogleText(
         stat.count += 1;
         stat.characters += escapedCharacters;
         if (stat.count >= GOOGLE_BATCH_MAX_ITEMS || stat.characters >= GOOGLE_BATCH_MAX_CHARACTERS) flushGoogleTexts();
-        else flushTimer ??= setTimeout(flushGoogleTexts, GOOGLE_BATCH_WINDOW_MS);
+        else scheduleFlush(GOOGLE_BATCH_WINDOW_MS);
     });
 }
 
@@ -602,16 +619,17 @@ function normalizeGoogleTimeoutMs(requestTimeoutMs?: number, maxTimeoutMs = FREE
 /** 上层已限定组大小并保留纯空白槽；本入口只复用原端点排序/超时，不共享在途请求或信号。 */
 export function translateGoogleOwnerTexts(
     texts: readonly string[], fromLang: string, toLang: string, signal: AbortSignal, lease?: TranslationRequestLease,
-    requestTimeoutMs?: number,
+    requestTimeoutMs?: number, priority?: TranslationRequestPriority,
 ): Promise<string[]> {
     const transport = executeGoogleTexts([...texts], googleLanguage(fromLang), googleLanguage(toLang), signal,
-        Date.now() + normalizeGoogleTimeoutMs(requestTimeoutMs));
+        Date.now() + normalizeGoogleTimeoutMs(requestTimeoutMs), false, false, priority);
     lease?.holdUntil(transport);
     return transport;
 }
 
 export async function translateGoogleTexts(texts: readonly string[], fromLang: string, toLang: string, signal?: AbortSignal,
-    requestTimeoutMs?: number, enableNativeBatch = true, lease?: TranslationRequestLease, imageContext: ImageContextInput = false): Promise<string[]> {
+    requestTimeoutMs?: number, enableNativeBatch = true, lease?: TranslationRequestLease, imageContext: ImageContextInput = false,
+    priority?: TranslationRequestPriority): Promise<string[]> {
     const timeoutMs = normalizeGoogleTimeoutMs(
         requestTimeoutMs,
         import.meta.env.BROWSER !== 'userscript' && imageContext ? GOOGLE_IMAGE_TOTAL_TIMEOUT_MS : FREE_TRANSLATION_TOTAL_TIMEOUT_MS,
@@ -650,7 +668,7 @@ export async function translateGoogleTexts(texts: readonly string[], fromLang: s
             return (await Promise.all(groups.map(items => {
                 const groupContext = labelSlots ? items.flatMap((_, index) => labelSlots.has(offset + index) ? [index] : []) : true;
                 offset += items.length;
-                const transport = executeGoogleTexts(items, googleLanguage(fromLang), googleLanguage(toLang), controller.signal, deadlineAt, groupContext);
+                const transport = executeGoogleTexts(items, googleLanguage(fromLang), googleLanguage(toLang), controller.signal, deadlineAt, groupContext, false, priority);
                 lease?.holdUntil(transport);
                 return new Promise<string[]>((resolve, reject) => {
                     const remove = subscribeAbort(() => reject(abortErrorFromSignal(controller.signal)));
@@ -658,8 +676,8 @@ export async function translateGoogleTexts(texts: readonly string[], fromLang: s
                 });
             }))).flat();
         }
-        if (!enableNativeBatch) {
-            // 共享 HTTP 限流仍有效；关闭收集窗后按网关上限双路并发独立发送，完整结果才交给调用方。
+        if (!enableNativeBatch || (texts.length === 1 && priority === 'interactive')) {
+            // 共享 HTTP 限流仍有效；关闭收集窗或 interactive 单条直通避免 120ms 空等，完整结果才交给调用方。
             if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
             const translated = [...texts];
             const entries = texts.flatMap((text, index) => hasTranslationContent(text) ? [{index, text}] : []);
@@ -667,7 +685,7 @@ export async function translateGoogleTexts(texts: readonly string[], fromLang: s
             const worker = async (): Promise<void> => {
                 while (nextIndex < entries.length) {
                     const entry = entries[nextIndex++]!;
-                    const transport = executeGoogleTexts([entry.text], googleLanguage(fromLang), googleLanguage(toLang), controller.signal, deadlineAt, false, true);
+                    const transport = executeGoogleTexts([entry.text], googleLanguage(fromLang), googleLanguage(toLang), controller.signal, deadlineAt, false, true, priority);
                     lease?.holdUntil(transport);
                     const single = await new Promise<string[]>((resolve, reject) => {
                         const remove = subscribeAbort(() => reject(abortErrorFromSignal(controller.signal)));
@@ -680,9 +698,9 @@ export async function translateGoogleTexts(texts: readonly string[], fromLang: s
             return translated;
         }
         const requests = texts.map(text => enqueueGoogleText(text, googleLanguage(fromLang), googleLanguage(toLang),
-            controller.signal, subscribeAbort, deadlineAt, lease));
-        // 显式大数组无需额外等收集窗；最后一个未满批次也立即进入有序 HTTP 队列。
-        if (texts.length >= GOOGLE_BATCH_MAX_ITEMS) flushGoogleTexts();
+            controller.signal, subscribeAbort, deadlineAt, lease, priority));
+        // 显式多条批次跳过 120ms 空等，通过 0ms 宏任务合并同 tick 调用后立即进入有序 HTTP 队列。
+        if (texts.length >= 2) scheduleFlush(GOOGLE_BATCH_EXPLICIT_WINDOW_MS);
         return await Promise.all(requests);
     } catch (error) {
         controller.abort(error);
@@ -695,8 +713,9 @@ export async function translateGoogleTexts(texts: readonly string[], fromLang: s
 }
 
 export async function translateGoogleText(text: string, fromLang: string, toLang: string, signal?: AbortSignal,
-    enableNativeBatch = true, requestTimeoutMs?: number, lease?: TranslationRequestLease): Promise<string> {
-    return (await translateGoogleTexts([text], fromLang, toLang, signal, requestTimeoutMs, enableNativeBatch, lease))[0]!;
+    enableNativeBatch = true, requestTimeoutMs?: number, lease?: TranslationRequestLease,
+    priority?: TranslationRequestPriority): Promise<string> {
+    return (await translateGoogleTexts([text], fromLang, toLang, signal, requestTimeoutMs, enableNativeBatch, lease, false, priority))[0]!;
 }
 
 async function google(message: TranslationProviderRequest) {
@@ -708,7 +727,7 @@ async function google(message: TranslationProviderRequest) {
     const imageContext = import.meta.env.BROWSER !== 'userscript' && isImageTextBatch(message)
         && (getImageLabelSlots(message) ?? true);
     const results = await translateGoogleTexts(texts, sourceLanguage, targetLanguage, message.abortSignal, message.requestTimeoutMs,
-        enableNativeBatch, getTranslationRequestScheduler(message)?.lease, imageContext);
+        enableNativeBatch, getTranslationRequestScheduler(message)?.lease, imageContext, message.priority);
     return typeof message.origin === 'string' ? results[0]! : results;
 }
 

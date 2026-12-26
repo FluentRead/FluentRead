@@ -216,7 +216,15 @@ export function selectVideoSubtitleCueAtOffset(cues: readonly VideoSubtitleCue[]
   return active;
 }
 
-/** 当前句独占首位；调用者以新数组发布轨道更新，播放头未跨过边界时复用上次选句。 */
+const BASE_PRETRANSLATION_UPCOMING_LIMIT = 16;
+const MAX_PRETRANSLATION_RATE_SCALE = 2.5;
+const STEADY_REFILL_BLOCK_TARGET = 12;
+const STEADY_REFILL_MIN_LEAD_MS = 4_000;
+const STEADY_REFILL_LEAD_RATIO = 0.25;
+const BLOCK_LOOKAHEAD_MIN_WINDOW_MS = 10_000;
+const BLOCK_LOOKAHEAD_SPAN_MULTIPLIER = 6;
+
+/** 当前句独占首位；调用者以新数组发布轨道更新，播放头未跨过边界时复用上次选句，长轨稳态播放按完整块（1x 16 条）续取以避免逐句或碎批触发。 */
 export class VideoSubtitlePretranslationWindow {
   private previous?: {
     cues: readonly VideoSubtitleCue[];
@@ -224,6 +232,7 @@ export class VideoSubtitlePretranslationWindow {
     spanMs: number;
     nextChangeMs: number;
     nextOutsideStartMs: number;
+    emittedFutureEndMs: number;
     selected: readonly VideoSubtitleCue[];
   };
 
@@ -242,11 +251,21 @@ export class VideoSubtitlePretranslationWindow {
     if (previous?.cues === cues && previous.spanMs === spanMs && currentMs >= previous.currentMs
       && currentMs < previous.nextChangeMs && windowEndMs < previous.nextOutsideStartMs) return previous.selected;
 
+    const maxUpcoming = Math.ceil(BASE_PRETRANSLATION_UPCOMING_LIMIT * Math.min(MAX_PRETRANSLATION_RATE_SCALE, rate));
+    const refillLeadMs = Math.max(STEADY_REFILL_MIN_LEAD_MS, spanMs * STEADY_REFILL_LEAD_RATIO);
+    const isSteadyAdvance = Boolean(
+      previous
+      && previous.cues === cues
+      && previous.spanMs === spanMs
+      && currentMs >= previous.currentMs
+      && currentMs <= previous.emittedFutureEndMs,
+    );
     let active: VideoSubtitleCue | undefined;
     const upcoming: VideoSubtitleCue[] = [];
     let nextChangeMs = Infinity;
     let nextOutsideStartMs = Infinity;
     const index = getSortedCueIndex(cues);
+    const extendBlock = Boolean(index && cues.length >= BASE_PRETRANSLATION_UPCOMING_LIMIT && windowMs >= BLOCK_LOOKAHEAD_MIN_WINDOW_MS);
     if (index) {
       const upperCurrent = upperBound(index.starts, currentMs);
       for (let i = upperCurrent - 1; i >= 0 && index.maxExactEnds[i]! > currentMs; i -= 1) {
@@ -255,6 +274,8 @@ export class VideoSubtitlePretranslationWindow {
         const cue = cues[i]!;
         if (cue.durationMs > 0 && startMs + cue.durationMs > currentMs) active = cue;
       }
+      const blockCeilingMs = extendBlock ? currentMs + spanMs * BLOCK_LOOKAHEAD_SPAN_MULTIPLIER : windowEndMs;
+      let newCollected = 0;
       for (let i = upperCurrent; i < cues.length; i += 1) {
         const cue = cues[i]!;
         if (!(cue.durationMs > 0)) continue;
@@ -262,6 +283,11 @@ export class VideoSubtitlePretranslationWindow {
         if (startMs <= windowEndMs) {
           if (upcoming.length === 0) nextChangeMs = Math.min(nextChangeMs, startMs);
           upcoming.push(cue);
+          if (isSteadyAdvance && previous && startMs > previous.emittedFutureEndMs) newCollected += 1;
+        } else if (extendBlock && startMs <= blockCeilingMs && (isSteadyAdvance ? newCollected < maxUpcoming : upcoming.length < maxUpcoming)) {
+          if (upcoming.length === 0) nextChangeMs = Math.min(nextChangeMs, startMs);
+          upcoming.push(cue);
+          if (isSteadyAdvance && previous && startMs > previous.emittedFutureEndMs) newCollected += 1;
         } else {
           nextOutsideStartMs = startMs;
           break;
@@ -286,6 +312,7 @@ export class VideoSubtitlePretranslationWindow {
     }
     if (active) nextChangeMs = Math.min(nextChangeMs, active.startMs + active.durationMs);
 
+    let emittedFutureEndMs = currentMs;
     const selected: VideoSubtitleCue[] = [];
     const sources = new Set<string>();
     const append = (cue: VideoSubtitleCue) => {
@@ -293,15 +320,47 @@ export class VideoSubtitlePretranslationWindow {
       if (!source || sources.has(source)) return;
       sources.add(source);
       selected.push(cue);
+      if (cue.startMs > emittedFutureEndMs) emittedFutureEndMs = cue.startMs;
     };
     if (active) append(active);
-    const limit = selected.length + 8;
-    for (const cue of upcoming) {
-      append(cue);
-      if (selected.length === limit) break;
+    const activeCount = selected.length;
+    const limit = activeCount + maxUpcoming;
+    if (isSteadyAdvance && previous) {
+      const newFutureCues: VideoSubtitleCue[] = [];
+      let earliestNewStartMs = Infinity;
+      for (const cue of upcoming) {
+        if (cue.startMs <= previous.emittedFutureEndMs) {
+          append(cue);
+          if (selected.length === limit) break;
+        } else {
+          if (cue.startMs < earliestNewStartMs) earliestNewStartMs = cue.startMs;
+          newFutureCues.push(cue);
+        }
+      }
+      const shouldRefill = newFutureCues.length > 0 && (
+        (!extendBlock && newFutureCues.length >= STEADY_REFILL_BLOCK_TARGET)
+        || earliestNewStartMs <= currentMs + refillLeadMs
+      );
+      if (shouldRefill) {
+        const refillLimit = selected.length + maxUpcoming;
+        for (const cue of newFutureCues) {
+          if (selected.length === refillLimit) break;
+          append(cue);
+        }
+      } else {
+        emittedFutureEndMs = previous.emittedFutureEndMs;
+        if (newFutureCues.length > 0) {
+          nextChangeMs = Math.min(nextChangeMs, earliestNewStartMs - refillLeadMs);
+        }
+      }
+    } else {
+      for (const cue of upcoming) {
+        append(cue);
+        if (selected.length === limit) break;
+      }
     }
     const result = selected.length > 0 ? selected : EMPTY_CUES;
-    this.previous = {cues, currentMs, spanMs, nextChangeMs, nextOutsideStartMs, selected: result};
+    this.previous = {cues, currentMs, spanMs, nextChangeMs, nextOutsideStartMs, emittedFutureEndMs, selected: result};
     return result;
   }
 }
@@ -379,10 +438,15 @@ export function selectYoutubeCaptionCue(
   return {cue: null, stale};
 }
 
+const DEFAULT_SUBTITLE_BATCH_SIZE = 20;
+const MAX_SUBTITLE_BATCH_SIZE = 32;
+
 interface TranslateVideoSubtitleCuesOptions {
   concurrency?: number;
   signal?: AbortSignal;
   onProgress?: (completed: number, total: number) => void;
+  translateBatch?: (sources: string[], signal?: AbortSignal) => Promise<string[]>;
+  batchSize?: number;
 }
 
 export function createVideoSubtitleAbortError(): Error {
@@ -392,8 +456,8 @@ export function createVideoSubtitleAbortError(): Error {
 }
 
 /**
- * 翻译完整字幕时间轴。相同原文只翻译一次，并限制同时进入共享翻译队列的任务数，
- * 避免长视频一次性排入数百个请求后阻塞播放器当前字幕。
+ * 翻译完整字幕时间轴。相同原文只翻译一次，支持确定性分块批译并在异常/数量不匹配/空项时
+ * 回退单句重试，同时限制并发数避免长视频阻塞播放器当前字幕。
  */
 export async function translateVideoSubtitleCues(
   cues: VideoSubtitleCue[],
@@ -413,43 +477,101 @@ export async function translateVideoSubtitleCues(
   const requestedConcurrency = Number.isFinite(options.concurrency)
     ? Math.floor(options.concurrency as number)
     : 3;
-  const concurrency = Math.min(sources.length, Math.max(1, requestedConcurrency));
   const translatedByKey = new Map<string, string>();
-  let cursor = 0;
   let completed = 0;
   let failed = false;
   options.onProgress?.(completed, sources.length);
 
-  const worker = async () => {
-    while (!failed) {
-      if (options.signal?.aborted) {
-        failed = true;
-        throw createVideoSubtitleAbortError();
-      }
+  const commitTranslation = (key: string, value: string): void => {
+    translatedByKey.set(key, value);
+    completed += 1;
+    options.onProgress?.(completed, sources.length);
+  };
 
-      const index = cursor;
-      cursor += 1;
-      if (index >= sources.length) return;
-      const [key, source] = sources[index];
-
-      try {
-        const translated = await translate(source);
-        if (failed) return;
-        if (options.signal?.aborted) throw createVideoSubtitleAbortError();
-        const result = typeof translated === 'string' ? translated.trim() : '';
-        if (!result) throw new Error(`字幕译文为空：${source.slice(0, 40)}`);
-        translatedByKey.set(key, result);
-        completed += 1;
-        options.onProgress?.(completed, sources.length);
-      } catch (error) {
-        failed = true;
-        // Promise.all 立即交还首错；它仍观察兄弟 worker，迟到结果只会命中 failed 返回。
-        throw error ?? new Error('字幕翻译失败');
-      }
+  const translateSingle = async (key: string, source: string): Promise<void> => {
+    try {
+      const translated = await translate(source);
+      if (failed) return;
+      if (options.signal?.aborted) throw createVideoSubtitleAbortError();
+      const result = typeof translated === 'string' ? translated.trim() : '';
+      if (!result) throw new Error(`字幕译文为空：${source.slice(0, 40)}`);
+      commitTranslation(key, result);
+    } catch (error) {
+      failed = true;
+      // Promise.all 立即交还首错；它仍观察兄弟 worker，迟到结果只会命中 failed 返回。
+      throw error ?? new Error('字幕翻译失败');
     }
   };
 
-  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  if (options.translateBatch && sources.length > 1) {
+    const rawBatchSize = Number.isFinite(options.batchSize) ? Math.floor(options.batchSize as number) : DEFAULT_SUBTITLE_BATCH_SIZE;
+    const chunkSize = Math.max(2, Math.min(MAX_SUBTITLE_BATCH_SIZE, rawBatchSize));
+    const chunks: Array<Array<[string, string]>> = [];
+    for (let offset = 0; offset < sources.length; offset += chunkSize) {
+      chunks.push(sources.slice(offset, offset + chunkSize));
+    }
+    const chunkConcurrency = Math.min(chunks.length, Math.max(1, requestedConcurrency));
+    let chunkCursor = 0;
+
+    const batchWorker = async () => {
+      while (!failed) {
+        const chunkIndex = chunkCursor;
+        chunkCursor += 1;
+        if (chunkIndex >= chunks.length) return;
+        const chunk = chunks[chunkIndex]!;
+        if (chunk.length === 1) {
+          await translateSingle(chunk[0]![0], chunk[0]![1]);
+          continue;
+        }
+        let fallbackItems: Array<[string, string]> = [];
+        try {
+          const batchResults = await options.translateBatch!(chunk.map(([, source]) => source), options.signal);
+          if (failed) return;
+          if (options.signal?.aborted) throw createVideoSubtitleAbortError();
+          if (Array.isArray(batchResults) && batchResults.length === chunk.length) {
+            for (let i = 0; i < chunk.length; i += 1) {
+              const [key, source] = chunk[i]!;
+              const raw = batchResults[i];
+              const trimmed = typeof raw === 'string' ? raw.trim() : '';
+              if (trimmed) commitTranslation(key, trimmed);
+              else fallbackItems.push([key, source]);
+            }
+          } else {
+            fallbackItems = chunk;
+          }
+        } catch (error) {
+          if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+            failed = true;
+            throw createVideoSubtitleAbortError();
+          }
+          fallbackItems = chunk;
+        }
+        for (const [key, source] of fallbackItems) {
+          if (failed) return;
+          await translateSingle(key, source);
+        }
+      }
+    };
+
+    await Promise.all(Array.from({length: chunkConcurrency}, () => batchWorker()));
+  } else {
+    const concurrency = Math.min(sources.length, Math.max(1, requestedConcurrency));
+    let cursor = 0;
+    const worker = async () => {
+      while (!failed) {
+        if (options.signal?.aborted) {
+          failed = true;
+          throw createVideoSubtitleAbortError();
+        }
+        const index = cursor;
+        cursor += 1;
+        if (index >= sources.length) return;
+        const [key, source] = sources[index]!;
+        await translateSingle(key, source);
+      }
+    };
+    await Promise.all(Array.from({length: concurrency}, () => worker()));
+  }
 
   return cues.map((cue) => ({
     ...cue,

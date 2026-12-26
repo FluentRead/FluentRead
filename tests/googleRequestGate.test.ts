@@ -173,4 +173,40 @@ describe('Google 真实 HTTP 共享队列', () => {
         third.finish(true);
         expect(vi.getTimerCount()).toBe(0);
     });
+
+    it('interactive 车道优先于已排队的 batch 预取，同车道保持 FIFO 且双向独立到期与取消', async () => {
+        const gate = createGoogleRequestGate();
+        const order: string[] = [];
+        const active1 = await gate.acquire(signal(), 10_000, 'batch');
+        await vi.advanceTimersByTimeAsync(200);
+        const active2 = await gate.acquire(signal(), 10_000, 'batch');
+
+        const b1 = gate.acquire(signal(), 10_000, 'batch').then(lease => {order.push('b1'); return lease;});
+        const b2 = gate.acquire(signal(), 10_000, 'batch').then(lease => {order.push('b2'); return lease;});
+        const interactiveAbort = new AbortController();
+        const iAborted = gate.acquire(interactiveAbort.signal, 10_000, 'interactive').catch(() => 'aborted-i');
+        const i1 = gate.acquire(signal(), 10_000, 'interactive').then(lease => {order.push('i1'); return lease;});
+        const i2 = gate.acquire(signal(), 10_000, 'interactive').then(lease => {order.push('i2'); return lease;});
+
+        interactiveAbort.abort();
+        expect(await iAborted).toBe('aborted-i');
+
+        active1.finish(true);
+        await vi.advanceTimersByTimeAsync(200);
+        const leaseI1 = await i1;
+        active2.finish(true);
+        await vi.advanceTimersByTimeAsync(200);
+        const leaseI2 = await i2;
+        leaseI1.finish(true);
+        await vi.advanceTimersByTimeAsync(200);
+        const leaseB1 = await b1;
+        leaseI2.finish(true);
+        await vi.advanceTimersByTimeAsync(200);
+        const leaseB2 = await b2;
+
+        expect(order).toEqual(['i1', 'i2', 'b1', 'b2']);
+        leaseB1.finish(true);
+        leaseB2.finish(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

@@ -25,6 +25,8 @@ const ARRAY_TRANSLATION_SERVICES = new Set<string>([
     services.freeTranslation,
     services.bilibili,
     services.chatgptPlan,
+    services.chromeTranslator,
+    services.localTranslation,
 ]);
 
 /** 已实现供应商原生多文本请求与完整响应校验，允许自动合批；与 AI 多段开关无关。 */

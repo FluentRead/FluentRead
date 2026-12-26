@@ -257,7 +257,7 @@ import type {VideoSubtitleShortcutMenuMode} from '@/src/core/config/videoSubtitl
 import {useUiI18n} from '@/src/ui/i18n';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
-import {translateVideoText} from '@/src/services/translation/client';
+import {translateVideoText, translateVideoTextBatch} from '@/src/services/translation/client';
 import {downloadTextFile} from '@/src/shared/dom/downloadTextFile';
 import {handleVideoSubtitleModeShortcutKeydown} from '../content/modeShortcut';
 import {buildVideoSentenceTimeline, createVideoSentenceTimeIndex} from '../content/sentenceTimeline';
@@ -284,6 +284,7 @@ const props = withDefaults(defineProps<{
     active?: boolean;
     sendMessage?: (message: unknown) => Promise<unknown>;
     translateText?: (text: string, signal: AbortSignal, sourceLanguage?: string) => Promise<string>;
+    translateTextBatch?: (texts: string[], signal: AbortSignal, sourceLanguage?: string) => Promise<string[]>;
     downloadFile?: (filename: string, content: string, mime: string) => void;
     decodePorts?: LocalMediaDecodePorts;
 }>(), {
@@ -347,6 +348,11 @@ const snapshot = ref<LocalMediaSessionSnapshot>({
 const session = new LocalMediaTranscriptionSession({
     send: message => (props.sendMessage ?? sendRuntimeMessage)(message),
     translate: (text, signal, sourceLanguage) => (props.translateText ?? translateVideoText)(text, signal, sourceLanguage),
+    translateBatch: props.translateTextBatch
+        ? (texts, signal, sourceLanguage) => props.translateTextBatch!(texts, signal, sourceLanguage)
+        : props.translateText
+            ? undefined
+            : (texts, signal, sourceLanguage) => translateVideoTextBatch(texts, signal, sourceLanguage),
     getModel: () => props.config.videoLocalModel,
     getSourceLanguage: () => props.config.videoSourceLanguage || 'auto',
     getTargetLanguage: () => props.config.to,

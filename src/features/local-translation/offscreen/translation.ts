@@ -9,6 +9,7 @@ import {createLocalInferenceBudget, withLocalInferenceBudget} from '@/src/shared
 import {localModelIdleMs, sharedLocalModelResidency} from '@/src/shared/onnx/modelResidency';
 import {createWorkerAbortError, resolveExtensionAssetUrl, toWorkerError} from '@/src/shared/onnx/workerHelpers';
 import {
+    getLocalTranslationModel,
     LOCAL_TRANSLATION_MODELS,
     normalizeLocalTranslationModel,
     type LocalTranslationModelId,
@@ -41,6 +42,12 @@ export interface LocalTranslationRequest {
 
 const TRANSLATION_TIMEOUT_MS = 120_000;
 const CANCEL_DRAIN_TIMEOUT_MS = 1_500;
+// Wllama (1–2 GB) 解码在取消后需要更宽限的协作排空时间，避免 1.5s 误杀热模型；仍保留有界安全上限。
+const HUNYUAN_CANCEL_DRAIN_TIMEOUT_MS = 30_000;
+const PACKED_LOCAL_BATCH_PREFIX = '__FR_LOCAL_BATCH_V1__:';
+const OPUS_PACKED_BATCH_MAX_ITEMS = 12;
+const HUNYUAN_PACKED_BATCH_MAX_ITEMS = 8;
+const HUNYUAN_PACKED_BATCH_MAX_CHARS = 1_600;
 
 let translationWorker: Worker | null = null;
 let workerGeneration = 0;
@@ -220,9 +227,12 @@ function requestWorkerNow(
                 terminateWorker(createAbortError());
                 return;
             }
+            const drainTimeoutMs = getLocalTranslationModel(requestedModel).engine === 'hunyuan'
+                ? HUNYUAN_CANCEL_DRAIN_TIMEOUT_MS
+                : CANCEL_DRAIN_TIMEOUT_MS;
             pending.drainTimer = window.setTimeout(() => {
                 terminateWorker(createAbortError());
-            }, CANCEL_DRAIN_TIMEOUT_MS);
+            }, drainTimeoutMs);
         };
         const pending: PendingWorkerRequest = {resolve, reject, timeout, signal, onAbort};
         pendingWorkerRequests.set(requestId, pending);
@@ -304,6 +314,85 @@ export interface LocalTranslationBatchOptions {
     readonly onModelLoad?: (ms: number) => void;
 }
 
+function parsePackedBatchResult(raw: unknown, expectedLength: number): string[] | null {
+    if (typeof raw !== 'string' || !raw.startsWith(PACKED_LOCAL_BATCH_PREFIX)) return null;
+    try {
+        const parsed: unknown = JSON.parse(raw.slice(PACKED_LOCAL_BATCH_PREFIX.length));
+        if (Array.isArray(parsed) && parsed.length === expectedLength
+            && parsed.every(item => typeof item === 'string' && item.trim().length > 0)) {
+            return parsed as string[];
+        }
+    } catch {
+        return null;
+    }
+    return null;
+}
+
+interface PackableBatchEntry {
+    readonly index: number;
+    readonly id?: string;
+    readonly item: LocalTranslationBatchItem;
+    readonly model: LocalTranslationModelId;
+    readonly sourceLanguage: string;
+    readonly targetLanguage: string;
+}
+
+function resolveBatchEntryMeta(request: LocalTranslationRequest):
+    | {readonly kind: 'direct'; readonly value: string}
+    | {readonly kind: 'translate'; readonly model: LocalTranslationModelId; readonly sourceLanguage: string; readonly targetLanguage: string} {
+    if (typeof request.text !== 'string' || !request.text.trim()) return {kind: 'direct', value: request.text || ''};
+    const model = normalizeLocalTranslationModel(request.model);
+    const detectionText = typeof request.sourceLanguageDetectionText === 'string'
+        && request.sourceLanguageDetectionText.trim() ? request.sourceLanguageDetectionText : request.text;
+    const sourceLanguage = resolveLocalTranslationLanguageCode(model, request.sourceLanguage, detectionText);
+    const targetLanguage = resolveLocalTranslationLanguageCode(model, request.targetLanguage);
+    if (sourceLanguage === targetLanguage) return {kind: 'direct', value: request.text};
+    return {kind: 'translate', model, sourceLanguage, targetLanguage};
+}
+
+async function ensureLocalModelReady(
+    model: LocalTranslationModelId,
+    signal: AbortSignal | undefined,
+    generation: number,
+    lifetime: AbortSignal,
+    unavailableModels?: Set<LocalTranslationModelId>,
+): Promise<number> {
+    if (unavailableModels?.has(model)) throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+    const cachedUpdatedAt = readyModels.get(model);
+    if (cachedUpdatedAt !== undefined) return cachedUpdatedAt;
+    const state = await readStatus(signal, lifetime);
+    if (generation !== cancellationGeneration) throw createAbortError();
+    syncReadyModels(state);
+    const modelState = state.tasks.find((task) => task.model === model);
+    if (modelState?.phase !== 'ready') {
+        unavailableModels?.add(model);
+        throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+    }
+    return modelState.updatedAt;
+}
+
+function isModelUnavailableError(error: unknown): boolean {
+    return error instanceof Error
+        && ['LOCAL_TRANSLATION_NOT_DOWNLOADED', 'LOCAL_TRANSLATION_INTEGRITY'].includes(error.message);
+}
+
+function handleModelUnavailableError(
+    error: unknown,
+    model: LocalTranslationModelId,
+    updatedAt: number,
+    generation: number,
+    signal: AbortSignal | undefined,
+    unavailableModels?: Set<LocalTranslationModelId>,
+): void {
+    if (isModelUnavailableError(error) && generation === cancellationGeneration && !signal?.aborted) {
+        readyModels.delete(model);
+        unavailableModels?.add(model);
+        terminateWorker();
+        // 状态复验不能阻塞请求取消；迟到结果需在管理器内校验原状态版本。
+        void downloads.reconcileUnavailable(model, updatedAt, (error as Error).message === 'LOCAL_TRANSLATION_INTEGRITY' ? 'integrity' : 'missing').catch(() => undefined);
+    }
+}
+
 async function runLocalTranslationItem(
     request: LocalTranslationRequest,
     signal: AbortSignal | undefined,
@@ -313,30 +402,10 @@ async function runLocalTranslationItem(
     unavailableModels?: Set<LocalTranslationModelId>,
 ): Promise<string> {
     if (generation !== cancellationGeneration || signal?.aborted) throw createAbortError();
-    if (typeof request.text !== 'string' || !request.text.trim()) return request.text || '';
-    const model = normalizeLocalTranslationModel(request.model);
-    const detectionText = typeof request.sourceLanguageDetectionText === 'string'
-        && request.sourceLanguageDetectionText.trim() ? request.sourceLanguageDetectionText : request.text;
-    const sourceLanguage = resolveLocalTranslationLanguageCode(model, request.sourceLanguage, detectionText);
-    const targetLanguage = resolveLocalTranslationLanguageCode(model, request.targetLanguage);
-    if (sourceLanguage === targetLanguage) return request.text;
-    if (unavailableModels?.has(model)) throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
-    const cachedUpdatedAt = readyModels.get(model);
-    let updatedAt: number;
-    if (cachedUpdatedAt !== undefined) {
-        updatedAt = cachedUpdatedAt;
-    } else {
-        const state = await readStatus(signal, lifetime);
-        if (generation !== cancellationGeneration) throw createAbortError();
-        syncReadyModels(state);
-        const modelState = state.tasks.find((task) => task.model === model);
-        if (modelState?.phase !== 'ready') {
-            unavailableModels?.add(model);
-            throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
-        }
-        updatedAt = modelState.updatedAt;
-    }
-
+    const meta = resolveBatchEntryMeta(request);
+    if (meta.kind === 'direct') return meta.value;
+    const {model, sourceLanguage, targetLanguage} = meta;
+    const updatedAt = await ensureLocalModelReady(model, signal, generation, lifetime, unavailableModels);
     try {
         const response = await requestWorker({
             type: 'translate', model, text: request.text, sourceLanguage, targetLanguage,
@@ -348,16 +417,23 @@ async function runLocalTranslationItem(
         if (response.loadMs !== undefined) onModelLoad?.(response.loadMs);
         return text;
     } catch (error) {
-        if (error instanceof Error && ['LOCAL_TRANSLATION_NOT_DOWNLOADED', 'LOCAL_TRANSLATION_INTEGRITY'].includes(error.message)
-            && generation === cancellationGeneration && !signal?.aborted) {
-            readyModels.delete(model);
-            unavailableModels?.add(model);
-            terminateWorker();
-            // 状态复验不能阻塞请求取消；迟到结果需在管理器内校验原状态版本。
-            void downloads.reconcileUnavailable(model, updatedAt, error.message === 'LOCAL_TRANSLATION_INTEGRITY' ? 'integrity' : 'missing').catch(() => undefined);
-        }
+        handleModelUnavailableError(error, model, updatedAt, generation, signal, unavailableModels);
         throw error;
     }
+}
+
+function canPackEntries(anchor: PackableBatchEntry, candidate: PackableBatchEntry, currentChars: number): boolean {
+    const isHunyuan = getLocalTranslationModel(anchor.model).engine === 'hunyuan';
+    if (candidate.model !== anchor.model
+        || candidate.sourceLanguage !== anchor.sourceLanguage
+        || candidate.targetLanguage !== anchor.targetLanguage
+        || candidate.item.format !== anchor.item.format
+        || candidate.item.priority !== anchor.item.priority
+        || candidate.item.text.startsWith(PACKED_LOCAL_BATCH_PREFIX)) {
+        return false;
+    }
+    if (isHunyuan && currentChars + candidate.item.text.length > HUNYUAN_PACKED_BATCH_MAX_CHARS) return false;
+    return true;
 }
 
 export async function translateLocalText(
@@ -382,7 +458,7 @@ export async function translateLocalText(
     return raceWithAbort(queued, signal);
 }
 
-/** 单次排队串行执行一批本地翻译，保留单会话 Worker 安全与 readyModels 缓存复用。 */
+/** 单次排队执行一批本地翻译：连续同模型同语言项打包发往 Worker（OPUS 长度合批 / 混元编号合批），保留单会话安全与逐项取消隔离。 */
 export async function translateLocalBatch(
     requests: readonly LocalTranslationBatchItem[],
     options: LocalTranslationBatchOptions = {},
@@ -399,14 +475,21 @@ export async function translateLocalBatch(
     const queued = runInTranslationQueue(async (): Promise<LocalTranslationBatchItemResult[]> => {
         const results = new Array<LocalTranslationBatchItemResult>(requests.length);
         const unavailableModels = new Set<LocalTranslationModelId>();
-        for (let index = 0; index < requests.length; index += 1) {
-            if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
-            const item = requests[index]!;
+        const recordItemError = (index: number, item: LocalTranslationBatchItem, error: unknown) => {
             const idField = item.id !== undefined ? {id: item.id} : {};
-            if (item.signal?.aborted) {
+            if (item.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
                 results[index] = {index, ...idField, success: false, cancelled: true, error: '本地翻译请求已取消'};
-                continue;
+            } else {
+                results[index] = {
+                    index,
+                    ...idField,
+                    success: false,
+                    error: error instanceof Error ? error.message : String(error),
+                };
             }
+        };
+        const runSingleEntry = async (index: number, item: LocalTranslationBatchItem) => {
+            const idField = item.id !== undefined ? {id: item.id} : {};
             const linked = linkAbortSignals(batchSignal, item.signal);
             let itemLoadMs: number | undefined;
             try {
@@ -430,19 +513,94 @@ export async function translateLocalBatch(
                 };
             } catch (error) {
                 if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
-                if (item.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
-                    results[index] = {index, ...idField, success: false, cancelled: true, error: '本地翻译请求已取消'};
-                } else {
-                    results[index] = {
-                        index,
-                        ...idField,
-                        success: false,
-                        error: error instanceof Error ? error.message : String(error),
-                    };
-                }
+                recordItemError(index, item, error);
             } finally {
                 linked.cleanup();
             }
+        };
+        let index = 0;
+        while (index < requests.length) {
+            if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
+            const item = requests[index]!;
+            const idField = item.id !== undefined ? {id: item.id} : {};
+            if (item.signal?.aborted) {
+                results[index] = {index, ...idField, success: false, cancelled: true, error: '本地翻译请求已取消'};
+                index += 1;
+                continue;
+            }
+            if (item.signal) {
+                await runSingleEntry(index, item);
+                index += 1;
+                continue;
+            }
+            const meta = resolveBatchEntryMeta(item);
+            if (meta.kind === 'direct' || item.text.startsWith(PACKED_LOCAL_BATCH_PREFIX)) {
+                await runSingleEntry(index, item);
+                index += 1;
+                continue;
+            }
+            const anchor: PackableBatchEntry = {index, id: item.id, item, ...meta};
+            const maxItems = getLocalTranslationModel(anchor.model).engine === 'hunyuan'
+                ? HUNYUAN_PACKED_BATCH_MAX_ITEMS
+                : OPUS_PACKED_BATCH_MAX_ITEMS;
+            const run: PackableBatchEntry[] = [anchor];
+            let totalChars = item.text.length;
+            let cursor = index + 1;
+            while (cursor < requests.length && run.length < maxItems) {
+                const next = requests[cursor]!;
+                if (next.signal) break;
+                const nextMeta = resolveBatchEntryMeta(next);
+                if (nextMeta.kind === 'direct') break;
+                const candidate: PackableBatchEntry = {index: cursor, id: next.id, item: next, ...nextMeta};
+                if (!canPackEntries(anchor, candidate, totalChars)) break;
+                run.push(candidate);
+                totalChars += next.text.length;
+                cursor += 1;
+            }
+            if (run.length === 1) {
+                await runSingleEntry(index, item);
+                index += 1;
+                continue;
+            }
+            let updatedAt = 0;
+            try {
+                updatedAt = await ensureLocalModelReady(anchor.model, batchSignal, generation, lifetime, unavailableModels);
+                const response = await requestWorker({
+                    type: 'translate',
+                    model: anchor.model,
+                    text: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(run.map(entry => entry.item.text)),
+                    sourceLanguage: anchor.sourceLanguage,
+                    targetLanguage: anchor.targetLanguage,
+                    ...(anchor.item.format ? {format: anchor.item.format} : {}),
+                    ...(anchor.item.priority ? {priority: anchor.item.priority} : {}),
+                }, TRANSLATION_TIMEOUT_MS, batchSignal);
+                if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
+                const decoded = parsePackedBatchResult(response.result, run.length);
+                if (decoded) {
+                    if (response.loadMs !== undefined) options.onModelLoad?.(response.loadMs);
+                    run.forEach((entry, offset) => {
+                        const entryId = entry.id !== undefined ? {id: entry.id} : {};
+                        results[entry.index] = {
+                            index: entry.index,
+                            ...entryId,
+                            success: true,
+                            result: decoded[offset]!,
+                            ...(offset === 0 && response.loadMs !== undefined ? {loadMs: response.loadMs} : {}),
+                        };
+                    });
+                } else {
+                    for (const entry of run) await runSingleEntry(entry.index, entry.item);
+                }
+            } catch (error) {
+                handleModelUnavailableError(error, anchor.model, updatedAt, generation, batchSignal, unavailableModels);
+                if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
+                if (isModelUnavailableError(error)) {
+                    for (const entry of run) recordItemError(entry.index, entry.item, error);
+                } else {
+                    for (const entry of run) await runSingleEntry(entry.index, entry.item);
+                }
+            }
+            index = cursor;
         }
         return results;
     }, batchSignal, queuePriority).finally(() => {

@@ -26,9 +26,9 @@ import tencent from "./tencent";
 import claude from "./claude";
 import deepseek from "./deepseek";
 import azureOpenai from "./azure-openai";
-import chromeTranslator from "./chrome-translator";
+import chromeTranslator, {translateChromeTextBatch} from "./chrome-translator";
 import hunyuanTranslation from "./hunyuan-translation";
-import localTranslation from "./local-translation";
+import localTranslation, {translateLocalTextBatch} from "./local-translation";
 import googleCloudTranslation from "./google-cloud-translation";
 import azureTranslator from "./azure-translator";
 import aliyunTranslation from "./aliyun-translation";
@@ -48,6 +48,17 @@ function singleTextProvider(provider: TranslationProvider<TranslationProviderRes
     };
 }
 
+/** 注册同时支持单条文本与批量数组的适配器，按 origin 类型精确分流。 */
+function singleOrBatchProvider(
+    single: TranslationProvider<TranslationProviderResult, string>,
+    batch: (message: TranslationProviderRequest<readonly string[]>) => Promise<string[]>,
+): TranslationProvider<TranslationProviderResult> {
+    return (message: TranslationProviderRequest) => {
+        if (typeof message.origin === 'string') return single({...message, origin: message.origin});
+        return batch({...message, origin: message.origin});
+    };
+}
+
 const legacyServices: TranslationProviderRegistry<TranslationProviderResult> = {
     // 机器翻译
     [services.myMemory]: myMemory,
@@ -59,7 +70,7 @@ const legacyServices: TranslationProviderRegistry<TranslationProviderResult> = {
     [services.google]: google,
     [services.xiaoniu]: singleTextProvider(xiaoniu),
     [services.youdao]: singleTextProvider(youdao),
-    [services.chromeTranslator]: singleTextProvider(chromeTranslator),
+    [services.chromeTranslator]: singleOrBatchProvider(chromeTranslator, translateChromeTextBatch),
 
     // 云服务厂商机器翻译
     [services.tencent]: singleTextProvider(tencent),
@@ -76,7 +87,7 @@ const legacyServices: TranslationProviderRegistry<TranslationProviderResult> = {
     [services.claude]: singleTextProvider(claude),
     [services.deepseek]: singleTextProvider(deepseek),
     [services.huanYuanTranslation]: singleTextProvider(hunyuanTranslation),
-    [services.localTranslation]: singleTextProvider(localTranslation),
+    [services.localTranslation]: singleOrBatchProvider(localTranslation, translateLocalTextBatch),
     // ChatGPT 套餐通过独立本机 OAuth 助手使用 Responses SSE，不走 API Key transport。
     [services.chatgptPlan]: chatgptPlan,
 };

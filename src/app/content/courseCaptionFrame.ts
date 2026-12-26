@@ -12,6 +12,7 @@ import {ensureUiLanguageBundle, prepareUiLanguageBundleForBoot} from '@/src/plat
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
 import {translateLegacyText} from '@/src/core/i18n';
 import {translateVideoText} from '@/src/services/translation/client';
+import {translateVideoTextBatchWithFallback} from '@/src/features/video-subtitle/content/videoBatchTranslate';
 import {isExtensionDisabledOnSite} from '@/src/features/site-rules/domain';
 import {mountPlatformCaptions} from '@/src/features/video-subtitle/content/platformRuntime';
 import {sanitizeSubtitleFilename} from '@/src/features/video-subtitle/content/youtubeSubtitleData';
@@ -35,7 +36,7 @@ export async function startCourseCaptionFrameApp(ctx: ContentScriptContext): Pro
         if (disposed || ctx.isInvalid || lifecycle.isSuspended() || !config.on || !config.videoTranslationEnabled
             || isExtensionDisabledOnSite(window.location.href, config.disabledExtensionDomains)) { stop(); return; }
         if (unmount) return;
-        unmount = mountPlatformCaptions({document, window, config, subscribe: subscribeConfig, translate: translateVideoText,
+        unmount = mountPlatformCaptions({document, window, config, subscribe: subscribeConfig, translate: translateVideoText, translateBatch: translateVideoTextBatchWithFallback,
             patch: patch => { void requestConfigPatch(patch, sendRuntimeMessage).catch(() => undefined); },
             label: text => translateLegacyText(text, config.uiLanguage),
             iconUrl: browser.runtime.getURL('icon/128.png'),

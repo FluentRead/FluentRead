@@ -303,6 +303,25 @@ describe('translation broker', () => {
         await expect(translateWithCache({origin: 'Same cue', glossaryContext: 'video', subtitleContext: 'cue B', useCache: true})).resolves.toBe('视频乙');
         expect(mocks.service).toHaveBeenCalledTimes(2);
     });
+    it('video 字幕请求跳过网页 addPageSummary 摘要调用且仍保留 subtitleContext', async () => {
+        mocks.config.service = 'ai'; mocks.config.enableAIContext = true;
+        const calls: Array<Record<string, unknown>> = [];
+        mocks.service.mockImplementation(async (message: Record<string, unknown>) => {
+            calls.push(message);
+            return '视频译文';
+        });
+        await expect(translateWithCache({
+            origin: 'First subtitle cue',
+            glossaryContext: 'video',
+            pageContext: 'YouTube page chrome and comments '.repeat(20),
+            subtitleContext: 'Previous cue line',
+        })).resolves.toBe('视频译文');
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).not.toHaveProperty('summaryPrompt');
+        expect(calls[0]!.subtitleContext).toBe('Previous cue line');
+        expect(String(calls[0]!.pageContext)).not.toContain('YouTube page chrome');
+        expect(String(calls[0]!.pageContext)).toContain('<subtitle_context>');
+    });
     it('空白字幕参考复用原有无上下文身份，不改变普通文档请求', async () => {
         mocks.config.service = 'ai';
         await translateWithCache({origin: 'Independent source.', glossaryContext: 'document'});

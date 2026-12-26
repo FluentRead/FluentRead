@@ -1065,4 +1065,37 @@ describe('free pool availability waits keep global attempt capacity usable', () 
         await vi.advanceTimersByTimeAsync(900);
         await expect(waiter).resolves.toBe('来自 B');
     });
+
+    it('interactive 优先级请求跳过已排队的 batch 预取，同车道按 deadline 升序出队', async () => {
+        const started: string[] = [];
+        const gates = new Map<string, ReturnType<typeof deferred<string>>>();
+        const run = createFreeFallbackRunner(1, {random: () => 0});
+        const make = (id: string) => {
+            const gate = deferred<string>();
+            gates.set(id, gate);
+            return candidate(id, vi.fn(() => {
+                started.push(id);
+                return gate.promise;
+            }));
+        };
+
+        const now = Date.now();
+        const pActive = run([make('active')], {...options, timeoutMs: 5_000, deadline: now + 5_000, priority: 'batch'});
+        await settleImmediateWork();
+        const pBatchLate = run([make('batch-late')], {...options, timeoutMs: 5_000, deadline: now + 4_000, priority: 'batch'});
+        const pBatchEarly = run([make('batch-early')], {...options, timeoutMs: 5_000, deadline: now + 2_000, priority: 'batch'});
+        const pInterLate = run([make('inter-late')], {...options, timeoutMs: 5_000, deadline: now + 5_000, priority: 'interactive'});
+        const pInterEarly = run([make('inter-early')], {...options, timeoutMs: 5_000, deadline: now + 1_500, priority: 'interactive'});
+        await settleImmediateWork();
+
+        for (const id of ['active', 'inter-early', 'inter-late', 'batch-early', 'batch-late']) {
+            gates.get(id)!.resolve(`ok:${id}`);
+            await settleImmediateWork();
+        }
+        await expect(Promise.all([pActive, pBatchLate, pBatchEarly, pInterLate, pInterEarly])).resolves.toEqual([
+            'ok:active', 'ok:batch-late', 'ok:batch-early', 'ok:inter-late', 'ok:inter-early',
+        ]);
+        expect(started).toEqual(['active', 'inter-early', 'inter-late', 'batch-early', 'batch-late']);
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

@@ -543,4 +543,45 @@ describe('字幕下载与人工轨优先', () => {
         direct.destroy();
         base.downloads.destroy();
     });
+
+    it('导出补译支持 translateBatch 分块并复用已有 peek 缓存，长度不匹配时回退单句', async () => {
+        const cues = ['One', 'Two', 'Three'].map((text, index) => ({...cue, startMs: index * 1000, text}));
+        const translateBatch = vi.fn(async (sources: string[]) => sources.map(s => `批:${s}`));
+        const f = fixture({
+            captured: () => [{url: 'https://www.youtube.com/api/timedtext?lang=en', cues}],
+            peek: source => (source === 'Two' ? '已缓存二' : undefined),
+            translateBatch,
+            batchSize: 20,
+        });
+        await f.downloads.translated(f.menu, f.button, false);
+        expect(translateBatch).toHaveBeenCalledWith(['One', 'Three'], expect.any(AbortSignal));
+        expect(f.translate).not.toHaveBeenCalled();
+        expect(f.save).toHaveBeenCalledWith(expect.stringContaining('批:One'), 'zh-Hans-translated', expect.any(Array));
+        f.downloads.destroy();
+
+        const mismatchBatch = vi.fn(async () => ['only-one']);
+        const fb = fixture({
+            captured: () => [{url: 'https://www.youtube.com/api/timedtext?lang=en', cues: cues.slice(0, 2)}],
+            translateBatch: mismatchBatch,
+        });
+        await fb.downloads.translated(fb.menu, fb.button, false);
+        expect(mismatchBatch).toHaveBeenCalledOnce();
+        expect(fb.translate).toHaveBeenCalledTimes(2);
+        expect(fb.save).toHaveBeenCalledOnce();
+        fb.downloads.destroy();
+
+        // Entries filled into cache during confirm skip translateBatch completely.
+        let warm = false;
+        const skippedBatch = vi.fn(async () => ['never']);
+        const warmed = fixture({
+            captured: () => [{url: 'https://www.youtube.com/api/timedtext?lang=en', cues: cues.slice(0, 2)}],
+            peek: source => (warm ? `热缓存:${source}` : undefined),
+            confirm: async () => { warm = true; return 'complete'; },
+            translateBatch: skippedBatch,
+        });
+        await warmed.downloads.translated(warmed.menu, warmed.button, false);
+        expect(skippedBatch).not.toHaveBeenCalled();
+        expect(warmed.save).toHaveBeenCalledWith(expect.stringContaining('热缓存:One'), 'zh-Hans-translated', expect.any(Array));
+        warmed.downloads.destroy();
+    });
 });

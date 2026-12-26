@@ -1150,3 +1150,32 @@ it('显式短 Retry-After 的连续 429 最多重试 2 次后快速失败，避�
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
 });
+
+it('显式多条批次跳过 120ms 空等，interactive 单条直通并在同批合并时提升优先级', async () => {
+    const starts: number[] = [];
+    fetchMock.mockImplementation(async (url, init) => {
+        starts.push(Date.now());
+        return successfulResponse(url, requestData(url, init).texts.map(text => `译:${text.replace(/^<pre>|<\/pre>$/gu, '')}`));
+    });
+    const base = Date.now();
+    // 先排队一条普通 single（120ms 定时器），再同 tick 提交显式多条批次缩短到 0ms，再补一条 single 验证不会拉长已缩短定时器。
+    const pSingle = api.translateGoogleText('First cue', 'en', 'zh');
+    const pBatch = api.translateGoogleTexts(['Second cue', 'Third cue'], 'en', 'zh', undefined, 5_000, true, undefined, false, 'interactive');
+    const pTrailing = api.translateGoogleText('Fourth cue', 'en', 'zh');
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(Promise.all([pSingle, pBatch, pTrailing])).resolves.toEqual(['译:First cue', ['译:Second cue', '译:Third cue'], '译:Fourth cue']);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(starts).toEqual([base]);
+
+    // interactive 单条跳过 120ms 收集窗；距上一批满 200ms 网关间隔后立即发送。
+    fetchMock.mockClear();
+    starts.length = 0;
+    await vi.advanceTimersByTimeAsync(200);
+    const interactiveAt = Date.now();
+    const pInteractive = api.translateGoogleText('Urgent cue', 'en', 'zh', undefined, true, 5_000, undefined, 'interactive');
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(pInteractive).resolves.toBe('译:Urgent cue');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(starts).toEqual([interactiveAt]);
+    expect(vi.getTimerCount()).toBe(0);
+});

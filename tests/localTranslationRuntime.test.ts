@@ -1337,4 +1337,236 @@ describe('local translation Offscreen message route', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('uses 30s cooperative drain ceiling for Hunyuan without terminating the warm model at 1.5s', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    const model = LOCAL_TRANSLATION_MODEL_IDS.hunyuan;
+    vi.doMock('@/src/features/local-translation/offscreen/downloads', () => ({
+      createLocalTranslationDownloadManager: () => ({status: async () => ({tasks: [{model, phase: 'ready', updatedAt: 1}]})}),
+    }));
+    const workers: Array<{onmessage?: (e: any) => void; terminate: ReturnType<typeof vi.fn>; messages: any[]}> = [];
+    class FakeWllamaWorker {
+      onmessage?: (event: any) => void;
+      messages: any[] = [];
+      terminate = vi.fn();
+      constructor() { workers.push(this); }
+      postMessage(message: any) { this.messages.push(message); }
+    }
+    vi.stubGlobal('Worker', FakeWllamaWorker);
+    vi.stubGlobal('window', {setTimeout, clearTimeout, location: {href: 'https://extension.test/offscreen.html'}});
+    const {translateLocalText, disposeLocalTranslationWorker} = await import('@/src/features/local-translation/offscreen/translation');
+    try {
+      const controller = new AbortController();
+      const pending = translateLocalText({model, text: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh'}, controller.signal);
+      const aborted = expect(pending).rejects.toMatchObject({name: 'AbortError'});
+      await vi.advanceTimersByTimeAsync(0);
+      controller.abort();
+      await aborted;
+      expect(workers[0].messages.at(-1)).toEqual({type: 'cancel', requestId: 1});
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(workers[0].terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(28_499);
+      expect(workers[0].terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(workers[0].terminate).toHaveBeenCalledOnce();
+    } finally {
+      disposeLocalTranslationWorker();
+      vi.doUnmock('@/src/features/local-translation/offscreen/downloads');
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('packs compatible contiguous batch runs, splits by model/char limits, falls back on unpacked replies, and cleans up unavailable models', async () => {
+    vi.resetModules();
+    const opus = LOCAL_TRANSLATION_MODEL_IDS.opusZhEn;
+    const hunyuan = LOCAL_TRANSLATION_MODEL_IDS.hunyuan;
+    const PREFIX = '__FR_LOCAL_BATCH_V1__:';
+    const status = vi.fn(async () => ({
+      version: 2 as const,
+      tasks: [
+        {model: opus, phase: 'ready' as const, downloadedBytes: 1, totalBytes: 1, bytesPerSecond: 0, updatedAt: 10},
+        {model: hunyuan, phase: 'ready' as const, downloadedBytes: 1, totalBytes: 1, bytesPerSecond: 0, updatedAt: 11},
+      ],
+    }));
+    const reconcileUnavailable = vi.fn(async () => undefined);
+    vi.doMock('@/src/features/local-translation/offscreen/downloads', () => ({
+      createLocalTranslationDownloadManager: () => ({
+        status,
+        start: vi.fn(),
+        pause: vi.fn(),
+        remove: vi.fn(),
+        reconcileUnavailable,
+      }),
+    }));
+    let replyMode: 'packed' | 'bad-json' | 'wrong-len' | 'plain' | 'missing' | 'item-error' = 'packed';
+    const messages: any[] = [];
+    class PackedWorker {
+      onmessage?: (event: any) => void;
+      terminate = vi.fn();
+      postMessage(message: any) {
+        messages.push(message);
+        if (message.type === 'cancel') return;
+        queueMicrotask(() => {
+          if (replyMode === 'missing') {
+            this.onmessage?.({data: {requestId: message.requestId, success: false, error: 'LOCAL_TRANSLATION_NOT_DOWNLOADED'}});
+            return;
+          }
+          if (replyMode === 'item-error') {
+            if (message.text.startsWith(PREFIX) || message.text === 'BAD') {
+              this.onmessage?.({data: {requestId: message.requestId, success: false, error: 'LOCAL_TRANSLATION_REPETITION'}});
+              return;
+            }
+          }
+          if (message.text.startsWith(PREFIX) && message.text !== `${PREFIX}literal`) {
+            if (replyMode === 'bad-json') {
+              this.onmessage?.({data: {requestId: message.requestId, success: true, result: `${PREFIX}{bad`}});
+              return;
+            }
+            if (replyMode === 'wrong-len') {
+              this.onmessage?.({data: {requestId: message.requestId, success: true, result: `${PREFIX}["only-one"]`}});
+              return;
+            }
+            if (replyMode === 'plain') {
+              this.onmessage?.({data: {requestId: message.requestId, success: true, result: 'plain'}});
+              return;
+            }
+            const items = JSON.parse(message.text.slice(PREFIX.length)) as string[];
+            this.onmessage?.({data: {requestId: message.requestId, success: true, result: `${PREFIX}${JSON.stringify(items.map(t => `译:${t}`))}`, ...(message.model === opus ? {loadMs: 7} : {})}});
+            return;
+          }
+          this.onmessage?.({data: {requestId: message.requestId, success: true, result: `单:${message.text}`}});
+        });
+      }
+    }
+    vi.stubGlobal('Worker', PackedWorker);
+    vi.stubGlobal('window', {setTimeout, clearTimeout, location: {href: 'https://extension.test/offscreen.html'}});
+    const owner = await import('@/src/features/local-translation/offscreen/translation');
+    try {
+      const loadTimes: number[] = [];
+      const itemSig = new AbortController().signal;
+      const packed = await owner.translateLocalBatch([
+        {id: 'a', model: opus, text: 'Cue 1', sourceLanguage: 'en', targetLanguage: 'zh', format: 'plain', priority: 'batch'},
+        {id: 'b', model: opus, text: 'Cue 2', sourceLanguage: 'en', targetLanguage: 'zh', format: 'plain', priority: 'batch'},
+        {model: opus, text: 'Cue 3', sourceLanguage: 'en', targetLanguage: 'zh', format: 'plain', priority: 'batch'},
+        {id: 'blank', model: opus, text: '   ', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {id: 'sig', model: opus, text: 'Solo', sourceLanguage: 'en', targetLanguage: 'zh', signal: itemSig},
+        {id: 'lit', model: opus, text: `${PREFIX}literal`, sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opus, text: 'DiffLang', sourceLanguage: 'zh', targetLanguage: 'en'},
+      ], {onModelLoad: ms => loadTimes.push(ms)});
+      expect(messages.filter(m => m.text?.startsWith(PREFIX) && m.text !== `${PREFIX}literal`)).toHaveLength(1);
+      expect(loadTimes).toEqual([7]);
+      expect(packed.slice(0, 3)).toEqual([
+        {index: 0, id: 'a', success: true, result: '译:Cue 1', loadMs: 7},
+        {index: 1, id: 'b', success: true, result: '译:Cue 2'},
+        {index: 2, success: true, result: '译:Cue 3'},
+      ]);
+      expect(packed[3]).toEqual({index: 3, id: 'blank', success: true, result: '   '});
+      expect(packed[4]).toEqual({index: 4, id: 'sig', success: true, result: '单:Solo'});
+      expect(packed[5]).toEqual({index: 5, id: 'lit', success: true, result: `单:${PREFIX}literal`});
+
+      // Abort triggered in onModelLoad after the first packed run stops before the next run.
+      const midBatchAbort = new AbortController();
+      await expect(owner.translateLocalBatch([
+        {model: opus, text: 'P1', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opus, text: 'P2', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: hunyuan, text: 'P3', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ], {signal: midBatchAbort.signal, onModelLoad: () => midBatchAbort.abort()})).rejects.toMatchObject({name: 'AbortError'});
+
+      // Hunyuan packs up to char cap (1600) and splits cleanly (no loadMs field).
+      messages.length = 0;
+      const longA = 'A'.repeat(1_000);
+      const longB = 'B'.repeat(700);
+      const hyRes = await owner.translateLocalBatch([
+        {model: hunyuan, text: 'H1', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: hunyuan, text: 'H2', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: hunyuan, text: longA, sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: hunyuan, text: longB, sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      expect(hyRes.map(item => item.success && item.result)).toEqual(['译:H1', '译:H2', `译:${longA}`, `单:${longB}`]);
+
+      // Malformed JSON, wrong-length array, and plain non-envelope responses fall back cleanly per item.
+      replyMode = 'bad-json';
+      const badJsonRes = await owner.translateLocalBatch([
+        {model: opus, text: 'X1', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opus, text: 'X2', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      expect(badJsonRes.map(item => item.success && item.result)).toEqual(['单:X1', '单:X2']);
+      replyMode = 'wrong-len';
+      const wrongLenRes = await owner.translateLocalBatch([
+        {model: opus, text: 'W1', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opus, text: 'W2', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      expect(wrongLenRes.map(item => item.success && item.result)).toEqual(['单:W1', '单:W2']);
+      replyMode = 'plain';
+      const plainRes = await owner.translateLocalBatch([
+        {model: opus, text: 'Y1', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opus, text: 'Y2', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      expect(plainRes.map(item => item.success && item.result)).toEqual(['单:Y1', '单:Y2']);
+
+      // Per-item error inside a packed run falls back per item so valid siblings are preserved.
+      replyMode = 'item-error';
+      const partialRes = await owner.translateLocalBatch([
+        {model: opus, text: 'BAD', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opus, text: 'GOOD', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      expect(partialRes).toEqual([
+        {index: 0, success: false, error: 'LOCAL_TRANSLATION_REPETITION'},
+        {index: 1, success: true, result: '单:GOOD'},
+      ]);
+
+      // Packed run failing with LOCAL_TRANSLATION_NOT_DOWNLOADED clears cache and triggers reconcileUnavailable.
+      replyMode = 'missing';
+      const missingPacked = await owner.translateLocalBatch([
+        {model: opus, text: 'M1', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opus, text: 'M2', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      expect(missingPacked.every(item => !item.success && item.error === 'LOCAL_TRANSLATION_NOT_DOWNLOADED')).toBe(true);
+      expect(reconcileUnavailable).toHaveBeenCalledWith(opus, 10, 'missing');
+
+      // Packed run aborted mid-flight throws AbortError.
+      const abortCtrl = new AbortController();
+      const aborting = owner.translateLocalBatch([
+        {model: hunyuan, text: 'Z1', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: hunyuan, text: 'Z2', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ], {signal: abortCtrl.signal});
+      abortCtrl.abort();
+      await expect(aborting).rejects.toMatchObject({name: 'AbortError'});
+
+      // Dispose arriving in the microtask after the worker reply discards the packed result.
+      status.mockResolvedValue({
+        version: 2 as const,
+        tasks: [{model: opus, phase: 'ready' as const, downloadedBytes: 1, totalBytes: 1, bytesPerSecond: 0, updatedAt: 12}],
+      });
+      replyMode = 'packed';
+      const origPost = PackedWorker.prototype.postMessage;
+      let disposeAfterReply = true;
+      PackedWorker.prototype.postMessage = function (message: any) {
+        if (disposeAfterReply && message.type === 'translate') {
+          disposeAfterReply = false;
+          queueMicrotask(() => {
+            const items = JSON.parse(message.text.slice(PREFIX.length)) as string[];
+            this.onmessage?.({data: {requestId: message.requestId, success: true, result: `${PREFIX}${JSON.stringify(items.map(t => `译:${t}`))}`}});
+            queueMicrotask(() => owner.disposeLocalTranslationWorker());
+          });
+          return;
+        }
+        origPost.call(this, message);
+      };
+      try {
+        await expect(owner.translateLocalBatch([
+          {model: opus, text: 'D1', sourceLanguage: 'en', targetLanguage: 'zh'},
+          {model: opus, text: 'D2', sourceLanguage: 'en', targetLanguage: 'zh'},
+        ])).rejects.toMatchObject({name: 'AbortError'});
+      } finally {
+        PackedWorker.prototype.postMessage = origPost;
+      }
+    } finally {
+      owner.disposeLocalTranslationWorker();
+      vi.doUnmock('@/src/features/local-translation/offscreen/downloads');
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -71,6 +71,17 @@ describe('document translation API', () => {
         expect(reference(malformed, [malformed[0]])).toContain('cue-1');
         expect(reference(cues(1000))).toBeUndefined();
     });
+    it('连续多条批次压缩锚点范围并收紧邻句窗口至两端各两条及600字符上限', () => {
+        const all = cues(30);
+        const consecutive = reference(all, all.slice(10, 18))!;
+        expect(consecutive).toContain('Context anchor cue positions: 11-18\n');
+        expect(consecutive.length).toBeLessThanOrEqual(600);
+        expect([...consecutive.matchAll(/\ncue-(\d+)(?=\n|$)/gu)].map(match => Number(match[1]))).toEqual([8, 9, 10, 17, 18, 19]);
+        const longConsecutive = reference(all.map(cue => ({...cue, source: 'z'.repeat(200)})), all.slice(10, 18).map(cue => ({...cue, source: 'z'.repeat(200)})))!;
+        expect(longConsecutive.length).toBeLessThanOrEqual(600);
+        const mixed = reference(all, [all[2], all[3], all[4], all[10]])!;
+        expect(mixed).toContain('Context anchor cue positions: 3-5, 11\n');
+    });
     it('字幕邻句跳过无时间轴和空白项，保持有效的请求 cue', () => {
         const all = cues(3); all[1].timeEnd = ''; all[2].source = ' ';
         const text = reference(all, [all[0]])!;

@@ -41,6 +41,8 @@ export interface FreeFallbackOptions {
     readonly mode?: 'balanced' | 'sequential';
     /** 同一批次共享截止时间，排队与各备用服务共同消费预算。 */
     readonly deadline?: number;
+    /** 调度优先级：interactive 排在 batch 之前，避免预取阻塞可见字幕。 */
+    readonly priority?: 'interactive' | 'batch';
 }
 import type {FreeHealthPersistence, PersistedFreeHealth} from '@/src/core/translation/freePersistence';
 export type {FreeHealthPersistence, PersistedFreeHealth};
@@ -149,7 +151,7 @@ async function boundedStorage<T>(request: Promise<T>, limitMs = 1000, signal?: A
 
 export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeFallbackDependencies = {}): FreeFallbackRunner {
     const health = new Map<string, Health>();
-    const queue: Array<{deadline: number; wake: () => void}> = [];
+    const queue: Array<{priorityRank: number; deadline: number; wake: () => void}> = [];
     const availabilityWaiters = new Map<() => void, ReadonlySet<string>>();
     const concurrency = Math.max(1, Math.floor(maxConcurrency));
     const random = dependencies.random ?? Math.random;
@@ -244,9 +246,10 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
 
     }
 
-    async function acquire(deadline: number, signal?: AbortSignal): Promise<() => void> {
+    async function acquire(deadline: number, signal?: AbortSignal, priority: 'interactive' | 'batch' = 'batch'): Promise<() => void> {
         if (Date.now() >= deadline) throw new AttemptTimeoutError();
         if (signal?.aborted) throw abortErrorFromSignal(signal);
+        const priorityRank = priority === 'interactive' ? 0 : 1;
         if (active >= concurrency) {
             await new Promise<void>((resolve, reject) => {
                 const cleanup = () => {
@@ -259,16 +262,18 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
                 const onAbort = () => { cleanup(); reject(abortErrorFromSignal(signal!)); };
                 const timer = setTimeout(() => { cleanup(); reject(new AttemptTimeoutError()); }, Math.max(1, deadline - Date.now()));
                 signal?.addEventListener('abort', onAbort, {once: true});
-                // 同一批次的后续槽仍沿用原截止时间；优先服务更早到期的请求，
+                // interactive 车道始终排在 batch 之前；同车道内优先服务更早到期的请求，
                 // 避免持续到达的新段落把已完成大半的旧批次排到队尾耗尽预算。
                 let low = 0, high = queue.length;
                 while (low < high) {
                     const middle = (low + high) >>> 1;
-                    if (queue[middle]!.deadline <= deadline) low = middle + 1;
+                    const entry = queue[middle]!;
+                    if (entry.priorityRank < priorityRank
+                        || (entry.priorityRank === priorityRank && entry.deadline <= deadline)) low = middle + 1;
                     else high = middle;
                 }
-                // 相同截止时间保持到达顺序，取消/到期仍由每个等待者自己的句柄清理。
-                queue.splice(low, 0, {deadline, wake: onReady});
+                // 相同优先级和截止时间保持到达顺序，取消/到期仍由每个等待者自己的句柄清理。
+                queue.splice(low, 0, {priorityRank, deadline, wake: onReady});
             });
         } else active += 1;
         return permitRelease();
@@ -459,7 +464,7 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
                 }
                 if (!ownsPermit) {
                     // 没有可用线路的 owner 不进入全局队列；取得许可后重新校验线路容量和取消。
-                    try { release = await acquire(deadline, options.signal); }
+                    try { release = await acquire(deadline, options.signal, options.priority); }
                     catch (error) { throw error instanceof AttemptTimeoutError ? withTemporaryRecoveryHint(error) : error; }
                     ownsPermit = true;
                     continue;

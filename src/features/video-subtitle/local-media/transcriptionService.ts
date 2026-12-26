@@ -5,7 +5,7 @@
  * 模块边界：不直接操作 DOM 或持有 Object URL，后台消息、解码与翻译能力均通过端口注入，销毁或取消时主动通知后台释放推理流。
  */
 import {isAbortError} from '@/src/shared/function/abort';
-import {services} from '@/src/core/config/catalog';
+import {services, servicesType} from '@/src/core/config/catalog';
 import type {VideoTranscriptionProvider} from '@/src/core/config/model';
 import {NATIVE_QWEN_ASR_MODEL} from '@/src/core/messaging/video';
 import {localModelResidencyLimit} from '@/src/shared/onnx/modelResidency';
@@ -416,6 +416,7 @@ export interface LocalMediaSessionSnapshot {
 export interface LocalMediaTranscriptionPorts {
     send(message: unknown): Promise<unknown>;
     translate(text: string, signal: AbortSignal, sourceLanguage?: string): Promise<string>;
+    translateBatch?(texts: string[], signal: AbortSignal, sourceLanguage?: string): Promise<string[]>;
     getModel(): VideoLocalTranscriptionModel;
     getSourceLanguage(): string;
     getTargetLanguage(): string;
@@ -429,6 +430,14 @@ export interface LocalMediaTranscriptionPorts {
 
 const TRANSLATION_CONCURRENCY = 3;
 const TRANSLATION_PROGRESS_THROTTLE_MS = 150;
+const LOCAL_MEDIA_LLM_BATCH_SIZE = 20;
+const LOCAL_MEDIA_MT_BATCH_SIZE = 24;
+
+function resolveLocalMediaBatchSize(translationService: string | undefined): number {
+    return translationService && servicesType.isAI(translationService)
+        ? LOCAL_MEDIA_LLM_BATCH_SIZE
+        : LOCAL_MEDIA_MT_BATCH_SIZE;
+}
 
 function shouldPhaseSeparateTranslation(
     provider: VideoTranscriptionProvider,
@@ -760,6 +769,50 @@ export class LocalMediaTranscriptionSession {
                         notifyPipelineIdle();
                         return;
                     }
+                    const batchSize = this.ports.translateBatch
+                        ? resolveLocalMediaBatchSize(this.ports.getTranslationService?.())
+                        : 1;
+                    if (this.ports.translateBatch && pipelineQueue.length >= 2) {
+                        const texts = pipelineQueue.splice(0, batchSize);
+                        const translatePipelineScalar = async (text: string) => {
+                            try {
+                                const scalar = await this.ports.translate(text, controller.signal, sourceLanguage);
+                                if (this.isCurrent(revision, controller.signal)) pipelineResults.set(text, scalar);
+                            } catch (error) {
+                                if (this.isCurrent(revision, controller.signal) && !isAbortError(error)) {
+                                    pipelineErrors.set(text, error instanceof Error ? error.message : '翻译失败');
+                                }
+                            }
+                        };
+                        pipelineActive += 1;
+                        void Promise.resolve()
+                            .then(() => this.ports.translateBatch!(texts, controller.signal, sourceLanguage))
+                            .then(async (translatedBatch) => {
+                                const validBatch = Array.isArray(translatedBatch) && translatedBatch.length === texts.length;
+                                for (let index = 0; index < texts.length; index += 1) {
+                                    if (!this.isCurrent(revision, controller.signal)) break;
+                                    const text = texts[index]!;
+                                    const candidate = validBatch ? translatedBatch[index] : undefined;
+                                    if (typeof candidate === 'string' && candidate.trim()) {
+                                        pipelineResults.set(text, candidate);
+                                    } else {
+                                        await translatePipelineScalar(text);
+                                    }
+                                }
+                            }, async (error) => {
+                                if (!this.isCurrent(revision, controller.signal) || isAbortError(error)) return;
+                                for (const text of texts) {
+                                    if (!this.isCurrent(revision, controller.signal)) break;
+                                    await translatePipelineScalar(text);
+                                }
+                            })
+                            .finally(() => {
+                                pipelineActive -= 1;
+                                pumpPipeline();
+                                notifyPipelineIdle();
+                            });
+                        continue;
+                    }
                     const text = pipelineQueue.shift()!;
                     pipelineActive += 1;
                     void Promise.resolve()
@@ -1080,38 +1133,98 @@ export class LocalMediaTranscriptionSession {
             }
         }
 
-        let cursor = 0;
         let completed = 0;
-
-        const worker = async () => {
-            while (cursor < groups.length) {
+        const applyGroupResult = (group: {text: string; indices: number[]}, translated: string | null) => {
+            for (const cueIndex of group.indices) {
+                const cue = this.cues[cueIndex];
+                cue.translation = translated ?? cue.text;
+                cue.translationError = undefined;
+            }
+            completed += group.indices.length;
+            this.progress = 0.75 + (completed / pendingIndices.length) * 0.25;
+            this.emitProgress();
+        };
+        const applyGroupError = (group: {text: string; indices: number[]}, error: unknown) => {
+            const message = error instanceof Error ? error.message : '翻译失败';
+            for (const cueIndex of group.indices) {
+                this.cues[cueIndex].translationError = message;
+            }
+            completed += group.indices.length;
+            this.progress = 0.75 + (completed / pendingIndices.length) * 0.25;
+            this.emitProgress();
+        };
+        const translateScalarGroup = async (group: {text: string; indices: number[]}) => {
+            if (!this.isCurrent(revision, signal)) return;
+            try {
+                const translated = await this.ports.translate(group.text, signal, sourceLanguage);
                 if (!this.isCurrent(revision, signal)) return;
-                const group = groups[cursor++];
-                try {
-                    const translated = isVideoSubtitleInTargetLanguage(group.text, targetLanguage)
-                        ? null
-                        : await this.ports.translate(group.text, signal, sourceLanguage);
-                    if (!this.isCurrent(revision, signal)) return;
-                    for (const cueIndex of group.indices) {
-                        const cue = this.cues[cueIndex];
-                        cue.translation = translated ?? cue.text;
-                        cue.translationError = undefined;
-                    }
-                } catch (error) {
-                    if (!this.isCurrent(revision, signal) || isAbortError(error)) return;
-                    const message = error instanceof Error ? error.message : '翻译失败';
-                    for (const cueIndex of group.indices) {
-                        this.cues[cueIndex].translationError = message;
-                    }
-                }
-                completed += group.indices.length;
-                this.progress = 0.75 + (completed / pendingIndices.length) * 0.25;
-                this.emitProgress();
+                applyGroupResult(group, translated);
+            } catch (error) {
+                if (!this.isCurrent(revision, signal) || isAbortError(error)) return;
+                applyGroupError(group, error);
             }
         };
 
-        const workers = Array.from({length: Math.min(TRANSLATION_CONCURRENCY, groups.length)}, () => worker());
-        await Promise.all(workers);
+        const remoteGroups: Array<{text: string; indices: number[]}> = [];
+        for (const group of groups) {
+            if (isVideoSubtitleInTargetLanguage(group.text, targetLanguage)) applyGroupResult(group, null);
+            else remoteGroups.push(group);
+        }
+
+        if (this.ports.translateBatch && remoteGroups.length > 1) {
+            const batchSize = resolveLocalMediaBatchSize(this.ports.getTranslationService?.());
+            const chunks: Array<Array<{text: string; indices: number[]}>> = [];
+            for (let offset = 0; offset < remoteGroups.length; offset += batchSize) {
+                chunks.push(remoteGroups.slice(offset, offset + batchSize));
+            }
+            let chunkCursor = 0;
+            const batchWorker = async () => {
+                while (chunkCursor < chunks.length) {
+                    if (!this.isCurrent(revision, signal)) return;
+                    const chunk = chunks[chunkCursor++]!;
+                    if (chunk.length === 1) {
+                        await translateScalarGroup(chunk[0]!);
+                        continue;
+                    }
+                    let fallbackGroups: Array<{text: string; indices: number[]}> = [];
+                    try {
+                        const batchResults = await this.ports.translateBatch!(
+                            chunk.map(group => group.text),
+                            signal,
+                            sourceLanguage,
+                        );
+                        if (!this.isCurrent(revision, signal)) return;
+                        if (Array.isArray(batchResults) && batchResults.length === chunk.length) {
+                            for (let index = 0; index < chunk.length; index += 1) {
+                                const group = chunk[index]!;
+                                const candidate = batchResults[index];
+                                if (typeof candidate === 'string' && candidate.trim()) applyGroupResult(group, candidate);
+                                else fallbackGroups.push(group);
+                            }
+                        } else {
+                            fallbackGroups = chunk;
+                        }
+                    } catch (error) {
+                        if (!this.isCurrent(revision, signal) || isAbortError(error)) return;
+                        fallbackGroups = chunk;
+                    }
+                    for (const group of fallbackGroups) {
+                        await translateScalarGroup(group);
+                    }
+                }
+            };
+            await Promise.all(Array.from({length: Math.min(TRANSLATION_CONCURRENCY, chunks.length)}, () => batchWorker()));
+        } else {
+            let cursor = 0;
+            const worker = async () => {
+                while (cursor < remoteGroups.length) {
+                    if (!this.isCurrent(revision, signal)) return;
+                    await translateScalarGroup(remoteGroups[cursor++]!);
+                }
+            };
+            await Promise.all(Array.from({length: Math.min(TRANSLATION_CONCURRENCY, remoteGroups.length)}, () => worker()));
+        }
+
         if (this.isCurrent(revision, signal) && this.progressEmitDirty) {
             this.emit();
         }

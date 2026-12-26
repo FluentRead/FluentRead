@@ -1913,7 +1913,7 @@ describe('public mounted YouTube timed cue selection and lifecycle', () => {
     const first = 'Caption first complete sentence.', second = 'Caption second complete sentence.';
     const f = fixture(undefined, 'youtube'); f.video.currentTime = .5; f.start();
     f.emitTimedText([{startMs: 0, durationMs: 1000, text: first}, {startMs: 1000, durationMs: 1000, text: second}]);
-    f.setCaption('Caption'); await settle(); f.emitVideo('timeupdate'); await settle();
+    f.setCaption('Caption'); await vi.advanceTimersByTimeAsync(50); f.emitVideo('timeupdate'); await settle();
     expect(f.displayed().source).toBe(first);
     let reads = 0;
     defineBrowserPort(f.video, 'currentTime', {configurable: true, get: () => ++reads === 1 ? .999 : 1});
@@ -2764,6 +2764,59 @@ describe('standard HTML media through the public subtitle mount', () => {
     expect(ports.fetch).toHaveBeenCalledWith('https://www.coursera.org/hls/master.m3u8', expect.objectContaining({credentials: 'include'}));
     expect(ports.fetch).toHaveBeenCalledWith('https://www.coursera.org/hls/subs/en.m3u8', expect.objectContaining({credentials: 'include'}));
     expect(ports.fetch).toHaveBeenCalledWith('https://www.coursera.org/hls/subs/part-0.vtt', expect.objectContaining({credentials: 'include'}));
+    dispose();
+  });
+});
+
+describe('PR-2 YouTube Live prefix debounce and seeking preemption', () => {
+  it('debounces YouTube Live growing-prefix captions up to 650ms and flushes immediately on sentence punctuation or non-prefix shift', async () => {
+    ports.config.videoPreferHumanSubtitles = false;
+    const f = fixture(undefined, 'youtube');
+    f.player.classList.add('ytp-live');
+    Object.defineProperty(f.video, 'duration', {configurable: true, value: Infinity});
+    const dispose = f.start();
+
+    f.setCaption('I');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(ports.translate).not.toHaveBeenCalled();
+    f.setCaption('I think');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(ports.translate).not.toHaveBeenCalled();
+    f.setCaption('I think we');
+    await vi.advanceTimersByTimeAsync(260);
+    expect(ports.translate).toHaveBeenCalledWith('I think we', expect.any(AbortSignal), undefined, {prefetch: false});
+
+    ports.translate.mockClear();
+    f.setCaption('I think we should go.');
+    await settle();
+    expect(ports.translate).toHaveBeenCalledWith('I think we should go.', expect.any(AbortSignal), undefined, {prefetch: false});
+
+    ports.translate.mockClear();
+    f.setCaption('Brand new speaker line');
+    await settle();
+    expect(ports.translate).toHaveBeenCalledWith('Brand new speaker line', expect.any(AbortSignal), undefined, {prefetch: false});
+
+    dispose();
+  });
+
+  it('aborts in-flight requests on seeking scrub before seeked fires', async () => {
+    ports.config.videoPreferHumanSubtitles = false;
+    let firstSignal!: AbortSignal;
+    ports.translate.mockImplementationOnce((_text: string, signal: AbortSignal) => {
+      firstSignal = signal;
+      return new Promise<string>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), {name: 'AbortError'})), {once: true});
+      });
+    });
+    const f = fixture(undefined, 'youtube');
+    f.video.currentTime = 1;
+    const dispose = f.start();
+    f.setCaption('Initial live line.');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(firstSignal.aborted).toBe(false);
+    f.video.currentTime = 500;
+    f.emitVideo('seeking');
+    expect(firstSignal.aborted).toBe(true);
     dispose();
   });
 });

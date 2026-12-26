@@ -250,7 +250,8 @@ describe('translation service capability contract', () => {
         expect(supportsTranslationBatch(services.azureTranslator)).toBe(true);
         expect(supportsTranslationBatch(services.googleCloudTranslation)).toBe(true);
         expect(supportsTranslationBatch(services.deeplx)).toBe(false);
-        expect(supportsTranslationBatch(services.chromeTranslator)).toBe(false);
+        expect(supportsTranslationBatch(services.chromeTranslator)).toBe(true);
+        expect(supportsTranslationBatch(services.localTranslation)).toBe(true);
         expect(supportsTranslationBatch(services.tongyi)).toBe(false);
     });
 
@@ -260,7 +261,7 @@ describe('translation service capability contract', () => {
             expect(supportsNativeTranslationBatch(service)).toBe(true);
         }
         for (const service of [services.freeTranslation, services.bilibili, services.openai,
-            services.deeplx, services.chromeTranslator, services.tongyi, 'unknown']) {
+            services.deeplx, services.chromeTranslator, services.localTranslation, services.tongyi, 'unknown']) {
             expect(supportsNativeTranslationBatch(service)).toBe(false);
         }
     });

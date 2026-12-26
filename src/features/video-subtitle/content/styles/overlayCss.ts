@@ -230,7 +230,8 @@ cursor: pointer !important;
 font: inherit !important;
 line-height: 1 !important;
 vertical-align: middle !important;
-opacity: .9 !important;
+opacity: .52 !important;
+transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1) !important;
 }
 #${translationButtonId}[${playerProgressAttribute}] {
 width: auto !important;
@@ -244,20 +245,34 @@ display: inline-block !important;
 color: rgba(255, 255, 255, .82) !important;
 font-size: 11px !important;
 font-weight: 600 !important;
+font-variant-numeric: tabular-nums !important;
 line-height: 1 !important;
 white-space: nowrap !important;
 }
-#${translationButtonId}:hover,
-#${translationButtonId}:focus-visible { opacity: 1 !important; }
+#${translationButtonId}.${translationActiveClass} {
+opacity: .72 !important;
+}
+#${translationButtonId}:is(:hover, :focus-visible, [aria-expanded="true"]),
+#${translationButtonId}.${translationActiveClass}:is(:hover, :focus-visible, [aria-expanded="true"]) {
+opacity: .94 !important;
+}
+#${translationButtonId}:focus-visible {
+outline: 2px solid rgba(255, 255, 255, .86) !important;
+outline-offset: -2px !important;
+border-radius: 6px !important;
+}
 #${translationButtonId} .fluent-read-video-subtitle-button-icon {
 display: block !important;
 width: 16px !important;
 height: 16px !important;
-border-radius: 6px !important;
+border-radius: 4px !important;
 background: transparent !important;
+box-shadow: none !important;
 object-fit: cover !important;
 overflow: hidden !important;
 transform: translateY(0) !important;
+filter: grayscale(1) brightness(1.02) drop-shadow(0 1px 2px rgba(0, 0, 0, .24)) !important;
+transition: filter 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
 }
 #${translationButtonId}.fluent-read-video-subtitle-x-button {
 width: 28px !important;
@@ -267,18 +282,30 @@ height: 28px !important;
 width: auto !important;
 }
 #${translationButtonId}.${translationActiveClass} .fluent-read-video-subtitle-button-icon {
-background: #ef4776 !important;
-box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 2px 8px rgba(239, 71, 118, .42) !important;
+background: transparent !important;
+box-shadow: 0 0 0 1px rgba(255, 255, 255, .24) !important;
+filter: grayscale(1) brightness(1.16) contrast(1.04) drop-shadow(0 1px 2px rgba(0, 0, 0, .28)) !important;
 }
 #${translationButtonId}:not(.${translationActiveClass}) .fluent-read-video-subtitle-button-icon {
-background: rgba(239, 71, 118, .16) !important;
-box-shadow: 0 0 0 1px rgba(239, 71, 118, .62), 0 2px 8px rgba(239, 71, 118, .2) !important;
+background: transparent !important;
+box-shadow: none !important;
+filter: grayscale(1) brightness(1.02) drop-shadow(0 1px 2px rgba(0, 0, 0, .24)) !important;
 }
-#${translationButtonId}[${playerStatusAttribute}="error"] .fluent-read-video-subtitle-button-icon {
-box-shadow: 0 0 0 1.5px #ebca84, 0 2px 8px rgba(235, 202, 132, .42) !important;
+#${translationButtonId}:is(:hover, :focus-visible, [aria-expanded="true"]) .fluent-read-video-subtitle-button-icon {
+filter: grayscale(.72) brightness(1.08) drop-shadow(0 1px 2px rgba(0, 0, 0, .28)) !important;
 }
-#${translationButtonId}[${playerStatusAttribute}="retrying"] .fluent-read-video-subtitle-button-icon {
-box-shadow: 0 0 0 1.5px rgba(235, 202, 132, .85), 0 2px 8px rgba(235, 202, 132, .3) !important;
+#${translationButtonId}.${translationActiveClass}:is(:hover, :focus-visible, [aria-expanded="true"]) .fluent-read-video-subtitle-button-icon {
+box-shadow: 0 0 0 1px rgba(255, 255, 255, .3) !important;
+filter: grayscale(.32) brightness(1.04) drop-shadow(0 1px 2px rgba(0, 0, 0, .3)) !important;
+}
+#${translationButtonId}:active .fluent-read-video-subtitle-button-icon {
+transform: scale(.94) !important;
+}
+#${translationButtonId}#${translationButtonId}[${playerStatusAttribute}="error"] .fluent-read-video-subtitle-button-icon {
+box-shadow: 0 0 0 1.5px rgba(235, 202, 132, .88) !important;
+}
+#${translationButtonId}#${translationButtonId}[${playerStatusAttribute}="retrying"] .fluent-read-video-subtitle-button-icon {
+box-shadow: 0 0 0 1.5px rgba(235, 202, 132, .62) !important;
 }
 .${fallbackControlsClass} {
 position: absolute !important;
@@ -288,8 +315,9 @@ z-index: 2147483646 !important;
 display: flex !important;
 align-items: center !important;
 min-height: 32px !important;
-border-radius: 6px !important;
-background: rgba(20, 23, 28, .42) !important;
+border-radius: 8px !important;
+background: rgba(20, 23, 28, .32) !important;
+backdrop-filter: blur(8px) !important;
 opacity: 0 !important;
 visibility: hidden !important;
 pointer-events: none !important;

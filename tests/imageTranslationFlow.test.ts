@@ -1376,6 +1376,11 @@ describe('漫画单页悬停微胶囊与深色样式', () => {
         expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls[data-manga-actions=true]');
         expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls:not([data-manga-actions=true]) .fr-image-retranslate');
         expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls[data-peeking=true] .fluent-read-image-translation-button');
+        expect(IMAGE_CONTROLS_CSS).toContain('opacity:.28');
+        expect(IMAGE_CONTROLS_CSS).toContain('filter:grayscale(1) brightness(1.06)');
+        expect(IMAGE_CONTROLS_CSS).toContain('filter:grayscale(.38)');
+        expect(IMAGE_CONTROLS_CSS).toContain('opacity:.46');
+        expect(IMAGE_CONTROLS_CSS).toContain('@media (forced-colors: active)');
     });
 
     it('普通单图译后支持按住原图按钮无损对比原图、松开抑制点击恢复译图以及一键重新翻译', () => {

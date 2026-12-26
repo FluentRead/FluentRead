@@ -28,10 +28,14 @@ import {
 import {
     buildEdgeTtsSsml,
     concatEdgeTtsAudio,
+    createOrderedChunkEmitter,
+    edgeTtsLimits,
     edgeTtsTokenExpiry,
     edgeTtsVoiceCandidatesForLanguage,
     formatEdgeTtsRate,
+    splitAdaptiveOnlineTtsText,
     splitEdgeTtsText,
+    type OnlineTtsStreamChunk,
 } from './edgeTtsPolicy';
 import {isAcceptableAudioContentType, looksLikeHtmlOrJsonPayload} from './ttsResponseValidation';
 
@@ -56,6 +60,7 @@ export interface SynthesizeEdgeTtsOptions {
     readonly sessionStorage?: EdgeTtsSessionStorage | null;
     readonly tokenTimeoutMs?: number;
     readonly chunkTimeoutMs?: number;
+    readonly onChunk?: (chunk: OnlineTtsStreamChunk) => void;
 }
 
 const SIGNATURE_SECRET_BASE64 = 'oik6PdDdMnOXemTbwvMn9de/h9lFnfBaCWbGMMZqqoSaQaqUOqjVGm5NqsmjcBI1x+sS9ugjB55HEJWRiFXYFw==';
@@ -383,6 +388,7 @@ async function synthesizeWithVoice(
 ): Promise<EdgeTtsAudio> {
     const timeoutMs = options?.chunkTimeoutMs ?? DEFAULT_CHUNK_TIMEOUT_MS;
     const audioBuffers = new Array<ArrayBuffer>(chunks.length);
+    const emitter = createOrderedChunkEmitter(chunks.length, 'audio/mpeg', voice, options?.onChunk);
     const batchController = new AbortController();
     const onCallerAbort = () => batchController.abort(signal?.reason);
     if (signal?.aborted) throw createAbortError();
@@ -407,6 +413,7 @@ async function synthesizeWithVoice(
                     batchController.signal,
                     timeoutMs,
                 );
+                emitter?.push(currentIndex, audioBuffers[currentIndex]!);
             } catch (error) {
                 if (!hasError) {
                     hasError = true;
@@ -451,7 +458,7 @@ export async function synthesizeEdgeTts(
     if (rawVoices.length === 0) throw new Error('Edge TTS voice is unavailable for this language');
     const voices = options?.breaker ? options.breaker.orderVoices(rawVoices) : rawVoices;
 
-    const chunks = splitEdgeTtsText(text);
+    const chunks = splitAdaptiveOnlineTtsText(splitEdgeTtsText(text), edgeTtsLimits.chunks, {triggerChars: 180});
     const rate = formatEdgeTtsRate(options?.rate);
     const storage = resolveSessionStorage(options?.sessionStorage);
     let endpoint = await getEndpointToken(signal, options);
@@ -461,12 +468,25 @@ export async function synthesizeEdgeTts(
 
     for (let index = 0; index < voices.length; index++) {
         const voice = voices[index]!;
+        let emittedAny = false;
+        const attemptOptions = options?.onChunk
+            ? {
+                ...options,
+                onChunk: (chunk: OnlineTtsStreamChunk) => {
+                    emittedAny = true;
+                    options.onChunk!(chunk);
+                },
+            }
+            : options;
         while (true) {
             try {
-                return await synthesizeWithVoice(voice, endpoint, chunks, rate, signal, options);
+                return await synthesizeWithVoice(voice, endpoint, chunks, rate, signal, attemptOptions);
             } catch (error) {
                 if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
                     throw createAbortError();
+                }
+                if (emittedAny) {
+                    throw error;
                 }
                 const classified = classifyTtsError(error);
                 if (classified.kind === 'auth') {

@@ -259,6 +259,72 @@ describe('Edge TTS upgraded policy, session token cache, 401 refresh, backoff an
         expect(peakInFlight).toBe(3);
         for (const r of chunkResolvers) r();
         await threeChunksPromise;
+
+        // Progressive onChunk: out-of-order network resolution still emits strictly in order 0, 1, 2
+        // while keeping full concatenated audio intact.
+        const deferred = new Map<number, (res: Response) => void>();
+        let callNo = 0;
+        setRuntimeFetch((input) => {
+            const url = String(input);
+            if (url.includes('dev.microsofttranslator.com')) {
+                return Promise.resolve(new Response(JSON.stringify({t: freshToken, r: 'eastus'}), {status: 200}));
+            }
+            const id = callNo++;
+            return new Promise<Response>((resolve) => { deferred.set(id, resolve); });
+        });
+        const emittedEdge: Array<{index: number; total: number; bytes: number[]}> = [];
+        const edgeStreamPromise = synthesizeEdgeTts(
+            `${'a'.repeat(1_200)}. ${'b'.repeat(1_200)}. ${'c'.repeat(1_200)}.`,
+            'en-US',
+            [],
+            undefined,
+            {
+                sessionStorage: swrStorage,
+                onChunk: (chunk) => emittedEdge.push({
+                    index: chunk.index,
+                    total: chunk.total,
+                    bytes: Array.from(new Uint8Array(chunk.audio)),
+                }),
+            },
+        );
+        await vi.waitFor(() => expect(deferred.size).toBe(3));
+        deferred.get(2)!(audioBytes([30, 31]));
+        await Promise.resolve();
+        expect(emittedEdge).toEqual([]);
+        deferred.get(0)!(audioBytes([10, 11]));
+        await vi.waitFor(() => expect(emittedEdge).toHaveLength(1));
+        expect(emittedEdge[0]).toEqual({index: 0, total: 3, bytes: [10, 11]});
+        deferred.get(1)!(audioBytes([20, 21]));
+        const edgeStreamResult = await edgeStreamPromise;
+        expect(emittedEdge.map((c) => c.index)).toEqual([0, 1, 2]);
+        expect(new Uint8Array(edgeStreamResult.audio)).toEqual(new Uint8Array([10, 11, 20, 21, 30, 31]));
+
+        // Edge retry safety: once chunk 0 has emitted, a failure on chunk 1 must throw without switching voice.
+        let retrySafetyCalls = 0;
+        setRuntimeFetch((input) => {
+            const url = String(input);
+            if (url.includes('dev.microsofttranslator.com')) {
+                return Promise.resolve(new Response(JSON.stringify({t: freshToken, r: 'eastus'}), {status: 200}));
+            }
+            const id = retrySafetyCalls++;
+            if (id === 0) return Promise.resolve(audioBytes([1]));
+            return new Promise<Response>((resolve) => {
+                setTimeout(() => resolve(new Response('voice err', {status: 404})), 5);
+            });
+        });
+        const emittedBeforeFail: number[] = [];
+        await expect(synthesizeEdgeTts(
+            `${'First adaptive sentence goes right here to trigger split. '}${'Continuation text '.repeat(9)}`,
+            'en-US',
+            [],
+            undefined,
+            {
+                sessionStorage: swrStorage,
+                onChunk: (chunk) => emittedBeforeFail.push(chunk.index),
+            },
+        )).rejects.toMatchObject({statusCode: 404});
+        expect(emittedBeforeFail).toEqual([0]);
+        expect(retrySafetyCalls).toBe(2);
     });
 });
 
@@ -292,6 +358,22 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
         expect(multi.voice).toBe('Youdao (UK)');
         expect(multi.source).toBe('youdao');
         expect(new Uint8Array(multi.audio)).toEqual(new Uint8Array([1, 2]));
+
+        // Out-of-order Youdao chunks emit strictly in order via onChunk.
+        const youdaoDeferred: Array<(res: Response) => void> = [];
+        setRuntimeFetch(() => new Promise<Response>((resolve) => { youdaoDeferred.push(resolve); }));
+        const youdaoEmitted: Array<{index: number; bytes: number[]}> = [];
+        const youdaoStream = synthesizeYoudaoTts(`${'hello '.repeat(35)}world`, 'en-GB', undefined, {
+            onChunk: (chunk) => youdaoEmitted.push({index: chunk.index, bytes: Array.from(new Uint8Array(chunk.audio))}),
+        });
+        await vi.waitFor(() => expect(youdaoDeferred).toHaveLength(2));
+        youdaoDeferred[1]!(audioBytes([2]));
+        await Promise.resolve();
+        expect(youdaoEmitted).toEqual([]);
+        youdaoDeferred[0]!(audioBytes([1]));
+        const youdaoRes = await youdaoStream;
+        expect(youdaoEmitted).toEqual([{index: 0, bytes: [1]}, {index: 1, bytes: [2]}]);
+        expect(new Uint8Array(youdaoRes.audio)).toEqual(new Uint8Array([1, 2]));
 
         setRuntimeFetch(async () => new Response('fail', {status: 503}));
         await expect(synthesizeYoudaoTts('hello', 'en-US')).rejects.toMatchObject({statusCode: 503});
@@ -352,6 +434,22 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
         expect(result.source).toBe('google');
         expect(result.voice).toBe('Google TTS');
         expect(new Uint8Array(result.audio)).toEqual(new Uint8Array([1, 99, 2, 99]));
+
+        // Out-of-order Google chunks emit strictly in order via onChunk.
+        const googleDeferred: Array<(res: Response) => void> = [];
+        setRuntimeFetch(() => new Promise<Response>((resolve) => { googleDeferred.push(resolve); }));
+        const googleEmitted: Array<{index: number; bytes: number[]}> = [];
+        const googleStream = synthesizeGoogleTts(`${'sentence '.repeat(25)}end.`, 'fr-FR', undefined, {
+            onChunk: (chunk) => googleEmitted.push({index: chunk.index, bytes: Array.from(new Uint8Array(chunk.audio))}),
+        });
+        await vi.waitFor(() => expect(googleDeferred).toHaveLength(2));
+        googleDeferred[1]!(audioBytes([2, 88]));
+        await Promise.resolve();
+        expect(googleEmitted).toEqual([]);
+        googleDeferred[0]!(audioBytes([1, 88]));
+        const googleRes = await googleStream;
+        expect(googleEmitted).toEqual([{index: 0, bytes: [1, 88]}, {index: 1, bytes: [2, 88]}]);
+        expect(new Uint8Array(googleRes.audio)).toEqual(new Uint8Array([1, 88, 2, 88]));
 
         setRuntimeFetch(async () => new Response('blocked', {status: 429}));
         await expect(synthesizeGoogleTts('hi', 'en')).rejects.toMatchObject({statusCode: 429});

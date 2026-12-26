@@ -2,11 +2,14 @@ import {describe, expect, it} from 'vitest';
 import {
     buildEdgeTtsSsml,
     concatEdgeTtsAudio,
+    createOrderedChunkEmitter,
     edgeTtsLimits,
     edgeTtsTokenExpiry,
     edgeTtsVoiceCandidatesForLanguage,
     normalizeEdgeTtsLanguage,
+    splitAdaptiveOnlineTtsText,
     splitEdgeTtsText,
+    type OnlineTtsStreamChunk,
 } from '@/src/features/selection-translation/services/edgeTtsPolicy';
 
 function base64UrlJson(value: unknown): string {
@@ -115,5 +118,52 @@ describe('Edge TTS pure policy', () => {
         expect(edgeTtsTokenExpiry('opaque-token', now)).toBe(now + edgeTtsLimits.fallbackTokenLifetimeMs);
         expect(edgeTtsTokenExpiry('header.%%%invalid.signature', now)).toBe(now + edgeTtsLimits.fallbackTokenLifetimeMs);
         expect(edgeTtsTokenExpiry('opaque-token')).toBeGreaterThan(Date.now());
+    });
+
+    it('adaptively splits a single long chunk on natural sentence or clause boundaries without exceeding maxChunks', () => {
+        // Already multi-chunk, maxChunks < 2, or short text stays untouched.
+        expect(splitAdaptiveOnlineTtsText(['a', 'b'], 8)).toEqual(['a', 'b']);
+        expect(splitAdaptiveOnlineTtsText(['a'.repeat(200)], 1)).toEqual(['a'.repeat(200)]);
+        expect(splitAdaptiveOnlineTtsText(['Short text.'], 8)).toEqual(['Short text.']);
+
+        // English sentence boundary inside default 32-140 char window.
+        const enText = `${'Hello world '.repeat(5)}done. ${'Continuation sentence '.repeat(6).trim()}`;
+        const enChunks = splitAdaptiveOnlineTtsText([enText], 8);
+        expect(enChunks).toHaveLength(2);
+        expect(enChunks[0]?.endsWith('.')).toBe(true);
+        expect(enChunks[0]!.length).toBeGreaterThanOrEqual(32);
+        expect(enChunks[0]!.length).toBeLessThanOrEqual(140);
+        expect(enChunks.join(' ')).toBe(enText);
+
+        // CJK clause boundary fallback when no sentence terminator exists in window.
+        const zhText = `${'甲'.repeat(60)}，${'乙'.repeat(130)}`;
+        const zhChunks = splitAdaptiveOnlineTtsText([zhText], 3, {triggerChars: 150, minFirstChunkChars: 30, maxFirstChunkChars: 100});
+        expect(zhChunks).toHaveLength(2);
+        expect(zhChunks[0]).toBe(`${'甲'.repeat(60)}，`);
+        expect(zhChunks.join('')).toBe(zhText);
+
+        // No natural boundary inside window keeps original chunk untouched.
+        const unbroken = 'x'.repeat(200);
+        expect(splitAdaptiveOnlineTtsText([unbroken], 8)).toEqual([unbroken]);
+    });
+
+    it('flushes ordered stream chunks strictly in index order only for multi-chunk synthesis', () => {
+        expect(createOrderedChunkEmitter(2, 'audio/mpeg', 'v')).toBeNull();
+        expect(createOrderedChunkEmitter(1, 'audio/mpeg', 'v', () => undefined)).toBeNull();
+
+        const received: OnlineTtsStreamChunk[] = [];
+        const emitter = createOrderedChunkEmitter(3, 'audio/mpeg', 'en-US-AriaNeural', (chunk) => {
+            received.push(chunk);
+        })!;
+        emitter.push(2, new Uint8Array([3]).buffer);
+        expect(received).toHaveLength(0);
+        emitter.push(0, new Uint8Array([1]).buffer);
+        expect(received.map((c) => c.index)).toEqual([0]);
+        emitter.push(1, new Uint8Array([2]).buffer);
+        expect(received.map((c) => [c.index, c.total, c.contentType, c.voice, Array.from(new Uint8Array(c.audio))])).toEqual([
+            [0, 3, 'audio/mpeg', 'en-US-AriaNeural', [1]],
+            [1, 3, 'audio/mpeg', 'en-US-AriaNeural', [2]],
+            [2, 3, 'audio/mpeg', 'en-US-AriaNeural', [3]],
+        ]);
     });
 });

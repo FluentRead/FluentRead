@@ -47,6 +47,73 @@ const VOICE_CANDIDATES_BY_LANGUAGE: Readonly<Record<string, readonly string[]>> 
 const SENTENCE_BOUNDARIES = ['\n', '。', '！', '？', '.', '!', '?'] as const;
 const CLAUSE_BOUNDARIES = ['；', '，', ';', ','] as const;
 
+export interface OnlineTtsStreamChunk {
+    readonly index: number;
+    readonly total: number;
+    readonly audio: ArrayBuffer;
+    readonly contentType: string;
+    readonly voice: string;
+}
+
+export interface AdaptiveFirstChunkOptions {
+    readonly minFirstChunkChars?: number;
+    readonly maxFirstChunkChars?: number;
+    readonly triggerChars?: number;
+}
+
+export interface OrderedChunkEmitter {
+    push(index: number, audio: ArrayBuffer): void;
+}
+
+/**
+ * 为并发拉取的多段在线 TTS 提供严格按索引（0, 1, 2, ...）顺序的渐进推送器。
+ * 仅在多段（total >= 2）且调用方提供 onChunk 时启用，确保短文本保持单包语义。
+ */
+export function createOrderedChunkEmitter(
+    total: number,
+    contentType: string,
+    voice: string,
+    onChunk?: (chunk: OnlineTtsStreamChunk) => void,
+): OrderedChunkEmitter | null {
+    if (!onChunk || total < 2) return null;
+    const pending = new Array<ArrayBuffer | undefined>(total);
+    let nextIndex = 0;
+    return {
+        push(index: number, audio: ArrayBuffer): void {
+            pending[index] = audio;
+            while (nextIndex < total && pending[nextIndex] !== undefined) {
+                const ready = pending[nextIndex]!;
+                pending[nextIndex] = undefined;
+                onChunk({index: nextIndex, total, audio: ready, contentType, voice});
+                nextIndex += 1;
+            }
+        },
+    };
+}
+
+/**
+ * 当首段尚未切分且文本超过触发阈值时，优先在句末或子句标点处拆出短首段（默认 32–140 字），
+ * 让在线 TTS 首包更快返回；不满足条件或找不到自然边界时保持原分段不变。
+ */
+export function splitAdaptiveOnlineTtsText(
+    chunks: readonly string[],
+    maxChunks: number,
+    options?: AdaptiveFirstChunkOptions,
+): string[] {
+    if (chunks.length !== 1 || maxChunks < 2) return [...chunks];
+    const text = chunks[0]!;
+    const triggerChars = options?.triggerChars ?? 140;
+    if (text.length <= triggerChars) return [...chunks];
+    const minChars = options?.minFirstChunkChars ?? 32;
+    const maxChars = Math.min(options?.maxFirstChunkChars ?? 140, text.length - 1);
+    const sentence = lastIndexOfAny(text, SENTENCE_BOUNDARIES, maxChars - 1);
+    const boundary = sentence >= minChars - 1
+        ? sentence
+        : lastIndexOfAny(text, CLAUSE_BOUNDARIES, maxChars - 1);
+    if (boundary < minChars - 1) return [...chunks];
+    return [text.slice(0, boundary + 1).trim(), text.slice(boundary + 1).trim()];
+}
+
 export function normalizeEdgeTtsLanguage(language: string): string {
     const normalized = String(language || '').replace(/_/gu, '-').trim();
     if (!normalized || normalized === 'auto' || normalized === 'detect') return 'en-US';

@@ -12,7 +12,13 @@ import {
     runtimeFetch,
 } from '@/src/platform/http/runtime';
 import {createAbortError as createNamedAbortError, createTimeoutError} from '@/src/shared/function/abort';
-import {concatEdgeTtsAudio, splitTtsTextByChars} from './edgeTtsPolicy';
+import {
+    concatEdgeTtsAudio,
+    createOrderedChunkEmitter,
+    splitAdaptiveOnlineTtsText,
+    splitTtsTextByChars,
+    type OnlineTtsStreamChunk,
+} from './edgeTtsPolicy';
 import {isAcceptableAudioContentType, looksLikeHtmlOrJsonPayload} from './ttsResponseValidation';
 
 export interface GoogleTtsAudio {
@@ -25,6 +31,7 @@ export interface GoogleTtsAudio {
 export interface SynthesizeGoogleTtsOptions {
     readonly timeoutMs?: number;
     readonly concurrency?: number;
+    readonly onChunk?: (chunk: OnlineTtsStreamChunk) => void;
 }
 
 export const googleTtsLimits = Object.freeze({
@@ -132,11 +139,12 @@ export async function synthesizeGoogleTts(
     if (!trimmed) throw new Error('Google TTS 文本为空');
 
     const tl = normalizeGoogleTtsLanguage(language);
-    const chunks = splitGoogleTtsText(trimmed);
+    const chunks = splitAdaptiveOnlineTtsText(splitGoogleTtsText(trimmed), googleTtsLimits.maxChunks);
     const timeoutMs = options?.timeoutMs ?? googleTtsLimits.defaultTimeoutMs;
     const concurrency = Math.max(1, options?.concurrency ?? googleTtsLimits.defaultConcurrency);
 
     const audioBuffers = new Array<ArrayBuffer>(chunks.length);
+    const emitter = createOrderedChunkEmitter(chunks.length, 'audio/mpeg', 'Google TTS', options?.onChunk);
     const batchController = new AbortController();
     const onCallerAbort = () => batchController.abort(signal?.reason);
     signal?.addEventListener('abort', onCallerAbort, {once: true});
@@ -157,6 +165,7 @@ export async function synthesizeGoogleTts(
                     batchController.signal,
                     timeoutMs,
                 );
+                emitter?.push(currentIndex, audioBuffers[currentIndex]!);
             } catch (error) {
                 if (!hasError) {
                     hasError = true;

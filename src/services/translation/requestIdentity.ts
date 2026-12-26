@@ -170,12 +170,15 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             ? glossaryEntries.map(({source, target}) => ({source, target: target || source}))
             : getTranslationGlossaryTerms(current, origin);
 
-        const usesPageContext = isAIContextEnabled(execution, modelOverride) || Boolean(subtitleContext);
+        const isVideoContext = current.glossaryMatchContext?.context === 'video';
+        const promptBasedAI = isPromptBasedAI(current, service, modelOverride);
+        const normalizedRequestMode = mode === 'batch' && !promptBasedAI ? 'single' : mode;
+        const usesPageContext = !isVideoContext && (isAIContextEnabled(execution, modelOverride) || Boolean(subtitleContext));
         const model = getSelectedModel(current, service, modelOverride);
         const omitSystemRole = shouldOmitCustomOpenAISystemRole(current.customOpenAIProviders, service);
 
         return deps.buildTranslationCacheKey({
-            requestMode: mode,
+            requestMode: normalizedRequestMode,
             sourceText: origin,
             ...(import.meta.env.BROWSER !== 'userscript' && imageLabelSlots
                 ? {imageLabelContext: {version: 1, slots: imageLabelSlots}} : {}),
@@ -187,7 +190,8 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             ...(execution.acceptUnchangedResult ? {unchangedResultPolicy: 1} : {}),
             ...(supportsNativeTranslationBatch(service) ? {enableNativeBatch: execution.nativeBatchEnabled} : {}),
             model,
-            ...(subtitleContext ? {subtitleContext: subtitleContext.slice(0, SUBTITLE_CONTEXT_LIMIT)} : {}),
+            ...(subtitleContext && !isVideoContext ? {subtitleContext: subtitleContext.slice(0, SUBTITLE_CONTEXT_LIMIT)} : {}),
+            ...(isVideoContext ? {videoCachePolicy: {version: 1}} : {}),
             endpoint: getProviderEndpoint(current, service),
             azureOpenaiEndpoint: service === 'azureOpenai' ? current.azureOpenaiEndpoint : undefined,
             ...(service === 'freeTranslation' ? {freeTranslationPolicy: getFreeTranslationPolicy(current)} : {}),
@@ -208,7 +212,7 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             deepseekApiType: current.deepseekApiType,
             modelThinking: execution.thinking,
             ...(isLocalQwenTranslation(current, service, model)
-                ? {localQwenPrompt: current.glossaryMatchContext?.context === 'video' ? 'subtitle-v1' : 'web-v1'} : {}),
+                ? {localQwenPrompt: isVideoContext ? 'subtitle-v1' : 'web-v1'} : {}),
             transportProfile: deps.serviceTypes.isAiSdk(service)
                 ? deps.endpointResolver.aiSdkTransportProfile
                 : undefined,

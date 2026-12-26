@@ -7,6 +7,9 @@
 
 import type {
     TranslationBrokerDependencies,
+    TranslationCacheEntry,
+    TranslationCacheScope,
+    TranslationCacheWriteOptions,
     TranslationProviderConfigSnapshot,
 } from '../types';
 import type {CacheRequestMode, createTranslationIdentityPolicy} from '../requestIdentity';
@@ -32,8 +35,8 @@ import {
 } from './protocol';
 
 interface DeferredCachePort {
-    setDeferred?: (key: string, value: string) => Promise<boolean>;
-    setManyDeferred?: (entries: readonly {key: string; value: string}[]) => Promise<boolean>;
+    setDeferred?: (key: string, value: string, now?: number, options?: TranslationCacheWriteOptions) => Promise<boolean>;
+    setManyDeferred?: (entries: readonly TranslationCacheEntry[], now?: number) => Promise<boolean>;
 }
 
 interface PendingCacheValue {
@@ -421,20 +424,37 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         return write.finally(cleanup);
     }
 
-    async function persistCacheWrite(generation: number, key: string, value: string): Promise<void> {
+    async function persistCacheWrite(
+        generation: number,
+        key: string,
+        value: string,
+        scope?: TranslationCacheScope,
+    ): Promise<void> {
         if (generation !== cacheGeneration) return;
         const deferred = (deps.cache as DeferredCachePort).setDeferred;
         const pendingEntries = [{key, pendingValue: {generation, value} as PendingCacheValue}];
         if (deferred) {
             // 延迟写回已同步写入 L1 内存并登记到 pendingCacheValues / pendingCacheWrites；
             // 不再阻塞等待 120ms 合并定时器，clear 屏障仍会严格排空所有迟到写入。
-            const write = trackCacheWrite(generation, pendingEntries, () => deferred.call(deps.cache, key, value));
+            const write = trackCacheWrite(
+                generation,
+                pendingEntries,
+                () => scope === 'video'
+                    ? deferred.call(deps.cache, key, value, now(), {scope})
+                    : deferred.call(deps.cache, key, value),
+            );
             void write.catch((error) => warn('[FluentRead] translation cache write failed:', error));
             return;
         }
         // 非延迟缓存端口沿用有界持久化等待，防止 MV3 service worker 在写入完成前挂起。
         await waitForBoundedPersistence(
-            trackCacheWrite(generation, pendingEntries, () => deps.cache.set(key, value)),
+            trackCacheWrite(
+                generation,
+                pendingEntries,
+                () => scope === 'video'
+                    ? deps.cache.set(key, value, now(), {scope})
+                    : deps.cache.set(key, value),
+            ),
             {
                 graceMs: deps.persistenceGraceMs,
                 onFailure: (error) => warn('[FluentRead] translation cache write failed:', error),
@@ -445,22 +465,36 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
 
     async function persistCacheBatchWrite(
         generation: number,
-        entries: readonly {key: string; value: string}[],
+        entries: readonly TranslationCacheEntry[],
+        scope?: TranslationCacheScope,
     ): Promise<void> {
         if (entries.length === 0 || generation !== cacheGeneration) return;
         if (entries.length === 1 || (!deps.cache.setMany && !(deps.cache as DeferredCachePort).setManyDeferred)) {
-            await Promise.all(entries.map(({key, value}) => persistCacheWrite(generation, key, value)));
+            await Promise.all(entries.map(({key, value}) => persistCacheWrite(generation, key, value, scope)));
             return;
         }
+        const scopedEntries = scope === 'video' ? entries.map(entry => ({...entry, scope})) : entries;
         const deferredMany = (deps.cache as DeferredCachePort).setManyDeferred;
         const pendingEntries = entries.map(({key, value}) => ({key, pendingValue: {generation, value} as PendingCacheValue}));
         if (deferredMany) {
-            const write = trackCacheWrite(generation, pendingEntries, () => deferredMany.call(deps.cache, entries));
+            const write = trackCacheWrite(
+                generation,
+                pendingEntries,
+                () => scope === 'video'
+                    ? deferredMany.call(deps.cache, scopedEntries, now())
+                    : deferredMany.call(deps.cache, scopedEntries),
+            );
             void write.catch((error) => warn('[FluentRead] translation cache write failed:', error));
             return;
         }
         await waitForBoundedPersistence(
-            trackCacheWrite(generation, pendingEntries, () => deps.cache.setMany!(entries)),
+            trackCacheWrite(
+                generation,
+                pendingEntries,
+                () => scope === 'video'
+                    ? deps.cache.setMany!(scopedEntries, now())
+                    : deps.cache.setMany!(scopedEntries),
+            ),
             {
                 graceMs: deps.persistenceGraceMs,
                 onFailure: (error) => warn('[FluentRead] translation cache write failed:', error),

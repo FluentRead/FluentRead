@@ -32,7 +32,14 @@ vi.mock('@/src/services/translation/client', () => ({
 }));
 vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({annotateVideoReading: ports.annotate}));
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: ports.send}));
-vi.mock('webextension-polyfill', () => ({default: {runtime: {getURL: (path: string) => 'chrome-extension://fixture/' + path}}}));
+vi.mock('webextension-polyfill', () => ({default: {runtime: {
+  getURL: (path: string) => 'chrome-extension://fixture/' + path,
+  sendMessage: vi.fn(async (message: {type?: string; request?: {origins?: readonly string[]}}) => (
+    message.type === 'bulkLookupVideoTranslationCache'
+      ? {success: true, translations: (message.request?.origins ?? []).map(() => null)}
+      : undefined
+  )),
+}}}));
 vi.mock('@/src/platform/storage/downloadProgress', () => ({watchContentDownloadProgress: ports.watchProgress}));
 vi.mock('@/src/platform/browser/capabilities', async original => ({
   ...await original<typeof import('@/src/platform/browser/capabilities')>(),
@@ -2818,5 +2825,83 @@ describe('PR-2 YouTube Live prefix debounce and seeking preemption', () => {
     f.emitVideo('seeking');
     expect(firstSignal.aborted).toBe(true);
     dispose();
+  });
+
+  it('hydrates track cache via single bulkLookup IPC, clears L1 on invalidation, skips when useCache=false, and unsubscribes on destroy', async () => {
+    const browserMock = (await import('webextension-polyfill')).default;
+    const {invalidateVideoTranslationCaches} = await import('@/src/features/video-subtitle/content/cacheInvalidation');
+    const sendMessage = vi.mocked(browserMock.runtime.sendMessage);
+    sendMessage.mockClear();
+    const cachedMap = new Map<string, string>([
+      ['First hydrated line', '首句命中'],
+      ['Later hydrated line', '后句命中'],
+    ]);
+    let resolveLookup!: (value: {success: boolean; translations: Array<string | null>}) => void;
+    sendMessage.mockImplementationOnce((message: unknown) => {
+      const payload = message as {type?: string; request?: {origins?: readonly string[]}};
+      expect(payload.type).toBe('bulkLookupVideoTranslationCache');
+      expect(payload.request?.origins).toEqual(['First hydrated line', 'Upcoming batch one', 'Upcoming batch two', 'Later hydrated line']);
+      return new Promise(resolve => { resolveLookup = resolve; });
+    });
+
+    ports.config.videoPreferHumanSubtitles = false;
+    ports.translate.mockClear();
+    const f = fixture(undefined, 'youtube');
+    f.video.currentTime = 0.5;
+    const dispose = f.start();
+    const trackUrl = 'https://www.youtube.com/api/timedtext?v=cue-proof&lang=en&pot=p1';
+    f.emitTimedText([
+      {startMs: 0, durationMs: 2000, text: 'First hydrated line'},
+      {startMs: 2500, durationMs: 2000, text: 'First hydrated line'},
+      {startMs: 5000, durationMs: 2000, text: 'Upcoming batch one'},
+      {startMs: 8000, durationMs: 2000, text: 'Upcoming batch two'},
+      {startMs: 60000, durationMs: 2000, text: 'Later hydrated line'},
+    ], trackUrl);
+    resolveLookup({success: true, translations: ['首句命中', null, null, '后句命中']});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(ports.translate).toHaveBeenCalledWith('Upcoming batch one', expect.any(AbortSignal), undefined, expect.objectContaining({prefetch: true}));
+    expect(ports.translate).toHaveBeenCalledWith('Upcoming batch two', expect.any(AbortSignal), undefined, expect.objectContaining({prefetch: true}));
+
+    // Later hydrated line is far beyond pretranslation window, so it must hit L1 RAM without calling ports.translate.
+    ports.translate.mockClear();
+    f.video.currentTime = 60.5;
+    f.setCaption('Later hydrated line');
+    await settle();
+    expect(ports.translate).not.toHaveBeenCalled();
+
+    // Global cache invalidation wipes L1 RAM so the same line must be translated again.
+    invalidateVideoTranslationCaches();
+    await settle();
+    expect(ports.translate).toHaveBeenCalledWith('Later hydrated line', expect.any(AbortSignal), undefined, {prefetch: false});
+
+    // Config change invalidates memoized fingerprint and triggers re-hydration.
+    sendMessage.mockClear();
+    sendMessage.mockImplementation(async (message: unknown) => {
+      const payload = message as {type?: string; request?: {origins?: readonly string[]}};
+      return {
+        success: true,
+        translations: (payload.request?.origins ?? []).map(text => cachedMap.get(text) ?? null),
+      };
+    });
+    ports.config.to = 'ja';
+    for (const listener of [...ports.subscribers]) listener(ports.config);
+    await settle();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    // useCache: false skips bulk lookup completely.
+    sendMessage.mockClear();
+    ports.config.useCache = false;
+    ports.config.to = 'ko';
+    for (const listener of [...ports.subscribers]) listener(ports.config);
+    await settle();
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    // After destroy, global invalidation no longer triggers listener work.
+    dispose();
+    ports.translate.mockClear();
+    invalidateVideoTranslationCaches();
+    await settle();
+    expect(ports.translate).not.toHaveBeenCalled();
   });
 });

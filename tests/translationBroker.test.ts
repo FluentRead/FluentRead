@@ -56,6 +56,7 @@ type CacheIdentity = {
     context?: string;
     pageContext?: string;
     pageContextValidationPolicy?: {version: number};
+    videoCachePolicy?: {version: number};
     sourceLanguageDetectionText?: string;
 };
 
@@ -296,12 +297,68 @@ describe('translation broker', () => {
         expect(mocks.service.mock.calls.at(-1)![0].pageContext).toBe('');
         expect(translationCacheIdentities().every(identity => !Object.hasOwn(identity, 'subtitleContext'))).toBe(true);
     });
-    it('允许提示词 AI 在 video 字幕语境消费有界相邻字幕参考并隔离缓存身份', async () => {
+    it('允许提示词 AI 在 video 字幕语境消费有界相邻字幕参考，并对漂移窗口复用规范缓存身份', async () => {
         mocks.config.service = 'ai'; mocks.config.enableAIContext = false;
         mocks.service.mockImplementation(async message => message.subtitleContext?.includes('cue A') ? '视频甲' : '视频乙');
         await expect(translateWithCache({origin: 'Same cue', glossaryContext: 'video', subtitleContext: 'cue A', useCache: true})).resolves.toBe('视频甲');
+        await expect(translateWithCache({origin: 'Same cue', glossaryContext: 'video', subtitleContext: 'cue B', useCache: true})).resolves.toBe('视频甲');
+        expect(mocks.service).toHaveBeenCalledTimes(1);
+        expect(mocks.service.mock.calls[0]![0].subtitleContext).toBe('cue A');
+        const videoIdentities = translationCacheIdentities();
+        expect(videoIdentities.every(identity => !Object.hasOwn(identity, 'subtitleContext'))).toBe(true);
+        expect(videoIdentities.every(identity => identity.videoCachePolicy?.version === 1)).toBe(true);
+        expect(mocks.cacheSet).toHaveBeenCalledWith(expect.any(String), '视频甲', expect.any(Number), {scope: 'video'});
+
+        // 变更 model / systemRole / userRole / customBody / customHeaders / thinking 仍须失效。
+        mocks.config.model.ai = 'ai-model-2';
         await expect(translateWithCache({origin: 'Same cue', glossaryContext: 'video', subtitleContext: 'cue B', useCache: true})).resolves.toBe('视频乙');
         expect(mocks.service).toHaveBeenCalledTimes(2);
+    });
+    it('video AI 多段批译去重短句并写回规范 singleMirrors，滑窗偏移命中缓存且不改变非 video 契约', async () => {
+        mocks.config.service = 'ai'; mocks.config.enableAIContext = false;
+        const translate = (text: string) => text
+            .replaceAll('Second line', '第二句')
+            .replaceAll('Third line', '第三句')
+            .replaceAll('Hi', '嗨');
+        mocks.service.mockImplementation(async ({origin}: {origin: string | string[]}) => (
+            Array.isArray(origin) ? origin.map(translate) : translate(origin)
+        ));
+        await expect(translateWithCache({
+            origin: ['Hi', 'Second line', 'Hi'],
+            aiMultiSegment: true,
+            glossaryContext: 'video',
+            subtitleContext: 'window 1',
+            useCache: true,
+        })).resolves.toEqual(['嗨', '第二句', '嗨']);
+        expect(mocks.service).toHaveBeenCalledTimes(1);
+        expect(String(mocks.service.mock.calls[0]![0].origin)).not.toMatch(/Hi.*Hi/su);
+        const cachedIdentities = [...mocks.cacheStore.keys()].map(key => JSON.parse(key) as CacheIdentity);
+        expect(cachedIdentities.some(id => id.requestMode === 'ai-multi-segment' && id.sourceText === 'Hi' && !Object.hasOwn(id, 'subtitleContext'))).toBe(true);
+        expect(cachedIdentities.some(id => id.requestMode === 'single' && id.sourceText === 'Hi' && id.pageContext === undefined && !Object.hasOwn(id, 'subtitleContext'))).toBe(true);
+
+        // 滑窗偏移 + 不同 subtitleContext：重叠句直接命中，仅新句上行。
+        await expect(translateWithCache({
+            origin: ['Second line', 'Third line'],
+            aiMultiSegment: true,
+            glossaryContext: 'video',
+            subtitleContext: 'window 2',
+            useCache: true,
+        })).resolves.toEqual(['第二句', '第三句']);
+        expect(mocks.service).toHaveBeenCalledTimes(2);
+        expect(mocks.service.mock.calls[1]![0].origin).toBe('Third line');
+    });
+    it('确定性机翻统一 batch 与 single 缓存键，而提示词 AI 仍保持 batch 独立模式', async () => {
+        mocks.config.service = 'mock';
+        mocks.service.mockImplementation(async ({origin}: {origin: string | string[]}) => Array.isArray(origin) ? origin.map(item => `机:${item}`) : `机:${origin}`);
+        await expect(translateWithCache({origin: ['Alpha line', 'Beta line'], useCache: true})).resolves.toEqual(['机:Alpha line', '机:Beta line']);
+        await expect(translateWithCache({origin: 'Alpha line', useCache: true})).resolves.toBe('机:Alpha line');
+        expect(mocks.service).toHaveBeenCalledTimes(1);
+        expect(translationCacheIdentities().every(id => id.requestMode === 'single')).toBe(true);
+        mocks.service.mockClear();
+        await expect(translateWithCache({origin: 'Solo line', useCache: true})).resolves.toBe('机:Solo line');
+        await expect(translateWithCache({origin: ['Solo line', 'Next line'], useCache: true})).resolves.toEqual(['机:Solo line', '机:Next line']);
+        expect(mocks.service).toHaveBeenCalledTimes(2);
+        expect(mocks.service.mock.calls[1]![0].origin).toEqual(['Next line']);
     });
     it('video 字幕请求跳过网页 addPageSummary 摘要调用且仍保留 subtitleContext', async () => {
         mocks.config.service = 'ai'; mocks.config.enableAIContext = true;

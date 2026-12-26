@@ -1675,6 +1675,8 @@ export default defineConfig({
                 'src/app/document-translation/index.ts',
                 'src/features/video-subtitle/content/liveCaptionDebounce.ts',
                 'src/features/video-subtitle/content/videoBatchTranslate.ts',
+                'src/features/video-subtitle/content/cacheInvalidation.ts',
+                'src/features/video-subtitle/content/trackCacheHydration.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

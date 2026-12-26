@@ -8,12 +8,10 @@ import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import {normalizeSelectionTranslatorDelay} from '@/src/core/config/model';
 import {config} from '@/src/services/config/store';
 import {
-    invalidateFullPageTranslationSessionCache,
-    isCommandPaletteMounted,
-    openCommandPalette,
-    unmountAreaTranslator,
-    unmountImageTranslator,
+    invalidateFullPageTranslationSessionCache, isCommandPaletteMounted, openCommandPalette,
+    unmountAreaTranslator, unmountImageTranslator,
 } from './features';
+import {invalidateVideoTranslationCaches} from '@/src/features/video-subtitle/content/cacheInvalidation';
 import {handleFullPageCompletionQuery} from './fullPageCompletionQuery';
 import {handleContextMenuNotice, handleContextMenuTranslation, handleFavoriteServiceShortcutNotice} from './contextMenuCommands';
 import {browserCapabilities, type BrowserCapabilities} from '@/src/platform/browser/capabilities';
@@ -62,6 +60,7 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
             || payload.type === 'embeddedFrameCommand' || payload.type === 'embeddedFrameRefresh') return false;
         if (payload.type === 'translationCacheCleared') {
             invalidateFullPageTranslationSessionCache();
+            invalidateVideoTranslationCaches();
             sendResponse({status: 'success'});
             return true;
         }

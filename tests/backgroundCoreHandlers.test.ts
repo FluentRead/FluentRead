@@ -295,4 +295,124 @@ describe('缓存清理后的页面失效宽限', () => {
         await expect(unguarded.handle({type: BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE, request: {origins: ['hit']}}, undefined))
             .resolves.toEqual({success: true, translations: ['命中']});
     });
+
+    it('bulkLookupVideoTranslationCache allows content tabs and extension pages, blocks non-video fields, and sanitizes requests', async () => {
+        const {
+            BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE,
+            GET_TRANSLATION_CACHE_STATS_MESSAGE,
+            BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE,
+            TRANSLATION_CACHE_BULK_LOOKUP_MAX_ORIGINS,
+            createVideoTranslationCacheBulkLookupHandler,
+        } = await import('@/src/app/background/handlers/translationCache');
+        const bulkLookupVideo = vi.fn(async (request: {origins: readonly string[]}) => request.origins.map(item => item === 'cue' ? '字幕' : null));
+        const router = createBackgroundMessageRouter<{sender?: {id?: string; url?: string; tab?: {id?: number}}}>(createTranslationCacheHandlers(
+            async () => undefined,
+            async () => ({bytes: 0, entries: 0, maxBytes: 100, maxEntries: 10}),
+            async () => undefined,
+            createTranslationCacheSenderGuards('ext', 'chrome-extension://ext/'),
+            async () => ['nope'],
+            bulkLookupVideo,
+        ));
+        const extSender = {sender: {id: 'ext', url: 'chrome-extension://ext/options.html'}};
+        const httpsTab = {sender: {id: 'ext', url: 'https://www.youtube.com/watch?v=1', tab: {id: 7}}};
+        const httpTab = {sender: {id: 'ext', url: 'http://localhost:3000/video', tab: {id: 0}}};
+        const fileTab = {sender: {id: 'ext', url: 'file:///tmp/demo.html', tab: {id: 2}}};
+
+        // Web tabs still cannot read stats or non-video bulk cache
+        await expect(router.dispatch({type: GET_TRANSLATION_CACHE_STATS_MESSAGE}, httpsTab))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权读取翻译缓存统计'}});
+        await expect(router.dispatch({type: BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE, request: {origins: ['cue']}}, httpsTab))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权批量读取翻译缓存'}});
+
+        // Unauthorized senders rejected for video bulk lookup
+        for (const badSender of [
+            {sender: {id: 'other', url: 'https://example.com', tab: {id: 1}}},
+            {sender: {id: 'ext', url: 'chrome://settings', tab: {id: 1}}},
+            {sender: {id: 'ext', url: 'https://example.com'}},
+            {sender: {id: 'ext', url: 'https://example.com', tab: {id: -1}}},
+        ]) {
+            await expect(router.dispatch({type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE, request: {origins: ['cue']}}, badSender))
+                .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权批量读取视频翻译缓存'}});
+        }
+
+        // Reject malformed or forbidden non-video fields
+        for (const badRequest of [
+            undefined,
+            [],
+            {origins: 'bad'},
+            {origins: [123]},
+            {origins: Array.from({length: TRANSLATION_CACHE_BULK_LOOKUP_MAX_ORIGINS + 1}, () => 'x')},
+            {origins: ['cue'], documentBatch: true},
+            {origins: ['cue'], pageContext: 'secret'},
+            {origins: ['cue'], pageContextId: 'id-1'},
+            {origins: ['cue'], discourseContext: 'disc'},
+            {origins: ['cue'], subtitleContext: 'sub'},
+            {origins: ['cue'], aiMultiSegment: true},
+            {origins: ['cue'], glossaryContext: 'page'},
+            {origins: ['cue'], serviceOverride: 1},
+            {origins: ['cue'], sourceLanguage: 1},
+            {origins: ['cue'], targetLanguage: 1},
+            {origins: ['cue'], modelOverride: 1},
+            {origins: ['cue'], context: 1},
+            {origins: ['cue'], enableNativeBatch: 'yes'},
+            {origins: ['cue'], glossaryIds: 'bad'},
+            {origins: ['cue'], glossaryIds: [123]},
+        ]) {
+            await expect(router.dispatch({type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE, request: badRequest}, httpsTab))
+                .resolves.toEqual({handled: true, response: {success: false, error: '批量缓存查询参数无效'}});
+        }
+
+        // Empty origins short-circuits without invoking handler
+        await expect(router.dispatch({type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE, request: {origins: []}}, extSender))
+            .resolves.toEqual({handled: true, response: {success: true, translations: []}});
+        expect(bulkLookupVideo).not.toHaveBeenCalled();
+
+        // Allowed senders succeed and unknown fields are stripped
+        await expect(router.dispatch({
+            type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE,
+            request: {
+                origins: ['cue', 'miss'],
+                glossaryContext: 'video',
+                serviceOverride: 'openai',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                modelOverride: 'gpt-4o-mini',
+                enableNativeBatch: false,
+                context: '视频字幕：Demo',
+                glossaryIds: ['g1'],
+                extraInjected: 'must-drop',
+            },
+        }, httpsTab)).resolves.toEqual({handled: true, response: {success: true, translations: ['字幕', null]}});
+        expect(bulkLookupVideo).toHaveBeenCalledWith({
+            origins: ['cue', 'miss'],
+            serviceOverride: 'openai',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            modelOverride: 'gpt-4o-mini',
+            enableNativeBatch: false,
+            context: '视频字幕：Demo',
+            glossaryIds: ['g1'],
+        });
+        await expect(router.dispatch({type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE, request: {origins: ['cue'], glossaryIds: null}}, httpTab))
+            .resolves.toEqual({handled: true, response: {success: true, translations: ['字幕']}});
+        await expect(router.dispatch({type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE, request: {origins: ['cue']}}, fileTab))
+            .resolves.toEqual({handled: true, response: {success: true, translations: ['字幕']}});
+        await expect(router.dispatch({type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE, request: {origins: ['cue']}}, extSender))
+            .resolves.toEqual({handled: true, response: {success: true, translations: ['字幕']}});
+
+        // Fallback to isClearSender when isVideoBulkLookupSender is omitted, plus unguarded handler
+        const fallbackRouter = createBackgroundMessageRouter<{sender?: {id?: string; url?: string; tab?: {id?: number}}}>(createTranslationCacheHandlers(
+            async () => undefined,
+            async () => ({bytes: 0, entries: 0, maxBytes: 100, maxEntries: 10}),
+            async () => undefined,
+            {isClearSender: sender => sender?.id === 'clear-ok'},
+            undefined,
+            bulkLookupVideo,
+        ));
+        await expect(fallbackRouter.dispatch({type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE, request: {origins: ['cue']}}, {sender: {id: 'no'}}))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权批量读取视频翻译缓存'}});
+        const unguarded = createVideoTranslationCacheBulkLookupHandler(bulkLookupVideo);
+        await expect(unguarded.handle({type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE, request: {origins: ['cue']}}, undefined))
+            .resolves.toEqual({success: true, translations: ['字幕']});
+    });
 });

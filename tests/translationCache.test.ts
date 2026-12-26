@@ -10,6 +10,7 @@ import {
   TRANSLATION_CACHE_MAX_ENTRY_BYTES,
   TRANSLATION_CACHE_MEMORY_ENTRIES,
   TRANSLATION_CACHE_TTL_MS,
+  TRANSLATION_CACHE_VIDEO_TTL_MS,
   TRANSLATION_CACHE_TOUCH_FLUSH_MS,
   buildTranslationCacheKey,
   canonicalize,
@@ -1146,6 +1147,121 @@ describe('translation cache definite oversize rejection', () => {
       vi.restoreAllMocks();
       await translationCache.clear();
       vi.useRealTimers();
+    }
+  });
+
+  it('enforces 30-day hard TTL, legacy totals rebuild, symmetric quota protection, and atomic clear for video scope', async () => {
+    await resetCache();
+    try {
+      // 1. Legacy v3 totals row missing videoBytes/videoEntries rebuilds cleanly without wiping entries
+      await translationCacheDb.entries.put(record('legacy-web', {createdAt: 1_000, lastAccessedAt: 1_000}));
+      await translationCacheDb.entries.put({
+        ...record('legacy-video', {createdAt: 1_000, lastAccessedAt: 1_000}),
+        expiresAt: 1_000 + TRANSLATION_CACHE_VIDEO_TTL_MS,
+        scope: 'video',
+      });
+      await translationCacheDb.totals.put({id: 'totals', bytes: 1, entries: 1} as never);
+      await expect(translationCache.get('legacy-video', 1_000 + TRANSLATION_CACHE_TTL_MS + 10_000)).resolves.toBe('译文-legacy-video');
+      await expect(translationCache.get('legacy-web', 1_000 + TRANSLATION_CACHE_TTL_MS + 10_000)).resolves.toBeNull();
+      // 30-day hard TTL expires video record
+      await expect(translationCache.get('legacy-video', 1_000 + TRANSLATION_CACHE_VIDEO_TTL_MS)).resolves.toBeNull();
+      await translationCache.clear();
+
+      // 2. setMany with single video record preserves video scope, and multi-record setMany/setDeferred/setManyDeferred preserve scope
+      expect(await translationCache.setMany([{key: 'v-single', value: '单视频', scope: 'video'}], 10_000)).toBe(1);
+      await expect(translationCacheDb.entries.get('v-single')).resolves.toMatchObject({
+        scope: 'video',
+        expiresAt: 10_000 + TRANSLATION_CACHE_VIDEO_TTL_MS,
+      });
+      expect(await translationCache.setMany([
+        {key: 'v-m1', value: '视频一', scope: 'video'},
+        {key: 'w-m1', value: '网页一'},
+      ], 10_000)).toBe(2);
+      // Overwrite web -> video and video -> web keeps totals exact
+      expect(await translationCache.set('w-m1', '变视频', 11_000, {scope: 'video'})).toBe(true);
+      expect(await translationCache.set('v-single', '变网页', 11_000)).toBe(true);
+      const afterFlip = await translationCacheDb.totals.get('totals');
+      expect(afterFlip?.videoEntries).toBe(2);
+      expect(afterFlip?.entries).toBe(3);
+
+      // setDeferred / setManyDeferred preserve video scope and survive >24h sweep
+      expect(await translationCache.setDeferred('v-def', '延迟视频', 10_000, {scope: 'video'})).toBe(true);
+      expect(await translationCache.setManyDeferred([
+        {key: 'v-def2', value: '延迟视频2', scope: 'video'},
+        {key: 'w-def', value: '延迟网页'},
+      ], 10_000)).toBe(true);
+      await translationCache.flushPendingWrites();
+      await translationCache.cleanup(10_000 + TRANSLATION_CACHE_TTL_MS + 5_000);
+      await expect(translationCacheDb.entries.get('v-def')).resolves.toMatchObject({scope: 'video'});
+      await expect(translationCacheDb.entries.get('w-def')).resolves.toBeUndefined();
+      // Remove expired video record via getMany updates video totals accurately
+      await expect(translationCache.getMany(['v-def', 'v-def2'], 10_000 + TRANSLATION_CACHE_VIDEO_TTL_MS + 1)).resolves.toEqual([null, null]);
+
+      // 3. Symmetric entry quota protection within maxEntries=100 (videoCap=50, webCap=50)
+      await translationCache.clear();
+      await translationCache.setLimits({maxBytes: TRANSLATION_CACHE_MAX_BYTES, maxEntries: 100}, 100);
+      const videoSeed = Array.from({length: 30}, (_, i) => ({key: `vs-${i}`, value: `视频${i}`, scope: 'video' as const}));
+      const webFlood = Array.from({length: 80}, (_, i) => ({key: `wf-${i}`, value: `网页${i}`}));
+      await translationCache.setMany(videoSeed, 1_000);
+      await translationCache.setMany(webFlood, 2_000);
+      // All 30 older video entries survive high-churn web browsing; oldest 10 web entries evicted
+      expect(await translationCacheDb.entries.where('key').startsWith('vs-').count()).toBe(30);
+      expect(await translationCacheDb.entries.where('key').startsWith('wf-').count()).toBe(70);
+
+      // Symmetric reverse: video flood >50% cannot evict web entries within web's 50% reserve
+      await translationCache.clear();
+      await translationCache.setLimits({maxBytes: TRANSLATION_CACHE_MAX_BYTES, maxEntries: 100}, 100);
+      const webSeed = Array.from({length: 30}, (_, i) => ({key: `ws-${i}`, value: `网${i}`}));
+      const videoFlood = Array.from({length: 80}, (_, i) => ({key: `vf-${i}`, value: `视${i}`, scope: 'video' as const}));
+      await translationCache.setMany(webSeed, 1_000);
+      await translationCache.setMany(videoFlood, 2_000);
+      expect(await translationCacheDb.entries.where('key').startsWith('ws-').count()).toBe(30);
+      expect(await translationCacheDb.entries.where('key').startsWith('vf-').count()).toBe(70);
+
+      // 4. Symmetric byte quota protection within maxBytes=1MB (videoCapBytes=512KB, webCapBytes=512KB)
+      await translationCache.clear();
+      const oneMb = 1024 * 1024;
+      await translationCache.setLimits({maxBytes: oneMb, maxEntries: 100}, 100);
+      const payload = 'a'.repeat(100_000);
+      await translationCache.setMany([
+        {key: 'bv-0', value: payload, scope: 'video'},
+        {key: 'bv-1', value: payload, scope: 'video'},
+        {key: 'bv-2', value: payload, scope: 'video'},
+        {key: 'bv-3', value: payload, scope: 'video'},
+      ], 1_000);
+      await translationCache.setMany([
+        {key: 'bw-0', value: payload},
+        {key: 'bw-1', value: payload},
+        {key: 'bw-2', value: payload},
+        {key: 'bw-3', value: payload},
+        {key: 'bw-4', value: payload},
+        {key: 'bw-5', value: payload},
+        {key: 'bw-6', value: payload},
+      ], 2_000);
+      expect(await translationCacheDb.entries.where('key').startsWith('bv-').count()).toBe(4);
+      expect((await translationCacheDb.totals.get('totals'))!.bytes).toBeLessThanOrEqual(oneMb);
+
+      // Reverse byte overflow: video >512KB evicts oldest video while protecting <=512KB web
+      await translationCache.clear();
+      await translationCache.setLimits({maxBytes: oneMb, maxEntries: 100}, 100);
+      await translationCache.setMany([
+        {key: 'rbw-0', value: payload},
+        {key: 'rbw-1', value: payload},
+        {key: 'rbw-2', value: payload},
+      ], 1_000);
+      await translationCache.setMany(
+        Array.from({length: 9}, (_, i) => ({key: `rbv-${i}`, value: payload, scope: 'video' as const})),
+        2_000,
+      );
+      expect(await translationCacheDb.entries.where('key').startsWith('rbw-').count()).toBe(3);
+      expect((await translationCacheDb.totals.get('totals'))!.bytes).toBeLessThanOrEqual(oneMb);
+
+      // 5. clear() wipes both scopes atomically
+      await translationCache.clear();
+      expect(await translationCacheDb.entries.count()).toBe(0);
+      expect(await translationCacheDb.totals.count()).toBe(0);
+    } finally {
+      await resetCache();
     }
   });
 });

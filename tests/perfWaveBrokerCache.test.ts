@@ -1824,4 +1824,324 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
             vi.resetModules();
         }
     });
+
+    it('bulkLookupVideoTranslationCache matches MT batch/single and LLM single/batch singleMirrors with one getMany call', async () => {
+        vi.resetModules();
+        const cfg = normalizeConfig({
+            service: 'openai',
+            from: 'en',
+            to: 'zh-Hans',
+            useCache: true,
+            enableAIContext: true,
+            apiKeys: {openai: ['sk-test-key']},
+            glossaryEnabled: true,
+            glossaryLibraries: [{
+                id: 'lib-video',
+                name: 'Video Glossary',
+                enabled: true,
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                domains: [],
+                entries: [{id: 'v1', source: 'Transformer', target: '变换器', caseSensitive: false}],
+            }],
+            videoGlossaryIds: ['lib-video'],
+        });
+        const store = new Map<string, string>();
+        const getMany = vi.fn(async (keys: readonly string[]) => keys.map(key => store.get(key) ?? null));
+        const setDeferred = vi.fn(async (key: string, value: string, _now?: number, _options?: unknown) => {
+            store.set(key, value);
+            return true;
+        });
+        const setManyDeferred = vi.fn(async (entries: readonly {key: string; value: string; scope?: string}[], _now?: number) => {
+            entries.forEach(({key, value}) => { store.set(key, value); });
+            return true;
+        });
+        const fakeCache = {
+            get: vi.fn(async (key: string) => store.get(key) ?? null),
+            getMany,
+            set: vi.fn(async (key: string, value: string, _now?: number, _options?: unknown) => { store.set(key, value); return true; }),
+            setMany: vi.fn(async (entries: readonly {key: string; value: string; scope?: string}[], _now?: number) => {
+                entries.forEach(({key, value}) => { store.set(key, value); });
+                return entries.length;
+            }),
+            setDeferred,
+            setManyDeferred,
+            clear: vi.fn(async () => { store.clear(); }),
+            cleanup: vi.fn(async () => undefined),
+            getStats: vi.fn(async () => ({bytes: 0, entries: store.size, maxBytes: 1024, maxEntries: 100})),
+            setLimits: vi.fn(async () => undefined),
+        };
+        vi.doMock('@/src/services/config/store', () => ({
+            config: cfg,
+            configReady: Promise.resolve(),
+            subscribeConfig: () => () => undefined,
+        }));
+        vi.doMock('@/src/services/translation/cache', async (importOriginal) => {
+            const actual = await importOriginal<typeof import('@/src/services/translation/cache')>();
+            return {...actual, translationCache: fakeCache};
+        });
+        vi.doMock('@/src/providers/translation/registry', () => ({
+            translationProviderRegistry: {
+                openai: vi.fn(async (req: {origin: string}) => req.origin
+                    .replace(/Transformer explains video captions cleanly\./gu, '变换器清晰解释视频字幕。')
+                    .replace(/Standalone cue/gu, '独立字幕')
+                    .replace(/Hi/gu, '嗨')),
+                microsoft: vi.fn(async (req: {origin: string | string[]}) => (
+                    Array.isArray(req.origin)
+                        ? req.origin.map(item => `微:${item}`)
+                        : `微:${req.origin}`
+                )),
+            },
+        }));
+        try {
+            const rt = await import('@/src/app/translation/runtime');
+
+            // 1. MT batch write -> bulkLookupVideoTranslationCache single hit
+            await rt.translateWithCache({
+                origin: ['Cue one', 'Cue two'],
+                serviceOverride: 'microsoft',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                glossaryContext: 'video',
+            });
+            expect(setManyDeferred).toHaveBeenLastCalledWith(
+                expect.arrayContaining([expect.objectContaining({scope: 'video'})]),
+                expect.any(Number),
+            );
+            getMany.mockClear();
+            await expect(rt.bulkLookupVideoTranslationCache({
+                origins: ['Cue one', '   ', 'Cue two', 'Cue three'],
+                serviceOverride: 'microsoft',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+            })).resolves.toEqual(['微:Cue one', '   ', '微:Cue two', null]);
+            expect(getMany).toHaveBeenCalledTimes(1);
+
+            // 2. LLM batch with subtitleContext + glossary + duplicate short cues -> canonical singleMirrors hit
+            await rt.translateWithCache({
+                origin: ['Hi', 'Transformer explains video captions cleanly.', 'Hi'],
+                serviceOverride: 'openai',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                glossaryContext: 'video',
+                subtitleContext: 'volatile window 1',
+                aiMultiSegment: true,
+            });
+            // Single video cue write tags deferred single with scope: 'video'
+            await rt.translateWithCache({
+                origin: 'Standalone cue',
+                serviceOverride: 'openai',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                glossaryContext: 'video',
+                subtitleContext: 'volatile single window',
+            });
+            expect(setDeferred).toHaveBeenLastCalledWith(
+                expect.any(String),
+                '独立字幕',
+                expect.any(Number),
+                {scope: 'video'},
+            );
+            getMany.mockClear();
+            await expect(rt.bulkLookupVideoTranslationCache({
+                origins: ['Hi', 'Transformer explains video captions cleanly.', 'Standalone cue', 'Miss'],
+                serviceOverride: 'openai',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                glossaryIds: null,
+            })).resolves.toEqual([
+                '嗨',
+                expect.stringContaining('变换器'),
+                '独立字幕',
+                null,
+            ]);
+            expect(getMany).toHaveBeenCalledTimes(1);
+
+            // 3. Explicit glossaryIds: [] isolates from videoGlossaryIds
+            await expect(rt.bulkLookupVideoTranslationCache({
+                origins: ['Transformer explains video captions cleanly.'],
+                serviceOverride: 'openai',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                glossaryIds: [],
+            })).resolves.toEqual([null]);
+
+            // 4. Non-deferred cache port forwards video scope on set and setMany
+            const nonDeferredSet = vi.fn(async () => true);
+            const nonDeferredSetMany = vi.fn(async () => 2);
+            const {createBrokerCacheStore} = await import('@/src/services/translation/broker/cacheStore');
+            const storeHelper = createBrokerCacheStore({
+                deps: {
+                    cache: {
+                        get: async () => null,
+                        set: nonDeferredSet,
+                        setMany: nonDeferredSetMany,
+                        clear: async () => undefined,
+                        cleanup: async () => undefined,
+                    },
+                    serviceTypes: {machine: new Set(), isAI: () => false, isAiSdk: () => false, isUseAIContext: () => false},
+                    endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: ''}), aiSdkTransportProfile: ''},
+                    resolveConfiguredModel: () => '',
+                    buildTranslationCacheKey: (id: unknown) => JSON.stringify(id),
+                    persistenceGraceMs: 50,
+                } as never,
+                now: () => 12_345,
+                warn: vi.fn(),
+                identity: {
+                    getSelectedModel: () => '',
+                    getEffectiveRequestModel: () => '',
+                    getProviderEndpoint: () => '',
+                    buildCacheKey: () => 'k',
+                } as never,
+            });
+            await storeHelper.persistCacheWrite(0, 'vk1', 'vv1', 'video');
+            expect(nonDeferredSet).toHaveBeenCalledWith('vk1', 'vv1', 12_345, {scope: 'video'});
+            await storeHelper.persistCacheBatchWrite(0, [{key: 'vk2', value: 'vv2'}, {key: 'vk3', value: 'vv3'}], 'video');
+            expect(nonDeferredSetMany).toHaveBeenCalledWith(
+                [{key: 'vk2', value: 'vv2', scope: 'video'}, {key: 'vk3', value: 'vv3', scope: 'video'}],
+                12_345,
+            );
+        } finally {
+            vi.doUnmock('@/src/services/config/store');
+            vi.doUnmock('@/src/services/translation/cache');
+            vi.doUnmock('@/src/providers/translation/registry');
+            vi.resetModules();
+        }
+    });
+
+    it('bulkLookupTranslationCache exercises config invalidation short-circuits and edge identity branches', async () => {
+        vi.resetModules();
+        const cfg = normalizeConfig({
+            service: 'openai',
+            from: 'en',
+            to: 'zh-Hans',
+            useCache: true,
+            enableAIContext: true,
+            apiKeys: {openai: ['sk-test-key']},
+            customHeaders: {openai: 'X-Test: 1', gemini: 'X-G: 1'},
+            glossaryEnabled: true,
+            glossaryLibraries: [{
+                id: 'lib-empty-target',
+                name: 'Empty Target Glossary',
+                enabled: true,
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                domains: [],
+                entries: [{id: 'e0', source: 'KeepMe', target: '', caseSensitive: false}],
+            }],
+            documentGlossaryIds: ['lib-empty-target'],
+        });
+        const listeners = new Set<(next: typeof cfg) => void>();
+        const notify = (next: typeof cfg) => { listeners.forEach(listener => listener(next)); };
+        const fakeCache = {
+            get: vi.fn(async () => '摘要内容'.repeat(400)),
+            getMany: vi.fn(async (keys: readonly string[]) => keys.map(() => null)),
+            set: vi.fn(async () => true),
+            clear: vi.fn(async () => undefined),
+            cleanup: vi.fn(async () => undefined),
+            getStats: vi.fn(async () => ({bytes: 0, entries: 0, maxBytes: 1024, maxEntries: 100})),
+            setLimits: vi.fn(async () => undefined),
+        };
+        vi.doMock('@/src/services/config/store', () => ({
+            config: cfg,
+            configReady: Promise.resolve(),
+            subscribeConfig: (listener: (next: typeof cfg) => void) => {
+                listeners.add(listener);
+                return () => { listeners.delete(listener); };
+            },
+        }));
+        vi.doMock('@/src/services/translation/cache', async (importOriginal) => {
+            const actual = await importOriginal<typeof import('@/src/services/translation/cache')>();
+            return {...actual, translationCache: fakeCache};
+        });
+        vi.doMock('@/src/providers/translation/registry', () => ({
+            translationProviderRegistry: {
+                openai: vi.fn(async () => 'ok'),
+                gemini: vi.fn(async () => 'ok'),
+            },
+        }));
+        try {
+            const rt = await import('@/src/app/translation/runtime');
+            // 1. Short-circuit with real snapshot invalidation (useCache=false)
+            cfg.useCache = false;
+            notify({...cfg});
+            await expect(rt.bulkLookupTranslationCache({origins: ['KeepMe']})).resolves.toEqual([null]);
+            expect(fakeCache.getMany).not.toHaveBeenCalled();
+
+            // 2. Restore cache, cover customHeaders + non-aiSdk summaryKey + overflow formatPageContext + subtitle-only + empty target + duplicate neighbor occurrence
+            cfg.useCache = true;
+            cfg.token.gemini = 'g-key';
+            cfg.model.gemini = 'gemini-2.5-flash';
+            notify({...cfg});
+            await expect(rt.bulkLookupTranslationCache({
+                origins: ['KeepMe', 'A', 'B', 'A', 'B', 'B', 'A', 'B'],
+                serviceOverride: 'gemini',
+                enableAIContext: true,
+                pageContext: 'Z'.repeat(4_500),
+                subtitleContext: 'S'.repeat(1_200),
+                context: 'Doc title',
+                aiMultiSegment: true,
+                documentBatch: true,
+            })).resolves.toEqual([null, null, null, null, null, null, null, null]);
+            await expect(rt.bulkLookupTranslationCache({
+                origins: ['A', 'A'],
+                serviceOverride: 'openai',
+                enableAIContext: false,
+                subtitleContext: 'Solo subtitle',
+                aiMultiSegment: true,
+                documentBatch: true,
+            })).resolves.toEqual([null, null]);
+
+            // 3. PrivacyProtectionError thrown from summary provider propagates cleanly (cachedExecution.ts:143)
+            const {PrivacyProtectionError} = await import('@/src/core/privacy/policy');
+            const {createTranslationBroker: createFreshBroker} = await import('@/src/services/translation/broker');
+            const {servicesType: freshServiceTypes} = await import('@/src/core/config/catalog');
+            const warn = vi.fn();
+            const privacyBroker = createFreshBroker({
+                ready: Promise.resolve(),
+                getConfig: () => ({
+                    ...normalizeConfig({
+                        service: 'openai',
+                        from: 'en',
+                        to: 'zh-Hans',
+                        useCache: false,
+                        enableAIContext: true,
+                        apiKeys: {openai: ['sk-test-key']},
+                    }),
+                }),
+                providers: {
+                    openai: vi.fn(async (req: {summaryPrompt?: string}) => {
+                        if (req.summaryPrompt) throw new PrivacyProtectionError('PRIVACY_CONTENT_BLOCKED');
+                        return '不应到达';
+                    }),
+                },
+                cache: fakeCache,
+                serviceTypes: freshServiceTypes,
+                endpointResolver: {
+                    resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://api.openai.test/v1'}),
+                    aiSdkTransportProfile: 'ai-sdk-v1',
+                },
+                promptBuilder: {
+                    buildPageSummaryPrompt: (text: string) => `sum:${text}`,
+                    buildPageSummarySystemPrompt: () => 'sys',
+                },
+                getMissingCredentialMessage: () => null,
+                getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+                resolveConfiguredModel: (s, c) => c || s || 'gpt-4o-mini',
+                buildTranslationCacheKey: (id) => JSON.stringify(id),
+                logger: {warn},
+            });
+            await expect(privacyBroker.translateWithCache({
+                origin: 'Hello world',
+                enableAIContext: true,
+                pageContext: 'Long reference context. '.repeat(20),
+            })).rejects.toBeInstanceOf(PrivacyProtectionError);
+            expect(warn).not.toHaveBeenCalled();
+        } finally {
+            vi.doUnmock('@/src/services/config/store');
+            vi.doUnmock('@/src/services/translation/cache');
+            vi.doUnmock('@/src/providers/translation/registry');
+            vi.resetModules();
+        }
+    });
 });

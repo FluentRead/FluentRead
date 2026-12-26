@@ -1941,7 +1941,7 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         expect(await fwd.translate('Line number 501.', fwdSig, 'en', false, 501)).toBe('FT:Line number 501.');
         await Promise.all([fwd.cache.request('Line A', true), fwd.cache.request('Line B', true)]);
         expect(fwdTranslateBatch).toHaveBeenCalledTimes(1);
-        expect(fwdTranslateBatch).toHaveBeenCalledWith(['Line A', 'Line B'], expect.any(AbortSignal), 'en', {prefetch: true});
+        expect(fwdTranslateBatch).toHaveBeenCalledWith(['Line A', 'Line B'], expect.any(AbortSignal), 'en', {prefetch: true}, expect.any(Function));
 
         // Concurrent miss recordVideoMiss on an already-recorded digest exercises duplicate promotion branch
         fireChange();

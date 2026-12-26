@@ -265,11 +265,23 @@ export interface TranslationModelUsageRecord extends TranslationModelUsageObserv
 
 export type {TranslationLanguageOverride, TranslationLanguages};
 
+export type TranslationCacheScope = 'video';
+
+export interface TranslationCacheWriteOptions {
+    readonly scope?: TranslationCacheScope;
+}
+
+export interface TranslationCacheEntry {
+    key: string;
+    value: string;
+    scope?: TranslationCacheScope;
+}
+
 export interface TranslationCachePort {
     get: (key: string) => Promise<string | null>;
     getMany?: (keys: readonly string[]) => Promise<Array<string | null>>;
-    set: (key: string, value: string) => Promise<boolean>;
-    setMany?: (entries: readonly {key: string; value: string}[]) => Promise<number>;
+    set: (key: string, value: string, now?: number, options?: TranslationCacheWriteOptions) => Promise<boolean>;
+    setMany?: (entries: readonly TranslationCacheEntry[], now?: number) => Promise<number>;
     clear: () => Promise<void>;
     cleanup: () => Promise<void>;
 }

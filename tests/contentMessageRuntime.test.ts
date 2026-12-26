@@ -287,9 +287,15 @@ describe('内容脚本 runtime 消息协议', () => {
         expect(respond).toHaveBeenLastCalledWith({status: 'failed'});
     });
 
-    it('缓存清理广播在站点禁用时仍失效当前全文会话', async () => {
+    it('缓存清理广播在站点禁用时仍失效当前全文会话并通知视频 L1 缓存监听', async () => {
+        const {onVideoTranslationCacheCleared} = await import('@/src/features/video-subtitle/content/cacheInvalidation');
         const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
         const respond = vi.fn();
+        const activeListener = vi.fn();
+        const removedListener = vi.fn();
+        const unsubActive = onVideoTranslationCacheCleared(activeListener);
+        const unsubRemoved = onVideoTranslationCacheCleared(removedListener);
+        unsubRemoved();
         const handler = createContentRuntimeMessageHandler({} as never, {
             isSiteDisabled: () => true,
             updateSiteDisabled: vi.fn(async () => undefined),
@@ -297,7 +303,10 @@ describe('内容脚本 runtime 消息协议', () => {
 
         expect(handler({type: 'translationCacheCleared'}, {}, respond)).toBe(true);
         expect(mocks.invalidateFullPageTranslationSessionCache).toHaveBeenCalledOnce();
+        expect(activeListener).toHaveBeenCalledOnce();
+        expect(removedListener).not.toHaveBeenCalled();
         expect(respond).toHaveBeenCalledWith({status: 'success'});
+        unsubActive();
     });
 
     it('站点禁用时只开放状态读取，并保留 tabId 菜单所需的真实字段', async () => {

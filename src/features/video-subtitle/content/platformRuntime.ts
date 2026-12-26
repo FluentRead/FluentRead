@@ -16,7 +16,7 @@ import {selectVideoSubtitleCueAtOffset, getVideoTranslationConfigFingerprint, no
 import {VIDEO_COURSE_PLATFORMS, type VideoCoursePlatform} from '@/src/core/config/videoCourse';
 import {CourseCaptionSource, type CourseCaptionSourcePorts} from './courseCaptionSource';
 import {getCourseCaptionRequest, hasBilibiliCaptionHint} from './courseCaptionData';
-import {requestBilibiliCaptionManifest} from './bilibiliCaptionBridge';
+import {getBilibiliCapturedSubtitles, requestBilibiliCaptionManifest, requestBilibiliCapturedSubtitles} from './bilibiliCaptionBridge';
 import {cuesToSrt} from './youtubeSubtitleData';
 import {computeSeekKeepSources} from './captionClock';
 import {fitVideoSubtitleFontSize} from './subtitleLayout';
@@ -102,6 +102,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         base: () => new URL(window.location.href), fetch: ports.captionSource?.fetch || ((input, init) => fetch(input, init)),
         manifest: ports.captionSource?.manifest || ((part, signal) => requestBilibiliCaptionManifest(window, part, signal)),
         resources: ports.captionSource?.resources || (() => window.performance.getEntriesByType('resource').map(entry => entry.name)),
+        capturedSubtitles: ports.captionSource?.capturedSubtitles || (ports.captionSource?.manifest ? undefined : (cid, signal, refresh) => refresh ? requestBilibiliCapturedSubtitles(window, cid, signal) : getBilibiliCapturedSubtitles(window, cid)),
         changed: () => schedule(),
     });
     const ai = course === 'bilibili' ? ports.createBilibiliAi?.(() => video, () => schedule()) || null : null;
@@ -929,11 +930,10 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (ai) {
             const aiKey = baseRequest ? `${mediaKey}:${baseRequest.key}:${config.videoLocalModel}:${config.videoSourceLanguage}:${config.videoTranscriptionProvider}:${config.videoNativeAsrBaseUrl}` : '';
             if (!aiKey) {
-                if (lastAiKey) ai.sync('');
-                lastAiKey = '';
+                if (lastAiKey) ai.sync(''); lastAiKey = '';
             } else if (enabled) {
                 lastAiKey = aiKey;
-                ai.sync(aiKey);
+                ai.sync(aiKey, baseRequest!.id);
                 if (timeline.status === 'ready' && ai.status !== 'idle') ai.stop();
                 else if (!config.videoCourseAutoStart.bilibili) ai.stopAutomatic();
                 else if (timeline.status === 'empty') {

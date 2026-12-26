@@ -8,7 +8,7 @@
 import {getErrorMessage as errorMessage} from '@/src/shared/function/guards';
 import type {SpeechCue} from '@/src/core/tts/speechProgress';
 import {isModelCacheSource} from '@/src/platform/http/modelDownloads';
-import {forceSingleThreadInference, localCooperativePacerOptions, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {forceSingleThreadInference, localCooperativePacerOptions, localHighThroughputWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import {KokoroTTS, env as kokoroEnv} from '@uzen/kokoro-js';
 import {env as kokoroTransformersEnv} from '@huggingface/transformers-kokoro';
@@ -27,7 +27,25 @@ import {parseLocalTtsWorkerRequest, type LocalTtsWorkerRequest as WorkerRequest,
 
 type LocalTtsDevice = InferenceBackend;
 
+const VOICE_MEMORY_CACHE_MAX_ENTRIES = 16;
 const workerCacheHandles = new WeakMap<CacheStorage, Map<string, Promise<Cache>>>();
+const voiceMemoryCache = new Map<string, ArrayBuffer>();
+
+function readCachedVoiceResponse(url: string): Response | null {
+    const bytes = voiceMemoryCache.get(url);
+    if (!bytes) return null;
+    voiceMemoryCache.delete(url);
+    voiceMemoryCache.set(url, bytes);
+    return new Response(bytes.slice(0), {status: 200});
+}
+
+function storeCachedVoiceBytes(url: string, bytes: ArrayBuffer): void {
+    voiceMemoryCache.delete(url);
+    if (voiceMemoryCache.size >= VOICE_MEMORY_CACHE_MAX_ENTRIES) {
+        voiceMemoryCache.delete(voiceMemoryCache.keys().next().value!);
+    }
+    voiceMemoryCache.set(url, bytes);
+}
 
 let modelPromise: Promise<KokoroTTS> | null = null;
 let modelBackend: LocalTtsDevice | undefined;
@@ -114,6 +132,11 @@ async function localCacheFetch(
     if (typeof caches === 'undefined') throw new Error('本地 TTS 缓存不可用');
 
     const isVoiceFile = url.startsWith(`${LOCAL_TTS_VOICE_PATH}/`);
+    const isVoiceBin = isVoiceFile && url.endsWith('.bin');
+    if (isVoiceBin) {
+        const memoryHit = readCachedVoiceResponse(url);
+        if (memoryHit) return memoryHit;
+    }
     const cache = await openWorkerCache(isVoiceFile ? 'kokoro-voices' : 'transformers-cache');
     const cacheUrls = modelCacheUrls(url);
     const pinnedUrl = cacheUrls[0];
@@ -122,7 +145,14 @@ async function localCacheFetch(
         if (cached?.ok) {
             const source = cached.headers.get('X-FluentRead-Model-Source');
             if ((source !== null && isModelCacheSource(pinnedUrl, source))
-                || (cacheUrl === pinnedUrl && source === null)) return cached;
+                || (cacheUrl === pinnedUrl && source === null)) {
+                if (isVoiceBin) {
+                    const bytes = await cached.arrayBuffer();
+                    storeCachedVoiceBytes(url, bytes);
+                    return new Response(bytes.slice(0), {status: 200});
+                }
+                return cached;
+            }
         }
     }
     throw new Error(`本地 TTS 缓存缺少模型文件：${url}`);
@@ -152,7 +182,7 @@ function configureRuntime(): void {
     kokoroTransformersEnv.useWasmCache = false;
     const onnxAssets = resolveOnnxWasmAssetPaths(extensionUrl);
     if (kokoroTransformersEnv.backends.onnx.wasm) {
-        kokoroTransformersEnv.backends.onnx.wasm.numThreads = localWasmThreads();
+        kokoroTransformersEnv.backends.onnx.wasm.numThreads = localHighThroughputWasmThreads();
         configureOnnxWasmBackend(kokoroTransformersEnv.backends.onnx.wasm, onnxAssets);
     }
     kokoroEnv.wasmPaths = onnxAssets;
@@ -207,7 +237,7 @@ async function getModel(): Promise<KokoroTTS> {
     try {
         return await loadModel(preferred);
     } catch (error) {
-        if (isLocalCacheError(error) || (preferred !== 'webgpu' && localWasmThreads() === 1)) throw error;
+        if (isLocalCacheError(error) || (preferred !== 'webgpu' && localHighThroughputWasmThreads() === 1)) throw error;
         // GPU 初始化可能已污染当前 ORT runtime；外层必须重建 Worker 后再尝试 CPU。
         gpuUnavailable = true;
         throw retryWithCpuError(error);
@@ -509,9 +539,12 @@ async function synthesizeStreamWithModel(
     let seconds = 0;
     let cursor = 0;
     let chunkIndex = 0;
-    const stream = model.stream(text, {voice: voice as never, speed, maxChunkLength: 180})[Symbol.asyncIterator]();
+    let isFirstChunk = true;
+    const parts = splitAdaptiveFirstChunk(text);
+    const segments: Array<{text: string; maxChunkLength: number}> = parts.length === 2
+        ? [{text: parts[0], maxChunkLength: FIRST_CHUNK_MAX_CHARS}, {text: parts[1], maxChunkLength: 180}]
+        : [{text, maxChunkLength: 180}];
     const cpuPaceOptions = localCooperativePacerOptions(false);
-    const readNext = () => (modelBackend === 'webgpu' ? stream.next() : paceLocalInference(() => stream.next(), cpuPaceOptions));
 
     interface BufferedStreamChunk {
         readonly pcm: Float32Array;
@@ -541,37 +574,44 @@ async function synthesizeStreamWithModel(
         });
     };
 
-    try {
-        while (true) {
-            throwIfCancelled(request.requestId);
-            const next = await readNext();
-            throwIfCancelled(request.requestId);
-            if (next.done) break;
-            const item = next.value;
-            const rate = item.audio.sampling_rate;
-            if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 0x7fffffff
-                || (samplingRate !== undefined && samplingRate !== rate)) {
-                throw new Error('本地 TTS 音频采样率无效或不一致');
-            }
-            const pcm = normalizeStreamPcm(item.audio.audio);
-            samplingRate = rate;
-            const duration = pcm.length / rate;
-            const {cue, nextCursor} = resolveChunkCue(text, item.text, cursor, seconds, duration);
-            cursor = nextCursor;
-            seconds += duration;
-            flushPending(false);
-            const phonemes = typeof item.phonemes === 'string' && item.phonemes.trim() ? item.phonemes.trim() : undefined;
-            if (request.immediateFirstChunk === true && chunkIndex === 0) {
-                // 首块直出：跳过 1-chunk 前瞻缓冲，让播放端在 ~200–400ms 内立即启动 AudioContext 队列。
-                pending = {pcm, samplingRate: rate, cue, phonemes};
+    for (const segment of segments) {
+        const stream = model.stream(segment.text, {voice: voice as never, speed, maxChunkLength: segment.maxChunkLength})[Symbol.asyncIterator]();
+        try {
+            while (true) {
+                throwIfCancelled(request.requestId);
+                const paceOptions = isFirstChunk ? {skipRest: true} : cpuPaceOptions;
+                isFirstChunk = false;
+                const next = await (modelBackend === 'webgpu'
+                    ? stream.next()
+                    : paceLocalInference(() => stream.next(), paceOptions));
+                throwIfCancelled(request.requestId);
+                if (next.done) break;
+                const item = next.value;
+                const rate = item.audio.sampling_rate;
+                if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 0x7fffffff
+                    || (samplingRate !== undefined && samplingRate !== rate)) {
+                    throw new Error('本地 TTS 音频采样率无效或不一致');
+                }
+                const pcm = normalizeStreamPcm(item.audio.audio);
+                samplingRate = rate;
+                const duration = pcm.length / rate;
+                const {cue, nextCursor} = resolveChunkCue(text, item.text, cursor, seconds, duration);
+                cursor = nextCursor;
+                seconds += duration;
                 flushPending(false);
-            } else {
-                pending = {pcm, samplingRate: rate, cue, phonemes};
+                const phonemes = typeof item.phonemes === 'string' && item.phonemes.trim() ? item.phonemes.trim() : undefined;
+                if (request.immediateFirstChunk === true && chunkIndex === 0) {
+                    // 首块直出：跳过 1-chunk 前瞻缓冲，让播放端在 ~200–400ms 内立即启动 AudioContext 队列。
+                    pending = {pcm, samplingRate: rate, cue, phonemes};
+                    flushPending(false);
+                } else {
+                    pending = {pcm, samplingRate: rate, cue, phonemes};
+                }
             }
-        }
-    } finally {
-        if (cancelledRequestIds.has(request.requestId)) {
-            void Promise.resolve(stream.return?.()).catch(() => undefined);
+        } finally {
+            if (cancelledRequestIds.has(request.requestId)) {
+                void Promise.resolve(stream.return?.()).catch(() => undefined);
+            }
         }
     }
 

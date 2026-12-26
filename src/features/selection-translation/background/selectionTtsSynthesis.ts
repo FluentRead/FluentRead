@@ -63,6 +63,8 @@ export interface SelectionTtsSynthesisDependencies {
     readonly now?: () => number;
 }
 
+const CLIENT_RATE_ONLY_SOURCES = new Set<SelectionTtsOnlineSourceId>(['google', 'youdao']);
+
 /** 模型未下载或语言不支持表示本地来源不可用，而不是一次真正的合成失败。 */
 function isLocalTtsUnavailable(error: unknown): boolean {
     const code = localTtsErrorCode(error);
@@ -255,16 +257,19 @@ export function createSelectionTtsSynthesizer(
             return synthesizeUncached(text, language, explicitRate, mode, signal);
         }
 
+        const normalizedOnlineSources = normalizeSelectionTtsOnlineSources(dependencies.getOnlineSources?.());
         const sourceScope = mode === 'local-only'
             ? 'local'
-            : normalizeSelectionTtsOnlineSources(dependencies.getOnlineSources?.()).join(',');
+            : normalizedOnlineSources.join(',');
+        const isRateAgnostic = (mode === 'online-only' || mode === 'online-first')
+            && normalizedOnlineSources.every((source) => CLIENT_RATE_ONLY_SOURCES.has(source));
         const localVoice = String(dependencies.getLocalVoice() || 'auto');
         const key = buildTtsAudioCacheKey({
             mode,
             sourceScope,
             language,
             voiceKey: buildVoiceCacheKey(mode, dependencies.getOnlineVoices(), localVoice, dependencies.getExtraVoiceCacheKey?.() ?? ''),
-            rate: explicitRate ?? 1,
+            rate: isRateAgnostic ? 1 : (explicitRate ?? 1),
             text,
         });
         const {payload, cached} = await cache.getOrSynthesize(

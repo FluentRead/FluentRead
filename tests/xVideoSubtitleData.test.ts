@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   cleanSubtitleText,
   createHtmlHlsSubtitleDiscoverer,
@@ -88,7 +88,11 @@ describe('X 视频字幕资源', () => {
     ]) expect(isXVideoMetadataUrl(url, page)).toBe(false);
     for (const url of [undefined, 1, 'https://[bad', 'https://video.twimg.com/video.mp4', 'http://video.twimg.com/ext_tw_video/1/a.mp4',
       'https://video.twimg.com/ext_tw_video/1/a.m4s', 'x'.repeat(8193)]) expect(isXVideoMediaVariantUrl(url)).toBe(false);
-    for (const source of [undefined, '{}', 'null', '{invalid', 'x'.repeat(2_000_001), '[null, 1, "text"]']) expect(parseXVideoMediaVariants(source)).toEqual([]);
+    for (const source of [undefined, '{}', 'null', '{invalid', 'x'.repeat(2_000_001), '[null, 1, "text"]', '"video_info"', '{"video_info":bad']) expect(parseXVideoMediaVariants(source)).toEqual([]);
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    expect(parseXVideoMediaVariants('{"data":{"user":{"name":"no video"}}}'.repeat(10))).toEqual([]);
+    expect(parseSpy).not.toHaveBeenCalled();
+    parseSpy.mockRestore();
     expect(createXVideoBridgeResourcePayload(metadata, '{}', 'https://x.com/home')).toBeNull();
     expect(createXVideoBridgeResourcePayload(metadata, '{}', `https://x.com/${'x'.repeat(8193)}`)).toBeNull();
     const variants = [{url: 'https://video.twimg.com/tweet_video/1/a.mp4', content_type: 'video/mp4', bitrate: -1}];

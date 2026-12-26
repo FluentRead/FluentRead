@@ -34,6 +34,7 @@ export class BilibiliAiSource {
     error = '';
     progress = 0;
     private key = '';
+    private part = '';
     private revision = 0;
     private disposed = false;
     private attempted = false;
@@ -89,16 +90,16 @@ export class BilibiliAiSource {
         const provider = this.ports.getProvider();
         const model = provider === 'native-qwen' ? NATIVE_QWEN_ASR_MODEL : this.ports.getModel();
         return {
-            source: {mediaId: `bilibili:${this.key}:${cid}`},
+            source: {mediaId: `bilibili:${this.part}:${cid}`},
             model,
             videoSourceLanguage: this.ports.getLanguage(),
             provider,
             ...(provider === 'native-qwen' ? {nativeBaseUrl: this.ports.getNativeBaseUrl()} : {}),
         };
     }
-    sync(key: string): void {
-        if (this.disposed || key === this.key) return;
-        this.reset(); this.key = key;
+    sync(key: string, part = key): void {
+        if (this.disposed || (key === this.key && part === this.part)) return;
+        this.reset(); this.key = key; this.part = part;
     }
     async start(automatic = false): Promise<void> {
         if (this.disposed || !this.key || this.status === 'checking' || this.status === 'running' || this.status === 'ready'
@@ -113,7 +114,7 @@ export class BilibiliAiSource {
                 const controller = new AbortController();
                 this.cidAbort = controller;
                 try {
-                    const cid = await this.ports.getCid(this.key, controller.signal);
+                    const cid = await this.ports.getCid(this.part, controller.signal);
                     if (revision !== this.revision || this.disposed) return;
                     if (Number.isSafeInteger(cid) && cid > 0) {
                         pendingCacheRequest = this.buildCacheRequest(cid);

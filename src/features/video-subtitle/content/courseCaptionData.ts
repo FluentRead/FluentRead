@@ -59,10 +59,23 @@ export function resolveCourseCaptionUrl(value: unknown, base: URL, platform: Cou
     } catch { return ''; }
 }
 
+const edxMetadataCache = new WeakMap<HTMLElement, {raw: string; metadata: Record<string, unknown> | null}>();
+
+function readEdxMetadata(block: HTMLElement): Record<string, unknown> | null {
+    const raw = block.dataset.metadata;
+    if (!raw) return null;
+    const cached = edxMetadataCache.get(block);
+    if (cached && cached.raw === raw) return cached.metadata;
+    let metadata: Record<string, unknown> | null;
+    try { metadata = captionRecord(JSON.parse(raw)); } catch { metadata = null; }
+    edxMetadataCache.set(block, {raw, metadata});
+    return metadata;
+}
+
 export function getCourseCaptionRequest(platform: CourseCaptionPlatform, url: URL, video: HTMLVideoElement, sourceLanguage = '', targetLanguage = ''): CourseCaptionRequest | null {
     if (platform === 'bilibili') {
         const id = getBilibiliPart(url);
-        return id ? {platform, key: `${id}:${sourceLanguage}:${targetLanguage}`, id, language: sourceLanguage, target: targetLanguage, url: ''} : null;
+        return id ? {platform, key: `${id}:${sourceLanguage}`, id, language: sourceLanguage, target: targetLanguage, url: ''} : null;
     }
     if (platform === 'udemy') {
         const match = url.pathname.match(/^\/course\/([^/]+)\/learn\/lecture\/(\d+)\/?$/);
@@ -91,15 +104,14 @@ export function getCourseCaptionRequest(platform: CourseCaptionPlatform, url: UR
     }
     const block = video.closest<HTMLElement>('.video[data-metadata]');
     if (!block) return null;
-    try {
-        const metadata = captionRecord(JSON.parse(block.dataset.metadata!));
-        const language = block.querySelector<HTMLElement>('.langs-list .is-active[data-lang-code]')?.dataset.langCode
-            || (typeof metadata.transcriptLanguage === 'string' ? metadata.transcriptLanguage : '');
-        const id = block.dataset.blockId || block.id;
-        if (!id || !language || !/^[\w-]{1,35}$/.test(language) || typeof metadata.transcriptTranslationUrl !== 'string') return null;
-        const source = resolveCourseCaptionUrl(metadata.transcriptTranslationUrl.replace('__lang__', language), url, platform);
-        return source ? {platform, key: `${id}:${language}:${source}`, id, language, url: source} : null;
-    } catch { return null; }
+    const metadata = readEdxMetadata(block);
+    if (!metadata) return null;
+    const language = block.querySelector<HTMLElement>('.langs-list .is-active[data-lang-code]')?.dataset.langCode
+        || (typeof metadata.transcriptLanguage === 'string' ? metadata.transcriptLanguage : '');
+    const id = block.dataset.blockId || block.id;
+    if (!id || !language || !/^[\w-]{1,35}$/.test(language) || typeof metadata.transcriptTranslationUrl !== 'string') return null;
+    const source = resolveCourseCaptionUrl(metadata.transcriptTranslationUrl.replace('__lang__', language), url, platform);
+    return source ? {platform, key: `${id}:${language}:${source}`, id, language, url: source} : null;
 }
 
 export function chooseBilibiliCaption(value: unknown, base: URL, sourceLanguage = '', targetLanguage = ''): CourseCaptionTrack | null {

@@ -232,4 +232,27 @@ describe('B 站 AI 字幕会话', () => {
         expect(sharedResolve).toHaveBeenCalledTimes(1);
         expect(readAudio).toHaveBeenCalledTimes(1);
     });
+    it('复合 aiKey 与真实 B 站 part 分离时，getCid 与缓存读写均使用真实 part', async () => {
+        const f = fixture();
+        const getCid = vi.fn(async () => 456);
+        f.ports.getCid = getCid;
+        f.source.sync('media:BV1xx411c7mD:2:en:small:en:browser:http://127.0.0.1:8000', 'BV1xx411c7mD:2');
+        // 相同 key 与 part 不重置；仅 part 变化也重置。
+        f.source.sync('media:BV1xx411c7mD:2:en:small:en:browser:http://127.0.0.1:8000', 'BV1xx411c7mD:2');
+        f.source.sync('media:BV1xx411c7mD:2:en:small:en:browser:http://127.0.0.1:8000', 'BV1xx411c7mD:3');
+        f.send.mockResolvedValueOnce({success: true, hit: false, cues: []});
+        await f.source.start();
+        expect(getCid).toHaveBeenCalledWith('BV1xx411c7mD:3', expect.any(AbortSignal));
+        expect(f.send.mock.calls[0][0]).toMatchObject({
+            type: 'fluentReadGetVideoAiSubtitleCache',
+            source: {mediaId: 'bilibili:BV1xx411c7mD:3:456'},
+        });
+        const completed = [{startMs: 0, durationMs: 1000, text: 'Cached with real part.', availableAtMs: 0, spokenEndMs: 1000}];
+        f.send.mockResolvedValueOnce({success: true, cached: true});
+        await f.options.onTranscriptionComplete(completed, 1);
+        expect(f.send.mock.calls.at(-1)![0]).toMatchObject({
+            type: 'fluentReadSetVideoAiSubtitleCache',
+            source: {mediaId: 'bilibili:BV1xx411c7mD:3:456'},
+        });
+    });
 });

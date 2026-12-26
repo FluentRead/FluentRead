@@ -7,16 +7,19 @@
 import {chooseTargetHumanCaptionTrack} from './platforms';
 import {createCaptionFetchBackoff, type CaptionFetchBackoff} from './retryBackoff';
 import {readVideoCaptionText} from './subtitleTransport';
-import {buildYoutubeTimedTextUrl, extractYoutubeCaptionTracks, getYoutubeVideoId, parseYoutubeTimedTextResponse, finalizeVideoSubtitleCues, type VideoSubtitleCue} from './youtubeSubtitleData';
+import {buildYoutubeTimedTextUrl, extractYoutubeCaptionTracks, getYoutubeVideoId, parseYoutubeTimedTextResponse, finalizeVideoSubtitleCues, type VideoSubtitleCue, type YoutubeCaptionTrack} from './youtubeSubtitleData';
+import {isYoutubeTimedTextHost, normalizeYoutubeTimedTextRequestUrl, type YoutubeTrackStore} from './youtubeTrackHelpers';
 
 export class YoutubeHumanCaptions {
     private contextKey = '';
     private key = '';
+    private lastPot = '';
     private cues: VideoSubtitleCue[] = [];
     private maximumEnds: number[] = [];
     private controller: AbortController | undefined;
     private readonly backoff: CaptionFetchBackoff;
-    private emptyTrackCache: {root: ParentNode; id: string; target: string; scriptCount: number} | undefined;
+    private readonly trackStore: YoutubeTrackStore | undefined;
+    private emptyTrackCache: {root: ParentNode; id: string; target: string; scriptCount: number; capturedTracks: YoutubeCaptionTrack[] | undefined} | undefined;
     private pending: Promise<void> | undefined;
     private requestUrl = '';
     private visibleRevision = 0;
@@ -25,9 +28,10 @@ export class YoutubeHumanCaptions {
     constructor(
         private readonly request: typeof fetch,
         private readonly onReady: () => void,
-        options?: {random?: () => number},
+        options?: {random?: () => number; trackStore?: YoutubeTrackStore},
     ) {
         this.backoff = createCaptionFetchBackoff({random: options?.random});
+        this.trackStore = options?.trackStore;
     }
 
     sync(root: ParentNode, location: Pick<Location, 'hostname' | 'pathname' | 'search'>, target: string, enabled: boolean): void {
@@ -37,44 +41,55 @@ export class YoutubeHumanCaptions {
             this.clear();
             this.contextKey = contextKey;
         }
-        if (!contextKey || this.cues.length || this.pending || !this.backoff.canAttempt()) return;
+        if (!contextKey || this.cues.length || this.pending) return;
 
-        const scriptCount = root.querySelectorAll('script').length;
+        const pot = this.trackStore?.getPot(id) || '';
+        if (pot && pot !== this.lastPot) {
+            this.lastPot = pot;
+            this.backoff.reset();
+        }
+        if (!this.backoff.canAttempt()) return;
+
+        const capturedTracks = this.trackStore?.getCapturedTracks(id);
+        const scriptCount = capturedTracks ? -1 : root.querySelectorAll('script').length;
         if (
             this.emptyTrackCache
             && this.emptyTrackCache.root === root
             && this.emptyTrackCache.id === id
             && this.emptyTrackCache.target === target
             && this.emptyTrackCache.scriptCount === scriptCount
+            && this.emptyTrackCache.capturedTracks === capturedTracks
         ) {
             return;
         }
 
-        const track = chooseTargetHumanCaptionTrack(extractYoutubeCaptionTracks(root, id), target);
+        const tracks = capturedTracks ?? (this.trackStore ? this.trackStore.getTracks(root, id) : extractYoutubeCaptionTracks(root, id));
+        const track = chooseTargetHumanCaptionTrack(tracks, target);
         if (!track) {
-            this.emptyTrackCache = {root, id, target, scriptCount};
+            this.emptyTrackCache = {root, id, target, scriptCount, capturedTracks};
             this.key = '';
             this.backoff.reset();
             return;
         }
         this.emptyTrackCache = undefined;
 
-        const key = `${id}:${target}:${track.baseUrl}`;
+        let urlString: string | null;
+        try { urlString = normalizeYoutubeTimedTextRequestUrl(buildYoutubeTimedTextUrl(track), location.hostname, pot); } catch { return; }
+        // 初始化脚本与 player 消息均为页面数据；只请求受允许的 YouTube timedtext。
+        if (!urlString) return;
+
+        const key = `${id}:${target}:${urlString}`;
         if (key !== this.key) {
             this.backoff.reset();
             this.key = key;
         }
 
-        let url: URL;
-        try { url = new URL(buildYoutubeTimedTextUrl(track)); } catch { return; }
-        // 初始化脚本是页面数据；只请求本站的 timedtext，不信任任意 baseUrl。
-        if (url.protocol !== 'https:' || !/(^|\.)youtube\.com$/.test(url.hostname) || url.pathname !== '/api/timedtext') return;
-        this.requestUrl = url.href;
+        this.requestUrl = urlString;
         const controller = new AbortController();
         this.controller = controller;
         const pending = (async () => {
             try {
-                const text = await readVideoCaptionText(url.href, this.request, {credentials: 'include', signal: controller.signal});
+                const text = await readVideoCaptionText(urlString, this.request, {credentials: 'include', signal: controller.signal});
                 const cues = finalizeVideoSubtitleCues(parseYoutubeTimedTextResponse(text));
                 if (controller.signal.aborted || this.key !== key) return;
                 if (!cues.length) throw new Error('人工字幕为空');
@@ -117,7 +132,10 @@ export class YoutubeHumanCaptions {
         try {
             const parsed = new URL(url);
             const base = new URL(this.requestUrl);
-            return parsed.origin === base.origin && parsed.pathname === base.pathname
+            const sameHost = parsed.origin === base.origin
+                || (parsed.protocol === 'https:' && base.protocol === 'https:'
+                    && isYoutubeTimedTextHost(parsed.hostname) && isYoutubeTimedTextHost(base.hostname));
+            return sameHost && parsed.pathname === base.pathname
                 && parsed.searchParams.get('v') === base.searchParams.get('v')
                 && parsed.searchParams.get('lang') === base.searchParams.get('lang')
                 && parsed.searchParams.get('kind') === base.searchParams.get('kind')
@@ -133,6 +151,7 @@ export class YoutubeHumanCaptions {
         this.pending = undefined;
         this.contextKey = '';
         this.key = '';
+        this.lastPot = '';
         this.requestUrl = '';
         this.emptyTrackCache = undefined;
         if (this.cues.length) this.visibleRevision += 1;

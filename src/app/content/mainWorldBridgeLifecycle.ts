@@ -15,7 +15,7 @@ import {
 import {
     BILIBILI_BRIDGE_DISPOSE_EVENT,
     BILIBILI_BRIDGE_ENABLE_EVENT,
-} from '@/src/features/video-subtitle/content/bilibiliCaptionBridge';
+} from '@/src/features/video-subtitle/bridgeEvents';
 
 export interface MainWorldBridgeEventTarget {
     dispatchEvent(event: Event): unknown;

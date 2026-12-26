@@ -12,7 +12,7 @@ import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 export const PDF_READING_FONT_PATH = '/pdf-fonts/FluentReadNotoSansSC-Regular.woff2';
 export const PDF_READING_FONT_BYTES = 5_112_688;
 export const PDF_READING_FONT_SHA256 = '14703e46fadf7d61c61df0d476e3f9e7e8fadfdffec4188561d99142d0831cc0';
-export const PDF_READING_FONT_REVISION = '59d3a2c9666b1a47afcf0fee762d36c7dae3b123';
+export const PDF_READING_FONT_REVISION = 'bfd27f4f09450b5d63846f80be1217dd2d5fc84c';
 export const PDF_READING_FONT_CACHE = 'fluentread-pdf-reading-font-v1';
 export const PDF_READING_FONT_CACHE_KEY = `https://fluentread.app/__optional_assets__/pdf-font/${PDF_READING_FONT_SHA256}.woff2`;
 

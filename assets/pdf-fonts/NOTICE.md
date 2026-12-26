@@ -23,10 +23,10 @@ Google Fonts revision: `809e4d8b8d7e9364a914909bb777679606c178b8`.
 ## Runtime download
 
 The supplemented derived font is available at the fixed FluentRead revision
-`59d3a2c9666b1a47afcf0fee762d36c7dae3b123`, under
+`bfd27f4f09450b5d63846f80be1217dd2d5fc84c`, under
 `public/pdf-fonts/FluentReadNotoSansSC-Regular.woff2`:
 
-https://raw.githubusercontent.com/FluentRead/FluentRead/59d3a2c9666b1a47afcf0fee762d36c7dae3b123/public/pdf-fonts/FluentReadNotoSansSC-Regular.woff2
+https://raw.githubusercontent.com/FluentRead/FluentRead/bfd27f4f09450b5d63846f80be1217dd2d5fc84c/public/pdf-fonts/FluentReadNotoSansSC-Regular.woff2
 
 The first text PDF export downloads the asset on demand through JSDMirror,
 an onmicrosoft mirror, jsDelivr, or GitHub Raw, with automatic source fallback.

@@ -22,6 +22,15 @@ export function prepareBilingualFlowLayout(node: HTMLElement, content: HTMLEleme
             visited.add(current);
             const style = getCachedComputedStyle(current);
             if (!style) continue;
+            // 带空装饰标记的短标签本身是一个紧凑的横向 flex 行。避免将译文的固有宽度
+            // 清零后挤成逐字竖排，仅允许短译文贡献自身宽度。
+            if (current === node && style.display === 'inline-flex' &&
+                node.childElementCount === 1 && node.firstElementChild?.matches('[aria-hidden="true"]:empty') &&
+                node.textContent!.trim().length <= 48 &&
+                content.textContent!.trim().length <= 32) {
+                content.style.setProperty('flex-shrink', '0');
+                return;
+            }
             const table = style.display === 'table-cell' ? current.closest('table') : null;
             const tableStyle = table ? getCachedComputedStyle(table) : null;
             if (intrinsicDisplays.has(style.display) || floats.has(style.cssFloat) ||

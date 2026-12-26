@@ -60,7 +60,7 @@ function mergeCueWords(
   if (!nextClipped) return prevClipped;
   const splitStartMs = nextClipped[0]!.startMs;
   const merged = [...prevClipped.filter((word) => word.startMs < splitStartMs), ...nextClipped];
-  return merged.length > 0 ? merged : undefined;
+  return merged;
 }
 
 function normalizeCueText(text: string): string {

@@ -6,7 +6,7 @@
  */
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {IMAGE_PROGRESS_MESSAGE_TYPE} from '@/src/features/image-translation/progress';
-import {fetchImageInExtension, sendCancellableImageOperation, translateImageInExtension} from '@/src/features/image-translation/services/client';
+import {fetchImageInExtension, sendCancellableImageOperation, translateImageInExtension} from '@/src/features/image-translation/runtime/content/client';
 import {createImageTranslationOffscreenAdapter} from '@/src/features/image-translation/background/offscreenAdapter';
 import type {OffscreenClient} from '@/src/platform/offscreen/client';
 import {createImageTranslationBackgroundHandlers} from '@/src/features/image-translation/background/handlers';
@@ -374,7 +374,7 @@ describe('图片翻译客户端断线恢复', () => {
     it.each(['missing', 'without-uuid'] as const)('crypto=%s 时读取仍生成不同的合法请求身份', async kind => {
         vi.resetModules();
         vi.stubGlobal('crypto', kind === 'missing' ? undefined : {getRandomValues: (bytes: Uint32Array) => bytes.fill(7)});
-        const fresh = await import('@/src/features/image-translation/services/client');
+        const fresh = await import('@/src/features/image-translation/runtime/content/client');
         sendMessage.mockResolvedValue({success: true, image: 'data:image/png;base64,AQID'});
         await fresh.fetchImageInExtension('https://example.test/first.png');
         await fresh.fetchImageInExtension('https://example.test/second.png');
@@ -502,5 +502,68 @@ describe('图片翻译客户端断线恢复', () => {
             expect(sendMessage.mock.calls.every(([message]) => message.type === 'fluentReadImageCancel')).toBe(true);
             await rejected; expect(listeners.size).toBe(0); expect(vi.getTimerCount()).toBe(0);
         });
+    });
+
+    it('透传 srcUrl/sourceAuth/pageContext/forceRetranslate/bypassTranslationCache/preferRenderPlan 并校验 renderPlan 结构', async () => {
+        const validPlan = {
+            width: 800,
+            height: 600,
+            isOpaquePage: true,
+            mode: 'vector-overlay' as const,
+            vectorErases: [{x: 0, y: 0, width: 10, height: 10, fill: [255, 255, 255] as const}],
+            highlightErases: [],
+            texturePatches: [],
+            textBlocks: [{
+                id: 1,
+                text: '你好',
+                bbox: {x0: 0, y0: 0, x1: 100, y1: 30},
+                align: 'left' as const,
+                fontSize: 16,
+                lineHeight: 20,
+                fontWeight: 400 as const,
+                fontStyle: 'sans' as const,
+                color: '#111827',
+            }],
+        };
+        sendMessage.mockResolvedValueOnce({success: true, image: '', lines: [], renderPlan: validPlan});
+        const pageContext = {title: 'Doc', imgAlt: 'Chart', figcaption: 'Fig 1'};
+        await expect(translateImageInExtension('', 'en', 'Doc', {
+            srcUrl: 'https://cdn.fixture.com/chart.jpg',
+            sourceAuth: 'image-source-abc',
+            pageContext,
+            forceRetranslate: true,
+            bypassTranslationCache: true,
+            preferRenderPlan: true,
+        })).resolves.toEqual({image: '', lines: [], renderPlan: validPlan});
+        expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+            type: 'fluentReadImageTranslate',
+            image: '',
+            srcUrl: 'https://cdn.fixture.com/chart.jpg',
+            sourceAuth: 'image-source-abc',
+            pageContext,
+            forceRetranslate: true,
+            bypassTranslationCache: true,
+            preferRenderPlan: true,
+        }));
+
+        for (const badPlan of [
+            null,
+            'bad',
+            [],
+            {...validPlan, width: 0},
+            {...validPlan, height: -5},
+            {...validPlan, isOpaquePage: 'true'},
+            {...validPlan, mode: 'unknown'},
+            {...validPlan, vectorErases: {}},
+            {...validPlan, highlightErases: null},
+            {...validPlan, texturePatches: 'no'},
+            {...validPlan, textBlocks: 123},
+        ]) {
+            sendMessage.mockResolvedValueOnce({success: true, image: '', lines: [], renderPlan: badPlan});
+            await expect(translateImageInExtension('src', 'en', 'Doc')).rejects.toThrow('图片渲染计划无效');
+        }
+        sendMessage.mockResolvedValueOnce({success: true, image: '', imageUnchanged: true, lines: [], renderPlan: validPlan});
+        await expect(translateImageInExtension('src', 'en', 'Doc')).rejects.toThrow();
+        expect(listeners.size).toBe(0);
     });
 });

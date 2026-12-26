@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { selectChangedTranslations } from '@/src/features/image-translation/core';
-import { imageMaskBoxIntersects, inpaintTextRegions } from '@/src/features/image-translation/services/inpainting';
+import { imageMaskBoxIntersects } from '@/src/features/image-translation/core/imageMaskBox';
+import { runUnifiedBackgroundRepairSync } from '@/src/features/image-translation/inpainting/pipeline';
 import {
     getImageOcrModelLanguages,
     getRequiredImageOcrLanguages,
@@ -8,7 +9,7 @@ import {
     IMAGE_OCR_RECOMMENDED_LANGUAGES,
     normalizeImageOcrLanguageCodes,
 } from '@/src/features/image-translation/ocrLanguages';
-import { getImageTextBackgroundColor, getImageTextColor } from '@/src/features/image-translation/services/rendering';
+import { getImageTextBackgroundColor, getImageTextColor } from '@/src/features/image-translation/rendering/rendering';
 import {getAlignedImageLabelSlots} from '@/src/features/image-translation/labelContext';
 import type {ImageTextRegion} from '@/src/features/image-translation/paragraphs';
 
@@ -102,11 +103,11 @@ describe('图片翻译 OCR 工具', () => {
         const source = new Uint8ClampedArray([12, 34, 56, 255]);
         const line = {text: 'x', bbox: {x0: 0, y0: 0, x1: 1, y1: 1}};
 
-        expect(inpaintTextRegions(source, 0, 1, [line])).toEqual(source);
-        expect(inpaintTextRegions(source, 1, 0, [line])).toEqual(source);
-        expect(inpaintTextRegions(new Uint8ClampedArray([1, 2, 3]), 1, 1, [line])).toEqual(new Uint8ClampedArray([1, 2, 3]));
-        expect(inpaintTextRegions(source, 1, 1, [])).toEqual(source);
-        expect(inpaintTextRegions(source, 1, 1, [line])).toEqual(source);
+        expect(runUnifiedBackgroundRepairSync(source, 0, 1, [line]).pixels).toEqual(source);
+        expect(runUnifiedBackgroundRepairSync(source, 1, 0, [line]).pixels).toEqual(source);
+        expect(runUnifiedBackgroundRepairSync(new Uint8ClampedArray([1, 2, 3]), 1, 1, [line]).pixels).toEqual(new Uint8ClampedArray([1, 2, 3]));
+        expect(runUnifiedBackgroundRepairSync(source, 1, 1, []).pixels).toEqual(source);
+        expect(runUnifiedBackgroundRepairSync(source, 1, 1, [line]).pixels).toEqual(source);
     });
 
     it('从 OCR 框外围选择主背景色并自动选择可读文字颜色', () => {
@@ -149,10 +150,9 @@ describe('图片翻译 OCR 工具', () => {
         source[textPixel] = 0;
         source[textPixel + 1] = 0;
         source[textPixel + 2] = 0;
-        const result = inpaintTextRegions(source, width, height, [{
-            text: 'text',
+        const result = runUnifiedBackgroundRepairSync(source, width, height, [{
             bbox: { x0: 3, y0: 1, x1: 6, y1: 4 },
-        }]);
+        }]).pixels;
 
         const centre = textPixel;
         expect(result[centre]).toBeGreaterThan(source[centre]);

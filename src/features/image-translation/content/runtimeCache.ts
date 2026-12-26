@@ -1,10 +1,22 @@
 /**
  * @file src/features/image-translation/content/runtimeCache.ts
- * 文件职责：管理网页图片与漫画页面的快速位图缓存、有界压缩轻量缓存及附近页异步预合成队列。
- * 主要内容：导出 clearWarmTasks、clearMangaCache、forgetLightResult、lightResult、releaseSurface、saveLightResult、deleteCachedResult、pruneDisconnectedCacheEntries、trimFastCache、cacheResult、warmMangaPage 与 prepareMangaCachedImages。
- * 模块边界：操作 runtimeStore 缓存集合与合成器；状态创建、显示和按钮反馈经 runtimeStore.hooks 执行。
+ * 文件职责：管理网页图片与漫画页面的快速位图缓存、有界压缩轻量缓存、L1/L3 渲染计划缓存桥接及附近页异步预合成队列。
+ * 主要内容：导出 clearWarmTasks、clearMangaCache、lookupPersistentRenderPlan、storePersistentRenderPlan、clearPersistentRenderPlanCache、forgetLightResult、lightResult、releaseSurface、saveLightResult、deleteCachedResult、pruneDisconnectedCacheEntries、trimFastCache、cacheResult、warmMangaPage 与 prepareMangaCachedImages。
+ * 模块边界：操作 runtimeStore 缓存集合、合成器与持久化渲染计划缓存单例；状态创建、显示和按钮反馈经 runtimeStore.hooks 执行，不引入 ONNX 或推理依赖。
  */
+import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
+import {buildGlossaryRevision} from '@/src/core/glossary';
 import {config} from '@/src/services/config/store';
+import type {ImageRenderPlan} from '../core/sceneIr';
+import {
+    buildPersistentRenderCacheKey,
+    estimatePersistentRenderPlanBytes,
+    persistentRenderCache,
+    type PersistentRenderCache,
+    type PersistentRenderCacheKeyInput,
+    type PersistentRenderPlanPayload,
+} from '../runtime/content/persistentRenderCache';
+import type {HybridCompositorHandle} from './hybridCompositor';
 import {releaseTranslatedSurfaceResources} from './imageMemoryCache';
 import {imageLoadTracker} from './imageLoads';
 import {mangaCachePixelBudget, normalizeMangaCachePages} from '@/src/core/config/manga';
@@ -18,9 +30,233 @@ import {
     runtimeStore,
     sourceIdentity,
     surfacePixels,
+    type ImageTranslationLine,
     type ImageTranslationState,
 } from './runtimeState';
 import {detachLocalBitmapHost} from './runtimeOverlay';
+
+export const MAX_RENDER_PLAN_CACHED_IMAGES = 100;
+export const MAX_RENDER_PLAN_CACHE_BYTES = 16 * 1024 * 1024;
+
+export interface CachedRenderPlanEntry {
+    readonly sourceKey: string;
+    readonly configurationIdentity: string;
+    readonly renderPlan: ImageRenderPlan;
+    readonly lines: ImageTranslationLine[];
+    readonly imageUnchanged: boolean;
+    readonly unchangedReason?: 'same-target-language';
+    readonly retryWhenSegmentationReady?: true;
+    readonly bytes: number;
+}
+
+const renderPlanCache = new Map<string, CachedRenderPlanEntry>();
+const hybridCompositors = new WeakMap<ImageTranslationState, HybridCompositorHandle>();
+
+function hashStringContent(input: string): string {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    for (let i = 0; i < input.length; i++) {
+        const code = input.charCodeAt(i);
+        h1 = Math.imul(h1 ^ code, 0x01000193);
+        h2 = Math.imul(h2 ^ code, 0x85ebca6b);
+    }
+    return `data:${input.length}:${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
+}
+
+/** 将普通图片源规范化为内容寻址缓存键；忽略 ephemeral blob: URL 并对 data: URL 哈希以避免占用键内存。 */
+export function canonicalImageCacheKey(sourceUrl: string): string | null {
+    const trimmed = sourceUrl.trim();
+    if (!trimmed || trimmed.startsWith('blob:')) return null;
+    if (trimmed.startsWith('data:')) return hashStringContent(trimmed);
+    try {
+        const parsed = new URL(trimmed);
+        parsed.hash = '';
+        return parsed.href;
+    } catch {
+        const hashIndex = trimmed.indexOf('#');
+        return (hashIndex >= 0 ? trimmed.slice(0, hashIndex) : trimmed) || null;
+    }
+}
+
+function estimateRenderPlanBytes(plan: ImageRenderPlan, lines: readonly ImageTranslationLine[]): number {
+    return estimatePersistentRenderPlanBytes({renderPlan: plan, lines, imageUnchanged: false});
+}
+
+function renderPlanCompositeKey(configId: string, sourceKey: string): string {
+    return `${configId}\0${sourceKey}`;
+}
+
+function trimRenderPlanCache(): void {
+    let totalBytes = 0;
+    for (const entry of renderPlanCache.values()) totalBytes += entry.bytes;
+    while (renderPlanCache.size > MAX_RENDER_PLAN_CACHED_IMAGES || totalBytes > MAX_RENDER_PLAN_CACHE_BYTES) {
+        const oldestKey = renderPlanCache.keys().next().value!;
+        totalBytes -= renderPlanCache.get(oldestKey)!.bytes;
+        renderPlanCache.delete(oldestKey);
+    }
+}
+
+export function getCachedRenderPlan(sourceUrl: string, configId: string): CachedRenderPlanEntry | undefined {
+    if (!config.useCache) return undefined;
+    const sourceKey = canonicalImageCacheKey(sourceUrl);
+    if (!sourceKey) return undefined;
+    const key = renderPlanCompositeKey(configId, sourceKey);
+    const entry = renderPlanCache.get(key);
+    if (!entry) return undefined;
+    renderPlanCache.delete(key);
+    renderPlanCache.set(key, entry);
+    return entry;
+}
+
+export function hasCachedRenderPlan(image: HTMLImageElement, configId: string): boolean {
+    if (!config.useCache) return false;
+    const sourceKey = canonicalImageCacheKey(image.currentSrc || image.src);
+    return sourceKey !== null && renderPlanCache.has(renderPlanCompositeKey(configId, sourceKey));
+}
+
+export interface CachedRenderPlanInput extends Omit<CachedRenderPlanEntry, 'sourceKey' | 'configurationIdentity' | 'bytes' | 'lines'> {
+    readonly lines: readonly ImageTranslationLine[];
+}
+
+export function saveCachedRenderPlan(
+    sourceUrl: string,
+    configId: string,
+    entry: CachedRenderPlanInput,
+): boolean {
+    if (!config.useCache) return false;
+    const sourceKey = canonicalImageCacheKey(sourceUrl);
+    if (!sourceKey) return false;
+    const bytes = estimateRenderPlanBytes(entry.renderPlan, entry.lines);
+    if (bytes > MAX_RENDER_PLAN_CACHE_BYTES) return false;
+    const key = renderPlanCompositeKey(configId, sourceKey);
+    renderPlanCache.delete(key);
+    renderPlanCache.set(key, {...entry, lines: [...entry.lines], sourceKey, configurationIdentity: configId, bytes});
+    trimRenderPlanCache();
+    return true;
+}
+
+export function deleteCachedRenderPlan(sourceUrl: string, configId?: string): void {
+    const sourceKey = canonicalImageCacheKey(sourceUrl);
+    if (!sourceKey) return;
+    if (configId !== undefined) {
+        renderPlanCache.delete(renderPlanCompositeKey(configId, sourceKey));
+        return;
+    }
+    for (const [key, entry] of Array.from(renderPlanCache.entries())) {
+        if (entry.sourceKey === sourceKey) renderPlanCache.delete(key);
+    }
+}
+
+export function getRenderPlanCacheStats(): {size: number; bytes: number} {
+    let bytes = 0;
+    for (const entry of renderPlanCache.values()) bytes += entry.bytes;
+    return {size: renderPlanCache.size, bytes};
+}
+
+export interface PersistentRenderPlanOptions {
+    readonly key?: Partial<Omit<PersistentRenderCacheKeyInput, 'sourceKey'>>;
+    readonly cache?: PersistentRenderCache;
+}
+
+function buildPersistentRenderPlanKey(
+    sourceKey: string,
+    overrides?: Partial<Omit<PersistentRenderCacheKeyInput, 'sourceKey'>>,
+): string {
+    const service = overrides?.service ?? (config.imageTranslationService || config.service);
+    const featureModel = getFeatureModelOverrideById(config, 'image', service);
+    const model = overrides?.model ?? (featureModel || config.customModel?.[service] || config.model?.[service] || '');
+    const glossaryLibraries = Array.isArray(config.glossaryLibraries) ? config.glossaryLibraries : [];
+    const glossaryRevision = overrides?.glossaryRevision
+        ?? buildGlossaryRevision(glossaryLibraries, Boolean(config.glossaryEnabled));
+    return buildPersistentRenderCacheKey({
+        sourceKey,
+        sourceLang: overrides?.sourceLang ?? config.from,
+        targetLang: overrides?.targetLang ?? config.to,
+        service,
+        model,
+        glossaryRevision,
+        schemaVersion: overrides?.schemaVersion,
+    });
+}
+
+/** 优先查询 L1 内存缓存，未命中时异步查询 L3 IndexedDB 持久化缓存并回填 L1。 */
+export async function lookupPersistentRenderPlan(
+    sourceUrl: string,
+    configId: string,
+    options?: PersistentRenderPlanOptions,
+): Promise<CachedRenderPlanEntry | undefined> {
+    if (!config.useCache) return undefined;
+    const hit = getCachedRenderPlan(sourceUrl, configId);
+    if (hit) return hit;
+    const sourceKey = canonicalImageCacheKey(sourceUrl);
+    if (!sourceKey) return undefined;
+    const persistentKey = buildPersistentRenderPlanKey(sourceKey, options?.key);
+    let payload: PersistentRenderPlanPayload | undefined;
+    try {
+        payload = await (options?.cache ?? persistentRenderCache).get(persistentKey);
+    } catch {
+        return undefined;
+    }
+    if (!payload || !config.useCache) return undefined;
+    const restored = {
+        renderPlan: payload.renderPlan,
+        lines: payload.lines.map((line) => ({...line})),
+        imageUnchanged: payload.imageUnchanged,
+        ...(payload.unchangedReason ? {unchangedReason: payload.unchangedReason} : {}),
+        ...(payload.retryWhenSegmentationReady ? {retryWhenSegmentationReady: true as const} : {}),
+    };
+    saveCachedRenderPlan(sourceUrl, configId, restored);
+    return {
+        ...restored,
+        sourceKey,
+        configurationIdentity: configId,
+        bytes: estimatePersistentRenderPlanBytes(payload),
+    };
+}
+
+/** 异步将紧凑渲染计划写入 L3 IndexedDB 持久化缓存；不可用或超出配额时静默返回 false。 */
+export async function storePersistentRenderPlan(
+    sourceUrl: string,
+    entry: CachedRenderPlanInput,
+    options?: PersistentRenderPlanOptions,
+): Promise<boolean> {
+    if (!config.useCache) return false;
+    const sourceKey = canonicalImageCacheKey(sourceUrl);
+    if (!sourceKey) return false;
+    const persistentKey = buildPersistentRenderPlanKey(sourceKey, options?.key);
+    const payload: PersistentRenderPlanPayload = {
+        renderPlan: entry.renderPlan,
+        lines: entry.lines,
+        imageUnchanged: entry.imageUnchanged,
+        ...(entry.unchangedReason ? {unchangedReason: entry.unchangedReason} : {}),
+        ...(entry.retryWhenSegmentationReady ? {retryWhenSegmentationReady: true as const} : {}),
+    };
+    try {
+        return await (options?.cache ?? persistentRenderCache).put(persistentKey, payload);
+    } catch {
+        return false;
+    }
+}
+
+/** 尽力清空 L3 IndexedDB 持久化渲染计划缓存，任何同步或异步异常都会被吞并并返回 false。 */
+export function clearPersistentRenderPlanCache(cache: PersistentRenderCache = persistentRenderCache): Promise<boolean> {
+    try {
+        return Promise.resolve(cache.clear()).catch(() => false);
+    } catch {
+        return Promise.resolve(false);
+    }
+}
+
+export function getHybridCompositor(state: ImageTranslationState): HybridCompositorHandle | undefined {
+    return hybridCompositors.get(state);
+}
+
+export function setHybridCompositor(state: ImageTranslationState, handle: HybridCompositorHandle | undefined): void {
+    const previous = hybridCompositors.get(state);
+    if (previous && previous !== handle) previous.destroy();
+    if (handle) hybridCompositors.set(state, handle);
+    else hybridCompositors.delete(state);
+}
 
 export function clearWarmTasks(): void {
     runtimeStore.warming.forEach((task) => task.controller.abort());
@@ -43,6 +279,8 @@ export function clearMangaCache(): void {
     runtimeStore.mangaSameLanguageNotifiedTarget = null;
     runtimeStore.lightCache.clear();
     runtimeStore.lightKeys = new WeakMap();
+    renderPlanCache.clear();
+    void clearPersistentRenderPlanCache();
     Array.from(runtimeStore.resultCache.keys()).forEach(deleteCachedResult);
     runtimeStore.mangaCanvas?.resetCache();
     runtimeStore.mangaBackground?.resetCache();
@@ -64,6 +302,7 @@ export function lightResult(image: HTMLImageElement): MangaCompressedPage | unde
 }
 
 export function releaseSurface(state: ImageTranslationState): void {
+    setHybridCompositor(state, undefined);
     const surface = state.translatedImage;
     surface?.remove();
     state.translatedImage = null;

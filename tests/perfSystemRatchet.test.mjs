@@ -9,11 +9,14 @@ import {fileURLToPath} from 'node:url';
 import {
     BUNDLE_LIMITS,
     checkBuiltBundle,
+    checkImageTranslationRatchets,
     checkNativeShimsAndHygiene,
     checkSharedChunkNamedImports,
     checkZeroCallerHelpers,
+    MAX_REC_OUTPUT_BYTES,
     parseArgs,
     REQUIRED_HELPERS,
+    RETIRED_IMAGE_FILES,
     runRatchet,
     stripComments,
 } from '../scripts/testing/perf-system-ratchet.mjs';
@@ -46,14 +49,60 @@ function makePassingSourceFixture() {
             'export function createWhisperAutoLanguageLock() { return 1; }',
             'export function installLocalMediaBinaryChannel() { return 2; }',
             'export async function preparePreprocessedOcrInputAsync() { return 3; }',
+            'export function createNeuralLamaPort() { return 4; }',
+            'export async function encodeVisionUploadJpeg() { return 5; }',
+            'export function selectRecognitionModel() { return 6; }',
+            'export function synthesizeCompositeCanvas() { return 7; }',
             'const a = localCooperativePacerOptions(true);',
             'const b = compileSharedWasmModule(a);',
             'const c = localHighThroughputWasmThreads(b);',
             'const d = createWhisperAutoLanguageLock();',
             'installLocalMediaBinaryChannel();',
             'void preparePreprocessedOcrInputAsync();',
+            'const e = createNeuralLamaPort();',
+            'void encodeVisionUploadJpeg();',
+            'const f = selectRecognitionModel();',
+            'synthesizeCompositeCanvas(e, f);',
             'pool.runStrip(c, d);',
             '// comment mentioning crypto-js and @ctrl/tinycolor and x-fetch',
+        ].join('\n'),
+        'src/features/image-translation/background/handlers.ts': [
+            'export const r = {renderSkipped: false};',
+            '// renderSkipped: true ignored',
+            'export const h = [{',
+            '  type: IMAGE_CANCEL_MESSAGE_TYPE,',
+            '  async handle(message) {',
+            '    return dependencies.cancelOperation(message.requestId);',
+            '  },',
+            '}];',
+        ].join('\n'),
+        'src/features/image-translation/background/offscreenAdapter.ts': [
+            'export function createImageMirrorStateSync(client) {',
+            '  let lastSyncedDigest;',
+            '  return async (digest) => {',
+            '    const key = `${client.getDocumentEpoch?.() ?? 0}:${digest}`;',
+            '    if (key === lastSyncedDigest) return;',
+            '    await client.send({type: "EDGE_AI_SYNC_MIRROR_STATE"});',
+            '    lastSyncedDigest = key;',
+            '  };',
+            '}',
+            'export function createImageTranslationOffscreenAdapter(client) {',
+            '  return {',
+            '    async cancelOperation(requestId) {',
+            '      const res = await client.sendIfPresent({type: OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE, requestId});',
+            '      return res?.cancelled === true;',
+            '    },',
+            '  };',
+            '}',
+        ].join('\n'),
+        'src/features/image-translation/ocr/modelRouter.ts': [
+            'export const DEFAULT_REC_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;',
+            'export function computeSafeRecBatchSize() { return 1; }',
+        ].join('\n'),
+        'src/features/image-translation/ocr/mangaOcr.ts': [
+            'import {computeSafeRecBatchSize} from "./modelRouter";',
+            '// import type {X} from "../area-translation/protocol";',
+            'export const batch = computeSafeRecBatchSize();',
         ].join('\n'),
         'src/providers/translation/gemini.ts': '// JSON.parse( ignored in comment\nexport function parse(s) { return s; }\n',
         'src/ui/components/UiSelectLite.vue': '<template><div class="s">ok</div></template><style>.s{color:var(--fr-text);background:url(#grad);}</style>',
@@ -111,19 +160,23 @@ test('stripComments strips JS/CSS/HTML comments without corrupting URLs or strin
     assert.ok(stripped.includes('const x = 1;'));
 });
 
-test('checkZeroCallerHelpers passes when all 7 helpers have callers and fails on zero callers', async (t) => {
+test('checkZeroCallerHelpers passes when all 11 helpers have callers and fails on zero callers', async (t) => {
     const root = await makeTempDir(t, 'fr-ratchet-helpers-');
     await writeFixtureFiles(root, makePassingSourceFixture());
     const okChecks = checkZeroCallerHelpers(root);
     assert.equal(okChecks.length, REQUIRED_HELPERS.length);
     assert.ok(okChecks.every(c => c.passed), JSON.stringify(okChecks));
 
-    // Break two helpers: declaration only, zero callers.
+    // Break eight helpers: declaration only, zero callers.
     await writeFixtureFiles(root, {
         'src/features/worker.ts': [
             'export function createWhisperAutoLanguageLock() { return 1; }',
             'export function installLocalMediaBinaryChannel() { return 2; }',
             'export async function preparePreprocessedOcrInputAsync() { return 3; }',
+            'export function createNeuralLamaPort() { return 4; }',
+            'export async function encodeVisionUploadJpeg() { return 5; }',
+            'export function selectRecognitionModel() { return 6; }',
+            'export function synthesizeCompositeCanvas() { return 7; }',
             'installLocalMediaBinaryChannel();',
             'void preparePreprocessedOcrInputAsync();',
             'pool.runStrip();',
@@ -135,6 +188,10 @@ test('checkZeroCallerHelpers passes when all 7 helpers have callers and fails on
     assert.ok(failedIds.includes('helper:localCooperativePacerOptions'));
     assert.ok(failedIds.includes('helper:compileSharedWasmModule'));
     assert.ok(failedIds.includes('helper:localHighThroughputWasmThreads'));
+    assert.ok(failedIds.includes('helper:createNeuralLamaPort'));
+    assert.ok(failedIds.includes('helper:encodeVisionUploadJpeg'));
+    assert.ok(failedIds.includes('helper:selectRecognitionModel'));
+    assert.ok(failedIds.includes('helper:synthesizeCompositeCanvas'));
 });
 
 test('checkNativeShimsAndHygiene catches forbidden packages, JSON.parse, raw hex, and element-plus leaks', async (t) => {
@@ -186,6 +243,7 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
         'chunks/PopupApp-111.js': 'import "./vendor-element-plus-xyz.js";',
         'chunks/SidepanelApp-111.js': 'import "./vendor-element-plus-xyz.js";',
         'chunks/PopupDrawer-222.js': 'x'.repeat(BUNDLE_LIMITS.popupDrawerMaxBytes + 10),
+        'content-scripts/chunks/cs-core.js': 'export const pkg = "onnxruntime-web";',
         'content-scripts/chunks/runtime-main.js': 'import "./FloatingBall-aaa.js";export function startContentApp(){}',
     });
     await rm(path.join(outDir, 'content-scripts/chunks/editors-ccc.js'));
@@ -200,6 +258,7 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
         'bundle:lazy-chunk:editors',
         'bundle:no-element-plus:popup.html',
         'bundle:no-element-plus:sidepanel.html',
+        'bundle:no-onnx-in-content-scripts',
         'bundle:popup-drawer-size',
     ]);
 });
@@ -277,7 +336,87 @@ test('CLI --json succeeds cleanly on valid fixture and exits 1 on violations', a
     assert.ok(badReport.summary.failed >= 1);
 });
 
-test('live repository satisfies all zero-caller helper and native-shim/hygiene ratchets', () => {
+test('checkImageTranslationRatchets enforces services/retired-file removal, renderSkipped, mirror guard/epoch, cancel forwarding, batch budget, caller, and one-way area-translation boundary', async (t) => {
+    const root = await makeTempDir(t, 'fr-ratchet-image-');
+    await writeFixtureFiles(root, makePassingSourceFixture());
+    const okChecks = checkImageTranslationRatchets(root);
+    assert.ok(okChecks.every(c => c.passed), JSON.stringify(okChecks));
+
+    await writeFixtureFiles(root, {
+        'src/features/image-translation/services/stale.ts': 'export const old = 1;',
+        'src/features/image-translation/inpainting/inpainting.ts': 'export const legacy = 1;',
+        'src/features/image-translation/inpainting/backgroundRepairPipeline.ts': 'export const legacy = 2;',
+        'src/features/image-translation/background/handlers.ts': 'export const r = {renderSkipped: true};',
+        'src/features/image-translation/background/offscreenAdapter.ts': [
+            'export function createImageMirrorStateSync(client) {',
+            '  let lastSyncedDigest;',
+            '  return async () => {',
+            '    await client.send({type: "EDGE_AI_SYNC_MIRROR_STATE"});',
+            '    lastSyncedDigest = "late";',
+            '  };',
+            '}',
+            'export function createImageTranslationOffscreenAdapter(client) {',
+            '  return {',
+            '    async cancelOperation(requestId) { return Boolean(requestId); },',
+            '  };',
+            '}',
+        ].join('\n'),
+        'src/features/image-translation/ocr/modelRouter.ts': [
+            `export const DEFAULT_REC_MAX_OUTPUT_BYTES = ${MAX_REC_OUTPUT_BYTES + 1};`,
+            'export function computeSafeRecBatchSize() { return 1; }',
+        ].join('\n'),
+        'src/features/image-translation/ocr/mangaOcr.ts': 'import type {AreaRect} from "../../area-translation/protocol";\nexport type T = AreaRect;\n',
+    });
+    const badChecks = checkImageTranslationRatchets(root);
+    const failed = badChecks.filter(c => !c.passed).map(c => c.id).sort();
+    assert.deepEqual(failed, [
+        'image:cancel-operation-forwarding',
+        'image:compute-safe-rec-batch-caller',
+        'image:mirror-sync-epoch',
+        'image:mirror-sync-guard',
+        'image:no-render-skipped-dead-end',
+        'image:no-reverse-area-translation-import',
+        'image:rec-batch-budget',
+        ...RETIRED_IMAGE_FILES.map(rel => `image:retired-file-absent:${rel}`),
+        'image:services-dir-absent',
+    ].sort());
+
+    // Single-sided breaks must still fail cancel forwarding and epoch checks.
+    const singleSideRoot = await makeTempDir(t, 'fr-ratchet-image-single-');
+    await writeFixtureFiles(singleSideRoot, makePassingSourceFixture());
+    await writeFixtureFiles(singleSideRoot, {
+        'src/features/image-translation/background/handlers.ts': 'export const h = [{type: IMAGE_CANCEL_MESSAGE_TYPE, async handle() { return {cancelled: false}; }}];',
+    });
+    let checks = checkImageTranslationRatchets(singleSideRoot);
+    assert.equal(checks.find(c => c.id === 'image:cancel-operation-forwarding')?.value, 'missing-handler-cancel');
+
+    await writeFixtureFiles(singleSideRoot, makePassingSourceFixture());
+    await writeFixtureFiles(singleSideRoot, {
+        'src/features/image-translation/background/offscreenAdapter.ts': [
+            'export function createImageMirrorStateSync(client) {',
+            '  let lastSyncedDigest;',
+            '  return async (digest) => {',
+            '    if (digest === lastSyncedDigest) return;',
+            '    await client.send({type: "EDGE_AI_SYNC_MIRROR_STATE"});',
+            '    lastSyncedDigest = digest;',
+            '  };',
+            '}',
+            'export function createImageTranslationOffscreenAdapter(client) {',
+            '  return {',
+            '    async cancelOperation(requestId) {',
+            '      return client.sendIfPresent({type: OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE, requestId});',
+            '    },',
+            '    other() { return client.getDocumentEpoch?.(); },',
+            '  };',
+            '}',
+        ].join('\n'),
+    });
+    checks = checkImageTranslationRatchets(singleSideRoot);
+    assert.equal(checks.find(c => c.id === 'image:mirror-sync-epoch')?.value, 'epoch-missing');
+    assert.equal(checks.find(c => c.id === 'image:mirror-sync-guard')?.passed, true);
+});
+
+test('live repository satisfies all zero-caller helper, hygiene, and image-translation ratchets', () => {
     const cache = new Map();
     const helperChecks = checkZeroCallerHelpers(REPO_ROOT, cache);
     assert.equal(helperChecks.length, REQUIRED_HELPERS.length);
@@ -287,5 +426,9 @@ test('live repository satisfies all zero-caller helper and native-shim/hygiene r
     const hygieneChecks = checkNativeShimsAndHygiene(REPO_ROOT, cache);
     const failedHygiene = hygieneChecks.filter(c => !c.passed);
     assert.deepEqual(failedHygiene, [], `Hygiene violations: ${JSON.stringify(failedHygiene)}`);
+
+    const imageChecks = checkImageTranslationRatchets(REPO_ROOT, cache);
+    const failedImage = imageChecks.filter(c => !c.passed);
+    assert.deepEqual(failedImage, [], `Image-translation ratchet violations: ${JSON.stringify(failedImage)}`);
 });
 

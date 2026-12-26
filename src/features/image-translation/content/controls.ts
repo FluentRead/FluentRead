@@ -5,6 +5,7 @@
  * 主要内容：单图提供左下角无框低饱和图标入口、居中纯图标毛玻璃旋转加载球（悬停切换取消图标，首次下载资源时平滑展开百分比胶囊）、纯图标已译微胶囊与全文详情；支持按场景控制是否在文案旁显示百分比，避免常规翻译阶段文字抖动；缺资源回退的已有译文在状态探测或失败时保留可见主入口和展开面板，普通加载与错误仍默认隐藏旧阅读器；文字面板记录实际触发入口并按焦点所有权归还，入口消失时仅回退到同一结果的可见文字按钮，品牌提示沿用注入的界面本地化端口；漫画处理时在图片可见边缘延迟显示同质感极简圆环，暂停会话后的单页排队可取消，失败时在同一边缘提供紧凑的重试、详情及设置入口，恢复动作先于独立滚动的长错误详情，完成页在未悬停或聚焦时完全隐藏，悬停或键盘聚焦才按需显现轻量单页原图/译图切换与重新翻译微胶囊，不展开常驻阅读面板；任务旋转独立于装饰动画开关并保留系统减少动态效果偏好。
  * 模块边界：仅操作所属 Shadow DOM，不读取配置、不访问网络、不持有图片请求；业务动作及生命周期由 content/runtime 注入。
  */
+import shadowTokensCss from '@/src/ui/styles/shadow-tokens.css?inline';
 import {createImageTextReader, IMAGE_READER_CSS, type ImageReaderLanguages, type ImageReaderLine} from './textReader';
 import imageControlsCss from '../ui/image-controls.css?inline';
 import brandIcon from '../../../../public/icon/32.png?inline';
@@ -24,9 +25,25 @@ import {
 
 export type {ImageControlPhase, ImageSettingsSection} from './controlsDom';
 
-// 基础颜色和字体由 reader CSS 在所属 Shadow UI 内统一声明，避免重复打包及宿主变量串入。
-export const IMAGE_CONTROLS_CSS = IMAGE_READER_CSS
-    + `.fr-image-controls,.fr-image-feedback{--fr-image-icon:url("${brandIcon}")}` + imageControlsCss;
+const IMAGE_EXPORT_MENU_CSS = `
+.fr-image-controls[data-phase=translated] .fr-image-more {position:relative;margin-left:2px;}
+.fr-image-controls[data-phase=translated] .fr-image-more > summary {display:inline-flex;align-items:center;justify-content:center;min-height:24px;padding:0 var(--fr-space-2);border-radius:var(--fr-radius-sm);font-size:var(--fr-text-xs);font-weight:500;color:var(--fr-color-muted);transition:background-color var(--fr-duration-instant) var(--fr-ease-out),color var(--fr-duration-instant) var(--fr-ease-out);}
+.fr-image-controls[data-phase=translated] .fr-image-more > summary:hover {background:var(--fr-nav-hover);color:var(--fr-color-ink);}
+.fr-image-controls[data-phase=translated] .fr-image-more > summary:focus-visible {outline:var(--fr-focus-width) solid var(--fr-focus-color);outline-offset:1px;}
+.fr-image-controls[data-phase=translated] .fr-image-more > div {position:absolute;left:0;bottom:calc(100% + var(--fr-space-1));display:flex;flex-direction:column;min-width:max-content;padding:var(--fr-space-1);border:1px solid var(--fr-color-line);border-radius:var(--fr-radius-md);background:var(--fr-color-surface);box-shadow:var(--fr-shadow-md);z-index:4;}
+.fr-image-controls .fr-image-export {width:auto;min-height:26px;padding:0 var(--fr-space-2);border-radius:var(--fr-radius-xs);color:var(--fr-color-ink);font-size:var(--fr-text-xs);font-weight:500;white-space:nowrap;transition:background-color var(--fr-duration-instant) var(--fr-ease-out),color var(--fr-duration-instant) var(--fr-ease-out);}
+.fr-image-controls .fr-image-export:hover {background:var(--fr-color-surface-hover);color:var(--fr-color-ink);}
+.fr-image-controls .fr-image-export:focus-visible {outline:var(--fr-focus-width) solid var(--fr-focus-color);outline-offset:1px;}
+.fr-image-controls[data-manga-actions=true] .fr-image-more > summary {min-height:22px;padding:0 var(--fr-space-2);border-radius:var(--fr-radius-full);color:var(--fr-on-brand);}
+.fr-image-controls[data-theme=dark] .fr-image-more > div {background:var(--fr-color-surface);border-color:var(--fr-color-line);}
+@media (prefers-reduced-motion: reduce) {.fr-image-controls[data-phase=translated] .fr-image-more > summary,.fr-image-controls .fr-image-export {transition:none;}}
+@media (forced-colors: active) {.fr-image-controls[data-phase=translated] .fr-image-more > div {border-color:CanvasText;background:Canvas;color:CanvasText;}.fr-image-controls .fr-image-export:focus-visible,.fr-image-controls[data-phase=translated] .fr-image-more > summary:focus-visible {outline-color:Highlight;}}
+@media (any-pointer: coarse) {.fr-image-controls[data-phase=translated] .fr-image-more > summary,.fr-image-controls .fr-image-export {min-height:32px;padding:0 var(--fr-space-3);}}
+`;
+
+// 基础颜色和字体由 shadow-tokens.css 与 reader CSS 在所属 Shadow UI 内统一声明，避免重复打包及宿主变量串入。
+export const IMAGE_CONTROLS_CSS = shadowTokensCss + IMAGE_READER_CSS
+    + `.fr-image-controls,.fr-image-feedback{--fr-image-icon:url("${brandIcon}")}` + imageControlsCss + IMAGE_EXPORT_MENU_CSS;
 
 function createControlsEventHandlers(
     dom: ControlsDomRefs,
@@ -66,6 +83,7 @@ function createControlsEventHandlers(
         if (target === dom.serviceSettings) actions.onSettings?.('settings-image-translation');
         if (target === dom.dismiss) actions.onDismiss?.();
         if (target === dom.retranslate) actions.onRetranslate?.();
+        if (target === dom.exportImage) {dom.more.open = false; actions.onExportImage?.();}
         if (target === dom.inspect) {
             if (details.hidden) handlers.openReader(dom.inspect);
             else {reader.close(); actions.onInspect?.(); handlers.refreshVisibility();}
@@ -177,7 +195,7 @@ export function createImageControls(actions: ImageControlsActions) {
         const mangaActions = dom.element.dataset.mangaActions === 'true';
         dom.element.hidden = (dom.feedback.dataset.manga === 'true' && !mangaActions)
             || (state.phase === 'loading' && details.hidden)
-            || ((state.phase === 'translated' || mangaActions) && !state.hovered && !state.focused && details.hidden);
+            || ((state.phase === 'translated' || mangaActions) && !state.hovered && !state.focused && details.hidden && !dom.more.open);
     };
     const reader = createImageTextReader(localize, (ownedFocus) => handleReaderClose(dom, state, ownedFocus, refreshVisibility));
     const details = reader.element;

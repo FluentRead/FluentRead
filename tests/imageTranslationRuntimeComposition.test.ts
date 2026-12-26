@@ -8,8 +8,10 @@ const ports = vi.hoisted(()=>({
         model:{} as Record<string,string>|undefined,customModel:{} as Record<string,string>|undefined,
         featureModels:{} as Record<string,Record<string,string>>,
         compositeTranslationProviders:[] as CompositeTranslationProvider[],disabledTranslationServices:[] as string[]},
+    capabilities:{offscreenDocument:true},
     create:vi.fn(()=>[]),translate:vi.fn(),ocr:vi.fn(),offscreenFetch:vi.fn(),sourceFetch:vi.fn(),authorize:vi.fn(),progress:vi.fn(),
 }));
+vi.mock('@/src/platform/browser/capabilities',()=>({browserCapabilities:ports.capabilities}));
 vi.mock('@/src/services/config/store',()=>({config:ports.config}));
 vi.mock('@/src/app/translation/runtime',()=>({translateWithCache:ports.translate}));
 vi.mock('@/src/app/background/handlers/imageTranslation',()=>({createImageTranslationBackgroundHandlers:ports.create}));
@@ -30,7 +32,7 @@ function setup() {
     return {languages,dependencies:(ports.create.mock.calls as unknown as [[ImageTranslationBackgroundDependencies]])[0][0]};
 }
 describe('图片后台依赖装配',()=>{
-    it('沿用可信图片来源、OCR、进度、翻译与语言仓库端口，并跟随所选图片服务',()=>{
+    it('沿用可信图片来源、OCR、进度、翻译与语言仓库端口，并跟随所选图片服务', async () => {
         const {languages,dependencies}=setup();
         expect(dependencies).toMatchObject({translateTexts:ports.translate,translateImage:ports.ocr,fetchImage:ports.sourceFetch,
             assertImageSource:ports.authorize,sendProgress:ports.progress,assertLanguagesDownloaded:languages.assertDownloaded,
@@ -49,7 +51,66 @@ describe('图片后台依赖装配',()=>{
         expect(dependencies.isVisionOcrConfigured!()).toBe(false);
         ports.config.imageTranslationService='openai';ports.config.model={openai:'gpt-5-mini'};
         expect(dependencies.isVisionOcrConfigured!()).toBe(true);
-        expect(typeof dependencies.recognizeWithVision).toBe('function');
+        expect('recognizeWithVision' in dependencies).toBe(false);
+        expect(typeof dependencies.translateWithVision).toBe('function');
+        expect(dependencies.isPrivacyImageAllowed!()).toBe(true);
+        (ports.config as {privacyProtection?: {enabled: boolean}}).privacyProtection = {enabled: true};
+        expect(dependencies.isPrivacyImageAllowed!()).toBe(false);
+        (ports.config as {privacyProtection?: {enabled: boolean}}).privacyProtection = undefined;
+        ports.capabilities.offscreenDocument = true;
+        expect(dependencies.getWasmThreads!()).toBeGreaterThanOrEqual(1);
+        ports.capabilities.offscreenDocument = false;
+        expect(dependencies.getWasmThreads!()).toBe(1);
+        ports.capabilities.offscreenDocument = true;
+        expect(dependencies.isCrossOriginIsolated!()).toBe(false);
+        vi.stubGlobal('crossOriginIsolated', true);
+        expect(dependencies.isCrossOriginIsolated!()).toBe(true);
+        vi.unstubAllGlobals();
+        ports.translate.mockResolvedValueOnce(JSON.stringify({regions: []}));
+        await expect(dependencies.translateWithVision!(`data:image/png;base64,${Buffer.from('rt').toString('base64')}`, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            requestId: 'rt-1',
+        })).resolves.toMatchObject({regions: []});
+        // encodeImage: 预中止、非 base64 数据、正常 JPEG 编码、解码途中中止、异常回退
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await expect(dependencies.translateWithVision!('data:image/png;base64,AA==', {
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', requestId: 'rt-pre-abort', signal: preAborted.signal,
+        })).rejects.toMatchObject({name: 'AbortError'});
+        const close = vi.fn();
+        const convertToBlob = vi.fn(async () => new Blob([new Uint8Array([0xff, 0xd8])], {type: 'image/jpeg'}));
+        vi.stubGlobal('OffscreenCanvas', class {
+            width = 0;
+            height = 0;
+            constructor(w: number, h: number) { this.width = w; this.height = h; }
+            getContext() { return {drawImage: vi.fn()}; }
+            convertToBlob = convertToBlob;
+        });
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => ({width: 3072, height: 1536, close})));
+        ports.translate.mockResolvedValueOnce(JSON.stringify({regions: []}));
+        await dependencies.translateWithVision!('data:image/png;base64,AA==', {
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', requestId: 'rt-jpeg', bypassCache: true,
+        });
+        expect(convertToBlob).toHaveBeenCalledWith({type: 'image/jpeg', quality: 0.85});
+        expect(close).toHaveBeenCalledOnce();
+        await expect(dependencies.translateWithVision!('data:image/svg+xml,<svg/>', {
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', requestId: 'rt-non-b64', bypassCache: true,
+        })).rejects.toThrow('图片输入必须是 PNG、JPEG 或 WebP 的有效 base64 data image');
+        const midAbort = new AbortController();
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => {
+            midAbort.abort();
+            return {width: 100, height: 100, close};
+        }));
+        await expect(dependencies.translateWithVision!('data:image/png;base64,AA==', {
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', requestId: 'rt-mid-abort', signal: midAbort.signal, bypassCache: true,
+        })).rejects.toMatchObject({name: 'AbortError'});
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => { throw new Error('decode failed'); }));
+        ports.translate.mockResolvedValueOnce(JSON.stringify({regions: []}));
+        await expect(dependencies.translateWithVision!('data:image/png;base64,AA==', {
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', requestId: 'rt-decode-fail', bypassCache: true,
+        })).resolves.toMatchObject({regions: []});
+        vi.unstubAllGlobals();
         expect(dependencies.supportsNativeBatch!('google')).toBe(true);
         expect(dependencies.supportsNativeBatch!('freeTranslation')).toBe(true);
         expect(dependencies.supportsNativeBatch!('openai')).toBe(false);

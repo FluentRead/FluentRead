@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {bindMangaBubblePlacements, getMangaBubblePlacement, recordMangaBubblePlacement} from '@/src/features/image-translation/services/mangaBubblePlacement';
-import type {MangaRegion} from '@/src/features/image-translation/services/mangaRegions';
+import {bindMangaBubblePlacements, getMangaBubblePlacement, recordMangaBubblePlacement} from '@/src/features/image-translation/ocr/mangaBubblePlacement';
+import type {MangaRegion} from '@/src/features/image-translation/core/mangaRegions';
 
 const image = 'data:image/png;base64,same-original', width = 400, height = 300;
 const owner = () => ({x0: 20, y0: 20, x1: 180, y1: 160});

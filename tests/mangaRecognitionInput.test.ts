@@ -7,9 +7,9 @@ import {
     snapRecognitionBatchWidth,
     type MangaRecognitionInputObserver,
     type MangaRecognitionBatchReceipt,
-} from '@/src/features/image-translation/services/mangaRecognitionInput';
-import {planMangaOcrTiles, SINGLE_TILE_MAX_SIDE} from '@/src/features/image-translation/services/mangaOcrTiles';
-import {createMangaOcrColorAdapter,withMangaOcrColorRead} from '@/src/features/image-translation/services/mangaOcrColor';
+} from '@/src/features/image-translation/ocr/mangaRecognitionInput';
+import {planMangaOcrTiles, SINGLE_TILE_MAX_SIDE} from '@/src/features/image-translation/ocr/mangaOcrTiles';
+import {createMangaOcrColorAdapter,withMangaOcrColorRead} from '@/src/features/image-translation/ocr/mangaOcrColor';
 
 const image=(width=8,color=[255,0,255,255])=>{
     const data=new Uint8ClampedArray(width*48*4);
@@ -331,6 +331,10 @@ describe('Wave 2 单瓦片 1920 阈值与零画布直读批张量构造', () => 
             {x: 10, y: 0, width: 5, height: 5},
             {x: 0, y: 0, width: 0, height: 5},
         ])).toEqual([]);
+        expect(buildDirectRecognitionBatches(pixels, 10, 10, [
+            {x: 10, y: 0, width: 5, height: 5},
+            {x: 0, y: 0, width: 0, height: 5},
+        ], {splitWideLines: false})).toEqual([]);
     });
 
     it('buildDirectRecognitionBatches 零画布直读 BGR/RGB、64px 桶对齐、稳定排序、极性与观察者复用', () => {
@@ -420,7 +424,7 @@ describe('Wave 2 单瓦片 1920 阈值与零画布直读批张量构造', () => 
             {x: 0, y: 0, width: 300, height: 48},
             {x: 0, y: 0, width: 168, height: 48},
         ];
-        const batches = buildDirectRecognitionBatches(pixels, w, h, boxes, {batchSize: 16, widthBucket: 64});
+        const batches = buildDirectRecognitionBatches(pixels, w, h, boxes, {batchSize: 16, widthBucket: 64, splitWideLines: false});
         expect(batches.map(b => ({widths: b.receipt.resizedWidths, paddedWidth: b.receipt.paddedWidth}))).toEqual([
             {widths: [85, 112, 127], paddedWidth: 128},
             {widths: [168, 240], paddedWidth: 256},
@@ -430,11 +434,67 @@ describe('Wave 2 单瓦片 1920 阈值与零画布直读批张量构造', () => 
         ]);
 
         // 显式 maxWidthRatio 覆盖可调整分组宽度比
-        const wider = buildDirectRecognitionBatches(pixels, w, h, boxes, {batchSize: 16, widthBucket: 64, maxWidthRatio: 2});
+        const wider = buildDirectRecognitionBatches(pixels, w, h, boxes, {batchSize: 16, widthBucket: 64, maxWidthRatio: 2, splitWideLines: false});
         expect(wider.map(b => ({widths: b.receipt.resizedWidths, paddedWidth: b.receipt.paddedWidth}))).toEqual([
             {widths: [85, 112, 127, 168], paddedWidth: 192},
             {widths: [240, 253, 300], paddedWidth: 320},
             {widths: [1002, 1542], paddedWidth: 1600},
         ]);
+    });
+
+    it('expandWideRecognitionBoxes / extractResizedDirectCropRgba / buildDirectDetectionTensor 与输出字节预算封顶', async () => {
+        const {
+            expandWideRecognitionBoxes,
+            extractResizedDirectCropRgba,
+            buildDirectDetectionTensor,
+        } = await import('@/src/features/image-translation/ocr/mangaRecognitionInput');
+        const w = 1500, h = 64;
+        const pixels = new Uint8ClampedArray(w * h * 4).fill(255);
+        for (let y = 16; y < 48; y++) {
+            for (let x = 20; x < 1460; x++) {
+                if ((x % 80) < 40) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
+            }
+        }
+        const expanded = expandWideRecognitionBoxes(pixels, w, h, [
+            {x: 2000, y: 0, width: 20, height: 20}, // oob skipped
+            {x: 10, y: 4, width: 12, height: 48},   // tall rotated kept as single box
+            {x: 20, y: 16, width: 120, height: 32},  // normal kept as single box
+            {x: 20, y: 16, width: 1440, height: 32}, // 45x ultra-wide split
+        ]);
+        expect(expanded.filter(e => e.parentIndex === 0)).toEqual([]);
+        expect(expanded.filter(e => e.parentIndex === 1)).toHaveLength(1);
+        expect(expanded.filter(e => e.parentIndex === 2)).toHaveLength(1);
+        expect(expanded.filter(e => e.parentIndex === 3).length).toBeGreaterThanOrEqual(3);
+
+        // extractResizedDirectCropRgba: empty/oob, horizontal, rotated vertical
+        expect(extractResizedDirectCropRgba(pixels, w, h, {x: 2000, y: 0, width: 10, height: 10})).toBeUndefined();
+        const horiz = extractResizedDirectCropRgba(pixels, w, h, {x: 20, y: 16, width: 64, height: 32})!;
+        expect(horiz.width).toBe(96);
+        expect(horiz.pixels.length).toBe(96 * 48 * 4);
+        const vert = extractResizedDirectCropRgba(pixels, w, h, {x: 10, y: 4, width: 16, height: 48})!;
+        expect(vert.width).toBe(144);
+        const singlePx = extractResizedDirectCropRgba(pixels, w, h, {x: 0, y: 0, width: 1, height: 1})!;
+        expect(singlePx.width).toBe(48);
+
+        // buildDirectDetectionTensor: unscaled + downscaled + default mean/std
+        const detUnscaled = buildDirectDetectionTensor(pixels, w, h, 0, 0, 100, 50, 1920);
+        expect(detUnscaled.resizeRatio).toBe(1);
+        expect(detUnscaled.width).toBe(128);
+        expect(detUnscaled.height).toBe(64);
+        const detScaled = buildDirectDetectionTensor(pixels, w, h, 0, 0, 100, 50, 64);
+        expect(detScaled.resizeRatio).toBeCloseTo(0.64, 5);
+        expect(detScaled.originalWidth).toBe(100);
+        expect(detScaled.originalHeight).toBe(50);
+        const tiny = buildDirectDetectionTensor(new Uint8ClampedArray([255, 0, 128, 255]), 1, 1, 0, 0, 1, 1, 32);
+        expect(tiny.width).toBe(32);
+        expect(tiny.height).toBe(32);
+
+        // maxOutputBytes forcing safeCap batch break
+        const capped = buildDirectRecognitionBatches(pixels, w, h, [
+            {x: 0, y: 0, width: 64, height: 48},
+            {x: 0, y: 0, width: 64, height: 48},
+            {x: 0, y: 0, width: 64, height: 48},
+        ], {batchSize: 16, widthBucket: 64, maxOutputBytes: 1024, vocabSize: 18_710});
+        expect(capped).toHaveLength(3);
     });
 });

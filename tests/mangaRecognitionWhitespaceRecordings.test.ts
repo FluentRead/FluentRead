@@ -3,8 +3,8 @@ import {createHash} from 'node:crypto';
 import {mkdtempSync,cpSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createMangaRecognitionWhitespace,MANGA_RECOGNITION_WHITESPACE_LIMITS as LIMIT} from '@/src/features/image-translation/services/mangaRecognitionWhitespace';
-import {groupMangaText} from '@/src/features/image-translation/services/mangaRegions';
+import {createMangaRecognitionWhitespace,MANGA_RECOGNITION_WHITESPACE_LIMITS as LIMIT} from '@/src/features/image-translation/ocr/mangaRecognitionWhitespace';
+import {groupMangaText} from '@/src/features/image-translation/core/mangaRegions';
 
 const {loadMangaWhitespaceRecordings,validateMangaWhitespaceRecordingData,decodeMangaWhitespacePng,replayMangaWhitespaceRecordings}=require('../scripts/testing/manga-whitespace-recordings.cjs');
 const ROOT=join(__dirname,'fixtures/manga-whitespace-recordings');

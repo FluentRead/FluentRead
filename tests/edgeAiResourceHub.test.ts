@@ -37,7 +37,7 @@ import {
     type EdgeHardwareCapabilities,
     type EdgeModelInventoryItem,
 } from '@/src/core/edge-ai/types';
-import {removeMangaModelAsset as removeManagedMangaModelAsset} from '@/src/features/image-translation/services/mangaOcr';
+import {removeMangaModelAsset as removeManagedMangaModelAsset} from '@/src/features/image-translation/runtime/offscreen/mangaModelLifecycle';
 import {
     MANGA_INPAINT_ASSET,
     MANGA_OCR_ASSETS,
@@ -46,7 +46,7 @@ import {
     loadMangaInpaintAsset,
     loadMangaOcrAssets,
     removeMangaModelAsset,
-} from '@/src/features/image-translation/services/mangaOcrAssets';
+} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
 import {
     cacheLocalTtsModelFiles,
     cancelLocalTtsModelPrepare,

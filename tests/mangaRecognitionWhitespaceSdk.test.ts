@@ -3,10 +3,10 @@ import {createRequire} from 'node:module';
 
 const state=vi.hoisted(()=>({session:undefined as any,dictionary:[] as string[],boxes:[] as any[],raw:[] as any[],batch:6}));
 vi.mock('@/src/shared/onnx/resources',async original=>({...await original<any>(),paceLocalInference:(operation:()=>unknown)=>operation()}));
-vi.mock('@/src/shared/onnx/webgpu',()=>({probeWebGpu:async()=>({available:false,info:''})}));
-vi.mock('@/src/features/image-translation/services/mangaOcrAssets',async original=>({...await original<any>(),loadMangaOcrAssets:async()=>({charactersDictionary:new ArrayBuffer(0)})}));
-vi.mock('@/src/features/image-translation/services/mangaInferenceClient',()=>({mangaExtensionUrl:(path:string)=>`chrome-extension://test${path}`,mangaInferenceClient:{}}));
-vi.mock('@/src/features/image-translation/services/mangaInpainting',()=>({mangaInpaintingRuntime:{dispose:vi.fn()}}));
+vi.mock('@/src/shared/onnx/webgpu',()=>({probeWebGpu:async()=>({available:false,info:''}),probeWebGpuAdapter:async()=>({available:false,f16:false,info:''})}));
+vi.mock('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets',async original=>({...await original<any>(),loadMangaOcrAssets:async()=>({charactersDictionary:new ArrayBuffer(0)})}));
+vi.mock('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient',()=>({mangaExtensionUrl:(path:string)=>`chrome-extension://test${path}`,mangaInferenceClient:{}}));
+vi.mock('@/src/features/image-translation/inpainting/mangaInpainting',()=>({mangaInpaintingRuntime:{dispose:vi.fn()}}));
 vi.mock('onnxruntime-web/webgpu',async()=>({env:{wasm:{numThreads:1,proxy:false}},InferenceSession:{}}));
 vi.mock('ppu-paddle-ocr/web',async original=>{
     const sdk=await original<any>();
@@ -19,8 +19,8 @@ vi.mock('ppu-paddle-ocr/web',async original=>{
         async destroy(){}
     }};
 });
-import {createBrowserMangaOcr} from '@/src/features/image-translation/services/mangaOcr';
-import * as spacing from '@/src/features/image-translation/services/mangaRecognitionWhitespace';
+import {createBrowserMangaOcr} from '@/src/features/image-translation/ocr/mangaOcr';
+import * as spacing from '@/src/features/image-translation/ocr/mangaRecognitionWhitespace';
 
 const localRequire=createRequire(import.meta.url),sdkRequire=createRequire(localRequire.resolve('ppu-paddle-ocr/web'));
 const canvasRequire=createRequire(sdkRequire.resolve('ppu-ocv/canvas-web')),native=canvasRequire('@napi-rs/canvas');
@@ -37,8 +37,18 @@ describe('产品公开facade贯通原SDK预处理和decoder（仅fake session，
         const ort=await import('onnxruntime-web'),original=spacing.createMangaRecognitionWhitespace;
         let controller!:ReturnType<typeof original>;
         vi.spyOn(spacing,'createMangaRecognitionWhitespace').mockImplementation(()=>{
-            controller=original();const apply=controller.applyToSdkResults.bind(controller);
-            controller.applyToSdkResults=results=>{state.raw.push(results.map(result=>({...result})));return apply(results);};return controller;
+            controller=original();
+            const apply=controller.applyToSdkResults.bind(controller);
+            const refine=controller.refineDirectRow.bind(controller);
+            const currentRaw:string[]=[];
+            controller.applyToSdkResults=results=>{state.raw.push(results.map(result=>({...result})));return apply(results);};
+            controller.refineDirectRow=(data,width,text,positions,trace,dictionary)=>{
+                currentRaw.push(text);
+                return refine(data,width,text,positions,trace,dictionary);
+            };
+            const endRun=controller.endRun.bind(controller);
+            controller.endRun=()=>{if(currentRaw.length)state.raw.push(currentRaw.splice(0).map(text=>({text})));endRun();};
+            return controller;
         });
         for(const reverse of [false,true]){
             state.batch=batch;

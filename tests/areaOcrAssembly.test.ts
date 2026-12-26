@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {assembleAreaOcrLines, type AreaOcrLine} from '@/src/features/area-translation/core/ocrTextAssembly';
+import {areaRectToImageCrop, assembleAreaOcrLines, type AreaOcrLine} from '@/src/features/image-translation/core/areaContract';
 import {groupImageParagraphs} from '@/src/features/image-translation/paragraphs';
 
 const line = (
@@ -308,5 +308,34 @@ describe('圈选本地 OCR 文本组装（去重、同行拼接与段落重组�
             },
         ]);
         expect('confidence' in verticalAndNoConf[0]).toBe(false);
+    });
+
+    it('areaRectToImageCrop 正确映射有限视口并将非有限视口尺寸回退为最小合法裁剪区间', () => {
+        expect(areaRectToImageCrop({
+            left: 10,
+            top: 20,
+            width: 30,
+            height: 20,
+            viewportWidth: 100,
+            viewportHeight: 50,
+        }, 200, 100)).toEqual({
+            left: 20,
+            top: 40,
+            width: 60,
+            height: 40,
+        });
+        expect(areaRectToImageCrop({
+            left: 10,
+            top: 20,
+            width: 30,
+            height: 40,
+            viewportWidth: Number.NaN,
+            viewportHeight: Number.POSITIVE_INFINITY,
+        }, 200, 100)).toEqual({
+            left: 199,
+            top: 99,
+            width: 1,
+            height: 1,
+        });
     });
 });

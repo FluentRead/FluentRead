@@ -4,9 +4,9 @@
  * 主要内容：导出 readPageImageInCors、readAuthorizedImage、getImageData、waitForImageReady 与 loadImage。
  * 模块边界：仅操作传入的 HTMLImageElement 与取消/超时信号；不读写运行时状态或覆盖层 DOM。
  */
-import {fetchImageInExtension} from '@/src/features/image-translation/services/client';
-import {fetchPageImageForOcr, MAX_REMOTE_IMAGE_BYTES, normalizeRemoteImageUrl} from '@/src/features/image-translation/services/remoteImage';
-import {encodeImageCanvas} from '@/src/features/image-translation/services/imageEncoding';
+import {fetchImageInExtension} from '@/src/features/image-translation/runtime/content/client';
+import {fetchPageImageForOcr, MAX_REMOTE_IMAGE_BYTES, normalizeRemoteImageUrl} from '@/src/features/image-translation/core/remoteImage';
+import {encodeImageCanvas} from '@/src/features/image-translation/core/imageEncoding';
 import {withImageSourceAuthorization} from './sourceAuthorization';
 import {
     createImageAbortError,
@@ -126,15 +126,50 @@ function isStaticIdentityRasterBytes(mime: string, bytes: Uint8Array, totalSize:
     return isStaticIdentityJpeg(bytes);
 }
 
+function hasCorsAttribute(image: HTMLImageElement): boolean {
+    const prop = (image as {crossOrigin?: string | null}).crossOrigin;
+    if (prop === 'anonymous' || prop === 'use-credentials') return true;
+    return typeof image.getAttribute === 'function' && image.getAttribute('crossorigin') !== null;
+}
+
+function getDocumentOrigin(): string {
+    if (typeof location !== 'undefined' && location.origin && location.origin !== 'null') return location.origin;
+    if (typeof document !== 'undefined' && typeof document.URL === 'string') {
+        try {
+            const origin = new URL(document.URL).origin;
+            return origin !== 'null' ? origin : '';
+        } catch {
+            return '';
+        }
+    }
+    return '';
+}
+
 function isSameOriginHttpSource(source: string): boolean {
     if (!/^https?:\/\//i.test(source)) return false;
-    const origin = typeof location !== 'undefined' ? location.origin : '';
-    if (!origin || origin === 'null') return false;
+    const origin = getDocumentOrigin();
+    if (!origin) return false;
     try {
         return new URL(source).origin === origin;
     } catch {
         return false;
     }
+}
+
+function getCorsCrossOriginCredentials(image: HTMLImageElement, source: string): 'omit' | 'include' | null {
+    if (!/^https?:\/\//i.test(source) || isSameOriginHttpSource(source) || !hasCorsAttribute(image)) return null;
+    const prop = (image as {crossOrigin?: string | null}).crossOrigin;
+    const attr = typeof image.getAttribute === 'function' ? image.getAttribute('crossorigin') : null;
+    return prop === 'use-credentials' || attr?.toLowerCase() === 'use-credentials' ? 'include' : 'omit';
+}
+
+/** 公网跨域无 CORS 属性图片无法在画布回读，直接跳过大图画布分配以免触发 SecurityError。 */
+export function shouldBypassCanvasForCrossOrigin(image: HTMLImageElement): boolean {
+    const source = image.currentSrc || image.src;
+    if (!source || source.startsWith('data:') || source.startsWith('blob:')) return false;
+    if (!shouldPreferExtensionFetch(source)) return false;
+    if (isSameOriginHttpSource(source)) return false;
+    return !hasCorsAttribute(image);
 }
 
 function shouldPreferExtensionFetch(source: string): boolean {
@@ -226,8 +261,13 @@ function readBlobAsDataUrl(blob: Blob, deadline: number, signal?: AbortSignal): 
     });
 }
 
-/** 在尺寸无需缩小时直接读取同源光栅 blob:/http(s): 原始字节（仅单帧且无方向旋转），跳过主线程 Canvas 绘制与高膨胀 PNG 复编码。 */
-async function tryReadRawImageData(source: string, deadline: number, signal?: AbortSignal): Promise<string | null> {
+/** 在尺寸无需缩小时直接读取同源或 CORS 跨域光栅 blob:/http(s): 原始字节（仅单帧且无方向旋转），跳过主线程 Canvas 绘制与高膨胀 PNG 复编码。 */
+async function tryReadRawImageData(
+    source: string,
+    deadline: number,
+    signal?: AbortSignal,
+    corsCredentials: 'omit' | 'include' | null = null,
+): Promise<string | null> {
     if (typeof fetch !== 'function' || typeof FileReader !== 'function') return null;
     const remaining = deadline - performance.now();
     if (remaining <= 0) throw new Error('图片读取超时');
@@ -239,7 +279,9 @@ async function tryReadRawImageData(source: string, deadline: number, signal?: Ab
     try {
         const init: RequestInit = source.startsWith('blob:')
             ? {signal: controller.signal}
-            : {signal: controller.signal, cache: 'force-cache', credentials: 'same-origin'};
+            : corsCredentials !== null
+                ? {signal: controller.signal, mode: 'cors', credentials: corsCredentials, cache: 'force-cache'}
+                : {signal: controller.signal, cache: 'force-cache', credentials: 'same-origin'};
         const response = await fetch(source, init);
         if (signal?.aborted) throw createImageAbortError();
         if (timedOut) throw new Error('图片读取超时');
@@ -275,15 +317,19 @@ export async function getImageData(
     const originalWidth = image.naturalWidth;
     const originalHeight = image.naturalHeight;
     if (!originalWidth || !originalHeight) throw new Error('图片尚未加载完成');
+    const source = image.currentSrc || image.src;
+    if (shouldBypassCanvasForCrossOrigin(image)) {
+        return readCrossOriginImageSource(image, source, deadline, options);
+    }
     const scale = Math.min(1, MAX_IMAGE_READ_EDGE / Math.max(originalWidth, originalHeight),
         Math.sqrt(MAX_IMAGE_READ_PIXELS / (originalWidth * originalHeight)));
     if (scale === 1) {
-        const source = image.currentSrc || image.src;
         if (source.startsWith('data:') && source.length <= MAX_DIRECT_DATA_URL_LENGTH && FAST_RASTER_DATA_URL.test(source)) {
             return source;
         }
-        if (source.startsWith('blob:') || isSameOriginHttpSource(source)) {
-            const direct = await tryReadRawImageData(source, deadline, options.signal);
+        const corsCredentials = getCorsCrossOriginCredentials(image, source);
+        if (source.startsWith('blob:') || isSameOriginHttpSource(source) || corsCredentials !== null) {
+            const direct = await tryReadRawImageData(source, deadline, options.signal, corsCredentials);
             if (direct) return direct;
         }
     }
@@ -308,7 +354,6 @@ export async function getImageData(
         if (!(error instanceof Error) || error.name !== 'SecurityError') throw error;
         canvas.width = 0;
         canvas.height = 0;
-        const source = image.currentSrc || image.src;
         if (!source) throw new Error('图片地址不可用');
         return readCrossOriginImageSource(image, source, deadline, options);
     } finally {

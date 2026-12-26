@@ -50,8 +50,8 @@ import {parseDocx, renderDocx} from '@/src/features/document-translation/service
 import {parseEpub, renderEpub} from '@/src/features/document-translation/services/epubBinary';
 import {filterClippedFormTextAtoms} from '@/src/features/document-translation/services/pdfParse';
 import {tokenizePdfContentStream} from '@/src/features/document-translation/core/pdfContentStrip';
-import {createImageTextSegmentationInput, createImageTextSegmentationInputAsync} from '@/src/features/image-translation/services/imageTextSegmentation';
-import {createMangaInferenceClient, type MangaInferenceResponse} from '@/src/features/image-translation/services/mangaInferenceClient';
+import {createImageTextSegmentationInput, createImageTextSegmentationInputAsync} from '@/src/features/image-translation/ocr/imageTextSegmentation';
+import {createMangaInferenceClient, type MangaInferenceResponse} from '@/src/features/image-translation/runtime/offscreen/mangaInferenceClient';
 import {parseDictionaryFiles} from '@/src/features/selection-translation/dictionary/imports';
 import {invalidateLocalDictionaryCache, lookupDictionaryRecipe} from '@/src/features/selection-translation/dictionary/service';
 import {DictionaryRepository} from '@/src/platform/storage/dictionaryRepository';

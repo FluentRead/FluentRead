@@ -7,7 +7,7 @@ import {
     getUnsupportedLocalOcrLanguageLabel,
     normalizeImageOcrLanguageCodes,
 } from '@/src/features/image-translation/ocrLanguages';
-import {createSharedOcrTasks} from '@/src/features/image-translation/services/sharedOcrTasks';
+import {createSharedOcrTasks} from '@/src/features/image-translation/ocr/sharedOcrTasks';
 
 const mocks = vi.hoisted(() => ({
     mangaRecognize: vi.fn(),
@@ -16,28 +16,32 @@ const mocks = vi.hoisted(() => ({
     removeOcrModelFiles: vi.fn(),
 }));
 
-vi.mock('@/src/features/image-translation/services/mangaOcr', () => ({
+vi.mock('@/src/features/image-translation/ocr/mangaOcr', () => ({
     mangaOcrRuntime: {
         recognize: mocks.mangaRecognize,
         dispose: mocks.mangaDispose,
     },
 }));
 
-vi.mock('@/src/features/image-translation/services/mangaOcrAssets', () => ({
+vi.mock('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets', () => ({
     loadMangaOcrAssets: mocks.loadMangaOcrAssets,
     MANGA_OCR_MODEL_BYTES: 100_000,
 }));
 
-vi.mock('@/src/features/image-translation/services/ocrModelCache', () => ({
+vi.mock('@/src/features/image-translation/ocr/ocrModelCache', () => ({
     removeOcrModelFiles: mocks.removeOcrModelFiles,
 }));
 
 import {
+    clearImageRecognitionCache,
+    createDefaultOcrPipeline,
     disposeImageOcrWorker,
     downloadImageOcrLanguages,
+    lookupCachedImageRecognition,
     recognizeImage,
     removeImageOcrLanguages,
-} from '@/src/features/image-translation/services/ocrRuntime';
+    storeCachedImageRecognition,
+} from '@/src/features/image-translation/ocr/ocrRuntime';
 
 interface ImageSpec {
     width?: number;
@@ -417,7 +421,7 @@ describe('基于共享 ONNX PaddleOCR 的统一 OCR 运行时', () => {
         expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
             'doc-img', 'en', 120, 60, expect.any(AbortSignal), expect.any(Function), expect.anything(), 'document', {skipImageEvidence: true, documentLayout: 'auto'},
         );
-        const {recognizeDocumentImage} = await import('@/src/features/image-translation/services/ocrRuntime');
+        const {recognizeDocumentImage} = await import('@/src/features/image-translation/ocr/ocrRuntime');
         await recognizeDocumentImage('doc-default-img', 'en');
         expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
             'doc-default-img', 'en', 120, 60, expect.any(AbortSignal), expect.any(Function), expect.anything(), 'document', {skipImageEvidence: true, documentLayout: 'auto'},
@@ -591,5 +595,57 @@ describe('同图在途识别的订阅和取消', () => {
             {status: 'rejected', reason: undefined}, {status: 'rejected', reason: undefined},
         ]);
         await expect(tasks.run('failed', async () => 'retry')).resolves.toBe('retry');
+    });
+});
+
+describe('共享完成缓存与默认识别管线装配', () => {
+    it('支持外部读写共享 LRU 缓存并跳过空结果与 guardOnly-only 写入，且默认管线串联 Paddle 与可选 Vision', async () => {
+        const key = 'data:image/png;base64,shared-cache-entry';
+        expect(lookupCachedImageRecognition(key, 'en')).toBeUndefined();
+
+        // 空文本与仅 guardOnly 项不进入完成缓存
+        storeCachedImageRecognition(key, 'en', [{text: '   ', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}]);
+        storeCachedImageRecognition(key, 'en', [{text: '42', guardOnly: true, bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}]);
+        expect(lookupCachedImageRecognition(key, 'en')).toBeUndefined();
+
+        // 写入含 guardOnly 与正文的结果后，ordinary 视图过滤 guardOnly，manga 视图保留全部且隔离拷贝
+        const regions = [
+            sampleLine('Shared'),
+            sampleLine('99', {guardOnly: true}),
+        ];
+        storeCachedImageRecognition(key, 'en', regions);
+        const ordinary = lookupCachedImageRecognition(key, 'en')!;
+        expect(ordinary).toHaveLength(1);
+        expect(ordinary[0].text).toBe('Shared');
+        ordinary[0].text = 'mutated';
+        expect(lookupCachedImageRecognition(key, 'en')![0].text).toBe('Shared');
+        expect(lookupCachedImageRecognition(key, 'en', {includeMangaNumericConfidence: true})).toHaveLength(2);
+
+        clearImageRecognitionCache();
+        expect(lookupCachedImageRecognition(key, 'en')).toBeUndefined();
+
+        // 默认管线串联 createPaddleOcrProvider 与 createRegionGroupingRegistry
+        const defaultPipeline = createDefaultOcrPipeline();
+        expect(defaultPipeline.recognition.list().map(provider => provider.id)).toEqual(['paddle-local']);
+        expect(defaultPipeline.grouping.group('document', [
+            {text: 'B', bbox: {x0: 0, y0: 20, x1: 10, y1: 30}},
+            {text: 'A', bbox: {x0: 0, y0: 5, x1: 10, y1: 15}},
+        ]).map(line => line.text)).toEqual(['A', 'B']);
+
+        const visionProvider = {
+            id: 'custom-vision',
+            kind: 'vision-llm' as const,
+            supports: () => true,
+            recognize: vi.fn(async () => [sampleLine('한국어')]),
+        };
+        const hybridPipeline = createDefaultOcrPipeline({
+            recognizeLocal: vi.fn(async () => [sampleLine('Local')]),
+            visionProvider,
+        });
+        expect(hybridPipeline.recognition.list().map(provider => provider.id)).toEqual(['paddle-local', 'custom-vision']);
+        const localRes = await hybridPipeline.recognition.recognize(key, {sourceLanguage: 'en', profile: 'image', width: 100, height: 50});
+        expect(localRes.providerId).toBe('paddle-local');
+        const visionRes = await hybridPipeline.recognition.recognize(key, {sourceLanguage: 'ko', profile: 'image', width: 100, height: 50});
+        expect(visionRes.providerId).toBe('custom-vision');
     });
 });

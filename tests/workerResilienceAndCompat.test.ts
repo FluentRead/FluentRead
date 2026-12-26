@@ -233,13 +233,13 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
         const recognizeImage = vi.fn(async () => [{text: 'Hello', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}]);
         const cropImage = vi.fn(async () => 'data:image/png,cropped');
 
-        vi.doMock('@/src/features/image-translation/services/mangaInferenceClient', () => ({
+        vi.doMock('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient', () => ({
             mangaInferenceClient: {setBackend},
         }));
-        vi.doMock('@/src/features/image-translation/services/ocrRuntime', () => ({
+        vi.doMock('@/src/features/image-translation/ocr/ocrRuntime', () => ({
             recognizeImage,
         }));
-        vi.doMock('@/src/features/image-translation/services/offscreenImageIo', () => ({
+        vi.doMock('@/src/features/image-translation/runtime/offscreen/offscreenImageIo', () => ({
             checkImageCancellation: vi.fn(async () => undefined),
             cropAreaInOffscreen: vi.fn(),
             cropImage,
@@ -250,16 +250,16 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
             translateImageTextsInExtension: vi.fn(),
         }));
         try {
-            const {translateAreaInOffscreen} = await import('@/src/features/image-translation/services/offscreenRuntime');
+            const {translateAreaInOffscreen} = await import('@/src/features/image-translation/runtime/offscreen/offscreenRuntime');
             const selection = {left: 0, top: 0, width: 20, height: 20, viewportWidth: 100, viewportHeight: 100};
             const result = await translateAreaInOffscreen('data:image/png,src', 'en', '', selection, undefined, 'req-cpu', 'cpu');
             expect(setBackend).toHaveBeenCalledExactlyOnceWith('cpu');
             expect(recognizeImage).toHaveBeenCalledWith('data:image/png,cropped', 'en', undefined, {profile: 'area', dimensions: {width: 20, height: 20}});
             expect(result.lines).toHaveLength(1);
         } finally {
-            vi.doUnmock('@/src/features/image-translation/services/mangaInferenceClient');
-            vi.doUnmock('@/src/features/image-translation/services/ocrRuntime');
-            vi.doUnmock('@/src/features/image-translation/services/offscreenImageIo');
+            vi.doUnmock('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient');
+            vi.doUnmock('@/src/features/image-translation/ocr/ocrRuntime');
+            vi.doUnmock('@/src/features/image-translation/runtime/offscreen/offscreenImageIo');
             vi.resetModules();
         }
     });
@@ -288,7 +288,6 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
         }));
         vi.doMock('@/src/features/image-translation/ocr', () => ({
             recognizeDocumentImage,
-            repairScannedDocumentRegion: vi.fn(),
         }));
         try {
             const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:worker-resilience-page');
@@ -317,7 +316,7 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
 describe('mangaOcr 纯树摇与 AMO 文档一致性', () => {
     it('仅导入 createBrowserMangaOcr 时树摇掉 createWorkerMangaOcr 与 SVG 编码逻辑', async () => {
         const virtualEntry = '\0test-manga-ocr-treeshake.ts';
-        const mangaOcrPath = resolve(PROJECT_ROOT, 'src/features/image-translation/services/mangaOcr.ts');
+        const mangaOcrPath = resolve(PROJECT_ROOT, 'src/features/image-translation/ocr/mangaOcr.ts');
         const stubPlugin: Plugin = {
             name: 'test-manga-ocr-treeshake-stubs',
             enforce: 'pre',

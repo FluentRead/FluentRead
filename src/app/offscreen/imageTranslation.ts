@@ -6,22 +6,22 @@
  */
 export {
     fetchImageInOffscreen,
-} from '@/src/features/image-translation/services/remoteImage';
+} from '@/src/features/image-translation/core/remoteImage';
 export {
     downloadImageOcrLanguages,
     removeImageOcrLanguages,
     disposeImageOcrWorker,
     recognizeDocumentImage,
-} from '@/src/features/image-translation/services/ocrRuntime';
-export {
-    repairScannedDocumentRegion,
-} from '@/src/features/image-translation/services/backgroundRepairPipeline';
+} from '@/src/features/image-translation/ocr/ocrRuntime';
 export {
     configureImageOffscreenBackgroundRuntime,
     cropAreaInOffscreen,
+    renderPreRecognizedImageInOffscreen,
     translateAreaInOffscreen,
     translateImageInOffscreen,
-} from '@/src/features/image-translation/services/offscreenRuntime';
-export {mangaOcrModelStatus} from '@/src/features/image-translation/services/mangaOcrAssets';
-export {mangaInferenceClient} from '@/src/features/image-translation/services/mangaInferenceClient';
-export {removeMangaModels,removeMangaModelAsset,disposeMangaModels} from '@/src/features/image-translation/services/mangaOcr';
+    type PreRecognizedImageRegionInput,
+    type RenderPreRecognizedImageInput,
+} from '@/src/features/image-translation/runtime/offscreen/offscreenRuntime';
+export {mangaOcrModelStatus} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
+export {mangaInferenceClient} from '@/src/features/image-translation/runtime/offscreen/mangaInferenceClient';
+export {removeMangaModels,removeMangaModelAsset,disposeMangaModels} from '@/src/features/image-translation/runtime/offscreen/mangaModelLifecycle';

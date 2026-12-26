@@ -7,9 +7,9 @@
  */
 import type {PDFPageProxy, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type {DocumentRenderMode, ParsedDocument, PdfDocumentPage} from '@/src/features/document-translation/core/document';
-import {acquirePdfDocument} from '@/src/features/document-translation/ui/pdfPreview';
+import {acquirePdfDocument, sampledPdfBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
 import {buildPdfReadingPlan, type PdfReadingPresentation, type PdfReadingRect, type PdfReadingRegionEntry} from '@/src/features/document-translation/core/pdfReadingPlan';
-import {DEFAULT_MAX_RETAINED_CANVASES, PdfCanvasReclaimer, reclaimCanvasBackingStore} from '@/src/features/document-translation/pdf/canvasReclaimer';
+import {DEFAULT_MAX_RETAINED_BYTES, DEFAULT_MAX_RETAINED_CANVASES, PdfCanvasReclaimer, reclaimCanvasBackingStore} from '@/src/features/document-translation/pdf/canvasReclaimer';
 
 export type PdfReaderMode = 'source' | DocumentRenderMode;
 export const PDF_READER_MAX_RESIDENT_PAGES = 5;
@@ -22,6 +22,7 @@ export const PDF_READER_MAX_CANVAS_EDGE = 8192;
 export const PDF_READER_RENDER_CONCURRENCY = 2;
 /** 只补绘实际分辨率有明显提升的页面，微小捏合及达到像素上限后沿用旧图。 */
 const MIN_RASTER_INCREASE = 1.1;
+const COLOR_SAMPLE_SCALE = 0.25;
 let pdfJsModule: Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')>;
 
 export interface PdfReaderSettings {
@@ -32,6 +33,8 @@ export interface PdfReaderSettings {
     regionEntries?: readonly PdfReadingRegionEntry[];
     /** 原版页面的底图可以在当前页进入视口后按需补足清晰度。 */
     refine?: boolean;
+    /** 离屏双语页仅保留单张原页位图；进入视口时再按需复制译文画布。 */
+    visible?: boolean;
     /** 同一原版页面的缩放独立于缓存身份；阅读方式和重排裁剪变化仍使结果失效。 */
     key: string;
 }
@@ -41,6 +44,7 @@ export interface PdfReaderRenderedPage {
     sourceText?: {element: HTMLElement; dispose: () => void};
     translatedCanvas?: HTMLCanvasElement;
     regions?: ReadonlyMap<string, HTMLCanvasElement>;
+    sampleBlockColors?: (x: number, y: number, width: number, height: number) => {background: [number, number, number]; foreground: string};
     dispose: () => void;
 }
 
@@ -199,11 +203,13 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
             let released = false;
             let completed = false;
             const result: PdfReaderRenderedPage = {dispose};
+            const colorSampler = createPageColorSampler(() => result.translatedCanvas ?? result.sourceCanvas);
             function dispose() {
                 if (released) return;
                 released = true;
                 renderTask?.cancel();
                 result.sourceText?.dispose();
+                colorSampler.dispose();
                 for (const entry of new Set([canvas, translatedCanvas, result.sourceCanvas, result.translatedCanvas, ...regions.values()])) {
                     reclaimCanvasBackingStore(entry, {removeFromDom: true});
                 }
@@ -218,10 +224,11 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                 const viewport = page.getViewport({scale: settings.scale});
                 const readable = settings.presentation === 'readable';
                 const showSource = !readable && settings.mode !== 'translated';
+                const needTranslatedCanvas = !readable && settings.mode !== 'source' && !(settings.mode === 'bilingual' && settings.visible === false);
                 const regionEntries = readable
                     ? settings.regionEntries ?? buildPdfReadingPlan(document, model, []).entries.filter(entry => entry.kind === 'region') : [];
                 const regionArea = regionEntries.reduce((sum, entry) => sum + entry.sourceRect.width * entry.sourceRect.height * settings.scale ** 2, 0);
-                const canvasCount = readable ? 1 + regionArea / Math.max(1, viewport.width * viewport.height) : settings.mode === 'bilingual' ? 2 : 1;
+                const canvasCount = readable ? 1 + regionArea / Math.max(1, viewport.width * viewport.height) : showSource && needTranslatedCanvas ? 2 : 1;
                 // 每个原图至少占一个像素；先预留，防止超细区域的向上取整累积突破上限。
                 const pixelBudget = rasterRefresh?.pixelBudget ?? PDF_READER_MAX_PAGE_PIXELS;
                 const size = pdfReaderCanvasSize(viewport.width, viewport.height, window.devicePixelRatio, canvasCount, pixelBudget - regionEntries.length);
@@ -232,8 +239,8 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                 canvas.style.height = `${model.height}px`;
                 canvas.setAttribute('aria-hidden', 'true');
                 canvas.setAttribute('data-pdf-resource', 'source');
-                // 仅译文原版排版直接从此画布逐段取色；其他源画布无需牺牲绘制加速。
-                const context = canvas.getContext('2d', {alpha: false, ...(!readable && !showSource ? {willReadFrequently: true} : {})});
+                // 颜色采样统一走 0.25x 离屏软件画布，全分辨率画布始终保留 GPU 加速。
+                const context = canvas.getContext('2d', {alpha: false});
                 if (!context) throw new Error('浏览器 Canvas 初始化失败');
                 renderTask = page.render({canvas: null, canvasContext: context, viewport, transform: [size.outputScale, 0, 0, size.outputScale, 0, 0], background: '#ffffff'});
                 const work = [abortable(renderTask.promise, controller.signal)];
@@ -288,7 +295,7 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                         crop.setAttribute('data-pdf-source-rect', JSON.stringify(entry.sourceRect));
                     }
                     canvas.width = canvas.height = 0;
-                } else if (settings.mode !== 'source') {
+                } else if (needTranslatedCanvas) {
                     // 译文页以原页像素为底：图表、公式和尚未翻译的段落保持原样，译文段落由阅读器的文字层覆盖。
                     if (showSource) {
                         translatedCanvas = globalThis.document.createElement('canvas');
@@ -297,7 +304,7 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                         translatedCanvas.style.width = canvas.style.width;
                         translatedCanvas.style.height = canvas.style.height;
                         translatedCanvas.setAttribute('aria-hidden', 'true');
-                        const translatedContext = translatedCanvas.getContext('2d', {alpha: false, willReadFrequently: true});
+                        const translatedContext = translatedCanvas.getContext('2d', {alpha: false});
                         if (!translatedContext) throw new Error('浏览器 Canvas 初始化失败');
                         translatedContext.drawImage(canvas, 0, 0);
                     } else translatedCanvas = canvas;
@@ -308,6 +315,7 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                 result.sourceCanvas = showSource ? canvas : undefined;
                 result.translatedCanvas = translatedCanvas;
                 if (readable) result.regions = regions;
+                else result.sampleBlockColors = colorSampler.sample;
                 return result;
             } finally {
                 controller.signal.removeEventListener('abort', dispose);
@@ -330,6 +338,62 @@ function collectOutputCanvases(output: PdfReaderRenderedPage): HTMLCanvasElement
         .filter((canvas): canvas is HTMLCanvasElement => Boolean(canvas));
 }
 
+/** 按页懒创建 0.25x 软件画布采样区块配色（16x 内存缩减，消除全分辨率 GPU->CPU 读回阻塞）。 */
+function createPageColorSampler(getCanvas: () => HTMLCanvasElement | undefined): {
+    sample: (x: number, y: number, width: number, height: number) => {background: [number, number, number]; foreground: string};
+    dispose: () => void;
+} {
+    let cached: {
+        source: HTMLCanvasElement;
+        sourceWidth: number;
+        sourceHeight: number;
+        canvas: HTMLCanvasElement;
+        context: CanvasRenderingContext2D;
+        scaleX: number;
+        scaleY: number;
+    } | undefined;
+    const dispose = () => {
+        if (!cached) return;
+        releaseCanvas(cached.canvas);
+        cached = undefined;
+    };
+    const sample = (x: number, y: number, width: number, height: number) => {
+        const source = getCanvas();
+        if (!source || source.width <= 0 || source.height <= 0) {
+            return {background: [255, 255, 255] as [number, number, number], foreground: '#111827'};
+        }
+        if (!cached || cached.source !== source || cached.sourceWidth !== source.width || cached.sourceHeight !== source.height) {
+            dispose();
+            const canvas = globalThis.document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(source.width * COLOR_SAMPLE_SCALE));
+            canvas.height = Math.max(1, Math.round(source.height * COLOR_SAMPLE_SCALE));
+            const context = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
+            if (!context) {
+                canvas.width = canvas.height = 0;
+                return {background: [255, 255, 255] as [number, number, number], foreground: '#111827'};
+            }
+            context.drawImage(source, 0, 0, canvas.width, canvas.height);
+            cached = {
+                source,
+                sourceWidth: source.width,
+                sourceHeight: source.height,
+                canvas,
+                context,
+                scaleX: canvas.width / source.width,
+                scaleY: canvas.height / source.height,
+            };
+        }
+        return sampledPdfBlockColors(
+            cached.context,
+            x * cached.scaleX,
+            y * cached.scaleY,
+            Math.max(1, width * cached.scaleX),
+            Math.max(1, height * cached.scaleY),
+        );
+    };
+    return {sample, dispose};
+}
+
 function cloneSourceToTranslated(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement | undefined {
     const copy = globalThis.document.createElement('canvas');
     copy.width = sourceCanvas.width;
@@ -338,7 +402,7 @@ function cloneSourceToTranslated(sourceCanvas: HTMLCanvasElement): HTMLCanvasEle
     copy.style.height = sourceCanvas.style.height;
     copy.setAttribute('aria-hidden', 'true');
     copy.setAttribute('data-pdf-resource', 'translation');
-    const context = copy.getContext('2d', {alpha: false, willReadFrequently: true});
+    const context = copy.getContext('2d', {alpha: false});
     if (!context) {copy.width = copy.height = 0; return undefined;}
     context.drawImage(sourceCanvas, 0, 0);
     return copy;
@@ -356,8 +420,12 @@ interface ReaderEntry {
 /** 任务拥有自己的代次；取消后即使端口晚到成功，也只能释放结果，不能占有当前页面。 */
 export class PdfReaderScheduler {
     private readonly entries = new Map<number, ReaderEntry>();
-    private readonly canvasReclaimer = new PdfCanvasReclaimer({maxRetainedCanvases: PDF_READER_MAX_DYNAMIC_RESIDENT_PAGES * 2});
+    private readonly canvasReclaimer = new PdfCanvasReclaimer({
+        maxRetainedCanvases: PDF_READER_MAX_DYNAMIC_RESIDENT_PAGES * 2,
+        maxRetainedBytes: DEFAULT_MAX_RETAINED_BYTES,
+    });
     private wanted = new Map<number, PdfReaderSettings>();
+    private visibleIndexes = new Set<number>();
     private running = 0;
     private reservedPixels = 0;
     private disposed = false;
@@ -373,6 +441,7 @@ export class PdfReaderScheduler {
         settings: (index: number) => PdfReaderSettings,
         pages = this.pages,
         maxResident = PDF_READER_MAX_RESIDENT_PAGES,
+        visibleIndexes?: readonly number[],
     ): void {
         if (this.disposed) return;
         // 同一源文件的 OCR 检查点只更新页面模型；相同页的底图不因段落编号变化重绘。
@@ -383,16 +452,22 @@ export class PdfReaderScheduler {
         this.pages = pages;
         const limit = clampResidentLimit(maxResident);
         this.wanted = new Map([...new Set(priorityIndexes)].filter(index => this.pages[index]).slice(0, limit).map(index => [index, settings(index)]));
-        // 第一遍先淘汰离窗或键已失效的条目以释放像素预算，再对留存页执行模式适配。
+        this.visibleIndexes = visibleIndexes !== undefined
+            ? new Set(visibleIndexes.filter(index => this.pages[index]))
+            : new Set(this.wanted.keys());
+        // 第一遍先淘汰离窗或键已失效的条目以释放像素预算，再对留存页执行模式与离屏双语位图适配。
         for (const [index, entry] of this.entries) {
             const wanted = this.wanted.get(index);
             if (!wanted || wanted.key !== entry.key) this.evict(index, entry);
         }
-        this.canvasReclaimer.updateVisiblePages([...this.wanted.keys()]);
         this.canvasReclaimer.setMaxRetainedCanvases(Math.max(DEFAULT_MAX_RETAINED_CANVASES, limit * 2));
+        this.canvasReclaimer.updateVisiblePages([...this.visibleIndexes]);
         for (const [index, entry] of this.entries) {
             const wanted = this.wanted.get(index)!;
             if (entry.mode !== wanted.mode) this.adaptMode(index, entry, wanted);
+            else if (entry.mode === 'bilingual' && wanted.presentation !== 'readable') {
+                this.adaptBilingualVisibility(index, entry, this.visibleIndexes.has(index));
+            }
         }
         this.pump();
     }
@@ -416,9 +491,30 @@ export class PdfReaderScheduler {
         if (this.disposed) return;
         this.disposed = true;
         this.wanted.clear();
+        this.visibleIndexes.clear();
         for (const [index, entry] of this.entries) this.evict(index, entry);
         this.canvasReclaimer.dispose(true);
         this.port.dispose();
+    }
+
+    private registerReclaimable(index: number, output: PdfReaderRenderedPage): void {
+        this.canvasReclaimer.registerRendered({
+            pageIndex: index,
+            canvases: collectOutputCanvases(output),
+            onReclaim: () => this.handleReclaimed(index),
+        });
+    }
+
+    /** 离屏缓冲或 128 MB 上限触发回收时同步迁出 ready 状态，确保滚回视口时干净重绘。 */
+    private handleReclaimed(index: number): void {
+        const entry = this.entries.get(index);
+        if (!entry || entry.state.status !== 'ready') return;
+        this.entries.delete(index);
+        entry.controller?.abort();
+        releaseCanvas(entry.clonedTranslatedCanvas);
+        entry.clonedTranslatedCanvas = undefined;
+        entry.state.output.dispose();
+        this.onChange(this.pages[index].pageNumber);
     }
 
     private evict(index: number, entry: ReaderEntry): void {
@@ -429,6 +525,35 @@ export class PdfReaderScheduler {
         this.canvasReclaimer.reclaimPage(index, {removeFromDom: true});
         if (entry.state.status === 'ready') entry.state.output.dispose();
         this.onChange(this.pages[index].pageNumber);
+    }
+
+    /** 离屏双语常驻页仅保留单张原页位图；进入视口时按需克隆 GPU 译文画布。 */
+    private adaptBilingualVisibility(index: number, entry: ReaderEntry, isVisible: boolean): void {
+        if (entry.state.status !== 'ready') return;
+        const output = entry.state.output;
+        if (!output.sourceCanvas) return;
+        if (!isVisible && output.translatedCanvas && output.translatedCanvas !== output.sourceCanvas) {
+            releaseCanvas(output.translatedCanvas);
+            output.translatedCanvas = undefined;
+            entry.clonedTranslatedCanvas = undefined;
+            this.registerReclaimable(index, output);
+            this.onChange(this.pages[index].pageNumber, entry.state);
+            return;
+        }
+        if (isVisible && !output.translatedCanvas) {
+            const source = output.sourceCanvas;
+            const pixels = source.width * source.height;
+            if (pixels <= 0 || pixels * 2 > PDF_READER_MAX_PAGE_PIXELS || this.availablePixels() < pixels) {
+                this.evict(index, entry);
+                return;
+            }
+            const copied = cloneSourceToTranslated(source);
+            if (!copied) {this.evict(index, entry); return;}
+            output.translatedCanvas = copied;
+            entry.clonedTranslatedCanvas = copied;
+            this.registerReclaimable(index, output);
+            this.onChange(this.pages[index].pageNumber, entry.state);
+        }
     }
 
     /** 切换原文、双语与译文时优先复用已就绪的原页画布和文字层，仅按需复制或释放译文画布。 */
@@ -445,12 +570,13 @@ export class PdfReaderScheduler {
             // 从双画布降回单画布后清空之前的缩放失败状态，允许在更宽裕预算下重试清晰度补绘。
             entry.failedScale = undefined;
             entry.state = {status: 'ready', output};
-            this.canvasReclaimer.registerRendered({pageIndex: index, canvases: collectOutputCanvases(output)});
+            this.registerReclaimable(index, output);
             this.onChange(this.pages[index].pageNumber, entry.state);
             return;
         }
+        const needTranslatedCanvas = settings.mode !== 'bilingual' || this.visibleIndexes.has(index);
         if (settings.mode === 'bilingual' && (!output.sourceCanvas || !output.sourceText)) {this.evict(index, entry); return;}
-        if (!output.translatedCanvas) {
+        if (needTranslatedCanvas && !output.translatedCanvas) {
             const source = output.sourceCanvas;
             const pixels = source ? source.width * source.height : 0;
             if (!source || pixels <= 0 || pixels * 2 > PDF_READER_MAX_PAGE_PIXELS || this.availablePixels() < pixels) {
@@ -463,7 +589,7 @@ export class PdfReaderScheduler {
             entry.clonedTranslatedCanvas = copied;
         }
         entry.mode = settings.mode;
-        this.canvasReclaimer.registerRendered({pageIndex: index, canvases: collectOutputCanvases(output)});
+        this.registerReclaimable(index, output);
         this.onChange(this.pages[index].pageNumber, entry.state);
     }
 
@@ -500,8 +626,9 @@ export class PdfReaderScheduler {
         return released;
     }
 
-    private minPixelsFor(settings: PdfReaderSettings): number {
-        return settings.presentation === 'readable' ? (settings.regionEntries?.length ?? 0) + 1 : settings.mode === 'bilingual' ? 2 : 1;
+    private minPixelsFor(settings: PdfReaderSettings, index: number): number {
+        if (settings.presentation === 'readable') return (settings.regionEntries?.length ?? 0) + 1;
+        return settings.mode === 'bilingual' && this.visibleIndexes.has(index) ? 2 : 1;
     }
 
     private reclaimForUnrendered(neededIndex: number, minBudget: number, evicted: Set<number>): number {
@@ -541,7 +668,8 @@ export class PdfReaderScheduler {
         for (const [index, settings] of this.wanted) {
             if (this.running >= PDF_READER_RENDER_CONCURRENCY) return;
             if (this.entries.has(index) || evicted.has(index)) continue;
-            const minBudget = this.minPixelsFor(settings);
+            if (this.canvasReclaimer.needsRerender(index) && !this.visibleIndexes.has(index)) continue;
+            const minBudget = this.minPixelsFor(settings, index);
             const budget = this.reclaimForUnrendered(index, minBudget, evicted);
             if (budget < minBudget) continue;
             this.start(index, settings, budget);
@@ -557,7 +685,7 @@ export class PdfReaderScheduler {
             }
             const previous = entry.state.output;
             const canvas = previous.sourceCanvas ?? previous.translatedCanvas;
-            const canvasCount = settings.mode === 'bilingual' ? 2 : 1;
+            const canvasCount = settings.mode === 'bilingual' && this.visibleIndexes.has(index) ? 2 : 1;
             if (!canvas || canvas.width <= 0 || canvas.height <= 0 || budget < canvasCount) continue;
             const size = pdfReaderCanvasSize(page.width * settings.scale, page.height * settings.scale, 1, canvasCount, budget);
             if (size.width * size.height < canvas.width * canvas.height * MIN_RASTER_INCREASE ** 2) continue;
@@ -568,6 +696,9 @@ export class PdfReaderScheduler {
     private start(index: number, settings: PdfReaderSettings, budget: number, existing?: ReaderEntry, previous?: PdfReaderRenderedPage): void {
         const page = this.pages[index];
         const entry: ReaderEntry = existing ?? {key: settings.key, mode: settings.mode, state: {status: 'loading'}};
+        const effectiveSettings = settings.visible === undefined && settings.mode === 'bilingual' && !this.visibleIndexes.has(index)
+            ? {...settings, visible: false}
+            : settings;
         const controller = new AbortController();
         entry.controller = controller;
         this.entries.set(index, entry);
@@ -578,7 +709,7 @@ export class PdfReaderScheduler {
             ? {pixelBudget: budget, keepSourceText: Boolean(previous?.sourceText)}
             : undefined;
         const current = () => !this.disposed && !controller.signal.aborted && this.entries.get(index) === entry;
-        void this.port.render(page, settings, controller.signal, rasterRefresh).then(output => {
+        void this.port.render(page, effectiveSettings, controller.signal, rasterRefresh).then(output => {
             if (!current()) {output.dispose(); return;}
             if (previous && !output.sourceText) {
                 output.sourceText = previous.sourceText;
@@ -590,7 +721,7 @@ export class PdfReaderScheduler {
             entry.state = {status: 'ready', output};
             entry.controller = undefined;
             entry.failedScale = undefined;
-            this.canvasReclaimer.registerRendered({pageIndex: index, canvases: collectOutputCanvases(output)});
+            this.registerReclaimable(index, output);
             this.onChange(page.pageNumber, entry.state);
         }, error => {
             if (!current()) return;

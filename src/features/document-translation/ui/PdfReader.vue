@@ -1603,25 +1603,21 @@ function closeFigureLightboxState(): void {
 function sampleBlockColors(): void {
   let next: Map<string, {background: string; foreground: string}> | undefined;
   for (const [pageNumber, entries] of overlayPages.value) {
-    const state = states.value.get(pageNumber);
-    const page = pageByNumber.value.get(pageNumber);
-    const canvas = state?.status === 'ready' ? state.output.translatedCanvas : undefined;
+    const state = states.value.get(pageNumber), page = pageByNumber.value.get(pageNumber);
+    const output = state?.status === 'ready' ? state.output : undefined, canvas = output?.translatedCanvas;
     if (!canvas || !page || !canvas.width || !page.width || !page.height) continue;
-    const pageBlocks = blockByPageSegment.value.get(pageNumber);
-    const scaleX = canvas.width / page.width;
-    const scaleY = canvas.height / page.height;
+    const pageBlocks = blockByPageSegment.value.get(pageNumber), scaleX = canvas.width / page.width, scaleY = canvas.height / page.height;
     let context: CanvasRenderingContext2D | null | undefined;
     for (const entry of entries) {
       if (!entry.translated || blockColors.value.has(entry.id) || next?.has(entry.id)) continue;
       let colors = {background: '#fff', foreground: '#111827'};
       try {
-        if (context === undefined) context = canvas.getContext('2d');
-        if (context) {
-          const rawLine = pageBlocks?.get(entry.segmentIndex)?.lines?.[0] ?? entry.rect;
-          const line = page.rotation ? pdfReaderDisplayRect(rawLine, page) : rawLine;
-          const sampled = sampledPdfBlockColors(context, line.x * scaleX, line.y * scaleY, line.width * scaleX, line.height * scaleY);
-          colors = {background: `rgb(${sampled.background.join(', ')})`, foreground: sampled.foreground};
-        }
+        const rawLine = pageBlocks?.get(entry.segmentIndex)?.lines?.[0] ?? entry.rect, line = page.rotation ? pdfReaderDisplayRect(rawLine, page) : rawLine;
+        const fallbackContext = output?.sampleBlockColors ? null : (context === undefined ? (context = canvas.getContext('2d')) : context);
+        const sampled = output?.sampleBlockColors
+          ? output.sampleBlockColors(line.x * scaleX, line.y * scaleY, line.width * scaleX, line.height * scaleY)
+          : fallbackContext ? sampledPdfBlockColors(fallbackContext, line.x * scaleX, line.y * scaleY, line.width * scaleX, line.height * scaleY) : undefined;
+        if (sampled) colors = {background: `rgb(${sampled.background.join(', ')})`, foreground: sampled.foreground};
       } catch { /* 读不到像素时使用白底深色字。 */ }
       (next ??= new Map(blockColors.value)).set(entry.id, colors);
     }
@@ -1875,7 +1871,7 @@ function syncScheduler(visible: readonly number[], index: number, maxResident: n
     const regionEntries = readingPlans.value.get(page.pageNumber)?.entries.filter((entry): entry is PdfReadingRegionEntry => entry.kind === 'region');
     return {scale: rasterScale.value, mode: props.mode, presentation: renderPresentation, regionEntries, refine: !readable.value && visible.includes(pageIndex),
       key: pdfReaderPageKey(page, rasterScale.value, props.mode, renderPresentation, regionEntries)};
-  }, pages.value, maxResident);
+  }, pages.value, maxResident, [...new Set([...visible, ...(pointerPin === undefined ? [] : [pointerPin]), ...cardPins, ...nativePins])]);
 }
 function updateViewport(): void {
   if (animationFrame !== undefined) window.cancelAnimationFrame(animationFrame);

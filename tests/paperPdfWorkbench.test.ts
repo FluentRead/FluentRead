@@ -126,6 +126,7 @@ describe('pdfLinkAnnotations service', () => {
         expect(await extractPdfPageInternalLinks(pdf, {}, pages[0], pages)).toEqual([]);
         expect(await extractPdfPageInternalLinks(pdf, {getAnnotations: async () => {throw new Error('fail');}}, pages[0], pages)).toEqual([]);
         expect(await extractPdfPageInternalLinks(pdf, {getAnnotations: async () => []}, pages[0], pages)).toEqual([]);
+        expect(await extractPdfPageInternalLinks(pdf, {getAnnotations: async () => [{subtype: 'Link', url: 'https://example.com', rect: [10, 10, 50, 30]}]}, pages[0], pages)).toEqual([]);
         expect(await extractPdfPageInternalLinks({}, {
             getAnnotations: async () => [
                 {subtype: 'Link', dest: 'bib1', rect: [60, 700, 120, 720]},
@@ -140,6 +141,27 @@ describe('pdfLinkAnnotations service', () => {
         }));
         const bounded = await extractPdfPageInternalLinks(pdf, {getAnnotations: async () => flood}, pages[0], pages);
         expect(bounded).toHaveLength(MAX_PDF_LINK_ANNOTATIONS_PER_PAGE);
+
+        // Shared cache deduplicates named destination & pageRef lookups across duplicates and pages
+        const {createPdfLinkResolutionCache} = await import('@/src/features/document-translation/services/pdfLinkAnnotations');
+        const sharedCache = createPdfLinkResolutionCache();
+        const refObj = {num: 7};
+        const cachedPdf = {
+            getDestination: vi.fn(async (name: string) => (name === 'shared' ? [refObj, {name: 'XYZ'}, 0, 400, null] : null)),
+            getPageIndex: vi.fn(async () => 1),
+        };
+        const dupAnnotations = Array.from({length: 16}, (_, idx) => ({
+            subtype: 'Link',
+            dest: 'shared',
+            rect: [60, 100 + idx * 10, 120, 108 + idx * 10],
+            contents: `link-${idx}`,
+        }));
+        const firstPageLinks = await extractPdfPageInternalLinks(cachedPdf, {getAnnotations: async () => dupAnnotations}, pages[0], pages, sharedCache);
+        const secondPageLinks = await extractPdfPageInternalLinks(cachedPdf, {getAnnotations: async () => dupAnnotations.slice(0, 4)}, pages[1], pages, sharedCache);
+        expect(firstPageLinks.map(item => item.label)).toEqual(dupAnnotations.map(item => item.contents));
+        expect(secondPageLinks).toHaveLength(4);
+        expect(cachedPdf.getDestination).toHaveBeenCalledTimes(1);
+        expect(cachedPdf.getPageIndex).toHaveBeenCalledTimes(1);
     });
 
     it('projects ParsedDocument PDF pages and rotations into PaperDocumentInput', () => {

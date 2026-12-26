@@ -90,6 +90,10 @@ function readBiffRecords(stream: Uint8Array, startOffset = 0, stopAtEof = false)
     return records;
 }
 
+const UTF16LE_DECODER = new TextDecoder('utf-16le');
+const SHARED_RK_BUFFER = new ArrayBuffer(8);
+const SHARED_RK_VIEW = new DataView(SHARED_RK_BUFFER);
+
 /** 跨 CONTINUE 记录游标读取 BIFF8 共享字符串表（处理字符段跨块时首字节 fHighByte 翻转）。 */
 class BiffContinueReader {
     private chunkIndex = 0;
@@ -141,7 +145,6 @@ class BiffContinueReader {
         let left = charCount;
         let isUtf16 = initialHighByte;
         const parts: string[] = [];
-        const utf16 = new TextDecoder('utf-16le');
 
         while (left > 0) {
             if (this.remainingInChunk() === 0) {
@@ -158,7 +161,7 @@ class BiffContinueReader {
                     continue;
                 }
                 const slice = chunk.subarray(this.offset, this.offset + charsHere * 2);
-                parts.push(utf16.decode(slice));
+                parts.push(UTF16LE_DECODER.decode(slice));
                 this.offset += charsHere * 2;
                 left -= charsHere;
             } else {
@@ -205,10 +208,9 @@ export function decodeRkNumber(rk: number): number {
     if (isInt) {
         value = rk >> 2;
     } else {
-        const buf = new ArrayBuffer(8);
-        const view = new DataView(buf);
-        view.setUint32(4, rk & 0xfffffffc, true);
-        value = view.getFloat64(0, true);
+        SHARED_RK_VIEW.setUint32(0, 0, true);
+        SHARED_RK_VIEW.setUint32(4, rk & 0xfffffffc, true);
+        value = SHARED_RK_VIEW.getFloat64(0, true);
     }
     return isDiv100 ? value / 100 : value;
 }
@@ -230,7 +232,7 @@ function decodeBiffString(payload: Uint8Array, offset: number, lengthBytes: 1 | 
     if (hasExt) pos += 4;
     if (isUtf16) {
         const end = Math.min(payload.byteLength, pos + cch * 2);
-        return new TextDecoder('utf-16le').decode(payload.subarray(pos, end));
+        return UTF16LE_DECODER.decode(payload.subarray(pos, end));
     }
     const end = Math.min(payload.byteLength, pos + cch);
     let out = '';

@@ -69,12 +69,15 @@ function readRecordHeader(view: DataView, offset: number, limit: number): PptRec
     };
 }
 
+const UTF16LE_DECODER = new TextDecoder('utf-16le');
+const CP1252_DECODER = new TextDecoder('windows-1252');
+
 function decodePptText(bytes: Uint8Array, header: PptRecordHeader): string {
     const slice = bytes.subarray(header.payloadStart, header.end);
     if (header.type === RT_TEXT_CHARS_ATOM) {
-        return new TextDecoder('utf-16le').decode(slice);
+        return UTF16LE_DECODER.decode(slice);
     }
-    return new TextDecoder('windows-1252').decode(slice);
+    return CP1252_DECODER.decode(slice);
 }
 
 function splitPptParagraphs(raw: string): string[] {

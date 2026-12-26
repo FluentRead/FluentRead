@@ -15,6 +15,7 @@ import {
     type BilingualArchiveManifestV1,
 } from '@/src/core/archive/manifest';
 import {
+    buildBilingualArchiveBytes,
     buildBilingualArchiveHtml,
     buildZeroScriptArchiveCss,
     parseBilingualArchiveHtml,
@@ -275,7 +276,44 @@ describe('clean-room zero-script bilingual HTML archiver', () => {
             expect(Array.from(built.bytes)).toEqual(Array.from(originalEncode.call(new TextEncoder(), built.html)));
             const parsed = parseBilingualArchiveHtml(built.html);
             expect(parsed).not.toBeNull();
-            expect(parsed!.manifest.stats.totalBytes).toBeGreaterThan(0);
+            expect(parsed!.manifest.stats.totalBytes).toBe(built.bytes.byteLength);
+
+            // buildBilingualArchiveBytes skips constructing the unused html string and produces identical bytes/manifest.
+            const bytesOnly = buildBilingualArchiveBytes({
+                title: 'Café 🚀 中文 & <test> "q" \'s\'',
+                sourceKind: 'web-page',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-CN',
+                generatorVersion: '0.0.44',
+                capturedAt: built.manifest.capturedAt,
+                segments: [
+                    {id: 0, source: 'Café résumé 🚀 \ud800x', translation: '咖啡摘要 🚀 \ud800y'},
+                ],
+            });
+            expect('html' in bytesOnly).toBe(false);
+            expect(bytesOnly.manifest.stats.totalBytes).toBe(built.bytes.byteLength);
+            expect(Array.from(bytesOnly.bytes)).toEqual(Array.from(built.bytes));
+            expect(bytesOnly.fileName).toBe(built.fileName);
+
+            // Cross a power-of-10 digit boundary (9999 -> 10001) so the totalBytes fixed-point loop iterates.
+            const baseInput = {
+                title: 'Carry',
+                sourceKind: 'document' as const,
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-CN',
+                generatorVersion: '0.0.44',
+                capturedAt: '2026-12-05T08:00:00.000Z',
+                segments: [],
+            };
+            const baseLen = buildBilingualArchiveHtml({...baseInput, bodyHtml: ''}).bytes.byteLength;
+            let carryHit = false;
+            for (let pad = 9994 - baseLen; pad <= 10_005 - baseLen; pad += 1) {
+                const candidate = buildBilingualArchiveHtml({...baseInput, bodyHtml: 'x'.repeat(pad)});
+                const check = parseBilingualArchiveHtml(candidate.html)!;
+                expect(check.manifest.stats.totalBytes).toBe(candidate.bytes.byteLength);
+                if (candidate.bytes.byteLength >= 9999 && candidate.bytes.byteLength <= 10_005) carryHit = true;
+            }
+            expect(carryHit).toBe(true);
         } finally {
             encodeSpy.mockRestore();
         }

@@ -65,6 +65,78 @@ function hasRunningPageSequence(pageNumbers: ReadonlySet<number>): boolean {
     return false;
 }
 
+export interface PdfRunningHeaderFooterTemplate {
+    readonly keys: ReadonlySet<string>;
+    readonly maxFontSize: number;
+}
+
+function runningCandidateKey(
+    block: PdfDocumentBlock,
+    page: PdfDocumentPage,
+    segments: readonly DocumentSegment[],
+    bodyFontSize: number,
+    maxRunningFontSize: number,
+): string | undefined {
+    if (block.segmentIndex < 0 || block.kind === 'footer' || block.kind === 'caption' || block.kind === 'table' || block.kind === 'formula') return undefined;
+    if (block.lineCount > 2 || block.fontSize > maxRunningFontSize || (block.kind === 'heading' && block.fontSize >= bodyFontSize && block.fontWeight >= 600)) return undefined;
+    const band = runningBandOf(block, page);
+    if (!band) return undefined;
+    const source = (segments[block.segmentIndex]?.source ?? block.source ?? '').trim();
+    if (!source || source.length > 120) return undefined;
+    const normalized = normalizeRunningHeaderFooterText(source);
+    if (!normalized || normalized === '#') return undefined;
+    return `${band}:${normalized}`;
+}
+
+/** 基于前 3 页构建在线运行页眉/页脚模板，供渐进解析第 4 页起直接抑制重复眉脚片段。 */
+export function buildRunningHeaderFooterTemplate(
+    pages: readonly PdfDocumentPage[],
+    segments: readonly DocumentSegment[],
+    bodyFontSize = calibrateDocumentBodyFont(pages, segments),
+): PdfRunningHeaderFooterTemplate {
+    const keys = new Set<string>();
+    const maxFontSize = bodyFontSize * 1.15;
+    if (pages.length < MIN_DOCUMENT_PAGES) {
+        return {keys, maxFontSize};
+    }
+    const seen = new Map<string, Set<number>>();
+    for (const page of pages) {
+        for (const block of page.blocks) {
+            const key = runningCandidateKey(block, page, segments, bodyFontSize, maxFontSize);
+            if (!key) continue;
+            let hitPages = seen.get(key);
+            if (!hitPages) {
+                hitPages = new Set<number>();
+                seen.set(key, hitPages);
+            }
+            hitPages.add(page.pageNumber);
+        }
+    }
+    for (const [key, hitPages] of seen) {
+        if (hitPages.size >= 2) keys.add(key);
+    }
+    return {keys, maxFontSize};
+}
+
+/** 在线判定单页候选块是否命中已推导的运行页眉/页脚模板（未登记片段前即可直接转为 footer）。 */
+export function matchesRunningHeaderFooterTemplate(
+    block: Pick<PdfDocumentBlock, 'kind' | 'lineCount' | 'fontSize' | 'fontWeight' | 'y' | 'height' | 'source'>,
+    page: Pick<PdfDocumentPage, 'width' | 'height' | 'rotation'>,
+    template: PdfRunningHeaderFooterTemplate,
+): boolean {
+    if (!template.keys.size) return false;
+    if (block.kind === 'footer' || block.kind === 'caption' || block.kind === 'table' || block.kind === 'formula') return false;
+    const bodyFontSize = template.maxFontSize / 1.15;
+    if (block.lineCount > 2 || block.fontSize > template.maxFontSize || (block.kind === 'heading' && block.fontSize >= bodyFontSize && block.fontWeight >= 600)) return false;
+    const band = runningBandOf(block as PdfDocumentBlock, page as PdfDocumentPage);
+    if (!band) return false;
+    const source = (block.source ?? '').trim();
+    if (!source || source.length > 120) return false;
+    const normalized = normalizeRunningHeaderFooterText(source);
+    if (!normalized || normalized === '#') return false;
+    return template.keys.has(`${band}:${normalized}`);
+}
+
 /** 检测在 >=3 页顶部/底部重复（全篇高占比、或分章节 >=3 页连续/奇偶交替）出现的运行页眉与页脚块，返回需标记为 footer 的块引用集合。 */
 export function detectRunningHeaderFooterBlocks(
     pages: readonly PdfDocumentPage[],
@@ -79,15 +151,8 @@ export function detectRunningHeaderFooterBlocks(
 
     for (const page of pages) {
         for (const block of page.blocks) {
-            if (block.segmentIndex < 0 || block.kind === 'footer' || block.kind === 'caption' || block.kind === 'table' || block.kind === 'formula') continue;
-            if (block.lineCount > 2 || block.fontSize > maxRunningFontSize || (block.kind === 'heading' && block.fontSize >= bodyFontSize && block.fontWeight >= 600)) continue;
-            const band = runningBandOf(block, page);
-            if (!band) continue;
-            const source = (segments[block.segmentIndex]?.source ?? block.source ?? '').trim();
-            if (!source || source.length > 120) continue;
-            const normalized = normalizeRunningHeaderFooterText(source);
-            if (!normalized || normalized === '#') continue;
-            const key = `${band}:${normalized}`;
+            const key = runningCandidateKey(block, page, segments, bodyFontSize, maxRunningFontSize);
+            if (!key) continue;
             const entry = occurrences.get(key) ?? {pages: new Set<number>(), blocks: []};
             entry.pages.add(page.pageNumber);
             entry.blocks.push(block);

@@ -7,10 +7,10 @@
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {stripDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
 import {analyzeDocxInlineParagraph, renderDocxInlineRuns} from '../core/docxInline';
-import type JSZip from 'jszip';
 import {
     assertArchiveSafetyFromBytes,
     generateDocumentArchive,
+    openArchiveReader,
     preserveStoredDocumentEntries,
     spliceDocumentArchiveAsync,
     type SpliceArchiveEntry,
@@ -28,7 +28,6 @@ import {
     assertArchiveSafety,
     awaitDocumentRead,
     createTimeSlicer,
-    readArchiveText,
     xmlDecode,
     xmlEscape,
     type CreateDocumentDownloadOptions,
@@ -87,21 +86,12 @@ export function docxParagraphRole(paragraph: string, path: string): NonNullable<
 }
 
 export async function parseDocx(fileName: string, bytes: Uint8Array, signal?: AbortSignal): Promise<ParsedDocument> {
-    let zip: JSZip;
-    try {
-        const {default: JSZip} = await import('jszip');
-        zip = await awaitDocumentRead(JSZip.loadAsync(bytes), signal);
-    } catch (error) {
-        signal?.throwIfAborted();
-        throw new Error(`DOCX 解析失败：${String(error)}`);
-    }
-    signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'DOCX', bytes.byteLength);
-    if (!zip.file('[Content_Types].xml') || !zip.file('word/document.xml')) {
+    const reader = await openArchiveReader(bytes, 'DOCX', signal);
+    if (!reader.has('[Content_Types].xml') || !reader.has('word/document.xml')) {
         throw new Error('DOCX 文件结构无效，文件可能已损坏或扩展名不正确');
     }
 
-    const partPaths = Object.keys(zip.files)
+    const partPaths = reader.files
         .filter((path) => /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/u.test(path))
         .sort((left, right) => {
             const rank = (path: string) => path === 'word/document.xml'
@@ -122,7 +112,7 @@ export async function parseDocx(fileName: string, bytes: Uint8Array, signal?: Ab
 
     for (const path of partPaths) {
         signal?.throwIfAborted();
-        const source = await readArchiveText(zip.file(path)!, signal);
+        const source = (await reader.readText(path, signal))!;
         const paragraphSegments: DocxDocumentPart['paragraphSegments'] = [];
         const inlineCache = new Map<number, ReturnType<typeof analyzeDocxInlineParagraph>>();
         const tableAt = docxTableLocator(source);

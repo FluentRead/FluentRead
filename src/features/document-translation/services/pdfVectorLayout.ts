@@ -707,22 +707,29 @@ export async function tryRenderVectorReadingPages(request: VectorReadingPagesReq
             }
         }
 
+        const regionValidationEntries: Array<{entry: (typeof plan.entries)[number] & {kind: 'region'}; splitsAcrossPages: boolean}> = [];
         for (const entry of plan.entries) {
             if (entry.kind !== 'region') continue;
             signal?.throwIfAborted();
             const rect = entry.sourceRect;
             const splitsAcrossPages = rect.width > 0 && rect.height * Math.min(1.5, READING_AVAILABLE_WIDTH / rect.width) > READING_AVAILABLE_HEIGHT;
-            if (splitsAcrossPages) {
-                // 超高区域将被拆分为多张互不相交条带；先校验上下两半即可在嵌入字体前发现任何跨条带裁切失败，保持零孤儿。
-                const half = rect.height / 2;
-                if (!(await sourceEmbedder.prepareCroppedRegionAsync(pageData.pageNumber, pageData, {...rect, height: half}, signal)).ok
-                    || !(await sourceEmbedder.prepareCroppedRegionAsync(pageData.pageNumber, pageData, {...rect, y: rect.y + half, height: rect.height - half}, signal)).ok) {
-                    return false;
-                }
-            } else {
-                const prepared = await sourceEmbedder.prepareCroppedRegionAsync(pageData.pageNumber, pageData, rect, signal);
+            regionValidationEntries.push({entry, splitsAcrossPages});
+        }
+        if (regionValidationEntries.length) {
+            const batchPrepared = sourceEmbedder.prepareCroppedRegionsBatch(
+                pageData.pageNumber,
+                pageData,
+                regionValidationEntries.map(({entry, splitsAcrossPages}) => ({
+                    sourceRect: entry.sourceRect,
+                    ...(splitsAcrossPages ? {validateOnly: true} : {}),
+                })),
+            );
+            for (let i = 0; i < regionValidationEntries.length; i += 1) {
+                const prepared = batchPrepared[i];
                 if (!prepared.ok) return false;
-                precheckedRegions.set(rectKey(rect), prepared);
+                if (!regionValidationEntries[i].splitsAcrossPages) {
+                    precheckedRegions.set(rectKey(regionValidationEntries[i].entry.sourceRect), prepared);
+                }
             }
         }
 
@@ -797,13 +804,24 @@ export async function tryRenderVectorReadingPages(request: VectorReadingPagesReq
                 : embedded!.measureText(text.replace(/\t/gu, ' '), font.size),
         );
 
+        const missingRegionItems: Array<(typeof pages)[number]['items'][number] & {kind: 'region'}> = [];
         for (const rendered of pages) {
             for (const item of rendered.items) {
                 if (item.kind !== 'region') continue;
                 signal?.throwIfAborted();
-                const prepared = precheckedRegions.get(rectKey(item.sourceRect))
-                    ?? await sourceEmbedder.prepareCroppedRegionAsync(pageData.pageNumber, pageData, item.sourceRect, signal);
-                preparedRegions.set(item, prepared);
+                const prepared = precheckedRegions.get(rectKey(item.sourceRect));
+                if (prepared) preparedRegions.set(item, prepared);
+                else missingRegionItems.push(item);
+            }
+        }
+        if (missingRegionItems.length) {
+            const batchStrips = sourceEmbedder.prepareCroppedRegionsBatch(
+                pageData.pageNumber,
+                pageData,
+                missingRegionItems.map(item => ({sourceRect: item.sourceRect})),
+            );
+            for (let i = 0; i < missingRegionItems.length; i += 1) {
+                preparedRegions.set(missingRegionItems[i], batchStrips[i]);
             }
         }
 

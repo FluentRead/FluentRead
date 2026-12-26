@@ -533,7 +533,7 @@ describe('document history storage', () => {
         if (list.status !== 'ok') throw new Error('expected readable');
         expect(list.entries[0].historyVersion).toBe('legacy');
         expect(await history.removeChecked('legacy', 'legacy')).toEqual({status: 'removed'});
-        const current = await new Promise<IDBDatabase>((resolve, reject) => {const req = factory.open('FluentReadDocumentHistory', 3);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);});
+        const current = await new Promise<IDBDatabase>((resolve, reject) => {const req = factory.open('FluentReadDocumentHistory', 4);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);});
         await new Promise<void>((resolve, reject) => {const tx = current.transaction('metadata', 'readwrite');tx.objectStore('metadata').clear();tx.oncomplete = () => resolve();tx.onabort = () => reject(tx.error);});
         expect(await history.removeChecked('legacy', 'legacy')).toEqual({status: 'unavailable'});current.close();
     });
@@ -648,7 +648,7 @@ describe('document history storage', () => {
         const initial = await history.loadChecked('missing');
         if (initial.status !== 'ok') throw new Error('expected readable');
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const req = factory.open('FluentReadDocumentHistory', 3);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);
+            const req = factory.open('FluentReadDocumentHistory', 4);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);
         });
         await new Promise<void>((resolve, reject) => {
             const tx = db.transaction('metadata', 'readwrite');tx.objectStore('metadata').clear();tx.oncomplete = () => resolve();tx.onabort = () => reject(tx.error);
@@ -692,7 +692,7 @@ describe('document history storage', () => {
     it('fails closed if the durable save sequence is missing or exhausted', async () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory);
         const initial = await history.loadChecked('missing');if (initial.status !== 'ok') throw new Error('expected readable');
-        const db = await new Promise<IDBDatabase>((resolve, reject) => {const req = factory.open('FluentReadDocumentHistory', 3);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);});
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {const req = factory.open('FluentReadDocumentHistory', 4);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);});
         for (const value of [undefined, Number.MAX_SAFE_INTEGER]) {
             await new Promise<void>((resolve, reject) => {const tx = db.transaction('metadata', 'readwrite'), store = tx.objectStore('metadata');if (value === undefined) store.delete('sequence');else store.put({key: 'sequence', value});tx.oncomplete = () => resolve();tx.onabort = () => reject(tx.error);});
             expect((await history.saveChecked(record('missing', 1), initial.version)).status).toBe('unavailable');
@@ -703,7 +703,7 @@ describe('document history storage', () => {
     it('aborts quota enforcement when a stored save order is corrupt', async () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory);
         const absent = await history.loadChecked('new');if (absent.status !== 'ok') throw new Error('expected readable');
-        const db = await new Promise<IDBDatabase>((resolve, reject) => {const req = factory.open('FluentReadDocumentHistory', 3);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);});
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {const req = factory.open('FluentReadDocumentHistory', 4);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);});
         await new Promise<void>((resolve, reject) => {const tx = db.transaction('documents', 'readwrite');tx.objectStore('documents').put({...record('kept', 1), storageOrder: -1});tx.oncomplete = () => resolve();tx.onabort = () => reject(tx.error);});
         expect((await history.saveChecked(record('new', 2), absent.version)).status).toBe('unavailable');
         expect(await history.load('kept')).not.toBeNull();expect(await history.load('new')).toBeNull();db.close();
@@ -713,7 +713,7 @@ describe('document history storage', () => {
         const missing = await history.loadChecked('new');
         if (missing.status !== 'ok') throw new Error('expected readable');
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const req = factory.open('FluentReadDocumentHistory', 3);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);
+            const req = factory.open('FluentReadDocumentHistory', 4);req.onsuccess = () => resolve(req.result);req.onerror = () => reject(req.error);
         });
         await new Promise<void>((resolve, reject) => {
             const tx = db.transaction('documents', 'readwrite');tx.objectStore('documents').put({id: 'broken', bytes: null});tx.oncomplete = () => resolve();tx.onabort = () => reject(tx.error);
@@ -798,7 +798,7 @@ describe('document history storage', () => {
             else expect(saved).not.toHaveProperty('bypassCache');
         }
         const database = await new Promise<IDBDatabase>((resolve, reject) => {
-            const opened = factory.open('FluentReadDocumentHistory', 3);
+            const opened = factory.open('FluentReadDocumentHistory', 4);
             opened.onsuccess = () => resolve(opened.result);opened.onerror = () => reject(opened.error);
         });
         const stored = await new Promise<DocumentHistoryRecord[]>((resolve, reject) => {
@@ -1085,9 +1085,9 @@ describe('document history storage', () => {
         expect(await history.save(saved)).toBe(true);
         // Live caller snapshot must remain untouched.
         expect(doc.binary.bytes.byteLength).toBe(6);
-        // Raw IDB entry splits metadata from payloads and does not store a second copy of the binary bytes.
+        // Raw IDB entry splits metadata, rawBytes, parsedSnapshots, and translationChunks.
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const req = factory.open('FluentReadDocumentHistory', 3);
+            const req = factory.open('FluentReadDocumentHistory', 4);
             req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
         });
         const rawMeta = await new Promise<any>((resolve, reject) => {
@@ -1096,10 +1096,16 @@ describe('document history storage', () => {
         });
         expect('bytes' in rawMeta).toBe(false);
         expect('parsed' in rawMeta).toBe(false);
+        expect('translations' in rawMeta).toBe(false);
         const rawStored = await new Promise<any>((resolve, reject) => {
-            const req = db.transaction('payloads', 'readonly').objectStore('payloads').get('dedup-pdf');
+            const req = db.transaction('parsedSnapshots', 'readonly').objectStore('parsedSnapshots').get('dedup-pdf');
             req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
         });
+        const rawBytesEntry = await new Promise<any>((resolve, reject) => {
+            const req = db.transaction('rawBytes', 'readonly').objectStore('rawBytes').get('dedup-pdf');
+            req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+        });
+        expect(Array.from(rawBytesEntry.bytes)).toEqual([10, 20, 30, 40, 50, 60]);
         expect(rawStored.parsedBinaryShared).toBe(true);
         expect(rawStored.parsed.binary.bytes.byteLength).toBe(0);
         // Loaded record reattaches record.bytes transparently and omits internal flag.
@@ -1113,7 +1119,7 @@ describe('document history storage', () => {
         mismatched.binary.bytes = new Uint8Array([99, 98, 97, 96, 95, 94]);
         expect(await history.save({...record('mismatch-pdf', 2, {bytes: rawBytes, parsed: mismatched}), parsedBinaryShared: true} as DocumentHistoryRecord)).toBe(true);
         const rawMismatch = await new Promise<any>((resolve, reject) => {
-            const req = db.transaction('payloads', 'readonly').objectStore('payloads').get('mismatch-pdf');
+            const req = db.transaction('parsedSnapshots', 'readonly').objectStore('parsedSnapshots').get('mismatch-pdf');
             req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
         });
         expect('parsedBinaryShared' in rawMismatch).toBe(false);
@@ -1132,7 +1138,7 @@ describe('document history storage', () => {
         db.close();
     });
 
-    it('reuses stored payloads without rewriting payloads store on translation-only saveChecked updates, and enforces limit when bytes grow or existing metadata is corrupt', async () => {
+    it('reuses stored rawBytes and parsedSnapshots without rewriting them on translation-only saveChecked updates, and enforces limit when bytes grow or existing metadata is corrupt', async () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory, 3000, {maxBytes: 1_000, maxSingleFileBytes: 600});
         const firstLoad = await history.loadChecked('doc-a');
         if (firstLoad.status !== 'ok') throw new Error('expected ok');
@@ -1141,12 +1147,14 @@ describe('document history storage', () => {
         const created = await history.saveChecked(record('doc-a', 1, {bytes: stableBytes, parsed: stableParsed, parsedVersion: 26}), firstLoad.version);
         if (created.status !== 'saved') throw new Error('expected saved');
 
-        // Updating in place with same bytes/parsed skips BOTH openCursor AND payloads.put!
+        // Updating in place with same bytes/parsed skips openCursor, rawBytes.put, and parsedSnapshots.put!
         const cursorSpy = vi.spyOn(IDBObjectStore.prototype, 'openCursor');
         const originalPut = IDBObjectStore.prototype.put;
-        let payloadPuts = 0;
+        let rawBytesPuts = 0;
+        let parsedPuts = 0;
         const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
-            if (this.name === 'payloads') payloadPuts += 1;
+            if (this.name === 'rawBytes') rawBytesPuts += 1;
+            if (this.name === 'parsedSnapshots') parsedPuts += 1;
             return originalPut.apply(this, args);
         });
         try {
@@ -1156,7 +1164,8 @@ describe('document history storage', () => {
             );
             expect(updated.status).toBe('saved');
             expect(cursorSpy).not.toHaveBeenCalled();
-            expect(payloadPuts).toBe(0);
+            expect(rawBytesPuts).toBe(0);
+            expect(parsedPuts).toBe(0);
 
             // Growing bytes runs enforceLimit and evicts older entries if needed.
             expect(await history.save(record('doc-b', 3, {bytes: new Uint8Array(510)}))).toBe(true);
@@ -1172,7 +1181,7 @@ describe('document history storage', () => {
 
         // Corrupt existing record with invalid payloadBytes triggers enforceLimit and repairs cleanly.
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const req = factory.open('FluentReadDocumentHistory', 3);
+            const req = factory.open('FluentReadDocumentHistory', 4);
             req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
         });
         await new Promise<void>((resolve, reject) => {
@@ -1264,7 +1273,7 @@ describe('document history storage', () => {
                         const tx: any = {
                             error: new Error('aborted'),
                             abort: () => { queueMicrotask(() => tx.onabort?.()); },
-                            objectStore: () => ({get: () => ({})}),
+                            objectStore: () => ({get: () => ({}), openCursor: () => ({})}),
                         };
                         return tx;
                     },
@@ -1308,7 +1317,7 @@ describe('document history storage', () => {
         const history = createDocumentHistory(factory);
         expect(await history.save(record('legacy-race', 1))).toBe(true);
         const raw = await new Promise<IDBDatabase>((resolve, reject) => {
-            const req = factory.open('FluentReadDocumentHistory', 3);
+            const req = factory.open('FluentReadDocumentHistory', 4);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -1368,7 +1377,7 @@ describe('document history storage', () => {
         }
     });
 
-    it('reuses payload after reopening via loadChecked, scopes metadata-only saves to [documents, metadata], and falls back when IDB diverges', async () => {
+    it('reuses rawBytes and parsedSnapshots after reopening via loadChecked, scopes dirty chunk saves appropriately, and falls back when IDB diverges', async () => {
         const factory = new IDBFactory();
         const writer = createDocumentHistory(factory);
         const rawBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -1377,10 +1386,10 @@ describe('document history storage', () => {
         expect(await writer.save(record('reopen-pdf', 1, {bytes: rawBytes, parsed: doc, parsedVersion: 27}))).toBe(true);
 
         const txLog: Array<{stores: string[]; mode: IDBTransactionMode}> = [];
-        let payloadPuts = 0;
+        let rawBytesPuts = 0;
         const origPut = IDBObjectStore.prototype.put;
         const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
-            if (this.name === 'payloads') payloadPuts += 1;
+            if (this.name === 'rawBytes') rawBytesPuts += 1;
             return origPut.apply(this, args);
         });
         const spyFactory = {
@@ -1404,25 +1413,33 @@ describe('document history storage', () => {
             expect(loaded.status).toBe('ok');
             if (loaded.status !== 'ok' || !loaded.record) throw new Error('expected record');
             txLog.length = 0;
-            payloadPuts = 0;
+            rawBytesPuts = 0;
 
             const saved = await reopened.saveChecked(
                 {...loaded.record, translations: ['重开后编辑']},
                 loaded.version,
             );
             expect(saved.status).toBe('saved');
-            expect(payloadPuts).toBe(0);
+            expect(rawBytesPuts).toBe(0);
+            expect(txLog).toEqual([{stores: ['documents', 'metadata', 'translationChunks'], mode: 'readwrite'}]);
+
+            // Annotation-only update with unchanged translations/parsed opens ONLY [documents, metadata]!
+            if (saved.status !== 'saved') throw new Error('expected saved');
+            txLog.length = 0;
+            const metaOnly = await reopened.saveChecked({...loaded.record, translations: ['重开后编辑'], updatedAt: 99}, saved.version);
+            expect(metaOnly.status).toBe('saved');
+            expect(rawBytesPuts).toBe(0);
             expect(txLog).toEqual([{stores: ['documents', 'metadata'], mode: 'readwrite'}]);
 
-            // External version change / stale expected version returns conflict on the fast [documents, metadata] path.
-            if (saved.status !== 'saved') throw new Error('expected saved');
+            // External version change / stale expected version returns conflict on the fast path.
+            if (metaOnly.status !== 'saved') throw new Error('expected saved');
             expect(await reopened.saveChecked({...loaded.record, translations: ['stale']}, loaded.version)).toEqual({status: 'conflict'});
 
             // Re-cache via loadChecked, then corrupt payloadBytes externally with the SAME storageVersion to exercise fallback.
             const reloaded = await reopened.loadChecked('reopen-pdf');
             if (reloaded.status !== 'ok' || !reloaded.record) throw new Error('expected record');
             const rawDb = await new Promise<IDBDatabase>((resolve, reject) => {
-                const req = factory.open('FluentReadDocumentHistory', 3);
+                const req = factory.open('FluentReadDocumentHistory', 4);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1438,13 +1455,13 @@ describe('document history storage', () => {
                 tx.onabort = () => reject(tx.error);
             });
             txLog.length = 0;
-            payloadPuts = 0;
+            rawBytesPuts = 0;
             const recovered = await reopened.saveChecked({...reloaded.record, translations: ['恢复后保存']}, reloaded.version);
             expect(recovered.status).toBe('saved');
-            expect(payloadPuts).toBe(1);
+            expect(rawBytesPuts).toBe(1);
             expect(txLog).toEqual([
-                {stores: ['documents', 'metadata'], mode: 'readwrite'},
-                {stores: ['documents', 'metadata', 'payloads'], mode: 'readwrite'},
+                {stores: ['documents', 'metadata', 'translationChunks'], mode: 'readwrite'},
+                {stores: ['documents', 'metadata', 'rawBytes', 'parsedSnapshots', 'translationChunks'], mode: 'readwrite'},
             ]);
 
             // Explicit storageVersion mismatch against cached record (conflict on fast path when IDB updated externally).
@@ -1463,7 +1480,7 @@ describe('document history storage', () => {
             const conflict = await reopened.saveChecked({...reloaded.record, translations: ['外部冲突']}, recovered.version);
             expect(conflict).toEqual({status: 'conflict'});
 
-            // Legacy record with existing split payload populates cachedPayloads on upgrade.
+            // Legacy record with existing split payload populates cachedEntries on upgrade.
             await new Promise<void>((resolve, reject) => {
                 const legacy = {...updatedMeta};
                 delete legacy.storageVersion;
@@ -1476,11 +1493,11 @@ describe('document history storage', () => {
             const upgraded = await upgradedHistory.loadChecked('reopen-pdf');
             if (upgraded.status !== 'ok' || !upgraded.record) throw new Error('expected upgraded record');
             txLog.length = 0;
-            payloadPuts = 0;
+            rawBytesPuts = 0;
             const afterUpgrade = await upgradedHistory.saveChecked({...upgraded.record, translations: ['升级后复用']}, upgraded.version);
             expect(afterUpgrade.status).toBe('saved');
-            expect(payloadPuts).toBe(0);
-            expect(txLog).toEqual([{stores: ['documents', 'metadata'], mode: 'readwrite'}]);
+            expect(rawBytesPuts).toBe(0);
+            expect(txLog).toEqual([{stores: ['documents', 'metadata', 'translationChunks'], mode: 'readwrite'}]);
 
             // Explicit hasPayload: false with empty bytes preserves payloadSkipped: true in both saveChecked and save.
             const missing = await reopened.loadChecked('oversized-meta');
@@ -1559,5 +1576,373 @@ describe('document history storage', () => {
         const saved = record('dup-page', 1, {bytes: previous.binary.bytes.slice(), parsed: previous});
         const {document: restored} = restoreDocumentHistoryPdfOcr(saved, current);
         expect(restored.segments.map(segment => segment.source)).toEqual(['First OCR']);
+    });
+
+    it('migrates v3 databases losslessly to v4 (dropping payloads store, chunking >256 translations, keeping OCR/annotations/metadata <2KB)', async () => {
+        const factory = new IDBFactory();
+        const v3 = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = factory.open('FluentReadDocumentHistory', 3);
+            req.onupgradeneeded = () => {
+                req.result.createObjectStore('documents', {keyPath: 'id'});
+                const meta = req.result.createObjectStore('metadata', {keyPath: 'key'});
+                meta.put({key: 'generation', value: 'g:v3'});
+                meta.put({key: 'sequence', value: 7});
+                req.result.createObjectStore('payloads', {keyPath: 'id'});
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        const translations = Array.from({length: 600}, (_, index) => (index % 3 === 0 ? `译文-${index}` : ''));
+        const ocrBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+        const ocrDoc = pdf([['OCR heading', 'OCR body']]);
+        ocrDoc.binary.bytes = new Uint8Array(0);
+        const annotations = [{id: 'ann-1', page: 1, kind: 'highlight' as const, color: 'yellow' as const, quote: 'OCR heading', rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.05}], createdAt: 10}];
+        await new Promise<void>((resolve, reject) => {
+            const tx = v3.transaction(['documents', 'payloads'], 'readwrite');
+            tx.objectStore('documents').put({
+                id: 'v3-ocr',
+                name: 'paper.pdf',
+                format: 'pdf',
+                size: ocrBytes.byteLength,
+                total: 600,
+                completed: 200,
+                updatedAt: 50,
+                mimeType: 'application/pdf',
+                fingerprint: 'fp-v3',
+                bypassCache: true,
+                hasPayload: true,
+                payloadBytes: ocrBytes.byteLength,
+                storageVersion: 'v:v3-doc',
+                storageOrder: 6,
+                parsedVersion: 27,
+                translations,
+                pdfAnnotations: annotations,
+                retainedRevisions: [{source: 'Old', translation: '旧'}],
+            });
+            tx.objectStore('payloads').put({
+                id: 'v3-ocr',
+                bytes: ocrBytes,
+                parsed: ocrDoc,
+                parsedVersion: 27,
+                parsedBinaryShared: true,
+            });
+            tx.objectStore('payloads').put({id: 'v3-bytes-only', bytes: new Uint8Array([9])});
+            tx.objectStore('payloads').put({id: 'v3-parsed-only', parsed: parsed(['p'])});
+            tx.objectStore('payloads').put({id: 'v3-ver-only', parsedVersion: 27});
+            tx.objectStore('documents').put({
+                id: 'v3-clean-meta',
+                name: 'clean.pdf',
+                format: 'pdf',
+                size: 1,
+                total: 0,
+                completed: 0,
+                updatedAt: 49,
+                mimeType: 'application/pdf',
+                fingerprint: 'fp-clean',
+                chunkCount: 0,
+                translationLength: 0,
+                payloadBytes: 0,
+            });
+            tx.objectStore('documents').put({
+                id: 'v3-oversized',
+                name: 'huge.pdf',
+                format: 'pdf',
+                size: 120 * 1024 * 1024,
+                total: 2,
+                completed: 1,
+                updatedAt: 51,
+                mimeType: 'application/pdf',
+                fingerprint: 'fp-big',
+                hasPayload: false,
+                payloadBytes: 0,
+                storageVersion: 'v:v3-big',
+                storageOrder: 7,
+                translations: ['大文件译文', ''],
+            });
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        });
+        v3.close();
+
+        const history = createDocumentHistory(factory);
+        const restored = await history.loadChecked('v3-ocr');
+        expect(restored.status).toBe('ok');
+        if (restored.status !== 'ok' || !restored.record) throw new Error('expected migrated record');
+        expect(restored.record.translations).toEqual(translations);
+        expect(restored.record.bypassCache).toBe(true);
+        expect(restored.record.pdfAnnotations).toEqual(annotations);
+        expect(restored.record.retainedRevisions).toEqual([{source: 'Old', translation: '旧'}]);
+        expect(Array.from(restored.record.bytes)).toEqual(Array.from(ocrBytes));
+        expect((restored.record.parsed as ParsedDocument).binary?.bytes).toBe(restored.record.bytes);
+
+        const oversized = await history.load('v3-oversized');
+        expect(oversized?.hasPayload).toBe(false);
+        expect(oversized?.translations).toEqual(['大文件译文', '']);
+
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = factory.open('FluentReadDocumentHistory', 4);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        expect(db.objectStoreNames.contains('payloads')).toBe(false);
+        const meta = await new Promise<any>((resolve, reject) => {
+            const req = db.transaction('documents', 'readonly').objectStore('documents').get('v3-ocr');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        expect(meta.chunkCount).toBe(3);
+        expect(meta.translationLength).toBe(600);
+        expect('translations' in meta).toBe(false);
+        expect(JSON.stringify(meta).length).toBeLessThan(2048);
+        db.close();
+    });
+
+    it('writes only dirty translationChunks, never rewrites rawBytes on progress/parsed/annotation updates, and supports shrinking and IDBKeyRange', async () => {
+        const {IDBKeyRange: FakeKeyRange} = await import('fake-indexeddb');
+        vi.stubGlobal('IDBKeyRange', FakeKeyRange);
+        try {
+            const factory = new IDBFactory();
+            const history = createDocumentHistory(factory);
+            const rawBytes = new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2]);
+            const initialParsed = parsed(['p0']);
+            const initialTranslations = Array.from({length: 600}, (_, index) => `t-${index}`);
+            const baseRecord = record('chunked', 1, {
+                bytes: rawBytes,
+                parsed: initialParsed,
+                parsedVersion: 27,
+                total: 600,
+                completed: 600,
+                translations: initialTranslations,
+            });
+            const saved = await history.saveChecked(baseRecord, (await history.loadChecked('chunked') as any).version);
+            if (saved.status !== 'saved') throw new Error('expected saved');
+
+            const counts = {rawBytes: 0, parsedSnapshots: 0, translationChunks: 0};
+            const writtenChunks: number[] = [];
+            const origPut = IDBObjectStore.prototype.put;
+            const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value: any, ...rest) {
+                if (this.name === 'rawBytes') counts.rawBytes += 1;
+                if (this.name === 'parsedSnapshots') counts.parsedSnapshots += 1;
+                if (this.name === 'translationChunks') {
+                    counts.translationChunks += 1;
+                    writtenChunks.push(value.chunkIndex);
+                }
+                return origPut.call(this, value, ...rest);
+            });
+            try {
+                // Edit only segment 300 (chunk 1 of 3) via saveChecked
+                const edited = [...initialTranslations];
+                edited[300] = 'edited-300';
+                const step1 = await history.saveChecked({...baseRecord, translations: edited}, saved.version);
+                expect(step1.status).toBe('saved');
+                expect(counts).toEqual({rawBytes: 0, parsedSnapshots: 0, translationChunks: 1});
+                expect(writtenChunks).toEqual([1]);
+
+                // Update parsed structure with same bytes via unchecked save -> 0 rawBytes writes, 1 parsedSnapshot write
+                counts.rawBytes = 0; counts.parsedSnapshots = 0; counts.translationChunks = 0; writtenChunks.length = 0;
+                const updatedParsed = parsed(['p0', 'p1']);
+                expect(await history.save({...baseRecord, translations: edited, parsed: updatedParsed, parsedVersion: 28})).toBe(true);
+                expect(counts).toEqual({rawBytes: 0, parsedSnapshots: 1, translationChunks: 0});
+
+                // Shrink translations from 600 (3 chunks) to 100 (1 chunk)
+                const shrunk = edited.slice(0, 100);
+                expect(await history.save({...baseRecord, translations: shrunk, parsed: updatedParsed, parsedVersion: 28})).toBe(true);
+                const reloaded = await history.load('chunked');
+                expect(reloaded?.translations).toEqual(shrunk);
+
+                // Delete removes all chunks via IDBKeyRange
+                expect(await history.remove('chunked')).toBe(true);
+                expect(await history.load('chunked')).toBeNull();
+            } finally {
+                putSpy.mockRestore();
+            }
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('strips and transparently rehydrates ZIP-backed XML sources for DOCX, EPUB, PPTX, and XLSX', async () => {
+        const {default: JSZip} = await import('jszip');
+        const {parseDocx} = await import('@/src/features/document-translation/services/docxBinary');
+        const {parseEpub} = await import('@/src/features/document-translation/services/epubBinary');
+        const {parsePptx, parseXlsx} = await import('@/src/features/document-translation/services/officeBinary');
+        const factory = new IDBFactory();
+
+        const docxBytes = await new JSZip()
+            .file('[Content_Types].xml', '<Types/>')
+            .file('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello Docx</w:t></w:r></w:p></w:body></w:document>')
+            .generateAsync({type: 'uint8array'});
+        const epubBytes = await new JSZip()
+            .file('mimetype', 'application/epub+zip', {compression: 'STORE'})
+            .file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+            .file('OPS/book.opf', '<package version="3.0"><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>')
+            .file('OPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hello Epub</p></body></html>')
+            .generateAsync({type: 'uint8array'});
+        const pptxBytes = await new JSZip()
+            .file('[Content_Types].xml', '<Types/>')
+            .file('ppt/presentation.xml', '<p:presentation/>')
+            .file('ppt/slides/slide1.xml', '<?xml version="1.0"?><p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Hello Pptx</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>')
+            .generateAsync({type: 'uint8array'});
+        const xlsxBytes = await new JSZip()
+            .file('[Content_Types].xml', '<Types/>')
+            .file('xl/workbook.xml', '<workbook><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>')
+            .file('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>')
+            .file('xl/sharedStrings.xml', '<sst count="1" uniqueCount="1"><si><t>Hello Xlsx</t></si></sst>')
+            .file('xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>')
+            .generateAsync({type: 'uint8array'});
+
+        const cases = [
+            {id: 'zip-docx', bytes: docxBytes, doc: await parseDocx('a.docx', docxBytes)},
+            {id: 'zip-epub', bytes: epubBytes, doc: await parseEpub('a.epub', epubBytes)},
+            {id: 'zip-pptx', bytes: pptxBytes, doc: await parsePptx('a.pptx', pptxBytes)},
+            {id: 'zip-xlsx', bytes: xlsxBytes, doc: await parseXlsx('a.xlsx', xlsxBytes)},
+        ];
+        const writer = createDocumentHistory(factory);
+        for (const item of cases) {
+            expect(await writer.save(record(item.id, 1, {bytes: item.bytes, format: item.doc.format, parsed: item.doc, parsedVersion: 27}))).toBe(true);
+        }
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = factory.open('FluentReadDocumentHistory', 4);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        for (const item of cases) {
+            const snap = await new Promise<any>((resolve, reject) => {
+                const req = db.transaction('parsedSnapshots', 'readonly').objectStore('parsedSnapshots').get(item.id);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            expect(snap.parsedXmlStripped).toBe(true);
+        }
+        db.close();
+
+        const reader = createDocumentHistory(factory);
+        const docxLoaded = await reader.load('zip-docx');
+        expect((docxLoaded!.parsed as ParsedDocument).binary!.kind === 'docx' && (docxLoaded!.parsed as any).binary.parts[0].source).toContain('Hello Docx');
+        const epubLoaded = await reader.load('zip-epub');
+        expect((epubLoaded!.parsed as any).binary.chapters[0].source).toContain('Hello Epub');
+        const pptxLoaded = await reader.load('zip-pptx');
+        expect((pptxLoaded!.parsed as any).binary.parts[0].source).toContain('Hello Pptx');
+        const xlsxLoaded = await reader.load('zip-xlsx');
+        expect((xlsxLoaded!.parsed as any).binary.sheets[0].source).toContain('row r="1"');
+        expect((xlsxLoaded!.parsed as any).binary.sharedStringsSource).toContain('Hello Xlsx');
+
+        // Clearing parsed to undefined deletes parsedSnapshots on fast path; missing ZIP entry keeps source intact; save() fast-path miss falls back cleanly.
+        const docxFirst = await reader.loadChecked('zip-docx');
+        if (docxFirst.status !== 'ok' || !docxFirst.record) throw new Error('expected docx');
+        const cleared = await reader.saveChecked({...docxFirst.record, parsed: undefined, parsedVersion: undefined}, docxFirst.version);
+        expect(cleared.status).toBe('saved');
+        const rawDb = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = factory.open('FluentReadDocumentHistory', 4);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        expect(await new Promise<any>((resolve, reject) => {
+            const req = rawDb.transaction('parsedSnapshots', 'readonly').objectStore('parsedSnapshots').get('zip-docx');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        })).toBeUndefined();
+
+        // Corrupt chunkCount triggers fast-path miss on unchecked save() and self-heals.
+        const docMeta = await new Promise<any>((resolve, reject) => {
+            const req = rawDb.transaction('documents', 'readonly').objectStore('documents').get('zip-docx');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        await new Promise<void>((resolve, reject) => {
+            const tx = rawDb.transaction('documents', 'readwrite');
+            tx.objectStore('documents').put({...docMeta, chunkCount: 9});
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        });
+        expect(await reader.save({...docxFirst.record, parsed: undefined, parsedVersion: undefined})).toBe(true);
+
+        // Missing entry in ZIP prevents stripping XML source; v2 inline migration handles bytes+parsed & hasPayload:false.
+        const badDocx = {...(cases[0].doc), binary: {...(cases[0].doc.binary as any), parts: [{path: 'word/missing.xml', source: '<keep/>', paragraphSegments: []}]}};
+        expect(await writer.save(record('zip-missing', 2, {bytes: docxBytes, format: 'docx', parsed: badDocx}))).toBe(true);
+        const badSnap = await new Promise<any>((resolve, reject) => {
+            const req = rawDb.transaction('parsedSnapshots', 'readonly').objectStore('parsedSnapshots').get('zip-missing');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        expect(badSnap.parsedXmlStripped).toBeUndefined();
+        const nonZipDocx = {...(cases[0].doc)};
+        expect(await writer.save(record('zip-nonzip', 3, {bytes: new Uint8Array([1, 2, 3]), format: 'docx', parsed: nonZipDocx}))).toBe(true);
+        const badEpub = {...(cases[1].doc), binary: {...(cases[1].doc.binary as any), chapters: [{path: 'OPS/missing.xhtml', source: '<p>x</p>', segmentOffset: 0, segmentCount: 0, title: 'x', mediaType: 'application/xhtml+xml'}]}};
+        expect(await writer.save(record('zip-bad-epub', 4, {bytes: epubBytes, format: 'epub', parsed: badEpub}))).toBe(true);
+        const badXlsx = {...(cases[3].doc), binary: {...(cases[3].doc.binary as any), sharedStringsPath: 'xl/missing.xml'}};
+        expect(await writer.save(record('zip-bad-xlsx', 5, {bytes: xlsxBytes, format: 'xlsx', parsed: badXlsx}))).toBe(true);
+        // Missing rawBytes row with hasPayload:true evicts stale cachedEntries slot on loadChecked.
+        await new Promise<void>((resolve, reject) => {
+            const tx = rawDb.transaction('rawBytes', 'readwrite');
+            tx.objectStore('rawBytes').delete('zip-missing');
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        });
+        expect((await writer.loadChecked('zip-missing')).status).toBe('ok');
+        rawDb.close();
+
+        const migFactory = new IDBFactory();
+        const v2 = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = migFactory.open('FluentReadDocumentHistory', 2);
+            req.onupgradeneeded = () => {
+                req.result.createObjectStore('documents', {keyPath: 'id'});
+                const meta = req.result.createObjectStore('metadata', {keyPath: 'key'});
+                meta.put({key: 'generation', value: 'g:v2'});
+                meta.put({key: 'sequence', value: 3});
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        await new Promise<void>((resolve, reject) => {
+            const tx = v2.transaction('documents', 'readwrite');
+            tx.objectStore('documents').put({...record('v2-parsed', 1, {bytes: docxBytes, parsed: cases[0].doc, parsedVersion: 27})});
+            tx.objectStore('documents').put({...record('v2-skip', 2, {bytes: new Uint8Array([1]), hasPayload: false})});
+            tx.objectStore('documents').put({id: 'v2-nobytes', name: 'n.txt', format: 'txt', size: 0, total: 0, completed: 0, updatedAt: 3, mimeType: 'text/plain', fingerprint: '', parsed: parsed(['inline']), parsedVersion: 27, parsedBinaryShared: true, translations: ['x']});
+            tx.objectStore('documents').put({id: 'v2-parsed-plain', name: 'p.txt', format: 'txt', size: 0, total: 0, completed: 0, updatedAt: 5, mimeType: 'text/plain', fingerprint: '', parsed: parsed(['plain'])});
+            tx.objectStore('documents').put({id: 'v2-bytes-notrans', name: 'b.bin', format: 'txt', size: 1, total: 0, completed: 0, updatedAt: 4, mimeType: 'text/plain', fingerprint: '', bytes: new Uint8Array([7])});
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        });
+        v2.close();
+        const migrated = createDocumentHistory(migFactory);
+        expect(((await migrated.load('v2-parsed'))?.parsed as any).binary.parts[0].source).toContain('Hello Docx');
+        expect((await migrated.load('v2-skip'))?.hasPayload).toBe(false);
+        expect((await migrated.load('v2-nobytes'))?.parsed).toEqual(parsed(['inline']));
+
+        // Cover fast-path payloadSkipped saveChecked update, XLSX without sharedStringsPath, version-only snapshot, and omitted translationLength.
+        const fastBigFactory = new IDBFactory();
+        const fastBig = createDocumentHistory(fastBigFactory);
+        const bigInit = await fastBig.loadChecked('big-fast');
+        if (bigInit.status !== 'ok') throw new Error('expected ok');
+        const big1 = await fastBig.saveChecked(record('big-fast', 1, {bytes: new Uint8Array(0), hasPayload: false, translations: ['甲']}), bigInit.version);
+        if (big1.status !== 'saved') throw new Error('expected saved');
+        expect(await fastBig.saveChecked(record('big-fast', 2, {bytes: new Uint8Array(0), hasPayload: false, translations: ['乙']}), big1.version)).toMatchObject({status: 'saved', payloadSkipped: true});
+
+        const xlsxNoSst = {...(cases[3].doc), binary: {kind: 'xlsx' as const, bytes: xlsxBytes, sheets: (cases[3].doc.binary as any).sheets}};
+        expect(await fastBig.save(record('xlsx-nosst', 1, {bytes: xlsxBytes, format: 'xlsx', parsed: xlsxNoSst}))).toBe(true);
+        expect(((await fastBig.load('xlsx-nosst'))?.parsed as any).binary.sharedStringsSource).toBeUndefined();
+        expect(await fastBig.save(record('ver-only', 1, {parsed: undefined, parsedVersion: 27}))).toBe(true);
+        expect((await fastBig.load('ver-only'))?.parsedVersion).toBe(27);
+
+        const rawBigDb = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = fastBigFactory.open('FluentReadDocumentHistory', 4);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        const bigMeta = await new Promise<any>((resolve, reject) => {
+            const req = rawBigDb.transaction('documents', 'readonly').objectStore('documents').get('big-fast');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        delete bigMeta.translationLength;
+        await new Promise<void>((resolve, reject) => {
+            const tx = rawBigDb.transaction('documents', 'readwrite');
+            tx.objectStore('documents').put(bigMeta);
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        });
+        rawBigDb.close();
+        expect((await fastBig.load('big-fast'))?.translations).toEqual(['乙']);
     });
 });

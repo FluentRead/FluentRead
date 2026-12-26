@@ -12,8 +12,6 @@ import {isTranslatablePptxText} from './officeTextFilter';
 export {isTranslatablePptxText};
 
 const PPTX_PARAGRAPH_PATTERN = /<a:p(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?<\/a:p\s*>)/gu;
-const PPTX_SHAPE_PATTERN = /<p:sp(?=[\s>])[\s\S]*?<\/p:sp\s*>/gu;
-const PPTX_TITLE_PLACEHOLDER_PATTERN = /<p:ph\b[^>]*\btype=["'](?:title|ctrTitle|subTitle)["']/iu;
 const PPTX_BULLET_PATTERN = /<a:(?:buAutoNum|buChar|buBlip)\b(?:[^"'<>]|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?<\/a:(?:buAutoNum|buChar|buBlip)\s*>)/gu;
 
 interface XmlNode {
@@ -184,35 +182,113 @@ function analyzePptxParagraph(xml: string): AnalyzedPptxParagraph | undefined {
     };
 }
 
-function findTitleShapeRanges(source: string): Array<{start: number; end: number}> {
-    const ranges: Array<{start: number; end: number}> = [];
-    PPTX_SHAPE_PATTERN.lastIndex = 0;
-    let match = PPTX_SHAPE_PATTERN.exec(source);
-    while (match) {
-        if (PPTX_TITLE_PLACEHOLDER_PATTERN.test(match[0])) {
-            ranges.push({start: match.index, end: match.index + match[0].length});
-        }
-        match = PPTX_SHAPE_PATTERN.exec(source);
-    }
-    return ranges;
-}
-
 export function parsePptxPartXml(source: string, kind: 'slide' | 'notes'): PptxExtractedParagraph[] {
-    const titleRanges = kind === 'slide' ? findTitleShapeRanges(source) : [];
+    const parser = new SaxesParser({fragment: !/^\s*<\?xml\b/iu.test(source), xmlns: false as const});
     const results: PptxExtractedParagraph[] = [];
+    const shapeStack: Array<{isTitle: boolean}> = [];
     let paragraphIndex = 0;
-    PPTX_PARAGRAPH_PATTERN.lastIndex = 0;
-    let match = PPTX_PARAGRAPH_PATTERN.exec(source);
-    while (match) {
-        const analyzed = analyzePptxParagraph(match[0]);
-        if (analyzed && isTranslatablePptxText(analyzed.text)) {
-            const inTitleShape = titleRanges.some(range => match!.index >= range.start && match!.index < range.end);
-            const role: 'heading' | 'paragraph' = kind === 'slide' && (inTitleShape || analyzed.fontSize >= 2400)
-                ? 'heading' : 'paragraph';
-            results.push({paragraphIndex, text: analyzed.text, role});
+    let currentParagraph: {
+        index: number;
+        inTitleShape: boolean;
+        hasFirstRunRPr: boolean;
+        hasNonEmptyText: boolean;
+        fontSize: number;
+        tokens: string[];
+    } | undefined;
+    let currentRun: {
+        hasRPr: boolean;
+        fontSize: number;
+        inText: boolean;
+        text: string;
+    } | undefined;
+    let depthInParagraph = 0;
+    let depthInRun = 0;
+
+    parser.on('opentag', tag => {
+        const name = tag.name;
+        if (name === 'p:sp' && kind === 'slide') {
+            shapeStack.push({isTitle: false});
+        } else if (name === 'p:ph' && kind === 'slide' && shapeStack.length > 0) {
+            const type = String(tag.attributes.type ?? '');
+            if (/^(?:title|ctrTitle|subTitle)$/iu.test(type)) {
+                shapeStack[shapeStack.length - 1].isTitle = true;
+            }
         }
-        paragraphIndex += 1;
-        match = PPTX_PARAGRAPH_PATTERN.exec(source);
+        if (currentParagraph) {
+            depthInParagraph += 1;
+            if (currentRun) {
+                depthInRun += 1;
+                if (depthInRun === 1 && name === 'a:rPr') {
+                    currentRun.hasRPr = true;
+                    const size = Number(tag.attributes.sz);
+                    if (Number.isFinite(size) && size > 0) currentRun.fontSize = size;
+                } else if (depthInRun === 1 && name === 'a:t') {
+                    currentRun.inText = true;
+                }
+            } else if (depthInParagraph === 1 && name === 'a:br') {
+                currentParagraph.tokens.push('\n');
+            } else if (depthInParagraph === 1 && name === 'a:r') {
+                currentRun = {hasRPr: false, fontSize: 0, inText: false, text: ''};
+                depthInRun = 0;
+            }
+            return;
+        }
+        if (name === 'a:p') {
+            currentParagraph = {
+                index: paragraphIndex++,
+                inTitleShape: kind === 'slide' && shapeStack.some(shape => shape.isTitle),
+                hasFirstRunRPr: false,
+                hasNonEmptyText: false,
+                fontSize: 0,
+                tokens: [],
+            };
+            depthInParagraph = 0;
+        }
+    });
+    const appendText = (text: string) => {
+        if (currentRun?.inText) currentRun.text += text;
+    };
+    parser.on('text', appendText);
+    parser.on('cdata', appendText);
+    parser.on('closetag', tag => {
+        const name = tag.name;
+        if (currentParagraph) {
+            if (currentRun) {
+                if (depthInRun === 0 && name === 'a:r') {
+                    if (currentRun.hasRPr && (!currentParagraph.hasFirstRunRPr || (currentRun.text.trim() && !currentParagraph.hasNonEmptyText))) {
+                        currentParagraph.hasFirstRunRPr = true;
+                        currentParagraph.fontSize = currentRun.fontSize;
+                    }
+                    if (currentRun.text) {
+                        currentParagraph.tokens.push(currentRun.text);
+                        if (currentRun.text.trim()) currentParagraph.hasNonEmptyText = true;
+                    }
+                    currentRun = undefined;
+                } else {
+                    if (depthInRun === 1 && name === 'a:t') currentRun.inText = false;
+                    depthInRun -= 1;
+                }
+            }
+            if (depthInParagraph === 0 && name === 'a:p') {
+                const text = currentParagraph.tokens.join('').replace(/\u0000/gu, '').trim();
+                if (isTranslatablePptxText(text)) {
+                    const role: 'heading' | 'paragraph' = kind === 'slide' && (currentParagraph.inTitleShape || currentParagraph.fontSize >= 2400)
+                        ? 'heading' : 'paragraph';
+                    results.push({paragraphIndex: currentParagraph.index, text, role});
+                }
+                currentParagraph = undefined;
+            } else {
+                depthInParagraph -= 1;
+            }
+        }
+        if (name === 'p:sp' && kind === 'slide' && shapeStack.length > 0) {
+            shapeStack.pop();
+        }
+    });
+    try {
+        parser.write(source).close();
+    } catch {
+        return results;
     }
     return results;
 }

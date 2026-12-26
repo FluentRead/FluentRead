@@ -852,7 +852,8 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
                 mimeType: 'application/pdf',
                 format: 'pdf',
                 hasPayload: false,
-                translations: [],
+                chunkCount: 0,
+                translationLength: 0,
                 translated: 0,
                 total: 1,
                 updatedAt: 1,
@@ -862,11 +863,24 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
             ['generation', {key: 'generation', value: 'g:test'}],
             ['sequence', {key: 'sequence', value: 1}],
         ]);
-        const payloadsMap = new Map<string, Record<string, unknown>>();
-        const storeFor = (name: string) => name === 'documents' ? docsMap : name === 'metadata' ? metaMap : payloadsMap;
+        const rawBytesMap = new Map<string, Record<string, unknown>>();
+        const parsedMap = new Map<string, Record<string, unknown>>();
+        const chunksMap = new Map<string, Record<string, unknown>>();
+        const v4Stores = new Set(['documents', 'metadata', 'rawBytes', 'parsedSnapshots', 'translationChunks']);
+        const storeFor = (name: string) => (
+            name === 'documents' ? docsMap
+                : name === 'metadata' ? metaMap
+                    : name === 'rawBytes' ? rawBytesMap
+                        : name === 'parsedSnapshots' ? parsedMap
+                            : chunksMap
+        );
+        const keyOf = (val: Record<string, unknown>) => Array.isArray(val.docId) || 'chunkIndex' in val
+            ? `${val.docId}:${val.chunkIndex}`
+            : String(val.id ?? val.key);
         const fakeDb = {
-            objectStoreNames: {contains: () => true},
+            objectStoreNames: {contains: (name: string) => v4Stores.has(name)},
             createObjectStore: vi.fn(),
+            deleteObjectStore: vi.fn(),
             close: vi.fn(),
             transaction: () => {
                 let pendingOps = 0;
@@ -885,6 +899,25 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
                     });
                     return req;
                 };
+                const makeCursor = (values: Array<{key: unknown; value: Record<string, unknown>}>) => {
+                    let idx = 0;
+                    pendingOps += 1;
+                    const req: {result: unknown; onsuccess?: () => void; onerror?: () => void} = {result: null};
+                    const step = () => {
+                        if (idx < values.length) {
+                            const entry = values[idx++];
+                            req.result = {key: entry.key, value: entry.value, continue: () => queueMicrotask(step)};
+                            req.onsuccess?.();
+                        } else {
+                            req.result = null;
+                            req.onsuccess?.();
+                            pendingOps -= 1;
+                            if (pendingOps === 0) scheduleComplete();
+                        }
+                    };
+                    queueMicrotask(step);
+                    return req;
+                };
                 const tx: {
                     objectStore: (name: string) => unknown;
                     abort: () => void;
@@ -900,33 +933,15 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
                             get: (key: string) => makeReq(map.get(key)),
                             getAll: () => makeReq([...map.values()]),
                             put: (val: Record<string, unknown>) => {
-                                map.set(String(val.id ?? val.key), val);
+                                map.set(keyOf(val), val);
                                 return makeReq(undefined);
                             },
-                            delete: (key: string) => {
-                                map.delete(key);
+                            delete: (key: string | readonly unknown[]) => {
+                                if (typeof key === 'string') map.delete(key);
                                 return makeReq(undefined);
                             },
-                            openCursor: () => {
-                                const values = [...map.values()];
-                                let idx = 0;
-                                pendingOps += 1;
-                                const req: {result: unknown; onsuccess?: () => void; onerror?: () => void} = {result: null};
-                                const step = () => {
-                                    if (idx < values.length) {
-                                        const value = values[idx++];
-                                        req.result = {value, continue: () => queueMicrotask(step)};
-                                        req.onsuccess?.();
-                                    } else {
-                                        req.result = null;
-                                        req.onsuccess?.();
-                                        pendingOps -= 1;
-                                        if (pendingOps === 0) scheduleComplete();
-                                    }
-                                };
-                                queueMicrotask(step);
-                                return req;
-                            },
+                            openCursor: () => makeCursor([...map.entries()].map(([k, v]) => ({key: k, value: v}))),
+                            openKeyCursor: () => makeCursor([...map.entries()].map(([k, v]) => ({key: k, value: v}))),
                         };
                     },
                 };
@@ -935,7 +950,10 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
         };
         const fakeFactory = {
             open: () => {
-                const req: {result: unknown; onupgradeneeded?: () => void; onsuccess?: () => void} = {result: fakeDb};
+                const req: {result: unknown; transaction?: unknown; onupgradeneeded?: () => void; onsuccess?: () => void} = {
+                    result: fakeDb,
+                    transaction: fakeDb.transaction(),
+                };
                 queueMicrotask(() => {
                     req.onupgradeneeded?.();
                     req.onsuccess?.();

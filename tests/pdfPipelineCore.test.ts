@@ -641,7 +641,7 @@ describe('pdfParse enhancements and pdfScanPreview color-safe rule erasure', () 
         await expect(parsePdf('bad.pdf', new TextEncoder().encode('nope'))).rejects.toMatchObject({code: 'INVALID_SIGNATURE'});
     });
 
-    it('erases table rules using local shaded cell background color instead of hardcoded white', () => {
+    it('erases table rules using local shaded cell background color instead of hardcoded white', async () => {
         const fillStyles: string[] = [];
         const context = {
             drawImage: vi.fn(),
@@ -667,7 +667,7 @@ describe('pdfParse enhancements and pdfScanPreview color-safe rule erasure', () 
         vi.stubGlobal('document', {createElement: vi.fn(() => canvas)});
 
         const source = {width: 300, height: 200} as HTMLCanvasElement;
-        const result = cropPdfScanRegions(source, [{
+        const result = await cropPdfScanRegions(source, [{
             x: 10,
             y: 20,
             width: 120,

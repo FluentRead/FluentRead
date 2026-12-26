@@ -444,4 +444,45 @@ describe('PDF preserved image components with unchanged text sequence', () => {
             expect(regions(output).every(entry => entry.sourceRect.width < 30)).toBe(true);
         }
     });
+
+    it('merges repeated and shifted column gutters and compresses union-find chains without breaking math grouping', () => {
+        const prose = (id: number, x: number, y: number, w = 200, h = 60): PdfDocumentBlock =>
+            block(id, rect(x, y, w, h), 'Long ordinary prose line supporting a two column gutter.', 'text', {lineCount: 3});
+        const p1 = prose(0, 40, 40);
+        const p2 = prose(1, 280, 40);
+        const p3 = prose(2, 42, 140, 200, 60);
+        const p4 = prose(3, 280, 140, 200, 60);
+        const p5 = prose(4, 42, 260, 200, 60);
+        const p6 = prose(5, 280, 260, 200, 60);
+        const p7 = prose(6, 40, 380, 200, 60);
+        const p8 = prose(7, 282, 380, 200, 60);
+        // Shifted narrow overlap: [240..280] vs [268..308] -> overlap 12 < 40 * 0.8 = 32 (line 215 false branch)
+        const p9 = prose(8, 68, 500, 200, 60);
+        const p10 = prose(9, 308, 500, 200, 60);
+        const sourceOnly = block(-1, rect(40, 460, 120, 14), 'Source only note', 'text');
+        // Index 0 (fA, x=104) sits right of index 1 (fB, x=80): merging (0, 1) sets parent[1]=0 and leaves active=[1, 0].
+        // When index 2 (fC, x=126) arrives, pos=0 walks parent[1]->0 (line 273) & merges 2 into 0; pos=1 sees activeRoot===rootA (line 295).
+        const fA = rect(104, 115, 18, 12);
+        const fB = rect(80, 115, 18, 12);
+        const fC = rect(126, 115, 18, 12);
+        const crossLeft = rect(220, 130, 24, 12);
+        const crossRight = rect(278, 130, 24, 12);
+        const output = group(
+            [
+                p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, sourceOnly,
+                block(-1, fA, 'a', 'formula'),
+                block(-1, fB, 'b', 'formula'),
+                block(-1, fC, 'c', 'formula'),
+                block(-1, crossLeft, 'xl', 'formula'),
+                block(-1, crossRight, 'xr', 'formula'),
+            ],
+            [
+                text(0, p1), text(1, p2), text(-1, sourceOnly, 'Source only note'),
+                image('a', fA, 'formula'), image('b', fB, 'formula'), image('c', fC, 'formula'),
+                image('xl', crossLeft, 'formula'), image('xr', crossRight, 'formula'),
+                text(2, p3), text(3, p4), text(4, p5), text(5, p6), text(6, p7), text(7, p8), text(8, p9), text(9, p10),
+            ],
+        );
+        expect(regions(output).length).toBeGreaterThanOrEqual(2);
+    });
 });

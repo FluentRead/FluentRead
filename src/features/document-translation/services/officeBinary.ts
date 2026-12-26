@@ -4,10 +4,10 @@
  * 主要内容：按演示清单或编号解析幻灯片与演讲者备注，按工作簿顺序解析多工作表与共享/行内字符串，并在导出时安全追加共享字符串表同时保留未改资源压缩方式。
  * 模块边界：仅承担 PPTX/XLSX 二进制解析与导出，XML 节点解析委托 core/pptxXml 与 core/xlsxXml，压缩包安全校验复用 binaryShared。
  */
-import type JSZip from 'jszip';
 import {
     assertArchiveSafetyFromBytes,
     generateDocumentArchive,
+    openArchiveReader,
     preserveStoredDocumentEntries,
     spliceDocumentArchiveAsync,
     type SpliceArchiveEntry,
@@ -25,33 +25,20 @@ import {
     assertArchiveSafety,
     awaitDocumentRead,
     createTimeSlicer,
-    readArchiveText,
     type CreateDocumentDownloadOptions,
 } from './binaryShared';
 
 export async function parsePptx(fileName: string, bytes: Uint8Array, signal?: AbortSignal): Promise<ParsedDocument> {
-    let zip: JSZip;
-    try {
-        const {default: JSZip} = await import('jszip');
-        zip = await awaitDocumentRead(JSZip.loadAsync(bytes), signal);
-    } catch (error) {
-        signal?.throwIfAborted();
-        throw new Error(`PPTX 解析失败：${String(error)}`);
-    }
-    signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'PPTX', bytes.byteLength);
-
-    const availablePaths = Object.entries(zip.files).filter(([, entry]) => !entry.dir).map(([path]) => path);
+    const reader = await openArchiveReader(bytes, 'PPTX', signal);
+    const availablePaths = reader.files;
     const hasSlide = availablePaths.some(path => /^ppt\/slides\/slide\d+\.xml$/iu.test(path));
-    if (!zip.file('[Content_Types].xml') || (!zip.file('ppt/presentation.xml') && !hasSlide)) {
+    if (!reader.has('[Content_Types].xml') || (!reader.has('ppt/presentation.xml') && !hasSlide)) {
         throw new Error('PPTX 文件结构无效，文件可能已损坏或扩展名不正确');
     }
 
     const {parsePptxPartXml, parsePptxPresentationSlides, parsePptxSlideNotesTarget, resolveOpcTargetPath} = await import('../core/pptxXml');
-    const presentationEntry = zip.file('ppt/presentation.xml');
-    const presentationRelsEntry = zip.file('ppt/_rels/presentation.xml.rels');
-    const presentationXml = presentationEntry ? await readArchiveText(presentationEntry, signal) : undefined;
-    const presentationRelsXml = presentationRelsEntry ? await readArchiveText(presentationRelsEntry, signal) : undefined;
+    const presentationXml = (await reader.readText('ppt/presentation.xml', signal)) ?? undefined;
+    const presentationRelsXml = (await reader.readText('ppt/_rels/presentation.xml.rels', signal)) ?? undefined;
     const slideEntries = parsePptxPresentationSlides(presentationXml, presentationRelsXml, availablePaths);
 
     const explicitNotesBySlide = new Map<string, string>();
@@ -59,12 +46,12 @@ export async function parsePptx(fileName: string, bytes: Uint8Array, signal?: Ab
     for (const {path} of slideEntries) {
         const slash = path.lastIndexOf('/');
         const relsPath = `${path.slice(0, slash + 1)}_rels/${path.slice(slash + 1)}.rels`;
-        const relsEntry = zip.file(relsPath);
-        if (!relsEntry) continue;
-        const target = parsePptxSlideNotesTarget(await readArchiveText(relsEntry, signal));
+        const relsXml = await reader.readText(relsPath, signal);
+        if (relsXml === null) continue;
+        const target = parsePptxSlideNotesTarget(relsXml);
         if (!target) continue;
         const resolved = resolveOpcTargetPath(path, target);
-        if (zip.file(resolved) && !claimedNotes.has(resolved)) {
+        if (reader.has(resolved) && !claimedNotes.has(resolved)) {
             explicitNotesBySlide.set(path, resolved);
             claimedNotes.add(resolved);
         }
@@ -79,7 +66,7 @@ export async function parsePptx(fileName: string, bytes: Uint8Array, signal?: Ab
         if (!notesPath) {
             const fileNumber = /^ppt\/slides\/slide(\d+)\.xml$/iu.exec(path)?.[1];
             const fallbackNotes = fileNumber ? `ppt/notesSlides/notesSlide${fileNumber}.xml` : undefined;
-            if (fallbackNotes && !claimedNotes.has(fallbackNotes) && zip.file(fallbackNotes)) notesPath = fallbackNotes;
+            if (fallbackNotes && !claimedNotes.has(fallbackNotes) && reader.has(fallbackNotes)) notesPath = fallbackNotes;
         }
         if (notesPath && !seenNotes.has(notesPath)) {
             seenNotes.add(notesPath);
@@ -100,7 +87,7 @@ export async function parsePptx(fileName: string, bytes: Uint8Array, signal?: Ab
     const yieldIfNeeded = createTimeSlicer();
     for (const entry of orderedParts) {
         signal?.throwIfAborted();
-        const source = await readArchiveText(zip.file(entry.path)!, signal);
+        const source = (await reader.readText(entry.path, signal))!;
         const extracted = parsePptxPartXml(source, entry.kind);
         if (extracted.length === 0) continue;
         const label = entry.kind === 'notes' ? `Slide ${entry.slideNumber} Notes` : `Slide ${entry.slideNumber}`;
@@ -132,32 +119,19 @@ export async function parsePptx(fileName: string, bytes: Uint8Array, signal?: Ab
 }
 
 export async function parseXlsx(fileName: string, bytes: Uint8Array, signal?: AbortSignal): Promise<ParsedDocument> {
-    let zip: JSZip;
-    try {
-        const {default: JSZip} = await import('jszip');
-        zip = await awaitDocumentRead(JSZip.loadAsync(bytes), signal);
-    } catch (error) {
-        signal?.throwIfAborted();
-        throw new Error(`XLSX 解析失败：${String(error)}`);
-    }
-    signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'XLSX', bytes.byteLength);
-
-    const availablePaths = Object.entries(zip.files).filter(([, entry]) => !entry.dir).map(([path]) => path);
+    const reader = await openArchiveReader(bytes, 'XLSX', signal);
+    const availablePaths = reader.files;
     const hasWorksheet = availablePaths.some(path => /^xl\/worksheets\/sheet\d+\.xml$/iu.test(path));
-    if (!zip.file('[Content_Types].xml') || (!zip.file('xl/workbook.xml') && !hasWorksheet)) {
+    if (!reader.has('[Content_Types].xml') || (!reader.has('xl/workbook.xml') && !hasWorksheet)) {
         throw new Error('XLSX 文件结构无效，文件可能已损坏或扩展名不正确');
     }
 
     const {parseXlsxSharedStrings, parseXlsxWorkbookSheets, parseXlsxWorksheetXml} = await import('../core/xlsxXml');
-    const workbookEntry = zip.file('xl/workbook.xml');
-    const relsEntry = zip.file('xl/_rels/workbook.xml.rels');
-    const workbookXml = workbookEntry ? await readArchiveText(workbookEntry, signal) : undefined;
-    const relsXml = relsEntry ? await readArchiveText(relsEntry, signal) : undefined;
+    const workbookXml = (await reader.readText('xl/workbook.xml', signal)) ?? undefined;
+    const relsXml = (await reader.readText('xl/_rels/workbook.xml.rels', signal)) ?? undefined;
     const descriptors = parseXlsxWorkbookSheets(workbookXml, relsXml, availablePaths);
 
-    const sharedStringsEntry = zip.file('xl/sharedStrings.xml');
-    const sharedStringsSource = sharedStringsEntry ? await readArchiveText(sharedStringsEntry, signal) : undefined;
+    const sharedStringsSource = (await reader.readText('xl/sharedStrings.xml', signal)) ?? undefined;
     const sharedStrings = sharedStringsSource ? parseXlsxSharedStrings(sharedStringsSource) : [];
 
     const segments: DocumentSegment[] = [];
@@ -165,7 +139,7 @@ export async function parseXlsx(fileName: string, bytes: Uint8Array, signal?: Ab
     const yieldIfNeeded = createTimeSlicer();
     for (const descriptor of descriptors) {
         signal?.throwIfAborted();
-        const source = await readArchiveText(zip.file(descriptor.path)!, signal);
+        const source = (await reader.readText(descriptor.path, signal))!;
         const cells = parseXlsxWorksheetXml(source, sharedStrings);
         if (cells.length === 0) continue;
         const cellSegments: XlsxDocumentSheet['cellSegments'] = [];

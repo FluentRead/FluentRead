@@ -22,6 +22,7 @@ import {
     largeOperator,
     median,
     overlaps,
+    PdfYIntervalIndex,
     readable,
     right,
     sectionTitle,
@@ -304,6 +305,30 @@ function normalizeBulletsAndLeaders(
     return {lines, bulleted, listMarkers, tocEntries};
 }
 
+function hasSameRuleFigureMask(
+    horizontalRules: readonly PdfGraphicsShape[],
+    roughFigures: readonly Rectangle[],
+    figures: readonly Rectangle[],
+): boolean {
+    if (roughFigures.length === figures.length && roughFigures.every((rect, index) => {
+        const other = figures[index];
+        return rect.x === other.x && rect.y === other.y && rect.width === other.width && rect.height === other.height;
+    })) {
+        return true;
+    }
+    if (!horizontalRules.length) return true;
+    const roughIndex = new PdfYIntervalIndex(roughFigures);
+    const figureIndex = new PdfYIntervalIndex(figures);
+    for (const rule of horizontalRules) {
+        if (rule.width < 6) continue;
+        const ruleBottom = bottom(rule);
+        const hitRough = roughIndex.hasOverlapY(rule.y, ruleBottom, figure => overlaps(rule, figure));
+        const hitFigure = figureIndex.hasOverlapY(rule.y, ruleBottom, figure => overlaps(rule, figure));
+        if (hitRough !== hitFigure) return false;
+    }
+    return true;
+}
+
 function detectRegionsAndMath(
     input: PageLayoutInput,
     lines: readonly LayoutLine[],
@@ -314,6 +339,8 @@ function detectRegionsAndMath(
     bulleted: ReadonlySet<LayoutLine>,
     captionedTables: ReadonlyArray<{bounds: Rectangle; dividers: Rectangle[]}>,
     partitioned: PartitionedPageGraphics,
+    preliminaryRuleTables: readonly Rectangle[],
+    rasterImageIndex: PdfYIntervalIndex<PdfGraphicsShape>,
 ): {
     regions: PdfPreservedRegion[];
     shadedTables: Rectangle[];
@@ -410,11 +437,13 @@ function detectRegionsAndMath(
         labels.sort((a, b) => b.baseline - a.baseline);
         if (labels.length) {figures[index] = union(figure, labels[0]); attachedFigureLabels.add(labels[0]);}
     }
-    const tables = [...tableRegions(input.graphics, input.width, figures), ...shadedTables, ...captionedTables.map(table => table.bounds)];
-    const rasterImages = partitioned.images;
+    const ruleTables = hasSameRuleFigureMask(partitioned.horizontalRules, partitioned.roughFigures, figures)
+        ? preliminaryRuleTables
+        : tableRegions(input.graphics, input.width, figures);
+    const tables = [...ruleTables, ...shadedTables, ...captionedTables.map(table => table.bounds)];
     const regions: PdfPreservedRegion[] = [
         ...figures.map((box, index) => {
-            const rasterShapes = rasterImages.filter(shape => overlaps(box, shape, 1));
+            const rasterShapes = rasterImageIndex.queryY(box.y - 1, bottom(box) + 1).filter(shape => overlaps(box, shape, 1));
             const imageRect = rasterShapes.length
                 ? rasterShapes.reduce<Rectangle>((acc, shape) => union(acc, shape), rasterShapes[0])
                 : undefined;
@@ -701,6 +730,9 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
     const partitionedGraphics = partitionPageGraphics(input.graphics, input.width, input.height);
     const roughFigures = partitionedGraphics.roughFigures;
     const preliminaryRuleTables = detectRuleTableRegions(input.graphics, input.width, roughFigures);
+    const graphicsIndex = new PdfYIntervalIndex(input.graphics);
+    const allPathsIndex = new PdfYIntervalIndex(partitionedGraphics.allPaths);
+    const rasterImageIndex = new PdfYIntervalIndex(partitionedGraphics.images);
     const inferredTableDividers = [
         ...sideBySideTableDividers(preliminaryRuleTables),
         ...inferBooktabsColumnDividers(preliminaryRuleTables, input.atoms, input.graphics),
@@ -752,16 +784,26 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         && Math.abs(line.x - table.caption.x) <= 1 && Math.abs(line.y - table.caption.y) <= 1)));
 
     const {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine, attachedFigureLabels, regionGrid, regionOrder} = detectRegionsAndMath(
-        input, lines, font, wrappers, panelBackgrounds, panelLines, bulleted, captionedTables, partitionedGraphics,
+        input, lines, font, wrappers, panelBackgrounds, panelLines, bulleted, captionedTables, partitionedGraphics, preliminaryRuleTables, rasterImageIndex,
     );
     const linesByBaseline = [...lines].sort((a, b) => a.baseline - b.baseline);
-    const vectorFigures = new Set(regions.filter(region => region.kind === 'figure' && isVectorFigureRegion(region, input.graphics)));
+    const vectorFigures = new Set(regions.filter(region =>
+        region.kind === 'figure' && isVectorFigureRegion(region, graphicsIndex.queryY(region.y - 1, bottom(region) + 1))));
     // 拆分矢量图表内部粘连在一起的相邻刻度、图例与流程图节点，避免图内文字相互折叠。
     const refinedLines = vectorFigures.size
         ? lines.flatMap(line => {
-            const fig = regions.find(region => region.kind === 'figure' && vectorFigures.has(region) && inRegion(region, line));
+            let fig: PdfPreservedRegion | undefined;
+            let bestOrder = Infinity;
+            for (const region of regionGrid.query(line, 2)) {
+                if (region.kind !== 'figure' || !vectorFigures.has(region)) continue;
+                const order = regionOrder.get(region)!;
+                if (order < bestOrder && inRegion(region, line)) {
+                    fig = region;
+                    bestOrder = order;
+                }
+            }
             if (!fig) return [line];
-            return splitVectorFigureLine(line, input.graphics);
+            return splitVectorFigureLine(line, graphicsIndex.queryY(line.y - 1, bottom(line) + 1));
         }).sort((a, b) => a.baseline - b.baseline || a.x - b.x)
         : lines;
 
@@ -860,7 +902,6 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         rowEdgesByColumn: Map<string, number[]>;
     }
     const tableEdges = new Map<PdfPreservedRegion, TableEdgeCache>();
-    const allPathGraphics = partitionedGraphics.allPaths;
     const isNumericTableLine = (other: LayoutLine): boolean => !readable(other.text)
         && ((/\d/u.test(other.text)
             && (!/\p{L}/u.test(other.text.replace(/(\d)[eE]([+\-−]?\d)/gu, '$1$2'))
@@ -869,7 +910,7 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
     const getTableEdges = (region: PdfPreservedRegion): TableEdgeCache => {
         const cached = tableEdges.get(region);
         if (cached) return cached;
-        const regionGraphics = allPathGraphics.filter(shape => shape.x >= region.x - 2 && right(shape) <= right(region) + 2
+        const regionGraphics = allPathsIndex.queryY(region.y - 2, bottom(region) + 2).filter(shape => shape.x >= region.x - 2 && right(shape) <= right(region) + 2
             && shape.y >= region.y - 2 && bottom(shape) <= bottom(region) + 2);
         const regionDividers = tableDividers.filter(divider => divider.x >= region.x - 2 && right(divider) <= right(region) + 2
             && divider.y >= region.y - 2 && bottom(divider) <= bottom(region) + 2);
@@ -1094,8 +1135,11 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
                     // 矢量图表内不合并同基线左右相邻标签、数值刻度与可读文字、跨图例色块或水平图元边界，按图内字号控制行距。
                     if (gap < last.fontSize * 0.5 || gap > last.fontSize * 1.45 || Math.abs(line.fontSize - last.fontSize) > 0.35) continue;
                     if (isFigureTickOrCode(last.text) !== isFigureTickOrCode(line.text)) continue;
-                    if (hasAdjacentLegendSwatch(line, input.graphics) || hasAdjacentLegendSwatch(last, input.graphics)) continue;
-                    if (hasFigureBarrierBetween(last, line, input.graphics)) continue;
+                    const lineMidY = line.y + line.height / 2;
+                    const lastMidY = last.y + last.height / 2;
+                    if (hasAdjacentLegendSwatch(line, graphicsIndex.queryY(lineMidY - line.fontSize * 1.85, lineMidY + line.fontSize * 1.85))
+                        || hasAdjacentLegendSwatch(last, graphicsIndex.queryY(lastMidY - last.fontSize * 1.85, lastMidY + last.fontSize * 1.85))) continue;
+                    if (hasFigureBarrierBetween(last, line, graphicsIndex.queryY(last.baseline, line.y + 1))) continue;
                 } else {
                     if (gap > Math.max(font, last.fontSize) * 1.7 * loose && !(unfinished(draft) && kind === 'text'
                         && Math.abs(line.x - last.x) <= 1 && line.width < last.width * .8 && last.width >= last.fontSize * 20

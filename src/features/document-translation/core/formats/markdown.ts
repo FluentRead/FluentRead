@@ -299,7 +299,8 @@ export function unwrapDocumentSoftLines(source: string, format?: DocumentFormat)
     const protectedEnds = new Set<number>();
     const codeBreaks = new Set<number>();
     if (format === 'markdown') {
-        for (const mark of source.matchAll(new RegExp(MARKDOWN_PROTECTED_PATTERN))) {
+        MARKDOWN_PROTECTED_PATTERN.lastIndex = 0;
+        for (const mark of source.matchAll(MARKDOWN_PROTECTED_PATTERN)) {
             protectedEnds.add(mark.index + mark[0].length);
             if (!mark[0].startsWith('`')) continue;
             for (const lineBreak of mark[0].matchAll(/\r\n?|\n/gu)) codeBreaks.add(mark.index + lineBreak.index);

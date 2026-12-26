@@ -5,6 +5,7 @@
  * 模块边界：纯数据转换，不解析 PDF、不重建公式、不调用字体、DOM、Canvas、翻译或文件 I/O。
  */
 import type {PdfDocumentBlock, PdfDocumentLine, PdfDocumentPage, PdfDocumentRun} from './document';
+import {PdfYIntervalIndex} from './pdfLayoutGeometry';
 
 export interface PdfReadingRect {x: number; y: number; width: number; height: number}
 export interface PdfReadingTextEntry {
@@ -148,9 +149,15 @@ export function groupPdfReadingRegions(page: PdfDocumentPage, entries: readonly 
     const blocks = page.blocks.filter(valid);
     const terminalBlocks = new Set(blocks.filter(terminalBlock));
     // -1 是所有不可翻译块共用的哨兵，不是同一段文字的身份；只能由物理区域匹配源文字。
-    const sourceOnlyText = texts.filter(entry => entry.segmentIndex < 0);
-    const textBlocks = blocks.filter(block => textIndexes.has(block.segmentIndex) || block.segmentIndex < 0 && sourceOnlyText.some(entry =>
-        entry.sourceRect.x === block.x && entry.sourceRect.y === block.y && entry.sourceRect.width === block.width && entry.sourceRect.height === block.height));
+    const sourceOnlyRectKeys = new Set(
+        entries
+            .filter((entry): entry is PdfReadingTextEntry => entry.kind === 'text' && entry.segmentIndex < 0)
+            .map(entry => `${entry.sourceRect.x}:${entry.sourceRect.y}:${entry.sourceRect.width}:${entry.sourceRect.height}`),
+    );
+    const textBlocks = blocks.filter(block => textIndexes.has(block.segmentIndex)
+        || (block.segmentIndex < 0 && sourceOnlyRectKeys.has(`${block.x}:${block.y}:${block.width}:${block.height}`)));
+    const blockLinesMap = new Map<PdfDocumentBlock, readonly PdfReadingRect[]>(textBlocks.map(block => [block, sourceLines(block)]));
+    const textBlockIndex = new PdfYIntervalIndex(textBlocks);
     const isMath = (block: PdfDocumentBlock) => block.kind === 'formula' || sourceControlIndexes.has(block.segmentIndex);
     const prose = textBlocks.filter(block => block.kind === 'text' && block.width >= block.fontSize * 8 && (block.lineCount >= 2 || (block.lines ?? []).reduce((sum, line) => sum + line.text.length, 0) >= 60));
     let components: Component[] = entries.flatMap((entry, position) => {
@@ -164,22 +171,64 @@ export function groupPdfReadingRegions(page: PdfDocumentPage, entries: readonly 
             mathOnly: entry.role === 'formula' || linked.some(block => sourceControlIndexes.has(block.segmentIndex)), marker, position, bodyIndexes: []}];
     });
     // 只有两栏正文在同一纵带实际并存时，空白带才限制数学组；数学碎块自己的 column 不是正文栏。
-    const gutters: PdfReadingRect[] = [];
-    for (let index = 0; index < prose.length; index += 1) for (const other of prose.slice(index + 1)) {
-        const first = prose[index], left = first.x < other.x ? first : other, next = first.x < other.x ? other : first;
-        const width = next.x - right(left), y = Math.max(first.y, other.y), height = Math.min(bottom(first), bottom(other)) - y;
-        if (width >= Math.max(first.fontSize, other.fontSize) * 1.5 && height > Math.max(first.fontSize, other.fontSize) * 2) gutters.push({x: right(left), y, width, height});
+    // 使用纵带扫描线并按精确 (x, right) 折叠包络，避免重复栏间空白带造成 O(P⁴) 退化。
+    const gutterEnvelopes = new Map<string, {x: number; end: number; y: number; endY: number}>();
+    const recordGutter = (x: number, end: number, y: number, endY: number) => {
+        const key = `${x}:${end}`;
+        const existing = gutterEnvelopes.get(key);
+        if (existing) {
+            if (y < existing.y) existing.y = y;
+            if (endY > existing.endY) existing.endY = endY;
+        } else {
+            gutterEnvelopes.set(key, {x, end, y, endY});
+        }
+    };
+    const sortedProse = [...prose].sort((a, b) => a.y - b.y || a.x - b.x);
+    for (let index = 0; index < sortedProse.length; index += 1) {
+        const first = sortedProse[index];
+        const firstBottom = bottom(first);
+        for (let nextIndex = index + 1; nextIndex < sortedProse.length; nextIndex += 1) {
+            const other = sortedProse[nextIndex];
+            if (other.y >= firstBottom - first.fontSize * 2) break;
+            const left = first.x < other.x ? first : other;
+            const rightBlock = first.x < other.x ? other : first;
+            const width = rightBlock.x - right(left);
+            const y = Math.max(first.y, other.y);
+            const height = Math.min(firstBottom, bottom(other)) - y;
+            const threshold = Math.max(first.fontSize, other.fontSize);
+            if (width >= threshold * 1.5 && height > threshold * 2) {
+                recordGutter(right(left), rightBlock.x, y, y + height);
+            }
+        }
     }
     // 前后均有同一栏间空白带的正文支持时，段落间的公式带仍属于这两栏；只延续两证据之间，不向页边猜测。
-    const supportedGutters = [...gutters];
-    for (let index = 0; index < supportedGutters.length; index += 1) for (const other of supportedGutters.slice(index + 1)) {
-        const first = supportedGutters[index], x = Math.max(first.x, other.x), end = Math.min(right(first), right(other));
-        if (end - x >= Math.min(first.width, other.width) * .8) gutters.push({x, y: Math.min(first.y, other.y), width: end - x, height: Math.max(bottom(first), bottom(other)) - Math.min(first.y, other.y)});
+    const supportedGutters = [...gutterEnvelopes.values()].sort((a, b) => a.x - b.x || a.end - b.end);
+    for (let index = 0; index < supportedGutters.length; index += 1) {
+        const first = supportedGutters[index];
+        const firstWidth = first.end - first.x;
+        for (let nextIndex = index + 1; nextIndex < supportedGutters.length; nextIndex += 1) {
+            const other = supportedGutters[nextIndex];
+            if (other.x >= first.end) break;
+            const x = Math.max(first.x, other.x);
+            const end = Math.min(first.end, other.end);
+            const minWidth = Math.min(firstWidth, other.end - other.x);
+            if (end - x >= minWidth * .8) {
+                recordGutter(x, end, Math.min(first.y, other.y), Math.max(first.endY, other.endY));
+            }
+        }
     }
+    const gutters: PdfReadingRect[] = [...gutterEnvelopes.values()].map(({x, end, y, endY}) => ({
+        x, y, width: end - x, height: endY - y,
+    }));
+    const gutterIndex = new PdfYIntervalIndex(gutters);
     const blocked = (rect: PdfReadingRect, owned: readonly PdfReadingRect[], math: readonly PdfDocumentBlock[]) => {
-        if (gutters.some(gutter => rect.x < gutter.x && right(rect) > right(gutter) && overlaps(rect, gutter))) return true;
-        return textBlocks.some(block => !owned.some(part => contains(part, block)) && !internalCondition(block, rect, math)
-            && sourceLines(block).some(line => overlaps(rect, line)));
+        const rectBottom = bottom(rect);
+        if (gutterIndex.hasOverlapY(rect.y, rectBottom, gutter => rect.x < gutter.x && right(rect) > right(gutter) && overlaps(rect, gutter))) {
+            return true;
+        }
+        return textBlockIndex.hasOverlapY(rect.y, rectBottom, block =>
+            !owned.some(part => contains(part, block)) && !internalCondition(block, rect, math)
+            && blockLinesMap.get(block)!.some(line => overlaps(rect, line)));
     };
     // 已译 cases 主体仍是原来的独立文字条目；完整原图只增加其数学几何，绝不据此删除或重写译文。
     for (const subject of stretchedDelimiterSubjects(blocks, components)) {
@@ -216,22 +265,59 @@ export function groupPdfReadingRegions(page: PdfDocumentPage, entries: readonly 
             components[components.indexOf(marker)] = candidate; break;
         }
     }
-    let changed = true;
-    while (changed) {
-        changed = false;
-        outer: for (let index = 0; index < components.length; index += 1) for (let next = index + 1; next < components.length; next += 1) {
-            const a = components[index], b = components[next];
-            if (!valid(a.rect) || !valid(b.rect) || a.marker || b.marker) continue;
-            if (!a.math && !b.math && ![containerRole(a.entry.role), containerRole(b.entry.role)].some(role => role === 'figure' || role === 'table')) continue;
-            const distance = gap(a.rect, b.rect), font = Math.max(a.font, b.font);
-            const contained = contains(a.rect, b.rect) || contains(b.rect, a.rect);
-            const sameContainer = containerRole(a.entry.role) === containerRole(b.entry.role) && overlaps(a.rect, b.rect);
-            const adjacentMath = a.mathOnly && b.mathOnly && (a.math || b.math) && distance.x <= font * 3 && distance.y <= font * 2.2;
-            if (!contained && !sameContainer && !adjacentMath) continue;
-            const candidate = combined(a, b);
-            if (blocked(candidate.rect, [a.rect, b.rect], candidate.mathBlocks)) continue;
-            components[index] = candidate; components.splice(next, 1); changed = true; break outer;
+    // 扫描线 + 并查集替代 O(C³) 重启合并：每次扫描按 x 排序并用最大横向距离裁剪候选，合并后仅在发生变更时复扫。
+    if (components.length > 1) {
+        const parent = components.map((_, index) => index);
+        const roots: Component[] = [...components];
+        const find = (index: number): number => {
+            while (parent[index] !== index) index = parent[index];
+            return index;
+        };
+        const maxFont = components.reduce((max, component) => Math.max(max, component.font), 0);
+        const maxReach = Math.max(1, maxFont * 3);
+        let changed = true;
+        while (changed) {
+            changed = false;
+            const liveRoots: number[] = [];
+            for (let index = 0; index < components.length; index += 1) {
+                if (parent[index] === index && valid(roots[index].rect) && !roots[index].marker) {
+                    liveRoots.push(index);
+                }
+            }
+            liveRoots.sort((a, b) => roots[a].rect.x - roots[b].rect.x || roots[a].rect.y - roots[b].rect.y || a - b);
+            const active: number[] = [];
+            for (const idx of liveRoots) {
+                let rootA = find(idx);
+                let a = roots[rootA];
+                let write = 0;
+                for (let pos = 0; pos < active.length; pos += 1) {
+                    const activeRoot = find(active[pos]);
+                    if (activeRoot === rootA) continue;
+                    const b = roots[activeRoot];
+                    if (right(b.rect) + maxReach < a.rect.x) continue;
+                    active[write++] = activeRoot;
+                    if (!a.math && !b.math && ![containerRole(a.entry.role), containerRole(b.entry.role)].some(role => role === 'figure' || role === 'table')) continue;
+                    const distance = gap(a.rect, b.rect);
+                    const font = Math.max(a.font, b.font);
+                    const contained = contains(a.rect, b.rect) || contains(b.rect, a.rect);
+                    const sameContainer = containerRole(a.entry.role) === containerRole(b.entry.role) && overlaps(a.rect, b.rect);
+                    const adjacentMath = a.mathOnly && b.mathOnly && (a.math || b.math) && distance.x <= font * 3 && distance.y <= font * 2.2;
+                    if (!contained && !sameContainer && !adjacentMath) continue;
+                    const lo = Math.min(rootA, activeRoot);
+                    const hi = Math.max(rootA, activeRoot);
+                    const candidate = combined(roots[lo], roots[hi]);
+                    if (blocked(candidate.rect, [a.rect, b.rect], candidate.mathBlocks)) continue;
+                    parent[hi] = lo;
+                    roots[lo] = candidate;
+                    rootA = lo;
+                    a = candidate;
+                    changed = true;
+                }
+                active.length = write;
+                active.push(rootA);
+            }
         }
+        components = components.flatMap((_, index) => (parent[index] === index ? [roots[index]] : []));
     }
     // 式号与证明终止符仅附到最近的一个主体，永远不充当两个主体之间的连接种子。
     for (const marker of components.filter(component => component.marker)) {
@@ -261,9 +347,9 @@ export function groupPdfReadingRegions(page: PdfDocumentPage, entries: readonly 
             if (component.math || component.entry.role === 'figure-label') {
                 let x = Math.max(0, component.rect.x - padding), y = Math.max(0, component.rect.y - padding);
                 let endX = Math.min(width, right(component.rect) + padding), endY = Math.min(height, bottom(component.rect) + padding);
-                for (const block of textBlocks) {
+                for (const block of textBlockIndex.queryY(y, endY)) {
                     if (contains(component.rect, block) || internalCondition(block, component.rect, component.mathBlocks)) continue;
-                    for (const line of sourceLines(block)) {
+                    for (const line of blockLinesMap.get(block)!) {
                         if (line.x < endX && right(line) > x) {
                             if (bottom(line) <= component.rect.y) y = Math.max(y, (bottom(line) + component.rect.y) / 2);
                             if (line.y >= bottom(component.rect)) endY = Math.min(endY, (line.y + bottom(component.rect)) / 2);

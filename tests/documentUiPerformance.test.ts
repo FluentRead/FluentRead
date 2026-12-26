@@ -29,7 +29,7 @@ import * as downloadCopy from '@/src/app/document-translation/downloadCopy';
 import * as glossaryCopy from '@/src/app/document-translation/glossaryCopy';
 import * as materialResume from '@/src/app/document-translation/materialResume';
 import * as documentCore from '@/src/features/document-translation/core/document';
-import {parseDocument, type DocxDocumentPart, type ParsedDocument} from '@/src/features/document-translation/core/document';
+import {parseDocument, renderDocument, type DocxDocumentPart, type ParsedDocument} from '@/src/features/document-translation/core/document';
 import * as preview from '@/src/features/document-translation/core/preview';
 import {
     createDocumentPreviewHtml,
@@ -686,6 +686,104 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
             expect(state.readerPage).toBe(3);
         } finally {
             cleanup();
+        }
+    });
+
+    it('preserves shifted markdownCodeBlocks and markdownTables in paginated slices, renders bounded JSON without cloning, strips nested Word fields, and renders EPUB chapters once', async () => {
+        const md = [
+            'Lead paragraph',
+            '',
+            'Second intro',
+            '',
+            '```ts',
+            'const answer = 42;',
+            '```',
+            '',
+            '| Col1 | Col2 |',
+            '| --- | --- |',
+            '| Val1 | Val2 |',
+            '',
+            'Tail paragraph',
+        ].join('\n');
+        const mdDoc = parseDocument('wave2.md', md);
+        const tailIdx = mdDoc.segments.findIndex(seg => seg.source.includes('Tail'));
+        const sliced = createDocumentPreviewHtml(
+            mdDoc,
+            mdDoc.segments.map(seg => `译:${seg.source}`),
+            'bilingual',
+            {segmentRange: {start: 1, end: tailIdx + 1}},
+        );
+        expect(sliced).toContain('<figure class="reader-code"');
+        expect(sliced).toContain('const answer = 42;');
+        expect(sliced).toContain('class="markdown-preview-table"');
+        expect(sliced).toContain('Val1');
+
+        // Bounded JSON output must match full clone+stringify slice across nested objects, arrays, empty containers, and truncation.
+        const jsonInput = {
+            title: 'Hello world',
+            emptyObj: {},
+            emptyArr: [],
+            nested: {
+                items: ['Alpha', 123, true, null, {deep: 'Beta'}],
+            },
+            skipped: undefined,
+            arrUndef: [undefined],
+        };
+        const jsonDoc = parseDocument('sample.json', JSON.stringify(jsonInput));
+        jsonDoc.jsonValue = jsonInput;
+        const jsonTranslations = jsonDoc.segments.map(seg => `译:${seg.source}`);
+        const fullJson = renderDocument(jsonDoc, jsonTranslations, 'bilingual');
+        for (let maxLen = 1; maxLen <= fullJson.length + 1; maxLen += 1) {
+            expect(renderDocument(jsonDoc, jsonTranslations, 'bilingual', maxLen)).toBe(fullJson.slice(0, maxLen));
+        }
+
+        // Nested Word field codes via integer instructionDepth + bitmask (incl. duplicate \u0014 in result state).
+        const {stripWordFieldCodes} = await import('@/src/features/document-translation/core/legacyDoc');
+        expect(stripWordFieldCodes('pre \u0013 outer \u0013 inner \u0014 innerRes \u0015 \u0014 outerRes \u0015 post')).toBe('pre  outerRes  post');
+        expect(stripWordFieldCodes('\u0013 cmd \u0014 keep \u0013 sub \u0014 subKeep \u0015 end \u0015')).toBe(' keep  subKeep  end ');
+        expect(stripWordFieldCodes('\u0013 cmd \u0014 res \u0014 more \u0015')).toBe(' res  more ');
+        expect(stripWordFieldCodes('\u0014\u0015literal')).toBe('literal');
+
+        // Legacy markdown doc without markdownCodeBlocks/markdownTables slices cleanly.
+        const legacyMd = {...mdDoc, markdownCodeBlocks: undefined, markdownTables: undefined};
+        expect(createDocumentPreviewHtml(legacyMd, legacyMd.segments.map(seg => seg.source), 'source', {segmentRange: {start: 1, end: 2}})).toContain('Second intro');
+
+        // Single-pass parsePptxPartXml & renderPptxPartXml edge cases: non-title p:ph, missing type, non-positive sz, empty/whitespace runs, unknown child, a:br, cdata, malformed XML.
+        const {parsePptxPartXml, renderPptxPartXml} = await import('@/src/features/document-translation/core/pptxXml');
+        expect(parsePptxPartXml(
+            '<?xml version="1.0"?><p:sld><p:sp><p:nvSpPr><p:nvPr><p:ph type="body"/><p:ph/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:rPr sz="0"><a:latin/></a:rPr><a:t> </a:t></a:r><a:r><a:t></a:t></a:r><a:br/><a:r><a:rPr sz="2400"/><a:t><![CDATA[Big]]></a:t></a:r></a:p></p:txBody></p:sp></p:sld>',
+            'slide',
+        )).toEqual([{paragraphIndex: 0, text: 'Big', role: 'heading'}]);
+        expect(parsePptxPartXml('<p:sld><a:p><a:r><a:t>Keep', 'slide')).toEqual([]);
+        const renderedPptx = renderPptxPartXml(
+            '<a:p><a:ln/><a:r><a:rPr sz="0"/><a:t/></a:r><a:r/><a:br/><a:r><a:rPr sz="1800"/><a:t>Hi</a:t></a:r></a:p>',
+            [{paragraphIndex: 0, segmentIndex: 0}],
+            [{source: 'Hi'}],
+            ['你好'],
+            'translated',
+        );
+        expect(renderedPptx).toContain('你好');
+
+        // EPUB bilingual export renders each chapter via renderDocument exactly once (no second pass for TOC headings).
+        const JSZip = (await import('jszip')).default;
+        const docMod = await import('@/src/features/document-translation/core/document');
+        const {parseEpub, renderEpub} = await import('@/src/features/document-translation/services/epubBinary');
+        const epubBytes = await new JSZip()
+            .file('mimetype', 'application/epub+zip', {compression: 'STORE'})
+            .file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+            .file('OPS/book.opf', '<package version="3.0"><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>')
+            .file('OPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml#h1">Chapter</a></li></ol></nav></body></html>')
+            .file('OPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><!-- <h1>Ignored</h1> --><script><![CDATA[const x = "<h1>No</h1>";]]></script><h1 id="h1"><br/>Chapter<!-- inside --></h1><h2/><h2> <!-- c --> </h2><p>Body paragraph</p></body></html>')
+            .generateAsync({type: 'uint8array'});
+        const epubDoc = await parseEpub('toc.epub', epubBytes);
+        const renderSpy = vi.spyOn(docMod, 'renderDocument');
+        try {
+            const out = await renderEpub(epubDoc, ['第一章', '正文段落'], 'bilingual', {});
+            expect(renderSpy).toHaveBeenCalledTimes(1);
+            const reopened = await JSZip.loadAsync(out);
+            expect(await reopened.file('OPS/nav.xhtml')!.async('string')).toContain('第一章');
+        } finally {
+            renderSpy.mockRestore();
         }
     });
 });

@@ -68,14 +68,35 @@ const multiply = (a: Matrix, b: Matrix): number[] => [
     a[1] * b[4] + a[3] * b[5] + a[5],
 ];
 
-function transformedBox(matrix: Matrix, bounds: Matrix): Rectangle {
-    const points = [[bounds[0], bounds[1]], [bounds[2], bounds[1]], [bounds[0], bounds[3]], [bounds[2], bounds[3]]]
-        .map(([x, y]) => [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]]);
-    const xs = points.map(point => point[0]);
-    const ys = points.map(point => point[1]);
-    const x = Math.min(...xs);
-    const y = Math.min(...ys);
-    return {x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y};
+/** 零分配标量四角仿射包围盒变换，避免热路径内创建临时点数组与展开参数。 */
+function transformedBoxScalar(
+    m0: number,
+    m1: number,
+    m2: number,
+    m3: number,
+    m4: number,
+    m5: number,
+    bx0: number,
+    by0: number,
+    bx1: number,
+    by1: number,
+): Rectangle {
+    const x0 = m0 * bx0 + m2 * by0 + m4;
+    const y0 = m1 * bx0 + m3 * by0 + m5;
+    const x1 = m0 * bx1 + m2 * by0 + m4;
+    const y1 = m1 * bx1 + m3 * by0 + m5;
+    const x2 = m0 * bx0 + m2 * by1 + m4;
+    const y2 = m1 * bx0 + m3 * by1 + m5;
+    const x3 = m0 * bx1 + m2 * by1 + m4;
+    const y3 = m1 * bx1 + m3 * by1 + m5;
+    const minX = Math.min(x0, x1, x2, x3);
+    const minY = Math.min(y0, y1, y2, y3);
+    return {
+        x: minX,
+        y: minY,
+        width: Math.max(x0, x1, x2, x3) - minX,
+        height: Math.max(y0, y1, y2, y3) - minY,
+    };
 }
 
 function clipped(box: Rectangle, width: number, height: number): Rectangle | undefined {
@@ -86,57 +107,316 @@ function clipped(box: Rectangle, width: number, height: number): Rectangle | und
     return result.width >= 0 && result.height >= 0 ? result : undefined;
 }
 
+/**
+ * 基于 Y 轴排序与隐式子树最大底边的平面数组区间索引。
+ * 查询任意纵带 [minY, maxY] 仅需 O(log G + k)，即使包含整页外框也不退化。
+ */
+export class PdfYIntervalIndex<T extends Rectangle> {
+    private readonly items: readonly T[];
+    private readonly maxBottoms: Float64Array;
+
+    constructor(items: readonly T[]) {
+        const sorted = items.length > 1 ? [...items].sort((a, b) => a.y - b.y || bottom(a) - bottom(b)) : items.slice();
+        this.items = sorted;
+        this.maxBottoms = new Float64Array(sorted.length);
+        if (sorted.length > 0) this.build(0, sorted.length - 1);
+    }
+
+    private build(lo: number, hi: number): number {
+        const mid = (lo + hi) >>> 1;
+        let maxBottom = bottom(this.items[mid]);
+        if (lo < mid) {
+            const leftMax = this.build(lo, mid - 1);
+            if (leftMax > maxBottom) maxBottom = leftMax;
+        }
+        if (mid < hi) {
+            const rightMax = this.build(mid + 1, hi);
+            if (rightMax > maxBottom) maxBottom = rightMax;
+        }
+        this.maxBottoms[mid] = maxBottom;
+        return maxBottom;
+    }
+
+    queryY(minY: number, maxY: number): T[] {
+        const out: T[] = [];
+        if (this.items.length > 0) this.visit(0, this.items.length - 1, minY, maxY, out);
+        return out;
+    }
+
+    hasOverlapY(minY: number, maxY: number, predicate: (item: T) => boolean): boolean {
+        return this.items.length > 0 && this.some(0, this.items.length - 1, minY, maxY, predicate);
+    }
+
+    private visit(lo: number, hi: number, minY: number, maxY: number, out: T[]): void {
+        const mid = (lo + hi) >>> 1;
+        if (this.maxBottoms[mid] < minY) return;
+        if (lo < mid) this.visit(lo, mid - 1, minY, maxY, out);
+        const item = this.items[mid];
+        if (item.y <= maxY) {
+            if (bottom(item) >= minY) out.push(item);
+            if (mid < hi) this.visit(mid + 1, hi, minY, maxY, out);
+        }
+    }
+
+    private some(lo: number, hi: number, minY: number, maxY: number, predicate: (item: T) => boolean): boolean {
+        const mid = (lo + hi) >>> 1;
+        if (this.maxBottoms[mid] < minY) return false;
+        if (lo < mid && this.some(lo, mid - 1, minY, maxY, predicate)) return true;
+        const item = this.items[mid];
+        if (item.y <= maxY) {
+            if (bottom(item) >= minY && predicate(item)) return true;
+            if (mid < hi && this.some(mid + 1, hi, minY, maxY, predicate)) return true;
+        }
+        return false;
+    }
+}
+
+export interface PdfClippedTextOccurrence {
+    text: string;
+    x: number;
+    y: number;
+}
+
+export interface PdfOperatorScanOptions {
+    includeGraphics?: boolean;
+    includeClippedText?: boolean;
+    /** 融合扫描期间按当前字体派发 showText 字形数组，避免 pdfMathGlyphStyles 对算子表二次遍历。 */
+    onShowText?: (fontName: string, glyphs: readonly unknown[]) => void;
+}
+
+export interface PdfOperatorArtifacts {
+    shapes: PdfGraphicsShape[];
+    clippedText: PdfClippedTextOccurrence[];
+}
+
+const isArrayLikeNumbers = (value: unknown): value is ArrayLike<number> =>
+    Array.isArray(value) || ArrayBuffer.isView(value);
+
+const readOperatorMatrix = (args: readonly unknown[]): ArrayLike<number> | undefined =>
+    args.length >= 6 ? (args as ArrayLike<number>)
+        : isArrayLikeNumbers(args[0]) && args[0].length >= 6 ? args[0] : undefined;
+
+const isValidOperatorBbox = (bounds: unknown): bounds is ArrayLike<number> =>
+    isArrayLikeNumbers(bounds) && bounds.length >= 4
+    && [bounds[0], bounds[1], bounds[2], bounds[3]].every(value => typeof value === 'number' && Number.isFinite(value))
+    && (bounds[2] !== bounds[0] || bounds[3] !== bounds[1]);
+
+const intersectRect = (a: Rectangle, b: Rectangle): Rectangle => {
+    const x = Math.max(a.x, b.x);
+    const y = Math.max(a.y, b.y);
+    return {x, y, width: Math.max(0, Math.min(right(a), right(b)) - x), height: Math.max(0, Math.min(bottom(a), bottom(b)) - y)};
+};
+
+/**
+ * 单遍融合扫描 PDF.js 操作算子表：一次 CTM 堆栈推演同步提取图形包围盒、Form XObject 裁切文字与数学字形回调。
+ * 使用扁平标量堆栈与脏标记缓存 viewport × CTM，消除三次独立遍历及每条算子的临时数组分配。
+ */
+export function extractPdfOperatorArtifacts(
+    list: PdfGraphicsOperators,
+    ops: Record<string, number>,
+    viewport: {width: number; height: number; transform: Matrix},
+    options: PdfOperatorScanOptions = {},
+): PdfOperatorArtifacts {
+    const includeGraphics = options.includeGraphics !== false;
+    const includeClippedText = options.includeClippedText !== false;
+    const onShowText = options.onShowText;
+    const vt = viewport.transform;
+    const v0 = vt[0], v1 = vt[1], v2 = vt[2], v3 = vt[3], v4 = vt[4], v5 = vt[5];
+
+    let m0 = 1, m1 = 0, m2 = 0, m3 = 1, m4 = 0, m5 = 0;
+    let f0 = v0, f1 = v1, f2 = v2, f3 = v3, f4 = v4, f5 = v5;
+    let fullDirty = false;
+    const matrixStack: number[] = [];
+
+    let formClip: Rectangle | undefined;
+    const clipStack: Array<Rectangle | undefined> = [];
+    let textMatrix = [...identity];
+    let textLineMatrix = [...identity];
+    let leading = 0;
+
+    let font = '';
+    const fontStack: string[] = [];
+
+    let path: Rectangle | undefined;
+    const shapes: PdfGraphicsShape[] = [];
+    const clippedText: PdfClippedTextOccurrence[] = [];
+
+    const ensureFull = () => {
+        if (!fullDirty) return;
+        f0 = v0 * m0 + v2 * m1;
+        f1 = v1 * m0 + v3 * m1;
+        f2 = v0 * m2 + v2 * m3;
+        f3 = v1 * m2 + v3 * m3;
+        f4 = v0 * m4 + v2 * m5 + v4;
+        f5 = v1 * m4 + v3 * m5 + v5;
+        fullDirty = false;
+    };
+    const mulCtm = (b: ArrayLike<number>) => {
+        const b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5];
+        const nm0 = m0 * b0 + m2 * b1;
+        const nm1 = m1 * b0 + m3 * b1;
+        const nm2 = m0 * b2 + m2 * b3;
+        const nm3 = m1 * b2 + m3 * b3;
+        const nm4 = m0 * b4 + m2 * b5 + m4;
+        const nm5 = m1 * b4 + m3 * b5 + m5;
+        m0 = nm0; m1 = nm1; m2 = nm2; m3 = nm3; m4 = nm4; m5 = nm5;
+        fullDirty = true;
+    };
+    const addShape = (kind: PdfGraphicsShape['kind'], box: Rectangle) => {
+        const valid = clipped(box, viewport.width, viewport.height);
+        if (valid && (valid.width > 0 || valid.height > 0)) shapes.push({...valid, kind});
+    };
+    const boxFor = (bx0: number, by0: number, bx1: number, by1: number): Rectangle => {
+        ensureFull();
+        return transformedBoxScalar(f0, f1, f2, f3, f4, f5, bx0, by0, bx1, by1);
+    };
+
+    const opSave = ops.save;
+    const opRestore = ops.restore;
+    const opFormBegin = ops.paintFormXObjectBegin;
+    const opFormEnd = ops.paintFormXObjectEnd;
+    const opTransform = ops.transform;
+    const opSetFont = ops.setFont;
+    const opShowText = ops.showText;
+    const opShowSpacedText = ops.showSpacedText;
+    const opPaintImage = ops.paintImageXObject;
+    const opPaintInlineImage = ops.paintInlineImageXObject;
+    const opPaintMask = ops.paintImageMaskXObject;
+    const opConstructPath = ops.constructPath;
+    const opEndPath = ops.endPath;
+    const opBeginText = ops.beginText;
+    const opSetTextMatrix = ops.setTextMatrix;
+    const opSetLeading = ops.setLeading;
+    const opMoveText = ops.moveText;
+    const opSetLeadingMoveText = ops.setLeadingMoveText;
+    const opNextLine = ops.nextLine;
+    const paintsPath = includeGraphics
+        ? new Set([ops.stroke, ops.closeStroke, ops.fill, ops.eoFill, ops.fillStroke, ops.eoFillStroke, ops.closeFillStroke, ops.closeEOFillStroke])
+        : null;
+
+    const fnArray = list.fnArray;
+    const argsArray = list.argsArray;
+    for (let index = 0; index < fnArray.length; index += 1) {
+        const fn = fnArray[index];
+        const args = argsArray[index] as any[] | null;
+        if (fn === opSave || fn === opFormBegin) {
+            matrixStack.push(m0, m1, m2, m3, m4, m5);
+            if (includeClippedText) clipStack.push(formClip);
+            if (onShowText) fontStack.push(font);
+            if (fn === opFormBegin && args) {
+                if (isArrayLikeNumbers(args[0]) && args[0].length >= 6) mulCtm(args[0]);
+                if (isValidOperatorBbox(args[1])) {
+                    const box = boxFor(args[1][0], args[1][1], args[1][2], args[1][3]);
+                    if (includeGraphics) addShape('form', box);
+                    if (includeClippedText) formClip = formClip ? intersectRect(formClip, box) : box;
+                }
+            }
+        } else if (fn === opRestore || fn === opFormEnd) {
+            if (matrixStack.length >= 6) {
+                m5 = matrixStack.pop()!;
+                m4 = matrixStack.pop()!;
+                m3 = matrixStack.pop()!;
+                m2 = matrixStack.pop()!;
+                m1 = matrixStack.pop()!;
+                m0 = matrixStack.pop()!;
+            } else {
+                m0 = 1; m1 = 0; m2 = 0; m3 = 1; m4 = 0; m5 = 0;
+            }
+            fullDirty = true;
+            if (includeClippedText) formClip = clipStack.pop();
+            if (onShowText) font = fontStack.pop() ?? font;
+        } else if (fn === opTransform && args) {
+            const tm = readOperatorMatrix(args);
+            if (tm) mulCtm(tm);
+        } else if (onShowText && fn === opSetFont && args) {
+            font = args[0];
+        } else if (includeGraphics && (fn === opPaintImage || fn === opPaintInlineImage || fn === opPaintMask)) {
+            addShape('image', boxFor(0, 0, 1, 1));
+        } else if (includeGraphics && fn === opConstructPath && args) {
+            // PDF.js 6 combines construction and painting; older operator fixtures keep them separate.
+            if (typeof args[0] === 'number') {
+                if (args[2] && paintsPath!.has(args[0])) addShape('path', boxFor(args[2][0], args[2][1], args[2][2], args[2][3]));
+            } else if (args[2]) {
+                const next = boxFor(args[2][0], args[2][1], args[2][2], args[2][3]);
+                path = path ? union(path, next) : next;
+            }
+        } else if (paintsPath && paintsPath.has(fn)) {
+            if (path) addShape('path', path);
+            path = undefined;
+        } else if (includeGraphics && fn === opEndPath) {
+            path = undefined;
+        } else if (includeClippedText && fn === opBeginText) {
+            textMatrix = [...identity];
+            textLineMatrix = [...identity];
+        } else if (includeClippedText && fn === opSetTextMatrix && args) {
+            const tm = readOperatorMatrix(args);
+            if (tm) {
+                textMatrix = [tm[0], tm[1], tm[2], tm[3], tm[4], tm[5]];
+                textLineMatrix = [...textMatrix];
+            }
+        } else if (includeClippedText && fn === opSetLeading && args && typeof args[0] === 'number') {
+            leading = args[0];
+        } else if (includeClippedText && fn === opMoveText && args && args.length >= 2) {
+            const next = multiply(textLineMatrix, [1, 0, 0, 1, args[0], args[1]]);
+            textLineMatrix = next;
+            textMatrix = [...next];
+        } else if (includeClippedText && fn === opSetLeadingMoveText && args && args.length >= 2) {
+            leading = -args[1];
+            const next = multiply(textLineMatrix, [1, 0, 0, 1, args[0], args[1]]);
+            textLineMatrix = next;
+            textMatrix = [...next];
+        } else if (includeClippedText && fn === opNextLine) {
+            const next = multiply(textLineMatrix, [1, 0, 0, 1, 0, -leading]);
+            textLineMatrix = next;
+            textMatrix = [...next];
+        } else if (fn === opShowText || (includeClippedText && fn === opShowSpacedText)) {
+            if (onShowText && fn === opShowText && args && Array.isArray(args[0])) {
+                onShowText(font, args[0]);
+            }
+            if (includeClippedText && formClip && args && Array.isArray(args[0])) {
+                const text = args[0]
+                    .map((glyph: any) => (glyph && typeof glyph.unicode === 'string' ? glyph.unicode : ''))
+                    .join('')
+                    .replace(/\u0000/gu, '')
+                    .replace(/[\t\u00a0 ]+/gu, ' ')
+                    .trim();
+                if (!text) continue;
+                ensureFull();
+                const full0 = f0 * textMatrix[0] + f2 * textMatrix[1];
+                const full1 = f1 * textMatrix[0] + f3 * textMatrix[1];
+                const full2 = f0 * textMatrix[2] + f2 * textMatrix[3];
+                const full3 = f1 * textMatrix[2] + f3 * textMatrix[3];
+                const originX = f0 * textMatrix[4] + f2 * textMatrix[5] + f4;
+                const originY = f1 * textMatrix[4] + f3 * textMatrix[5] + f5;
+                // Keep unused locals folded without extra alloc
+                void full0;
+                void full1;
+                const fontSize = Math.max(1, Math.hypot(full2, full3));
+                const textTop = originY - fontSize;
+                const textBottom = originY + fontSize * 0.25;
+                const outsideVertical = textBottom < formClip.y - 2 || textTop > bottom(formClip) + 2;
+                const outsideHorizontal = originX > right(formClip) + 2 || originX + fontSize * text.length < formClip.x - 2;
+                if (outsideVertical || outsideHorizontal) {
+                    clippedText.push({text, x: originX, y: originY});
+                }
+            }
+        }
+    }
+
+    // CAD/散点图页面可能产出数千条极微小矢量路径；保留全部图像/表单与有效线框，过滤超密微粒路径避免后续 O(G²) 退化。
+    const finalShapes = includeGraphics && shapes.length > 2000
+        ? shapes.filter(shape => shape.kind !== 'path' || shape.width >= 3 || shape.height >= 3)
+        : shapes;
+    return {shapes: finalShapes, clippedText};
+}
+
 /** PDF.js 的 constructPath 已附带控制点包围盒；clip/endPath 本身不是可见图形。 */
 export function extractPdfGraphicsShapes(
     list: PdfGraphicsOperators,
     ops: Record<string, number>,
     viewport: {width: number; height: number; transform: Matrix},
 ): PdfGraphicsShape[] {
-    let matrix = [...identity];
-    const stack: number[][] = [];
-    let path: Rectangle | undefined;
-    const shapes: PdfGraphicsShape[] = [];
-    const add = (kind: PdfGraphicsShape['kind'], box: Rectangle) => {
-        const valid = clipped(box, viewport.width, viewport.height);
-        if (valid && (valid.width > 0 || valid.height > 0)) shapes.push({...valid, kind});
-    };
-    const boxFor = (bounds: Matrix) => transformedBox(multiply(viewport.transform, matrix), bounds);
-    const paintsPath = new Set([ops.stroke, ops.closeStroke, ops.fill, ops.eoFill, ops.fillStroke, ops.eoFillStroke, ops.closeFillStroke, ops.closeEOFillStroke]);
-    for (let index = 0; index < list.fnArray.length; index += 1) {
-        const fn = list.fnArray[index];
-        const args = list.argsArray[index] as any[] | null;
-        if (fn === ops.save || fn === ops.paintFormXObjectBegin) {
-            stack.push([...matrix]);
-            if (fn === ops.paintFormXObjectBegin && args) {
-                if (args[0]) matrix = multiply(matrix, args[0]);
-                if (args[1]) add('form', boxFor(args[1]));
-            }
-        } else if (fn === ops.restore || fn === ops.paintFormXObjectEnd) {
-            matrix = stack.pop() || [...identity];
-        } else if (fn === ops.transform && args) {
-            matrix = multiply(matrix, args);
-        } else if (fn === ops.paintImageXObject || fn === ops.paintInlineImageXObject || fn === ops.paintImageMaskXObject) {
-            add('image', boxFor([0, 0, 1, 1]));
-        } else if (fn === ops.constructPath && args) {
-            // PDF.js 6 combines construction and painting; older operator fixtures keep them separate.
-            if (typeof args[0] === 'number') {
-                if (args[2] && paintsPath.has(args[0])) add('path', boxFor(args[2]));
-            } else if (args[2]) {
-                const next = boxFor(args[2]);
-                path = path ? union(path, next) : next;
-            }
-        } else if (paintsPath.has(fn)) {
-            if (path) add('path', path);
-            path = undefined;
-        } else if (fn === ops.endPath) {
-            path = undefined;
-        }
-    }
-    // CAD/散点图页面可能产出数千条极微小矢量路径；保留全部图像/表单与有效线框，过滤超密微粒路径避免后续 O(G²) 退化。
-    if (shapes.length > 2000) {
-        return shapes.filter(shape => shape.kind !== 'path' || shape.width >= 3 || shape.height >= 3);
-    }
-    return shapes;
+    return extractPdfOperatorArtifacts(list, ops, viewport, {includeGraphics: true, includeClippedText: false}).shapes;
 }
 
 export function joinRuns(runs: readonly PdfLayoutAtom[], dir: 'ltr' | 'rtl' = 'ltr'): string {
@@ -203,12 +483,6 @@ const looseSymbols = (text: string) => {
     return tokens.length >= 3 && tokens.filter(token => /^[\p{Script=Latin}\d]$/u.test(token)).length >= tokens.length * 0.6;
 };
 
-export interface PdfClippedTextOccurrence {
-    text: string;
-    x: number;
-    y: number;
-}
-
 /**
  * 追踪 Form XObject 的 BBox 裁剪区域，识别被 Form BBox 完全裁掉的不可见文字项（如 matplotlib 越界标题）。
  * 这类文字在 PDF 阅读器中不可见，但 PDF.js getTextContent 仍会返回，需在版面分析前剔除以防污染真实标题。
@@ -218,95 +492,7 @@ export function extractClippedFormTextPositions(
     ops: Record<string, number>,
     viewport: {width: number; height: number; transform: Matrix},
 ): PdfClippedTextOccurrence[] {
-    let matrix = [...identity];
-    const matrixStack: number[][] = [];
-    let formClip: Rectangle | undefined;
-    const clipStack: Array<Rectangle | undefined> = [];
-    let textMatrix = [...identity];
-    let textLineMatrix = [...identity];
-    let leading = 0;
-    const clippedOut: PdfClippedTextOccurrence[] = [];
-
-    const intersect = (a: Rectangle, b: Rectangle): Rectangle => {
-        const x = Math.max(a.x, b.x);
-        const y = Math.max(a.y, b.y);
-        return {x, y, width: Math.max(0, Math.min(right(a), right(b)) - x), height: Math.max(0, Math.min(bottom(a), bottom(b)) - y)};
-    };
-    const isArrayLike = (value: unknown): value is ArrayLike<number> =>
-        Array.isArray(value) || ArrayBuffer.isView(value);
-    const readMatrix = (args: readonly unknown[]): number[] | undefined =>
-        args.length >= 6 ? (args as number[])
-            : isArrayLike(args[0]) && args[0].length >= 6 ? Array.from(args[0]) : undefined;
-    const isValidBbox = (bounds: unknown): bounds is ArrayLike<number> =>
-        isArrayLike(bounds) && bounds.length >= 4
-        && [bounds[0], bounds[1], bounds[2], bounds[3]].every(value => typeof value === 'number' && Number.isFinite(value))
-        && (bounds[2] !== bounds[0] || bounds[3] !== bounds[1]);
-
-    for (let index = 0; index < list.fnArray.length; index += 1) {
-        const fn = list.fnArray[index];
-        const args = list.argsArray[index] as any[] | null;
-        if (fn === ops.save || fn === ops.paintFormXObjectBegin) {
-            matrixStack.push([...matrix]);
-            clipStack.push(formClip);
-            if (fn === ops.paintFormXObjectBegin && args) {
-                if (args[0] && isArrayLike(args[0]) && args[0].length >= 6) matrix = multiply(matrix, Array.from(args[0]));
-                if (isValidBbox(args[1])) {
-                    const box = transformedBox(multiply(viewport.transform, matrix), [args[1][0], args[1][1], args[1][2], args[1][3]]);
-                    formClip = formClip ? intersect(formClip, box) : box;
-                }
-            }
-        } else if (fn === ops.restore || fn === ops.paintFormXObjectEnd) {
-            matrix = matrixStack.pop() || [...identity];
-            formClip = clipStack.pop();
-        } else if (fn === ops.transform && args) {
-            const tm = readMatrix(args);
-            if (tm) matrix = multiply(matrix, tm);
-        } else if (fn === ops.beginText) {
-            textMatrix = [...identity];
-            textLineMatrix = [...identity];
-        } else if (fn === ops.setTextMatrix && args) {
-            const tm = readMatrix(args);
-            if (tm) {
-                textMatrix = [tm[0], tm[1], tm[2], tm[3], tm[4], tm[5]];
-                textLineMatrix = [...textMatrix];
-            }
-        } else if (fn === ops.setLeading && args && typeof args[0] === 'number') {
-            leading = args[0];
-        } else if (fn === ops.moveText && args && args.length >= 2) {
-            const next = multiply(textLineMatrix, [1, 0, 0, 1, args[0], args[1]]);
-            textLineMatrix = next;
-            textMatrix = [...next];
-        } else if (fn === ops.setLeadingMoveText && args && args.length >= 2) {
-            leading = -args[1];
-            const next = multiply(textLineMatrix, [1, 0, 0, 1, args[0], args[1]]);
-            textLineMatrix = next;
-            textMatrix = [...next];
-        } else if (fn === ops.nextLine) {
-            const next = multiply(textLineMatrix, [1, 0, 0, 1, 0, -leading]);
-            textLineMatrix = next;
-            textMatrix = [...next];
-        } else if (formClip && (fn === ops.showText || fn === ops.showSpacedText) && args && Array.isArray(args[0])) {
-            const text = args[0]
-                .map((glyph: any) => (glyph && typeof glyph.unicode === 'string' ? glyph.unicode : ''))
-                .join('')
-                .replace(/\u0000/gu, '')
-                .replace(/[\t\u00a0 ]+/gu, ' ')
-                .trim();
-            if (!text) continue;
-            const full = multiply(viewport.transform, multiply(matrix, textMatrix));
-            const fontSize = Math.max(1, Math.hypot(full[2], full[3]));
-            const originX = full[4];
-            const originY = full[5];
-            const textTop = originY - fontSize;
-            const textBottom = originY + fontSize * 0.25;
-            const outsideVertical = textBottom < formClip.y - 2 || textTop > bottom(formClip) + 2;
-            const outsideHorizontal = originX > right(formClip) + 2 || originX + fontSize * text.length < formClip.x - 2;
-            if (outsideVertical || outsideHorizontal) {
-                clippedOut.push({text, x: originX, y: originY});
-            }
-        }
-    }
-    return clippedOut;
+    return extractPdfOperatorArtifacts(list, ops, viewport, {includeGraphics: false, includeClippedText: true}).clippedText;
 }
 
 /** 含有可读词语（至少三个连续字母或一个中日韩文字，数学函数名与渐近复杂度记号除外）的文字才值得翻译；根号横线在部分数学字体里被读成一串 ffi，不是词语。 */

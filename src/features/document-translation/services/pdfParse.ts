@@ -7,13 +7,17 @@
 import {getPdfResources, hasCustomPdfAssetRoot} from './pdfResources';
 import {createPdfBinaryDataFactory, type PdfBinaryDataFactoryConstructor} from './pdfBinaryDataFactory';
 import {createPdfDocumentSource} from './pdfRangeTransport';
-import {extractPdfGraphicsShapes, type PdfLayoutAtom, type PdfLayoutBlock} from '../core/pdfLayoutAnalysis';
+import {type PdfLayoutAtom, type PdfLayoutBlock} from '../core/pdfLayoutAnalysis';
 import {createPdfComputeWorkerPool, PDF_PARSE_PREFETCH_WINDOW} from './pdfLayoutWorkerPool';
-import {extractClippedFormTextPositions, type PdfClippedTextOccurrence} from '../core/pdfLayoutGeometry';
-import {extractVerticalFigureLabels} from '../core/pdfFigureText';
+import {extractPdfOperatorArtifacts, type PdfClippedTextOccurrence} from '../core/pdfLayoutGeometry';
+import {type VerticalTextSourceItem, type VerticalTextSourceStyle} from '../core/pdfFigureText';
 import {classifyPdfLoadError, findPdfHeaderOffset, PdfParseError} from '../core/pdfErrors';
-import {classifyPdfPage} from '../core/pdfPageClassifier';
-import {applyPdfDocumentPostPass} from '../core/pdfDocumentPostPass';
+import {
+    applyPdfDocumentPostPass,
+    buildRunningHeaderFooterTemplate,
+    matchesRunningHeaderFooterTemplate,
+    type PdfRunningHeaderFooterTemplate,
+} from '../core/pdfDocumentPostPass';
 import {
     getDocumentFormatLabel,
     type DocumentSegment,
@@ -33,6 +37,7 @@ import {
 } from './binaryShared';
 
 const MAX_LAYOUT_BOUNDARIES = 2048;
+const PROGRESSIVE_SHELL_BATCH = 8;
 
 function orthogonalRotationDeg(angle: number): 0 | 90 | 180 | 270 | undefined {
     const degrees = ((angle * 180 / Math.PI) % 360 + 360) % 360;
@@ -421,11 +426,13 @@ function pdfGlyphYBounds(outline: unknown): readonly [number, number] | undefine
     if (low >= -4 && high <= 4 && high > low) return [low, high];
 }
 
-/** 解析阶段本已禁用 FontFace；复用 PDF.js 已加载的数学分隔符、括号组件和重音轮廓，不保留额外字库或解析普通字体。 */
-function pdfMathGlyphStyles(items: readonly PdfTextItem[], styles: Record<string, PdfTextStyle>,
-    operators: {fnArray: readonly number[]; argsArray: readonly any[]}, ops: Record<string, number>,
-    objects?: {has(key: string): boolean; get(key: string): any}): Record<string, PdfTextStyle> {
-    if (!objects) return styles;
+/** 构造可嵌入单遍算子融合扫描的数学字形轮廓收集器，消除独立于 CTM 扫描之外的第三次算子遍历。 */
+function createMathGlyphCollector(
+    items: readonly PdfTextItem[],
+    styles: Record<string, PdfTextStyle>,
+    objects?: {has(key: string): boolean; get(key: string): any},
+): {onShowText(font: string, glyphs: readonly any[]): void; finalize(): Record<string, PdfTextStyle>} | undefined {
+    if (!objects) return undefined;
     const requested = new Map<string, Set<string>>();
     for (const item of items) {
         const matrix = item.transform as number[];
@@ -438,47 +445,46 @@ function pdfMathGlyphStyles(items: readonly PdfTextItem[], styles: Record<string
         if (!characters) requested.set(item.fontName, characters = new Set());
         for (const character of item.str.replace(/\s/gu, '')) characters.add(character);
     }
-    if (!requested.size) return styles;
+    if (!requested.size) return undefined;
     const result = {...styles};
     const boundsByFont = new Map<string, Map<string, readonly [number, number]>>();
     const visited = new Set<string>();
     const unsupported = new Map<string, Set<string>>();
-    const fontStack: string[] = [];
-    let font = '';
-    for (let index = 0; index < operators.fnArray.length; index++) {
-        const args = operators.argsArray[index];
-        if (operators.fnArray[index] === ops.save || operators.fnArray[index] === ops.paintFormXObjectBegin) {fontStack.push(font); continue;}
-        if (operators.fnArray[index] === ops.restore || operators.fnArray[index] === ops.paintFormXObjectEnd) {font = fontStack.pop() ?? font; continue;}
-        if (operators.fnArray[index] === ops.setFont) {font = args[0]; continue;}
-        if (operators.fnArray[index] !== ops.showText || !requested.has(font)) continue;
-        for (const glyph of args[0]) {
-            if (!glyph || typeof glyph.unicode !== 'string') continue;
-            if (glyph.accent || glyph.vmetric || Array.from(glyph.unicode).length !== 1) {
-                let characters = unsupported.get(font);
-                if (!characters) unsupported.set(font, characters = new Set());
-                for (const character of glyph.unicode) characters.add(character);
-                continue;
+    return {
+        onShowText(font, glyphs) {
+            const targetChars = requested.get(font);
+            if (!targetChars) return;
+            for (const glyph of glyphs) {
+                if (!glyph || typeof glyph.unicode !== 'string') continue;
+                if (glyph.accent || glyph.vmetric || Array.from(glyph.unicode).length !== 1) {
+                    let characters = unsupported.get(font);
+                    if (!characters) unsupported.set(font, characters = new Set());
+                    for (const character of glyph.unicode) characters.add(character);
+                    continue;
+                }
+                if (!targetChars.has(glyph.unicode)) continue;
+                const id = `${font}_path_${glyph.fontChar}`;
+                if (visited.has(id)) continue;
+                visited.add(id);
+                try {
+                    if (!objects.has(id)) continue;
+                    const limits = pdfGlyphYBounds(objects.get(id));
+                    if (!limits) continue;
+                    const [low, high] = limits;
+                    let bounds = boundsByFont.get(font);
+                    if (!bounds) {boundsByFont.set(font, bounds = new Map()); result[font] = {...styles[font], glyphBounds: bounds};}
+                    const previous = bounds.get(glyph.unicode);
+                    // 同一 Unicode 可映射多种字体字形；取并集，不能只按首个较小字形裁切后续变体。
+                    bounds.set(glyph.unicode, previous ? [Math.min(previous[0], low), Math.max(previous[1], high)] : [low, high]);
+                } catch { /* 缺失或不可读轮廓保持原字体边界，不能使整页导入失败。 */ }
             }
-            if (!requested.get(font)!.has(glyph.unicode)) continue;
-            const id = `${font}_path_${glyph.fontChar}`;
-            if (visited.has(id)) continue;
-            visited.add(id);
-            try {
-                if (!objects.has(id)) continue;
-                const limits = pdfGlyphYBounds(objects.get(id));
-                if (!limits) continue;
-                const [low, high] = limits;
-                let bounds = boundsByFont.get(font);
-                if (!bounds) {boundsByFont.set(font, bounds = new Map()); result[font] = {...styles[font], glyphBounds: bounds};}
-                const previous = bounds.get(glyph.unicode);
-                // 同一 Unicode 可映射多种字体字形；取并集，不能只按首个较小字形裁切后续变体。
-                bounds.set(glyph.unicode, previous ? [Math.min(previous[0], low), Math.max(previous[1], high)] : [low, high]);
-            } catch { /* 缺失或不可读轮廓保持原字体边界，不能使整页导入失败。 */ }
-        }
-    }
-    // 未解析组合重音位移、竖排指标及连字映射时，整项回退原字体范围，不能借其它同Unicode轮廓代替。
-    for (const [font, characters] of unsupported) for (const character of characters) boundsByFont.get(font)?.delete(character);
-    return result;
+        },
+        finalize() {
+            // 未解析组合重音位移、竖排指标及连字映射时，整项回退原字体范围，不能借其它同Unicode轮廓代替。
+            for (const [font, characters] of unsupported) for (const character of characters) boundsByFont.get(font)?.delete(character);
+            return boundsByFont.size ? result : styles;
+        },
+    };
 }
 
 /** 剔除位于 Form XObject BBox 之外被 PDF 裁剪掉的不可见文字项，避免污染真实正文与标题。 */
@@ -530,19 +536,40 @@ export function pdfPageSegments(layoutBlocks: readonly PdfLayoutBlock[], pageNum
     return {blocks, segmentIndexes};
 }
 
-export async function parsePdf(
-    fileName: string,
+function collectVerticalTextPayload(
+    items: readonly PdfTextItem[],
+    styles: Record<string, PdfTextStyle>,
+    viewport: {transform: number[]},
+    sourceRotation: boolean,
+): {items: VerticalTextSourceItem[]; styles: Record<string, VerticalTextSourceStyle>; transform: number[]} | undefined {
+    if (sourceRotation) return undefined;
+    const a = viewport.transform;
+    const verticalItems: VerticalTextSourceItem[] = [];
+    const verticalStyles: Record<string, VerticalTextSourceStyle> = {};
+    for (const item of items) {
+        if (!item.str.replace(/[\u0000\t\u00a0 ]+/gu, '')) continue;
+        const b = item.transform as readonly number[];
+        const rad = Math.atan2(a[1] * b[0] + a[3] * b[1], a[0] * b[0] + a[2] * b[1]);
+        if (Math.abs(rad + Math.PI / 2) > 0.08 && Math.abs(rad - Math.PI / 2) > 0.08) continue;
+        verticalItems.push({str: item.str, width: item.width, height: item.height, transform: b, fontName: item.fontName});
+        const style = styles[item.fontName];
+        if (style && !verticalStyles[item.fontName]) {
+            verticalStyles[item.fontName] = {
+                fontFamily: style.fontFamily,
+                ascent: style.ascent,
+                descent: style.descent,
+            };
+        }
+    }
+    if (!verticalItems.length) return undefined;
+    return {items: verticalItems, styles: verticalStyles, transform: viewport.transform};
+}
+
+async function openSharedPdfHandle(
     bytes: Uint8Array,
     signal?: AbortSignal,
-    onProgress?: ParseDocumentFileOptions['onPdfProgress'],
     password?: ParseDocumentFileOptions['password'],
-): Promise<ParsedDocument> {
-    if (findPdfHeaderOffset(bytes) < 0) {
-        throw new PdfParseError('INVALID_SIGNATURE', 'PDF 文件签名无效，文件可能已损坏或扩展名不正确');
-    }
-
-    const segments: DocumentSegment[] = [];
-    const pages: PdfDocumentPage[] = [];
+) {
     const {assetRoot: pdfAssetRoot, workerUrl} = getPdfResources();
     const pdfJs = await import('pdfjs-dist/legacy/build/pdf.mjs');
     const {getDocument: getPdfDocument, GlobalWorkerOptions} = pdfJs;
@@ -582,55 +609,154 @@ export async function parsePdf(
         };
     }
     signal?.addEventListener('abort', cancel, {once: true});
+    return {
+        pdfJs,
+        loadingTask,
+        cleanup: async () => {
+            signal?.removeEventListener('abort', cancel);
+            await destroy();
+        },
+    };
+}
+
+async function preparePdfPage(
+    pdfJs: Awaited<ReturnType<typeof openSharedPdfHandle>>['pdfJs'],
+    pdf: Awaited<Awaited<ReturnType<typeof openSharedPdfHandle>>['loadingTask']['promise']>,
+    layoutPool: ReturnType<typeof createPdfComputeWorkerPool>,
+    pageNumber: number,
+    signal?: AbortSignal,
+    prioritize = false,
+) {
+    const page = await awaitDocumentRead(pdf.getPage(pageNumber), signal, latePage => {latePage.cleanup();});
+    let displayViewport: {width: number; height: number; transform: number[]; rotation?: number};
+    let viewport: {width: number; height: number; transform: number[]};
+    let atoms: PdfLayoutAtom[];
+    let orientation: {rotation?: PdfDocumentPage['rotation']; sourceRotation?: PdfDocumentPage['sourceRotation']};
+    let styles: Record<string, PdfTextStyle>;
+    let items: PdfTextItem[];
+    let graphics: ReturnType<typeof extractPdfOperatorArtifacts>['shapes'] = [];
+    let clippedFormText: PdfClippedTextOccurrence[] = [];
+    try {
+        signal?.throwIfAborted();
+        displayViewport = page.getViewport({scale: 1});
+        // /Rotate 是页面展示元数据，不能让原本横排的正文被竖排过滤器误删。
+        const [textContent, operators] = await Promise.all([
+            awaitDocumentRead(page.getTextContent(), signal),
+            typeof page.getOperatorList === 'function' ? awaitDocumentRead(page.getOperatorList(), signal) : Promise.resolve(undefined),
+        ]);
+        signal?.throwIfAborted();
+        items = textContent.items.filter((item): item is PdfTextItem => 'str' in item);
+        const baseStyles = textContent.styles as Record<string, PdfTextStyle>;
+        const canonicalViewport = displayViewport.rotation ? page.getViewport({scale: 1, rotation: 0}) : displayViewport;
+        const geometry = pdfPageTextGeometry(items, baseStyles, displayViewport, canonicalViewport);
+        viewport = geometry.viewport;
+        atoms = geometry.atoms;
+        orientation = 'sourceRotation' in geometry
+            ? {sourceRotation: geometry.sourceRotation as PdfDocumentPage['sourceRotation']}
+            : 'rotation' in geometry ? {rotation: geometry.rotation} : {};
+        const mathCollector = operators ? createMathGlyphCollector(items, baseStyles, page.commonObjs) : undefined;
+        if (operators) {
+            // 单遍融合扫描：一次 CTM 堆栈推演同步采集图形包围盒、Form BBox 裁切文字与数学字形轮廓。
+            const artifacts = extractPdfOperatorArtifacts(operators, pdfJs.OPS, viewport, {
+                includeGraphics: true,
+                includeClippedText: true,
+                ...(mathCollector ? {onShowText: mathCollector.onShowText} : {}),
+            });
+            graphics = artifacts.shapes;
+            clippedFormText = artifacts.clippedText;
+        }
+        styles = mathCollector ? mathCollector.finalize() : baseStyles;
+        if (styles !== baseStyles) {
+            atoms = pdfTextAtoms(items, styles, viewport, true) as PdfLayoutAtom[];
+        }
+    } finally {
+        page.cleanup();
+    }
+    signal?.throwIfAborted();
+    const visibleAtoms = filterClippedFormTextAtoms(atoms, clippedFormText);
+    const verticalText = collectVerticalTextPayload(items, styles, viewport, Boolean(orientation.sourceRotation));
+    const pipeline = await layoutPool.runPagePipeline(
+        {
+            atoms: visibleAtoms,
+            rawAtoms: atoms,
+            graphics,
+            width: viewport.width,
+            height: viewport.height,
+            maxLayoutBoundaries: MAX_LAYOUT_BOUNDARIES,
+            ...(verticalText ? {verticalText} : {}),
+        },
+        signal,
+        {priorityKey: pageNumber, ...(prioritize ? {prioritize: true} : {})},
+    );
+    return {
+        pageNumber,
+        displayViewport,
+        orientation,
+        layoutBlocks: pipeline.blocks,
+        preservedRegions: pipeline.preservedRegions,
+        layoutBoundaries: pipeline.layoutBoundaries,
+        classification: pipeline.classification,
+    };
+}
+
+function finalizePdfPageRecord(
+    prepared: Awaited<ReturnType<typeof preparePdfPage>>,
+    segments: DocumentSegment[],
+    runningTemplate?: PdfRunningHeaderFooterTemplate,
+): PdfDocumentPage {
+    const pageMeta = {
+        width: prepared.displayViewport.width,
+        height: prepared.displayViewport.height,
+        ...(prepared.orientation.rotation ? {rotation: prepared.orientation.rotation} : {}),
+    };
+    const blocksForSegments = runningTemplate && runningTemplate.keys.size
+        ? prepared.layoutBlocks.map(block => (
+            matchesRunningHeaderFooterTemplate(block, pageMeta, runningTemplate)
+                ? {...block, kind: 'footer' as const, preserveSource: true}
+                : block
+        ))
+        : prepared.layoutBlocks;
+    const {blocks, segmentIndexes} = pdfPageSegments(blocksForSegments, prepared.pageNumber, segments);
+    return {
+        pageNumber: prepared.pageNumber,
+        width: prepared.displayViewport.width,
+        height: prepared.displayViewport.height,
+        ...prepared.orientation,
+        segmentIndexes,
+        blocks,
+        preservedRegions: prepared.preservedRegions,
+        layoutBoundaries: prepared.layoutBoundaries,
+        classification: prepared.classification.classification,
+        ...(prepared.classification.ocrRegions.length ? {ocrRegions: prepared.classification.ocrRegions} : {}),
+        // 至少半页的图像并集，且没有原生正文（容许独立页码及图像外少量边缘文字），或损坏 ToUnicode 乱码页。
+        ...(prepared.classification.scanned ? {scanned: true} : {}),
+    };
+}
+
+export async function parsePdf(
+    fileName: string,
+    bytes: Uint8Array,
+    signal?: AbortSignal,
+    onProgress?: ParseDocumentFileOptions['onPdfProgress'],
+    password?: ParseDocumentFileOptions['password'],
+): Promise<ParsedDocument> {
+    if (findPdfHeaderOffset(bytes) < 0) {
+        throw new PdfParseError('INVALID_SIGNATURE', 'PDF 文件签名无效，文件可能已损坏或扩展名不正确');
+    }
+
+    const segments: DocumentSegment[] = [];
+    const pages: PdfDocumentPage[] = [];
+    const handle = await openSharedPdfHandle(bytes, signal, password);
     const layoutPool = createPdfComputeWorkerPool();
     try {
-        const pdf = await awaitDocumentRead(loadingTask.promise, signal);
+        const pdf = await awaitDocumentRead(handle.loadingTask.promise, signal);
         signal?.throwIfAborted();
         onProgress?.({completed: 0, total: pdf.numPages});
         const yieldIfNeeded = createTimeSlicer();
-        const extractPage = async (pageNumber: number) => {
-            const page = await awaitDocumentRead(pdf.getPage(pageNumber), signal, latePage => {latePage.cleanup();});
-            try {
-                signal?.throwIfAborted();
-                const displayViewport = page.getViewport({scale: 1});
-                // /Rotate 是页面展示元数据，不能让原本横排的正文被竖排过滤器误删。
-                const [textContent, operators] = await Promise.all([
-                    awaitDocumentRead(page.getTextContent(), signal),
-                    typeof page.getOperatorList === 'function' ? awaitDocumentRead(page.getOperatorList(), signal) : Promise.resolve(undefined),
-                ]);
-                signal?.throwIfAborted();
-                const items = textContent.items.filter((item): item is PdfTextItem => 'str' in item);
-                const styles = operators ? pdfMathGlyphStyles(items, textContent.styles as Record<string, PdfTextStyle>, operators, pdfJs.OPS, page.commonObjs) : textContent.styles as Record<string, PdfTextStyle>;
-                const canonicalViewport = displayViewport.rotation ? page.getViewport({scale: 1, rotation: 0}) : displayViewport;
-                return {displayViewport, canonicalViewport, items, operators, styles};
-            } finally {
-                page.cleanup();
-            }
-        };
-        const preparePage = async (pageNumber: number) => {
-            const extracted = await extractPage(pageNumber);
-            signal?.throwIfAborted();
-            const {displayViewport, canonicalViewport, items, operators, styles} = extracted;
-            const {viewport, atoms, ...orientation} = pdfPageTextGeometry(
-                items,
-                styles,
-                displayViewport,
-                canonicalViewport,
-            );
-            const graphics = operators ? extractPdfGraphicsShapes(operators, pdfJs.OPS, viewport) : [];
-            const clippedFormText = operators ? extractClippedFormTextPositions(operators, pdfJs.OPS, viewport) : [];
-            const visibleAtoms = filterClippedFormTextAtoms(atoms, clippedFormText);
-            signal?.throwIfAborted();
-            const {blocks: horizontalBlocks, preservedRegions} = await layoutPool.runLayout(
-                {atoms: visibleAtoms, graphics, width: viewport.width, height: viewport.height},
-                signal,
-            );
-            return {displayViewport, items, styles, viewport, atoms, orientation, graphics, horizontalBlocks, preservedRegions};
-        };
-        const inflight = new Map<number, Promise<Awaited<ReturnType<typeof preparePage>>>>();
+        const inflight = new Map<number, Promise<Awaited<ReturnType<typeof preparePdfPage>>>>();
         const schedulePage = (target: number) => {
             if (target > pdf.numPages || inflight.has(target) || signal?.aborted) return;
-            const pending = preparePage(target);
+            const pending = preparePdfPage(handle.pdfJs, pdf, layoutPool, target, signal);
             // 防止前置页失败或取消时，在途预取页产生未处理的 Promise 拒绝。
             void pending.catch(() => undefined);
             inflight.set(target, pending);
@@ -641,42 +767,10 @@ export async function parsePdf(
                 for (let ahead = 0; ahead < PDF_PARSE_PREFETCH_WINDOW; ahead += 1) {
                     schedulePage(pageNumber + ahead);
                 }
-                const {displayViewport, items, styles, viewport, atoms, orientation, graphics, horizontalBlocks, preservedRegions} = await inflight.get(pageNumber)!;
+                const prepared = await inflight.get(pageNumber)!;
                 inflight.delete(pageNumber);
                 signal?.throwIfAborted();
-                const verticalFigureBlocks = !('sourceRotation' in orientation && orientation.sourceRotation)
-                    ? extractVerticalFigureLabels(
-                        items,
-                        styles,
-                        viewport,
-                        preservedRegions.filter(region => region.kind === 'figure'),
-                        graphics,
-                    )
-                    : [];
-                const layoutBlocks = verticalFigureBlocks.length
-                    ? [
-                        ...horizontalBlocks,
-                        ...verticalFigureBlocks.map((block, offset) => ({...block, readingOrder: horizontalBlocks.length + offset})),
-                    ]
-                    : horizontalBlocks;
-                const {blocks, segmentIndexes} = pdfPageSegments(layoutBlocks, pageNumber, segments);
-                const classified = classifyPdfPage({atoms, blocks: layoutBlocks, graphics, width: viewport.width, height: viewport.height});
-                const layoutBoundaries = graphics.filter(shape => shape.kind === 'path' &&
-                    (shape.width >= 12 && shape.height <= 5 || shape.height >= 12 && shape.width <= 5)).slice(0, MAX_LAYOUT_BOUNDARIES);
-                pages.push({
-                    pageNumber,
-                    width: displayViewport.width,
-                    height: displayViewport.height,
-                    ...orientation,
-                    segmentIndexes,
-                    blocks,
-                    preservedRegions,
-                    layoutBoundaries,
-                    classification: classified.classification,
-                    ...(classified.ocrRegions.length ? {ocrRegions: classified.ocrRegions} : {}),
-                    // 至少半页的图像并集，且没有原生正文（容许独立页码及图像外少量边缘文字），或损坏 ToUnicode 乱码页。
-                    ...(classified.scanned ? {scanned: true} : {}),
-                });
+                pages.push(finalizePdfPageRecord(prepared, segments));
                 onProgress?.({completed: pageNumber, total: pdf.numPages});
                 // 按 16ms 时间片协作让出主线程，兼顾导入进度/取消响应与吞吐效率。
                 await yieldIfNeeded();
@@ -689,8 +783,7 @@ export async function parsePdf(
         throw classifyPdfLoadError(error);
     } finally {
         layoutPool.dispose();
-        signal?.removeEventListener('abort', cancel);
-        await destroy();
+        await handle.cleanup();
     }
 
     // 文档级跨页后处理：在 >=3 页文档中识别跨页重复页眉页脚并重编片段编号。
@@ -705,5 +798,243 @@ export async function parsePdf(
         parts: [],
         segments: postProcessed.segments,
         binary: {kind: 'pdf', bytes, pages: postProcessed.pages},
+    };
+}
+
+export type PdfProgressivePhase = 'shell' | 'initial' | 'page' | 'complete';
+
+export interface PdfProgressiveUpdate {
+    readonly phase: PdfProgressivePhase;
+    readonly document: ParsedDocument;
+    readonly completedPages: number;
+    readonly totalPages: number;
+    readonly pageNumber?: number;
+}
+
+export interface ParsePdfProgressiveOptions {
+    readonly signal?: AbortSignal;
+    readonly password?: ParseDocumentFileOptions['password'];
+    readonly onProgress?: ParseDocumentFileOptions['onPdfProgress'];
+    readonly onUpdate?: (update: PdfProgressiveUpdate) => void;
+    /** 动态读取当前希望优先解析的 1 基页码。 */
+    readonly getPriorityPage?: () => number | undefined;
+    /** Phase-1 优先解析的前导页数（默认 2）。 */
+    readonly initialPages?: number;
+}
+
+export interface PdfProgressiveSession {
+    readonly promise: Promise<ParsedDocument>;
+    prioritizePage(pageNumber: number): void;
+}
+
+function pickNextProgressivePage(pending: number[], preferred?: number): number {
+    if (pending.length <= 1 || typeof preferred !== 'number' || !Number.isFinite(preferred)) {
+        return pending.shift()!;
+    }
+    const target = Math.floor(preferred);
+    let bestPos = 0;
+    let bestDist = Math.abs(pending[0] - target);
+    for (let index = 1; index < pending.length; index += 1) {
+        const candidate = pending[index];
+        const dist = Math.abs(candidate - target);
+        if (dist < bestDist || (dist === bestDist && candidate > pending[bestPos])) {
+            bestDist = dist;
+            bestPos = index;
+        }
+    }
+    return pending.splice(bestPos, 1)[0];
+}
+
+/**
+ * 渐进式 PDF 解析（共享同一 PDF.js 句柄，不重复打开文档）：
+ * - Phase-0 (`shell`)：快速读取页数与页面尺寸并立即产出骨架 ParsedDocument；
+ * - Phase-1 (`initial`)：优先解析前 1..2 页以便首屏即刻可读（TTFP）；
+ * - Phase-2 (`page`)：通过 4-Worker 池并发解析剩余页面，支持 `prioritizePage(pageNum)` 动态抢占，并在收齐前 3 页后在线抑制重复运行页眉/页脚。
+ * 全部页完成后执行权威 `applyPdfDocumentPostPass` 并产出 `complete` 终态快照。
+ */
+export function parsePdfProgressive(
+    fileName: string,
+    bytes: Uint8Array,
+    options: ParsePdfProgressiveOptions = {},
+): PdfProgressiveSession {
+    const {signal, password, onProgress, onUpdate, getPriorityPage} = options;
+    const initialCountSetting = typeof options.initialPages === 'number' && Number.isFinite(options.initialPages) && options.initialPages >= 1
+        ? Math.floor(options.initialPages)
+        : 2;
+    let prioritizedPage: number | undefined;
+    let activePool: ReturnType<typeof createPdfComputeWorkerPool> | null = null;
+    let totalPageCount = 0;
+
+    const prioritizePage = (pageNumber: number) => {
+        if (!Number.isFinite(pageNumber)) return;
+        const clamped = totalPageCount > 0
+            ? Math.max(1, Math.min(totalPageCount, Math.floor(pageNumber)))
+            : Math.max(1, Math.floor(pageNumber));
+        prioritizedPage = clamped;
+        activePool?.promote(clamped);
+    };
+
+    const run = async (): Promise<ParsedDocument> => {
+        if (findPdfHeaderOffset(bytes) < 0) {
+            throw new PdfParseError('INVALID_SIGNATURE', 'PDF 文件签名无效，文件可能已损坏或扩展名不正确');
+        }
+        const label = getDocumentFormatLabel('pdf');
+        const makeSnapshot = (pages: readonly PdfDocumentPage[], segments: readonly DocumentSegment[]): ParsedDocument => ({
+            fileName,
+            format: 'pdf',
+            label,
+            parts: [],
+            segments: [...segments],
+            binary: {kind: 'pdf', bytes, pages: [...pages]},
+        });
+
+        const handle = await openSharedPdfHandle(bytes, signal, password);
+        const layoutPool = createPdfComputeWorkerPool();
+        activePool = layoutPool;
+        const segments: DocumentSegment[] = [];
+        const pages: PdfDocumentPage[] = [];
+        const completedSet = new Set<number>();
+        let runningTemplate: PdfRunningHeaderFooterTemplate | undefined;
+
+        try {
+            const pdf = await awaitDocumentRead(handle.loadingTask.promise, signal);
+            signal?.throwIfAborted();
+            totalPageCount = pdf.numPages;
+            if (prioritizedPage !== undefined && totalPageCount > 0) {
+                prioritizedPage = Math.max(1, Math.min(totalPageCount, prioritizedPage));
+            }
+            onProgress?.({completed: 0, total: pdf.numPages});
+
+            // Phase-0：并发读取页面尺寸生成骨架文档（每页即取即 cleanup）。
+            pages.length = pdf.numPages;
+            let metaCursor = 1;
+            const metaWorkers = Math.min(PROGRESSIVE_SHELL_BATCH, pdf.numPages);
+            await Promise.all(Array.from({length: metaWorkers}, async () => {
+                while (metaCursor <= pdf.numPages) {
+                    const pageNumber = metaCursor++;
+                    signal?.throwIfAborted();
+                    const page = await awaitDocumentRead(pdf.getPage(pageNumber), signal, (latePage: any) => {latePage.cleanup();});
+                    try {
+                        const viewport = page.getViewport({scale: 1});
+                        const rotation = (((viewport.rotation || 0) % 360 + 360) % 360) as NonNullable<PdfDocumentPage['rotation']>;
+                        pages[pageNumber - 1] = {
+                            pageNumber,
+                            width: viewport.width,
+                            height: viewport.height,
+                            ...(rotation ? {rotation} : {}),
+                            segmentIndexes: [],
+                            blocks: [],
+                        };
+                    } finally {
+                        page.cleanup();
+                    }
+                }
+            }));
+            signal?.throwIfAborted();
+            onUpdate?.({
+                phase: 'shell',
+                document: makeSnapshot(pages, segments),
+                completedPages: 0,
+                totalPages: pdf.numPages,
+            });
+
+            const maybeBuildRunningTemplate = () => {
+                if (runningTemplate || pdf.numPages < 3) return;
+                if (completedSet.has(1) && completedSet.has(2) && completedSet.has(3)) {
+                    runningTemplate = buildRunningHeaderFooterTemplate([pages[0], pages[1], pages[2]], segments);
+                }
+            };
+
+            // Phase-1：优先解析前 1..2 页确保首屏快速呈现（TTFP）。
+            const initialLimit = Math.min(pdf.numPages, initialCountSetting);
+            const initialPrepared = await Promise.all(
+                Array.from({length: initialLimit}, (_, index) =>
+                    preparePdfPage(handle.pdfJs, pdf, layoutPool, index + 1, signal, true)),
+            );
+            signal?.throwIfAborted();
+            for (const prepared of initialPrepared) {
+                pages[prepared.pageNumber - 1] = finalizePdfPageRecord(prepared, segments, runningTemplate);
+                completedSet.add(prepared.pageNumber);
+                onProgress?.({completed: completedSet.size, total: pdf.numPages});
+                maybeBuildRunningTemplate();
+            }
+            onUpdate?.({
+                phase: 'initial',
+                document: makeSnapshot(pages, segments),
+                completedPages: completedSet.size,
+                totalPages: pdf.numPages,
+            });
+
+            // Phase-2：剩余页通过 4-Worker 池流式解析并响应 prioritizePage 抢占。
+            const pending: number[] = [];
+            for (let pageNumber = initialLimit + 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+                pending.push(pageNumber);
+            }
+            const yieldIfNeeded = createTimeSlicer();
+            const inflight = new Map<number, Promise<Awaited<ReturnType<typeof preparePdfPage>>>>();
+            const launch = (pageNumber: number, highPriority: boolean) => {
+                const promise = preparePdfPage(handle.pdfJs, pdf, layoutPool, pageNumber, signal, highPriority);
+                void promise.catch(() => undefined);
+                inflight.set(pageNumber, promise);
+            };
+            const fillWindow = () => {
+                while (pending.length > 0 && inflight.size < PDF_PARSE_PREFETCH_WINDOW && !signal?.aborted) {
+                    const desired = prioritizedPage ?? getPriorityPage?.();
+                    const nextPage = pickNextProgressivePage(pending, desired);
+                    const highPriority = desired !== undefined && nextPage === Math.floor(desired);
+                    launch(nextPage, highPriority);
+                }
+            };
+
+            fillWindow();
+            while (inflight.size > 0) {
+                signal?.throwIfAborted();
+                const completed = await Promise.race(inflight.values());
+                inflight.delete(completed.pageNumber);
+                signal?.throwIfAborted();
+                pages[completed.pageNumber - 1] = finalizePdfPageRecord(completed, segments, runningTemplate);
+                completedSet.add(completed.pageNumber);
+                maybeBuildRunningTemplate();
+                onProgress?.({completed: completedSet.size, total: pdf.numPages});
+                onUpdate?.({
+                    phase: 'page',
+                    document: makeSnapshot(pages, segments),
+                    completedPages: completedSet.size,
+                    totalPages: pdf.numPages,
+                    pageNumber: completed.pageNumber,
+                });
+                fillWindow();
+                await yieldIfNeeded();
+            }
+        } catch (error) {
+            signal?.throwIfAborted();
+            throw classifyPdfLoadError(error);
+        } finally {
+            activePool = null;
+            layoutPool.dispose();
+            await handle.cleanup();
+        }
+
+        const postProcessed = applyPdfDocumentPostPass(pages, segments);
+        const finalDocument: ParsedDocument = {
+            fileName,
+            format: 'pdf',
+            label,
+            parts: [],
+            segments: postProcessed.segments,
+            binary: {kind: 'pdf', bytes, pages: postProcessed.pages},
+        };
+        onUpdate?.({
+            phase: 'complete',
+            document: finalDocument,
+            completedPages: postProcessed.pages.length,
+            totalPages: postProcessed.pages.length,
+        });
+        return finalDocument;
+    };
+
+    return {
+        promise: run(),
+        prioritizePage,
     };
 }

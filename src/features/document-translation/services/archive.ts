@@ -14,7 +14,10 @@ import {
     ARCHIVE_STREAM_RATIO_CHECK_MIN_BYTES,
     ARCHIVE_TEXT_ENTRY_BYTES_LIMIT,
     ARCHIVE_TOTAL_BYTES_LIMIT,
+    assertArchiveSafety,
+    awaitDocumentRead,
     isArchiveMediaEntry,
+    readArchiveText,
 } from './binaryShared';
 
 export interface DocumentArchiveControls {
@@ -31,7 +34,10 @@ export interface SpliceDocumentArchiveOptions {
     readonly mimeType?: string;
     readonly compressionLevel?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
     readonly firstEntryName?: string;
+    readonly concurrency?: number;
 }
+
+const DEFAULT_SPLICE_CONCURRENCY = 4;
 
 const CRC32_TABLE = (() => {
     const table = new Uint32Array(256);
@@ -53,7 +59,7 @@ function crc32(bytes: Uint8Array): number {
     return (crc ^ 0xffffffff) >>> 0;
 }
 
-interface ParsedCentralEntry {
+export interface ParsedZipEntry {
     readonly name: string;
     readonly rawName: Uint8Array;
     readonly flags: number;
@@ -69,7 +75,31 @@ interface ParsedCentralEntry {
     readonly hasZip64Field: boolean;
 }
 
+export interface ParsedZipIndex {
+    readonly entries: readonly ParsedZipEntry[];
+    /** 重复条目以中央目录中最后一项为准，供 preserveStoredDocumentEntries 与 JSZip 语义对齐。 */
+    readonly byName: ReadonlyMap<string, ParsedZipEntry>;
+    readonly duplicateNames: ReadonlySet<string>;
+    readonly filePaths: readonly string[];
+    readonly filePathSet: ReadonlySet<string>;
+    readonly dataStarts: ReadonlyMap<string, number>;
+    readonly hasZip64OrEncrypted: boolean;
+    readonly hasDataDescriptors: boolean;
+    readonly hasDeflateEntries: boolean;
+    readonly hasUnsupportedMethod: boolean;
+    readonly canSplice: boolean;
+}
+
+export interface ArchiveReader {
+    readonly files: readonly string[];
+    has(path: string): boolean;
+    readText(path: string, signal?: AbortSignal): Promise<string | null>;
+}
+
 const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder('utf-8', {ignoreBOM: true});
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', {fatal: true});
+const PARSED_ZIP_INDEX_CACHE = new WeakMap<Uint8Array, ParsedZipIndex | null>();
 
 const COMPRESSED_ARCHIVE_DOCUMENT_PATTERN = /\.(?:docx|pptx|xlsx|epub|pdf|zip|gz|bz2|xz|7z|rar)$/iu;
 
@@ -114,7 +144,7 @@ function resolveCentralDirectory(
     return {count: count64, length: length64, start: start64};
 }
 
-function parseCentralDirectoryEntries(bytes: Uint8Array): ParsedCentralEntry[] | null {
+function buildParsedZipIndex(bytes: Uint8Array): ParsedZipIndex | null {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let end = -1;
     for (let index = bytes.length - 22; index >= Math.max(0, bytes.length - 65_557); index -= 1) {
@@ -124,8 +154,16 @@ function parseCentralDirectoryEntries(bytes: Uint8Array): ParsedCentralEntry[] |
     const cd = resolveCentralDirectory(view, end);
     if (!cd) return null;
     const {count, length, start} = cd;
-    const entries: ParsedCentralEntry[] = [];
-    const decoder = new TextDecoder('utf-8', {fatal: true});
+    const entries: ParsedZipEntry[] = [];
+    const byName = new Map<string, ParsedZipEntry>();
+    const duplicateNames = new Set<string>();
+    const filePaths: string[] = [];
+    const filePathSet = new Set<string>();
+    const dataStarts = new Map<string, number>();
+    let hasZip64OrEncrypted = false;
+    let hasDataDescriptors = false;
+    let hasDeflateEntries = false;
+    let hasUnsupportedMethod = false;
     let offset = start;
     for (let index = 0; index < count; index += 1) {
         if (offset + 46 > start + length || view.getUint32(offset, true) !== 0x02014b50) return null;
@@ -158,33 +196,86 @@ function parseCentralDirectoryEntries(bytes: Uint8Array): ParsedCentralEntry[] |
         // Unknown name decoders could alias a later entry onto an earlier path; leave the whole archive to JSZip.
         if (!(flags & 0x800) && (unicodeOverride || rawName.some(value => value >= 0x80))) return null;
         let name: string;
-        try {name = decoder.decode(rawName);} catch {return null;}
-        entries.push({
+        try {name = UTF8_FATAL_DECODER.decode(rawName);} catch {return null;}
+        const entry: ParsedZipEntry = {
             name, rawName, flags, method, dosTime, dosDate, crc32: entryCrc32,
             compressedSize, uncompressedSize, internalAttrs, externalAttrs, localHeaderOffset, hasZip64Field,
-        });
+        };
+        entries.push(entry);
+        if (byName.has(name)) {
+            duplicateNames.add(name);
+            dataStarts.delete(name);
+        } else {
+            if (!name.endsWith('/')) {
+                filePaths.push(name);
+                filePathSet.add(name);
+            }
+            if (!hasZip64Field && (flags & 0x1) === 0
+                && localHeaderOffset + 30 <= bytes.length
+                && view.getUint32(localHeaderOffset, true) === 0x04034b50) {
+                const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+                const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+                const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+                if (dataStart + compressedSize <= bytes.length) dataStarts.set(name, dataStart);
+            }
+        }
+        byName.set(name, entry);
+        if (hasZip64Field || (flags & 0x1) !== 0) hasZip64OrEncrypted = true;
+        if ((flags & 0x8) !== 0) hasDataDescriptors = true;
+        if (method === 8) hasDeflateEntries = true;
+        else if (method !== 0) hasUnsupportedMethod = true;
         offset = next;
     }
-    return entries;
+    const canSplice = entries.length > 0 && duplicateNames.size === 0 && !hasZip64OrEncrypted && dataStarts.size === entries.length;
+    return {
+        entries,
+        byName,
+        duplicateNames,
+        filePaths,
+        filePathSet,
+        dataStarts,
+        hasZip64OrEncrypted,
+        hasDataDescriptors,
+        hasDeflateEntries,
+        hasUnsupportedMethod,
+        canSplice,
+    };
+}
+
+/** 获取并按 Uint8Array 引用弱缓存 ZIP 中央目录索引，避免同一归档在校验、读取与导出时重复解析。 */
+export function getParsedZipIndex(bytes: Uint8Array): ParsedZipIndex | null {
+    if (PARSED_ZIP_INDEX_CACHE.has(bytes)) return PARSED_ZIP_INDEX_CACHE.get(bytes)!;
+    const index = buildParsedZipIndex(bytes);
+    PARSED_ZIP_INDEX_CACHE.set(bytes, index);
+    return index;
+}
+
+/** 仅对标准非 ZIP64、非加密、无 data-descriptor、无重复项且环境支持 deflate-raw 流的归档走原生直读。 */
+export function canReadZipIndexDirectly(index: ParsedZipIndex | null): index is ParsedZipIndex {
+    return Boolean(
+        index
+        && index.canSplice
+        && !index.hasDataDescriptors
+        && !index.hasUnsupportedMethod
+        && (!index.hasDeflateEntries || typeof DecompressionStream === 'function'),
+    );
 }
 
 /** Keep unchanged STORE entries in their original compression mode, without inflating media just to deflate it again. */
 export function preserveStoredDocumentEntries(zip: JSZip, bytes: Uint8Array, changedPaths: ReadonlySet<string>): void {
     // Compression hints come from the ZIP central directory (standard & ZIP64), not JSZip's private compressed-data objects.
     // Unsupported/malformed metadata is left to JSZip's normal generation path and the caller's archive safety checks.
-    const entries = parseCentralDirectoryEntries(bytes);
-    if (!entries) return;
-    const methods = new Map<string, number>();
-    for (const entry of entries) methods.set(entry.name, entry.method);
-    for (const [name, method] of methods) {
+    const index = getParsedZipIndex(bytes);
+    if (!index) return;
+    for (const [name, entryMeta] of index.byName) {
         const entry = zip.file(name);
         // JSZip keeps the final duplicate and sanitizes path components; hints must identify that exact original name.
-        if (method === 0 && entry?.unsafeOriginalName === name && !changedPaths.has(name)) entry.options.compression = 'STORE';
+        if (entryMeta.method === 0 && entry?.unsafeOriginalName === name && !changedPaths.has(name)) entry.options.compression = 'STORE';
     }
 }
 
 interface SplicePlan {
-    readonly existingByName: Map<string, {entry: ParsedCentralEntry; dataStart: number}>;
+    readonly existingByName: Map<string, {entry: ParsedZipEntry; dataStart: number}>;
     readonly orderedNames: string[];
 }
 
@@ -195,27 +286,17 @@ function prepareSplicePlan(
     controls: DocumentArchiveControls,
 ): SplicePlan | null {
     if (controls.signal?.aborted) throw controls.signal.reason;
-    const parsed = parseCentralDirectoryEntries(source);
-    if (!parsed || parsed.length === 0) return null;
+    const index = getParsedZipIndex(source);
+    if (!index || !index.canSplice) return null;
 
-    const view = new DataView(source.buffer, source.byteOffset, source.byteLength);
-    const seen = new Set<string>();
-    const existingByName = new Map<string, {entry: ParsedCentralEntry; dataStart: number}>();
+    const existingByName = new Map<string, {entry: ParsedZipEntry; dataStart: number}>();
     const orderedNames: string[] = [];
-    for (const entry of parsed) {
-        if (seen.has(entry.name) || entry.hasZip64Field || (entry.flags & 0x1) !== 0) return null;
-        if (entry.localHeaderOffset + 30 > source.length || view.getUint32(entry.localHeaderOffset, true) !== 0x04034b50) return null;
-        const localNameLen = view.getUint16(entry.localHeaderOffset + 26, true);
-        const localExtraLen = view.getUint16(entry.localHeaderOffset + 28, true);
-        const dataStart = entry.localHeaderOffset + 30 + localNameLen + localExtraLen;
-        if (dataStart + entry.compressedSize > source.length) return null;
-        seen.add(entry.name);
-        existingByName.set(entry.name, {entry, dataStart});
+    for (const entry of index.entries) {
+        existingByName.set(entry.name, {entry, dataStart: index.dataStarts.get(entry.name)!});
         orderedNames.push(entry.name);
     }
     for (const name of replacements.keys()) {
-        if (!seen.has(name)) {
-            seen.add(name);
+        if (!existingByName.has(name)) {
             orderedNames.push(name);
         }
     }
@@ -234,16 +315,14 @@ export function assertArchiveSafetyFromBytes(
     bytes: Uint8Array,
     label: 'ePub' | 'DOCX' | 'PPTX' | 'XLSX',
 ): boolean {
-    const entries = parseCentralDirectoryEntries(bytes);
-    if (!entries || entries.length === 0) return false;
-    if (entries.length > ARCHIVE_ENTRY_LIMIT) {
+    const index = getParsedZipIndex(bytes);
+    if (!index || index.entries.length === 0) return false;
+    if (index.entries.length > ARCHIVE_ENTRY_LIMIT) {
         throw new Error(`${label} 文件包含过多压缩项，已停止解析`);
     }
-    const seen = new Set<string>();
+    if (index.duplicateNames.size > 0 || index.hasZip64OrEncrypted) return false;
     let totalBytes = 0;
-    for (const entry of entries) {
-        if (seen.has(entry.name) || entry.hasZip64Field || (entry.flags & 0x1) !== 0) return false;
-        seen.add(entry.name);
+    for (const entry of index.entries) {
         const entryLimit = isArchiveMediaEntry(entry.name) ? ARCHIVE_MEDIA_ENTRY_BYTES_LIMIT : ARCHIVE_TEXT_ENTRY_BYTES_LIMIT;
         if (entry.uncompressedSize > entryLimit) {
             throw new Error(`${label} 文件中的单个内容项过大，已停止解析`);
@@ -298,6 +377,33 @@ async function readStreamBytesBounded(
     return output;
 }
 
+async function readArchiveEntryTextFromIndex(
+    source: Uint8Array,
+    index: ParsedZipIndex,
+    path: string,
+    signal?: AbortSignal,
+): Promise<string | null> {
+    signal?.throwIfAborted();
+    if (index.duplicateNames.has(path)) return null;
+    const entry = index.byName.get(path);
+    if (!entry || entry.hasZip64Field || (entry.flags & 0x1) !== 0 || (entry.flags & 0x8) !== 0) return null;
+    const dataStart = index.dataStarts.get(path);
+    if (dataStart === undefined) return null;
+    const slice = source.subarray(dataStart, dataStart + entry.compressedSize);
+    if (entry.method === 0) {
+        if (slice.byteLength > ARCHIVE_TEXT_ENTRY_BYTES_LIMIT) {
+            throw new Error('压缩项实际解压内容过大，已停止解析');
+        }
+        return UTF8_DECODER.decode(slice);
+    }
+    if (entry.method === 8 && typeof DecompressionStream === 'function') {
+        const stream = new Blob([slice as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        const inflated = await readStreamBytesBounded(stream, entry.compressedSize, signal);
+        return UTF8_DECODER.decode(inflated);
+    }
+    return null;
+}
+
 /** 无需 JSZip.loadAsync 直接读取标准 ZIP 内单个文本条目（受同样解压大小与压缩比保护）；不支持或缺失时返回 null。 */
 export async function readArchiveEntryTextFromBytes(
     source: Uint8Array,
@@ -305,32 +411,46 @@ export async function readArchiveEntryTextFromBytes(
     signal?: AbortSignal,
 ): Promise<string | null> {
     signal?.throwIfAborted();
-    const entries = parseCentralDirectoryEntries(source);
-    if (!entries || entries.length === 0) return null;
-    const matched = entries.filter(entry => entry.name === path);
-    if (matched.length !== 1) return null;
-    const entry = matched[0]!;
-    if (entry.hasZip64Field || (entry.flags & 0x1) !== 0) return null;
-    const view = new DataView(source.buffer, source.byteOffset, source.byteLength);
-    if (entry.localHeaderOffset + 30 > source.length || view.getUint32(entry.localHeaderOffset, true) !== 0x04034b50) return null;
-    const localNameLen = view.getUint16(entry.localHeaderOffset + 26, true);
-    const localExtraLen = view.getUint16(entry.localHeaderOffset + 28, true);
-    const dataStart = entry.localHeaderOffset + 30 + localNameLen + localExtraLen;
-    if (dataStart + entry.compressedSize > source.length) return null;
-    const slice = source.subarray(dataStart, dataStart + entry.compressedSize);
-    const decoder = new TextDecoder('utf-8', {ignoreBOM: true});
-    if (entry.method === 0) {
-        if (slice.byteLength > ARCHIVE_TEXT_ENTRY_BYTES_LIMIT) {
-            throw new Error('压缩项实际解压内容过大，已停止解析');
-        }
-        return decoder.decode(slice);
+    const index = getParsedZipIndex(source);
+    if (!index || index.entries.length === 0) return null;
+    return readArchiveEntryTextFromIndex(source, index, path, signal);
+}
+
+/** 优先使用弱缓存的 ParsedZipIndex + 原生 DecompressionStream('deflate-raw') 流式直读；遇到 ZIP64、data-descriptor、加密或不支持的压缩算法时自动回退 JSZip。 */
+export async function openArchiveReader(
+    bytes: Uint8Array,
+    label: 'ePub' | 'DOCX' | 'PPTX' | 'XLSX',
+    signal?: AbortSignal,
+): Promise<ArchiveReader> {
+    signal?.throwIfAborted();
+    const index = getParsedZipIndex(bytes);
+    if (canReadZipIndexDirectly(index)) {
+        assertArchiveSafetyFromBytes(bytes, label);
+        return {
+            files: index.filePaths,
+            has: path => index.filePathSet.has(path),
+            readText: (path, entrySignal) => readArchiveEntryTextFromIndex(bytes, index, path, entrySignal),
+        };
     }
-    if (entry.method === 8 && typeof DecompressionStream === 'function') {
-        const stream = new Blob([slice as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-        const inflated = await readStreamBytesBounded(stream, entry.compressedSize, signal);
-        return decoder.decode(inflated);
+    let zip: JSZip;
+    try {
+        const {default: JSZip} = await import('jszip');
+        zip = await awaitDocumentRead(JSZip.loadAsync(bytes), signal);
+    } catch (error) {
+        signal?.throwIfAborted();
+        throw new Error(`${label} 解析失败：${String(error)}`);
     }
-    return null;
+    signal?.throwIfAborted();
+    assertArchiveSafety(zip, label, bytes.byteLength);
+    return {
+        files: Object.entries(zip.files).filter(([, entry]) => !entry.dir).map(([path]) => path),
+        has: path => Boolean(zip.file(path)),
+        readText: async (path, entrySignal) => {
+            entrySignal?.throwIfAborted();
+            const entry = zip.file(path);
+            return entry ? readArchiveText(entry, entrySignal) : null;
+        },
+    };
 }
 
 async function compressDeflateRawAsync(
@@ -457,7 +577,7 @@ function finalizeSplicedChunks(
     return {chunks, length: offset + centralSize + 22};
 }
 
-function buildEntryFromExisting(source: Uint8Array, existing: {entry: ParsedCentralEntry; dataStart: number}): PreparedEntryData {
+function buildEntryFromExisting(source: Uint8Array, existing: {entry: ParsedZipEntry; dataStart: number}): PreparedEntryData {
     const entry = existing.entry;
     return {
         rawName: entry.rawName,
@@ -476,7 +596,7 @@ function buildEntryFromExisting(source: Uint8Array, existing: {entry: ParsedCent
 function buildEntryMeta(
     name: string,
     replacement: SpliceArchiveEntry,
-    existing: {entry: ParsedCentralEntry; dataStart: number} | undefined,
+    existing: {entry: ParsedZipEntry; dataStart: number} | undefined,
     rawBytes: Uint8Array,
     compressed: Uint8Array,
 ): PreparedEntryData {
@@ -494,6 +614,49 @@ function buildEntryMeta(
     };
 }
 
+async function prepareSplicedEntriesAsync(
+    source: Uint8Array,
+    plan: SplicePlan,
+    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
+    options: SpliceDocumentArchiveOptions,
+    signal?: AbortSignal,
+): Promise<PreparedEntryData[]> {
+    const level = options.compressionLevel ?? 3;
+    const prepared = new Array<PreparedEntryData>(plan.orderedNames.length);
+    const pending: Array<{index: number; name: string; replacement: SpliceArchiveEntry; existing: {entry: ParsedZipEntry; dataStart: number} | undefined}> = [];
+    for (let index = 0; index < plan.orderedNames.length; index += 1) {
+        signal?.throwIfAborted();
+        const name = plan.orderedNames[index]!;
+        const replacement = replacements.get(name);
+        const existing = plan.existingByName.get(name);
+        if (!replacement) {
+            prepared[index] = buildEntryFromExisting(source, existing!);
+        } else {
+            pending.push({index, name, replacement, existing});
+        }
+    }
+    const concurrency = Math.max(1, Math.floor(options.concurrency ?? DEFAULT_SPLICE_CONCURRENCY));
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+        while (cursor < pending.length) {
+            signal?.throwIfAborted();
+            const job = pending[cursor++]!;
+            const rawBytes = typeof job.replacement.data === 'string'
+                ? UTF8_ENCODER.encode(job.replacement.data)
+                : job.replacement.data;
+            const compressed = job.replacement.compression === 'STORE'
+                ? rawBytes
+                : await compressDeflateRawAsync(rawBytes, level, signal);
+            prepared[job.index] = buildEntryMeta(job.name, job.replacement, job.existing, rawBytes, compressed);
+        }
+    };
+    const workerCount = Math.min(concurrency, pending.length);
+    if (workerCount > 0) {
+        await Promise.all(Array.from({length: workerCount}, () => worker()));
+    }
+    return prepared;
+}
+
 function mergeSplicedChunks(spliced: {chunks: Uint8Array[]; length: number}): Uint8Array {
     const output = new Uint8Array(spliced.length);
     let cursor = 0;
@@ -504,7 +667,7 @@ function mergeSplicedChunks(spliced: {chunks: Uint8Array[]; length: number}): Ui
     return output;
 }
 
-/** 异步原生 CompressionStream('deflate-raw') 拼接（无原生流时自动回退 pako），避免阻塞主线程且显著加速大 XML 导出。 */
+/** 异步原生 CompressionStream('deflate-raw') 限并发拼接（无原生流时自动回退 pako），避免阻塞主线程且显著加速大 XML 导出。 */
 export async function spliceDocumentArchiveAsync(
     source: Uint8Array,
     replacements: ReadonlyMap<string, SpliceArchiveEntry>,
@@ -513,19 +676,22 @@ export async function spliceDocumentArchiveAsync(
 ): Promise<Uint8Array | null> {
     const plan = prepareSplicePlan(source, replacements, options, controls);
     if (!plan) return null;
-    const level = options.compressionLevel ?? 3;
-    const prepared = await Promise.all(plan.orderedNames.map(async (name) => {
-        if (controls.signal?.aborted) throw controls.signal.reason;
-        const replacement = replacements.get(name);
-        const existing = plan.existingByName.get(name);
-        if (!replacement) return buildEntryFromExisting(source, existing!);
-        const rawBytes = typeof replacement.data === 'string' ? UTF8_ENCODER.encode(replacement.data) : replacement.data;
-        const compressed = replacement.compression === 'STORE'
-            ? rawBytes
-            : await compressDeflateRawAsync(rawBytes, level, controls.signal);
-        return buildEntryMeta(name, replacement, existing, rawBytes, compressed);
-    }));
+    const prepared = await prepareSplicedEntriesAsync(source, plan, replacements, options, controls.signal);
     return mergeSplicedChunks(finalizeSplicedChunks(prepared, controls));
+}
+
+/** 限并发异步拼接并直接返回零拷贝分块 Blob，避免大文件导出末尾分配同等大小的连续 Uint8Array。 */
+export async function spliceDocumentArchiveBlobAsync(
+    source: Uint8Array,
+    replacements: ReadonlyMap<string, SpliceArchiveEntry>,
+    options: SpliceDocumentArchiveOptions = {},
+    controls: DocumentArchiveControls = {},
+): Promise<Blob | null> {
+    const plan = prepareSplicePlan(source, replacements, options, controls);
+    if (!plan) return null;
+    const prepared = await prepareSplicedEntriesAsync(source, plan, replacements, options, controls.signal);
+    const {chunks} = finalizeSplicedChunks(prepared, controls);
+    return new Blob(chunks as BlobPart[], {type: options.mimeType || 'application/zip'});
 }
 
 function collectArchiveChunks(

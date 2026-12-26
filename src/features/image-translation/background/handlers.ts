@@ -12,6 +12,7 @@ import {IMAGE_PROGRESS_MESSAGE_TYPE, isImageTranslationStage, normalizeImageProg
 import {getUnsupportedLocalOcrLanguageLabel, type ImageOcrLanguageCode, type ImageOcrDownloadState} from '@/src/features/image-translation/ocrLanguages';
 import {routeImageTranslationTier, type ImageComplexityHints, type ImageOcrEngineMode} from '../cloud/hybridRouter';
 import type {VisionEngineResult} from '../cloud/visionEngine';
+import type {ImageBox} from '../core/sceneIr';
 import type {VisionStructuredTranslateRequest} from './visionOcrBridge';
 import {
     IMAGE_OPERATION_TIMEOUT_MS,
@@ -67,6 +68,7 @@ export interface ImageTranslateMessage {
     bypassTranslationCache?: unknown;
     preferRenderPlan?: unknown;
     complexity?: unknown;
+    anchorBoxes?: unknown;
     requestId?: unknown;
     timeoutMs?: unknown;
 }
@@ -176,6 +178,8 @@ function parseComplexityHints(raw: unknown): ImageComplexityHints | undefined {
         logoHeavy?: boolean;
         lowConfidenceOcr?: boolean;
         ocrConfidence?: number;
+        hasAnchorBoxes?: boolean;
+        regionCount?: number;
     } = {};
     if (typeof record.denseDocument === 'boolean') hints.denseDocument = record.denseDocument;
     if (typeof record.isDiagram === 'boolean') hints.isDiagram = record.isDiagram;
@@ -184,7 +188,39 @@ function parseComplexityHints(raw: unknown): ImageComplexityHints | undefined {
     if (typeof record.ocrConfidence === 'number' && Number.isFinite(record.ocrConfidence)) {
         hints.ocrConfidence = record.ocrConfidence;
     }
+    if (typeof record.hasAnchorBoxes === 'boolean') hints.hasAnchorBoxes = record.hasAnchorBoxes;
+    if (typeof record.regionCount === 'number' && Number.isFinite(record.regionCount) && record.regionCount >= 0) {
+        hints.regionCount = record.regionCount;
+    }
     return Object.keys(hints).length > 0 ? hints : undefined;
+}
+
+function parseAnchorBoxes(raw: unknown): ImageBox[] | undefined {
+    if (!Array.isArray(raw) || raw.length === 0) return undefined;
+    const boxes: ImageBox[] = [];
+    for (const item of raw) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+        const candidate = item as Record<string, unknown>;
+        const {x0, y0, x1, y1} = candidate;
+        if (typeof x0 === 'number' && Number.isFinite(x0)
+            && typeof y0 === 'number' && Number.isFinite(y0)
+            && typeof x1 === 'number' && Number.isFinite(x1)
+            && typeof y1 === 'number' && Number.isFinite(y1)
+            && x0 < x1 && y0 < y1) {
+            boxes.push({x0, y0, x1, y1});
+        }
+    }
+    return boxes.length > 0 ? boxes : undefined;
+}
+
+function extractLocalAnchorBoxes(localResult: object): ImageBox[] {
+    const record = localResult as {anchorBoxes?: unknown; lines?: unknown};
+    const explicit = parseAnchorBoxes(record.anchorBoxes);
+    if (explicit) return explicit;
+    if (!Array.isArray(record.lines)) return [];
+    return parseAnchorBoxes(record.lines.map(line => (
+        line && typeof line === 'object' ? (line as {bbox?: unknown}).bbox : undefined
+    ))) ?? [];
 }
 
 /** 创建图片 OCR/翻译/取消/语言包下载 handlers。 */
@@ -318,10 +354,13 @@ export function createImageTranslationBackgroundHandlers(
                                     ...routeInput,
                                     ...(complexity ? {complexity} : {}),
                                 });
+                                const messageAnchors = parseAnchorBoxes(message.anchorBoxes);
                                 if (requestedEngine === 'vision' && !visionReady) {
                                     throw new Error('当前图片翻译服务模型不支持 AI 视觉识图，请先配置支持识图的 AI 模型或切回本地识别');
                                 }
-                                const tryVisionTranslate = async (): Promise<{rendered?: Record<string, unknown>; error?: unknown}> => {
+                                const tryVisionTranslate = async (
+                                    anchorBoxes?: readonly ImageBox[],
+                                ): Promise<{rendered?: Record<string, unknown>; error?: unknown}> => {
                                     let visionImage = image;
                                     try {
                                         if (!visionImage && srcUrl) {
@@ -336,6 +375,7 @@ export function createImageTranslationBackgroundHandlers(
                                             targetLanguage,
                                             profile: message.manga ? 'manga' : 'image',
                                             mode: 'translate',
+                                            ...(anchorBoxes?.length ? {anchorBoxes} : {}),
                                             pageTitle: pageContext.title,
                                             imgAlt: pageContext.alt,
                                             figcaption: pageContext.figcaption,
@@ -371,6 +411,7 @@ export function createImageTranslationBackgroundHandlers(
                                                     ...rendered,
                                                     ocrProvider: 'vision-llm',
                                                     renderSkipped: false,
+                                                    ...(anchorBoxes?.length ? {routingTier: 'hybrid-b' as const} : {}),
                                                 },
                                             };
                                         }
@@ -388,6 +429,9 @@ export function createImageTranslationBackgroundHandlers(
                                         if (attempt.error) throw attempt.error;
                                         throw new Error(`AI 视觉识图未返回可用区域，且本地 PaddleOCR 暂不支持${unsupportedLocal}文字识别`);
                                     }
+                                } else if (decision.tier === 'hybrid-b' && messageAnchors && dependencies.translateWithVision) {
+                                    const attempt = await tryVisionTranslate(messageAnchors);
+                                    if (attempt.rendered) return attempt.rendered;
                                 }
                                 const inferenceBackend = dependencies.getImageInferenceBackend?.();
                                 const scopedOptions: ImageTranslationTranslateOptions = {
@@ -404,12 +448,21 @@ export function createImageTranslationBackgroundHandlers(
                                 if (requestedEngine === 'hybrid' && visionReady && privacyAllowed
                                     && dependencies.translateWithVision && localResult && typeof localResult === 'object') {
                                     const ocrConfidence = (localResult as {ocrConfidence?: unknown}).ocrConfidence;
-                                    if (typeof ocrConfidence === 'number' && Number.isFinite(ocrConfidence)) {
+                                    const hasConfidence = typeof ocrConfidence === 'number' && Number.isFinite(ocrConfidence);
+                                    const localAnchors = extractLocalAnchorBoxes(localResult);
+                                    if (hasConfidence || localAnchors.length > 0) {
                                         const fallbackDecision = routeImageTranslationTier({
                                             ...routeInput,
-                                            complexity: {...complexity, ocrConfidence},
+                                            complexity: {
+                                                ...complexity,
+                                                ...(hasConfidence ? {ocrConfidence} : {}),
+                                                ...(localAnchors.length > 0 ? {hasAnchorBoxes: true, regionCount: localAnchors.length} : {}),
+                                            },
                                         });
-                                        if (fallbackDecision.tier === 'vision') {
+                                        if (fallbackDecision.tier === 'hybrid-b') {
+                                            const attempt = await tryVisionTranslate(localAnchors);
+                                            if (attempt.rendered) return attempt.rendered;
+                                        } else if (fallbackDecision.tier === 'vision') {
                                             const attempt = await tryVisionTranslate();
                                             if (attempt.rendered) return attempt.rendered;
                                         }

@@ -15,7 +15,8 @@ vi.mock('@/src/platform/browser/capabilities',()=>({browserCapabilities:ports.ca
 vi.mock('@/src/services/config/store',()=>({config:ports.config}));
 vi.mock('@/src/app/translation/runtime',()=>({translateWithCache:ports.translate}));
 vi.mock('@/src/app/background/handlers/imageTranslation',()=>({createImageTranslationBackgroundHandlers:ports.create}));
-vi.mock('@/src/features/image-translation/background/offscreenAdapter',()=>({
+vi.mock('@/src/features/image-translation/background', async importOriginal => ({
+    ...await importOriginal<typeof import('@/src/features/image-translation/background')>(),
     imageTranslationOffscreenAdapter:{translateImage:ports.ocr,fetchImage:ports.offscreenFetch},
     imageTranslationSourceTransport:{fetchImage:ports.sourceFetch,assertImageSource:ports.authorize},
     imageTranslationProgressTransport:{sendProgress:ports.progress},

@@ -28,7 +28,7 @@ import {
 } from './harmonization';
 import {encodeDirtyRectPatchPng, type ImageIoPorts, type ImageSourceLike} from './imageIo';
 import {drawRenderTextBlocks} from './textBlockDraw';
-import {computeTextBlockLayout, type MeasureTelemetry} from './typography';
+import {computeTextBlockLayout, createTokenRefMeasureCache, normalizeCjkLatinOpticalSpacing, type MeasureTelemetry} from './typography';
 import {MIN_LEGIBLE_FONT_SIZE} from './typographyCore';
 
 const PATCH_ENCODE_CONCURRENCY = 4;
@@ -74,7 +74,7 @@ function resolveTranslation(
     const raw = Array.isArray(translations)
         ? translations[index]
         : (translations as Readonly<Record<number, string>>)[paragraph.id];
-    return typeof raw === 'string' ? raw.trim() : '';
+    return typeof raw === 'string' ? normalizeCjkLatinOpticalSpacing(raw.trim()) : '';
 }
 
 function isSingleLineAllCaps(text: string, rowCount: number): boolean {
@@ -115,6 +115,51 @@ function expandAllCapsVerticalBox(
         : {x0: base.x0, y0: Math.min(y0, base.y0), x1: base.x1, y1: Math.max(y1, base.y1)};
 }
 
+function colorsMatchFlat(a: readonly [number, number, number], b: readonly [number, number, number]): boolean {
+    return Math.abs(a[0] - b[0]) <= 4 && Math.abs(a[1] - b[1]) <= 4 && Math.abs(a[2] - b[2]) <= 4;
+}
+
+/** 仅在已验证平坦的同色矢量擦除矩形与邻近段落安全间隙内扩充过小字号文本框。 */
+function expandBoxWithinFlatMargin(
+    base: ImageBox,
+    paragraphId: number,
+    primaryBg: readonly [number, number, number],
+    allParagraphs: readonly LayoutParagraph[],
+    vectorErases: readonly VectorEraseRect[],
+    pageWidth: number,
+    pageHeight: number,
+): ImageBox {
+    const flatRect = vectorErases.find(rect =>
+        colorsMatchFlat(rect.fill, primaryBg)
+        && rect.x <= base.x0 + 1
+        && rect.y <= base.y0 + 1
+        && rect.x + rect.width >= base.x1 - 1
+        && rect.y + rect.height >= base.y1 - 1,
+    );
+    if (!flatRect) return base;
+    let x0 = Math.min(base.x0, Math.max(0, flatRect.x));
+    let y0 = Math.min(base.y0, Math.max(0, flatRect.y));
+    let x1 = Math.max(base.x1, Math.min(pageWidth, flatRect.x + flatRect.width));
+    let y1 = Math.max(base.y1, Math.min(pageHeight, flatRect.y + flatRect.height));
+    for (const other of allParagraphs) {
+        if (other.id === paragraphId) continue;
+        if (other.bbox.x1 > base.x0 && other.bbox.x0 < base.x1) {
+            if (other.bbox.y1 <= base.y0) y0 = Math.max(y0, Math.min(base.y0, other.bbox.y1 + 1));
+            else if (other.bbox.y0 >= base.y1) y1 = Math.min(y1, Math.max(base.y1, other.bbox.y0 - 1));
+        }
+    }
+    for (const other of allParagraphs) {
+        if (other.id === paragraphId) continue;
+        if (other.bbox.y1 > y0 && other.bbox.y0 < y1) {
+            if (other.bbox.x1 <= base.x0) x0 = Math.max(x0, Math.min(base.x0, other.bbox.x1 + 1));
+            else if (other.bbox.x0 >= base.x1) x1 = Math.min(x1, Math.max(base.x1, other.bbox.x0 - 1));
+        }
+    }
+    return x0 === base.x0 && y0 === base.y0 && x1 === base.x1 && y1 === base.y1
+        ? base
+        : {x0, y0, x1, y1};
+}
+
 function estimateInitialFontSize(paragraph: LayoutParagraph, bbox: ImageBox): number {
     const boxHeight = Math.max(1, bbox.y1 - bbox.y0);
     const rowCount = Math.max(1, paragraph.sourceBoxes.length);
@@ -135,12 +180,18 @@ async function encodeTexturePatches(
 ): Promise<TexturePatchDescriptor[]> {
     const results = new Array<TexturePatchDescriptor>(texturedBoxes.length);
     let nextIndex = 0;
+    let failed = false;
     const workerCount = Math.min(PATCH_ENCODE_CONCURRENCY, texturedBoxes.length);
     const workers = Array.from({length: workerCount}, async () => {
-        while (nextIndex < texturedBoxes.length) {
+        while (!failed && nextIndex < texturedBoxes.length) {
             const current = nextIndex;
             nextIndex += 1;
-            results[current] = await encodeDirtyRectPatchPng(repairedSource, texturedBoxes[current], ioPorts);
+            try {
+                results[current] = await encodeDirtyRectPatchPng(repairedSource, texturedBoxes[current], ioPorts);
+            } catch (error) {
+                failed = true;
+                throw error;
+            }
         }
     });
     await Promise.all(workers);
@@ -239,8 +290,10 @@ export async function buildImageRenderPlan(
         });
         let lines: readonly string[] | undefined;
 
+        let renderBox = effectiveBox;
         if (measureCtx) {
-            const laidOut = computeTextBlockLayout(measureCtx, {
+            const measureCache = createTokenRefMeasureCache();
+            let laidOut = computeTextBlockLayout(measureCtx, {
                 text: translated,
                 width: boxWidth,
                 height: boxHeight,
@@ -250,7 +303,37 @@ export async function buildImageRenderPlan(
                 isBodyText,
                 sourceLinePitch,
                 telemetry,
+                measureCache,
             });
+            if (backgroundKind === 'solid' && laidOut.fontSize > 0 && laidOut.fontSize < MIN_LEGIBLE_FONT_SIZE) {
+                const expandedBox = expandBoxWithinFlatMargin(
+                    effectiveBox,
+                    paragraph.id,
+                    paragraph.primaryBg,
+                    layout.paragraphs,
+                    vectorErases,
+                    layout.width,
+                    layout.height,
+                );
+                if (expandedBox !== effectiveBox) {
+                    const expandedLayout = computeTextBlockLayout(measureCtx, {
+                        text: translated,
+                        width: Math.max(1, expandedBox.x1 - expandedBox.x0),
+                        height: Math.max(1, expandedBox.y1 - expandedBox.y0),
+                        maxFontSize,
+                        fontFamily,
+                        fontWeight,
+                        isBodyText,
+                        sourceLinePitch,
+                        telemetry,
+                        measureCache,
+                    });
+                    if (expandedLayout.fontSize > laidOut.fontSize) {
+                        renderBox = expandedBox;
+                        laidOut = expandedLayout;
+                    }
+                }
+            }
             fontSize = laidOut.fontSize;
             lineHeight = laidOut.lineHeight;
             lines = laidOut.lines;
@@ -271,7 +354,7 @@ export async function buildImageRenderPlan(
             id: paragraph.id,
             text: translated,
             sourceText: paragraph.text,
-            bbox: effectiveBox,
+            bbox: renderBox,
             align: paragraph.align,
             fontSize,
             lineHeight,

@@ -13,9 +13,13 @@ import {supportsNativeTranslationBatch, supportsTranslationBatch} from '@/src/se
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {localInferenceLimits} from '@/src/shared/onnx/resources';
 import {createImageTranslationBackgroundHandlers, type ImageOcrLanguageRepository} from './handlers/imageTranslation';
-import {createVisionLlmOcrBridge} from '@/src/features/image-translation/background/visionOcrBridge';
-import {encodeVisionUploadJpeg} from '@/src/features/image-translation/rendering/imageIo';
-import {imageTranslationOffscreenAdapter, imageTranslationProgressTransport, imageTranslationSourceTransport} from '@/src/features/image-translation/background/offscreenAdapter';
+import {
+    createVisionLlmOcrBridge,
+    encodeVisionUploadJpeg,
+    imageTranslationOffscreenAdapter,
+    imageTranslationProgressTransport,
+    imageTranslationSourceTransport,
+} from '@/src/features/image-translation/background';
 
 const DATA_URL_BASE64_RE = /^data:([^;,]+);base64,(.+)$/su;
 
@@ -25,7 +29,7 @@ function createVisionAbortError(): Error {
     return error;
 }
 
-async function encodeVisionUploadInBackground(
+export async function encodeVisionUploadInBackground(
     image: string,
     options: {readonly maxSide: number; readonly quality: number; readonly mimeType: 'image/jpeg'},
     signal?: AbortSignal,

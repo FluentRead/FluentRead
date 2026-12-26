@@ -14,6 +14,7 @@ export interface ImageControlsActions {
     onPrepare(): void;
     onRetranslate?(): void;
     onExportImage?(): void;
+    onCopyImage?(): void;
     onPeekOriginal?(peeking: boolean): void;
     onDismiss?(): void;
     onInspect?(): void;
@@ -67,6 +68,7 @@ export interface ControlsDomRefs {
     dismiss: HTMLButtonElement;
     retranslate: HTMLButtonElement;
     exportImage: HTMLButtonElement;
+    copyImage: HTMLButtonElement;
     actionButtons: HTMLButtonElement[];
 }
 
@@ -86,6 +88,8 @@ export interface ControlsRuntimeState {
     peeking: boolean;
     suppressClick: boolean;
     peekTimer: ReturnType<typeof setTimeout> | null;
+    copyFeedback: 'idle' | 'copied' | 'failed';
+    copyTimer: ReturnType<typeof setTimeout> | null;
 }
 
 export const ISOLATED_CONTROL_EVENTS = [
@@ -170,12 +174,14 @@ export function createControlsDom(): ControlsDomRefs {
     retranslate.hidden = true;
     const exportImage = createControlButton('fr-image-export', '保存译图');
     exportImage.hidden = true;
+    const copyImage = createControlButton('fr-image-copy', '复制译图');
+    copyImage.hidden = true;
     const actionButtons = [button, prepare, inspect, dismiss, modelSettings, serviceSettings];
     return {
         element, feedback, heading, status, spinner, statusText, warningButton,
         progressBar, progressFill, row, more, moreSummary, moreActions, button,
         prepare, modelSettings, serviceSettings, errorDetails, errorSummary,
-        errorText, inspect, dismiss, retranslate, exportImage, actionButtons,
+        errorText, inspect, dismiss, retranslate, exportImage, copyImage, actionButtons,
     };
 }
 
@@ -218,6 +224,16 @@ export function refreshControlsLanguage(
     dom.exportImage.textContent = localize('保存译图');
     dom.exportImage.title = `${brand} · ${localize('保存译图')}`;
     dom.exportImage.setAttribute('aria-label', dom.exportImage.title);
+    const copyLabel = state.copyFeedback === 'copied' ? '已复制' : state.copyFeedback === 'failed' ? '复制失败' : '复制译图';
+    const copyTitle = state.copyFeedback === 'copied'
+        ? localize('已复制')
+        : state.copyFeedback === 'failed'
+            ? localize('复制译图失败，请保存后重试')
+            : localize('复制译图');
+    dom.copyImage.textContent = localize(copyLabel);
+    dom.copyImage.title = `${brand} · ${copyTitle}`;
+    dom.copyImage.setAttribute('aria-label', dom.copyImage.title);
+    dom.copyImage.dataset.copyState = state.copyFeedback;
     const localizedMessage = localize(state.sourceMessage);
     dom.warningButton.textContent = manga ? localize('未绘制') : originalRetained ? dom.inspect.textContent : '!';
     dom.warningButton.title = manga || state.sourceMessage === '部分译文未绘制，请查看图片文字'
@@ -251,8 +267,10 @@ function layoutControlsActions(
     dom.inspect.hidden = !readable || dom.feedback.dataset.manga === 'true';
     const showExport = next === 'translated' && options.exportable === true;
     dom.exportImage.hidden = !showExport;
+    dom.copyImage.hidden = !showExport;
     if (next === 'error') {
         dom.exportImage.remove();
+        dom.copyImage.remove();
         const primary = !dom.prepare.hidden ? dom.prepare : !dom.modelSettings.hidden ? dom.modelSettings : !dom.serviceSettings.hidden ? dom.serviceSettings : dom.button;
         for (const control of dom.actionButtons) {
             const owner = control === primary || (control === dom.inspect && readable) ? dom.row : dom.moreActions;
@@ -268,9 +286,11 @@ function layoutControlsActions(
         }
         if (showExport) {
             if (dom.exportImage.parentElement !== dom.moreActions) dom.moreActions.append(dom.exportImage);
+            if (dom.copyImage.parentElement !== dom.moreActions) dom.moreActions.append(dom.copyImage);
             dom.more.hidden = false;
         } else {
             dom.exportImage.remove();
+            dom.copyImage.remove();
             dom.more.hidden = true;
             dom.more.open = false;
         }

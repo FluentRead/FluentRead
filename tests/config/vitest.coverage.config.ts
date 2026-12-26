@@ -1659,6 +1659,7 @@ export default defineConfig({
                 'src/core/i18n/messages/videoAsrTurbo.ts',
                 'src/features/video-subtitle/offscreen/senseVoiceRunner.ts',
                 'src/shared/image/areaRect.ts',
+                'src/features/image-translation/ocr/mangaOcrDetection.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

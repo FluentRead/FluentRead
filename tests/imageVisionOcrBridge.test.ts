@@ -457,6 +457,57 @@ describe('handlers 实时 1-RTT Vision LLM 路由与回退', () => {
             url: 'https://pbs.twimg.com/media/bad.jpg',
         })).rejects.toThrow('远程图片结果无效');
 
+        const noAuthFetchHandlers = createImageTranslationBackgroundHandlers({
+            translateImage: vi.fn(),
+            fetchImage: vi.fn(),
+            translateTexts: vi.fn(),
+            getTranslationService: () => 'google',
+            supportsBatchTranslation: () => false,
+            downloadLanguages: vi.fn(),
+            markLanguagesDownloaded: vi.fn(),
+        });
+        await expect(noAuthFetchHandlers.find(h => h.type === 'fluentReadImageFetch')!.handle({
+            type: 'fluentReadImageFetch',
+            url: 'https://pbs.twimg.com/media/noauth.jpg',
+        })).rejects.toThrow('图片来源未授权');
+
+        const abortingFetchCancel: {handle?: (msg: {type: 'fluentReadImageCancel'; requestId: string}) => Promise<unknown>} = {};
+        const abortingFetchHandlers = createImageTranslationBackgroundHandlers({
+            translateImage: vi.fn(),
+            fetchImage: vi.fn(async () => 'data:image/png;base64,ok'),
+            assertImageSource: vi.fn(async (_url, opts) => {
+                await abortingFetchCancel.handle?.({type: 'fluentReadImageCancel', requestId: opts.requestId});
+            }),
+            translateTexts: vi.fn(),
+            getTranslationService: () => 'google',
+            supportsBatchTranslation: () => false,
+            downloadLanguages: vi.fn(),
+            markLanguagesDownloaded: vi.fn(),
+        });
+        abortingFetchCancel.handle = abortingFetchHandlers.find(h => h.type === 'fluentReadImageCancel')!.handle;
+        await expect(abortingFetchHandlers.find(h => h.type === 'fluentReadImageFetch')!.handle({
+            type: 'fluentReadImageFetch',
+            url: 'https://pbs.twimg.com/media/abort.jpg',
+            requestId: 'fetch-abort-1',
+        })).rejects.toMatchObject({name: 'AbortError'});
+
+        const okFetch = vi.fn(async () => 'data:image/png;base64,ok');
+        const okFetchHandlers = createImageTranslationBackgroundHandlers({
+            translateImage: vi.fn(),
+            fetchImage: okFetch,
+            assertImageSource: vi.fn(async () => undefined),
+            translateTexts: vi.fn(),
+            getTranslationService: () => 'google',
+            supportsBatchTranslation: () => false,
+            downloadLanguages: vi.fn(),
+            markLanguagesDownloaded: vi.fn(),
+        });
+        await expect(okFetchHandlers.find(h => h.type === 'fluentReadImageFetch')!.handle(
+            {type: 'fluentReadImageFetch', url: 'https://pbs.twimg.com/media/ok.jpg', requestId: 'fetch-ok-1'},
+            {sender: {url: 'https://x.com/post'}},
+        )).resolves.toEqual({success: true, image: 'data:image/png;base64,ok'});
+        expect(okFetch).toHaveBeenCalledWith('https://pbs.twimg.com/media/ok.jpg', expect.objectContaining({documentUrl: 'https://x.com/post'}));
+
         // width/height 非正时 recognize 返回空 lines 不崩
         const zeroBridge = createVisionLlmOcrBridge({
             getService: () => 'openai',
@@ -657,6 +708,144 @@ describe('handlers 实时 1-RTT Vision LLM 路由与回退', () => {
         });
         expect(cancelOperation).not.toHaveBeenCalled();
         await expect(activeOp).rejects.toMatchObject({name: 'AbortError'});
+    });
+
+    it('routes Hybrid-B with message anchorBoxes and post-local anchorBoxes/lines while validating invalid entries', async () => {
+        const regions = [{bbox: [10, 10, 200, 40] as [number, number, number, number], source: 'Hi', translation: '嗨', role: 'body' as const, align: 'left' as const, skipRender: false}];
+        const translateWithVision = vi.fn(async (_image: string, _options?: {readonly anchorBoxes?: readonly unknown[]}) => ({
+            mode: 'translate' as const, service: 'openai', model: 'gpt-5-mini', cacheKey: 'hb', cached: false, regions, droppedCount: 0,
+        }));
+        const renderPreRecognizedImage = vi.fn(async () => ({image: 'data:image/png;base64,hb', lines: [{sourceText: 'Hi', text: '嗨'}]}));
+        const translateImage = vi.fn(async () => ({image: 'data:image/png;base64,local', lines: []}));
+
+        const handlers = createImageTranslationBackgroundHandlers({
+            translateImage,
+            fetchImage: vi.fn(),
+            translateTexts: vi.fn(),
+            getTranslationService: () => 'openai',
+            getWasmThreads: () => 4,
+            isCrossOriginIsolated: () => true,
+            isVisionOcrConfigured: () => true,
+            isPrivacyImageAllowed: () => true,
+            translateWithVision,
+            renderPreRecognizedImage,
+            supportsBatchTranslation: () => false,
+            downloadLanguages: vi.fn(),
+            markLanguagesDownloaded: vi.fn(),
+        });
+        const translate = handlers.find(h => h.type === 'fluentReadImageTranslate')!;
+
+        // Pre-local hybrid-b when message provides valid anchorBoxes + denseDocument
+        const preLocal = await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,a',
+            sourceLanguage: 'en',
+            ocrEngine: 'hybrid',
+            complexity: {hasAnchorBoxes: true, denseDocument: true, regionCount: 2},
+            anchorBoxes: [
+                {x0: 10, y0: 20, x1: 100, y1: 60},
+                'bad',
+                {x0: 50, y0: 20, x1: 50, y1: 60},
+                null,
+            ],
+        });
+        expect(preLocal).toMatchObject({success: true, ocrProvider: 'vision-llm', routingTier: 'hybrid-b'});
+        expect(translateWithVision).toHaveBeenLastCalledWith('data:image/png;base64,a', expect.objectContaining({
+            anchorBoxes: [{x0: 10, y0: 20, x1: 100, y1: 60}],
+        }));
+        expect(translateImage).not.toHaveBeenCalled();
+
+        // Pre-local hybrid-b with empty Vision response falls through to local OCR
+        translateWithVision.mockResolvedValueOnce({
+            mode: 'translate' as const, service: 'openai', model: 'gpt-5-mini', cacheKey: 'hb-empty', cached: false, regions: [], droppedCount: 0,
+        });
+        translateImage.mockResolvedValueOnce({image: 'data:image/png;base64,pre-empty-local', lines: []} as never);
+        expect(await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,a',
+            sourceLanguage: 'en',
+            ocrEngine: 'hybrid',
+            complexity: {hasAnchorBoxes: true, denseDocument: true},
+            anchorBoxes: [{x0: 10, y0: 20, x1: 100, y1: 60}],
+        })).toMatchObject({success: true, image: 'data:image/png;base64,pre-empty-local'});
+        expect(translateImage).toHaveBeenCalledTimes(1);
+
+        // Pre-local hybrid-b without message anchors falls through to local OCR, then routes to hybrid-b with extracted lines
+        const denseLines = Array.from({length: 40}, (_, idx) => ({
+            text: `L${idx}`,
+            bbox: {x0: 10, y0: idx * 20, x1: 200, y1: idx * 20 + 15},
+        }));
+        translateImage.mockResolvedValueOnce({image: 'data:image/png;base64,dense', lines: denseLines} as never);
+        const postDense = await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,a',
+            sourceLanguage: 'en',
+            ocrEngine: 'hybrid',
+        });
+        expect(postDense).toMatchObject({success: true, ocrProvider: 'vision-llm', routingTier: 'hybrid-b'});
+        expect(translateWithVision.mock.lastCall?.[1]?.anchorBoxes).toHaveLength(40);
+
+        // Post-local explicit anchorBoxes + low confidence -> hybrid-b
+        translateImage.mockResolvedValueOnce({
+            image: 'data:image/png;base64,low-anchor',
+            ocrConfidence: 0.4,
+            anchorBoxes: [{x0: 5, y0: 5, x1: 80, y1: 30}],
+            lines: [null],
+        } as never);
+        const postExplicit = await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,a',
+            sourceLanguage: 'en',
+            ocrEngine: 'hybrid',
+        });
+        expect(postExplicit).toMatchObject({success: true, ocrProvider: 'vision-llm', routingTier: 'hybrid-b'});
+
+        // Post-local empty Vision response keeps local result; negative regionCount ignored
+        translateImage.mockResolvedValueOnce({
+            image: 'data:image/png;base64,keep-local',
+            ocrConfidence: 0.4,
+            lines: [{text: 'x', bbox: {x0: 0, y0: 0, x1: 20, y1: 20}}, null],
+        } as never);
+        translateWithVision.mockResolvedValueOnce({
+            mode: 'translate' as const, service: 'openai', model: 'gpt-5-mini', cacheKey: 'hb', cached: false, regions: [], droppedCount: 0,
+        });
+        const keptLocal = await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,a',
+            sourceLanguage: 'en',
+            ocrEngine: 'hybrid',
+            complexity: {regionCount: -3},
+            anchorBoxes: ['invalid-only', {x0: 5, y0: 5, x1: 5, y1: 10}],
+        });
+        expect(keptLocal).toMatchObject({success: true, image: 'data:image/png;base64,keep-local'});
+
+        // High confidence with few local anchors stays local without calling Vision
+        translateWithVision.mockClear();
+        translateImage.mockResolvedValueOnce({
+            image: 'data:image/png;base64,local-ok',
+            ocrConfidence: 0.95,
+            lines: [{text: 'ok', bbox: {x0: 0, y0: 0, x1: 40, y1: 20}}],
+        } as never);
+        const localOk = await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,a',
+            sourceLanguage: 'en',
+            ocrEngine: 'hybrid',
+        });
+        expect(localOk).toMatchObject({success: true, image: 'data:image/png;base64,local-ok'});
+        expect(translateWithVision).not.toHaveBeenCalled();
+
+        // Invalid lines array in localResult produces no anchors
+        translateImage.mockResolvedValueOnce({
+            image: 'data:image/png;base64,no-lines',
+            lines: 'not-array',
+        } as never);
+        expect(await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,a',
+            sourceLanguage: 'en',
+            ocrEngine: 'hybrid',
+        })).toMatchObject({success: true, image: 'data:image/png;base64,no-lines'});
     });
 });
 

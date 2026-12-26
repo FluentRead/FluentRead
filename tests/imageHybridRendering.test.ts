@@ -42,6 +42,7 @@ import {
     createMeasureTelemetry,
     layoutImageTextSecant,
     MAX_IMAGE_LAYOUT_TEXT_LENGTH,
+    normalizeCjkLatinOpticalSpacing,
     tokenizeForImageWrap,
 } from '../src/features/image-translation/rendering/typography';
 import {
@@ -1230,5 +1231,111 @@ describe('renderPlan', () => {
         expect(plan.textBlocks.find(b => b.id === 7)?.bbox).toEqual({x0: 600, y0: 200, x1: 760, y1: 224});
         // id 13 already has height 32 >= capHeight(24) + 2*pad(4) -> not double-expanded.
         expect(plan.textBlocks.find(b => b.id === 13)?.bbox).toEqual({x0: 200, y0: 260, x1: 420, y1: 292});
+    });
+
+    it('normalizes CJK-Latin optical spacing, expands verified flat margins below 9px, and fails fast on patch encoding errors', async () => {
+        expect(normalizeCjkLatinOpticalSpacing('')).toBe('');
+        expect(normalizeCjkLatinOpticalSpacing('Pure Latin 123')).toBe('Pure Latin 123');
+        expect(normalizeCjkLatinOpticalSpacing('中文API接口')).toBe('中文 API 接口');
+        expect(normalizeCjkLatinOpticalSpacing('2026年版本v2.0发布')).toBe('2026 年版本 v2.0 发布');
+        expect(normalizeCjkLatinOpticalSpacing('中文  API  接口 2026  年')).toBe('中文 API 接口 2026 年');
+        expect(normalizeCjkLatinOpticalSpacing('Hello 。Next')).toBe('Hello 。Next');
+
+        const mock = createMockMeasureContext();
+        // Solid block shrunk below MIN_LEGIBLE_FONT_SIZE=9 inside a flat matching vectorEraseRect expands safely within sibling bounds.
+        const expandablePlan = await buildImageRenderPlan({
+            layout: {
+                width: 400,
+                height: 200,
+                isOpaquePage: true,
+                lines: [],
+                paragraphs: [
+                    makeParagraph({id: 1, text: 'Compact note', bbox: {x0: 60, y0: 60, x1: 110, y1: 72}, baselinePitch: 0, capHeight: 10}),
+                    makeParagraph({id: 2, text: 'Top', bbox: {x0: 60, y0: 30, x1: 110, y1: 49}, baselinePitch: 0, capHeight: 10}),
+                    makeParagraph({id: 3, text: 'Bottom', bbox: {x0: 60, y0: 85, x1: 110, y1: 104}, baselinePitch: 0, capHeight: 10}),
+                    makeParagraph({id: 4, text: 'Left', bbox: {x0: 10, y0: 60, x1: 49, y1: 72}, baselinePitch: 0, capHeight: 10}),
+                    makeParagraph({id: 5, text: 'Right', bbox: {x0: 121, y0: 60, x1: 170, y1: 72}, baselinePitch: 0, capHeight: 10}),
+                    makeParagraph({id: 10, text: 'Overlap', bbox: {x0: 70, y0: 62, x1: 90, y1: 70}, baselinePitch: 0, capHeight: 8}),
+                    makeParagraph({id: 6, text: 'NoFlatRect', bbox: {x0: 250, y0: 60, x1: 280, y1: 70}, baselinePitch: 0, capHeight: 8}),
+                    makeParagraph({id: 7, text: 'TightFlat', bbox: {x0: 320, y0: 60, x1: 340, y1: 70}, baselinePitch: 0, capHeight: 8}),
+                    makeParagraph({id: 8, text: 'StillTiny', bbox: {x0: 250, y0: 130, x1: 270, y1: 140}, baselinePitch: 0, capHeight: 8}),
+                    makeParagraph({id: 9, text: 'WrongBg', bbox: {x0: 60, y0: 130, x1: 90, y1: 140}, baselinePitch: 0, capHeight: 8, primaryBg: [20, 20, 20], inkColor: [255, 255, 255]}),
+                ],
+                columns: [],
+            },
+            repair: {
+                vectorEraseRects: [
+                    {x: 20, y: 40, width: 140, height: 56, fill: [255, 255, 255]},
+                    {x: 320, y: 60, width: 20, height: 10, fill: [255, 255, 255]},
+                    {x: 249, y: 129, width: 22, height: 12, fill: [255, 255, 255]},
+                    {x: 40, y: 120, width: 90, height: 40, fill: [255, 255, 255]},
+                ],
+                texturedBoxes: [],
+            },
+            translations: [
+                '使用API接口说明文档内容很长需要扩展',
+                '上', '下', '左', '右', '重叠',
+                '没有平坦底色的超长译文内容',
+                '没有余量的超长译文内容',
+                '依然过小无法达到九像素的超长译文内容',
+                '背景色不匹配的超长译文内容',
+            ],
+            measureCtx: mock.ctx,
+        });
+        expect(expandablePlan.mode).toBe('vector-overlay');
+        expect(expandablePlan.texturePatches).toEqual([]);
+        const expanded = expandablePlan.textBlocks.find(b => b.id === 1)!;
+        expect(expanded.text).toBe('使用 API 接口说明文档内容很长需要扩展');
+        expect(expanded.bbox).toEqual({x0: 50, y0: 50, x1: 120, y1: 84});
+        expect(expanded.fontSize).toBeGreaterThanOrEqual(4);
+        // No flat rect, exact-size flat rect, and wrong-bg rect keep their original bbox.
+        expect(expandablePlan.textBlocks.find(b => b.id === 6)?.bbox).toEqual({x0: 250, y0: 60, x1: 280, y1: 70});
+        expect(expandablePlan.textBlocks.find(b => b.id === 7)?.bbox).toEqual({x0: 320, y0: 60, x1: 340, y1: 70});
+        expect(expandablePlan.textBlocks.find(b => b.id === 9)?.bbox).toEqual({x0: 60, y0: 130, x1: 90, y1: 140});
+
+        // Unexpanded vs expanded that cannot grow fontSize keeps original box.
+        const noGain = await buildImageRenderPlan({
+            layout: {
+                width: 200,
+                height: 200,
+                isOpaquePage: true,
+                lines: [],
+                paragraphs: [makeParagraph({id: 1, text: 'Tiny', bbox: {x0: 20, y0: 20, x1: 24, y1: 26}, baselinePitch: 0, capHeight: 6})],
+                columns: [],
+            },
+            repair: {vectorEraseRects: [{x: 19, y: 19, width: 6, height: 8, fill: [255, 255, 255]}]},
+            translations: ['字字字字字字字字字字字字字字字字字字字字'],
+            measureCtx: mock.ctx,
+        });
+        expect(noGain.textBlocks[0].bbox).toEqual({x0: 20, y0: 20, x1: 24, y1: 26});
+        expect(noGain.textBlocks[0].fontSize).toBe(4);
+
+        // Parallel encoder fails fast: rejection prevents queuing later patches beyond the in-flight concurrency window.
+        let started = 0;
+        const failPorts: ImageIoPorts = {
+            createCanvas: (width, height) => {
+                started += 1;
+                const callIdx = started;
+                return {
+                    width,
+                    height,
+                    getContext: () => ({drawImage: vi.fn()}),
+                    convertToBlob: async () => {
+                        if (callIdx === 1) throw new Error('patch boom');
+                        await new Promise(resolve => setTimeout(resolve, 15));
+                        return new Blob([new Uint8Array([1])], {type: 'image/png'});
+                    },
+                } as unknown as ImageCanvasLike;
+            },
+        };
+        const manyBoxes = Array.from({length: 12}, (_, i) => ({x0: i * 10, y0: 0, x1: i * 10 + 8, y1: 8}));
+        await expect(buildImageRenderPlan({
+            layout: {width: 200, height: 100, isOpaquePage: true, lines: [], paragraphs: [], columns: []},
+            repair: {texturedBoxes: manyBoxes},
+            translations: [],
+            repairedSource: {} as ImageBitmap,
+            ioPorts: failPorts,
+        })).rejects.toThrow('patch boom');
+        expect(started).toBeLessThan(manyBoxes.length);
     });
 });

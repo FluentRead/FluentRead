@@ -301,6 +301,119 @@ describe('Firefox and Safari shared DOM runtime', () => {
         ]);
         expect(readLastError).toHaveBeenCalledTimes(2);
     });
+
+    it('uses same-origin extensionPageMessaging for Firefox MV2 when available with safe fallback and destroy fast-fail', async () => {
+        const doc = makeDocument();
+        let pendingPageReply: ((response: unknown) => void) | undefined;
+        let pageListenerInstalled = true;
+        let throwCrossOrigin = false;
+        let nativeError: {message?: string} | undefined;
+        const pageTarget: ExtensionPageMessageTarget = {};
+        installExtensionPageMessageListener(pageTarget, (message, sender, reply) => {
+            const type = (message as {type?: string}).type;
+            expect(sender.url).toBe('');
+            if (type === 'OFFSCREEN_READY_PING' || type === 'FLUENT_READ_OFFSCREEN_READY') {
+                reply({success: true, ready: true});
+                return true;
+            }
+            if (type === 'HANG') {
+                pendingPageReply = reply;
+                return true;
+            }
+            reply({success: true, via: 'page'});
+            return true;
+        });
+
+        const origCreateElement = doc.createElement.bind(doc);
+        doc.createElement = ((tag: string) => {
+            const el = origCreateElement(tag);
+            if (tag === 'iframe') {
+                Object.defineProperty(el, 'contentWindow', {
+                    get() {
+                        if (throwCrossOrigin) throw new Error('Blocked a frame with origin');
+                        return pageListenerInstalled ? pageTarget : {};
+                    },
+                });
+            }
+            return el;
+        }) as typeof doc.createElement;
+
+        const nativeSend = vi.fn((message: unknown, callback: (response: unknown) => void) => {
+            const type = (message as {type?: string}).type;
+            if (type === 'NATIVE_ERR') {
+                nativeError = {message: 'native ipc error'};
+                callback(undefined);
+                nativeError = undefined;
+                return;
+            }
+            callback({success: true, via: 'native'});
+        });
+        const runtime: OffscreenRuntimeApi & {getURL: typeof getURL} = {
+            getURL,
+            get lastError() { return nativeError; },
+            sendMessage: nativeSend,
+        };
+        const client = createExtensionDomClient({browser: 'firefox', manifestVersion: 2}, () => runtime, () => doc);
+
+        // Zero-IPC path when same-origin listener is present.
+        await expect(client.send({type: 'PING'})).resolves.toEqual({success: true, via: 'page'});
+        expect(nativeSend).not.toHaveBeenCalled();
+
+        // Cross-origin throw falls back cleanly to native runtime.sendMessage and preserves lastError.
+        throwCrossOrigin = true;
+        await expect(client.send({type: 'FALLBACK'})).resolves.toEqual({success: true, via: 'native'});
+        await expect(client.send({type: 'NATIVE_ERR'})).rejects.toThrow('native ipc error');
+        expect(nativeSend).toHaveBeenCalledTimes(2);
+        throwCrossOrigin = false;
+
+        // Missing listener property falls back safely to native runtime.sendMessage.
+        pageListenerInstalled = false;
+        await expect(client.send({type: 'NO_LISTENER'})).resolves.toEqual({success: true, via: 'native'});
+        expect(nativeSend).toHaveBeenCalledTimes(3);
+        pageListenerInstalled = true;
+
+        // Verify document undefined URL branch safely defaults to ''.
+        const doclessClient = createExtensionDomClient({browser: 'firefox', manifestVersion: 2}, () => runtime, () => undefined);
+        await expect(doclessClient.hasDocument()).resolves.toBe(false);
+
+        // Pending zero-IPC request fast-fails when closeDocument() runs during forced rebuild (without waiting on nextHangReply).
+        const nextDoc = makeDocument();
+        let nextHangReply: ((response: unknown) => void) | undefined;
+        let sendCalls = 0;
+        const nextTarget: ExtensionPageMessageTarget = {};
+        installExtensionPageMessageListener(nextTarget, (message, _sender, reply) => {
+            const type = (message as {type?: string}).type;
+            if (type === 'FLUENT_READ_OFFSCREEN_READY') {
+                reply({success: true, ready: true});
+                return true;
+            }
+            sendCalls += 1;
+            if (sendCalls === 1) {
+                nextHangReply = reply;
+                return true;
+            }
+            if (sendCalls === 2) {
+                throw new Error('Could not establish connection. Receiving end does not exist.');
+            }
+            reply({success: true, rebuilt: true});
+            return true;
+        });
+        const origNextCreate = nextDoc.createElement.bind(nextDoc);
+        nextDoc.createElement = ((tag: string) => {
+            const el = origNextCreate(tag);
+            if (tag === 'iframe') Object.defineProperty(el, 'contentWindow', {value: nextTarget});
+            return el;
+        }) as typeof nextDoc.createElement;
+        const rebuildClient = createExtensionDomClient({browser: 'firefox', manifestVersion: 2}, () => runtime, () => nextDoc);
+        const firstHang = rebuildClient.send({type: 'FIRST_HANG'});
+        await vi.waitFor(() => expect(nextHangReply).toBeTypeOf('function'));
+        const triggerRebuild = rebuildClient.send({type: 'TRIGGER_REBUILD'});
+        expect(await firstHang).toEqual({success: true, rebuilt: true});
+        expect(await triggerRebuild).toEqual({success: true, rebuilt: true});
+        expect(sendCalls).toBe(4);
+        // Also ensure pendingPageReply branch isn't left dangling if exercised.
+        expect(pendingPageReply).toBeUndefined();
+    });
 });
 
 

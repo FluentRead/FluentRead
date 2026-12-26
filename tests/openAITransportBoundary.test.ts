@@ -167,6 +167,19 @@ describe('shared OpenAI request and response boundary', () => {
     await expect(lease.holdUntil.mock.calls[0][0]).resolves.toMatchObject({response: expect.any(Response)});
   });
 
+  it.each([0, 1])('respects explicit request.maxRetries=%i over snapshot translationMaxRetries', async explicitRetries => {
+    setRuntimeFetch(async () => textResponse());
+    const observedRetries: number[] = [];
+    await translateOpenAICompatible(
+      request({maxRetries: explicitRetries}, {translationMaxRetries: 3}),
+      execution(async call => {
+        observedRetries.push(call.maxRetries);
+        return '译文';
+      }),
+    );
+    expect(observedRetries).toEqual([explicitRetries]);
+  });
+
   it.each([
     ['image_url is not supported by this model', true],
     ['invalid model request', false],

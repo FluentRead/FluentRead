@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/core/translationPolicies.ts
  * 文件职责：抽离文档分段翻译中的纯拆批、优先级重排校验、部分译文提取、退避延迟计算、表情符号清洗及篇章块构造策略。
- * 主要内容：导出 boundedBatchLimit、takeTranslationBatch、applySegmentPriorityOrder、stripInventedPictographs、buildDocumentContext、buildDocumentDiscourseBlocks、extractPartialBatchTranslations 与 computeRetryBackoffDelay，使文档翻译编排器保持轻量且各策略可独立 100% 单测。
+ * 主要内容：导出 boundedBatchLimit、resolveBatchProfileLimit、takeTranslationBatch、applySegmentPriorityOrder、stripInventedPictographs、buildDocumentContext、buildDocumentDiscourseBlocks、extractPartialBatchTranslations 与 computeRetryBackoffDelay，使文档翻译编排器保持轻量且各策略可独立 100% 单测。
  * 模块边界：无浏览器、网络、定时器或服务层依赖的纯算法模块，供 services/translation 复用，不发起翻译或持有会话状态。
  */
 import type {DocumentSegment} from './document';
@@ -14,6 +14,11 @@ export interface DocumentDiscourseBlockSpec {
 }
 
 const PICTOGRAPH = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
+
+/** 解析服务默认批处理参数；未提供或非正数/非有限值时回退到保守默认。 */
+export function resolveBatchProfileLimit(value: number | undefined, fallback: number): number {
+    return Number.isFinite(value) && value! >= 1 ? Math.floor(value!) : fallback;
+}
 
 /** 将调用方传入的批次数量/字符上限收敛到 [1, fallback] 的正整数范围。 */
 export function boundedBatchLimit(value: number | undefined, fallback: number): number {

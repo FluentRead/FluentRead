@@ -6,7 +6,7 @@
  */
 import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {markRaw, nextTick, reactive, ref, shallowRef} from 'vue';
+import {markRaw, nextTick, reactive, ref, shallowRef, toRaw} from 'vue';
 import {Config} from '@/src/core/config/model';
 import {parseDocument, type DocumentHistorySummary, type DocumentQueueItem, type ParsedDocument, type RichOutlineItem} from '@/src/app/document-translation';
 
@@ -619,7 +619,7 @@ describe('useDocumentHistory (including P3-06 regression)', () => {
     const listChecked = vi.fn(async () => ({status: 'ok' as const, entries}));
     const removeChecked = vi.fn(async () => ({status: 'removed' as const}));
     const clear = vi.fn(async () => true);
-    const save = vi.fn(async () => false);
+    const save = vi.fn(async (_item: DocumentQueueItem, _snapshot: {bytes: Uint8Array; [key: string]: unknown}) => false);
     const openHistoryById = vi.fn(async () => undefined);
     const onBeforeOpenHistory = vi.fn();
 
@@ -718,14 +718,25 @@ describe('useDocumentHistory (including P3-06 regression)', () => {
     history.scheduleHistorySave();
     history.persistHistory();
     expect(oversized.historyPayloadSkipped).toBe(true);
-    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(2);
+    const firstCall = save.mock.calls[0]!;
+    expect(toRaw(firstCall[0])).toBe(oversized);
+    expect(firstCall[1]).toMatchObject({
+      id: oversized.historyId,
+      size: 200 * 1024 * 1024,
+      hasPayload: false,
+    });
+    expect(firstCall[1].bytes).toBeInstanceOf(Uint8Array);
+    expect(firstCall[1].bytes.byteLength).toBe(0);
 
-    // updatePdfAnnotations (both non-PDF and PDF)
+    // updatePdfAnnotations (both non-PDF and PDF; debounced save)
+    save.mockClear();
     activeTask.value = conflict;
     history.updatePdfAnnotations([]);
     activeTask.value = richItem;
     history.updatePdfAnnotations([]);
     expect(richItem.revision).toBe(2);
+    expect(save).not.toHaveBeenCalled();
 
     // openHistory busy guard
     queueBusy = true;
@@ -819,6 +830,119 @@ describe('useDocumentHistory (including P3-06 regression)', () => {
     history.rememberOpenDocument('x');
     expect(history.openDocumentId()).toBeNull();
     history.dispose();
+  });
+
+  it('debounces PDF annotation saves (350ms) and flushes cleanly on persistHistory, beforeunload, and dispose', async () => {
+    vi.useFakeTimers();
+    const listeners = new Map<string, Set<EventListener>>();
+    const mockWindow = {
+      addEventListener: vi.fn((event: string, listener: EventListener) => {
+        const set = listeners.get(event) ?? new Set<EventListener>();
+        set.add(listener);
+        listeners.set(event, set);
+      }),
+      removeEventListener: vi.fn((event: string, listener: EventListener) => {
+        listeners.get(event)?.delete(listener);
+      }),
+    };
+    const origWindow = globalThis.window;
+    vi.stubGlobal('window', mockWindow);
+    try {
+      const save = vi.fn(async () => true);
+      const pdfTask = {
+        id: 1,
+        name: 'paper.pdf',
+        mimeType: 'application/pdf',
+        bytes: new Uint8Array([1, 2, 3]),
+        document: {fileName: 'paper.pdf', format: 'pdf', segments: [{id: 0, source: 'Hello'}], binary: {kind: 'pdf', pages: [{pageNumber: 1}]}},
+        translations: ['你好'],
+        pdfAnnotations: [],
+        revision: 0,
+        savedRevision: 0,
+        historyId: 'f'.repeat(32),
+      } as unknown as DocumentQueueItem;
+      const history = useDocumentHistory({
+        historyAvailable: true,
+        history: {listChecked: vi.fn(async () => ({status: 'ok' as const, entries: []})), removeChecked: vi.fn(), clear: vi.fn()},
+        historyCommitter: {save},
+        documentQueue: ref([pdfTask]),
+        activeTask: ref(pdfTask),
+        parsedDocument: ref(pdfTask.document!),
+        language: ref('zh-CN'),
+        isDisposed: () => false,
+        isQueueBusy: () => false,
+        taskSegments: i => i.document!.segments,
+        openHistoryById: vi.fn(async () => undefined),
+        onBeforeOpenHistory: vi.fn(),
+        t: v => v,
+        translateLegacy: v => v,
+      });
+
+      // Rapid updates reset the 350ms debounce window and attach only one beforeunload listener.
+      history.updatePdfAnnotations([]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(save).not.toHaveBeenCalled();
+      history.updatePdfAnnotations([]);
+      expect(mockWindow.addEventListener).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(349);
+      expect(save).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(mockWindow.removeEventListener).toHaveBeenCalledTimes(1);
+
+      // Explicit persistHistory flushes immediately and removes beforeunload listener.
+      save.mockClear();
+      history.updatePdfAnnotations([]);
+      history.persistHistory();
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(mockWindow.removeEventListener).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(save).toHaveBeenCalledTimes(1);
+
+      // beforeunload flushes pending annotation save immediately and cleans up listener.
+      save.mockClear();
+      history.updatePdfAnnotations([]);
+      for (const listener of [...(listeners.get('beforeunload') ?? [])]) listener(new Event('beforeunload'));
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(listeners.get('beforeunload')?.size ?? 0).toBe(0);
+
+      // dispose() flushes pending annotation save immediately and clears timer.
+      save.mockClear();
+      history.updatePdfAnnotations([]);
+      history.dispose();
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(listeners.get('beforeunload')?.size ?? 0).toBe(0);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(save).toHaveBeenCalledTimes(1);
+
+      // historyAvailable=false skips timer and listener registration.
+      const disabled = useDocumentHistory({
+        historyAvailable: false,
+        history: {listChecked: vi.fn(async () => ({status: 'ok' as const, entries: []})), removeChecked: vi.fn(), clear: vi.fn()},
+        historyCommitter: {save},
+        documentQueue: ref([pdfTask]),
+        activeTask: ref(pdfTask),
+        parsedDocument: ref(pdfTask.document!),
+        language: ref('zh-CN'),
+        isDisposed: () => false,
+        isQueueBusy: () => false,
+        taskSegments: i => i.document!.segments,
+        openHistoryById: vi.fn(async () => undefined),
+        onBeforeOpenHistory: vi.fn(),
+        t: v => v,
+        translateLegacy: v => v,
+      });
+      save.mockClear();
+      const addsBefore = mockWindow.addEventListener.mock.calls.length;
+      disabled.updatePdfAnnotations([]);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(save).not.toHaveBeenCalled();
+      expect(mockWindow.addEventListener).toHaveBeenCalledTimes(addsBefore);
+      disabled.dispose();
+    } finally {
+      vi.stubGlobal('window', origWindow);
+      vi.useRealTimers();
+    }
   });
 });
 

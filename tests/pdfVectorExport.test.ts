@@ -51,6 +51,7 @@ import {
 } from '@/src/features/document-translation/services/pdfVectorEmbed';
 import {createDocumentDownload, parseBinaryDocument} from '@/src/features/document-translation/services/binary';
 import {embedPdfReadingFont} from '@/src/features/document-translation/services/pdfReadingFont';
+import * as pdfLayoutWorkerPool from '@/src/features/document-translation/services/pdfLayoutWorkerPool';
 
 const standardFontDataUrl = join(dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'standard_fonts') + '/';
 const fontBytes = new Uint8Array(readFileSync(new URL('../assets/pdf-fonts/FluentReadNotoSansSC-Regular.woff2', import.meta.url)));
@@ -1984,5 +1985,163 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
             throw new DOMException('cancelled', 'AbortError');
         });
         await expect(embedder.prepareCroppedRegionAsync(1, {}, {x: 0, y: 0, width: 10, height: 10}, midAbort.signal)).rejects.toThrow();
+    });
+
+    it('pipelines vector strip preparation across a 4-page sliding window and cleans up misses, unused prefetches, and aborts', async () => {
+        const src = await PDFDocument.create();
+        const helv = await src.embedFont(StandardFonts.Helvetica);
+        const pages: PdfDocumentPage[] = [];
+        const segments = [];
+        const translations: string[] = [];
+        for (let i = 1; i <= 5; i += 1) {
+            const p = src.addPage([400, 600]);
+            p.drawText(`VectorPage ${i}`, {x: 40, y: 520, size: 12, font: helv});
+            pages.push({
+                pageNumber: i,
+                width: 400,
+                height: 600,
+                segmentIndexes: [i - 1],
+                blocks: [
+                    {
+                        segmentIndex: i - 1,
+                        x: 40,
+                        y: 66,
+                        width: 140,
+                        height: 18,
+                        kind: 'text',
+                        fontSize: 12,
+                        lineHeight: 14,
+                        lineCount: 1,
+                        fontFamily: 'sans',
+                        fontWeight: 400,
+                        textAlign: 'left',
+                    },
+                    {segmentIndex: -1, x: 40, y: 120, width: 100, height: 14, preserveSource: true, fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+                    {segmentIndex: -1, x: 40, y: 140, width: 100, height: 14, preserveSource: true, fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                        lines: [{x: 40, y: 140, width: 60, height: 12, text: 'Run'}, {x: 100, y: 140, width: 0, height: 12, text: ''}]},
+                ],
+            });
+            segments.push({id: i - 1, source: `VectorPage ${i}`});
+            translations.push(`矢量第${i}页`);
+        }
+        const bytes = await src.save();
+        const doc: ParsedDocument = {
+            fileName: 'prefetch-vector.pdf',
+            format: 'pdf',
+            label: 'PDF 文件',
+            parts: [],
+            segments,
+            binary: {kind: 'pdf', bytes, pages},
+        };
+
+        vi.stubGlobal('navigator', {hardwareConcurrency: 4});
+        const realCreate = pdfLayoutWorkerPool.createPdfComputeWorkerPool;
+        const makePool = (
+            flushAt = 4,
+            onPost?: (message: pdfLayoutWorkerPool.PdfComputeWorkerRequest, port: pdfLayoutWorkerPool.PdfWorkerPort) => void,
+        ) => {
+            let inFlight = 0;
+            let maxInFlight = 0;
+            let maxPoolSize = 0;
+            let totalDispatched = 0;
+            const queued: Array<() => void> = [];
+            const pool = realCreate({
+                maxWorkers: 4,
+                createWorker: () => {
+                    const port: pdfLayoutWorkerPool.PdfWorkerPort = {
+                        onmessage: null,
+                        onerror: null,
+                        postMessage(message) {
+                            inFlight += 1;
+                            totalDispatched += 1;
+                            maxInFlight = Math.max(maxInFlight, inFlight);
+                            maxPoolSize = Math.max(maxPoolSize, pool.size);
+                            if (onPost) {
+                                onPost(message, port);
+                                return;
+                            }
+                            const response = pdfLayoutWorkerPool.handlePdfComputeWorkerRequest(message);
+                            queued.push(() => {
+                                inFlight -= 1;
+                                port.onmessage?.({data: response} as MessageEvent<pdfLayoutWorkerPool.PdfComputeWorkerResponse>);
+                            });
+                            if (queued.length === flushAt || totalDispatched === 5) {
+                                queueMicrotask(() => {
+                                    while (queued.length) queued.pop()!();
+                                });
+                            }
+                        },
+                        terminate: vi.fn(),
+                    };
+                    return port;
+                },
+            });
+            return {pool, stats: () => ({maxInFlight, maxPoolSize, totalDispatched})};
+        };
+
+        try {
+            const parallel = makePool(4);
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(parallel.pool);
+            const output = await renderPdf(doc, translations, 'translated', {
+                pdfVectorLayout: true,
+                pdfFontLoader: async () => fontBytes,
+            });
+            expect(parallel.stats().maxInFlight).toBe(4);
+            expect(parallel.stats().maxPoolSize).toBeGreaterThanOrEqual(2);
+            expect(parallel.stats().totalDispatched).toBe(5);
+            const extracted = await extractText(output);
+            expect(extracted.map((_, i) => extracted[i].includes(`矢量第${i + 1}页`))).toEqual([true, true, true, true, true]);
+            expect(countOrphanIndirectObjects(await PDFDocument.load(output))).toBe(0);
+
+            // Custom strategy covers cache-miss fallback and releasePageDecodeCache(pageNumber) branch.
+            const missPool = makePool(1);
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(missPool.pool);
+            await renderPdf(
+                {...doc, binary: {kind: 'pdf', bytes, pages: [pages[0]]}},
+                ['缓存未命中'],
+                'translated',
+                {pdfVectorLayout: true, pdfFontLoader: async () => fontBytes},
+                [{
+                    id: 'miss-check',
+                    supports: () => true,
+                    async render(ctx) {
+                        const res = await ctx.sourceEmbedder!.prepareStrippedPageAsync(1, ctx.pageData, [], [], ctx.options.signal);
+                        expect(res?.ok).toBe(true);
+                        ctx.sourceEmbedder!.releasePageDecodeCache(1);
+                        ctx.outputPdf.addPage([ctx.pageData.width, ctx.pageData.height]);
+                        return true;
+                    },
+                }],
+            );
+
+            // Early raster fallback on unsupported glyph cleans up unconsumed prefetch entries cleanly.
+            const fallbackPool = makePool(1);
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(fallbackPool.pool);
+            const fallbackRaster = vi.fn(async () => ({data: onePixelPng, format: 'png' as const, textItems: []}));
+            await renderPdf(
+                {...doc, binary: {kind: 'pdf', bytes, pages: [pages[0]]}},
+                ['缺字🦄'],
+                'translated',
+                {pdfVectorLayout: true, pdfFontLoader: async () => fontBytes, pdfPageRasterizer: fallbackRaster},
+            );
+            expect(fallbackRaster).toHaveBeenCalledOnce();
+
+            // Abort while multiple vector strip jobs are in flight leaves zero unhandled rejections.
+            const controller = new AbortController();
+            const abortPool = makePool(4, () => {
+                if (abortPool.stats().maxInFlight >= 2) {
+                    queueMicrotask(() => controller.abort(new Error('abort-vector-prefetch')));
+                }
+            });
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(abortPool.pool);
+            await expect(renderPdf(doc, translations, 'translated', {
+                pdfVectorLayout: true,
+                pdfFontLoader: async () => fontBytes,
+                signal: controller.signal,
+            })).rejects.toThrow('abort-vector-prefetch');
+            expect(abortPool.stats().maxInFlight).toBeGreaterThanOrEqual(2);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });

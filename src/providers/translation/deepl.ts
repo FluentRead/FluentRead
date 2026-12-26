@@ -14,6 +14,7 @@ import {getTranslationProviderLanguages, requireTranslationProviderConfig} from 
 import {createHttpStatusError} from '@/src/platform/http/errors';
 import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
+import {NATIVE_BATCH_PROVIDER_LIMITS} from '@/src/core/translation/nativeBatch';
 import {readNativeBatchJson, translateNativeTextBatch} from './native-batch';
 
 async function deepl(message: TranslationProviderRequest<string | string[]>) {
@@ -65,7 +66,7 @@ async function deepl(message: TranslationProviderRequest<string | string[]>) {
         const result = await readNativeBatchJson<{translations?: Array<{text?: unknown}>} | null>(resp, 'DeepL 返回的不是有效 JSON', message.abortSignal);
         if (message.abortSignal?.aborted) throw abortErrorFromSignal(message.abortSignal);
         return Array.isArray(result?.translations) ? result.translations.map(item => item?.text) : undefined;
-    }, message.abortSignal, 'DeepL 返回数据格式异常：缺少译文', enableNativeBatch);
+    }, message.abortSignal, 'DeepL 返回数据格式异常：缺少译文', enableNativeBatch, NATIVE_BATCH_PROVIDER_LIMITS.deepl);
 }
 
 export default deepl;

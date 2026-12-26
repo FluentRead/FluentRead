@@ -8,6 +8,7 @@ import {
     extractPdfPageInternalLinks,
     MAX_PDF_LINK_ANNOTATIONS_PER_PAGE,
     normalizePdfAnnotationRect,
+    type PdfJsPageAnnotationsLike,
 } from '@/src/features/document-translation/services/pdfLinkAnnotations';
 import {computePaperPopoverPosition} from '@/src/features/document-translation/ui/paperPopoverPosition';
 import {
@@ -928,6 +929,94 @@ describe('pdfPaperWorkbench controller', () => {
         noAcquire.loadDocument(pdfDoc);
         noAcquire.syncResidentPages([1]);
         noAcquire.dispose();
+        vi.restoreAllMocks();
+    });
+
+    it('cleans up PDF.js page proxies in loadPageLinks on success, extraction error, and stale generation', async () => {
+        const {document, window: win} = parseHTML('<html><body><div id="scope"></div></body></html>');
+        Object.assign(win, {requestAnimationFrame: undefined, cancelAnimationFrame: undefined});
+        const cleanups = {p1: 0, p2: 0, p3: 0};
+        type MockPdfPage = PdfJsPageAnnotationsLike & {cleanup?: () => void};
+        let resolveStalePage!: (value: MockPdfPage) => void;
+        let resolvePage2Cleanup!: () => void;
+        const page2Cleaned = new Promise<void>(resolve => {resolvePage2Cleanup = resolve;});
+        const release = vi.fn();
+        const acquirePdf = vi.fn(() => ({
+            promise: Promise.resolve({
+                getPage: async (pageNumber: number): Promise<MockPdfPage> => {
+                    if (pageNumber === 1) {
+                        return {
+                            getAnnotations: async () => [{subtype: 'Link', dest: [1, {name: 'Fit'}], rect: [10, 10, 40, 20]}],
+                            cleanup: () => {cleanups.p1 += 1;},
+                        };
+                    }
+                    if (pageNumber === 2) {
+                        return {
+                            getAnnotations: async () => [{subtype: 'Link', dest: [1, {name: 'Fit'}], rect: [10, 10, 40, 20]}],
+                            cleanup: () => {
+                                cleanups.p2 += 1;
+                                resolvePage2Cleanup();
+                            },
+                        };
+                    }
+                    return new Promise<MockPdfPage>(resolve => {resolveStalePage = resolve;});
+                },
+            }),
+            release,
+        }));
+
+        let throwNextEmit = false;
+        const workbench = createPdfPaperWorkbench({
+            document: document as unknown as Document,
+            resolveScope: () => document.getElementById('scope'),
+            resolveViewportSize: () => ({width: 800, height: 600}),
+            captureReadingPosition: () => undefined,
+            restoreReadingPosition: vi.fn(),
+            jumpToAnchor: vi.fn(),
+            acquirePdf,
+            onStateChange: () => {
+                if (throwNextEmit) {
+                    throwNextEmit = false;
+                    throw new Error('emit boom');
+                }
+            },
+        });
+
+        const pdfDoc: ParsedDocument = {
+            fileName: 'cleanup.pdf',
+            format: 'pdf',
+            label: 'PDF',
+            parts: [],
+            segments: [{id: 0, source: 'Body'}],
+            binary: {
+                kind: 'pdf',
+                bytes: new Uint8Array([1, 2, 3]),
+                pages: [
+                    {pageNumber: 1, width: 600, height: 800, segmentIndexes: [0], blocks: [{segmentIndex: 0, x: 10, y: 10, width: 100, height: 20, fontSize: 12, lineHeight: 14, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'}]},
+                    {pageNumber: 2, width: 600, height: 800, segmentIndexes: [], blocks: []},
+                    {pageNumber: 3, width: 600, height: 800, segmentIndexes: [], blocks: []},
+                ],
+            },
+        };
+        workbench.loadDocument(pdfDoc);
+        workbench.syncResidentPages([1]);
+        await vi.runAllTimersAsync();
+        throwNextEmit = true;
+        workbench.syncResidentPages([2, 3]);
+        await page2Cleaned;
+        // Wait for loadPageLinks finally { lease.release() } microtask before reloading for page 3.
+        await Promise.resolve();
+        // Reload document before page 3 resolves to verify stale-generation cleanup.
+        workbench.loadDocument(pdfDoc);
+        resolveStalePage({
+            getAnnotations: async () => [],
+            cleanup: () => {cleanups.p3 += 1;},
+        });
+        await vi.runAllTimersAsync();
+        expect(throwNextEmit).toBe(false);
+        expect(cleanups).toEqual({p1: 1, p2: 1, p3: 1});
+        expect(release).toHaveBeenCalledTimes(3);
+        workbench.dispose();
         vi.restoreAllMocks();
     });
 });

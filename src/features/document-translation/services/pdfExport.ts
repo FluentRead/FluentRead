@@ -5,6 +5,8 @@
  * 模块边界：仅承担 PDF 二进制导出编排与通用写入工具，不执行 PDF.js 解析或浏览器 Canvas 光栅化；光栅、取色、单块微图、背景修复与字体加载端口由调用方注入。
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
+import {pdfOverlayBlocks} from '../core/pdfBlockFit';
+import type {PdfStripRect} from '../core/pdfContentStrip';
 import {pdfFallbackBidiLine} from '../core/pdfFallbackBidi';
 import type {PDFDict, PDFDocument} from 'pdf-lib';
 import type {PdfReadingPlan} from '../core/pdfReadingPlan';
@@ -19,6 +21,7 @@ import {
     awaitDocumentRead,
     type PdfRasterTextItem,
 } from './binaryShared';
+import type {PreparedStrippedPage} from './pdfVectorEmbed';
 import {
     filterPdfPagesByRange,
     type PdfExportExtendedOptions,
@@ -26,6 +29,76 @@ import {
 import type {
     PdfPageExportStrategy,
 } from './pdf-export/pdfExportStrategy';
+
+const PDF_EXPORT_PREFETCH_WINDOW = 4;
+
+type PdfRect = {x: number; y: number; width: number; height: number};
+
+function clampStripRect(
+    rect: PdfRect,
+    boundary: PdfRect | undefined,
+    contentWidth: number,
+    contentHeight: number,
+): PdfRect | undefined {
+    const left = Math.max(0, rect.x - 0.8, boundary ? boundary.x + 0.5 : 0);
+    const top = Math.max(0, rect.y - 0.8, boundary ? boundary.y + 0.5 : 0);
+    const right = Math.min(contentWidth, rect.x + rect.width + 0.8, boundary ? boundary.x + boundary.width - 0.5 : contentWidth);
+    const bottom = Math.min(contentHeight, rect.y + rect.height + 0.8, boundary ? boundary.y + boundary.height - 0.5 : contentHeight);
+    return right > left && bottom > top ? {x: left, y: top, width: right - left, height: bottom - top} : undefined;
+}
+
+function buildPrefetchedStripRequest(
+    pageData: PdfDocumentPage,
+    visibleTranslations: readonly string[],
+): {eraseRects: PdfStripRect[]; preservedRects: PdfStripRect[]} | undefined {
+    const rotation = pageData.rotation ?? 0;
+    const quarterTurn = rotation === 90 || rotation === 270;
+    const contentWidth = quarterTurn ? pageData.height : pageData.width;
+    const contentHeight = quarterTurn ? pageData.width : pageData.height;
+    const overlays = pdfOverlayBlocks({...pageData, segmentIndexes: pageData.blocks.map(block => block.segmentIndex)})
+        .flatMap(entry => {
+            const {block} = entry;
+            const translation = visibleTranslations[block.segmentIndex] || '';
+            if (!translation.trim() || ![block.x, block.y, block.width, block.height, block.fontSize].every(Number.isFinite)) return [];
+            const x = Math.max(0, Math.min(contentWidth - 1, block.x));
+            const y = Math.max(0, Math.min(contentHeight - 1, block.y));
+            return [{block, x, y}];
+        });
+    if (!overlays.length) return undefined;
+    const overlaidBlocks = new Set(overlays.map(item => item.block));
+    const eraseRects: PdfStripRect[] = [];
+    for (const item of overlays) {
+        const rawRects = item.block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
+        const rects = rawRects?.length ? rawRects : [{x: item.x, y: item.y, width: item.block.width, height: item.block.height}];
+        const boundary = item.block.cellBounds ?? item.block.panelBounds;
+        for (const rect of rects) {
+            const stripRect = clampStripRect(rect, boundary, contentWidth, contentHeight);
+            if (!stripRect) continue;
+            eraseRects.push({...stripRect, blockIndex: eraseRects.length});
+        }
+    }
+    const preservedRects: PdfStripRect[] = [];
+    for (const block of pageData.blocks) {
+        if (overlaidBlocks.has(block)) continue;
+        const rawRects = block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
+        const rects = rawRects?.length ? rawRects : [block];
+        for (const rect of rects) {
+            if (rect.width > 0 && rect.height > 0) {
+                preservedRects.push({x: rect.x, y: rect.y, width: rect.width, height: rect.height});
+            }
+        }
+    }
+    return {eraseRects, preservedRects};
+}
+
+function stripPrefetchKey(
+    pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
+    eraseRects: readonly PdfStripRect[],
+    preservedRects: readonly PdfStripRect[],
+): string {
+    const serialize = (rects: readonly PdfStripRect[]) => rects.map(rect => `${rect.x},${rect.y},${rect.width},${rect.height},${rect.blockIndex ?? ''}`).join(';');
+    return `${pageData.rotation ?? 0}|${pageData.sourceRotation ?? 0}|${serialize(eraseRects)}|${serialize(preservedRects)}`;
+}
 
 export async function renderPdf(
     document: ParsedDocument,
@@ -140,20 +213,48 @@ async function renderPdfInternal(
         || page.segmentIndexes.some(segmentIndex =>
             hasDistinctTranslation(document.segments[segmentIndex]?.source ?? '', translations[segmentIndex])));
     const needsSource = mode === 'bilingual' || changedPages.some(changed => !changed);
+    const shouldLoadSource = needsSource || Boolean(options.pdfVectorLayout);
     let sourcePdf: PDFDocument | undefined;
-    try {sourcePdf = await awaitDocumentRead(PDFDocument.load(binary.bytes), options.signal);}
-    catch (error) {
-        options.signal?.throwIfAborted();
-        // 纯译文光栅原本无需 pdf-lib 读取原页；已由 PDF.js 打开的受保护文件不能因可选目录提取而失去下载能力。
-        // 锁定的 pdf-lib 1.17.1 用 ES5 Error 继承，EncryptedPDFError 的 instanceof 不成立；只匹配该构造器的完整固定消息。
-        if (needsSource || !(error instanceof Error) || error.message !== new EncryptedPDFError().message) throw error;
+    if (shouldLoadSource) {
+        try {sourcePdf = await awaitDocumentRead(PDFDocument.load(binary.bytes), options.signal);}
+        catch (error) {
+            options.signal?.throwIfAborted();
+            // 纯译文光栅原本无需 pdf-lib 读取原页；已由 PDF.js 打开的受保护文件不能因可选目录提取而失去下载能力。
+            // 锁定的 pdf-lib 1.17.1 用 ES5 Error 继承，EncryptedPDFError 的 instanceof 不成立；只匹配该构造器的完整固定消息。
+            if (needsSource || !(error instanceof Error) || error.message !== new EncryptedPDFError().message) throw error;
+        }
     }
     options.signal?.throwIfAborted();
     const {createPdfExportOutline} = await import('./pdfOutline');
     const outline = createPdfExportOutline(sourcePdf, outputPdf, document, translations);
-    let sourceEmbedder = sourcePdf
+    const rawSourceEmbedder = sourcePdf
         ? createPdfSourceEmbedder(sourcePdf, outputPdf, options.pdfVectorLayout ? {workerPool: await acquireWorkerPool()} : undefined)
         : undefined;
+    const prefetchedStrips = new Map<number, {key: string; promise: Promise<PreparedStrippedPage | undefined>}>();
+    let sourceEmbedder = rawSourceEmbedder && options.pdfVectorLayout
+        ? {
+            ...rawSourceEmbedder,
+            prepareStrippedPageAsync(
+                pageNumber: number,
+                pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
+                eraseRects: readonly PdfStripRect[],
+                preservedRects: readonly PdfStripRect[],
+                signal?: AbortSignal,
+            ) {
+                const cached = prefetchedStrips.get(pageNumber);
+                if (cached && cached.key === stripPrefetchKey(pageData, eraseRects, preservedRects)) {
+                    prefetchedStrips.delete(pageNumber);
+                    return cached.promise;
+                }
+                return rawSourceEmbedder.prepareStrippedPageAsync(pageNumber, pageData, eraseRects, preservedRects, signal);
+            },
+            releasePageDecodeCache(pageNumber?: number) {
+                if (pageNumber === undefined) prefetchedStrips.clear();
+                else prefetchedStrips.delete(pageNumber);
+                rawSourceEmbedder.releasePageDecodeCache(pageNumber);
+            },
+        }
+        : rawSourceEmbedder;
     const embedImage = async (data: Uint8Array, format?: 'png' | 'jpeg') => {
         options.signal?.throwIfAborted();
         const jpeg = format === 'jpeg' || (data[0] === 0xff && data[1] === 0xd8);
@@ -387,43 +488,73 @@ async function renderPdfInternal(
         if (requireText && !generatedPages) throw new Error('PDF 光栅端口没有生成完整译文续页，已停止不完整导出');
     };
 
+    const scheduleVectorPrefetch = (startIndex: number) => {
+        if (!rawSourceEmbedder || !options.pdfVectorLayout || readingExport) return;
+        const limit = Math.min(totalPages, startIndex + PDF_EXPORT_PREFETCH_WINDOW);
+        for (let target = startIndex; target < limit; target += 1) {
+            const targetPage = selectedPages[target];
+            if (!changedPages[target] || prefetchedStrips.has(targetPage.pageNumber) || options.signal?.aborted) continue;
+            const request = buildPrefetchedStripRequest(targetPage, visibleTranslations);
+            if (!request) continue;
+            const promise = rawSourceEmbedder.prepareStrippedPageAsync(
+                targetPage.pageNumber,
+                targetPage,
+                request.eraseRects,
+                request.preservedRects,
+                options.signal,
+            );
+            void promise.catch(() => undefined);
+            prefetchedStrips.set(targetPage.pageNumber, {
+                key: stripPrefetchKey(targetPage, request.eraseRects, request.preservedRects),
+                promise,
+            });
+        }
+    };
     const registry = createPdfPageStrategyRegistry(customStrategies);
-    for (const [index, pageData] of selectedPages.entries()) {
-        options.signal?.throwIfAborted();
-        const pageChanged = changedPages[index];
-        const pageFigures = figuresByPage.get(pageData.pageNumber) ?? [];
-        const gap = Math.max(8, Math.min(24, pageData.width * 0.025));
-        const offsetX = mode === 'bilingual' && !readingExport ? pageData.width + gap : 0;
-        await registry.renderPage({
-            document,
-            sourceBytes: binary.bytes,
-            outputPdf,
-            pageData,
-            translations,
-            visibleTranslations,
-            mode,
-            readingExport,
-            pageChanged,
-            offsetX,
-            gap,
-            options,
-            pageFigures,
-            figureSearchTextItems: figureSearchTextItems(pageFigures),
-            sourceEmbedder,
-            getOriginalSource: () => sourceEmbedder?.embedOriginalPage(pageData.pageNumber),
-            canSupportReadingText,
-            prepareReadingFont,
-            embedImage,
-            labelLayoutPage,
-            recordLayoutOutline: (pData, page, x) => outline.layoutPage(pData, page, x),
-            recordReadingOutline: (pData, page, items) => outline.readingPage(pData, page, items),
-            appendRasterReadingPages,
-            drawSelectableLayout,
-            readingRegionText,
-            yieldToBrowser,
-        });
-        options.onPdfProgress?.({phase: 'rendering', completedPages: index + 1, totalPages});
-        await yieldToBrowser();
+    try {
+        for (const [index, pageData] of selectedPages.entries()) {
+            options.signal?.throwIfAborted();
+            scheduleVectorPrefetch(index);
+            const pageChanged = changedPages[index];
+            const pageFigures = figuresByPage.get(pageData.pageNumber) ?? [];
+            const gap = Math.max(8, Math.min(24, pageData.width * 0.025));
+            const offsetX = mode === 'bilingual' && !readingExport ? pageData.width + gap : 0;
+            await registry.renderPage({
+                document,
+                sourceBytes: binary.bytes,
+                outputPdf,
+                pageData,
+                translations,
+                visibleTranslations,
+                mode,
+                readingExport,
+                pageChanged,
+                offsetX,
+                gap,
+                options,
+                pageFigures,
+                figureSearchTextItems: figureSearchTextItems(pageFigures),
+                sourceEmbedder,
+                getOriginalSource: () => sourceEmbedder?.embedOriginalPage(pageData.pageNumber),
+                canSupportReadingText,
+                prepareReadingFont,
+                embedImage,
+                labelLayoutPage,
+                recordLayoutOutline: (pData, page, x) => outline.layoutPage(pData, page, x),
+                recordReadingOutline: (pData, page, items) => outline.readingPage(pData, page, items),
+                appendRasterReadingPages,
+                drawSelectableLayout,
+                readingRegionText,
+                yieldToBrowser,
+            });
+            if (prefetchedStrips.delete(pageData.pageNumber)) {
+                rawSourceEmbedder?.releasePageDecodeCache(pageData.pageNumber);
+            }
+            options.onPdfProgress?.({phase: 'rendering', completedPages: index + 1, totalPages});
+            await yieldToBrowser();
+        }
+    } finally {
+        prefetchedStrips.clear();
     }
     options.signal?.throwIfAborted();
     options.onPdfProgress?.({phase: 'saving', completedPages: totalPages, totalPages});

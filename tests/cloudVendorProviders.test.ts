@@ -24,6 +24,7 @@ import azureTranslator from '@/src/providers/translation/azure-translator';
 import aliyunTranslation, {buildAliyunSignedForm} from '@/src/providers/translation/aliyun-translation';
 import baiduTranslation, {buildBaiduSignedForm} from '@/src/providers/translation/baidu-translation';
 import volcTranslation, {buildVolcAuthorization} from '@/src/providers/translation/volc-translation';
+import {NATIVE_BATCH_PROVIDER_LIMITS} from '@/src/core/translation/nativeBatch';
 import {translationProviderRegistry} from '@/src/providers/translation/registry';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -192,14 +193,16 @@ describe('Azure 翻译', () => {
 
 const nativeCloudProviders = [
     {label: 'Google Cloud', translate: googleCloudTranslation,
+        limits: NATIVE_BATCH_PROVIDER_LIMITS.googleCloudTranslation,
         bodySources: (body: any) => body.q,
         success: (texts: unknown[]) => ({data: {translations: texts.map(translatedText => ({translatedText}))}})},
     {label: 'Azure', translate: azureTranslator,
+        limits: NATIVE_BATCH_PROVIDER_LIMITS.azureTranslator,
         bodySources: (body: any) => body.map((item: any) => item.Text),
         success: (texts: unknown[]) => texts.map(text => ({translations: [{text}]}))},
 ] as const;
 
-describe.each(nativeCloudProviders)('$label 原生数组完整性', ({translate, bodySources, success}) => {
+describe.each(nativeCloudProviders)('$label 原生数组完整性', ({translate, limits, bodySources, success}) => {
     it('关闭服务合批后显式数组发送单项 HTTP，冻结覆盖不被新配置重新解释', async () => {
         config.nativeBatchTranslationEnabled = {googleCloudTranslation: false, azureTranslator: false};
         fetchMock.mockImplementation(async (_url, init) => json(success(bodySources(JSON.parse(String(init?.body)))
@@ -236,17 +239,18 @@ describe.each(nativeCloudProviders)('$label 原生数组完整性', ({translate,
     );
 
     it('按条数和字符数分包，后包缺项则整个调用失败', async () => {
-        const origins = Array.from({length: 33}, (_, index) => `source ${index}`);
+        const origins = Array.from({length: limits.maxItems + 1}, (_, index) => `source ${index}`);
         fetchMock.mockImplementation(async (_url, init) => json(success(bodySources(JSON.parse(String(init?.body))).map((text: string) => `译:${text}`))));
         await expect(translate(withProviderSnapshot({origin: origins}, config))).resolves.toEqual(origins.map(text => `译:${text}`));
-        expect(fetchMock.mock.calls.map(([, init]) => bodySources(JSON.parse(String(init?.body))).length)).toEqual([32, 1]);
+        expect(fetchMock.mock.calls.map(([, init]) => bodySources(JSON.parse(String(init?.body))).length)).toEqual([limits.maxItems, 1]);
         fetchMock.mockReset();
-        fetchMock.mockResolvedValueOnce(json(success(Array.from({length: 32}, () => '译文')))).mockResolvedValueOnce(json(success([])));
+        fetchMock.mockResolvedValueOnce(json(success(Array.from({length: limits.maxItems}, () => '译文')))).mockResolvedValueOnce(json(success([])));
         await expect(translate(withProviderSnapshot({origin: origins}, config))).rejects.toMatchObject({code: 'NATIVE_BATCH_RESPONSE_INVALID'});
         expect(fetchMock).toHaveBeenCalledTimes(2);
         fetchMock.mockClear();
+        const halfChars = Math.floor(limits.maxCharacters / 2);
         fetchMock.mockImplementation(async (_url, init) => json(success(bodySources(JSON.parse(String(init?.body))).map(() => '译文'))));
-        await expect(translate(withProviderSnapshot({origin: ['a'.repeat(2_001), 'b'.repeat(2_000)]}, config))).resolves.toEqual(['译文', '译文']);
+        await expect(translate(withProviderSnapshot({origin: ['a'.repeat(halfChars + 1), 'b'.repeat(limits.maxCharacters - halfChars)]}, config))).resolves.toEqual(['译文', '译文']);
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
@@ -259,8 +263,11 @@ describe.each(nativeCloudProviders)('$label 原生数组完整性', ({translate,
         await expect(translate(withProviderSnapshot({origin: ['source'], abortSignal: cancelled.signal}, config))).rejects.toMatchObject({name: 'AbortError'});
         expect(fetchMock).not.toHaveBeenCalled();
         const active = new AbortController();
-        fetchMock.mockImplementation(async () => { active.abort(); return json(success(Array.from({length: 32}, () => '译文'))); });
-        await expect(translate(withProviderSnapshot({origin: Array.from({length: 33}, () => 'source'), abortSignal: active.signal}, config)))
+        fetchMock.mockImplementation(async () => {
+            active.abort();
+            return json(success(Array.from({length: limits.maxItems}, () => '译文')));
+        });
+        await expect(translate(withProviderSnapshot({origin: Array.from({length: limits.maxItems * 2 + 1}, () => 'source'), abortSignal: active.signal}, config)))
             .rejects.toMatchObject({name: 'AbortError'});
         expect(fetchMock).toHaveBeenCalledOnce();
     });
@@ -279,18 +286,20 @@ describe.each(nativeCloudProviders)('$label 原生数组完整性', ({translate,
         const body = new Promise<unknown>(resolve => {finishJson = resolve;});
         const reading = new Promise<void>(resolve => {markJsonReading = resolve;});
         const readJson = vi.fn(() => {markJsonReading(); return body;});
-        fetchMock.mockResolvedValue({ok: true, headers: new Headers({'Content-Type': 'application/json'}), json: readJson} as unknown as Response);
-        const pending = translate(withProviderSnapshot({origin: Array.from({length: 33}, (_, index) => `source ${index}`), abortSignal: active.signal}, config));
+        fetchMock
+            .mockResolvedValueOnce({ok: true, headers: new Headers({'Content-Type': 'application/json'}), json: readJson} as unknown as Response)
+            .mockResolvedValueOnce({ok: true, headers: new Headers({'Content-Type': 'application/json'}), json: vi.fn(() => body)} as unknown as Response);
+        const pending = translate(withProviderSnapshot({origin: Array.from({length: limits.maxItems * 2 + 1}, (_, index) => `source ${index}`), abortSignal: active.signal}, config));
         const rejected = expect(pending).rejects.toBe(reason);
         await reading;
         expect(active.signal.aborted).toBe(false);
         active.abort(reason);
-        finishJson(success(Array.from({length: 32}, () => '译文')));
+        finishJson(success(Array.from({length: limits.maxItems}, () => '译文')));
         await rejected;
         expect(readJson).toHaveBeenCalledOnce();
-        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
         expect(lastCall().init.signal).toBe(active.signal);
-        expect(bodySources(JSON.parse(lastCall().body))).toHaveLength(32);
+        expect(bodySources(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string))).toHaveLength(limits.maxItems);
     });
 
     it('HTTP200读取中断不会被归为可拆批的结构错误', async () => {

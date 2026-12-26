@@ -15,6 +15,7 @@ import {createPdfReaderUrl} from '@/src/features/document-translation/core/publi
 import {getPdfWorkspaceMessage, type PdfWorkspaceMessageKey} from '@/src/core/i18n/messages/pdfWorkspace';
 import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
+import {ensureAppUiPortsRegistered} from '@/src/app/ui/registerUiPorts';
 import {observeNativePdfSelectionCard} from './cardVisibility';
 import './selection-page.css';
 
@@ -115,6 +116,7 @@ function mountExistingSelectionCard(host: HTMLElement, adapter: NativePdfSelecti
     const app = createApp(SelectionTranslator as Component, {selectionAdapter: adapter, onFocusedCardDismiss: dismiss});
     let stopVisibility: (() => void) | undefined;
     try {
+        ensureAppUiPortsRegistered();
         app.use(createUiI18nPlugin({documentRoot: host, documentTitleKey: 'contextMenu.translateSelection'}));
         app.mount(host);
         const root = host.querySelector<HTMLElement>('.fr-selection-translator-root');

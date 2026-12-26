@@ -329,15 +329,17 @@ onBeforeUnmount(() => close(false))
   color: var(--brand-strong);
   background: color-mix(in srgb, var(--brand) 8%, var(--surface));
   cursor: pointer;
-  transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .font-align-demo-trigger:hover,
 .font-align-demo.is-open .font-align-demo-trigger {
   border-color: var(--brand);
   background: var(--brand-soft);
-  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--brand) 45%, transparent);
-  transform: translateY(-0.5px);
+}
+
+.font-align-demo-trigger:active {
+  transform: scale(0.96);
 }
 
 .font-align-demo-trigger:focus-visible {
@@ -370,7 +372,7 @@ onBeforeUnmount(() => close(false))
   color: var(--ink);
   background: var(--surface);
   box-shadow: 0 18px 36px -14px rgba(15, 23, 42, .28), 0 4px 12px -4px rgba(15, 23, 42, .12);
-  animation: font-demo-pop-in 180ms cubic-bezier(.16, 1, .3, 1);
+  animation: font-demo-pop-in var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .font-align-demo-popover::after {
@@ -395,7 +397,7 @@ onBeforeUnmount(() => close(false))
 }
 
 .font-align-demo-header strong {
-  font-size: 11.5px;
+  font-size: var(--fr-text-sm, 12px);
   font-weight: 700;
   color: var(--ink);
 }
@@ -418,9 +420,9 @@ onBeforeUnmount(() => close(false))
   background: transparent;
   cursor: pointer;
   font: inherit;
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 600;
-  transition: color 140ms ease, background-color 140ms ease;
+  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .font-align-demo-tab.active {
@@ -450,7 +452,7 @@ onBeforeUnmount(() => close(false))
   justify-content: space-between;
   gap: 8px;
   color: #64748b;
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 600;
 }
 
@@ -459,8 +461,8 @@ onBeforeUnmount(() => close(false))
   border-radius: 5px;
   color: #475569;
   background: rgba(15, 23, 42, .06);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9.5px;
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: var(--fr-text-xs, 11px);
 }
 
 .font-align-demo-sample {
@@ -501,9 +503,9 @@ onBeforeUnmount(() => close(false))
   border-radius: 999px;
   color: #475569;
   background: rgba(15, 23, 42, .07);
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 700;
-  transition: background-color 220ms ease, color 220ms ease;
+  transition: background-color var(--fr-duration-normal, 220ms) var(--fr-ease-out, ease), color var(--fr-duration-normal, 220ms) var(--fr-ease-out, ease);
 }
 
 .font-align-demo-bridge.is-aligned .font-align-demo-status {
@@ -516,7 +518,7 @@ onBeforeUnmount(() => close(false))
   border-radius: 8px;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, .72);
-  animation: font-demo-morph 280ms cubic-bezier(.16, 1, .3, 1);
+  animation: font-demo-morph var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .font-align-demo-target-line.is-aligned {
@@ -545,9 +547,9 @@ onBeforeUnmount(() => close(false))
   background: var(--surface-soft);
   cursor: pointer;
   font: inherit;
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 600;
-  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .font-align-demo-phase.active {
@@ -558,7 +560,7 @@ onBeforeUnmount(() => close(false))
 
 .font-align-demo-footer small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   line-height: 1.45;
 }
 
@@ -581,7 +583,11 @@ onBeforeUnmount(() => close(false))
   .font-align-demo-trigger,
   .font-align-demo-popover,
   .font-align-demo-target-line,
-  .font-align-demo-sparkle {
+  .font-align-demo-sparkle,
+  .font-align-demo-arrow,
+  .font-align-demo-status,
+  .font-align-demo-tab,
+  .font-align-demo-phase {
     animation: none !important;
     transition: none !important;
   }

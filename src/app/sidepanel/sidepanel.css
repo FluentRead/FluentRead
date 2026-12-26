@@ -7,9 +7,8 @@
 @import '../../ui/styles/tokens.css';
 
 /* Edge 原生侧栏可自动反转页面颜色；only 让浅色与深色都遵守扩展自己的主题。 */
-:root { color-scheme: only light; font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); font-synthesis: none; text-autospace: normal; font-optical-sizing: auto; line-height: var(--fr-leading-ui, 1.45); color: var(--ink); background: var(--fr-color-canvas); --el-color-primary: var(--brand); }
+:root { color-scheme: only light; font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); font-synthesis: none; text-autospace: normal; font-optical-sizing: auto; line-height: var(--fr-leading-ui, 1.45); color: var(--ink); background: var(--fr-color-canvas); }
 :root.dark { color-scheme: only dark; background: var(--fr-color-canvas); -webkit-font-smoothing: antialiased; }
-:root { --el-text-color-primary: var(--ink); --el-text-color-regular: var(--ink); --el-text-color-placeholder: var(--muted); --el-bg-color: var(--surface); --el-bg-color-overlay: var(--surface); --el-fill-color-blank: var(--surface); --el-fill-color-light: var(--surface-soft); --el-border-color: var(--line); --el-border-color-light: var(--line); }
 * { box-sizing: border-box; }
 html, body, #app { width: 100%; height: 100%; min-width: 0; margin: 0; }
 body { overflow: hidden; }
@@ -69,3 +68,9 @@ button { color: inherit; }
 /* 服务菜单脱离内容滚动区，短面板里搜索与关闭始终可达。 */
 .sidepanel-shell .translation-center.is-sidebar .service-picker-popover { position: fixed; inset: 44px 10px auto; width: auto; max-width: none; max-height: calc(100dvh - 56px); padding: 12px; }
 .sidepanel-shell .translation-center.is-sidebar .service-picker-header { align-items: center; margin-bottom: 8px; }
+@media (any-pointer: coarse) {
+  .sidepanel-header button { width: 40px; height: 40px; }
+  .sidepanel-shell .translation-center.is-sidebar .translation-editor textarea { padding-right: 46px; }
+  .sidepanel-shell .translation-center.is-sidebar .sidebar-clear-button { top: 2px; right: 2px; width: 40px; height: 40px; }
+  .sidepanel-shell .translation-center.is-sidebar .add-service-button { min-height: 40px; }
+}

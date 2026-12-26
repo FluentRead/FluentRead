@@ -21,10 +21,11 @@ import {
     type FluentReadCloudSlot,
     type VaultMetaPayload,
 } from './types';
-import {cancelResponseReader, cancelUnreadResponseBody, createRuntimeAbortContext} from '@/src/platform/http/runtime';
+import {abortErrorFromSignal, cancelResponseReader, cancelUnreadResponseBody, createRuntimeAbortContext} from '@/src/platform/http/runtime';
 import {parseVaultMetaPayload} from './vaultCrypto';
 
 export const FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+const FLUENTREAD_CLOUD_MAX_ERROR_BODY_BYTES = 32 * 1024;
 export const FLUENTREAD_CLOUD_REQUEST_TIMEOUT_MS = 30_000;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const textEncoder = new TextEncoder();
@@ -202,7 +203,7 @@ async function parseErrorResponse(
 ): Promise<FluentReadCloudError> {
     let payload: {error?: {code?: unknown; message?: unknown; details?: unknown}} | null = null;
     try {
-        const rawText = await readResponseTextBounded(response, FLUENTREAD_CLOUD_MAX_RESPONSE_BYTES, timeoutMs);
+        const rawText = await readResponseTextBounded(response, FLUENTREAD_CLOUD_MAX_ERROR_BODY_BYTES, timeoutMs);
         payload = JSON.parse(rawText) as {error?: {code?: unknown; message?: unknown; details?: unknown}};
     } catch {
         payload = null;
@@ -235,7 +236,7 @@ async function parseJsonBody<T>(
 }
 
 export interface FluentReadCloudClient {
-    checkHealth(overrideBaseUrl?: string): Promise<CloudHealthResult>;
+    checkHealth(overrideBaseUrl?: string, signal?: AbortSignal): Promise<CloudHealthResult>;
     requestOtp(email: string, overrideBaseUrl?: string): Promise<CloudOtpRequestResult>;
     verifyOtp(params: {
         email: string;
@@ -283,6 +284,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
         try {
             return await ports.fetch(url, {...init, redirect: 'error', signal: abortContext.signal});
         } catch {
+            if (init.signal?.aborted) throw abortErrorFromSignal(init.signal);
             if (abortContext.didTimeout()) {
                 throw new FluentReadCloudError('NETWORK_ERROR', '连接 FluentRead 云同步服务超时，请检查网络或稍后重试。');
             }
@@ -365,6 +367,7 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
         // 二次验证 OTP 错误可能返回 401 INVALID_OTP，绝不触发令牌刷新、重试消费 OTP 或强制登出。
         const firstErr = await parseError(first.clone());
         if (firstErr.code === 'INVALID_OTP') return first;
+        cancelUnreadResponseBody(first);
 
         const refreshed = await refreshTokensSingleflight();
         const retryHeaders = new Headers(init.headers);
@@ -380,8 +383,8 @@ export function createFluentReadCloudClient(ports: FluentReadCloudClientPorts): 
     }
 
     return {
-        async checkHealth(overrideBaseUrl?: string): Promise<CloudHealthResult> {
-            const response = await doFetch(buildUrl('/healthz', overrideBaseUrl), {method: 'GET'});
+        async checkHealth(overrideBaseUrl?: string, signal?: AbortSignal): Promise<CloudHealthResult> {
+            const response = await doFetch(buildUrl('/healthz', overrideBaseUrl), {method: 'GET', signal});
             if (!response.ok) return {ok: false};
             try {
                 const body = await parseJson<{status?: string; env?: string}>(response);

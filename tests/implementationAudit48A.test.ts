@@ -254,18 +254,24 @@ describe('audit48 A controlled public boundaries', () => {
     });
 
     it('disposing config broadcast prevents pending tab queries and retained watch callbacks from sending', async () => {
-        const callbacks = new Map<string, () => void>();
-        const unsubscribe = vi.fn();
-        const storage: ConfigStoragePort = {getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), watch: vi.fn((key, callback) => {callbacks.set(key, () => callback(null)); return unsubscribe;})};
-        const tabs = deferred<Array<{id: number}>>();
-        const sendRuntimeMessage = vi.fn(async () => undefined), sendTabMessage = vi.fn(), queryTabs = vi.fn(() => tabs.promise);
-        const dispose = installConfigStorageBroadcast(storage, {sendRuntimeMessage, sendTabMessage, queryTabs, warn: vi.fn()});
-        callbacks.get('local:config')!();
-        expect(queryTabs).toHaveBeenCalledOnce();
-        dispose(); dispose(); tabs.resolve([{id: 8}]); await flush();
-        callbacks.get('local:config')!(); await flush();
-        expect(sendTabMessage).not.toHaveBeenCalled(); expect(sendRuntimeMessage).toHaveBeenCalledOnce();
-        expect(unsubscribe).toHaveBeenCalledTimes(callbacks.size);
+        vi.useFakeTimers();
+        try {
+            const callbacks = new Map<string, () => void>();
+            const unsubscribe = vi.fn();
+            const storage: ConfigStoragePort = {getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), watch: vi.fn((key, callback) => {callbacks.set(key, () => callback(null)); return unsubscribe;})};
+            const tabs = deferred<Array<{id: number}>>();
+            const sendRuntimeMessage = vi.fn(async () => undefined), sendTabMessage = vi.fn(), queryTabs = vi.fn(() => tabs.promise);
+            const dispose = installConfigStorageBroadcast(storage, {sendRuntimeMessage, sendTabMessage, queryTabs, warn: vi.fn()});
+            callbacks.get('local:config')!();
+            await vi.advanceTimersByTimeAsync(100);
+            expect(queryTabs).toHaveBeenCalledOnce();
+            dispose(); dispose(); tabs.resolve([{id: 8}]); await flush();
+            callbacks.get('local:config')!(); await vi.advanceTimersByTimeAsync(100); await flush();
+            expect(sendTabMessage).not.toHaveBeenCalled(); expect(sendRuntimeMessage).toHaveBeenCalledOnce();
+            expect(unsubscribe).toHaveBeenCalledTimes(callbacks.size);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('shared mutation coordinator recovers a rejected mutation before the next save', async () => {

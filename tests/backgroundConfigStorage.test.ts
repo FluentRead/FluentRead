@@ -214,13 +214,13 @@ describe('Popup 启动提示', () => {
 });
 
 function createStorageWatchHarness() {
-    const watchers = new Map<string, (value: unknown) => void>();
+    const watchers = new Map<string, (value: unknown, previousValue?: unknown) => void>();
     const unsubscribers = new Map<string, ReturnType<typeof vi.fn>>();
     const storage: ConfigStoragePort = {
         getItem: vi.fn(),
         setItem: vi.fn(),
         removeItem: vi.fn(),
-        watch: vi.fn((key: string, listener: (value: unknown) => void) => {
+        watch: vi.fn((key: string, listener: (value: unknown, previousValue?: unknown) => void) => {
             watchers.set(key, listener);
             const unsubscribe = vi.fn();
             unsubscribers.set(key, unsubscribe);
@@ -302,5 +302,122 @@ describe('后台配置变化广播', () => {
             '[FluentRead] 扩展配置变化广播失败',
             '[FluentRead] 网页配置变化广播失败',
         ]);
+    });
+
+    it('按字段序无关轻量指纹去重、尾沿合并连续配置广播、透传 revision 并短路相同凭据', async () => {
+        vi.useFakeTimers();
+        try {
+            const harness = createStorageWatchHarness();
+            const sendRuntimeMessage = vi.fn().mockResolvedValue(undefined);
+            const broadcastTabMessage = vi.fn().mockResolvedValue(undefined);
+            const dispose = installConfigStorageBroadcast(harness.storage, {
+                sendRuntimeMessage,
+                broadcastTabMessage,
+                queryTabs: vi.fn().mockResolvedValue([]),
+                sendTabMessage: vi.fn().mockResolvedValue(undefined),
+                warn: vi.fn(),
+            });
+
+            // 连续 3 次配置变化 -> 尾沿合并为 1 次网页广播（仅含 type/key），extension runtime 消息透传最新 revision
+            harness.watchers.get('local:config')?.({a: 1, b: {x: 1, y: 2}, __fluentConfigRevision: 2});
+            harness.watchers.get('local:config')?.({a: 1, b: {x: 1, y: 3}, __fluentConfigRevision: 3});
+            harness.watchers.get('local:config')?.({b: {y: 3, x: 1}, a: 1, count: 99, __fluentConfigRevision: 3});
+            expect(sendRuntimeMessage).toHaveBeenLastCalledWith({
+                type: CONFIG_STORAGE_CHANGED_MESSAGE,
+                key: 'local:config',
+                revision: 3,
+            });
+            expect(broadcastTabMessage).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(100);
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(1);
+            expect(broadcastTabMessage).toHaveBeenCalledWith(
+                {type: CONFIG_STORAGE_CHANGED_MESSAGE, key: 'local:config', revision: 3},
+                expect.any(AbortSignal),
+            );
+
+            // 键序变化且仅忽略 count / __fluentCountOperations -> 不再次广播
+            harness.watchers.get('local:config')?.({
+                __fluentConfigRevision: 3,
+                __fluentCountOperations: [{id: 'c1'}],
+                count: 100,
+                b: {x: 1, y: 3},
+                a: 1,
+            });
+            await vi.advanceTimersByTimeAsync(200);
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(1);
+
+            // 凭据值完全相同时短路不向网页广播
+            harness.watchers.get('local:credentials')?.({token: {openai: 'sk-same'}}, {token: {openai: 'sk-same'}});
+            await vi.advanceTimersByTimeAsync(200);
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(1);
+
+            // 模型/轮换等缓存敏感变更立即广播，不等待尾沿合并窗口
+            harness.watchers.get('local:config')?.({b: {y: 3, x: 1}, a: 1, apiKeyRotationEnabled: {openai: true}, __fluentConfigRevision: 4});
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(2);
+
+            // dispose() 清理未触发的合并定时器
+            harness.watchers.get('local:config')?.({a: 2, apiKeyRotationEnabled: {openai: true}, __fluentConfigRevision: 5});
+            dispose();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(broadcastTabMessage).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('忽略配置中的非 JSON 值分支，并在 runtime 广播期间同步 dispose 时跳过网页扇出', async () => {
+        const harness = createStorageWatchHarness();
+        const broadcastTabMessage = vi.fn().mockResolvedValue(undefined);
+        let dispose!: () => void;
+        let shouldDisposeOnRuntime = false;
+        dispose = installConfigStorageBroadcast(harness.storage, {
+            sendRuntimeMessage: vi.fn(() => {
+                if (shouldDisposeOnRuntime) dispose();
+                return Promise.resolve(undefined);
+            }),
+            broadcastTabMessage,
+            queryTabs: vi.fn().mockResolvedValue([]),
+            sendTabMessage: vi.fn().mockResolvedValue(undefined),
+            warn: vi.fn(),
+        });
+
+        // 包含 function / symbol / array 属性时 hashConfigValue 覆盖数组及跳过未知 kind 分支
+        harness.watchers.get('local:config')?.({service: 'openai', tags: ['a', 'b'], fn: () => undefined, sym: Symbol('s'), __fluentConfigRevision: 1});
+        // 触发 modelCriticalChanged（同时有待定合并定时器）并在 sendRuntimeMessage 中同步 dispose，flushTabMessage 必须直接返回
+        shouldDisposeOnRuntime = true;
+        harness.watchers.get('local:config')?.({service: 'anthropic', __fluentConfigRevision: 2});
+        expect(broadcastTabMessage).not.toHaveBeenCalled();
+
+        // 覆盖 modelCriticalChanged 清除待定定时器并立即广播 + local:credentials 实际变更广播
+        const h2 = createStorageWatchHarness();
+        const b2 = vi.fn().mockResolvedValue(undefined);
+        installConfigStorageBroadcast(h2.storage, {
+            sendRuntimeMessage: vi.fn().mockResolvedValue(undefined),
+            broadcastTabMessage: b2,
+            queryTabs: vi.fn().mockResolvedValue([]),
+            sendTabMessage: vi.fn().mockResolvedValue(undefined),
+            warn: vi.fn(),
+        });
+        h2.watchers.get('local:config')?.({service: 'openai', note: 'first', __fluentConfigRevision: 1});
+        h2.watchers.get('local:config')?.({service: 'openai', note: 'second', __fluentConfigRevision: 2});
+        h2.watchers.get('local:config')?.({service: 'anthropic', note: 'second', __fluentConfigRevision: 3});
+        expect(b2).toHaveBeenCalledTimes(1);
+        // 覆盖 configStorageBroadcast.ts:191,196,201,203 — 凭据影响当前 openai 模型缓存键时广播无值失效事件
+        const {config: sharedConfig} = await import('@/src/services/config/store');
+        const originalService = sharedConfig.service;
+        sharedConfig.service = 'openai';
+        try {
+            h2.watchers.get('local:credentials')?.({token: {openai: 'sk-new'}}, null);
+            expect(b2).toHaveBeenCalledTimes(2);
+            expect(b2).toHaveBeenLastCalledWith(
+                {type: 'fluentReadReadingModelInputsChanged'},
+                expect.any(AbortSignal),
+            );
+            // 清空/删除凭据记录（value 为 null）与 store 的空凭据语义一致
+            h2.watchers.get('local:credentials')?.(null, {token: {openai: 'sk-new'}});
+            expect(b2).toHaveBeenCalledTimes(3);
+        } finally {
+            sharedConfig.service = originalService;
+        }
     });
 });

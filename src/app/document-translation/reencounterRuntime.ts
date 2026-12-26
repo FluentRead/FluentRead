@@ -7,6 +7,7 @@
 import {createApp, shallowReactive, type App, type Component} from 'vue';
 import {config, configReady, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
+import {ensureAppUiPortsRegistered} from '@/src/app/ui/registerUiPorts';
 import {
     VOCABULARY_BOOK_CHANGED_MESSAGE,
     VOCABULARY_BOOK_MESSAGE,
@@ -129,6 +130,7 @@ async function defaultMountOverlay(options: DocumentReencounterOverlayMount): Pr
         },
     };
     try {
+        ensureAppUiPortsRegistered();
         app.use(createUiI18nPlugin());
         doc.body.append(host);
         app.mount(container);

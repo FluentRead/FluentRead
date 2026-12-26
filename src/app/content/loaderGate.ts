@@ -324,6 +324,14 @@ export async function startContentLoaderGate(
         }
     };
 
+    const replySafely = (sendResponse: (response?: unknown) => void, payload: unknown): void => {
+        try {
+            sendResponse(payload);
+        } catch {
+            // 已关闭的消息通道可能同步抛错，继续投递其余排队消息。
+        }
+    };
+
     const flushPendingMessages = (
         handler: ContentRuntimeMessageHandler | null,
         fallbackStatus: 'unavailable' | 'failed',
@@ -331,11 +339,14 @@ export async function startContentLoaderGate(
         const queued = pendingMessages.splice(0);
         for (const item of queued) {
             if (!handler) {
-                item.sendResponse({status: fallbackStatus});
+                replySafely(item.sendResponse, {status: fallbackStatus});
                 continue;
             }
-            const handled = handler(item.message, item.sender, item.sendResponse);
-            if (!handled) item.sendResponse(undefined);
+            const safeSendResponse = (response?: unknown): void => {
+                replySafely(item.sendResponse, response);
+            };
+            const handled = handler(item.message, item.sender, safeSendResponse);
+            if (!handled) replySafely(item.sendResponse, undefined);
         }
     };
 
@@ -414,6 +425,12 @@ export async function startContentLoaderGate(
                 finishBoot(runtimeHandler, 'unavailable');
             } catch (error) {
                 clearGateConfigHandoff();
+                if (!rethrow && !disposed && !ctx.isInvalid && !runtimeHandler) {
+                    bootPromise = null;
+                    attachStorageListener();
+                    flushPendingMessages(null, 'failed');
+                    return;
+                }
                 finishBoot(null, 'failed');
                 if (rethrow && !disposed && !ctx.isInvalid) throw error;
             }
@@ -494,7 +511,8 @@ export async function startContentLoaderGate(
         dispatchTarget.dispatchEvent(new EventCtor('fluentread-shadow-bridge-dispose'));
     }
 
-    if (storageOnChanged) {
+    function attachStorageListener(): void {
+        if (!storageOnChanged || storageChangedListener) return;
         storageChangedListener = (changes, areaName) => {
             if (ctx.isInvalid || areaName !== 'local') return;
             for (const key of CONFIG_SNAPSHOT_KEYS) {
@@ -517,7 +535,8 @@ export async function startContentLoaderGate(
             );
         };
         storageOnChanged.addListener(storageChangedListener);
-    }
+    };
+    attachStorageListener();
 
     if (runtimeOnMessage) {
         runtimeMessageListener = (message, sender, sendResponse) => {

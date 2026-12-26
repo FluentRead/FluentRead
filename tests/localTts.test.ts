@@ -1460,4 +1460,49 @@ describe('local TTS offscreen worker owner', () => {
         expect(await pendingStartPlay).toMatchObject({success: false, error: 'start aborted'});
         expect(vi.getTimerCount()).toBe(0);
     });
+
+    it('LOCAL_TTS_READ_AUDIO_HANDLE 等待 completion 期间被释放后不复活旧句柄', async () => {
+        const callRouteLocal = (routes: ReturnType<typeof createTtsRoutes>, msg: Record<string, unknown>) =>
+            new Promise<Record<string, unknown>>((resolve) => {
+                routes[msg.type as string]!(msg, {}, (res) => resolve(res as Record<string, unknown>));
+            });
+        let emitChunk!: (chunk: {audio: ArrayBuffer; samplingRate: number; durationSeconds: number; chunkIndex: number; voice: string}) => void;
+        let finishStream!: () => void;
+        const streamRoutes = createTtsRoutes({
+            translate: vi.fn(),
+            fetchImage: vi.fn(),
+            translateImage: vi.fn(),
+            translateArea: vi.fn(),
+            downloadOcrLanguages: vi.fn(),
+            ttsPlayer: {
+                play: vi.fn(),
+                playStream: vi.fn(async () => ({appendChunk: vi.fn(), finish: vi.fn(), fail: vi.fn()})),
+                stop: vi.fn(() => false),
+                seek: vi.fn(() => false),
+            },
+            localTts: {
+                prepare: vi.fn(),
+                status: vi.fn(),
+                removeModel: vi.fn(),
+                synthesize: vi.fn(),
+                synthesizeWavStream: vi.fn(async (_req, onChunk) => {
+                    emitChunk = onChunk;
+                    await new Promise<void>(resolve => { finishStream = resolve; });
+                }),
+            },
+        } as never);
+        const synthP = callRouteLocal(streamRoutes, {
+            type: 'LOCAL_TTS_SYNTHESIZE', requestId: 's-no-resurrect', text: 'hello', language: 'zh-CN', voice: 'zf_001', preferHandle: true,
+        });
+        await Promise.resolve();
+        emitChunk({audio: new ArrayBuffer(48), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 0, voice: 'zf_001'});
+        const handleId = (await synthP).offscreenAudioId as string;
+        const readP = callRouteLocal(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: handleId});
+        await Promise.resolve();
+        await callRouteLocal(streamRoutes, {type: 'LOCAL_TTS_RELEASE_AUDIO_HANDLE', offscreenAudioId: handleId});
+        finishStream();
+        expect(await readP).toMatchObject({success: false, errorCode: 'offscreen-audio-missing'});
+        expect(await callRouteLocal(streamRoutes, {type: 'LOCAL_TTS_READ_AUDIO_HANDLE', offscreenAudioId: handleId}))
+            .toMatchObject({success: false, errorCode: 'offscreen-audio-missing'});
+    });
 });

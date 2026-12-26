@@ -146,9 +146,9 @@ describe('executable enforcement of former agent prose rules', () => {
         const rawHexRegressions: Array<{file: string; count: number; ceiling: number}> = [];
         const elRowColViolations: string[] = [];
 
-        const allowedTransitionAll = new Set(baselines.legacyTransitionAllFiles);
-        const allowedHoverLift = new Set(baselines.legacyHoverLiftFiles);
-        const allowedInter = new Set(baselines.legacyInterFontFiles);
+        const allowedTransitionAll = new Set<string>(baselines.legacyTransitionAllFiles);
+        const allowedHoverLift = new Set<string>(baselines.legacyHoverLiftFiles);
+        const allowedInter = new Set<string>(baselines.legacyInterFontFiles);
         const sub11Baselines: Record<string, number> = baselines.legacySub11pxMaxByFile;
         const hexBaselines: Record<string, number> = baselines.legacyRawHexMaxByFile;
 

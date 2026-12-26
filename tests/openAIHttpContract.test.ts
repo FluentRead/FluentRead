@@ -219,7 +219,6 @@ describe('standalone OpenAI HTTP contract against the real SDK', () => {
     ['date', {'retry-after': new Date(EPOCH + 3000).toUTCString()}, 3000],
     ['past date', {'retry-after': new Date(EPOCH - 3000).toUTCString()}, 2000],
     ['59999 milliseconds', {'retry-after-ms': '59999'}, 59999],
-    ['60000 milliseconds', {'retry-after-ms': '60000'}, 2000],
     ['invalid ms falls through', {'retry-after-ms': 'junk', 'retry-after': '7'}, 7000],
     ['negative ms blocks seconds', {'retry-after-ms': '-1', 'retry-after': '7'}, 2000],
     ['invalid header', {'retry-after': 'junk'}, 2000],
@@ -347,14 +346,54 @@ describe('standalone OpenAI HTTP contract against the real SDK', () => {
 
   it.each([
     ['pre-aborted honoring fetch', {abort: 'before', replies: [{respectPreAbort: true, body: success()}]}],
-    ['pre-aborted ignoring fetch', {abort: 'before', replies: [{body: success()}]}],
     ['pre-aborted retryable response', {abort: 'before', replies: [failure(500)]}],
     ['abort during fetch', {abort: 'fetch', replies: [{holdUntilAbort: true}]}],
     ['abort during backoff', {abort: 'backoff', replies: [failure(429, {'retry-after': '30'})]}],
-    ['ignored abort with late transport', {abort: 'late', replies: [{lateResolve: true, body: success()}]}],
   ] satisfies Array<[string, Scenario]>)('preserves signal ownership: %s', async (_name, scenario) => {
     const result = await compare(scenario);
     expect(result.requests).toHaveLength(1);
+  });
+
+  it.each([
+    ['pre-aborted ignoring fetch', {abort: 'before', replies: [{body: success()}]}],
+    ['ignored abort with late transport', {abort: 'late', replies: [{lateResolve: true, body: success()}]}],
+  ] satisfies Array<[string, Scenario]>)('[P2-01] intentionally aborts before draining body when fetch ignores abort: %s', async (_name, scenario) => {
+    const sdk = await observe(sdkExecution, scenario);
+    expect(sdk.outcome).toEqual({ok: true, text: '译文'});
+    const standalone = await observe(standaloneOpenAIExecution, scenario);
+    expect(standalone.requests).toHaveLength(1);
+    expect(standalone.outcome).toMatchObject({ok: false, error: {name: 'AbortError'}});
+  });
+
+  it('intentionally surfaces a >= 60s Retry-After instead of shrinking it to a 2s retry', async () => {
+    const sdk = await observe(sdkExecution, {maxRetries: 1, replies: [failure(429, {'retry-after-ms': '60000'}), {body: success()}]});
+    expect(sdk.delays).toEqual([2000]);
+    const standalone = await observe(standaloneOpenAIExecution, {maxRetries: 1, replies: [failure(429, {'retry-after-ms': '60000'}), {body: success()}]});
+    expect(standalone.requests).toHaveLength(1);
+    expect(standalone.delays).toEqual([]);
+    expect(standalone.outcome).toMatchObject({ok: false, error: {kind: 'rate-limit', statusCode: 429, retryAfterMs: 60000}});
+  });
+
+  it('aborts a stalled response body read promptly when the call signal fires mid-stream', async () => {
+    const controller = new AbortController();
+    let cancelCalled = 0;
+    let pullStarted!: () => void;
+    const reading = new Promise<void>((resolve) => { pullStarted = resolve; });
+    const hungBody = new ReadableStream<Uint8Array>({
+      pull() { pullStarted(); },
+      cancel() { cancelCalled += 1; },
+    });
+    const pending = standaloneOpenAIExecution.run({
+      endpoint: {endpoint: 'https://fixture.invalid/v1/chat/completions', baseURL: 'https://fixture.invalid/v1/'},
+      requestBody: {model: 'fixture-model', messages: [{role: 'user', content: 'x'}], stream: false},
+      signal: controller.signal,
+      maxRetries: 0,
+      fetch: async () => new Response(hungBody, {status: 200, headers: {'content-type': 'application/json'}}),
+    });
+    await reading;
+    controller.abort(new DOMException('aborted mid-body', 'AbortError'));
+    await expect(pending).rejects.toMatchObject({name: 'AbortError'});
+    expect(cancelCalled).toBeGreaterThanOrEqual(1);
   });
 
   it('intentionally does not read or run host telemetry while preserving the actual translation', async () => {
@@ -383,5 +422,154 @@ describe('standalone OpenAI HTTP contract against the real SDK', () => {
     const standalone = await observe(standaloneOpenAIExecution, {replies: [{body: success()}]});
     expect(standalone.outcome).toEqual({ok: true, text: '译文'});
     expect(getter).not.toHaveBeenCalled();
+  });
+
+  it('[P1-01] preserves TranslationProviderDeadlineError without wrapping or retrying on 2xx/5xx', async () => {
+    const {TranslationProviderDeadlineError} = await import('@/src/services/translation/requestDeadline');
+    for (const status of [200, 429, 500]) {
+      const controller = new AbortController();
+      const deadlineError = new TranslationProviderDeadlineError();
+      let fetchCalls = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull() {
+          controller.abort(deadlineError);
+        },
+      });
+      await expect(standaloneOpenAIExecution.run({
+        endpoint: {endpoint: 'https://fixture.invalid/v1/chat/completions', baseURL: 'https://fixture.invalid/v1/'},
+        requestBody: {model: 'fixture-model', messages: [{role: 'user', content: 'x'}], stream: false},
+        signal: controller.signal,
+        maxRetries: 2,
+        fetch: async () => {
+          fetchCalls += 1;
+          return new Response(body, {status, headers: {'content-type': 'application/json'}});
+        },
+      })).rejects.toBe(deadlineError);
+      expect(fetchCalls).toBe(1);
+    }
+  });
+
+  it('[P2-01] aborts before getReader when signal aborts after fetch resolves headers', async () => {
+    const controller = new AbortController();
+    const getReader = vi.fn();
+    const cancel = vi.fn(async () => undefined);
+    const response = new Response('ignored', {status: 200, headers: {'content-type': 'application/json'}});
+    Object.defineProperty(response, 'body', {get: () => ({getReader, cancel})});
+    await expect(standaloneOpenAIExecution.run({
+      endpoint: {endpoint: 'https://fixture.invalid/v1/chat/completions', baseURL: 'https://fixture.invalid/v1/'},
+      requestBody: {model: 'fixture-model', messages: [{role: 'user', content: 'x'}], stream: false},
+      signal: controller.signal,
+      maxRetries: 0,
+      fetch: async () => {
+        controller.abort(new DOMException('aborted after headers', 'AbortError'));
+        return response;
+      },
+    })).rejects.toMatchObject({name: 'AbortError'});
+    expect(getReader).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('ignores reader.cancel rejection on mid-body abort and aborts if read resolves right after signal fires', async () => {
+    // 1. reader.cancel() rejection swallowed on abort
+    const c1 = new AbortController();
+    let pullStarted!: () => void;
+    const pulling = new Promise<void>(resolve => { pullStarted = resolve; });
+    const resp1 = new Response(null, {status: 200, headers: {'content-type': 'application/json'}});
+    Object.defineProperty(resp1, 'body', {
+      get: () => ({
+        getReader: () => ({
+          read: () => { pullStarted(); return new Promise(() => undefined); },
+          cancel: () => Promise.reject(new Error('cancel boom')),
+          releaseLock: vi.fn(),
+        }),
+      }),
+    });
+    const p1 = standaloneOpenAIExecution.run({
+      endpoint: {endpoint: 'https://fixture.invalid/v1/chat/completions', baseURL: 'https://fixture.invalid/v1/'},
+      requestBody: {model: 'fixture-model', messages: [{role: 'user', content: 'x'}], stream: false},
+      signal: c1.signal,
+      maxRetries: 0,
+      fetch: async () => resp1,
+    });
+    await pulling;
+    c1.abort(new DOMException('abort mid-read', 'AbortError'));
+    await expect(p1).rejects.toMatchObject({name: 'AbortError'});
+
+    // 2. read() resolves after signal.aborted flips true (e.g. non-emitting race check)
+    const c2 = new AbortController();
+    const fakeSignal = {
+      aborted: false,
+      reason: new DOMException('late read abort', 'AbortError'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as AbortSignal;
+    const resp2 = new Response(null, {status: 200, headers: {'content-type': 'application/json'}});
+    Object.defineProperty(resp2, 'body', {
+      get: () => ({
+        getReader: () => ({
+          read: async () => {
+            (fakeSignal as {aborted: boolean}).aborted = true;
+            return {done: false, value: new Uint8Array([65])};
+          },
+          cancel: vi.fn(async () => undefined),
+          releaseLock: vi.fn(),
+        }),
+      }),
+    });
+    await expect(standaloneOpenAIExecution.run({
+      endpoint: {endpoint: 'https://fixture.invalid/v1/chat/completions', baseURL: 'https://fixture.invalid/v1/'},
+      requestBody: {model: 'fixture-model', messages: [{role: 'user', content: 'x'}], stream: false},
+      signal: fakeSignal,
+      maxRetries: 0,
+      fetch: async () => resp2,
+    })).rejects.toMatchObject({name: 'AbortError'});
+    void c2;
+  });
+
+  it('honors Retry-After >= 60s when exponential fallback delay exceeds Retry-After', async () => {
+    vi.useFakeTimers();
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    let calls = 0;
+    const promise = standaloneOpenAIExecution.run({
+      endpoint: {endpoint: 'https://fixture.invalid/v1/chat/completions', baseURL: 'https://fixture.invalid/v1/'},
+      requestBody: {model: 'fixture-model', messages: [{role: 'user', content: 'x'}], stream: false},
+      signal: new AbortController().signal,
+      maxRetries: 6,
+      fetch: async () => {
+        calls += 1;
+        if (calls <= 6) {
+          return new Response(JSON.stringify({error: {message: 'rate limited'}}), {
+            status: 429,
+            headers: {'content-type': 'application/json', ...(calls === 6 ? {'retry-after-ms': '60000'} : {})},
+          });
+        }
+        return new Response(JSON.stringify(success()), {status: 200, headers: {'content-type': 'application/json'}});
+      },
+    });
+    await vi.runAllTimersAsync();
+    await expect(promise).resolves.toBe('译文');
+    expect(timer.mock.calls.map(args => Number(args[1] ?? 0))).toEqual([2000, 4000, 8000, 16000, 32000, 60000]);
+  });
+
+  it('handles missing signal on readBody and pre-aborted null-body 500 in waitRetry', async () => {
+    // 1. call without signal (covers abortPromise falsy branches at openai-http.ts:56,67,68,75)
+    await expect(standaloneOpenAIExecution.run({
+      endpoint: {endpoint: 'https://fixture.invalid/v1/chat/completions', baseURL: 'https://fixture.invalid/v1/'},
+      requestBody: {model: 'fixture-model', messages: [{role: 'user', content: 'x'}], stream: false},
+      signal: undefined as unknown as AbortSignal,
+      maxRetries: 0,
+      fetch: async () => new Response(JSON.stringify(success()), {status: 200, headers: {'content-type': 'application/json'}}),
+    })).resolves.toBe('译文');
+
+    // 2. pre-aborted signal with null-body 500 reaches waitRetry aborted branch (openai-http.ts:187)
+    const aborted = new AbortController();
+    aborted.abort(new DOMException('already aborted', 'AbortError'));
+    await expect(standaloneOpenAIExecution.run({
+      endpoint: {endpoint: 'https://fixture.invalid/v1/chat/completions', baseURL: 'https://fixture.invalid/v1/'},
+      requestBody: {model: 'fixture-model', messages: [{role: 'user', content: 'x'}], stream: false},
+      signal: aborted.signal,
+      maxRetries: 1,
+      fetch: async () => new Response(null, {status: 500, statusText: 'Server Error'}),
+    })).rejects.toMatchObject({name: 'AbortError'});
   });
 });

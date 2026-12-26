@@ -60,6 +60,8 @@ interface TooltipUi {
 const entries = new Map<HTMLElement, () => string | null>();
 const shadowRootCounts = new Map<ShadowRoot, number>();
 const ownerShadowRoots = new Map<HTMLElement, ShadowRoot>();
+const ownerControls = new Map<HTMLElement, Element>();
+const controlOwners = new WeakMap<Element, Set<HTMLElement>>();
 let ui: TooltipUi | null = null;
 let listenerDoc: Document | null = null;
 let listenerWin: Window | null = null;
@@ -90,6 +92,38 @@ function isComposedDescendant(container: Element, candidate: Node): boolean {
     current = getParentNode(current);
   }
   return false;
+}
+
+function indexOwnerControl(owner: HTMLElement): void {
+  const prev = ownerControls.get(owner);
+  const next = findInteractiveControl(owner);
+  if (prev === next) {
+    return;
+  }
+  if (prev) {
+    const prevSet = controlOwners.get(prev);
+    prevSet?.delete(owner);
+    if (prevSet && prevSet.size === 0) controlOwners.delete(prev);
+    ownerControls.delete(owner);
+  }
+  if (next) {
+    let nextSet = controlOwners.get(next);
+    if (!nextSet) {
+      nextSet = new Set();
+      controlOwners.set(next, nextSet);
+    }
+    nextSet.add(owner);
+    ownerControls.set(owner, next);
+  }
+}
+
+function unindexOwnerControl(owner: HTMLElement): void {
+  const prev = ownerControls.get(owner);
+  if (!prev) return;
+  ownerControls.delete(owner);
+  const prevSet = controlOwners.get(prev);
+  prevSet?.delete(owner);
+  if (prevSet && prevSet.size === 0) controlOwners.delete(prev);
 }
 
 function isOpenModalDialog(node: Node): node is HTMLDialogElement {
@@ -155,9 +189,16 @@ function findInteractiveControl(start: unknown): Element | null {
 }
 
 function findUniqueRegisteredDescendant(container: Element): HTMLElement | null {
-  pruneDisconnectedEntries();
+  const indexed = controlOwners.get(container);
+  if (!indexed) {
+    return null;
+  }
   let match: HTMLElement | null = null;
-  for (const candidate of entries.keys()) {
+  for (const candidate of indexed) {
+    if (!candidate.isConnected) {
+      removeEntry(candidate);
+      continue;
+    }
     if (!isComposedDescendant(container, candidate)) {
       continue;
     }
@@ -165,6 +206,9 @@ function findUniqueRegisteredDescendant(container: Element): HTMLElement | null 
       return null;
     }
     match = candidate;
+  }
+  if (entries.size === 0) {
+    detachListeners();
   }
   return match;
 }
@@ -504,6 +548,7 @@ function detachAllShadowRootListeners(): void {
 
 function removeEntry(owner: HTMLElement): void {
   entries.delete(owner);
+  unindexOwnerControl(owner);
   untrackOwnerShadowRoot(owner);
   if (activeOwner === owner || pendingOwner === owner) {
     hideCompactOriginalTooltip(owner);
@@ -567,6 +612,7 @@ export function registerCompactOriginalTooltip(owner: HTMLElement, readOriginal:
   }
   const wasEmpty = entries.size === 0;
   entries.set(owner, readOriginal);
+  indexOwnerControl(owner);
   trackOwnerShadowRoot(owner);
   if (wasEmpty) {
     attachListeners(owner.ownerDocument);
@@ -595,6 +641,9 @@ export function hideCompactOriginalTooltip(owner?: HTMLElement): void {
 
 /** 清空全部注册项、取消计时器、移除封闭 Shadow 提示节点并卸载全部委托监听器。 */
 export function cleanupCompactOriginalTooltip(): void {
+  for (const owner of ownerControls.keys()) {
+    unindexOwnerControl(owner);
+  }
   entries.clear();
   detachAllShadowRootListeners();
   hideCompactOriginalTooltip();

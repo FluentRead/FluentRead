@@ -354,4 +354,21 @@ describe('共享识图探测服务', () => {
         });
         expect(provider).toHaveBeenCalledOnce();
     });
+
+    it('ignores late storage.load rejection after timeout race without triggering unhandledRejection', async () => {
+        const unhandled = vi.fn();
+        process.on('unhandledRejection', unhandled);
+        let rejectLoad!: (error: Error) => void;
+        const storage = store();
+        storage.load.mockImplementationOnce(() => new Promise((_res, rej) => { rejectLoad = rej; }));
+        const service = createModelVisionProbe({storage, translate: vi.fn(async () => 'ABCDEF'), random});
+        try {
+            await expect(service.resolve(base(), 'deepseek', 'future-vision', {timeoutMs: 10})).rejects.toThrow('识图检测超时');
+            rejectLoad(new Error('late load failure'));
+            await new Promise(resolve => setTimeout(resolve, 20));
+            expect(unhandled).not.toHaveBeenCalled();
+        } finally {
+            process.off('unhandledRejection', unhandled);
+        }
+    });
 });

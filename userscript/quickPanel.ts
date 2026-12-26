@@ -9,6 +9,7 @@ import type {ShadowRootContentScriptUi} from 'wxt/utils/content-script-ui/shadow
 import {positionAnchoredPopup} from '@/src/features/floating-ball/content/anchoredPopup';
 import {getSafeVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 import {createVueShadowUi, type VueShadowMount} from '@/src/platform/shadow-ui';
+import {ensureAppShadowUiDefaults} from '@/src/app/content/shadowUiDefaults';
 import QuickPanel from './QuickPanel.vue';
 import {createFloatingBallOverlayGuard} from './overlayGuard';
 
@@ -260,6 +261,7 @@ export async function openUserscriptQuickPanel(
     const generation = quickPanelGeneration;
     notifyOpenChange(true);
     const mountPromise = (async () => {
+        ensureAppShadowUiDefaults();
         const ui = await createVueShadowUi(ctx as never, {
             name: QUICK_PANEL_UI_NAME,
             hostId: QUICK_PANEL_HOST_ID,

@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createUserscriptReadingStorage, type UserscriptReadingStoragePort} from '@/userscript/readingStorage';
-import {HARNESS_SESSION_TTL_MS} from '@/src/services/harness/sessions';
+import {HARNESS_SESSION_TTL_MS} from '@/src/core/harness/sessions';
 import type {HarnessStoredTurn} from '@/src/services/harness/sessionTypes';
 
 const NOW = 1_800_000_000_000;

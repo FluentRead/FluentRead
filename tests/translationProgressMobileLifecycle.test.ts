@@ -51,9 +51,10 @@ function mountPanel() {
   }).outputText;
   new Function('require', 'exports', themeCode)((id: string) => {
     if (id === 'vue') return Vue;
-    if (id === '@/src/services/config/store') return storeModule;
     throw new Error(`Unexpected progress theme import: ${id}`);
   }, themeExports);
+  (themeExports as {configureThemeConfigSource: (source: {getConfig: () => unknown; subscribe: (fn: typeof publishConfig) => () => void}) => void})
+    .configureThemeConfigSource({getConfig: () => storeModule.config, subscribe: storeModule.subscribeConfig});
   const exports: {default?: Vue.Component} = {};
   new Function('require', 'exports', compiled.code)((id: string) => {
     if (id === 'vue') return {...Vue, Transition: TransitionPort};

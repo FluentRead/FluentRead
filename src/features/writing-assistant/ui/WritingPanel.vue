@@ -414,8 +414,11 @@ import {
   VideoPause,
 } from '@element-plus/icons-vue';
 import {ReadingAnswer} from '@/src/features/reading-assistant/ui/answer/public';
-import {writingPlainText} from '../markdown';
 import {buildWritingReferenceRequest, createWritingReference, type WritingReferenceState} from '../reference';
+import {useWritingMenuNav} from './composables/useWritingMenuNav';
+import {useWritingVersions} from './composables/useWritingVersions';
+import {useWritingCopy} from './composables/useWritingCopy';
+import {useWritingPanelKeyboard} from './composables/useWritingPanelKeyboard';
 import {useUiI18n} from '@/src/ui/i18n';
 import WritingLanguagePicker from './WritingLanguagePicker.vue';
 import WritingPopover from './WritingPopover.vue';
@@ -512,16 +515,35 @@ const sessionLanguage = ref(config.value.writing.language);
 const sessionTone = ref<WritingTone>(config.value.writing.tone);
 const referenceOverride = ref<boolean | null>(null);
 
-const languagePickerOpen = ref(false);
-const headerMenuOpen = ref(false);
-const insertOptionsOpen = ref(false);
 const contextOpen = ref(false);
 const editing = ref(false);
-const copied = ref(false);
 const applying = ref(false);
 const applyFailed = ref(false);
 const lastFailedBilingual = ref(false);
-let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+const {
+  languagePickerOpen,
+  headerMenuOpen,
+  insertOptionsOpen,
+  closeAllMenus,
+  toggleLanguagePicker,
+  closeLanguagePicker,
+  closeLangOnBlur,
+  toggleHeaderMenu,
+  openHeaderMenu,
+  closeMoreOnBlur,
+  toggleInsertOptions,
+  closeInsertOnBlur,
+  handleHeaderMenuKeydown,
+  handleInsertKeydown,
+} = useWritingMenuNav({
+  langWrap,
+  langTrigger,
+  moreWrap,
+  moreTrigger,
+  insertWrap,
+  insertToggleBtn,
+});
 
 const busy = ref(false);
 watch(busy, value => {
@@ -534,29 +556,39 @@ const errorCode = ref<WritingErrorCode | null>(null);
 const notice = ref('');
 const noticeRetryable = ref(false);
 
-interface DraftVersion {
-  text: string;
-  service: string;
-  model: string;
-  language: string;
-  label: string;
-  incomplete: boolean;
-  sourceRequest?: WritingRequest;
-}
-const versions = ref<DraftVersion[]>([]);
-const versionIndex = ref(0);
-let currentSession: number | undefined | null = null;
-const hasDraft = computed(() => versions.value.length > 0);
-const currentVersion = computed(() => versions.value[versionIndex.value]);
-const isMacPlatform = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-const insertShortcutLabel = isMacPlatform ? '⌘↵' : 'Ctrl+↵';
-
 const requestedLanguage = ref('');
 const resultLanguage = ref('');
 const actualModel = ref('');
 const requestedService = ref('');
 const resultService = ref('');
 const resultModel = ref('');
+let currentSession: number | undefined | null = null;
+const {
+  versions,
+  versionIndex,
+  hasDraft,
+  currentVersion,
+  versionSummary,
+  saveVersion,
+  switchVersion,
+  resetVersions,
+} = useWritingVersions({
+  result,
+  resultService,
+  resultModel,
+  resultLanguage,
+  requestedLanguage,
+  onSwitchResetFeedback: () => {
+    error.value = '';
+    errorCode.value = null;
+    applyFailed.value = false;
+    lastFailedBilingual.value = false;
+    notice.value = '';
+    noticeRetryable.value = false;
+  },
+});
+const isMacPlatform = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+const insertShortcutLabel = isMacPlatform ? '⌘↵' : 'Ctrl+↵';
 let pendingVersionLabel = '';
 let pendingSourceRequest: WritingRequest | undefined;
 
@@ -610,13 +642,6 @@ const visibleText = computed({
   set: value => {
     if (!busy.value) result.value = value;
   },
-});
-
-const versionSummary = computed(() => {
-  if (!versions.value.length) return '';
-  const base = `${versionIndex.value + 1}/${versions.value.length}`;
-  const label = currentVersion.value?.label;
-  return label ? `${base} · ${label}` : base;
 });
 
 const primaryInsertMode = computed<WritingApplyMode>(() => props.richMediaProtected
@@ -758,20 +783,27 @@ function clearPendingStreamFrame() {
   }
 }
 
-function clearCopyState() {
-  clearTimeout(copyTimer);
-  copyTimer = undefined;
-  if (copied.value) {
-    copied.value = false;
-    if (notice.value === t('inputWriting.writing.copied')) notice.value = '';
-  }
-}
-
 function capturePanelAction() {
   const owner = generation;
   const ownerSession = props.sessionKey;
   return () => !disposed && props.active && owner === generation && ownerSession === props.sessionKey;
 }
+
+const {copied, replyText, clearCopyState, copy} = useWritingCopy({
+  result,
+  canUseBilingual,
+  referenceText: () => referenceState.value.text,
+  plainTextOutput: () => Boolean(props.plainTextOutput),
+  notice,
+  noticeRetryable,
+  error,
+  errorCode,
+  applyFailed,
+  lastFailedBilingual,
+  t,
+  capturePanelAction,
+  closeInsertOptions: () => { insertOptionsOpen.value = false; },
+});
 
 function handlePreviewScroll() {
   const el = previewEl.value;
@@ -794,22 +826,32 @@ function resizeComposer() {
   el.style.height = `${Math.min(el.scrollHeight || 22, 96)}px`;
 }
 
-function focusInitialTarget() {
-  if (disposed || !props.active || headerMenuOpen.value || languagePickerOpen.value || insertOptionsOpen.value) return;
-  if (showSetupCard.value) {
-    setupPrimaryBtn.value?.focus({preventScroll: true});
-    return;
-  }
-  if (instructionInput.value && !instructionInput.value.disabled) {
-    instructionInput.value.focus({preventScroll: true});
-    return;
-  }
-  panel.value?.focus({preventScroll: true});
-}
-
-function onPopoverPositioned() {
-  void nextTick(focusInitialTarget);
-}
+const {onPopoverPositioned, handleComposerKeydown, handlePanelKeydown} = useWritingPanelKeyboard({
+  panel,
+  instructionInput,
+  setupPrimaryBtn,
+  moreTrigger,
+  insertToggleBtn,
+  isDisposed: () => disposed,
+  isActive: () => props.active,
+  showSetupCard,
+  languagePickerOpen,
+  headerMenuOpen,
+  insertOptionsOpen,
+  contextOpen,
+  editing,
+  busy,
+  hasDraft,
+  result,
+  instruction,
+  hasApplyDraft: () => Boolean(props.applyDraft),
+  closeLanguagePicker,
+  submitComposer,
+  applyPrimary: () => { void apply(primaryInsertMode.value); },
+  copyPrimary: () => { void copy(); },
+  stop,
+  closePanel: () => emit('close'),
+});
 
 function stop() {
   generation++;
@@ -828,57 +870,6 @@ function stop() {
   bufferedPending = '';
   pending.value = '';
   busy.value = false;
-}
-
-function saveVersion(text: string, svc: string, model: string, label = '', incomplete = false, sourceRequest?: WritingRequest) {
-  if (versions.value.length) versions.value[versionIndex.value].text = result.value;
-  const last = versions.value.at(-1);
-  if (
-    last?.text !== text
-    || last.service !== svc
-    || last.model !== model
-    || last.language !== requestedLanguage.value
-    || last.incomplete !== incomplete
-  ) {
-    versions.value.push({text, service: svc, model, language: requestedLanguage.value, label, incomplete, sourceRequest});
-  }
-  if (versions.value.length > 5) versions.value.shift();
-  versionIndex.value = versions.value.length - 1;
-  result.value = text;
-  resultService.value = svc;
-  resultModel.value = model;
-  resultLanguage.value = requestedLanguage.value;
-}
-
-function switchVersion(delta: number) {
-  versions.value[versionIndex.value].text = result.value;
-  versionIndex.value += delta;
-  const version = versions.value[versionIndex.value];
-  result.value = version.text;
-  resultService.value = version.service;
-  resultModel.value = version.model;
-  resultLanguage.value = version.language;
-  error.value = '';
-  errorCode.value = null;
-  applyFailed.value = false;
-  lastFailedBilingual.value = false;
-  notice.value = '';
-  noticeRetryable.value = false;
-}
-
-function toggleLanguagePicker() {
-  headerMenuOpen.value = false;
-  insertOptionsOpen.value = false;
-  languagePickerOpen.value = !languagePickerOpen.value;
-}
-
-function closeLanguagePicker(restoreFocus = false) {
-  languagePickerOpen.value = false;
-  if (restoreFocus) langTrigger.value?.focus({preventScroll: true});
-}
-
-function closeLangOnBlur(event: FocusEvent) {
-  if (!langWrap.value?.contains(event.relatedTarget as Node | null)) languagePickerOpen.value = false;
 }
 
 function selectSessionLanguage(value: string) {
@@ -904,51 +895,6 @@ function toggleReference() {
   referenceOverride.value = !isReferenceOn.value;
 }
 
-async function toggleHeaderMenu() {
-  languagePickerOpen.value = false;
-  insertOptionsOpen.value = false;
-  headerMenuOpen.value = !headerMenuOpen.value;
-  if (!headerMenuOpen.value) return;
-  await nextTick();
-  moreWrap.value?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({preventScroll: true});
-}
-
-function openHeaderMenu() {
-  languagePickerOpen.value = false;
-  insertOptionsOpen.value = false;
-  headerMenuOpen.value = true;
-  void nextTick(() => moreWrap.value?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({preventScroll: true}));
-}
-
-function closeMoreOnBlur(event: FocusEvent) {
-  if (!moreWrap.value?.contains(event.relatedTarget as Node | null)) headerMenuOpen.value = false;
-}
-
-function navigateMenu(container: HTMLElement | undefined, event: KeyboardEvent, closeFn: () => void) {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    closeFn();
-    return;
-  }
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-  event.preventDefault();
-  event.stopPropagation();
-  if (!container) return;
-  const items = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
-  if (!items.length) return;
-  const active = (container.getRootNode() as Document | ShadowRoot).activeElement;
-  const index = items.indexOf(active as HTMLButtonElement);
-  items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus({preventScroll: true});
-}
-
-function handleHeaderMenuKeydown(event: KeyboardEvent) {
-  navigateMenu(moreWrap.value, event, () => {
-    headerMenuOpen.value = false;
-    moreTrigger.value?.focus({preventScroll: true});
-  });
-}
-
 function handleCloseClick() {
   stop();
   emit('close');
@@ -962,99 +908,6 @@ function handleHideOnSite() {
 function handleOpenSettingsFromMenu() {
   headerMenuOpen.value = false;
   void openSettings();
-}
-
-async function toggleInsertOptions(open?: boolean | Event) {
-  languagePickerOpen.value = false;
-  headerMenuOpen.value = false;
-  insertOptionsOpen.value = open === true ? true : !insertOptionsOpen.value;
-  if (!insertOptionsOpen.value) return;
-  await nextTick();
-  insertWrap.value?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({preventScroll: true});
-}
-
-function closeInsertOnBlur(event: FocusEvent) {
-  if (!insertWrap.value?.contains(event.relatedTarget as Node | null)) insertOptionsOpen.value = false;
-}
-
-function handleInsertKeydown(event: KeyboardEvent) {
-  navigateMenu(insertWrap.value, event, () => {
-    insertOptionsOpen.value = false;
-    insertToggleBtn.value?.focus({preventScroll: true});
-  });
-}
-
-function handleComposerKeydown(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return;
-  if (event.key === 'Enter' && !event.shiftKey) {
-    event.preventDefault();
-    submitComposer();
-  }
-}
-
-function handlePanelKeydown(event: KeyboardEvent) {
-  event.stopPropagation();
-  if (event.isComposing || event.keyCode === 229) return;
-  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && hasDraft.value && !busy.value && result.value.trim() && !instruction.value.trim()) {
-    event.preventDefault();
-    if (props.applyDraft) void apply(primaryInsertMode.value);
-    else void copy();
-    return;
-  }
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    if (languagePickerOpen.value) {
-      closeLanguagePicker(true);
-      return;
-    }
-    if (headerMenuOpen.value) {
-      headerMenuOpen.value = false;
-      moreTrigger.value?.focus({preventScroll: true});
-      return;
-    }
-    if (insertOptionsOpen.value) {
-      insertOptionsOpen.value = false;
-      insertToggleBtn.value?.focus({preventScroll: true});
-      return;
-    }
-    if (contextOpen.value) {
-      contextOpen.value = false;
-      return;
-    }
-    if (editing.value) {
-      editing.value = false;
-      return;
-    }
-    if (busy.value) {
-      stop();
-      return;
-    }
-    emit('close');
-    return;
-  }
-
-  if (event.key === 'Tab' && panel.value) {
-    const focusables = [...panel.value.querySelectorAll<HTMLElement>(
-      'button:not(:disabled):not([tabindex="-1"]), textarea:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not(:disabled)',
-    )].filter(el => el.offsetParent !== null || el.getClientRects?.().length > 0 || el === instructionInput.value);
-    if (!focusables.length) {
-      event.preventDefault();
-      panel.value.focus({preventScroll: true});
-      return;
-    }
-    const root = panel.value.getRootNode() as Document | ShadowRoot;
-    const activeEl = root.activeElement as HTMLElement | null;
-    const currentIdx = activeEl ? focusables.indexOf(activeEl) : -1;
-    if (event.shiftKey) {
-      if (currentIdx <= 0) {
-        event.preventDefault();
-        focusables[focusables.length - 1].focus({preventScroll: true});
-      }
-    } else if (currentIdx === focusables.length - 1 || currentIdx === -1) {
-      event.preventDefault();
-      focusables[0].focus({preventScroll: true});
-    }
-  }
 }
 
 function submitComposer() {
@@ -1231,74 +1084,9 @@ function run(request: WritingRequest, clearInstruction: boolean, label: string) 
     clearPendingStreamFrame();
     busy.value = false;
     pending.value = '';
-    bufferedPending = '';
+    bufferedPending = ''; pendingSourceRequest = undefined;
     error.value = t('inputWriting.input.errorGeneric');
     errorCode.value = 'unavailable';
-  }
-}
-
-function replyText(bilingual = false): string {
-  if (!result.value.trim() || (bilingual && !canUseBilingual.value)) return '';
-  const text = bilingual ? `${result.value.trim()}\n\n${referenceState.value.text.trim()}` : result.value;
-  return props.plainTextOutput ? writingPlainText(text) : text;
-}
-
-function fallbackExecCopy(text: string): boolean {
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.setAttribute('data-fluent-read-ui', 'writing-copy-helper');
-    textarea.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
-    document.body.appendChild(textarea);
-    try {
-      textarea.focus?.({preventScroll: true});
-      textarea.select?.();
-      const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
-      return Boolean(ok);
-    } finally {
-      textarea.remove();
-    }
-  } catch {
-    return false;
-  }
-}
-
-async function copy(bilingual = false) {
-  insertOptionsOpen.value = false;
-  const text = replyText(bilingual);
-  const current = capturePanelAction();
-  if (!text || !current()) return;
-  let success = false;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      success = true;
-    } else {
-      success = fallbackExecCopy(text);
-    }
-  } catch {
-    success = fallbackExecCopy(text);
-  }
-  if (!current() || replyText(bilingual) !== text) return;
-  if (success) {
-    copied.value = true;
-    applyFailed.value = false;
-    lastFailedBilingual.value = false;
-    error.value = '';
-    errorCode.value = null;
-    const copiedNotice = t('inputWriting.writing.copied');
-    notice.value = copiedNotice;
-    noticeRetryable.value = false;
-    clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => {
-      copied.value = false;
-      if (notice.value === copiedNotice) notice.value = '';
-      copyTimer = undefined;
-    }, 1500);
-  } else {
-    error.value = t('inputWriting.input.tooltipCopyFailed');
-    errorCode.value = 'unknown';
   }
 }
 
@@ -1345,9 +1133,7 @@ async function openSettings() {
 watch(
   () => [props.active, props.sessionKey] as const,
   () => {
-    insertOptionsOpen.value = false;
-    languagePickerOpen.value = false;
-    headerMenuOpen.value = false;
+    closeAllMenus();
     clearCopyState();
     if (currentSession !== props.sessionKey) {
       stop();
@@ -1371,8 +1157,7 @@ watch(
       noticeRetryable.value = false;
       contextOpen.value = false;
       editing.value = false;
-      versions.value = [];
-      versionIndex.value = 0;
+      resetVersions();
       lastAttempt.value = undefined;
       sessionLanguage.value = config.value.writing.language;
       sessionTone.value = config.value.writing.tone;
@@ -1411,803 +1196,4 @@ onBeforeUnmount(() => {
 
 defineExpose({openHeaderMenu, stop, isBusy: () => busy.value});
 </script>
-<style scoped>
-.writing-panel {
-  --w-bg: #ffffff;
-  --w-soft: #f6f7fa;
-  --w-stage-bg: #fafbfd;
-  --w-hover: #eef1f6;
-  --w-ink: #1f2937;
-  --w-muted: #5b6577;
-  --w-line: #e4e8f0;
-  --w-brand: #d93867;
-  --w-brand-hover: #c42d5a;
-  --w-brand-accent: #d93867;
-  --w-brand-soft: #fdf0f4;
-  --w-context-bg: #eef8f2;
-  --w-context-hover: #e2f3e9;
-  --w-context-ink: #17663e;
-  --w-context-dot: #1f9d5a;
-  --w-danger: #c43d32;
-  --w-success: #1a7f4b;
-  --w-popover-bg: #ffffff;
-  --w-popover-border: var(--w-line);
-  --w-popover-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
-  --el-border-color-lighter: var(--w-line);
-  --el-fill-color-lighter: var(--w-soft);
-  --el-fill-color-light: var(--w-hover);
-  --el-text-color-regular: var(--w-ink);
-  --el-color-primary: var(--w-brand);
-  container-type: inline-size;
-  position: relative;
-  width: 100%;
-  height: auto;
-  max-height: min(490px, 68dvh);
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  background: var(--w-bg);
-  color: var(--w-ink);
-  border: 1px solid var(--w-line);
-  border-radius: 14px;
-  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
-  font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  text-align: left;
-  color-scheme: light;
-  overflow: visible;
-  outline: none;
-}
-.writing-panel.is-dark {
-  --w-bg: #1c1f26;
-  --w-soft: #252933;
-  --w-stage-bg: #222630;
-  --w-hover: #2f3442;
-  --w-ink: #eef1f7;
-  --w-muted: #9da6b8;
-  --w-line: #343947;
-  --w-brand: #d93867;
-  --w-brand-hover: #e54776;
-  --w-brand-accent: #f67da2;
-  --w-brand-soft: #3a222d;
-  --w-context-bg: #1b2f26;
-  --w-context-hover: #213a2e;
-  --w-context-ink: #72d6a0;
-  --w-context-dot: #3cc67d;
-  --w-danger: #f28379;
-  --w-success: #4cc38a;
-  --w-popover-bg: #252933;
-  --w-popover-border: #43495a;
-  --w-popover-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
-  color-scheme: dark;
-  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5);
-}
-.writing-panel.is-dark :deep(.fr-reading-markdown) {
-  --fr-answer-soft: var(--w-soft);
-  --fr-answer-code: var(--w-hover);
-  --fr-answer-border: var(--w-line);
-  --fr-answer-accent: var(--w-brand-accent);
-  --fr-answer-quote: var(--w-muted);
-}
-.writing-panel :deep(*) {
-  box-sizing: border-box;
-}
-.writing-panel :deep(button),
-.writing-panel :deep(textarea),
-.writing-panel :deep(input) {
-  font: inherit;
-  color: inherit;
-}
-.writing-panel :deep(button) {
-  cursor: pointer;
-}
-.writing-panel :deep(:is(button, input, textarea):not(.writing-composer-input):not(.writing-context-editor):not(.writing-output-editor):not(.writing-lang-search):focus-visible) {
-  outline: 2px solid var(--w-brand-accent);
-  outline-offset: 2px;
-}
-.writing-panel :deep(:disabled) {
-  opacity: 0.48;
-  cursor: default;
-}
-
-.writing-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--w-line);
-}
-.writing-header-brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-.writing-mark {
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-  flex-shrink: 0;
-}
-.writing-brand {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-.writing-provider {
-  max-width: 92px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--w-soft);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.5;
-  color: var(--w-muted);
-  flex-shrink: 0;
-}
-@container (max-width: 450px) {
-  .writing-provider {
-    display: none;
-  }
-}
-.writing-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  min-width: 0;
-  flex-shrink: 0;
-}
-.writing-header-divider {
-  width: 1px;
-  height: 14px;
-  background: var(--w-line);
-  flex-shrink: 0;
-}
-.writing-dropdown-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.writing-context-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  min-width: 0;
-  max-width: 132px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: var(--w-context-bg);
-  color: var(--w-context-ink);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.writing-context-pill > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.writing-context-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--w-context-dot);
-  flex-shrink: 0;
-}
-.writing-context-pill:hover {
-  background: var(--w-context-hover);
-}
-.writing-context-pill.is-active {
-  background: var(--w-brand-soft);
-  border-color: var(--w-brand-accent);
-  color: var(--w-brand-accent);
-}
-.writing-context-pill.is-active .writing-context-dot {
-  background: var(--w-brand-accent);
-}
-
-.writing-pill-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  min-width: 0;
-  padding: 0 9px;
-  border: 1px solid var(--w-line);
-  border-radius: 7px;
-  background: var(--w-bg);
-  color: var(--w-ink);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  max-width: 140px;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.writing-pill-btn > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.writing-pill-btn:hover:not(:disabled) {
-  background: var(--w-soft);
-  border-color: var(--w-brand-accent);
-}
-.writing-pill-btn.is-active {
-  background: var(--w-brand-soft);
-  border-color: var(--w-brand-accent);
-  color: var(--w-brand-accent);
-}
-.writing-caret {
-  width: 11px;
-  height: 11px;
-  color: var(--w-muted);
-  flex-shrink: 0;
-  transition: transform 0.14s ease;
-}
-.writing-pill-btn[aria-expanded='true'] .writing-caret {
-  transform: rotate(180deg);
-}
-
-.writing-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--w-muted);
-  flex-shrink: 0;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-.writing-icon-btn.sm {
-  width: 24px;
-  height: 24px;
-}
-.writing-icon-btn svg {
-  width: 15px;
-  height: 15px;
-}
-.writing-icon-btn:hover:not(:disabled) {
-  background: var(--w-hover);
-  color: var(--w-ink);
-}
-.writing-icon-btn.is-active {
-  background: var(--w-brand-soft);
-  color: var(--w-brand-accent);
-}
-.writing-icon-btn .is-success {
-  color: var(--w-success);
-}
-
-.writing-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 25;
-  min-width: 168px;
-  padding: 4px;
-  background: var(--w-popover-bg);
-  border: 1px solid var(--w-popover-border);
-  border-radius: 10px;
-  box-shadow: var(--w-popover-shadow);
-}
-.writing-menu button {
-  display: block;
-  width: 100%;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  padding: 7px 10px;
-  text-align: left;
-  font-size: 12.5px;
-  color: var(--w-ink);
-  white-space: nowrap;
-}
-.writing-menu button:hover:not(:disabled) {
-  background: var(--w-hover);
-}
-
-.writing-setup {
-  padding: 14px 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.writing-setup-msg {
-  margin: 0;
-  font-size: 13px;
-  color: var(--w-muted);
-  line-height: 1.55;
-}
-.writing-setup-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.writing-context-drawer {
-  margin: 8px 12px 0;
-  padding: 8px 10px;
-  border: 1px solid var(--w-line);
-  border-radius: 9px;
-  background: var(--w-soft);
-  flex-shrink: 0;
-}
-.writing-context-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-.writing-context-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--w-muted);
-}
-.writing-context-count {
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--w-hover);
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.writing-context-clear {
-  border: 0;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--w-muted);
-  font-size: 11.5px;
-  line-height: 1.2;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-.writing-context-clear:hover {
-  background: var(--w-hover);
-  color: var(--w-danger);
-}
-.writing-context-editor {
-  display: block;
-  width: 100%;
-  resize: vertical;
-  max-height: min(116px, 20dvh);
-  scrollbar-width: thin;
-  padding: 7px 9px;
-  border: 1px solid var(--w-line);
-  border-radius: 7px;
-  background: var(--w-bg);
-  color: var(--w-ink);
-  font-size: 12px;
-  line-height: 1.55;
-  outline: none;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease;
-}
-.writing-context-editor:focus-visible {
-  border-color: var(--w-brand-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--w-brand-accent) 18%, transparent);
-  outline: none;
-}
-
-.writing-banner,
-.writing-selection-hint {
-  margin: 8px 12px 0;
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1.45;
-  flex-shrink: 0;
-}
-.writing-banner {
-  background: var(--w-soft);
-  border: 1px solid var(--w-line);
-  color: var(--w-muted);
-}
-.writing-selection-hint {
-  background: var(--w-brand-soft);
-  border: 1px solid color-mix(in srgb, var(--w-brand-accent) 26%, transparent);
-  color: var(--w-brand-accent);
-}
-
-.writing-stage {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  margin: 10px 12px 0;
-  border: 1px solid var(--w-line);
-  border-radius: 10px;
-  background: var(--w-stage-bg);
-  overflow: visible;
-}
-.writing-stage-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-  padding: 6px 8px 6px 10px;
-  border-bottom: 1px solid var(--w-line);
-}
-.writing-versions {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-.writing-version-label,
-.writing-streaming-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--w-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.writing-streaming-label::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--w-brand-accent);
-  flex-shrink: 0;
-  animation: writing-pulse 1.2s ease-in-out infinite;
-}
-.writing-stage-tools {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-}
-.writing-ref-toggle {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 11.5px;
-}
-
-.writing-preview,
-.writing-output-editor {
-  display: block;
-  width: 100%;
-  flex: 1 1 auto;
-  min-height: 72px;
-  max-height: 215px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding: 10px 12px;
-  font-size: 13px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-.writing-output-editor {
-  resize: none;
-  border: 0;
-  border-radius: 0;
-  background: var(--w-bg);
-  outline: none;
-}
-.writing-output-editor:focus-visible {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--w-brand-accent) 45%, transparent);
-  outline: none;
-}
-.writing-preview :deep(.fr-reading-markdown) {
-  font-size: 13px;
-  line-height: 1.65;
-}
-.writing-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 4px 0;
-}
-.writing-skeleton span {
-  display: block;
-  height: 12px;
-  border-radius: 6px;
-  background: linear-gradient(90deg, var(--w-soft) 25%, var(--w-hover) 50%, var(--w-soft) 75%);
-  background-size: 200% 100%;
-  animation: writing-shimmer 1.4s ease-in-out infinite;
-}
-.writing-skeleton span:first-child {
-  width: 88%;
-}
-.writing-skeleton span:last-child {
-  width: 62%;
-}
-
-.writing-translation {
-  margin-top: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--w-bg);
-  border: 1px solid var(--w-line);
-}
-.writing-translation h4 {
-  margin: 0 0 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--w-muted);
-}
-.writing-translation > p {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--w-muted);
-}
-
-.writing-footer-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 8px 7px 12px;
-  border-top: 1px solid var(--w-line);
-  background: var(--w-bg);
-  border-radius: 0 0 9px 9px;
-  flex-shrink: 0;
-}
-.writing-copy-hint,
-.writing-shortcut-hint {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--w-muted);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.writing-footer-spacer {
-  flex: 1;
-}
-
-.writing-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 9px 12px 0;
-  flex-shrink: 0;
-}
-.writing-chip {
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--w-line);
-  border-radius: 999px;
-  background: var(--w-bg);
-  color: var(--w-ink);
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
-}
-.writing-chip:hover,
-.writing-chip.is-active {
-  border-color: var(--w-brand-accent);
-  background: var(--w-brand-soft);
-  color: var(--w-brand-accent);
-}
-.writing-chip.is-active {
-  font-weight: 600;
-}
-
-.writing-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 29px;
-  padding: 0 12px;
-  border: 1px solid var(--w-line);
-  border-radius: 7px;
-  background: var(--w-soft);
-  color: var(--w-ink);
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-.writing-btn:hover:not(:disabled) {
-  background: var(--w-hover);
-}
-.writing-btn.primary {
-  background: var(--w-brand);
-  border-color: var(--w-brand);
-  color: #ffffff;
-  font-weight: 600;
-}
-.writing-btn.primary:hover:not(:disabled) {
-  background: var(--w-brand-hover);
-  border-color: var(--w-brand-hover);
-}
-.writing-btn-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.writing-insert-group {
-  position: relative;
-  display: inline-flex;
-  flex-shrink: 0;
-}
-.writing-insert-group > .writing-btn:first-child:not(:last-child) {
-  border-radius: 7px 0 0 7px;
-  border-right: 0;
-}
-.writing-insert-group > .writing-btn:focus-visible {
-  position: relative;
-  z-index: 1;
-}
-.writing-btn.primary.writing-insert-toggle {
-  width: 26px;
-  padding: 0;
-  border-radius: 0 7px 7px 0;
-  border-left: 1px solid rgba(255, 255, 255, 0.32);
-}
-.writing-btn.primary.writing-insert-toggle:hover:not(:disabled) {
-  border-left-color: rgba(255, 255, 255, 0.32);
-}
-.writing-insert-toggle svg {
-  width: 12px;
-  height: 12px;
-}
-.writing-insert-menu {
-  top: auto;
-  bottom: calc(100% + 6px);
-}
-
-.writing-composer {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  margin: 8px 12px 10px;
-  padding: 7px 8px 7px 11px;
-  border: 1px solid var(--w-line);
-  border-radius: 10px;
-  background: var(--w-soft);
-  flex-shrink: 0;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
-}
-.writing-composer:focus-within {
-  background: var(--w-bg);
-  border-color: var(--w-brand-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--w-brand-accent) 16%, transparent);
-}
-.writing-composer textarea {
-  flex: 1;
-  min-width: 0;
-  min-height: 22px;
-  max-height: 96px;
-  scrollbar-width: thin;
-  resize: none;
-  border: 0;
-  padding: 2px 0;
-  background: transparent;
-  color: var(--w-ink);
-  font-size: 13px;
-  line-height: 1.45;
-  outline: none;
-  overflow-y: auto;
-}
-.writing-composer textarea::placeholder {
-  color: var(--w-muted);
-}
-.writing-send-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: var(--w-brand);
-  color: #ffffff;
-  flex-shrink: 0;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-.writing-send-btn:hover:not(:disabled) {
-  background: var(--w-brand-hover);
-}
-.writing-send-btn:disabled {
-  opacity: 1;
-  background: var(--w-hover);
-  color: var(--w-muted);
-}
-.writing-send-btn svg {
-  width: 15px;
-  height: 15px;
-}
-
-.writing-error,
-.writing-notice {
-  margin: 0 12px 10px;
-  font-size: 12px;
-  line-height: 1.45;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.writing-error {
-  color: var(--w-danger);
-}
-.writing-notice {
-  color: var(--w-muted);
-}
-.writing-link-btn {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--w-brand-accent);
-  font-size: 12px;
-  font-weight: 500;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-@keyframes writing-pulse {
-  0%, 100% {
-    opacity: 0.4;
-    transform: scale(0.85);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-@keyframes writing-shimmer {
-  0% {
-    background-position: 100% 0;
-  }
-  100% {
-    background-position: -100% 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .writing-streaming-label::before,
-  .writing-skeleton span {
-    animation: none;
-  }
-  .writing-context-pill,
-  .writing-context-clear,
-  .writing-pill-btn,
-  .writing-caret,
-  .writing-icon-btn,
-  .writing-context-editor,
-  .writing-output-editor,
-  .writing-chip,
-  .writing-btn,
-  .writing-composer,
-  .writing-send-btn {
-    transition: none;
-  }
-}
-</style>
+<style scoped src="./writing-panel.css"></style>

@@ -169,12 +169,14 @@
 /* 模糊遮罩：先看原文自测理解，指针移到译文上再看清。 */
 .fluent-display-blur-reveal {
     filter: blur(0.3em);
-    transition: filter 0.2s ease;
+    opacity: 0.78;
+    transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fluent-display-blur-reveal:hover,
 .fluent-display-blur-reveal:focus-within {
     filter: none;
+    opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -811,7 +813,7 @@
     border-radius: 3px;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
-    transition: background-color 0.2s ease;
+    transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 @media (hover: hover) and (forced-colors: none) {
@@ -864,6 +866,7 @@
 @media (hover: none) {
     .fluent-display-blur-reveal {
         filter: none;
+        opacity: 1;
     }
     .fluent-display-spoiler > .fluent-read-translation-text {
         background: transparent !important;

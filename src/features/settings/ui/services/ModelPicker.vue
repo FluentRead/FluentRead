@@ -369,4 +369,9 @@ watch(pickerOpen, (open) => {
   .model-add-form > div { grid-template-columns: minmax(0, 1fr) auto; }
   .model-add-form .plain-button { grid-column: 1 / -1; justify-self: start; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .model-picker-trigger {
+    transition: none;
+  }
+}
 </style>

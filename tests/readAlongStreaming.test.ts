@@ -763,17 +763,23 @@ describe('ReadAlongStreamPlayer, Offscreen ttsRoutes & background port relay', (
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'pause', generation: 1})).toBe(true);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'pause', generation: 1})).toBe(false);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'set-rate', generation: 1, rate: 1.5})).toBe(true);
+        expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'set-rate', generation: 1, rate: 1.5})).toBe(true);
         expect(ctx.sources[0]!.playbackRate.value).toBe(1.5);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'set-rate', generation: 1})).toBe(false);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'resume', generation: 1})).toBe(true);
         expect(await player.control({type: 'READ_ALONG_CONTROL', sessionId: 's1', action: 'resume', generation: 1})).toBe(false);
 
-        // 播放完毕触发 Behind=1 回收与 ended 状态（覆盖 disconnect 异常容错）。
+        // 播放完毕触发 Behind=1 回收与 ended 状态（覆盖 disconnect 异常容错）；调速会重排后续分片节点，因此第 2 块对应最新节点。
         const bytesBeforeEvict = player.getBufferedBytes();
+        const rescheduledSecond = ctx.sources[2]!;
+        expect(rescheduledSecond.playbackRate.value).toBe(1.5);
+        expect(rescheduledSecond.startedAt).toBeCloseTo(1.2 + (1.0 + READ_ALONG_GAPLESS_LEAD_SECONDS + 0.5 - 1.2) / 1.5, 5);
+        ctx.sources[1]!.onended?.(); // 旧节点已停用，不应影响队列
+        expect(player.getBufferedBytes()).toBe(bytesBeforeEvict);
         ctx.sources[0]!.disconnect = () => { throw new Error('already disconnected'); };
         ctx.sources[0]!.onended?.();
         expect(player.getBufferedBytes()).toBe(bytesBeforeEvict); // Behind=1 保留 1 块
-        ctx.sources[1]!.onended?.();
+        rescheduledSecond.onended?.();
         expect(player.getBufferedBytes()).toBe(bytesBeforeEvict / 2); // 超过 Behind=1 立即回收前一块
         expect(events.at(-1)).toMatchObject({type: 'READ_ALONG_STATE', phase: 'ended'});
 
@@ -913,6 +919,15 @@ describe('ReadAlongStreamPlayer, Offscreen ttsRoutes & background port relay', (
             synthesizeStream: async () => ({voice: 'af_maple', chunks: 0}),
             emitEvent: () => undefined,
         });
+        await idlePlayer.enqueue({
+            type: 'READ_ALONG_ENQUEUE',
+            sessionId: 'idle',
+            generation: 1,
+            utteranceId: 'empty',
+            text: 'Empty',
+            language: 'en-US',
+        });
+        expect(await idlePlayer.control({type: 'READ_ALONG_CONTROL', sessionId: 'idle', action: 'set-rate', rate: 1.25})).toBe(true);
         idlePlayer.dispose();
 
         // 停止与释放（先将 ctx 置为 closed 覆盖 dispose 时跳过 close 分支）。
@@ -1061,6 +1076,60 @@ describe('ReadAlongStreamPlayer, Offscreen ttsRoutes & background port relay', (
         resolveResumePlay?.();
         await pausedPlay;
         selectionPlayer.dispose();
+    });
+
+    it('[P3-02] updates playbackRate in place for any already-started chunk (index > 0), not only index 0', async () => {
+        vi.useFakeTimers();
+        const ctx = createFakeAudioContext();
+        const player = createReadAlongStreamPlayer({
+            createAudioContext: () => ctx,
+            synthesizeStream: async (req, onChunk) => {
+                for (let idx = 0; idx < 2; idx += 1) {
+                    onChunk({
+                        requestId: 1,
+                        generation: req.generation,
+                        utteranceId: req.utteranceId,
+                        chunkIndex: idx,
+                        isFinalChunk: idx === 1,
+                        pcm: new Float32Array(12_000).fill(0.2),
+                        samplingRate: 24_000,
+                        cue: {startChar: idx * 5, endChar: (idx + 1) * 5, startTime: idx * 0.5, endTime: (idx + 1) * 0.5},
+                        backend: 'wasm',
+                    });
+                }
+                return {voice: 'af_maple', backend: 'wasm', chunks: 2};
+            },
+            emitEvent: () => undefined,
+        });
+
+        await player.enqueue({
+            type: 'READ_ALONG_ENQUEUE',
+            sessionId: 'rate-in-place',
+            generation: 1,
+            utteranceId: 'u1',
+            text: 'HelloWorld',
+            language: 'en-US',
+            speed: 1,
+        });
+        expect(ctx.sources).toHaveLength(2);
+        // 模拟 audio thread 已进入第 2 块（index 1），但第 1 块的 onended 尚未派发
+        const chunk1Start = ctx.sources[1]!.startedAt!;
+        ctx.setTime(chunk1Start + 0.1);
+        const beforeCount = ctx.sources.length;
+        expect(await player.control({
+            type: 'READ_ALONG_CONTROL',
+            sessionId: 'rate-in-place',
+            action: 'set-rate',
+            generation: 1,
+            rate: 1.5,
+        })).toBe(true);
+        // 两块都已在播放时间线上，均就地调速，不重建新 AudioBufferSourceNode
+        expect(ctx.sources).toHaveLength(beforeCount);
+        expect(ctx.sources[0]!.playbackRate.value).toBe(1.5);
+        expect(ctx.sources[1]!.playbackRate.value).toBe(1.5);
+        expect(ctx.sources[1]!.stopped).toBe(false);
+        player.dispose();
+        vi.useRealTimers();
     });
 
     it('routes READ_ALONG_ENQUEUE and READ_ALONG_CONTROL in ttsRoutes and relays via background port', async () => {

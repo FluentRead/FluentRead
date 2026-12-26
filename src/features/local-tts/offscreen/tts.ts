@@ -337,7 +337,7 @@ function requestWorkerNow(
             reject(createAbortError());
         };
         const onAbort = () => {
-            if (posted && workerModelWarm && message.type === 'synthesize') {
+            if (posted && workerModelWarm && (message.type === 'synthesize' || message.type === 'synthesize-stream')) {
                 beginCooperativeCancel();
             } else {
                 terminateWorker(createAbortError());

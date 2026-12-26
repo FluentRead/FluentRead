@@ -5,6 +5,7 @@
  * 模块边界：只处理 mutation.target 就是原候选宿主的 synthetic 换代；仅认证完整段落的自动外壳策略不能迁移为内联片段；普通 block owner 与祖先 clone 继续由 bilingualRemount 处理。
  */
 import {createSynchronousDomReadCache, getActiveDomReadCache, withSynchronousDomReadCache} from '@/src/core/translation/dom';
+import {createInertCloneSpan} from './bilingualRemount';
 import {
     collectLiveTranslationTextSlots,
     extractTranslationTextFromNodes,
@@ -58,8 +59,7 @@ function candidateStructureSignature(
     nodes: readonly ChildNode[],
     state: TranslationState,
 ): string {
-    const segment = document.createElement('span');
-    nodes.forEach((node) => segment.appendChild(node.cloneNode(true)));
+    const segment = createInertCloneSpan(document, nodes);
     const core = getCurrentTranslationCore(state.scope);
     const options = core.textOptions(protectionOptions(segment, state.allowTopLevelApplicationShell === true));
     return withSynchronousDomReadCache(
@@ -152,6 +152,7 @@ export function transferEquivalentSyntheticBilingualSegments(
 ): SyntheticBilingualRemountResult {
     const transfers: SyntheticBilingualRemountTransfer[] = [];
     const capitulations: SyntheticBilingualRemountResult['capitulations'] = [];
+    const pendingLayouts: SyntheticBilingualRemountTransfer[] = [];
     const consumed = new Set<HTMLElement>();
     const addedByBoundary = new Map<Node, Node[]>();
     mutations.filter((mutation) => mutation.type === 'childList').forEach((mutation) => {
@@ -205,13 +206,18 @@ export function transferEquivalentSyntheticBilingualSegments(
                 ).map((slot) => slot.node);
                 setBilingualContent(owner, content, state.bilingualReplay, template);
                 setRenderedStyleAttribute(owner);
-                if (!reconcileLayout(owner)) {
-                    discardTranslation(owner, state);
-                    return;
-                }
-                transfers.push({owner, previousHost, replacementHost: host});
+                pendingLayouts.push({owner, previousHost, replacementHost: host});
             });
         });
     });
+    // 全部合成段迁移落位后再统一复核布局，避免每段读写交替触发 O(K) 回流。
+    for (const transfer of pendingLayouts) {
+        const state = getTranslationState(transfer.owner)!;
+        if (!reconcileLayout(transfer.owner)) {
+            discardTranslation(transfer.owner, state);
+            continue;
+        }
+        transfers.push(transfer);
+    }
     return {transfers, capitulations};
 }

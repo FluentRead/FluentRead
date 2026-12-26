@@ -44,10 +44,35 @@ const CAMEL_CASE_RE = /\p{Ll}\p{Lu}|\p{Lu}{2,}\p{Ll}/u;
 const UPPER_START_RE = /^\p{Lu}/u;
 const MID_SENTENCE_PREV_RE = /[^\s.!?。！？:：\n]\s+$/u;
 
-// 常用字表只用来估计“这个词是否由常见字组成”，不是词典，也不表示词义的重要性；查表和查虚词表前先把繁体折算为简体。
-const hanRank = new Map<string, number>(), simplified = new Map<string, string>();
-[...COMMON_HAN_CHARACTERS].forEach((character, index) => hanRank.set(character, index));
-for (let index = 0; index < TRADITIONAL_SIMPLIFIED_PAIRS.length; index += 2) simplified.set(TRADITIONAL_SIMPLIFIED_PAIRS[index], TRADITIONAL_SIMPLIFIED_PAIRS[index + 1]);
+// 常用字表只用来估计“这个词是否由常见字组成”，不是词典，也不表示词义的重要性；查表和查虚词表前先把繁体折算为简体，首次评分时惰性构建。
+let cachedHanRank: Map<string, number> | undefined;
+let cachedSimplified: Map<string, string> | undefined;
+let cachedEnglishRank: Map<string, number> | undefined;
+
+function getHanRank(): Map<string, number> {
+    if (!cachedHanRank) {
+        cachedHanRank = new Map();
+        [...COMMON_HAN_CHARACTERS].forEach((character, index) => cachedHanRank!.set(character, index));
+    }
+    return cachedHanRank;
+}
+
+function getSimplifiedMap(): Map<string, string> {
+    if (!cachedSimplified) {
+        cachedSimplified = new Map();
+        for (let index = 0; index < TRADITIONAL_SIMPLIFIED_PAIRS.length; index += 2) {
+            cachedSimplified.set(TRADITIONAL_SIMPLIFIED_PAIRS[index], TRADITIONAL_SIMPLIFIED_PAIRS[index + 1]);
+        }
+    }
+    return cachedSimplified;
+}
+
+function getEnglishRank(): Map<string, number> {
+    if (!cachedEnglishRank) {
+        cachedEnglishRank = new Map(COMMON_ENGLISH_WORDS.split(' ').map((word, index) => [word, index]));
+    }
+    return cachedEnglishRank;
+}
 
 function isAsciiString(value: string): boolean {
     for (let i = 0; i < value.length; i += 1) if (value.charCodeAt(i) >= 128) return false;
@@ -62,6 +87,7 @@ function codePointLength(value: string): number {
 }
 
 function fold(key: string): string {
+    const simplified = getSimplifiedMap();
     let changed = false;
     for (const character of key) {
         if (simplified.has(character)) { changed = true; break; }
@@ -74,6 +100,7 @@ function fold(key: string): string {
 
 /** 用字越少见数值越高（0–1.1）：常用字按字表位次开方，平假名多为虚词和词尾，片假名多为外来语，字表以外的汉字最少见。 */
 function characterRarity(key: string): number {
+    const hanRank = getHanRank();
     let sum = 0, count = 0;
     for (const character of key) {
         const rank = hanRank.get(character);
@@ -83,11 +110,9 @@ function characterRarity(key: string): number {
     return sum / count;
 }
 
-// 英语常用词表只用来区分长度相近的常见词与少见词，不是词典。
-const englishRank = new Map(COMMON_ENGLISH_WORDS.split(' ').map((word, index) => [word, index]));
-
 /** 英文/拉丁词越少见数值越高（0–1）：先剥离重音组合符再查原形及常见词尾；词表以外的词最少见。 */
 function englishRarity(key: string): number {
+    const englishRank = getEnglishRank();
     const ascii = isAsciiString(key) ? key : key.normalize('NFD').replace(COMBINING_MARKS_RE, '');
     const rank = englishRank.get(ascii)
         ?? (ascii.endsWith('ies') || ascii.endsWith('ied') ? englishRank.get(ascii.replace(ENGLISH_IES_IED_RE, 'y')) : undefined)

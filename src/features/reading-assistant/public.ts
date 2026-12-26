@@ -10,4 +10,4 @@ export type {ReadingEvidenceAnchor} from './evidenceAnchor';
 export type {ReadingSelection} from './types';
 export {streamReading, getHarnessSession, getHarnessSessionsBatch} from './client';
 export {clearLearningMemories, deleteLearningMemory, listLearningMemories, saveLearningMemory} from './client';
-export type {LearningMemory} from '@/src/services/harness/learningMemory';
+export type {LearningMemory} from '@/src/core/harness/learningMemory';

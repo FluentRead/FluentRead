@@ -14,8 +14,86 @@ import {
 } from '@/src/platform/storage/configStorage';
 import {config} from '@/src/services/config/store';
 import {normalizeConfig} from '@/src/core/config/model';
-import {extractConfigCredentials, mergeConfigCredentials, parseStoredCredentials} from '@/src/core/config/credentials';
+import {credentialsEqual, extractConfigCredentials, mergeConfigCredentials, parseStoredCredentials} from '@/src/core/config/credentials';
 import {getHarnessModelCacheKey} from '@/src/core/config/harness';
+
+const TAB_CONFIG_BROADCAST_COALESCE_MS = 100;
+
+function updateFnv1a(hash: number, text: string): number {
+    let h = hash;
+    for (let i = 0; i < text.length; i += 1) {
+        h ^= text.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+    }
+    return h >>> 0;
+}
+
+function hashConfigValue(value: unknown, hashPair: [number, number], isRoot = false): void {
+    if (value === null) {
+        hashPair[0] = updateFnv1a(hashPair[0], 'n:');
+        hashPair[1] = updateFnv1a(hashPair[1], 'null;');
+        return;
+    }
+    const kind = typeof value;
+    if (kind === 'undefined') {
+        hashPair[0] = updateFnv1a(hashPair[0], 'u:');
+        hashPair[1] = updateFnv1a(hashPair[1], 'undef;');
+        return;
+    }
+    if (kind === 'boolean' || kind === 'number' || kind === 'string') {
+        const encoded = `${kind[0]}:${String(value)};`;
+        hashPair[0] = updateFnv1a(hashPair[0], encoded);
+        hashPair[1] = updateFnv1a(hashPair[1], `${String(value).length}:${encoded}`);
+        return;
+    }
+    if (Array.isArray(value)) {
+        hashPair[0] = updateFnv1a(hashPair[0], `[${value.length}:`);
+        hashPair[1] = updateFnv1a(hashPair[1], `a${value.length}:`);
+        for (const item of value) hashConfigValue(item, hashPair, false);
+        hashPair[0] = updateFnv1a(hashPair[0], ']');
+        hashPair[1] = updateFnv1a(hashPair[1], ']');
+        return;
+    }
+    if (kind === 'object') {
+        const record = value as Record<string, unknown>;
+        const keys = Object.keys(record)
+            .filter(key => !(isRoot && (key === 'count' || key === '__fluentCountOperations')) && record[key] !== undefined)
+            .sort();
+        hashPair[0] = updateFnv1a(hashPair[0], `{${keys.length}:`);
+        hashPair[1] = updateFnv1a(hashPair[1], `o${keys.length}:`);
+        for (const key of keys) {
+            hashPair[0] = updateFnv1a(hashPair[0], `${key}=`);
+            hashPair[1] = updateFnv1a(hashPair[1], `${key.length}:${key}=`);
+            hashConfigValue(record[key], hashPair, false);
+        }
+        hashPair[0] = updateFnv1a(hashPair[0], '}');
+        hashPair[1] = updateFnv1a(hashPair[1], '}');
+    }
+}
+
+function computeTabConfigFingerprint(value: unknown): string {
+    const hashPair: [number, number] = [0x811c9dc5, 0x9e3779b1];
+    hashConfigValue(value, hashPair, true);
+    return `${hashPair[0].toString(16)}-${hashPair[1].toString(16)}`;
+}
+
+function computeModelInvalidationFingerprint(value: unknown): string {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return 'none';
+    const record = value as Record<string, unknown>;
+    const hashPair: [number, number] = [0x811c9dc5, 0x9e3779b1];
+    for (const field of ['service', 'model', 'customModel', 'apiKeyRotationEnabled', 'disabledTranslationServices']) {
+        hashPair[0] = updateFnv1a(hashPair[0], `${field}=`);
+        hashPair[1] = updateFnv1a(hashPair[1], `${field}=`);
+        hashConfigValue(record[field], hashPair, false);
+    }
+    return `${hashPair[0].toString(16)}-${hashPair[1].toString(16)}`;
+}
+
+function getConfigRevision(value: unknown): number {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return 0;
+    const rev = (value as {__fluentConfigRevision?: unknown}).__fluentConfigRevision;
+    return typeof rev === 'number' && Number.isSafeInteger(rev) && rev > 0 ? rev : 0;
+}
 
 export interface ConfigStorageBroadcastRuntime {
     broadcastTabMessage?(message: unknown, signal?: AbortSignal): Promise<void>;
@@ -34,8 +112,39 @@ export function installConfigStorageBroadcast(
     const unsubscribers: Array<() => void> = [];
     // 网页只需在用户可见配置变化时重读；翻译计数与其幂等日志的高频写入不再扇出到所有标签页。
     let lastTabConfigFingerprint: string | undefined;
+    let lastTabModelFingerprint: string | undefined;
+    let pendingConfigTabTimer: ReturnType<typeof setTimeout> | undefined;
+    let pendingConfigTabMessage: unknown;
+    const flushTabMessage = (tabMessage: unknown) => {
+        if (disposed) return;
+        if (runtime.broadcastTabMessage) {
+            void runtime.broadcastTabMessage(tabMessage, lifetime.signal)
+                .catch(error => runtime.warn('[FluentRead] 网页配置变化广播失败', error));
+            return;
+        }
+        void runtime.queryTabs().then(tabs => disposed ? undefined : Promise.all(tabs.map(tab => (
+            typeof tab.id === 'number'
+                ? runtime.sendTabMessage(tab.id, tabMessage).catch(() => undefined)
+                : Promise.resolve()
+        )))).catch(error => runtime.warn('[FluentRead] 网页配置变化广播失败', error));
+    };
+    const scheduleConfigTabBroadcast = (tabMessage: unknown) => {
+        pendingConfigTabMessage = tabMessage;
+        if (pendingConfigTabTimer !== undefined) clearTimeout(pendingConfigTabTimer);
+        pendingConfigTabTimer = setTimeout(() => {
+            pendingConfigTabTimer = undefined;
+            const next = pendingConfigTabMessage;
+            pendingConfigTabMessage = undefined;
+            flushTabMessage(next);
+        }, TAB_CONFIG_BROADCAST_COALESCE_MS);
+    };
     const dispose = () => {
         disposed = true;
+        if (pendingConfigTabTimer !== undefined) {
+            clearTimeout(pendingConfigTabTimer);
+            pendingConfigTabTimer = undefined;
+            pendingConfigTabMessage = undefined;
+        }
         lifetime.abort();
         const errors: unknown[] = [];
         // 成功解绑的句柄不再执行；失败句柄留给下一次 dispose 重试。
@@ -49,41 +158,49 @@ export function installConfigStorageBroadcast(
         for (const key of CONFIG_INDEXED_DB_KEYS) {
             unsubscribers.push(storage.watch(key, (value, previousValue) => {
                 if (disposed) return;
-                const message = {type: CONFIG_STORAGE_CHANGED_MESSAGE, key};
-                void runtime.sendRuntimeMessage(message).catch(error => {
+                const revision = key === 'local:config' ? getConfigRevision(value) : 0;
+                const baseMessage = {type: CONFIG_STORAGE_CHANGED_MESSAGE, key};
+                const runtimeMessage = revision > 0 ? {...baseMessage, revision} : baseMessage;
+                void runtime.sendRuntimeMessage(runtimeMessage).catch(error => {
                     // 没有打开的扩展页面时 Chrome 会报告 Receiving end；这是正常空广播。
                     if (!(error instanceof Error) || !error.message.includes('Receiving end')) {
                         runtime.warn('[FluentRead] 扩展配置变化广播失败', error);
                     }
                 });
-                let tabMessage: unknown = message;
+                let tabMessage: unknown = revision > 0 ? {...baseMessage, revision} : baseMessage;
                 if (key === 'local:config') {
-                    const fingerprint = JSON.stringify(value && typeof value === 'object'
-                        ? {...value, count: 0, __fluentCountOperations: undefined}
-                        : value);
+                    const fingerprint = computeTabConfigFingerprint(value);
                     if (fingerprint === lastTabConfigFingerprint) return;
                     lastTabConfigFingerprint = fingerprint;
+                    const modelFingerprint = computeModelInvalidationFingerprint(value);
+                    const modelCriticalChanged = lastTabModelFingerprint !== undefined && modelFingerprint !== lastTabModelFingerprint;
+                    lastTabModelFingerprint = modelFingerprint;
+                    if (modelCriticalChanged) {
+                        if (pendingConfigTabTimer !== undefined) {
+                            clearTimeout(pendingConfigTabTimer);
+                            pendingConfigTabTimer = undefined;
+                            pendingConfigTabMessage = undefined;
+                        }
+                        flushTabMessage(tabMessage);
+                        return;
+                    }
+                    scheduleConfigTabBroadcast(tabMessage);
+                    return;
                 } else {
                     if (key !== 'local:credentials' && key !== 'session:credentials') return;
+                    const nextCredentials = parseStoredCredentials(value) || extractConfigCredentials({});
+                    const previousCredentials = parseStoredCredentials(previousValue) || extractConfigCredentials({});
+                    if (credentialsEqual(nextCredentials, previousCredentials)) return;
                     // 专用凭据不会进入 content 快照。复用真实模型输入投影在后台比较，
                     // 只广播无值事件，删除或无效记录与 store 的空凭据语义一致。
                     if (getHarnessModelCacheKey(normalizeConfig(mergeConfigCredentials(
-                        config, parseStoredCredentials(value) || extractConfigCredentials({}),
+                        config, nextCredentials,
                     ))) === getHarnessModelCacheKey(normalizeConfig(mergeConfigCredentials(
-                        config, parseStoredCredentials(previousValue) || extractConfigCredentials({}),
+                        config, previousCredentials,
                     )))) return;
                     tabMessage = {type: 'fluentReadReadingModelInputsChanged'};
                 }
-                if (runtime.broadcastTabMessage) {
-                    void runtime.broadcastTabMessage(tabMessage, lifetime.signal)
-                        .catch(error => runtime.warn('[FluentRead] 网页配置变化广播失败', error));
-                    return;
-                }
-                void runtime.queryTabs().then(tabs => disposed ? undefined : Promise.all(tabs.map(tab => (
-                    typeof tab.id === 'number'
-                        ? runtime.sendTabMessage(tab.id, tabMessage).catch(() => undefined)
-                        : Promise.resolve()
-                )))).catch(error => runtime.warn('[FluentRead] 网页配置变化广播失败', error));
+                flushTabMessage(tabMessage);
             }));
         }
     } catch (error) {

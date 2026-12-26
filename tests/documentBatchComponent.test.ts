@@ -91,16 +91,39 @@ beforeEach(async () => {
     useUiI18n: () => ({language: vue.ref('zh-CN'), t: (key: string) => key, translateLegacy: (text: string) => text}),
   };
   const exports: Record<string, any> = {};
-  new Function('require', 'exports', compiled)((id: string) => {
+  const moduleCache = new Map<string, any>();
+  const loadLocal = (id: string, fromDir = 'src/app/document-translation'): any => {
+    const resolved = id.startsWith('./') || id.startsWith('../')
+      ? new URL(id, `file:///${fromDir}/`).pathname.slice(1)
+      : id;
+    if (resolved === 'src/app/document-translation/index') return api;
+    if (resolved === 'src/app/document-translation/downloadCopy') return downloadCopy;
+    if (resolved === 'src/app/document-translation/glossaryCopy') return glossaryCopy;
+    if (resolved === 'src/app/document-translation/materialResume') return materialResume;
+    const tsPath = resolved.endsWith('.ts') ? resolved : `${resolved}.ts`;
+    if (moduleCache.has(tsPath)) return moduleCache.get(tsPath);
+    const localExports: Record<string, any> = {};
+    moduleCache.set(tsPath, localExports);
+    const source = readFileSync(tsPath, 'utf8');
+    const transpiled = ts.transpileModule(source, {
+      compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true},
+    }).outputText;
+    const dir = tsPath.slice(0, tsPath.lastIndexOf('/'));
+    new Function('require', 'exports', transpiled)((subId: string) => customRequire(subId, dir), localExports);
+    return localExports;
+  };
+  const customRequire = (id: string, fromDir = 'src/app/document-translation'): any => {
     if (id === 'vue') return {...vue, onMounted: () => {}, onUnmounted: (fn: () => void) => unload.push(fn)};
     if (id === './index' || id === '@/src/app/document-translation' || id === '@/src/core/translation/result') return api;
     if (id === './downloadCopy') return downloadCopy;
     if (id === './glossaryCopy') return glossaryCopy;
-    if (id === './materialResume') return materialResume;
-    if (id === 'webextension-polyfill') return {runtime: {sendMessage: materialTransport.sendMessage}, extension: {inIncognitoContext: false}};
+    if (id === './materialResume' || id === '../materialResume') return materialResume;
+    if (id === 'webextension-polyfill') return {default: {runtime: {sendMessage: materialTransport.sendMessage}, extension: {inIncognitoContext: false}}, runtime: {sendMessage: materialTransport.sendMessage}, extension: {inIncognitoContext: false}};
     if (id.startsWith('element-plus') || id.endsWith('.css') || id.endsWith('.vue')) return {};
+    if (id.startsWith('./') || id.startsWith('../')) return loadLocal(id, fromDir);
     return require(id);
-  }, exports);
+  };
+  new Function('require', 'exports', compiled)((id: string) => customRequire(id), exports);
   scope = vue.effectScope();
   state = scope.run(() => vue.proxyRefs(exports.default.setup({}, {expose: () => {}})))!;
   await vue.nextTick();

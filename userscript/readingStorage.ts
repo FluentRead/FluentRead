@@ -4,10 +4,10 @@
  * 主要内容：复用扩展字段规范化与三十天规则；笔记先写不可见准备记录，复验后发布不可回滚的v2正文；固定一个已确认快照保护跨ID编辑冲突，持久墓碑拒绝迟到复活，GC只凭稳定提交清理旧正文。
  * 模块边界：GM 不提供跨标签事务，独立笔记/turn 不覆盖；极端并发下优先保留已确认ID而非强制内容唯一，200条按快照投影。旧标签忽略v2笔记须刷新；准备副本过期清理不影响RAM候选。
  */
-import {isHarnessTurnExpired, normalizeHarnessSession, normalizeHarnessStoredTurn} from '@/src/services/harness/sessions';
+import {isHarnessTurnExpired, normalizeHarnessSession, normalizeHarnessStoredTurn} from '@/src/core/harness/sessions';
 import type {HarnessSession, HarnessSessionGenerationToken, HarnessSessionStore, HarnessStoredTurn} from '@/src/services/harness/sessionTypes';
 import {LEARNING_MEMORY_LIMIT, LearningMemoryError, validateLearningMemoryId, validateLearningMemoryInput,
-    type LearningMemory, type LearningMemoryStore} from '@/src/services/harness/learningMemory';
+    type LearningMemory, type LearningMemoryStore} from '@/src/core/harness/learningMemory';
 import {sha256Hex} from '@/src/shared/function/sha256';
 import {getStoredValue, listStoredKeys, removeStoredValue, setStoredValue} from './storage';
 

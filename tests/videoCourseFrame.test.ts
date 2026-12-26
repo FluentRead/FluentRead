@@ -7,9 +7,11 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 const ports = vi.hoisted(() => ({config: {} as Record<string, unknown>, listeners: new Set<() => void>(),
+    ensureSharedUiPortsRegistered: vi.fn(),
     mount: vi.fn(), unmount: vi.fn(), language: vi.fn(), patch: vi.fn(), download: vi.fn(), send: vi.fn(),
     actions: null as null | {suspend(): void; resume(): void; dispose(): void}, suspended: false,
 }));
+vi.mock('@/src/app/ui/registerUiPorts', () => ({ensureSharedUiPortsRegistered: ports.ensureSharedUiPortsRegistered}));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(),
     subscribeConfig: (fn: () => void) => {ports.listeners.add(fn);return () => ports.listeners.delete(fn);}, requestConfigPatch: ports.patch}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {getURL: (path: string) => `chrome-extension://fixture/${path}`}}}));
@@ -34,6 +36,7 @@ function globals(host = 'courses.edx.org', topLevel = false) {
 }
 beforeEach(() => {
     Object.assign(ports.config, new Config(), {on: true, videoTranslationEnabled: true, uiLanguage: 'en-US'});
+    ports.ensureSharedUiPortsRegistered.mockReset();
     ports.listeners.clear(); ports.suspended = false; ports.actions = null;
     ports.mount.mockReset().mockReturnValue(ports.unmount); ports.unmount.mockReset();
     ports.language.mockReset().mockResolvedValue(true); ports.patch.mockReset().mockResolvedValue(undefined); ports.download.mockReset(); ports.send.mockReset().mockResolvedValue(undefined); globals();
@@ -49,7 +52,7 @@ describe('edX 课程 frame 组合根', () => {
         expect(ports.mount).not.toHaveBeenCalled(); expect(ports.actions).toBeNull();
     });
     it('挂载后复用单一配置订阅，关闭、暂停、站点禁用和恢复精确释放', async () => {
-        await startCourseCaptionFrameApp(ctx()); expect(ports.mount).toHaveBeenCalledOnce();
+        await startCourseCaptionFrameApp(ctx()); expect(ports.ensureSharedUiPortsRegistered).toHaveBeenCalledOnce(); expect(ports.mount).toHaveBeenCalledOnce();
         changed(); await Promise.resolve(); expect(ports.mount).toHaveBeenCalledOnce();
         const options = ports.mount.mock.calls[0][0];
         expect(options.learningStyleUrl).toContain('content-scripts/supportedFrame.css');
@@ -88,5 +91,28 @@ describe('edX 课程 frame 组合根', () => {
         expect(ports.mount).not.toHaveBeenCalled();
         const mounted = ctx(); await startCourseCaptionFrameApp(mounted); Object.defineProperty(mounted, 'isInvalid', {value: true}); changed();
         expect(ports.unmount).toHaveBeenCalledOnce();
+    });
+    it('配置变化后语言包异步加载失败仅告警且卸载后忽略延迟结果', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            await startCourseCaptionFrameApp(ctx());
+            ports.language.mockRejectedValueOnce(new Error('bundle offline'));
+            changed();
+            await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[FluentRead] 课程字幕语言包加载失败', expect.any(Error)));
+
+            // 卸载后迟到的 reject 与 resolve 都不应再告警或重挂载
+            warn.mockClear();
+            let rejectLate!: (error: Error) => void;
+            ports.language.mockImplementationOnce(() => new Promise((_res, rej) => { rejectLate = rej; }));
+            changed();
+            ports.actions!.dispose();
+            rejectLate(new Error('late error'));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(warn).not.toHaveBeenCalled();
+            expect(ports.mount).toHaveBeenCalledOnce();
+        } finally {
+            warn.mockRestore();
+        }
     });
 });

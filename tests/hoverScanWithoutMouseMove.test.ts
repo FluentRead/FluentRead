@@ -197,4 +197,84 @@ describe('hover-translation scan-without-mousemove & non-intrusive selection gua
         windowTarget.emit('keydown', trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
         expect(onHoverModifierLookup).not.toHaveBeenCalled();
     });
+
+    it('覆盖无 target 的 rememberMousePosition、纯修饰键非编辑区允许冒泡以及按键/释放组合键映射', async () => {
+        const {addPressedKey, removeReleasedKey} = await import('@/src/features/hover-translation/content/hoverHotkeyMatch');
+        const {deps} = setup({
+            config: {on: true, hotkey: 'Control'},
+            shouldAllowModifierPropagation: () => true,
+        });
+        const controller = new AbortController();
+        const gesture = new HoverGestureController(deps, controller.signal);
+        gesture.rememberMousePosition({clientX: 10, clientY: 20});
+        expect(gesture.screen.pointerKnown).toBe(true);
+        const stopProp = vi.fn();
+        const preventDef = vi.fn();
+        gesture.handleKeyDown({
+            isTrusted: true,
+            key: 'Control',
+            code: 'ControlLeft',
+            ctrlKey: true,
+            altKey: false,
+            metaKey: false,
+            shiftKey: false,
+            repeat: false,
+            target: {tagName: 'P', isContentEditable: false},
+            preventDefault: preventDef,
+            stopPropagation: stopProp,
+        } as unknown as KeyboardEvent);
+        expect(preventDef).toHaveBeenCalledOnce();
+        expect(stopProp).not.toHaveBeenCalled();
+        controller.abort();
+
+        // hoverHotkeyMatch: Windows/Linux 下 metaKey 映射到 control，以及 macOS 下 meta 独立跟踪
+        const pressed = new Set<string>();
+        const keyByCode = new Map<string, string>();
+        addPressedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: true, shiftKey: false} as KeyboardEvent, pressed, keyByCode, false);
+        expect(pressed.has('control')).toBe(true);
+        expect(pressed.has('meta')).toBe(false);
+        removeReleasedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: true, shiftKey: false} as KeyboardEvent, pressed, keyByCode, false);
+        expect(pressed.has('control')).toBe(true);
+        removeReleasedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false} as KeyboardEvent, pressed, keyByCode, false);
+        expect(pressed.has('control')).toBe(false);
+
+        addPressedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: true, shiftKey: false} as KeyboardEvent, pressed, keyByCode, true);
+        expect(pressed.has('meta')).toBe(true);
+        removeReleasedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: true, shiftKey: false} as KeyboardEvent, pressed, keyByCode, true);
+        expect(pressed.has('meta')).toBe(true);
+        removeReleasedKey({key: 'Meta', code: 'MetaLeft', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false} as KeyboardEvent, pressed, keyByCode, true);
+        expect(pressed.has('meta')).toBe(false);
+    });
+
+    it('handlePointerMove 仅记录 mouse/pen/空类型，纯修饰键在可编辑目标上不拦截默认行为', () => {
+        const {deps} = setup({config: {on: true, hotkey: 'Control'}});
+        const controller = new AbortController();
+        const gesture = new HoverGestureController(deps, controller.signal);
+
+        gesture.handlePointerMove({pointerType: 'touch', clientX: 5, clientY: 6} as PointerEvent);
+        expect(gesture.screen.pointerKnown).toBe(false);
+        gesture.handlePointerMove({pointerType: 'pen', clientX: 15, clientY: 26} as PointerEvent);
+        expect(gesture.screen.pointerKnown).toBe(true);
+        expect(gesture.screen.mouseX).toBe(15);
+        expect(gesture.screen.mouseY).toBe(26);
+
+        const preventDefault = vi.fn();
+        const stopPropagation = vi.fn();
+        gesture.handleKeyDown({
+            isTrusted: true,
+            key: 'Control',
+            code: 'ControlLeft',
+            ctrlKey: true,
+            altKey: false,
+            metaKey: false,
+            shiftKey: false,
+            repeat: false,
+            target: {tagName: 'INPUT', isContentEditable: false},
+            preventDefault,
+            stopPropagation,
+        } as unknown as KeyboardEvent);
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(stopPropagation).not.toHaveBeenCalled();
+        controller.abort();
+    });
 });

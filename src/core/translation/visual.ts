@@ -139,19 +139,40 @@ function collectTextEntries(
         anchorRange: {start: beforeLength, end: beforeLength + anchorEntry.value.length}};
 }
 
-function segmentSentences(text: string): SentenceRange[] {
+let cachedSentenceSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedSentenceSegmenter: Intl.Segmenter | undefined;
+let cachedWordSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedWordSegmenter: Intl.Segmenter | undefined;
+
+function getCachedSegmenter(granularity: 'sentence' | 'word'): Intl.Segmenter | undefined {
+    const Segmenter = Intl.Segmenter;
+    if (typeof Segmenter !== 'function') return undefined;
+    if (granularity === 'sentence') {
+        if (cachedSentenceSegmenterCtor !== Segmenter) {
+            cachedSentenceSegmenterCtor = Segmenter;
+            cachedSentenceSegmenter = new Segmenter(undefined, {granularity: 'sentence'});
+        }
+        return cachedSentenceSegmenter;
+    }
+    if (cachedWordSegmenterCtor !== Segmenter) {
+        cachedWordSegmenterCtor = Segmenter;
+        cachedWordSegmenter = new Segmenter(undefined, {granularity: 'word'});
+    }
+    return cachedWordSegmenter;
+}
+
+function segmentSentences(text: string, caret: number): SentenceRange[] {
     try {
-        const Segmenter = (Intl as typeof Intl & {
-            Segmenter?: new (locales?: string | string[], options?: {granularity?: string}) => {
-                segment(value: string): Iterable<{index: number; segment: string}>;
-            };
-        }).Segmenter;
-        if (Segmenter) {
-            const segmenter = new Segmenter(undefined, {granularity: 'sentence'});
-            const ranges = Array.from(segmenter.segment(text), ({index, segment}) => ({
-                start: index,
-                end: index + segment.length,
-            }));
+        const segmenter = getCachedSegmenter('sentence');
+        if (segmenter) {
+            const ranges: SentenceRange[] = [];
+            let selectedIndex = -1;
+            for (const {index, segment} of segmenter.segment(text)) {
+                const end = index + segment.length;
+                if (selectedIndex < 0 && caret >= index && caret < end) selectedIndex = ranges.length;
+                ranges.push({start: index, end});
+                if (selectedIndex >= 0 && ranges.length - selectedIndex > HOVER_SENTENCE_LIMIT) break;
+            }
             if (ranges.length > 0) return ranges;
         }
     } catch {
@@ -185,13 +206,8 @@ function splitLongSentence(text: string, sentence: SentenceRange, caret: number,
     const value = text.slice(sentence.start, sentence.end);
     const wordBoundaries: number[] = [0];
     try {
-        const Segmenter = (Intl as typeof Intl & {
-            Segmenter?: new (locales?: string | string[], options?: {granularity?: string}) => {
-                segment(value: string): Iterable<{index: number; segment: string}>;
-            };
-        }).Segmenter;
-        if (Segmenter) {
-            const wordSegmenter = new Segmenter(undefined, {granularity: 'word'});
+        const wordSegmenter = getCachedSegmenter('word');
+        if (wordSegmenter) {
             for (const item of wordSegmenter.segment(value)) {
                 const end = item.index + item.segment.length;
                 if (end > wordBoundaries.at(-1)! && end < value.length) wordBoundaries.push(end);
@@ -326,7 +342,7 @@ export function resolveVisualTranslationRange(
     const {entries, caret, anchorRange, cropped} = collected;
     const text = entries.map((entry) => entry.value).join('');
     if (text.length <= HOVER_REFINEMENT_THRESHOLD && !cropped) return null;
-    const allSentences = segmentSentences(text);
+    const allSentences = segmentSentences(text, caret);
     const allSelectedIndex = sentenceIndexAt(allSentences, caret);
     const windowStart = Math.max(0, Math.min(
         allSelectedIndex - Math.floor(HOVER_SENTENCE_LIMIT / 2),

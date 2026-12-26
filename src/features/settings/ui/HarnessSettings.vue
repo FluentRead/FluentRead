@@ -136,7 +136,7 @@ function toggleAction(id: HarnessActionId) {
 .harness-action input { accent-color: var(--brand); margin: 3px 0 0; }
 .harness-action span { display: flex; flex-direction: column; gap: 4px; color: var(--ink); font-size: 12px; }
 .harness-action strong { display: flex; flex-wrap: wrap; gap: 4px 8px; }
-.harness-action em { color: var(--muted); font-size: 10px; font-style: normal; font-weight: 400; }
+.harness-action em { color: var(--muted); font-size: 11px; font-style: normal; font-weight: 400; }
 .harness-action small { color: var(--muted); font-size: 11px; line-height: 1.5; }
 @media (max-width: 560px) { .harness-actions { grid-template-columns: minmax(0, 1fr); } }
 </style>

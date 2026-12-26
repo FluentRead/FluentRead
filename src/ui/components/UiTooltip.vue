@@ -15,28 +15,31 @@
   >
     <slot />
     <Teleport to="body">
-      <div
-        v-if="visible && !disabled"
-        ref="popperRef"
-        class="ui-tooltip-popper el-popper"
-        :class="[popperClass, effect === 'dark' ? 'is-dark' : 'is-light']"
-        :data-popper-placement="resolvedPlacement"
-        :style="popperStyle"
-        role="tooltip"
-        @mouseenter="handlePopperEnter"
-        @mouseleave="handlePopperLeave"
-        @focusin="handlePopperEnter"
-        @focusout="handlePopperFocusOut"
-      >
-        <slot name="content" />
-        <span v-if="showArrow" class="el-popper__arrow" aria-hidden="true" />
-      </div>
+      <Transition :name="transition || 'fr-tooltip-fade'">
+        <div
+          v-if="visible && !disabled"
+          :id="tooltipId"
+          ref="popperRef"
+          class="ui-tooltip-popper el-popper"
+          :class="[popperClass, effect === 'dark' ? 'is-dark' : 'is-light']"
+          :data-popper-placement="resolvedPlacement"
+          :style="popperStyle"
+          role="tooltip"
+          @mouseenter="handlePopperEnter"
+          @mouseleave="handlePopperLeave"
+          @focusin="handlePopperEnter"
+          @focusout="handlePopperFocusOut"
+        >
+          <slot name="content" />
+          <span v-if="showArrow" class="el-popper__arrow" aria-hidden="true" />
+        </div>
+      </Transition>
     </Teleport>
   </span>
 </template>
 
 <script setup lang="ts">
-import {nextTick, onBeforeUnmount, ref, watch} from 'vue';
+import {nextTick, onBeforeUnmount, ref, useId, watch} from 'vue';
 
 export type UiTooltipPlacement =
   | 'top'
@@ -77,14 +80,41 @@ const props = withDefaults(defineProps<{
   persistent: false,
 });
 
+const tooltipId = `ui-tooltip-${useId()}`;
 const triggerRef = ref<HTMLElement | null>(null);
 const popperRef = ref<HTMLElement | null>(null);
 const visible = ref(false);
 const resolvedPlacement = ref<UiTooltipPlacement>(props.placement);
-const popperStyle = ref<Record<string, string>>({});
+const popperStyle = ref<Record<string, string>>({
+  position: 'fixed',
+  top: '0px',
+  left: '0px',
+  zIndex: '2050',
+  visibility: 'hidden',
+});
 
 let showTimer: ReturnType<typeof setTimeout> | undefined;
 let hideTimer: ReturnType<typeof setTimeout> | undefined;
+let describedTarget: HTMLElement | null = null;
+
+function syncAriaDescribedBy(active: boolean): void {
+  if (active) {
+    const target = (triggerRef.value?.firstElementChild as HTMLElement | null) ?? null;
+    if (!target) return;
+    const tokens = (target.getAttribute('aria-describedby') ?? '').split(/\s+/u).filter(Boolean);
+    if (!tokens.includes(tooltipId)) tokens.push(tooltipId);
+    target.setAttribute('aria-describedby', tokens.join(' '));
+    describedTarget = target;
+    return;
+  }
+  if (!describedTarget) return;
+  const remaining = (describedTarget.getAttribute('aria-describedby') ?? '')
+    .split(/\s+/u)
+    .filter(id => id && id !== tooltipId);
+  if (remaining.length > 0) describedTarget.setAttribute('aria-describedby', remaining.join(' '));
+  else describedTarget.removeAttribute('aria-describedby');
+  describedTarget = null;
+}
 
 function clearTimers(): void {
   if (showTimer !== undefined) {
@@ -145,12 +175,21 @@ function updatePosition(): void {
     left: `${Math.round(left)}px`,
     top: `${Math.round(top)}px`,
     zIndex: '2050',
+    visibility: 'visible',
   };
 }
 
 function showNow(): void {
   resolvedPlacement.value = props.placement;
+  popperStyle.value = {
+    position: 'fixed',
+    top: '0px',
+    left: '0px',
+    zIndex: '2050',
+    visibility: 'hidden',
+  };
   visible.value = true;
+  syncAriaDescribedBy(true);
   document.addEventListener('keydown', handleEscapeKey);
   void nextTick(updatePosition);
 }
@@ -184,6 +223,7 @@ function scheduleHide(): void {
 function hide(): void {
   clearTimers();
   visible.value = false;
+  syncAriaDescribedBy(false);
   detachEscape();
 }
 
@@ -269,5 +309,42 @@ defineExpose<UiTooltipInstance>({
   height: 10px;
   transform: rotate(45deg);
   box-sizing: border-box;
+}
+
+.fr-tooltip-fade-enter-active,
+.popup-brand-tooltip-enter-active {
+  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-tooltip-fade-leave-active,
+.popup-brand-tooltip-leave-active {
+  pointer-events: none;
+  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-tooltip-fade-enter-from,
+.fr-tooltip-fade-leave-to,
+.popup-brand-tooltip-enter-from,
+.popup-brand-tooltip-leave-to {
+  opacity: 0;
+  transform: translateY(2px) scale(0.98);
+}
+
+.fr-tooltip-fade-enter-from[data-popper-placement^="bottom"],
+.fr-tooltip-fade-leave-to[data-popper-placement^="bottom"],
+.popup-brand-tooltip-enter-from[data-popper-placement^="bottom"],
+.popup-brand-tooltip-leave-to[data-popper-placement^="bottom"] {
+  transform: translateY(-2px) scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fr-tooltip-fade-enter-active,
+  .fr-tooltip-fade-leave-active,
+  .popup-brand-tooltip-enter-active,
+  .popup-brand-tooltip-leave-active {
+    transition: none;
+  }
 }
 </style>

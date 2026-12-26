@@ -30,11 +30,25 @@ import ZkPipelineGraphic from '@/src/features/settings/ui/cloud/ZkPipelineGraphi
 import PassphraseFuseIcon from '@/src/features/settings/ui/cloud/PassphraseFuseIcon.vue';
 import SyncStateBadge from '@/src/features/settings/ui/cloud/SyncStateBadge.vue';
 import {
+    FLUENTREAD_CLOUD_DEFAULT_API_URL,
     FLUENTREAD_CLOUD_DEV_API_URL,
     FLUENTREAD_CLOUD_PROD_API_URL,
     FLUENTREAD_CLOUD_TEST_API_URL,
     FluentReadCloudError,
+    type CloudErrorCode,
 } from '@/src/services/config/fluentReadCloudBridge';
+import {
+    describeCloudError,
+    formatBytes,
+    formatExactTime,
+    isLoopbackHost,
+    strengthLabelKey,
+    validateCustomApiUrl,
+} from '@/src/features/settings/ui/cloud-sync/cloudSyncFormatters';
+import {useCloudOtpFlow} from '@/src/features/settings/ui/cloud-sync/useCloudOtpFlow';
+import {useCloudStepUpFlow} from '@/src/features/settings/ui/cloud-sync/useCloudStepUpFlow';
+import {useCloudEnvDialog} from '@/src/features/settings/ui/cloud-sync/useCloudEnvDialog';
+import {useCloudVaultForms} from '@/src/features/settings/ui/cloud-sync/useCloudVaultForms';
 import {
     fluentReadCloudChineseMessages,
     fluentReadCloudMessages,
@@ -1170,5 +1184,786 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         apps.delete(app);
         resolveOtp({expiresInSec: 60, cooldownSec: 60});
         await settle();
+    });
+
+    it('does not emit cloudStatusUpdated or mutate state when FluentReadCloudSync actions resolve after unmount (P2-11)', async () => {
+        const cases: Array<{
+            name: string;
+            setup: (bridge: ReturnType<typeof createMockBridge>, host: HTMLElement) => Promise<() => void>;
+        }> = [
+            {
+                name: 'triggerSyncNow',
+                setup: async (bridge, host) => {
+                    let resolve!: (s: CloudSyncStatusSnapshot) => void;
+                    bridge.syncNow.mockImplementationOnce(() => new Promise(r => {resolve = r;}));
+                    host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-sync-now"]')!.click();
+                    await Vue.nextTick();
+                    return () => resolve(makeSnapshot({authState: 'unlocked', syncState: 'synced'}));
+                },
+            },
+            {
+                name: 'toggleAutoSync',
+                setup: async (bridge, host) => {
+                    let resolve!: (s: CloudSyncStatusSnapshot) => void;
+                    bridge.updatePreferences.mockImplementationOnce(() => new Promise(r => {resolve = r;}));
+                    host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-auto-sync"]')!.click();
+                    await Vue.nextTick();
+                    return () => resolve(makeSnapshot({authState: 'unlocked', syncState: 'synced'}));
+                },
+            },
+            {
+                name: 'changeRetention',
+                setup: async (bridge, host) => {
+                    let resolve!: (s: CloudSyncStatusSnapshot) => void;
+                    bridge.updatePreferences.mockImplementationOnce(() => new Promise(r => {resolve = r;}));
+                    host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-retention-session"]')!.click();
+                    await Vue.nextTick();
+                    return () => resolve(makeSnapshot({authState: 'unlocked', retentionMode: 'session'}));
+                },
+            },
+            {
+                name: 'handleLockDevice',
+                setup: async (bridge, host) => {
+                    let resolve!: (s: CloudSyncStatusSnapshot) => void;
+                    bridge.lockDevice.mockImplementationOnce(() => new Promise(r => {resolve = r;}));
+                    host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-lock-now"]')!.click();
+                    await Vue.nextTick();
+                    return () => resolve(makeSnapshot({authState: 'locked', unlocked: false}));
+                },
+            },
+            {
+                name: 'handleLogout',
+                setup: async (bridge, host) => {
+                    let resolve!: (s: CloudSyncStatusSnapshot) => void;
+                    bridge.logout.mockImplementationOnce(() => new Promise(r => {resolve = r;}));
+                    host.querySelector<HTMLButtonElement>('[data-testid="fr-cloud-logout"]')!.click();
+                    await Vue.nextTick();
+                    return () => resolve(makeSnapshot({authState: 'logged-out'}));
+                },
+            },
+        ];
+
+        for (const testCase of cases) {
+            const bridge = createMockBridge({
+                authState: 'unlocked',
+                syncState: 'synced',
+                user: {id: 'u_unmount', email: 'u@example.com'},
+                vaultId: 'v_unmount',
+                vaultVersion: 1,
+                keyWrapVersion: 1,
+                hasVault: true,
+                unlocked: true,
+            });
+            const emitted: CloudSyncStatusSnapshot[] = [];
+            const busyEvents: boolean[] = [];
+            const {host, app} = mountHost(() => Vue.h(FluentReadCloudSync, {
+                bridge,
+                devPresetsEnabled: false,
+                onCloudStatusUpdated: (snapshot: CloudSyncStatusSnapshot) => emitted.push(snapshot),
+                onBusy: (value: boolean) => busyEvents.push(value),
+            }));
+            await settle();
+            emitted.length = 0;
+            busyEvents.length = 0;
+
+            const finish = await testCase.setup(bridge, host);
+            busyEvents.length = 0;
+            app.unmount();
+            apps.delete(app);
+            finish();
+            await settle();
+
+            expect(emitted, `${testCase.name} emitted after unmount`).toEqual([]);
+            expect(busyEvents, `${testCase.name} changed busy after unmount`).toEqual([]);
+        }
+    });
+});
+
+describe('FluentRead Cloud formatters and composables edge coverage', () => {
+    function deferred<T>() {
+        let resolve!: (value: T) => void;
+        let reject!: (reason: unknown) => void;
+        const promise = new Promise<T>((res, rej) => {
+            resolve = res;
+            reject = rej;
+        });
+        return {promise, resolve, reject};
+    }
+
+    const tc = (key: string, params?: Record<string, string | number>) =>
+        params ? `${key}:${JSON.stringify(params)}` : key;
+    const describeError = (err: unknown) => (err instanceof Error ? err.message : String(err));
+    const makeKey = (key: string) =>
+        Object.assign(new dom.window.Event('keydown', {bubbles: true, cancelable: true}), {key}) as unknown as KeyboardEvent;
+
+    it('formats timestamps, bytes, strengths, loopback hosts, URLs and errors', () => {
+        const ts = Date.UTC(2026, 0, 15, 8, 30);
+        expect(formatExactTime(ts, 'en-US').length).toBeGreaterThan(0);
+        const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat').mockImplementationOnce(function () {
+            throw new Error('unsupported locale');
+        } as unknown as typeof Intl.DateTimeFormat);
+        expect(formatExactTime(ts, 'invalid')).toBe('2026-01-15 08:30');
+        dtfSpy.mockRestore();
+
+        expect(formatBytes(Number.NaN)).toBe('0 B');
+        expect(formatBytes(0)).toBe('0 B');
+        expect(formatBytes(-10)).toBe('0 B');
+        expect(formatBytes(512)).toBe('512 B');
+        expect(formatBytes(2048)).toBe('2 KB');
+        expect(formatBytes(1536)).toBe('1.5 KB');
+        expect(formatBytes(2 * 1024 * 1024)).toBe('2 MB');
+        expect(formatBytes(1.5 * 1024 * 1024)).toBe('1.5 MB');
+
+        expect(strengthLabelKey('strong')).toBe('strength.strong');
+        expect(strengthLabelKey('fair')).toBe('strength.fair');
+        expect(strengthLabelKey('weak')).toBe('strength.weak');
+        expect(strengthLabelKey('too-short')).toBe('strength.tooShort');
+
+        expect(isLoopbackHost('LOCALHOST')).toBe(true);
+        expect(isLoopbackHost('127.0.0.1')).toBe(true);
+        expect(isLoopbackHost('[::1]')).toBe(true);
+        expect(isLoopbackHost('::1')).toBe(true);
+        expect(isLoopbackHost('example.com')).toBe(false);
+
+        expect(validateCustomApiUrl('   ')).toEqual({ok: false, reason: 'invalid'});
+        expect(validateCustomApiUrl('not a url')).toEqual({ok: false, reason: 'invalid'});
+        expect(validateCustomApiUrl('https://user:pass@example.com')).toEqual({ok: false, reason: 'invalid'});
+        expect(validateCustomApiUrl('https://example.com?a=1')).toEqual({ok: false, reason: 'invalid'});
+        expect(validateCustomApiUrl('https://example.com#hash')).toEqual({ok: false, reason: 'invalid'});
+        expect(validateCustomApiUrl('https://example.com///')).toEqual({ok: true, url: 'https://example.com'});
+        expect(validateCustomApiUrl('http://127.0.0.1:8787/')).toEqual({ok: true, url: 'http://127.0.0.1:8787'});
+        expect(validateCustomApiUrl('http://example.com')).toEqual({ok: false, reason: 'https-required'});
+        expect(validateCustomApiUrl('ftp://example.com')).toEqual({ok: false, reason: 'invalid'});
+
+        expect(describeCloudError(new FluentReadCloudError('NETWORK_ERROR', 'raw'), tc)).toBe('error.NETWORK_ERROR');
+        expect(describeCloudError(new FluentReadCloudError('UNKNOWN_CODE' as CloudErrorCode, 'custom msg'), tc)).toBe('custom msg');
+        expect(describeCloudError(new FluentReadCloudError('UNKNOWN_CODE' as CloudErrorCode, ''), tc)).toBe('error.SERVER_ERROR');
+        expect(describeCloudError(new Error('boom'), tc)).toBe('boom');
+        expect(describeCloudError(new Error(''), tc)).toBe('error.SERVER_ERROR');
+        expect(describeCloudError('plain', tc)).toBe('error.SERVER_ERROR');
+    });
+
+    it('covers useCloudOtpFlow countdown, permissions, cell navigation, paste and P2-11 unmount guards', async () => {
+        vi.useFakeTimers();
+        let alive = true;
+        let isAliveCallsToFlip = 0;
+        const busy = Vue.ref(false);
+        const activeApiBaseUrl = Vue.ref(FLUENTREAD_CLOUD_PROD_API_URL);
+        const requirePermission = vi.fn(() => true);
+        const applySnapshot = vi.fn();
+        const onNeedsSetup = vi.fn();
+        const client = {
+            requestOtp: vi.fn(async (): Promise<{expiresInSec?: number}> => ({expiresInSec: 0})),
+            verifyOtp: vi.fn(async () => makeSnapshot({authState: 'needs-setup'})),
+        };
+
+        const flow = useCloudOtpFlow({
+            client,
+            busy,
+            activeApiBaseUrl,
+            requireEmailDataCollectionPermission: requirePermission,
+            isAlive: () => {
+                if (isAliveCallsToFlip > 0 && --isAliveCallsToFlip === 0) {
+                    alive = false;
+                }
+                return alive;
+            },
+            tc,
+            describeError,
+            applySnapshot,
+            onNeedsSetup,
+        });
+
+        const emailFocus = vi.fn();
+        flow.otpEmailInputRef.value = {focus: emailFocus};
+        flow.openOtpDialog();
+        await Vue.nextTick();
+        expect(emailFocus).toHaveBeenCalledTimes(1);
+
+        flow.otpStep.value = 'code';
+        flow.focusOtpEmailInput();
+        expect(emailFocus).toHaveBeenCalledTimes(1);
+        flow.resetOtpDialog();
+
+        flow.otpEmail.value = 'bad-email';
+        await flow.submitRequestOtp();
+        expect(flow.otpError.value).toBe('otp.invalidEmail');
+
+        flow.otpEmail.value = 'user@example.com';
+        mocks.permissionsRequest.mockImplementationOnce(async () => {throw 'permission denied';});
+        await flow.submitRequestOtp();
+        expect(flow.otpError.value).toBe('error.PRIVACY_CONSENT_REQUIRED');
+
+        mocks.permissionsRequest.mockImplementationOnce(async () => {throw new Error('blocked');});
+        await flow.submitRequestOtp();
+        expect(flow.otpError.value).toBe('error.PRIVACY_CONSENT_REQUIRED');
+
+        mocks.permissionsRequest.mockImplementationOnce(async () => {throw null;});
+        await flow.submitRequestOtp();
+        expect(flow.otpError.value).toBe('error.PRIVACY_CONSENT_REQUIRED');
+
+        mocks.permissionsRequest.mockImplementationOnce(async () => {throw new TypeError('data_collection unsupported');});
+        await flow.submitRequestOtp();
+        expect(flow.otpCountdown.value).toBe(60);
+        vi.advanceTimersByTime(60_000);
+        expect(flow.otpCountdown.value).toBe(0);
+
+        mocks.permissionsRequest.mockResolvedValue(true);
+        client.requestOtp.mockResolvedValueOnce({expiresInSec: -5});
+        await flow.submitRequestOtp();
+        expect(flow.otpCountdown.value).toBe(0);
+
+        // Missing browser.permissions.request branch
+        const savedRequest = mocks.permissionsRequest.getMockImplementation();
+        const origPermissions = (await import('webextension-polyfill')).default.permissions;
+        const origReq = origPermissions.request;
+        Object.defineProperty(origPermissions, 'request', {configurable: true, value: undefined});
+        client.requestOtp.mockResolvedValueOnce({expiresInSec: 1});
+        const cell0 = dom.document.createElement('input');
+        const cell1 = dom.document.createElement('input');
+        const cell5 = dom.document.createElement('input');
+        const f0 = vi.spyOn(cell0, 'focus');
+        const f1 = vi.spyOn(cell1, 'focus');
+        const f5 = vi.spyOn(cell5, 'focus');
+        flow.setOtpCellRef(0, cell0);
+        flow.setOtpCellRef(1, cell1);
+        flow.setOtpCellRef(5, cell5);
+        await flow.submitRequestOtp();
+        expect(f0).toHaveBeenCalled();
+        Object.defineProperty(origPermissions, 'request', {configurable: true, value: origReq});
+        if (savedRequest) mocks.permissionsRequest.mockImplementation(savedRequest);
+
+        isAliveCallsToFlip = 3;
+        client.requestOtp.mockResolvedValueOnce({expiresInSec: 10});
+        await flow.submitRequestOtp();
+        expect(alive).toBe(false);
+        isAliveCallsToFlip = 0;
+        alive = true;
+        busy.value = false;
+
+        client.requestOtp.mockRejectedValueOnce(new Error('network fail'));
+        await flow.submitRequestOtp();
+        expect(flow.otpError.value).toBe('network fail');
+
+        const otpDef = deferred<{expiresInSec?: number}>();
+        client.requestOtp.mockReturnValueOnce(otpDef.promise);
+        const pendingReq = flow.submitRequestOtp();
+        await Promise.resolve();
+        await Promise.resolve();
+        alive = false;
+        otpDef.resolve({expiresInSec: 30});
+        await pendingReq;
+        expect(busy.value).toBe(true);
+        alive = true;
+        busy.value = false;
+
+        const permDef = deferred<boolean>();
+        mocks.permissionsRequest.mockImplementationOnce(() => permDef.promise);
+        const pendingPerm = flow.submitRequestOtp();
+        alive = false;
+        permDef.resolve(true);
+        await pendingPerm;
+        alive = true;
+
+        const otpErrDef = deferred<{expiresInSec?: number}>();
+        requirePermission.mockReturnValue(false);
+        client.requestOtp.mockReturnValueOnce(otpErrDef.promise);
+        const pendingReqErr = flow.submitRequestOtp();
+        await Promise.resolve();
+        alive = false;
+        otpErrDef.reject(new Error('late'));
+        await pendingReqErr;
+        alive = true;
+        busy.value = false;
+
+        flow.otpDigits.value = ['1', '', '', '', '', ''];
+        await flow.submitVerifyOtp();
+        expect(flow.otpError.value).toBe('otp.invalidCode');
+        busy.value = true;
+        flow.otpDigits.value = ['1', '2', '3', '4', '5', '6'];
+        flow.otpError.value = '';
+        await flow.submitVerifyOtp();
+        expect(flow.otpError.value).toBe('');
+        busy.value = false;
+
+        client.verifyOtp.mockRejectedValueOnce(new Error('wrong otp'));
+        await flow.submitVerifyOtp();
+        expect(flow.otpError.value).toBe('wrong otp');
+
+        client.verifyOtp.mockResolvedValueOnce(makeSnapshot({authState: 'unlocked'}));
+        await flow.submitVerifyOtp();
+        expect(onNeedsSetup).not.toHaveBeenCalled();
+
+        flow.otpDigits.value = ['1', '2', '3', '4', '5', '6'];
+        client.verifyOtp.mockResolvedValueOnce(makeSnapshot({authState: 'needs-setup'}));
+        await flow.submitVerifyOtp();
+        expect(onNeedsSetup).toHaveBeenCalledOnce();
+
+        applySnapshot.mockClear();
+        onNeedsSetup.mockClear();
+        flow.otpVisible.value = true;
+        flow.otpDigits.value = ['1', '2', '3', '4', '5', '6'];
+        const verifyDef = deferred<CloudSyncStatusSnapshot>();
+        client.verifyOtp.mockReturnValueOnce(verifyDef.promise);
+        const pendingVerify = flow.submitVerifyOtp();
+        alive = false;
+        verifyDef.resolve(makeSnapshot({authState: 'needs-setup'}));
+        await pendingVerify;
+        expect(applySnapshot).not.toHaveBeenCalled();
+        expect(onNeedsSetup).not.toHaveBeenCalled();
+        expect(flow.otpVisible.value).toBe(true);
+        expect(busy.value).toBe(true);
+
+        alive = true;
+        busy.value = false;
+        flow.otpError.value = '';
+        const verifyErrDef = deferred<CloudSyncStatusSnapshot>();
+        client.verifyOtp.mockReturnValueOnce(verifyErrDef.promise);
+        const pendingVerifyErr = flow.submitVerifyOtp();
+        alive = false;
+        verifyErrDef.reject(new Error('late verify error'));
+        await pendingVerifyErr;
+        expect(flow.otpError.value).toBe('');
+        expect(busy.value).toBe(true);
+        alive = true;
+        busy.value = false;
+
+        flow.otpDigits.value = ['', '', '', '', '', ''];
+        cell1.value = '23';
+        flow.handleOtpCellInput(1, {target: cell1} as unknown as Event);
+        expect(flow.otpDigits.value).toEqual(['', '2', '3', '', '', '']);
+        cell0.value = '1';
+        flow.handleOtpCellInput(0, {target: cell0} as unknown as Event);
+        expect(f1).toHaveBeenCalled();
+        cell0.value = '';
+        flow.handleOtpCellInput(0, {target: cell0} as unknown as Event);
+        expect(flow.otpDigits.value[0]).toBe('');
+        client.verifyOtp.mockResolvedValueOnce(makeSnapshot({authState: 'unlocked'}));
+        cell0.value = '123456';
+        flow.handleOtpCellInput(0, {target: cell0} as unknown as Event);
+        await settle();
+
+        const extraCell = dom.document.createElement('input');
+        extraCell.value = '12';
+        flow.handleOtpCellInput(6, {target: extraCell} as unknown as Event);
+        expect(extraCell.value).toBe('');
+
+        client.verifyOtp.mockResolvedValueOnce(makeSnapshot({authState: 'unlocked'}));
+        flow.otpDigits.value = ['1', '2', '3', '4', '5', ''];
+        cell5.value = '6';
+        flow.handleOtpCellInput(5, {target: cell5} as unknown as Event);
+        await settle();
+
+        flow.otpDigits.value = ['1', '', '', '', '', ''];
+        flow.handleOtpCellKeydown(1, makeKey('Home'));
+        flow.handleOtpCellKeydown(1, makeKey('End'));
+        expect(f5).toHaveBeenCalled();
+        flow.handleOtpCellKeydown(1, makeKey('Backspace'));
+        expect(flow.otpDigits.value[0]).toBe('');
+        flow.handleOtpCellKeydown(0, makeKey('ArrowLeft'));
+        flow.handleOtpCellKeydown(5, makeKey('ArrowRight'));
+        flow.handleOtpCellKeydown(1, makeKey('ArrowLeft'));
+        flow.handleOtpCellKeydown(0, makeKey('ArrowRight'));
+        flow.handleOtpCellKeydown(1, makeKey('Tab'));
+
+        const prevent = vi.fn();
+        flow.handleOtpPaste({clipboardData: undefined, preventDefault: prevent} as unknown as ClipboardEvent);
+        flow.handleOtpPaste({clipboardData: {getData: () => 'abc'}, preventDefault: prevent} as unknown as ClipboardEvent);
+        expect(prevent).not.toHaveBeenCalled();
+        flow.handleOtpPaste({clipboardData: {getData: () => '42'}, preventDefault: prevent} as unknown as ClipboardEvent);
+        expect(prevent).toHaveBeenCalledOnce();
+        expect(flow.otpDigits.value.slice(0, 2)).toEqual(['4', '2']);
+    });
+
+    it('covers useCloudStepUpFlow countdown ticks, errors and P2-11 unmount guards', async () => {
+        vi.useFakeTimers();
+        let alive = true;
+        const busy = Vue.ref(false);
+        const applySnapshot = vi.fn();
+        const onCleared = vi.fn();
+        const client = {
+            requestStepUpOtp: vi.fn(async (): Promise<{expiresInSec?: number}> => ({expiresInSec: 2})),
+            resetVault: vi.fn(async () => makeSnapshot({authState: 'needs-setup'})),
+            deleteAccount: vi.fn(async () => makeSnapshot({authState: 'logged-out'})),
+        };
+        const flow = useCloudStepUpFlow({client, busy, isAlive: () => alive, tc, describeError, applySnapshot, onCleared});
+
+        busy.value = true;
+        await flow.requestStepUpCode('vault_reset');
+        expect(client.requestStepUpOtp).not.toHaveBeenCalled();
+        busy.value = false;
+
+        await flow.requestStepUpCode('vault_reset');
+        expect(flow.resetOtpCountdown.value).toBe(2);
+        vi.advanceTimersByTime(2000);
+        expect(flow.resetOtpCountdown.value).toBe(0);
+
+        client.requestStepUpOtp.mockResolvedValueOnce({expiresInSec: 0});
+        await flow.requestStepUpCode('account_delete');
+        expect(flow.deleteOtpCountdown.value).toBe(60);
+        vi.advanceTimersByTime(60_000);
+        expect(flow.deleteOtpCountdown.value).toBe(0);
+
+        client.requestStepUpOtp.mockResolvedValueOnce({expiresInSec: -5});
+        await flow.requestStepUpCode('vault_reset');
+        expect(flow.resetOtpCountdown.value).toBe(0);
+        client.requestStepUpOtp.mockResolvedValueOnce({expiresInSec: -5});
+        await flow.requestStepUpCode('account_delete');
+        expect(flow.deleteOtpCountdown.value).toBe(0);
+
+        client.requestStepUpOtp.mockRejectedValueOnce(new Error('reset otp fail'));
+        await flow.requestStepUpCode('vault_reset');
+        expect(flow.resetError.value).toBe('reset otp fail');
+        client.requestStepUpOtp.mockRejectedValueOnce(new Error('del otp fail'));
+        await flow.requestStepUpCode('account_delete');
+        expect(flow.deleteError.value).toBe('del otp fail');
+
+        const sDef = deferred<{expiresInSec?: number}>();
+        client.requestStepUpOtp.mockReturnValueOnce(sDef.promise);
+        const p1 = flow.requestStepUpCode('vault_reset');
+        alive = false;
+        sDef.resolve({expiresInSec: 30});
+        await p1;
+        alive = true;
+        flow.sendingStepUpOtp.value = false;
+
+        const sErrDef = deferred<{expiresInSec?: number}>();
+        client.requestStepUpOtp.mockReturnValueOnce(sErrDef.promise);
+        const p2 = flow.requestStepUpCode('account_delete');
+        alive = false;
+        sErrDef.reject(new Error('late'));
+        await p2;
+        alive = true;
+        flow.sendingStepUpOtp.value = false;
+
+        flow.openResetDialog();
+        await flow.submitResetVault();
+        expect(client.resetVault).not.toHaveBeenCalled();
+
+        flow.resetConfirmInput.value = 'RESET';
+        flow.resetOtpCode.value = '123456';
+        client.resetVault.mockRejectedValueOnce(new Error('reset fail'));
+        await flow.submitResetVault();
+        expect(flow.resetError.value).toBe('reset fail');
+
+        client.resetVault.mockResolvedValueOnce(makeSnapshot({authState: 'needs-setup'}));
+        await flow.submitResetVault();
+        expect(onCleared).toHaveBeenCalledTimes(1);
+
+        flow.openResetDialog();
+        flow.resetConfirmInput.value = 'RESET';
+        flow.resetOtpCode.value = '123456';
+        const rDef = deferred<CloudSyncStatusSnapshot>();
+        client.resetVault.mockReturnValueOnce(rDef.promise);
+        const pr = flow.submitResetVault();
+        alive = false;
+        rDef.resolve(makeSnapshot());
+        await pr;
+        expect(onCleared).toHaveBeenCalledTimes(1);
+        expect(flow.resetVisible.value).toBe(true);
+        alive = true;
+        busy.value = false;
+
+        flow.resetError.value = '';
+        const rErrDef = deferred<CloudSyncStatusSnapshot>();
+        client.resetVault.mockReturnValueOnce(rErrDef.promise);
+        const prErr = flow.submitResetVault();
+        alive = false;
+        rErrDef.reject(new Error('late reset err'));
+        await prErr;
+        expect(flow.resetError.value).toBe('');
+        alive = true;
+        busy.value = false;
+
+        flow.openDeleteAccountDialog();
+        await flow.submitDeleteAccount();
+        expect(client.deleteAccount).not.toHaveBeenCalled();
+
+        flow.deleteConfirmInput.value = 'DELETE';
+        flow.deleteOtpCode.value = '654321';
+        client.deleteAccount.mockRejectedValueOnce(new Error('del fail'));
+        await flow.submitDeleteAccount();
+        expect(flow.deleteError.value).toBe('del fail');
+
+        client.deleteAccount.mockResolvedValueOnce(makeSnapshot());
+        await flow.submitDeleteAccount();
+        expect(onCleared).toHaveBeenCalledTimes(2);
+
+        flow.openDeleteAccountDialog();
+        flow.deleteConfirmInput.value = 'DELETE';
+        flow.deleteOtpCode.value = '654321';
+        const dDef = deferred<CloudSyncStatusSnapshot>();
+        client.deleteAccount.mockReturnValueOnce(dDef.promise);
+        const pd = flow.submitDeleteAccount();
+        alive = false;
+        dDef.resolve(makeSnapshot());
+        await pd;
+        expect(onCleared).toHaveBeenCalledTimes(2);
+        expect(flow.deleteAccountVisible.value).toBe(true);
+        alive = true;
+        busy.value = false;
+
+        flow.deleteError.value = '';
+        const dErrDef = deferred<CloudSyncStatusSnapshot>();
+        client.deleteAccount.mockReturnValueOnce(dErrDef.promise);
+        const pdErr = flow.submitDeleteAccount();
+        alive = false;
+        dErrDef.reject(new Error('late del err'));
+        await pdErr;
+        expect(flow.deleteError.value).toBe('');
+        alive = true;
+
+        flow.dispose();
+    });
+
+    it('covers useCloudEnvDialog presets, health checks, rollbacks and P2-11 unmount guards', async () => {
+        let alive = true;
+        const busy = Vue.ref(false);
+        const errorMessage = Vue.ref('');
+        const showDevPresets = Vue.ref(true);
+        const applySnapshot = vi.fn();
+        const client = {
+            updatePreferences: vi.fn(async ({apiBaseUrl}) => makeSnapshot({apiBaseUrl})),
+            checkHealth: vi.fn(async (): Promise<{ok: boolean; env?: string}> => ({ok: true, env: 'prod'})),
+        };
+        const env = useCloudEnvDialog({client, busy, errorMessage, showDevPresets, isAlive: () => alive, tc, describeError, applySnapshot});
+
+        expect(env.activeApiBaseUrl.value).toBe(FLUENTREAD_CLOUD_DEFAULT_API_URL);
+        expect(env.envOptions.value.length).toBe(4);
+
+        env.activeApiBaseUrl.value = 'not-a-valid-url';
+        expect(env.activeEndpointHost.value).toBe('not-a-valid-url');
+        env.activeApiBaseUrl.value = 'data:text/plain,hello';
+        expect(env.activeEndpointHost.value).toBe('data:text/plain,hello');
+        env.activeApiBaseUrl.value = 'https://host.example';
+        expect(env.activeEndpointHost.value).toBe('host.example');
+
+        env.syncEnvFromUrl('   ');
+        expect(env.activeApiBaseUrl.value).toBe(FLUENTREAD_CLOUD_DEFAULT_API_URL);
+        env.syncEnvFromUrl(FLUENTREAD_CLOUD_DEV_API_URL);
+        expect(env.envPreset.value).toBe('dev');
+        env.syncEnvFromUrl(FLUENTREAD_CLOUD_TEST_API_URL);
+        expect(env.envPreset.value).toBe('test');
+        env.syncEnvFromUrl(FLUENTREAD_CLOUD_PROD_API_URL);
+        expect(env.envPreset.value).toBe('default');
+        env.syncEnvFromUrl('https://custom.example.com/');
+        expect(env.envPreset.value).toBe('custom');
+        env.openEnvDialog();
+        expect(env.customApiUrl.value).toBe('https://custom.example.com');
+        expect(env.isDraftCurrentEndpoint.value).toBe(true);
+        expect(env.canSaveEnvSelection.value).toBe(true);
+
+        busy.value = true;
+        await env.saveEnvSelection();
+        expect(client.updatePreferences).not.toHaveBeenCalled();
+        busy.value = false;
+        await env.saveEnvSelection();
+        expect(env.envDialogVisible.value).toBe(false);
+
+        env.selectDraftEnvPreset('dev');
+        expect(env.draftPresetEndpointUrl.value).toBe(FLUENTREAD_CLOUD_DEV_API_URL);
+        env.selectDraftEnvPreset('test');
+        expect(env.draftPresetEndpointUrl.value).toBe(FLUENTREAD_CLOUD_TEST_API_URL);
+        env.selectDraftEnvPreset('default');
+        expect(env.draftPresetEndpointUrl.value).toBe(FLUENTREAD_CLOUD_PROD_API_URL);
+
+        env.envDialogVisible.value = false;
+        client.updatePreferences.mockRejectedValueOnce(new Error('save failed'));
+        await env.saveEnvSelection();
+        expect(errorMessage.value).toBe('save failed');
+
+        env.selectDraftEnvPreset('test');
+        const uDef = deferred<CloudSyncStatusSnapshot>();
+        client.updatePreferences.mockReturnValueOnce(uDef.promise);
+        const pu = env.saveEnvSelection();
+        alive = false;
+        uDef.resolve(makeSnapshot());
+        await pu;
+        expect(applySnapshot).not.toHaveBeenCalled();
+        alive = true;
+        busy.value = false;
+
+        env.selectDraftEnvPreset('dev');
+        const uErrDef = deferred<CloudSyncStatusSnapshot>();
+        client.updatePreferences.mockReturnValueOnce(uErrDef.promise);
+        errorMessage.value = '';
+        const puErr = env.saveEnvSelection();
+        alive = false;
+        uErrDef.reject(new Error('late'));
+        await puErr;
+        expect(errorMessage.value).toBe('');
+        alive = true;
+        busy.value = false;
+
+        env.selectDraftEnvPreset('custom');
+        env.customApiUrl.value = 'https://ok.example.com';
+        client.checkHealth.mockResolvedValueOnce({ok: true});
+        await env.checkEndpointHealth();
+        expect(env.healthTone.value).toBe('success');
+        expect(env.healthMessage.value).toBe('env.healthy');
+
+        client.checkHealth.mockResolvedValueOnce({ok: false});
+        await env.checkEndpointHealth();
+        expect(env.healthTone.value).toBe('danger');
+        expect(env.healthMessage.value).toBe('env.unhealthy');
+
+        client.checkHealth.mockRejectedValueOnce(new Error('timeout'));
+        await env.checkEndpointHealth();
+        expect(env.healthTone.value).toBe('danger');
+        expect(env.healthMessage.value).toBe('env.unhealthy');
+
+        env.healthMessage.value = '';
+        const hDef = deferred<{ok: boolean; env?: string}>();
+        client.checkHealth.mockReturnValueOnce(hDef.promise);
+        const ph = env.checkEndpointHealth();
+        alive = false;
+        hDef.resolve({ok: true, env: 'prod'});
+        await ph;
+        expect(env.healthMessage.value).toBe('');
+        expect(env.checkingHealth.value).toBe(true);
+        alive = true;
+        env.checkingHealth.value = false;
+
+        const hErrDef = deferred<{ok: boolean; env?: string}>();
+        client.checkHealth.mockReturnValueOnce(hErrDef.promise);
+        const phErr = env.checkEndpointHealth();
+        alive = false;
+        hErrDef.reject(new Error('late'));
+        await phErr;
+        expect(env.healthMessage.value).toBe('');
+        expect(env.checkingHealth.value).toBe(true);
+    });
+
+    it('covers useCloudVaultForms fuse states, errors and P2-11 unmount guards', async () => {
+        let alive = true;
+        const busy = Vue.ref(false);
+        const syncing = Vue.ref(false);
+        const status = Vue.ref<CloudSyncStatusSnapshot | null>(null);
+        const applySnapshot = vi.fn();
+        const client = {
+            setupVault: vi.fn(async () => makeSnapshot({authState: 'unlocked'})),
+            unlockVault: vi.fn(async () => makeSnapshot({authState: 'unlocked'})),
+            rotatePassphrase: vi.fn(async () => makeSnapshot({authState: 'unlocked'})),
+        };
+        const forms = useCloudVaultForms({client, busy, syncing, status, isAlive: () => alive, tc, describeError, applySnapshot});
+
+        forms.unlockPassphrase.value = 'abc';
+        expect(forms.unlockFuseState.value).toBe('typing');
+
+        forms.rotateCurrent.value = 'OldStrong!2026';
+        forms.rotateNew.value = 'NewStrong!2026';
+        forms.rotateConfirm.value = 'NewStrong!2026';
+        expect(forms.rotateFuseState.value).toBe('locked');
+        forms.rotateConfirm.value = 'Mismatch!2026';
+        expect(forms.rotateFuseState.value).toBe('error');
+        forms.rotateConfirm.value = 'NewStrong!2026';
+        forms.rotateNew.value = '123456789012';
+        forms.rotateConfirm.value = '123456789012';
+        expect(forms.rotateFuseState.value).toBe('error');
+        forms.rotateNew.value = 'NewStrong!2026';
+        forms.rotateConfirm.value = 'NewStrong!2026';
+
+        forms.clearUnlockState();
+        expect(forms.unlockPassphrase.value).toBe('');
+
+        await forms.submitSetupVault();
+        expect(client.setupVault).not.toHaveBeenCalled();
+
+        forms.setupPassphrase.value = 'StrongPass!2026';
+        forms.setupConfirm.value = 'StrongPass!2026';
+        forms.setupAck.value = true;
+        client.setupVault.mockRejectedValueOnce(new Error('setup failed'));
+        await forms.submitSetupVault();
+        expect(forms.setupError.value).toBe('setup failed');
+
+        const setupDef = deferred<CloudSyncStatusSnapshot>();
+        client.setupVault.mockReturnValueOnce(setupDef.promise);
+        const ps = forms.submitSetupVault();
+        alive = false;
+        setupDef.resolve(makeSnapshot({authState: 'unlocked'}));
+        await ps;
+        expect(applySnapshot).not.toHaveBeenCalled();
+        expect(forms.setupPassphrase.value).toBe('StrongPass!2026');
+        alive = true;
+        busy.value = false;
+        syncing.value = false;
+
+        forms.setupError.value = '';
+        const setupErrDef = deferred<CloudSyncStatusSnapshot>();
+        client.setupVault.mockReturnValueOnce(setupErrDef.promise);
+        const psErr = forms.submitSetupVault();
+        alive = false;
+        setupErrDef.reject(new Error('late setup'));
+        await psErr;
+        expect(forms.setupError.value).toBe('');
+        alive = true;
+        busy.value = false;
+        syncing.value = false;
+
+        await forms.submitUnlock();
+        expect(client.unlockVault).not.toHaveBeenCalled();
+
+        forms.unlockPassphrase.value = 'StrongPass!2026';
+        client.unlockVault.mockRejectedValueOnce(new Error('network error'));
+        await forms.submitUnlock();
+        expect(forms.unlockError.value).toBe('network error');
+
+        const unlockDef = deferred<CloudSyncStatusSnapshot>();
+        client.unlockVault.mockReturnValueOnce(unlockDef.promise);
+        const pu = forms.submitUnlock();
+        alive = false;
+        unlockDef.resolve(makeSnapshot({authState: 'unlocked'}));
+        await pu;
+        expect(applySnapshot).not.toHaveBeenCalled();
+        alive = true;
+        busy.value = false;
+        syncing.value = false;
+
+        forms.unlockError.value = '';
+        const unlockErrDef = deferred<CloudSyncStatusSnapshot>();
+        client.unlockVault.mockReturnValueOnce(unlockErrDef.promise);
+        const puErr = forms.submitUnlock();
+        alive = false;
+        unlockErrDef.reject(new Error('late unlock'));
+        await puErr;
+        expect(forms.unlockError.value).toBe('');
+        alive = true;
+        busy.value = false;
+        syncing.value = false;
+
+        forms.openRotateDialog();
+        await forms.submitRotatePassphrase();
+        expect(client.rotatePassphrase).not.toHaveBeenCalled();
+
+        forms.rotateCurrent.value = 'OldStrong!2026';
+        forms.rotateNew.value = 'NewStrong!2026';
+        forms.rotateConfirm.value = 'NewStrong!2026';
+        client.rotatePassphrase.mockRejectedValueOnce(new Error('rotate failed'));
+        await forms.submitRotatePassphrase();
+        expect(forms.rotateError.value).toBe('rotate failed');
+
+        const rotDef = deferred<CloudSyncStatusSnapshot>();
+        client.rotatePassphrase.mockReturnValueOnce(rotDef.promise);
+        const pr = forms.submitRotatePassphrase();
+        alive = false;
+        rotDef.resolve(makeSnapshot({authState: 'unlocked'}));
+        await pr;
+        expect(applySnapshot).not.toHaveBeenCalled();
+        expect(forms.rotateVisible.value).toBe(true);
+        alive = true;
+        busy.value = false;
+
+        forms.rotateError.value = '';
+        const rotErrDef = deferred<CloudSyncStatusSnapshot>();
+        client.rotatePassphrase.mockReturnValueOnce(rotErrDef.promise);
+        const prErr = forms.submitRotatePassphrase();
+        alive = false;
+        rotErrDef.reject(new Error('late rotate'));
+        await prErr;
+        expect(forms.rotateError.value).toBe('');
+        alive = true;
+        busy.value = false;
+
+        forms.disposeVaultForms();
     });
 });

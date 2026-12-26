@@ -116,6 +116,14 @@ export async function createLanguageHarness({parent = false, mount = true, ready
   let context!: UiI18nContext
   try {
     recordPhase('module-load'); const module = await import('@/src/ui/i18n'); recordPhase('module-loaded')
+    module.configureUiI18nRuntimePorts({
+      getUiLanguage: () => data.config.uiLanguage as string | undefined,
+      configReady: data.configReady,
+      getConfigRevision: data.getConfigRevision,
+      subscribeConfig: data.subscribeConfig,
+      requestConfigPatch: (value, sendMessage) => data.requestConfigPatch(value, sendMessage),
+      ensureUiLanguageBundle: data.ensure,
+    })
     context = module.createUiI18nContext(); recordPhase('context-created')
     const selector = mount ? (await import('@/src/ui/components/UiLanguageSelector.vue')).default : undefined
     const component = mount ? (parent ? (await import('@/src/features/settings/ui/SettingsSections.vue')).default : selector) : undefined

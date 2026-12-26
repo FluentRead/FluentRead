@@ -10,6 +10,7 @@ import {
     BUNDLE_LIMITS,
     checkBuiltBundle,
     checkNativeShimsAndHygiene,
+    checkSharedChunkNamedImports,
     checkZeroCallerHelpers,
     parseArgs,
     REQUIRED_HELPERS,
@@ -59,6 +60,7 @@ function makePassingSourceFixture() {
         'src/app/popup/PopupDrawer.ts': 'export default {name: "PopupDrawer"};\n',
         'src/app/popup/PopupLanguageSelect.vue': '<script setup lang="ts">import UiSelectLite from "@/src/ui/components/UiSelectLite.vue";</script><template><UiSelectLite /></template>',
         'src/app/sidepanel/index.ts': 'export const ok = true;\n',
+        'src/features/translation-center/ui/TranslationCenter.vue': '<script setup lang="ts">import UiSelectLite from "@/src/ui/components/UiSelectLite.vue";</script><template><UiSelectLite /></template>',
         'entrypoints/content.ts': 'export default {};\n',
     };
 }
@@ -75,6 +77,7 @@ function makePassingBundleFixture() {
         'chunks/shared-123.js': 'export const s = 1;',
         'chunks/vendor-element-plus-xyz.js': 'export const ep = 1;',
         'chunks/PopupApp-111.js': 'import "./shared-123.js";',
+        'chunks/SidepanelApp-111.js': 'import "./shared-123.js";',
         'chunks/PopupDrawer-222.js': 'export default function Drawer() {}',
         'content-scripts/chunks/content.esm.js': 'import "./gate-helper.js";export function __fluentReadBoot(){}',
         'content-scripts/chunks/gate-helper.js': 'export const g = 1;',
@@ -149,6 +152,7 @@ test('checkNativeShimsAndHygiene catches forbidden packages, JSON.parse, raw hex
         'src/app/popup/PopupDrawer.ts': 'import {ElDrawer} from "element-plus"; export default ElDrawer;',
         'src/app/popup/PopupLanguageSelect.vue': '<script setup>import "element-plus/es/components/select/style/css";</script>',
         'src/app/sidepanel/index.ts': 'import "element-plus/es/components/base/style/css";',
+        'src/features/translation-center/ui/TranslationCenter.vue': '<script setup>import {ElOption} from "element-plus";</script>',
     });
     const badChecks = checkNativeShimsAndHygiene(root);
     const failed = badChecks.filter(c => !c.passed).map(c => c.id).sort();
@@ -158,6 +162,7 @@ test('checkNativeShimsAndHygiene catches forbidden packages, JSON.parse, raw hex
         'no-element-plus:src/app/popup/PopupDrawer.ts',
         'no-element-plus:src/app/popup/PopupLanguageSelect.vue',
         'no-element-plus:src/app/sidepanel/index.ts',
+        'no-element-plus:src/features/translation-center/ui/TranslationCenter.vue',
         'no-import:@ctrl/tinycolor',
         'no-import:crypto-js',
         'no-import:x-fetch',
@@ -179,6 +184,7 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
         'content-scripts/neteaseMailFrame.css': '.bad{}',
         'content-scripts/chunks/content.esm.js': 'import "./gate-helper.js";' + 'x'.repeat(BUNDLE_LIMITS.contentEsmMaxBytes + 10),
         'chunks/PopupApp-111.js': 'import "./vendor-element-plus-xyz.js";',
+        'chunks/SidepanelApp-111.js': 'import "./vendor-element-plus-xyz.js";',
         'chunks/PopupDrawer-222.js': 'x'.repeat(BUNDLE_LIMITS.popupDrawerMaxBytes + 10),
         'content-scripts/chunks/runtime-main.js': 'import "./FloatingBall-aaa.js";export function startContentApp(){}',
     });
@@ -193,7 +199,41 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
         'bundle:lazy-chunk:FloatingBall',
         'bundle:lazy-chunk:editors',
         'bundle:no-element-plus:popup.html',
+        'bundle:no-element-plus:sidepanel.html',
         'bundle:popup-drawer-size',
+    ]);
+});
+
+test('checkSharedChunkNamedImports passes when all named imports are exported and catches missing exports or chunks', async (t) => {
+    const root = await makeTempDir(t, 'fr-ratchet-shared-imports-');
+    const outDir = path.join(root, '.output/chrome-mv3');
+    await writeFixtureFiles(outDir, {
+        'content-scripts/chunks/shared-core.esm.js': [
+            'function alpha(){return 1;}',
+            'export function beta(){return 2;}',
+            'export{alpha, alpha as aliasedAlpha};',
+            'export{gamma as reexportedGamma}from"./other.js";',
+        ].join('\n'),
+        'background.js': 'import{alpha as a,aliasedAlpha,beta,reexportedGamma}from"/content-scripts/chunks/shared-core.esm.js";console.log(a,aliasedAlpha,beta,reexportedGamma);',
+        'chunks/page.js': 'import foo,{beta as b}from"../content-scripts/chunks/shared-core.esm.js";console.log(foo,b);',
+    });
+
+    const ok = checkSharedChunkNamedImports(outDir);
+    assert.equal(ok.passed, true, JSON.stringify(ok));
+    assert.equal(ok.value, 0);
+    assert.equal(ok.checkedChunks, 1);
+    assert.equal(ok.checkedImports, 5);
+
+    await writeFixtureFiles(outDir, {
+        'background.js': 'import{alpha,isPolicyConfigKeyName as p}from"/content-scripts/chunks/shared-core.esm.js";console.log(alpha,p);',
+        'chunks/missing.mjs': 'import{nope}from"../content-scripts/chunks/shared-missing.esm.js";console.log(nope);',
+    });
+    const bad = checkSharedChunkNamedImports(outDir);
+    assert.equal(bad.passed, false);
+    assert.equal(bad.value, 2);
+    assert.deepEqual(bad.missing, [
+        {importer: 'background.js', target: 'content-scripts/chunks/shared-core.esm.js', name: 'isPolicyConfigKeyName', reason: 'missing-export'},
+        {importer: 'chunks/missing.mjs', target: 'content-scripts/chunks/shared-missing.esm.js', name: 'nope', reason: 'missing-chunk'},
     ]);
 });
 

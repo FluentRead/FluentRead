@@ -235,7 +235,11 @@ export class XHlsAudioReader {
                     context = createDecodeAudioContext();
                     if (!context) return null;
                     const decoded = await Promise.race([
-                        context.decodeAudioData(result.bytes.buffer),
+                        context.decodeAudioData(
+                            result.bytes.buffer instanceof ArrayBuffer && result.bytes.byteOffset === 0 && result.bytes.byteLength === result.bytes.buffer.byteLength
+                                ? result.bytes.buffer
+                                : result.bytes.slice().buffer,
+                        ),
                         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('音轨解码超时')), 10_000); }),
                         new Promise<never>((_, reject) => {
                             cancelDecode = () => reject(new Error('音轨解码已取消'));

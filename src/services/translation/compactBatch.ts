@@ -170,7 +170,7 @@ export function createIncrementalJsonlSegmentParser(
             }
             const parsed = parseCompactBatch(fullChunks.join(''), count);
             for (let index = 0; index < parsed.length; index += 1) {
-                onSegment?.(index, parsed[index]!);
+                if (results[index] === undefined) onSegment?.(index, parsed[index]!);
             }
             return parsed;
         },

@@ -682,4 +682,60 @@ describe('Offscreen TTS media progress', () => {
         await pendingPlay;
         expect(statePausedStart.notifyProgress).not.toHaveBeenCalled();
     });
+
+    it('流式播放超过保留窗口后及时释放旧分片 URL，跨分片 seek 夹紧到最早存活分片且暂停后 play 拒绝不销毁会话', async () => {
+        const bytes = (n: number) => new Uint8Array([n, n + 1]);
+        const state = fixture();
+        const r = route('stream-window-evict');
+        const ctrl = await state.player.playStream(r, {audioBytes: bytes(1), durationSeconds: 2});
+        for (let i = 2; i <= 5; i += 1) {
+            ctrl.appendChunk({audioBytes: bytes(i), durationSeconds: 2});
+        }
+        // 依次播完 0 -> 1 -> 2 -> 3，超出保留窗口（2 个已播分片）的 chunk 0 与 chunk 1 被立即释放。
+        state.audios[0]!.onended?.(new Event('ended'));
+        await Promise.resolve();
+        state.audios[1]!.onended?.(new Event('ended'));
+        await Promise.resolve();
+        expect(state.revokeObjectUrl).not.toHaveBeenCalled();
+        state.audios[2]!.onended?.(new Event('ended'));
+        await Promise.resolve();
+        expect(state.revokeObjectUrl).toHaveBeenCalledTimes(1);
+        state.audios[3]!.onended?.(new Event('ended'));
+        await Promise.resolve();
+        expect(state.revokeObjectUrl).toHaveBeenCalledTimes(2);
+        // 此时 chunk 0/1 已释放，当前在 chunk 4；向后跳转 5 秒落入 chunk 1 -> 夹紧到 chunk 2（最早存活分片）。
+        state.audios[4]!.currentTime = 0;
+        const seekPlayGate = deferred<void>();
+        state.audios[2]!.play.mockReturnValueOnce(seekPlayGate.promise);
+        expect(state.player.seek({...r, offsetSeconds: -5})).toBe(true);
+        // 跨分片 seek 启动 play() 挂起期间用户 pause，随后 play() 拒绝不得销毁会话。
+        expect(state.player.pause(r)).toBe(true);
+        seekPlayGate.reject(new Error('late seek play rejection'));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(state.notifications).toEqual([]);
+        expect(state.player.stop(r)).toBe(true);
+    });
+
+    it('继续向后播放触发 evictPlayedStreamChunks 跳过已驱逐分片，且 seek 到已驱逐位置夹紧回退到首个存活分片', async () => {
+        const bytes = (n: number) => new Uint8Array([n, n + 1]);
+        const state = fixture();
+        const r = route('stream-evict-skip-and-seek');
+        const ctrl = await state.player.playStream(r, {audioBytes: bytes(1), durationSeconds: 1});
+        for (let i = 2; i <= 7; i += 1) {
+            ctrl.appendChunk({audioBytes: bytes(i), durationSeconds: 1});
+        }
+        state.audios.forEach(a => { a.duration = 1; });
+        // 播完 0 -> 1 -> 2 -> 3 -> 4 -> 5：后续推进时 chunk 0 已被驱逐（覆盖 evictPlayedStreamChunks 的 !chunk.audio 分支）
+        for (let i = 0; i <= 5; i += 1) {
+            state.audios[i]!.onended?.(new Event('ended'));
+            await Promise.resolve();
+        }
+        expect(state.revokeObjectUrl).toHaveBeenCalledTimes(4);
+        // 此时当前在 chunk 6，chunk 0/1/2/3 已释放；后退 5 秒落入 chunk 1（audio === null），应回退到 chunk 4
+        state.audios[6]!.currentTime = 0;
+        expect(state.player.seek({...r, offsetSeconds: -5})).toBe(true);
+        expect(state.audios[4]!.play).toHaveBeenCalledTimes(2);
+        expect(state.player.stop(r)).toBe(true);
+    });
 });

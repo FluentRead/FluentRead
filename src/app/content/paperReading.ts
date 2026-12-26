@@ -141,7 +141,12 @@ export function mountPaperReading(document: Document, href: string, signal: Abor
     const arxiv = readArxivPaperUrl(href);
     if (arxiv?.kind === 'html' && document.querySelector('article.ltx_document')) {
         void import('@/src/features/document-translation/content/arxivHtmlPaperOverlay')
-            .then(mod => mod.mountArxivHtmlPaperOverlay(document, href, signal, {language: ports.uiLanguage}));
+            .then(mod => {
+                if (!signal.aborted) mod.mountArxivHtmlPaperOverlay(document, href, signal, {language: ports.uiLanguage});
+            })
+            .catch(error => {
+                if (!signal.aborted) console.warn('[FluentRead] arXiv 正文翻译挂载失败', error);
+            });
         return;
     }
     const site = getPaperPdfSite(href);
@@ -169,15 +174,55 @@ export function mountPaperReading(document: Document, href: string, signal: Abor
     };
     let entry = placeEntry();
     let observer: MutationObserver | undefined;
+    let probeScheduled = false;
+    let probeTimer: ReturnType<typeof setTimeout> | undefined;
+    let probeRafId: number | undefined;
+    let missedProbes = 0;
+    const maxMissedProbes = 12;
+    const view = document.defaultView;
+    const clearScheduledProbe = () => {
+        probeScheduled = false;
+        if (probeTimer !== undefined) {
+            clearTimeout(probeTimer);
+            probeTimer = undefined;
+        }
+        if (probeRafId !== undefined && view?.cancelAnimationFrame) {
+            view.cancelAnimationFrame(probeRafId);
+            probeRafId = undefined;
+        }
+    };
     const observeTarget = site === 'huggingface' ? document.body : null;
-    if (observeTarget) {
-        // Svelte 接管 SSR 节点或 SPA 路由切换时会重建原站操作组；只在该论文路由周期内恢复入口。
-        observer = new document.defaultView!.MutationObserver(() => {
-            if (!entry?.isConnected) entry = placeEntry();
+    if (observeTarget && view) {
+        // Svelte 接管 SSR 节点或 SPA 路由切换时会重建原站操作组；合并连续变更并限制无结果探测次数。
+        const runProbe = () => {
+            probeScheduled = false;
+            probeTimer = undefined;
+            probeRafId = undefined;
+            if (signal.aborted || entry?.isConnected) return;
+            entry = placeEntry();
+            if (entry) {
+                missedProbes = 0;
+                return;
+            }
+            missedProbes += 1;
+            if (missedProbes >= maxMissedProbes) observer?.disconnect();
+        };
+        observer = new view.MutationObserver(() => {
+            if (entry?.isConnected || probeScheduled) return;
+            probeScheduled = true;
+            if (typeof view.requestAnimationFrame === 'function') {
+                probeRafId = view.requestAnimationFrame(runProbe);
+            } else {
+                probeTimer = setTimeout(runProbe, 0);
+            }
         });
         observer.observe(observeTarget, {childList: true, subtree: true});
     }
-    signal.addEventListener('abort', () => { observer?.disconnect(); entry?.remove(); }, {once: true});
+    signal.addEventListener('abort', () => {
+        clearScheduledProbe();
+        observer?.disconnect();
+        entry?.remove();
+    }, {once: true});
 }
 
 export function consumeArxivPaperReading(window: Window, document: Document): boolean {

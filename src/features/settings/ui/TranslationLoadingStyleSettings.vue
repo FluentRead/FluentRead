@@ -263,7 +263,7 @@ const selectedStyle = computed({
   border-radius: 4px;
   color: var(--muted);
   background: var(--surface-soft);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 400;
 }
 
@@ -328,7 +328,7 @@ const selectedStyle = computed({
 
 .loading-style-copy small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }

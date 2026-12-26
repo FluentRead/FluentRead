@@ -200,6 +200,16 @@ function hasGeometryOverflow(element: HTMLElement, branch: HTMLElement, measurem
     }
 }
 
+function readBoxMetrics(element: HTMLElement, measurements?: TranslationLayoutMeasurements) {
+    if (measurements?.boxMetrics) return measurements.boxMetrics(element);
+    try {
+        return {clientHeight: element.clientHeight, scrollHeight: element.scrollHeight};
+    } catch {
+        // 某些测试/宿主 DOM 没有完整 layout API，继续使用几何检查。
+        return undefined;
+    }
+}
+
 /**
  * 判定固定高度自然流容器是否因翻译分支实际变高而需要扩高。
  * branch 必须是通向翻译 owner 的直接 composed 子元素；定位/变换分支不作为依据。
@@ -217,10 +227,9 @@ export function hasTranslationHeightOverflow(element: HTMLElement, branch: HTMLE
     const height = Number.parseFloat(String(style.height || ''));
     const display = String(style.display || '').trim().toLowerCase();
     if (!Number.isFinite(height) || height <= 0 || !naturalFlowDisplays.has(display)) return false;
-    try {
-        if (element === branch && element.scrollHeight > element.clientHeight + 1) return true;
-    } catch {
-        // 某些测试/宿主 DOM 没有完整 layout API，继续使用几何检查。
+    if (element === branch) {
+        const box = readBoxMetrics(element, measurements);
+        if (box && box.scrollHeight > box.clientHeight + 1) return true;
     }
     return hasGeometryOverflow(element, branch, measurements);
 }
@@ -694,8 +703,9 @@ export function hasActiveTranslationTruncation(element: HTMLElement, measurement
         const maxHeight = style.maxHeight.trim().toLowerCase();
         if (!maxHeight || ['none', 'auto', 'unset', 'initial', 'max-content'].includes(maxHeight)) return false;
         const overflow = (style.overflowY || style.overflow).trim().toLowerCase();
-        return ['hidden', 'clip'].includes(overflow) &&
-            element.scrollHeight > element.clientHeight + 1;
+        if (!['hidden', 'clip'].includes(overflow)) return false;
+        const box = readBoxMetrics(element, measurements);
+        return Boolean(box && box.scrollHeight > box.clientHeight + 1);
     } catch {
         return false;
     }

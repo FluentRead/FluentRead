@@ -681,7 +681,7 @@ svg { width: 15px; height: 15px; flex: none; }
 .video-model-choice input:focus-visible { outline: none; }
 .video-model-card-heading { flex-wrap: wrap; gap: 8px; }
 .video-model-card-heading strong { color: var(--ink); font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-.video-model-recommended { padding: 2px 6px; border-radius: 5px; color: var(--brand-strong); background: var(--brand-soft); font-size: 10px; line-height: 1.5; white-space: nowrap; }
+.video-model-recommended { padding: 2px 6px; border-radius: 5px; color: var(--brand-strong); background: var(--brand-soft); font-size: 11px; line-height: 1.5; white-space: nowrap; }
 .video-model-description { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .video-model-size { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .video-model-card-footer { flex-wrap: wrap; gap: 10px; margin-top: auto; padding-top: 4px; }

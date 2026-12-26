@@ -1007,6 +1007,56 @@ describe('translation request scheduler', () => {
         expect(order2).toEqual(['hold', 'i-first', 'b-second']);
     });
 
+    it('preserves an in-flight recovery probe when a stale concurrent request returns a late 429', async () => {
+        let current = 0;
+        const scheduler = createTranslationRequestScheduler(() => ({
+            maxConcurrentTranslations: 2,
+            translationRequestsPerSecond: 0,
+            translationRequestsPerMinute: 0,
+        }), {now: () => current});
+        const identity = {service: 'openai', quotaScope: 'scope-probe'};
+        const staleGate = deferred<void>();
+        const staleTask = scheduler.scheduleAttempt(async (lease) => {
+            await staleGate.promise;
+            scheduler.observeResponse(identity, new Response('', {status: 429, headers: {'retry-after': '1'}}), lease);
+            return 'stale-429';
+        }, {identity, countConcurrency: true});
+        await flushMicrotasks();
+
+        // Put scope into 1s cooldown via another request
+        scheduler.observeResponse(identity, new Response('', {status: 429, headers: {'retry-after': '1'}}));
+        current = 1_000;
+
+        // Start recovery probe
+        const probeStarted = deferred<void>();
+        const probeGate = deferred<void>();
+        const probeTask = scheduler.scheduleAttempt(async () => {
+            probeStarted.resolve();
+            await probeGate.promise;
+            return 'probe-ok';
+        }, {identity, countConcurrency: true});
+        await probeStarted.promise;
+
+        // Late 429 from stale request extends cooldown while probe is still active
+        staleGate.resolve();
+        await staleTask;
+
+        // Second probe must NOT launch concurrently while the first probe is still running
+        current = 2_000;
+        const rivalStarted = vi.fn();
+        const rivalTask = scheduler.scheduleAttempt(async () => {
+            rivalStarted();
+            return 'rival';
+        }, {identity, countConcurrency: true});
+        await flushMicrotasks();
+        expect(rivalStarted).not.toHaveBeenCalled();
+
+        probeGate.resolve();
+        expect(await probeTask).toBe('probe-ok');
+        current = 3_000;
+        expect(await rivalTask).toBe('rival');
+        expect(rivalStarted).toHaveBeenCalledOnce();
+    });
 });
 
 function schedulerForLeaseTest(

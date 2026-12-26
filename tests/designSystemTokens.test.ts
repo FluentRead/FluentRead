@@ -235,9 +235,11 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(shadowLight['--fr-duration-slow']).toBeUndefined()
 
     // shadow-tokens.css must be wired into runtime Shadow DOM foundation
+    const shadowUiDefaults = read('src/app/content/shadowUiDefaults.ts')
+    expect(shadowUiDefaults).toContain("shadow-tokens.css?inline")
+    expect(shadowUiDefaults).toContain("configureShadowUiDefaults")
     const shadowUiVue = read('src/platform/shadow-ui/vue.ts')
-    expect(shadowUiVue).toContain("shadow-tokens.css?inline")
-    expect(shadowUiVue).toContain('${shadowTokensCss}')
+    expect(shadowUiVue).toContain('${defaults.sharedTokensCss}')
   })
 
   it('enforces Phase 4 token alignment, typography floor (>=11px), and zero hover-jump regressions across Surfaces A-E', () => {

@@ -915,7 +915,12 @@ export function createTranslationRequestScheduler(
                 : 0);
             if (delay <= 0) return;
             const until = Math.max(previous?.until ?? -Infinity, current + delay);
-            cooldowns.set(scope, {until, failures, status: response.status});
+            cooldowns.set(scope, {
+                until,
+                failures,
+                status: response.status,
+                ...(previous?.probe && !recovering ? {probe: previous.probe} : {}),
+            });
             drain();
             if (deadlineAt !== undefined && until >= deadlineAt) {
                 return new TranslationRequestCooldownError(response.status, until - current);

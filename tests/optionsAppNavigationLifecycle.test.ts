@@ -35,11 +35,11 @@ afterEach(async () => {
 /** Direct module imports preserve source maps; only external UI/storage ports are replaced. */
 function configureOptionsPorts(data: Record<string, any>) {
   const display = {render: () => null};
-  vi.doMock('@/src/ui/i18n', () => ({useUiI18n: () => data.i18n ??
+  vi.doMock('@/src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), useUiI18n: () => data.i18n ??
     ({t: (key: string) => key === 'informationHighlight.title' ? 'Smart Highlighting' : key, translateLegacy: (text: string) => text})}));
-  vi.doMock('@/src/services/config/store', () => data);
+  vi.doMock('@/src/services/config/store', () => ({getConfigRevision: () => 0, requestConfigPatch: vi.fn(), ...data}));
   vi.doMock('@/src/ui/interfaceAppearance', () => ({applyInterfaceTheme: data.theme, applyInterfaceSkin: data.skin,
-    applyInterfaceFont: data.font, registerInterfaceAppearanceRoot: data.registerAppearance}));
+    applyInterfaceFont: data.font, configureInterfaceFontRuntime: vi.fn(), registerInterfaceAppearanceRoot: data.registerAppearance}));
   vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: data.browserCapabilities}));
   vi.doMock('@/src/app/options/assets/wechat-contact.jpg', () => ({default: 'synthetic-contact-image'}));
   vi.doUnmock('@/src/app/options/aboutImages');

@@ -569,7 +569,10 @@ describe('reading work stops and yields before blocking the page', () => {
     const f = sliced(); f.scanner.setEntries([saved('art')]); await vi.advanceTimersByTimeAsync(180); f.finish();
     const paint = f.window.CSS.highlights.get(REENCOUNTER_HIGHLIGHT)!; const notifications = f.changed.mock.calls.length;
     f.document.getElementById('owner')!.setAttribute('class', 'updated-layout'); await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(180); expect(f.frames.size).toBe(0); expect(paint.size).toBe(2);
+    f.document.getElementById('owner')!.setAttribute('hidden', ''); await Promise.resolve();
     await vi.advanceTimersByTimeAsync(180); expect(f.frames.size).toBe(1); expect(paint.size).toBe(2);
+    f.document.getElementById('owner')!.removeAttribute('hidden');
     expect(f.changed).toHaveBeenCalledTimes(notifications);
     f.document.dispatchEvent(new f.window.Event('scroll')); expect(f.frames.size).toBe(0); expect(paint.size).toBe(2);
     await vi.advanceTimersByTimeAsync(180); f.finish(); expect(paint.size).toBe(2);
@@ -609,22 +612,38 @@ describe('reading work stops and yields before blocking the page', () => {
     await vi.advanceTimersByTimeAsync(180);
     expect(f.changed).toHaveBeenCalledTimes(callsBefore);
     // 文档根、body 与普通正文容器的滚动仍正常触发重扫。
+    Object.defineProperties(scroller, {
+      clientWidth: {configurable: true, value: 400},
+      clientHeight: {configurable: true, value: 400},
+      scrollLeft: {configurable: true, value: 0, writable: true},
+      scrollTop: {configurable: true, value: 0, writable: true},
+    });
     f.document.documentElement.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
     f.document.body.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
     scroller.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
     await vi.advanceTimersByTimeAsync(180);
     f.finish();
     expect(f.changed).toHaveBeenCalledTimes(callsBefore + 1);
+    // 嵌套滚动容器微小滚动（< 25% 高度）跳过全量重扫；大幅滚动正常重扫。
+    (scroller as unknown as {scrollTop: number}).scrollTop = 20;
+    scroller.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
+    await vi.advanceTimersByTimeAsync(180);
+    expect(f.changed).toHaveBeenCalledTimes(callsBefore + 1);
+    (scroller as unknown as {scrollTop: number}).scrollTop = 200;
+    scroller.dispatchEvent(new f.window.Event('scroll', {bubbles: true}));
+    await vi.advanceTimersByTimeAsync(180);
+    f.finish();
+    expect(f.changed).toHaveBeenCalledTimes(callsBefore + 2);
     // 空闲时微小滚动（< 80px 且 < 25% 视口）跳过全量重扫；大幅滚动正常重扫。
     Object.defineProperty(f.window, 'scrollY', {configurable: true, value: 20});
     f.document.dispatchEvent(new f.window.Event('scroll'));
     await vi.advanceTimersByTimeAsync(180);
-    expect(f.changed).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(f.changed).toHaveBeenCalledTimes(callsBefore + 2);
     Object.defineProperty(f.window, 'scrollY', {configurable: true, value: Math.max(200, f.window.innerHeight)});
     f.document.dispatchEvent(new f.window.Event('scroll'));
     await vi.advanceTimersByTimeAsync(180);
     f.finish();
-    expect(f.changed).toHaveBeenCalledTimes(callsBefore + 2);
+    expect(f.changed).toHaveBeenCalledTimes(callsBefore + 3);
     Object.defineProperty(f.window, 'innerHeight', {configurable: true, value: undefined});
     f.document.dispatchEvent(new f.window.Event('scroll'));
     await vi.advanceTimersByTimeAsync(180);

@@ -780,4 +780,10 @@ defineExpose({
   cursor: not-allowed;
   opacity: .55;
 }
+@media (prefers-reduced-motion: reduce) {
+  .kpi-pill,
+  .start-review {
+    transition: none;
+  }
+}
 </style>

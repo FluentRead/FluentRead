@@ -178,4 +178,5 @@ onBeforeUnmount(() => {disposed = true; cancelImport();});
 .dictionary-settings button:focus-visible, .dictionary-settings summary:focus-visible, .dictionary-settings input:focus-visible, .dictionary-settings textarea:focus-visible, .dictionary-settings select:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
 @media (max-width: 540px) { .dictionary-editor, .dictionary-grid, .dictionary-mapping { grid-template-columns: 1fr; } }
 @media (any-pointer: coarse) { .dictionary-body button, .dictionary-body input, .dictionary-body select, .dictionary-settings summary { min-height: 44px; box-sizing: border-box; } }
+@media (prefers-reduced-motion: reduce) { .dictionary-body button { transition: none; } }
 </style>

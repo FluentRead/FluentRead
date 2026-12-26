@@ -43,7 +43,7 @@ import ElSelect from './UiSelect.vue';
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {getUiLanguageDisplayLabel, UI_LANGUAGE_OPTIONS, type UiLanguage} from '@/src/core/i18n';
 import {useUiI18n} from '@/src/ui/i18n';
-import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
+import {useActionContext} from '@/src/ui/composables/useActionContext';
 
 const props = withDefaults(defineProps<{
   compact?: boolean;
@@ -61,8 +61,8 @@ const saving = ref(false);
 const menuOpen = ref(false);
 const pageExited = ref(false);
 const controlRevision = ref(0);
-const context = useSettingsActionContext(() => props.active && !props.disabled && !pageExited.value, () => []);
-const selectionContext = useSettingsActionContext(() => context.active.value && !saving.value,
+const context = useActionContext(() => props.active && !props.disabled && !pageExited.value, () => []);
+const selectionContext = useActionContext(() => context.active.value && !saving.value,
   () => [context.revision.value, language.value, menuOpen.value]);
 watch(context.active, () => {
   controlRevision.value += 1;

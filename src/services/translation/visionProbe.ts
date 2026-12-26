@@ -100,7 +100,9 @@ export function createModelVisionProbe(deps: {
         });
         let current: ActiveVisionProbe | undefined;
         try {
-            await Promise.race([load(), interrupted]);
+            const loadPromise = load();
+            void loadPromise.catch(() => undefined);
+            await Promise.race([loadPromise, interrupted]);
             options.signal?.throwIfAborted();
             if (!options.force) {
                 const result = cached(identity);

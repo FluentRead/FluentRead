@@ -361,6 +361,23 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
 
         vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 200, headers: {'content-type': 'text/event-stream'}})));
         await expect(translateOpenAICompatible(req, standaloneOpenAIExecution)).rejects.toThrow('缺少数据体');
+
+        // Custom executor invoking call.fetch without signal hits readOpenAISseStream fallback signal (openai-transport.ts:159)
+        vi.stubGlobal('fetch', vi.fn(async () => createSseResponse([
+            'data: {"choices":[{"delta":{"content":"[[0,\\"无信号\\"],[1,\\"流\\"]]"},"finish_reason":"stop"}]}\n',
+            'data: [DONE]\n',
+        ])));
+        const noSignalText = await translateOpenAICompatible(req, {
+            async run(call) {
+                const resp = await call.fetch('https://api.openai.com/v1/chat/completions', {
+                    method: 'POST',
+                    body: JSON.stringify(call.requestBody),
+                });
+                return await resp.text();
+            },
+            normalizeError: standaloneOpenAIExecution.normalizeError,
+        });
+        expect(noSignalText).toContain('无信号');
     });
 
     it('2c. background pageContextId registry, persistent Port streaming with abort-on-disconnect, and broker per-segment delivery', async () => {
@@ -1013,12 +1030,26 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         await expect(timeoutP).rejects.toThrow('翻译请求超时');
         vi.useRealTimers();
         throwOnPost = false;
-        // Disconnect rejects active stream requests
+        // Disconnect falls back to translateTextBatch transparently with remaining budget and isolates onSegment throws
         postedBefore = mockPort.postMessage.mock.calls.length;
-        const discP = cMod.translateTextBatchStreaming(['Eng6'], 'T', {skipLanguageDetection: true}, () => undefined);
+        const discSegs: Array<[number, string]> = [];
+        const discP = cMod.translateTextBatchStreaming(['Eng6', 'Eng7'], 'T', {skipLanguageDetection: true}, (i, t) => {
+            discSegs.push([i, t]);
+            if (i === 0) throw new Error('segment callback failed');
+        });
+        const discReq = await waitNextPostedRequest(postedBefore);
+        // Simulate one segment received (and throwing in callback) before port disconnect
+        clientPortMsg!({type: 'segment', requestId: discReq.requestId, index: 0, text: 'S0'});
+        clientPortDisc!();
+        await expect(discP).resolves.toEqual(['FB:Eng6', 'FB:Eng7']);
+        expect(discSegs).toEqual([[0, 'S0'], [1, 'FB:Eng7']]);
+
+        // Disconnect with insufficient remaining budget rejects with typed stream disconnected error
+        postedBefore = mockPort.postMessage.mock.calls.length;
+        const shortDiscP = cMod.translateTextBatchStreaming(['EngShort'], 'T', {skipLanguageDetection: true, timeout: 1500}, () => undefined);
         await waitNextPostedRequest(postedBefore);
         clientPortDisc!();
-        await expect(discP).rejects.toThrow('流式翻译通道已断开');
+        await expect(shortDiscP).rejects.toThrow('流式翻译通道已断开');
         // Userscript env returns null from getOrCreateTranslationStreamPort -> falls back to translateTextBatch
         vi.stubEnv('BROWSER', 'userscript');
         expect(await cMod.translateTextBatchStreaming(['U1'], 'T', {skipLanguageDetection: true}, () => undefined)).toEqual(['FB:U1']);
@@ -1041,7 +1072,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         const q1Req = await waitNextPostedRequest(postedBefore);
         postedBefore = mockPort.postMessage.mock.calls.length;
         clientPortDisc!();
-        await expect(firstQueuedP).rejects.toThrow('流式翻译通道已断开');
+        await expect(firstQueuedP).resolves.toEqual(['FB:Q1']);
         const q2Req = await waitNextPostedRequest(postedBefore);
         expect(q2Req.requestId).not.toBe(q1Req.requestId);
         clientPortMsg!({type: 'done', requestId: q2Req.requestId, result: ['重连成功']});
@@ -1054,7 +1085,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         await waitNextPostedRequest(postedBefore);
         hasConnect = false;
         clientPortDisc!();
-        await expect(holdP).rejects.toThrow('流式翻译通道已断开');
+        await expect(holdP).resolves.toEqual(['FB:Hold']);
         await expect(unavailableP).rejects.toThrow('翻译流式通道不可用');
         hasConnect = true;
         clientCfg.maxConcurrentTranslations = 0;
@@ -1329,6 +1360,330 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         vi.doUnmock('webextension-polyfill');
         vi.doUnmock('@/src/services/config/store');
         vi.doUnmock('@/src/services/translation/context');
+        vi.doUnmock('@/src/platform/storage/credentialContext');
+        vi.resetModules();
+    });
+
+    it('2f. BG-01/BG-06/BG-11: interleaved UTF-8 SSE decoding, non-blocking abort with hanging cancel(), and no duplicate fallback emits', async () => {
+        // 1. BG-01: two interleaved SSE streams splitting 3-byte Chinese UTF-8 characters across chunk boundaries
+        const encoder = new TextEncoder();
+        const makeUtf8Sse = (text: string) => {
+            const raw = encoder.encode(`data: ${JSON.stringify({choices: [{delta: {content: text}}]})}\n\n`);
+            const mid = Math.floor(raw.length / 2);
+            let step = 0;
+            const stream = new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    if (step === 0) {
+                        step = 1;
+                        controller.enqueue(raw.subarray(0, mid));
+                    } else if (step === 1) {
+                        step = 2;
+                        controller.enqueue(raw.subarray(mid));
+                    } else {
+                        controller.close();
+                    }
+                },
+            });
+            return new Response(stream, {status: 200, headers: {'content-type': 'text/event-stream'}});
+        };
+        const cfgStream = Object.freeze({
+            ...createTranslationProviderConfigSnapshot(normalizeConfig({
+                service: 'openai',
+                token: {openai: 'sk-test'},
+                model: {openai: 'gpt-4o-mini'},
+            })),
+            [TRANSLATION_COMPACT_BATCH]: true as const,
+            [TRANSLATION_COMPACT_BATCH_STREAM]: true as const,
+        });
+        const chineseA = '中文第一条测试内容😀';
+        const chineseB = '日本語と한국어テスト🚀';
+        let fetchCount = 0;
+        vi.stubGlobal('fetch', vi.fn(async () => (++fetchCount === 1 ? makeUtf8Sse(chineseA) : makeUtf8Sse(chineseB))));
+        const [resA, resB] = await Promise.all([
+            translateOpenAICompatible(attachTranslationProviderConfig({
+                origin: JSON.stringify(['a']),
+                serviceOverride: 'openai',
+                [TRANSLATION_STREAM_OBSERVER]: () => undefined,
+            }, cfgStream), standaloneOpenAIExecution),
+            translateOpenAICompatible(attachTranslationProviderConfig({
+                origin: JSON.stringify(['b']),
+                serviceOverride: 'openai',
+                [TRANSLATION_STREAM_OBSERVER]: () => undefined,
+            }, cfgStream), standaloneOpenAIExecution),
+        ]);
+        expect(resA).toBe(chineseA);
+        expect(resB).toBe(chineseB);
+        vi.unstubAllGlobals();
+
+        // 2. BG-06: readSseEvents aborts promptly when cancel() returns a never-resolving Promise and releases lock
+        const {readSseEvents} = await import('@/src/providers/translation/aiSse');
+        const hangStream = new ReadableStream<Uint8Array>({
+            start() {},
+            cancel() {
+                return new Promise<void>(() => undefined);
+            },
+        });
+        const hangResponse = new Response(hangStream, {status: 200, headers: {'content-type': 'text/event-stream'}});
+        const controller = new AbortController();
+        const readPromise = readSseEvents(hangResponse, controller.signal, () => undefined);
+        controller.abort();
+        await expect(readPromise).rejects.toMatchObject({name: 'AbortError'});
+        expect(hangStream.locked).toBe(false);
+
+        // 3. BG-11: streaming JSONL emits each segment once; JSON array fallback also emits each segment once
+        const seen: Array<[number, string]> = [];
+        const parser = createIncrementalJsonlSegmentParser(3, (index, text) => seen.push([index, text]));
+        parser.push('{"i":0,"t":"甲"}\n');
+        parser.push('{"i":1,"t":"乙"}\n');
+        expect(seen).toEqual([[0, '甲'], [1, '乙']]);
+        parser.push('{"i":2,"t":"丙"}');
+        expect(parser.finish()).toEqual(['甲', '乙', '丙']);
+        expect(seen).toEqual([[0, '甲'], [1, '乙'], [2, '丙']]);
+
+        const fallbackSeen: Array<[number, string]> = [];
+        const fbParser = createIncrementalJsonlSegmentParser(2, (index, text) => fallbackSeen.push([index, text]));
+        // Pretty-printed JSON array: line `[1, "乙"]` parses during streaming while `[0, "甲"],` does not;
+        // finish() falls back to parseCompactBatch and must emit only missing index 0 (no duplicate index 1).
+        fbParser.push('[\n  [0, "甲"],\n  [1, "乙"]\n]');
+        expect(fbParser.finish()).toEqual(['甲', '乙']);
+        expect(fallbackSeen).toEqual([[1, '乙'], [0, '甲']]);
+    });
+
+    it('2g. [P2-06] streaming recovery budget guard, language detection evidence dedup, malformed fallback, recovery disconnect, aiSse post-read abort & scheduler deadline', async () => {
+        // 1. aiSse.ts:85 — post-read signal.aborted check throws abortErrorFromSignal
+        const {readSseEvents} = await import('@/src/providers/translation/aiSse');
+        const lateAbortSignal = {
+            aborted: false,
+            reason: new DOMException('post-read abort', 'AbortError'),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        } as unknown as AbortSignal;
+        const sseResp = new Response(null, {status: 200, headers: {'content-type': 'text/event-stream'}});
+        Object.defineProperty(sseResp, 'body', {
+            get: () => ({
+                getReader: () => ({
+                    read: async () => {
+                        (lateAbortSignal as {aborted: boolean}).aborted = true;
+                        return {done: false, value: new TextEncoder().encode('data: x\n\n')};
+                    },
+                    cancel: vi.fn(async () => undefined),
+                    releaseLock: vi.fn(),
+                }),
+            }),
+        });
+        await expect(readSseEvents(sseResp, lateAbortSignal, () => undefined)).rejects.toMatchObject({name: 'AbortError'});
+
+        // 2. providerTransport.ts:325-326 — TranslationRequestSchedulerDeadlineError maps to TranslationProviderDeadlineError
+        const {createBrokerProviderTransport} = await import('@/src/services/translation/broker/providerTransport');
+        const {createTranslationRequestScheduler, TranslationRequestSchedulerDeadlineError} = await import('@/src/services/translation/requestScheduler');
+        const {TranslationProviderDeadlineError} = await import('@/src/services/translation/requestDeadline');
+        const {Config: TransportConfig} = await import('@/src/core/config/model');
+        const {resolveConfiguredModel} = await import('@/src/core/config/catalog');
+        const tCfg = Object.assign(new TransportConfig(), {service: 'openai', from: 'en', to: 'zh-Hans', useCache: false});
+        tCfg.model.openai = 'gpt-4o';
+        const sched = createTranslationRequestScheduler(() => tCfg);
+        vi.spyOn(sched, 'schedule').mockRejectedValueOnce(new TranslationRequestSchedulerDeadlineError());
+        const transport = createBrokerProviderTransport({
+            deps: {
+                ready: Promise.resolve(),
+                getConfig: () => tCfg,
+                providers: {openai: async () => 'never'},
+                cache: {get: async () => null, set: async () => true, clear: async () => {}, cleanup: async () => {}},
+                serviceTypes: servicesType,
+                endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://fixture.invalid/v1'}), aiSdkTransportProfile: 'fixture'},
+                promptBuilder: {buildPageSummaryPrompt: text => text, buildPageSummarySystemPrompt: () => 'fixture'},
+                getMissingCredentialMessage: () => null,
+                getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+                resolveConfiguredModel,
+                buildTranslationCacheKey: identity => JSON.stringify(identity),
+            },
+            now: () => Date.now(),
+            requestScheduler: sched,
+            identity: {getSelectedModel: () => 'gpt-4o', getEffectiveRequestModel: () => 'gpt-4o'},
+            quotaDigest: () => 'q',
+            telemetry: {
+                collectRouteAttempt: () => undefined,
+                addUpstreamElapsed: () => undefined,
+                persistModelUsage: async () => undefined,
+            } as never,
+        });
+        await expect(transport.callProviderWithinDeadline({
+            config: createTranslationProviderConfigSnapshot(tCfg),
+            service: 'openai',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            enableAIContext: false,
+            nativeBatchEnabled: false,
+            thinking: false,
+            subtitleContextEnabled: false,
+            acceptUnchangedResult: false,
+            trace: {upstreamCalls: 0, upstreamElapsedMs: 0, shared: false, routeAttempts: [], privacyActivityGeneration: 0},
+        } as never, {origin: 'hello', requestTimeoutMs: 5_000})).rejects.toBeInstanceOf(TranslationProviderDeadlineError);
+
+        // 3. client.ts: language detection dedup (772-784), malformed fallback (830-834), [P2-06] recovery budget guard,
+        //    and recovery stream disconnect fallback / non-disconnect rethrow (882-883)
+        vi.resetModules();
+        const {Config} = await import('@/src/core/config/model');
+        const mockCfg = new Config();
+        mockCfg.service = 'openai';
+        mockCfg.model.openai = 'gpt-4o';
+        mockCfg.enableAIContext = true;
+        mockCfg.useCache = true;
+        mockCfg.from = 'en';
+        mockCfg.to = 'zh-Hans';
+        const longCtx = 'Shared streaming recovery context '.repeat(20);
+        let portMsg: ((ev: unknown) => void) | undefined;
+        let portDisc: (() => void) | undefined;
+        let mode: 'lang-ok' | 'malformed-fb' | 'recover-disconnect-ok' | 'recover-err' | 'recover-expired' = 'lang-ok';
+        let streamCalls = 0;
+        const fakePort = {
+            postMessage(raw: Record<string, unknown>) {
+                if (raw.type !== 'translate') return;
+                const msg = raw.message as Record<string, unknown>;
+                const origins = msg.origin as string[];
+                streamCalls += 1;
+                queueMicrotask(() => {
+                    if (mode === 'malformed-fb') {
+                        portDisc?.();
+                        return;
+                    }
+                    if (mode === 'recover-expired' && msg.pageContextId && !msg.pageContext) {
+                        vi.setSystemTime(Date.now() + 20_000);
+                        portMsg?.({
+                            type: 'error',
+                            requestId: raw.requestId,
+                            error: {
+                                marker: 'fluentread-translation-error-v1',
+                                message: 'unknown ctx expired',
+                                kind: 'bad-request',
+                                retryable: true,
+                                code: TRANSLATION_PAGE_CONTEXT_UNKNOWN_CODE,
+                            },
+                        });
+                        return;
+                    }
+                    if ((mode === 'recover-disconnect-ok' || mode === 'recover-err') && msg.pageContextId && !msg.pageContext) {
+                        portMsg?.({
+                            type: 'error',
+                            requestId: raw.requestId,
+                            error: {
+                                marker: 'fluentread-translation-error-v1',
+                                message: 'unknown ctx',
+                                kind: 'bad-request',
+                                retryable: true,
+                                code: TRANSLATION_PAGE_CONTEXT_UNKNOWN_CODE,
+                            },
+                        });
+                        return;
+                    }
+                    if (mode === 'recover-disconnect-ok' && msg.pageContext) {
+                        portDisc?.();
+                        return;
+                    }
+                    if (mode === 'recover-err' && msg.pageContext) {
+                        portMsg?.({
+                            type: 'error',
+                            requestId: raw.requestId,
+                            error: {
+                                marker: 'fluentread-translation-error-v1',
+                                message: 'recovery hard failure',
+                                kind: 'network',
+                                retryable: false,
+                            },
+                        });
+                        return;
+                    }
+                    origins.forEach((text, i) => portMsg?.({type: 'segment', requestId: raw.requestId, index: i, text: `S:${text}`}));
+                    portMsg?.({type: 'done', requestId: raw.requestId, result: origins.map(t => `S:${t}`)});
+                });
+            },
+            onMessage: {addListener(fn: (ev: unknown) => void) { portMsg = fn; }},
+            onDisconnect: {addListener(fn: () => void) { portDisc = fn; }},
+        };
+        vi.doMock('webextension-polyfill', () => ({
+            default: {
+                runtime: {
+                    connect: () => fakePort,
+                    sendMessage: vi.fn(async (msg: Record<string, unknown>) => {
+                        if (mode === 'malformed-fb') return ['only-one-when-two-expected'];
+                        const origins = msg.origin as string[];
+                        return Array.isArray(origins) ? origins.map(t => `FB:${t}`) : `FB:${String(origins)}`;
+                    }),
+                },
+            },
+        }));
+        vi.doMock('@/src/services/config/store', () => ({
+            config: mockCfg,
+            requestConfigCountIncrement: vi.fn(async () => 1),
+        }));
+        vi.doMock('@/src/platform/storage/credentialContext', () => ({
+            isTrustedCredentialStorageContext: () => false,
+        }));
+        const cMod = await import('@/src/services/translation/client');
+        cMod.resetRegisteredPageContextIdsForTesting();
+
+        // 3a. Language detection runs with duplicate origins (covers evidenceByText hit/miss)
+        mode = 'lang-ok';
+        const langRes = await cMod.translateTextBatchStreaming(
+            ['Hello world from browser', 'Hello world from browser', 'Another English line'],
+            'Title',
+            {pageContext: longCtx},
+            () => undefined,
+        );
+        expect(langRes).toHaveLength(3);
+
+        // 3b. Malformed batch fallback rejects
+        mode = 'malformed-fb';
+        await expect(cMod.translateTextBatchStreaming(
+            ['First line', 'Second line'],
+            'Title',
+            {skipLanguageDetection: true, pageContext: longCtx},
+            () => undefined,
+        )).rejects.toThrow('批量翻译返回格式异常');
+
+        // 3c. Recovery stream disconnects -> falls back to batch
+        mode = 'recover-disconnect-ok';
+        expect(await cMod.translateTextBatchStreaming(
+            ['Rec disc 1', 'Rec disc 2'],
+            'Title',
+            {skipLanguageDetection: true, pageContext: longCtx},
+            () => undefined,
+        )).toEqual(['FB:Rec disc 1', 'FB:Rec disc 2']);
+
+        // 3d. Recovery stream throws non-disconnect error -> rethrows
+        mode = 'recover-err';
+        await expect(cMod.translateTextBatchStreaming(
+            ['Rec err 1'],
+            'Title',
+            {skipLanguageDetection: true, pageContext: longCtx},
+            () => undefined,
+        )).rejects.toThrow('recovery hard failure');
+
+        // 3e. [P2-06] Recovery skipped when elapsed time leaves <= TRANSLATION_RESPONSE_GRACE_MS + 1_000
+        mode = 'lang-ok';
+        await cMod.translateTextBatchStreaming(
+            ['Register ctx first'],
+            'Title',
+            {skipLanguageDetection: true, pageContext: longCtx},
+            () => undefined,
+        );
+        vi.useFakeTimers({toFake: ['Date', 'setTimeout', 'clearTimeout']});
+        try {
+            mode = 'recover-expired';
+            const beforeExpired = streamCalls;
+            await expect(cMod.translateTextBatchStreaming(
+                ['Expired recovery'],
+                'Title',
+                {skipLanguageDetection: true, pageContext: longCtx, timeout: 10_000},
+                () => undefined,
+            )).rejects.toThrow('unknown ctx expired');
+            expect(streamCalls).toBe(beforeExpired + 1);
+        } finally {
+            vi.useRealTimers();
+        }
+        portDisc?.();
+        vi.doUnmock('webextension-polyfill');
+        vi.doUnmock('@/src/services/config/store');
         vi.doUnmock('@/src/platform/storage/credentialContext');
         vi.resetModules();
     });

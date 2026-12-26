@@ -131,14 +131,16 @@ describe('caretTextScanner', () => {
 
         const scan = scanTextAtPoint(document, 15, 10);
         expect(scan?.word).toBe('target');
-        expect(cover1.getAttribute('style')).toBe('color: red');
+        expect(cover1.style.getPropertyValue('color')).toBe('red');
+        expect(cover1.style.getPropertyValue('pointer-events') || '').toBe('');
         expect(cover2.hasAttribute('style')).toBe(false);
         expect(cover3.hasAttribute('style')).toBe(false);
 
         // 穿透上限与无更多可穿透层时返回 null 且不泄露样式
         (document as any).caretPositionFromPoint = () => null;
         expect(scanTextAtPoint(document, 15, 10)).toBeNull();
-        expect(cover1.getAttribute('style')).toBe('color: red');
+        expect(cover1.style.getPropertyValue('color')).toBe('red');
+        expect(cover1.style.getPropertyValue('pointer-events') || '').toBe('');
         expect(cover2.hasAttribute('style')).toBe(false);
 
         // 超过 MAX_PIERCED_LAYERS 层透明遮罩后停止穿透
@@ -147,7 +149,7 @@ describe('caretTextScanner', () => {
             document.body.appendChild(d);
             return d;
         });
-        (window as any).getComputedStyle = () => ({opacity: '0', visibility: 'visible', backgroundImage: 'none', backgroundColor: 'transparent', getPropertyValue: () => ''});
+        (window as unknown as {getComputedStyle: () => unknown}).getComputedStyle = () => ({opacity: '0', visibility: 'visible', backgroundImage: 'none', backgroundColor: 'transparent', getPropertyValue: () => ''});
         (document as any).elementsFromPoint = () => manyCovers;
         expect(scanTextAtPoint(document, 15, 10)).toBeNull();
         expect(manyCovers.every(el => !el.hasAttribute('style'))).toBe(true);
@@ -244,7 +246,7 @@ describe('caretTextScanner', () => {
     it('带自有文本的透明元素不会被误判为透明遮罩穿透', () => {
         const {document, window} = createDoc('<html><body><div id="text-overlay">own label</div></body></html>');
         const overlay = document.getElementById('text-overlay')!;
-        (window as any).getComputedStyle = () => ({
+        (window as unknown as {getComputedStyle: () => unknown}).getComputedStyle = () => ({
             opacity: '1',
             visibility: 'visible',
             backgroundImage: 'none',
@@ -254,5 +256,84 @@ describe('caretTextScanner', () => {
         (document as any).caretPositionFromPoint = () => null;
         expect(scanTextAtPoint(document, 10, 10)).toBeNull();
         expect(overlay.getAttribute('style')).toBeNull();
+    });
+
+    it('覆盖无 createTreeWalker 回退、超过最大透明穿透层数、以及无优先级的内联 pointer-events 恢复', () => {
+        const {document, window} = createDoc('<html><body><div id="l1"></div><div id="l2"></div><div id="l3"></div><div id="l4"></div><div id="l5"></div><div id="l6"></div><div id="host"></div></body></html>');
+        const host = document.getElementById('host')!;
+        const shadow = host.attachShadow({mode: 'open'});
+        shadow.innerHTML = '<p>shadow</p>';
+        Object.defineProperty(document, 'createTreeWalker', {configurable: true, value: undefined});
+        (window as unknown as {getComputedStyle: () => unknown}).getComputedStyle = () => ({
+            opacity: '1',
+            visibility: 'visible',
+            backgroundImage: 'none',
+            backgroundColor: 'rgba(0, 0, 0, 0)',
+        });
+        const layers = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6'].map((id) => document.getElementById(id)!);
+        // 缺少 getPropertyPriority 且已有普通 pointer-events 值时应原样恢复
+        layers[0].style.setProperty('pointer-events', 'auto');
+        Object.defineProperty(layers[0].style, 'getPropertyPriority', {configurable: true, value: undefined});
+        (document as unknown as {elementsFromPoint: () => Element[]}).elementsFromPoint = () => [...layers, host];
+        (document as unknown as {caretPositionFromPoint: (_x: number, _y: number, opts?: {shadowRoots?: ShadowRoot[]}) => unknown}).caretPositionFromPoint = (_x: number, _y: number, opts?: {shadowRoots?: ShadowRoot[]}) =>
+            opts?.shadowRoots?.length ? null : {offsetNode: host, offset: 0};
+        expect(scanTextAtPoint(document, 10, 10)).toBeNull();
+        expect(layers[0].style.getPropertyValue('pointer-events')).toBe('auto');
+        expect(layers[1].getAttribute('style')).toBeNull();
+
+        // 限制 collectOpenShadowRoots 的扫描上限（构造 > 160 个元素）
+        const big = createDoc('<html><body><div id="root"></div></body></html>');
+        const root = big.document.getElementById('root')!;
+        for (let i = 0; i < 6; i += 1) {
+            const h = big.document.createElement('div');
+            const sr = h.attachShadow({mode: 'open'});
+            sr.appendChild(big.document.createElement('span'));
+            root.appendChild(h);
+        }
+        (big.document as unknown as {caretPositionFromPoint: () => unknown}).caretPositionFromPoint = () => ({offsetNode: root, offset: 0});
+        expect(scanTextAtPoint(big.document, 10, 10)).toBeNull();
+
+        // 覆盖无 ownerDocument 的 shadow 收集回退 + 已有 inline priority 恢复 + 空 style 属性保持
+        const f3 = createDoc('<html><body><div id="cover"></div></body></html>');
+        const cover = f3.document.getElementById('cover')!;
+        (f3.window as unknown as {getComputedStyle: () => unknown}).getComputedStyle = () => ({
+            opacity: '1',
+            visibility: 'visible',
+            backgroundImage: 'none',
+            backgroundColor: 'rgba(0, 0, 0, 0)',
+        });
+        const setProp = vi.fn();
+        const fakeStyle = {
+            cssText: '',
+            getPropertyValue: () => 'auto',
+            getPropertyPriority: () => 'important',
+            setProperty: setProp,
+            removeProperty: vi.fn(),
+        };
+        Object.defineProperty(cover, 'style', {configurable: true, value: fakeStyle});
+        (f3.document as unknown as {elementsFromPoint: () => Element[]}).elementsFromPoint = () => [cover];
+        (f3.document as unknown as {caretPositionFromPoint: () => unknown}).caretPositionFromPoint = () => null;
+        expect(scanTextAtPoint(f3.document, 10, 10)).toBeNull();
+        expect(setProp).toHaveBeenCalledWith('pointer-events', 'auto', 'important');
+
+        // 触发 MAX_SCAN_ELEMENTS 与 limit 截断 (caretTextScanner.ts:70,81)
+        const manyShadow = createDoc('<html><body><div id="container"></div></body></html>');
+        const container = manyShadow.document.getElementById('container')!;
+        for (let i = 0; i < 40; i += 1) {
+            const h = manyShadow.document.createElement('div');
+            h.attachShadow({mode: 'open'}).appendChild(manyShadow.document.createElement('span'));
+            container.appendChild(h);
+        }
+        (manyShadow.document as unknown as {caretPositionFromPoint: () => unknown}).caretPositionFromPoint = () => ({offsetNode: container, offset: 0});
+        expect(scanTextAtPoint(manyShadow.document, 10, 10)).toBeNull();
+        // 触发 MAX_SCAN_ELEMENTS (500) 截断 (caretTextScanner.ts:70)
+        const hugeDoc = createDoc('<html><body><div id="huge"></div></body></html>');
+        const huge = hugeDoc.document.getElementById('huge')!;
+        for (let i = 0; i < 520; i += 1) huge.appendChild(hugeDoc.document.createElement('i'));
+        const sh = hugeDoc.document.createElement('div');
+        sh.attachShadow({mode: 'open'}).appendChild(hugeDoc.document.createElement('span'));
+        huge.appendChild(sh);
+        (hugeDoc.document as unknown as {caretPositionFromPoint: () => unknown}).caretPositionFromPoint = () => ({offsetNode: huge, offset: 0});
+        expect(scanTextAtPoint(hugeDoc.document, 10, 10)).toBeNull();
     });
 });

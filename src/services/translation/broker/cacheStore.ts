@@ -12,6 +12,7 @@ import type {
 import type {CacheRequestMode, createTranslationIdentityPolicy} from '../requestIdentity';
 import {getTranslationSnapshotBase} from '../requestSnapshot';
 import {waitForBoundedPersistence} from '../persistenceBarrier';
+import {TranslationProviderDeadlineError} from '../requestDeadline';
 import {currentConfiguredModel} from '../templates';
 import {resolveCloudRegion, services} from '@/src/core/config/catalog';
 import {getServiceApiKeys} from '@/src/core/config/apiKeys';
@@ -115,7 +116,8 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
             async join(deadline: number, signal?: AbortSignal): Promise<T> {
                 if (signal?.aborted) throw requestAbortError();
                 let released = false;
-                const release = (abortedByCaller: boolean) => {
+                let timedOutReason: TranslationProviderDeadlineError | undefined;
+                const release = (abortReason?: unknown) => {
                     if (released) return;
                     released = true;
                     signal?.removeEventListener('abort', onAbort);
@@ -123,10 +125,10 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
                     if (!settled && activeWaiters === 0) {
                         settled = true;
                         detachPending();
-                        if (abortedByCaller) sharedController.abort();
+                        if (abortReason !== undefined) sharedController.abort(abortReason);
                     }
                 };
-                const onAbort = () => release(true);
+                const onAbort = () => release(signal?.reason ?? requestAbortError());
                 activeWaiters += 1;
                 signal?.addEventListener('abort', onAbort, {once: true});
                 try {
@@ -141,8 +143,11 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
                         }
                         return sharedPromise;
                     }, deadline, now, signal);
+                } catch (error) {
+                    if (error instanceof TranslationProviderDeadlineError) timedOutReason = error;
+                    throw error;
                 } finally {
-                    release(false);
+                    release(timedOutReason);
                 }
             },
         };

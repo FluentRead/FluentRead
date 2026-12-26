@@ -7,7 +7,7 @@
 import browser from 'webextension-polyfill';
 import type {ReadingProgress, ReadingRequest, ReadingResponse, ReadingStreamMessage} from './types';
 import type {HarnessSession, HarnessSessionSummary} from '@/src/services/harness/sessionTypes';
-import type {LearningMemory, LearningMemoryInput} from '@/src/services/harness/learningMemory';
+import type {LearningMemory, LearningMemoryInput} from '@/src/core/harness/learningMemory';
 
 export type HarnessStreamHandlers = {
     progress?: (progress: ReadingProgress) => void;

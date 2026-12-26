@@ -232,7 +232,7 @@ function updateNumber(field: 'backgroundOpacity' | 'lineOpacity' | 'lineThicknes
 .sentence-highlight-custom .sentence-highlight-custom-disclosure:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .sentence-highlight-custom-copy { display: grid; flex: 1; min-width: 0; gap: 3px; }
 .sentence-highlight-custom-copy strong { font-size: 12.5px; }
-.sentence-highlight-custom-copy small { color: var(--muted); font-size: 10.5px; line-height: 1.45; }
+.sentence-highlight-custom-copy small { color: var(--muted); font-size: 11px; line-height: 1.45; }
 .sentence-highlight-custom-chevron { width: 16px; height: 16px; flex: none; transition: transform 150ms ease; }
 .sentence-highlight-custom-disclosure[aria-expanded="true"] .sentence-highlight-custom-chevron { transform: rotate(180deg); }
 .sentence-highlight-custom-content { min-width: 0; padding: 14px 16px 16px; border-top: 1px solid var(--line); }
@@ -252,7 +252,7 @@ function updateNumber(field: 'backgroundOpacity' | 'lineOpacity' | 'lineThicknes
 .sentence-highlight-saved-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 10px; }
 .sentence-highlight-saved-card strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sentence-highlight-saved-card small { color: var(--muted); font-size: 11px; }
-.sentence-highlight-dirty { flex: none; color: var(--brand-strong); font-size: 10.5px; font-weight: 700; }
+.sentence-highlight-dirty { flex: none; color: var(--brand-strong); font-size: 11px; font-weight: 700; }
 .sentence-highlight-css, .sentence-highlight-profile-editor { display: grid; min-width: 0; gap: 7px; margin-top: 18px; color: var(--ink); font-size: 11.5px; }
 .sentence-highlight-css small, .sentence-highlight-profile-editor small { color: var(--muted); line-height: 1.6; }
 .sentence-highlight-css textarea, .sentence-highlight-profile-row input { min-width: 0; width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; }
@@ -269,4 +269,5 @@ function updateNumber(field: 'backgroundOpacity' | 'lineOpacity' | 'lineThicknes
 @container (min-width: 700px) { .sentence-highlight-workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); } }
 @container (min-width: 1000px) { .sentence-highlight-options { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container (max-width: 340px) { .sentence-highlight-options { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .sentence-highlight-custom-chevron { transition: none; } }
 </style>

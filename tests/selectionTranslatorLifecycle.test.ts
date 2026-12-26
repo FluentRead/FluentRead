@@ -6015,7 +6015,9 @@ describe('rendered speech controls consume native completion events', () => {
         vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:selection-audio');const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
         fixture.browser.runtime.sendMessage.mockImplementation(message=>Promise.resolve(message.type==='selectionTts'
             ?route==='edge-page'?{success:true,transport:'page',audioBase64:btoa('audio')}: {success:false}
-            :message.type==='selectionTtsGoogle'?{success:false}:{success:true,zoom:1}));
+            :message.type==='selectionTtsGoogle'
+                ? (route==='google-page'?{success:true,transport:'page',audioBase64:btoa('audio')}:{success:false})
+                :{success:true,zoom:1}));
         const text=route==='dictionary'?'hello':'Read this complete source.';
         Object.assign(fixture.state,{snapshot:{text,parts:[{kind:'text',text}],range:{}},selectedText:text,translationResult:'完整译文',showTooltip:true});
         if(route==='dictionary')fixture.state.wordCard={word:'hello',normalizedWord:'hello',meanings:[],sources:[],phonetics:[{text:'/hello/',audio:'https://dictionary.test/hello.mp3',label:'美式'}]};
@@ -6045,7 +6047,10 @@ describe('rendered speech controls consume native completion events', () => {
         vi.stubGlobal('SpeechSynthesisUtterance',route==='browser'?class {constructor(public text:string){objects.push(this)}}:undefined);
         Object.assign(fixture.window.speechSynthesis,{getVoices:()=>[],speak:vi.fn()});
         vi.spyOn(console,'warn').mockImplementation(()=>{});vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:selection-error');const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
-        fixture.browser.runtime.sendMessage.mockImplementation(message=>Promise.resolve(message.type==='selectionTts'&&route==='edge-page'?{success:true,transport:'page',audioBase64:btoa('audio')}:message.type==='selectionTts'||message.type==='selectionTtsGoogle'?{success:false}:{success:true,zoom:1}));
+        fixture.browser.runtime.sendMessage.mockImplementation(message=>Promise.resolve(
+            message.type==='selectionTts'&&route==='edge-page'?{success:true,transport:'page',audioBase64:btoa('audio')}
+            :message.type==='selectionTtsGoogle'&&route==='google-page'?{success:true,transport:'page',audioBase64:btoa('audio')}
+            :message.type==='selectionTts'||message.type==='selectionTtsGoogle'?{success:false}:{success:true,zoom:1}));
         const text=route==='dictionary'?'hello':'Read this complete source.';
         Object.assign(fixture.state,{snapshot:{text,parts:[{kind:'text',text}],range:{}},selectedText:text,translationResult:'完整译文',showTooltip:true});
         if(route==='dictionary')fixture.state.wordCard={word:'hello',normalizedWord:'hello',meanings:[],sources:[],phonetics:[{text:'/hello/',audio:'https://dictionary.test/hello.mp3',label:'美式'}]};
@@ -6930,5 +6935,79 @@ describe('SelectionTranslator accidental gesture filtering', () => {
         expect(fixture.state.showIndicator).toBe(true);
         expect(fixture.state.selectedText).toBe('Editable');
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('preserves a valid cross-element drag released over a user-select: none target, while rejecting selections starting in user-select: none', async () => {
+        const {fixture, send, setText} = setupGestureFixture('icon');
+        await Vue.nextTick();
+
+        const selectable = {nodeType: 3, isConnected: true, ownerDocument: fixture.document, parentElement: {id: 'selectable-p'}};
+        const unselectableTarget = {closest: () => null, isConnected: true, ownerDocument: fixture.document, id: 'unselectable-toolbar'};
+        const win = fixture.window as typeof fixture.window & Partial<Pick<Window, 'getSelection' | 'getComputedStyle'>>;
+        const originalGetSelection = win.getSelection;
+        let currentStartContainer: unknown = selectable;
+        let currentText = '';
+        const setSelectionText = (next: string) => { currentText = next; setText(next); };
+        const rect = {left: 40, right: 260, top: 140, bottom: 164, width: 220, height: 24};
+        win.getSelection = (() => currentText ? {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: currentStartContainer,
+            anchorOffset: 0,
+            getRangeAt: () => {
+                const range: Record<string, unknown> = {
+                    startContainer: currentStartContainer,
+                    endContainer: currentStartContainer,
+                    commonAncestorContainer: currentStartContainer,
+                    startOffset: 0,
+                    endOffset: currentText.length,
+                    collapsed: false,
+                    getClientRects: () => [rect],
+                    getBoundingClientRect: () => rect,
+                    cloneRange: () => range,
+                    toString: () => currentText,
+                };
+                return Vue.markRaw(range);
+            },
+            toString: () => currentText,
+        } : {rangeCount: 0, isCollapsed: true, toString: () => ''}) as unknown as Window['getSelection'];
+
+        const originalGetComputedStyle = win.getComputedStyle;
+        win.getComputedStyle = ((el: unknown) => {
+            if (el === unselectableTarget) return {userSelect: 'none'};
+            if (el === selectable.parentElement) return {userSelect: 'text'};
+            return originalGetComputedStyle?.(el as Element) ?? {userSelect: 'auto'};
+        }) as unknown as Window['getComputedStyle'];
+
+        try {
+            // 1. 拖拽起点在可选中文本内，释放点在 user-select: none 工具栏上 -> 保留选区
+            currentStartContainer = selectable;
+            send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 10, clientY: 150, target: null});
+            send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 120, clientY: 150, target: null});
+            setSelectionText('Cross-element selection.');
+            send('selectionchange', {isTrusted: true});
+            send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 120, clientY: 150, target: unselectableTarget});
+            await vi.advanceTimersByTimeAsync(50);
+            await Vue.nextTick();
+            expect(fixture.state.showIndicator).toBe(true);
+            expect(fixture.state.selectedText).toBe('Cross-element selection.');
+
+            // 2. 起点本身位于 user-select: none 元素内 -> 拒绝选区
+            fixture.state.hideAll();
+            setSelectionText('');
+            currentStartContainer = unselectableTarget;
+            send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 10, clientY: 150, target: null});
+            send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 120, clientY: 150, target: null});
+            setSelectionText('Should ignore.');
+            send('selectionchange', {isTrusted: true});
+            send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 120, clientY: 150, target: null});
+            await vi.advanceTimersByTimeAsync(50);
+            await Vue.nextTick();
+            expect(fixture.state.showIndicator).toBe(false);
+            expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+        } finally {
+            win.getSelection = originalGetSelection;
+            win.getComputedStyle = originalGetComputedStyle;
+        }
     });
 });

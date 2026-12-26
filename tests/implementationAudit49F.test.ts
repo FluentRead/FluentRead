@@ -65,6 +65,7 @@ vi.mock('element-plus/es/components/select/style/css', () => ({}));
 vi.mock('@/src/ui/i18n', async () => {
     const {ref} = await import('vue');
     return {
+        configureUiI18nRuntimePorts: vi.fn(),
         useUiI18n: () => ({language: ref('zh-CN'), translateLegacy: (text: string) => text, t: (key: string) => key}),
         localizeServiceOptions: (opts: unknown[]) => opts,
         createUiI18nPlugin: () => ({install() {}}),
@@ -936,6 +937,15 @@ describe('49F concrete Vue mount-failure ownership boundary', () => {
         ports.subscribe.mockImplementation(callback => {
             subscribed.add(callback); const stop = vi.fn(() => {subscribed.delete(callback);}); stops.push(stop); return stop;
         });
+        const realI18n = await import('@/src/ui/i18n');
+        realI18n.configureUiI18nRuntimePorts({
+            getUiLanguage: () => ports.config.uiLanguage,
+            configReady: ports.ready,
+            getConfigRevision: () => 0,
+            subscribeConfig: ports.subscribe,
+            requestConfigPatch: ports.patch,
+            ensureUiLanguageBundle: async () => true,
+        });
         let failedUi!: Awaited<ReturnType<typeof createShadowRootUi>>;
         vi.doMock('wxt/utils/content-script-ui/shadow-root', () => ({createShadowRootUi: async (context: unknown, options: Parameters<typeof createShadowRootUi>[1]) => {
             failedUi = await createShadowRootUi(context, options);
@@ -945,7 +955,8 @@ describe('49F concrete Vue mount-failure ownership boundary', () => {
             }) as typeof failedUi.uiContainer.insertBefore;
             return failedUi;
         }}));
-        const {createVueShadowUi} = await import('@/src/platform/shadow-ui');
+        const {configureShadowUiDefaults, createVueShadowUi} = await import('@/src/platform/shadow-ui');
+        configureShadowUiDefaults({defaultConfigureApp: app => {app.use(realI18n.createUiI18nPlugin({shared: true}));}});
         try {
             await expect(createVueShadowUi({isInvalid: false} as never, {name:'audit49f-failed-real-vue',hostId:'audit49f-failed-real-vue',component:QuickPanel}))
                 .rejects.toThrow('controlled client DOM insertion failure');
@@ -960,7 +971,7 @@ describe('49F concrete Vue mount-failure ownership boundary', () => {
             vi.doUnmock('wxt/utils/content-script-ui/shadow-root');
             vi.doMock('@/src/ui/i18n', async () => {
                 const {ref} = await import('vue');
-                return {useUiI18n: () => ({language: ref('zh-CN'), translateLegacy: (text: string) => text, t: (key: string) => key}), localizeServiceOptions: (opts: unknown[]) => opts, createUiI18nPlugin: () => ({install() {}})};
+                return {configureUiI18nRuntimePorts: vi.fn(), useUiI18n: () => ({language: ref('zh-CN'), translateLegacy: (text: string) => text, t: (key: string) => key}), localizeServiceOptions: (opts: unknown[]) => opts, createUiI18nPlugin: () => ({install() {}})};
             });
         }
     });
@@ -996,6 +1007,14 @@ describe('49F real Vue partial construction disposal and retry', () => {
         const store = await import('@/src/services/config/store');
         store.config.uiLanguage = 'zh-CN';
         const i18n = await import('@/src/ui/i18n');
+        i18n.configureUiI18nRuntimePorts({
+            getUiLanguage: () => store.config.uiLanguage,
+            configReady: store.configReady,
+            getConfigRevision: () => 0,
+            subscribeConfig: ports.subscribe,
+            requestConfigPatch: ports.patch,
+            ensureUiLanguageBundle: () => bundle.promise,
+        });
         return {Panel, fixture, i18n, subscribed, stops, observers, callbacks, bundle,
             failCleanup(error: Error) {cleanupError = error;},
             async deliverLateWork(context?: ReturnType<typeof i18n.useUiI18n>) {
@@ -1020,7 +1039,7 @@ describe('49F real Vue partial construction disposal and retry', () => {
         vi.doUnmock('@/src/platform/i18n/uiLanguageBundles');
         vi.doMock('@/src/ui/i18n', async () => {
             const {ref} = await import('vue');
-            return {useUiI18n: () => ({language: ref('zh-CN'), translateLegacy: (text: string) => text, t: (key: string) => key}), localizeServiceOptions: (opts: unknown[]) => opts, createUiI18nPlugin: () => ({install() {}})};
+            return {configureUiI18nRuntimePorts: vi.fn(), useUiI18n: () => ({language: ref('zh-CN'), translateLegacy: (text: string) => text, t: (key: string) => key}), localizeServiceOptions: (opts: unknown[]) => opts, createUiI18nPlugin: () => ({install() {}})};
         });
     });
 
@@ -1178,7 +1197,9 @@ describe('49F real Vue partial construction disposal and retry', () => {
             return ui;
         }}));
         try {
-            await expect((await import('@/src/platform/shadow-ui')).createVueShadowUi({isInvalid:false} as never,{name:'audit49f-new-owner',hostId:'audit49f-new-owner',component:client.Panel,props:{onClose:close}})).rejects.toBe(first);
+            const {configureShadowUiDefaults, createVueShadowUi} = await import('@/src/platform/shadow-ui');
+            configureShadowUiDefaults({defaultConfigureApp: app => {app.use(client.i18n.createUiI18nPlugin({shared: true}));}});
+            await expect(createVueShadowUi({isInvalid:false} as never,{name:'audit49f-new-owner',hostId:'audit49f-new-owner',component:client.Panel,props:{onClose:close}})).rejects.toBe(first);
             await nextTick(); await nextTick();
             expect(ui.mounted).toBe(newer); expect(ui.shadowHost.isConnected).toBe(true); expect(client.subscribed.size).toBe(2);
             expect(client.stops).toHaveLength(4);
@@ -1229,7 +1250,9 @@ describe('49F real Vue partial construction disposal and retry', () => {
             return ui;
         }}));
         try {
-            await expect((await import('@/src/platform/shadow-ui')).createVueShadowUi({isInvalid:false} as never,{name:'audit49f-late-directive',hostId:'audit49f-late-directive',component:Panel})).rejects.toBe(first);
+            const {configureShadowUiDefaults, createVueShadowUi} = await import('@/src/platform/shadow-ui');
+            configureShadowUiDefaults({defaultConfigureApp: app => {app.use(client.i18n.createUiI18nPlugin({shared: true}));}});
+            await expect(createVueShadowUi({isInvalid:false} as never,{name:'audit49f-late-directive',hostId:'audit49f-late-directive',component:Panel})).rejects.toBe(first);
             expect(ui.shadowHost.isConnected).toBe(false); expect(ui.uiContainer.childNodes.length).toBe(0);
             expect(client.subscribed.size).toBe(0); for (const stop of client.stops) expect(stop).toHaveBeenCalledOnce();
             expect(client.observers).toHaveLength(0);
@@ -1548,6 +1571,14 @@ describe('49F owned settings i18n client admission', () => {
         registerAllUiLanguageBundles();
         const i18n = await import('@/src/ui/i18n');
         ports.config.uiLanguage = 'zh-CN';
+        i18n.configureUiI18nRuntimePorts({
+            getUiLanguage: () => ports.config.uiLanguage,
+            configReady: ports.ready,
+            getConfigRevision: () => 0,
+            subscribeConfig: ports.subscribe,
+            requestConfigPatch: ports.patch,
+            ensureUiLanguageBundle: (language: string) => bundleGates.get(language)?.promise ?? Promise.resolve(true),
+        });
         const subscriptions = new Set<(config: any) => void>(), callbacks: Array<(config: any) => void> = [], stops: Mock<() => boolean>[] = [];
         ports.subscribe.mockImplementation(callback => {
             subscriptions.add(callback);callbacks.push(callback);
@@ -1629,7 +1660,7 @@ describe('49F owned settings i18n client admission', () => {
                 unmount();for (const gate of bundleGates.values()) gate.resolve(true);await settle();shadowHost.remove();outside.remove();
                 if (beforeMetadata.lang == null) document.documentElement.removeAttribute('lang');else document.documentElement.setAttribute('lang', beforeMetadata.lang);
                 document.title = beforeMetadata.title;vi.useRealTimers();vi.doUnmock('@/src/platform/i18n/uiLanguageBundles');vi.doUnmock('@/src/features/settings/ui/components/TranslationColorField.vue');
-                vi.doMock('@/src/ui/i18n', () => ({useUiI18n: () => ({translateLegacy: (text: string) => text,t:(key:string)=>key}),createUiI18nPlugin:()=>({install(){}})}));
+                vi.doMock('@/src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), useUiI18n: () => ({translateLegacy: (text: string) => text,t:(key:string)=>key}),createUiI18nPlugin:()=>({install(){}})}));
             },
         };
     }

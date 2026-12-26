@@ -265,7 +265,7 @@ describe('popup feature visibility', () => {
 
         expect(popup).toContain('getMultilingualTargetLanguageLabel(item.value, item.label, language.value)');
         expect(settings).toContain(':label="getMultilingualTargetLanguageLabel(item.value, item.label, language)"');
-        expect(center).toContain('getMultilingualTargetLanguageLabel(item.value, item.label, language)');
+        expect(center).toContain('getMultilingualTargetLanguageLabel(item.value, item.label, language.value)');
         expect(documentApp).toContain('getMultilingualTargetLanguageLabel(item.value, item.label, language)');
     });
 

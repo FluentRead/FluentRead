@@ -313,6 +313,37 @@ describe('漫画独立 Worker 客户端', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it('recognize 处于 preparing 阶段取消时不硬杀下载 Worker；已 detached 缓冲重试时拒绝发送空缓冲', async () => {
+        const {client, workers} = harness();
+        const abort = new AbortController();
+        const pending = observe(client.request({type: 'recognize', image: 'page'}, abort.signal));
+        await flush();
+        workers[0].emit({requestId: 1, stage: 'preparing', percent: 25});
+        abort.abort();
+        // 调用方等待 Promise 立即拒绝为 AbortError，但底层下载 Worker 不被硬杀。
+        await expect(pending).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        vi.advanceTimersByTime(5_000);
+        await flush();
+        expect(workers[0].postMessage).toHaveBeenCalledTimes(1);
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+        workers[0].emit({requestId: 1, success: true, result: {results: []}});
+
+        const detachedPatch = {
+            image: new Float32Array(4),
+            mask: new Float32Array(4),
+            size: 2,
+            x: 0, y: 0, width: 2, height: 2,
+        };
+        const {client: patchClient, workers: patchWorkers} = harness();
+        const patchReq = observe(patchClient.request({type: 'inpaint', patch: detachedPatch as never, transferInputs: true}));
+        await flush();
+        Object.defineProperty(detachedPatch.image, 'byteLength', {value: 0, configurable: true});
+        patchWorkers[0].emit({success: false, error: 'GPU inpaint failed'});
+        await flush();
+        await expect(patchReq).resolves.toMatchObject({status: 'rejected', reason: {message: 'GPU inpaint failed'}});
+        expect(patchWorkers).toHaveLength(1);
+    });
+
     it('Worker 构造失败允许一次 CPU 重建，失败后队列仍能继续', async () => {
         const {client, workers, createWorker} = harness();
         createWorker.mockImplementationOnce(() => { throw new Error('GPU worker unavailable'); });
@@ -1383,5 +1414,93 @@ describe('漫画推理协作取消与端口清理', () => {
         expect('transferInputs' in h.workers[0].latest).toBe(false);
         h.workers[0].emit({success: true, result: new Float32Array(12)});
         await p2;
+    });
+
+    it('[P2-08] preparing 阶段被取消后，一旦转入 initializing/recognizing 立即补发 cancel 并启动 1.5s 收尾看守', async () => {
+        const {client, workers} = harness();
+        const ocr = client.prepare('ocr');
+        await flush(); workers[0].emit(); await ocr;
+
+        const abort = new AbortController();
+        const pending = observe(client.request({type: 'recognize', image: 'delayed-prep'}, abort.signal));
+        await flush();
+        const requestId = workers[0].latest.requestId;
+        workers[0].emit({stage: 'preparing', percent: 50});
+        abort.abort();
+        await expect(pending).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        // 处于 preparing 时暂不发 cancel 或硬终止
+        expect(workers[0].postMessage.mock.calls.some(([msg]) => msg.type === 'cancel')).toBe(false);
+
+        // 转入 initializing 后立即补发 cancel 且仅发一次
+        workers[0].emit({stage: 'initializing'});
+        workers[0].emit({stage: 'recognizing'});
+        const cancelCalls = workers[0].postMessage.mock.calls.filter(([msg]) => msg.type === 'cancel');
+        expect(cancelCalls).toEqual([[{type: 'cancel', requestId, cpu: false}]]);
+
+        // 若 Worker 仍未响应，1.5s 后硬终止
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+    });
+
+    it('[P3-04] CPU 重试拦截零长度 transferred segment 与 apply-patch 缓冲', async () => {
+        const h = harness();
+        await prepareText(h);
+
+        // 1. segment with detached (byteLength === 0) pixels skips CPU retry
+        const hSeg = harness();
+        const detachedSeg = {width: 4, height: 4, pixels: new Uint8ClampedArray(4 * 4 * 4)};
+        const segPromise = observe(hSeg.client.request({type: 'segment', source: detachedSeg, transferInputs: true}));
+        await flush();
+        // 模拟 postMessage transfer 后原缓冲被 detach 成 byteLength 0
+        detachedSeg.pixels = new Uint8ClampedArray(0);
+        hSeg.workers[0].emit({success: false, error: 'GPU failed', errorKind: 'execution'});
+        await expect(segPromise).resolves.toMatchObject({status: 'rejected', reason: {message: 'GPU failed'}});
+        expect(hSeg.workers).toHaveLength(1);
+        void h;
+
+        // 2. apply-patch with zero-length pixels or output skips CPU retry; non-empty buffers retry once
+        const h2 = harness();
+        const makeApplyPatch = (pixelsLen: number, outputLen: number) => ({
+            pixels: new Uint8ClampedArray(pixelsLen),
+            output: new Float32Array(outputLen),
+            width: 1,
+            region: {text: 'a', bbox: {x0: 0, y0: 0, x1: 1, y1: 1}, fontSize: 1},
+            mapping: {patch: {image: new Float32Array(3), mask: new Float32Array(1), width: 1, height: 1}, left: 0, top: 0, sourceWidth: 1, sourceHeight: 1, contentWidth: 1, contentHeight: 1},
+        });
+        const zeroPixels = makeApplyPatch(4, 4);
+        const pZeroPixels = observe(h2.client.request({type: 'apply-patch', applyPatch: zeroPixels}));
+        await flush();
+        zeroPixels.pixels = new Uint8ClampedArray(0);
+        h2.workers[0].emit({success: false, error: 'gpu fail pixels'});
+        await expect(pZeroPixels).resolves.toMatchObject({status: 'rejected', reason: {message: 'gpu fail pixels'}});
+        expect(h2.workers).toHaveLength(1);
+
+        const h3 = harness();
+        const zeroOutput = makeApplyPatch(4, 4);
+        const pZeroOutput = observe(h3.client.request({type: 'apply-patch', applyPatch: zeroOutput}));
+        await flush();
+        zeroOutput.output = new Float32Array(0);
+        h3.workers[0].emit({success: false, error: 'gpu fail output'});
+        await expect(pZeroOutput).resolves.toMatchObject({status: 'rejected', reason: {message: 'gpu fail output'}});
+        expect(h3.workers).toHaveLength(1);
+
+        const h4 = harness();
+        const validPatch = makeApplyPatch(4, 4);
+        const pValid = observe(h4.client.request({type: 'apply-patch', applyPatch: validPatch}));
+        await flush();
+        h4.workers[0].emit({success: false, error: 'gpu fail retryable'});
+        await flush();
+        expect(h4.workers).toHaveLength(2);
+        h4.workers[1].emit({success: true, result: new Uint8ClampedArray(4)});
+        await expect(pValid).resolves.toMatchObject({status: 'fulfilled'});
+
+        // 子视图 apply-patch 缓冲不进入 Transferable 列表（覆盖 isTransferableFullBuffer false 分支）
+        const subPixels = new Uint8ClampedArray(new ArrayBuffer(8), 2, 4);
+        const subOutput = new Float32Array(new ArrayBuffer(20), 4, 4);
+        const pSub = observe(h4.client.request({type: 'apply-patch', applyPatch: {...makeApplyPatch(4, 4), pixels: subPixels, output: subOutput}}));
+        await flush();
+        expect(h4.workers[1].postMessage.mock.calls.at(-1)![1]).toBeUndefined();
+        h4.workers[1].emit({success: true, result: new Uint8ClampedArray(4)});
+        await expect(pSub).resolves.toMatchObject({status: 'fulfilled'});
     });
 });

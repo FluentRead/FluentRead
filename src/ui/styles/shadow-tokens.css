@@ -177,3 +177,12 @@
     -webkit-font-smoothing: antialiased;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  :host,
+  .fr-shadow-tokens {
+    --fr-duration-instant: 0ms;
+    --fr-duration-fast: 0ms;
+    --fr-duration-normal: 0ms;
+  }
+}

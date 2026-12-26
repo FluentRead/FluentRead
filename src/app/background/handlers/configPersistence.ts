@@ -229,12 +229,13 @@ export function createConfigPersistenceHandler<TConfig>(
     dependencies: ConfigPersistenceDependencies<TConfig>,
 ): BackgroundMessageHandler<ConfigPersistenceContext, ConfigPersistenceMessage, ConfigPersistenceResponse> {
     let persistQueue: Promise<void> = Promise.resolve();
-    const latestReplaceSequenceByClient = new Map<string, number>();
     const committedSequenceByClient = new Map<string, number>();
-    const activeRequestsByClient = new Map<string, Map<number, {
+    type ActiveRequestEntry = {
+        mode: ConfigPersistenceMode;
         keys: ReadonlySet<string>;
         result: Promise<number>;
-    }>>();
+    };
+    const activeRequestsByClient = new Map<string, Map<number, ActiveRequestEntry>>();
     const localCoordinator = createConfigMutationCoordinator();
     const runMutation = dependencies.runMutation || localCoordinator.run;
     const readRevision = () => dependencies.getCurrentRevision?.() ?? 0;
@@ -250,18 +251,21 @@ export function createConfigPersistenceHandler<TConfig>(
         }
     }
 
-    function isSupersededRequest(request: ParsedConfigPersistenceRequest): boolean {
-        if (!request.sequence) return false;
-        const latestReplaceSequence = latestReplaceSequenceByClient.get(request.clientId) || 0;
-        if (request.sequence < latestReplaceSequence) return true;
-        if (request.mode !== 'patch') return false;
+    function findSupersedingActiveRequest(request: ParsedConfigPersistenceRequest): ActiveRequestEntry | null {
+        if (!request.sequence) return null;
         const activeMap = activeRequestsByClient.get(request.clientId);
-        if (!activeMap) return false;
-        const patchKeys = Object.keys(request.config);
+        if (!activeMap) return null;
+        const patchKeys = request.mode === 'patch' ? Object.keys(request.config) : null;
+        let superseding: ActiveRequestEntry | null = null;
+        let supersedingSequence = request.sequence;
         for (const [sequence, entry] of activeMap) {
-            if (sequence > request.sequence && patchKeys.every((key) => entry.keys.has(key))) return true;
+            if (sequence <= supersedingSequence) continue;
+            if (entry.mode === 'replace' || (patchKeys && patchKeys.every((key) => entry.keys.has(key)))) {
+                superseding = entry;
+                supersedingSequence = sequence;
+            }
         }
-        return false;
+        return superseding;
     }
 
     return {
@@ -277,23 +281,38 @@ export function createConfigPersistenceHandler<TConfig>(
                 if (active) {
                     return {success: true, revision: await active.result};
                 }
-                if (isSupersededRequest(request)) {
-                    return {success: true, revision: readRevision()};
-                }
-                if (request.mode === 'replace') {
-                    recordClientSequence(latestReplaceSequenceByClient, request.clientId, request.sequence);
+                const superseding = findSupersedingActiveRequest(request);
+                if (superseding) {
+                    // 契约保留 skip-time revision：被更高序号取代的旧请求等待高序号落盘（若失败同步拒绝），
+                    // 成功后仍返回跳过时刻捕获的 revision，避免将后续写入版本误报给旧请求调用方。
+                    const revisionAtSkip = readRevision();
+                    await superseding.result;
+                    return {success: true, revision: revisionAtSkip};
                 }
             }
 
-            const persist = persistQueue.then(() => runMutation(async () => {
+            let activeEntry: ActiveRequestEntry | null = null;
+            const releaseActiveEntry = () => {
+                if (!activeEntry) return;
+                const clientActive = activeRequestsByClient.get(request.clientId);
+                if (clientActive?.get(request.sequence) === activeEntry) {
+                    clientActive.delete(request.sequence);
+                    if (clientActive.size === 0) activeRequestsByClient.delete(request.clientId);
+                }
+            };
+            const queueTask = persistQueue.then(() => runMutation(async () => {
+                try {
                     // 步骤 1：队列轮到当前请求时再判断它是否已被更新的 replace 或覆盖全部同字段的 patch 取代。
-                    if (isSupersededRequest(request)) {
-                        return readRevision();
+                    // 与前置快路径一致，保留 skip-time revision 契约并等待取代请求真正落盘。
+                    const supersedingBeforeReady = findSupersedingActiveRequest(request);
+                    if (supersedingBeforeReady) {
+                        return {revision: readRevision(), awaitResult: supersedingBeforeReady.result};
                     }
                     await dependencies.ready;
                     // 水合的 await 期间同一客户端可能提交取代请求，旧请求不能写入历史或触发 CAS 冲突。
-                    if (isSupersededRequest(request)) {
-                        return readRevision();
+                    const supersedingAfterReady = findSupersedingActiveRequest(request);
+                    if (supersedingAfterReady) {
+                        return {revision: readRevision(), awaitResult: supersedingAfterReady.result};
                     }
 
                     const currentRevision = dependencies.getCurrentRevision?.();
@@ -327,11 +346,21 @@ export function createConfigPersistenceHandler<TConfig>(
                     }
                     // 必须在同一个 mutation 临界区内捕获本次提交 revision；释放队列后
                     // 其他恢复可能立刻推进全局 revision，不能把它误报成本请求的版本。
-                    return readRevision();
-                }));
-            persistQueue = persist.then(() => undefined, () => undefined);
-            const activeEntry = request.sequence
-                ? {keys: new Set(Object.keys(request.config)), result: persist}
+                    return {revision: readRevision()};
+                } finally {
+                    releaseActiveEntry();
+                }
+            }));
+            persistQueue = queueTask.then(() => undefined, () => undefined);
+            // 队列槽位在被取代时立即释放避免死锁；返回给调用方的 Promise 仍需等待高序号请求真正落盘成功。
+            const persist = queueTask.then(async (outcome) => {
+                if ('awaitResult' in outcome && outcome.awaitResult) {
+                    await outcome.awaitResult;
+                }
+                return outcome.revision;
+            });
+            activeEntry = request.sequence
+                ? {mode: request.mode, keys: new Set(Object.keys(request.config)), result: persist}
                 : null;
             if (activeEntry) {
                 let clientActive = activeRequestsByClient.get(request.clientId);
@@ -345,11 +374,7 @@ export function createConfigPersistenceHandler<TConfig>(
                 const committedRevision = await persist;
                 return {success: true, revision: committedRevision};
             } finally {
-                if (activeEntry) {
-                    const clientActive = activeRequestsByClient.get(request.clientId)!;
-                    clientActive.delete(request.sequence);
-                    if (clientActive.size === 0) activeRequestsByClient.delete(request.clientId);
-                }
+                releaseActiveEntry();
             }
         },
     };

@@ -429,8 +429,12 @@ const pageConfigPort = vi.hoisted(() => ({
   config: {translationAppearance: {lineColor: '#ef4776'} as unknown},
   listeners: new Set<(next: {translationAppearance: unknown}) => void>(),
 }));
+vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: vi.fn()}}}));
 vi.mock('@/src/services/config/store', () => ({
   config: pageConfigPort.config,
+  configReady: Promise.resolve(),
+  getConfigRevision: () => 0,
+  requestConfigPatch: vi.fn(),
   subscribeConfig: (listener: (next: {translationAppearance: unknown}) => void) => {
     pageConfigPort.listeners.add(listener);
     return () => pageConfigPort.listeners.delete(listener);

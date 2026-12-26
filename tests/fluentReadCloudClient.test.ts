@@ -750,4 +750,68 @@ describe('fluentReadCloudBridge & background handler', () => {
         await expect(client.getQuota()).rejects.toMatchObject({code: 'UNAUTHORIZED'});
         expect(onAuthInvalidated).not.toHaveBeenCalled();
     });
+
+    it('cancels the discarded 401 response body before retrying after token refresh', async () => {
+        let cancelCalled = 0;
+        const firstResponse = new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'expired'}}), {
+            status: 401,
+            headers: {'content-type': 'application/json'},
+        });
+        const origClone = firstResponse.clone.bind(firstResponse);
+        vi.spyOn(firstResponse, 'clone').mockImplementation(() => {
+            const cloned = origClone();
+            // Response.clone() replaces firstResponse.body with a tee branch; spy on the post-clone branch.
+            const postCloneBody = firstResponse.body!;
+            const origCancel = postCloneBody.cancel.bind(postCloneBody);
+            vi.spyOn(postCloneBody, 'cancel').mockImplementation(async (reason) => {
+                cancelCalled += 1;
+                return origCancel(reason);
+            });
+            return cloned;
+        });
+        let tokens: CloudAuthTokens | null = {
+            accessToken: 'acc-1',
+            accessExpiresAt: 10_000_000,
+            refreshToken: 'ref-1',
+            refreshExpiresAt: 20_000_000,
+            sessionId: 'sess-1',
+        };
+        const fetchMock = vi.fn<typeof fetch>()
+            .mockResolvedValueOnce(firstResponse)
+            .mockResolvedValueOnce(jsonResponse({
+                access_token: 'acc-2',
+                access_expires_in: 900,
+                refresh_token: 'ref-2',
+                refresh_expires_in: 86_400,
+                session_id: 'sess-1',
+            }))
+            .mockResolvedValueOnce(jsonResponse(sampleWireQuota));
+        const client = createFluentReadCloudClient({
+            fetch: fetchMock,
+            getBaseUrl: () => 'http://127.0.0.1:8787',
+            getTokens: () => tokens,
+            onTokensRefreshed: (next) => { tokens = next; },
+            onAuthInvalidated: () => { tokens = null; },
+            now: () => 1_000_000,
+        });
+        await expect(client.getQuota()).resolves.toMatchObject({totalBytes: 192});
+        expect(cancelCalled).toBe(1);
+    });
+
+    it('preserves AbortError when caller signal cancels checkHealth', async () => {
+        const controller = new AbortController();
+        const reason = new DOMException('cancelled by caller', 'AbortError');
+        const client = createFluentReadCloudClient({
+            fetch: async (_url, init) => new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener('abort', () => reject(reason), {once: true});
+            }),
+            getBaseUrl: () => 'http://127.0.0.1:8787',
+            getTokens: () => null,
+            onTokensRefreshed: () => undefined,
+            onAuthInvalidated: () => undefined,
+        });
+        const pending = client.checkHealth(undefined, controller.signal);
+        controller.abort(reason);
+        await expect(pending).rejects.toBe(reason);
+    });
 });

@@ -6,6 +6,7 @@
  */
 import {startHtmlMediaFrameApp} from './htmlMediaFrame';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
+import {ensureSharedUiPortsRegistered} from '@/src/app/ui/registerUiPorts';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
 import {ensureUiLanguageBundle, prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';
 import {isExtensionDisabledOnSite} from '@/src/features/site-rules/domain';
@@ -20,6 +21,7 @@ export async function startYoutubeEmbedContentApp(ctx: ContentScriptContext): Pr
     const frameState = window as unknown as Record<string, unknown>;
     if (window.top === window || ctx.isInvalid || frameState[VIDEO_SUBTITLE_FRAME_STARTED_KEY] === true) return;
     if (!isYouTubeEmbedPage(window.location)) return startHtmlMediaFrameApp(ctx);
+    ensureSharedUiPortsRegistered();
     frameState[VIDEO_SUBTITLE_FRAME_STARTED_KEY] = true;
 
     const lifetime = new AbortController();
@@ -66,7 +68,13 @@ export async function startYoutubeEmbedContentApp(ctx: ContentScriptContext): Pr
         mountVideoSubtitle = videoModule.mountVideoSubtitleTranslation;
         unsubscribe = subscribeConfig(nextConfig => {
             reconcile();
-            void ensureUiLanguageBundle(nextConfig.uiLanguage).then(reconcile);
+            void ensureUiLanguageBundle(nextConfig.uiLanguage)
+                .then(() => {
+                    if (!disposed && !ctx.isInvalid) reconcile();
+                })
+                .catch((error) => {
+                    if (!disposed && !ctx.isInvalid) console.warn('[FluentRead] 视频字幕语言包加载失败', error);
+                });
         });
         reconcile();
     } catch (error) {

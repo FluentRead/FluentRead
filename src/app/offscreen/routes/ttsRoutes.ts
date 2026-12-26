@@ -122,6 +122,7 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
     const localTtsRequests = createCancellableRequestTracker(256);
     const activeLocalTts = localTtsRequests.active;
     const offscreenHandles = new Map<string, OffscreenAudioHandleEntry>();
+    let disposed = false;
 
     const disposeHandleEntry = (entry: OffscreenAudioHandleEntry): void => {
         if (entry.kind === 'stream') {
@@ -330,6 +331,9 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
                 clearTimeout(entry.claimTimer);
                 entry.claimTimer = undefined;
                 await entry.completion;
+                if (disposed || offscreenHandles.get(offscreenAudioId) !== entry) {
+                    return {success: false, error: '本地 TTS 音频句柄已失效', errorCode: 'offscreen-audio-missing'};
+                }
                 if (entry.error !== undefined) {
                     offscreenHandles.delete(offscreenAudioId);
                     throw entry.error;
@@ -584,6 +588,7 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
             return true;
         },
     }, () => {
+        disposed = true;
         localTtsRequests.dispose();
         clearAllHandles();
     });

@@ -30,10 +30,10 @@ vi.mock('element-plus', () => Object.fromEntries(
 ));
 vi.mock('../src/app/options/OptionsApp.vue', () => ({default: {kind: 'options'}}));
 vi.mock('../src/ui/components/UiSelect.vue', () => ({default: {kind: 'ui-select'}}));
-vi.mock('../src/services/config/store', () => ({config: ports.config, get configReady() {return ports.ready;}, getConfigHydrationStatus: () => ports.hydration, subscribeConfig: ports.subscribe}));
-vi.mock('../src/ui/i18n', () => ({createUiI18nPlugin: ports.plugin}));
+vi.mock('../src/services/config/store', () => ({config: ports.config, get configReady() {return ports.ready;}, getConfigRevision: () => 0, requestConfigPatch: vi.fn(), getConfigHydrationStatus: () => ports.hydration, subscribeConfig: ports.subscribe}));
+vi.mock('../src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: ports.plugin}));
 vi.mock('../src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureBundle, prepareUiLanguageBundleForBoot: ports.ensureBundle}));
-vi.mock('../src/ui/interfaceAppearance', () => ({prepareInterfaceFont: ports.font, applyInterfaceSkin: ports.skin, applyInterfaceTheme: ports.theme, persistPopupStartupAppearance: ports.persistStartupAppearance, resolveRuntimeInterfaceSkin: ports.resolveSkin}));
+vi.mock('../src/ui/interfaceAppearance', () => ({configureInterfaceFontRuntime: vi.fn(), prepareInterfaceFont: ports.font, applyInterfaceSkin: ports.skin, applyInterfaceTheme: ports.theme, persistPopupStartupAppearance: ports.persistStartupAppearance, resolveRuntimeInterfaceSkin: ports.resolveSkin}));
 function deferred() {let resolve!: () => void, reject!: (error: Error) => void; const promise = new Promise<void>((yes, no) => {resolve = yes;reject = no;}); return {promise, resolve, reject};}
 function pageTransition(type: 'pagehide' | 'pageshow', persisted: boolean) {
     const event = new Event(type); Object.defineProperty(event, 'persisted', {value: persisted}); window.dispatchEvent(event);
@@ -262,7 +262,7 @@ describe('Options startup lifecycle', () => {
             const add=vi.spyOn(window,'addEventListener'),remove=vi.spyOn(window,'removeEventListener');
             // 真实 Vue mount 接管根节点；其余测试将 Vue 作为可观测显示端口。
             ports.mount.mockImplementation(()=>{document.querySelector('#app')!.replaceChildren();});
-            await startPage();await vi.advanceTimersByTimeAsync(5000);
+            await startPage();await vi.advanceTimersByTimeAsync(4000);
             expect(document.querySelector('strong')?.textContent).toBe('正在读取设置…');const button=document.querySelector('button')!;
             gate.resolve();await vi.waitFor(()=>expect(ports.mount).toHaveBeenCalledOnce());
             expect(document.querySelector('[role=status]')).toBeNull();expectListenersReleased(add,remove);expect(vi.getTimerCount()).toBe(0);

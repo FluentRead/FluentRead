@@ -4,8 +4,11 @@
  * 主要内容：有界核验直属视频、GIF 缩略图及本地文字标签结构，只接受完整原生文本 GIF；自有译文不参与判断。
  * 模块边界：只组合内置 X 适配器的候选和快照保护，不改变宿主 DOM；同名自定义规则替换时不继承此能力。
  */
+import {getActiveDomReadCache, type SynchronousDomReadCache} from '../translation/dom';
 import type {AdapterContext, TranslationSiteAdapter} from '../translation/types';
 import {xVideoChildListRescanRoot} from './xVideoMutationRescan';
+
+const gifLabelReadCache = new WeakMap<SynchronousDomReadCache, WeakMap<Element, boolean>>();
 
 const owned = '[data-fr-translation-owned="true"]';
 const labelSelector = 'div.bg-black-80.text-on-color.text-subtext3.font-bold';
@@ -34,7 +37,7 @@ function hasGifThumbnail(overlay: Element, thumbnail: string): boolean {
 }
 
 /** 仅接受已观察到的播放器标识；不把相同样式的说明、字幕或其他标签一起保护。 */
-export function isXGifLabel(element: Element): boolean {
+function computeXGifLabel(element: Element): boolean {
     if (!element.matches(labelSelector) || interaction.some(attribute => element.hasAttribute(attribute))) return false;
     let text = '', labelNodes = 0;
     for (const node of element.childNodes) {
@@ -74,6 +77,22 @@ export function isXGifLabel(element: Element): boolean {
         child = child.nextSibling;
     }
     return hasGifVideo && hasGifThumbnail(overlay, thumbnail);
+}
+
+/** 仅接受已观察到的播放器标识；在同步只读批次内缓存结果以减少重复遍历。 */
+export function isXGifLabel(element: Element): boolean {
+    const active = getActiveDomReadCache();
+    if (!active) return computeXGifLabel(element);
+    let entries = gifLabelReadCache.get(active);
+    if (!entries) {
+        entries = new WeakMap();
+        gifLabelReadCache.set(active, entries);
+    }
+    const cached = entries.get(element);
+    if (cached !== undefined) return cached;
+    const result = computeXGifLabel(element);
+    entries.set(element, result);
+    return result;
 }
 
 /** 内置保护仅裁剪标签本身，祖先译文骨架保留原始标签。 */

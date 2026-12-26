@@ -94,4 +94,7 @@ const {
   user-select: text;
   cursor: text;
 }
+@media (prefers-reduced-motion: reduce) {
+  .glossary-help-tip { transition: none; }
+}
 </style>

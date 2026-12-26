@@ -162,6 +162,9 @@ describe('配置领域边界与防御分支', () => {
         expect(isSensitiveConfigKey('token')).toBe(true);
         expect(isSensitiveConfigKey('authorization')).toBe(true);
         expect(isSensitiveConfigKey('apiToken')).toBe(true);
+        expect(isSensitiveConfigKey('apikey')).toBe(true);
+        expect(isSensitiveConfigKey('openaiApikey')).toBe(true);
+        expect(isSensitiveConfigKey('requireApikey')).toBe(false);
         expect(isSensitiveConfigKey('apiKeyRecoveryMs')).toBe(false);
         expect(isSensitiveConfigKey('requireApiKey')).toBe(false);
         expect(isSensitiveConfigKey('displayName')).toBe(false);

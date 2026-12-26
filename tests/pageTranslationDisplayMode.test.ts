@@ -614,4 +614,29 @@ describe('已提交网页译文显示切换', () => {
         syncPageTranslationDisplayMode(0, undefined, false, true);
         expect(state.mode).toBe('single');
     });
+
+    it('syncPageTranslationDisplayMode 在准备失败时回滚 compactSingle 标记，避免误登记原文提示', () => {
+        const {state} = committed('single', {}, 'Short');
+        const originalGetComputedStyle = window.getComputedStyle;
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: () => ({
+                display: 'inline-block',
+                overflow: 'hidden',
+                overflowX: 'hidden',
+                overflowY: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+            }),
+        });
+        // 破坏 source 与 replay 的一致度，让 prepareTranslationDisplayMode(refresh=true) 返回 null
+        state.bilingualReplay!.sources = ['Mismatch'];
+        try {
+            syncPageTranslationDisplayMode(1, undefined, true);
+            expect(state.compactSingle).toBeUndefined();
+            expect(state.mode).toBe('single');
+        } finally {
+            Object.defineProperty(window, 'getComputedStyle', {configurable: true, value: originalGetComputedStyle});
+        }
+    });
 });

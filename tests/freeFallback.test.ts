@@ -993,4 +993,76 @@ describe('free pool availability waits keep global attempt capacity usable', () 
         expect(load).toHaveBeenCalledTimes(2);
         expect(snapshot.some(item => item.identity === 'persisted-cooldown')).toBe(true);
     });
+
+    it('唯一候选探测失败进入冷却时立即唤醒等待者，避免干等到 deadline', async () => {
+        let rejectFirst!: (error: unknown) => void;
+        const translate = vi.fn(() => new Promise<string>((_res, rej) => { rejectFirst = rej; }));
+        const run = createFreeFallbackRunner(2, {random: () => 0});
+        const sole = {...candidate('sole-line', translate), maxConcurrency: 1};
+        const first = run([sole], {...ownerOptions, timeoutMs: 2_000, cooldownMs: 30_000}).catch(error => error);
+        await settleImmediateWork();
+        const second = run([sole], {...ownerOptions, timeoutMs: 8_000, cooldownMs: 30_000}).catch(error => error);
+        await settleImmediateWork();
+        expect(translate).toHaveBeenCalledTimes(1);
+        rejectFirst(failure(503));
+        const [err1, err2] = await Promise.all([first, second]);
+        expect(String(err1)).toContain('HTTP 503');
+        expect(String(err2)).toContain('所选服务正在冷却');
+        expect(translate).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('双候选请求中仅一条进入冷却时，不误醒仍在等待另一条健康线路并发槽位的请求', async () => {
+        const hangA = deferred<string>();
+        const holdB = deferred<string>();
+        const translateA = vi.fn(() => hangA.promise);
+        const translateB = vi.fn(() => holdB.promise);
+        const run = createFreeFallbackRunner(3, {random: () => 0});
+        const a = {...candidate('line-a', translateA), maxConcurrency: 1};
+        const b = {...candidate('line-b', translateB), maxConcurrency: 1};
+
+        // a 忽略 abort 并在 100ms 超时触发 wakeAvailabilityWaiter('line-a', true)，此时 work.settlement 尚未完成，waiter 仍在 availabilityWaiters
+        const reqA = run([a], {...ownerOptions, timeoutMs: 100, cooldownMs: 30_000}).catch(error => error);
+        const reqB = run([b], {...ownerOptions, timeoutMs: 2_000, cooldownMs: 30_000});
+        await settleImmediateWork();
+        const waiter = run([a, b], {...ownerOptions, timeoutMs: 5_000, cooldownMs: 30_000});
+        await settleImmediateWork();
+
+        await vi.advanceTimersByTimeAsync(100);
+        expect(String(await reqA)).toContain('请求超时');
+        await settleImmediateWork();
+
+        holdB.resolve('来自 B');
+        hangA.resolve('late A');
+        await expect(reqB).resolves.toBe('来自 B');
+        await expect(waiter).resolves.toBe('来自 B');
+        expect(translateB).toHaveBeenCalledTimes(2);
+    });
+
+    it('等待候选被 LRU 淘汰后另一候选进入冷却时，wakeAvailabilityWaiter 按 0 处理缺失状态', async () => {
+        const hangA = deferred<string>();
+        const translateA = vi.fn(() => hangA.promise);
+        const run = createFreeFallbackRunner(4, {random: () => 0});
+        const a = {...candidate('evict-a', translateA), maxConcurrency: 1};
+        const b = {...candidate('evict-b', vi.fn().mockResolvedValue('来自 B')), minIntervalMs: 1_000};
+
+        // 先让 b 跑一次进入 minInterval 冷却（active === 0、probing === false，可被 LRU 淘汰）
+        await expect(run([b], ownerOptions)).resolves.toBe('来自 B');
+        // a 忽略 abort 并在 100ms 超时触发 wakeAvailabilityWaiter('evict-a', true)，此时 waiter 仍在 availabilityWaiters
+        const reqA = run([a], {...ownerOptions, timeoutMs: 100, cooldownMs: 30_000}).catch(error => error);
+        await settleImmediateWork();
+        const waiter = run([a, b], {...ownerOptions, timeoutMs: 5_000, cooldownMs: 30_000});
+        await settleImmediateWork();
+
+        // 填入 130 个新身份触发 health LRU 淘汰最旧的空闲条目 evict-b
+        for (let i = 0; i < 130; i += 1) {
+            await expect(run([candidate(`filler-${i}`)], ownerOptions)).resolves.toBe(`译:filler-${i}`);
+        }
+        await vi.advanceTimersByTimeAsync(100);
+        expect(String(await reqA)).toContain('请求超时');
+        await settleImmediateWork();
+        hangA.resolve('late A');
+        await vi.advanceTimersByTimeAsync(900);
+        await expect(waiter).resolves.toBe('来自 B');
+    });
 });

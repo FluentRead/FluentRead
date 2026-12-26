@@ -450,4 +450,9 @@ function selectFilter(id: SiteRuleFilterId) {
   font-weight: 600;
   color: var(--ink);
 }
+@media (prefers-reduced-motion: reduce) {
+  .catalog-rule {
+    transition: none;
+  }
+}
 </style>

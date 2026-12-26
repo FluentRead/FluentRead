@@ -686,4 +686,7 @@ const actions = computed(() => {
   .input-translation-interval-row,
   .input-translation-service-readout { justify-content: flex-start; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .input-translation-banner-action { transition: none; }
+}
 </style>

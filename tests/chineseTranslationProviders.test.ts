@@ -94,6 +94,23 @@ describe('中文书写系统到实际供应商协议的端到端映射', () => {
         await youdao(withProviderSnapshot({origin: 'hello', sourceLanguage: 'en', targetLanguage: 'eo'}, config));
         expect(new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body)).get('to')).toBe('eo');
     });
+
+    it.each([
+        ['108', 'authentication', false],
+        ['202', 'authentication', false],
+        ['401', 'authentication', false],
+        ['101', 'bad-request', false],
+        ['412', 'rate-limit', true],
+        ['999', 'provider', true],
+        [undefined, 'provider', true],
+    ] as const)('有道错误码 %s 序列化为结构化 %s (retryable=%s)', async (errorCode, kind, retryable) => {
+        const {serializeTranslationError} = await import('@/src/services/translation/errors');
+        config.service = services.youdao;
+        fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({errorCode, translation: []})));
+        const err = await youdao(withProviderSnapshot({origin: 'hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}, config))
+            .catch(error => error);
+        expect(serializeTranslationError(err)).toMatchObject(errorCode ? {kind, retryable, code: errorCode} : {kind, retryable});
+    });
 });
 
 describe('扩展语言到微软与小牛实际协议', () => {

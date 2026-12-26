@@ -192,9 +192,15 @@ function placeBesideRects(
     const maxRight = viewportLeft + viewport.width - padding;
     const minTop = viewportTop + padding;
     const maxBottom = viewportTop + viewport.height - padding;
-    const unionLeft = Math.min(...rects.map(rect => rect.left));
-    const unionRight = Math.max(...rects.map(rect => rect.right));
-    const unionTop = Math.min(...rects.map(rect => rect.top));
+    let unionLeft = Infinity;
+    let unionRight = -Infinity;
+    let unionTop = Infinity;
+    for (let i = 0; i < rects.length; i += 1) {
+        const rect = rects[i]!;
+        if (rect.left < unionLeft) unionLeft = rect.left;
+        if (rect.right > unionRight) unionRight = rect.right;
+        if (rect.top < unionTop) unionTop = rect.top;
+    }
     const rightLeft = unionRight + gap;
     const leftLeft = unionLeft - gap - popup.width;
     let left: number;

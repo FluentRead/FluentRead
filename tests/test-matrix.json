@@ -768,7 +768,21 @@
       "tests/batch2ProvidersAndStreaming.test.ts",
       "tests/batch5UiArchitecture.test.ts",
       "tests/fuzzResilienceAndRegressions.test.ts",
-      "tests/batch6NativeShims.test.ts"
+      "tests/batch6NativeShims.test.ts",
+      "tests/coreEngineAuditRegressions.test.ts",
+      "tests/fullPagePointerGesture.test.ts",
+      "tests/selectionAudioHelpers.test.ts",
+      "tests/registerUiPorts.test.ts",
+      "tests/fullPageLayoutObserverLifecycle.test.ts",
+      "tests/videoSubtitleStylesSplit.test.ts",
+      "tests/documentComposablesModels.test.ts",
+      "tests/documentComposablesReader.test.ts",
+      "tests/documentComposablesWorkflows.test.ts",
+      "tests/coreAndContentCoverageEdges.test.ts",
+      "tests/fullPageContentEdges.test.ts",
+      "tests/fullPageCoreCoverageEdges.test.ts",
+      "tests/fullPageMutationAndRendererEdges.test.ts",
+      "tests/fullPageStateEdges.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

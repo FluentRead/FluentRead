@@ -29,6 +29,7 @@ export interface SynchronousDomReadCache {
     presentations?: WeakMap<Element, 'hidden' | 'icon-font' | null>;
     foreignBoundaries?: WeakMap<Element, boolean>;
     documentHasForeignWrappers?: WeakMap<Document, boolean>;
+    documentForeignParents?: WeakMap<Document, Set<Element> | null>;
     blockBoundaries?: WeakMap<Element, boolean>;
     controlOwners?: WeakMap<Element, Element | null>;
     nestedControls?: WeakMap<Element, boolean>;
@@ -167,16 +168,24 @@ export function isForeignTranslationBoundary(element: Element): boolean {
         if (cached !== undefined) return cached;
         const ownerDocument = element.ownerDocument;
         if (cache.allowDocumentWideScans && element.isConnected && element.getRootNode() === ownerDocument) {
-            const docMap = (cache.documentHasForeignWrappers ??= new WeakMap());
-            let hasWrappers = docMap.get(ownerDocument);
-            if (hasWrappers === undefined) {
-                hasWrappers = ownerDocument.getElementsByClassName(foreignTranslationWrapperClass).length > 0;
-                docMap.set(ownerDocument, hasWrappers);
+            const docMap = (cache.documentForeignParents ??= new WeakMap());
+            let foreignParents = docMap.get(ownerDocument);
+            if (foreignParents === undefined) {
+                const wrappers = ownerDocument.getElementsByClassName(foreignTranslationWrapperClass);
+                if (wrappers.length === 0) {
+                    foreignParents = null;
+                } else {
+                    foreignParents = new Set<Element>();
+                    for (let index = 0; index < wrappers.length; index += 1) {
+                        const parent = wrappers[index]!.parentElement;
+                        if (parent) foreignParents.add(parent);
+                    }
+                }
+                docMap.set(ownerDocument, foreignParents);
             }
-            if (!hasWrappers) {
-                (cache.foreignBoundaries ??= new WeakMap()).set(element, false);
-                return false;
-            }
+            const cachedResult = foreignParents !== null && foreignParents.has(element);
+            (cache.foreignBoundaries ??= new WeakMap()).set(element, cachedResult);
+            return cachedResult;
         }
     }
     let result = false;

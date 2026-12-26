@@ -20,6 +20,7 @@ describe('网站适配会话切换', () => {
     it('首次路由只记身份，同一匹配集合不打断，切换边界先取消旧会话', () => {
         const events: string[] = [];
         const session = createSiteAdaptationSession(pack, {apply: () => events.push('apply'), invalidate: () => events.push('invalidate')});
+        expect(session.matchAdapters(new URL('https://example.test/articles/start'))).toEqual([]);
         session.update(undefined);
         expect(session.routeChanged(new URL('https://example.test/articles/start'))).toBe(false);
         expect(session.routeChanged(new URL('https://example.test/articles/next?sort=new#comment'))).toBe(false);
@@ -58,6 +59,7 @@ describe('网站适配会话切换', () => {
         expect(session.update({enabled: true, disabledRuleIds: [], custom: {version: 1, rules: []}})).toBe(false);
         expect(apply).toHaveBeenCalledTimes(1);
         expect(session.update({enabled: false})).toBe(true);
+        expect(session.matchAdapters(new URL('https://example.test/articles/1'))).toEqual([]);
         expect(events).toEqual(['apply', 'invalidate', 'apply']);
         expect(apply.mock.calls[1]).toEqual([[]]);
         expect(session.update({enabled: false})).toBe(false);
@@ -93,5 +95,94 @@ describe('网站适配会话切换', () => {
         const second = getCurrentTranslationCore();
         expect(second).not.toBe(first);
         expect(second.adapters).toEqual([]);
+    });
+
+    it('ports.apply 重入可读到新索引，抛错原子回滚，且无 URL update 延迟编译并支持结构去重', () => {
+        let reentrantMatches: readonly string[] = [];
+        let shouldThrow = false;
+        let session!: ReturnType<typeof createSiteAdaptationSession>;
+        session = createSiteAdaptationSession(pack, {
+            invalidate: () => {
+                if (shouldThrow) throw new Error('invalidate boom');
+            },
+            apply: (adapters) => {
+                reentrantMatches = session.matchAdapters(new URL('https://example.test/articles/1')).map(a => a.id);
+                if (shouldThrow) throw new Error('apply boom');
+                expect(adapters.length).toBeGreaterThanOrEqual(0);
+            },
+        });
+        expect(session.update(undefined)).toBe(true);
+        expect(reentrantMatches).toEqual(['article']);
+        expect(session.update({
+            enabled: true,
+            disabledRuleIds: [],
+            custom: {version: 1, rules: [{...pack.rules[0], priority: 5}]},
+        }, new URL('https://example.test/articles/1'))).toBe(true);
+        expect(session.update({
+            enabled: true,
+            disabledRuleIds: [],
+            custom: {version: 1, rules: [{...pack.rules[0], priority: 5}]},
+        }, new URL('https://example.test/articles/1'))).toBe(false);
+        expect(session.update({
+            enabled: true,
+            disabledRuleIds: [],
+            custom: {version: 1, rules: [{...pack.rules[0], priority: 5, protect: ['#x']}]},
+        }, new URL('https://example.test/articles/1'))).toBe(true);
+        // 抛错时回滚 previousSettings / routeHref / matchedRules，不撕裂状态。
+        shouldThrow = true;
+        expect(() => session.update({enabled: false}, new URL('https://example.test/settings'))).toThrow('invalidate boom');
+        expect(session.matchAdapters(new URL('https://example.test/articles/1')).map(a => a.id)).toEqual(['article']);
+        expect(() => session.routeChanged(new URL('https://other.test/'))).toThrow('invalidate boom');
+        shouldThrow = false;
+        expect(session.routeChanged(new URL('https://other.test/'))).toBe(true);
+    });
+
+    it('无 URL update 产出的延迟适配器按需转发属性与决策方法，并正确覆盖 sameJsonValue 数组与键差异', () => {
+        let applied: ReturnType<typeof compileSiteRulePack> = [];
+        const session = createSiteAdaptationSession(pack, {
+            invalidate: vi.fn(),
+            apply: (adapters) => { applied = [...adapters]; },
+        });
+        expect(session.update({
+            enabled: true,
+            disabledRuleIds: ['missing-a'],
+            custom: {version: 1, rules: [{...pack.rules[0], forceTranslate: ['#forced']}]},
+        })).toBe(true);
+        expect(session.update({
+            enabled: true,
+            disabledRuleIds: ['missing-b'],
+            custom: {version: 1, rules: [{...pack.rules[0], forceTranslate: ['#forced']}]},
+        })).toBe(true);
+        expect(applied).toHaveLength(1);
+        const adapter = applied[0]!;
+        expect(adapter.matches(new URL('https://example.test/articles/1'))).toBe(true);
+        expect(adapter.matches(new URL('https://example.test/articles/1'))).toBe(true);
+        expect(adapter.matches(new URL('https://other.test/'))).toBe(false);
+        const {document} = parseHTML('<html><body><article><p>Body</p></article></body></html>');
+        const p = document.querySelector('p')!;
+        expect(adapter.decide(p, {url: new URL('https://example.test/articles/1')}).kind).toBe('force-target');
+        expect(adapter.shouldStayOriginal!(p, {url: new URL('https://example.test/articles/1')})).toBe(false);
+        expect(adapter.shouldOmitFromTranslation!(p, {url: new URL('https://example.test/articles/1')})).toBe(false);
+        expect(adapter.shouldIgnoreMutation!(p, {url: new URL('https://example.test/articles/1')})).toBe(false);
+        expect(adapter.observedAttributes).toEqual(expect.arrayContaining(['id', 'class']));
+        expect(adapter.attributeDependencies).toEqual(expect.arrayContaining(['id', 'class']));
+        expect(adapter.forceTranslate).toEqual(['#forced']);
+
+        // 覆盖空规则列表的 idsKey('') 与多规则 idsKey('a\0b') 分支
+        expect(session.update({enabled: false}, new URL('https://example.test/empty'))).toBe(true);
+        expect(applied).toHaveLength(0);
+        const multiSession = createSiteAdaptationSession(
+            {
+                version: 1,
+                profiles: {},
+                rules: [
+                    {...pack.rules[0]!, id: 'r1'},
+                    {...pack.rules[0]!, id: 'r2'},
+                ],
+            },
+            {invalidate: vi.fn(), apply: (adapters) => { applied = [...adapters]; }},
+        );
+        expect(multiSession.update({enabled: true}, new URL('https://example.test/articles/1'))).toBe(true);
+        expect(applied.length).toBeGreaterThanOrEqual(2);
     });
 });

@@ -36,11 +36,11 @@ export function modelUsagePurpose(message: TranslationRequestMessage): Translati
 export function modelUsageOutcome(error: unknown): TranslationModelUsageOutcome {
     if (error instanceof TranslationProviderDeadlineError
         || error instanceof TranslationRequestSchedulerDeadlineError) return 'timeout';
+    if (error instanceof Error && error.name === 'AbortError') return 'cancelled';
     if (error && typeof error === 'object') {
         const candidate = error as {kind?: unknown; statusCode?: unknown};
         if (candidate.kind === 'timeout' || candidate.statusCode === 408) return 'timeout';
     }
-    if (error instanceof Error && error.name === 'AbortError') return 'cancelled';
     return 'error';
 }
 

@@ -33,15 +33,15 @@ import {
     type ConfigAuthorityState,
 } from './authorityState';
 
-/** 异步同步脱敏公开配置投影到 storage.local，不参与 count++ 高频路径，也不阻塞权威写入。 */
+/** 同步脱敏公开配置投影到 storage.local，不参与 count++ 高频路径，失败仅告警不回滚权威写入。 */
 export function syncPublicConfigProjection(
     state: ConfigAuthorityState,
     revision: number,
     publicConfig: Record<string, unknown>,
-): void {
-    if (!state.storage.writePublicProjection) return;
+): Promise<void> {
+    if (!state.storage.writePublicProjection) return Promise.resolve();
     const projection = buildPublicConfigProjectionFromPublic(publicConfig, revision);
-    void Promise.resolve(state.storage.writePublicProjection(projection))
+    return Promise.resolve(state.storage.writePublicProjection(projection))
         .catch(error => console.warn('[FluentRead] 公开配置投影同步失败', error));
 }
 
@@ -100,14 +100,14 @@ async function writeConfigPayloadToStorage(
         // 原子多键事务提交成功即确保持久性；仅在非原子回退与旧凭据迁移路径保留读回校验。
         await state.storage.setItems(entries, [SESSION_CREDENTIALS_STORAGE_KEY]);
         state.persistedConfigRevision = Math.max(state.persistedConfigRevision, storedRevision);
-        syncPublicConfigProjection(state, state.persistedConfigRevision, publicConfig);
+        await syncPublicConfigProjection(state, state.persistedConfigRevision, publicConfig);
         return;
     }
 
     await writeAndVerifyCredentials(state, credentials);
     await state.storage.setItem(CONFIG_STORAGE_KEY, storedRecord);
     state.persistedConfigRevision = Math.max(state.persistedConfigRevision, storedRevision);
-    syncPublicConfigProjection(state, state.persistedConfigRevision, publicConfig);
+    await syncPublicConfigProjection(state, state.persistedConfigRevision, publicConfig);
     // session:credentials 仅是上一版的兼容来源。持久记录和公开配置
     // 均成功后再删除，任何中断都至少保留一份可恢复凭据。
     await state.storage.removeItem(SESSION_CREDENTIALS_STORAGE_KEY);

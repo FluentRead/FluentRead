@@ -69,8 +69,8 @@ function fixture(html = '<article><p id="paragraph">The extraordinary algorithm 
         getClientRects() {return [{left: start * 10, right: end * 10, top: 20, bottom: 40, width: (end - start) * 10, height: 20}];},
     } as unknown as Range;};
     const flush = async () => {const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(0)); for (let i = 0; i < 6; i++) await Promise.resolve();};
-    // 1440ms 覆盖页面只改样式时放慢后的最长稳定窗口。
-    const settle = async () => {vi.advanceTimersByTime(1440); for (let i = 0; i < 350; i++) await flush();};
+    // 1440ms 覆盖页面只改样式时放慢后的最长稳定窗口；先推进微任务与动态 import 再触发防抖计时器。
+    const settle = async () => {await vi.advanceTimersByTimeAsync(1440); for (let i = 0; i < 350; i++) await flush(); await vi.advanceTimersByTimeAsync(1440); for (let i = 0; i < 350; i++) await flush();};
     const mutate = (target: Node, type = 'characterData', addedNodes: Node[] = [], removedNodes: Node[] = []) => {
         for (const entry of observers) if (entry.root === target.getRootNode() && !entry.disconnect.mock.calls.length) entry.callback([{target, type, addedNodes, removedNodes} as unknown as MutationRecord], {} as MutationObserver);
     };
@@ -1147,5 +1147,30 @@ describe('content composition, runtime messages and legacy cache cleanup', () =>
         const unsupported = fixture(undefined, false);
         const unsupportedRuntime = createInformationHighlightContentRuntime({document: unsupported.document, preferences: {...defaults}});
         expect(unsupportedRuntime.isSupported()).toBe(false);
+    });
+
+    it('clears loading lock when checkCurrent transiently returns false so retry succeeds', async () => {
+        const f = fixture();
+        let current = false;
+        const runtime = createInformationHighlightContentRuntime({
+            document: f.document,
+            preferences: {...defaults, enabled: false},
+        });
+        const ac = new AbortController();
+        // 挂载时先允许通过，随后在动态 import 解析前瞬时返回 false
+        let allow = true;
+        runtime.mount(ac.signal, () => allow);
+        allow = false;
+        runtime.setEnabled(true);
+        await f.settle();
+        // 仍挂载且 epoch 未变，loading 必须已清理，不能永久卡在 analyzing
+        allow = true;
+        current = true;
+        expect(current).toBe(true);
+        runtime.retry();
+        await f.settle();
+        expect(runtime.getState().enabled).toBe(true);
+        expect(runtime.getState().phase).toBe('active');
+        ac.abort();
     });
 });

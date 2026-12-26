@@ -993,4 +993,159 @@ describe('translation cache definite oversize rejection', () => {
       vi.useRealTimers();
     }
   });
+
+  it('serves pendingWrites on get/getMany after L1 eviction, skips expired pending writes, and backs off on write failure', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const targetKey = 'pending-evicted';
+      const expiredKey = 'pending-expired';
+      // 写入目标条目后灌入超过 L1 4MB 上限的缓冲，使其被 L1 驱逐但仍在 pendingWrites 中
+      const pTarget = translationCache.setDeferred(targetKey, '待落盘译文', 1_000);
+      const pExpired = translationCache.setDeferred(expiredKey, '已过期译文', 1_000);
+      const largeValue = 'x'.repeat(200_000);
+      const fillers: Promise<boolean>[] = [];
+      for (let i = 0; i < 24; i += 1) {
+        fillers.push(translationCache.setDeferred(`fill-${i}`, largeValue, 1_000));
+      }
+
+      // L1 已被驱逐，仍应从 pendingWrites 命中（非 expired），且过期条目返回 null 并清除
+      await expect(translationCache.get(targetKey, 1_001)).resolves.toBe('待落盘译文');
+      await expect(translationCache.getMany([targetKey, expiredKey], 1_001)).resolves.toEqual(['待落盘译文', '已过期译文']);
+      await expect(translationCache.get(expiredKey, 1_000 + TRANSLATION_CACHE_TTL_MS)).resolves.toBeNull();
+      await expect(translationCache.getMany([expiredKey], 1_000 + TRANSLATION_CACHE_TTL_MS)).resolves.toEqual([null]);
+
+      // 模拟 IDB 持续失败时，新写入不会触发无限紧循环，而是走退避定时器
+      const txSpy = vi.spyOn(translationCacheDb, 'transaction').mockRejectedValue(new Error('disk full'));
+      try {
+        await vi.advanceTimersByTimeAsync(120);
+        await Promise.all([pTarget, pExpired, ...fillers]);
+        const callsAfterFirstFail = txSpy.mock.calls.length;
+        const pBurst = Array.from({length: 64}, (_, i) => translationCache.setDeferred(`burst-${i}`, 'v', 2_000));
+        expect(txSpy.mock.calls.length).toBe(callsAfterFirstFail);
+        await vi.advanceTimersByTimeAsync(120);
+        await Promise.all(pBurst);
+        expect(txSpy.mock.calls.length).toBe(callsAfterFirstFail + 1);
+        expect(warnSpy).toHaveBeenCalled();
+      } finally {
+        txSpy.mockRestore();
+      }
+    } finally {
+      warnSpy.mockRestore();
+      await translationCache.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it('[P3-01] skips retry backoff when drainWriteBuffer exits due to clear() and covers retry timer/pending expiration branches', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      // 1. [P3-01] clear() mid-flush does NOT bump writeRetryDelayMs backoff
+      const origTx = translationCacheDb.transaction.bind(translationCacheDb);
+      let releaseClearRace!: () => void;
+      let clearRaceEntered!: () => void;
+      const clearRaceStarted = new Promise<void>((resolve) => { clearRaceEntered = resolve; });
+      const clearRaceGate = new Promise<void>((resolve) => { releaseClearRace = resolve; });
+      vi.spyOn(translationCacheDb, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+        clearRaceEntered();
+        await clearRaceGate;
+        const scope = args.at(-1) as () => unknown;
+        return scope();
+      }) as never);
+      const pBeforeClear = translationCache.setDeferred('before-clear', '旧', 1_000);
+      await vi.advanceTimersByTimeAsync(120);
+      await clearRaceStarted;
+      const clearPromise = translationCache.clear();
+      releaseClearRace();
+      await Promise.all([pBeforeClear, clearPromise]);
+      // Next deferred 64-entry batch should flush IMMEDIATELY (no backoff delay!)
+      const immediatelyFlushed = translationCache.setManyDeferred(
+        Array.from({length: 64}, (_, i) => ({key: `post-clear-${i}`, value: `新-${i}`})),
+        2_000,
+      );
+      await expect(immediatelyFlushed).resolves.toBe(true);
+      await expect(translationCacheDb.entries.get('post-clear-63')).resolves.toMatchObject({translation: '新-63'});
+
+      // 2. Retry backoff timer callback when write fails and more pendingWrites arrive
+      let failOnce = true;
+      vi.spyOn(translationCacheDb, 'transaction').mockImplementation((async (...args: unknown[]) => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error('transient disk error');
+        }
+        return (origTx as (...a: unknown[]) => Promise<unknown>)(...args);
+      }) as never);
+      const pRetry1 = translationCache.setDeferred('retry-1', '值1', 3_000);
+      await vi.advanceTimersByTimeAsync(120);
+      // Queue another item while retry timer is armed? Force failure with concurrent write in flight:
+      await expect(pRetry1).resolves.toBe(false);
+      // Second batch succeeds right after retry backoff elapses
+      const pRetry2 = translationCache.setDeferred('retry-2', '值2', 3_001);
+      await vi.advanceTimersByTimeAsync(500);
+      await expect(pRetry2).resolves.toBe(true);
+      await expect(translationCacheDb.entries.get('retry-2')).resolves.toMatchObject({translation: '值2'});
+
+      // 3. Failure while pendingWrites is non-empty arms retry timer inside drainWriteBuffer.finally (lines 538-541)
+      let failDrain = true;
+      let releaseFailDrain!: () => void;
+      let failDrainEntered!: () => void;
+      const failDrainStarted = new Promise<void>((resolve) => { failDrainEntered = resolve; });
+      const failDrainGate = new Promise<void>((resolve) => { releaseFailDrain = resolve; });
+      vi.spyOn(translationCacheDb, 'transaction').mockImplementation((async (...args: unknown[]) => {
+        if (failDrain) {
+          failDrain = false;
+          failDrainEntered();
+          await failDrainGate;
+          throw new Error('mid-drain failure');
+        }
+        return (origTx as (...a: unknown[]) => Promise<unknown>)(...args);
+      }) as never);
+      const pFail = translationCache.setDeferred('fail-drain-1', '败', 4_000);
+      await vi.advanceTimersByTimeAsync(120);
+      await failDrainStarted;
+      const pQueued = translationCache.setDeferred('fail-drain-2', '续', 4_001);
+      releaseFailDrain();
+      await expect(pFail).resolves.toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(pQueued).resolves.toBe(true);
+      await expect(translationCacheDb.entries.get('fail-drain-2')).resolves.toMatchObject({translation: '续'});
+
+      // 4. Expired record still in pendingWrites (evicted from L1) deletes from pendingWrites on get() (cache.ts:653 true)
+      const pendingOnlyExpired = 'pending-only-evicted-expired';
+      const pPendingOnly = translationCache.setDeferred(pendingOnlyExpired, '待删', 1_000);
+      const pEvict = Array.from({length: 24}, (_, i) => translationCache.setDeferred(`ev-fill-${i}`, 'z'.repeat(200_000), 1_000));
+      await expect(translationCache.get(pendingOnlyExpired, 1_000 + TRANSLATION_CACHE_TTL_MS)).resolves.toBeNull();
+      await vi.advanceTimersByTimeAsync(120);
+      await Promise.all([pPendingOnly, ...pEvict]);
+
+      // 5. Expired record still in inFlightWrites (already removed from pendingWrites) returns null on get() and getMany()
+      let releaseInFlight!: () => void;
+      let inFlightEntered!: () => void;
+      const inFlightStarted = new Promise<void>((resolve) => { inFlightEntered = resolve; });
+      const inFlightGate = new Promise<void>((resolve) => { releaseInFlight = resolve; });
+      vi.spyOn(translationCacheDb, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+        inFlightEntered();
+        await inFlightGate;
+        return (origTx as (...a: unknown[]) => Promise<unknown>)(...args);
+      }) as never);
+      const inflightKey = 'inflight-evicted-expired';
+      const pInFlight = translationCache.setDeferred(inflightKey, '旧值', 1_000);
+      // Push >4MB so inflightKey is evicted from L1 before drain starts
+      const fillerBig = 'y'.repeat(200_000);
+      const pFill = Array.from({length: 24}, (_, i) => translationCache.setDeferred(`inf-fill-${i}`, fillerBig, 1_000));
+      await vi.advanceTimersByTimeAsync(120);
+      await inFlightStarted;
+      // Now inflightKey is in inFlightWrites (NOT pendingWrites) and NOT in L1!
+      await expect(translationCache.get(inflightKey, 1_000 + TRANSLATION_CACHE_TTL_MS)).resolves.toBeNull();
+      await expect(translationCache.getMany([inflightKey], 1_000 + TRANSLATION_CACHE_TTL_MS)).resolves.toEqual([null]);
+      releaseInFlight();
+      await Promise.all([pInFlight, ...pFill]);
+    } finally {
+      warnSpy.mockRestore();
+      vi.restoreAllMocks();
+      await translationCache.clear();
+      vi.useRealTimers();
+    }
+  });
 });

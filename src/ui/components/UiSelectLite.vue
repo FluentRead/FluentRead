@@ -38,14 +38,17 @@
       </svg>
     </button>
 
-    <Teleport v-if="open" to="body">
-      <div
-        ref="popperRef"
-        class="fr-select-lite-popper"
-        :class="popperClass"
-        :style="popperStyle"
-        @pointerdown.stop
-      >
+    <Teleport to="body">
+      <Transition name="fr-select-lite-pop">
+        <div
+          v-if="open"
+          ref="popperRef"
+          class="fr-select-lite-popper"
+          :class="popperClass"
+          :data-placement="popperCoords.up ? 'top' : 'bottom'"
+          :style="popperStyle"
+          @pointerdown.stop
+        >
         <div v-if="filterable" class="fr-select-lite__search-wrap">
           <svg v-if="showSearchIcon" class="fr-select-lite__search-icon" viewBox="0 0 20 20" aria-hidden="true">
             <circle cx="8.5" cy="8.5" r="5.5" />
@@ -95,7 +98,8 @@
         <div v-if="$slots.footer" class="fr-select-lite__footer">
           <slot name="footer" />
         </div>
-      </div>
+        </div>
+      </Transition>
     </Teleport>
   </div>
 </template>
@@ -381,7 +385,7 @@ defineExpose({
   font-size: 13px;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-select-lite__trigger:not(:disabled):hover {
   border-color: var(--fr-color-line-strong, var(--line));
@@ -397,7 +401,7 @@ defineExpose({
 .fr-select-lite__trigger:disabled { opacity: .6; cursor: not-allowed; }
 .fr-select-lite__label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fr-select-lite--wrap-label .fr-select-lite__label { white-space: normal; overflow: visible; line-height: 1.4; overflow-wrap: anywhere; }
-.fr-select-lite__caret { width: 14px; height: 14px; flex: none; color: var(--muted); transition: transform 120ms ease; }
+.fr-select-lite__caret { width: 14px; height: 14px; flex: none; color: var(--muted); transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
 .fr-select-lite.is-open .fr-select-lite__caret { transform: rotate(180deg); }
 
 .fr-select-lite-popper {
@@ -469,8 +473,32 @@ defineExpose({
 }
 .fr-select-lite__option.is-disabled { color: var(--muted); cursor: not-allowed; }
 .fr-select-lite__empty { padding: 20px 14px; color: var(--muted); font-size: 13px; text-align: center; }
+.fr-select-lite-pop-enter-active {
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.fr-select-lite-pop-leave-active {
+  pointer-events: none;
+  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.fr-select-lite-pop-enter-from,
+.fr-select-lite-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+}
+.fr-select-lite-pop-enter-from[data-placement="top"],
+.fr-select-lite-pop-leave-to[data-placement="top"] {
+  transform: translateY(4px) scale(0.98);
+}
 .fr-select-lite__footer { border-top: 1px solid var(--line); padding: 6px; }
 @media (prefers-reduced-motion: reduce) {
-  .fr-select-lite__trigger, .fr-select-lite__caret { transition: none; }
+  .fr-select-lite__trigger,
+  .fr-select-lite__caret,
+  .fr-select-lite-pop-enter-active,
+  .fr-select-lite-pop-leave-active {
+    transition: none;
+    animation: none;
+  }
 }
 </style>

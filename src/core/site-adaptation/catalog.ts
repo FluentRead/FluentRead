@@ -11,12 +11,21 @@ import {HostnameSuffixIndex, type IndexedSiteRuleEntry} from './hostIndex';
 import type {TranslationSiteAdapter} from '@/src/core/translation/types';
 import type {SiteRulePack} from './types';
 
+function deepFreeze(value: unknown): void {
+    if (typeof value !== 'object' || value === null) return;
+    for (const key of Object.keys(value)) {
+        deepFreeze((value as Record<string, unknown>)[key]);
+    }
+    Object.freeze(value);
+}
+
 /** 内置包与用户导出的包遵循相同契约；新增网站只需修改 JSON 并补充验证。 */
 export const builtinSiteRulePack = Object.freeze({
     version: 1,
     profiles,
     rules: [...established, ...websites],
 }) as SiteRulePack;
+deepFreeze(builtinSiteRulePack);
 
 /** 核心已建立回归契约的内置专站规则 ID 集合；社区 L4 订阅源禁止覆盖这些受保护核心规则。 */
 export const builtinProtectedRuleIds: ReadonlySet<string> = new Set(

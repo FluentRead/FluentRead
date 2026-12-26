@@ -5,7 +5,7 @@
  * 模块边界：通过 GlossaryStoreCore 的 persist/selectLibrary 端口读写状态，不直接操作底层配置存储或导入弹窗状态。
  */
 import {ElMessageBox} from 'element-plus';
-import {nextTick} from 'vue';
+import {getCurrentScope, nextTick, onScopeDispose} from 'vue';
 import {config} from '@/src/services/config/store';
 import {
     GLOSSARY_LIMITS,
@@ -203,7 +203,13 @@ async function saveEntryAction(core: GlossaryStoreCore): Promise<void> {
     }
 }
 
-function downloadLibraryAction(core: GlossaryStoreCore): void {
+const EXPORT_URL_REVOKE_DELAY_MS = 60_000;
+
+function revokeObjectUrlNow(url: string): void {
+    try { URL.revokeObjectURL(url); } catch { /* 浏览器清理失败不覆盖导出结果。 */ }
+}
+
+function downloadLibraryAction(core: GlossaryStoreCore, pendingRevokes: Map<string, ReturnType<typeof setTimeout>>): void {
     if (!core.selected.value) return;
     const format = core.exportFormat.value.toLowerCase() as GlossaryImportFormat;
     const mime = format === 'json'
@@ -216,19 +222,30 @@ function downloadLibraryAction(core: GlossaryStoreCore): void {
     const revision = core.lifecycle.nextExportRevision();
     core.exportError.value = false;
     let url: string | undefined;
+    let succeeded = false;
     try {
         url = URL.createObjectURL(new Blob([exportGlossary(core.selected.value, format)], {type: `${mime};charset=utf-8`}));
         const anchor = document.createElement('a');
         anchor.href = url;
         anchor.download = `${core.selected.value.name.replace(/[\\/:*?"<>|]/gu, '_')}.${format}`;
         anchor.click();
+        succeeded = true;
     } catch {
         if (!core.lifecycle.isDisposed() && core.active.value && revision === core.lifecycle.getExportRevision()) {
             core.exportError.value = true;
         }
     } finally {
         if (url) {
-            try { URL.revokeObjectURL(url); } catch { /* 浏览器清理失败不覆盖导出结果。 */ }
+            if (succeeded) {
+                const targetUrl = url;
+                const timer = setTimeout(() => {
+                    pendingRevokes.delete(targetUrl);
+                    revokeObjectUrlNow(targetUrl);
+                }, EXPORT_URL_REVOKE_DELAY_MS);
+                pendingRevokes.set(targetUrl, timer);
+            } else {
+                revokeObjectUrlNow(url);
+            }
         }
     }
 }
@@ -280,6 +297,15 @@ function createMetadataActions(core: GlossaryStoreCore) {
 
 export function createGlossaryMutations(core: GlossaryStoreCore) {
     const metadata = createMetadataActions(core);
+    const pendingRevokes = new Map<string, ReturnType<typeof setTimeout>>();
+    const clearPendingRevokes = (): void => {
+        for (const [url, timer] of pendingRevokes) {
+            clearTimeout(timer);
+            revokeObjectUrlNow(url);
+        }
+        pendingRevokes.clear();
+    };
+    if (getCurrentScope()) onScopeDispose(clearPendingRevokes);
     const moveLibrary = (id: string, direction: number): void => {
         if (core.busy.value || !core.ready.value || (direction !== -1 && direction !== 1)
             || !core.libraries.value.some(item => item.id === id)) return;
@@ -329,6 +355,6 @@ export function createGlossaryMutations(core: GlossaryStoreCore) {
         },
         saveEntry: () => saveEntryAction(core),
         deleteEntry,
-        downloadLibrary: () => downloadLibraryAction(core),
+        downloadLibrary: () => downloadLibraryAction(core, pendingRevokes),
     };
 }

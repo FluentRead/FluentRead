@@ -209,7 +209,9 @@ export function collapseMutationRescanRoot(node: Node): Node {
     return root.nodeType === 9 ? (root as Document).documentElement : root;
 }
 
-/** 合并结构及属性变更的非局部复验；检查返回真表示发生写入，先前通过的目标须重新认证。 */
+/** 合并结构及属性变更的非局部复验；检查返回真表示发生写入，先前通过的目标按上限重新认证。 */
+const MAX_SCOPE_RECHECK_PER_TARGET = 2;
+
 export function createBudgetedScopeChecks<T>(ports: {
     active(): boolean; now(): number;
     withBatch(run: (check: (target: T) => boolean | void) => void): void;
@@ -218,25 +220,31 @@ export function createBudgetedScopeChecks<T>(ports: {
 }) {
     const targets = new Set<T>();
     const checked = new Set<T>();
+    const recheckCounts = new Map<T, number>();
     let timer: number | null = null, cancelled = false;
     /** 一片最多八毫秒；每片重新读取批次快照，真实检查不跨 DOM 写入复用。 */
     function flush(): void {
         timer = null;
-        if (cancelled || !ports.active()) {targets.clear();checked.clear();return;}
+        if (cancelled || !ports.active()) {targets.clear();checked.clear();recheckCounts.clear();return;}
         const started = ports.now();
         ports.withBatch(check => {
             for (const target of targets) {
                 targets.delete(target);
                 if (check(target)) {
-                    // 恢复工件本身可能改变 :has 等关系边界，先前通过的 owner 必须重新认证。
-                    for (const previous of checked) targets.add(previous);
+                    // 恢复工件本身可能改变 :has 等关系边界；对每个目标限次重检以防交替返回真导致活锁。
+                    for (const previous of checked) {
+                        const used = recheckCounts.get(previous) ?? 0;
+                        if (used >= MAX_SCOPE_RECHECK_PER_TARGET) continue;
+                        recheckCounts.set(previous, used + 1);
+                        targets.add(previous);
+                    }
                     checked.clear();
                 } else checked.add(target);
                 if (ports.now() - started >= 8) break;
             }
         });
         if (targets.size) timer = ports.schedule(flush, 16);
-        else checked.clear();
+        else {checked.clear();recheckCounts.clear();}
     }
     return {
         /** 同一会话按节点去重，首片立即检查，其余片允许输入与绘制继续执行。 */
@@ -252,6 +260,7 @@ export function createBudgetedScopeChecks<T>(ports: {
             timer = null;
             targets.clear();
             checked.clear();
+            recheckCounts.clear();
         },
     };
 }

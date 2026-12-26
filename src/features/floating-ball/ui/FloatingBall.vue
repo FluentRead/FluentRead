@@ -977,7 +977,7 @@ watch(() => presentation.value.toolsDisplay, () => {
   user-select: none;
   pointer-events: none;
   transform: translate3d(var(--fr-drag-x, var(--fr-ball-x)), var(--fr-drag-y, var(--fr-ball-y)), 0);
-  transition: transform 180ms cubic-bezier(.22, 1, .36, 1);
+  transition: transform 180ms var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-floating-ball[data-theme="dark"] {
@@ -1041,7 +1041,7 @@ watch(() => presentation.value.toolsDisplay, () => {
   isolation: isolate;
   opacity: var(--fr-ball-collapsed-opacity);
   pointer-events: auto;
-  transition: opacity 140ms ease;
+  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .floating-ball-main {
@@ -1065,7 +1065,7 @@ watch(() => presentation.value.toolsDisplay, () => {
   box-shadow: inset 0 0 0 1px var(--fr-border), var(--fr-shadow);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   content: '';
 }
 
@@ -1094,7 +1094,6 @@ watch(() => presentation.value.toolsDisplay, () => {
   object-fit: contain;
   pointer-events: none;
   filter: grayscale(var(--fr-ball-collapsed-grayscale));
-  transition: filter 140ms ease;
 }
 
 .floating-ball-manga {
@@ -1105,8 +1104,9 @@ watch(() => presentation.value.toolsDisplay, () => {
 .floating-ball-manga svg {
   width: 18px;
   height: 18px;
+  transform-origin: center;
   filter: grayscale(var(--fr-ball-collapsed-grayscale));
-  transition: filter 140ms ease, transform 140ms ease, width 140ms ease, height 140ms ease;
+  transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-floating-ball.is-tucked:not(.floating-ball-expanded) .floating-ball-manga::before {
@@ -1115,20 +1115,15 @@ watch(() => presentation.value.toolsDisplay, () => {
 }
 
 .floating-ball-manga.has-counter svg {
-  width: 14px;
-  height: 14px;
-  transform: translateY(-2.5px);
+  transform: translateY(-2.5px) scale(0.7778);
 }
 
 .fr-floating-ball.is-tucked:not(.floating-ball-expanded) .floating-ball-manga.has-counter svg {
-  width: 15px;
-  height: 15px;
-  transform: none;
+  transform: scale(0.8333);
 }
 
 .fr-floating-ball.is-tucked:not(.floating-ball-expanded) .floating-ball-manga svg {
-  width: 15px;
-  height: 15px;
+  transform: scale(0.8333);
 }
 
 .fr-floating-ball.floating-ball-expanded :is(.floating-ball-main, .floating-ball-manga),
@@ -1157,7 +1152,7 @@ watch(() => presentation.value.toolsDisplay, () => {
   gap: var(--fr-tool-gap);
   opacity: 0;
   visibility: hidden;
-  transition: opacity 150ms ease, visibility 0s linear 150ms;
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), visibility 0s linear var(--fr-duration-fast, 160ms);
 }
 
 .floating-ball-tools.is-scrollable {
@@ -1207,7 +1202,7 @@ watch(() => presentation.value.toolsDisplay, () => {
 
 .floating-ball-tool svg { width: 17px; height: 17px; }
 .is-touch-capable :is(.floating-ball-tool, .floating-ball-manga) svg { width: 20px; height: 20px; }
-.is-touch-capable .floating-ball-manga.has-counter svg { width: 18px; height: 18px; transform: translateY(-4px); }
+.is-touch-capable .floating-ball-manga.has-counter svg { transform: translateY(-4px) scale(0.9); }
 
 .translation-indicator {
   position: absolute;

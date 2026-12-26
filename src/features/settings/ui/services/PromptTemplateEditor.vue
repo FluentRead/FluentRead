@@ -267,13 +267,12 @@ const actions = computed(() => {
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--surface-soft);
-  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  transition: border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
 }
 
 .prompt-template-field:hover {
-  border-color: #efb5c5;
+  border-color: var(--fr-color-brand-border, color-mix(in srgb, var(--brand) 32%, var(--line)));
   background: var(--surface);
-  box-shadow: 0 8px 22px rgba(31, 40, 61, .045);
 }
 
 .prompt-template-header {
@@ -298,13 +297,13 @@ const actions = computed(() => {
   min-width: 58px;
   min-height: 27px;
   padding: 3px 8px;
-  border: 1px solid #f2c4d1;
-  border-radius: 8px;
+  border: 1px solid var(--fr-color-brand-border, color-mix(in srgb, var(--brand) 32%, var(--line)));
+  border-radius: var(--fr-radius-sm, 8px);
   color: var(--brand-strong);
   background: var(--brand-soft);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  font-weight: 750;
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 700;
   letter-spacing: .01em;
 }
 
@@ -318,7 +317,7 @@ const actions = computed(() => {
 
 .prompt-role-copy strong {
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--fr-text-sm, 12px);
   font-weight: 700;
   line-height: 1.45;
 }
@@ -327,7 +326,7 @@ const actions = computed(() => {
 .prompt-template-limit,
 .prompt-template-hint {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fr-text-xs, 11px);
   line-height: 1.5;
 }
 
@@ -342,17 +341,16 @@ const actions = computed(() => {
   min-height: 110px;
   margin-top: 12px;
   padding: 12px 13px;
-  border: 1px solid #dfe4ed;
+  border: 1px solid var(--fr-color-line-strong, var(--line));
   border-radius: 13px;
   color: var(--ink);
   background: var(--surface);
   box-shadow: 0 1px 2px rgba(31, 40, 61, .035);
-  outline: none;
   resize: vertical;
-  font-family: Inter, "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 13px;
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: var(--fr-text-base, 13px);
   line-height: 1.65;
-  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+  transition: border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
 }
 
 .prompt-template-textarea:hover {
@@ -362,7 +360,12 @@ const actions = computed(() => {
 .prompt-template-textarea:focus {
   border-color: var(--brand);
   background: var(--surface);
-  box-shadow: var(--fr-focus-ring, 0 0 0 3px rgba(239, 71, 118, .12));
+}
+
+.prompt-template-textarea:focus-visible {
+  border-color: var(--brand);
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
+  outline-offset: 2px;
 }
 
 .prompt-template-textarea::placeholder { color: var(--muted); opacity: .82; }
@@ -415,7 +418,7 @@ const actions = computed(() => {
 
 .prompt-token code {
   color: var(--brand-strong);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
   font-size: var(--fr-text-xs, 11px);
   font-weight: 700;
 }
@@ -440,5 +443,13 @@ const actions = computed(() => {
   .prompt-template-limit { padding-top: 0; }
   .prompt-template-textarea { min-height: 150px; }
   .prompt-token-list { justify-content: flex-start; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-template-field,
+  .prompt-template-textarea,
+  .prompt-token {
+    transition: none;
+  }
 }
 </style>

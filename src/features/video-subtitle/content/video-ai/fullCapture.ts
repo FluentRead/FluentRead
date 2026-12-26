@@ -657,7 +657,9 @@ export class VideoAiFullCaptureController {
       };
 
       if ('port' in processor) {
-        processor.port.onmessage = event => receiveAudio([event.data.pcm], event.data.sampleRate);
+        processor.port.onmessage = event => {
+          if (event.data?.pcm) receiveAudio([event.data.pcm], event.data.sampleRate);
+        };
         processor.onprocessorerror = () => {if (this.isCurrentSession(epoch)) this.fail(new Error('当前浏览器无法完整采集媒体音频，请使用桌面版 Edge 或 Chrome'));};
       } else {
         processor.onaudioprocess = event => receiveAudio(Array.from({length: event.inputBuffer.numberOfChannels},
@@ -685,11 +687,15 @@ export class VideoAiFullCaptureController {
         }, FULL_CAPTURE_FINALIZE_DELAY_MS);
       };
       audioVideo.addEventListener('ended', handleVideoEnded);
+      const initialPlaybackRate = video.playbackRate;
       const discontinuity = () => this.fail(new Error('媒体位置或倍速已改变，请重新开始本地字幕'));
-      if (playback) {video.addEventListener('seeking', discontinuity); video.addEventListener('ratechange', discontinuity);}
+      const onRateChange = () => {
+        if (Math.abs(video.playbackRate - initialPlaybackRate) > 1e-3) discontinuity();
+      };
+      if (playback) {video.addEventListener('seeking', discontinuity); video.addEventListener('ratechange', onRateChange);}
       this.videoEndedCleanup = () => {
         audioVideo.removeEventListener('ended', handleVideoEnded);
-        if (playback) {video.removeEventListener('seeking', discontinuity); video.removeEventListener('ratechange', discontinuity);}
+        if (playback) {video.removeEventListener('seeking', discontinuity); video.removeEventListener('ratechange', onRateChange);}
       };
 
       await context.resume();
@@ -868,9 +874,39 @@ export class VideoAiFullCaptureController {
     void this.finishCapture(this.session); return true;
   }
 
+  private async flushWorklet(): Promise<void> {
+    const node = this.processorNode as AudioWorkletNode;
+    await new Promise<void>((resolve) => {
+      const previous = node.port.onmessage;
+      const done = () => {
+        window.clearTimeout(timer);
+        if (this.processorNode === node) node.port.onmessage = previous;
+        resolve();
+      };
+      const timer = window.setTimeout(done, 40);
+      node.port.onmessage = (event) => {
+        const data = event?.data as {type?: unknown} | null | undefined;
+        if (data?.type === 'flushed') {
+          done();
+          return;
+        }
+        try {
+          previous?.call(node.port, event);
+        } catch {
+          done();
+        }
+      };
+      try { node.port.postMessage({type: 'flush'}); } catch { done(); }
+    });
+  }
+
   private async finishCapture(session: number): Promise<void> {
     if (!this.isCurrentSession(session) || this.phase !== 'capturing') return;
     this.clearFinalizeTimer();
+    if (this.processorNode && 'port' in this.processorNode && typeof this.processorNode.port.postMessage === 'function') {
+      await this.flushWorklet();
+      if (!this.isCurrentSession(session) || this.phase !== 'capturing') return;
+    }
     this.stopAudioGraph();
     const capturedSamples = this.audioBlocksStartSample + this.bufferedSamples;
     if (capturedSamples === 0 || !this.audioHasSpeech) {

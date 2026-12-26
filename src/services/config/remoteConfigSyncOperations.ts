@@ -124,6 +124,7 @@ export async function getRemoteSyncStatus<Session extends DriveSession>(
         account: state.lastSyncedAccount ?? null,
         lastSyncedAt: state.lastSyncedAt,
         ...(cleanupPending ? {cleanupPending} : {}),
+        ...(state.remoteCommitPendingLocalSync ? {remoteCommitPendingLocalSync: true as const} : {}),
     };
 }
 
@@ -494,6 +495,7 @@ function resolveCommitTargetConfig(
 async function persistAndApplyCommit<Session extends DriveSession>(
     runtime: RemoteSyncRuntime<Session>,
     session: Session,
+    state: DriveSyncState,
     current: PendingRemoteSync,
     next: DriveSyncConfig,
     direction: DriveSyncDirection,
@@ -530,14 +532,36 @@ async function persistAndApplyCommit<Session extends DriveSession>(
         throw new CloudSyncError('云端配置已变化，请重新生成同步预览。');
     }
     let committedFile: DriveFile;
-    if (direction !== 'download' && remoteChanged) {
+    const didWriteRemote = direction !== 'download' && remoteChanged;
+    if (didWriteRemote) {
         if (current.remote?.file.readOnly) {
             throw new CloudSyncError('云端备份缺少安全覆盖所需的版本信息；仍可恢复，请重新读取后重试。');
+        }
+        // 在写入远端前再次核验本机快照，缩小上传/合并与本地写入之间的竞态窗口。
+        if (!driveValuesEqual(await ports.snapshot(), current.originalLocal)) {
+            throw new CloudSyncError('本机配置已变化，请重新生成同步预览。');
         }
         committedFile = await ports.api.write(session, content, current.remote?.file ?? null);
     } else {
         committedFile = current.remote!.file;
     }
+    const markRemoteCommitPendingLocalSync = async () => {
+        if (!didWriteRemote) return;
+        try {
+            await ports.writeState({
+                version: 1,
+                connected: false,
+                accountId: state.accountId,
+                baseline: state.baseline,
+                lastSyncedAt: state.lastSyncedAt,
+                ...(state.lastSyncedAccount ? {lastSyncedAccount: state.lastSyncedAccount} : {}),
+                ...(state.cleanupPending ? {cleanupPending: true as const} : {}),
+                remoteCommitPendingLocalSync: true,
+            });
+        } catch (stateError) {
+            console.warn('[FluentRead] 标记云端已提交待本机同步状态失败', stateError);
+        }
+    };
     const runLocal = <T>(operation: () => Promise<T>): Promise<T> => (
         ports.runLocalMutation ? ports.runLocalMutation(operation) : operation()
     );
@@ -545,7 +569,12 @@ async function persistAndApplyCommit<Session extends DriveSession>(
     if (localChanged) {
         await runLocal(async () => {
             if (!driveValuesEqual(await ports.snapshot(), current.originalLocal)) {
-                throw new CloudSyncError('本机配置已变化，请重新生成同步预览。');
+                await markRemoteCommitPendingLocalSync();
+                throw new CloudSyncError(
+                    didWriteRemote
+                        ? '云端已更新，但本机配置已变化，请重新预览并完成本机同步。'
+                        : '本机配置已变化，请重新生成同步预览。',
+                );
             }
             try {
                 await ports.apply(next);
@@ -553,9 +582,15 @@ async function persistAndApplyCommit<Session extends DriveSession>(
                 try {
                     await ports.apply(current.originalLocal);
                 } catch {
+                    await markRemoteCommitPendingLocalSync();
                     throw new CloudSyncError('本机保存和恢复失败，请重新打开设置检查配置；云端保留本次加密快照。');
                 }
-                throw new CloudSyncError('本机保存失败，已恢复原配置；请重新预览后重试。');
+                await markRemoteCommitPendingLocalSync();
+                throw new CloudSyncError(
+                    didWriteRemote
+                        ? '云端已更新，但本机保存失败，已恢复原配置；请重新预览后重试完成本机同步。'
+                        : '本机保存失败，已恢复原配置；请重新预览后重试。',
+                );
             }
         });
     }
@@ -567,9 +602,11 @@ async function persistAndApplyCommit<Session extends DriveSession>(
                 try {
                     await runLocal(() => ports.apply(current.originalLocal));
                 } catch {
+                    await markRemoteCommitPendingLocalSync();
                     throw new CloudSyncError('本机学习数据写入和配置恢复失败，请重新打开设置检查配置；云端保留本次加密快照。');
                 }
             }
+            await markRemoteCommitPendingLocalSync();
             throw learningError;
         }
     }
@@ -656,7 +693,7 @@ export async function commitRemoteSync<Session extends DriveSession>(
     if (ports.learning && hasAnyLearningSyncScope(current.learningScope) && direction !== 'upload') {
         await ports.learning.validateApply(direction, current.learningScope, current.remoteLearning, current.mergedLearning, learningSnapshot);
     }
-    return persistAndApplyCommit(runtime, session, current, next, direction, passphrase, targetKeyMode, learningSnapshot);
+    return persistAndApplyCommit(runtime, session, state, current, next, direction, passphrase, targetKeyMode, learningSnapshot);
 }
 
 export interface RotateRemoteEnvelopeOptions {

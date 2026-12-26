@@ -1061,4 +1061,52 @@ describe('模型预热的有界首音频租期', () => {
         await expect(pending).resolves.toMatchObject({text: 'retried-pcm16'});
         disposeLocalVideoTranscriber();
     });
+
+    it('rejects queued prepareJob whose streamId conflicts after another stream claims ownership and clears pendingPrepareEntries synchronously on cancel/dispose', async () => {
+        installWorker();
+        const prepA = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true, streamId: 'stream-a'});
+        await drain();
+        const worker = FakeWorker.instances[0]!;
+        const prepB = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true, streamId: 'stream-b'});
+        await expect(prepB).rejects.toThrow('另一个标签页');
+        await cancelLocalVideoTranscription('stream-a');
+        await expect(prepA).rejects.toThrow('取消');
+        // 同 tick 立即重新预下载同键不得命中陈旧 rejected Promise
+        const prepRetry = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true, streamId: 'stream-a'});
+        await drain();
+        expect(prepRetry).not.toBe(prepA);
+        const retryWorker = FakeWorker.instances.at(-1)!;
+        expect(retryWorker).toBeDefined();
+        disposeLocalVideoTranscriber();
+        await expect(prepRetry).rejects.toThrow('取消');
+        expect(worker.terminated).toBe(true);
+    });
+
+    it('rejects a queued prepareJob in drainQueue when another stream acquired activeStreamId before prepare ran', async () => {
+        installWorker();
+        const downloadGate = deferred();
+        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiQ4ModelFiles').mockReturnValueOnce(downloadGate.promise);
+        try {
+            const bgDownload = prepareLocalVideoTranscriptionModel('tiny');
+            await drain();
+            // queued prepareJob 为 'queued-stream-b'
+            const queuedPrep = prepareLocalVideoTranscriptionModel('base', {keepWarm: true, streamId: 'queued-stream-b'});
+            const rejectedQueued = expect(queuedPrep).rejects.toThrow('另一个标签页');
+            // 在 bgDownload 仍占 queueRunning 时，另一流 A 先抢占 activeStreamId（transcribe 优先于 pendingPrepare 出队！）
+            const preemptA = transcribeLocalVideoAudio({streamId: 'stream-a-preempt', audioPcm16Base64: audio, model: 'tiny'});
+            downloadGate.resolve();
+            await bgDownload;
+            await drain();
+            // stream-a-preempt 先于 queued-stream-b 被 drainQueue 执行，置位 activeStreamId='stream-a-preempt'
+            completeWorker(FakeWorker.instances.at(-1)!);
+            await preemptA;
+            // 下一轮 drainQueue 轮到 queued-stream-b，命中 prepareJob.streamId !== activeStreamId！
+            await rejectedQueued;
+        } finally {
+            downloadGate.resolve();
+            cacheSpy.mockRestore();
+        }
+        await cancelLocalVideoTranscription('stream-a-preempt');
+        disposeLocalVideoTranscriber();
+    });
 });

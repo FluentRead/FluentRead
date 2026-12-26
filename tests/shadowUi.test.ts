@@ -14,8 +14,10 @@ vi.mock('wxt/utils/content-script-ui/shadow-root', () => ({
 vi.mock('webextension-polyfill', () => ({default: mocks.browser}));
 vi.mock('wxt/browser', () => ({browser: mocks.browser}));
 vi.mock('@/src/ui/i18n', () => ({createUiI18nPlugin: vi.fn(() => ({}))}));
+vi.mock('@/src/app/ui/registerUiPorts', () => ({ensureAppUiPortsRegistered: vi.fn(), ensureSharedUiPortsRegistered: vi.fn()}));
 
-import {createVueShadowUi} from '@/src/platform/shadow-ui';
+import {configureShadowUiDefaults, createVueShadowUi} from '@/src/platform/shadow-ui';
+import {ensureAppShadowUiDefaults} from '@/src/app/content/shadowUiDefaults';
 
 function shadowUi() {
   const attributes = new Map<string, string>();
@@ -35,6 +37,7 @@ function shadowUi() {
 }
 
 beforeEach(() => {
+  ensureAppShadowUiDefaults();
   mocks.createApp.mockReset();
   mocks.createShadowRootUi.mockReset();
 });
@@ -581,5 +584,168 @@ describe('Vue Shadow UI 平台适配器', () => {
       name: 'shared-zoom-3', hostId: 'shared-zoom-3', component: {},
     });
     expect(createdObservers).toHaveLength(2);
+  });
+
+  it('supports updating, clearing, and omitting Shadow UI defaults safely', async () => {
+    const fixture = shadowUi();
+    const app = {use: vi.fn(), mount: vi.fn(() => ({})), unmount: vi.fn()};
+    mocks.createApp.mockReturnValue(app);
+    mocks.createShadowRootUi.mockResolvedValue(fixture.ui);
+
+    // Restore defaults for any subsequent tests in the same worker
+    try {
+      configureShadowUiDefaults({sharedTokensCss: '', defaultConfigureApp: undefined});
+      await createVueShadowUi({} as never, {name: 'no-defaults', hostId: 'no-defaults', component: {}});
+      const [, optionsCleared] = mocks.createShadowRootUi.mock.calls.at(-1)!;
+      optionsCleared.onMount({});
+      expect(optionsCleared.css).not.toContain('@layer fr-t{');
+      expect(app.use).not.toHaveBeenCalled();
+
+      // Update CSS to non-empty value and confirm identical updates are idempotent while changed updates rebuild the layer
+      configureShadowUiDefaults({sharedTokensCss: ':host{--fr-test:1}'});
+      configureShadowUiDefaults({sharedTokensCss: ':host{--fr-test:1}'});
+      configureShadowUiDefaults({});
+      mocks.createShadowRootUi.mockResolvedValueOnce({...shadowUi().ui});
+      await createVueShadowUi({} as never, {name: 'custom-tokens', hostId: 'custom-tokens', component: {}});
+      expect(mocks.createShadowRootUi.mock.calls.at(-1)![1].css).toContain('@layer fr-t{:host{--fr-test:1}}');
+    } finally {
+      const [{createUiI18nPlugin}, {default: shadowTokensCss}] = await Promise.all([
+        import('@/src/ui/i18n'),
+        import('@/src/ui/styles/shadow-tokens.css?inline'),
+      ]);
+      configureShadowUiDefaults({
+        sharedTokensCss: shadowTokensCss,
+        defaultConfigureApp: (target) => { target.use(createUiI18nPlugin({shared: true})); },
+      });
+    }
+  });
+
+  it('在异步分块注册 __FLUENTREAD_LAZY_CSS__ 时向活跃 ShadowRoot 热追加样式、避免重复并卸载退订', async () => {
+    class FakeCSSStyleSheet {
+      cssText = '';
+      replaceSync(text: string) { this.cssText = text; }
+    }
+    vi.stubGlobal('CSSStyleSheet', FakeCSSStyleSheet);
+    const {document} = parseHTML('<html><head></head><body></body></html>');
+    vi.stubGlobal('document', document);
+
+    const globals = globalThis as unknown as {
+      __FLUENTREAD_LAZY_CSS__?: Map<string, string>;
+      __FLUENTREAD_LAZY_CSS_CACHE__?: Map<string, unknown>;
+      __FLUENTREAD_LAZY_CSS_LISTENERS__?: Set<(...args: unknown[]) => void>;
+    };
+    const prevMap = globals.__FLUENTREAD_LAZY_CSS__;
+    const prevCache = globals.__FLUENTREAD_LAZY_CSS_CACHE__;
+    const prevListeners = globals.__FLUENTREAD_LAZY_CSS_LISTENERS__;
+    delete globals.__FLUENTREAD_LAZY_CSS__;
+    delete globals.__FLUENTREAD_LAZY_CSS_CACHE__;
+    delete globals.__FLUENTREAD_LAZY_CSS_LISTENERS__;
+    try {
+      const app = {use: vi.fn(), mount: vi.fn(() => ({})), unmount: vi.fn()};
+      mocks.createApp.mockReturnValue(app);
+
+      // 预注册一条样式用于验证建根后去重
+      const initialMap = new Map<string, string>([['Preloaded.css', ':root{--fr-pre:1}']]);
+      globals.__FLUENTREAD_LAZY_CSS__ = initialMap;
+
+      const shadowA = {adoptedStyleSheets: [] as FakeCSSStyleSheet[]};
+      const fixtureA = shadowUi();
+      mocks.createShadowRootUi.mockResolvedValueOnce({...fixtureA.ui, shadow: shadowA});
+      await createVueShadowUi({} as never, {name: 'lazy-a', hostId: 'lazy-a', component: {}});
+      const [, optsA] = mocks.createShadowRootUi.mock.calls.at(-1)!;
+      const mountedA = optsA.onMount({});
+
+      // 降级 <style> 模式下验证初始键不重复、新增键动态追加
+      const fallbackShadow = document.createElement('div');
+      const fixtureB = shadowUi();
+      mocks.createShadowRootUi.mockResolvedValueOnce({...fixtureB.ui, shadow: fallbackShadow});
+      await createVueShadowUi({} as never, {name: 'lazy-b', hostId: 'lazy-b', component: {}});
+      const [, optsB] = mocks.createShadowRootUi.mock.calls.at(-1)!;
+      const mountedB = optsB.onMount({});
+      expect(fallbackShadow.querySelectorAll('style[data-fr-lazy-css]')).toHaveLength(0);
+
+      // 模拟异步 chunk 执行 .set(...)，并验证异常监听不影响其他宿主
+      const liveListeners = (globalThis as unknown as {__FLUENTREAD_LAZY_CSS_LISTENERS__?: Set<() => void>}).__FLUENTREAD_LAZY_CSS_LISTENERS__;
+      liveListeners?.add(() => { throw new Error('broken listener'); });
+      globals.__FLUENTREAD_LAZY_CSS__!.set('FloatingBall-new.css', ':root{color:hotpink}');
+      globals.__FLUENTREAD_LAZY_CSS__!.set('FloatingBall-new.css', ':root{color:hotpink}');
+      globals.__FLUENTREAD_LAZY_CSS__!.set('Empty.css', '');
+      // 验证 @property 与 @font-face 会拆入 documentCss 并追加到 document（跨 ShadowRoot 去重），不会污染共享缓存
+      globals.__FLUENTREAD_LAZY_CSS__!.set(
+        'AtRules.css',
+        '@property --fr-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }\n@font-face { font-family: "FrLazy"; src: local("Arial"); }\n:root{--fr-lazy-color:rebeccapurple}',
+      );
+      const cachedAtRules = globals.__FLUENTREAD_LAZY_CSS_CACHE__!.get('AtRules.css') as {
+        shadowCss: string;
+        documentCss?: string;
+        sheet: FakeCSSStyleSheet | null;
+      };
+      expect(cachedAtRules.documentCss).toContain('@property --fr-angle');
+      expect(cachedAtRules.documentCss).toContain('@font-face');
+      expect(cachedAtRules.shadowCss).toBe(':host{--fr-lazy-color:rebeccapurple}');
+      expect(cachedAtRules.sheet?.cssText).toBe(':host{--fr-lazy-color:rebeccapurple}');
+      const docStyles = document.head.querySelectorAll('style[data-fr-lazy-doc-css="AtRules.css"]');
+      expect(docStyles).toHaveLength(1);
+      expect(docStyles[0].textContent).toContain('@property --fr-angle');
+      expect(docStyles[0].textContent).toContain('@font-face');
+      expect(fallbackShadow.querySelector('style[data-fr-lazy-css="AtRules.css"]')?.textContent).toBe(':host{--fr-lazy-color:rebeccapurple}');
+
+      // 仅含 @property 的样式只注入 documentCss，不在降级 ShadowRoot 中创建空 <style>
+      globals.__FLUENTREAD_LAZY_CSS__!.set(
+        'DocOnly.css',
+        '@property --fr-only-doc { syntax: "<number>"; inherits: false; initial-value: 1; }',
+      );
+      expect(document.head.querySelectorAll('style[data-fr-lazy-doc-css="DocOnly.css"]')).toHaveLength(1);
+      expect(fallbackShadow.querySelector('style[data-fr-lazy-css="DocOnly.css"]')).toBeNull();
+
+      // 若缓存中已有缺少 documentCss 的旧条目，刷新并重新写入拆分后的 documentCss
+      globals.__FLUENTREAD_LAZY_CSS_CACHE__!.set('StaleCache.css', {
+        raw: '@property --fr-stale { syntax: "*"; inherits: false; }.x{color:red}',
+        ctor: FakeCSSStyleSheet,
+        sheet: null,
+        shadowCss: '@property --fr-stale { syntax: "*"; inherits: false; }.x{color:red}',
+      });
+      globals.__FLUENTREAD_LAZY_CSS__!.set(
+        'StaleCache.css',
+        '@property --fr-stale { syntax: "*"; inherits: false; }.x{color:red}',
+      );
+      expect((globals.__FLUENTREAD_LAZY_CSS_CACHE__!.get('StaleCache.css') as {documentCss?: string}).documentCss).toContain('@property --fr-stale');
+
+      // 无 document.head 时仍可安全跳过不抛错，且无 querySelector 时仍可追加
+      const prevHead = Object.getOwnPropertyDescriptor(document, 'head');
+      const prevDocEl = Object.getOwnPropertyDescriptor(document, 'documentElement');
+      try {
+        Object.defineProperty(document, 'head', {configurable: true, value: null});
+        Object.defineProperty(document, 'documentElement', {configurable: true, value: null});
+        globals.__FLUENTREAD_LAZY_CSS__!.set('NoHead.css', '@property --fr-nh { syntax: "*"; inherits: false; }');
+        const noQueryHead = {append: vi.fn()};
+        Object.defineProperty(document, 'head', {configurable: true, value: noQueryHead});
+        globals.__FLUENTREAD_LAZY_CSS__!.set('NoQueryHead.css', '@property --fr-nq { syntax: "*"; inherits: false; }');
+        expect(noQueryHead.append).toHaveBeenCalledTimes(2);
+      } finally {
+        if (prevHead) Object.defineProperty(document, 'head', prevHead);
+        if (prevDocEl) Object.defineProperty(document, 'documentElement', prevDocEl);
+      }
+
+      expect(shadowA.adoptedStyleSheets.some((s) => s.cssText.includes(':host{--fr-pre:1}'))).toBe(true);
+      const appendedA = shadowA.adoptedStyleSheets.filter((s) => s.cssText.includes('hotpink'));
+      expect(appendedA).toHaveLength(1);
+      expect(appendedA[0].cssText).toBe(':host{color:hotpink}');
+
+      const appendedB = fallbackShadow.querySelectorAll('style[data-fr-lazy-css="FloatingBall-new.css"]');
+      expect(appendedB).toHaveLength(1);
+      expect(appendedB[0].textContent).toBe(':host{color:hotpink}');
+
+      // 卸载后退订，不再向已移除宿主追加后续分块样式
+      optsA.onRemove(mountedA);
+      optsB.onRemove(mountedB);
+      globals.__FLUENTREAD_LAZY_CSS__!.set('AfterRemove.css', '.late{display:block}');
+      expect(shadowA.adoptedStyleSheets.some((s) => s.cssText.includes('.late'))).toBe(false);
+      expect(fallbackShadow.querySelector('style[data-fr-lazy-css="AfterRemove.css"]')).toBeNull();
+    } finally {
+      if (prevMap === undefined) delete globals.__FLUENTREAD_LAZY_CSS__; else globals.__FLUENTREAD_LAZY_CSS__ = prevMap;
+      if (prevCache === undefined) delete globals.__FLUENTREAD_LAZY_CSS_CACHE__; else globals.__FLUENTREAD_LAZY_CSS_CACHE__ = prevCache;
+      if (prevListeners === undefined) delete globals.__FLUENTREAD_LAZY_CSS_LISTENERS__; else globals.__FLUENTREAD_LAZY_CSS_LISTENERS__ = prevListeners;
+    }
   });
 });

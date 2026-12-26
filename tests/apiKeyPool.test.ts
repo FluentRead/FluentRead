@@ -146,6 +146,12 @@ describe('createApiKeyPool', () => {
     expect(classifyApiKeyFailure({kind: 'config', message: 'API key expired', statusCode: 400})).toBe('cooldown');
     expect(classifyApiKeyFailure({kind: 'config', message: 'invalid max_tokens', statusCode: 400})).toBe('none');
     expect(classifyApiKeyFailure({kind: 'config', message: 'invalid token count', statusCode: 400})).toBe('none');
+    expect(classifyApiKeyFailure({kind: 'config', message: 'api key\ninvalid', statusCode: 400})).toBe('none');
+    expect(classifyApiKeyFailure({kind: 'config', message: 'token expired', statusCode: 400})).toBe('cooldown');
+    expect(classifyApiKeyFailure({kind: 'config', message: 'expired auth token provided', statusCode: 400})).toBe('cooldown');
+    const started = performance.now();
+    expect(classifyApiKeyFailure({kind: 'config', message: 'api key '.repeat(3750), statusCode: 400})).toBe('none');
+    expect(performance.now() - started).toBeLessThan(20);
     expect(classifyApiKeyFailure({code: 'quota_exceeded'})).toBe('cooldown');
     expect(classifyApiKeyFailure({code: 'generate_error', statusCode: 500})).toBe('penalty');
     expect(classifyApiKeyFailure({kind: 'network', retryable: true})).toBe('penalty');

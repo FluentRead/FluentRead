@@ -68,6 +68,55 @@ describe('background config persistence handler', () => {
         expect(dependencies.saveConfig).toHaveBeenCalledTimes(clients.length + 2);
     });
 
+    it('超上限淘汰时跳过自身与在途客户端，并在积压超过 1 条时连续回收多余基线', async () => {
+        const gates = new Map<string, () => void>();
+        const started = new Map<string, () => void>();
+        const waitStarted = (id: string) => new Promise<void>(resolve => { started.set(id, resolve); });
+        const dependencies = createDependencies({
+            saveConfig: vi.fn(async (cfg: TestConfig) => {
+                const key = cfg.marker;
+                started.get(key)?.();
+                const pending = gates.get(key);
+                if (pending) {
+                    gates.delete(key);
+                    await new Promise<void>(resolve => { gates.set(key, () => { gates.delete(key); pending(); resolve(); }); });
+                }
+            }),
+        });
+        const handler = createConfigPersistenceHandler(dependencies);
+        const send = (clientId: string, sequence: number) => handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            config: {marker: `${clientId}#${sequence}`},
+            clientId,
+            sequence,
+        }, {});
+
+        // 1. 先让全部 512 个 base 客户端提交 seq 1（填满 committedSequenceByClient）
+        const baseIds = Array.from({length: CONFIG_PERSIST_CLIENT_SEQUENCE_LIMIT}, (_, i) => `base-${i}`);
+        await Promise.all(baseIds.map(id => send(id, 1)));
+
+        // 2. 阻塞 persistQueue（overflow-1 持有队列，overflow-2 紧随其后）
+        gates.set('overflow-1#1', () => undefined);
+        const overflow1Started = waitStarted('overflow-1#1');
+        const overflow1 = send('overflow-1', 1);
+        await overflow1Started;
+        const overflow2 = send('overflow-2', 1);
+
+        // 3. 当 overflow-1 与 overflow-2 都在队前时，把全部 512 个 base 客户端的 seq 2 写入 activeRequestsByClient
+        const activeSeq2 = baseIds.map(id => send(id, 2));
+
+        // 4. 释放 overflow-1：此时 map 内 512 个 base-* 全部 active，overflow-1 与 overflow-2 提交时无法淘汰任何旧项 -> map 临时增至 514
+        gates.get('overflow-1#1')!();
+        await Promise.all([overflow1, overflow2, ...activeSeq2]);
+
+        // 5. 全部 512 个 active 结束后，提交 overflow-3 触发连续删除直到 map.size <= 512
+        await send('overflow-3', 1);
+
+        // overflow-1 与 overflow-2（最早非 active）已被淘汰，重发 seq 1 会真正再次落盘
+        await send('overflow-1', 1);
+        expect(dependencies.saveConfig).toHaveBeenCalledTimes(CONFIG_PERSIST_CLIENT_SEQUENCE_LIMIT * 2 + 4);
+    });
+
     it('按扩展 sender 权限保存配置，并记录历史', async () => {
         const dependencies = createDependencies();
         const router = createBackgroundMessageRouter([
@@ -461,14 +510,16 @@ describe('background config persistence handler', () => {
 
         const latest = handler.handle(latestMessage, {});
         await vi.waitFor(() => expect(saveConfig).toHaveBeenCalledOnce());
-        await expect(handler.handle({
+        // 旧序号须等待更高序号 replace 落盘后再返回，避免后者失败时误报 success: true
+        const stale = handler.handle({
             ...latestMessage,
             config: {marker: 'stale-pending'},
             sequence: 1,
-        }, {})).resolves.toEqual({success: true, revision: 4});
+        }, {});
         const duplicate = handler.handle(latestMessage, {});
         releaseSave();
 
+        await expect(stale).resolves.toEqual({success: true, revision: 4});
         await expect(latest).resolves.toEqual({success: true, revision: 4});
         await expect(duplicate).resolves.toEqual({success: true, revision: 4});
         expect(saveConfig).toHaveBeenCalledOnce();
@@ -663,6 +714,47 @@ describe('background config persistence handler', () => {
             {theme: 'light'}, expect.anything(), expect.anything(), expect.anything(),
         );
         expect(dependencies.saveConfig).toHaveBeenCalledTimes(4);
+    });
+
+    it('排队中的 replace 被后续 replace 取代时，若后者写盘失败则前者同样拒绝而非误报成功', async () => {
+        let releaseReady!: () => void;
+        const ready = new Promise<void>(resolve => { releaseReady = resolve; });
+        const dependencies = createDependencies({
+            ready,
+            saveConfig: vi.fn(async (next: TestConfig) => {
+                if (next.marker === 'failing-replace') throw new Error('disk full');
+            }),
+        });
+        const handler = createConfigPersistenceHandler(dependencies);
+
+        const first = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'queued-replace'},
+            clientId: 'replace-fail-client',
+            sequence: 1,
+        }, {});
+        const second = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'failing-replace'},
+            clientId: 'replace-fail-client',
+            sequence: 2,
+        }, {});
+        // 前置拦截路径：seq 0 < seq 2 且 seq 2 尚在途
+        const earlier = handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'earlier-replace'},
+            clientId: 'replace-fail-client',
+            sequence: 1,
+        }, {});
+
+        releaseReady();
+        await expect(first).rejects.toThrow('disk full');
+        await expect(second).rejects.toThrow('disk full');
+        await expect(earlier).rejects.toThrow('disk full');
+        expect(dependencies.saveConfig).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -902,5 +994,58 @@ describe('background config persistence batch handler', () => {
         expect(dependencies.prepareConfigSaveRequest).not.toHaveBeenCalled();
         expect(dependencies.saveConfig).not.toHaveBeenCalled();
         expect(dependencies.getCurrentConfig().marker).toBe('current');
+    });
+
+    it('失败的 replace 不会推进 latestReplaceSequenceByClient，也不吞掉后续或排队的较早 patch', async () => {
+        const saved: string[] = [];
+        let revision = 5;
+        const dependencies = createDependencies({
+            getCurrentRevision: () => revision,
+            saveConfig: vi.fn(async (config) => {
+                saved.push(String(config.marker));
+                revision += 1;
+            }),
+        });
+        const handler = createConfigPersistenceHandler(dependencies);
+
+        // replace(seq=5) 因 stale baseRevision 失败
+        await expect(handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'stale-replace'},
+            clientId: 'client-a',
+            sequence: 5,
+            baseRevision: 1,
+        }, {})).rejects.toThrow('配置已更新');
+
+        // 随后到达的 patch(seq=3) 不得被误判为 superseded 静默跳过
+        await expect(handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'patch',
+            config: {marker: 'kept-patch'},
+            expected: {marker: 'old'},
+            clientId: 'client-a',
+            sequence: 3,
+        }, {})).resolves.toEqual({success: true, revision: 6});
+        expect(saved).toEqual(['kept-patch']);
+
+        // 成功提交 replace(seq=6) 后，更早的 patch(seq=4) 才会被判定为 superseded
+        await expect(handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'replace',
+            config: {marker: 'ok-replace'},
+            clientId: 'client-a',
+            sequence: 6,
+            baseRevision: 6,
+        }, {})).resolves.toEqual({success: true, revision: 7});
+        await expect(handler.handle({
+            type: CONFIG_PERSIST_MESSAGE_TYPE,
+            mode: 'patch',
+            config: {marker: 'stale-patch'},
+            expected: {marker: 'old'},
+            clientId: 'client-a',
+            sequence: 4,
+        }, {})).resolves.toEqual({success: true, revision: 7});
+        expect(saved).toEqual(['kept-patch', 'ok-replace']);
     });
 });

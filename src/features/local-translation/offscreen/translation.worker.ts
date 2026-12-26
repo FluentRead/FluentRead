@@ -178,8 +178,9 @@ async function dispose(): Promise<void> {
     ]);
 }
 
-async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}>): Promise<Translator> {
+async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}>, checkAborted: () => void): Promise<Translator> {
     if (!supportsOpusTranslation()) throw new Error('LOCAL_TRANSLATION_BROWSER_UNSUPPORTED');
+    checkAborted();
     const item = getLocalTranslationModel(request.model);
     const repository = item.engine === 'opus'
         ? resolveOpusTranslationRepository(request.model, request.sourceLanguage!, request.targetLanguage!) : request.model;
@@ -198,6 +199,7 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
         backend = undefined;
         await previousHunyuan.exit();
     }
+    checkAborted();
     const capacity = maxOpusTranslators();
     while (translators.size >= capacity) {
         const oldestKey = translators.keys().next().value!;
@@ -205,6 +207,7 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
         translators.delete(oldestKey);
         await oldest.dispose?.();
     }
+    checkAborted();
     const revision = getTranslationArtifacts(request.model).find((file) => file.repo === repository)?.revision || 'main';
     // v4 probes config and tokenizer metadata before forwarding pipeline's revision.
     // Pipeline creation is serialized; pin these probes to the same files as the weights.
@@ -225,6 +228,7 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
         : create(), localCooperativePacerOptions(false));
     translators.set(repository, instance);
     backend = 'wasm';
+    checkAborted();
     return instance;
 }
 
@@ -238,13 +242,16 @@ export function resolveWllamaThreadCount(pthreadBootstrapAvailable = false): num
     return pthreadBootstrapAvailable ? recommended : 1;
 }
 
-async function getHunyuan(model: string): Promise<Wllama> {
+async function getHunyuan(model: string, checkAborted: () => void): Promise<Wllama> {
     if (!supportsHunyuanTranslation()) throw new Error('LOCAL_TRANSLATION_BROWSER_UNSUPPORTED');
+    checkAborted();
     if (hunyuan && hunyuanModel === model) return hunyuan;
     await dispose();
+    checkAborted();
     const file = getTranslationArtifacts(model)[0];
     if (!file) throw new Error('LOCAL_TRANSLATION_INVALID_MODEL');
     const blob = await translationArtifactBlob(file);
+    checkAborted();
     const makeEngine = () => {
         const engine = new Wllama({default: extensionUrl('fluent-read-ai/wllama.wasm')}, {
             suppressNativeLog: true,
@@ -254,6 +261,7 @@ async function getHunyuan(model: string): Promise<Wllama> {
         return engine;
     };
     const supportsGpu = 'Suspending' in WebAssembly && await detectWebGpuAvailable();
+    checkAborted();
     let engine = makeEngine();
     const load = (gpu: boolean) => paceLocalInitialization(() => engine.loadModel([blob], {
         n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: resolveWllamaThreadCount(false), n_parallel: 1,
@@ -267,6 +275,7 @@ async function getHunyuan(model: string): Promise<Wllama> {
         backend = supportsGpu ? undefined : 'wasm';
     } catch (error) {
         await engine.exit().catch(() => undefined);
+        checkAborted();
         if (!supportsGpu) throw error;
         engine = makeEngine();
         try { await load(false); } catch (fallbackError) { await engine.exit().catch(() => undefined); throw fallbackError; }
@@ -275,6 +284,7 @@ async function getHunyuan(model: string): Promise<Wllama> {
     }
     hunyuan = engine;
     hunyuanModel = model;
+    checkAborted();
     return engine;
 }
 
@@ -298,10 +308,13 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
     try {
         const previous = hunyuan;
         const started = performance.now();
-        const engine = isHunyuan ? await getHunyuan(request.model) : await getTranslator(request);
+        const checkAborted = () => {
+            if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
+            if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
+        };
+        const engine = isHunyuan ? await getHunyuan(request.model, checkAborted) : await getTranslator(request, checkAborted);
         const loadMs = previous === engine ? 0 : performance.now() - started;
-        if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
-        if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
+        checkAborted();
         const chunks = splitLocalTranslationText(request.text);
         const results: string[] = chunks.slice();
         if (isHunyuan) {

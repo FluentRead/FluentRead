@@ -85,8 +85,10 @@ describe('page-independent local model jobs', () => {
     await vi.waitFor(() => expect(fake.download).toHaveBeenCalled());
     const signal = fake.download.mock.calls[0][1] as AbortSignal;
     await vi.waitFor(() => expect(signal.aborted).toBe(true));
-    expect(await phase(manager)).toBe('paused'); expect(failed).toBe(true);
-    expect((await manager.status()).tasks.find(task => task.model === ids.opusZhEn)?.downloadedBytes).toBe(4);
+    expect(await phase(manager)).toBe('error'); expect(failed).toBe(true);
+    const failedTask = (await manager.status()).tasks.find(task => task.model === ids.opusZhEn);
+    expect(failedTask?.downloadedBytes).toBe(4);
+    expect(failedTask?.error).toBe('storage');
   });
 
   it('reports the original storage failure even when recording the queued-job error also fails', async () => {

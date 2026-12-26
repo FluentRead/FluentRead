@@ -256,8 +256,9 @@ export class HoverGestureController {
             return true;
         }
         const parts = this.getConfiguredMouseShortcut().parts;
-        const isModifierOnly = parts.length > 0 && parts.every(part => part === 'control' || part === 'alt');
-        if (isModifierOnly && (event.ctrlKey || event.altKey || event.key === 'Control' || event.key === 'Alt')) return false;
+        const isModifierOnly = parts.length > 0 && parts.every(part => part === 'control' || part === 'alt' || (this.isMac && part === 'meta'));
+        if (isModifierOnly && (event.ctrlKey || event.altKey || (this.isMac && event.metaKey)
+            || event.key === 'Control' || event.key === 'Alt' || (this.isMac && event.key === 'Meta'))) return false;
         if (event.keyCode !== 229 && !isEditingInPage(event, this.deps.document)) return false;
         this.cancelAndResetHoverHotkeyState();
         return true;
@@ -316,7 +317,8 @@ export class HoverGestureController {
     handleKeyDown(event: KeyboardEvent): void {
         if (this.discardTypingGesture(event) || this.discardUnavailableHoverGesture() || event.repeat) return;
         this.pointerModifierFallback = false;
-        if (this.isMac && event.metaKey) {
+        const shortcut = this.getConfiguredMouseShortcut();
+        if (this.isMac && event.metaKey && !shortcut.parts.includes('meta')) {
             if (this.screen.hotkeyPressed) {
                 this.screen.otherKeyPressed = true;
                 this.cancelHoverWork();
@@ -330,7 +332,6 @@ export class HoverGestureController {
             return;
         }
         // 步骤 1：记录当前可信按键集合，只有与配置完全一致时才进入悬浮候选态。
-        const shortcut = this.getConfiguredMouseShortcut();
         const wasShortcutComplete = this.matchesPressed(shortcut.parts);
         addPressedKey(event, this.mouseHotkeysPressed, this.mouseHotkeyByCode, this.isMac);
         if (this.matchesPressed(shortcut.parts) && !this.screen.otherKeyPressed) {
@@ -347,8 +348,11 @@ export class HoverGestureController {
             this.screen.otherKeyPressed = false;
             this.screen.gestureHotkey = shortcut.identity;
             if (this.deps.config.on) {
-                event.preventDefault();
-                if (!allowPropagation) event.stopPropagation();
+                const inEditable = shortcut.pureModifierMask !== 0 && isEditableElementNode(event.target);
+                if (!inEditable) {
+                    event.preventDefault();
+                    if (!allowPropagation) event.stopPropagation();
+                }
                 if (!wasShortcutComplete && shortcut.pureModifierMask !== 0 && this.screen.pointerKnown) {
                     this.tryImmediateModifierHoverLookup(event);
                 }
@@ -401,7 +405,8 @@ export class HoverGestureController {
         }
         if (this.screen.hotkeyPressed && this.screen.pointerKnown && this.mouseHotkeysPressed.size === 0
             && !this.screen.otherKeyPressed && !this.screen.hasSlideTranslation) {
-            if (this.deps.config.on) {
+            const inEditable = isEditableElementNode(event.target);
+            if (this.deps.config.on && !inEditable) {
                 event.preventDefault();
                 // 共享归属绑定手势开始；释放修饰键后仍须让 Document 清理划词/全文按键状态。
                 if (!this.screen.gestureSharedWithSelection) event.stopPropagation();

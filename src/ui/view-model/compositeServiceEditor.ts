@@ -17,16 +17,21 @@ import {
   type CompositeTranslationStrategy,
 } from '@/src/core/config/compositeTranslation'
 import type { ServiceOption } from './serviceCatalog'
-import {filterAvailableTranslationServices} from '@/src/services/translation/capabilities'
-import {markDisabledTranslationServices} from '@/src/core/config/serviceAvailability'
+import { markDisabledTranslationServices } from '@/src/core/config/serviceAvailability'
 
 export type CompositeTranslationDraft = Omit<CompositeTranslationProvider, 'id'>
 export type CompositeTranslationDraftErrors = Partial<Record<'name' | 'services' | 'timeoutMs', string>>
 export const MAX_COMPOSITE_SERVICE_NAME_LENGTH = 80
 
-export function getCompositeMemberOptions(config: Config): ServiceOption[] {
-  return markDisabledTranslationServices(filterAvailableTranslationServices(withCustomOpenAIServiceOptions(options.services, config.customOpenAIProviders)
-    .filter(option => !option.disabled && !isCompositeTranslationProviderId(option.value))), config.disabledTranslationServices)
+export function getCompositeMemberOptions(
+  config: Config,
+  filterAvailable: (options: readonly ServiceOption[]) => ServiceOption[] = (items) => [...items],
+): ServiceOption[] {
+  return markDisabledTranslationServices(
+    filterAvailable(withCustomOpenAIServiceOptions(options.services, config.customOpenAIProviders)
+      .filter(option => !option.disabled && !isCompositeTranslationProviderId(option.value))),
+    config.disabledTranslationServices,
+  )
 }
 
 export function createCompositeTranslationDraft(provider?: CompositeTranslationProvider): CompositeTranslationDraft {

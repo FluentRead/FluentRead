@@ -10,9 +10,15 @@ const styleFields = ['position', 'transform', 'translate', 'rotate', 'scale', 'o
 export type TranslationLayoutStyle = Readonly<Pick<CSSStyleDeclaration, typeof styleFields[number]>> &
     {getPropertyValue: (name: string) => string};
 
+export interface TranslationLayoutBoxMetrics {
+    readonly clientHeight: number;
+    readonly scrollHeight: number;
+}
+
 export interface TranslationLayoutMeasurements {
     style: (element: HTMLElement) => TranslationLayoutStyle | undefined;
     rect: (element: HTMLElement) => DOMRect | undefined;
+    boxMetrics: (element: HTMLElement) => TranslationLayoutBoxMetrics | undefined;
     invalidate: () => void;
 }
 
@@ -53,6 +59,7 @@ class LayoutStyleSnapshot implements TranslationLayoutStyle {
 export function createTranslationLayoutMeasurements(): TranslationLayoutMeasurements {
     let styles = new WeakMap<HTMLElement, TranslationLayoutStyle | undefined>();
     let rects = new WeakMap<HTMLElement, DOMRect | undefined>();
+    let boxMetricsMap = new WeakMap<HTMLElement, TranslationLayoutBoxMetrics | undefined>();
     return {
         style(element) {
             if (styles.has(element)) return styles.get(element);
@@ -71,9 +78,19 @@ export function createTranslationLayoutMeasurements(): TranslationLayoutMeasurem
             rects.set(element, rect);
             return rect;
         },
+        boxMetrics(element) {
+            if (boxMetricsMap.has(element)) return boxMetricsMap.get(element);
+            let metrics: TranslationLayoutBoxMetrics | undefined;
+            try {
+                metrics = {clientHeight: element.clientHeight, scrollHeight: element.scrollHeight};
+            } catch { /* 布局不可读取。 */ }
+            boxMetricsMap.set(element, metrics);
+            return metrics;
+        },
         invalidate() {
             styles = new WeakMap();
             rects = new WeakMap();
+            boxMetricsMap = new WeakMap();
         },
     };
 }

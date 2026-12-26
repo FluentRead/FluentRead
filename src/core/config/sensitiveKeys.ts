@@ -4,7 +4,7 @@
  * 主要内容：将 camelCase、连续大写缩写、空格和符号统一为 snake_case，再匹配明确的凭据词族，同时排除 requireApiKey、apiKeyRecoveryMs 等描述安全策略而非秘密的字段。
  * 模块边界：本文件只判断字段名且保持纯函数，不遍历对象、不修改值、不记录任何凭据；递归清理行为由 credentials 和 diff 模块各自调用。
  */
-const SENSITIVE_KEY_PATTERN = /(?:^|_)(?:password|passwd|credential|authorization|secret|api_keys?|access_key|private_key|secret_key|api_token|access_token|refresh_token|auth_token|id_token)(?:_|$)/u;
+const SENSITIVE_KEY_PATTERN = /(?:^|_)(?:password|passwd|credential|authorization|secret|api_keys?|apikeys?|access_key|private_key|secret_key|api_token|access_token|refresh_token|auth_token|id_token)(?:_|$)/u;
 const SENSITIVE_KEY_CACHE_LIMIT = 1024;
 const sensitiveKeyCache = new Map<string, boolean>();
 

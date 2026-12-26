@@ -32,6 +32,7 @@ import {
 
 export function createImageRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
     let removingOcrModels = false;
+    let downloadingOcrModels = 0;
     const imageRequests = createCancellableRequestTracker(512);
     const activeImageOperations = imageRequests.active;
     let legacyImageRequestSequence = 0;
@@ -166,7 +167,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
         FLUENT_READ_IMAGE_OCR_REMOVE_OFFSCREEN: (message, _sender, sendResponse) => {
             respondWith(async () => {
                 if (!dependencies.removeOcrLanguages) throw new Error('语言包清除不可用');
-                if (activeImageOperations.size || removingOcrModels) throw new Error('图片识别正在运行，请完成后再清除语言包');
+                if (activeImageOperations.size || removingOcrModels || downloadingOcrModels > 0) throw new Error('图片识别正在运行，请完成后再清除语言包');
                 removingOcrModels = true;
                 try { await dependencies.removeOcrLanguages(parseOcrLanguages(message.languages)); }
                 finally { removingOcrModels = false; }
@@ -183,7 +184,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
         FLUENT_READ_MANGA_MODEL_REMOVE_OFFSCREEN: (_message, _sender, sendResponse) => {
             respondWith(async () => {
                 if (!dependencies.removeMangaModels) throw new Error('漫画识别模型管理不可用');
-                if (activeImageOperations.size || removingOcrModels) throw new Error('图片识别正在运行，请完成后再清除语言包');
+                if (activeImageOperations.size || removingOcrModels || downloadingOcrModels > 0) throw new Error('图片识别正在运行，请完成后再清除语言包');
                 removingOcrModels = true;
                 try { await dependencies.removeMangaModels(); }
                 finally { removingOcrModels = false; }
@@ -191,11 +192,12 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
             return true;
         },
         FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN: (message, _sender, sendResponse) => {
-            respondWith(
-                () => dependencies.downloadOcrLanguages(parseOcrLanguages(message.languages)),
-                sendResponse,
-                () => ({success: true}),
-            );
+            respondWith(async () => {
+                if (removingOcrModels) throw new Error('正在清除语言包，请稍后重试');
+                downloadingOcrModels += 1;
+                try { await dependencies.downloadOcrLanguages(parseOcrLanguages(message.languages)); }
+                finally { downloadingOcrModels -= 1; }
+            }, sendResponse, () => ({success: true}));
             return true;
         },
     }, () => {

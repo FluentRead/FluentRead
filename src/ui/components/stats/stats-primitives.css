@@ -104,7 +104,7 @@
   border-radius: var(--fr-radius-md);
   background: var(--surface);
   box-shadow: var(--fr-shadow-xs);
-  transition: border-color var(--fr-duration-instant) var(--fr-ease-out), box-shadow var(--fr-duration-instant) var(--fr-ease-out);
+  transition: border-color var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-stats-select-shell:focus-within {
@@ -169,7 +169,7 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--fr-duration-fast) var(--fr-ease-out), background-color var(--fr-duration-fast) var(--fr-ease-out), box-shadow var(--fr-duration-fast) var(--fr-ease-out);
+  transition: color var(--fr-duration-fast) var(--fr-ease-out), background-color var(--fr-duration-fast) var(--fr-ease-out);
 }
 
 .fr-stats-range button:hover:not(.active) {
@@ -576,7 +576,8 @@ figure.fr-stats-card {
   height: 100%;
   border-radius: inherit;
   background: var(--fr-success-indicator);
-  transition: width var(--fr-duration-normal) var(--fr-ease-out);
+  transform-origin: left center;
+  transition: transform var(--fr-duration-normal) var(--fr-ease-out), opacity var(--fr-duration-normal) var(--fr-ease-out);
 }
 
 .fr-stats-kpi-footer {
@@ -871,7 +872,8 @@ figure.fr-stats-card {
   min-height: 0;
   overflow: hidden;
   border-radius: 6px 6px 0 0;
-  transition: height var(--fr-duration-normal) var(--fr-ease-out);
+  transform-origin: bottom center;
+  transition: transform var(--fr-duration-normal) var(--fr-ease-out), opacity var(--fr-duration-normal) var(--fr-ease-out);
 }
 
 .fr-stats-chart-fill > span {

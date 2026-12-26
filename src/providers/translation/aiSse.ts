@@ -5,7 +5,7 @@
  * 模块边界：仅处理单次流式 HTTP 响应体解析，不读取全局配置、不发起网络请求、不持有页面状态；非流式响应仍由 aiHttp 复用 readJsonResponse。
  */
 
-import {abortErrorFromSignal} from '@/src/platform/http/runtime';
+import {abortErrorFromSignal, cancelResponseReader} from '@/src/platform/http/runtime';
 import type {TranslationModelUsageObservation} from '@/src/services/translation/types';
 
 export interface AiSseResult {
@@ -57,14 +57,31 @@ export async function readSseEvents(
         }
         if (cursor < text.length) pendingParts.push(text.slice(cursor));
     };
+    let rejectPendingRead: ((reason?: unknown) => void) | null = null;
     const onAbort = () => {
         void reader.cancel().catch(() => undefined);
+        const pendingReject = rejectPendingRead;
+        rejectPendingRead = null;
+        pendingReject?.(abortErrorFromSignal(signal));
     };
+    const readNext = () => new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+        rejectPendingRead = reject;
+        reader.read().then(
+            (result) => {
+                rejectPendingRead = null;
+                resolve(result);
+            },
+            (error) => {
+                rejectPendingRead = null;
+                reject(error);
+            },
+        );
+    });
     signal.addEventListener('abort', onAbort, {once: true});
     try {
         for (;;) {
             if (signal.aborted) throw abortErrorFromSignal(signal);
-            const {done, value} = await reader.read();
+            const {done, value} = await readNext();
             if (signal.aborted) throw abortErrorFromSignal(signal);
             if (done) break;
             pushDecoded(decoder.decode(value, {stream: true}));
@@ -74,9 +91,9 @@ export async function readSseEvents(
         if (pendingParts.length > 0) consumeLine(pendingParts.join(''));
         if (signal.aborted) throw abortErrorFromSignal(signal);
     } finally {
+        rejectPendingRead = null;
         signal.removeEventListener('abort', onAbort);
-        try { await reader.cancel(); } catch { /* 保留原始流错误。 */ }
-        finally { reader.releaseLock(); }
+        cancelResponseReader(reader);
     }
 }
 

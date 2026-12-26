@@ -94,6 +94,57 @@ function compensateDialogScale(dialog: HTMLDialogElement, slot: HTMLElement): vo
     }
 }
 
+interface Jacobian2x2 {
+    key: string;
+    a: number;
+    b: number;
+    c: number;
+    d: number;
+    determinant: number;
+}
+
+const slotJacobianCache = new WeakMap<HTMLElement, Jacobian2x2>();
+
+function parseLinear2x2(transform: string): [number, number, number, number] {
+    const matrix = transform.match(/^matrix\(([^)]+)\)$/u);
+    if (matrix) {
+        const v = matrix[1]!.split(',').map(Number);
+        if (v.length >= 4 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]) && Number.isFinite(v[3])) {
+            return [v[0]!, v[2]!, v[1]!, v[3]!];
+        }
+    }
+    const matrix3d = transform.match(/^matrix3d\(([^)]+)\)$/u);
+    if (matrix3d) {
+        const v = matrix3d[1]!.split(',').map(Number);
+        if (v.length >= 6 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[4]) && Number.isFinite(v[5])) {
+            return [v[0]!, v[4]!, v[1]!, v[5]!];
+        }
+    }
+    return [1, 0, 0, 1];
+}
+
+function readTransformKey(slot: HTMLElement, view: Window): {key: string; a: number; b: number; c: number; d: number; determinant: number} {
+    let parentTransform = 'none';
+    try {
+        if (slot.parentElement) parentTransform = view.getComputedStyle(slot.parentElement).transform || 'none';
+    } catch {
+        // 样式读取失败时退回单位矩阵估算，必要时再执行单次探针校准。
+    }
+    const [a, b, c, d] = parseLinear2x2(parentTransform);
+    // 仅由父包含块的线性变换决定 left/top 到屏幕坐标的雅可比矩阵。
+    return {key: parentTransform, a, b, c, d, determinant: a * d - b * c};
+}
+
+function applyOffsetStep(slot: HTMLElement, left: number, top: number, errorX: number, errorY: number, j: Jacobian2x2): void {
+    if (Math.abs(j.determinant) > 0.01) {
+        slot.style.setProperty('left', String(left + (errorX * j.d - j.b * errorY) / j.determinant) + 'px', 'important');
+        slot.style.setProperty('top', String(top + (j.a * errorY - errorX * j.c) / j.determinant) + 'px', 'important');
+    } else {
+        slot.style.setProperty('left', String(left + errorX) + 'px', 'important');
+        slot.style.setProperty('top', String(top + errorY) + 'px', 'important');
+    }
+}
+
 export function calibrateModalDialogHostSlot(slot: HTMLElement): {aligned: boolean; errorX: number; errorY: number} {
     const view = slot.ownerDocument.defaultView;
     if (!view) return {aligned: false, errorX: Infinity, errorY: Infinity};
@@ -101,13 +152,28 @@ export function calibrateModalDialogHostSlot(slot: HTMLElement): {aligned: boole
     // therefore recreates the viewport origin, independent of document scroll.
     const targetX = 0;
     const targetY = 0;
+    let rect = slot.getBoundingClientRect();
+    let errorX = targetX - rect.left;
+    let errorY = targetY - rect.top;
+    if (Math.abs(errorX) <= CALIBRATION_TOLERANCE && Math.abs(errorY) <= CALIBRATION_TOLERANCE) {
+        return {aligned: true, errorX, errorY};
+    }
+
+    const analytical = readTransformKey(slot, view);
+    const cached = slotJacobianCache.get(slot);
+    const initialJacobian = cached?.key === analytical.key ? cached : analytical;
+    applyOffsetStep(slot, readPixelStyle(slot, 'left'), readPixelStyle(slot, 'top'), errorX, errorY, initialJacobian);
+
+    rect = slot.getBoundingClientRect();
+    errorX = targetX - rect.left;
+    errorY = targetY - rect.top;
+    if (Math.abs(errorX) <= CALIBRATION_TOLERANCE && Math.abs(errorY) <= CALIBRATION_TOLERANCE) {
+        slotJacobianCache.set(slot, initialJacobian);
+        return {aligned: true, errorX, errorY};
+    }
+
+    // 仅当解析矩阵与实际包含块变换不一致时回退一次探针测量并缓存雅可比矩阵。
     for (let pass = 0; pass < CALIBRATION_PASSES; pass += 1) {
-        const rect = slot.getBoundingClientRect();
-        const errorX = targetX - rect.left;
-        const errorY = targetY - rect.top;
-        if (Math.abs(errorX) <= CALIBRATION_TOLERANCE && Math.abs(errorY) <= CALIBRATION_TOLERANCE) {
-            return {aligned: true, errorX, errorY};
-        }
         const left = readPixelStyle(slot, 'left');
         const top = readPixelStyle(slot, 'top');
         slot.style.setProperty('left', String(left + 1) + 'px', 'important');
@@ -120,19 +186,17 @@ export function calibrateModalDialogHostSlot(slot: HTMLElement): {aligned: boole
         const b = topRect.left - rect.left;
         const c = leftRect.top - rect.top;
         const d = topRect.top - rect.top;
-        const determinant = a * d - b * c;
-        if (Math.abs(determinant) > 0.01) {
-            slot.style.setProperty('left', String(left + (errorX * d - b * errorY) / determinant) + 'px', 'important');
-            slot.style.setProperty('top', String(top + (a * errorY - errorX * c) / determinant) + 'px', 'important');
-        } else {
-            slot.style.setProperty('left', String(left + errorX) + 'px', 'important');
-            slot.style.setProperty('top', String(top + errorY) + 'px', 'important');
+        const probed: Jacobian2x2 = {key: analytical.key, a, b, c, d, determinant: a * d - b * c};
+        applyOffsetStep(slot, left, top, errorX, errorY, probed);
+        rect = slot.getBoundingClientRect();
+        errorX = targetX - rect.left;
+        errorY = targetY - rect.top;
+        if (Math.abs(errorX) <= CALIBRATION_TOLERANCE && Math.abs(errorY) <= CALIBRATION_TOLERANCE) {
+            slotJacobianCache.set(slot, probed);
+            return {aligned: true, errorX, errorY};
         }
     }
-    const rect = slot.getBoundingClientRect();
-    const errorX = targetX - rect.left;
-    const errorY = targetY - rect.top;
-    return {aligned: Math.abs(errorX) <= CALIBRATION_TOLERANCE && Math.abs(errorY) <= CALIBRATION_TOLERANCE, errorX, errorY};
+    return {aligned: false, errorX, errorY};
 }
 
 function observerTargets(dialog: HTMLDialogElement): Set<Node> {

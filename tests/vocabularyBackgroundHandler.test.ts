@@ -21,7 +21,7 @@ import {
 function protocolTypeDiagnostics(body: string): string[] {
     const file = resolve(process.cwd(), '.vocabulary-protocol-contract.ts');
     const options: ts.CompilerOptions = {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,
-        moduleResolution:ts.ModuleResolutionKind.Bundler,strict:true,skipLibCheck:true,noEmit:true,types:[]};
+        moduleResolution:ts.ModuleResolutionKind.Bundler,paths:{'@/*':['./*']},strict:true,skipLibCheck:true,noEmit:true,types:[]};
     const host = ts.createCompilerHost(options); const original = host.getSourceFile.bind(host);
     host.getSourceFile = (name,languageVersion,onError,createNew) => name === file
         ? ts.createSourceFile(name,body,languageVersion,true) : original(name,languageVersion,onError,createNew);
@@ -546,5 +546,37 @@ describe('vocabulary browser changed broadcaster', () => {
             success: false,
             error: {code: 'invalid-input'},
         });
+    });
+
+    it('rejects spanning incognito tab and sender flags in browser vocabulary undo and material workspace checks', async () => {
+        vi.resetModules();
+        vi.doMock('webextension-polyfill', () => ({
+            default: {
+                extension: {inIncognitoContext: false},
+                runtime: {
+                    id: 'fixture-id',
+                    getURL: (p: string) => `chrome-extension://fixture-id${p.startsWith('/') ? p : `/${p}`}`,
+                    sendMessage: vi.fn(async () => undefined),
+                },
+            },
+        }));
+        const {createBrowserVocabularyUndoOptions, createBrowserMaterialHandler} = await import('@/src/app/background/handlers/vocabulary');
+        const undoOptions = createBrowserVocabularyUndoOptions();
+        const trustedOptions = {id: 'fixture-id', url: 'chrome-extension://fixture-id/options.html'};
+        expect(undoOptions.isTrustedUndoSender(trustedOptions)).toBe(true);
+        expect(undoOptions.isTrustedUndoSender({...trustedOptions, tab: {incognito: true}})).toBe(false);
+        expect(undoOptions.isTrustedUndoSender({...trustedOptions, incognito: true})).toBe(false);
+
+        const materialHandler = createBrowserMaterialHandler({
+            ready: Promise.resolve(),
+            config: {on: true, vocabularyBookEnabled: true, harness: {enabled: false} as never, disabledExtensionDomains: []},
+            vocabularyBook: {list: async () => []},
+        });
+        await expect(materialHandler.handle({type: 'fluentReadMaterials', action: 'workspaceArchive', id: 'missing'}, {sender: trustedOptions}))
+            .resolves.toMatchObject({success: false, error: {code: expect.not.stringMatching(/^privacy-disabled$/u)}});
+        await expect(materialHandler.handle({type: 'fluentReadMaterials', action: 'workspaceArchive', id: 'missing'}, {sender: {...trustedOptions, tab: {incognito: true}}}))
+            .resolves.toMatchObject({success: false, error: {code: 'privacy-disabled'}});
+        vi.doUnmock('webextension-polyfill');
+        vi.resetModules();
     });
 });

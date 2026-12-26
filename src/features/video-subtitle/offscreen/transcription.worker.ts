@@ -450,6 +450,7 @@ async function transcribeAudioOnce(
   generationAudioSeconds = boundedAudio.length / 16_000,
   forcedLanguageDetection?: ReusedLanguageDetection,
   reusedWindow?: ReusedWhisperWindow,
+  remainingTimeoutMs?: number,
 ): Promise<WorkerTranscriptionResult> {
   const transcriber = await getLocalTranscriber(model);
   const inferenceStartedAt = performance.now();
@@ -465,7 +466,7 @@ async function transcribeAudioOnce(
   const explicitSourceLanguage = forcedLanguageDetection?.language
     || normalizedExplicitLanguage
     || lockedLanguage?.language;
-  const inferenceTimeoutMs = getVideoLocalTranscriptionInferenceTimeoutMs(model);
+  const inferenceTimeoutMs = remainingTimeoutMs ?? getVideoLocalTranscriptionInferenceTimeoutMs(model);
   const owned: ReusedWhisperWindow = {encoder: null, processed: null};
   try {
     // 同一窗内的编码复用、语言检测与解码属于单次窗口任务，只在整窗外围安排一次
@@ -527,6 +528,7 @@ async function transcribeAudioOnce(
         autoLanguageLock.reset(sessionKey);
         // 退化重试直接沿用已检出语种与同窗特征/编码张量，不再重复语言检测、STFT 或编码计算。
         const reusable = owned.encoder || owned.processed ? owned : undefined;
+        const retryTimeoutMs = Math.max(1, inferenceTimeoutMs - (performance.now() - inferenceStartedAt));
         const retried = await transcribeAudioOnce(
           request,
           model,
@@ -535,6 +537,7 @@ async function transcribeAudioOnce(
           generationAudioSeconds,
           languageDetection,
           reusable,
+          retryTimeoutMs,
         );
         retried.inferenceMs = performance.now() - inferenceStartedAt;
         return retried;

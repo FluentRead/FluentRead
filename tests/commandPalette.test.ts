@@ -2,6 +2,17 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parseHTML} from 'linkedom';
 import * as Vue from 'vue';
+
+vi.mock('vue', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('vue')>();
+    const TransitionPort = actual.defineComponent({
+        name: 'Transition',
+        inheritAttrs: false,
+        props: {name: String},
+        setup: (_props, {slots}) => () => slots.default?.(),
+    });
+    return {...actual, Transition: TransitionPort};
+});
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import {extractConfigCredentials, sanitizeConfigCredentials} from '@/src/core/config/credentials';
@@ -791,7 +802,10 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
 
         // 样式令牌对齐 shadow-tokens.css（无未定义变量无回退，具备 :focus-visible 焦点环）
         const paletteSource = readFileSync(resolve(process.cwd(), 'src/features/command-palette/ui/CommandPalette.vue'), 'utf8');
+        expect(paletteSource).toContain('<Transition name="fr-palette">');
         expect(paletteSource).toContain('.fr-palette-close:focus-visible');
+        expect(paletteSource).toContain('width: 28px;');
+        expect(paletteSource).toContain('prefers-reduced-motion: reduce');
         expect(paletteSource).toContain('var(--fr-color-surface-hover');
         expect(paletteSource).not.toContain('var(--fr-surface-soft)');
         expect(paletteSource).not.toContain('var(--fr-text-primary)');

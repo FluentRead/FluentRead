@@ -341,6 +341,7 @@ import {
   createSelectionTtsClientRequestId,
 } from '@/src/features/selection-translation/protocol';
 import { createSelectionTtsContentController } from '@/src/features/selection-translation/content/selectionTtsContentController';
+import { createAudioFromBlobUrl, isAllowedExternalAudioUrl, isUserSelectNone } from '@/src/features/selection-translation/content/selectionAudioHelpers';
 import { setSelectionContextMenuHandler } from '@/src/features/selection-translation/content/contextMenuBridge';
 import {normalizeSelectionPageZoom, SELECTION_PAGE_ZOOM_CHANGED, SELECTION_PAGE_ZOOM_REQUEST} from '@/src/features/selection-translation/pageZoom';
 import { VOCABULARY_BOOK_CHANGED_MESSAGE, VOCABULARY_BOOK_MESSAGE, type VocabularyBookResponse } from '@/src/features/vocabulary/protocol';
@@ -2525,7 +2526,7 @@ async function playEdgeSpeech(text: string, language: string, kind: AudioKind, r
       errorCode: typeof response.errorCode === 'string' ? response.errorCode : undefined,
     };
     const nextAudioUrl = base64ToBlobUrl(response.audioBase64, response.contentType || 'audio/mpeg');
-    const nextAudio = new Audio(nextAudioUrl);
+    const nextAudio = createAudioFromBlobUrl(nextAudioUrl);
     nextAudio.preload = 'auto';
     nextAudio.playbackRate = computeRelativePlaybackRate(playbackRate.value, activeAudioSynthesizedRate);
     nextAudio.onended = () => { if (audio === nextAudio) { releasePageAudio(); stopAudio(); } };
@@ -2687,9 +2688,11 @@ async function playGoogleFallback(text: string, language: string, kind: AudioKin
     if (pageAudioBlobUrl) URL.revokeObjectURL(pageAudioBlobUrl);
     return;
   }
-  const speechUrl = pageAudioBlobUrl
-    ?? `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(language)}&client=tw-ob&q=${encodeURIComponent(text)}`;
-  const nextAudio = new Audio(speechUrl);
+  if (!pageAudioBlobUrl) {
+    stopAudio(false);
+    return;
+  }
+  const nextAudio = createAudioFromBlobUrl(pageAudioBlobUrl);
   nextAudio.preload = 'auto';
   activeAudioSynthesizedRate = 1;
   nextAudio.playbackRate = playbackRate.value;
@@ -2723,6 +2726,7 @@ async function playGoogleFallback(text: string, language: string, kind: AudioKin
 
 async function playExternalAudio(url: string, text: string, kind: AudioKind, key: string, requestId: number): Promise<boolean> {
   if (!ttsContentController.isCurrentGeneration(requestId)) return true;
+  if (!isAllowedExternalAudioUrl(url)) return false;
   const nextAudio = new Audio(url);
   activeAudioSynthesizedRate = 1;
   nextAudio.playbackRate = playbackRate.value;
@@ -3066,11 +3070,7 @@ function isInsideUi(target: EventTarget | null): boolean {
   const root = node.getRootNode();
   return Boolean(node === host || host?.contains(node) || (host?.shadowRoot && root === host.shadowRoot));
 }
-const NON_SELECTABLE_POINTER_SELECTOR = [
-  'button', 'select', 'option', 'label', 'summary',
-  '[role="button"]', '[role="slider"]', '[role="scrollbar"]',
-  '[draggable="true"]',
-].join(',');
+const NON_SELECTABLE_POINTER_SELECTOR = 'button,select,option,label,summary,[role="button"],[role="slider"],[role="scrollbar"],[draggable="true"]';
 const SELECTABLE_TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel']);
 const EDITING_TARGET_SELECTOR = 'input:not([type="button"]):not([type="checkbox"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="image"]):not([type="radio"]):not([type="range"]):not([type="reset"]):not([type="submit"]), textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="searchbox"], [role="combobox"], [role="spinbutton"]';
 
@@ -3087,10 +3087,6 @@ function isNonSelectablePointerTarget(target: EventTarget | null): boolean {
     const inputType = (input.getAttribute?.('type') ?? (input as HTMLInputElement).type ?? 'text').trim().toLowerCase() || 'text';
     if (!SELECTABLE_TEXT_INPUT_TYPES.has(inputType)) return true;
   }
-  try {
-    const style = window.getComputedStyle?.(element);
-    if (style && (style.userSelect === 'none' || (style as CSSStyleDeclaration & {webkitUserSelect?: string}).webkitUserSelect === 'none')) return true;
-  } catch { /* 孤立或已脱离文档的节点忽略样式读取 */ }
   return false;
 }
 
@@ -3158,7 +3154,8 @@ function finishMouseSelectionGesture(event: PointerEvent): void {
   selectionPointerAnchor = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
     ? {x: event.clientX, y: event.clientY} : null;
   const liveSelection = readSelectionSnapshot(undefined, event);
-  if (!liveSelection || (!changedDuringGesture && priorSelection && isSameSelection(priorSelection, liveSelection))) {
+  if (!liveSelection || isUserSelectNone(liveSelection.range.startContainer)
+    || (!changedDuringGesture && priorSelection && isSameSelection(priorSelection, liveSelection))) {
     rejectMouseSelectionGesture();
     return;
   }
@@ -3810,7 +3807,7 @@ function handleKeyup(event?: KeyboardEvent): void {
     scheduleSelectionPresentation('tooltip');
     return;
   }
-  if (lastHoverPointer && !isClickSelectionEditingEvent(event)) {
+  if (lastHoverPointer && !event.defaultPrevented && !isClickSelectionEditingEvent(event)) {
     const scanned = scanTextAtPoint(document, lastHoverPointer.x, lastHoverPointer.y);
     if (scanned && !isSelectionInTargetLanguage(scanned.word)) {
       translateExplicitRange(scanned.range);

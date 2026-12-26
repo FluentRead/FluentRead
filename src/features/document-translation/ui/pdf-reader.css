@@ -102,7 +102,7 @@
 .pdf-outline-empty {clear: both; margin: 4px 10px 8px; color: var(--muted); font-size: 11.5px; line-height: 1.45;}
 .pdf-outline-item {clear: both; display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 10px 6px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: inherit; font-size: 12.5px; line-height: 1.45; text-align: left; cursor: pointer;}
 .pdf-outline-item span {flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: start;}
-.pdf-outline-item small {flex: none; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums;}
+.pdf-outline-item small {flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums;}
 .pdf-outline-item:hover {background: var(--surface-soft);}
 .pdf-outline-item.current {color: var(--brand-strong); background: var(--brand-soft); font-weight: 600;}
 .pdf-page-scroll {flex: 1; height: auto; min-width: 0; min-height: 0; overflow: auto; background: var(--reader-canvas, var(--surface-soft)); overscroll-behavior: contain; scrollbar-gutter: stable; overflow-anchor: none; outline: none;}

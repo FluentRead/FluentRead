@@ -7,7 +7,7 @@
  */
 
 import Dexie, {type Table} from 'dexie';
-import {isPolicyConfigKeyName, isSensitiveConfigKey as isSensitiveFieldKey} from '@/src/core/config/sensitiveKeys';
+import {isPolicyConfigKeyName, isSensitiveConfigKey} from '@/src/core/config/sensitiveKeys';
 import {bytesToBase64} from '@/src/shared/function/base64';
 import {
     CONFIG_ENCRYPTION_LEGACY_VERSION,
@@ -89,12 +89,12 @@ function isSessionKey(key: string): boolean {
     return key.startsWith('session:');
 }
 
-export function isSensitiveConfigKey(key: string): boolean {
+export function isSensitiveStorageKey(key: string): boolean {
     if (SENSITIVE_CONFIG_KEY_EXACT.has(key)) return true;
     if (SENSITIVE_CONFIG_KEY_PREFIXES.some(prefix => key.startsWith(prefix))) return true;
     const recordName = key.slice(key.indexOf(':') + 1);
     if (!recordName.includes(':') && isPolicyConfigKeyName(recordName)) return false;
-    return isSensitiveFieldKey(recordName) || SENSITIVE_CONFIG_KEY_PATTERN.test(key);
+    return isSensitiveConfigKey(recordName) || SENSITIVE_CONFIG_KEY_PATTERN.test(key);
 }
 
 function readStorageLocalArea(root: unknown): PersistentKeyStorageArea | null {
@@ -297,7 +297,7 @@ export class EncryptedConfigRepository {
                 record.payload,
                 keyMaterial,
                 this.additionalData(key),
-                {cacheable: !isSensitiveConfigKey(key)},
+                {cacheable: !isSensitiveStorageKey(key)},
             ) as T;
         } catch (error) {
             // session 随机材料在浏览器会话结束后消失；旧 session 密文应安全失效，
@@ -340,7 +340,7 @@ export class EncryptedConfigRepository {
                 record.payload,
                 await this.resolveReadKeyMaterial(key, record.payload.version),
                 this.additionalData(key),
-                {cacheable: !isSensitiveConfigKey(key)},
+                {cacheable: !isSensitiveStorageKey(key)},
             )
             : null;
         if (actual !== expectedValue && JSON.stringify(actual) !== JSON.stringify(expectedValue)) return false;

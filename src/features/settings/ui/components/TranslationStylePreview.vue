@@ -280,4 +280,9 @@ function selectPageFont(value: string | number): void {
 @media (max-width: 460px) {
   .translation-style-preview-page { padding: 14px 14px 12px; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .translation-style-preview-page {
+    transition: none;
+  }
+}
 </style>

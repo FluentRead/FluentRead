@@ -333,7 +333,8 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
 
     // PopupApp onboarding scenario apply must send minimal patch only
     const popupApp = `${read('src/app/popup/PopupApp.vue')}\n${read('src/app/popup/PopupDonationOverlay.vue')}`
-    expect(popupApp).toContain('await persistConfigPatch(patch);')
+    expect(popupApp).toContain('await runtime.persistPatch(patch);')
+    expect(popupApp).toContain('await persistConfigPatch(patch as Partial<PopupViewModelV1>);')
 
     // Surface D: AreaTranslator must eliminate fractional fonts and align dark semantic colors
     const areaVue = read('src/features/area-translation/ui/AreaTranslator.vue')

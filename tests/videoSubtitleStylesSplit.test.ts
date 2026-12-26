@@ -42,6 +42,43 @@ describe('videoSubtitleStyles split byte identity', () => {
     expect(css).toContain('#fr-trans-menu');
     expect(css).toContain('--fr-k-fill');
     expect(css.includes('${')).toBe(false);
-    expect(digest).toBe('9bbc00b878a9f2f33e5facfa0b5afd8455a1ec4a966b713b4c657fd718921129');
+    expect(digest).toBe('6bc0480a511e4d4f17cd69f223f667f4c043cb9bb56f9bdc40a9a89745d7531b');
+  });
+
+  it('softens embedded video player button icon states with accessible focus, reduced-motion, and forced-colors rules', () => {
+    const css = buildVideoSubtitleStyleText(SAMPLE_TOKENS);
+
+    expect(css).toMatch(/#fr-trans-btn\s*\{[^}]*opacity:\s*\.52 !important;[^}]*transition:\s*opacity 160ms cubic-bezier\(0\.23, 1, 0\.32, 1\) !important;/s);
+    expect(css).toMatch(/#fr-trans-btn\.fr-active\s*\{\s*opacity:\s*\.72 !important;\s*\}/);
+    expect(css).toContain('#fr-trans-btn:is(:hover, :focus-visible, [aria-expanded="true"]),\n#fr-trans-btn.fr-active:is(:hover, :focus-visible, [aria-expanded="true"]) {\nopacity: .94 !important;\n}');
+    expect(css).toMatch(/#fr-trans-btn:focus-visible\s*\{\s*outline:\s*2px solid rgba\(255, 255, 255, \.86\) !important;\s*outline-offset:\s*-2px !important;\s*border-radius:\s*6px !important;\s*\}/);
+    expect(css).not.toMatch(/#fr-trans-btn:hover[^{]*\{[^}]*outline:/s);
+    expect(css).toMatch(/#fr-trans-btn\[data-fr-progress\]::after\s*\{[^}]*font-variant-numeric:\s*tabular-nums !important;/s);
+
+    const iconRules = [...css.matchAll(/[^{}]*\.fluent-read-video-subtitle-button-icon[^{]*\{[^}]*\}/g)].map((match) => match[0]);
+    expect(iconRules.length).toBeGreaterThanOrEqual(8);
+    for (const rule of iconRules) {
+      expect(rule).not.toContain('#ef4776');
+      expect(rule).not.toContain('rgba(239, 71, 118');
+      expect(rule).not.toContain('transition: all');
+      expect(rule).not.toMatch(/transition:[^;]*box-shadow/);
+    }
+
+    expect(css).toMatch(/#fr-trans-btn\.fr-active \.fluent-read-video-subtitle-button-icon\s*\{[^}]*background:\s*transparent !important;[^}]*filter:\s*grayscale\(1\)/s);
+    expect(css).toMatch(/#fr-trans-btn:not\(\.fr-active\) \.fluent-read-video-subtitle-button-icon\s*\{[^}]*background:\s*transparent !important;[^}]*filter:\s*grayscale\(1\)/s);
+    expect(css).toContain('#fr-trans-btn:active .fluent-read-video-subtitle-button-icon {\ntransform: scale(.94) !important;\n}');
+    expect(css).toContain('#fr-trans-btn#fr-trans-btn[data-fr-status="error"] .fluent-read-video-subtitle-button-icon {');
+    expect(css).toContain('#fr-trans-btn#fr-trans-btn[data-fr-status="retrying"] .fluent-read-video-subtitle-button-icon {');
+
+    const reducedMotion = css.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(reducedMotion).toContain('#fr-trans-btn,');
+    expect(reducedMotion).toContain('#fr-trans-btn .fluent-read-video-subtitle-button-icon,');
+    expect(reducedMotion).toContain('transition: none !important;');
+    expect(reducedMotion).toContain('#fr-trans-btn:active .fluent-read-video-subtitle-button-icon { transform: none !important; }');
+
+    const forcedColors = css.match(/@media \(forced-colors: active\) \{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(forcedColors).toContain('#fr-trans-btn#fr-trans-btn { opacity: 1 !important; }');
+    expect(forcedColors).toContain('#fr-trans-btn#fr-trans-btn .fluent-read-video-subtitle-button-icon { filter: none !important; }');
+    expect(forcedColors).toContain('#fr-trans-btn#fr-trans-btn.fr-active .fluent-read-video-subtitle-button-icon { border: 1.5px solid Highlight !important; }');
   });
 });

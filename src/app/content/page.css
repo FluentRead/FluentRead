@@ -24,7 +24,17 @@
     inline-size: 0.95em;
     block-size: 0.95em;
     flex: none;
+    border-radius: 3px;
     object-fit: contain;
+    opacity: 0.66;
+    filter: grayscale(0.85);
+    transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1), filter 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.fluentread-arxiv-reading-action > a:is(:hover, :focus-visible) .fluentread-arxiv-reading-icon,
+#abs > a.mobile-submission-download[data-fluentread-paper-reading]:is(:hover, :focus-visible) .fluentread-arxiv-reading-icon {
+    opacity: 0.94;
+    filter: grayscale(0.25);
 }
 
 /* arXiv 的原生侧栏在窄屏会移到页面底部。仅在摘要旁已有入口时，隐藏底部的同一 FluentRead 入口。 */
@@ -224,6 +234,10 @@
         transition: none;
     }
 
+    .fluentread-arxiv-reading-icon {
+        transition: none;
+    }
+
     .fluent-input-translating {
         box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
     }
@@ -234,6 +248,13 @@
 
     .fluent-input-error {
         box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35);
+    }
+}
+
+@media (forced-colors: active) {
+    .fluentread-arxiv-reading-icon {
+        opacity: 1;
+        filter: none;
     }
 }
 

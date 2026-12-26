@@ -746,8 +746,9 @@
   border-right-width: 0;
   border-radius: 18px 0 0 18px;
   transform: translateX(10px);
-  opacity: .34;
-  filter: grayscale(.85);
+  opacity: .26;
+  filter: grayscale(1);
+  transition: transform var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), opacity var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), filter var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   touch-action: none;
 }
 
@@ -1037,4 +1038,5 @@
 @media (forced-colors: active) {
   .fr-manga-reading,.fr-manga-entry,.fr-manga-reading button,.fr-manga-entry button { border-color: ButtonText; }
   .fr-manga-reading button:focus-visible,.fr-manga-entry button:focus-visible { outline-color: Highlight; }
+  .fr-manga-launcher { opacity: 1; filter: none; }
 }

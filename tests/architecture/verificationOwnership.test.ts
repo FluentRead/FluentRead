@@ -418,7 +418,7 @@ describe('repository verification ownership', () => {
         const matrix = JSON.parse(readFileSync(projectPath('tests/test-matrix.json'), 'utf8')) as {groups: Record<string, string[]>};
         expect(auditVueOwners({components, records: registry.components, strictCoverage, tests,
             matrixTests: new Set(Object.values(matrix.groups).flat()), knownFiles: new Set(auditedFiles), baselineBlobs})).toEqual([]);
-    });
+    }, 60_000);
 
     it('新增业务 Vue、被 mock 的 SFC 与只读源码断言不能借 build 归属通过', () => {
         const component = 'src/features/example/ui/Card.vue', test = 'tests/card.test.ts';

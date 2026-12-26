@@ -1633,6 +1633,8 @@ export default defineConfig({
                 'src/features/writing-assistant/ui/composables/useWritingMenuNav.ts',
                 'src/features/writing-assistant/ui/composables/useWritingPanelKeyboard.ts',
                 'src/features/writing-assistant/ui/composables/useWritingVersions.ts',
+                'src/features/video-subtitle/offscreen/whisperFastLogits.ts',
+                'src/features/video-subtitle/offscreen/whisperMelSpectrogram.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

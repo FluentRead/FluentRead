@@ -276,4 +276,202 @@ describe('VideoTranslationScheduler', () => {
     await expect(p).rejects.toMatchObject({name: 'AbortError'});
     expect(neverCalled).not.toHaveBeenCalled();
   });
+
+  it('将等待中的多条预取合并为 2-8 条批量请求，透传 prefetch，支持拆分与异常/空项/数量不匹配回退单句', async () => {
+    const singleCalls: Array<{source: string; prefetch?: boolean}> = [];
+    const batchCalls: Array<{sources: string[]; prefetch: boolean}> = [];
+    const scheduler = new VideoTranslationScheduler(
+      async (source, _signal, prefetch) => {
+        singleCalls.push({source, prefetch});
+        return `single:${source}`;
+      },
+      {
+        translateBatch: async (sources, _signal, prefetch) => {
+          batchCalls.push({sources, prefetch});
+          return sources.map(item => `batch:${item}`);
+        },
+        minBatchSize: 2,
+        maxBatchSize: 4,
+      },
+    );
+
+    // 1. Single active cue bypasses batching and passes prefetch: false; single prefetch passes prefetch: true.
+    await expect(scheduler.request('active-now', false)).resolves.toBe('single:active-now');
+    await expect(scheduler.request('solo-prefetch', true)).resolves.toBe('single:solo-prefetch');
+    expect(singleCalls).toEqual([
+      {source: 'active-now', prefetch: false},
+      {source: 'solo-prefetch', prefetch: true},
+    ]);
+    expect(batchCalls).toEqual([]);
+
+    // 2. 6 queued prefetches split into batches of 4 and 2 (maxBatchSize = 4).
+    const six = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'].map(text => scheduler.request(text, true));
+    await expect(Promise.all(six)).resolves.toEqual(['batch:b1', 'batch:b2', 'batch:b3', 'batch:b4', 'batch:b5', 'batch:b6']);
+    expect(batchCalls).toEqual([
+      {sources: ['b1', 'b2', 'b3', 'b4'], prefetch: true},
+      {sources: ['b5', 'b6'], prefetch: true},
+    ]);
+
+    // 3. Batch throwing error falls back all non-aborted members to single-cue translate.
+    singleCalls.length = 0;
+    const errScheduler = new VideoTranslationScheduler(
+      async (source, _signal, prefetch) => {
+        singleCalls.push({source, prefetch});
+        return `ok:${source}`;
+      },
+      {
+        translateBatch: async () => { throw new Error('batch down'); },
+      },
+    );
+    const errJobs = [errScheduler.request('e1', true), errScheduler.request('e2', true)];
+    await expect(Promise.all(errJobs)).resolves.toEqual(['ok:e1', 'ok:e2']);
+    expect(singleCalls).toEqual([
+      {source: 'e1', prefetch: true},
+      {source: 'e2', prefetch: true},
+    ]);
+
+    // 4. Count mismatch triggers single-cue fallback; partial empty item falls back only that item; promoted item keeps prefetch: false.
+    singleCalls.length = 0;
+    const mismatchScheduler = new VideoTranslationScheduler(
+      async (source, _signal, prefetch) => {
+        singleCalls.push({source, prefetch});
+        return `fb:${source}`;
+      },
+      {
+        translateBatch: async (sources) => {
+          if (sources[0] === 'm1') return ['only-one'];
+          return ['valid-1', '   ', 123 as unknown as string];
+        },
+      },
+    );
+    await expect(Promise.all([mismatchScheduler.request('m1', true), mismatchScheduler.request('m2', true)]))
+      .resolves.toEqual(['fb:m1', 'fb:m2']);
+    const pValid = mismatchScheduler.request('k1', true);
+    const pBlank = mismatchScheduler.request('k2', true);
+    const pWrong = mismatchScheduler.request('k3', true);
+    await expect(Promise.all([pValid, pBlank, pWrong])).resolves.toEqual(['valid-1', 'fb:k2', 'fb:k3']);
+
+    // 5. Partial abort inside an in-flight batch keeps batch alive; aborting remaining member aborts batch signal; clear aborts batch.
+    let batchSignal!: AbortSignal;
+    let resolveBatch!: (values: string[]) => void;
+    const abortScheduler = new VideoTranslationScheduler(
+      async (source, _signal, prefetch) => `single:${source}:${String(prefetch)}`,
+      {
+        translateBatch: (_sources, signal) => {
+          batchSignal = signal;
+          return new Promise<string[]>(resolve => { resolveBatch = resolve; });
+        },
+      },
+    );
+    const j1 = abortScheduler.request('keep-1', true);
+    const j2 = abortScheduler.request('drop-2', true);
+    await tick();
+    expect(abortScheduler.abortPrefetchesNotIn(new Set(['keep-1']))).toEqual(['drop-2']);
+    expect(batchSignal.aborted).toBe(false);
+    // Abort remaining member -> batch signal aborts and both reject with AbortError.
+    expect(abortScheduler.abortPrefetchesNotIn(new Set())).toEqual(['keep-1', 'drop-2']);
+    expect(batchSignal.aborted).toBe(true);
+    resolveBatch(['A', 'B']);
+    await expect(j1).rejects.toMatchObject({name: 'AbortError'});
+    await expect(j2).rejects.toMatchObject({name: 'AbortError'});
+
+    // One member aborted while the other stays wanted -> kept resolves, aborted rejects.
+    let resolvePartial!: (values: string[]) => void;
+    const partialScheduler = new VideoTranslationScheduler(
+      async (source, _signal, prefetch) => `s:${source}:${String(prefetch)}`,
+      {translateBatch: () => new Promise<string[]>(resolve => { resolvePartial = resolve; })},
+    );
+    const pk = partialScheduler.request('pk', true);
+    const pd = partialScheduler.request('pd', true);
+    await tick();
+    partialScheduler.abortPrefetchesNotIn(new Set(['pk']));
+    resolvePartial(['PK-OK', 'PD-DROP']);
+    await expect(pk).resolves.toBe('PK-OK');
+    await expect(pd).rejects.toMatchObject({name: 'AbortError'});
+
+    // Clear before batch microtask runs prevents translateBatch invocation.
+    const unusedBatch = vi.fn(async () => ['never']);
+    const clearScheduler = new VideoTranslationScheduler(async () => 'never', {translateBatch: unusedBatch});
+    const c1 = clearScheduler.request('c1', true);
+    const c2 = clearScheduler.request('c2', true);
+    clearScheduler.clear();
+    await expect(c1).rejects.toMatchObject({name: 'AbortError'});
+    await expect(c2).rejects.toMatchObject({name: 'AbortError'});
+    expect(unusedBatch).not.toHaveBeenCalled();
+
+    // Active batch error while one member was promoted to priority 0 and another aborted.
+    let rejectPromotedBatch!: (error: unknown) => void;
+    const promotedSingleCalls: Array<{source: string; prefetch?: boolean}> = [];
+    const promotedScheduler = new VideoTranslationScheduler(
+      async (source, _signal, prefetch) => {
+        promotedSingleCalls.push({source, prefetch});
+        return `promoted:${source}`;
+      },
+      {
+        translateBatch: () => new Promise<string[]>((_resolve, reject) => {
+          rejectPromotedBatch = reject;
+        }),
+      },
+    );
+    const pm1 = promotedScheduler.request('pm1', true);
+    const pm2 = promotedScheduler.request('pm2', true);
+    await tick();
+    promotedScheduler.request('pm1', false);
+    promotedScheduler.abortPrefetchesNotIn(new Set());
+    rejectPromotedBatch(new Error('batch failed'));
+    await expect(pm1).resolves.toBe('promoted:pm1');
+    await expect(pm2).rejects.toMatchObject({name: 'AbortError'});
+    expect(promotedSingleCalls).toEqual([{source: 'pm1', prefetch: false}]);
+
+    // Pre-microtask batch abort when active slots filled right before flushPrefetchBatch runs.
+    let heldResolve1!: (v: string) => void;
+    let heldResolve2!: (v: string) => void;
+    const busyScheduler = new VideoTranslationScheduler(
+      (source) => new Promise<string>(resolve => {
+        if (source === 'h1') heldResolve1 = resolve;
+        else heldResolve2 = resolve;
+      }),
+      {translateBatch: async (sources) => sources.map(s => `b:${s}`)},
+    );
+    const h1 = busyScheduler.request('h1', false);
+    const bWait1 = busyScheduler.request('bw1', true);
+    const bWait2 = busyScheduler.request('bw2', true);
+    const h2 = busyScheduler.request('h2', false);
+    await tick();
+    heldResolve1('H1');
+    heldResolve2('H2');
+    await expect(Promise.all([h1, h2, bWait1, bWait2])).resolves.toEqual(['H1', 'H2', 'b:bw1', 'b:bw2']);
+
+    // Single-job non-abort error propagates unchanged.
+    const singleErrScheduler = new VideoTranslationScheduler(async () => { throw new Error('single boom'); });
+    await expect(singleErrScheduler.request('boom', false)).rejects.toThrow('single boom');
+
+    // Batch aborted before microtask runs skips translateBatch and hits catch aborted branch.
+    const skippedBatchSpy = vi.fn(async () => ['never']);
+    const preAbortBatch = new VideoTranslationScheduler(async () => 'never', {translateBatch: skippedBatchSpy});
+    const pa1 = preAbortBatch.request('pa1', true);
+    const pa2 = preAbortBatch.request('pa2', true);
+    await Promise.resolve();
+    preAbortBatch.abortPrefetchesNotIn(new Set());
+    await expect(pa1).rejects.toMatchObject({name: 'AbortError'});
+    await expect(pa2).rejects.toMatchObject({name: 'AbortError'});
+    expect(skippedBatchSpy).not.toHaveBeenCalled();
+
+    // Active slots = 1 with minBatchSize = 3 and 2 candidates hits single-cue loop cap at active === 2.
+    const capResolvers: Array<(v: string) => void> = [];
+    const capScheduler = new VideoTranslationScheduler(
+      () => new Promise<string>(resolve => { capResolvers.push(resolve); }),
+      {translateBatch: async (s) => s, minBatchSize: 3, maxBatchSize: 4},
+    );
+    const capActive = capScheduler.request('cap-0', false);
+    const cap1 = capScheduler.request('cap-1', true);
+    const cap2 = capScheduler.request('cap-2', true);
+    await tick();
+    expect(capResolvers).toHaveLength(2);
+    capResolvers.shift()!('C0');
+    capResolvers.shift()!('C1');
+    await tick();
+    capResolvers.shift()!('C2');
+    await expect(Promise.all([capActive, cap1, cap2])).resolves.toEqual(['C0', 'C1', 'C2']);
+  });
 });

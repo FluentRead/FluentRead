@@ -102,11 +102,34 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
     getBatchProfile: (service, model) => resolveDocumentBatchProfile(service, model, config.maxConcurrentTranslations),
     isPersonalCorrectionsEnabled: () => isReadingMemoryEnabled(config),
     lookupPersonalCorrections: async (queries, signal) => {
-        const lookups = await resolvePersonalCorrectionBatch(queries, {signal});
+        const lookups = await resolvePersonalCorrectionBatch(queries, {signal, exactOnly: true});
         return lookups.map(item => item?.exact ? {translation: item.exact.translation} : undefined);
+    },
+    bulkLookupCache: async (origins, context, options) => {
+        if (options.glossaryIds === null) return origins.map(() => null);
+        const {bulkLookupTranslationCache} = await import('@/src/services/translation/cacheManagement');
+        return bulkLookupTranslationCache({
+            origins,
+            context,
+            serviceOverride: options.serviceOverride,
+            modelOverride: options.modelOverride,
+            sourceLanguage: options.sourceLanguage,
+            targetLanguage: options.targetLanguage,
+            enableAIContext: options.enableAIContext,
+            enableNativeBatch: options.enableNativeBatch,
+            pageContext: options.pageContext,
+            subtitleContext: options.subtitleContext,
+            glossaryIds: options.glossaryIds,
+            aiMultiSegment: options.aiMultiSegment,
+            documentBatch: options.documentBatch,
+        }, {signal: options.signal});
     },
     translateText,
     translateTextBatch,
+    translateTextBatchStream: async (sources, context, options, onSegment) => {
+        const {translateTextBatchStreaming} = await import('@/src/services/translation/client');
+        return translateTextBatchStreaming(sources, context, options, onSegment);
+    },
 });
 
 /**

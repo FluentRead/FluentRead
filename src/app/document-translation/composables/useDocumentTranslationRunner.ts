@@ -253,7 +253,7 @@ export async function executeDocumentTranslation(
     }) => {
       if (requestId !== ctx.getTranslationRequestId() || controller.signal.aborted) return;
       commitRecognition(event.document);
-      if (!event.newSegmentIds.length || event.completedPages >= event.totalPages) return;
+      if (!event.newSegmentIds.length) return;
       const scopedIds = activePdfScope
         ? resolvePdfTranslationScope(document!, ctx.pdfScopeMode.value, ctx.pdfPage.value, ctx.pdfScopeRangeInput.value).segmentIds
         : undefined;
@@ -357,72 +357,16 @@ export async function executeDocumentTranslation(
       }
     }
     const current = document;
-    const documentMaterialKey = ctx.activeTask.value?.historyId ? createDocumentMaterialId(ctx.activeTask.value.historyId) : undefined;
-    await translateDocumentSegments(document.segments, {
-      fileName: document.fileName,
-      ...settings,
-      personalCorrectionMaterialId: documentMaterialKey,
-      glossaryIds,
-      glossaryRevision,
-      initialTranslations: [...ctx.translatedSegments.value],
-      ...(segmentIds ? {segmentIds} : {}),
-      ...(retranslateIds ? {retranslateIds} : {}),
-      confirmedTranslationIds: [...ctx.confirmedTranslationIds.value],
-      signal: controller.signal,
-      retryBackoff: ctx.documentRetryBackoff,
-      onRetry: ({delayMs, reason}) => {
-        if (requestId === ctx.getTranslationRequestId() && !controller.signal.aborted) {
-          ctx.retryNotice.value = `${ctx.translateLegacy('翻译服务暂时没有响应，将自动重试')} · ${Math.ceil(delayMs / 1000)}s · ${reason}`;
-        }
-      },
-      onRetryStateChange: ({waiting}) => {
-        if (requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current || controller.signal.aborted) return;
-        ctx.retryWaiting.value = waiting;
-        if (!waiting) ctx.retryNotice.value = '';
-      },
-      onFailure: ({reason}) => {
-        if (requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current || controller.signal.aborted) return;
-        ctx.runState.value = 'failed';
-        ctx.showError(reason);
-      },
-      onRequestPrepared: ({segments, discourseContext}) => {
-        if (requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current || controller.signal.aborted) return;
-        ctx.rawRequestEvidence.value = {
-          segments,
-          discourseContext,
-          enableAIContext: settings.enableAIContext,
-          sourceLanguage: settings.sourceLanguage || '',
-          targetLanguage: settings.targetLanguage || '',
-          glossaryIds,
-          glossaryEnabled,
-          glossarySupported,
-          glossaryLibraries,
-        };
-      },
-      prioritize: ctx.prioritizeReadingPosition,
-      priorityKey: ctx.readingPriorityKey as () => unknown,
-      onSegment: ({id, translation}) => {
-        if (requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current || controller.signal.aborted) return;
-        if (glossaryTask) {
-          if (!translation.trim()) return;
-          glossaryTask.pending.delete(id);
-          ctx.confirmedTranslationIds.value = ctx.confirmedTranslationIds.value.filter(confirmed => confirmed !== id);
-        }
-        if (!ctx.retryWaiting.value) ctx.retryNotice.value = '';
-        ctx.enqueueTranslationSegment(id, translation, requestId);
-      },
-    });
-    ctx.flushTranslationBatch();
-    if (
-      !glossaryTask
+    const shouldTranslateFigures = !glossaryTask
       && current.binary?.kind === 'pdf'
       && ctx.config.documentTranslateImages
       && requestId === ctx.getTranslationRequestId()
       && ctx.parsedDocument.value === current
       && !controller.signal.aborted
-      && collectPdfFigureImageTargets(current).length > 0
-    ) {
-      await ctx.pdfFigureTranslateAll(current, {
+      && collectPdfFigureImageTargets(current).length > 0;
+    let figureTask: Promise<unknown> | undefined;
+    if (shouldTranslateFigures) {
+      figureTask = ctx.pdfFigureTranslateAll(current, {
         sourceLanguage: settings.sourceLanguage,
         targetLanguage: settings.targetLanguage,
         serviceId: settings.serviceOverride,
@@ -452,6 +396,71 @@ export async function executeDocumentTranslation(
           ctx.setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
         },
       });
+      // 防止正文翻译先失败时出现未处理拒绝；下方仍会 await figureTask 传播真实异常或等待其收口。
+      void figureTask.catch(() => undefined);
+    }
+    const documentMaterialKey = ctx.activeTask.value?.historyId ? createDocumentMaterialId(ctx.activeTask.value.historyId) : undefined;
+    try {
+      await translateDocumentSegments(document.segments, {
+        fileName: document.fileName,
+        ...settings,
+        personalCorrectionMaterialId: documentMaterialKey,
+        glossaryIds,
+        glossaryRevision,
+        initialTranslations: [...ctx.translatedSegments.value],
+        ...(segmentIds ? {segmentIds} : {}),
+        ...(retranslateIds ? {retranslateIds} : {}),
+        confirmedTranslationIds: [...ctx.confirmedTranslationIds.value],
+        signal: controller.signal,
+        retryBackoff: ctx.documentRetryBackoff,
+        onRetry: ({delayMs, reason}) => {
+          if (requestId === ctx.getTranslationRequestId() && !controller.signal.aborted) {
+            ctx.retryNotice.value = `${ctx.translateLegacy('翻译服务暂时没有响应，将自动重试')} · ${Math.ceil(delayMs / 1000)}s · ${reason}`;
+          }
+        },
+        onRetryStateChange: ({waiting}) => {
+          if (requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current || controller.signal.aborted) return;
+          ctx.retryWaiting.value = waiting;
+          if (!waiting) ctx.retryNotice.value = '';
+        },
+        onFailure: ({reason}) => {
+          if (requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current || controller.signal.aborted) return;
+          ctx.runState.value = 'failed';
+          ctx.showError(reason);
+        },
+        onRequestPrepared: ({segments, discourseContext}) => {
+          if (requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current || controller.signal.aborted) return;
+          ctx.rawRequestEvidence.value = {
+            segments,
+            discourseContext,
+            enableAIContext: settings.enableAIContext,
+            sourceLanguage: settings.sourceLanguage || '',
+            targetLanguage: settings.targetLanguage || '',
+            glossaryIds,
+            glossaryEnabled,
+            glossarySupported,
+            glossaryLibraries,
+          };
+        },
+        prioritize: ctx.prioritizeReadingPosition,
+        priorityKey: ctx.readingPriorityKey as () => unknown,
+        onSegment: ({id, translation}) => {
+          if (requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current || controller.signal.aborted) return;
+          if (glossaryTask) {
+            if (!translation.trim()) return;
+            glossaryTask.pending.delete(id);
+            ctx.confirmedTranslationIds.value = ctx.confirmedTranslationIds.value.filter(confirmed => confirmed !== id);
+          }
+          if (!ctx.retryWaiting.value) ctx.retryNotice.value = '';
+          ctx.enqueueTranslationSegment(id, translation, requestId);
+        },
+      });
+      ctx.flushTranslationBatch();
+      if (figureTask) await figureTask;
+    } catch (error) {
+      if (figureTask && !controller.signal.aborted) controller.abort();
+      if (figureTask) await figureTask.catch(() => undefined);
+      throw error;
     }
     if (ocrIncompleteCount > 0 && requestId === ctx.getTranslationRequestId() && ctx.parsedDocument.value === current && !controller.signal.aborted) {
       ctx.runState.value = 'failed';

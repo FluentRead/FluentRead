@@ -38,9 +38,9 @@ describe('worker message public contracts', () => {
             inferenceMs: undefined, audioDurationMs: undefined, threads: undefined, dtype: undefined});
         expect(response.detectedLanguage).toBeUndefined();expect(response.encoderReuse).toBeUndefined();
         expect(value.backend).toBe('other');expect(value.detectedLanguage).toBe('not-language');
-        for (const [backend, dtype] of [['webgpu', 'q4'], ['wasm', 'q8']]) {
+        for (const [backend, dtype] of [['webgpu', 'fp16'], ['webgpu', 'q4'], ['wasm', 'q8']]) {
             expect(parseVideoWorkerResponse({...value, backend, dtype, gpuInfo: 'GPU', decodeMs: 0, inferenceMs: 1, audioDurationMs: 2, threads: 1,
-                detectedLanguage: 'en', languageConfidence: .8, languageDetectionMs: 2, encoderReuse: true, encoderDtype: 'fp32', decoderDtype: 'q4'}, 'transcribe'))
+                detectedLanguage: 'en', languageConfidence: .8, languageDetectionMs: 2, encoderReuse: true, encoderDtype: dtype === 'fp16' ? 'fp16' : 'fp32', decoderDtype: dtype === 'fp16' ? 'fp16' : 'q4'}, 'transcribe'))
                 .toMatchObject({backend, dtype, gpuInfo: 'GPU', decodeMs: 0, inferenceMs: 1, audioDurationMs: 2, threads: 1, detectedLanguage: 'en', encoderReuse: true});
         }
     });

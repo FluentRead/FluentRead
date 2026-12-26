@@ -1198,4 +1198,509 @@ describe('本地音视频离线转写与导出会话', () => {
             residencyMod.sharedLocalModelResidency.reset();
         }
     });
+
+    it('增量合并过滤 partial cue 并在重叠窗口覆盖既有 cueId 时安全回滚', async () => {
+        const snapshots: number[] = [];
+        let callIndex = 0;
+        const session = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const message = raw as Record<string, unknown>;
+                if (message.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['base'], available: {tiny: false, base: true, small: false}};
+                }
+                if (message.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    callIndex += 1;
+                    if (callIndex === 1) {
+                        return {
+                            success: true,
+                            text: 'First stable sentence is ready now. We opened the lab',
+                            segments: [
+                                {startMs: 0, endMs: 2_500, text: 'First stable sentence is ready now.'},
+                                {startMs: 10_000, endMs: 11_900, text: 'We opened the lab'},
+                            ],
+                        };
+                    }
+                    return {
+                        success: true,
+                        text: 'We opened the lab every morning',
+                        segments: [{startMs: 0, endMs: 2_200, text: 'We opened the lab every morning'}],
+                    };
+                }
+                return {success: true};
+            },
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: null,
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(24))},
+            onUpdate: (snapshot) => {
+                if (snapshot.phase === 'transcribing') snapshots.push(snapshot.cues.length);
+            },
+        });
+
+        expect(await session.transcribe({arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer}, false)).toBe(true);
+        expect(callIndex).toBe(2);
+        const cues = session.getSnapshot().cues;
+        expect(cues.some(cue => cue.text.includes('every morning'))).toBe(true);
+        expect(cues.filter(cue => cue.text.includes('We opened the lab'))).toHaveLength(1);
+        expect(snapshots.length).toBeGreaterThan(0);
+    });
+
+    it('支持本地媒体 Blob 缓存命中跳过解码/ASR、未命中写回缓存，并容忍指纹或缓存读写异常', async () => {
+        const blob = new Blob([new Uint8Array([1, 2, 3, 4, 5, 6])], {type: 'audio/wav'});
+        const cachedCues = [
+            {startMs: 0, durationMs: 1200, text: 'Cached sentence one.'},
+            {startMs: 1500, durationMs: 1400, text: 'Cached sentence two.'},
+        ];
+        const decodeSpy = vi.fn(async () => makeAudioBuffer(makeSpeechPcm(4)));
+        const hitSend = vi.fn(async (raw: unknown) => {
+            const msg = raw as {type: string; source?: {mediaId?: string}};
+            if (msg.type === 'fluentReadGetVideoAiSubtitleCache') {
+                expect(msg.source?.mediaId).toMatch(/^local:6:[0-9a-f]{64}$/u);
+                return {success: true, hit: true, cues: cachedCues};
+            }
+            throw new Error(`should not send ${msg.type} on cache hit`);
+        });
+        const hitSession = new LocalMediaTranscriptionSession({
+            send: hitSend,
+            translate: async text => `译:${text}`,
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            decode: {decodeAudioData: decodeSpy},
+            onUpdate: () => undefined,
+        });
+        expect(await hitSession.transcribe(blob, true)).toBe(true);
+        expect(decodeSpy).not.toHaveBeenCalled();
+        expect(hitSession.getSnapshot().translatedCount).toBe(2);
+        expect(hitSession.getSnapshot().durationMs).toBe(2900);
+
+        // Cache hit with translateAfter: false skips translation and returns ready immediately.
+        const hitNoTranslate = new LocalMediaTranscriptionSession({
+            send: hitSend,
+            translate: vi.fn(async () => 'unused'),
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            onUpdate: () => undefined,
+        });
+        expect(await hitNoTranslate.transcribe(blob, () => false)).toBe(true);
+        expect(hitNoTranslate.getSnapshot().translatedCount).toBe(0);
+
+        // Cache miss runs ASR and writes completed cues via fluentReadSetVideoAiSubtitleCache.
+        const savedMessages: Array<Record<string, unknown>> = [];
+        const missSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as Record<string, unknown>;
+                if (msg.type === 'fluentReadGetVideoAiSubtitleCache') return {success: true, hit: false, cues: []};
+                if (msg.type === 'fluentReadSetVideoAiSubtitleCache') {
+                    savedMessages.push(msg);
+                    throw new Error('cache write ignored');
+                }
+                if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+                }
+                if (msg.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    return {success: true, text: 'Fresh transcript.', segments: [{startMs: 0, endMs: 1800, text: 'Fresh transcript.'}]};
+                }
+                return {success: true};
+            },
+            translate: async text => `译:${text}`,
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'native-qwen',
+            getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(4))},
+            onUpdate: () => undefined,
+        });
+        expect(await missSession.transcribe(blob, false)).toBe(true);
+        await vi.waitFor(() => expect(savedMessages).toHaveLength(1));
+        expect(savedMessages[0]).toMatchObject({
+            model: 'Qwen/Qwen3-ASR-1.7B',
+            provider: 'native-qwen',
+            nativeBaseUrl: 'http://127.0.0.1:8000',
+            source: {mediaId: expect.stringMatching(/^local:6:/u)},
+        });
+
+        // Cache get rejecting or returning malformed cues falls through gracefully to ASR.
+        for (const badResponse of [
+            () => Promise.reject(new Error('cache get down')),
+            () => Promise.resolve({success: true, hit: true, cues: [null]}),
+            () => Promise.resolve({success: true, hit: true, cues: [{startMs: NaN, durationMs: 1000, text: 'bad'}]}),
+        ]) {
+            const fallbackSession = new LocalMediaTranscriptionSession({
+                send: async (raw) => {
+                    const msg = raw as {type: string};
+                    if (msg.type === 'fluentReadGetVideoAiSubtitleCache') return badResponse();
+                    if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                        return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+                    }
+                    if (msg.type === 'fluentReadTranscribeLocalVideoAudio') {
+                        return {success: true, text: 'Fallback ok.', segments: [{startMs: 0, endMs: 1500, text: 'Fallback ok.'}]};
+                    }
+                    return {success: true};
+                },
+                translate: async text => text,
+                getModel: () => 'small',
+                getSourceLanguage: () => 'en',
+                getTargetLanguage: () => 'zh-Hans',
+                getProvider: () => 'browser',
+                getNativeBaseUrl: () => '',
+                decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(3))},
+                onUpdate: () => undefined,
+            });
+            expect(await fallbackSession.transcribe(blob, false)).toBe(true);
+        }
+
+        // Blob.slice failure in fingerprint computation is ignored gracefully.
+        const brokenBlob = new Blob([new Uint8Array([1, 2, 3])]);
+        Object.defineProperty(brokenBlob, 'slice', {value: () => { throw new Error('slice failed'); }});
+        const brokenSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+                }
+                if (msg.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    return {success: true, text: 'No fingerprint.', segments: [{startMs: 0, endMs: 1500, text: 'No fingerprint.'}]};
+                }
+                return {success: true};
+            },
+            translate: async text => text,
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(3))},
+            onUpdate: () => undefined,
+        });
+        expect(await brokenSession.transcribe(brokenBlob, false)).toBe(true);
+
+        // Cancelling during cache lookup or cache-hit translation returns false safely.
+        let resolveCacheGet!: (value: unknown) => void;
+        const cancelGetSession = new LocalMediaTranscriptionSession({
+            send: (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadGetVideoAiSubtitleCache') {
+                    return new Promise(resolve => { resolveCacheGet = resolve; });
+                }
+                return Promise.resolve({success: true});
+            },
+            translate: async text => text,
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            onUpdate: () => undefined,
+        });
+        const pendingGet = cancelGetSession.transcribe(blob, false);
+        await vi.waitFor(() => expect(resolveCacheGet).toBeTypeOf('function'));
+        cancelGetSession.cancel();
+        resolveCacheGet({success: true, hit: true, cues: cachedCues});
+        expect(await pendingGet).toBe(false);
+
+        const cachedTranslateResolvers: Array<(value: string) => void> = [];
+        const cancelHitTrans = new LocalMediaTranscriptionSession({
+            send: hitSend,
+            translate: () => new Promise<string>(resolve => { cachedTranslateResolvers.push(resolve); }),
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            onUpdate: () => undefined,
+        });
+        const pendingHitTrans = cancelHitTrans.transcribe(blob, true);
+        await vi.waitFor(() => expect(cachedTranslateResolvers.length).toBeGreaterThan(0));
+        cancelHitTrans.cancel();
+        cachedTranslateResolvers.splice(0).forEach(resolve => resolve('late'));
+        expect(await pendingHitTrans).toBe(false);
+    });
+
+    it('多窗口云端翻译与 ASR 流水线并行，本地翻译在低内存或本地 ASR 时严格分阶段隔离', async () => {
+        const makeTwoWindowSend = (releaseSecond: Promise<void>, onSecondStart: () => void) => {
+            let calls = 0;
+            return async (raw: unknown) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['base'], available: {tiny: false, base: true, small: false}};
+                }
+                if (msg.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    calls += 1;
+                    if (calls === 1) {
+                        return {
+                            success: true,
+                            text: 'Window one finalized sentence. Trailing partial',
+                            segments: [
+                                {startMs: 0, endMs: 1_500, text: 'Window one finalized sentence.'},
+                                {startMs: 2_800, endMs: 4_300, text: 'Another finalized line here.'},
+                                {startMs: 5_600, endMs: 7_100, text: 'Third finalized line here.'},
+                                {startMs: 9_000, endMs: 11_500, text: 'Fourth finalized line here.'},
+                            ],
+                        };
+                    }
+                    onSecondStart();
+                    await releaseSecond;
+                    return {
+                        success: true,
+                        text: 'Window two final sentence.',
+                        segments: [{startMs: 0, endMs: 2_500, text: 'Window two final sentence.'}],
+                    };
+                }
+                return {success: true};
+            };
+        };
+
+        let releaseWin2!: () => void;
+        const win2Gate = new Promise<void>(resolve => { releaseWin2 = resolve; });
+        let win2Started!: () => void;
+        const win2StartedPromise = new Promise<void>(resolve => { win2Started = resolve; });
+        let resolvePipelineFail!: (reason?: unknown) => void;
+        const pipelineCalls: string[] = [];
+        const cloudSession = new LocalMediaTranscriptionSession({
+            send: makeTwoWindowSend(win2Gate, () => win2Started()),
+            translate: async (text) => {
+                pipelineCalls.push(text);
+                if (text.includes('Another finalized')) {
+                    await new Promise<void>((_r, reject) => { resolvePipelineFail = reject; });
+                }
+                if (text.includes('Third finalized')) {
+                    throw 'non-error pipeline failure';
+                }
+                return `云译:${text}`;
+            },
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            getTranslationService: () => 'openai',
+            directBinary: null,
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(24))},
+            onUpdate: () => undefined,
+        });
+
+        const cloudTask = cloudSession.transcribe({arrayBuffer: async () => new Uint8Array([1, 2]).buffer}, true);
+        await win2StartedPromise;
+        // Cloud translation already started for window-1 finalized cues BEFORE window-2 ASR completes!
+        await vi.waitFor(() => expect(pipelineCalls.length).toBeGreaterThanOrEqual(2));
+        await vi.waitFor(() => expect(resolvePipelineFail).toBeTypeOf('function'));
+        resolvePipelineFail(new Error('pipeline rate limit'));
+        releaseWin2();
+        expect(await cloudTask).toBe(true);
+        const cloudSnap = cloudSession.getSnapshot();
+        expect(cloudSnap.failedTranslationCount).toBe(2);
+        expect(cloudSnap.cues.find(c => c.text.includes('Window one'))?.translation).toBe('云译:Window one finalized sentence.');
+
+        // Local MT ('localTranslation' / 'chromeTranslator') MUST phase-separate from browser ASR (0 calls during window 2).
+        let localRelease!: () => void;
+        const localGate = new Promise<void>(resolve => { localRelease = resolve; });
+        let localWin2Started!: () => void;
+        const localWin2StartedPromise = new Promise<void>(resolve => { localWin2Started = resolve; });
+        const localTranslate = vi.fn(async (text: string) => `本地:${text}`);
+        const localSession = new LocalMediaTranscriptionSession({
+            send: makeTwoWindowSend(localGate, () => localWin2Started()),
+            translate: localTranslate,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            getTranslationService: () => 'localTranslation',
+            directBinary: null,
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(24))},
+            onUpdate: () => undefined,
+        });
+        const localTask = localSession.transcribe({arrayBuffer: async () => new Uint8Array([1, 2]).buffer}, true);
+        await localWin2StartedPromise;
+        await Promise.resolve();
+        expect(localTranslate).not.toHaveBeenCalled();
+        localRelease();
+        expect(await localTask).toBe(true);
+        expect(localTranslate).toHaveBeenCalled();
+
+        // Cancel while pipelined cloud translation is active aborts cleanly and hits abort error branch.
+        let cancelWin2Release!: () => void;
+        const cancelWin2Gate = new Promise<void>(resolve => { cancelWin2Release = resolve; });
+        let cancelWin2Started!: () => void;
+        const cancelWin2Promise = new Promise<void>(resolve => { cancelWin2Started = resolve; });
+        const cancelPipelineTranslate = vi.fn((_text: string, signal: AbortSignal) => new Promise<string>((_r, reject) => {
+            signal.addEventListener('abort', () => {
+                const err = new Error('aborted');
+                err.name = 'AbortError';
+                reject(err);
+            }, {once: true});
+        }));
+        const cancelPipelineSession = new LocalMediaTranscriptionSession({
+            send: makeTwoWindowSend(cancelWin2Gate, () => cancelWin2Started()),
+            translate: cancelPipelineTranslate,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            getTranslationService: () => 'openai',
+            directBinary: null,
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(24))},
+            onUpdate: () => undefined,
+        });
+        const cancelTask = cancelPipelineSession.transcribe({arrayBuffer: async () => new Uint8Array([1, 2]).buffer}, true);
+        await cancelWin2Promise;
+        await vi.waitFor(() => expect(cancelPipelineTranslate).toHaveBeenCalled());
+        cancelPipelineSession.cancel();
+        cancelWin2Release();
+        expect(await cancelTask).toBe(false);
+
+        // Native-qwen + localTranslation on <=4GB deviceMemory (residency limit 1) also phase-separates.
+        const origNav = globalThis.navigator;
+        vi.stubGlobal('navigator', {...origNav, deviceMemory: 4});
+        let qwenRelease!: () => void;
+        const qwenGate = new Promise<void>(resolve => { qwenRelease = resolve; });
+        let qwenWin2Started!: () => void;
+        const qwenWin2Promise = new Promise<void>(resolve => { qwenWin2Started = resolve; });
+        const qwenTranslate = vi.fn(async (text: string) => `本地:${text}`);
+        const qwenSession = new LocalMediaTranscriptionSession({
+            send: makeTwoWindowSend(qwenGate, () => qwenWin2Started()),
+            translate: qwenTranslate,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'native-qwen',
+            getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+            getTranslationService: () => 'chromeTranslator',
+            directBinary: null,
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(24))},
+            onUpdate: () => undefined,
+        });
+        const qwenTask = qwenSession.transcribe({arrayBuffer: async () => new Uint8Array([1, 2]).buffer}, true);
+        await qwenWin2Promise;
+        await Promise.resolve();
+        expect(qwenTranslate).not.toHaveBeenCalled();
+        qwenRelease();
+        expect(await qwenTask).toBe(true);
+        expect(qwenTranslate).toHaveBeenCalled();
+
+        // Pipeline skipped when translateAfter callback returns false.
+        const skipPipelineTranslate = vi.fn(async (text: string) => text);
+        let skipWin2Release!: () => void;
+        const skipWin2Gate = new Promise<void>(resolve => { skipWin2Release = resolve; });
+        let skipWin2Started!: () => void;
+        const skipWin2Promise = new Promise<void>(resolve => { skipWin2Started = resolve; });
+        const skipSession = new LocalMediaTranscriptionSession({
+            send: makeTwoWindowSend(skipWin2Gate, () => skipWin2Started()),
+            translate: skipPipelineTranslate,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            getTranslationService: () => 'openai',
+            directBinary: null,
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(24))},
+            onUpdate: () => undefined,
+        });
+        const skipTask = skipSession.transcribe({arrayBuffer: async () => new Uint8Array([1, 2]).buffer}, () => false);
+        await skipWin2Promise;
+        skipWin2Release();
+        expect(await skipTask).toBe(true);
+        expect(skipPipelineTranslate).not.toHaveBeenCalled();
+    });
+
+    it('在指纹计算阶段和流水线排空阶段取消均安全收敛为 false', async () => {
+        // Cancel during fingerprint slice().arrayBuffer() returns false before sending cache GET.
+        const slowBlob = new Blob([new Uint8Array([1, 2, 3])]);
+        let resolveSlice!: (buffer: ArrayBuffer) => void;
+        Object.defineProperty(slowBlob, 'slice', {
+            value: () => ({arrayBuffer: () => new Promise<ArrayBuffer>(resolve => { resolveSlice = resolve; })}),
+        });
+        const cancelFpSend = vi.fn(async () => ({success: true}));
+        const cancelFpSession = new LocalMediaTranscriptionSession({
+            send: cancelFpSend,
+            translate: async text => text,
+            getModel: () => 'small',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            onUpdate: () => undefined,
+        });
+        const pendingFp = cancelFpSession.transcribe(slowBlob, false);
+        await vi.waitFor(() => expect(resolveSlice).toBeTypeOf('function'));
+        cancelFpSession.cancel();
+        resolveSlice(new Uint8Array([1, 2, 3]).buffer);
+        expect(await pendingFp).toBe(false);
+        expect(cancelFpSend).not.toHaveBeenCalled();
+
+        // Cancel while waitForPipelineDrain() awaits an in-flight window-1 translation after ASR finishes.
+        const pcm24 = makeSpeechPcm(24);
+        let drainWin2Release!: () => void;
+        const drainWin2Gate = new Promise<void>(resolve => { drainWin2Release = resolve; });
+        let drainWin2Started!: () => void;
+        const drainWin2Promise = new Promise<void>(resolve => { drainWin2Started = resolve; });
+        const drainResolvers: Array<(value: string) => void> = [];
+        let calls = 0;
+        let drainCancelled = false;
+        let drainSession!: LocalMediaTranscriptionSession;
+        drainSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['base'], available: {tiny: false, base: true, small: false}};
+                }
+                if (msg.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    calls += 1;
+                    if (calls === 1) {
+                        return {
+                            success: true,
+                            text: 'Drain window one sentence. Another line.',
+                            segments: [
+                                {startMs: 0, endMs: 1_500, text: 'Drain window one sentence.'},
+                                {startMs: 9_000, endMs: 11_500, text: 'Drain trailing partial.'},
+                            ],
+                        };
+                    }
+                    drainWin2Started();
+                    await drainWin2Gate;
+                    return {
+                        success: true,
+                        text: 'Drain window two sentence.',
+                        segments: [{startMs: 0, endMs: 2_500, text: 'Drain window two sentence.'}],
+                    };
+                }
+                if (msg.type === 'fluentReadCancelLocalVideoTranscription' && !drainCancelled) {
+                    drainCancelled = true;
+                    queueMicrotask(() => drainSession.cancel());
+                }
+                return {success: true};
+            },
+            translate: () => new Promise<string>(resolve => { drainResolvers.push(resolve); }),
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            getTranslationService: () => 'openai',
+            directBinary: null,
+            decode: {decodeAudioData: async () => makeAudioBuffer(pcm24)},
+            onUpdate: () => undefined,
+        });
+        const pendingDrain = drainSession.transcribe({arrayBuffer: async () => new Uint8Array([1, 2]).buffer}, true);
+        await drainWin2Promise;
+        await vi.waitFor(() => expect(drainResolvers.length).toBeGreaterThan(0));
+        drainWin2Release();
+        await vi.waitFor(() => expect(drainCancelled).toBe(true));
+        await Promise.resolve();
+        drainResolvers.splice(0).forEach(resolve => resolve('late'));
+        expect(await pendingDrain).toBe(false);
+    });
 });

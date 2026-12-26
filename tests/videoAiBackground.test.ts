@@ -586,12 +586,11 @@ describe('native video background ownership', () => {
     it.each([undefined, 'complete'])('waits for deferred native transport after cancel: %s', async reason => {
         const f = nativeFixture();
         const transport = deferred<{text: string; model: string; audioDurationMs: number}>();
-        f.nativeTranscribe.mockReturnValue(transport.promise);
+        f.nativeTranscribe.mockReturnValueOnce(transport.promise);
         const work = f.transcribe();
         const rejected = expect(work).rejects.toThrow('generation 已取消');
         await Promise.resolve(); await Promise.resolve();
         expect(f.nativeTranscribe).toHaveBeenCalledOnce();
-        await expect(f.transcribe()).rejects.toThrow('仍在进行');
         let settled = false;
         const cancel = f.cancel(reason).then((value: unknown) => {settled = true; return value;});
         const signal = (f.nativeTranscribe.mock.calls[0] as unknown as [string, {signal: AbortSignal}])[1].signal;
@@ -602,6 +601,59 @@ describe('native video background ownership', () => {
         await rejected;
         await expect(cancel).resolves.toEqual(reason === 'complete' ? {success: true, completed: true} : {success: true});
         expect(f.offscreen.sendIfPresent).not.toHaveBeenCalled();
+    });
+    it('allows bounded native loopback concurrency up to 3, queues the 4th window, cancels queued waiters, and reports model timingSource', async () => {
+        const f = nativeFixture();
+        const gates = [0, 1, 2, 3].map(() => deferred<{text: string; model: string; audioDurationMs: number; segments?: Array<{startMs: number; endMs: number; text: string}>}>());
+        gates.forEach(gate => f.nativeTranscribe.mockReturnValueOnce(gate.promise));
+        const requests = [0, 1, 2, 3].map(() => f.transcribe());
+        await vi.waitFor(() => expect(f.nativeTranscribe).toHaveBeenCalledTimes(3));
+        gates[0]!.resolve({
+            text: 'seg-0',
+            model: selection.model,
+            audioDurationMs: 1000,
+            segments: [{startMs: 0, endMs: 800, text: 'seg-0'}],
+        });
+        await expect(requests[0]).resolves.toMatchObject({success: true, text: 'seg-0', provider: 'native-qwen', timingSource: 'model'});
+        await vi.waitFor(() => expect(f.nativeTranscribe).toHaveBeenCalledTimes(4));
+        gates[1]!.resolve({text: 'seg-1', model: selection.model, audioDurationMs: 1000});
+        gates[2]!.resolve({text: 'seg-2', model: selection.model, audioDurationMs: 1000});
+        gates[3]!.resolve({text: 'seg-3', model: selection.model, audioDurationMs: 1000});
+        await expect(requests[1]).resolves.toMatchObject({timingSource: 'audio-window'});
+        await expect(requests[2]).resolves.toMatchObject({timingSource: 'audio-window'});
+        await expect(requests[3]).resolves.toMatchObject({timingSource: 'audio-window'});
+        await f.cancel('complete');
+
+        // 4th queued waiter rejects immediately on cancel while active transports are awaited.
+        const f2 = nativeFixture();
+        const cancelGates = [0, 1, 2].map(() => deferred<{text: string; model: string; audioDurationMs: number}>());
+        cancelGates.forEach(gate => f2.nativeTranscribe.mockReturnValueOnce(gate.promise));
+        const active = [0, 1, 2].map(() => f2.transcribe());
+        const activeErrors = active.map(p => expect(p).rejects.toThrow('generation 已取消'));
+        await vi.waitFor(() => expect(f2.nativeTranscribe).toHaveBeenCalledTimes(3));
+        const queued = expect(f2.transcribe()).rejects.toThrow('generation 已取消');
+        const otherQueued = expect(f2.transcribe()).rejects.toThrow('generation 已取消');
+        const cancelling = f2.cancel();
+        await queued;
+        await otherQueued;
+        cancelGates.forEach(gate => gate.resolve({text: 'done', model: selection.model, audioDurationMs: 1}));
+        await Promise.all(activeErrors);
+        await expect(cancelling).resolves.toEqual({success: true});
+
+        // One window error cancels queued waiters cleanly without leaving stale owner.
+        const f3 = nativeFixture();
+        const errGates = [0, 1, 2].map(() => deferred<{text: string; model: string; audioDurationMs: number}>());
+        errGates.forEach(gate => f3.nativeTranscribe.mockReturnValueOnce(gate.promise));
+        const errActive = [0, 1, 2].map(() => f3.transcribe());
+        await vi.waitFor(() => expect(f3.nativeTranscribe).toHaveBeenCalledTimes(3));
+        const errQueued = expect(f3.transcribe()).rejects.toThrow('generation 已取消');
+        errGates[0]!.reject(new Error('loopback failure'));
+        await expect(errActive[0]).rejects.toThrow('loopback failure');
+        errGates[1]!.resolve({text: 'ok', model: selection.model, audioDurationMs: 1});
+        errGates[2]!.resolve({text: 'ok', model: selection.model, audioDurationMs: 1});
+        await expect(errActive[1]).rejects.toThrow('generation 已取消');
+        await expect(errActive[2]).rejects.toThrow('generation 已取消');
+        await errQueued;
     });
     it('allows a new generation only after old native cancellation settles', async () => {
         const f = nativeFixture();

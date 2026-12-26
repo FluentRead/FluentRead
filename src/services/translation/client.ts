@@ -546,6 +546,7 @@ function captureTextRequest(options: TranslateOptions, batch = false) {
       ...(options.discourseContext ? {discourseContext: options.discourseContext.slice(0, 2400)} : {}),
       ...(options.subtitleContext ? {subtitleContext: options.subtitleContext.slice(0, SUBTITLE_CONTEXT_LIMIT)} : {}),
       ...(options.enableAIContext !== undefined ? {enableAIContext: options.enableAIContext} : {}),
+      ...(options.maxRetries !== undefined ? {maxRetries: normalizeTranslationMaxRetries(options.maxRetries)} : {}),
     },
   };
 }
@@ -805,6 +806,7 @@ export async function translateTextBatchStreaming(
     context,
     ...pageContextWire,
     origin: pendingOrigins,
+    ...(import.meta.env.BROWSER !== 'userscript' && opts.documentBatch === true ? {documentBatch: true} : {}),
     aiMultiSegment: true,
     requestTimeoutMs: Math.max(1_000, timeout - TRANSLATION_RESPONSE_GRACE_MS),
   };
@@ -903,18 +905,12 @@ export interface VideoTranslateContextOptions {
   prefetch?: boolean;
 }
 
-/**
- * 翻译视频字幕。视频字幕可继承网页默认或独立选择服务，通过 background
- * 统一请求、缓存和错误边界；只发送字幕纯文本及可选有界相邻字幕/篇章参考，允许 X 原语言独立于网页设置。
- */
-export async function translateVideoText(
-  origin: string,
-  signal?: AbortSignal,
-  sourceLanguage?: string,
-  contextOptions?: VideoTranslateContextOptions,
-): Promise<string> {
-  if (signal?.aborted) throw createAbortError();
-  if (!origin || !/\S/u.test(origin)) return origin || '';
+async function prepareVideoTranslationRequest(
+  signal: AbortSignal | undefined,
+  sourceLanguage: string | undefined,
+  contextOptions: VideoTranslateContextOptions | undefined,
+  batch: boolean,
+) {
   const glossary = captureTranslationGlossaryOptions({
     glossaryContext: 'video',
     glossaryIds: config.videoGlossaryIds,
@@ -923,7 +919,7 @@ export async function translateVideoText(
   const service = config.videoService || config.service;
   assertTranslationServiceEnabled(service);
   const timeout = servicesType.isAI(service)
-    ? getTranslationTimeout(service)
+    ? getTranslationTimeout(service, undefined, batch)
     : 20_000;
   const enableNativeBatch = isNativeTranslationBatchEnabled(service, config.nativeBatchTranslationEnabled);
   const model = getFeatureModelById(config, 'video', service);
@@ -936,24 +932,97 @@ export async function translateVideoText(
   const retryPolicy = getTranslationRetryPolicy({}, service);
   const subtitleContext = contextOptions?.subtitleContext?.trim().slice(0, SUBTITLE_CONTEXT_LIMIT);
   const discourseContext = contextOptions?.discourseContext?.trim().slice(0, 2400);
+  return {
+    service,
+    enableNativeBatch,
+    pageContext,
+    newlyRegisteredId,
+    timeout,
+    retryPolicy,
+    baseMessage: {
+      ...glossary,
+      context: `视频字幕：${typeof document === 'undefined' ? '' : document.title}`,
+      ...pageContextWire,
+      enableNativeBatch,
+      useCache,
+      serviceOverride: service,
+      modelOverride: model,
+      thinkingOverride: thinking,
+      sourceLanguage: languages.sourceLanguage,
+      targetLanguage: languages.targetLanguage,
+      ...(subtitleContext ? {subtitleContext} : {}),
+      ...(discourseContext ? {discourseContext} : {}),
+    },
+  };
+}
+
+/**
+ * 翻译视频字幕。视频字幕可继承网页默认或独立选择服务，通过 background
+ * 统一请求、缓存和错误边界；只发送字幕纯文本及可选有界相邻字幕/篇章参考，允许 X 原语言独立于网页设置。
+ */
+export async function translateVideoText(
+  origin: string,
+  signal?: AbortSignal,
+  sourceLanguage?: string,
+  contextOptions?: VideoTranslateContextOptions,
+): Promise<string> {
+  if (signal?.aborted) throw createAbortError();
+  if (!origin || !/\S/u.test(origin)) return origin || '';
+  const {baseMessage, pageContext, newlyRegisteredId, timeout, retryPolicy} =
+    await prepareVideoTranslationRequest(signal, sourceLanguage, contextOptions, false);
   const priority: TranslationRequestPriority = contextOptions?.prefetch ? 'batch' : 'interactive';
   const result = await sendMessageWithPageContextRecovery({
-    ...glossary,
+    ...baseMessage,
     priority,
-    context: `视频字幕：${typeof document === 'undefined' ? '' : document.title}`,
-    ...pageContextWire,
     origin,
-    enableNativeBatch,
-    useCache,
-    serviceOverride: service,
-    modelOverride: model,
-    thinkingOverride: thinking,
-    sourceLanguage: languages.sourceLanguage,
-    targetLanguage: languages.targetLanguage,
-    ...(subtitleContext ? {subtitleContext} : {}),
-    ...(discourseContext ? {discourseContext} : {}),
   }, pageContext, newlyRegisteredId, timeout, {signal, priority}, retryPolicy, unwrapTranslationResponse<string>, true);
   // 视频字幕是高频短文本；成功后才记账，并合并为低频写入。
+  scheduleVideoCountSave();
+  return result;
+}
+
+/**
+ * 批量翻译视频字幕。默认走 batch 优先级，非原生合批 AI 服务启用 aiMultiSegment；
+ * 响应长度或元素类型不匹配时抛错，交由调用方回退至逐句请求。
+ */
+export async function translateVideoTextBatch(
+  origins: readonly string[],
+  signal?: AbortSignal,
+  sourceLanguage?: string,
+  contextOptions?: VideoTranslateContextOptions,
+): Promise<string[]> {
+  if (signal?.aborted) throw createAbortError();
+  if (origins.length === 0) return [];
+  const copied = [...origins];
+  const pendingIndexes = copied.flatMap((text, index) => (/\S/u.test(text) ? [index] : []));
+  if (pendingIndexes.length === 0) return copied;
+  if (pendingIndexes.length === 1) {
+    const onlyIndex = pendingIndexes[0]!;
+    copied[onlyIndex] = await translateVideoText(copied[onlyIndex]!, signal, sourceLanguage, contextOptions);
+    return copied;
+  }
+  const pendingOrigins = pendingIndexes.map(index => copied[index]!);
+  const {service, enableNativeBatch, baseMessage, pageContext, newlyRegisteredId, timeout, retryPolicy} =
+    await prepareVideoTranslationRequest(signal, sourceLanguage, contextOptions, true);
+  const priority: TranslationRequestPriority = contextOptions?.prefetch === false ? 'interactive' : 'batch';
+  const aiMultiSegment = servicesType.isAI(service) && !enableNativeBatch;
+  const result = await sendMessageWithPageContextRecovery({
+    ...baseMessage,
+    priority,
+    origin: pendingOrigins,
+    ...(aiMultiSegment ? {aiMultiSegment: true} : {}),
+  }, pageContext, newlyRegisteredId, timeout, {signal, priority}, retryPolicy, response => {
+    const translatedBatch = unwrapTranslationResponse<string[]>(response);
+    if (!Array.isArray(translatedBatch)
+      || translatedBatch.length !== pendingOrigins.length
+      || Array.from({length: pendingOrigins.length}, (_, index) => translatedBatch[index])
+        .some(item => typeof item !== 'string')) {
+      throw new Error('批量翻译返回格式异常');
+    }
+    const merged = [...copied];
+    pendingIndexes.forEach((originalIndex, resultIndex) => { merged[originalIndex] = translatedBatch[resultIndex]!; });
+    return merged;
+  }, true);
   scheduleVideoCountSave();
   return result;
 }

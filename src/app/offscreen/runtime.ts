@@ -321,6 +321,8 @@ export function startOffscreenApp(): void {
         },
         translate: async (data, signal) =>
             (chromeTranslation.getLoaded() ?? await chromeTranslation.load()).translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal),
+        translateBatch: async (items, signal, options) =>
+            (chromeTranslation.getLoaded() ?? await chromeTranslation.load()).translateBatchWithChromeApi(items, self as ChromeTranslationEnvironment, signal, options),
         ttsPlayer,
         readAlongPlayer,
         translateImage: async (...args) => (await imageTranslation.load()).translateImageInOffscreen(...args),
@@ -368,6 +370,7 @@ export function startOffscreenApp(): void {
         },
         localTranslation: {
             translate: async (request, signal, onModelLoad) => (await loadLocalTranslation()).translateLocalText(request, signal, onModelLoad),
+            translateBatch: async (items, options) => (await loadLocalTranslation()).translateLocalBatch(items, options),
             prepare: async (request) => {
                 const mod = await loadLocalTranslation();
                 const options = request.preference || request.mirrorUrl ? {

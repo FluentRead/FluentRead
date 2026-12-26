@@ -50,7 +50,7 @@ export function parseVideoWorkerResponse(value: unknown, operation: VideoWorkerR
         backend: backend === 'webgpu' || backend === 'wasm' ? backend : undefined,
         gpuInfo: typeof gpuInfo === 'string' ? gpuInfo : undefined,
         decodeMs: finite(decodeMs), inferenceMs: finite(inferenceMs), audioDurationMs: finite(audioDurationMs), threads: finite(threads),
-        dtype: dtype === 'q4' || dtype === 'q8' ? dtype : undefined,
+        dtype: dtype === 'fp16' || dtype === 'q4' || dtype === 'q8' ? dtype : undefined,
         ...normalizeVideoAiRecognitionMetadata({detectedLanguage, languageConfidence, languageDetectionMs, encoderReuse, encoderDtype, decoderDtype})};
     const response = parseMessage(result, envelope, '视频 Worker响应');
     if (!response.success) return response;

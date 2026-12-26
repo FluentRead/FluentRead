@@ -205,6 +205,187 @@ export function mergeVideoAiSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtitl
   return result.slice(-VIDEO_AI_MAX_CUE_COUNT);
 }
 
+const MIN_INCREMENTAL_MERGE_MARGIN_MS = Math.max(
+  VIDEO_AI_CUE_MERGE_GAP_MS,
+  VIDEO_AI_CUE_GAP_FILL_MS,
+  900,
+);
+
+export interface IncrementalCueMergerOptions<T extends VideoSubtitleCue = VideoSubtitleCue> {
+  /** 可选：在 mergeVideoAiSubtitleCues 之后、consolidate 之前执行映射或过滤。 */
+  afterMerge?: (merged: T[]) => T[];
+  /** 可选：在 normalizeVideoAiSubtitleTimeline 之前执行修正去重。 */
+  consolidate?: (cues: T[]) => T[];
+  /** 前缀固化安全余量（ms），至少覆盖 merge gap、gap fill 与 consolidate 起点窗口。 */
+  marginMs?: number;
+}
+
+export interface IncrementalCueMerger<T extends VideoSubtitleCue = VideoSubtitleCue> {
+  /** 仅重算 `[dirtyFromMs - margin, Infinity]` 之后的尾部窗口，已固化前缀 cue 对象严格不变。 */
+  merge(cues: readonly T[], dirtyFromMs?: number): T[];
+  reset(): void;
+}
+
+interface IncrementalPrefixCheckpoint {
+  readonly prefixLen: number;
+  readonly rawCutMs: number;
+  readonly rawMaxStartMs: number;
+  readonly outputCutMs: number;
+  readonly rawCountBefore: number;
+}
+
+function isValidRawCue(cue: VideoSubtitleCue): boolean {
+  return Number.isFinite(cue.startMs) && typeof cue.text === 'string' && cue.text.trim().length > 0;
+}
+
+function getRawCueSpan(cue: VideoSubtitleCue): { startMs: number; endMs: number } {
+  const startMs = Math.max(0, cue.startMs);
+  const durationMs = Number.isFinite(cue.durationMs)
+    ? Math.max(VIDEO_AI_CUE_MIN_DURATION_MS, cue.durationMs)
+    : VIDEO_AI_CUE_MIN_DURATION_MS;
+  const displayEndMs = startMs + durationMs;
+  const spokenEndMs = getAiCueSpokenEndMs({ ...cue, startMs, durationMs });
+  return { startMs, endMs: Math.max(displayEndMs, spokenEndMs) };
+}
+
+/**
+ * 创建增量尾部窗口 cue 合并器。
+ * 保持未受 `dirtyFromMs - margin` 影响的已固化前缀 cue 对象不可变，仅对尾部执行
+ * `mergeVideoAiSubtitleCues -> afterMerge -> consolidate -> normalizeVideoAiSubtitleTimeline`。
+ */
+export function createIncrementalCueMerger<T extends VideoSubtitleCue = VideoSubtitleCue>(
+  options: IncrementalCueMergerOptions<T> = {},
+): IncrementalCueMerger<T> {
+  const safeMarginMs = Math.max(MIN_INCREMENTAL_MERGE_MARGIN_MS, options.marginMs ?? MIN_INCREMENTAL_MERGE_MARGIN_MS);
+  const { afterMerge, consolidate } = options;
+
+  let finalized: T[] = [];
+  let checkpoints: IncrementalPrefixCheckpoint[] = [];
+
+  const runPipeline = (input: T[]): { mergedCount: number; normalized: T[] } => {
+    const merged = mergeVideoAiSubtitleCues(input) as T[];
+    const afterMerged = afterMerge ? afterMerge(merged) : merged;
+    const consolidated = consolidate ? consolidate(afterMerged) : afterMerged;
+    const normalized = normalizeVideoAiSubtitleTimeline(consolidated) as T[];
+    return { mergedCount: merged.length, normalized };
+  };
+
+  const buildCheckpoints = (
+    prefixCount: number,
+    baseRawCount: number,
+    tailRaw: readonly T[],
+    tailNormalized: readonly T[],
+  ): IncrementalPrefixCheckpoint[] => {
+    if (tailNormalized.length < 2 || tailRaw.length === 0) return [];
+    const spans = tailRaw.map(getRawCueSpan).sort((left, right) => left.startMs - right.startMs);
+    const nextCheckpoints: IncrementalPrefixCheckpoint[] = [];
+    let rawPtr = 0;
+    let rawMaxEnd = -Infinity;
+    let rawMaxStart = -Infinity;
+    let outputMaxEnd = -Infinity;
+
+    for (let i = 0; i < tailNormalized.length - 1; i += 1) {
+      const current = tailNormalized[i]!;
+      const nextStartMs = tailNormalized[i + 1]!.startMs;
+      const currentEnd = Math.max(getAiCueEndMs(current), getAiCueSpokenEndMs(current));
+      outputMaxEnd = Math.max(outputMaxEnd, currentEnd);
+
+      while (rawPtr < spans.length && spans[rawPtr]!.startMs < nextStartMs) {
+        const span = spans[rawPtr]!;
+        rawMaxEnd = Math.max(rawMaxEnd, span.endMs);
+        rawMaxStart = Math.max(rawMaxStart, span.startMs);
+        rawPtr += 1;
+      }
+
+      if (rawPtr > 0 && outputMaxEnd + safeMarginMs < nextStartMs && rawMaxEnd + safeMarginMs < nextStartMs) {
+        nextCheckpoints.push({
+          prefixLen: prefixCount + i + 1,
+          rawCutMs: rawMaxEnd,
+          rawMaxStartMs: rawMaxStart,
+          outputCutMs: outputMaxEnd,
+          rawCountBefore: baseRawCount + rawPtr,
+        });
+      }
+    }
+    return nextCheckpoints;
+  };
+
+  return {
+    merge(cues: readonly T[], dirtyFromMs?: number): T[] {
+      if (cues.length === 0) {
+        finalized = [];
+        checkpoints = [];
+        return [];
+      }
+
+      let useCheckpoints = typeof dirtyFromMs === 'number' && Number.isFinite(dirtyFromMs) && checkpoints.length > 0;
+      if (useCheckpoints) {
+        const dirtyThreshold = dirtyFromMs!;
+        while (checkpoints.length > 0) {
+          const top = checkpoints[checkpoints.length - 1]!;
+          if (top.outputCutMs + safeMarginMs < dirtyThreshold && top.rawCutMs + safeMarginMs < dirtyThreshold) {
+            break;
+          }
+          checkpoints.pop();
+        }
+        useCheckpoints = checkpoints.length > 0;
+      } else {
+        checkpoints = [];
+      }
+
+      let active = useCheckpoints ? checkpoints[checkpoints.length - 1]! : null;
+      let prefix: T[] = [];
+      let tailRaw: T[] = [];
+      let baseRawCount = 0;
+
+      if (active) {
+        let countBefore = 0;
+        for (const cue of cues) {
+          if (!isValidRawCue(cue)) continue;
+          if (Math.max(0, cue.startMs) <= active.rawMaxStartMs) countBefore += 1;
+          else tailRaw.push(cue);
+        }
+        if (countBefore !== active.rawCountBefore) {
+          checkpoints = [];
+          active = null;
+          tailRaw = [];
+        } else {
+          prefix = finalized.slice(0, active.prefixLen);
+          baseRawCount = countBefore;
+        }
+      }
+
+      if (!active) {
+        for (const cue of cues) {
+          if (isValidRawCue(cue)) tailRaw.push(cue);
+        }
+      }
+
+      const { mergedCount, normalized: tailNormalized } = runPipeline(tailRaw);
+      if (prefix.length > 0 && (
+        prefix.length + mergedCount > VIDEO_AI_MAX_CUE_COUNT
+        || prefix.length + tailNormalized.length > VIDEO_AI_MAX_CUE_COUNT
+      )) {
+        const allValid = cues.filter(isValidRawCue);
+        const full = runPipeline(allValid);
+        finalized = full.normalized;
+        checkpoints = buildCheckpoints(0, 0, allValid, finalized);
+        return finalized.slice();
+      }
+
+      const tailCheckpoints = buildCheckpoints(prefix.length, baseRawCount, tailRaw, tailNormalized);
+      checkpoints = active ? [...checkpoints, ...tailCheckpoints] : tailCheckpoints;
+      finalized = prefix.length > 0 ? [...prefix, ...tailNormalized] : tailNormalized;
+      return finalized.slice();
+    },
+
+    reset(): void {
+      finalized = [];
+      checkpoints = [];
+    },
+  };
+}
+
 interface SortedAiCueIndex {
   readonly starts: Float64Array;
   readonly spokenEnds: Float64Array;

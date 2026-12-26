@@ -234,3 +234,85 @@ describe('缓存容量与页面数量估算', () => {
         expect(estimateTranslationCacheCapacity({...limits, bytes: 1024, entries: 0}, limits).basedOnUsage).toBe(false);
     });
 });
+
+describe('批量缓存预查客户端', () => {
+    it('空数组、预取消、超限分片、超时与响应校验均严格符合契约', async () => {
+        const {bulkLookupTranslationCache} = await import('@/src/services/translation/cacheManagement');
+        expect(await bulkLookupTranslationCache({origins: []})).toEqual([]);
+        expect(sendMessage).not.toHaveBeenCalled();
+
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await expect(bulkLookupTranslationCache({origins: ['a']}, {signal: preAborted.signal})).rejects.toMatchObject({name: 'AbortError'});
+        const spy = vi.spyOn(performance, 'now').mockReturnValue(1000);
+        await expect(bulkLookupTranslationCache({origins: ['a']}, {deadline: 999})).rejects.toBeInstanceOf(TranslationCacheRequestTimeoutError);
+        spy.mockReturnValue(1000);
+
+        sendMessage.mockResolvedValueOnce({success: true, translations: ['甲', null]});
+        await expect(bulkLookupTranslationCache({origins: ['a', 'b'], serviceOverride: 'microsoft', documentBatch: true}))
+            .resolves.toEqual(['甲', null]);
+        expect(sendMessage).toHaveBeenLastCalledWith({
+            type: 'bulkLookupTranslationCache',
+            request: {origins: ['a', 'b'], serviceOverride: 'microsoft', documentBatch: true},
+        });
+
+        for (const bad of [
+            {success: false, error: 'denied'},
+            {success: true, translations: 'invalid'},
+            {success: true, translations: ['only-one']},
+            {success: true, translations: ['ok', 42]},
+        ]) {
+            sendMessage.mockResolvedValueOnce(bad);
+            await expect(bulkLookupTranslationCache({origins: ['a', 'b']})).rejects.toThrow();
+        }
+
+        // Abort mid-flight clears timer cleanly
+        let finish!: (value: unknown) => void;
+        sendMessage.mockImplementationOnce(() => new Promise(resolve => {finish = resolve;}));
+        const controller = new AbortController();
+        const pending = bulkLookupTranslationCache({origins: ['a']}, {signal: controller.signal});
+        const aborted = expect(pending).rejects.toMatchObject({name: 'AbortError'});
+        expect(vi.getTimerCount()).toBe(1);
+        controller.abort();
+        await aborted;
+        expect(vi.getTimerCount()).toBe(0);
+        finish({success: true, translations: ['late']});
+        await Promise.resolve();
+
+        // Timeout with finite deadline
+        sendMessage.mockImplementationOnce(() => new Promise(() => undefined));
+        const timedOut = bulkLookupTranslationCache({origins: ['a']}, {deadline: 1500});
+        const timedOutAssert = expect(timedOut).rejects.toBeInstanceOf(TranslationCacheRequestTimeoutError);
+        await vi.advanceTimersByTimeAsync(500);
+        await timedOutAssert;
+
+        // >2048 items split into 2 IPC chunks
+        const many = Array.from({length: 2049}, (_, index) => `s-${index}`);
+        sendMessage.mockImplementationOnce(async (message: {request: {origins: string[]}}) => ({
+            success: true,
+            translations: message.request.origins.map(text => `t-${text}`),
+        })).mockImplementationOnce(async (message: {request: {origins: string[]}}) => ({
+            success: true,
+            translations: message.request.origins.map(() => null),
+        }));
+        const chunked = await bulkLookupTranslationCache({origins: many});
+        expect(chunked).toHaveLength(2049);
+        expect(chunked[0]).toBe('t-s-0');
+        expect(chunked[2047]).toBe('t-s-2047');
+        expect(chunked[2048]).toBeNull();
+
+        // Abort occurring strictly between chunk 1 settling and chunk 2 starting must reject before dispatching chunk 2
+        let abortedBetweenChunks = false;
+        const betweenSignal = {
+            get aborted() { return abortedBetweenChunks; },
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        } as unknown as AbortSignal;
+        sendMessage.mockClear().mockImplementationOnce(async (message: {request: {origins: string[]}}) => {
+            abortedBetweenChunks = true;
+            return {success: true, translations: message.request.origins.map(() => null)};
+        });
+        await expect(bulkLookupTranslationCache({origins: many}, {signal: betweenSignal})).rejects.toMatchObject({name: 'AbortError'});
+        expect(sendMessage).toHaveBeenCalledOnce();
+    });
+});

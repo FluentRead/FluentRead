@@ -18,13 +18,13 @@ export interface VideoRecognitionMetadata {
     languageConfidence?: number;
     languageDetectionMs?: number;
     encoderReuse?: boolean;
-    encoderDtype?: 'fp32' | 'q4' | 'q8';
-    decoderDtype?: 'fp32' | 'q4' | 'q8';
+    encoderDtype?: 'fp32' | 'fp16' | 'q4' | 'q8';
+    decoderDtype?: 'fp32' | 'fp16' | 'q4' | 'q8';
 }
 export interface VideoTranscriptionSegment {startMs: number; endMs: number; text: string}
 export interface VideoTranscriptionResult extends VideoRecognitionMetadata {
     provider?: VideoTranscriptionProvider;
-    timingSource?: 'audio-window';
+    timingSource?: 'audio-window' | 'model';
     text: string;
     segments?: VideoTranscriptionSegment[];
     model?: string;
@@ -35,14 +35,14 @@ export interface VideoTranscriptionResult extends VideoRecognitionMetadata {
     inferenceMs?: number;
     audioDurationMs?: number;
     threads?: number;
-    dtype?: 'q4' | 'q8';
+    dtype?: 'fp16' | 'q4' | 'q8';
 }
 export interface VideoPreparationResult extends VideoRecognitionMetadata {
     model: VideoTranscriptionModel;
     backend?: InferenceBackend;
     gpuInfo?: string;
     threads?: number;
-    dtype?: 'q4' | 'q8';
+    dtype?: 'fp16' | 'q4' | 'q8';
 }
 export interface VideoBackgroundPreparationResult extends Omit<VideoPreparationResult, 'model'> {
     model: VideoTranscriptionModel | typeof NATIVE_QWEN_ASR_MODEL;
@@ -65,15 +65,15 @@ export const isVideoTranscriptionInput: Validator<VideoTranscriptionInput> = (va
 
 const metadata = {
     detectedLanguage: optional(isString), languageConfidence: optional(isFiniteNumber), languageDetectionMs: optional(isFiniteNumber), encoderReuse: optional(isBoolean),
-    encoderDtype: optional(oneOf('fp32', 'q4', 'q8')), decoderDtype: optional(oneOf('fp32', 'q4', 'q8')),
+    encoderDtype: optional(oneOf('fp32', 'fp16', 'q4', 'q8')), decoderDtype: optional(oneOf('fp32', 'fp16', 'q4', 'q8')),
 };
 export const isVideoTranscriptionResult = shape<VideoTranscriptionResult>({
-    provider: optional(oneOf('browser', 'native-qwen')), timingSource: optional(oneOf('audio-window')),
+    provider: optional(oneOf('browser', 'native-qwen')), timingSource: optional(oneOf('audio-window', 'model')),
     ...metadata, text: isString, segments: optional(arrayOf(shape<VideoTranscriptionSegment>({startMs: isFiniteNumber, endMs: isFiniteNumber, text: isString}))),
     model: optional(isString), backend: optional(backend), gpuInfo: optional(isString), skipped: optional(isBoolean), decodeMs: optional(isFiniteNumber), inferenceMs: optional(isFiniteNumber),
-    audioDurationMs: optional(isFiniteNumber), threads: optional(isFiniteNumber), dtype: optional(oneOf('q4', 'q8')),
+    audioDurationMs: optional(isFiniteNumber), threads: optional(isFiniteNumber), dtype: optional(oneOf('fp16', 'q4', 'q8')),
 });
-export const isVideoPreparationResult = shape<VideoPreparationResult>({...metadata, model: videoModel, backend: optional(backend), gpuInfo: optional(isString), threads: optional(isFiniteNumber), dtype: optional(oneOf('q4', 'q8'))});
+export const isVideoPreparationResult = shape<VideoPreparationResult>({...metadata, model: videoModel, backend: optional(backend), gpuInfo: optional(isString), threads: optional(isFiniteNumber), dtype: optional(oneOf('fp16', 'q4', 'q8'))});
 /** 网页到后台沿用既有名称；旧配置的模型和来源默认值由视频 handler 明确规范化。 */
 export interface VideoBackgroundInput {
     provider?: VideoTranscriptionProvider;

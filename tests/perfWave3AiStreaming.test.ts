@@ -1627,7 +1627,7 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         const langRes = await cMod.translateTextBatchStreaming(
             ['Hello world from browser', 'Hello world from browser', 'Another English line'],
             'Title',
-            {pageContext: longCtx},
+            {pageContext: longCtx, documentBatch: true, maxRetries: 0, priority: 'interactive'},
             () => undefined,
         );
         expect(langRes).toHaveLength(3);

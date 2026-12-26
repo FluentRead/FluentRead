@@ -20,6 +20,13 @@ const TRANSIENT_DELAYS_MS: readonly number[] = [2_000, 5_000, 15_000, 30_000];
 const RATE_LIMIT_DELAYS_MS: readonly number[] = [5_000, 15_000, 30_000, 60_000];
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
+export interface VideoTranslationCacheOptions {
+  random?: () => number;
+  translateBatch?: (texts: string[], signal: AbortSignal, prefetch: boolean) => Promise<string[]>;
+  minBatchSize?: number;
+  maxBatchSize?: number;
+}
+
 export class VideoTranslationCache {
   private readonly translatedVideoCache = new Map<string, string>();
   private readonly inFlightVideoTranslations = new Map<string, Promise<string>>();
@@ -40,10 +47,19 @@ export class VideoTranslationCache {
   get revision(): number { return this.visibleRevision; }
 
   constructor(
-    translate: (text: string, signal: AbortSignal) => Promise<string>,
-    private readonly options: {random?: () => number} = {},
+    translate: (text: string, signal: AbortSignal, prefetch?: boolean) => Promise<string>,
+    private readonly options: VideoTranslationCacheOptions = {},
   ) {
-    this.translationScheduler = new VideoTranslationScheduler(translate);
+    this.translationScheduler = new VideoTranslationScheduler(
+      translate,
+      options.translateBatch
+        ? {
+            translateBatch: options.translateBatch,
+            minBatchSize: options.minBatchSize,
+            maxBatchSize: options.maxBatchSize,
+          }
+        : undefined,
+    );
   }
 
   private resetCircuitState(): void {

@@ -5,6 +5,7 @@
  * 模块边界：客户端不写浏览器存储、不缓存个人译文、不接触 provider；不可用时由调用者保留普通翻译。
  */
 import type {CorrectionQuery, PersonalCorrectionInput, PersonalCorrectionLookup, PersonalCorrectionProject, PersonalCorrectionSaveResult, PersonalCorrectionState} from '@/src/core/personal-corrections/public';
+import type {PersonalCorrectionLookupOptions} from '@/src/core/personal-corrections/matching';
 import {PERSONAL_CORRECTIONS_CHANGED, PERSONAL_CORRECTIONS_MESSAGE} from './protocol';
 export interface PersonalCorrectionClientRuntime {
     sendMessage(message: unknown): Promise<unknown>;
@@ -25,7 +26,8 @@ export function createPersonalCorrectionsClient(getRuntime: () => PersonalCorrec
     };
     return {
         lookup: (query: CorrectionQuery) => send<PersonalCorrectionLookup>('lookup', {query}),
-        lookupBatch: (queries: readonly CorrectionQuery[]) => send<PersonalCorrectionLookup[]>('lookupBatch', {queries}),
+        lookupBatch: (queries: readonly CorrectionQuery[], options?: PersonalCorrectionLookupOptions) =>
+            send<PersonalCorrectionLookup[]>('lookupBatch', options?.exactOnly ? {queries, exactOnly: true} : {queries}),
         list: () => send<PersonalCorrectionState>('list'),
         save: (input: PersonalCorrectionInput) => send<PersonalCorrectionSaveResult>('save', {input}),
         remove: (id: string, expectedRevision: number) => send<{undoToken: string}>('remove', {id, expectedRevision}),

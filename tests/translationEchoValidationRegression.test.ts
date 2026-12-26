@@ -509,13 +509,18 @@ describe('技术标识与多段 slug 原样返回不误报 UNTRANSLATED_RESPONSE
         const translated = ['可访问性', 'codex-computer-use', '计算机使用代理', 'open-computer-use', 'open-computer-use-mcp'];
         harness.provider
             .mockResolvedValueOnce(translated)
-            .mockResolvedValueOnce('open-computer-use-mcp');
+            .mockResolvedValueOnce('open-computer-use-cli');
 
         await expect(harness.broker.translateWithCache({origin: tags})).resolves.toEqual(translated);
         await expect(harness.broker.translateWithCache({origin: 'open-computer-use-mcp'})).resolves.toBe('open-computer-use-mcp');
-        await expect(harness.broker.translateWithCache({origin: 'open-computer-use-mcp'})).resolves.toBe('open-computer-use-mcp');
+        expect(harness.provider).toHaveBeenCalledTimes(1);
+
+        await expect(harness.broker.translateWithCache({origin: 'open-computer-use-cli'})).resolves.toBe('open-computer-use-cli');
+        await expect(harness.broker.translateWithCache({origin: 'open-computer-use-cli'})).resolves.toBe('open-computer-use-cli');
         expect(harness.provider).toHaveBeenCalledTimes(2);
-        expect([...harness.store.values()]).toContain('open-computer-use-mcp');
+        const cachedValues = [...harness.store.values()];
+        expect(cachedValues).toContain('open-computer-use-mcp');
+        expect(cachedValues).toContain('open-computer-use-cli');
     });
 
     it('AI 多段批次全部为合理原样返回的技术 slug 时，不触发批次降级或重试', async () => {

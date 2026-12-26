@@ -13,9 +13,16 @@ import {
   type TranslationCacheLimits,
 } from '@/src/core/config/translationCache';
 
+import type {TranslationCacheEntry, TranslationCacheScope, TranslationCacheWriteOptions} from './types';
+
+export type {TranslationCacheEntry, TranslationCacheScope, TranslationCacheWriteOptions};
+
 // v3 放弃旧语言映射可能以繁体身份存入的简体或粤语译文；继续保留 v2 的上下文回显门禁。
 export const TRANSLATION_CACHE_VERSION = 3;
 export const TRANSLATION_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const TRANSLATION_CACHE_VIDEO_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** 在既有总容量内为视频字幕保留最多一半的保护配额，超出部分仍与网页按 LRU 共享淘汰。 */
+export const TRANSLATION_CACHE_VIDEO_RESERVE_RATIO = 0.5;
 export const TRANSLATION_CACHE_MAX_ENTRY_BYTES = 256 * 1024;
 export const TRANSLATION_CACHE_MEMORY_ENTRIES = 4096;
 export const TRANSLATION_CACHE_MEMORY_MAX_BYTES = 4 * 1024 * 1024;
@@ -42,6 +49,7 @@ export interface TranslationCacheRecord {
   lastAccessedAt: number;
   expiresAt: number;
   byteSize: number;
+  scope?: TranslationCacheScope;
 }
 
 interface SortedKeyShape {
@@ -242,6 +250,8 @@ interface TranslationCacheTotals {
   id: 'totals';
   bytes: number;
   entries: number;
+  videoBytes: number;
+  videoEntries: number;
 }
 
 export interface TranslationCacheStats extends TranslationCacheLimits {
@@ -271,7 +281,23 @@ class FluentReadCacheDatabase extends Dexie {
 export const translationCacheDb = new FluentReadCacheDatabase();
 
 function isExpired(record: TranslationCacheRecord, now: number): boolean {
+  if (record.scope === 'video') {
+    return record.expiresAt <= now || record.createdAt + TRANSLATION_CACHE_VIDEO_TTL_MS <= now;
+  }
   return record.expiresAt <= now || record.createdAt + TRANSLATION_CACHE_TTL_MS <= now;
+}
+
+function adjustTotals(
+  totals: TranslationCacheTotals,
+  record: Pick<TranslationCacheRecord, 'byteSize' | 'scope'>,
+  sign: 1 | -1,
+): void {
+  totals.bytes += sign * record.byteSize;
+  totals.entries += sign;
+  if (record.scope === 'video') {
+    totals.videoBytes += sign * record.byteSize;
+    totals.videoEntries += sign;
+  }
 }
 
 function shouldPruneOnWrite(
@@ -349,49 +375,81 @@ class TranslationCache {
   /** 元数据只在旧数据库首次使用时遍历重建，正常读写始终在同一事务内增量维护。 */
   private async readTotals(): Promise<TranslationCacheTotals> {
     const existing = await translationCacheDb.totals.get('totals');
-    if (existing) return existing;
-    const totals: TranslationCacheTotals = { id: 'totals', bytes: 0, entries: 0 };
+    if (existing && typeof existing.videoBytes === 'number' && typeof existing.videoEntries === 'number') {
+      return existing;
+    }
+    const totals: TranslationCacheTotals = { id: 'totals', bytes: 0, entries: 0, videoBytes: 0, videoEntries: 0 };
     await translationCacheDb.entries.each((record) => {
-      totals.bytes += record.byteSize;
-      totals.entries += 1;
+      adjustTotals(totals, record, 1);
     });
     return totals;
   }
 
-  private async deleteRecords(keys: string[], totals: TranslationCacheTotals): Promise<void> {
-    if (keys.length === 0) return;
+  private async deleteRecords(
+    records: readonly Pick<TranslationCacheRecord, 'key' | 'byteSize' | 'scope'>[],
+    totals: TranslationCacheTotals,
+  ): Promise<void> {
+    if (records.length === 0) return;
+    const keys = records.map((record) => record.key);
     await translationCacheDb.entries.bulkDelete(keys);
     this.contentRevision += 1;
     this.pruneRevision += 1;
-    keys.forEach((key) => this.deleteMemoryEntry(key));
-    totals.entries -= keys.length;
+    for (const record of records) {
+      this.deleteMemoryEntry(record.key);
+      adjustTotals(totals, record, -1);
+    }
   }
 
-  /** 过期索引先回收无效条目，再沿访问时间索引只读取需要淘汰的记录。 */
+  /** 过期索引先回收无效条目，再沿访问时间索引在既有总预算内对视频/网页做对称配额保护淘汰。 */
   private async prune(totals: TranslationCacheTotals, now: number): Promise<Set<string>> {
-    const expiredKeys: string[] = [];
+    const expiredRecords: TranslationCacheRecord[] = [];
     await translationCacheDb.entries.where('expiresAt').belowOrEqual(now)
       .or('createdAt').belowOrEqual(now - TRANSLATION_CACHE_TTL_MS)
       .each((record) => {
-        expiredKeys.push(record.key);
-        totals.bytes -= record.byteSize;
+        if (!isExpired(record, now)) return;
+        expiredRecords.push(record);
       });
-    await this.deleteRecords(expiredKeys, totals);
+    await this.deleteRecords(expiredRecords, totals);
+    const removedKeys = expiredRecords.map((record) => record.key);
 
     if (totals.entries > this.limits.maxEntries || totals.bytes > this.limits.maxBytes) {
-      const evictedKeys: string[] = [];
+      const videoCapEntries = Math.floor(this.limits.maxEntries * TRANSLATION_CACHE_VIDEO_RESERVE_RATIO);
+      const videoCapBytes = Math.floor(this.limits.maxBytes * TRANSLATION_CACHE_VIDEO_RESERVE_RATIO);
+      const webCapEntries = this.limits.maxEntries - videoCapEntries;
+      const webCapBytes = this.limits.maxBytes - videoCapBytes;
+      const evictedRecords: TranslationCacheRecord[] = [];
+      let pendingEntries = totals.entries;
+      let pendingBytes = totals.bytes;
+      let pendingVideoEntries = totals.videoEntries;
+      let pendingVideoBytes = totals.videoBytes;
       await translationCacheDb.entries.orderBy('lastAccessedAt')
-        .until(() => totals.entries - evictedKeys.length <= this.limits.maxEntries
-          && totals.bytes <= this.limits.maxBytes)
+        .until(() => pendingEntries <= this.limits.maxEntries && pendingBytes <= this.limits.maxBytes)
         .each((record) => {
-          evictedKeys.push(record.key);
-          totals.bytes -= record.byteSize;
+          const isVideo = record.scope === 'video';
+          const overEntries = pendingEntries > this.limits.maxEntries && (
+            isVideo
+              ? pendingVideoEntries > videoCapEntries
+              : pendingEntries - pendingVideoEntries > webCapEntries
+          );
+          const overBytes = pendingBytes > this.limits.maxBytes && (
+            isVideo
+              ? pendingVideoBytes > videoCapBytes
+              : pendingBytes - pendingVideoBytes > webCapBytes
+          );
+          if (!overEntries && !overBytes) return;
+          evictedRecords.push(record);
+          pendingEntries -= 1;
+          pendingBytes -= record.byteSize;
+          if (isVideo) {
+            pendingVideoEntries -= 1;
+            pendingVideoBytes -= record.byteSize;
+          }
         });
-      await this.deleteRecords(evictedKeys, totals);
-      expiredKeys.push(...evictedKeys);
+      await this.deleteRecords(evictedRecords, totals);
+      for (const record of evictedRecords) removedKeys.push(record.key);
     }
     this.lastExpiredSweepAt = now;
-    return new Set(expiredKeys);
+    return new Set(removedKeys);
   }
 
   private async maintain(now: number): Promise<TranslationCacheStats> {
@@ -507,8 +565,8 @@ class TranslationCache {
           for (let index = 0; index < records.length; index += 1) {
             const record = records[index]!;
             const previous = previousRecords[index];
-            totals.bytes += record.byteSize - (previous?.byteSize ?? 0);
-            if (!previous) totals.entries += 1;
+            if (previous) adjustTotals(totals, previous, -1);
+            adjustTotals(totals, record, 1);
           }
           await translationCacheDb.entries.bulkPut(records);
           this.contentRevision += 1;
@@ -554,13 +612,18 @@ class TranslationCache {
     await task;
   }
 
-  private buildValidatedRecord(key: string, translation: string, now: number): TranslationCacheRecord | null {
+  private buildValidatedRecord(
+    key: string,
+    translation: string,
+    now: number,
+    scope?: TranslationCacheScope,
+  ): TranslationCacheRecord | null {
     // UTF-16 单元数只是字节下界：仅提前拒绝确定超限的字符串，其余仍按原计费。
     if (typeof key === 'string' && typeof translation === 'string'
       && key.length + translation.length > TRANSLATION_CACHE_MAX_ENTRY_BYTES) return null;
     const byteSize = getByteSize(key) + getByteSize(translation);
     if (!translation || byteSize > TRANSLATION_CACHE_MAX_ENTRY_BYTES) return null;
-    return {
+    const record: TranslationCacheRecord = {
       key,
       translation,
       createdAt: now,
@@ -568,21 +631,31 @@ class TranslationCache {
       expiresAt: now + TRANSLATION_CACHE_TTL_MS,
       byteSize,
     };
+    if (scope === 'video') {
+      record.scope = 'video';
+      record.expiresAt = now + TRANSLATION_CACHE_VIDEO_TTL_MS;
+    }
+    return record;
   }
 
   /** 延迟合并写入：立即更新 L1 热层，在短窗口或达到 64 条时单事务批量落盘。 */
-  setDeferred(key: string, translation: string, now = Date.now()): Promise<boolean> {
-    const record = this.buildValidatedRecord(key, translation, now);
+  setDeferred(
+    key: string,
+    translation: string,
+    now = Date.now(),
+    options?: TranslationCacheWriteOptions,
+  ): Promise<boolean> {
+    const record = this.buildValidatedRecord(key, translation, now, options?.scope);
     if (!record) return Promise.resolve(false);
     return this.enqueueDeferredRecords([record]);
   }
 
-  setManyDeferred(entries: readonly {key: string; value: string}[], now = Date.now()): Promise<boolean> {
+  setManyDeferred(entries: readonly TranslationCacheEntry[], now = Date.now()): Promise<boolean> {
     if (entries.length === 0) return Promise.resolve(true);
     const records: TranslationCacheRecord[] = [];
-    for (const {key, value} of entries) {
+    for (const {key, value, scope} of entries) {
       if (typeof key !== 'string' || typeof value !== 'string' || !value) continue;
-      const record = this.buildValidatedRecord(key, value, now);
+      const record = this.buildValidatedRecord(key, value, now, scope);
       if (record) records.push(record);
     }
     if (records.length === 0) return Promise.resolve(false);
@@ -621,8 +694,7 @@ class TranslationCache {
       // 读取和删除之间可能写入了同 key 新值，不能用旧内存记录删除新译文。
       if (!record || !isExpired(record, now)) return;
       const totals = await this.readTotals();
-      totals.bytes -= record.byteSize;
-      await this.deleteRecords([key], totals);
+      await this.deleteRecords([record], totals);
       await translationCacheDb.totals.put(totals);
     });
   }
@@ -673,8 +745,13 @@ class TranslationCache {
     }
   }
 
-  async set(key: string, translation: string, now = Date.now()): Promise<boolean> {
-    const record = this.buildValidatedRecord(key, translation, now);
+  async set(
+    key: string,
+    translation: string,
+    now = Date.now(),
+    options?: TranslationCacheWriteOptions,
+  ): Promise<boolean> {
+    const record = this.buildValidatedRecord(key, translation, now, options?.scope);
     if (!record) return false;
     await this.flushPendingWrites();
     const epoch = this.clearEpoch;
@@ -687,8 +764,8 @@ class TranslationCache {
         if (epoch !== this.clearEpoch) return;
         const totals = await this.readTotals();
         const previous = await translationCacheDb.entries.get(key);
-        totals.bytes += record.byteSize - (previous?.byteSize ?? 0);
-        if (!previous) totals.entries += 1;
+        if (previous) adjustTotals(totals, previous, -1);
+        adjustTotals(totals, record, 1);
         await translationCacheDb.entries.put(record);
         this.contentRevision += 1;
         this.bumpKeyRevision(key);
@@ -714,16 +791,13 @@ class TranslationCache {
     await translationCacheDb.transaction('rw', translationCacheDb.entries, translationCacheDb.totals, async () => {
       if (epoch !== this.clearEpoch) return;
       const records = await translationCacheDb.entries.bulkGet([...keys]);
-      const removable: string[] = [];
-      let freedBytes = 0;
+      const removable: TranslationCacheRecord[] = [];
       for (const record of records) {
         if (!record || !isExpired(record, now)) continue;
-        removable.push(record.key);
-        freedBytes += record.byteSize;
+        removable.push(record);
       }
       if (removable.length === 0) return;
       const totals = await this.readTotals();
-      totals.bytes -= freedBytes;
       await this.deleteRecords(removable, totals);
       await translationCacheDb.totals.put(totals);
     });
@@ -805,19 +879,19 @@ class TranslationCache {
     }
   }
 
-  async setMany(entries: readonly {key: string; value: string}[], now = Date.now()): Promise<number> {
+  async setMany(entries: readonly TranslationCacheEntry[], now = Date.now()): Promise<number> {
     if (entries.length === 0) return 0;
     const deduped = new Map<string, TranslationCacheRecord>();
-    for (const {key, value: translation} of entries) {
+    for (const {key, value: translation, scope} of entries) {
       if (typeof key !== 'string' || typeof translation !== 'string' || !translation) continue;
-      const record = this.buildValidatedRecord(key, translation, now);
+      const record = this.buildValidatedRecord(key, translation, now, scope);
       if (record) deduped.set(key, record);
     }
     const records = [...deduped.values()];
     if (records.length === 0) return 0;
     if (records.length === 1) {
       const only = records[0]!;
-      return (await this.set(only.key, only.translation, now)) ? 1 : 0;
+      return (await this.set(only.key, only.translation, now, only.scope ? {scope: only.scope} : undefined)) ? 1 : 0;
     }
 
     await this.flushPendingWrites();
@@ -834,8 +908,8 @@ class TranslationCache {
         for (let index = 0; index < records.length; index += 1) {
           const record = records[index]!;
           const previous = previousRecords[index];
-          totals.bytes += record.byteSize - (previous?.byteSize ?? 0);
-          if (!previous) totals.entries += 1;
+          if (previous) adjustTotals(totals, previous, -1);
+          adjustTotals(totals, record, 1);
         }
         await translationCacheDb.entries.bulkPut(records);
         this.contentRevision += 1;

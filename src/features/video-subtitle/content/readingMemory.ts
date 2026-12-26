@@ -597,7 +597,11 @@ export function createVideoSubtitleTranslator(ports: VideoSubtitleCacheTranslato
                     : ports.translate(source, abort!)
         ),
         ...(ports.translateBatch
-            ? {translateBatch: (sources, abort, lang, contextOptions) => ports.translateBatch!(sources, abort!, lang, contextOptions)}
+            ? {
+                translateBatch: (sources, abort, lang, contextOptions, onSegment) => (
+                    ports.translateBatch!(sources, abort!, lang, contextOptions, onSegment)
+                ),
+            }
             : {}),
     };
     const translate = (text: string, signal: AbortSignal, sourceLanguage?: string, prefetch?: boolean, cueIndex?: number) => (
@@ -607,8 +611,10 @@ export function createVideoSubtitleTranslator(ports: VideoSubtitleCacheTranslato
         (text, signal, prefetch) => translate(text, signal, ports.getSourceLanguage(), prefetch),
         ports.translateBatch
             ? {
-                translateBatch: (texts, signal, prefetch) => (
-                    translateVideoSubtitlesBatchWithMemory(texts, signal, ports.getSourceLanguage(), memoryPorts, {prefetch})
+                translateBatch: (texts, signal, prefetch, onSegment) => (
+                    translateVideoSubtitlesBatchWithMemory(
+                        texts, signal, ports.getSourceLanguage(), memoryPorts, {prefetch}, undefined, onSegment,
+                    )
                 ),
             }
             : undefined,

@@ -1727,6 +1727,7 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
                 prefetch: true,
                 subtitleContext: expect.stringContaining('Gamma cue line.'),
             }),
+            expect.any(Function),
         );
         expect(f.translate).not.toHaveBeenCalled();
         f.video.currentTime = 3;

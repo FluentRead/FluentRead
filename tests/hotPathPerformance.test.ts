@@ -557,6 +557,57 @@ describe('hot path runtime performance & parity regressions', () => {
         expect(directTranslate).toHaveBeenLastCalledWith('Line two', sig, 'en');
         await expect(translator.translate('Line three', sig, 'en', true)).resolves.toBe('D:Line three');
         expect(directTranslate).toHaveBeenLastCalledWith('Line three', sig, 'en', {prefetch: true});
+
+        // createVideoSubtitleTranslator threads onSegment through VideoTranslationCache to ports.translateBatch
+        const batchPort = vi.fn(async (
+            texts: string[],
+            _signal: AbortSignal,
+            _lang?: string,
+            _ctx?: unknown,
+            onSegment?: (index: number, translation: string) => void,
+        ) => {
+            onSegment?.(0, `S:${texts[0]}`);
+            return texts.map(t => `B:${t}`);
+        });
+        const streamingTranslator = createVideoSubtitleTranslator({
+            getHref: () => 'https://example.test/v',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => [],
+            getSourceLanguage: () => 'en',
+            config: {on: true, personalCorrectionsEnabled: false},
+            translate: directTranslate,
+            translateBatch: batchPort,
+        });
+        const [r1, r2] = await Promise.all([
+            streamingTranslator.cache.request('Alpha', true),
+            streamingTranslator.cache.request('Beta', true),
+        ]);
+        expect([r1, r2]).toEqual(['S:Alpha', 'B:Beta']);
+        expect(batchPort).toHaveBeenCalledOnce();
+        expect(batchPort.mock.calls[0]?.[4]).toBeTypeOf('function');
+        const plainBatch = vi.fn(async (texts: string[]) => texts.map(t => `P:${t}`));
+        const plainTranslator = createVideoSubtitleTranslator({
+            getHref: () => 'https://example.test/v',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => [],
+            getSourceLanguage: () => 'en',
+            config: {on: true, personalCorrectionsEnabled: false},
+            translate: directTranslate,
+            translateBatch: plainBatch,
+        });
+        await expect(plainTranslator.cache.request('Solo', true)).resolves.toBe('D:Solo');
+        await expect(translateVideoSubtitlesBatchWithMemory(['X', 'Y'], sig, 'en', {
+            getHref: () => 'https://example.test/v',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => [],
+            config: {on: true, personalCorrectionsEnabled: false},
+            translate: directTranslate,
+            translateBatch: plainBatch,
+        })).resolves.toEqual(['P:X', 'P:Y']);
+        expect(plainBatch.mock.calls[0]).toHaveLength(4);
     });
 
     it('document translation skips building 2000 CorrectionQuery objects when reading memory is disabled', async () => {

@@ -1,13 +1,18 @@
 /**
  * @file src/features/video-subtitle/content/translationCache.ts
- * 文件职责：管理一个视频轨道的译文 LRU 缓存、请求合并、供应商级熔断退避与预取窗口调度。
- * 主要内容：同步读取已完成译文并刷新 LRU 活跃度（上限 160 条），使双语在同一次更新中显示；基于 retryBackoff 区分永久错误、限流共享冷却（到期单探针恢复）与单句瞬态指数退避，暴露只读 getFailureStatus 供 UI/运行时展示状态和一键重试；支持跳转抢占取消在途旧预取，复用未变预取窗口并跳过已缓存/在途预取的重复集合与正则开销，以版本隔离清理前的迟到结果。
- * 模块边界：只调用注入的翻译函数，不读取配置、网络或播放器；轨道和配置变化由 runtime 显式 clear。
+ * 文件职责：管理一个视频轨道的译文 LRU 缓存、配置指纹记忆、请求合并、供应商级熔断退避与预取窗口调度。
+ * 主要内容：同步读取已完成译文并刷新 LRU 活跃度（上限 2,048 条），提供 hydrate 批量水合且不覆盖在途/已有较新条目或超出容量上限，重导出零依赖 cacheInvalidation 清理订阅表，并提供 createVideoTranslationConfigFingerprintMemoizer 避免逐句重复 JSON.stringify；透传可选 onSegment 流式逐句回填回调至调度器；基于 retryBackoff 区分永久错误、限流共享冷却与单句瞬态退避，支持跳转抢占与版本隔离。
+ * 模块边界：只调用注入的翻译函数，不读取全局配置、网络或播放器；轨道、配置变化及全局清库由 runtime 显式 clear。
  */
+import {getFeatureModelById} from '@/src/core/config/featureServices';
+import type {Config} from '@/src/core/config/model';
+import {createGlossaryRevisionMemoizer} from '@/src/core/glossary';
 import {VideoTranslationScheduler} from './translationScheduler';
-import {normalizeVideoCaptionText, VideoSubtitlePretranslationWindow} from './subtitleLogic';
+import {getVideoTranslationConfigFingerprint, normalizeVideoCaptionText, VideoSubtitlePretranslationWindow} from './subtitleLogic';
 import {classifyVideoError, computeBackoffDelayMs} from './retryBackoff';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
+
+export {invalidateVideoTranslationCaches, onVideoTranslationCacheCleared} from './cacheInvalidation';
 
 export interface VideoTranslationFailureStatus {
   readonly state: 'ok' | 'retrying' | 'cooldown' | 'permanent';
@@ -15,14 +20,73 @@ export interface VideoTranslationFailureStatus {
   readonly message: string;
 }
 
-const MAX_CACHE_ENTRIES = 160;
+export interface VideoTranslationConfigFingerprintMemoizer {
+  (value: Config): string;
+  invalidate(): void;
+}
+
+export const VIDEO_TRANSLATION_CACHE_MAX_ENTRIES = 2_048;
+const MAX_CACHE_ENTRIES = VIDEO_TRANSLATION_CACHE_MAX_ENTRIES;
 const TRANSIENT_DELAYS_MS: readonly number[] = [2_000, 5_000, 15_000, 30_000];
 const RATE_LIMIT_DELAYS_MS: readonly number[] = [5_000, 15_000, 30_000, 60_000];
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
+function readVideoFingerprintInputs(value: Config, readGlossaryRevision: ReturnType<typeof createGlossaryRevisionMemoizer>): readonly unknown[] {
+  const service = value.videoService || value.service;
+  return [
+    service, value.from, value.to, value.videoSourceLanguage, value.videoPreferHumanSubtitles,
+    readGlossaryRevision(value.glossaryLibraries, value.glossaryEnabled),
+    Array.isArray(value.videoGlossaryIds) ? value.videoGlossaryIds.join('\0') : value.videoGlossaryIds,
+    getFeatureModelById(value, 'video', service),
+    value.proxy[service], value.custom, value.newApiUrl, value.deeplx, value.azureOpenaiEndpoint,
+    value.customBody[service], value.customHeaders[service], value.requestHeaderRules,
+    value.apiKeys[service], value.secret[service], value.serviceRegion[service], value.requireApiKey,
+    value.freeTranslationOrder, value.freeTranslationMode,
+    value.minimaxRegion, value.minimaxBillingPlan, value.mimoRegion, value.mimoBillingPlan,
+    value.deeplApiPlan, value.ak, value.sk, value.youdaoAppKey, value.youdaoAppSecret,
+    value.tencentSecretId, value.tencentSecretKey, value.customOpenAIProviders,
+    value.compositeTranslationProviders, value.modelThinking,
+    value.system_role[service], value.user_role[service],
+    value.deepseekApiType, value.deepseekThinkingMode, value.token[service],
+    value.appid, value.key, value.useCache,
+  ];
+}
+
+/** 按关键配置字段与术语表修订号记忆视频翻译配置指纹，避免逐条字幕重复 JSON.stringify。 */
+export function createVideoTranslationConfigFingerprintMemoizer(
+  compute: (value: Config) => string = getVideoTranslationConfigFingerprint,
+): VideoTranslationConfigFingerprintMemoizer {
+  const readGlossaryRevision = createGlossaryRevisionMemoizer();
+  let lastConfig: Config | undefined;
+  let lastInputs: readonly unknown[] | undefined;
+  let lastFingerprint = '';
+  const read = ((value: Config): string => {
+    const inputs = readVideoFingerprintInputs(value, readGlossaryRevision);
+    if (lastConfig === value && lastInputs !== undefined
+      && inputs.every((item, index) => Object.is(item, lastInputs![index]))) {
+      return lastFingerprint;
+    }
+    lastConfig = value;
+    lastInputs = inputs;
+    lastFingerprint = compute(value);
+    return lastFingerprint;
+  }) as VideoTranslationConfigFingerprintMemoizer;
+  read.invalidate = () => {
+    lastConfig = undefined;
+    lastInputs = undefined;
+    lastFingerprint = '';
+  };
+  return read;
+}
+
 export interface VideoTranslationCacheOptions {
   random?: () => number;
-  translateBatch?: (texts: string[], signal: AbortSignal, prefetch: boolean) => Promise<string[]>;
+  translateBatch?: (
+    texts: string[],
+    signal: AbortSignal,
+    prefetch: boolean,
+    onSegment?: (index: number, translation: string) => void,
+  ) => Promise<string[]>;
   minBatchSize?: number;
   maxBatchSize?: number;
 }
@@ -45,6 +109,9 @@ export class VideoTranslationCache {
 
   /** 原生字幕轨只在成功缓存变化时重建完整时间轴。 */
   get revision(): number { return this.visibleRevision; }
+
+  /** 当前 L1 RAM 成功缓存条目数量。 */
+  get size(): number { return this.translatedVideoCache.size; }
 
   constructor(
     translate: (text: string, signal: AbortSignal, prefetch?: boolean) => Promise<string>,
@@ -81,6 +148,21 @@ export class VideoTranslationCache {
     if (this.videoTranslationFailures.size > MAX_CACHE_ENTRIES) {
       this.videoTranslationFailures.delete(this.videoTranslationFailures.keys().next().value!);
     }
+  }
+
+  /** 批量水合持久缓存命中；不覆盖较新已有或在途条目，不突破容量上限，仅新增时递增 revision。 */
+  hydrate(entries: ReadonlyArray<readonly [string, string]>): number {
+    let added = 0;
+    for (const [source, translated] of entries) {
+      if (this.translatedVideoCache.size >= MAX_CACHE_ENTRIES) break;
+      const key = normalizeVideoCaptionText(source);
+      const value = typeof translated === 'string' ? translated.trim() : '';
+      if (!key || !value || this.translatedVideoCache.has(key) || this.inFlightVideoTranslations.has(key)) continue;
+      this.translatedVideoCache.set(key, value);
+      added += 1;
+    }
+    if (added > 0) this.visibleRevision += 1;
+    return added;
   }
 
   clear(): void {

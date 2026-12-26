@@ -37,8 +37,22 @@ export interface TranslationCacheBulkLookupRequest {
     readonly documentBatch?: boolean;
 }
 
+export interface VideoTranslationCacheBulkLookupRequest {
+    readonly origins: readonly string[];
+    readonly serviceOverride?: string;
+    readonly sourceLanguage?: string;
+    readonly targetLanguage?: string;
+    readonly modelOverride?: string;
+    readonly enableNativeBatch?: boolean;
+    readonly context?: string;
+    readonly glossaryIds?: readonly string[] | null;
+}
+
 const BULK_LOOKUP_MESSAGE_TYPE = 'bulkLookupTranslationCache' as const;
+const BULK_LOOKUP_VIDEO_MESSAGE_TYPE = 'bulkLookupVideoTranslationCache' as const;
 const BULK_LOOKUP_MAX_ORIGINS = 2048;
+
+type BulkLookupMessageType = typeof BULK_LOOKUP_MESSAGE_TYPE | typeof BULK_LOOKUP_VIDEO_MESSAGE_TYPE;
 
 /** 页数只是按每页 50 条结果折算；缓存不是页面快照，空缓存按每条 1 KiB 作参考。 */
 export function estimateTranslationCacheCapacity(
@@ -83,8 +97,9 @@ export async function clearManagedTranslationCache(options: CacheRequestOptions 
     return {invalidationPending: response.invalidationPending === true};
 }
 
-async function sendBulkLookupChunk(
-    request: TranslationCacheBulkLookupRequest,
+async function sendBulkLookupChunk<TRequest extends {readonly origins: readonly string[]}>(
+    type: BulkLookupMessageType,
+    request: TRequest,
     {signal, deadline}: CacheRequestOptions,
 ): Promise<Array<string | null>> {
     const remaining = deadline === undefined ? CACHE_REQUEST_TIMEOUT_MS
@@ -101,7 +116,7 @@ async function sendBulkLookupChunk(
     let raw: unknown;
     try {
         const response = new Promise<unknown>(resolve => resolve(browser.runtime.sendMessage({
-            type: BULK_LOOKUP_MESSAGE_TYPE,
+            type,
             request,
         })));
         raw = await Promise.race([response, interrupted]);
@@ -118,23 +133,40 @@ async function sendBulkLookupChunk(
     return translations as Array<string | null>;
 }
 
-/** 批量预查后台翻译缓存；按 2048 条分片发送，返回与 origins 顺序一致的命中译文（未命中为 null）。 */
-export async function bulkLookupTranslationCache(
-    request: TranslationCacheBulkLookupRequest,
+async function runChunkedBulkLookup<TRequest extends {readonly origins: readonly string[]}>(
+    type: BulkLookupMessageType,
+    request: TRequest,
     options: CacheRequestOptions = {},
 ): Promise<Array<string | null>> {
     if (options.signal?.aborted) throw new DOMException('缓存管理等待已取消', 'AbortError');
     if (request.origins.length === 0) return [];
     if (request.origins.length <= BULK_LOOKUP_MAX_ORIGINS) {
-        return sendBulkLookupChunk(request, options);
+        return sendBulkLookupChunk(type, request, options);
     }
     const results: Array<string | null> = [];
     for (let offset = 0; offset < request.origins.length; offset += BULK_LOOKUP_MAX_ORIGINS) {
         const chunk = await sendBulkLookupChunk(
+            type,
             {...request, origins: request.origins.slice(offset, offset + BULK_LOOKUP_MAX_ORIGINS)},
             options,
         );
         results.push(...chunk);
     }
     return results;
+}
+
+/** 批量预查后台翻译缓存；按 2048 条分片发送，返回与 origins 顺序一致的命中译文（未命中为 null）。 */
+export function bulkLookupTranslationCache(
+    request: TranslationCacheBulkLookupRequest,
+    options: CacheRequestOptions = {},
+): Promise<Array<string | null>> {
+    return runChunkedBulkLookup(BULK_LOOKUP_MESSAGE_TYPE, request, options);
+}
+
+/** 批量预查视频字幕规范缓存；按 2048 条分片发送，后台强制锁定 video 语境。 */
+export function bulkLookupVideoTranslationCache(
+    request: VideoTranslationCacheBulkLookupRequest,
+    options: CacheRequestOptions = {},
+): Promise<Array<string | null>> {
+    return runChunkedBulkLookup(BULK_LOOKUP_VIDEO_MESSAGE_TYPE, request, options);
 }

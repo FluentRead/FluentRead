@@ -160,11 +160,14 @@ describe('VideoTranslationCache', () => {
     await expect(Promise.all([first, second])).resolves.toEqual(['translated', 'translated']);
     expect(translate).toHaveBeenCalledOnce();
   });
-  it('成功和失败缓存都限制在 160 条以内', async () => {
+  it('成功和失败缓存都限制在 2,048 条以内', async () => {
     const success = new VideoTranslationCache(async text => `ok-${text}`);
-    for (let i = 0; i < 161; i += 1) await success.request(`success-${i}`);
+    for (let i = 0; i < 2049; i += 1) await success.request(`success-${i}`);
+    expect(success.size).toBe(2048);
+    expect(success.peek('success-0')).toBeUndefined();
+    expect(success.peek('success-2048')).toBe('ok-success-2048');
     const fail = new VideoTranslationCache(async () => { throw new Error('no'); });
-    for (let i = 0; i < 161; i += 1) await fail.request(`failure-${i}`).catch(() => undefined);
+    for (let i = 0; i < 2049; i += 1) await fail.request(`failure-${i}`).catch(() => undefined);
     await expect(fail.request('failure-0')).rejects.toThrow('no');
   });
   it('空 key 不请求，非字符串 provider 结果进入失败退避', async () => {
@@ -176,15 +179,15 @@ describe('VideoTranslationCache', () => {
   it('成功缓存采用 LRU 淘汰，peek 和 request 命中都会刷新活跃度', async () => {
     const translate = vi.fn(async (text: string) => `译-${text}`);
     const cache = new VideoTranslationCache(translate);
-    for (let i = 0; i < 160; i += 1) await cache.request(`item-${i}`);
+    for (let i = 0; i < 2048; i += 1) await cache.request(`item-${i}`);
     // 刷新 item-0（经 peek）与 item-1（经 request），则 item-2 成为最久未用。
     expect(cache.peek('item-0')).toBe('译-item-0');
     await expect(cache.request('item-1')).resolves.toBe('译-item-1');
-    await cache.request('item-160');
+    await cache.request('item-2048');
     expect(cache.peek('item-0')).toBe('译-item-0');
     expect(cache.peek('item-1')).toBe('译-item-1');
     expect(cache.peek('item-2')).toBeUndefined();
-    expect(cache.peek('item-160')).toBe('译-item-160');
+    expect(cache.peek('item-2048')).toBe('译-item-2048');
   });
 
   it('429 限流触发共享冷却与单探针恢复，并暴露只读失败状态', async () => {
@@ -470,5 +473,128 @@ describe('VideoTranslationCache', () => {
     expect(cache.peek('p1')).toBe('批:p1');
     expect(cache.peek('p2')).toBe('批:p2');
     expect(cache.peek('p3')).toBe('批:p3');
+  });
+
+  it('hydrate 批量写入跳过空白、已有、在途及超上限条目，且仅新增时递增 revision', async () => {
+    const {VIDEO_TRANSLATION_CACHE_MAX_ENTRIES} = await import('@/src/features/video-subtitle/content/translationCache');
+    let finishInFlight!: (value: string) => void;
+    const translate = vi.fn(() => new Promise<string>(resolve => { finishInFlight = resolve; }));
+    const target = new VideoTranslationCache(translate);
+    const pending = target.request('in-flight', true);
+    await Promise.resolve();
+    expect(target.hydrate([
+      ['   ', '忽略空键'],
+      ['blank-value', '   '],
+      ['non-str', 123 as unknown as string],
+      ['Hello   world', '你好'],
+      ['Hello\nworld', '忽略重复'],
+      ['in-flight', '旧持久译文'],
+    ])).toBe(1);
+    expect(target.revision).toBe(1);
+    expect(target.size).toBe(1);
+    expect(target.peek('Hello world')).toBe('你好');
+    expect(target.peek('in-flight')).toBeUndefined();
+    expect(target.hydrate([['Hello world', '不覆盖'], ['   ', '跳过']])).toBe(0);
+    expect(target.revision).toBe(1);
+    finishInFlight('最新在途译文');
+    await expect(pending).resolves.toBe('最新在途译文');
+    expect(target.peek('in-flight')).toBe('最新在途译文');
+    expect(target.revision).toBe(2);
+
+    const overflow = Array.from({length: VIDEO_TRANSLATION_CACHE_MAX_ENTRIES + 5}, (_, i) => [`h-${i}`, `译-${i}`] as const);
+    expect(target.hydrate(overflow)).toBe(VIDEO_TRANSLATION_CACHE_MAX_ENTRIES - 2);
+    expect(target.size).toBe(VIDEO_TRANSLATION_CACHE_MAX_ENTRIES);
+    expect(target.peek('h-0')).toBe('译-0');
+    expect(target.peek(`h-${VIDEO_TRANSLATION_CACHE_MAX_ENTRIES + 4}`)).toBeUndefined();
+    expect(target.revision).toBe(3);
+  });
+
+  it('onVideoTranslationCacheCleared 与 invalidateVideoTranslationCaches 支持快照广播与幂等注销', async () => {
+    const {invalidateVideoTranslationCaches, onVideoTranslationCacheCleared} = await import('@/src/features/video-subtitle/content/translationCache');
+    const calls: string[] = [];
+    let unsubSelf!: () => void;
+    unsubSelf = onVideoTranslationCacheCleared(() => {
+      calls.push('self');
+      unsubSelf();
+    });
+    const unsubOther = onVideoTranslationCacheCleared(() => {
+      calls.push('other');
+    });
+    invalidateVideoTranslationCaches();
+    expect(calls).toEqual(['self', 'other']);
+    calls.length = 0;
+    invalidateVideoTranslationCaches();
+    expect(calls).toEqual(['other']);
+    unsubSelf();
+    unsubOther();
+    calls.length = 0;
+    invalidateVideoTranslationCaches();
+    expect(calls).toEqual([]);
+  });
+
+  it('createVideoTranslationConfigFingerprintMemoizer 复用未变指纹并在关键字段变更、换引用或失效后重算', async () => {
+    const {createVideoTranslationConfigFingerprintMemoizer} = await import('@/src/features/video-subtitle/content/translationCache');
+    const {Config} = await import('@/src/core/config/model');
+    const cfg = new Config();
+    cfg.videoService = '';
+    cfg.service = 'google';
+    cfg.videoGlossaryIds = null;
+    const compute = vi.fn((value: typeof cfg) => `${value.videoService || value.service}:${value.to}:${String(value.videoGlossaryIds)}`);
+    const read = createVideoTranslationConfigFingerprintMemoizer(compute);
+
+    expect(read(cfg)).toBe('google:zh-Hans:null');
+    expect(read(cfg)).toBe('google:zh-Hans:null');
+    expect(compute).toHaveBeenCalledTimes(1);
+
+    cfg.videoService = 'openai';
+    expect(read(cfg)).toBe('openai:zh-Hans:null');
+    expect(compute).toHaveBeenCalledTimes(2);
+
+    cfg.videoGlossaryIds = ['g1'];
+    expect(read(cfg)).toBe('openai:zh-Hans:g1');
+    expect(compute).toHaveBeenCalledTimes(3);
+
+    // 原地 push 也能被感知。
+    cfg.videoGlossaryIds.push('g2');
+    expect(read(cfg)).toBe('openai:zh-Hans:g1,g2');
+    expect(compute).toHaveBeenCalledTimes(4);
+
+    read.invalidate();
+    expect(read(cfg)).toBe('openai:zh-Hans:g1,g2');
+    expect(compute).toHaveBeenCalledTimes(5);
+
+    const other = new Config();
+    expect(read(other)).toBe('freeTranslation:zh-Hans:null');
+    expect(compute).toHaveBeenCalledTimes(6);
+
+    // 真实默认 compute 分支也能正常工作并缓存。
+    const defaultMemo = createVideoTranslationConfigFingerprintMemoizer();
+    const first = defaultMemo(cfg);
+    expect(defaultMemo(cfg)).toBe(first);
+  });
+
+  it('向调度器透传 onSegment 并在批次结算前流式写入 L1 缓存', async () => {
+    let finishBatch!: (values: string[]) => void;
+    const cache = new VideoTranslationCache(
+      async text => `单:${text}`,
+      {
+        translateBatch: (texts, _signal, _prefetch, onSegment) => new Promise<string[]>(resolve => {
+          finishBatch = resolve;
+          queueMicrotask(() => {
+            onSegment?.(0, `流:${texts[0]}`);
+          });
+        }),
+        minBatchSize: 2,
+        maxBatchSize: 4,
+      },
+    );
+    const p1 = cache.request('s1', true);
+    const p2 = cache.request('s2', true);
+    await expect(p1).resolves.toBe('流:s1');
+    expect(cache.peek('s1')).toBe('流:s1');
+    expect(cache.peek('s2')).toBeUndefined();
+    finishBatch(['流:s1', '终:s2']);
+    await expect(p2).resolves.toBe('终:s2');
+    expect(cache.peek('s2')).toBe('终:s2');
   });
 });

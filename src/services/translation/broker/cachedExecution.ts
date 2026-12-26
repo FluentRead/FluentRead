@@ -237,7 +237,8 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                             ? await recoveryPipeline.callSingleProviderWithoutPageContext(sharedExecution, message, requestDeadline, pageContext)
                             : await recoveryPipeline.callSingleProviderWithContextRecovery(sharedExecution, message, context, pageContext, requestDeadline);
                         if (isCacheableSingleResult(sharedExecution, message, result)) {
-                            await cacheStore.persistCacheWrite(requestGeneration, key, result);
+                            const cacheScope = sharedExecution.config.glossaryMatchContext?.context === 'video' ? 'video' : undefined;
+                            await cacheStore.persistCacheWrite(requestGeneration, key, result, cacheScope);
                         }
                         return result;
                     })();
@@ -323,21 +324,24 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
         let itemKeys: string[] | undefined;
         let batchPendingIdentity = batchKey;
         if (useCache) {
-            const keyByOrigin = cacheMode === 'batch' ? new Map<string, string>() : undefined;
-            const originCounts = cacheMode === 'ai-multi-segment' ? new Map<string, number>() : undefined;
+            const isVideoContext = execution.config.glossaryMatchContext?.context === 'video';
+            const keyByOrigin = cacheMode === 'batch' || (cacheMode === 'ai-multi-segment' && isVideoContext)
+                ? new Map<string, string>()
+                : undefined;
+            const originCounts = cacheMode === 'ai-multi-segment' && !isVideoContext ? new Map<string, number>() : undefined;
             if (originCounts) {
                 for (const origin of message.origin) {
                     originCounts.set(origin, (originCounts.get(origin) ?? 0) + 1);
                 }
             }
-            const seenNeighborIdentities = cacheMode === 'ai-multi-segment' ? new Map<string, number>() : undefined;
+            const seenNeighborIdentities = originCounts ? new Map<string, number>() : undefined;
             itemKeys = message.origin.map((origin, index) => {
                 if (keyByOrigin) {
                     const existingKey = keyByOrigin.get(origin);
                     if (existingKey !== undefined) return existingKey;
                 }
                 let neighborIdentity: string | undefined;
-                if (cacheMode === 'ai-multi-segment') {
+                if (originCounts) {
                     const isShort = origin.trim().length < AI_STANDALONE_PARAGRAPH_MIN_CHARS;
                     const isDuplicate = originCounts!.get(origin)! > 1;
                     if (isShort || isDuplicate) {
@@ -596,11 +600,20 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                                 if (singleMirrors) recordSingleMirror(singleMirrors, origin, value);
                             }
                         });
+                        const isVideoWrite = sharedExecution.config.glossaryMatchContext?.context === 'video';
                         if (singleMirrors) {
-                            appendSingleMirrorWrites(sharedExecution, singleMirrors, context, resolveSingleCachePageContext, message.subtitleContext, message.modelOverride, entriesToWrite);
+                            appendSingleMirrorWrites(
+                                sharedExecution,
+                                singleMirrors,
+                                context,
+                                isVideoWrite ? () => '' : resolveSingleCachePageContext,
+                                isVideoWrite ? undefined : message.subtitleContext,
+                                message.modelOverride,
+                                entriesToWrite,
+                            );
                         }
 
-                        await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite);
+                        await cacheStore.persistCacheBatchWrite(requestGeneration, entriesToWrite, isVideoWrite ? 'video' : undefined);
                         if (reportedFailedSlots.length) failedBatchSlots.set(result as string[], reportedFailedSlots);
                         return result as string[];
                     })();

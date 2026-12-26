@@ -11,6 +11,7 @@ export const CLEAR_TRANSLATION_CACHE_MESSAGE = 'clearTranslationCache' as const;
 export const TRANSLATION_CACHE_CLEARED_MESSAGE = 'translationCacheCleared' as const;
 export const GET_TRANSLATION_CACHE_STATS_MESSAGE = 'getTranslationCacheStats' as const;
 export const BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE = 'bulkLookupTranslationCache' as const;
+export const BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE = 'bulkLookupVideoTranslationCache' as const;
 export const TRANSLATION_CACHE_BULK_LOOKUP_MAX_ORIGINS = 2048;
 const INVALIDATION_GRACE_MS = 1_000;
 
@@ -30,9 +31,25 @@ export interface TranslationCacheBulkLookupRequest {
     readonly documentBatch?: boolean;
 }
 
+export interface VideoTranslationCacheBulkLookupRequest {
+    readonly origins: readonly string[];
+    readonly serviceOverride?: string;
+    readonly sourceLanguage?: string;
+    readonly targetLanguage?: string;
+    readonly modelOverride?: string;
+    readonly enableNativeBatch?: boolean;
+    readonly context?: string;
+    readonly glossaryIds?: readonly string[] | null;
+}
+
 export interface BulkLookupTranslationCacheMessage {
     type: typeof BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE;
     request: TranslationCacheBulkLookupRequest;
+}
+
+export interface BulkLookupVideoTranslationCacheMessage {
+    type: typeof BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE;
+    request: VideoTranslationCacheBulkLookupRequest;
 }
 
 export type BulkLookupTranslationCacheResponse =
@@ -51,26 +68,75 @@ export interface TranslationCacheSenderGuards {
     readonly isStatsSender?: (sender: TranslationCacheContext['sender']) => boolean;
     readonly isClearSender?: (sender: TranslationCacheContext['sender']) => boolean;
     readonly isBulkLookupSender?: (sender: TranslationCacheContext['sender']) => boolean;
+    readonly isVideoBulkLookupSender?: (sender: TranslationCacheContext['sender']) => boolean;
 }
 
-/** 构造生产环境的缓存消息发送者守卫：统计与批量预查仅限扩展自身页面，清理允许扩展页及同扩展已挂载网页标签（如命令面板）。 */
+/** 构造生产环境的缓存消息发送者守卫：统计与非视频批量预查仅限扩展自身页面；视频批量预查与清理允许扩展页及同扩展已挂载网页标签。 */
 export function createTranslationCacheSenderGuards(
     runtimeId: string,
     extensionOrigin: string,
 ): Required<TranslationCacheSenderGuards> {
     const isExtensionSender = (sender: TranslationCacheContext['sender']): boolean =>
         Boolean(sender && sender.id === runtimeId && typeof sender.url === 'string' && sender.url.startsWith(extensionOrigin));
-    return {
-        isStatsSender: isExtensionSender,
-        isBulkLookupSender: isExtensionSender,
-        isClearSender: sender => isExtensionSender(sender) || Boolean(
+    const isExtensionOrContentTabSender = (sender: TranslationCacheContext['sender']): boolean =>
+        isExtensionSender(sender) || Boolean(
             sender
             && sender.id === runtimeId
             && typeof sender.url === 'string'
             && /^(?:https?|file):/iu.test(sender.url)
             && Number.isInteger(sender.tab?.id)
             && (sender.tab!.id as number) >= 0,
-        ),
+        );
+    return {
+        isStatsSender: isExtensionSender,
+        isBulkLookupSender: isExtensionSender,
+        isVideoBulkLookupSender: isExtensionOrContentTabSender,
+        isClearSender: isExtensionOrContentTabSender,
+    };
+}
+
+function isValidOriginsList(origins: unknown): origins is readonly string[] {
+    return Array.isArray(origins)
+        && origins.length <= TRANSLATION_CACHE_BULK_LOOKUP_MAX_ORIGINS
+        && origins.every(item => typeof item === 'string');
+}
+
+function isOptionalString(value: unknown): value is string | undefined {
+    return value === undefined || typeof value === 'string';
+}
+
+function sanitizeVideoBulkLookupRequest(request: unknown): VideoTranslationCacheBulkLookupRequest | null {
+    if (!request || typeof request !== 'object' || Array.isArray(request)) return null;
+    const raw = request as Record<string, unknown>;
+    if (!isValidOriginsList(raw.origins)) return null;
+    if (
+        raw.documentBatch !== undefined
+        || raw.pageContext !== undefined
+        || raw.pageContextId !== undefined
+        || raw.discourseContext !== undefined
+        || raw.subtitleContext !== undefined
+        || raw.aiMultiSegment !== undefined
+        || (raw.glossaryContext !== undefined && raw.glossaryContext !== 'video')
+        || !isOptionalString(raw.serviceOverride)
+        || !isOptionalString(raw.sourceLanguage)
+        || !isOptionalString(raw.targetLanguage)
+        || !isOptionalString(raw.modelOverride)
+        || !isOptionalString(raw.context)
+        || (raw.enableNativeBatch !== undefined && typeof raw.enableNativeBatch !== 'boolean')
+        || (raw.glossaryIds !== undefined && raw.glossaryIds !== null
+            && (!Array.isArray(raw.glossaryIds) || raw.glossaryIds.some(id => typeof id !== 'string')))
+    ) {
+        return null;
+    }
+    return {
+        origins: raw.origins,
+        ...(raw.serviceOverride !== undefined ? {serviceOverride: raw.serviceOverride} : {}),
+        ...(raw.sourceLanguage !== undefined ? {sourceLanguage: raw.sourceLanguage} : {}),
+        ...(raw.targetLanguage !== undefined ? {targetLanguage: raw.targetLanguage} : {}),
+        ...(raw.modelOverride !== undefined ? {modelOverride: raw.modelOverride} : {}),
+        ...(raw.enableNativeBatch !== undefined ? {enableNativeBatch: raw.enableNativeBatch} : {}),
+        ...(raw.context !== undefined ? {context: raw.context} : {}),
+        ...(raw.glossaryIds !== undefined ? {glossaryIds: raw.glossaryIds as readonly string[] | null} : {}),
     };
 }
 
@@ -102,13 +168,32 @@ export function createTranslationCacheBulkLookupHandler(
                 return {success: false, error: '当前上下文无权批量读取翻译缓存'};
             }
             const request = message.request;
-            if (!request || typeof request !== 'object' || !Array.isArray(request.origins)
-                || request.origins.length > TRANSLATION_CACHE_BULK_LOOKUP_MAX_ORIGINS
-                || request.origins.some(item => typeof item !== 'string')) {
+            if (!request || typeof request !== 'object' || !isValidOriginsList(request.origins)) {
                 return {success: false, error: '批量缓存查询参数无效'};
             }
             if (request.origins.length === 0) return {success: true, translations: []};
             return {success: true, translations: await bulkLookup(request)};
+        },
+    };
+}
+
+/** 为视频字幕内容脚本与扩展页面提供受限视频规范缓存批量预查，严格禁止非 video 字段。 */
+export function createVideoTranslationCacheBulkLookupHandler(
+    bulkLookupVideo: (request: VideoTranslationCacheBulkLookupRequest) => Promise<Array<string | null>>,
+    isVideoBulkLookupSender?: (sender: TranslationCacheContext['sender']) => boolean,
+): BackgroundMessageHandler<TranslationCacheContext | undefined, BulkLookupVideoTranslationCacheMessage, BulkLookupTranslationCacheResponse> {
+    return {
+        type: BULK_LOOKUP_VIDEO_TRANSLATION_CACHE_MESSAGE,
+        async handle(message, context) {
+            if (isVideoBulkLookupSender && !isVideoBulkLookupSender(context?.sender)) {
+                return {success: false, error: '当前上下文无权批量读取视频翻译缓存'};
+            }
+            const sanitized = sanitizeVideoBulkLookupRequest(message.request);
+            if (!sanitized) {
+                return {success: false, error: '批量缓存查询参数无效'};
+            }
+            if (sanitized.origins.length === 0) return {success: true, translations: []};
+            return {success: true, translations: await bulkLookupVideo(sanitized)};
         },
     };
 }
@@ -120,6 +205,7 @@ export function createTranslationCacheHandlers(
     broadcast: () => Promise<void | boolean>,
     guards?: TranslationCacheSenderGuards,
     bulkLookup?: (request: TranslationCacheBulkLookupRequest) => Promise<Array<string | null>>,
+    bulkLookupVideo?: (request: VideoTranslationCacheBulkLookupRequest) => Promise<Array<string | null>>,
 ): Array<BackgroundMessageHandler<TranslationCacheContext | undefined>> {
     const handlers: Array<BackgroundMessageHandler<TranslationCacheContext | undefined>> = [
         createTranslationCacheHandler(clear, broadcast, guards?.isClearSender),
@@ -127,6 +213,9 @@ export function createTranslationCacheHandlers(
     ];
     if (bulkLookup) {
         handlers.push(createTranslationCacheBulkLookupHandler(bulkLookup, guards?.isBulkLookupSender ?? guards?.isStatsSender));
+    }
+    if (bulkLookupVideo) {
+        handlers.push(createVideoTranslationCacheBulkLookupHandler(bulkLookupVideo, guards?.isVideoBulkLookupSender ?? guards?.isClearSender));
     }
     return handlers;
 }

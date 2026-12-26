@@ -29,7 +29,7 @@ import {
     seedSnapshotGlossaryEntries,
 } from '@/src/services/translation/requestSnapshot';
 import type {TranslationProviderConfigSnapshot} from '@/src/services/translation/types';
-import type {TranslationCacheBulkLookupRequest} from '@/src/app/background/handlers/translationCache';
+import type {TranslationCacheBulkLookupRequest, VideoTranslationCacheBulkLookupRequest} from '@/src/app/background/handlers/translationCache';
 import {isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
@@ -241,12 +241,9 @@ const BULK_LOOKUP_DIRECT_PAGE_CONTEXT_LIMIT = 240;
 const BULK_LOOKUP_MAX_PAGE_CONTEXT_CHARS = 4_000;
 const BULK_LOOKUP_AI_STANDALONE_MIN_CHARS = 32;
 
-/**
- * 与 broker / cachedExecution / requestIdentity 完全同源的批量缓存预查，
- * 让文档翻译在启动网络 worker 前用 1–2 次批量 IDB 读取解析已缓存段落。
- */
-export async function bulkLookupTranslationCache(
+async function runBulkLookupTranslationCache(
     request: TranslationCacheBulkLookupRequest,
+    forcedVideo: boolean,
 ): Promise<Array<string | null>> {
     const origins = request.origins;
     if (origins.length === 0) return [];
@@ -266,9 +263,12 @@ export async function bulkLookupTranslationCache(
         targetLanguage: request.targetLanguage?.trim() || current.to,
     });
     const selectedModel = bulkLookupIdentity.getSelectedModel(current, selectedService, request.modelOverride);
-    const glossaryContext = request.documentBatch === true ? 'document' : 'page';
+    const glossaryContext = forcedVideo ? 'video' : (request.documentBatch === true ? 'document' : 'page');
     const supportsGlossary = supportsTranslationGlossary(selectedService, selectedModel, servicesType);
-    const selectedGlossaryIds = request.glossaryIds ?? (glossaryContext === 'document' ? current.documentGlossaryIds : null);
+    const selectedGlossaryIds = request.glossaryIds ?? (
+        glossaryContext === 'document' ? current.documentGlossaryIds
+            : glossaryContext === 'video' ? current.videoGlossaryIds : null
+    );
     const resolvedGlossaryEntries = current.glossaryEnabled && supportsGlossary
         ? resolveGlossaryEntries(current.glossaryLibraries!, {
             text: getTranslationGlossarySourceText([...origins]),
@@ -306,7 +306,7 @@ export async function bulkLookupTranslationCache(
             );
         }
     }
-    const subtitleContext = glossaryContext === 'document'
+    const subtitleContext = !forcedVideo && glossaryContext === 'document'
         && bulkLookupIdentity.isPromptBasedAI(current, selectedService, request.modelOverride)
         && typeof request.subtitleContext === 'string'
         ? request.subtitleContext.trim().slice(0, SUBTITLE_CONTEXT_LIMIT)
@@ -316,14 +316,14 @@ export async function bulkLookupTranslationCache(
         service: selectedService,
         sourceLanguage,
         targetLanguage,
-        enableAIContext: request.enableAIContext ?? current.enableAIContext,
+        enableAIContext: forcedVideo ? false : (request.enableAIContext ?? current.enableAIContext),
         nativeBatchEnabled: supportsNativeTranslationBatch(selectedService) && (request.enableNativeBatch
             ?? isNativeTranslationBatchEnabled(selectedService, current.nativeBatchTranslationEnabled)),
         thinking: resolveModelThinkingPreference(current.modelThinking, selectedService, selectedModel),
     };
-    const rawPageContext = typeof request.pageContext === 'string' ? request.pageContext : '';
+    const rawPageContext = !forcedVideo && typeof request.pageContext === 'string' ? request.pageContext : '';
     let basePageContext = '';
-    if (bulkLookupIdentity.isAIContextEnabled(execution, request.modelOverride) && rawPageContext.trim()) {
+    if (!forcedVideo && bulkLookupIdentity.isAIContextEnabled(execution, request.modelOverride) && rawPageContext.trim()) {
         if (rawPageContext.trim().length <= BULK_LOOKUP_DIRECT_PAGE_CONTEXT_LIMIT) {
             basePageContext = rawPageContext.trim();
         } else {
@@ -349,27 +349,26 @@ export async function bulkLookupTranslationCache(
     const safePageContext = escapePageContextDelimiters(basePageContext);
     const safeSubtitleContext = escapePageContextDelimiters(subtitleContext);
     const subtitleTag = safeSubtitleContext ? `<subtitle_context>\n${safeSubtitleContext}\n</subtitle_context>` : '';
-    const STABLE_BASE_CONTEXT_CAP = 1_600;
     const formatPageContext = (base: string): string => {
         if (!subtitleTag) return base;
         if (!base) return subtitleTag.slice(0, BULK_LOOKUP_MAX_PAGE_CONTEXT_CHARS);
-        if (base.length + 1 + subtitleTag.length <= BULK_LOOKUP_MAX_PAGE_CONTEXT_CHARS) return `${base}\n${subtitleTag}`;
-        const fixedBudget = subtitleTag.length + 1;
-        const stableBase = base.slice(0, Math.min(STABLE_BASE_CONTEXT_CAP, Math.max(0, BULK_LOOKUP_MAX_PAGE_CONTEXT_CHARS - fixedBudget - 1)));
-        return `${stableBase}\n${subtitleTag}`.slice(0, BULK_LOOKUP_MAX_PAGE_CONTEXT_CHARS);
+        return `${base}\n${subtitleTag}`.slice(0, BULK_LOOKUP_MAX_PAGE_CONTEXT_CHARS);
     };
     const cachePageContext = formatPageContext(safePageContext);
     const context = typeof request.context === 'string' ? request.context : '';
     const effectiveSubtitleContext = subtitleContext || undefined;
-    const cacheMode: CacheRequestMode = request.aiMultiSegment === true && !supportsNativeTranslationBatch(selectedService)
-        ? 'ai-multi-segment'
-        : 'batch';
+    // 视频字幕统一查规范 single 键：覆盖 LLM 单条、LLM 批译 singleMirrors，以及确定性机翻统一的 batch/single 键。
+    const cacheMode: CacheRequestMode = forcedVideo
+        ? 'single'
+        : request.aiMultiSegment === true && !supportsNativeTranslationBatch(selectedService)
+            ? 'ai-multi-segment'
+            : 'batch';
     const originCounts = cacheMode === 'ai-multi-segment' ? new Map<string, number>() : undefined;
     if (originCounts) {
         for (const origin of origins) originCounts.set(origin, (originCounts.get(origin) ?? 0) + 1);
     }
-    const seenNeighborIdentities = cacheMode === 'ai-multi-segment' ? new Map<string, number>() : undefined;
-    const keyByOrigin = cacheMode === 'batch' ? new Map<string, string>() : undefined;
+    const seenNeighborIdentities = originCounts ? new Map<string, number>() : undefined;
+    const keyByOrigin = originCounts ? undefined : new Map<string, string>();
     const keys = origins.map((origin, index) => {
         if (!hasTranslationContent(origin)) return '';
         if (keyByOrigin) {
@@ -377,9 +376,9 @@ export async function bulkLookupTranslationCache(
             if (cachedKey !== undefined) return cachedKey;
         }
         let sourceIdentity: string | string[] = origin;
-        if (cacheMode === 'ai-multi-segment') {
+        if (originCounts) {
             const isShort = origin.trim().length < BULK_LOOKUP_AI_STANDALONE_MIN_CHARS;
-            const isDuplicate = originCounts!.get(origin)! > 1;
+            const isDuplicate = originCounts.get(origin)! > 1;
             if (isShort || isDuplicate) {
                 const prevTail = (origins[index - 1] ?? '').slice(-120);
                 const nextHead = (origins[index + 1] ?? '').slice(0, 120);
@@ -405,7 +404,7 @@ export async function bulkLookupTranslationCache(
         return built;
     });
     const lookupKeys = keys.filter(Boolean);
-    if (lookupKeys.length === 0) return origins.map(origin => hasTranslationContent(origin) ? null : origin);
+    if (lookupKeys.length === 0) return [...origins];
     const uniqueKeys = [...new Set(lookupKeys)];
     const values = await translationCache.getMany(uniqueKeys);
     const valueByKey = new Map(uniqueKeys.map((key, index) => [key, values[index] ?? null]));
@@ -421,4 +420,30 @@ export async function bulkLookupTranslationCache(
         const value = valueByKey.get(keys[index]!) ?? null;
         return value !== null && isCacheableResult(origin, value, validationContext) ? value : null;
     });
+}
+
+/**
+ * 与 broker / cachedExecution / requestIdentity 完全同源的批量缓存预查，
+ * 让文档翻译在启动网络 worker 前用 1–2 次批量 IDB 读取解析已缓存段落。
+ */
+export function bulkLookupTranslationCache(
+    request: TranslationCacheBulkLookupRequest,
+): Promise<Array<string | null>> {
+    return runBulkLookupTranslationCache(request, false);
+}
+
+/** 视频字幕批量规范缓存预查：强制 video 语境，单次 getMany 事务命中 LLM/MT 历史译文。 */
+export function bulkLookupVideoTranslationCache(
+    request: VideoTranslationCacheBulkLookupRequest,
+): Promise<Array<string | null>> {
+    return runBulkLookupTranslationCache({
+        origins: request.origins,
+        serviceOverride: request.serviceOverride,
+        sourceLanguage: request.sourceLanguage,
+        targetLanguage: request.targetLanguage,
+        modelOverride: request.modelOverride,
+        enableNativeBatch: request.enableNativeBatch,
+        context: request.context,
+        glossaryIds: request.glossaryIds ?? undefined,
+    }, true);
 }

@@ -315,4 +315,34 @@ describe('批量缓存预查客户端', () => {
         await expect(bulkLookupTranslationCache({origins: many}, {signal: betweenSignal})).rejects.toMatchObject({name: 'AbortError'});
         expect(sendMessage).toHaveBeenCalledOnce();
     });
+
+    it('bulkLookupVideoTranslationCache sends video message type and chunks over 2048 origins', async () => {
+        const {bulkLookupVideoTranslationCache} = await import('@/src/services/translation/cacheManagement');
+        expect(await bulkLookupVideoTranslationCache({origins: []})).toEqual([]);
+        expect(sendMessage).not.toHaveBeenCalled();
+
+        sendMessage.mockResolvedValueOnce({success: true, translations: ['字幕', null]});
+        await expect(bulkLookupVideoTranslationCache({
+            origins: ['cue-1', 'cue-2'],
+            serviceOverride: 'openai',
+            glossaryIds: null,
+        })).resolves.toEqual(['字幕', null]);
+        expect(sendMessage).toHaveBeenLastCalledWith({
+            type: 'bulkLookupVideoTranslationCache',
+            request: {origins: ['cue-1', 'cue-2'], serviceOverride: 'openai', glossaryIds: null},
+        });
+
+        const many = Array.from({length: 2049}, (_, index) => `v-${index}`);
+        sendMessage.mockImplementationOnce(async (message: {type: string; request: {origins: string[]}}) => {
+            expect(message.type).toBe('bulkLookupVideoTranslationCache');
+            return {success: true, translations: message.request.origins.map(text => `t-${text}`)};
+        }).mockImplementationOnce(async (message: {type: string; request: {origins: string[]}}) => {
+            expect(message.type).toBe('bulkLookupVideoTranslationCache');
+            return {success: true, translations: message.request.origins.map(() => null)};
+        });
+        const chunked = await bulkLookupVideoTranslationCache({origins: many});
+        expect(chunked).toHaveLength(2049);
+        expect(chunked[0]).toBe('t-v-0');
+        expect(chunked[2048]).toBeNull();
+    });
 });

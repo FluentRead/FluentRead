@@ -378,9 +378,9 @@ defineExpose({
   width: 100%;
   min-height: var(--fr-control-min-height, 38px);
   padding: 6px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line, var(--fr-color-line));
   border-radius: var(--fr-control-radius, 8px);
-  background: var(--surface-soft);
+  background: var(--surface, var(--fr-color-surface));
   color: var(--ink);
   font-size: 13px;
   text-align: left;

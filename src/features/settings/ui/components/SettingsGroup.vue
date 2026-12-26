@@ -33,10 +33,10 @@ defineProps<{
   width: min(100%, 1080px);
   min-width: 0;
   margin: 0 auto var(--fr-card-gap, 20px);
-  border: 0;
-  border-radius: var(--fr-radius-lg, 12px);
+  border: 1px solid var(--fr-card-border, var(--line));
+  border-radius: var(--fr-card-radius, var(--fr-radius-lg, 12px));
   background: var(--fr-color-surface-soft, var(--surface-soft));
-  box-shadow: var(--fr-shadow-ring, 0 0 0 1px var(--line));
+  box-shadow: var(--fr-card-shadow, var(--fr-shadow-xs));
 }
 
 .settings-group + .settings-group {
@@ -48,16 +48,16 @@ defineProps<{
   margin: 0;
   padding: calc(var(--fr-card-heading-padding-block, 16px) + 4px) var(--fr-card-padding-inline, 20px) calc(var(--fr-card-heading-padding-block, 16px) - 4px);
   border-bottom: 0;
-  border-radius: var(--fr-radius-lg, 12px) var(--fr-radius-lg, 12px) 0 0;
+  border-radius: calc(var(--fr-card-radius, var(--fr-radius-lg, 12px)) - 1px) calc(var(--fr-card-radius, var(--fr-radius-lg, 12px)) - 1px) 0 0;
   background: transparent;
 }
 
 .settings-group-heading::after {
   content: '';
   position: absolute;
-  right: var(--fr-card-padding-inline, 20px);
+  right: 0;
   bottom: 0;
-  left: var(--fr-card-padding-inline, 20px);
+  left: 0;
   height: 1px;
   background: var(--fr-color-line, var(--line));
   pointer-events: none;
@@ -65,7 +65,7 @@ defineProps<{
 
 .settings-group-body {
   overflow: clip;
-  border-radius: var(--fr-radius-lg, 12px);
+  border-radius: calc(var(--fr-card-radius, var(--fr-radius-lg, 12px)) - 1px);
   background: transparent;
 }
 
@@ -101,8 +101,8 @@ defineProps<{
   content: '';
   position: absolute;
   top: 0;
-  right: var(--fr-card-padding-inline, 20px);
-  left: var(--fr-card-padding-inline, 20px);
+  right: 0;
+  left: 0;
   height: 1px;
   background: var(--fr-color-line, var(--line));
   pointer-events: none;

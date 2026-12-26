@@ -119,22 +119,22 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
   width: 100%;
-  padding: 2px;
-  border: 0;
-  border-radius: var(--fr-control-radius, 8px);
+  padding: 3px;
+  border: 1px solid var(--fr-color-line, var(--line));
+  border-radius: var(--fr-radius-md, 10px);
   background: var(--fr-field-bg, var(--surface-soft));
 }
 
 .segmented-control.has-active::before {
   content: '';
   position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 2px;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
   z-index: 0;
-  width: calc((100% - 4px) / var(--seg-count, 1));
+  width: calc((100% - 6px) / var(--seg-count, 1));
   border-radius: var(--fr-radius-xs, 6px);
-  background: var(--fr-color-surface, var(--surface));
+  background: var(--fr-thumb-bg, var(--fr-color-surface, var(--surface)));
   box-shadow: var(--fr-shadow-thumb, var(--fr-shadow-xs));
   transform: translate3d(calc(var(--seg-index, 0) * 100%), 0, 0);
   transition: transform var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
@@ -170,6 +170,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
 }
 
 .segmented-control.compact { padding: 2px; border-radius: var(--fr-control-radius, 8px); }
+.segmented-control.compact.has-active::before { top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--seg-count, 1)); }
 .segmented-control.compact button { min-height: 30px; padding: 4px 7px; border-radius: var(--fr-radius-xs, 6px); font-size: var(--fr-text-sm, 12px); font-weight: 500; }
 
 .segmented-control button:hover:not(:disabled) { color: var(--ink); }
@@ -182,7 +183,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
   display: none;
 }
 .segmented-control:is(.translation-style-categories, .writing-segmented) button.active {
-  background: var(--fr-color-surface, var(--surface));
+  background: var(--fr-thumb-bg, var(--fr-color-surface, var(--surface)));
   box-shadow: var(--fr-shadow-thumb, var(--fr-shadow-xs));
 }
 .segmented-control button:disabled { cursor: not-allowed; opacity: .55; }

@@ -1,4 +1,6 @@
 import './helpers/vueDomFixture';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {App} from 'vue';
 import type {DriveSyncPreview, DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
@@ -983,5 +985,82 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         resolveSlowStatus({available: true, reason: '', account: {id: 'browser-sync:native', email: ''}, lastSyncedAt: 2000});
         await settle();
         expect(host.querySelector('[data-testid="cloud-e2ee-gate-setup"]')).toBeNull();
+    });
+
+    it('renders required locked switches in active selected state rather than muted disabled gray', () => {
+        const baseScopeProps = {
+            kind: 'github-gist' as const,
+            busy: false,
+            disabled: false,
+            learningEnabled: false,
+            includeSensitive: false,
+            requireCustomPassphraseForSensitive: true,
+            requireCustomPassphrase: true,
+            hasPassphraseSupport: true,
+            passphraseState: {...defaultPassphrase},
+            e2eeEnabled: true,
+            e2eeStatusTone: 'unlocked' as const,
+            e2eeStatusText: 'Unlocked',
+            showUnlockedBar: true,
+            showEphemeralReadyBar: false,
+            showUnlockBar: false,
+            showAutoSyncRetentionNudge: false,
+            justEnabledE2ee: false,
+            e2eeValidationError: '',
+            unlockDraft: '',
+            unlockRemember: 'session' as const,
+            unlockLengthValid: false,
+            e2eeSetupVisible: false,
+            e2eeDisableVisible: false,
+            setupPassphrase: '',
+            setupConfirm: '',
+            setupRemember: 'session' as const,
+            setupAcknowledged: false,
+            setupStrength: 'too-short' as const,
+            setupStrengthLabel: 'Too short',
+            setupLengthValid: false,
+            setupMismatch: false,
+            canSubmitSetup: false,
+        };
+
+        const scopeHost = mountComponent(CloudSyncScopeSecurityBar, baseScopeProps);
+        const basicPill = scopeHost.querySelector('.cloud-scope-pill.is-locked');
+        const basicSwitch = scopeHost.querySelector('[data-testid="cloud-include-settings"]');
+        const e2eeSwitch = scopeHost.querySelector('[data-testid="cloud-e2ee-toggle"]');
+
+        expect(basicPill?.classList.contains('is-active')).toBe(true);
+        expect(basicSwitch?.classList.contains('cloud-switch-required')).toBe(true);
+        expect(basicSwitch?.getAttribute('aria-checked')).toBe('true');
+        expect(basicSwitch?.hasAttribute('disabled')).toBe(true);
+        expect(e2eeSwitch?.classList.contains('cloud-switch-required')).toBe(true);
+        expect(e2eeSwitch?.getAttribute('aria-checked')).toBe('true');
+        expect(e2eeSwitch?.hasAttribute('disabled')).toBe(true);
+
+        const optionalE2eeHost = mountComponent(CloudSyncScopeSecurityBar, {
+            ...baseScopeProps,
+            kind: 'browser-sync',
+            requireCustomPassphrase: false,
+            e2eeEnabled: false,
+        });
+        expect(optionalE2eeHost.querySelector('[data-testid="cloud-e2ee-toggle"]')?.classList.contains('cloud-switch-required')).toBe(false);
+
+        const requiredOffE2eeHost = mountComponent(CloudSyncScopeSecurityBar, {
+            ...baseScopeProps,
+            requireCustomPassphrase: true,
+            e2eeEnabled: false,
+        });
+        expect(requiredOffE2eeHost.querySelector('[data-testid="cloud-e2ee-toggle"]')?.classList.contains('cloud-switch-required')).toBe(false);
+
+        const cloudSyncCss = readFileSync(resolve(process.cwd(), 'src/features/settings/ui/cloud-sync/cloud-sync.css'), 'utf8');
+        expect(cloudSyncCss).toContain('.cloud-scope-pill.is-locked .el-switch.is-checked.is-disabled');
+        expect(cloudSyncCss).toContain('--el-switch-on-color: var(--fr-color-brand, var(--brand));');
+        expect(cloudSyncCss).toContain('opacity: 1;');
+        expect(cloudSyncCss).toContain('cursor: not-allowed;');
+        expect(cloudSyncCss).not.toContain('--el-switch-on-color: var(--fr-color-line-strong');
+        expect(cloudSyncCss).not.toContain('.cloud-scope-pill.is-locked .cloud-scope-copy strong');
+
+        const frCloudCss = readFileSync(resolve(process.cwd(), 'src/features/settings/ui/cloud-sync/fluent-read-cloud-sync.css'), 'utf8');
+        expect(frCloudCss).toContain('.fr-cloud-scope-pill.is-locked .fr-cloud-scope-check:checked:disabled');
+        expect(frCloudCss).toContain('background: var(--fr-color-brand, var(--brand));');
     });
 });

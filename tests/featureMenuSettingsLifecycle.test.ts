@@ -75,8 +75,9 @@ async function mount(path: string, values: Record<string, unknown>, listeners: R
   app = renderer.createApp({setup: () => () => runtime.h(runtime.KeepAlive, null, {default: () => shown.value
     ? runtime.h(component, {...source, ...listeners, ref: (vm: any) => {if (vm) {state = vm.$.setupState;props = vm.$.props}}}) : runtime.h({render: () => null}, {key: 'other'})})})
   const control = {setup(_props: unknown, {attrs}: any) {return () => runtime.h('input', attrs)}}
+  const tooltip = {setup(_props: unknown, {attrs, slots}: any) {return () => runtime.h('span', {'data-tooltip-content': attrs.content, 'data-teleported': String(attrs.teleported)}, slots.default?.())}}
   app.component('el-switch', control);app.component('el-select', control);app.component('el-option', {render: () => null})
-  app.component('el-icon', {render: () => null})
+  app.component('el-icon', {render: () => null});app.component('el-tooltip', tooltip)
   app.provide(runtime.ssrContextKey, {modules: new Set<string>()});app.config.warnHandler = () => {};app.mount(document.getElementById('app')!);await settle()
 }
 
@@ -143,7 +144,8 @@ describe('功能服务分配实际缓存模板归属', () => {
     eventOf(featureControl('writing'))('bilibili'); expect(config.writing.service).toBe('')
     eventOf(featureControl('reading'))('bilibili'); await settle()
     expect(config.harness.service).toBe('bilibili'); expect(config.harness.model).toBe('')
-    expect(featureControl('reading').closest('[data-feature-service]')?.parentElement?.querySelector('.feature-service-model')?.textContent).toBe(BILIBILI_FREE_TRANSLATION_MODEL)
+    expect(state.rows.find((row: any) => row.feature.id === 'reading').model).toBe(BILIBILI_FREE_TRANSLATION_MODEL)
+    expect(document.querySelector('.feature-service-model')).toBeNull()
     expect(document.querySelector('[data-feature-service="reading"] .feature-service-warning')).toBeNull()
   })
   it('默认B站可直接继承阅读，写作继承和残留独立B站选择显示能力警告并能恢复AI', async () => {
@@ -223,6 +225,56 @@ describe('功能服务分配实际缓存模板归属', () => {
     config.hoverTranslationService = 'microsoft'
     await settle()
     expect(document.querySelector('[data-feature-model="hover"]')).toBeNull()
+    expect(document.querySelector('[data-feature-service="hover"]')?.classList.contains('is-with-model')).toBe(false)
+    expect(document.querySelector('[data-feature-service="video"]')?.classList.contains('is-with-model')).toBe(true)
+    expect(document.querySelector('details.feature-services')?.classList.contains('has-model-column')).toBe(true)
+  })
+  it('移除左侧冗余模型副标题，AI 专属功能用图标提示展示限制，连接操作与单行列状态随服务联动', async () => {
+    const config = runtime.reactive(new Config())
+    config.service = 'deepseek'
+    config.token.deepseek = 'fixture'
+    config.model.deepseek = 'deepseek-flash'
+    await mountFeature(config)
+
+    // Left-side redundant model subtitle is completely removed.
+    expect(document.querySelector('.feature-service-model')).toBeNull()
+    expect(document.querySelector('details.feature-services')?.classList.contains('has-model-column')).toBe(true)
+
+    // Only AI-only features (reading, writing) display the compact AI icon button with tooltip.
+    const aiButtons = [...document.querySelectorAll('.feature-service-ai-only')]
+    expect(aiButtons.map(button => button.getAttribute('aria-label'))).toEqual([
+      'featureServices.reading · featureServices.aiOnly',
+      'featureServices.writing · featureServices.aiOnly',
+    ])
+    for (const button of aiButtons) {
+      expect(button.parentElement?.getAttribute('data-tooltip-content')).toBe('featureServices.aiOnly')
+      expect(button.parentElement?.getAttribute('data-teleported')).toBe('true')
+    }
+
+    // Model selector disables search icon and label wrapping so desktop rows remain compact single-line.
+    const writingModel = document.querySelector('[data-feature-model="writing"]')!
+    expect(writingModel.getAttribute('show-search-icon')).toBeNull()
+    expect(writingModel.getAttribute('wrap-label')).toBeNull()
+    expect(writingModel.getAttribute('title')).toBe('featureModels.useProviderDefaultWithModel')
+
+    // Connection button exposes tooltip and highlights attention state only when a row has a warning.
+    const writingConnect = document.querySelector('[data-feature-service="writing"] .feature-service-connection')!
+    expect(writingConnect.parentElement?.getAttribute('data-tooltip-content')).toBe('featureServices.connection')
+    expect(writingConnect.classList.contains('is-attention')).toBe(false)
+    config.token.deepseek = ''
+    await settle()
+    expect(document.querySelector('[data-feature-service="writing"] .feature-service-connection')?.classList.contains('is-attention')).toBe(true)
+
+    // Switching all rows to a machine service collapses the model column.
+    config.service = 'microsoft'
+    await settle()
+    expect(document.querySelector('details.feature-services')?.classList.contains('has-model-column')).toBe(false)
+
+    // Userscript mode limits visible features and keeps tooltips inside the shadow root (teleported=false).
+    capabilities.browser = 'userscript'
+    await settle()
+    expect(document.querySelectorAll('[data-feature-service]').length).toBe(4)
+    expect(document.querySelector('.feature-service-ai-only')?.parentElement?.getAttribute('data-teleported')).toBe('false')
   })
 })
 

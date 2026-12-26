@@ -11,8 +11,8 @@
   gap: 4px;
   min-width: 0;
   margin: 0;
-  padding: 4px;
-  border: 0;
+  padding: 3px;
+  border: 1px solid var(--fr-color-line, var(--line));
   border-radius: var(--fr-radius-md, 10px);
   background: var(--fr-field-bg, var(--surface-soft));
   overflow-x: auto;
@@ -50,7 +50,7 @@
 }
 .settings-subnavigation > button[aria-current] {
   color: var(--fr-color-ink, var(--ink));
-  background: var(--fr-color-surface, var(--surface));
+  background: var(--fr-thumb-bg, var(--fr-color-surface, var(--surface)));
   box-shadow: var(--fr-shadow-thumb, var(--fr-shadow-xs));
   font-weight: 500;
 }

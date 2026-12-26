@@ -113,7 +113,7 @@ defineExpose({
   padding: 6px 12px;
   border: 1px solid var(--line, var(--fr-color-line));
   border-radius: var(--fr-control-radius, 8px);
-  background: var(--surface-soft, var(--fr-color-surface-soft));
+  background: var(--surface, var(--fr-color-surface));
   box-shadow: none;
   transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }

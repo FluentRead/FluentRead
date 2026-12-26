@@ -20,7 +20,7 @@ defineProps<{modelValue: boolean; title: string; description?: string; disabled?
 const emit = defineEmits<{'update:modelValue': [value: boolean]}>();
 </script>
 <style scoped>
-.feature-enable-card { margin: 0 0 var(--fr-card-gap, 20px); border: 0; border-radius: var(--fr-card-radius, var(--fr-radius-lg, 12px)); background: var(--fr-color-surface-soft, var(--surface-soft)); box-shadow: var(--fr-shadow-ring, 0 0 0 1px var(--line)); overflow: hidden; }
+.feature-enable-card { margin: 0 0 var(--fr-card-gap, 20px); border: 1px solid var(--fr-card-border, var(--line)); border-radius: var(--fr-card-radius, var(--fr-radius-lg, 12px)); background: var(--fr-color-surface-soft, var(--surface-soft)); box-shadow: var(--fr-card-shadow, var(--fr-shadow-xs)); overflow: hidden; }
 .feature-enable-card button { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; min-height: 74px; padding: 16px var(--fr-card-padding-inline, 20px); border: 0; color: var(--ink, var(--fr-color-ink)); background: transparent; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
 .feature-enable-card button:hover:not(:disabled) { background: var(--fr-nav-hover, var(--fr-color-surface-hover)); }
 .feature-enable-card button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong, var(--fr-color-brand-strong))); outline-offset: -3px; }

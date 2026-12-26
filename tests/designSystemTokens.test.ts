@@ -112,8 +112,10 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
   it('meets stratified WCAG 2.2 AA contrast ratios across default light and dark themes', () => {
     // Light theme: body & brand text strict AA >= 4.5:1; icons >= 3.0:1; primary CTA >= 3.5:1
     expect(contrast(light['--fr-color-ink'], light['--fr-color-surface'])).toBeGreaterThanOrEqual(10)
+    expect(contrast(light['--fr-color-ink'], light['--fr-thumb-bg'])).toBeGreaterThanOrEqual(10)
     expect(contrast(light['--fr-color-muted'], light['--fr-color-surface'])).toBeGreaterThanOrEqual(4.5)
     expect(contrast(light['--fr-color-muted'], light['--fr-color-surface-soft'])).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(light['--fr-color-line'], light['--fr-color-surface-soft'])).toBeGreaterThanOrEqual(1.22)
     expect(contrast(light['--fr-color-brand-strong'], light['--fr-color-surface'])).toBeGreaterThanOrEqual(4.5)
     expect(contrast(light['--fr-color-brand-strong'], light['--fr-color-brand-soft'])).toBeGreaterThanOrEqual(4.5)
     expect(contrast(light['--fr-color-brand'], light['--fr-color-surface'])).toBeGreaterThanOrEqual(3.0)
@@ -122,8 +124,10 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
 
     // Dark theme
     expect(contrast(dark['--fr-color-ink'], dark['--fr-color-surface'])).toBeGreaterThanOrEqual(10)
+    expect(contrast(dark['--fr-color-ink'], dark['--fr-thumb-bg'])).toBeGreaterThanOrEqual(10)
     expect(contrast(dark['--fr-color-muted'], dark['--fr-color-surface'])).toBeGreaterThanOrEqual(4.5)
     expect(contrast(dark['--fr-color-muted'], dark['--fr-color-surface-soft'])).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(dark['--fr-color-line'], dark['--fr-color-surface-soft'])).toBeGreaterThanOrEqual(1.35)
     expect(contrast(dark['--fr-color-brand-strong'], dark['--fr-color-surface'])).toBeGreaterThanOrEqual(4.5)
     expect(contrast(dark['--fr-color-brand'], dark['--fr-color-surface'])).toBeGreaterThanOrEqual(3.0)
     expect(contrast('#ffffff', dark['--fr-color-brand-action'])).toBeGreaterThanOrEqual(3.5)
@@ -185,10 +189,17 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
       '--fr-color-surface',
       '--fr-color-surface-soft',
       '--fr-color-surface-hover',
+      '--fr-border-subtle',
+      '--fr-field-bg',
+      '--fr-field-hover',
+      '--fr-thumb-bg',
       '--fr-color-ink',
       '--fr-color-muted',
       '--fr-color-line',
       '--fr-color-line-strong',
+      '--fr-shadow-ring',
+      '--fr-shadow-sheet',
+      '--fr-shadow-thumb',
       '--fr-radius-xs',
       '--fr-radius-sm',
       '--fr-radius-md',
@@ -220,10 +231,17 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
       '--fr-color-surface',
       '--fr-color-surface-soft',
       '--fr-color-surface-hover',
+      '--fr-border-subtle',
+      '--fr-field-bg',
+      '--fr-field-hover',
+      '--fr-thumb-bg',
       '--fr-color-ink',
       '--fr-color-muted',
       '--fr-color-line',
       '--fr-color-line-strong',
+      '--fr-shadow-ring',
+      '--fr-shadow-sheet',
+      '--fr-shadow-thumb',
     ]) {
       expect(shadowDark[token], `shadow dark mismatch on ${token}`).toBe(dark[token])
     }
@@ -470,5 +488,15 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     // Sidebar modified-settings footer trigger stays quiet and neutral at rest (no brand-colored frame or badge)
     expect(settingsPageCss).not.toContain('.modified-summary-trigger.has-changes {')
     expect(settingsPageCss).toContain('.settings-app .sidebar .modified-summary-trigger.has-changes .modified-summary-badge {\n  color: var(--fr-neutral-badge-ink, var(--muted));\n  background: var(--fr-neutral-badge-bg, var(--surface-soft));')
+
+    // Unified settings card surface & crisp border/divider hierarchy
+    const featureEnableCard = read('src/ui/components/FeatureEnableCard.vue')
+    const settingsGroup = read('src/features/settings/ui/components/SettingsGroup.vue')
+    const settingsItem = read('src/features/settings/ui/components/SettingsItem.vue')
+    expect(featureEnableCard).not.toContain('.feature-enable-card.enabled {')
+    expect(featureEnableCard).toContain('background: var(--fr-color-surface-soft, var(--surface-soft));')
+    expect(settingsGroup).toContain('border: 1px solid var(--fr-card-border, var(--line));')
+    expect(settingsGroup).toContain('background: var(--fr-color-line, var(--line));')
+    expect(settingsItem).toContain('.settings-item:not(.disabled):hover { background: var(--fr-nav-hover, var(--fr-color-surface-hover)); }')
   })
 })

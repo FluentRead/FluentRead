@@ -10,5 +10,6 @@
   "popup.cacheClear.cleared": "已清除",
   "popup.cacheClear.unconfirmed": "未確認",
   "popup.cacheClear.failed": "清理失敗",
-  "popup.cacheClear.failedHint": "快取清理失敗，請點擊「清除快取」重試"
+  "popup.cacheClear.failedHint": "快取清理失敗，請點擊「清除快取」重試",
+  "popup.brand.doubleClickWebsite": "雙擊前往官網"
 }

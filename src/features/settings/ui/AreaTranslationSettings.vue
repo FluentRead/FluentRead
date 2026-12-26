@@ -228,9 +228,9 @@ const unavailableMessage = computed(() => props.config.disabledTranslationServic
 </script>
 
 <style scoped>
-.area-settings-compact :deep(.feature-enable-card) { margin-bottom: 8px; border: 0; background: transparent; }
+.area-settings-compact :deep(.feature-enable-card) { margin: 0; border: 0; background: transparent; box-shadow: none; }
 .area-settings-compact :deep(.feature-enable-card button) { min-height: 64px; padding: 14px 20px; }
-.area-settings-compact :deep(.settings-group-body) { padding: 4px 0 0; }
+.area-translation-details > .area-settings-note + .settings-item { border-top: 1px solid var(--fr-color-line, var(--line)); }
 .area-settings-note { margin: 8px 20px 16px; color: var(--muted); font-size: 12px; line-height: 1.65; }
 .area-settings-warning, .area-translation-details small.area-settings-warning { color: var(--el-color-warning); }
 .area-prompt-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

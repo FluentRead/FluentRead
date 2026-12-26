@@ -1,29 +1,16 @@
 /**
  * @file src/features/image-translation/core/areaContract.ts
- * 文件职责：承载图片翻译与圈选翻译共享的选区裁剪几何、本地识别结果契约及纯几何 OCR 行组装算法，彻底消除 image-translation 对 area-translation 的反向依赖。
- * 主要内容：定义 AreaRect、ImageCropRect、AreaTranslationSelection、AreaRecognitionResult、AreaOcrLine、AreaOcrParagraphRegion 与 AssembleAreaOcrOptions 类型；导出 areaRectToImageCrop（将 CSS 视口坐标安全映射到截图实际像素坐标）与 assembleAreaOcrLines（过滤空白/非法框、高重叠包含去重、接缝拼接、视觉行带合并及可选注入式段落重组）。
- * 模块边界：本文件保持纯函数与纯类型，仅复用 shared/image 的 OcrLine 坐标类型；不访问 DOM、Canvas、配置、网络或 ONNX 运行时，不导入 app 或 area-translation；area-translation 通过单向协议 re-export 复用这些契约。
+ * 文件职责：承载图片翻译与圈选翻译共享的本地识别结果契约及纯几何 OCR 行组装算法，并再导出 shared/image/areaRect 的选区裁剪几何契约，彻底消除 image-translation 对 area-translation 的反向依赖。
+ * 主要内容：定义 AreaRecognitionResult、AreaOcrLine、AreaOcrParagraphRegion 与 AssembleAreaOcrOptions 类型；再导出 AreaRect、ImageCropRect、AreaTranslationSelection 与 areaRectToImageCrop；导出 assembleAreaOcrLines（过滤空白/非法框、高重叠包含去重、接缝拼接、视觉行带合并及可选注入式段落重组）。
+ * 模块边界：本文件保持纯函数与纯类型，仅复用 shared/image 的 OcrLine 坐标类型与 areaRect 几何契约；不访问 DOM、Canvas、配置、网络或 ONNX 运行时，不导入 app 或 area-translation；area-translation 与图片翻译协议通过单向 re-export 复用这些契约。
  */
+export {
+    areaRectToImageCrop,
+    type AreaRect,
+    type AreaTranslationSelection,
+    type ImageCropRect,
+} from '@/src/shared/image/areaRect';
 import type {OcrLine} from '@/src/shared/image/types';
-
-export interface AreaRect {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-}
-
-export interface AreaTranslationSelection extends AreaRect {
-    viewportWidth: number;
-    viewportHeight: number;
-}
-
-export interface ImageCropRect {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-}
 
 export interface AreaRecognitionResult {
     image: string;
@@ -31,39 +18,6 @@ export interface AreaRecognitionResult {
     sourceText?: string;
     recognitionMethod?: 'ocr' | 'vision';
     recognitionFallback?: 'unsupported' | 'unknown';
-}
-
-function finiteOrZero(value: number): number {
-    return Number.isFinite(value) ? value : 0;
-}
-
-function clamp(value: number, min: number, max: number): number {
-    return Math.min(max, Math.max(min, value));
-}
-
-/** 将 CSS 视口坐标映射到 captureVisibleTab 返回的像素坐标。 */
-export function areaRectToImageCrop(
-    selection: AreaTranslationSelection,
-    imageWidth: number,
-    imageHeight: number,
-): ImageCropRect {
-    const sourceWidth = Math.max(1, Math.floor(imageWidth));
-    const sourceHeight = Math.max(1, Math.floor(imageHeight));
-    const viewportWidth = Math.max(1, finiteOrZero(selection.viewportWidth));
-    const viewportHeight = Math.max(1, finiteOrZero(selection.viewportHeight));
-    const scaleX = sourceWidth / viewportWidth;
-    const scaleY = sourceHeight / viewportHeight;
-    const left = clamp(Math.floor(selection.left * scaleX), 0, sourceWidth - 1);
-    const top = clamp(Math.floor(selection.top * scaleY), 0, sourceHeight - 1);
-    const right = clamp(Math.ceil((selection.left + selection.width) * scaleX), left + 1, sourceWidth);
-    const bottom = clamp(Math.ceil((selection.top + selection.height) * scaleY), top + 1, sourceHeight);
-
-    return {
-        left,
-        top,
-        width: Math.max(1, right - left),
-        height: Math.max(1, bottom - top),
-    };
 }
 
 export interface AreaOcrLine extends OcrLine {

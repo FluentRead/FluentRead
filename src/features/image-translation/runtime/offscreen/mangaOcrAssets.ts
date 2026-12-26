@@ -24,8 +24,10 @@ export {V5_EN_DICT_ASSET, V5_EN_INT8_REC_ASSET, V6_ORT_DET_ASSET, V6_ORT_REC_ASS
 const ROOT = 'https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/';
 export const MANGA_OCR_CACHE = 'fluent-read-manga-ocr-v1';
 export const MANGA_OCR_ASSETS = [
-    {key: 'detection', path: V6_ORT_DET_ASSET.path, bytes: V6_ORT_DET_ASSET.bytes, sha256: V6_ORT_DET_ASSET.sha256},
-    {key: 'recognition', path: V6_ORT_REC_ASSET.path, bytes: V6_ORT_REC_ASSET.bytes, sha256: V6_ORT_REC_ASSET.sha256},
+    {key: 'detection', path: 'detection/ort/PP-OCRv6_small_det.ort', bytes: 9982352,
+        sha256: 'c21be8d8268f0f45e2693b1d52432a290a56d008f6c1ff28b4baa7c35bab250e'},
+    {key: 'recognition', path: 'recognition/ort/PP-OCRv6_small_rec.ort', bytes: 21290816,
+        sha256: '40bccd9fa3ae2d14d724bf9d020c8f0edfc801489477b92f7449162a538366df'},
     {key: 'charactersDictionary', path: 'recognition/ppocrv6_dict.txt', bytes: 74948,
         sha256: '41557512862dfe31970cf22407742b629725461dd84c0d8771bde9c87c2202c8'},
 ] as const;

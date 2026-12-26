@@ -1653,6 +1653,7 @@ export default defineConfig({
                 'src/features/video-subtitle/background/bilibiliReferrer.ts',
                 'src/features/video-subtitle/offscreen/directMediaSource.ts',
                 'src/features/video-subtitle/offscreen/streamingAudioDecoder.ts',
+                'src/shared/image/areaRect.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

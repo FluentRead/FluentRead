@@ -66,6 +66,8 @@ type VideoDownloadPorts = {
     isDisposed(): boolean;
     human: {ready(): Promise<void>; at(time: number): string};
     translate(source: string, signal: AbortSignal): Promise<string>;
+    translateBatch?(sources: string[], signal: AbortSignal): Promise<string[]>;
+    batchSize?: number;
     /** 结束失败或取消的补译请求，保留已经完成的同媒体缓存。 */
     cancelTranslations?(): void;
     peek(source: string): string | undefined;
@@ -220,7 +222,42 @@ export function createVideoSubtitleDownloads(ports: VideoDownloadPorts) {
                     const cached = ports.peek(source)?.trim();
                     if (cached) return cached;
                     return wait(current, assertCurrent, () => ports.translate(source, current.signal));
-                }, {concurrency: 3, signal: current.signal,
+                }, {
+                    concurrency: 3,
+                    signal: current.signal,
+                    batchSize: ports.batchSize,
+                    ...(ports.translateBatch
+                        ? {
+                            translateBatch: async (sources: string[]) => {
+                                assertCurrent();
+                                const results = new Array<string>(sources.length);
+                                const missingIndexes: number[] = [];
+                                const missingSources: string[] = [];
+                                sources.forEach((source, index) => {
+                                    const cached = ports.peek(source)?.trim();
+                                    if (cached) results[index] = cached;
+                                    else {
+                                        missingIndexes.push(index);
+                                        missingSources.push(source);
+                                    }
+                                });
+                                if (missingSources.length === 0) return results;
+                                const translatedBatch = await wait(
+                                    current,
+                                    assertCurrent,
+                                    () => ports.translateBatch!(missingSources, current.signal),
+                                );
+                                assertCurrent();
+                                if (!Array.isArray(translatedBatch) || translatedBatch.length !== missingSources.length) {
+                                    throw new Error('批量视频字幕导出翻译返回数量不匹配');
+                                }
+                                missingIndexes.forEach((originalIndex, resultIndex) => {
+                                    results[originalIndex] = translatedBatch[resultIndex]!;
+                                });
+                                return results;
+                            },
+                        }
+                        : {}),
                     onProgress: (completed, total) => { assertCurrent(); ports.status(menu, ports.ui('video.translating', {completed, total})); },
                 });
                 assertCurrent();

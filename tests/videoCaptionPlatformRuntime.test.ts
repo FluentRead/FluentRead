@@ -1718,7 +1718,7 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         })));
         Object.assign(f.video, {currentTime: 0.5, paused: false, playbackRate: 1});
         const dispose = f.start();
-        await vi.advanceTimersByTimeAsync(120);
+        await vi.advanceTimersByTimeAsync(160);
         expect(translateBatch).toHaveBeenCalledWith(
             ['Alpha cue line.', 'Beta cue line.', 'Gamma cue line.'],
             expect.any(AbortSignal),
@@ -1732,6 +1732,47 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         f.video.currentTime = 3;
         f.video.dispatchEvent(new f.window.Event('seeked'));
         expect(f.shadow()?.querySelector('.translation')?.textContent).toBe('批译:Alpha cue line.');
+        dispose();
+    });
+
+    it('pause 保留排队预取，ratechange 即时重算窗口，seeking 拖动立即抢占窗口外在途请求', async () => {
+        const f = courseFixture('edx');
+        f.config.videoCourseAutoStart.edx = true;
+        f.config.videoService = 'google';
+        const signals = new Map<string, AbortSignal>();
+        const resolvers = new Map<string, (value: string) => void>();
+        f.translate.mockImplementation((text: string, signal: AbortSignal) => {
+            signals.set(text, signal);
+            return new Promise<string>((resolve, reject) => {
+                resolvers.set(text, resolve);
+                signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {once: true});
+            });
+        });
+        f.fetch.mockImplementation(async () => new Response(JSON.stringify({
+            start: [0, 5000, 12_000, 120_000],
+            end: [4000, 9000, 16_000, 124_000],
+            text: ['Start cue', 'Near cue', 'Rate cue', 'Far cue'],
+        })));
+        Object.assign(f.video, {currentTime: 0.5, paused: false, playbackRate: 1});
+        const dispose = f.start();
+        await vi.advanceTimersByTimeAsync(160);
+        expect(signals.get('Start cue')?.aborted).toBe(false);
+        expect(signals.get('Near cue')?.aborted).toBe(false);
+        // Pause must retain queued prefetches instead of aborting them.
+        Object.assign(f.video, {paused: true});
+        f.video.dispatchEvent(new f.window.Event('pause'));
+        expect(signals.get('Near cue')?.aborted).toBe(false);
+        // ratechange widens window (google 10s * 2x = 20s) to include Rate cue at 12s; resolving Start cue frees a slot for it.
+        Object.assign(f.video, {paused: false, playbackRate: 2});
+        f.video.dispatchEvent(new f.window.Event('ratechange'));
+        resolvers.get('Start cue')!('译 Start');
+        await vi.advanceTimersByTimeAsync(160);
+        expect(signals.has('Rate cue')).toBe(true);
+        // seeking scrub (even before seeked!) aborts obsolete in-flight requests.
+        f.video.currentTime = 121;
+        f.video.dispatchEvent(new f.window.Event('seeking'));
+        expect(signals.get('Near cue')?.aborted).toBe(true);
+        expect(signals.get('Rate cue')?.aborted).toBe(true);
         dispose();
     });
 });

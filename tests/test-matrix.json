@@ -796,7 +796,8 @@
       "tests/videoStreamingPipeline.test.ts",
       "tests/videoVadPackedStreaming.test.ts",
       "tests/videoSenseVoiceRunner.test.ts",
-      "tests/videoPr1YoutubeAndBoot.test.ts"
+      "tests/videoPr1YoutubeAndBoot.test.ts",
+      "tests/videoBatchTranslateAndDebounce.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

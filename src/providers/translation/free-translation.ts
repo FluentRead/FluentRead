@@ -153,13 +153,10 @@ const providerTranslators: Record<FreeProviderId, (request: TranslationProviderR
         return results[0];
     },
     google: (request, lease) => {
-        const current = requireTranslationProviderConfig(request);
-        // 文档逐段和已降级的槽必须保持真正单项，避免收集窗重新拼成刚被拒绝的协议批次。
-        const documentSingle = import.meta.env.BROWSER !== 'userscript' && request.enableNativeBatch === false
-            && (request.documentBatch === true || current.glossaryMatchContext?.context === 'document');
+        // Google 候选在免费池内 maxConcurrency 为 1，单条请求无法与其他免费池调用合并，关闭收集窗避免白等 120ms。
         return translateGoogleText(request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal,
-            !documentSingle && isNativeTranslationBatchEnabled(services.google, current.nativeBatchTranslationEnabled), request.requestTimeoutMs,
-            lease ?? getTranslationRequestScheduler(request)?.lease);
+            false, request.requestTimeoutMs,
+            lease ?? getTranslationRequestScheduler(request)?.lease, request.priority);
     },
     myMemory,
     bilibiliFree: request => translateBilibiliFree(request),
@@ -266,10 +263,18 @@ function callNativeFreeBatch(
         if (import.meta.env.BROWSER !== 'userscript' && imageLabelSlots?.length) {
             return translateGoogleTexts(
                 sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal,
-                message.requestTimeoutMs, true, lease, imageLabelSlots,
+                message.requestTimeoutMs, true, lease, imageLabelSlots, message.priority,
             );
         }
-        return translateGoogleOwnerTexts(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal!, lease, message.requestTimeoutMs);
+        return message.priority
+            ? translateGoogleOwnerTexts(
+                sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal!, lease,
+                message.requestTimeoutMs, message.priority,
+            )
+            : translateGoogleOwnerTexts(
+                sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal!, lease,
+                message.requestTimeoutMs,
+            );
     }
     if (id === 'iflyrecFree') {
         return translateIflyrecBatch(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal, lease);
@@ -671,14 +676,20 @@ async function translatePreparedText(
         cooldownMs: normalizeFreeTranslationCooldownMs(current.freeTranslationCooldownMs),
         mode: preferGoogleContext ? 'sequential' : normalizeFreeTranslationMode(current.freeTranslationMode),
         deadline: message[FREE_TRANSLATION_DEADLINE],
+        priority: message.priority,
     });
 }
 
 interface FreeSlotGroup { indexes: number[]; sources: string[]; characters: number; }
 
-/** 判断免费池批量策略：高槽位批次（>8 槽）全原生池直走原生组，含原生线路的混合池启用原生合批+标量自动回退；小批（<=8 槽）保持既有标量路径以保留单线路并发间隔与取消语义。 */
+function isVideoFreeBatch(message: FrozenRequest): boolean {
+    return message.glossaryContext === 'video'
+        || requireTranslationProviderConfig(message).glossaryMatchContext?.context === 'video';
+}
+
+/** 判断免费池批量策略：视频字幕（>=2 槽）与高槽位批次（>8 槽）启用原生组/混合原生合批；普通网页小批（<=8 槽）保持既有标量路径以保留单线路并发间隔与取消语义。 */
 function resolveFreeBatchGroupMode(length: number, message: FrozenRequest): 'native-only' | 'mixed-native' | 'scalar' {
-    if (length <= FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS) return 'scalar';
+    if (isVideoFreeBatch(message) ? length < 2 : length <= FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS) return 'scalar';
     const current = requireTranslationProviderConfig(message);
     const enabled = enabledFreeProviders(current);
     const nativeCount = enabled.filter(id => isNativeFreeBatchEnabledFor(id, current)).length;
@@ -983,13 +994,16 @@ async function translateFreeBatch(
         }
     }
     const groupMode = resolveFreeBatchGroupMode(texts.length, message);
+    const slotGroups = () => isVideoFreeBatch(message)
+        ? groupFreeSlots(texts, FREE_TRANSLATION_DOCUMENT_GROUP_MAX_SLOTS, FREE_TRANSLATION_GROUP_MAX_CHARACTERS, FREE_TRANSLATION_DOCUMENT_GROUP_MAX_SLOTS)
+        : groupFreeSlots(texts);
     if (groupMode === 'mixed-native') {
-        return translateDocumentFreeGroups(texts, groupFreeSlots(texts), FREE_TRANSLATION_BATCH_CONCURRENCY, message.abortSignal,
+        return translateDocumentFreeGroups(texts, slotGroups(), FREE_TRANSLATION_BATCH_CONCURRENCY, message.abortSignal,
             (sources, signal, scalarProviders) => translateFreeSlotGroupWithFallback(message, sources, signal, scalarProviders));
     }
     const grouped = groupMode === 'native-only';
     const translations = [...texts];
-    const groups = grouped ? groupFreeSlots(texts)
+    const groups = grouped ? slotGroups()
         : texts.map((source, index) => ({indexes: [index], sources: [source], characters: 0}));
     const batchController = new AbortController();
     const onCallerAbort = () => batchController.abort(message.abortSignal?.reason);

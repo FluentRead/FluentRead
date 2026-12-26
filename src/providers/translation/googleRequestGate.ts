@@ -25,8 +25,11 @@ interface WaitingRequest {
 
 /** 所有入口共用一份实例；上层预算不足时保留准确限流身份，供免费池切换其他供应商。 */
 export function createGoogleRequestGate() {
-    // Set 保留 FIFO 插入顺序，且取消/出队均为 O(1)，避免 indexOf === -1 时 splice(-1, 1) 误删队尾无关请求。
-    const pending = new Set<WaitingRequest>();
+    // 双 FIFO Set：interactive 车道优先于 batch，取消/出队均为 O(1)，避免预取队头阻塞当前可见字幕。
+    const interactivePending = new Set<WaitingRequest>();
+    const batchPending = new Set<WaitingRequest>();
+    const hasPending = () => interactivePending.size > 0 || batchPending.size > 0;
+    const allPending = (): WaitingRequest[] => [...interactivePending, ...batchPending];
     let active = 0;
     let nextStartAt = 0;
     let retryAt = 0;
@@ -44,22 +47,33 @@ export function createGoogleRequestGate() {
         retryAfterMs: Math.max(1, retryAt - Date.now()),
     });
 
-    function drain(): void {
-        clearTimeout(timer);
-        timer = undefined;
-        const now = Date.now();
+    function expireLane(lane: Set<WaitingRequest>, now: number): void {
         // 任一等待者的预算都独立生效；短预算不能被前方较长的等待者遮住。
-        for (const entry of pending) {
+        for (const entry of lane) {
             const blockedByRateLimit = retryAt > now && retryAt >= entry.deadlineAt;
             if (entry.deadlineAt <= now || blockedByRateLimit) {
-                pending.delete(entry);
+                lane.delete(entry);
                 entry.cleanup();
                 entry.reject(blockedByRateLimit ? rateLimitError() : googleRequestDeadlineError());
             }
         }
-        while (pending.size && active < 2 && !probing && Math.max(nextStartAt, retryAt) <= now) {
-            const entry = pending.values().next().value!;
-            pending.delete(entry);
+    }
+
+    function takeNext(): WaitingRequest {
+        const lane = interactivePending.size > 0 ? interactivePending : batchPending;
+        const entry = lane.values().next().value!;
+        lane.delete(entry);
+        return entry;
+    }
+
+    function drain(): void {
+        clearTimeout(timer);
+        timer = undefined;
+        const now = Date.now();
+        expireLane(interactivePending, now);
+        expireLane(batchPending, now);
+        while (hasPending() && active < 2 && !probing && Math.max(nextStartAt, retryAt) <= now) {
+            const entry = takeNext();
             entry.cleanup();
             active += 1;
             nextStartAt = now + 200;
@@ -84,9 +98,9 @@ export function createGoogleRequestGate() {
                 drain();
             }});
         }
-        if (!pending.size) return;
+        if (!hasPending()) return;
         let deadline = Infinity;
-        for (const entry of pending) {
+        for (const entry of allPending()) {
             if (entry.deadlineAt < deadline) deadline = entry.deadlineAt;
         }
         const readyAt = active >= 2 || probing ? deadline : Math.min(deadline, Math.max(nextStartAt, retryAt));
@@ -94,11 +108,12 @@ export function createGoogleRequestGate() {
     }
 
     return {
-        acquire(signal: AbortSignal, deadlineAt: number): Promise<GoogleHttpLease> {
+        acquire(signal: AbortSignal, deadlineAt: number, priority: 'interactive' | 'batch' = 'batch'): Promise<GoogleHttpLease> {
             if (signal.aborted) return Promise.reject(abortErrorFromSignal(signal));
+            const lane = priority === 'interactive' ? interactivePending : batchPending;
             return new Promise((resolve, reject) => {
                 const onAbort = () => {
-                    pending.delete(entry);
+                    lane.delete(entry);
                     entry.cleanup();
                     reject(abortErrorFromSignal(signal));
                     drain();
@@ -106,7 +121,7 @@ export function createGoogleRequestGate() {
                 const entry: WaitingRequest = {signal, deadlineAt, resolve, reject,
                     cleanup: () => signal.removeEventListener('abort', onAbort)};
                 signal.addEventListener('abort', onAbort, {once: true});
-                pending.add(entry);
+                lane.add(entry);
                 drain();
             });
         },

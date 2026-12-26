@@ -10,7 +10,7 @@ import {env, InterruptableStoppingCriteria, pipeline} from '@huggingface/transfo
 import {Wllama} from '@wllama/wllama/esm/index.js';
 import {
     getLocalTranslationModel, resolveOpusTranslationRepository,
-    LOCAL_TRANSLATION_DTYPE, LOCAL_TRANSLATION_MODEL_REMOTE_HOST,
+    HUNYUAN_LANGUAGE_NAMES, LOCAL_TRANSLATION_DTYPE, LOCAL_TRANSLATION_MODEL_REMOTE_HOST,
 } from '@/src/core/config/localTranslation';
 import {assertLocalTranslationOutput, hunyuanTranslationPrompt, splitLocalTranslationText} from '@/src/core/translation/localInference';
 import {getTranslationArtifacts, matchTranslationArtifact, translationArtifactBlob} from './artifactStore';
@@ -24,6 +24,7 @@ type Translator = ((text: string | string[], options?: Record<string, unknown>) 
 const MAX_INFERENCE_MS = 90_000;
 const OPUS_LENGTH_BATCH_MAX = 6;
 const STREAM_REPETITION_WINDOW = 352;
+const PACKED_LOCAL_BATCH_PREFIX = '__FR_LOCAL_BATCH_V1__:';
 const translators = new Map<string, Translator>();
 let hunyuan: Wllama | undefined;
 let hunyuanModel = '';
@@ -34,6 +35,56 @@ let taskQueue = Promise.resolve();
 const pendingRequestIds = new Set<number>();
 const cancelledRequestIds = new Set<number>();
 const activeCancels = new Map<number, () => void>();
+
+/** 解析由离屏拥有者打包的同语言多字幕请求；非合法信封时按单条普通文本处理。 */
+export function tryParsePackedLocalBatch(text: string): string[] | null {
+    if (!text.startsWith(PACKED_LOCAL_BATCH_PREFIX)) return null;
+    try {
+        const parsed: unknown = JSON.parse(text.slice(PACKED_LOCAL_BATCH_PREFIX.length));
+        if (Array.isArray(parsed) && parsed.length >= 2
+            && parsed.every(item => typeof item === 'string' && item.trim().length > 0)) {
+            return parsed as string[];
+        }
+    } catch {
+        return null;
+    }
+    return null;
+}
+
+/** 构造固定前缀的混元多字幕编号提示词，便于 Wllama cache_prompt 跨批次复用 KV 缓存。 */
+export function buildHunyuanPackedPrompt(items: readonly string[], source: string, target: string): string {
+    const targetName = HUNYUAN_LANGUAGE_NAMES[target];
+    if (!targetName) throw new Error('LOCAL_TRANSLATION_LANGUAGE_UNSUPPORTED');
+    const numbered = items.map((item, index) => `[${index}] ${item.trim()}`).join('\n');
+    if (target.startsWith('zh')) {
+        const name = target === 'zh-Hant' ? '繁体中文' : '简体中文';
+        return `请将以下每条编号字幕逐条翻译为${name}。必须严格保留每行的 [0]、[1]... 编号前缀，每条一行，只输出编号和译文，不要合并、跳过或额外解释：\n\n${numbered}`;
+    }
+    if (source.startsWith('zh') && target === 'en') {
+        return `请将以下每条编号字幕逐条翻译为英语。必须严格保留每行的 [0]、[1]... 编号前缀，每条一行，只输出编号和译文，不要合并、跳过或额外解释：\n\n${numbered}`;
+    }
+    return `Translate each numbered subtitle line below into ${targetName}. Preserve every [0], [1], ... index prefix exactly, one line per item, and output only the numbered translations without merging, skipping, or explanation:\n\n${numbered}`;
+}
+
+/** 严格校验混元编号多字幕输出：行数、顺序编号、非空、无多余标记泄漏和无重复退化。 */
+export function parseHunyuanPackedOutput(output: string, sources: readonly string[]): string[] | null {
+    const lines = output.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+    if (lines.length !== sources.length) return null;
+    const results: string[] = [];
+    for (let index = 0; index < sources.length; index += 1) {
+        const match = lines[index]!.match(/^\[(\d+)\]\s*(.+)$/u);
+        if (!match || Number(match[1]) !== index) return null;
+        const value = match[2]!.trim();
+        if (!value || /\[\d+\]/u.test(value)) return null;
+        try {
+            assertLocalTranslationOutput(value, sources[index]!);
+        } catch {
+            return null;
+        }
+        results.push(value);
+    }
+    return results;
+}
 
 function extensionUrl(path: string): string { return new URL(path, self.location.href).toString(); }
 
@@ -315,144 +366,193 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
         const engine = isHunyuan ? await getHunyuan(request.model, checkAborted) : await getTranslator(request, checkAborted);
         const loadMs = previous === engine ? 0 : performance.now() - started;
         checkAborted();
-        const chunks = splitLocalTranslationText(request.text);
-        const results: string[] = chunks.slice();
-        if (isHunyuan) {
-            const chunkCache = new Map<string, string>();
-            for (let index = 0; index < chunks.length; index += 1) {
-                const chunk = chunks[index]!;
-                if (!chunk.trim()) continue;
+        const packedItems = tryParsePackedLocalBatch(request.text);
+        const runHunyuanCompletion = async (prompt: string, maxTokens: number, repetitionSource: string) => {
+            const chunkAbort = new AbortController();
+            const forwardAbort = () => chunkAbort.abort();
+            abort.signal.addEventListener('abort', forwardAbort, {once: true});
+            let streamed = '';
+            let finishReason: string | null | undefined;
+            let repetitionAborted = false;
+            try {
+                await paceLocalInference(() => (engine as Wllama).createChatCompletion({
+                    messages: [{role: 'user', content: prompt}],
+                    max_tokens: maxTokens,
+                    temperature: 0.7, top_p: 0.6, top_k: 20,
+                    penalty_repeat: 1.05, seed: 42, cache_prompt: true,
+                    stream: true,
+                    abortSignal: chunkAbort.signal,
+                    onData: (deltaChunk) => {
+                        const choice = deltaChunk.choices[0];
+                        if (choice?.finish_reason) finishReason = choice.finish_reason;
+                        const piece = choice?.delta?.content;
+                        if (!piece) return;
+                        streamed += piece;
+                        if (streamed.length >= 16 && hasStreamRepetition(streamed, piece.length, repetitionSource)) {
+                            repetitionAborted = true;
+                            chunkAbort.abort();
+                        }
+                    },
+                }), localCooperativePacerOptions(hunyuanGpu));
+            } catch (error) {
+                if (repetitionAborted) return {streamed, finishReason, repetitionAborted: true};
                 if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
                 if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
+                throw error;
+            } finally {
+                abort.signal.removeEventListener('abort', forwardAbort);
+            }
+            if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
+            if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
+            return {streamed, finishReason, repetitionAborted};
+        };
+        const translateHunyuanChunks = async (targetChunks: readonly string[], chunkCache: Map<string, string>): Promise<string> => {
+            const chunkResults: string[] = targetChunks.slice();
+            for (let index = 0; index < targetChunks.length; index += 1) {
+                const chunk = targetChunks[index]!;
+                if (!chunk.trim()) continue;
+                checkAborted();
                 const trimmed = chunk.trim();
                 const cached = chunkCache.get(trimmed);
                 if (cached !== undefined) {
-                    results[index] = chunk.match(/^\s*/u)![0] + cached + chunk.match(/\s*$/u)![0];
+                    chunkResults[index] = chunk.match(/^\s*/u)![0] + cached + chunk.match(/\s*$/u)![0];
                     continue;
                 }
-                const chunkAbort = new AbortController();
-                const forwardAbort = () => chunkAbort.abort();
-                abort.signal.addEventListener('abort', forwardAbort, {once: true});
-                let streamed = '';
-                let finishReason: string | null | undefined;
-                let repetitionAborted = false;
-                try {
-                    await paceLocalInference(() => (engine as Wllama).createChatCompletion({
-                        messages: [{role: 'user', content: hunyuanTranslationPrompt(trimmed, request.sourceLanguage, request.targetLanguage)}],
-                        max_tokens: computeLocalTranslationMaxTokens(trimmed, 'hunyuan'),
-                        temperature: 0.7, top_p: 0.6, top_k: 20,
-                        penalty_repeat: 1.05, seed: 42, cache_prompt: true,
-                        stream: true,
-                        abortSignal: chunkAbort.signal,
-                        onData: (deltaChunk) => {
-                            const choice = deltaChunk.choices[0];
-                            if (choice?.finish_reason) finishReason = choice.finish_reason;
-                            const piece = choice?.delta?.content;
-                            if (!piece) return;
-                            streamed += piece;
-                            if (streamed.length >= 16 && hasStreamRepetition(streamed, piece.length, chunk)) {
-                                repetitionAborted = true;
-                                chunkAbort.abort();
-                            }
-                        },
-                    }), localCooperativePacerOptions(hunyuanGpu));
-                } catch (error) {
-                    if (repetitionAborted) throw new Error('LOCAL_TRANSLATION_REPETITION');
-                    if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
-                    if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
-                    throw error;
-                } finally {
-                    abort.signal.removeEventListener('abort', forwardAbort);
-                }
-                if (repetitionAborted) throw new Error('LOCAL_TRANSLATION_REPETITION');
-                if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
-                if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
-                if (finishReason === 'length') throw new Error('LOCAL_TRANSLATION_OUTPUT_LIMIT');
-                assertLocalTranslationOutput(streamed, chunk);
-                const cleaned = streamed.trim();
+                const outcome = await runHunyuanCompletion(
+                    hunyuanTranslationPrompt(trimmed, request.sourceLanguage, request.targetLanguage),
+                    computeLocalTranslationMaxTokens(trimmed, 'hunyuan'),
+                    chunk,
+                );
+                if (outcome.repetitionAborted) throw new Error('LOCAL_TRANSLATION_REPETITION');
+                if (outcome.finishReason === 'length') throw new Error('LOCAL_TRANSLATION_OUTPUT_LIMIT');
+                assertLocalTranslationOutput(outcome.streamed, chunk);
+                const cleaned = outcome.streamed.trim();
                 chunkCache.set(trimmed, cleaned);
-                results[index] = chunk.match(/^\s*/u)![0] + cleaned + chunk.match(/\s*$/u)![0];
-                if (index < chunks.length - 1) {
+                chunkResults[index] = chunk.match(/^\s*/u)![0] + cleaned + chunk.match(/\s*$/u)![0];
+                if (index < targetChunks.length - 1) {
                     await new Promise((resolve) => self.setTimeout(resolve, 0));
                 }
             }
-        } else {
-            const uniqueIndicesByText = new Map<string, number[]>();
-            const uniqueFirstChunks: string[] = [];
-            const uniqueRepresentativeIndices: number[] = [];
-            for (let index = 0; index < chunks.length; index += 1) {
-                const trimmed = chunks[index]!.trim();
-                if (!trimmed) continue;
-                const existing = uniqueIndicesByText.get(trimmed);
-                if (existing) {
-                    existing.push(index);
-                } else {
-                    uniqueIndicesByText.set(trimmed, [index]);
-                    uniqueFirstChunks.push(chunks[index]!);
-                    uniqueRepresentativeIndices.push(index);
-                }
-            }
-            const applyOpusTranslation = (uniquePos: number, translated: string) => {
-                if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
-                if (timedOut || stop.interrupted) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
-                const representativeChunk = chunks[uniqueRepresentativeIndices[uniquePos]!]!;
-                assertLocalTranslationOutput(translated, representativeChunk);
-                const cleaned = translated.trim();
-                for (const targetIndex of uniqueIndicesByText.get(representativeChunk.trim())!) {
-                    const targetChunk = chunks[targetIndex]!;
-                    results[targetIndex] = targetChunk.match(/^\s*/u)![0] + cleaned + targetChunk.match(/\s*$/u)![0];
-                }
-            };
-            const baseOpusOptions = {
-                src_lang: request.sourceLanguage, tgt_lang: request.targetLanguage,
-                do_sample: false, num_beams: 1,
-                no_repeat_ngram_size: 4, repetition_penalty: 1.1, stopping_criteria: stop,
-            };
-            const opusPaceOptions = localCooperativePacerOptions(false);
-            const groups = groupOpusChunksByLength(uniqueFirstChunks);
-            for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
-                if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
-                if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
-                const group = groups[groupIndex]!;
-                if (group.texts.length === 1) {
-                    const singleText = group.texts[0]!;
-                    const output = await paceLocalInference(() => (engine as Translator)(singleText, {
-                        ...baseOpusOptions,
-                        max_new_tokens: computeLocalTranslationMaxTokens(singleText, 'opus'),
-                    }), opusPaceOptions);
-                    const first = Array.isArray(output) ? output[0] : output;
-                    applyOpusTranslation(group.indices[0]!, (first as {translation_text?: string})?.translation_text || '');
-                } else {
-                    const batchMaxTokens = Math.max(...group.texts.map(text => computeLocalTranslationMaxTokens(text, 'opus')));
-                    const batchOutput = await paceLocalInference(() => (engine as Translator)(group.texts, {
-                        ...baseOpusOptions,
-                        max_new_tokens: batchMaxTokens,
-                    }), opusPaceOptions);
-                    if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
-                    if (timedOut || stop.interrupted) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
-                    if (Array.isArray(batchOutput) && batchOutput.length === group.texts.length) {
-                        for (let offset = 0; offset < group.indices.length; offset += 1) {
-                            const item = batchOutput[offset] as {translation_text?: string} | undefined;
-                            applyOpusTranslation(group.indices[offset]!, item?.translation_text || '');
-                        }
-                    } else {
-                        for (let offset = 0; offset < group.indices.length; offset += 1) {
-                            const singleText = group.texts[offset]!;
-                            const single = await paceLocalInference(() => (engine as Translator)(singleText, {
-                                ...baseOpusOptions,
-                                max_new_tokens: computeLocalTranslationMaxTokens(singleText, 'opus'),
-                            }), opusPaceOptions);
-                            const first = Array.isArray(single) ? single[0] : single;
-                            applyOpusTranslation(group.indices[offset]!, (first as {translation_text?: string})?.translation_text || '');
-                        }
+            return chunkResults.join('');
+        };
+        if (isHunyuan) {
+            const chunkCache = new Map<string, string>();
+            if (packedItems) {
+                const canPack = packedItems.every(item => !/[\r\n]/u.test(item) && !/\[\d+\]/u.test(item));
+                if (canPack) {
+                    const combined = packedItems.join('\n');
+                    const packedMaxTokens = Math.min(1024, computeLocalTranslationMaxTokens(combined, 'hunyuan') + packedItems.length * 8);
+                    const outcome = await runHunyuanCompletion(
+                        buildHunyuanPackedPrompt(packedItems, request.sourceLanguage, request.targetLanguage),
+                        packedMaxTokens,
+                        combined,
+                    );
+                    const parsed = !outcome.repetitionAborted && outcome.finishReason !== 'length'
+                        ? parseHunyuanPackedOutput(outcome.streamed, packedItems)
+                        : null;
+                    if (parsed) {
+                        return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(parsed), loadMs};
                     }
                 }
-                if (groupIndex < groups.length - 1) {
-                    await new Promise((resolve) => self.setTimeout(resolve, 0));
+                const itemResults: string[] = [];
+                for (let itemIndex = 0; itemIndex < packedItems.length; itemIndex += 1) {
+                    itemResults.push(await translateHunyuanChunks(splitLocalTranslationText(packedItems[itemIndex]!), chunkCache));
+                    if (itemIndex < packedItems.length - 1) {
+                        await new Promise((resolve) => self.setTimeout(resolve, 0));
+                    }
                 }
+                return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(itemResults), loadMs};
+            }
+            return {result: await translateHunyuanChunks(splitLocalTranslationText(request.text), chunkCache), loadMs};
+        }
+        const sourceItems = packedItems ?? [request.text];
+        const chunks: string[] = [];
+        const itemRanges: Array<{start: number; end: number}> = [];
+        for (const itemText of sourceItems) {
+            const start = chunks.length;
+            chunks.push(...splitLocalTranslationText(itemText));
+            itemRanges.push({start, end: chunks.length});
+        }
+        const results: string[] = chunks.slice();
+        const uniqueIndicesByText = new Map<string, number[]>();
+        const uniqueFirstChunks: string[] = [];
+        const uniqueRepresentativeIndices: number[] = [];
+        for (let index = 0; index < chunks.length; index += 1) {
+            const trimmed = chunks[index]!.trim();
+            if (!trimmed) continue;
+            const existing = uniqueIndicesByText.get(trimmed);
+            if (existing) {
+                existing.push(index);
+            } else {
+                uniqueIndicesByText.set(trimmed, [index]);
+                uniqueFirstChunks.push(chunks[index]!);
+                uniqueRepresentativeIndices.push(index);
             }
         }
-        return {result: results.join(''), ...(isHunyuan ? {loadMs} : {})};
+        const applyOpusTranslation = (uniquePos: number, translated: string) => {
+            if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
+            if (timedOut || stop.interrupted) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
+            const representativeChunk = chunks[uniqueRepresentativeIndices[uniquePos]!]!;
+            assertLocalTranslationOutput(translated, representativeChunk);
+            const cleaned = translated.trim();
+            for (const targetIndex of uniqueIndicesByText.get(representativeChunk.trim())!) {
+                const targetChunk = chunks[targetIndex]!;
+                results[targetIndex] = targetChunk.match(/^\s*/u)![0] + cleaned + targetChunk.match(/\s*$/u)![0];
+            }
+        };
+        const baseOpusOptions = {
+            src_lang: request.sourceLanguage, tgt_lang: request.targetLanguage,
+            do_sample: false, num_beams: 1,
+            no_repeat_ngram_size: 4, repetition_penalty: 1.1, stopping_criteria: stop,
+        };
+        const opusPaceOptions = localCooperativePacerOptions(false);
+        const groups = groupOpusChunksByLength(uniqueFirstChunks);
+        for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+            if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
+            if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
+            const group = groups[groupIndex]!;
+            if (group.texts.length === 1) {
+                const singleText = group.texts[0]!;
+                const output = await paceLocalInference(() => (engine as Translator)(singleText, {
+                    ...baseOpusOptions,
+                    max_new_tokens: computeLocalTranslationMaxTokens(singleText, 'opus'),
+                }), opusPaceOptions);
+                const first = Array.isArray(output) ? output[0] : output;
+                applyOpusTranslation(group.indices[0]!, (first as {translation_text?: string})?.translation_text || '');
+            } else {
+                const batchMaxTokens = Math.max(...group.texts.map(text => computeLocalTranslationMaxTokens(text, 'opus')));
+                const batchOutput = await paceLocalInference(() => (engine as Translator)(group.texts, {
+                    ...baseOpusOptions,
+                    max_new_tokens: batchMaxTokens,
+                }), opusPaceOptions);
+                if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
+                if (timedOut || stop.interrupted) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
+                if (Array.isArray(batchOutput) && batchOutput.length === group.texts.length) {
+                    for (let offset = 0; offset < group.indices.length; offset += 1) {
+                        const item = batchOutput[offset] as {translation_text?: string} | undefined;
+                        applyOpusTranslation(group.indices[offset]!, item?.translation_text || '');
+                    }
+                } else {
+                    for (let offset = 0; offset < group.indices.length; offset += 1) {
+                        const singleText = group.texts[offset]!;
+                        const single = await paceLocalInference(() => (engine as Translator)(singleText, {
+                            ...baseOpusOptions,
+                            max_new_tokens: computeLocalTranslationMaxTokens(singleText, 'opus'),
+                        }), opusPaceOptions);
+                        const first = Array.isArray(single) ? single[0] : single;
+                        applyOpusTranslation(group.indices[offset]!, (first as {translation_text?: string})?.translation_text || '');
+                    }
+                }
+            }
+            if (groupIndex < groups.length - 1) {
+                await new Promise((resolve) => self.setTimeout(resolve, 0));
+            }
+        }
+        if (packedItems) {
+            const itemResults = itemRanges.map(({start, end}) => results.slice(start, end).join(''));
+            return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(itemResults)};
+        }
+        return {result: results.join('')};
     } finally {
         self.clearTimeout(timer);
         activeCancels.delete(request.requestId);

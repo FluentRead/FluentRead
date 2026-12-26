@@ -1664,6 +1664,8 @@ export default defineConfig({
                 'src/features/video-subtitle/bridgeEvents.ts',
                 'src/features/video-subtitle/content/courseraTrackUpgrade.ts',
                 'src/features/video-subtitle/content/youtubeTrackHelpers.ts',
+                'src/features/video-subtitle/content/liveCaptionDebounce.ts',
+                'src/features/video-subtitle/content/videoBatchTranslate.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

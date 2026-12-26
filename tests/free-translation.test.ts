@@ -2542,3 +2542,49 @@ describe('free translation config normalization', () => {
         expect(saved.freeTranslationOrder).toEqual(['microsoft']);
     });
 });
+
+describe('video subtitle free-pool batching and priority', () => {
+    it('routes 2-8 cue video batches through native batching and packs 24-cue video blocks into one RPC', async () => {
+        const validTexts = (texts: readonly string[]) => texts.map(text => `译:${text}`);
+        mockConfig.freeTranslationMode = 'sequential';
+        mockConfig.freeTranslationOrder = ['google', 'microsoft'];
+        googleOwnerMock.mockImplementation(async (texts: string[]) => validTexts(texts));
+        microsoftMock.mockImplementation(async (texts: string[]) => validTexts(texts));
+
+        const smallVideo = ['Cue one.', 'Cue two.', 'Cue three.'];
+        await expect(settle(freeTranslation(withProviderSnapshot({
+            origin: smallVideo,
+            glossaryContext: 'video',
+            priority: 'interactive',
+        }, mockConfig)))).resolves.toEqual(validTexts(smallVideo));
+        expect(googleOwnerMock).toHaveBeenCalledOnce();
+        expect(googleOwnerMock.mock.calls[0]![0]).toEqual(smallVideo);
+        expect(googleOwnerMock.mock.calls[0]![6]).toBe('interactive');
+        expect(googleMock).not.toHaveBeenCalled();
+
+        googleOwnerMock.mockClear();
+        await vi.advanceTimersByTimeAsync(300);
+        const block24 = Array.from({length: 24}, (_, index) => `Video cue line ${index}`);
+        await expect(settle(freeTranslation(withProviderSnapshot({
+            origin: block24,
+            glossaryContext: 'video',
+            priority: 'batch',
+        }, mockConfig)))).resolves.toEqual(validTexts(block24));
+        expect(googleOwnerMock).toHaveBeenCalledOnce();
+        expect(googleOwnerMock.mock.calls[0]![0]).toHaveLength(24);
+        expect(googleOwnerMock.mock.calls[0]![6]).toBe('batch');
+    });
+
+    it('disables 120ms coalescing on scalar free-pool Google requests and forwards priority', async () => {
+        mockConfig.freeTranslationMode = 'sequential';
+        mockConfig.freeTranslationOrder = ['google'];
+        googleMock.mockResolvedValue('译:Single');
+        await expect(settle(freeTranslation(withProviderSnapshot({
+            origin: 'Single',
+            priority: 'interactive',
+        }, mockConfig)))).resolves.toBe('译:Single');
+        expect(googleMock).toHaveBeenCalledOnce();
+        expect(googleMock.mock.calls[0]![4]).toBe(false);
+        expect(googleMock.mock.calls[0]![7]).toBe('interactive');
+    });
+});

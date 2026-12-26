@@ -69,4 +69,53 @@ describe('translation provider registry', () => {
         }
     });
 
+    it('chromeTranslator 与 localTranslation 同时支持单条与批量分流，capabilities 准确区分单条服务与数组服务', async () => {
+        const chromeSingle = await import('@/src/providers/translation/chrome-translator');
+        const localSingle = await import('@/src/providers/translation/local-translation');
+        const {supportsNativeTranslationBatch, supportsTranslationBatch} = await import('@/src/services/translation/capabilities');
+
+        expect(supportsTranslationBatch(services.chromeTranslator)).toBe(true);
+        expect(supportsTranslationBatch(services.localTranslation)).toBe(true);
+        expect(supportsNativeTranslationBatch(services.chromeTranslator)).toBe(false);
+        expect(supportsNativeTranslationBatch(services.localTranslation)).toBe(false);
+
+        for (const singleOnly of [
+            services.deeplx,
+            services.youdao,
+            services.tencent,
+            services.aliyunTranslation,
+            services.baiduTranslation,
+            services.volcTranslation,
+            services.xiaoniu,
+            services.tongyi,
+            services.zhipu,
+            services.gemini,
+            services.claude,
+            services.deepseek,
+            services.huanYuanTranslation,
+        ]) {
+            expect(supportsTranslationBatch(singleOnly), singleOnly).toBe(false);
+            expect(supportsNativeTranslationBatch(singleOnly), singleOnly).toBe(false);
+        }
+
+        const chromeBatchSpy = vi.spyOn(chromeSingle, 'translateChromeTextBatch').mockResolvedValueOnce(['甲', '乙']);
+        const localBatchSpy = vi.spyOn(localSingle, 'translateLocalTextBatch').mockResolvedValueOnce(['丙', '丁']);
+        const chromeDefaultSpy = vi.spyOn(chromeSingle, 'default').mockResolvedValueOnce('单条Chrome');
+        const localDefaultSpy = vi.spyOn(localSingle, 'default').mockResolvedValueOnce('单条Local');
+        try {
+            expect(chromeDefaultSpy).toBeTypeOf('function');
+            expect(localDefaultSpy).toBeTypeOf('function');
+            // registry 在模块加载时绑定静态引用，这里直接校验数组不会因 singleTextProvider 抛 TypeError。
+            await expect(translationProviderRegistry[services.chromeTranslator]({origin: []})).resolves.toEqual([]);
+            await expect(translationProviderRegistry[services.localTranslation]({origin: []})).resolves.toEqual([]);
+            await expect(translationProviderRegistry[services.chromeTranslator]({origin: 'hello'})).rejects.not.toThrow(TypeError);
+            await expect(translationProviderRegistry[services.localTranslation]({origin: 'hello'})).rejects.not.toThrow(TypeError);
+        } finally {
+            chromeBatchSpy.mockRestore();
+            localBatchSpy.mockRestore();
+            chromeDefaultSpy.mockRestore();
+            localDefaultSpy.mockRestore();
+        }
+    });
+
 });

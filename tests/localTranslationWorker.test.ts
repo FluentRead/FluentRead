@@ -741,4 +741,83 @@ describe('actual local translation Worker message boundary', () => {
         vi.stubGlobal('crossOriginIsolated', false);
         expect(resolveWllamaThreadCount(true)).toBe(1);
     });
+
+    it('parses packed batch envelopes, builds stable Hy-MT prompts, and strictly validates numbered outputs', async () => {
+        const worker = await import('@/src/features/local-translation/offscreen/translation.worker');
+        const PREFIX = '__FR_LOCAL_BATCH_V1__:';
+
+        expect(worker.tryParsePackedLocalBatch('plain text')).toBeNull();
+        expect(worker.tryParsePackedLocalBatch(`${PREFIX}{invalid`)).toBeNull();
+        expect(worker.tryParsePackedLocalBatch(`${PREFIX}["only-one"]`)).toBeNull();
+        expect(worker.tryParsePackedLocalBatch(`${PREFIX}["a"," "]`)).toBeNull();
+        expect(worker.tryParsePackedLocalBatch(`${PREFIX}["a","b"]`)).toEqual(['a', 'b']);
+
+        const p1 = worker.buildHunyuanPackedPrompt(['First.', 'Second.'], 'en', 'zh');
+        const p2 = worker.buildHunyuanPackedPrompt(['Third.', 'Fourth.'], 'en', 'zh');
+        expect(p1.slice(0, p1.indexOf('\n\n'))).toBe(p2.slice(0, p2.indexOf('\n\n')));
+        expect(worker.buildHunyuanPackedPrompt(['One.', 'Two.'], 'en', 'zh-Hant')).toContain('繁体中文');
+        expect(worker.buildHunyuanPackedPrompt(['一。', '二。'], 'zh', 'en')).toContain('英语');
+        expect(worker.buildHunyuanPackedPrompt(['One.', 'Two.'], 'en', 'ja')).toContain('Japanese');
+        expect(() => worker.buildHunyuanPackedPrompt(['One.', 'Two.'], 'en', 'xx-bad')).toThrow('LOCAL_TRANSLATION_LANGUAGE_UNSUPPORTED');
+
+        expect(worker.parseHunyuanPackedOutput('[0] 第一。\n[1] 第二。', ['First.', 'Second.'])).toEqual(['第一。', '第二。']);
+        expect(worker.parseHunyuanPackedOutput('[0] 第一。', ['First.', 'Second.'])).toBeNull();
+        expect(worker.parseHunyuanPackedOutput('[1] 第一。\n[0] 第二。', ['First.', 'Second.'])).toBeNull();
+        expect(worker.parseHunyuanPackedOutput('[0]   \n[1] 第二。', ['First.', 'Second.'])).toBeNull();
+        expect(worker.parseHunyuanPackedOutput('[0] 含 [1] 标记\n[1] 第二。', ['First.', 'Second.'])).toBeNull();
+        expect(worker.parseHunyuanPackedOutput('[0] ' + '重复'.repeat(12) + '\n[1] 第二。', ['First.', 'Second.'])).toBeNull();
+    });
+
+    it('runs packed OPUS batches through groupOpusChunksByLength(6) and packed Hy-MT with automatic single-cue fallback', async () => {
+        const PREFIX = '__FR_LOCAL_BATCH_V1__:';
+        const opusBatch = Object.assign(vi.fn(async (input: string | string[]) => (
+            Array.isArray(input) ? input.map(text => ({translation_text: `译:${text}`})) : [{translation_text: `译:${input}`}]
+        )), {dispose: mocks.dispose});
+        mocks.pipeline.mockResolvedValue(opusBatch);
+        const scope = await start();
+
+        const cues = ['Hi.', 'Hello world.', 'Hi.', 'Short.', 'Medium sentence.', 'Another cue.', 'One more.'];
+        const opusReply = await reply(scope, {...command, requestId: 1, text: `${PREFIX}${JSON.stringify(cues)}`});
+        expect(opusReply).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(cues.map(c => `译:${c}`))}`});
+        // 6 个唯一分块打包为单次数组推理，不再逐条拆分。
+        expect(opusBatch).toHaveBeenCalledOnce();
+        expect(Array.isArray(opusBatch.mock.calls[0]![0])).toBe(true);
+        expect(opusBatch.mock.calls[0]![0]).toHaveLength(6);
+
+        const engine = hunyuanEngine();
+        mocks.engine.mockReturnValue(engine);
+        mocks.artifacts.mockReturnValue([{}]);
+        mocks.artifactBlob.mockResolvedValue(new Blob(['model']));
+        const hunyuanCommand = {...command, model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan};
+
+        engine.createChatCompletion.mockImplementationOnce(streamHunyuanChunks([
+            {content: '[0] 第一句。\n[1] 第二句。', finish_reason: 'stop'},
+        ]));
+        const packedOk = await reply(scope, {...hunyuanCommand, requestId: 2, text: `${PREFIX}${JSON.stringify(['First.', 'Second.'])}`});
+        expect(packedOk).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(['第一句。', '第二句。'])}`});
+        expect(engine.createChatCompletion).toHaveBeenCalledWith(expect.objectContaining({cache_prompt: true}));
+
+        // 编号错位 -> 自动回退到逐条单句翻译。
+        engine.createChatCompletion
+            .mockImplementationOnce(streamHunyuanChunks([{content: '无编号合并输出', finish_reason: 'stop'}]))
+            .mockImplementationOnce(streamHunyuanChunks([{content: '单句甲', finish_reason: 'stop'}]))
+            .mockImplementationOnce(streamHunyuanChunks([{content: '单句乙', finish_reason: 'stop'}]));
+        const fallbackMismatch = await reply(scope, {...hunyuanCommand, requestId: 3, text: `${PREFIX}${JSON.stringify(['A.', 'B.'])}`});
+        expect(fallbackMismatch).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(['单句甲', '单句乙'])}`});
+
+        // 含换行或 [0] 字面标记 -> 跳过编号合批直接逐条翻译。
+        engine.createChatCompletion
+            .mockImplementationOnce(streamHunyuanChunks([{content: '逐条一', finish_reason: 'stop'}]))
+            .mockImplementationOnce(streamHunyuanChunks([{content: '逐条二', finish_reason: 'stop'}]));
+        const fallbackLiteral = await reply(scope, {...hunyuanCommand, requestId: 4, text: `${PREFIX}${JSON.stringify(['Line [0].', 'Second.'])}`});
+        expect(fallbackLiteral).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(['逐条一', '逐条二'])}`});
+
+        // 输出截断 (finish_reason === 'length') -> 自动回退单句。
+        engine.createChatCompletion
+            .mockImplementationOnce(streamHunyuanChunks([{content: '[0] 截断', finish_reason: 'length'}]))
+            .mockImplementationOnce(streamHunyuanChunks([{content: '完整甲', finish_reason: 'stop'}]))
+            .mockImplementationOnce(streamHunyuanChunks([{content: '完整乙', finish_reason: 'stop'}]));
+        const fallbackLength = await reply(scope, {...hunyuanCommand, requestId: 5, text: `${PREFIX}${JSON.stringify(['Cut A.', 'Cut B.'])}`});
+        expect(fallbackLength).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(['完整甲', '完整乙'])}`});
+    });
 });

@@ -37,18 +37,77 @@ describe('video subtitle logic', () => {
     expect(selectProgressiveVideoCaptionCue(cues, first.text, 20)).toBe(first);
   });
 
-  it('预翻译把当前句放在首位，去重后提前八句，不被旧字幕或重复条目占满', () => {
+  it('预翻译把当前句放在首位，去重后按倍速放宽上限（1x 16 条，最高 2.5x 40 条），不被旧字幕或重复条目占满', () => {
     const window = new VideoSubtitlePretranslationWindow();
     const current = {startMs: 900, durationMs: 1000, text: ' Current  sentence '};
     const older = {...current, startMs: 700, text: 'Older overlapping sentence'};
-    const future = Array.from({length: 10}, (_, i) => ({startMs: 2000 + i * 500, durationMs: 300, text: `Next sentence ${i}`}));
+    const future = Array.from({length: 50}, (_, i) => ({startMs: 2000 + i * 100, durationMs: 80, text: `Next sentence ${i}`}));
     const repeated = future.flatMap(cue => [cue, {...cue, text: ` ${cue.text} `}]);
     const expired = Array.from({length: 8}, (_, i) => ({startMs: 500 + i * 40, durationMs: 20, text: `Expired ${i}`}));
     const cues = [...repeated.reverse(), older, ...expired, current, {...current, startMs: 1100}, {startMs: 1500, durationMs: 100, text: '  '}, {startMs: 1500, durationMs: 0, text: 'Empty cue'}];
     const before = JSON.stringify(cues);
-    expect(window.select(cues, 1000, 10_000).map(cue => cue.text.trim())).toEqual(['Current  sentence', ...future.slice(0, 8).map(cue => cue.text)]);
+    expect(window.select(cues, 1000, 10_000).map(cue => cue.text.trim())).toEqual(['Current  sentence', ...future.slice(0, 16).map(cue => cue.text)]);
+    expect(window.select(cues, 1000, 10_000, 2).map(cue => cue.text.trim())).toEqual(['Current  sentence', ...future.slice(0, 32).map(cue => cue.text)]);
+    expect(window.select(cues, 1000, 10_000, 4).map(cue => cue.text.trim())).toEqual(['Current  sentence', ...future.slice(0, 40).map(cue => cue.text)]);
     expect(JSON.stringify(cues)).toBe(before);
     expect(window.select([{...current, text: ' '}], 1000, 10_000)).toEqual([]);
+  });
+
+  it('稳态播放按块水位续取并扩展长轨块预取，避免 1x 实时播放逐句或碎批触发', () => {
+    const window = new VideoSubtitlePretranslationWindow();
+    const cues = Array.from({length: 50}, (_, i) => ({startMs: i * 2000, durationMs: 1800, text: `Cue ${i}`}));
+    // Cold start at t=0 emits active Cue 0 plus a full 16-cue block (Cue 1..16)
+    const initial = window.select(cues, 0, 30_000, 1);
+    expect(initial.map(c => c.text)).toEqual(cues.slice(0, 17).map(c => c.text));
+    // At t=2s, Cue 17 enters window but is still 32s away -> held back from single-cue trickle
+    const held = window.select(cues, 2_000, 30_000, 1);
+    expect(held.map(c => c.text)).toEqual(cues.slice(1, 17).map(c => c.text));
+    // At t=26.5s, Cue 17 (34s) is within refillLead (<= 7.5s) -> batch-emits 16 NEW cues (Cue 17..32)
+    const refilled = window.select(cues, 26_500, 30_000, 1);
+    expect(refilled.map(c => c.text)).toEqual(cues.slice(13, 33).map(c => c.text));
+    // MT 10s window on a long sorted track also extends up to 16 upcoming cues (within 6x spanMs ceiling)
+    const mtCues = Array.from({length: 40}, (_, i) => ({startMs: i * 2930, durationMs: 2500, text: `MT ${i}`}));
+    window.clear();
+    expect(window.select(mtCues, 0, 10_000, 1)).toHaveLength(17);
+    // Refill on MT 10s emits 16 new cues too; starting inside an empty initial 10s gap hits extended first-cue tracking
+    const mtRefill = window.select(mtCues, 46_000, 10_000, 1);
+    expect(mtRefill.length).toBeGreaterThanOrEqual(16);
+    expect(mtRefill.map(c => c.text)).toContain('MT 32');
+    const gapCues = Array.from({length: 20}, (_, i) => ({startMs: 12_000 + i * 2000, durationMs: 1500, text: `GAP ${i}`}));
+    window.clear();
+    expect(window.select(gapCues, 0, 10_000, 1)).toHaveLength(16);
+    // Unsorted cues fallback also stays coherent when block target (12 new cues) is reached
+    const dense = Array.from({length: 30}, (_, i) => ({startMs: i * 1000, durationMs: 900, text: `D ${i}`}));
+    window.clear();
+    expect(window.select(dense, 0, 15_000, 1)).toHaveLength(17);
+    expect(window.select(dense, 13_000, 15_000, 1).map(c => c.text)).toContain('D 27');
+    // Fresh clear when previous is empty, plus dense steady-advance hitting limit inside both existing and refilled loops
+    const freshWin = new VideoSubtitlePretranslationWindow();
+    freshWin.clear();
+    const veryDense = [
+      {startMs: 0, durationMs: 400, text: 'VD head'},
+      ...Array.from({length: 30}, (_, i) => ({startMs: 500 + i * 500, durationMs: 400, text: `VD ${i}`})),
+    ];
+    expect(freshWin.select(veryDense, 0, 20_000, 1)).toHaveLength(17);
+    expect(freshWin.select(veryDense, 400, 20_000, 1)).toHaveLength(16);
+    // Refill hitting maxUpcoming limit inside newFutureCues loop
+    const sparseThenDense = [
+      ...Array.from({length: 6}, (_, i) => ({startMs: i * 1000, durationMs: 900, text: `S ${i}`})),
+      ...Array.from({length: 30}, (_, i) => ({startMs: 11_000 + i * 200, durationMs: 150, text: `SD ${i}`})),
+    ];
+    freshWin.clear();
+    expect(freshWin.select(sparseThenDense, 0, 10_000, 1)).toHaveLength(17);
+    // At t=9.5s, SD 11 (13.2s) is within refillLeadMs (4s) -> keeps 11 emitted cues (SD 0..10) + appends 16 new cues (SD 11..26) = 27
+    expect(freshWin.select(sparseThenDense, 9_500, 10_000, 1)).toHaveLength(27);
+    // Unsorted timeline with >= 12 new cues triggers block-count refill without extendBlock
+    const unsortedRefill = [
+      {startMs: 3_500, durationMs: 900, text: 'U1'},
+      {startMs: 0, durationMs: 900, text: 'U0'},
+      ...Array.from({length: 14}, (_, i) => ({startMs: 11_000 + i * 200, durationMs: 150, text: `UN ${i}`})),
+    ];
+    freshWin.clear();
+    expect(freshWin.select(unsortedRefill, 0, 10_000, 1)).toHaveLength(2);
+    expect(freshWin.select(unsortedRefill, 3_500, 10_000, 1)).toHaveLength(14);
   });
 
   it('预翻译窗口按墙钟与播放速度换算，支持空档、边界和无效输入', () => {
@@ -491,5 +550,119 @@ describe('video subtitle logic', () => {
     ];
     expect(selectYoutubeCaptionCue(sortedTie, 'Hello', 1200)).toEqual({cue: sortedTie[0], stale: false});
     preWin.clear();
+  });
+
+  it('translateVideoSubtitleCues 支持确定性分块批译、单条尾块、空项/长度不匹配/异常单句回退与取消中止', async () => {
+    const cues = ['c1', 'c2', 'c3', 'c4', 'c5'].map((text, index) => ({startMs: index * 1000, durationMs: 800, text}));
+    const batches: string[][] = [];
+    const scalars: string[] = [];
+    const progress: number[] = [];
+    const translated = await translateVideoSubtitleCues(
+      [...cues, {...cues[0]}],
+      async source => { scalars.push(source); return `S:${source}`; },
+      {
+        batchSize: 2,
+        concurrency: 2,
+        onProgress: done => progress.push(done),
+        translateBatch: async sources => {
+          batches.push(sources);
+          if (sources[0] === 'c1') return ['B:c1', 123 as unknown as string];
+          return ['B:c3', 'B:c4'];
+        },
+      },
+    );
+    expect(batches).toEqual([['c1', 'c2'], ['c3', 'c4']]);
+    expect(scalars).toEqual(['c2', 'c5']);
+    expect(translated.map(c => c.text)).toEqual(['B:c1', 'S:c2', 'B:c3', 'B:c4', 'S:c5', 'B:c1']);
+    expect(progress.at(-1)).toBe(5);
+
+    // Mismatch length and non-abort error fall back cleanly to scalar translate
+    const fbScalars: string[] = [];
+    const fb = await translateVideoSubtitleCues(
+      cues.slice(0, 4),
+      async source => { fbScalars.push(source); return `FB:${source}`; },
+      {
+        batchSize: 2,
+        translateBatch: async sources => {
+          if (sources[0] === 'c1') return ['only-one'];
+          throw new Error('batch down');
+        },
+      },
+    );
+    expect(fb.map(c => c.text)).toEqual(['FB:c1', 'FB:c2', 'FB:c3', 'FB:c4']);
+    expect(fbScalars.sort()).toEqual(['c1', 'c2', 'c3', 'c4']);
+
+    // AbortError propagates immediately without falling back to scalar
+    const ac = new AbortController();
+    const abortScalar = () => { throw new Error('should not fall back'); };
+    await expect(translateVideoSubtitleCues(
+      cues.slice(0, 2),
+      abortScalar,
+      {
+        signal: ac.signal,
+        translateBatch: async () => {
+          ac.abort();
+          return ['a', 'b'];
+        },
+      },
+    )).rejects.toMatchObject({name: 'AbortError'});
+
+    const ac2 = new AbortController();
+    await expect(translateVideoSubtitleCues(
+      cues.slice(0, 2),
+      abortScalar,
+      {
+        signal: ac2.signal,
+        translateBatch: async () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          throw err;
+        },
+      },
+    )).rejects.toMatchObject({name: 'AbortError'});
+
+    // Concurrent chunk failure causes sibling batchWorker and fallback loop to bail out cleanly via failed guard.
+    let resolveSlowBatch!: (values: string[]) => void;
+    const siblingFail = translateVideoSubtitleCues(
+      cues.slice(0, 4),
+      async () => { throw new Error('first fallback boom'); },
+      {
+        batchSize: 2,
+        concurrency: 2,
+        translateBatch: async sources => {
+          if (sources[0] === 'c1') return ['   ', '   '];
+          return new Promise<string[]>(resolve => { resolveSlowBatch = resolve; });
+        },
+      },
+    );
+    await expect(siblingFail).rejects.toThrow('first fallback boom');
+    resolveSlowBatch(['late3', 'late4']);
+    await Promise.resolve();
+
+    // Sibling abort during first fallback scalar causes fallback loop to exit via failed guard before item 2.
+    let resolveC1!: (value: string) => void;
+    let rejectSlow4!: (error: unknown) => void;
+    const chunkAbort = translateVideoSubtitleCues(
+      cues.slice(0, 4),
+      async source => {
+        if (source === 'c1') return new Promise<string>(resolve => { resolveC1 = resolve; });
+        throw new Error('c2 should not run');
+      },
+      {
+        batchSize: 2,
+        concurrency: 2,
+        translateBatch: async sources => {
+          if (sources[0] === 'c1') return ['   ', '   '];
+          return new Promise<string[]>((_resolve, reject) => { rejectSlow4 = reject; });
+        },
+      },
+    );
+    await Promise.resolve();
+    const errAbort = new Error('sibling aborted');
+    errAbort.name = 'AbortError';
+    rejectSlow4(errAbort);
+    await expect(chunkAbort).rejects.toMatchObject({name: 'AbortError'});
+    resolveC1('late-c1');
+    await Promise.resolve();
   });
 });

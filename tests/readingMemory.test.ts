@@ -1513,6 +1513,7 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         biliCfg.personalCorrectionsEnabled = true;
         biliCfg.videoSourceLanguage = 'ja';
         biliCfg.videoCourseAutoStart = {...biliCfg.videoCourseAutoStart, bilibili: true};
+        biliCfg.service = 'openai';
         const biliTranslate = vi.fn(async () => 'B站机器译文');
         const disposeBili = mountPlatformCaptions({
             document: biliDoc as unknown as Document,
@@ -1624,6 +1625,347 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         });
         expect(await translateVideoSubtitleWithMemory('Subscribed cue', undefined, 'en', missPorts)).toBe('重新挂载后的新校订');
         unsub2();
+
+        vi.unstubAllGlobals();
+    });
+
+    it('gates subtitleContext on MT, resolves duplicate cues locally, batches exactOnly IPC, uses LRU eviction, fast-paths empty materials, and forwards onSegment', async () => {
+        const {
+            buildBatchVideoSubtitleContext,
+            createVideoSubtitleTranslator,
+            translateVideoSubtitlesBatchWithMemory,
+        } = await import('@/src/features/video-subtitle/content/readingMemory');
+
+        // 1. Duplicate cue index corruption fix (cue #500 "Yeah." gets #494..#506, not #5; batch [500..507] stays local)
+        const dupTimeline = Array.from({length: 600}, (_, index) => ({
+            startMs: index * 3_000,
+            durationMs: 2_500,
+            text: index === 5 || index === 500 || index === 580
+                ? 'Yeah.'
+                : index === 12 || index === 502
+                    ? 'Okay.'
+                    : `Line number ${index}.`,
+        }));
+        const explicitSingle = buildAdjacentVideoSubtitleContext(dupTimeline, 'Yeah.', 500)!;
+        expect(explicitSingle).toContain('Line number 499.');
+        expect(explicitSingle).toContain('Line number 501.');
+        expect(explicitSingle).not.toContain('Line number 4.');
+        // Out-of-range explicit index falls back to lookup
+        expect(buildAdjacentVideoSubtitleContext(dupTimeline, 'Line number 10.', 9999)).toContain('Line number 9.');
+        // Ambiguous batch with unique anchors pulls nearest contiguous cluster [500..507]
+        const clusterBatch = buildBatchVideoSubtitleContext(dupTimeline, [
+            'Yeah.', 'Line number 501.', 'Okay.', 'Line number 503.', 'Line number 504.', 'Line number 505.', 'Line number 506.', 'Line number 507.',
+        ])!;
+        expect(clusterBatch).toContain('Line number 499.');
+        expect(clusterBatch).toContain('Line number 508.');
+        expect(clusterBatch).not.toContain('Line number 4.');
+        expect(clusterBatch).not.toContain('Line number 11.');
+        // Single ambiguous cue without explicit index uses first occurrence; all-ambiguous multi-cue picks tightest cluster
+        expect(buildAdjacentVideoSubtitleContext(dupTimeline, 'Yeah.')).toContain('Line number 4.');
+        const allAmbiguous = buildBatchVideoSubtitleContext(dupTimeline, ['Yeah.', 'Okay.'])!;
+        expect(allAmbiguous).toContain('Line number 501.');
+        expect(allAmbiguous).not.toContain('Line number 4.');
+        // Explicit batch cueIndices override duplicate text lookup & handle duplicates cleanly
+        const explicitBatch = buildBatchVideoSubtitleContext(dupTimeline, ['Yeah.', 'Yeah.'], [500, 500])!;
+        expect(explicitBatch).toContain('Line number 499.');
+        // Single cue where second occurrence wins closer tie-break & upper bound target
+        const tieCues = [
+            {startMs: 0, durationMs: 2000, text: 'Echo'},
+            {startMs: 2000, durationMs: 2000, text: 'Mid'},
+            {startMs: 4000, durationMs: 2000, text: 'Echo'},
+            {startMs: 6000, durationMs: 2000, text: 'After'},
+        ];
+        expect(buildBatchVideoSubtitleContext(tieCues, ['After', 'Echo'])).toContain('Mid');
+        expect(buildBatchVideoSubtitleContext(tieCues, ['Mid', 'Echo'])).toContain('Mid');
+
+        // 2. Zero dead subtitleContext on Machine MT (both single and batch, and even when caller passes subtitleContext)
+        const mtTranslate = vi.fn(async (text: string) => `MT:${text}`);
+        const mtTranslateBatch = vi.fn(async (texts: string[]) => texts.map(t => `MB:${t}`));
+        const mtCfg = new Config();
+        mtCfg.on = true;
+        mtCfg.service = 'google';
+        mtCfg.personalCorrectionsEnabled = false;
+        const mtPorts = {
+            getHref: () => 'https://www.youtube.com/watch?v=mtVideo0001',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => dupTimeline,
+            config: mtCfg,
+            translate: mtTranslate,
+            translateBatch: mtTranslateBatch,
+        };
+        await translateVideoSubtitleWithMemory('Line number 501.', undefined, 'en', mtPorts, {subtitleContext: 'SHOULD BE DROPPED'}, 501);
+        expect(mtTranslate).toHaveBeenCalledWith('Line number 501.', undefined, 'en');
+        await translateVideoSubtitlesBatchWithMemory(['Line number 501.', 'Line number 503.'], undefined, 'en', mtPorts, {subtitleContext: 'SHOULD BE DROPPED'}, [501, 503]);
+        expect(mtTranslateBatch).toHaveBeenCalledWith(['Line number 501.', 'Line number 503.'], undefined, 'en', {prefetch: true});
+        // serviceId overrides config (and works when config is omitted)
+        mtTranslate.mockClear();
+        await translateVideoSubtitleWithMemory('Line number 501.', undefined, 'en', {...mtPorts, serviceId: 'openai'}, undefined, 501);
+        expect(mtTranslate).toHaveBeenCalledWith('Line number 501.', undefined, 'en', {subtitleContext: expect.stringContaining('Yeah.')});
+        mtTranslate.mockClear();
+        await translateVideoSubtitleWithMemory('Line number 501.', undefined, 'en', {...mtPorts, config: undefined, serviceId: 'microsoft'}, undefined, 501);
+        expect(mtTranslate).toHaveBeenCalledWith('Line number 501.', undefined, 'en');
+        // Explicit subtitleContext with AI service still forwards
+        mtTranslateBatch.mockClear();
+        await translateVideoSubtitlesBatchWithMemory(['Line number 501.', 'Line number 503.'], undefined, 'en', {...mtPorts, serviceId: 'openai'}, {subtitleContext: 'Custom ctx'});
+        expect(mtTranslateBatch).toHaveBeenCalledWith(['Line number 501.', 'Line number 503.'], undefined, 'en', {prefetch: true, subtitleContext: 'Custom ctx'});
+
+        // 3. Batch exactOnly IPC, deduplication, onSegment streaming, and material-empty fast-path + invalidation
+        let fireChange!: () => void;
+        const unsub = subscribeVideoReadingMemoryChanges(() => undefined, cb => {
+            fireChange = cb;
+            return () => undefined;
+        }, false);
+        const browserMock = (await import('webextension-polyfill')).default;
+        vi.stubGlobal('browser', browserMock);
+        const sendMessage = vi.mocked(browserMock.runtime.sendMessage);
+        sendMessage.mockClear();
+        const aiCfg = new Config();
+        aiCfg.on = true;
+        aiCfg.service = 'openai';
+        aiCfg.personalCorrectionsEnabled = true;
+
+        // Material with 0 corrections: 1 list() IPC, 0 lookupBatch IPCs across multiple batches
+        let listCalls = 0;
+        const listCorrections = vi.fn<() => Promise<Pick<PersonalCorrectionState, 'entries'>>>(async () => {
+            listCalls += 1;
+            return {entries: []};
+        });
+        const resolveCorrectionBatch = vi.fn<typeof resolvePersonalCorrectionBatch>(async queries => queries.map(q => (
+            q.source === 'Hit me'
+                ? {
+                    exact: {
+                        id: '44444444-4444-4444-8444-444444444444',
+                        scope: {kind: 'material' as const, id: createVideoMaterialId('https://www.youtube.com/watch?v=emptyMat001'), label: 'V'},
+                        source: 'Hit me',
+                        translation: '批量命中',
+                        sourceLanguage: 'en',
+                        targetLanguage: 'zh-Hans',
+                        context: '',
+                        revision: 1,
+                    },
+                    suggestions: [],
+                    conflicts: [],
+                }
+                : {suggestions: [], conflicts: []}
+        )));
+        const streamEvents: Array<[number, string]> = [];
+        const streamTranslateBatch = vi.fn(async (texts: string[], _s?: AbortSignal, _l?: string, _c?: unknown, onSegment?: (i: number, t: string) => void) => {
+            texts.forEach((t, i) => onSegment?.(i, `S:${t}`));
+            onSegment?.(999, 'ignored-out-of-bounds');
+            return texts.map(t => `S:${t}`);
+        });
+        const batchPorts = {
+            getHref: () => 'https://www.youtube.com/watch?v=emptyMat001',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => dupTimeline,
+            config: aiCfg,
+            translate: async (t: string) => `T:${t}`,
+            translateBatch: streamTranslateBatch,
+            listCorrections,
+            resolveCorrectionBatch,
+        };
+        const streamed = await translateVideoSubtitlesBatchWithMemory(
+            ['中文跳过', 'Miss A', 'Miss B', 'Miss A'],
+            undefined,
+            'en',
+            batchPorts,
+            undefined,
+            [10, 501, 503, 501],
+            (index, text) => streamEvents.push([index, text]),
+        );
+        expect(streamed).toEqual(['中文跳过', 'S:Miss A', 'S:Miss B', 'S:Miss A']);
+        expect(listCorrections).toHaveBeenCalledTimes(1);
+        expect(resolveCorrectionBatch).not.toHaveBeenCalled();
+        expect(streamEvents).toEqual([[0, '中文跳过'], [1, 'S:Miss A'], [2, 'S:Miss B'], [3, 'S:Miss A']]);
+        // Second batch hits cached empty presence with 0 list() IPCs!
+        await translateVideoSubtitlesBatchWithMemory(['Miss A', 'Miss B'], undefined, 'en', batchPorts);
+        expect(listCorrections).toHaveBeenCalledTimes(1);
+        expect(resolveCorrectionBatch).not.toHaveBeenCalled();
+
+        // Invalidate on PERSONAL_CORRECTIONS_CHANGED -> re-probes list(), now sees non-empty material, calls resolveCorrectionBatch once with exactOnly: true and deduped queries
+        fireChange();
+        listCorrections.mockImplementation(async () => {
+            listCalls += 1;
+            return {entries: [{id: '44444444-4444-4444-8444-444444444444', scope: {kind: 'material', id: 'm', label: 'V'}, source: 'Hit me', translation: '批量命中', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', revision: 1}]};
+        });
+        streamEvents.length = 0;
+        const hitBatch = await translateVideoSubtitlesBatchWithMemory(
+            ['Hit me', 'Hit me', 'Miss C', 'Miss D'],
+            undefined,
+            'en',
+            batchPorts,
+            undefined,
+            [500, 500, 501, 503],
+            (index, text) => streamEvents.push([index, text]),
+        );
+        expect(hitBatch).toEqual(['批量命中', '批量命中', 'S:Miss C', 'S:Miss D']);
+        expect(resolveCorrectionBatch).toHaveBeenCalledTimes(1);
+        expect(resolveCorrectionBatch.mock.calls[0]?.[0]).toHaveLength(3);
+        expect(resolveCorrectionBatch.mock.calls[0]?.[1]).toMatchObject({exactOnly: true});
+        expect(streamEvents).toEqual([[0, '批量命中'], [1, '批量命中'], [2, 'S:Miss C'], [3, 'S:Miss D']]);
+        // Repeat batch hits cached 'non-empty' presence (no extra list) and cached misses (0 resolveCorrectionBatch calls)!
+        const listBefore = listCalls;
+        resolveCorrectionBatch.mockClear();
+        await translateVideoSubtitlesBatchWithMemory(['Miss C', 'Miss D'], undefined, 'en', batchPorts);
+        expect(listCalls).toBe(listBefore);
+        expect(resolveCorrectionBatch).not.toHaveBeenCalled();
+        // Single pending cue after memory/target skip forwards onSegment cleanly
+        streamEvents.length = 0;
+        expect(await translateVideoSubtitlesBatchWithMemory(['Hit me', 'Solo miss'], undefined, 'en', batchPorts, undefined, [500, 501], (i, t) => streamEvents.push([i, t])))
+            .toEqual(['批量命中', 'T:Solo miss']);
+        expect(streamEvents).toEqual([[0, '批量命中'], [1, 'T:Solo miss']]);
+
+        // In-flight presence deduplication + rejection fail-open + abort after await + non-array response + incognito skip
+        fireChange();
+        let resolveSlowList!: (v: {entries: []}) => void;
+        const slowList = vi.fn(() => new Promise<{entries: []}>(resolve => {resolveSlowList = resolve;}));
+        const p1 = translateVideoSubtitleWithMemory('Slow 1', undefined, 'en', {...batchPorts, listCorrections: slowList, resolveCorrectionBatch: undefined, resolveCorrection: async () => ({suggestions: [], conflicts: []})});
+        const abortCtrl = new AbortController();
+        const p2 = translateVideoSubtitleWithMemory('Slow 2', abortCtrl.signal, 'en', {...batchPorts, listCorrections: slowList, resolveCorrectionBatch: undefined, resolveCorrection: async () => ({suggestions: [], conflicts: []})});
+        abortCtrl.abort();
+        await Promise.resolve();
+        resolveSlowList({entries: []});
+        await expect(p1).resolves.toBe('T:Slow 1');
+        await expect(p2).rejects.toMatchObject({name: 'AbortError'});
+        expect(slowList).toHaveBeenCalledTimes(1);
+
+        // Fresh abort during unshared list probe
+        fireChange();
+        const abortCtrl2 = new AbortController();
+        const p3 = translateVideoSubtitleWithMemory('Slow 3', abortCtrl2.signal, 'en', {
+            ...batchPorts,
+            listCorrections: async () => {abortCtrl2.abort(); return {entries: []};},
+            resolveCorrectionBatch: undefined,
+            resolveCorrection: async () => ({suggestions: [], conflicts: []}),
+        });
+        await expect(p3).rejects.toMatchObject({name: 'AbortError'});
+
+        // Failing list probe fails open without poisoning presence cache
+        fireChange();
+        const failList = vi.fn(async () => {throw new Error('ipc fail');});
+        const fallbackBatch = vi.fn<typeof resolvePersonalCorrectionBatch>(async q => q.map(() => ({suggestions: [], conflicts: []})));
+        await translateVideoSubtitlesBatchWithMemory(['Open A', 'Open B'], undefined, 'en', {...batchPorts, listCorrections: failList, resolveCorrectionBatch: fallbackBatch});
+        expect(fallbackBatch).toHaveBeenCalledTimes(1);
+
+        // Mid-flight invalidation inside list probe does not overwrite new generation
+        fireChange();
+        await translateVideoSubtitlesBatchWithMemory(['Gen A', 'Gen B'], undefined, 'en', {
+            ...batchPorts,
+            listCorrections: async () => {fireChange(); return {entries: []};},
+            resolveCorrectionBatch: fallbackBatch,
+        });
+
+        // LRU eviction keeps hot miss #0 while evicting cold miss #1 when inserting #512
+        fireChange();
+        const lruLookup = vi.fn<typeof resolvePersonalCorrectionBatch>(async q => q.map(() => ({suggestions: [], conflicts: []})));
+        const lruPorts = {
+            ...batchPorts,
+            listCorrections: undefined,
+            resolveCorrectionBatch: lruLookup,
+            getHref: () => 'https://www.youtube.com/watch?v=lruVideo001',
+        };
+        const first512 = Array.from({length: 512}, (_, i) => `LRU-${i}`);
+        await translateVideoSubtitlesBatchWithMemory(first512, undefined, 'en', lruPorts);
+        // Touch LRU-0 so LRU-1 becomes oldest
+        lruLookup.mockClear();
+        await translateVideoSubtitlesBatchWithMemory(['LRU-0'], undefined, 'en', lruPorts);
+        expect(lruLookup).not.toHaveBeenCalled();
+        // Insert LRU-512 -> evicts ONLY LRU-1 (not LRU-0 or all 512!)
+        await translateVideoSubtitlesBatchWithMemory(['LRU-512'], undefined, 'en', lruPorts);
+        lruLookup.mockClear();
+        await translateVideoSubtitlesBatchWithMemory(['LRU-0', 'LRU-1'], undefined, 'en', lruPorts);
+        expect(lruLookup).toHaveBeenCalledTimes(1);
+        expect(lruLookup.mock.calls[0]?.[0].map(q => q.source)).toEqual(['LRU-1']);
+        // Presence cache LRU eviction (>16 materials)
+        for (let m = 0; m < 18; m += 1) {
+            const vid = `mat${String(m).padStart(8, '0')}`;
+            await translateVideoSubtitlesBatchWithMemory(['Check'], undefined, 'en', {
+                ...batchPorts,
+                getHref: () => `https://www.youtube.com/watch?v=${vid}`,
+                listCorrections: async () => ({entries: []}),
+            });
+        }
+
+        // Non-private -> incognito skips IPC in list probe
+        fireChange();
+        vi.stubGlobal('browser', {...browserMock, extension: {inIncognitoContext: true}});
+        const incogList = vi.fn(async () => ({entries: []}));
+        await translateVideoSubtitlesBatchWithMemory(['Incog A', 'Incog B'], undefined, 'en', {...batchPorts, listCorrections: incogList});
+        expect(incogList).not.toHaveBeenCalled();
+        vi.stubGlobal('browser', browserMock);
+
+        // Production default path (no injected lookup/list) invokes lookupBatch with exactOnly: true and list()
+        fireChange();
+        sendMessage.mockImplementation(async (msg: unknown) => {
+            const action = (msg as {action?: string}).action;
+            if (action === 'list') return {success: true, data: {entries: [{id: 'x'}]}};
+            if (action === 'lookupBatch') {
+                const queries = (msg as {queries: unknown[]}).queries;
+                return {success: true, data: queries.map(() => ({suggestions: [], conflicts: []}))};
+            }
+            return {success: true, data: {suggestions: [], conflicts: []}};
+        });
+        await translateVideoSubtitlesBatchWithMemory(['Prod A', 'Prod B'], undefined, 'en', {
+            getHref: () => 'https://www.youtube.com/watch?v=prodMat0001',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => dupTimeline,
+            config: aiCfg,
+            translate: async t => `T:${t}`,
+            translateBatch: async ts => ts.map(t => `B:${t}`),
+        });
+        expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({action: 'list'}));
+        expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({action: 'lookupBatch', exactOnly: true}));
+
+        // createVideoSubtitleTranslator forwards serviceId, listCorrections, resolveCorrectionBatch, onSegment, and cueIndex
+        const fwdTranslateBatch = vi.fn(async (ts: string[], _s: AbortSignal, _l?: string, _c?: unknown, cb?: (i: number, t: string) => void) => {
+            ts.forEach((t, i) => cb?.(i, `F:${t}`));
+            return ts.map(t => `F:${t}`);
+        });
+        const fwd = createVideoSubtitleTranslator({
+            getHref: () => 'https://www.youtube.com/watch?v=fwdMat00001',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getSourceLanguage: () => 'en',
+            getCues: () => dupTimeline,
+            serviceId: 'microsoft',
+            config: aiCfg,
+            listCorrections: async () => ({entries: []}),
+            resolveCorrectionBatch,
+            translate: async (t) => `FT:${t}`,
+            translateBatch: fwdTranslateBatch,
+        });
+        const fwdSig = new AbortController().signal;
+        expect(await fwd.translate('Line number 501.', fwdSig, 'en', false, 501)).toBe('FT:Line number 501.');
+        await Promise.all([fwd.cache.request('Line A', true), fwd.cache.request('Line B', true)]);
+        expect(fwdTranslateBatch).toHaveBeenCalledTimes(1);
+        expect(fwdTranslateBatch).toHaveBeenCalledWith(['Line A', 'Line B'], expect.any(AbortSignal), 'en', {prefetch: true});
+
+        // Concurrent miss recordVideoMiss on an already-recorded digest exercises duplicate promotion branch
+        fireChange();
+        const releaseBatches: Array<() => void> = [];
+        const slowMiss = vi.fn<typeof resolvePersonalCorrectionBatch>(() => new Promise(resolve => {
+            releaseBatches.push(() => resolve([{suggestions: [], conflicts: []}]));
+        }));
+        const dupA = translateVideoSubtitlesBatchWithMemory(['Race'], undefined, 'en', {...batchPorts, listCorrections: undefined, resolveCorrectionBatch: slowMiss});
+        const dupB = translateVideoSubtitlesBatchWithMemory(['Race'], undefined, 'en', {...batchPorts, listCorrections: undefined, resolveCorrectionBatch: slowMiss});
+        await Promise.resolve();
+        releaseBatches.forEach(done => done());
+        await Promise.all([dupA, dupB]);
+
+        // Unconfigured default resolvePersonalCorrectionBatch with no subscriber and batch error on translateBatch
+        unsub();
+        const noCfgRes = await translateVideoSubtitlesBatchWithMemory(['NoCfg A', 'NoCfg B'], undefined, 'en', {
+            getHref: () => 'https://www.youtube.com/watch?v=noCfgMat001',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => [],
+            translate: async t => `N:${t}`,
+            translateBatch: async ts => ts.map(t => `NB:${t}`),
+        });
+        expect(noCfgRes).toEqual(['NB:NoCfg A', 'NB:NoCfg B']);
 
         vi.unstubAllGlobals();
     });

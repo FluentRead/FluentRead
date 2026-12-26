@@ -592,20 +592,21 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         config.customOpenAIProviders,
         config.compositeTranslationProviders,
     );
-    const onVideoSeeked = () => {
+    const abortSeekPrefetches = () => {
+        if (!video) return;
         const cues = activeCues();
-        if (cues.length > 0) {
-            const currentMs = video!.currentTime * 1000 - config.videoSubtitleOffsetMs;
-            cache.abortPrefetchesNotIn(computeSeekKeepSources(cues, currentMs, getPretranslationWindowMs(), video!.playbackRate));
-        }
-        sync();
+        const currentMs = video.currentTime * 1000 - config.videoSubtitleOffsetMs;
+        cache.abortPrefetchesNotIn(cues.length > 0 ? computeSeekKeepSources(cues, currentMs, getPretranslationWindowMs(), video.playbackRate) : []);
     };
+    const onVideoSeeking = () => { abortSeekPrefetches(); schedule(); };
+    const onVideoSeeked = () => { abortSeekPrefetches(); sync(); };
     const onVideoMediaEvent = () => sync();
     const unbindVideoEvents = () => {
         if (!boundVideo) return;
         boundVideo.removeEventListener('seeked', onVideoSeeked);
         boundVideo.removeEventListener('timeupdate', onVideoMediaEvent);
-        boundVideo.removeEventListener('seeking', schedule);
+        boundVideo.removeEventListener('ratechange', onVideoMediaEvent);
+        boundVideo.removeEventListener('seeking', onVideoSeeking);
         boundVideo.removeEventListener('play', played);
         boundVideo.removeEventListener('pause', paused);
         boundVideo = null;
@@ -617,7 +618,8 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         boundVideo = next;
         boundVideo.addEventListener('seeked', onVideoSeeked);
         boundVideo.addEventListener('timeupdate', onVideoMediaEvent);
-        boundVideo.addEventListener('seeking', schedule);
+        boundVideo.addEventListener('ratechange', onVideoMediaEvent);
+        boundVideo.addEventListener('seeking', onVideoSeeking);
         boundVideo.addEventListener('play', played);
         boundVideo.addEventListener('pause', paused);
     };
@@ -974,7 +976,6 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         const source = normalizeVideoCaptionText(rawSource).slice(0, 3000);
         const human = config.videoSubtitleDisplayMode === 'original-only' || (course && timeline.status === 'ready')
             ? '' : trackTextAt(targetTrack, time, offsetMs);
-        if (course && video?.paused) cache.retainPrefetches([]);
         if (!source) {
             for (const node of captionVisibility.keys()) if (!node.isConnected) captionVisibility.delete(node);
             const shouldPrimeGap = Boolean(cues.length && video && !video.paused && config.videoSubtitleDisplayMode !== 'original-only');
@@ -1094,7 +1095,6 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     };
     const paused = () => {
         pollPaused = true;
-        cache.retainPrefetches([]);
     };
     const invalidateLayout = () => { fittedInputs = null; lastHostGeometryKey = ''; schedule(); };
     const onViewportChange = () => { safeViewport = null; invalidateLayout(); };

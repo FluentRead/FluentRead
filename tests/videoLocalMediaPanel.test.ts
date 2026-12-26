@@ -26,7 +26,10 @@ vi.mock('@/src/platform/browser/capabilities', () => ({
     },
 }));
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: vi.fn(async () => ({success: true}))}));
-vi.mock('@/src/services/translation/client', () => ({translateVideoText: vi.fn(async (text: string) => `默认译:${text}`)}));
+vi.mock('@/src/services/translation/client', () => ({
+    translateVideoText: vi.fn(async (text: string) => `默认译:${text}`),
+    translateVideoTextBatch: vi.fn(async (texts: string[]) => texts.map(text => `默认批译:${text}`)),
+}));
 vi.mock('@/src/shared/dom/downloadTextFile', () => ({downloadTextFile: vi.fn()}));
 
 import LocalMediaTranscriptionPanel from '@/src/features/video-subtitle/local-media/LocalMediaTranscriptionPanel.vue';
@@ -1048,6 +1051,70 @@ describe('LocalMediaTranscriptionPanel 真实组件生命周期', () => {
         expect(translateText).toHaveBeenCalled();
 
         unmount();
+        unmountActive = undefined;
+    });
+
+    it('支持透传自定义 translateTextBatch 并在省略翻译 props 时默认走 translateVideoTextBatch', async () => {
+        const clientMod = await import('@/src/services/translation/client');
+        const defaultBatchSpy = vi.mocked(clientMod.translateVideoTextBatch);
+        defaultBatchSpy.mockClear();
+        const config = vue.reactive(new Config());
+        config.uiLanguage = 'zh-CN';
+        config.to = 'zh-Hans';
+        config.videoTranslationEnabled = true;
+        config.videoLocalModel = 'small';
+        const speech = makeSpeechPcm(5);
+        const multiSegSend = vi.fn<(msg: unknown) => Promise<unknown>>(async (msg: unknown) => {
+            const payload = msg as {type: string};
+            if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+            }
+            if (payload.type === 'fluentReadTranscribeLocalVideoAudio') {
+                return {
+                    success: true,
+                    text: 'First sentence line. Second sentence line.',
+                    segments: [
+                        {startMs: 0, endMs: 800, text: 'First sentence line.'},
+                        {startMs: 2_600, endMs: 3_400, text: 'Second sentence line.'},
+                    ],
+                };
+            }
+            return {success: true};
+        });
+        const decodePorts = {
+            decodeAudioData: async () => ({
+                duration: 5,
+                length: speech.length,
+                numberOfChannels: 1,
+                sampleRate: VIDEO_AI_SAMPLE_RATE,
+                getChannelData: () => speech,
+            } as unknown as AudioBuffer),
+        };
+
+        // 1. Custom translateTextBatch prop
+        const customBatch = vi.fn(async (texts: string[]) => texts.map(text => `自定义批:${text}`));
+        const first = mountPanel({config, active: true, sendMessage: multiSegSend, translateTextBatch: customBatch, decodePorts});
+        await flush();
+        const input1 = first.document.querySelector<HTMLInputElement>('[data-local-media-input]')!;
+        Object.defineProperty(input1, 'files', {value: [makeFakeFile('custom-batch.mp4', 'video/mp4', 4096)], configurable: true});
+        input1.dispatchEvent(new first.window.Event('change', {bubbles: true}));
+        await flush();
+        first.document.querySelector<HTMLButtonElement>('[data-local-media-action="transcribe"]')!.click();
+        await vi.waitFor(() => expect(first.document.querySelector('[data-local-media-status]')?.textContent).toContain('已生成'));
+        expect(customBatch).toHaveBeenCalledWith(['First sentence line.', 'Second sentence line.'], expect.any(AbortSignal), 'auto');
+        first.unmount();
+
+        // 2. Neither translateText nor translateTextBatch provided -> uses default translateVideoTextBatch
+        const second = mountPanel({config, active: true, sendMessage: multiSegSend, decodePorts});
+        await flush();
+        const input2 = second.document.querySelector<HTMLInputElement>('[data-local-media-input]')!;
+        Object.defineProperty(input2, 'files', {value: [makeFakeFile('default-batch.mp4', 'video/mp4', 4096)], configurable: true});
+        input2.dispatchEvent(new second.window.Event('change', {bubbles: true}));
+        await flush();
+        second.document.querySelector<HTMLButtonElement>('[data-local-media-action="transcribe"]')!.click();
+        await vi.waitFor(() => expect(second.document.querySelector('[data-local-media-status]')?.textContent).toContain('已生成'));
+        expect(defaultBatchSpy).toHaveBeenCalledWith(['First sentence line.', 'Second sentence line.'], expect.any(AbortSignal), 'auto');
+        second.unmount();
         unmountActive = undefined;
     });
 });

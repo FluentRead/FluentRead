@@ -19,7 +19,7 @@ import {
     getVideoSubtitleDownloadErrorMessage, isYouTubeVideoPage, isYouTubeEmbedPage, isHtmlMediaPage, isXHostPage, isXVideoPage, isSupportedVideoPage,
     normalizeVideoSubtitleDisplayMode, readVisibleCaptionText, VIDEO_CAPTION_SEGMENT_SELECTOR,
 } from '@/src/features/video-subtitle/content/ui';
-import {getVideoServiceLabel, getVideoPretranslationWindowMs} from '@/src/features/video-subtitle/content/serviceProfile';
+import {getVideoServiceLabel, getVideoPretranslationWindowMs, supportsVideoSubtitleContext} from '@/src/features/video-subtitle/content/serviceProfile';
 import {getVisibleVideoAiCue, mergeVideoAiSubtitleCues} from '@/src/features/video-subtitle/content/video-ai/cueTimeline';
 import {normalizeVideoCaptionText, revealVideoSubtitleTranslation, translateVideoSubtitleCues} from '@/src/features/video-subtitle/content/subtitleLogic';
 import {applyVideoDisplayState, findVideoPlayer, findCaptionContainer, getVisibleCaptionSegments, renderVideoReadingAnnotation, clearRenderedVideoTranslation} from '@/src/features/video-subtitle/content/ui';
@@ -376,6 +376,36 @@ describe('YouTube 视频字幕识别', () => {
         expect(getVideoPretranslationWindowMs('custom:team', customProviders)).toBe(30_000);
         expect(getVideoPretranslationWindowMs('composite:team', customProviders, [{id: 'composite:team', name: '团队视频组合', strategy: 'smart', services: ['microsoft', 'custom:team'], timeoutMs: 12_000}])).toBe(30_000);
         expect(getVideoPretranslationWindowMs('composite:machine', customProviders, [{id: 'composite:machine', name: '机器组合', strategy: 'sequential', services: ['microsoft', 'google'], timeoutMs: 12_000}])).toBe(10_000);
+        expect(supportsVideoSubtitleContext('')).toBe(false);
+        expect(supportsVideoSubtitleContext('microsoft')).toBe(false);
+        expect(supportsVideoSubtitleContext('google')).toBe(false);
+        expect(supportsVideoSubtitleContext('freeTranslation')).toBe(false);
+        expect(supportsVideoSubtitleContext('deepL')).toBe(false);
+        expect(supportsVideoSubtitleContext('localTranslation')).toBe(false);
+        expect(supportsVideoSubtitleContext('chromeTranslator')).toBe(false);
+        expect(supportsVideoSubtitleContext('deeplx')).toBe(false);
+        expect(supportsVideoSubtitleContext('youdao')).toBe(false);
+        expect(supportsVideoSubtitleContext('tencent')).toBe(false);
+        expect(supportsVideoSubtitleContext('aliyunTranslation')).toBe(false);
+        expect(supportsVideoSubtitleContext('baidu')).toBe(false);
+        expect(supportsVideoSubtitleContext('volcTranslation')).toBe(false);
+        expect(supportsVideoSubtitleContext('xiaoniu')).toBe(false);
+        expect(supportsVideoSubtitleContext('huanYuanTranslation')).toBe(false);
+        expect(supportsVideoSubtitleContext('openai')).toBe(true);
+        expect(supportsVideoSubtitleContext('custom:team', {service: 'custom:team', customOpenAIProviders: customProviders})).toBe(true);
+        expect(supportsVideoSubtitleContext('tongyi', {service: 'tongyi', model: {tongyi: 'qwen-mt-plus'}})).toBe(false);
+        expect(supportsVideoSubtitleContext('tongyi', {model: {tongyi: 'qwen-plus'}, featureModels: {video: {tongyi: 'qwen-mt-turbo'}}})).toBe(false);
+        expect(supportsVideoSubtitleContext('doubao', {service: 'doubao', model: {doubao: 'doubao-seed-translation-250915'}})).toBe(false);
+        expect(supportsVideoSubtitleContext('composite:mix', {
+            service: 'composite:mix',
+            compositeTranslationProviders: [{id: 'composite:mix', name: 'Mixed', strategy: 'sequential', services: ['microsoft', 'openai'], timeoutMs: 12_000}],
+            disabledTranslationServices: [],
+        })).toBe(true);
+        expect(supportsVideoSubtitleContext('composite:mix', {
+            service: 'composite:mix',
+            compositeTranslationProviders: [{id: 'composite:mix', name: 'Mixed', strategy: 'sequential', services: ['microsoft', 'openai'], timeoutMs: 12_000}],
+            disabledTranslationServices: ['openai'],
+        })).toBe(false);
         expect(normalizeVideoSubtitleFontSize(undefined)).toBe(100);
         expect(normalizeVideoSubtitleFontSize(125)).toBe(130);
         expect(normalizeVideoSubtitleFontSize(10)).toBe(80);

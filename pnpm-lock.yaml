@@ -225,8 +225,8 @@ importers:
         specifier: 1.2.4
         version: 1.2.4
       '@wllama/wllama':
-        specifier: 3.6.1
-        version: 3.6.1
+        specifier: 3.13.0
+        version: 3.13.0
       '@wxt-dev/storage':
         specifier: ^1.0.1
         version: 1.0.1
@@ -2244,8 +2244,8 @@ packages:
   '@webext-core/match-patterns@2.0.0':
     resolution: {integrity: sha512-EsyMMKfQuSE4rWCjP/TifwvUWlhC/OhiGn5OK3p9F0d57UmtLib0nzguzPKyxM1/kZV7SkE+jYXkE8gsdPRLmw==}
 
-  '@wllama/wllama@3.6.1':
-    resolution: {integrity: sha512-v6cA0w6sHuaTLmUo9nSU37Sln+5YqZy/OGWp2dXWaR3ts26yLiMnKHGGbjdzQolPSPydPSKUlHHSKZgXK5Prkw==}
+  '@wllama/wllama@3.13.0':
+    resolution: {integrity: sha512-ZvoRdQAn+E+18EvQ9qS036gudiI9rbZRBJgG/qNICPPwrA0Y6SMMdbziz/j7K/0WxcbJlhaRraVIYsnEy732NA==}
 
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
@@ -6569,7 +6569,7 @@ snapshots:
 
   '@webext-core/match-patterns@2.0.0': {}
 
-  '@wllama/wllama@3.6.1': {}
+  '@wllama/wllama@3.13.0': {}
 
   '@workflow/serde@4.1.0': {}
 

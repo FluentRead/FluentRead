@@ -2365,6 +2365,23 @@ describe('HTML live and long-media playback capture', () => {
     expect(fallbackLongCtrl.getError()).toContain('20 分钟');
     fallbackLongCtrl.destroy();
 
+    const fallbackShortComplete = vi.fn();
+    const fallbackShortCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 60, currentSrc: 'https://video.example/short.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async () => ({handled: false, fallbackReason: 'decoder-unavailable'}),
+      getAudio: async () => speech,
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe: async () => ({text: 'short fallback line'}),
+      onTranscriptionComplete: fallbackShortComplete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(fallbackShortCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(fallbackShortCtrl.getPhase()).toBe('ready'));
+    expect(fallbackShortComplete).toHaveBeenCalledOnce();
+    fallbackShortCtrl.destroy();
+
     const streamingFlagOnlyCtrl = new VideoAiFullCaptureController({
       getVideo: () => ({duration: 1_800, currentSrc: 'https://video.example/long.mp4', src: ''} as unknown as HTMLMediaElement),
       streaming: true,

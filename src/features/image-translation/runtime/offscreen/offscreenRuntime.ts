@@ -552,13 +552,16 @@ async function resolveProtectedCandidates(
     manga: boolean,
     targetLanguage: string | undefined,
     signal?: AbortSignal,
+    failedLineIndexes?: ReadonlySet<number>,
 ): Promise<CandidateProtectionResult> {
     const skipped = new Set<number>();
     let protectionExhausted = false;
     const candidates: CandidateEntry[] = [];
     const originals: ImageTextRegion[] = [];
     lines.forEach((line, index) => {
-        const changed = line.guardOnly || numericProtection(line.text) ? [] : selectChangedTranslations([line], [translations[index]]);
+        const changed = line.guardOnly || numericProtection(line.text) || failedLineIndexes?.has(index)
+            ? []
+            : selectChangedTranslations([line], [translations[index]]);
         if (changed.length) candidates.push({index, original: line, translated: changed[0]});
         if (!changed.length) {
             originals.push(line);
@@ -1231,10 +1234,11 @@ async function prepareNormalWebTranslatedImage(
     unchangedReason?: OffscreenImageTranslationResult['unchangedReason'],
     preferRenderPlan = false,
     speculativePlan?: SpeculativeRepairPlan,
+    failedLineIndexes?: ReadonlySet<number>,
 ): Promise<OffscreenImageTranslationResultWithPlan> {
     await checkImageCancellation(signal);
     const {candidates, skipped, clampedDrawBounds, maskClamps} = await resolveProtectedCandidates(
-        lines, translations, width, height, false, targetLanguage, signal,
+        lines, translations, width, height, false, targetLanguage, signal, failedLineIndexes,
     );
     throwIfImageOperationAborted(signal);
     const selected = candidates.filter(candidate => !skipped.has(candidate.index));
@@ -1245,6 +1249,7 @@ async function prepareNormalWebTranslatedImage(
         text: translations[index]?.trim() || line.text,
         backgroundColor: 'transparent',
         ...(skipped.has(index) ? {renderSkipped: true as const} : {}),
+        ...(failedLineIndexes?.has(index) ? {translationFailed: true as const} : {}),
     }]);
 
     if (translatedLines.length === 0) {
@@ -1454,10 +1459,11 @@ async function prepareMangaTranslatedImage(
     targetLanguage?: string,
     unchangedReason?: OffscreenImageTranslationResult['unchangedReason'],
     capturedInput?: CapturedWebPage,
+    failedLineIndexes?: ReadonlySet<number>,
 ): Promise<OffscreenImageTranslationResult> {
     await checkImageCancellation(signal);
     const {candidates, skipped, protectionExhausted, maskClamps} = await resolveProtectedCandidates(
-        lines, translations, width, height, true, targetLanguage, signal,
+        lines, translations, width, height, true, targetLanguage, signal, failedLineIndexes,
     );
     throwIfImageOperationAborted(signal);
     const selected = candidates.filter(candidate => !skipped.has(candidate.index));
@@ -1481,6 +1487,7 @@ async function prepareMangaTranslatedImage(
         text: translations[index]?.trim() || line.text,
         backgroundColor: 'transparent',
         ...(skipped.has(index) ? {renderSkipped: true as const} : {}),
+        ...(failedLineIndexes?.has(index) ? {translationFailed: true as const} : {}),
     }]);
     if (translatedLines.length === 0 && !blankCandidates.length) {
         return {image: '', mangaPatches: {width, height, patches: []}, lines: readingLines, ...(unchangedReason ? {unchangedReason} : {})};
@@ -1693,6 +1700,7 @@ export async function translateImageInOffscreen(
         const lines: ImageTextRegion[] = [...scopedReadable, ...guards];
         const translatable = lines.map((line, index) => ({line, index})).filter(({line}) => !line.guardOnly && !numericProtection(line.text) && !line.preserveSource);
         const translations = lines.map(line => line.text);
+        const failedLineIndexes = new Set<number>();
         let targetLanguage: string | undefined;
         let unchangedReason: OffscreenImageTranslationResult['unchangedReason'];
         let speculativePlan: SpeculativeRepairPlan | undefined;
@@ -1710,7 +1718,14 @@ export async function translateImageInOffscreen(
                 const result = await translateImageTextsInExtension(translatable.map(({line}) => line.text), title, requestId, signal, labels);
                 targetLanguage = result.targetLanguage;
                 unchangedReason = result.unchangedReason;
-                translatable.forEach(({index}, position) => { translations[index] = result.translations[position] ?? lines[index].text; });
+                result.failedRegionIndexes?.forEach(position => {
+                    failedLineIndexes.add(translatable[position]!.index);
+                });
+                translatable.forEach(({index}, position) => {
+                    translations[index] = failedLineIndexes.has(index)
+                        ? lines[index].text
+                        : (result.translations[position] ?? lines[index].text);
+                });
             } finally {
                 specCancel.cancelled = true;
                 specCancel.wake?.();
@@ -1719,10 +1734,11 @@ export async function translateImageInOffscreen(
         }
         throwIfImageOperationAborted(signal);
         reportProgress(requestId, manga ? 'cleaning' : 'rendering');
+        const activeFailedLineIndexes = failedLineIndexes.size ? failedLineIndexes : undefined;
         if (manga) {
             return await prepareMangaTranslatedImage(
                 source, width, height, lines, translations, signal, requestId,
-                image, placementBounds, targetLanguage, unchangedReason,
+                image, placementBounds, targetLanguage, unchangedReason, undefined, activeFailedLineIndexes,
             );
         }
         if (!webContext) {
@@ -1739,7 +1755,7 @@ export async function translateImageInOffscreen(
         }
         return await prepareNormalWebTranslatedImage(
             width, height, lines, translations, webContext, signal,
-            targetLanguage, unchangedReason, options?.preferRenderPlan === true, speculativePlan,
+            targetLanguage, unchangedReason, options?.preferRenderPlan === true, speculativePlan, activeFailedLineIndexes,
         );
     } finally {
         releaseSource();

@@ -3,6 +3,7 @@ import {resolve} from 'node:path';
 import {translationSnapshot} from './helpers/localInferenceFixtures';
 import type {OffscreenRequestMap} from '@/src/core/messaging/offscreen';
 import type {LocalTtsAudio} from '@/src/features/local-tts/protocol';
+import type {ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {createOffscreenMessageListener} from '@/src/app/offscreen/messageRouter';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
@@ -1673,5 +1674,99 @@ describe('Offscreen 本地模型可取消请求', () => {
             targetLanguage: 'zh-Hans',
             items: [{text: 'y'}],
         }, noLoadInjected)).response).toEqual({success: true, requestId: 'lb-item-load', loadMs: 33, results: [{index: 0, success: true, result: 'ok-item-load', loadMs: 33}]});
+    });
+
+    it.each(['firefox', 'safari', 'chrome'] as const)('%s startOffscreenApp 按浏览器决定是否注册并清理零 IPC 页面监听', async (browser) => {
+        vi.resetModules();
+        vi.doMock('@/src/platform/browser/capabilities', () => ({
+            browserCapabilities: {browser, manifestVersion: browser === 'chrome' ? 3 : 2},
+        }));
+        const status = vi.fn(async () => ({...translationSnapshot('ready'), models: []}));
+        const configureNotifications = vi.fn();
+        vi.doMock('@/src/features/local-translation/offscreen/translation', () => ({
+            configureLocalTranslationDownloadNotifications: configureNotifications,
+            disposeLocalTranslationWorker: vi.fn(),
+            prepareLocalTranslationModel: vi.fn(),
+            pauseLocalTranslationModelDownload: vi.fn(),
+            getLocalTranslationModelStatus: status,
+            removeLocalTranslationModel: vi.fn(),
+            translateLocalText: vi.fn(),
+        }));
+        const {createExtensionPageRuntime, installExtensionPageMessageListener} = await import('@/src/platform/offscreen/extensionPageMessaging');
+        const runtimeId = `router-zero-ipc-${browser}`;
+        const scheme = browser === 'safari' ? 'safari-web-extension' : browser === 'firefox' ? 'moz-extension' : 'chrome-extension';
+        const offscreenUrl = `${scheme}://fixture/offscreen.html`;
+        const backgroundUrl = `${scheme}://fixture/background.html`;
+        const page = new EventTarget() as EventTarget & ExtensionPageMessageTarget & {
+            parent?: unknown;
+            location?: {href: string};
+        };
+        const parentTarget: ExtensionPageMessageTarget = {};
+        page.parent = parentTarget;
+        page.location = {href: offscreenUrl};
+        const parentReceived: Array<{message: unknown; sender: {id?: string; url: string}}> = [];
+        const nativeReceived: unknown[] = [];
+        installExtensionPageMessageListener(parentTarget, (message, sender, reply) => {
+            parentReceived.push({message, sender});
+            reply(undefined);
+        });
+        const removeListener = vi.fn();
+        let runtimeListener!: (message: unknown, sender: unknown, sendResponse: (res: unknown) => void) => boolean;
+        const nativeSend = vi.fn((message: unknown, callback?: () => void) => {
+            if (browser !== 'chrome') throw new Error(`${browser} offscreen 不应调用 chrome.runtime.sendMessage`);
+            nativeReceived.push(message);
+            callback?.();
+        });
+        vi.stubGlobal('window', page);
+        vi.stubGlobal('self', page);
+        vi.stubGlobal('chrome', {
+            runtime: {
+                id: runtimeId,
+                getURL: (path: string) => `${scheme}://fixture/${path.replace(/^\//u, '')}`,
+                onMessage: {
+                    addListener: (fn: typeof runtimeListener) => { runtimeListener = fn; },
+                    removeListener,
+                },
+                sendMessage: nativeSend,
+                lastError: undefined,
+            },
+        });
+        try {
+            const {startOffscreenApp} = await import('@/src/app/offscreen/runtime');
+            startOffscreenApp();
+            if (browser === 'chrome') {
+                expect(page.__fluentReadExtensionPageMessage).toBeUndefined();
+                await new Promise((resolveResponse) => {
+                    expect(runtimeListener({target: 'offscreen', type: 'LOCAL_TRANSLATION_STATUS'}, {id: runtimeId}, resolveResponse)).toBe(true);
+                });
+                await configureNotifications.mock.calls[0][0](translationSnapshot());
+                expect(nativeSend).toHaveBeenCalledOnce();
+                expect(nativeReceived).toContainEqual({type: 'fluentReadLocalTranslationDownloadProgress', snapshot: translationSnapshot()});
+                expect(parentReceived).toHaveLength(0);
+            } else {
+                expect(page.__fluentReadExtensionPageMessage).toBeTypeOf('function');
+                const pageRuntime = createExtensionPageRuntime(() => ({id: runtimeId}), () => page, () => backgroundUrl);
+                await expect(new Promise((resolveResponse) => {
+                    pageRuntime.sendMessage({target: 'offscreen', type: OFFSCREEN_READY_MESSAGE_TYPE}, resolveResponse);
+                })).resolves.toEqual({success: true, ready: true});
+                await new Promise((resolveResponse) => {
+                    pageRuntime.sendMessage({target: 'offscreen', type: 'LOCAL_TRANSLATION_STATUS'}, resolveResponse);
+                });
+                await configureNotifications.mock.calls[0][0](translationSnapshot());
+                expect(nativeSend).not.toHaveBeenCalled();
+                expect(parentReceived).toContainEqual({
+                    message: {type: 'fluentReadLocalTranslationDownloadProgress', snapshot: translationSnapshot()},
+                    sender: {id: runtimeId, url: offscreenUrl},
+                });
+            }
+            page.dispatchEvent(new Event('pagehide'));
+            expect(page.__fluentReadExtensionPageMessage).toBeUndefined();
+            expect(removeListener).toHaveBeenCalledWith(runtimeListener);
+        } finally {
+            vi.unstubAllGlobals();
+            vi.doUnmock('@/src/platform/browser/capabilities');
+            vi.doUnmock('@/src/features/local-translation/offscreen/translation');
+            vi.resetModules();
+        }
     });
 });

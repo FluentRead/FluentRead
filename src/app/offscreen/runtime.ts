@@ -153,7 +153,7 @@ function applyMirrorProbes(probes: readonly EdgeMirrorProbeResult[]): void {
 
 /** 组装 Offscreen 的实验 API、Audio/Blob 与按需动态加载的离屏能力。 */
 export function startOffscreenApp(): void {
-    const runtime = browserCapabilities.browser === 'safari'
+    const runtime = browserCapabilities.browser === 'safari' || browserCapabilities.browser === 'firefox'
         ? createExtensionPageRuntime(() => chrome.runtime, () => window.parent === window ? undefined : window.parent as unknown as ExtensionPageMessageTarget, () => window.location.href)
         : chrome.runtime;
     const downloadNotifications = createCoalescedDownloadNotifier((snapshot) => new Promise<void>((resolve) => {
@@ -621,7 +621,7 @@ export function startOffscreenApp(): void {
     });
 
     chrome.runtime.onMessage.addListener(listener);
-    const removePageListener = browserCapabilities.browser === 'safari'
+    const removePageListener = browserCapabilities.browser === 'safari' || browserCapabilities.browser === 'firefox'
         ? installExtensionPageMessageListener(window as unknown as ExtensionPageMessageTarget, listener)
         : undefined;
     window.addEventListener('pagehide', () => {

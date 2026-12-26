@@ -43,7 +43,13 @@ export const MAX_CACHED_PIXELS = 8_000_000;
 export const IMAGE_PREVIEW_TIMEOUT_MS = 2500;
 
 export type TranslatedSurface = HTMLImageElement | HTMLCanvasElement;
-export type ImageTranslationLine = OcrLine & {backgroundColor: string; sourceText?: string; renderSkipped?: true; numericUncertain?: true};
+export type ImageTranslationLine = OcrLine & {
+    backgroundColor: string;
+    sourceText?: string;
+    renderSkipped?: true;
+    numericUncertain?: true;
+    translationFailed?: true;
+};
 export type ImageControls = ReturnType<typeof createImageControls>;
 export type PointerHitEvent = Pick<PointerEvent, 'target' | 'clientX' | 'clientY' | 'isTrusted' | 'pointerType'>;
 
@@ -424,12 +430,16 @@ export function restoreOriginalImage(state: ImageTranslationState): void {
     state.sourceStyleLease = null;
 }
 
-export function translatedImageMessage(state: ImageTranslationState): string {
+export function translatedImageMessage(state: ImageTranslationState, hasRendered = Boolean(state.translatedImage)): string {
     if (state.layoutFallback) return '当前布局无法覆盖，请查看译文';
-    if ((state.manga || state.translatedImage) && state.lines.some((line) => line.renderSkipped)) {
+    if ((state.manga || hasRendered) && state.lines.some((line) => line.renderSkipped)) {
         return state.manga ? '部分译文未绘制，请查看漫画文字' : '部分译文未绘制，请查看图片文字';
     }
-    if (state.translatedImage) return '已翻译 · 点击恢复原图';
+    if (hasRendered) {
+        return state.lines.some((line) => line.translationFailed)
+            ? '部分文字翻译失败，已保留原文，可查看文字或重新翻译'
+            : '已翻译 · 点击恢复原图';
+    }
     if (state.unchangedReason === 'same-target-language') {
         const uiLanguage = normalizeUiLanguage(config.uiLanguage);
         return translate('notice.sameTargetLanguage.image', uiLanguage, {

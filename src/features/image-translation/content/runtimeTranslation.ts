@@ -158,12 +158,14 @@ export function setButtonState(
     syncImageOverlayTranslatedAttribute();
     const hasRendered = Boolean(state.translatedImage || getHybridCompositor(state));
     const mangaActions = state.manga === true && phase === 'translated' && hasRendered;
+    const partialFailure = phase === 'translated' && state.lines.some((line) => line.translationFailed);
     const nonMangaWarning = state.manga !== true && (state.lines.some((line) => line.renderSkipped)
         || (!hasRendered && state.lines.length > 0));
     state.controls.update(phase, message, {
         prepare: false, animations: config.animations, progress, showPercent, quiet: state.manga === true,
         mangaActions,
         mangaOriginalShown: mangaActions && state.mangaOriginalShown === true,
+        partialFailure,
         retranslate: state.manga !== true && phase === 'translated' && Boolean(hasRendered || state.imageUnchanged),
         exportable: phase === 'translated' && hasRendered,
         peekable: state.manga !== true && phase === 'translated' && hasRendered,
@@ -263,9 +265,7 @@ export function showTranslatedImage(state: ImageTranslationState): void {
         compositor.showOriginal(peeking);
     }
     setImageReaderLines(state);
-    const message = compositor && !state.layoutFallback && !state.lines.some((line) => line.renderSkipped)
-        ? '已翻译 · 点击恢复原图'
-        : translatedImageMessage(state);
+    const message = translatedImageMessage(state, Boolean(state.translatedImage || compositor));
     setButtonState(state, 'translated', message);
     updateOverlayPosition(state);
     syncSameLanguageImageNotice(state);
@@ -561,6 +561,7 @@ function finalizeTranslatedImageState(
     state.lines = result.lines;
     if (state.manga && page && config.useCache) saveLightResult(state, page, identity);
     if (hybridCompositor && result.renderPlan && !state.manga && config.useCache && renderPlanSourceUrl) {
+        const hasPartialFailure = result.lines.some((line) => line.translationFailed);
         const renderPlanEntry = {
             renderPlan: result.renderPlan,
             lines: result.lines,
@@ -569,7 +570,7 @@ function finalizeTranslatedImageState(
             ...(result.retryWhenSegmentationReady ? {retryWhenSegmentationReady: true as const} : {}),
         };
         saveCachedRenderPlan(renderPlanSourceUrl, identity, renderPlanEntry);
-        if (persistRenderPlan) void storePersistentRenderPlan(renderPlanSourceUrl, renderPlanEntry);
+        if (persistRenderPlan && !hasPartialFailure) void storePersistentRenderPlan(renderPlanSourceUrl, renderPlanEntry);
     } else if (!hybridCompositor) {
         cacheResult(state, identity);
     }

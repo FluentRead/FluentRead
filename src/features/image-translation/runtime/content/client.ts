@@ -21,10 +21,11 @@ export interface ImagePageContextPayload {
     readonly figcaption?: string;
 }
 
-interface ImageTranslationLine extends OcrLine {
+export interface ImageTranslationLine extends OcrLine {
     sourceText?: string;
     renderSkipped?: true;
     numericUncertain?: true;
+    translationFailed?: true;
     backgroundColor: string;
 }
 

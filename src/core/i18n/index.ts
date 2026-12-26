@@ -23,7 +23,7 @@ import type {
 export * from './types';
 export * from './language';
 
-const defaultMessages: MessageCatalog = zhCNMessages;
+let defaultMessages: MessageCatalog = zhCNMessages;
 const registeredBundles = new Map<UiLanguage, UiLanguageBundle>();
 /** 中文稳定资源也可供旧模板精确复用；源文案到 key 的反查表全局仅建立一次，避免按语言重复拷贝整表。 */
 let defaultSourceToKey: Map<string, string> | null = null;
@@ -32,6 +32,13 @@ const LEGACY_TEXT_CACHE_LIMIT = 2048;
 const LEGACY_TEXT_CACHE_MAX_LENGTH = 512;
 const legacyTextCaches = new Map<UiLanguage, Map<string, string>>();
 const CJK_OR_FULLWIDTH_PATTERN = /[\u3000-\u303f\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/u;
+
+/** 替换默认简体中文目录（供扩展 Popup 注册作用域裁剪后的中文目录），同时重置反查表与旧文案缓存。 */
+export function registerDefaultChineseCatalog(messages: MessageCatalog): void {
+    defaultMessages = messages;
+    defaultSourceToKey = null;
+    legacyTextCaches.clear();
+}
 
 /** 注册一种非中文界面语言的资源包；重复注册会替换旧包并丢弃基于旧包建立的索引与缓存。 */
 export function registerUiLanguageBundle(language: RegisteredUiLanguage, bundle: UiLanguageBundle): void {

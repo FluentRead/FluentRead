@@ -42,7 +42,7 @@ vi.mock('../src/app/popup/popupVmClient', () => ({
 vi.mock('../src/services/interfaceFonts', () => ({createInterfaceFontLoader: vi.fn(), getCachedInterfaceFonts: vi.fn()}));
 vi.mock('../src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: ports.plugin}));
 vi.mock('../src/ui/useThemeMode', () => ({configureThemeConfigSource: vi.fn()}));
-vi.mock('../src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureBundle, prepareUiLanguageBundleForBoot: ports.ensureBundle}));
+vi.mock('../src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureBundle, prepareUiLanguageBundleForBoot: ports.ensureBundle, ensurePopupUiLanguageBundle: ports.ensureBundle, preparePopupUiLanguageBundleForBoot: ports.ensureBundle}));
 vi.mock('../src/ui/interfaceAppearance', () => ({configureInterfaceFontRuntime: vi.fn(), prepareInterfaceFont: ports.font, applyInterfaceSkin: ports.skin, applyInterfaceTheme: ports.theme, applyInterfaceReducedMotion: ports.reducedMotion, persistPopupStartupAppearance: ports.persistStartupAppearance, resolveRuntimeInterfaceSkin: ports.resolveSkin}));
 function deferred() {let resolve!: () => void, reject!: (error: Error) => void; const promise = new Promise<void>((yes, no) => {resolve = yes;reject = no;}); return {promise, resolve, reject};}
 function pageTransition(type: 'pagehide' | 'pageshow', persisted: boolean) {
@@ -563,7 +563,7 @@ describe('Popup fresh configuration bootstrap', () => {
         await bootstrap.mountPreparedPopupApp('#owned');
         expect(ports.mainLoaded).not.toHaveBeenCalled(); expect(ports.ensureBundle).not.toHaveBeenCalled();
         expect(ports.font).not.toHaveBeenCalled(); expect(ports.createApp).toHaveBeenCalledWith({kind: 'onboarding'});
-        expect(ports.plugin).toHaveBeenCalledWith({documentRoot: document.body, documentTitleKey: 'metadata.popupTitle'});
+        expect(ports.plugin).toHaveBeenCalledWith({documentRoot: document.body, uiRoot: null, documentTitleKey: 'metadata.popupTitle'});
         expect(ports.use).toHaveBeenCalledWith({kind: 'i18n'}); expect(ports.component).not.toHaveBeenCalled();
         expect(ports.mount).toHaveBeenCalledWith('#owned');
     });

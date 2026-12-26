@@ -414,7 +414,7 @@ describe('Popup 首页关键信息', () => {
       subscribeConfig: () => () => {},
       requestConfigPatch: patches}));
     vi.doMock('webextension-polyfill', () => ({default: {runtime: {sendMessage: vi.fn()}}}));
-    vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: async () => true, prepareUiLanguageBundleForBoot: async () => true}));
+    vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: async () => true, prepareUiLanguageBundleForBoot: async () => true, ensurePopupUiLanguageBundle: async () => true, preparePopupUiLanguageBundleForBoot: async () => true}));
     try {
       const {createUiI18nPlugin} = await vi.importActual<typeof import('@/src/ui/i18n')>('@/src/ui/i18n');
       await mount(createUiI18nPlugin({documentRoot: document.body}));
@@ -634,6 +634,10 @@ vi.mock('@/src/app/popup/PopupLanguageSelect.vue', () => ({default: {setup(_: un
 vi.mock('@/src/features/self-help/ui/DiagnosticNotice.vue', () => ({__esModule: true, default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
 
 vi.mock('@/src/ui/components/ServiceIcon.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
+vi.mock('@/src/app/popup/PopupServiceAvatar.vue', () => ({
+  default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}},
+  ensurePopupServiceBrandIconsLoaded: () => Promise.resolve(),
+}));
 
 vi.mock('@/src/ui/components/UiLanguageOnboarding.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
 

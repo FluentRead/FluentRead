@@ -202,7 +202,7 @@ describe('popup feature visibility', () => {
     it('keeps the real Popup under a first-open language mask until confirmation', () => {
         const popup = source('src/app/popup/PopupApp.vue');
         const onboarding = source('src/ui/components/UiLanguageOnboarding.vue');
-        const styles = source('src/app/popup/popup.css');
+        const styles = `${source('src/app/popup/popup.css')}\n${source('src/app/popup/popup-onboarding.css')}`;
         const i18n = source('src/ui/i18n/runtime.ts');
         const legacyDom = source('src/ui/i18n/legacyDom.ts');
 
@@ -295,7 +295,7 @@ describe('popup feature visibility', () => {
 
     it('prioritizes switches and useful diagrams in three quick panels while retaining internal scrolling and navigation', () => {
         const popup = `${source('src/app/popup/PopupApp.vue')}\n${source('src/app/popup/PopupSecondaryDrawerContent.vue')}`;
-        const styles = source('src/app/popup/popup.css');
+        const styles = `${source('src/app/popup/popup.css')}\n${source('src/app/popup/popup-drawer.css')}`;
         expect(popup).toContain("'popup-quick-drawer': ['hover', 'selection', 'image'].includes(activeDrawer)");
         expect(styles).toContain('max-height: calc(100% - 8px)');
         expect(styles).toContain('.popup-drawer .el-drawer__body { min-height: 0; padding: 0; overflow-x: hidden; overflow-y: auto;');
@@ -516,7 +516,7 @@ describe('popup feature visibility', () => {
     it('keeps multi-profile editing in options while surfacing an accurate popup summary', () => {
         const popup = `${source('src/app/popup/PopupApp.vue')}\n${source('src/app/popup/PopupSecondaryDrawerContent.vue')}`;
         const mirror = source('src/app/background/popupViewModelMirror.ts');
-        const styles = source('src/app/popup/popup.css');
+        const styles = `${source('src/app/popup/popup.css')}\n${source('src/app/popup/popup-drawer.css')}`;
 
         expect(mirror).toContain('enabledQuickTranslationProfiles(config.quickTranslationProfiles)');
         expect(popup).toContain("profile.action === 'hover'");

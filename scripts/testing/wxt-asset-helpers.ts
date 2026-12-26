@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, resolve} from 'node:path';
 import {createExtensionMetadataLocaleFiles} from '../../src/core/i18n/bundles';
-import {createExtensionUiLanguageBundleFiles} from '../i18n/extensionLanguageBundles';
+import {createExtensionUiLanguageBundleFiles, createPopupUiLanguageBundleFiles} from '../i18n/extensionLanguageBundles';
 import {parseStandardZip, readStandardZipEntry, type StandardZipLayout, type VerifiedStandardZip} from '../wasm/compact-extension-zip';
 
 export type {VerifiedStandardZip};
@@ -272,6 +272,8 @@ export function collectStaticExtensionPublicAssets(projectRoot: string): Extensi
         })),
         // 非中文界面文案：en-US 保持完整本地文件，其余五语按固定远程基线生成紧凑 delta-v1 增量包，运行时经国内外多镜像校验并缓存基线后无损合并。
         ...createExtensionUiLanguageBundleFiles(projectRoot),
+        // Popup 专属离线紧凑语言包（7 语均为独立 compact-v1，首屏零远程基线读取与合并）。
+        ...createPopupUiLanguageBundleFiles(projectRoot),
         // 安装名称、功能说明和工具栏提示由浏览器按界面语言解析，复用七语资源。
         ...createExtensionMetadataLocaleFiles(),
         ...THIRD_PARTY_NOTICES.map(([source, destination]) => ({

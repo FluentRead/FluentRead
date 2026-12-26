@@ -49,6 +49,7 @@
 <script lang="ts" setup>
 import {Coffee} from '@element-plus/icons-vue';
 import {useUiI18n} from '@/src/ui/i18n';
+import './popup-donation.css';
 
 const props = defineProps<{
   qrEnlarged: boolean;

@@ -1564,7 +1564,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
       await mount()
       const errorHandler=vi.fn();app.config.errorHandler=errorHandler
       for(let i=0;i<100&&!document.querySelector('.brand-icon-link img.popup-brand-img');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
-      expect(document.querySelector('.brand-icon-link img.popup-brand-img')?.getAttribute('src')).toBe('/icon/128.png')
+      expect(document.querySelector('.brand-icon-link img.popup-brand-img')?.getAttribute('src')).toBe('/icon/64.png')
       runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0})
       for(let i=0;i<100&&!document.querySelector('[data-async-load-error="diagnostic"]');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
       const fallback=document.querySelector('[data-async-load-error="diagnostic"]')

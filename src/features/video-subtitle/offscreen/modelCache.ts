@@ -16,6 +16,7 @@ import {
   type VideoLocalTranscriptionModel,
 } from '@/src/features/video-subtitle/transcription';
 import {
+  VIDEO_AI_FP16_MODEL_FILES,
   VIDEO_AI_MODEL_REVISION,
   VIDEO_AI_Q4_MODEL_FILES,
   VIDEO_AI_Q8_MODEL_FILES,
@@ -33,6 +34,7 @@ import {
 } from '@/src/features/video-subtitle/sharedModelDirectory';
 
 export {
+  VIDEO_AI_FP16_MODEL_FILES,
   VIDEO_AI_MODEL_REVISION,
   VIDEO_AI_Q4_MODEL_FILES,
   VIDEO_AI_Q8_MODEL_FILES,
@@ -209,19 +211,23 @@ export interface VideoAiModelDownloadOptions {
  */
 export async function cacheVideoAiModelFiles(
   model: unknown,
-  dtype: 'q4' | 'q8' = 'q4',
+  dtype: 'q4' | 'q8' | 'fp16' = 'q8',
   onProgress?: (progress: DownloadProgress) => void,
   options: VideoAiModelDownloadOptions = {},
 ): Promise<void> {
   const normalizedModel = normalizeVideoLocalTranscriptionModel(model);
-  if (normalizedModel === 'small' && dtype === 'q8') throw new Error('Small 模型只支持 FP32 编码器与 q4 解码器');
   if (options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');
   const resolved = await createVideoAiModelCache();
   const cache = resolved.cache;
 
-  const files = normalizedModel === 'small' ? VIDEO_AI_SMALL_MODEL_FILES
-    : dtype === 'q8' ? VIDEO_AI_Q8_MODEL_FILES : VIDEO_AI_Q4_MODEL_FILES;
-  // 界面体积按各模型的默认清单统计；q8 回退没有预计总量，各文件报出大小后才给百分比。
+  const files = dtype === 'fp16'
+    ? VIDEO_AI_FP16_MODEL_FILES
+    : dtype === 'q8'
+      ? VIDEO_AI_Q8_MODEL_FILES
+      : normalizedModel === 'small'
+        ? VIDEO_AI_SMALL_MODEL_FILES
+        : VIDEO_AI_Q4_MODEL_FILES;
+  // q8 与 fp16 没有固定预计总量，各文件报出大小后给出精确合计；q4 保留既有 100/150/590 MB 预估。
   const tracker = createDownloadProgressTracker(
     files.length,
     dtype === 'q4' ? getVideoLocalTranscriptionDownloadBytes(normalizedModel) : 0,
@@ -308,7 +314,7 @@ export async function cacheVideoAiModelFiles(
         }
       }, {
         timeoutMs: normalizedModel === 'small' ? 300_000 : MODEL_FILE_DOWNLOAD_TIMEOUT_MS,
-        maxBytes: (normalizedModel === 'small' && file === 'onnx/encoder_model.onnx' ? 384 : 256) * 1024 * 1024,
+        maxBytes: (normalizedModel === 'small' && (file === 'onnx/encoder_model.onnx' || file === 'onnx/decoder_model_merged_fp16.onnx') ? 384 : 256) * 1024 * 1024,
         signal: controller.signal,
         onProgress: progress.advance,
         onSourceStatus: tracker.transfer,
@@ -406,6 +412,10 @@ export function cacheVideoAiQ4ModelFiles(model: unknown, onProgress?: (progress:
 
 export function cacheVideoAiQ8ModelFiles(model: unknown, onProgress?: (progress: DownloadProgress) => void, options?: VideoAiModelDownloadOptions): Promise<void> {
   return cacheVideoAiModelFiles(model, 'q8', onProgress, options);
+}
+
+export function cacheVideoAiFp16ModelFiles(model: unknown, onProgress?: (progress: DownloadProgress) => void, options?: VideoAiModelDownloadOptions): Promise<void> {
+  return cacheVideoAiModelFiles(model, 'fp16', onProgress, options);
 }
 
 /** 只清除指定 Whisper 模型的缓存文件，保留其他模型及字幕结果。 */

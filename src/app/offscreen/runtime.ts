@@ -15,7 +15,7 @@ import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownload
 import {createExtensionPageRuntime, installExtensionPageMessageListener, type ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
 import {createOffscreenMessageListener} from './messageRouter';
 import {parseSelectionTtsRoute} from '@/src/features/selection-translation/protocol';
-import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
+import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, DOWNLOAD_PROGRESS_MESSAGE, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
 import {LOCAL_MEDIA_BINARY_CHANNEL_NAME, normalizeVideoLocalTranscriptionModel, type LocalMediaBinaryChannelMessage} from '@/src/features/video-subtitle/transcription';
 import {createReadAlongStreamPlayer, createSelectionTtsPlayer, type ReadAlongAudioContextPort} from './ttsPlayback';
 import type {ReadAlongPortEvent} from '@/src/core/messaging/offscreen';
@@ -91,6 +91,51 @@ export function evictIdleOffscreenModels(targetCapacity = 0): number {
     return sharedLocalModelResidency.evictIdle(targetCapacity);
 }
 
+const VIDEO_AI_KEEP_ALIVE_INTERVAL_MS = 15_000;
+const VIDEO_AI_KEEP_ALIVE_ID = 'video-ai-keepalive';
+
+/** 在无下载字节的预热/转写期间周期性向后台发保活心跳，避免 MV3 Service Worker 5 分钟空闲被硬杀。 */
+export function createVideoAiKeepAlive(
+    send: () => void,
+    intervalMs = VIDEO_AI_KEEP_ALIVE_INTERVAL_MS,
+): {track<T>(run: () => Promise<T>): Promise<T>; dispose(): void} {
+    let active = 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let disposed = false;
+    const stop = () => {
+        if (timer !== undefined) {
+            clearInterval(timer);
+            timer = undefined;
+        }
+    };
+    const start = () => {
+        if (disposed || timer !== undefined) return;
+        timer = setInterval(() => {
+            try { send(); } catch { /* 已失效的 runtime 无需中断推理。 */ }
+        }, intervalMs);
+    };
+    return {
+        async track(run) {
+            active += 1;
+            start();
+            try {
+                return await run();
+            } finally {
+                active -= 1;
+                if (active <= 0) {
+                    active = 0;
+                    stop();
+                }
+            }
+        },
+        dispose() {
+            disposed = true;
+            active = 0;
+            stop();
+        },
+    };
+}
+
 function applyMirrorProbes(probes: readonly EdgeMirrorProbeResult[]): void {
     if (probes.length === 0) return;
     recordMirrorProbeResults(probes);
@@ -143,6 +188,9 @@ export function startOffscreenApp(): void {
     const downloads = createDownloadProgressPublisher((message) => {
         runtime.sendMessage(message, () => void runtime.lastError);
     }, {heartbeatIntervalMs: 15_000});
+    const videoAiKeepAlive = createVideoAiKeepAlive(() => {
+        runtime.sendMessage({type: DOWNLOAD_PROGRESS_MESSAGE, id: VIDEO_AI_KEEP_ALIVE_ID}, () => void runtime.lastError);
+    });
 
     const imageTranslation = createLazyLoader<ImageTranslationModule>(
         async () => {
@@ -293,10 +341,10 @@ export function startOffscreenApp(): void {
         },
         removeMangaModels: async () => (await imageTranslation.load()).removeMangaModels(),
         videoAi: {
-            transcribe: async (request) => (await videoTranscription.load()).transcribeLocalVideoAudio(request),
-            // 预热只加载已缓存的模型；只有预下载才有网络进度可发布。
+            transcribe: (request) => videoAiKeepAlive.track(async () => (await videoTranscription.load()).transcribeLocalVideoAudio(request)),
+            // 预热只加载已缓存的模型；只有预下载才有网络进度可发布，两者均需 15 秒保活维持 MV3 SW 活跃。
             prepare: (request) => request.keepWarm === true
-                ? loadVideoTranscriptionForPrepare(request.model).then((mod) => mod.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId}))
+                ? videoAiKeepAlive.track(() => loadVideoTranscriptionForPrepare(request.model).then((mod) => mod.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId})))
                 : downloads.track(
                     videoModelDownloadId(normalizeVideoLocalTranscriptionModel(request.model)),
                     async onProgress => (await loadVideoTranscriptionForPrepare(request.model)).prepareLocalVideoTranscriptionModel(request.model, {
@@ -505,6 +553,7 @@ export function startOffscreenApp(): void {
         removePageListener?.();
         listener.dispose();
         downloads.dispose();
+        videoAiKeepAlive.dispose();
         downloadNotifications.dispose();
         readingAnnotation.dispose();
         ttsPlayer.dispose();

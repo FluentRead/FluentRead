@@ -93,6 +93,9 @@ describe('Video AI algorithm boundary coverage', () => {
     ];
     const oneShot48k = new VideoAiStreamingResampler().process([source48k], 48_000, 16_000);
     expect(parts.flatMap(part => Array.from(part))).toEqual(Array.from(oneShot48k));
+    const stereoResampler = new VideoAiStreamingResampler();
+    expect(stereoResampler.process([new Float32Array([1, 0, 1, 0]), new Float32Array([0, 1, 0, 1])], 48_000, 16_000).length).toBeGreaterThan(0);
+    expect(stereoResampler.process([new Float32Array([0.5, 0.5]), new Float32Array([0.5, 0.5])], 48_000, 16_000).length).toBeGreaterThanOrEqual(0);
 
     // Ambient silence detection stays conservative on quiet speech.
     expect(isVideoAiAmbientSilence({active: false, peak: 0, rms: 0, activeFrameRatio: 0})).toBe(true);

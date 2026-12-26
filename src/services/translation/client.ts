@@ -902,6 +902,7 @@ export async function translateTextBatchStreaming(
 export interface VideoTranslateContextOptions {
   subtitleContext?: string;
   discourseContext?: string;
+  prefetch?: boolean;
 }
 
 /**
@@ -937,9 +938,10 @@ export async function translateVideoText(
   const retryPolicy = getTranslationRetryPolicy({}, service);
   const subtitleContext = contextOptions?.subtitleContext?.trim().slice(0, SUBTITLE_CONTEXT_LIMIT);
   const discourseContext = contextOptions?.discourseContext?.trim().slice(0, 2400);
+  const priority: TranslationRequestPriority = contextOptions?.prefetch ? 'batch' : 'interactive';
   const result = await sendMessageWithPageContextRecovery({
     ...glossary,
-    priority: 'interactive',
+    priority,
     context: `视频字幕：${typeof document === 'undefined' ? '' : document.title}`,
     ...pageContextWire,
     origin,
@@ -952,7 +954,7 @@ export async function translateVideoText(
     targetLanguage: languages.targetLanguage,
     ...(subtitleContext ? {subtitleContext} : {}),
     ...(discourseContext ? {discourseContext} : {}),
-  }, pageContext, newlyRegisteredId, timeout, {signal, priority: 'interactive'}, retryPolicy, unwrapTranslationResponse<string>, true);
+  }, pageContext, newlyRegisteredId, timeout, {signal, priority}, retryPolicy, unwrapTranslationResponse<string>, true);
   // 视频字幕是高频短文本；成功后才记账，并合并为低频写入。
   scheduleVideoCountSave();
   return result;

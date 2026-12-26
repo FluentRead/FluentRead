@@ -105,8 +105,14 @@ function resultSummary(result, requestedModel = result.model) {
 function assertSmallIdentity(result, model) {
   if (model !== 'small') return;
   assert.equal(result.model, 'small', 'Small must use its actual production model id, never a Base alias');
-  assert.equal(result.encoderDtype, 'fp32', 'Actual Small encoder precision must be reported');
-  assert.equal(result.decoderDtype, 'q4', 'Actual Small decoder precision must be reported');
+  if (result.backend === 'webgpu') {
+    const isFp16 = result.encoderDtype === 'fp16' && result.decoderDtype === 'fp16';
+    const isFallback = result.encoderDtype === 'fp32' && result.decoderDtype === 'q4';
+    assert.ok(isFp16 || isFallback, `Unexpected Small WebGPU precision: ${result.encoderDtype}/${result.decoderDtype}`);
+    return;
+  }
+  assert.equal(result.encoderDtype, 'q8', 'Actual Small CPU encoder precision must be reported');
+  assert.equal(result.decoderDtype, 'q8', 'Actual Small CPU decoder precision must be reported');
 }
 async function exportModelCache(control) {
   if (!exportCacheDir) return;

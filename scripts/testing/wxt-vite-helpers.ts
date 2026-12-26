@@ -953,6 +953,7 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/features/selection-translation/content/clickSelection.ts',
             'src/features/selection-translation/speech/browserSpeech.ts',
             'src/features/reading-assistant/selectionContext.ts',
+            'src/ui/translationLoadingIndicator.ts',
         ],
     }),
     defineBridgeBundle('lang-detect', {
@@ -1008,8 +1009,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/config/videoSubtitleAppearance.ts',
             'src/core/config/videoSentenceLearningAppearance.ts',
             'src/core/config/videoSubtitleShortcut.ts',
-            'src/core/config/mangaSiteCatalog.ts',
-            'src/core/config/mangaReaderProfiles.ts',
             'src/core/config/interfaceAppearance.ts',
             'src/core/config/localTranslation.ts',
             'src/core/config/selectionTts.ts',
@@ -1045,7 +1044,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/config/requestLimits.ts',
             'src/core/config/localTts.ts',
             'src/core/config/paragraphCopy.ts',
-            'src/core/config/manga.ts',
             'src/core/config/scheduling.ts',
             'src/core/config/commandPalette.ts',
             'src/core/config/sectionTranslation.ts',
@@ -1090,7 +1088,7 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/shared/function/throttle.ts',
             'src/shared/function/truncateUtf16.ts',
             'src/shared/function/sha256.ts',
-            'src/ui/translationLoadingIndicator.ts',
+            'src/features/full-page-translation/toolbarStatus.ts',
             'src/core/config/sensitiveKeys.ts',
         ],
         aliasLocalFiles: [
@@ -1130,9 +1128,14 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/services/translation/context/pageDiscourse.ts',
             'src/services/translation/context/policy.ts',
             'src/services/translation/types.ts',
-            'src/services/translation/errors.ts',
-            'src/services/translation/capabilities.ts',
             'src/services/translation/requestScheduler.ts',
+            'src/services/personal-corrections/protocol.ts',
+        ],
+    }),
+    defineBridgeBundle('config-runtime', {
+        localFiles: [
+            'src/services/translation/capabilities.ts',
+            'src/services/translation/errors.ts',
             'src/services/config/application.ts',
             'src/services/config/authority.ts',
             'src/services/config/mutationClient.ts',
@@ -1141,11 +1144,13 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/services/config/count.ts',
             'src/services/config/protocol.ts',
             'src/services/config/schema.ts',
-            'src/services/personal-corrections/protocol.ts',
         ],
     }),
     defineBridgeBundle('feature-domains', {
         localFiles: [
+            'src/core/config/manga.ts',
+            'src/core/config/mangaSiteCatalog.ts',
+            'src/core/config/mangaReaderProfiles.ts',
             'src/features/video-subtitle/frameProtocol.ts',
             'src/features/video-subtitle/transcription.ts',
             'src/features/image-translation/core.ts',
@@ -1176,7 +1181,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/features/full-page-translation/qqMailFrames.ts',
             'src/features/full-page-translation/embeddedFrames.ts',
             'src/features/full-page-translation/neteaseMailFrames.ts',
-            'src/features/full-page-translation/toolbarStatus.ts',
             'src/features/area-translation/core.ts',
             'src/features/document-translation/core/paperPdfSites.ts',
             'src/features/hypothesis/selection.ts',
@@ -1251,6 +1255,10 @@ const SHARED_FEATURE_DOMAINS_CHUNK_PATTERN = buildChunkModulePattern([
 
 const SHARED_SERVICES_CORE_CHUNK_PATTERN = buildChunkModulePattern([
     ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-services-core')?.localFiles ?? []),
+]);
+
+const SHARED_CONFIG_RUNTIME_CHUNK_PATTERN = buildChunkModulePattern([
+    ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-config-runtime')?.localFiles ?? []),
     'src/services/config/authorityState.ts',
     'src/services/config/authorityPersistence.ts',
     'src/services/config/authoritySync.ts',
@@ -1872,8 +1880,9 @@ export function configureSharedContentScriptBuild(
                         {name: 'cs-translation-dom', priority: 41, includeDependenciesRecursively: false, test: SHARED_TRANSLATION_DOM_CHUNK_PATTERN},
                         {name: 'cs-lang-detect', priority: 40, includeDependenciesRecursively: false, test: SHARED_LANG_DETECT_CHUNK_PATTERN},
                         {name: 'cs-highlight', priority: 40, includeDependenciesRecursively: false, test: SHARED_HIGHLIGHT_CHUNK_PATTERN},
-                        {name: 'cs-feature-domains', priority: 39, includeDependenciesRecursively: false, test: SHARED_FEATURE_DOMAINS_CHUNK_PATTERN},
-                        {name: 'cs-services-core', priority: 38, includeDependenciesRecursively: false, test: SHARED_SERVICES_CORE_CHUNK_PATTERN},
+                        {name: 'cs-feature-domains', priority: 40, includeDependenciesRecursively: false, test: SHARED_FEATURE_DOMAINS_CHUNK_PATTERN},
+                        {name: 'cs-services-core', priority: 39, includeDependenciesRecursively: false, test: SHARED_SERVICES_CORE_CHUNK_PATTERN},
+                        {name: 'cs-config-runtime', priority: 38, includeDependenciesRecursively: false, test: SHARED_CONFIG_RUNTIME_CHUNK_PATTERN},
                         {name: 'cs-text-processing', priority: 37, includeDependenciesRecursively: false, test: SHARED_TEXT_PROCESSING_CHUNK_PATTERN},
                         {name: 'cs-shared-core', priority: 35, includeDependenciesRecursively: false, test: SHARED_CORE_CHUNK_PATTERN},
                         {name: 'vue-runtime', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]|[\\/]src[\\/]ui[\\/]i18n[\\/]legacyDom(?:\.[jt]s)?$)/u},
@@ -2030,6 +2039,19 @@ export function hasModuleBackgroundGroup(groups: readonly EntrypointGroup[]): bo
         Array.isArray(group) && group.length > 0 && group.every(isModuleBackgroundEntrypoint));
 }
 
+/** 在生产构建的扩展 UI HTML 产物中移除注释（保留源文件 `@file` 头注释），减少首屏 HTML 解析字节。 */
+export function stripExtensionHtmlCommentsBuildPlugin() {
+    return {
+        name: 'fluentread-strip-extension-html-comments',
+        transformIndexHtml: {
+            order: 'post' as const,
+            handler(html: string): string {
+                return html.replace(/<!--[\s\S]*?-->\s*/gu, '');
+            },
+        },
+    };
+}
+
 /** 页面与合并后的模块 Worker 共用的框架、域名数据、简体中文目录与按域合并块，大幅减少碎片 chunk 与 ZIP 目录开销。 */
 export function configureExtensionUiChunks(
     entrypoints: readonly {type: string; name?: string}[],
@@ -2038,8 +2060,10 @@ export function configureExtensionUiChunks(
 ): void {
     if (!hasExtensionUiPages(entrypoints) || config.build?.lib) return;
     const enableBgBridge = options.enableModuleBackgroundBridge === true;
+    const isProduction = config.mode === 'production';
     config.plugins = [
         popupCraftSkinSplitBuildPlugin(),
+        ...(isProduction ? [stripExtensionHtmlCommentsBuildPlugin()] : []),
         ...(enableBgBridge ? [extensionBackgroundBridgeProducerPlugin()] : []),
         ...(config.plugins ?? []),
     ];

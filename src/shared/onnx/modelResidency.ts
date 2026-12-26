@@ -37,9 +37,18 @@ export interface LocalModelResidencyCoordinatorOptions {
     readonly onEvictionError?: (engineId: LocalModelEngineId, error: unknown) => void;
 }
 
+export interface LocalModelResidencyLeaseOptions {
+    /** 驱逐回调：仅当该引擎当前无活跃推理且无活跃租约时触发。 */
+    readonly evict?: () => void | Promise<void>;
+    /** 租约安全空闲超时（毫秒）；未指定时使用 localModelIdleMs()，避免遗忘释放导致永久锁死。 */
+    readonly timeoutMs?: number;
+}
+
 export interface LocalModelResidencyCoordinator {
     register(registration: LocalModelResidencyRegistration): () => void;
     acquire(id: LocalModelEngineId, evict?: () => void | Promise<void>): () => void;
+    acquireLease(id: LocalModelEngineId, leaseId: string, options?: LocalModelResidencyLeaseOptions): void;
+    releaseLease(id: LocalModelEngineId, leaseId: string): void;
     markResident(id: LocalModelEngineId, evict?: () => void | Promise<void>): void;
     markDisposed(id: LocalModelEngineId): void;
     evictIdle(targetCapacity?: number): number;
@@ -52,11 +61,19 @@ interface EngineResidencyState {
     evict: () => void | Promise<void>;
     resident: boolean;
     activeCount: number;
+    leases: Map<string, ReturnType<typeof setTimeout> | undefined>;
     lastUsedAt: number;
     order: number;
 }
 
 const noopEvict = (): void => undefined;
+
+function clearEntryLeases(entry: EngineResidencyState): void {
+    for (const timer of entry.leases.values()) {
+        if (timer !== undefined) clearTimeout(timer);
+    }
+    entry.leases.clear();
+}
 
 export function localModelIdleMs(memory: unknown = (globalThis.navigator as {deviceMemory?: number} | undefined)?.deviceMemory): number {
     if (typeof memory !== 'number' || !Number.isFinite(memory) || memory <= 0) return 120_000;
@@ -73,7 +90,7 @@ export function localModelResidencyLimit(
     return 3;
 }
 
-/** 创建跨引擎常驻 Worker LRU 内存总闸协调器：活跃锁保护推理中的引擎，超出上限时按 LRU 驱逐空闲引擎。 */
+/** 创建跨引擎常驻 Worker LRU 内存总闸协调器：活跃锁与会话租约保护推理中的引擎，超出上限时按 LRU 驱逐空闲引擎。 */
 export function createLocalModelResidencyCoordinator(
     options: LocalModelResidencyCoordinatorOptions = {},
 ): LocalModelResidencyCoordinator {
@@ -121,7 +138,7 @@ export function createLocalModelResidencyCoordinator(
             for (const entry of entries.values()) {
                 if (!entry.resident) continue;
                 residentCount += 1;
-                if (entry.activeCount === 0 && entry.id !== protectedId) {
+                if (entry.activeCount === 0 && entry.leases.size === 0 && entry.id !== protectedId) {
                     if (!oldestIdle || entry.order < oldestIdle.order) oldestIdle = entry;
                 }
             }
@@ -143,6 +160,7 @@ export function createLocalModelResidencyCoordinator(
             evict: evict ?? noopEvict,
             resident: false,
             activeCount: 0,
+            leases: new Map(),
             lastUsedAt: 0,
             order: 0,
         };
@@ -150,10 +168,23 @@ export function createLocalModelResidencyCoordinator(
         return created;
     };
 
+    const releaseLease = (id: LocalModelEngineId, leaseId: string): void => {
+        const entry = entries.get(id);
+        if (!entry || !entry.leases.has(leaseId)) return;
+        const timer = entry.leases.get(leaseId);
+        if (timer !== undefined) clearTimeout(timer);
+        entry.leases.delete(leaseId);
+        entry.lastUsedAt = now();
+        entry.order = ++sequence;
+        evictOverflow(resolveCapacity());
+    };
+
     return {
         register(registration) {
             ensureEntry(registration.id, registration.evict);
             return () => {
+                const current = entries.get(registration.id);
+                if (current) clearEntryLeases(current);
                 entries.delete(registration.id);
             };
         },
@@ -176,6 +207,21 @@ export function createLocalModelResidencyCoordinator(
                 evictOverflow(resolveCapacity());
             };
         },
+        acquireLease(id, leaseId, leaseOptions) {
+            const entry = ensureEntry(id, leaseOptions?.evict);
+            const previousTimer = entry.leases.get(leaseId);
+            if (previousTimer !== undefined) clearTimeout(previousTimer);
+            const rawTimeout = leaseOptions?.timeoutMs ?? localModelIdleMs();
+            const timer = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0
+                ? setTimeout(() => releaseLease(id, leaseId), Math.floor(rawTimeout))
+                : undefined;
+            entry.leases.set(leaseId, timer);
+            entry.resident = true;
+            entry.lastUsedAt = now();
+            entry.order = ++sequence;
+            evictOverflow(resolveCapacity(), id);
+        },
+        releaseLease,
         markResident(id, evict) {
             const entry = ensureEntry(id, evict);
             entry.resident = true;
@@ -186,6 +232,7 @@ export function createLocalModelResidencyCoordinator(
         markDisposed(id) {
             const entry = entries.get(id);
             if (!entry) return;
+            clearEntryLeases(entry);
             entry.resident = false;
         },
         evictIdle(targetCapacity = resolveCapacity()) {
@@ -197,7 +244,7 @@ export function createLocalModelResidencyCoordinator(
                 .map((entry): LocalModelResidencyEntrySnapshot => ({
                     id: entry.id,
                     resident: entry.resident,
-                    activeCount: entry.activeCount,
+                    activeCount: entry.activeCount + entry.leases.size,
                     lastUsedAt: entry.lastUsedAt,
                 }));
             return {
@@ -210,6 +257,7 @@ export function createLocalModelResidencyCoordinator(
             };
         },
         reset() {
+            for (const entry of entries.values()) clearEntryLeases(entry);
             entries.clear();
             sequence = 0;
             totalEvictions = 0;

@@ -215,7 +215,8 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
                     return {success: true, model: NATIVE_QWEN_ASR_MODEL, provider: 'native-qwen', preparation: 'client-only'};
                 }
                 const model = normalizeVideoLocalTranscriptionModel(message.model);
-                const response = await sendOffscreenRequest(offscreen, {type: 'VIDEO_AI_PREPARE', streamId: workerStream(next), model, keepWarm: true}, {signal: requestOwner.controller.signal, timeoutMs: model === 'small' ? 600_000 : 120_000, cancelMessage: {type: 'VIDEO_AI_CANCEL', streamId: workerStream(next)}});
+                const canonicalStreamId = workerStream(next);
+                const response = await sendOffscreenRequest(offscreen, {type: 'VIDEO_AI_PREPARE', streamId: canonicalStreamId, model, keepWarm: true}, {signal: requestOwner.controller.signal, timeoutMs: model === 'small' ? 600_000 : 120_000, cancelMessage: {type: 'VIDEO_AI_CANCEL', streamId: canonicalStreamId}});
                 if (response?.success !== true) {
                     cancelled.mark(requestOwner);
                     requestOwner.controller.abort();
@@ -225,7 +226,7 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
                 assertCurrentOwner(requestOwner);
                 const models = await rememberDownloadedModel(model);
                 assertCurrentOwner(requestOwner);
-                return {...response, model, models};
+                return {...response, model, models, workerStreamId: canonicalStreamId};
             } catch (error) {
                 // Retire shared work before dropping the handle needed to cancel it.
                 cancelled.mark(requestOwner);

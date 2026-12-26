@@ -981,4 +981,271 @@ describe('本地音视频离线转写与导出会话', () => {
             vi.useRealTimers();
         }
     });
+
+    it('B3 集成链路：真实串联 handlers.ts + offscreen/transcription.ts + transcriptionService.ts，BroadcastChannel 携带规范 workerStreamId 无死锁完成并释放', async () => {
+        const [{createVideoSubtitleBackgroundHandlers}, offscreenMod, serviceMod, residencyMod] = await Promise.all([
+            import('@/src/features/video-subtitle/background/handlers'),
+            import('@/src/features/video-subtitle/offscreen/transcription'),
+            import('@/src/features/video-subtitle/local-media/transcriptionService'),
+            import('@/src/shared/onnx/modelResidency'),
+        ]);
+        const peers = new Map<string, Set<MockBroadcastChannel>>();
+        class MockBroadcastChannel {
+            onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+            constructor(readonly name: string) {
+                if (!peers.has(name)) peers.set(name, new Set());
+                peers.get(name)!.add(this);
+            }
+            postMessage(data: unknown): void {
+                const payload = structuredClone(data);
+                queueMicrotask(() => {
+                    for (const peer of peers.get(this.name) ?? []) {
+                        if (peer !== this) peer.onmessage?.({data: payload} as MessageEvent<unknown>);
+                    }
+                });
+            }
+            close(): void {
+                peers.get(this.name)?.delete(this);
+                this.onmessage = null;
+            }
+        }
+        class FakeWhisperWorker {
+            onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+            onerror: ((event: ErrorEvent) => void) | null = null;
+            terminated = false;
+            postMessage(message: {requestId: number; type: string; model?: string}): void {
+                queueMicrotask(() => {
+                    if (message.type === 'prepare') {
+                        this.onmessage?.({data: {requestId: message.requestId, success: true, model: message.model ?? 'tiny', backend: 'wasm', threads: 2}} as MessageEvent<unknown>);
+                    } else {
+                        this.onmessage?.({
+                            data: {
+                                requestId: message.requestId,
+                                success: true,
+                                model: message.model ?? 'tiny',
+                                text: 'Canonical stream integration passed.',
+                                segments: [{startMs: 0, endMs: 1800, text: 'Canonical stream integration passed.'}],
+                                backend: 'wasm',
+                                threads: 2,
+                            },
+                        } as MessageEvent<unknown>);
+                    }
+                });
+            }
+            terminate(): void { this.terminated = true; }
+        }
+        vi.stubGlobal('BroadcastChannel', MockBroadcastChannel);
+        vi.stubGlobal('Worker', FakeWhisperWorker);
+        vi.stubGlobal('window', {location: {href: 'chrome-extension://test/offscreen.html'}, setTimeout, clearTimeout});
+
+        const observedDirectStreamIds: string[] = [];
+        const channelName = `fr-b3-integration-${crypto.randomUUID()}`;
+        const originalDirect = serviceMod.createDirectBinaryTranscriptionTransport(channelName, 200, 5_000)!;
+        const wrappedDirect: import('@/src/features/video-subtitle/local-media/transcriptionService').LocalMediaDirectBinaryTransport = {
+            transcribePcm16(request) {
+                observedDirectStreamIds.push(request.streamId);
+                return originalDirect.transcribePcm16(request);
+            },
+            close: () => originalDirect.close(),
+        };
+        expect(offscreenMod.installLocalMediaBinaryChannel(channelName)).toBe(true);
+
+        const offscreenClient = {
+            hasDocument: vi.fn(async () => true),
+            ensureDocument: vi.fn(async () => undefined),
+            send: vi.fn(async (message: {type: string; model?: string; streamId?: string; reason?: 'cancel' | 'complete'}) => {
+                if (message.type === 'VIDEO_AI_PREPARE') {
+                    const prepared = await offscreenMod.prepareLocalVideoTranscriptionModel(message.model, {keepWarm: true, streamId: message.streamId});
+                    return {success: true, ...prepared};
+                }
+                if (message.type === 'VIDEO_AI_CANCEL') {
+                    await offscreenMod.cancelLocalVideoTranscription(message.streamId, message.reason ?? 'cancel');
+                    return {success: true};
+                }
+                throw new Error(`unexpected offscreen call: ${message.type}`);
+            }),
+            sendIfPresent: vi.fn(async (message: {type: string; streamId?: string; reason?: 'cancel' | 'complete'}) => {
+                if (message.type === 'VIDEO_AI_CANCEL') {
+                    await offscreenMod.cancelLocalVideoTranscription(message.streamId, message.reason ?? 'cancel');
+                }
+                return {success: true};
+            }),
+        } as unknown as import('@/src/platform/offscreen/client').OffscreenClient;
+
+        const storageData: Record<string, unknown> = {fluentReadVideoLocalTranscriptionModels: ['tiny']};
+        const handlers = createVideoSubtitleBackgroundHandlers({
+            offscreen: offscreenClient,
+            storage: {
+                get: async (k) => ({[k]: storageData[k]}),
+                set: async (patch) => { Object.assign(storageData, patch); },
+            },
+        });
+        const findHandler = (type: string) => handlers.find(item => item.type === type)!;
+        const sentToBg: Array<Record<string, unknown>> = [];
+        let preparedResponse: Record<string, unknown> | undefined;
+
+        try {
+            const session = new serviceMod.LocalMediaTranscriptionSession({
+                send: async (raw) => {
+                    const message = raw as Record<string, unknown>;
+                    sentToBg.push(message);
+                    if (message.type === 'fluentReadGetLocalVideoModelState') {
+                        return {success: true, models: ['tiny'], available: {tiny: true, base: false, small: false}};
+                    }
+                    const handler = findHandler(String(message.type));
+                    const reply = await handler.handle(raw as Parameters<typeof handler.handle>[0], {sender: {tab: {id: 7}}});
+                    if (message.type === 'fluentReadPrepareLocalVideoModel') {
+                        preparedResponse = reply as Record<string, unknown>;
+                    }
+                    return reply;
+                },
+                translate: async text => text,
+                getModel: () => 'tiny',
+                getSourceLanguage: () => 'en',
+                getTargetLanguage: () => 'zh-Hans',
+                getProvider: () => 'browser',
+                getNativeBaseUrl: () => '',
+                directBinary: wrappedDirect,
+                decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(3))},
+                onUpdate: () => undefined,
+            });
+
+            const ok = await session.transcribe({arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer}, false);
+            expect(ok).toBe(true);
+            const canonicalStreamId = preparedResponse?.workerStreamId as string;
+            expect(canonicalStreamId).toMatch(/^tab:7:local-media:.+:generation:1$/u);
+            // BroadcastChannel 二进制直传使用后台返回的规范 workerStreamId，无 Base64 SW 回退。
+            expect(observedDirectStreamIds).toEqual([canonicalStreamId]);
+            expect(sentToBg.some(m => m.type === 'fluentReadTranscribeLocalVideoAudio')).toBe(false);
+            expect(session.getSnapshot().cues[0]?.text).toBe('Canonical stream integration passed.');
+            // 结束取消同样携带规范 workerStreamId 并释放流级租约。
+            await vi.waitFor(() => {
+                expect(sentToBg.find(m => m.type === 'fluentReadCancelLocalVideoTranscription')).toMatchObject({
+                    workerStreamId: canonicalStreamId,
+                    reason: 'complete',
+                });
+            });
+            await vi.waitFor(() => {
+                expect(residencyMod.sharedLocalModelResidency.getSnapshot().entries.find(e => e.id === 'video-transcription')?.activeCount ?? 0).toBe(0);
+            });
+
+            // prepare 返回合法响应但不含 workerStreamId 时，安全回退为 session 原始 streamId。
+            const fallbackObserved: string[] = [];
+            const fallbackSession = new serviceMod.LocalMediaTranscriptionSession({
+                send: async (raw) => {
+                    const message = raw as Record<string, unknown>;
+                    if (message.type === 'fluentReadGetLocalVideoModelState') {
+                        return {success: true, models: ['tiny'], available: {tiny: true, base: false, small: false}};
+                    }
+                    if (message.type === 'fluentReadPrepareLocalVideoModel') {
+                        return {success: true, model: 'tiny'};
+                    }
+                    return {success: true};
+                },
+                translate: async text => text,
+                getModel: () => 'tiny',
+                getSourceLanguage: () => 'en',
+                getTargetLanguage: () => 'zh-Hans',
+                getProvider: () => 'browser',
+                getNativeBaseUrl: () => '',
+                directBinary: {
+                    transcribePcm16: async (req) => {
+                        fallbackObserved.push(req.streamId);
+                        return {text: 'Fallback stream ok.', segments: [{startMs: 0, endMs: 1500, text: 'Fallback stream ok.'}]};
+                    },
+                    close: () => undefined,
+                },
+                decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(3))},
+                onUpdate: () => undefined,
+            });
+            expect(await fallbackSession.transcribe({arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer}, false)).toBe(true);
+            expect(fallbackObserved[0]).toMatch(/^local-media:/u);
+
+            // 等待 prepare 返回 workerStreamId 期间取消，不派发 BroadcastChannel 转写帧。
+            let resolveDelayedPrepare!: (value: unknown) => void;
+            const cancelDirectSpy = vi.fn(async () => ({text: 'should not run', segments: []}));
+            const cancelSession = new serviceMod.LocalMediaTranscriptionSession({
+                send: async (raw) => {
+                    const message = raw as Record<string, unknown>;
+                    if (message.type === 'fluentReadGetLocalVideoModelState') {
+                        return {success: true, models: ['tiny'], available: {tiny: true, base: false, small: false}};
+                    }
+                    if (message.type === 'fluentReadPrepareLocalVideoModel') {
+                        return new Promise(resolve => { resolveDelayedPrepare = resolve; });
+                    }
+                    return {success: true};
+                },
+                translate: async text => text,
+                getModel: () => 'tiny',
+                getSourceLanguage: () => 'en',
+                getTargetLanguage: () => 'zh-Hans',
+                getProvider: () => 'browser',
+                getNativeBaseUrl: () => '',
+                directBinary: {transcribePcm16: cancelDirectSpy, close: () => undefined},
+                decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(3))},
+                onUpdate: () => undefined,
+            });
+            const pendingCancel = cancelSession.transcribe({arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer}, false);
+            await vi.waitFor(() => expect(resolveDelayedPrepare).toBeTypeOf('function'));
+            cancelSession.cancel();
+            resolveDelayedPrepare({success: true, model: 'tiny', workerStreamId: 'tab:7:local-media:cancelled:generation:1'});
+            expect(await pendingCancel).toBe(false);
+            expect(cancelDirectSpy).not.toHaveBeenCalled();
+        } finally {
+            wrappedDirect.close();
+            offscreenMod.disposeLocalMediaBinaryChannel();
+            offscreenMod.disposeLocalVideoTranscriber();
+            residencyMod.sharedLocalModelResidency.reset();
+        }
+    });
+
+    it('增量合并过滤 partial cue 并在重叠窗口覆盖既有 cueId 时安全回滚', async () => {
+        const snapshots: number[] = [];
+        let callIndex = 0;
+        const session = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const message = raw as Record<string, unknown>;
+                if (message.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['base'], available: {tiny: false, base: true, small: false}};
+                }
+                if (message.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    callIndex += 1;
+                    if (callIndex === 1) {
+                        return {
+                            success: true,
+                            text: 'First stable sentence is ready now. We opened the lab',
+                            segments: [
+                                {startMs: 0, endMs: 2_500, text: 'First stable sentence is ready now.'},
+                                {startMs: 10_000, endMs: 11_900, text: 'We opened the lab'},
+                            ],
+                        };
+                    }
+                    return {
+                        success: true,
+                        text: 'We opened the lab every morning',
+                        segments: [{startMs: 0, endMs: 2_200, text: 'We opened the lab every morning'}],
+                    };
+                }
+                return {success: true};
+            },
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: null,
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(24))},
+            onUpdate: (snapshot) => {
+                if (snapshot.phase === 'transcribing') snapshots.push(snapshot.cues.length);
+            },
+        });
+
+        expect(await session.transcribe({arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer}, false)).toBe(true);
+        expect(callIndex).toBe(2);
+        const cues = session.getSnapshot().cues;
+        expect(cues.some(cue => cue.text.includes('every morning'))).toBe(true);
+        expect(cues.filter(cue => cue.text.includes('We opened the lab'))).toHaveLength(1);
+        expect(snapshots.length).toBeGreaterThan(0);
+    });
 });

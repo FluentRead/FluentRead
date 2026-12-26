@@ -801,7 +801,7 @@ describe('local translation idle disposal while waiting for shared capacity', ()
       );
       await flush();
       expect(budget).toHaveBeenCalledTimes(3);
-      expect(budget).toHaveBeenLastCalledWith(expect.any(Function), controller.signal);
+      expect(budget).toHaveBeenLastCalledWith(expect.any(Function), controller.signal, 'interactive');
       expect(original.messages).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(185_000);
       expect(settled).toBe(false);

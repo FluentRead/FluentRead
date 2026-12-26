@@ -260,21 +260,26 @@ describe('课程字幕请求生命周期', () => {
         expect(mismatch.source.status).toBe('error');
     });
     it('B 站无签名资源回退固定接口，支持番剧 ep_id/season_id，没有字幕时保持空状态', async () => {
+        vi.useFakeTimers();
         const ep = sourceFixture(bili, [{code: 0, data: {cid: 456, subtitle: {subtitles: []}}}]);
         ep.source.sync({platform: 'bilibili', key: 'ep123', id: 'ep123', language: '', url: ''}, 'bangumi-ep');
-        await settled(ep.source);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ep.source.status).toBe('loading');
+        await vi.advanceTimersByTimeAsync(1500);
         expect(String(ep.fetch.mock.calls[0][0])).toContain('ep_id=123');
         expect(ep.source.status).toBe('empty');
         const ss = sourceFixture(bili, [{code: 0, data: {cid: 456, subtitle: {subtitles: []}}}]);
         ss.source.sync({platform: 'bilibili', key: 'ss456', id: 'ss456', language: '', url: ''}, 'bangumi-ss');
-        await settled(ss.source);
+        await vi.advanceTimersByTimeAsync(1500);
         expect(String(ss.fetch.mock.calls[0][0])).toContain('season_id=456');
         expect(ss.source.status).toBe('empty');
         const f = sourceFixture(bili, [{code: 0, data: {cid: 456, subtitle: {subtitles: []}}}]);
-        f.source.sync(f.request, 'media'); await settled(f.source);
+        f.source.sync(f.request, 'media');
+        await vi.advanceTimersByTimeAsync(1500);
         expect(f.fetch.mock.calls[0][0]).toBe('https://api.bilibili.com/x/player/v2?cid=456&bvid=BV1xx411c7mD');
         expect(f.source.status).toBe('empty');
-        f.source.retry(); f.source.sync({...f.request, id: 'av123:1', key: 'av123:1'}, 'media'); await settled(f.source);
+        f.source.retry(); f.source.sync({...f.request, id: 'av123:1', key: 'av123:1'}, 'media');
+        await vi.advanceTimersByTimeAsync(1500);
         expect(f.fetch.mock.calls[1][0]).toBe('https://api.bilibili.com/x/player/v2?cid=456&aid=123');
     });
     it.each([
@@ -431,7 +436,7 @@ describe('课程字幕请求生命周期', () => {
         expect(preAbortedSource.status).toBe('idle');
     });
 
-    it('B 站无签名空列表在 1500ms 后复查迟到 wbi/v2 资源，忽略无签名 /x/player/v2 避免冗余重抓', async () => {
+    it('B 站无签名空列表在 1500ms 复查期间保持 loading，复查迟到 wbi/v2 或确认空/失败后才收敛', async () => {
         vi.useFakeTimers();
         let resourceList: string[] = [];
         const fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -445,61 +450,104 @@ describe('课程字幕请求生命周期', () => {
         const request: CourseCaptionRequest = {platform: 'bilibili', key: 'BV1xx411c7mD:2', id: 'BV1xx411c7mD:2', language: '', url: ''};
         source.sync(request, 'late-wbi');
         await vi.advanceTimersByTimeAsync(0);
-        expect(source.status).toBe('empty'); expect(changed).toHaveBeenCalledTimes(1);
+        expect(source.status).toBe('loading'); expect(changed).not.toHaveBeenCalled();
         resourceList = ['https://api.bilibili.com/x/player/wbi/v2?cid=456&w_rid=late'];
         await vi.advanceTimersByTimeAsync(1500);
-        expect(source.status).toBe('ready'); expect(source.cues).toEqual([cue]); expect(changed).toHaveBeenCalledTimes(2);
+        expect(source.status).toBe('ready'); expect(source.cues).toEqual([cue]); expect(changed).toHaveBeenCalledTimes(1);
 
-        // 1500ms 后仅有我们自己发起的无签名 /x/player/v2 时，不能误当签名接口触发冗余重抓
+        // 1500ms 后仅有我们自己发起的无签名 /x/player/v2 时，不能误当签名接口触发冗余重抓，到期收敛为 empty
         resourceList = ['https://api.bilibili.com/x/player/v2?cid=456&bvid=BV1xx411c7mD'];
         source.clear();
         source.sync(request, 'unsigned-only');
         await vi.advanceTimersByTimeAsync(0);
+        expect(source.status).toBe('loading');
         const beforeCount = fetch.mock.calls.length;
         await vi.advanceTimersByTimeAsync(1500);
         expect(fetch).toHaveBeenCalledTimes(beforeCount); expect(source.status).toBe('empty');
 
-        // 复查发现签名接口仍为空列表时保留 empty 不触发额外通知
+        // 复查发现签名接口仍为空列表时到期收敛为 empty 并通知一次
         const emptyWbiFetch = vi.fn(async () => json({code: 0, data: {cid: 456, subtitle: {subtitles: []}}}));
         let emptyWbiResources: string[] = [];
         const emptyWbiChanged = vi.fn();
         const emptyWbiSource = new CourseCaptionSource({base: bili, fetch: emptyWbiFetch, manifest: vi.fn(async () => 456), resources: () => emptyWbiResources, changed: emptyWbiChanged});
         emptyWbiSource.sync(request, 'empty-wbi');
         await vi.advanceTimersByTimeAsync(0);
+        expect(emptyWbiSource.status).toBe('loading');
         emptyWbiResources = ['https://api.bilibili.com/x/player/wbi/v2?cid=456&w_rid=empty'];
         await vi.advanceTimersByTimeAsync(1500);
         expect(emptyWbiSource.status).toBe('empty');
         expect(emptyWbiChanged).toHaveBeenCalledTimes(1);
 
-        // 复查发现签名接口但读取失败时保留 empty
+        // 复查发现签名接口但读取失败时到期收敛为 empty 并通知一次
         const failFetch = vi.fn(async (input: RequestInfo | URL) => {
             if (String(input).includes('wbi/v2')) throw new Error('wbi failed');
             return json({code: 0, data: {cid: 456, subtitle: {subtitles: []}}});
         });
         let failResources: string[] = [];
-        const failSource = new CourseCaptionSource({base: bili, fetch: failFetch, manifest: vi.fn(async () => 456), resources: () => failResources, changed: vi.fn()});
+        const failChanged = vi.fn();
+        const failSource = new CourseCaptionSource({base: bili, fetch: failFetch, manifest: vi.fn(async () => 456), resources: () => failResources, changed: failChanged});
         failSource.sync(request, 'fail-wbi');
         await vi.advanceTimersByTimeAsync(0);
+        expect(failSource.status).toBe('loading');
         failResources = ['https://api.bilibili.com/x/player/wbi/v2?cid=456&w_rid=fail'];
         await vi.advanceTimersByTimeAsync(1500);
         expect(failSource.status).toBe('empty');
+        expect(failChanged).toHaveBeenCalledTimes(1);
 
-        // 复查中清理由 abort 保护，不覆盖已清理状态
-        let resolveLate!: (response: Response) => void;
-        const slowFetch = vi.fn(async (input: RequestInfo | URL) => {
-            if (String(input).includes('wbi/v2')) return new Promise<Response>(resolve => { resolveLate = resolve; });
-            return json({code: 0, data: {cid: 456, subtitle: {subtitles: []}}});
-        });
+        // 复查中清理由 abort 保护，迟到成功或失败均不覆盖已清理状态
+        const slowFetch = vi.fn(async () => json({code: 0, data: {cid: 456, subtitle: {subtitles: []}}}));
         let slowResources: string[] = [];
-        const slowSource = new CourseCaptionSource({base: bili, fetch: slowFetch, manifest: vi.fn(async () => 456), resources: () => slowResources, changed: vi.fn()});
+        const slowChanged = vi.fn();
+        const slowSource = new CourseCaptionSource({base: bili, fetch: slowFetch, manifest: vi.fn(async () => 456), resources: () => slowResources, changed: slowChanged});
+        const slowInternal = slowSource as unknown as {loadBilibiliFromUrl: (...args: unknown[]) => Promise<{language: string; cues: unknown[]}>};
+        const origLoadBilibili = slowInternal.loadBilibiliFromUrl.bind(slowSource);
+        let loadCount = 0;
+        vi.spyOn(slowInternal, 'loadBilibiliFromUrl').mockImplementation(async (...args: unknown[]) => {
+            loadCount += 1;
+            if (loadCount === 2) {
+                slowSource.clear();
+                return {language: '', cues: []};
+            }
+            return origLoadBilibili(...args);
+        });
         slowSource.sync(request, 'slow-wbi');
         await vi.advanceTimersByTimeAsync(0);
         slowResources = ['https://api.bilibili.com/x/player/wbi/v2?cid=456&w_rid=slow'];
         await vi.advanceTimersByTimeAsync(1500);
-        slowSource.clear();
-        resolveLate(json({code: 0, data: {cid: 456, subtitle: {subtitles: []}}}));
         await vi.advanceTimersByTimeAsync(0);
+        expect(loadCount).toBe(2);
         expect(slowSource.status).toBe('idle');
+        expect(slowChanged).not.toHaveBeenCalled();
+
+        let rejectLate!: (error: Error) => void;
+        const slowFailFetch = vi.fn(async (input: RequestInfo | URL) => {
+            if (String(input).includes('wbi/v2')) return new Promise<Response>((_resolve, reject) => { rejectLate = reject; });
+            return json({code: 0, data: {cid: 456, subtitle: {subtitles: []}}});
+        });
+        let slowFailResources: string[] = [];
+        const slowFailChanged = vi.fn();
+        const slowFailSource = new CourseCaptionSource({base: bili, fetch: slowFailFetch, manifest: vi.fn(async () => 456), resources: () => slowFailResources, changed: slowFailChanged});
+        slowFailSource.sync(request, 'slow-fail-wbi');
+        await vi.advanceTimersByTimeAsync(0);
+        slowFailResources = ['https://api.bilibili.com/x/player/wbi/v2?cid=456&w_rid=slow-fail'];
+        await vi.advanceTimersByTimeAsync(1500);
+        slowFailSource.clear();
+        rejectLate(new Error('late wbi failure'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(slowFailSource.status).toBe('idle');
+        expect(slowFailChanged).not.toHaveBeenCalled();
+
+        // 复查定时器等待期内 clear() 会立即取消定时器，不会在 1500ms 后误转 empty
+        const cancelTimerFetch = vi.fn(async () => json({code: 0, data: {cid: 456, subtitle: {subtitles: []}}}));
+        const cancelTimerChanged = vi.fn();
+        const cancelTimerSource = new CourseCaptionSource({base: bili, fetch: cancelTimerFetch, manifest: vi.fn(async () => 456), resources: () => [], changed: cancelTimerChanged});
+        cancelTimerSource.sync(request, 'cancel-recheck-timer');
+        await vi.advanceTimersByTimeAsync(500);
+        expect(cancelTimerSource.status).toBe('loading');
+        cancelTimerSource.clear();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(cancelTimerSource.status).toBe('idle');
+        expect(cancelTimerChanged).not.toHaveBeenCalled();
     });
 });
 

@@ -4,6 +4,7 @@ import {
   VIDEO_AI_SAMPLE_RATE,
   VideoAiStreamingResampler,
   encodeVideoAiPcm16Base64,
+  isVideoAiAmbientSilence,
   measureVideoAiSpeechActivity,
 } from '@/src/features/video-subtitle/content/video-ai/audioWindow';
 import {
@@ -125,6 +126,30 @@ describe('本地 AI 字幕音频窗口', () => {
     digitalSilence[0] = NaN;
     digitalSilence[1] = Infinity;
     expect(measureVideoAiSpeechActivity(digitalSilence).active).toBe(false);
+  });
+
+  it('环境底噪静音跳过 -60 dBFS 底噪但保留 -35 dBFS 轻声人声', () => {
+    const durationSamples = VIDEO_AI_SAMPLE_RATE * 12;
+    // -60 dBFS (~0.001) 持续房间底噪：保留 active 供数字静音裁剪，但 activeFrameRatio 低于环境门并跳过推理。
+    const roomTone = Float32Array.from(
+      { length: durationSamples },
+      (_, index) => 0.001 * Math.sin(2 * Math.PI * 180 * index / VIDEO_AI_SAMPLE_RATE),
+    );
+    const roomActivity = measureVideoAiSpeechActivity(roomTone);
+    expect(roomActivity.active).toBe(true);
+    expect(roomActivity.activeFrameRatio).toBe(0);
+    expect(isVideoAiAmbientSilence(roomActivity)).toBe(true);
+
+    // -35 dBFS (~0.0178) 轻声耳语（仅占 12s 窗口中的 1s）：不得被环境底噪门误杀。
+    const whisper = new Float32Array(durationSamples);
+    const whisperAmplitude = 10 ** (-35 / 20);
+    for (let index = 0; index < VIDEO_AI_SAMPLE_RATE; index += 1) {
+      whisper[index] = whisperAmplitude * Math.sin(2 * Math.PI * 260 * index / VIDEO_AI_SAMPLE_RATE);
+    }
+    const whisperActivity = measureVideoAiSpeechActivity(whisper);
+    expect(whisperActivity.active).toBe(true);
+    expect(whisperActivity.activeFrameRatio).toBeGreaterThan(0.02);
+    expect(isVideoAiAmbientSilence(whisperActivity)).toBe(false);
   });
 
   it('跨任意输入块保持重采样相位，长时间不累计时长漂移', () => {

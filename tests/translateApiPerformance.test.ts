@@ -1572,4 +1572,12 @@ describe('translation API request lifecycle performance', () => {
     }
   });
 
+  it('translateVideoText 对 prefetch 字幕使用 batch 优先级，当前字幕保持 interactive', async () => {
+    mocks.sendMessage.mockResolvedValue('译文');
+    await translateVideoText('Prefetched cue', undefined, undefined, {prefetch: true});
+    await translateVideoText('Active cue');
+    expect(mocks.sendMessage.mock.calls[0]?.[0]).toMatchObject({origin: 'Prefetched cue', priority: 'batch'});
+    expect(mocks.sendMessage.mock.calls[1]?.[0]).toMatchObject({origin: 'Active cue', priority: 'interactive'});
+  });
+
 });

@@ -16,20 +16,23 @@ export interface VideoWorkerRequest {
     languageSessionKey?: string;
     audio?: Float32Array;
     device?: 'wasm';
+    singleThreadWasm?: boolean;
 }
 export interface VideoWorkerResponse extends Partial<VideoTranscriptionResult> {
     requestId: number;
     success: boolean;
     retryWithCpu?: boolean;
+    singleThreadWasm?: boolean;
     error?: string;
 }
 const audio: Validator<Float32Array> = (value): value is Float32Array => value instanceof Float32Array;
 const request = shape<VideoWorkerRequest>({
     requestId: isPositiveSafeInteger, type: oneOf('prepare', 'transcribe'), model: optional(oneOf('tiny', 'base', 'small')),
     sourceLanguage: optional(isString), languageSessionKey: optional(isString), audio: optional(audio), device: optional(oneOf('wasm')),
+    singleThreadWasm: optional(isBoolean),
 });
-const envelope = shape<Pick<VideoWorkerResponse, 'requestId' | 'success' | 'retryWithCpu' | 'error'>>({
-    requestId: isPositiveSafeInteger, success: isBoolean, retryWithCpu: optional(isBoolean), error: optional(isString),
+const envelope = shape<Pick<VideoWorkerResponse, 'requestId' | 'success' | 'retryWithCpu' | 'singleThreadWasm' | 'error'>>({
+    requestId: isPositiveSafeInteger, success: isBoolean, retryWithCpu: optional(isBoolean), singleThreadWasm: optional(isBoolean), error: optional(isString),
 });
 export const isVideoWorkerDisposal = shape<{type: 'dispose'}>({type: oneOf('dispose')});
 

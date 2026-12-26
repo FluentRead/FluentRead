@@ -7,7 +7,7 @@
 import {isReadingAnnotationWorkerResponse, type ReadingAnnotationInput, type VideoReadingAnnotation} from '@/src/core/messaging/readingAnnotation';
 import {isMessageRecord} from '@/src/core/messaging/validation';
 import {READING_ANNOTATION_WORKER_TIMEOUT_MS} from '@/src/core/readingAnnotation';
-import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
+import {localModelIdleMs, sharedLocalModelResidency} from '@/src/shared/onnx/modelResidency';
 
 interface Ports {createWorker(): Worker; timeoutMs?: number; idleMs?: number}
 interface Job {
@@ -20,6 +20,7 @@ interface Job {
   settled: boolean;
 }
 
+const READING_ANNOTATION_RESIDENCY_ID = 'reading-annotation';
 const aborted = () => Object.assign(new Error('读音标注已取消'), {name: 'AbortError'});
 
 export function createReadingAnnotationRuntime(ports: Ports) {
@@ -30,13 +31,25 @@ export function createReadingAnnotationRuntime(ports: Ports) {
   let disposed = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let idle: ReturnType<typeof setTimeout> | undefined;
+  let releaseResidency: (() => void) | null = null;
 
+  const releaseActiveResidency = () => {
+    const release = releaseResidency;
+    releaseResidency = null;
+    release?.();
+  };
   const stopWorker = () => {
     if (timeout !== undefined) clearTimeout(timeout);
     if (idle !== undefined) clearTimeout(idle);
     timeout = undefined; idle = undefined;
+    releaseActiveResidency();
+    sharedLocalModelResidency.markDisposed(READING_ANNOTATION_RESIDENCY_ID);
     if (worker) { worker.onmessage = null; worker.onerror = null; worker.onmessageerror = null; worker.terminate(); worker = undefined; }
   };
+  const unregisterResidency = sharedLocalModelResidency.register({
+    id: READING_ANNOTATION_RESIDENCY_ID,
+    evict: stopWorker,
+  });
   const settle = (job: Job, value: VideoReadingAnnotation | null, failed = false, error?: unknown) => {
     if (job.settled) return;
     job.settled = true;
@@ -77,10 +90,15 @@ export function createReadingAnnotationRuntime(ports: Ports) {
   const pump = () => {
     if (active || disposed) return;
     const job = queue.shift();
-    if (!job) { scheduleIdle(); return; }
+    if (!job) {
+      releaseActiveResidency();
+      scheduleIdle();
+      return;
+    }
     active = job;
     try {
       const instance = ensureWorker();
+      releaseResidency ??= sharedLocalModelResidency.acquire(READING_ANNOTATION_RESIDENCY_ID, stopWorker);
       timeout = setTimeout(() => failWorker(new Error('读音标注准备超时，请重试')), ports.timeoutMs ?? READING_ANNOTATION_WORKER_TIMEOUT_MS);
       instance.postMessage({id: job.id, ...job.input});
     } catch (error) { failWorker(error); }
@@ -111,6 +129,7 @@ export function createReadingAnnotationRuntime(ports: Ports) {
       for (const job of queue) settle(job, null, true, aborted());
       active = undefined; queue = [];
       stopWorker();
+      unregisterResidency();
     },
   };
 }

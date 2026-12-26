@@ -258,6 +258,7 @@ export class LocalMediaTranscriptionSession {
     private progressEmitDirty = false;
     private lastProgressEmitAt = 0;
     private readonly requests = new VideoAiRequestSession(`local-media:${crypto.randomUUID()}`);
+    private readonly workerStreamIds = new Map<number, string>();
 
     constructor(private readonly ports: LocalMediaTranscriptionPorts) {}
 
@@ -317,11 +318,20 @@ export class LocalMediaTranscriptionSession {
                 this.ports.getSourceLanguage(),
                 {provider, nativeBaseUrl: this.ports.getNativeBaseUrl()},
             )!;
-            void sendVideoSubtitleRequest(this.ports.send, {
+            const preparePromise = sendVideoSubtitleRequest(this.ports.send, {
                 type: 'fluentReadPrepareLocalVideoModel',
                 ...identity,
                 keepWarm: true,
-            }).catch(() => undefined);
+            }).then(
+                (prepared) => {
+                    if (prepared.success && prepared.workerStreamId) {
+                        this.workerStreamIds.set(revision, prepared.workerStreamId);
+                        return prepared.workerStreamId;
+                    }
+                    return undefined;
+                },
+                () => undefined,
+            );
 
             this.phase = 'decoding';
             this.progress = 0.08;
@@ -355,6 +365,12 @@ export class LocalMediaTranscriptionSession {
             const directTransport = this.ports.directBinary !== undefined ? this.ports.directBinary : ownedDirectTransport;
 
             try {
+            let directStreamId = identity.streamId;
+            if (directTransport && provider !== 'native-qwen') {
+                const canonicalStreamId = await preparePromise;
+                if (!this.isCurrent(revision, controller.signal)) return false;
+                if (canonicalStreamId) directStreamId = canonicalStreamId;
+            }
             for (let index = 0; index < windows.length; index += 1) {
                 if (!this.isCurrent(revision, controller.signal)) return false;
                 const item = windows[index];
@@ -364,7 +380,7 @@ export class LocalMediaTranscriptionSession {
                 }
                 const directResult = directTransport && provider !== 'native-qwen'
                     ? await directTransport.transcribePcm16({
-                        streamId: identity.streamId,
+                        streamId: directStreamId,
                         model: identity.model,
                         sourceLanguage: identity.sourceLanguage,
                         pcm16: encodePcmFloat32ToInt16(item.pcm),
@@ -482,6 +498,7 @@ export class LocalMediaTranscriptionSession {
         this.disposed = true;
         this.abortActive('cancel');
         this.requests.dispose();
+        this.workerStreamIds.clear();
         this.cues = [];
     }
 
@@ -491,10 +508,13 @@ export class LocalMediaTranscriptionSession {
 
     private cancelBackendStream(session: number, reason: 'cancel' | 'complete'): void {
         const identity = this.requests.read(session);
+        const workerStreamId = this.workerStreamIds.get(session);
+        this.workerStreamIds.delete(session);
         if (identity) {
             void sendVideoSubtitleRequest(this.ports.send, {
                 type: 'fluentReadCancelLocalVideoTranscription',
                 ...identity,
+                ...(workerStreamId ? {workerStreamId} : {}),
                 reason,
             }).catch(() => undefined);
         }

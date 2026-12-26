@@ -4,7 +4,7 @@
  * 主要内容：配置 WASM/WebGPU 和分模块精度、串行复用模型，每窗整体只安排一次 CPU 间歇（WebGPU 跳过人工休眠），每窗检测语言并共享特征与编码，跳过数字静音、恢复裁剪偏移，在退化重试时复用已检出语种及同窗特征/编码张量避免重复语言检测与编码计算，仅对真实 WebGPU 或多线程 WASM 初始化/推理故障标记 CPU 回退。生成计时器协作停止解码；独立 Offscreen owner 的墙钟超时负责终止 Worker，同线程计时器不保证原生算子中的实时中断。
  * 模块边界：只运行模型与 Worker 消息循环，入站先经唯一 Worker 协议校验；不访问页面 DOM、后台消息或共享 Offscreen 业务状态。
  */
-import {forceSingleThreadInference, localCooperativePacerOptions, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {forceSingleThreadInference, localCooperativePacerOptions, localHighThroughputWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import { env, InterruptableStoppingCriteria, pipeline, Tensor } from '@huggingface/transformers';
 import {
@@ -97,7 +97,7 @@ env.remoteHost = VIDEO_AI_MODEL_REMOTE_HOST;
 env.remotePathTemplate = VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE.replace('{revision}', VIDEO_AI_MODEL_REVISION);
 
 if (env.backends.onnx.wasm) {
-  env.backends.onnx.wasm.numThreads = localWasmThreads();
+  env.backends.onnx.wasm.numThreads = localHighThroughputWasmThreads();
   // Dedicated worker 已经是隔离执行上下文；proxy worker 在扩展页面中
   // 反而会触发 extension:// WASM 加载失败，因此保持关闭。
   configureOnnxWasmBackend(env.backends.onnx.wasm, resolveOnnxWasmAssetPaths(extensionUrl));
@@ -121,7 +121,9 @@ async function configureModelCache(): Promise<void> {
 
 const extensionUrl = (path: string) => resolveExtensionAssetUrl(path, self.location.href);
 
-function configureWasmThreads(_model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): number {
+function configureWasmThreads(
+  model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>,
+): number {
   // ORT initializes one thread pool per worker lifetime. The offscreen owner
   // recreates this worker when the selected model changes, so the first model
   // reliably determines the pool size and subsequent requests reuse it.
@@ -129,10 +131,9 @@ function configureWasmThreads(_model: ReturnType<typeof normalizeVideoLocalTrans
     transcriberThreads = wasmRuntimeThreads;
     return wasmRuntimeThreads;
   }
-  // 只有真正支持 SharedArrayBuffer 的隔离上下文才允许 pthread；否则
-  // ONNX Runtime 会强制退回单线程。可用时最多开 2 个线程，避免把
-  // Whisper 的内存峰值翻倍，同时让较长窗口不再完全占满单核。
-  const threads = localWasmThreads();
+  const available = localHighThroughputWasmThreads();
+  // Whisper 编码器始终跑固定 30s（1500 帧），仅 tiny 保守封顶 2 线程以避免小张量 pthread 同步倒挂。
+  const threads = model === 'tiny' ? Math.min(2, available) : available;
   if (env.backends.onnx.wasm) env.backends.onnx.wasm.numThreads = threads;
   wasmRuntimeThreads = threads;
   transcriberThreads = threads;
@@ -198,7 +199,7 @@ async function createWasmTranscriber(modelId: string, model: ReturnType<typeof n
       return await create('q8');
     }
   } catch (error) {
-    if (localWasmThreads() > 1) throw new WasmThreadFallbackError(error);
+    if (transcriberThreads > 1) throw new WasmThreadFallbackError(error);
     throw error;
   }
 }
@@ -291,7 +292,7 @@ async function runModelInference<T>(operation: () => Promise<T>): Promise<T> {
     return await operation();
   } catch (error) {
     if (transcriberBackend === 'webgpu') throw new WebGpuFallbackError(error);
-    if (transcriberBackend === 'wasm' && localWasmThreads() > 1) throw new WasmThreadFallbackError(error);
+    if (transcriberBackend === 'wasm' && transcriberThreads > 1) throw new WasmThreadFallbackError(error);
     throw error;
   }
 }
@@ -674,8 +675,10 @@ workerScope.onmessage = (event) => {
   catch { post({requestId, success: false, error: '视频 Worker请求消息格式无效'}); return; }
   enqueueWorkerTask(async () => {
     try {
-      if (request.device === 'wasm') {
+      if (request.singleThreadWasm) {
         forceSingleThreadInference();
+      }
+      if (request.device === 'wasm') {
         const hadGpuSession = transcriberBackend === 'webgpu';
         disableWebGpu('调用方锁定本 Worker 使用 WASM');
         if (hadGpuSession) await disposeTranscriber();
@@ -704,7 +707,10 @@ workerScope.onmessage = (event) => {
         success: false,
         error: error instanceof Error ? error.message : String(error),
       };
-      if (!isOnnxJspiUnsupportedError(error) && (error instanceof WebGpuFallbackError || error instanceof WasmThreadFallbackError)) response.retryWithCpu = true;
+      if (!isOnnxJspiUnsupportedError(error) && (error instanceof WebGpuFallbackError || error instanceof WasmThreadFallbackError)) {
+        response.retryWithCpu = true;
+        if (error instanceof WasmThreadFallbackError) response.singleThreadWasm = true;
+      }
       post(response);
     }
   });

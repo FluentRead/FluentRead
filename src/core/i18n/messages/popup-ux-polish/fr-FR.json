@@ -10,5 +10,6 @@
   "popup.cacheClear.cleared": "Vidé",
   "popup.cacheClear.unconfirmed": "Non confirmé",
   "popup.cacheClear.failed": "Échec",
-  "popup.cacheClear.failedHint": "Impossible de vider le cache de traduction. Cliquez pour réessayer."
+  "popup.cacheClear.failedHint": "Impossible de vider le cache de traduction. Cliquez pour réessayer.",
+  "popup.brand.doubleClickWebsite": "Double-cliquez pour ouvrir le site officiel"
 }

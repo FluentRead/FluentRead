@@ -3,7 +3,7 @@
  默认布局：以原有玫红配色和独立卡片组织语言、服务与翻译，各控件使用固定槽位；完整服务名和局部翻译用途可由悬停或聚焦查看。
  服务启用：默认服务提示和功能选择同步用户关闭状态，具体候选与旧选择保护由 PopupServices 执行。
  文件职责：实现浏览器 Popup 的主交互界面，连接当前标签页状态、翻译配置、可插拔皮肤、功能抽屉和高频操作，让现场开关与显示操作保持简短，将长期偏好引导到对应设置页，并为从划词抽屉打开的设置保留明确返回原网页的入口。
- 主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的智能高亮、译文字体与双语/仅译文图标组成紧凑三图标工具栏与网站规则同行，共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域，内部图标在悬停和键盘聚焦时缓慢单次摇摆并遵循动画偏好，停留后显示可用 Escape 关闭的官网提示；全文翻译进度与完成状态由主按钮反馈，失败时在主操作内的预留区域呈现自助诊断入口，不挤动网站开关，配置修复定位当前服务，本地报告由用户预览并手动导出；翻译卡片底部不展示额外 `.notice` 提示行以避免撑动弹窗布局，仅抽屉内保留错误提示并在抽屉关闭时清理；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并通过开关自身状态反馈保存忙碌与结果；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
+ 主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的智能高亮、译文字体与双语/仅译文图标组成紧凑三图标工具栏与网站规则同行，共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域且悬停不再跳动，停留或键盘聚焦后显示可用 Escape 关闭的“双击跳转到官网”提示，双击或按 Enter 打开官网；全文翻译进度与完成状态由主按钮反馈，失败时在主操作内的预留区域呈现自助诊断入口，不挤动网站开关，配置修复定位当前服务，本地报告由用户预览并手动导出；翻译卡片底部不展示额外 `.notice` 提示行以避免撑动弹窗布局，仅抽屉内保留错误提示并在抽屉关闭时清理；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并通过开关自身状态反馈保存忙碌与结果；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
  信息层级：服务摘要左侧保留网页默认服务与配置模型，右侧叠放所有已分配的去重服务图标（最多 4 个槽位，超出以 +N 表示），悬停提示同步列出全部已分配服务；悬停和划词的快捷开关与标题同排，独立快捷方案的作用范围仍明确说明，圈选快捷键只在操作示意中展示。
  缓存清理：每次清理拥有独立的可取消等待，失活或卸载释放旧等待与反馈定时器；clearingCache 严格跟踪真实后台请求，独立 cacheClearPhase 驱动最小旋转节拍（减少动效下为 0ms）、成功/部分同步/未确认/失败原位图标与文案停留并经外部 live region 播报，全局暂停不取消清理，旧回复不能覆盖新请求，不在翻译卡片增加提示行。
  顶部入口：支持的浏览器提供带悬停和键盘提示的侧边栏图标，按配置从当前标签页或窗口打开 Chromium 面板，Firefox 直接使用原生侧栏；保留打开所需的用户手势，成功后关闭弹窗，失败保留重试入口；赞助按钮位于设置按钮左侧，以咖啡图标配“赞助”文字与完整支持提示呈现。插件关闭时顶栏版本槽位直接展示“插件已关闭”以避免窄栏截断，翻译操作区在悬停或键盘聚焦时弹出带箭头与“去设置”快捷入口的定制提示卡片并支持 Escape 收起，同时为其余禁用控件提供统一的开启提示、抑制功能本身冗余 tooltip；站点禁用或抽屉/赞赏覆盖层打开时继续抑制冗余悬停提示，并保留无障碍名称与站点级仅译文原因说明。
@@ -42,8 +42,9 @@
           :trigger="['hover', 'focus']"
           :trigger-keys="[]"
           :disabled="!popupContext.active.value || drawerVisible || donationVisible"
-          :show-after="500"
+          :show-after="250"
           :hide-after="0"
+          :enterable="false"
           :persistent="false"
           :show-arrow="false"
           placement="bottom-start"
@@ -52,15 +53,17 @@
           popper-class="popup-brand-tooltip"
         >
           <template #content>
-            <span class="brand-tooltip-copy"><span>{{ t('common.brand') }} · {{ t('options.aboutWebsite') }}</span><small>read.thinkstu.com</small></span>
+            <span class="brand-tooltip-copy" data-testid="popup-brand-tooltip"><span>{{ t('popup.brand.doubleClickWebsite') }}</span><small>read.thinkstu.com</small></span>
           </template>
           <a
             class="brand-icon-link"
-            href="https://read.thinkstu.com"
+            :href="OFFICIAL_WEBSITE_URL"
             target="_blank"
             rel="noopener noreferrer"
-            :aria-label="t('options.aboutWebsite')"
-            :data-animated="config.animations"
+            :aria-label="`${t('common.brand')} · ${t('popup.brand.doubleClickWebsite')}`"
+            @click.prevent
+            @dblclick="popupActions.website"
+            @keydown.enter.prevent="popupActions.website"
           >
             <span v-if="activeInterfaceSkin === 'default'" class="popup-brand-wrap" data-brand-skin="default">
               <img class="popup-brand-img" src="/icon/128.png" alt="" width="32" height="32" />
@@ -1158,11 +1161,13 @@ const donationActions = computed(() => {
   return {open: () => {if (current() && sequence === donationRevision.value) return openDonation()},
     close, overlay: (event: MouseEvent) => {if (event.target === event.currentTarget) close()}};
 });
+const OFFICIAL_WEBSITE_URL = 'https://read.thinkstu.com';
 const popupActions = computed(() => {
   const current = popupContext.capture();
   const bind = (run: () => void | Promise<void>) => () => {if (current()) return run()};
   return {settings: bind(() => openOptions()), generalSettings: bind(() => openOptions('settings-general')), siteSettings: bind(() => openOptions('settings-sites')), serviceSettings: bind(() => openOptions('settings-services', undefined, config.value.service)),
     enablePlugin: bind(enablePluginNow),
+    website: bind(openOfficialWebsite),
     services: bind(() => openDrawer('services')), sidebar: bind(openSidebarTranslation), cache: bind(clearCache)};
 });
 const enablingPlugin = ref(false);
@@ -1660,6 +1665,15 @@ async function openOptions(section?: SettingsSection, target?: string, service?:
   } catch {
     if (current() && drawerVisible.value) showNotice(translateLegacy('无法打开设置，请从扩展菜单打开设置后重试'), 'error');
   }
+}
+
+async function openOfficialWebsite() {
+  if (!popupContext.active.value) return;
+  const current = popupContext.capture();
+  try {
+    await browser.tabs.create({url: OFFICIAL_WEBSITE_URL});
+    if (current()) closePopupSurface();
+  } catch { /* 官网入口打开失败时保持弹窗打开以便重试，不在翻译卡片新增提示行。 */ }
 }
 
 async function openDocumentTranslation() {

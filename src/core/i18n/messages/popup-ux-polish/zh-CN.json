@@ -10,5 +10,6 @@
   "popup.cacheClear.cleared": "已清除",
   "popup.cacheClear.unconfirmed": "未确认",
   "popup.cacheClear.failed": "清理失败",
-  "popup.cacheClear.failedHint": "缓存清理失败，请点击“清除缓存”重试"
+  "popup.cacheClear.failedHint": "缓存清理失败，请点击“清除缓存”重试",
+  "popup.brand.doubleClickWebsite": "双击跳转到官网"
 }

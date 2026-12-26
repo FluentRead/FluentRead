@@ -12,6 +12,8 @@ import {
   formatVideoAiModelDownloadError,
   handleVideoMenuDisclosure,
   closeVideoMenuDisclosure,
+  closeVideoMenuReadingHelp,
+  resetVideoMenuDisclosures,
   handleVideoMenuNavigation,
   renderVideoSourceStatus,
   setVideoMenuToolsOpen,
@@ -27,6 +29,8 @@ import {
   setVideoMenuDownloadStatus,
   syncVideoPlayerMenuLayout,
   revealVideoMenuBodyControl,
+  VIDEO_READING_HELP_OPEN_DELAY_MS,
+  VIDEO_READING_HELP_CLOSE_DELAY_MS,
   type VideoAiMenuState,
 } from '@/src/features/video-subtitle/content/playerMenu';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
@@ -281,13 +285,19 @@ describe('video player menu composition', () => {
     expect(menu.querySelector('.fluent-read-video-menu-switch')).toBeNull();
     expect(details.hidden).toBe(true);
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    expect(details.hidden).toBe(true);
+    expect(popover.show).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS - 1);
+    expect(details.hidden).toBe(true);
+    expect(popover.show).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
     expect(details.hidden).toBe(false);
     expect(popover.show).toHaveBeenCalledOnce();
     expect(details.textContent).toContain('在原文字幕下显示拼音或罗马音，帮助你跟读。');
     expect(details.querySelector('[lang="ja"]')?.textContent).toBe('今日はいい天気ですね。');
     expect(details.querySelector('[lang="ja-Latn"]')?.textContent).toBe('kyō wa ii tenki desu ne.');
     menu.dispatchEvent(new window.Event('pointerleave'));
-    vi.advanceTimersByTime(120);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_CLOSE_DELAY_MS);
     expect(details.hidden).toBe(true);
     toggle.dispatchEvent(new window.Event('focus'));
     expect(details.hidden).toBe(false);
@@ -299,7 +309,108 @@ describe('video player menu composition', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('false');
   });
 
+  it('waits for hover dwell delay before opening reading help and cancels pending timers on leave, click, focus-from-pointer, close, or unmount', () => {
+    vi.useFakeTimers();
+    const {document, window} = parseHTML('<!doctype html><body></body>');
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('Node', window.Node);
+    const menu = createVideoPlayerMenu('zh-CN', false);
+    document.body.appendChild(menu);
+    menu.hidden = false;
+    const popover = mockReadingHelpPopover(menu);
+    const toggle = menu.querySelector<HTMLButtonElement>('[data-action="toggle-reading-annotation"]')!;
+    const help = menu.querySelector<HTMLElement>('[data-reading-help]')!;
+
+    // 1. 瞬时滑过（< 延迟）不展开，重复 pointerenter 不叠造计时器，离开即取消。
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(200);
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    expect(vi.getTimerCount()).toBe(1);
+    expect(help.hidden).toBe(true);
+    toggle.dispatchEvent(new window.Event('pointerleave'));
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS * 2);
+    expect(help.hidden).toBe(true);
+    expect(popover.show).not.toHaveBeenCalled();
+
+    // 2. 离开整个菜单同样取消待展开计时器。
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(200);
+    menu.dispatchEvent(new window.Event('pointerleave'));
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
+    expect(help.hidden).toBe(true);
+    expect(popover.show).not.toHaveBeenCalled();
+
+    // 3. 鼠标点击序列（pointerenter -> pointerdown -> focus -> click）取消计时且不闪现卡片。
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(150);
+    toggle.dispatchEvent(new window.Event('pointerdown'));
+    expect(vi.getTimerCount()).toBe(0);
+    toggle.dispatchEvent(new window.Event('focus'));
+    expect(help.hidden).toBe(true);
+    expect(popover.show).not.toHaveBeenCalled();
+    toggle.dispatchEvent(new window.Event('click'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS * 2);
+    expect(help.hidden).toBe(true);
+    expect(popover.show).not.toHaveBeenCalled();
+
+    // 4. 直接 click 也会取消待展开计时器，且键盘 focus 仍可即时展开并由 Escape 收起。
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(200);
+    toggle.dispatchEvent(new window.Event('click'));
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
+    expect(help.hidden).toBe(true);
+    toggle.dispatchEvent(new window.Event('focus'));
+    expect(help.hidden).toBe(false);
+    expect(popover.show).toHaveBeenCalledTimes(1);
+    expect(closeVideoMenuDisclosure(menu)).toBe(true);
+    expect(help.hidden).toBe(true);
+
+    // 5. blur（非悬停态）取消待展开计时器。
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(200);
+    toggle.dispatchEvent(new window.Event('blur'));
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
+    expect(help.hidden).toBe(true);
+
+    // 6. 驻留满延迟后正常展开，关闭/重置收尾清理全部计时器。
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
+    expect(help.hidden).toBe(false);
+    expect(popover.show).toHaveBeenCalledTimes(2);
+    // 已展开时重新进入图标取消关闭宽限且不重复 showPopover。
+    toggle.dispatchEvent(new window.Event('pointerleave'));
+    vi.advanceTimersByTime(60);
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_CLOSE_DELAY_MS);
+    expect(help.hidden).toBe(false);
+    expect(popover.show).toHaveBeenCalledTimes(2);
+    resetVideoMenuDisclosures(menu);
+    expect(help.hidden).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 7. 待展开期间调用 closeVideoMenuReadingHelp 立即清掉计时器（零泄漏）。
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    expect(vi.getTimerCount()).toBe(1);
+    closeVideoMenuReadingHelp(menu);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
+    expect(help.hidden).toBe(true);
+
+    // 8. 已挂载菜单在驻留计时期间被卸载时，到期不会展开顶层提示。
+    toggle.dispatchEvent(new window.Event('pointerenter'));
+    menu.remove();
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
+    expect(help.hidden).toBe(true);
+    expect(popover.show).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('keeps native title help without expanding a header card when Popover is unavailable', () => {
+    vi.useFakeTimers();
     const {document, window} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);
     const menu = createVideoPlayerMenu('en-US', false);
@@ -310,12 +421,14 @@ describe('video player menu composition', () => {
     expect(toggle.title).toContain('Show pinyin or romanized readings below the original subtitles');
     expect(toggle.getAttribute('aria-describedby')).toBe(help.id);
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    expect(vi.getTimerCount()).toBe(0);
     toggle.dispatchEvent(new window.Event('focus'));
     expect(help.hidden).toBe(true);
     expect(toggle.getAttribute('aria-checked')).toBe('false');
   });
 
   it('detects native Popover when building the menu and ignores help requests while hidden or inert', () => {
+    vi.useFakeTimers();
     const {document, window} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);
     const prototype = window.HTMLElement.prototype;
@@ -328,6 +441,7 @@ describe('video player menu composition', () => {
       expect(help.getAttribute('popover')).toBe('manual');
       const popover = mockReadingHelpPopover(menu);
       toggle.dispatchEvent(new window.Event('pointerenter'));
+      expect(vi.getTimerCount()).toBe(0);
       expect(popover.show).not.toHaveBeenCalled();
       expect(help.hidden).toBe(true);
       menu.hidden = false;
@@ -337,6 +451,7 @@ describe('video player menu composition', () => {
       expect(help.hidden).toBe(true);
       menu.removeAttribute('inert');
       toggle.dispatchEvent(new window.Event('pointerenter'));
+      vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
       expect(popover.show).toHaveBeenCalledOnce();
       expect(help.hidden).toBe(false);
     } finally {
@@ -367,9 +482,13 @@ describe('video player menu composition', () => {
       if (relatedTarget) Object.defineProperty(event, 'relatedTarget', {value: relatedTarget});
       element.dispatchEvent(event);
     };
-    const open = () => toggle.dispatchEvent(new window.Event('pointerenter'));
+    const open = () => {
+      toggle.dispatchEvent(new window.Event('pointerenter'));
+      vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
+    };
     open();
     open();
+    toggle.dispatchEvent(new window.Event('focus'));
     expect(popover.show).toHaveBeenCalledOnce();
     leave(toggle, help);
     leave(menu, help.querySelector('p')!);
@@ -443,8 +562,10 @@ describe('video player menu composition', () => {
     mockReadingHelpPopover(menu);
     const toggle = menu.querySelector<HTMLButtonElement>('[data-action="toggle-reading-annotation"]')!;
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
+    expect(menu.querySelector<HTMLElement>('[data-reading-help]')!.hidden).toBe(false);
     menu.dispatchEvent(new window.Event('pointerleave'));
-    vi.advanceTimersByTime(120);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_CLOSE_DELAY_MS);
     expect(measureMenu).not.toHaveBeenCalled();
     expect(menu.querySelector<HTMLElement>('[data-reading-help]')!.hidden).toBe(true);
   });
@@ -459,22 +580,23 @@ describe('video player menu composition', () => {
     const toggle = menu.querySelector<HTMLButtonElement>('[data-action="toggle-reading-annotation"]')!;
     const help = menu.querySelector<HTMLElement>('[data-reading-help]')!;
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
     toggle.dispatchEvent(new window.Event('pointerleave'));
     menu.dispatchEvent(new window.Event('pointerleave'));
     vi.advanceTimersByTime(60);
     expect(help.hidden).toBe(false);
     help.dispatchEvent(new window.Event('pointerenter'));
-    vi.advanceTimersByTime(120);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_CLOSE_DELAY_MS);
     expect(help.hidden).toBe(false);
     expect(popover.hide).not.toHaveBeenCalled();
     help.dispatchEvent(new window.Event('pointerleave'));
     expect(closeVideoMenuDisclosure(menu)).toBe(true);
     expect(help.hidden).toBe(true);
     toggle.dispatchEvent(new window.Event('pointerenter'));
-    vi.advanceTimersByTime(120);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
     expect(help.hidden).toBe(false);
     toggle.dispatchEvent(new window.Event('pointerleave'));
-    vi.advanceTimersByTime(120);
+    vi.advanceTimersByTime(VIDEO_READING_HELP_CLOSE_DELAY_MS);
     expect(help.hidden).toBe(true);
   });
 
@@ -501,6 +623,7 @@ describe('video player menu composition', () => {
   });
 
   it('reopens help after the browser closes its native popover during a menu move', () => {
+    vi.useFakeTimers();
     const {document, window} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);
     const menu = createVideoPlayerMenu('en-US', false);
@@ -508,14 +631,17 @@ describe('video player menu composition', () => {
     const popover = mockReadingHelpPopover(menu);
     const toggle = menu.querySelector<HTMLButtonElement>('[data-action="toggle-reading-annotation"]')!;
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
     expect(popover.show).toHaveBeenCalledOnce();
     popover.browserAutoClose();
     expect(closeVideoMenuDisclosure(menu)).toBe(false);
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
     expect(popover.show).toHaveBeenCalledTimes(2);
   });
 
   it('Escape closes reading help before downloads and returns focus to their disclosure', () => {
+    vi.useFakeTimers();
     const {document, window} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);
     const menu = createVideoPlayerMenu('en-US', false);
@@ -528,6 +654,7 @@ describe('video player menu composition', () => {
     const focus = vi.spyOn(disclosure, 'focus');
     handleVideoMenuDisclosure(menu, 'toggle-subtitle-downloads');
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
     expect(closeVideoMenuDisclosure(menu)).toBe(true);
     expect(help.hidden).toBe(true);
     expect(downloads.hidden).toBe(false);
@@ -539,6 +666,7 @@ describe('video player menu composition', () => {
   });
 
   it('resets tools disclosures on Back and does not consume Escape for invisible content', () => {
+    vi.useFakeTimers();
     const {document, window} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);
     const menu = createVideoPlayerMenu('en-US', true);
@@ -549,6 +677,7 @@ describe('video player menu composition', () => {
     const downloads = menu.querySelector<HTMLElement>('[data-subtitle-downloads]')!;
     setVideoMenuToolsOpen(menu, true);
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
     handleVideoMenuDisclosure(menu, 'toggle-subtitle-downloads');
     // 极矮视口会临时隔离控件，不可见或不可交互内容不得抢走 Escape。
     menu.setAttribute('inert', '');
@@ -566,6 +695,7 @@ describe('video player menu composition', () => {
   });
 
   it('relocalizes reading icon help while preserving the icon, checked state and fixed sample', () => {
+    vi.useFakeTimers();
     const {document, window} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);
     const menu = createVideoPlayerMenu('zh-CN', false);
@@ -577,6 +707,7 @@ describe('video player menu composition', () => {
     const downloadIcon = downloads.querySelector('svg')!;
     toggle.setAttribute('aria-checked', 'true');
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
     refreshVideoUiText(menu, 'en-US');
     expect(toggle.getAttribute('aria-label')).toBe('Reading annotations');
     expect(toggle.title).toContain('Show pinyin or romanized readings below the original subtitles');
@@ -591,6 +722,7 @@ describe('video player menu composition', () => {
   });
 
   it.each(['model', 'export'])('clears reading help on entering a %s prompt while retaining expanded downloads', async promptKind => {
+    vi.useFakeTimers();
     const {document, window} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);
     const menu = createVideoPlayerMenu('en-US', true);
@@ -602,6 +734,7 @@ describe('video player menu composition', () => {
     const choices = menu.querySelector<HTMLElement>('[data-subtitle-downloads]')!;
     const disclosure = menu.querySelector<HTMLButtonElement>('[data-action="toggle-subtitle-downloads"]')!;
     toggle.dispatchEvent(new window.Event('pointerenter'));
+    vi.advanceTimersByTime(VIDEO_READING_HELP_OPEN_DELAY_MS);
     handleVideoMenuDisclosure(menu, 'toggle-subtitle-downloads');
     expect(help.hidden).toBe(false);
     expect(choices.hidden).toBe(false);

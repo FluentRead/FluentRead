@@ -10,5 +10,6 @@
   "popup.cacheClear.cleared": "Очищено",
   "popup.cacheClear.unconfirmed": "Не подтверждено",
   "popup.cacheClear.failed": "Ошибка",
-  "popup.cacheClear.failedHint": "Не удалось очистить кэш переводов. Нажмите, чтобы повторить попытку."
+  "popup.cacheClear.failedHint": "Не удалось очистить кэш переводов. Нажмите, чтобы повторить попытку.",
+  "popup.brand.doubleClickWebsite": "Дважды нажмите, чтобы открыть официальный сайт"
 }

@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/playerMenu.ts
  * 文件职责：组装播放器字幕菜单，以紧凑行呈现显示方式、字幕时间、本地 AI 字幕、翻译异常/重试反馈、下载与按站点能力可选的完整句学习入口，并在同一弹层内提供模型下载确认与 X 小框视频专属超紧凑图标布局。
- * 主要内容：常驻标题与可滚动正文分离，显示、带示意的双语顺序、读音图标开关与校时先于次级学习入口；X 平台启用 `data-platform="x"` 特化结构，将字幕选项收进标题栏图标按钮、将双语顺序收纳进选项子页，并隐去空闲/关闭/识别中的冗余说明文字；单语时保留顺序偏好并说明生效条件，读音说明支持悬停和键盘聚焦且按根节点识别 ShadowRoot 焦点；非本地 AI 播放器也内置默认隐藏的翻译错误/退避重试行，导出格式选择改用主题样式类并纳入键盘导航；低频字幕下载默认收起；触屏安全视口按可用宽度排布，桌面按几何与可见区签名记忆化测量避免周期重排，状态渲染均做变更守卫。
+ * 主要内容：常驻标题与可滚动正文分离，显示、带示意的双语顺序、读音图标开关与校时先于次级学习入口；X 平台启用 `data-platform="x"` 特化结构，将字幕选项收进标题栏图标按钮、将双语顺序收纳进选项子页，并隐去空闲/关闭/识别中的冗余说明文字；单语时保留顺序偏好并说明生效条件，读音说明支持悬停驻留延迟与键盘聚焦且按根节点识别 ShadowRoot 焦点；非本地 AI 播放器也内置默认隐藏的翻译错误/退避重试行，导出格式选择改用主题样式类并纳入键盘导航；低频字幕下载默认收起；触屏安全视口按可用宽度排布，桌面按几何与可见区签名记忆化测量避免周期重排，状态渲染均做变更守卫。
  * 模块边界：只操作 FluentRead 自己的菜单与播放器按钮状态节点，稳定文案不重复改写，仅在可切换的桌面布局变更时读取内容高度；运行时负责配置、请求、全局事件与清理。
  * 课程复用：读音提示按控件所属 Document 或 ShadowRoot 识别焦点，支持课程菜单复用同一套结构和样式。
  */
@@ -333,15 +333,35 @@ function createReadingAnnotationRow(language: UiLanguage): HTMLElement {
     explanation.append(keyedText('strong', '', 'video.readingAnnotation.label', language), keyedText('p', '', 'video.readingAnnotation.explanation', language), sample,
         keyedText('p', 'fluent-read-video-menu-reading-note', 'video.readingAnnotation.description', language),
         keyedText('p', 'fluent-read-video-menu-reading-note', 'video.readingAnnotation.approximation', language));
-    toggle.addEventListener('pointerenter', () => setReadingHelpOpen(row, true));
+    let suppressNextFocusHelp = false;
+    toggle.addEventListener('pointerenter', () => scheduleReadingHelpOpen(row));
     toggle.addEventListener('pointerleave', event => {
+        suppressNextFocusHelp = false;
+        cancelReadingHelpOpen(row);
         if (event.relatedTarget instanceof Node && explanation.contains(event.relatedTarget)) return;
         if ((toggle.getRootNode() as Document | ShadowRoot).activeElement !== toggle) scheduleReadingHelpClose(row);
     });
-    toggle.addEventListener('focus', () => setReadingHelpOpen(row, true));
-    toggle.addEventListener('click', () => setReadingHelpOpen(row, false));
+    toggle.addEventListener('pointerdown', () => {
+        suppressNextFocusHelp = true;
+        cancelReadingHelpOpen(row);
+    });
+    toggle.addEventListener('focus', () => {
+        if (suppressNextFocusHelp) {
+            suppressNextFocusHelp = false;
+            return;
+        }
+        setReadingHelpOpen(row, true);
+    });
+    toggle.addEventListener('click', () => {
+        suppressNextFocusHelp = false;
+        setReadingHelpOpen(row, false);
+    });
     toggle.addEventListener('blur', () => {
-        if (!toggle.matches(':hover') && !explanation.matches(':hover')) scheduleReadingHelpClose(row);
+        suppressNextFocusHelp = false;
+        if (!toggle.matches(':hover') && !explanation.matches(':hover')) {
+            cancelReadingHelpOpen(row);
+            scheduleReadingHelpClose(row);
+        }
     });
     explanation.addEventListener('pointerenter', () => cancelReadingHelpClose(row));
     explanation.addEventListener('pointerleave', event => {
@@ -355,6 +375,29 @@ function createReadingAnnotationRow(language: UiLanguage): HTMLElement {
     retry.type='button'; retry.dataset.action='retry-reading-annotation'; retry.setAttribute('role','menuitem'); retry.hidden=true;
     row.append(header, explanation, status, retry);
     return row;
+}
+
+/** 悬停读音图标达到该驻留时长后再展开说明卡片，避免光标滑过标题栏时误弹出遮挡画面。 */
+export const VIDEO_READING_HELP_OPEN_DELAY_MS = 500;
+/** 留出跨越图标与顶层说明之间间隙的宽限时长；重新进入任一节点会取消，明确关闭始终立即执行。 */
+export const VIDEO_READING_HELP_CLOSE_DELAY_MS = 120;
+
+const readingHelpOpenTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+function cancelReadingHelpOpen(row: HTMLElement): void {
+    const timer = readingHelpOpenTimers.get(row);
+    if (timer !== undefined) {clearTimeout(timer); readingHelpOpenTimers.delete(row);}
+}
+
+function scheduleReadingHelpOpen(row: HTMLElement): void {
+    cancelReadingHelpClose(row);
+    const help = row.querySelector<HTMLElement>('[data-reading-help]')!;
+    if (!help.hasAttribute('popover') || row.closest('[hidden], [inert]') || (!help.hidden && isReadingHelpPopoverOpen(help)) || readingHelpOpenTimers.has(row)) return;
+    const wasConnected = row.isConnected;
+    readingHelpOpenTimers.set(row, setTimeout(() => {
+        readingHelpOpenTimers.delete(row);
+        if (wasConnected && !row.isConnected) return;
+        setReadingHelpOpen(row, true);
+    }, VIDEO_READING_HELP_OPEN_DELAY_MS));
 }
 
 const readingHelpCloseTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
@@ -371,10 +414,11 @@ function scheduleReadingHelpClose(row: HTMLElement): void {
         readingHelpCloseTimers.delete(row);
         const toggle = row.querySelector<HTMLElement>('[data-action="toggle-reading-annotation"]')!;
         if ((toggle.getRootNode() as Document | ShadowRoot).activeElement !== toggle && !toggle.matches(':hover') && !help.matches(':hover')) setReadingHelpOpen(row, false);
-    }, 120));
+    }, VIDEO_READING_HELP_CLOSE_DELAY_MS));
 }
 
 function setReadingHelpOpen(row: HTMLElement, open: boolean): void {
+    cancelReadingHelpOpen(row);
     cancelReadingHelpClose(row);
     const help = row.querySelector<HTMLElement>('[data-reading-help]')!;
     if (open && row.closest('[hidden], [inert]')) return;
@@ -483,6 +527,7 @@ export function createVideoPlayerMenu(language: UiLanguage, withLocalGeneration:
     markVideoUi(menu);
     menu.addEventListener('pointerleave', event => {
         const row = menu.querySelector<HTMLElement>('.fluent-read-video-menu-reading')!;
+        cancelReadingHelpOpen(row);
         const toggle = row.querySelector<HTMLElement>('[data-action="toggle-reading-annotation"]')!;
         const help = row.querySelector('[data-reading-help]');
         if (event.relatedTarget && event.relatedTarget instanceof Node && help?.contains(event.relatedTarget)) return;

@@ -1,6 +1,6 @@
 <!--
  * @file src/ui/components/PopupBrandIcon.vue
- * 文件职责：在完整保留 FluentRead 原版官方品牌图标（不改色、不替换、不加滤镜）的前提下，为 15 套工艺 Popup 皮肤叠加趣味边缘装饰（挂件、角标、相框与轻交互），让不同主题更具灵动个性。
+ * 文件职责：在完整保留 FluentRead 原版官方品牌图标（不改色、不替换、不加滤镜）的前提下，为 15 套工艺 Popup 皮肤叠加静稳的边缘装饰（挂件、角标与相框），让不同主题更具辨识度且悬停不跳动。
  * 主要内容：始终渲染原始 32×32 官方 <img> 图标；默认皮肤不加装饰；其余 15 套皮肤通过独立指针穿透 SVG 图层与 useId() 隔离渐变 ID，在图标外缘叠加液态玻璃星芒、极光星轨、拟物硬件 LED、新粗野漫画贴纸框、赛博 HUD 瞄准角标、复古像素光标、终端闪烁提示符、画报书签角标、樱花花饰、抹茶茶芽、黑金皇冠、极简取景角线、落日耀芒、蓝图准星与星穹弯月。
  * 模块边界：纯展示包装组件，不读取配置或存储、不触发网络请求，始终把原始图标完整呈现给用户。
  -->
@@ -207,7 +207,6 @@ const uid = useId();
   height: 32px;
   align-items: center;
   justify-content: center;
-  transition: transform 180ms var(--fr-ease-out, ease);
 }
 
 .popup-brand-img {
@@ -228,34 +227,19 @@ const uid = useId();
   overflow: visible;
 }
 
-/* 新粗野波普：保留原版图标，整体做趣味微倾贴纸 + 黄色硬偏移投影 */
+/* 新粗野波普：保留原版图标，整体做静态微倾贴纸 + 硬偏移投影（悬停不跳动） */
 .popup-brand-wrap[data-brand-skin="brutalist"] {
   border-radius: 8px;
-  box-shadow: 3px 3px 0 #111111;
+  box-shadow: var(--skin-panel-shadow, 3px 3px 0 var(--fr-color-ink));
   transform: rotate(-5deg);
 }
 
-.popup-brand-wrap[data-brand-skin="brutalist"]:hover {
-  transform: rotate(0deg) scale(1.05);
+.popup-brand-wrap[data-brand-skin="tactile"] {
+  transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .popup-brand-wrap[data-brand-skin="tactile"]:active {
   transform: translateY(1.5px);
-}
-
-.popup-brand-wrap[data-brand-skin="sakura"] .sakura-blossom,
-.popup-brand-wrap[data-brand-skin="matcha"] .matcha-sprout {
-  transition: transform 220ms var(--fr-ease-out, ease);
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.popup-brand-wrap[data-brand-skin="sakura"]:hover .sakura-blossom {
-  transform: translate(29.5px, 2.5px) rotate(22deg) scale(1.08);
-}
-
-.popup-brand-wrap[data-brand-skin="matcha"]:hover .matcha-sprout {
-  transform: translate(27px, 2px) rotate(-10deg) scale(1.06);
 }
 
 @keyframes fr-terminal-cursor-blink {
@@ -268,16 +252,23 @@ const uid = useId();
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .popup-brand-wrap,
-  .popup-brand-wrap[data-brand-skin="sakura"] .sakura-blossom,
-  .popup-brand-wrap[data-brand-skin="matcha"] .matcha-sprout,
+  .popup-brand-wrap[data-brand-skin="tactile"],
   .popup-brand-wrap[data-brand-skin="terminal"] .terminal-cursor {
     animation: none;
     transition: none;
   }
-  .popup-brand-wrap[data-brand-skin="brutalist"]:hover,
   .popup-brand-wrap[data-brand-skin="tactile"]:active {
     transform: none;
   }
+}
+
+:global(:root[data-reduced-motion="true"]) .popup-brand-wrap[data-brand-skin="tactile"],
+:global(:root[data-reduced-motion="true"]) .popup-brand-wrap[data-brand-skin="terminal"] .terminal-cursor {
+  animation: none;
+  transition: none;
+}
+
+:global(:root[data-reduced-motion="true"]) .popup-brand-wrap[data-brand-skin="tactile"]:active {
+  transform: none;
 }
 </style>

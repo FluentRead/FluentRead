@@ -10,5 +10,6 @@
   "popup.cacheClear.cleared": "Cleared",
   "popup.cacheClear.unconfirmed": "Unconfirmed",
   "popup.cacheClear.failed": "Clear failed",
-  "popup.cacheClear.failedHint": "Could not clear the translation cache. Click to try again."
+  "popup.cacheClear.failedHint": "Could not clear the translation cache. Click to try again.",
+  "popup.brand.doubleClickWebsite": "Double-click to open official website"
 }

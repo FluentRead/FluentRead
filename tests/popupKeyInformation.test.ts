@@ -557,6 +557,51 @@ describe('Popup 首页关键信息', () => {
     await mount();
     expect(tooltipDisabledOf('[data-testid="sidebar-translation"]')).toBe('true');
   });
+
+  it('品牌图标悬停显示双击官网提示且单击不跳转，双击与键盘 Enter 打开官网并支持暂停态与异常回退', async () => {
+    const closeSpy = vi.fn();
+    vi.stubGlobal('close', closeSpy);
+    await mount();
+    const brandLink = () => document.querySelector<HTMLAnchorElement>('.brand-icon-link')!;
+    const brandTooltipContent = () => document.querySelector<HTMLElement>('[data-testid="popup-brand-tooltip"]')!;
+
+    expect(brandLink().getAttribute('href')).toBe('https://read.thinkstu.com');
+    expect(brandLink().getAttribute('aria-label')).toBe('流畅阅读 · 双击跳转到官网');
+    expect(brandTooltipContent().textContent).toContain('双击跳转到官网');
+    expect(brandTooltipContent().textContent).toContain('read.thinkstu.com');
+
+    // 切换英文时提示文案与无障碍名称同步更新
+    language.value = 'en-US';await settle();
+    expect(brandLink().getAttribute('aria-label')).toBe('FluentRead · Double-click to open official website');
+    expect(brandTooltipContent().textContent).toContain('Double-click to open official website');
+
+    // 单击阻止默认跳转，不打开官网也不关闭弹窗
+    const singleClick = new window.Event('click', {cancelable: true});
+    brandLink().dispatchEvent(singleClick);await settle();
+    expect(singleClick.defaultPrevented).toBe(true);
+    expect(createTab).not.toHaveBeenCalled();
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    // 双击打开官网并关闭弹窗
+    brandLink().dispatchEvent(new window.Event('dblclick', {cancelable: true}));await settle();
+    expect(createTab).toHaveBeenCalledExactlyOnceWith({url: 'https://read.thinkstu.com'});
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    // 键盘 Enter（含插件暂停态）也能打开官网
+    createTab.mockClear();closeSpy.mockClear();
+    publish(next => {next.on = false;});await settle();
+    const enterKey = Object.assign(new window.Event('keydown', {cancelable: true}), {key: 'Enter'});
+    brandLink().dispatchEvent(enterKey);await settle();
+    expect(enterKey.defaultPrevented).toBe(true);
+    expect(createTab).toHaveBeenCalledExactlyOnceWith({url: 'https://read.thinkstu.com'});
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    // 创建标签页失败时保持弹窗打开，不抛未捕获异常
+    createTab.mockRejectedValueOnce(new Error('tab create failed'));
+    closeSpy.mockClear();
+    brandLink().dispatchEvent(new window.Event('dblclick', {cancelable: true}));await settle();
+    expect(closeSpy).not.toHaveBeenCalled();
+  });
 });
 
 vi.mock('@/src/app/popup/PopupLanguageSelect.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));

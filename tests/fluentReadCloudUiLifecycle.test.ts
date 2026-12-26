@@ -791,7 +791,12 @@ describe('FluentReadCloudSync UI lifecycle', () => {
         expect(host.querySelector('[data-testid="fr-cloud-quota-bar"]')?.getAttribute('data-tone')).toBe('warning');
         expect(host.querySelector('[data-testid="fr-cloud-quota-percent"]')?.textContent).toContain('86%');
 
-        // Safe default: syncVocabulary is false -> web context sub-chip is hidden
+        // Safe default: basic settings is locked-on & active; syncVocabulary is false -> web context sub-chip is hidden
+        const basicPill = host.querySelector('.fr-cloud-scope-pill.is-locked');
+        const basicCheckbox = host.querySelector<HTMLInputElement>('[data-testid="fr-cloud-scope-basic"]');
+        expect(basicPill?.classList.contains('is-active')).toBe(true);
+        expect(basicCheckbox?.hasAttribute('checked')).toBe(true);
+        expect(basicCheckbox?.hasAttribute('disabled')).toBe(true);
         expect(host.querySelector('[data-testid="fr-cloud-vocab-context-row"]')).toBeNull();
         await setCheckbox(host, '[data-testid="fr-cloud-scope-vocab"]', true);
         expect(bridge.updatePreferences).toHaveBeenCalledWith({syncVocabulary: true});

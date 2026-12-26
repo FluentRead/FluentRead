@@ -7,7 +7,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {nextTick, reactive, ref} from 'vue';
 import {Config} from '@/src/core/config/model';
-import {parseDocument, createDocumentMaterialId, type DocumentQueueItem, type ParsedDocument, type PdfTranslatedFigureImage} from '@/src/app/document-translation';
+import {parseDocument, createDocumentMaterialId, type DocumentQueueItem, type ParsedDocument, type PdfTranslatedFigureImage} from '@/src/app/document-translation/workspaceApi';
 import {TRANSLATION_ERROR_MARKER, TranslationRequestError} from '@/src/services/translation/errors';
 
 const mocks = vi.hoisted(() => ({
@@ -2118,6 +2118,102 @@ describe('executeDocumentTranslation (useDocumentTranslationRunner)', () => {
     msExtra.dispose();
     msHlc.dispose();
     vi.useRealTimers();
+    // Duplicate applyMaterialResume guard (activeResumeKey === resumeKey)
+    const dupTask = {id: 30, historyId: HASH_A, document: syncDoc} as unknown as DocumentQueueItem;
+    let releaseDup!: (ok: boolean) => void;
+    const dupResumeLoc = vi.fn(() => new Promise<boolean>(resolve => { releaseDup = resolve; }));
+    const msDup = useDocumentMaterialSync({
+      readerPageSize: 10,
+      materialPrivate: false,
+      isDisposed: () => false,
+      isExtensionEnabled: () => true,
+      activeDocumentId: ref<number | null>(30),
+      activeTask: ref<DocumentQueueItem | null>(dupTask),
+      parsedDocument: ref<ParsedDocument | null>(syncDoc),
+      isPdfDocument: ref(true),
+      isDocxDocument: ref(false),
+      isXlsxDocument: ref(false),
+      isEpubDocument: ref(false),
+      pdfPage: ref(1),
+      readerPage: ref(1),
+      readerPageCount: ref(5),
+      epubChapterIndex: ref(0),
+      epubChaptersLength: () => 1,
+      docxPartIndex: ref(0),
+      docxPartsLength: () => 1,
+      xlsxSheetIndex: ref(0),
+      xlsxSheetsLength: () => 1,
+      getCurrentSegmentIndex: () => 0,
+      downloadNotice: ref(''),
+      importError: ref(''),
+      restoring: ref(false),
+      historyLoadChecked: vi.fn(async () => ({status: 'ok', record: {id: HASH_A}})),
+      openHistory: vi.fn(async () => undefined),
+      focusNativeReader: vi.fn(),
+      historyOpenUnavailableText: () => 'unavailable',
+    });
+    msDup.materialPdfReader.value = {
+      resumePage: vi.fn(async () => undefined),
+      resumeLocation: dupResumeLoc,
+      cancelMaterialResume: vi.fn(),
+      resolveMaterialSelection: vi.fn(() => 0),
+      captureMaterialLocation: vi.fn(() => 0),
+      markSelection: vi.fn(() => true),
+    };
+    mocks.materialGet.mockResolvedValueOnce({id: 'm-dup', kind: 'document', source: {fingerprint: HASH_A}, locator: exactLoc});
+    const dupFirst = msDup.restoreMaterialDocument('m-dup');
+    await vi.waitFor(() => expect(dupResumeLoc).toHaveBeenCalledTimes(1));
+    await msDup.applyMaterialResume();
+    expect(dupResumeLoc).toHaveBeenCalledTimes(1);
+    releaseDup(true);
+    await dupFirst;
+    // Hit applyMaterialResume first nextTick stale-epoch guard directly
+    mocks.materialGet.mockResolvedValueOnce({id: 'm-tick1', kind: 'document', source: {fingerprint: HASH_A}, locator: exactLoc});
+    const dupIdRef = ref<number | null>(31);
+    const msTick1 = useDocumentMaterialSync({
+      readerPageSize: 10,
+      materialPrivate: false,
+      isDisposed: () => false,
+      isExtensionEnabled: () => true,
+      activeDocumentId: dupIdRef,
+      activeTask: ref<DocumentQueueItem | null>({id: 31, historyId: HASH_A, document: syncDoc} as unknown as DocumentQueueItem),
+      parsedDocument: ref<ParsedDocument | null>(syncDoc),
+      isPdfDocument: ref(true),
+      isDocxDocument: ref(false),
+      isXlsxDocument: ref(false),
+      isEpubDocument: ref(false),
+      pdfPage: ref(1),
+      readerPage: ref(1),
+      readerPageCount: ref(5),
+      epubChapterIndex: ref(0),
+      epubChaptersLength: () => 1,
+      docxPartIndex: ref(0),
+      docxPartsLength: () => 1,
+      xlsxSheetIndex: ref(0),
+      xlsxSheetsLength: () => 1,
+      getCurrentSegmentIndex: () => 0,
+      downloadNotice: ref(''),
+      importError: ref(''),
+      restoring: ref(false),
+      historyLoadChecked: vi.fn(async () => ({status: 'ok', record: {id: HASH_A}})),
+      openHistory: vi.fn(async () => {
+        // Flip activeDocumentId after restoreMaterialDocument captures owner
+        dupIdRef.value = 32;
+      }),
+      focusNativeReader: vi.fn(),
+      historyOpenUnavailableText: () => 'unavailable',
+    });
+    msTick1.materialPdfReader.value = {
+      resumePage: vi.fn(async () => undefined),
+      resumeLocation: vi.fn(async () => true),
+      cancelMaterialResume: vi.fn(),
+      resolveMaterialSelection: vi.fn(() => 0),
+      captureMaterialLocation: vi.fn(() => 0),
+      markSelection: vi.fn(() => true),
+    };
+    await msTick1.restoreMaterialDocument('m-tick1');
+    msTick1.dispose();
+    msDup.dispose();
     // 4. useDocumentTranslationRunner remaining edges (stale requestId / aborted callbacks / non-PDF figure skip / glossary libraries clone)
     const pdfA = {
       fileName: 'a.pdf',

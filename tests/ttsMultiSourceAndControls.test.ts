@@ -198,6 +198,133 @@ describe('Edge TTS upgraded policy, session token cache, 401 refresh, backoff an
         const longText = `${'a'.repeat(1_200)}. ${'b'.repeat(1_200)}.`;
         const combined = await synthesizeEdgeTts(longText, 'en-US');
         expect(new Uint8Array(combined.audio)).toEqual(new Uint8Array([1, 11, 2, 12]));
+
+        // SWR: token inside soft refresh window (<3min, >30s) returns immediately while refreshing in background.
+        resetEdgeTtsStateForTests();
+        const softToken = jwtWithExp(Math.floor(Date.now() / 1000) + 120);
+        const freshToken = jwtWithExp(Math.floor(Date.now() / 1000) + 3_600);
+        const swrStored: Record<string, unknown> = {
+            fluentReadEdgeTtsEndpointToken: {
+                token: softToken,
+                region: 'eastus',
+                expiresAt: Date.now() + 120_000,
+            },
+        };
+        const swrStorage = {
+            get: vi.fn(async (key: string) => ({[key]: swrStored[key]})),
+            set: vi.fn(async (items: Record<string, unknown>) => { Object.assign(swrStored, items); }),
+        };
+        let swrEndpointCalls = 0;
+        let resolveSwrRefresh!: (res: Response) => void;
+        let usedAuthHeaders: string[] = [];
+        setRuntimeFetch((input, init) => {
+            const url = String(input);
+            if (url.includes('dev.microsofttranslator.com')) {
+                swrEndpointCalls += 1;
+                return new Promise<Response>((resolve) => { resolveSwrRefresh = resolve; });
+            }
+            const headers = init?.headers as Record<string, string>;
+            usedAuthHeaders.push(headers.Authorization ?? '');
+            return Promise.resolve(audioBytes([5, 6]));
+        });
+        // Session token triggers non-blocking SWR background refresh.
+        const swr1 = await synthesizeEdgeTts('First swr', 'en-US', [], undefined, {sessionStorage: swrStorage});
+        expect(swr1.source).toBe('edge');
+        expect(usedAuthHeaders[0]).toBe(softToken);
+        await vi.waitFor(() => expect(swrEndpointCalls).toBe(1));
+        // Second call while soft token is still in memory also reuses it immediately without spawning duplicate refresh.
+        const swr2 = await synthesizeEdgeTts('Second swr', 'en-US', [], undefined, {sessionStorage: swrStorage});
+        expect(swr2.source).toBe('edge');
+        expect(swrEndpointCalls).toBe(1);
+        resolveSwrRefresh(new Response(JSON.stringify({t: freshToken, r: 'eastus'}), {status: 200}));
+        await vi.waitFor(() => expect(swrStorage.set).toHaveBeenCalled());
+
+        // Concurrency 3: three chunks run in parallel.
+        let inFlightChunks = 0;
+        let peakInFlight = 0;
+        const chunkResolvers: Array<() => void> = [];
+        setRuntimeFetch(async (input) => {
+            const url = String(input);
+            if (url.includes('dev.microsofttranslator.com')) {
+                return new Response(JSON.stringify({t: freshToken, r: 'eastus'}), {status: 200});
+            }
+            inFlightChunks += 1;
+            peakInFlight = Math.max(peakInFlight, inFlightChunks);
+            await new Promise<void>((resolve) => { chunkResolvers.push(resolve); });
+            inFlightChunks -= 1;
+            return audioBytes([1]);
+        });
+        const threeChunksPromise = synthesizeEdgeTts(`${'a'.repeat(1_200)}. ${'b'.repeat(1_200)}. ${'c'.repeat(1_200)}.`, 'en-US', [], undefined, {sessionStorage: swrStorage});
+        await vi.waitFor(() => expect(chunkResolvers).toHaveLength(3));
+        expect(peakInFlight).toBe(3);
+        for (const r of chunkResolvers) r();
+        await threeChunksPromise;
+
+        // Progressive onChunk: out-of-order network resolution still emits strictly in order 0, 1, 2
+        // while keeping full concatenated audio intact.
+        const deferred = new Map<number, (res: Response) => void>();
+        let callNo = 0;
+        setRuntimeFetch((input) => {
+            const url = String(input);
+            if (url.includes('dev.microsofttranslator.com')) {
+                return Promise.resolve(new Response(JSON.stringify({t: freshToken, r: 'eastus'}), {status: 200}));
+            }
+            const id = callNo++;
+            return new Promise<Response>((resolve) => { deferred.set(id, resolve); });
+        });
+        const emittedEdge: Array<{index: number; total: number; bytes: number[]}> = [];
+        const edgeStreamPromise = synthesizeEdgeTts(
+            `${'a'.repeat(1_200)}. ${'b'.repeat(1_200)}. ${'c'.repeat(1_200)}.`,
+            'en-US',
+            [],
+            undefined,
+            {
+                sessionStorage: swrStorage,
+                onChunk: (chunk) => emittedEdge.push({
+                    index: chunk.index,
+                    total: chunk.total,
+                    bytes: Array.from(new Uint8Array(chunk.audio)),
+                }),
+            },
+        );
+        await vi.waitFor(() => expect(deferred.size).toBe(3));
+        deferred.get(2)!(audioBytes([30, 31]));
+        await Promise.resolve();
+        expect(emittedEdge).toEqual([]);
+        deferred.get(0)!(audioBytes([10, 11]));
+        await vi.waitFor(() => expect(emittedEdge).toHaveLength(1));
+        expect(emittedEdge[0]).toEqual({index: 0, total: 3, bytes: [10, 11]});
+        deferred.get(1)!(audioBytes([20, 21]));
+        const edgeStreamResult = await edgeStreamPromise;
+        expect(emittedEdge.map((c) => c.index)).toEqual([0, 1, 2]);
+        expect(new Uint8Array(edgeStreamResult.audio)).toEqual(new Uint8Array([10, 11, 20, 21, 30, 31]));
+
+        // Edge retry safety: once chunk 0 has emitted, a failure on chunk 1 must throw without switching voice.
+        let retrySafetyCalls = 0;
+        setRuntimeFetch((input) => {
+            const url = String(input);
+            if (url.includes('dev.microsofttranslator.com')) {
+                return Promise.resolve(new Response(JSON.stringify({t: freshToken, r: 'eastus'}), {status: 200}));
+            }
+            const id = retrySafetyCalls++;
+            if (id === 0) return Promise.resolve(audioBytes([1]));
+            return new Promise<Response>((resolve) => {
+                setTimeout(() => resolve(new Response('voice err', {status: 404})), 5);
+            });
+        });
+        const emittedBeforeFail: number[] = [];
+        await expect(synthesizeEdgeTts(
+            `${'First adaptive sentence goes right here to trigger split. '}${'Continuation text '.repeat(9)}`,
+            'en-US',
+            [],
+            undefined,
+            {
+                sessionStorage: swrStorage,
+                onChunk: (chunk) => emittedBeforeFail.push(chunk.index),
+            },
+        )).rejects.toMatchObject({statusCode: 404});
+        expect(emittedBeforeFail).toEqual([0]);
+        expect(retrySafetyCalls).toBe(2);
     });
 });
 
@@ -231,6 +358,22 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
         expect(multi.voice).toBe('Youdao (UK)');
         expect(multi.source).toBe('youdao');
         expect(new Uint8Array(multi.audio)).toEqual(new Uint8Array([1, 2]));
+
+        // Out-of-order Youdao chunks emit strictly in order via onChunk.
+        const youdaoDeferred: Array<(res: Response) => void> = [];
+        setRuntimeFetch(() => new Promise<Response>((resolve) => { youdaoDeferred.push(resolve); }));
+        const youdaoEmitted: Array<{index: number; bytes: number[]}> = [];
+        const youdaoStream = synthesizeYoudaoTts(`${'hello '.repeat(35)}world`, 'en-GB', undefined, {
+            onChunk: (chunk) => youdaoEmitted.push({index: chunk.index, bytes: Array.from(new Uint8Array(chunk.audio))}),
+        });
+        await vi.waitFor(() => expect(youdaoDeferred).toHaveLength(2));
+        youdaoDeferred[1]!(audioBytes([2]));
+        await Promise.resolve();
+        expect(youdaoEmitted).toEqual([]);
+        youdaoDeferred[0]!(audioBytes([1]));
+        const youdaoRes = await youdaoStream;
+        expect(youdaoEmitted).toEqual([{index: 0, bytes: [1]}, {index: 1, bytes: [2]}]);
+        expect(new Uint8Array(youdaoRes.audio)).toEqual(new Uint8Array([1, 2]));
 
         setRuntimeFetch(async () => new Response('fail', {status: 503}));
         await expect(synthesizeYoudaoTts('hello', 'en-US')).rejects.toMatchObject({statusCode: 503});
@@ -291,6 +434,22 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
         expect(result.source).toBe('google');
         expect(result.voice).toBe('Google TTS');
         expect(new Uint8Array(result.audio)).toEqual(new Uint8Array([1, 99, 2, 99]));
+
+        // Out-of-order Google chunks emit strictly in order via onChunk.
+        const googleDeferred: Array<(res: Response) => void> = [];
+        setRuntimeFetch(() => new Promise<Response>((resolve) => { googleDeferred.push(resolve); }));
+        const googleEmitted: Array<{index: number; bytes: number[]}> = [];
+        const googleStream = synthesizeGoogleTts(`${'sentence '.repeat(25)}end.`, 'fr-FR', undefined, {
+            onChunk: (chunk) => googleEmitted.push({index: chunk.index, bytes: Array.from(new Uint8Array(chunk.audio))}),
+        });
+        await vi.waitFor(() => expect(googleDeferred).toHaveLength(2));
+        googleDeferred[1]!(audioBytes([2, 88]));
+        await Promise.resolve();
+        expect(googleEmitted).toEqual([]);
+        googleDeferred[0]!(audioBytes([1, 88]));
+        const googleRes = await googleStream;
+        expect(googleEmitted).toEqual([{index: 0, bytes: [1, 88]}, {index: 1, bytes: [2, 88]}]);
+        expect(new Uint8Array(googleRes.audio)).toEqual(new Uint8Array([1, 88, 2, 88]));
 
         setRuntimeFetch(async () => new Response('blocked', {status: 429}));
         await expect(synthesizeGoogleTts('hi', 'en')).rejects.toMatchObject({statusCode: 429});
@@ -478,8 +637,37 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
         }
 
         const pcmChunkBase64 = btoa(String.fromCharCode(1, 0, 2, 0));
-
-        // 1. Official default Realtime model: client_secrets -> WebSocket -> WAV, mapping non-realtime voice & clamping speed.
+        // Exercise both native Uint8Array.fromBase64 fast path and atob fallback path.
+        const originalFromBase64 = (Uint8Array as unknown as {fromBase64?: unknown}).fromBase64;
+        const fakeFromBase64 = vi.fn((value: string) => {
+            const bin = atob(value);
+            return Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+        });
+        Object.defineProperty(Uint8Array, 'fromBase64', {value: fakeFromBase64, configurable: true, writable: true});
+        try {
+            const wsNative = new FakeRealtimeSocket();
+            setRuntimeFetch(async () => new Response(JSON.stringify({value: 'ek_native_b64'}), {
+                status: 200,
+                headers: {'content-type': 'application/json'},
+            }));
+            const nativeRes = await synthesizeOpenAiTts('Fast base64', {
+                apiKey: 'sk-rt',
+                webSocketFactory: () => {
+                    queueMicrotask(() => {
+                        wsNative.emit('open');
+                        wsNative.emit('message', {data: JSON.stringify({type: 'response.output_audio.delta', delta: pcmChunkBase64})});
+                        wsNative.emit('message', {data: JSON.stringify({type: 'response.done', response: {status: 'completed'}})});
+                    });
+                    return wsNative;
+                },
+            });
+            expect(nativeRes.contentType).toBe('audio/wav');
+            expect(fakeFromBase64).toHaveBeenCalledWith(pcmChunkBase64);
+        } finally {
+            Object.defineProperty(Uint8Array, 'fromBase64', {value: undefined, configurable: true, writable: true});
+        }
+        try {
+            // 1. Official default Realtime model: client_secrets -> WebSocket -> WAV, mapping non-realtime voice & clamping speed.
         const secretRequests: Array<{url: string; body: Record<string, unknown>; headers: Record<string, string>}> = [];
         setRuntimeFetch(async (url, init) => {
             secretRequests.push({
@@ -759,6 +947,9 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
         const expectedRtTimeout = expect(wsTimeoutPromise).rejects.toMatchObject({name: 'TimeoutError'});
         await vi.advanceTimersByTimeAsync(60);
         await expectedRtTimeout;
+        } finally {
+            Object.defineProperty(Uint8Array, 'fromBase64', {value: originalFromBase64, configurable: true, writable: true});
+        }
     });
 });
 
@@ -898,6 +1089,33 @@ describe('Multi-source orchestrator, audio cache, pause/resume/rate controls and
         local.mockRejectedValueOnce(new Error('worker boom'));
         const localFirstFallback = await synthesize('fallback text', 'en-US', []);
         expect(localFirstFallback).toMatchObject({source: 'youdao', fallbackFrom: 'local'});
+
+        // Rate-agnostic cache key: when all configured online sources are google/youdao, changing speed hits cache in 0 ms.
+        const clientRateCache = new TtsAudioCache();
+        const googleOnly = vi.fn(async (): Promise<SelectionTtsAudio> => ({
+            audio: new Uint8Array([3, 4]).buffer,
+            contentType: 'audio/mpeg',
+            voice: 'Google TTS',
+            source: 'google',
+        }));
+        const youdaoOnly = vi.fn(async (): Promise<SelectionTtsAudio> => ({
+            audio: new Uint8Array([5, 6]).buffer,
+            contentType: 'audio/mpeg',
+            voice: 'Youdao (US)',
+            source: 'youdao',
+        }));
+        const rateAgnosticSynth = createSelectionTtsSynthesizer({
+            getMode: () => 'online-only',
+            getLocalVoice: () => 'auto',
+            getOnlineVoices: () => [],
+            getOnlineSources: () => ['google', 'youdao'],
+            onlineSynthesizers: {google: googleOnly, youdao: youdaoOnly},
+            synthesizeLocal: local,
+            cache: clientRateCache,
+        });
+        expect(await rateAgnosticSynth('speed test', 'en-US', [], undefined, 0.75)).toMatchObject({source: 'google'});
+        expect(await rateAgnosticSynth('speed test', 'en-US', [], undefined, 1.5)).toMatchObject({source: 'google', cached: true});
+        expect(googleOnly).toHaveBeenCalledOnce();
     });
 
     it('supports pause, resume, setRate and rate validation across background handler, offscreen adapter, router and player', async () => {
@@ -1297,8 +1515,26 @@ describe('Multi-source orchestrator, audio cache, pause/resume/rate controls and
                 setRate: vi.fn(async () => true),
             },
         }));
+        const originalCaches = (globalThis as {caches?: CacheStorage}).caches;
         try {
             const {createSelectionTtsRuntimeHandlers} = await import('@/src/app/background/selectionTtsRuntime');
+            Object.defineProperty(globalThis, 'caches', {value: undefined, configurable: true, writable: true});
+            createSelectionTtsRuntimeHandlers({
+                browser: 'chrome',
+                manifestVersion: 3,
+                offscreenDocument: true,
+                extensionDom: true,
+                selectionTtsExtensionPlayback: false,
+                areaTranslation: true,
+                imageTranslation: true,
+                chromeTranslation: false,
+                sidePanel: true,
+            } as never);
+            Object.defineProperty(globalThis, 'caches', {
+                value: {open: async () => ({match: async () => undefined, put: async () => undefined, delete: async () => false, keys: async () => []}), delete: async () => true},
+                configurable: true,
+                writable: true,
+            });
             const runtimeRouter = createBackgroundMessageRouter(createSelectionTtsRuntimeHandlers({
                 browser: 'chrome',
                 manifestVersion: 3,
@@ -1343,6 +1579,7 @@ describe('Multi-source orchestrator, audio cache, pause/resume/rate controls and
             expect(localMock).toHaveBeenCalledOnce();
             expect(sendTabMessage).toHaveBeenCalledOnce();
         } finally {
+            Object.defineProperty(globalThis, 'caches', {value: originalCaches, configurable: true, writable: true});
             warnSpy.mockRestore();
             vi.doUnmock('webextension-polyfill');
             vi.doUnmock('@/src/services/config/store');

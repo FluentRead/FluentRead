@@ -16,7 +16,7 @@ import {
   type Config,
   type DocumentQueueItem,
   type ParsedDocument,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export interface UseDocumentReadingMemoryOptions {
   config: Config;

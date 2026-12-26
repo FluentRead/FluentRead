@@ -11,7 +11,13 @@ import {
     runtimeFetch,
 } from '@/src/platform/http/runtime';
 import {createAbortError as createNamedAbortError, createTimeoutError} from '@/src/shared/function/abort';
-import {concatEdgeTtsAudio, splitTtsTextByChars} from './edgeTtsPolicy';
+import {
+    concatEdgeTtsAudio,
+    createOrderedChunkEmitter,
+    splitAdaptiveOnlineTtsText,
+    splitTtsTextByChars,
+    type OnlineTtsStreamChunk,
+} from './edgeTtsPolicy';
 import {isAcceptableAudioContentType, looksLikeHtmlOrJsonPayload} from './ttsResponseValidation';
 
 export interface YoudaoTtsAudio {
@@ -30,6 +36,7 @@ export interface YoudaoTtsLanguageSpec {
 export interface SynthesizeYoudaoTtsOptions {
     readonly timeoutMs?: number;
     readonly concurrency?: number;
+    readonly onChunk?: (chunk: OnlineTtsStreamChunk) => void;
 }
 
 export const youdaoTtsLimits = Object.freeze({
@@ -139,16 +146,20 @@ export async function synthesizeYoudaoTts(
         throw createTooLongYoudaoError();
     }
 
-    const chunks = splitTtsTextByChars(
-        trimmed,
-        youdaoTtsLimits.chunkChars,
+    const chunks = splitAdaptiveOnlineTtsText(
+        splitTtsTextByChars(
+            trimmed,
+            youdaoTtsLimits.chunkChars,
+            youdaoTtsLimits.maxChunks,
+            createTooLongYoudaoError,
+        ),
         youdaoTtsLimits.maxChunks,
-        createTooLongYoudaoError,
     );
 
     const timeoutMs = options?.timeoutMs ?? youdaoTtsLimits.defaultTimeoutMs;
     const concurrency = Math.max(1, options?.concurrency ?? youdaoTtsLimits.defaultConcurrency);
     const audioBuffers = new Array<ArrayBuffer>(chunks.length);
+    const emitter = createOrderedChunkEmitter(chunks.length, 'audio/mpeg', spec.voice, options?.onChunk);
     const batchController = new AbortController();
     const onCallerAbort = () => batchController.abort(signal?.reason);
     signal?.addEventListener('abort', onCallerAbort, {once: true});
@@ -169,6 +180,7 @@ export async function synthesizeYoudaoTts(
                     batchController.signal,
                     timeoutMs,
                 );
+                emitter?.push(currentIndex, audioBuffers[currentIndex]!);
             } catch (error) {
                 if (!hasError) {
                     hasError = true;

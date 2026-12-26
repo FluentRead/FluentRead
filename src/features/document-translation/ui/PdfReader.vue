@@ -214,9 +214,9 @@
                       </div>
                     </div>
                     <template v-for="entry in overlayPages.get(layout.page.pageNumber)" :key="entry.id">
-                      <div v-if="entry.translated" class="pdf-translation-block" :class="{overflowing: entry.overflow, vertical: entry.vertical, heading: entry.role === 'heading', 'selection-expanded': expandedSelectionBlocks.has(entry.id)}" :style="entryBoxStyle(entry)" :data-pdf-segment-index="entry.segmentIndex" :data-pdf-source-text="entry.source" :data-pdf-source-id="entry.id" :data-pdf-role="entry.role" data-i18n-ignore @pointerenter="showHighlight(layout, entry)">
+                      <div v-if="entry.translated" class="pdf-translation-block" :class="{overflowing: entry.overflow, vertical: entry.vertical, heading: entry.role === 'heading', 'selection-expanded': expandedSelectionBlocks.has(entry.id)}" :style="entryBoxStyle(layout.page.pageNumber, entry)" :data-pdf-segment-index="entry.segmentIndex" :data-pdf-source-text="entry.source" :data-pdf-source-id="entry.id" :data-pdf-role="entry.role" data-i18n-ignore @pointerenter="showHighlight(layout, entry)">
                         <i v-for="(rect, index) in entry.eraseStyles" :key="index" class="pdf-translation-erase" :style="rect" aria-hidden="true" />
-                        <p class="pdf-translation-text" :style="entryTextStyle(entry)" data-fluentread-pdf-lines><span v-for="(line, index) in entry.lines" :key="index" :class="{justified: line.justified}">{{ line.text }}</span></p>
+                        <p class="pdf-translation-text" :style="entryTextStyle(layout.page.pageNumber, entry)" data-fluentread-pdf-lines><span v-for="(line, index) in entry.lines" :key="index" :class="{justified: line.justified}">{{ line.text }}</span></p>
                         <button v-if="entry.overflow || continuationBySegment.has(entry.segmentIndex)" type="button" class="pdf-full-passage-button" data-fluentread-pdf-decoration :aria-label="t(continuationBySegment.has(entry.segmentIndex) ? 'document.pdfReading.crossPageContext' : 'document.pdfReading.fullPassage')" :title="t(continuationBySegment.has(entry.segmentIndex) ? 'document.pdfReading.crossPageContext' : 'document.pdfReading.fullPassage')" @click.stop="openFullPassage(layout.page.pageNumber, entry.segmentIndex)"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M10 5v11M3 4.5c2.4-.8 4.7-.5 7 1.2 2.3-1.7 4.6-2 7-1.2v10c-2.4-.8-4.7-.5-7 1.2-2.3-1.7-4.6-2-7-1.2z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
                       </div>
                       <span v-else-if="translating && entry.pending" class="pdf-translation-spinner" :class="{animated}" :data-loading-style="resolvedLoadingStyle" :style="entry.spinnerStyle" :data-pdf-pending-segment="entry.segmentIndex" data-fluentread-pdf-decoration role="status" :aria-label="t('document.pdfReading.translatingBlock')"><i class="pdf-spinner-glyph" /></span>
@@ -296,7 +296,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComponentPublicInstance} from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch, type ComponentPublicInstance} from 'vue';
 import {useUiI18n} from '@/src/ui/i18n';
 import PdfAnnotations from './PdfAnnotations.vue';
 import PdfFigureLabelsPanel, {type PdfFigureLineFeedback} from './PdfFigureLabelsPanel.vue';
@@ -314,14 +314,7 @@ import {fitPdfBlockText, pdfOverlayBlocks, type PdfBlockFit, type PdfOverlayBloc
 import {buildPdfReadingPlan, type PdfReadingPlan, type PdfReadingPresentation, type PdfReadingRegionEntry, type PdfReadingTextEntry} from '@/src/features/document-translation/core/pdfReadingPlan';
 import {sampledPdfBlockColors, acquirePdfDocument, renderPdfFigureImage} from '@/src/features/document-translation/ui/pdfPreview';
 import {collectPdfFigureImageTargets, type PdfFigureImageTarget, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
-import {
-  FIGURE_LIGHTBOX_MAX_ZOOM,
-  FIGURE_LIGHTBOX_MIN_ZOOM,
-  computeFigureLightboxSize,
-  computeSynchronizedScrollPosition,
-  shouldPlaceFigureControlsInside,
-  stepFigureLightboxZoom,
-} from './pdfFigureLightbox';
+import {FIGURE_LIGHTBOX_MAX_ZOOM, FIGURE_LIGHTBOX_MIN_ZOOM, computeFigureLightboxSize, computeSynchronizedScrollPosition, shouldPlaceFigureControlsInside, stepFigureLightboxZoom} from './pdfFigureLightbox';
 import {createHypothesisClient, injectHypothesisDocumentScript} from '@/src/features/hypothesis/public';
 import {installPdfHypothesisAdapter} from './pdfHypothesis';
 import {createPdfReaderRenderPort, PDF_READER_MAX_DYNAMIC_RESIDENT_PAGES, PDF_READER_MAX_RESIDENT_PAGES, pdfReaderDisplayRect, pdfReaderPageKey, pdfReaderPageWindow, PdfReaderScheduler, type PdfReaderMode, type PdfReaderPageState} from '@/src/features/document-translation/ui/pdfReader';
@@ -334,50 +327,56 @@ import {installDocumentZoomGestures, type DocumentZoomPoint} from './documentZoo
 import {captureVisiblePdfMaterialLocation, createPdfMaterialNavigation, resolvePdfMaterialSelection, waitPdfMaterialFrame, type PdfMaterialLocation} from './pdfMaterialNavigation';
 
 const annotationControls = ref<{markSelection(range: Range, kind: 'highlight' | 'underline'): boolean}>();
-const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; informationHighlight?: {preferences: InformationHighlightPreferences; available: boolean}; figureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>; figurePendingKeys?: ReadonlySet<string>; figureErrors?: Readonly<Record<string, string>>; canTranslateFigures?: boolean; canSaveFigureMemory?: boolean; canPromoteFigureGlossary?: boolean; figureLineFeedback?: Readonly<Record<string, Readonly<Record<number, PdfFigureLineFeedback>>>>}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true, outlineTranslationKey: '', figureImages: () => ({}), figurePendingKeys: () => new Set<string>(), figureErrors: () => ({}), canTranslateFigures: false, canSaveFigureMemory: false, canPromoteFigureGlossary: false, figureLineFeedback: () => ({})});
-const emit = defineEmits<{ 'update:presentation': [value: PdfReadingPresentation]; 'update:annotations': [value: PdfAnnotation[]]; 'page-change': [page: number]; 'material-position-change': []; 'source-edit': [segmentIndex?: number]; 'translate-figure': [target: PdfFigureImageTarget]; 'translate-all-figures': []; 'edit-figure-line': [payload: {target: PdfFigureImageTarget; lineIndex: number; text: string}]; 'save-figure-memory': [payload: {target: PdfFigureImageTarget; lineIndex: number}]; 'promote-figure-glossary': [payload: {target: PdfFigureImageTarget; lineIndex: number}] }>();
+const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; translationBatchVersion?: number; lastBatchSegmentIds?: readonly number[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; informationHighlight?: {preferences: InformationHighlightPreferences; available: boolean}; figureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>; figurePendingKeys?: ReadonlySet<string>; figureErrors?: Readonly<Record<string, string>>; canTranslateFigures?: boolean; canSaveFigureMemory?: boolean; canPromoteFigureGlossary?: boolean; figureLineFeedback?: Readonly<Record<string, Readonly<Record<number, PdfFigureLineFeedback>>>>}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true, outlineTranslationKey: '', figureImages: () => ({}), figurePendingKeys: () => new Set<string>(), figureErrors: () => ({}), canTranslateFigures: false, canSaveFigureMemory: false, canPromoteFigureGlossary: false, figureLineFeedback: () => ({})});
+const emit = defineEmits<{ 'update:presentation': [value: PdfReadingPresentation]; 'update:annotations': [value: PdfAnnotation[]]; 'page-change': [page: number]; 'visible-page-range': [range: {firstPage: number; lastPage: number; currentPage: number}]; 'material-position-change': []; 'source-edit': [segmentIndex?: number]; 'translate-figure': [target: PdfFigureImageTarget]; 'translate-all-figures': []; 'edit-figure-line': [payload: {target: PdfFigureImageTarget; lineIndex: number; text: string}]; 'save-figure-memory': [payload: {target: PdfFigureImageTarget; lineIndex: number}]; 'promote-figure-glossary': [payload: {target: PdfFigureImageTarget; lineIndex: number}] }>();
 const resolvedLoadingStyle = ref<ConcreteTranslationLoadingStyle>(resolveTranslationLoadingStyle(props.loadingStyle));
 watch(() => [props.loadingStyle, props.translating] as const, ([style, translating], [, wasTranslating]) => {
-  if (style !== 'each-random' || (translating && !wasTranslating)) {
-    resolvedLoadingStyle.value = resolveTranslationLoadingStyle(style, {previousStyle: resolvedLoadingStyle.value});
-  }
+  if (style !== 'each-random' || (translating && !wasTranslating)) resolvedLoadingStyle.value = resolveTranslationLoadingStyle(style, {previousStyle: resolvedLoadingStyle.value});
 });
-const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
-const PRESENTATIONS: PdfReadingPresentation[] = ['layout', 'readable'];
-const PAGE_GUTTER = 12;
-const RASTER_REFRESH_DELAY_MS = 160;
-const SEARCH_DEBOUNCE_MS = 150;
-const SCROLL_SETTLE_DELAY_MS = 80;
+const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3], PRESENTATIONS: PdfReadingPresentation[] = ['layout', 'readable'];
+const PAGE_GUTTER = 12, RASTER_REFRESH_DELAY_MS = 160, SEARCH_DEBOUNCE_MS = 150, SCROLL_SETTLE_DELAY_MS = 80;
 const SERIF_FAMILY = '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, Georgia, "Times New Roman", serif';
 const SANS_FAMILY = '"Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "Arial Unicode MS", Arial, sans-serif';
+const EMPTY_ANNOTATIONS_BY_ID = new Map<string, {highlight?: string; underline?: string}>();
 const annotationsByPage = computed(() => {
   const map = new Map<number, PdfAnnotation[]>();
   for (const annotation of props.annotations) {const list = map.get(annotation.page) ?? []; list.push(annotation); map.set(annotation.page, list);}
   return map;
 });
-function paragraphAnnotations(entry: PdfReadingTextEntry): PdfAnnotation[] {
-  const list = annotationsByPage.value.get(entry.pageNumber);
-  if (!list?.length) return [];
-  const page = pageByNumber.value.get(entry.pageNumber);
-  if (!page) return [];
-  const source = pdfReaderDisplayRect(entry.sourceRect, page);
-  return list.filter(annotation => annotation.rects.some(rect =>
-    rect.x * page.width < source.x + source.width && (rect.x + rect.width) * page.width > source.x && rect.y * page.height < source.y + source.height && (rect.y + rect.height) * page.height > source.y));
-}
+const paragraphAnnotationsById = computed(() => {
+  if (!annotationsByPage.value.size || !readable.value) return EMPTY_ANNOTATIONS_BY_ID;
+  const result = new Map<string, {highlight?: string; underline?: string}>();
+  for (const [pageNumber, plan] of readingPlans.value) {
+    const list = annotationsByPage.value.get(pageNumber);
+    const page = list?.length ? pageByNumber.value.get(pageNumber) : undefined;
+    if (!list?.length || !page) continue;
+    for (const entry of plan.entries) {
+      if (entry.kind !== 'text') continue;
+      const source = pdfReaderDisplayRect(entry.sourceRect, page);
+      let highlight: string | undefined, underline: string | undefined;
+      for (const annotation of list) {
+        if (highlight && underline) break;
+        if (!annotation.rects.some(rect => rect.x * page.width < source.x + source.width && (rect.x + rect.width) * page.width > source.x && rect.y * page.height < source.y + source.height && (rect.y + rect.height) * page.height > source.y)) continue;
+        if (annotation.kind === 'highlight' && !highlight) highlight = PDF_ANNOTATION_COLORS[annotation.color];
+        else if (annotation.kind === 'underline' && !underline) underline = PDF_ANNOTATION_COLORS[annotation.color];
+      }
+      if (highlight || underline) result.set(entry.id, {highlight, underline});
+    }
+  }
+  return result;
+});
 function paragraphAnnotationStyle(entry: PdfReadingTextEntry): Record<string, string> {
-  const annotations = paragraphAnnotations(entry);
-  if (!annotations.length) return {};
-  return {'--pdf-annotation-highlight': PDF_ANNOTATION_COLORS[annotations.find(annotation => annotation.kind === 'highlight')?.color ?? 'yellow'],
-    '--pdf-annotation-underline': PDF_ANNOTATION_COLORS[annotations.find(annotation => annotation.kind === 'underline')?.color ?? 'green']};
+  const mark = paragraphAnnotationsById.value.get(entry.id);
+  if (!mark) return {};
+  return {'--pdf-annotation-highlight': mark.highlight ?? PDF_ANNOTATION_COLORS.yellow, '--pdf-annotation-underline': mark.underline ?? PDF_ANNOTATION_COLORS.green};
 }
 function isReadingSearchHit(entry: PdfReadingTextEntry): boolean {
   const hit = activeSearchHit.value;
-  if (!hit || hit.pageNumber !== entry.pageNumber) return false;
-  return entry.segmentIndex >= 0 ? hit.segmentIndex === entry.segmentIndex : hit.sourceId === entry.id;
+  return Boolean(hit && hit.pageNumber === entry.pageNumber && (entry.segmentIndex >= 0 ? hit.segmentIndex === entry.segmentIndex : hit.sourceId === entry.id));
 }
 function paragraphClasses(entry: PdfReadingTextEntry): Record<string, boolean> {
-  const annotations = paragraphAnnotations(entry);
-  return {'pdf-reading-heading': entry.role === 'heading', 'pdf-reading-caption': entry.role === 'caption', 'pdf-reading-metadata': entry.role === 'metadata', 'pdf-reading-footer': entry.role === 'footer', 'pdf-reading-untranslated': !entry.translated, 'pdf-bilingual-pair': props.mode === 'bilingual' && entry.translated, 'pdf-reading-search-hit': isReadingSearchHit(entry), 'pdf-annotated-highlight': annotations.some(annotation => annotation.kind === 'highlight'), 'pdf-annotated-underline': annotations.some(annotation => annotation.kind === 'underline')};
+  const mark = paragraphAnnotationsById.value.get(entry.id);
+  return {'pdf-reading-heading': entry.role === 'heading', 'pdf-reading-caption': entry.role === 'caption', 'pdf-reading-metadata': entry.role === 'metadata', 'pdf-reading-footer': entry.role === 'footer', 'pdf-reading-untranslated': !entry.translated, 'pdf-bilingual-pair': props.mode === 'bilingual' && entry.translated, 'pdf-reading-search-hit': isReadingSearchHit(entry), 'pdf-annotated-highlight': Boolean(mark?.highlight), 'pdf-annotated-underline': Boolean(mark?.underline)};
 }
 const presentation = ref<PdfReadingPresentation>(props.presentation);
 watch(() => props.presentation, value => {presentation.value = value;});
@@ -638,15 +637,17 @@ function submitSearch(direction: 1 | -1): void {
   stepSearch(direction);
 }
 watch(searchQuery, value => {if (searchInputValue.value !== value) searchInputValue.value = value;});
+const EMPTY_SEARCH_HITS: Array<{pageIndex: number; pageNumber: number; rotation?: number; segmentIndex: number; sourceId: string; x: number; y: number; width: number; height: number}> = [];
 const searchHits = computed(() => {
   const query = searchQuery.value.trim().toLocaleLowerCase();
   if (!query) {
     if (translationLowerCache.size) translationLowerCache.clear();
-    return [];
+    return EMPTY_SEARCH_HITS;
   }
+  const translations = props.translations;
   return pages.value.flatMap((page, pageIndex) => page.blocks.flatMap((block, blockIndex) => {
     const source = props.document.segments[block.segmentIndex]?.source ?? block.source ?? (block.lines ?? []).map(line => line.text).join(' ');
-    const translation = block.segmentIndex >= 0 ? (props.translations[block.segmentIndex] ?? '') : '';
+    const translation = block.segmentIndex >= 0 ? (translations[block.segmentIndex] ?? '') : '';
     const sourceId = `pdf-${page.pageNumber}-${block.segmentIndex >= 0 ? `segment-${block.segmentIndex}` : `block-${blockIndex}`}`;
     return cachedBlockSourceLower(block, source).includes(query) || cachedTranslationLower(block.segmentIndex, translation).includes(query)
       ? [{pageIndex, pageNumber: page.pageNumber, rotation: page.rotation, segmentIndex: block.segmentIndex, sourceId, x: block.x, y: block.y, width: block.width, height: block.height}]
@@ -711,27 +712,76 @@ const blockByPageSegment = computed(() => {
   const map = new Map<number, Map<number, PdfDocumentBlock>>();
   for (const page of pages.value) {
     const blocks = new Map<number, PdfDocumentBlock>();
-    for (const block of page.blocks) {
-      if (block.segmentIndex >= 0 && !blocks.has(block.segmentIndex)) blocks.set(block.segmentIndex, block);
-    }
+    for (const block of page.blocks) if (block.segmentIndex >= 0 && !blocks.has(block.segmentIndex)) blocks.set(block.segmentIndex, block);
     map.set(page.pageNumber, blocks);
   }
   return map;
 });
+const pagesBySegmentIndex = computed(() => {
+  const map = new Map<number, number[]>();
+  for (const page of pages.value) {
+    for (const segIdx of page.segmentIndexes) {
+      const list = map.get(segIdx);
+      if (list) list.push(page.pageNumber);
+      else map.set(segIdx, [page.pageNumber]);
+    }
+  }
+  return map;
+});
+const dirtyPageVersions = new Map<number, number>();
+let dirtyGlobalVersion = 0, dirtyOutlineVersion = 0, lastSyncedBatchVersion: number | undefined, lastSyncedTranslationsRef: readonly string[] | undefined;
+let firstTranslatedDoc: ParsedDocument | undefined, firstTranslatedIndex = -1;
+function syncDirtyBatch(): boolean {
+  const nextVersion = props.translationBatchVersion, translations = props.translations;
+  if (nextVersion === undefined) return false;
+  if (lastSyncedBatchVersion === undefined) {
+    lastSyncedBatchVersion = nextVersion; lastSyncedTranslationsRef = translations;
+    return true;
+  }
+  if (nextVersion === lastSyncedBatchVersion) return translations === lastSyncedTranslationsRef;
+  const ids = props.lastBatchSegmentIds;
+  if (ids?.length) {
+    const touched = new Set<number>();
+    let outlineHit = false;
+    for (let i = 0; i < ids.length; i += 1) {
+      const segId = ids[i];
+      const pageNums = pagesBySegmentIndex.value.get(segId);
+      if (pageNums) for (let j = 0; j < pageNums.length; j += 1) touched.add(pageNums[j]);
+      if (!outlineHit && outlineSegmentIndexes.value.has(segId)) outlineHit = true;
+    }
+    for (const pageNumber of touched) dirtyPageVersions.set(pageNumber, (dirtyPageVersions.get(pageNumber) ?? 0) + 1);
+    if (outlineHit) dirtyOutlineVersion += 1;
+  } else {
+    dirtyGlobalVersion += 1; dirtyOutlineVersion += 1;
+  }
+  lastSyncedBatchVersion = nextVersion; lastSyncedTranslationsRef = translations;
+  return true;
+}
 const numericZoom = computed(() => zoom.value === 'fit' || zoom.value === 'page' ? 1 : Number(zoom.value));
 const readingFontSize = computed(() => 16 * numericZoom.value * textScale.value);
 const readingHeights = shallowRef(new Map<number, number>());
 const readable = computed(() => presentation.value === 'readable');
 const reflowSplitActive = computed(() => readable.value && props.mode === 'bilingual' && reflowBilingualLayout.value === 'split' && viewportWidth.value >= 1100);
 const hasAnyTranslation = computed(() => {
-  const length = Math.min(props.document.segments.length, props.translations.length);
-  for (let index = 0; index < length; index += 1) {
-    if (hasDistinctTranslation(props.document.segments[index]?.source ?? '', props.translations[index])) return true;
+  const batchMode = syncDirtyBatch();
+  const doc = props.document, translations = props.translations, segments = doc.segments;
+  if (firstTranslatedDoc === doc && firstTranslatedIndex >= 0 && hasDistinctTranslation(segments[firstTranslatedIndex]?.source ?? '', translations[firstTranslatedIndex])) return true;
+  if (batchMode && props.lastBatchSegmentIds?.length && firstTranslatedDoc === doc) {
+    for (const segId of props.lastBatchSegmentIds) {
+      if (hasDistinctTranslation(segments[segId]?.source ?? '', translations[segId])) {firstTranslatedIndex = segId; return true;}
+    }
+    return false;
   }
+  firstTranslatedDoc = doc;
+  const length = Math.min(segments.length, translations.length);
+  for (let index = 0; index < length; index += 1) {
+    if (hasDistinctTranslation(segments[index]?.source ?? '', translations[index])) {firstTranslatedIndex = index; return true;}
+  }
+  firstTranslatedIndex = -1;
   return false;
 });
 const showPreTranslationHint = computed(() => props.mode === 'bilingual' && !readable.value && !hasAnyTranslation.value && !props.translating);
-const readingPlanPageCache = new WeakMap<PdfDocumentPage, {document: ParsedDocument; mode: PdfReaderMode; signature: string; plan: PdfReadingPlan}>();
+const readingPlanPageCache = new WeakMap<PdfDocumentPage, {document: ParsedDocument; mode: PdfReaderMode; globalVersion: number; pageVersion: number; signature?: string; plan: PdfReadingPlan}>();
 let lastReadingPlans = new Map<number, PdfReadingPlan>();
 const readingPlans = computed(() => {
   const map = new Map<number, PdfReadingPlan>();
@@ -740,33 +790,33 @@ const readingPlans = computed(() => {
     lastReadingPlans = map;
     return map;
   }
-  const doc = props.document;
-  const mode = props.mode;
-  const translations = mode === 'source' ? [] : props.translations;
+  const doc = props.document, mode = props.mode, translations = mode === 'source' ? [] : props.translations;
+  const batchMode = mode !== 'source' && syncDirtyBatch();
   for (const index of residentIndexes.value) {
     const page = pages.value[index];
     if (!page) continue;
-    let signature = '';
-    if (mode !== 'source') {
-      for (let i = 0; i < page.segmentIndexes.length; i += 1) {
-        const segIdx = page.segmentIndexes[i];
-        signature += `${segIdx}:${translations[segIdx] ?? ''}\x1f`;
-      }
-    }
+    const pageVersion = dirtyPageVersions.get(page.pageNumber) ?? 0;
     const cached = readingPlanPageCache.get(page);
-    if (cached && cached.document === doc && cached.mode === mode && cached.signature === signature) {
+    if (batchMode && cached && cached.document === doc && cached.mode === mode && cached.globalVersion === dirtyGlobalVersion && cached.pageVersion === pageVersion) {
       map.set(page.pageNumber, cached.plan);
       continue;
     }
+    let signature: string | undefined;
+    if (!batchMode) {
+      signature = '';
+      if (mode !== 'source') for (let i = 0; i < page.segmentIndexes.length; i += 1) signature += `${page.segmentIndexes[i]}:${translations[page.segmentIndexes[i]] ?? ''}\x1f`;
+      if (cached && cached.document === doc && cached.mode === mode && cached.signature === signature) {
+        map.set(page.pageNumber, cached.plan);
+        continue;
+      }
+    }
     const plan = buildPdfReadingPlan(doc, page, translations);
-    readingPlanPageCache.set(page, {document: doc, mode, signature, plan});
+    readingPlanPageCache.set(page, {document: doc, mode, globalVersion: dirtyGlobalVersion, pageVersion, signature, plan});
     map.set(page.pageNumber, plan);
   }
   if (map.size === lastReadingPlans.size) {
     let unchanged = true;
-    for (const [pageNumber, plan] of map) {
-      if (lastReadingPlans.get(pageNumber) !== plan) {unchanged = false; break;}
-    }
+    for (const [pageNumber, plan] of map) if (lastReadingPlans.get(pageNumber) !== plan) {unchanged = false; break;}
     if (unchanged) return lastReadingPlans;
   }
   lastReadingPlans = map;
@@ -883,30 +933,34 @@ interface OverlayEntry {
 }
 const MAX_BLOCK_COLOR_ENTRIES = 200;
 const overlayBlocks = new WeakMap<PdfDocumentPage, PdfOverlayBlock[]>();
-const overlayPageCache = new WeakMap<PdfDocumentPage, {document: ParsedDocument; styleKey: string; signature: string; entries: OverlayEntry[]}>();
+const overlayPageCache = new WeakMap<PdfDocumentPage, {document: ParsedDocument; styleKey: string; globalVersion: number; pageVersion: number; signature?: string; entries: OverlayEntry[]}>();
 const fitCache = new WeakMap<PdfOverlayBlock, {text: string; style: string; fit: PdfBlockFit; lines: OverlayLine[]}>();
-const blockColors = shallowRef(new Map<string, {background: string; foreground: string}>());
+const blockColors = new Map<string, {background: string; foreground: string}>();
+const blockColorEntryPage = new Map<string, number>();
+const pageBlockColors = shallowReactive<Record<number, Map<string, {background: string; foreground: string}> | undefined>>({});
 const highlight = ref<{pageNumber: number; style: Record<string, string>}>();
 /** 目录优先采用 PDF 原生书签（匹配已有译文标题），无书签时回退到版面分析识别出的标题。 */
 interface OutlineItem {id: string; pageIndex: number; y: number; level: number; source: string; segmentIndex: number}
 interface NativeOutlineEntry {id: string; pageIndex: number; y: number; level: number; source: string}
 interface PdfJsOutlineNode {title?: string; dest?: string | unknown[] | null; items?: PdfJsOutlineNode[]}
-const outlineOpen = ref(false);
-/** 目录标题的语言由读者选择；选了译文而某个标题尚未译出时先显示原文。 */
-const outlineLanguage = ref<'source' | 'translated'>('translated');
-const activeOutlineId = ref('');
+const outlineOpen = ref(false), outlineLanguage = ref<'source' | 'translated'>('translated'), activeOutlineId = ref('');
 const nativeOutline = shallowRef<NativeOutlineEntry[]>([]);
 const fallbackOutlineTranslations = shallowRef<ReadonlyMap<string, string>>(new Map());
-let outlineLease: ReturnType<typeof acquirePdfDocument> | undefined;
-let outlineGeneration = 0;
-let outlineTranslationController: AbortController | undefined;
-let outlineTranslationKeyUsed = '';
-let attemptedOutlineTitles = new Set<string>();
-
-function releaseOutlineLease(): void {
-  outlineLease?.release();
-  outlineLease = undefined;
+let outlineLease: ReturnType<typeof acquirePdfDocument> | undefined, outlineGeneration = 0;
+let outlinePending = false, outlineTimer: ReturnType<typeof setTimeout> | undefined;
+let outlineTranslationController: AbortController | undefined, outlineTranslationKeyUsed = '', attemptedOutlineTitles = new Set<string>();
+function cancelDeferredOutline(): void {clearTimeout(outlineTimer); outlineTimer = undefined; outlinePending = false;}
+function scheduleNativeOutline(immediate = false): void {
+  if (!outlinePending || closed) return;
+  clearTimeout(outlineTimer); outlineTimer = undefined;
+  if (immediate || outlineOpen.value || props.outlineTarget) {outlinePending = false; void loadNativeOutline(); return;}
+  outlineTimer = setTimeout(() => {outlineTimer = undefined; if (!closed && outlinePending) {outlinePending = false; void loadNativeOutline();}}, 600);
 }
+function clearBlockColors(): void {
+  blockColors.clear(); blockColorEntryPage.clear();
+  for (const key of Object.keys(pageBlockColors)) delete pageBlockColors[Number(key)];
+}
+function releaseOutlineLease(): void {outlineLease?.release(); outlineLease = undefined;}
 function resetOutlineTranslations(): void {
   const controller = outlineTranslationController;
   outlineTranslationController = undefined;
@@ -1036,52 +1090,40 @@ function syncFallbackOutlineTranslations(): void {
     }
   });
 }
-let outlineItemsCache: {
-  sourceList: readonly OutlineItem[];
-  language: 'source' | 'translated';
-  fallback: ReadonlyMap<string, string>;
-  signature: string;
-  items: Array<OutlineItem & {title: string}>;
-} | null = null;
-const fallbackPageOutline = computed<OutlineItem[]>(() => pages.value.map((page, pageIndex) => ({
-  id: `pdf-page-${page.pageNumber}`,
-  pageIndex,
-  y: 0,
-  level: 1,
-  source: t('document.pdfReading.pageNumber', {page: page.pageNumber}),
-  segmentIndex: -1,
-})));
+const outlineSegmentIndexes = computed(() => {
+  const set = new Set<number>();
+  for (const item of outline.value) if (item.segmentIndex >= 0) set.add(item.segmentIndex);
+  return set;
+});
+let outlineItemsCache: {sourceList: readonly OutlineItem[]; language: 'source' | 'translated'; fallback: ReadonlyMap<string, string>; globalVersion: number; outlineVersion: number; signature?: string; items: Array<OutlineItem & {title: string}>} | null = null;
+const fallbackPageOutline = computed<OutlineItem[]>(() => pages.value.map((page, pageIndex) => ({id: `pdf-page-${page.pageNumber}`, pageIndex, y: 0, level: 1, source: t('document.pdfReading.pageNumber', {page: page.pageNumber}), segmentIndex: -1})));
 const outlineItems = computed(() => {
   const baseList: readonly OutlineItem[] = outline.value.length ? outline.value : fallbackPageOutline.value;
-  const language = outlineLanguage.value;
-  const fallback = fallbackOutlineTranslations.value;
-  let signature = '';
-  if (language === 'translated') {
-    for (let i = 0; i < baseList.length; i += 1) {
-      const segIdx = baseList[i].segmentIndex;
-      if (segIdx >= 0) signature += `${segIdx}:${props.translations[segIdx] ?? ''}\x1f`;
-    }
+  const language = outlineLanguage.value, fallback = fallbackOutlineTranslations.value;
+  if (language !== 'translated') {
+    if (outlineItemsCache && outlineItemsCache.sourceList === baseList && outlineItemsCache.language === language) return outlineItemsCache.items;
+    const items = baseList.map(item => ({...item, title: item.source}));
+    outlineItemsCache = {sourceList: baseList, language, fallback, globalVersion: dirtyGlobalVersion, outlineVersion: dirtyOutlineVersion, items};
+    return items;
   }
-  if (
-    outlineItemsCache
-    && outlineItemsCache.sourceList === baseList
-    && outlineItemsCache.language === language
-    && outlineItemsCache.fallback === fallback
-    && outlineItemsCache.signature === signature
-  ) {
-    return outlineItemsCache.items;
+  const translations = props.translations;
+  const batchMode = syncDirtyBatch();
+  if (batchMode && outlineItemsCache && outlineItemsCache.sourceList === baseList && outlineItemsCache.language === language && outlineItemsCache.fallback === fallback && outlineItemsCache.globalVersion === dirtyGlobalVersion && outlineItemsCache.outlineVersion === dirtyOutlineVersion) return outlineItemsCache.items;
+  let signature: string | undefined;
+  if (!batchMode) {
+    signature = '';
+    for (let i = 0; i < baseList.length; i += 1) {const segIdx = baseList[i].segmentIndex; if (segIdx >= 0) signature += `${segIdx}:${translations[segIdx] ?? ''}\x1f`;}
+    if (outlineItemsCache && outlineItemsCache.sourceList === baseList && outlineItemsCache.language === language && outlineItemsCache.fallback === fallback && outlineItemsCache.signature === signature) return outlineItemsCache.items;
   }
   const items = baseList.map(item => {
-    if (language !== 'translated') return {...item, title: item.source};
     if (item.segmentIndex >= 0) {
       const segmentSource = props.document.segments[item.segmentIndex]?.source ?? item.source;
-      const translated = resolvePdfOutlineTranslation(item.source, segmentSource, props.translations[item.segmentIndex]);
-      return {...item, title: translated ?? item.source};
+      return {...item, title: resolvePdfOutlineTranslation(item.source, segmentSource, translations[item.segmentIndex]) ?? item.source};
     }
     const fallbackTitle = fallback.get(item.source);
     return {...item, title: hasDistinctTranslation(item.source, fallbackTitle) ? fallbackTitle! : item.source};
   });
-  outlineItemsCache = {sourceList: baseList, language, fallback, signature, items};
+  outlineItemsCache = {sourceList: baseList, language, fallback, globalVersion: dirtyGlobalVersion, outlineVersion: dirtyOutlineVersion, signature, items};
   return items;
 });
 const outlineByPosition = computed(() => outlineItems.value.map((item, order) => {
@@ -1130,13 +1172,56 @@ function measureText(family: string): (text: string, fontSize: number, weight: n
 }
 function isPending(segmentIndex: number): boolean {return !props.translations[segmentIndex]?.trim();}
 const px = (value: number) => `${Math.round(value * 100) / 100}px`;
-function entryBoxStyle(entry: OverlayEntry): Record<string, string> {
-  const background = blockColors.value.get(entry.id)?.background;
+function entryBoxStyle(pageNumber: number, entry: OverlayEntry): Record<string, string> {
+  const background = pageBlockColors[pageNumber]?.get(entry.id)?.background;
   return background ? {...entry.boxStyle, '--pdf-block-background': background} : entry.boxStyle;
 }
-function entryTextStyle(entry: OverlayEntry): Record<string, string> {
-  const foreground = blockColors.value.get(entry.id)?.foreground;
+function entryTextStyle(pageNumber: number, entry: OverlayEntry): Record<string, string> {
+  const foreground = pageBlockColors[pageNumber]?.get(entry.id)?.foreground;
   return foreground ? {...entry.textStyle, color: foreground} : entry.textStyle;
+}
+type EraseRect = {left: number; top: number; right: number; bottom: number};
+function clipEraseAgainstPreserved(rect: EraseRect, preserved: readonly {x: number; y: number; width: number; height: number}[]): EraseRect[] {
+  let pieces: EraseRect[] = [rect];
+  for (const region of preserved) {
+    const rLeft = region.x, rTop = region.y, rRight = region.x + region.width, rBottom = region.y + region.height;
+    const next: EraseRect[] = [];
+    for (const piece of pieces) {
+      if (rRight <= piece.left || rLeft >= piece.right || rBottom <= piece.top || rTop >= piece.bottom) {next.push(piece); continue;}
+      // 保留区仅横向切分擦除带，避免抹掉行内/旁边的公式与插图。
+      if (rLeft > piece.left) next.push({left: piece.left, top: piece.top, right: rLeft, bottom: piece.bottom});
+      if (rRight < piece.right) next.push({left: rRight, top: piece.top, right: piece.right, bottom: piece.bottom});
+    }
+    pieces = next;
+    if (!pieces.length) break;
+  }
+  return pieces;
+}
+function buildMergedEraseStyles(block: PdfDocumentBlock, boundary: {x: number; y: number; width: number; height: number} | undefined, preserved: readonly {x: number; y: number; width: number; height: number}[]): Array<Record<string, string>> {
+  const isFigureText = block.kind === 'figure-text';
+  const rawRects = isFigureText ? block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]) : block.lines;
+  const sourceRects = rawRects?.length ? rawRects : [block];
+  const minLeft = boundary ? boundary.x + 0.5 : -Infinity, minTop = boundary ? boundary.y + 0.5 : -Infinity;
+  const maxRight = boundary ? boundary.x + boundary.width - 0.5 : Infinity, maxBottom = boundary ? boundary.y + boundary.height - 0.5 : Infinity;
+  const clipped: EraseRect[] = [];
+  for (const rect of sourceRects) {
+    const base: EraseRect = {left: Math.max(rect.x - 1, minLeft), top: Math.max(rect.y - 1, minTop), right: Math.min(rect.x + rect.width + 1, maxRight), bottom: Math.min(rect.y + rect.height + 2, maxBottom)};
+    if (base.right <= base.left || base.bottom <= base.top) continue;
+    if (isFigureText || !preserved.length) clipped.push(base);
+    else clipped.push(...clipEraseAgainstPreserved(base, preserved));
+  }
+  if (!isFigureText && clipped.length > 1) {
+    clipped.sort((a, b) => a.top - b.top || a.left - b.left);
+    const merged: EraseRect[] = [clipped[0]];
+    for (let i = 1; i < clipped.length; i += 1) {
+      const prev = merged[merged.length - 1], curr = clipped[i];
+      if (curr.top <= prev.bottom + 2 && Math.abs(curr.left - prev.left) <= 2 && Math.abs(curr.right - prev.right) <= 2) {
+        prev.left = Math.min(prev.left, curr.left); prev.right = Math.max(prev.right, curr.right); prev.bottom = Math.max(prev.bottom, curr.bottom);
+      } else merged.push(curr);
+    }
+    return merged.map(r => ({left: px(r.left - block.x), top: px(r.top - block.y), width: px(r.right - r.left), height: px(r.bottom - r.top)}));
+  }
+  return clipped.map(r => ({left: px(r.left - block.x), top: px(r.top - block.y), width: px(r.right - r.left), height: px(r.bottom - r.top)}));
 }
 let lastOverlayPages = new Map<number, OverlayEntry[]>();
 const overlayPages = computed(() => {
@@ -1146,36 +1231,36 @@ const overlayPages = computed(() => {
     lastOverlayPages = result;
     return result;
   }
-  const styleKey = `${textScale.value}|${textFont.value}`;
-  const translations = props.translations;
-  const segments = props.document.segments;
+  const styleKey = `${textScale.value}|${textFont.value}`, translations = props.translations, segments = props.document.segments;
+  const batchMode = syncDirtyBatch();
   for (const index of residentIndexes.value) {
     const page = pages.value[index];
     if (!page) continue;
     let blocks = overlayBlocks.get(page);
     if (!blocks) overlayBlocks.set(page, blocks = pdfOverlayBlocks(page));
-    // 仅基于当前常驻页涉及的片段译文构造签名：后台翻译其他页面时直接复用本页缓存数组，零重算与分配。
-    let signature = '';
-    for (let i = 0; i < blocks.length; i += 1) {
-      const segIdx = blocks[i].block.segmentIndex;
-      signature += `${segIdx}:${translations[segIdx] ?? ''}\x1f`;
-    }
+    const pageVersion = dirtyPageVersions.get(page.pageNumber) ?? 0;
     const cachedPage = overlayPageCache.get(page);
-    if (cachedPage && cachedPage.document === props.document && cachedPage.styleKey === styleKey && cachedPage.signature === signature) {
+    if (batchMode && cachedPage && cachedPage.document === props.document && cachedPage.styleKey === styleKey && cachedPage.globalVersion === dirtyGlobalVersion && cachedPage.pageVersion === pageVersion) {
       result.set(page.pageNumber, cachedPage.entries);
       continue;
     }
-    const figureRegions = (page.preservedRegions ?? []).filter(region => region.kind === 'figure');
+    let signature: string | undefined;
+    if (!batchMode) {
+      signature = '';
+      for (let i = 0; i < blocks.length; i += 1) {const segIdx = blocks[i].block.segmentIndex; signature += `${segIdx}:${translations[segIdx] ?? ''}\x1f`;}
+      if (cachedPage && cachedPage.document === props.document && cachedPage.styleKey === styleKey && cachedPage.signature === signature) {
+        result.set(page.pageNumber, cachedPage.entries);
+        continue;
+      }
+    }
+    const preservedRegions = page.preservedRegions ?? [];
+    const figureRegions = preservedRegions.filter(region => region.kind === 'figure');
     const entries = blocks.map(geometry => {
       const {block, spaceBelow, spaceRight} = geometry;
-      const source = segments[block.segmentIndex]?.source ?? '';
-      const value = translations[block.segmentIndex] ?? '';
-      const translated = hasDistinctTranslation(source, value);
-      const id = `pdf-${page.pageNumber}-segment-${block.segmentIndex}`;
-      const lines = block.lines?.length ? block.lines : [block];
-      const last = lines[lines.length - 1];
-      const spinnerSize = Math.max(10, Math.min(16, block.fontSize));
-      const vertical = block.textAngle === -90 || block.textAngle === 90;
+      const source = segments[block.segmentIndex]?.source ?? '', value = translations[block.segmentIndex] ?? '';
+      const translated = hasDistinctTranslation(source, value), id = `pdf-${page.pageNumber}-segment-${block.segmentIndex}`;
+      const lines = block.lines?.length ? block.lines : [block], last = lines[lines.length - 1];
+      const spinnerSize = Math.max(10, Math.min(16, block.fontSize)), vertical = block.textAngle === -90 || block.textAngle === 90;
       const entry: OverlayEntry = {
         id, segmentIndex: block.segmentIndex, source, role: block.kind ?? 'text', translated, pending: !value.trim(), overflow: false, vertical, lines: [],
         rect: {x: block.x, y: block.y, width: block.width, height: block.height},
@@ -1183,11 +1268,8 @@ const overlayPages = computed(() => {
         spinnerStyle: {left: px(last.x + last.width + 2), top: px(last.y + last.height / 2 - 8), transform: `scale(${Math.round(spinnerSize / 16 * 100) / 100})`},
       };
       if (!translated) return entry;
-      const singleLine = block.lineCount <= 1;
-      const width = block.width + (singleLine && !vertical ? spaceRight : 0);
-      const height = block.height + (vertical ? 0 : spaceBelow);
-      const boxWidth = vertical ? Math.max(height, block.fontSize * 6) : width;
-      const boxHeight = vertical ? Math.max(width, block.fontSize * 1.1) : height;
+      const singleLine = block.lineCount <= 1, width = block.width + (singleLine && !vertical ? spaceRight : 0), height = block.height + (vertical ? 0 : spaceBelow);
+      const boxWidth = vertical ? Math.max(height, block.fontSize * 6) : width, boxHeight = vertical ? Math.max(width, block.fontSize * 1.1) : height;
       const serif = textFont.value === 'auto' ? /serif|roman|times|song|ming/iu.test(block.fontFamily) && !/sans/iu.test(block.fontFamily) : textFont.value === 'serif';
       const family = serif ? SERIF_FAMILY : SANS_FAMILY;
       const minBase = block.kind === 'figure-text' ? 3.2 : block.kind === 'table' || block.fontSize <= 8.5 ? 3.8 : 5;
@@ -1195,83 +1277,38 @@ const overlayPages = computed(() => {
       let cached = fitCache.get(geometry);
       if (!cached || cached.text !== value || cached.style !== styleKey) {
         const measure = measureText(family);
-        const fit = fitPdfBlockText({
-          text: value, width: Math.max(1, boxWidth * 0.985), height: boxHeight,
-          fontSize: block.fontSize * textScale.value,
-          lineHeight: (singleLine ? block.fontSize : block.lineHeight) * textScale.value,
-          minFontSize: Math.max(minBase, block.fontSize * minRatio),
-          weight: block.fontWeight,
-          minScaleX: 0.84,
-        }, measure);
-        // 提前折断的短行和段落末行保留自然字距；把测量结果和断行一起复用。
-        const justify = !vertical && !singleLine && block.textAlign === 'left' && block.kind !== 'heading';
-        const fitScaleX = fit.scaleX ?? 1;
-        const fittedLines = vertical
-          ? [{text: fit.lines.join(' ').trim(), justified: false}]
+        const fit = fitPdfBlockText({text: value, width: Math.max(1, boxWidth * 0.985), height: boxHeight, fontSize: block.fontSize * textScale.value, lineHeight: (singleLine ? block.fontSize : block.lineHeight) * textScale.value, minFontSize: Math.max(minBase, block.fontSize * minRatio), weight: block.fontWeight, minScaleX: 0.84}, measure);
+        const justify = !vertical && !singleLine && block.textAlign === 'left' && block.kind !== 'heading', fitScaleX = fit.scaleX ?? 1;
+        const fittedLines = vertical ? [{text: fit.lines.join(' ').trim(), justified: false}]
           : fit.lines.map((text, at) => ({text, justified: justify && at < fit.lines.length - 1 && Boolean(fit.lines[at + 1]) && measure(text, fit.fontSize, block.fontWeight) * fitScaleX >= width * 0.88}));
         cached = {text: value, style: styleKey, fit, lines: fittedLines};
         fitCache.set(geometry, cached);
       }
       const {fit} = cached;
-      entry.lines = cached.lines;
-      entry.overflow = fit.overflow;
+      entry.lines = cached.lines; entry.overflow = fit.overflow;
       entry.boxStyle = {...entry.boxStyle, width: px(width), height: px(height), '--pdf-block-background': '#fff'};
       const scaleX = fit.scaleX ?? 1;
-      const textStyle: Record<string, string> = {
-        fontSize: px(fit.fontSize),
-        lineHeight: px(fit.lineHeight),
-        fontWeight: String(block.fontWeight),
-        textAlign: vertical ? 'center' : block.textAlign,
-        color: '#111827',
-        fontFamily: family,
-      };
+      const textStyle: Record<string, string> = {fontSize: px(fit.fontSize), lineHeight: px(fit.lineHeight), fontWeight: String(block.fontWeight), textAlign: vertical ? 'center' : block.textAlign, color: '#111827', fontFamily: family};
       if (vertical) {
-        const verticalText = cached.lines[0]?.text ?? '';
-        const measuredVerticalWidth = verticalText ? measureText(family)(verticalText, fit.fontSize, block.fontWeight) : 0;
-        const effectiveScale = measuredVerticalWidth > 0
-          ? Math.min(scaleX, Math.max(1, boxWidth * 0.985) / measuredVerticalWidth)
-          : scaleX;
+        const verticalText = cached.lines[0]?.text ?? '', measuredVerticalWidth = verticalText ? measureText(family)(verticalText, fit.fontSize, block.fontWeight) : 0;
+        const effectiveScale = measuredVerticalWidth > 0 ? Math.min(scaleX, Math.max(1, boxWidth * 0.985) / measuredVerticalWidth) : scaleX;
         const clampedScale = Math.round(Math.min(1, Math.max(0.5, effectiveScale)) * 1000) / 1000;
         textStyle.width = px(boxWidth);
-        textStyle.transform = clampedScale < 0.999
-          ? `translate(-50%, -50%) rotate(${block.textAngle}deg) scaleX(${clampedScale})`
-          : `translate(-50%, -50%) rotate(${block.textAngle}deg)`;
+        textStyle.transform = clampedScale < 0.999 ? `translate(-50%, -50%) rotate(${block.textAngle}deg) scaleX(${clampedScale})` : `translate(-50%, -50%) rotate(${block.textAngle}deg)`;
       } else if (scaleX < 0.999) {
-        const roundedScale = Math.round(scaleX * 1000) / 1000;
-        textStyle.width = px(width / scaleX);
-        textStyle.transform = `scaleX(${roundedScale})`;
-        textStyle.transformOrigin = '0 0';
+        textStyle.width = px(width / scaleX); textStyle.transform = `scaleX(${Math.round(scaleX * 1000) / 1000})`; textStyle.transformOrigin = '0 0';
       }
       entry.textStyle = textStyle;
-      const figureRegion = block.kind === 'figure-text'
-        ? figureRegions.find(region => {
-            const centerX = block.x + block.width / 2;
-            const centerY = block.y + block.height / 2;
-            return centerX >= region.x - 2 && centerX <= region.x + region.width + 2
-              && centerY >= region.y - 2 && centerY <= region.y + region.height + 2;
-          })
-        : undefined;
-      const boundary = block.cellBounds ?? block.panelBounds ?? figureRegion;
-      const rawEraseRects = block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
-      const eraseRects = rawEraseRects?.length ? rawEraseRects : [block];
-      entry.eraseStyles = eraseRects.flatMap(rect => {
-        // 擦除范围细化到行内 run 并留在单元格、图文卡片或矢量图边界内部，与导出画布一致。
-        const left = Math.max(rect.x - 1, boundary ? boundary.x + 0.5 : -Infinity);
-        const top = Math.max(rect.y - 1, boundary ? boundary.y + 0.5 : -Infinity);
-        const right = Math.min(rect.x + rect.width + 1, boundary ? boundary.x + boundary.width - 0.5 : Infinity);
-        const bottom = Math.min(rect.y + rect.height + 2, boundary ? boundary.y + boundary.height - 0.5 : Infinity);
-        return right > left && bottom > top ? [{left: px(left - block.x), top: px(top - block.y), width: px(right - left), height: px(bottom - top)}] : [];
-      });
+      const figureRegion = block.kind === 'figure-text' ? figureRegions.find(region => {const cx = block.x + block.width / 2, cy = block.y + block.height / 2; return cx >= region.x - 2 && cx <= region.x + region.width + 2 && cy >= region.y - 2 && cy <= region.y + region.height + 2;}) : undefined;
+      entry.eraseStyles = buildMergedEraseStyles(block, block.cellBounds ?? block.panelBounds ?? figureRegion, preservedRegions);
       return entry;
     });
-    overlayPageCache.set(page, {document: props.document, styleKey, signature, entries});
+    overlayPageCache.set(page, {document: props.document, styleKey, globalVersion: dirtyGlobalVersion, pageVersion, signature, entries});
     result.set(page.pageNumber, entries);
   }
   if (result.size === lastOverlayPages.size) {
     let unchanged = true;
-    for (const [pageNumber, entries] of result) {
-      if (lastOverlayPages.get(pageNumber) !== entries) {unchanged = false; break;}
-    }
+    for (const [pageNumber, entries] of result) if (lastOverlayPages.get(pageNumber) !== entries) {unchanged = false; break;}
     if (unchanged) return lastOverlayPages;
   }
   lastOverlayPages = result;
@@ -1487,15 +1524,12 @@ function adjustLightboxZoom(deltaSteps: number): void {
 }
 function resetLightboxZoom(): void {
   lightboxZoom.value = 1;
-  for (const el of [lightboxOriginalCanvas.value, lightboxTranslatedCanvas.value]) {
-    if (el) {el.scrollLeft = 0; el.scrollTop = 0;}
-  }
+  for (const el of [lightboxOriginalCanvas.value, lightboxTranslatedCanvas.value]) if (el) {el.scrollLeft = 0; el.scrollTop = 0;}
 }
 function handleLightboxWheel(event: WheelEvent): void {
   if (!event.ctrlKey && !event.metaKey) return;
   event.preventDefault();
-  if (event.deltaY === 0) return;
-  adjustLightboxZoom(event.deltaY < 0 ? 1 : -1);
+  if (event.deltaY !== 0) adjustLightboxZoom(event.deltaY < 0 ? 1 : -1);
 }
 function syncLightboxScroll(sourceSide: 'original' | 'translated'): void {
   if (lightboxEffectiveView.value !== 'split') return;
@@ -1503,105 +1537,55 @@ function syncLightboxScroll(sourceSide: 'original' | 'translated'): void {
   const targetSide = sourceSide === 'original' ? 'translated' : 'original';
   const targetEl = targetSide === 'original' ? lightboxOriginalCanvas.value : lightboxTranslatedCanvas.value;
   if (!sourceEl || !targetEl) return;
-  if (
-    lightboxSyncGuardSide === sourceSide
-    && lightboxSyncGuardTarget
-    && Math.abs(sourceEl.scrollLeft - lightboxSyncGuardTarget.scrollLeft) <= 2
-    && Math.abs(sourceEl.scrollTop - lightboxSyncGuardTarget.scrollTop) <= 2
-  ) {
-    lightboxSyncGuardSide = null;
-    lightboxSyncGuardTarget = null;
-    return;
+  if (lightboxSyncGuardSide === sourceSide && lightboxSyncGuardTarget && Math.abs(sourceEl.scrollLeft - lightboxSyncGuardTarget.scrollLeft) <= 2 && Math.abs(sourceEl.scrollTop - lightboxSyncGuardTarget.scrollTop) <= 2) {
+    lightboxSyncGuardSide = null; lightboxSyncGuardTarget = null; return;
   }
   const mapped = computeSynchronizedScrollPosition(sourceEl, targetEl);
   if (Math.abs(targetEl.scrollLeft - mapped.scrollLeft) <= 1 && Math.abs(targetEl.scrollTop - mapped.scrollTop) <= 1) return;
-  lightboxSyncGuardSide = targetSide;
-  lightboxSyncGuardTarget = mapped;
-  targetEl.scrollLeft = mapped.scrollLeft;
-  targetEl.scrollTop = mapped.scrollTop;
+  lightboxSyncGuardSide = targetSide; lightboxSyncGuardTarget = mapped;
+  targetEl.scrollLeft = mapped.scrollLeft; targetEl.scrollTop = mapped.scrollTop;
 }
-function stopLightboxPan(): void {
-  lightboxPanCleanup?.();
-  lightboxPanCleanup = undefined;
-  lightboxPanning.value = false;
-}
+function stopLightboxPan(): void {lightboxPanCleanup?.(); lightboxPanCleanup = undefined; lightboxPanning.value = false;}
 function startLightboxPan(side: 'original' | 'translated', event: PointerEvent): void {
   if (event.button !== 0 || !lightboxCanvasClasses.value['is-pannable']) return;
   const container = side === 'original' ? lightboxOriginalCanvas.value : lightboxTranslatedCanvas.value;
   if (!container) return;
   stopLightboxPan();
-  const startX = event.clientX;
-  const startY = event.clientY;
-  const originLeft = container.scrollLeft;
-  const originTop = container.scrollTop;
+  const startX = event.clientX, startY = event.clientY, originLeft = container.scrollLeft, originTop = container.scrollTop;
   lightboxPanning.value = true;
-  const onMove = (moveEvent: PointerEvent) => {
-    container.scrollLeft = originLeft - (moveEvent.clientX - startX);
-    container.scrollTop = originTop - (moveEvent.clientY - startY);
-    syncLightboxScroll(side);
-  };
+  const onMove = (moveEvent: PointerEvent) => {container.scrollLeft = originLeft - (moveEvent.clientX - startX); container.scrollTop = originTop - (moveEvent.clientY - startY); syncLightboxScroll(side);};
   const onUp = () => stopLightboxPan();
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp);
-  window.addEventListener('pointercancel', onUp);
-  lightboxPanCleanup = () => {
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onUp);
-  };
+  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp); window.addEventListener('pointercancel', onUp);
+  lightboxPanCleanup = () => {window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);};
 }
-watch(lightboxEffectiveView, async () => {
-  if (!lightboxTarget.value) return;
-  await nextTick();
-  if (!closed && lightboxTarget.value) observeLightboxPanes();
-});
+watch(lightboxEffectiveView, async () => {if (!lightboxTarget.value) return; await nextTick(); if (!closed && lightboxTarget.value) observeLightboxPanes();});
 async function openFigureLightbox(target: PdfFigureImageTarget): Promise<void> {
-  lightboxAbort?.abort();
-  stopLightboxPan();
-  lightboxTarget.value = target;
-  lightboxView.value = hasTranslatedFigure(target.key) ? 'split' : 'original';
-  lightboxZoom.value = 1;
-  lightboxOriginalUrl.value = '';
+  lightboxAbort?.abort(); stopLightboxPan();
+  lightboxTarget.value = target; lightboxView.value = hasTranslatedFigure(target.key) ? 'split' : 'original';
+  lightboxZoom.value = 1; lightboxOriginalUrl.value = '';
   lightboxNaturalSize.value = {width: Math.max(1, target.rect.width), height: Math.max(1, target.rect.height)};
   await nextTick();
   if (closed || !lightboxTarget.value) return;
-  figureLightboxDialog.value?.showModal();
-  observeLightboxPanes();
+  figureLightboxDialog.value?.showModal(); observeLightboxPanes();
   if (props.document.binary?.kind !== 'pdf') return;
-  const controller = new AbortController();
-  lightboxAbort = controller;
+  const controller = new AbortController(); lightboxAbort = controller;
   try {
     const targetPage = pageByNumber.value.get(target.pageNumber);
-    const cropped = await renderPdfFigureImage({
-      bytes: props.document.binary.bytes,
-      pageNumber: target.pageNumber,
-      ...(targetPage?.sourceRotation ? {sourceRotation: targetPage.sourceRotation} : {}),
-      rect: target.rect,
-      signal: controller.signal,
-    });
+    const cropped = await renderPdfFigureImage({bytes: props.document.binary.bytes, pageNumber: target.pageNumber, ...(targetPage?.sourceRotation ? {sourceRotation: targetPage.sourceRotation} : {}), rect: target.rect, signal: controller.signal});
     if (!closed && lightboxAbort === controller) {
       lightboxOriginalUrl.value = cropped.image;
-      if (cropped.width > 0 && cropped.height > 0) {
-        lightboxNaturalSize.value = {width: cropped.width, height: cropped.height};
-      }
+      if (cropped.width > 0 && cropped.height > 0) lightboxNaturalSize.value = {width: cropped.width, height: cropped.height};
     }
   } catch { /* 原图加载取消或失败时保持空态 */ }
 }
 function closeFigureLightboxState(): void {
-  lightboxAbort?.abort();
-  lightboxAbort = undefined;
-  disconnectLightboxObserver();
-  stopLightboxPan();
-  lightboxSyncGuardSide = null;
-  lightboxSyncGuardTarget = null;
-  lightboxTarget.value = undefined;
-  lightboxOriginalUrl.value = '';
-  lightboxPaneSize.value = null;
-  lightboxNaturalSize.value = null;
+  lightboxAbort?.abort(); lightboxAbort = undefined; disconnectLightboxObserver(); stopLightboxPan();
+  lightboxSyncGuardSide = null; lightboxSyncGuardTarget = null; lightboxTarget.value = undefined;
+  lightboxOriginalUrl.value = ''; lightboxPaneSize.value = null; lightboxNaturalSize.value = null;
 }
 /** 从原页像素取段落的底色与字色；旋转页先映射至展示坐标，每段仅读回一次有界局部快照并按 LRU 上限淘汰旧页。 */
 function sampleBlockColors(): void {
-  let next: Map<string, {background: string; foreground: string}> | undefined;
+  const touchedPages = new Set<number>();
   for (const [pageNumber, entries] of overlayPages.value) {
     const state = states.value.get(pageNumber), page = pageByNumber.value.get(pageNumber);
     const output = state?.status === 'ready' ? state.output : undefined, canvas = output?.translatedCanvas;
@@ -1609,26 +1593,32 @@ function sampleBlockColors(): void {
     const pageBlocks = blockByPageSegment.value.get(pageNumber), scaleX = canvas.width / page.width, scaleY = canvas.height / page.height;
     let context: CanvasRenderingContext2D | null | undefined;
     for (const entry of entries) {
-      if (!entry.translated || blockColors.value.has(entry.id) || next?.has(entry.id)) continue;
+      if (!entry.translated || blockColors.has(entry.id)) continue;
       let colors = {background: '#fff', foreground: '#111827'};
       try {
         const rawLine = pageBlocks?.get(entry.segmentIndex)?.lines?.[0] ?? entry.rect, line = page.rotation ? pdfReaderDisplayRect(rawLine, page) : rawLine;
         const fallbackContext = output?.sampleBlockColors ? null : (context === undefined ? (context = canvas.getContext('2d')) : context);
-        const sampled = output?.sampleBlockColors
-          ? output.sampleBlockColors(line.x * scaleX, line.y * scaleY, line.width * scaleX, line.height * scaleY)
+        const sampled = output?.sampleBlockColors ? output.sampleBlockColors(line.x * scaleX, line.y * scaleY, line.width * scaleX, line.height * scaleY)
           : fallbackContext ? sampledPdfBlockColors(fallbackContext, line.x * scaleX, line.y * scaleY, line.width * scaleX, line.height * scaleY) : undefined;
         if (sampled) colors = {background: `rgb(${sampled.background.join(', ')})`, foreground: sampled.foreground};
       } catch { /* 读不到像素时使用白底深色字。 */ }
-      (next ??= new Map(blockColors.value)).set(entry.id, colors);
+      blockColors.set(entry.id, colors); blockColorEntryPage.set(entry.id, pageNumber); touchedPages.add(pageNumber);
     }
   }
-  if (next) {
-    while (next.size > MAX_BLOCK_COLOR_ENTRIES) {
-      const oldest = next.keys().next().value;
-      if (oldest === undefined) break;
-      next.delete(oldest);
-    }
-    blockColors.value = next;
+  if (!touchedPages.size) return;
+  while (blockColors.size > MAX_BLOCK_COLOR_ENTRIES) {
+    const oldest = blockColors.keys().next().value;
+    if (oldest === undefined) break;
+    blockColors.delete(oldest);
+    const oldestPage = blockColorEntryPage.get(oldest);
+    blockColorEntryPage.delete(oldest);
+    if (oldestPage !== undefined) touchedPages.add(oldestPage);
+  }
+  for (const pageNumber of touchedPages) {
+    let pageMap: Map<string, {background: string; foreground: string}> | undefined;
+    for (const [id, owner] of blockColorEntryPage) if (owner === pageNumber) {const c = blockColors.get(id); if (c) (pageMap ??= new Map()).set(id, c);}
+    if (pageMap) pageBlockColors[pageNumber] = pageMap;
+    else delete pageBlockColors[pageNumber];
   }
 }
 
@@ -1873,6 +1863,7 @@ function syncScheduler(visible: readonly number[], index: number, maxResident: n
       key: pdfReaderPageKey(page, rasterScale.value, props.mode, renderPresentation, regionEntries)};
   }, pages.value, maxResident, [...new Set([...visible, ...(pointerPin === undefined ? [] : [pointerPin]), ...cardPins, ...nativePins])]);
 }
+let lastVisibleRange = {firstPage: 0, lastPage: 0, currentPage: 0};
 function updateViewport(): void {
   if (animationFrame !== undefined) window.cancelAnimationFrame(animationFrame);
   animationFrame = undefined;
@@ -1890,6 +1881,11 @@ function updateViewport(): void {
   const nextIndexes = [...new Set([...visible, ...(pointerPin === undefined ? [] : [pointerPin]), ...cardPins, ...nativePins, ...pdfReaderPageWindow(pages.value.length, index, visible, maxResident)])].slice(0, maxResident);
   if (nextIndexes.length !== residentIndexes.value.length || nextIndexes.some((entry, at) => entry !== residentIndexes.value[at])) residentIndexes.value = nextIndexes;
   if (currentPage.value !== index + 1) {currentPage.value = index + 1; emit('page-change', currentPage.value);}
+  const firstPage = index + 1, lastPage = Math.max(firstPage, lastIndex + 1);
+  if (firstPage !== lastVisibleRange.firstPage || lastPage !== lastVisibleRange.lastPage || currentPage.value !== lastVisibleRange.currentPage) {
+    lastVisibleRange = {firstPage, lastPage, currentPage: currentPage.value};
+    emit('visible-page-range', lastVisibleRange);
+  }
   if (!pageInputEditing) pageInput.value = currentPage.value;
   if (outlineOpen.value || props.outlineTarget) {
     // 阅读线之上最近的一个标题就是当前章节；通过预排序数组二分查找定位。
@@ -2064,11 +2060,14 @@ async function toggleHypothesis(event: MouseEvent): Promise<void> {
   // 等待期间可能已打开备注编辑器，或收起后重新打开了面板。
   if (await syncHypothesis() && button?.isConnected && openMenu.value === 'annotations') closeMenu(true);
 }
-watch([presentation, () => props.mode, () => props.translating, () => props.translations, () => props.document], () => {
+watch([presentation, () => props.mode, () => props.translating, () => props.document], () => {
   if (!props.translating && hypothesisMessage.value === 'document.pdfReading.hypothesisWaiting') hypothesisMessage.value = '';
   if (!hypothesisRequested.value) return;
-  if ((props.mode === 'translated' || pages.value.some(page => page.ocrRecognized)) && !readable.value) {hypothesisRequested.value = false;}
+  if ((props.mode === 'translated' || pages.value.some(page => page.ocrRecognized)) && !readable.value) hypothesisRequested.value = false;
   void syncHypothesis();
+}, {flush: 'post'});
+watch([() => props.translationBatchVersion, () => props.translations], () => {
+  if (hypothesisRequested.value) void syncHypothesis();
 }, {flush: 'post'});
 watch(() => props.document.binary?.bytes, () => {
   hypothesisMessage.value = '';
@@ -2190,43 +2189,39 @@ function createScheduler(): void {
   clearTimeout(scrollSettleTimer); scrollSettleTimer = undefined; lastRenderedPageIndex = 0; lastScrollEventAt = 0; pendingFromScroll = false;
   clearTimeout(searchDebounceTimer); searchDebounceTimer = undefined;
   pendingZoomAnchor = undefined; zoomPoint = undefined;
-  scheduler?.dispose();
-  releaseOutlineLease();
-  resetOutlineTranslations();
-  outlineGeneration += 1;
-  nativeOutline.value = [];
-  states.value = new Map();
-  sourceHosts.clear();
-  translatedHosts.clear();
+  scheduler?.dispose(); releaseOutlineLease(); cancelDeferredOutline(); resetOutlineTranslations();
+  outlineGeneration += 1; nativeOutline.value = []; states.value = new Map();
+  sourceHosts.clear(); translatedHosts.clear();
   for (const host of readingHosts.values()) observer?.unobserve(host);
-  readingHosts.clear(); regionHosts.clear(); readingHeights.value = new Map(); blockColors.value = new Map(); translationLowerCache.clear(); outlineItemsCache = null; lastReadingPlans = new Map(); lastOverlayPages = new Map(); highlight.value = undefined;
+  readingHosts.clear(); regionHosts.clear(); readingHeights.value = new Map(); clearBlockColors();
+  dirtyPageVersions.clear(); dirtyGlobalVersion += 1; dirtyOutlineVersion += 1; lastSyncedBatchVersion = undefined; lastSyncedTranslationsRef = undefined; firstTranslatedDoc = undefined; firstTranslatedIndex = -1; lastVisibleRange = {firstPage: 0, lastPage: 0, currentPage: 0};
+  translationLowerCache.clear(); outlineItemsCache = null; lastReadingPlans = new Map(); lastOverlayPages = new Map(); highlight.value = undefined;
   nativePins = []; cardPins = []; pointerPin = undefined; pageInputEditing = false; selectionPointerDown = false; previousSelectionRange = undefined;
-  expandedSelectionBlocks.value = new Set();
-  pendingReadingAnchor = lastReadingAnchor = undefined; readingUpdateGeneration += 1;
+  expandedSelectionBlocks.value = new Set(); pendingReadingAnchor = lastReadingAnchor = undefined; readingUpdateGeneration += 1;
   documentIdentity.value = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   scheduler = new PdfReaderScheduler(pages.value, createPdfReaderRenderPort(props.document), (pageNumber, state) => {
     if (closed) return;
     const next = new Map(states.value);
     if (state) next.set(pageNumber, state); else next.delete(pageNumber);
     states.value = next;
-    if (state?.status === 'ready') {mountPage(pageNumber); void nextTick(() => {if (!closed) mountPage(pageNumber);});}
+    if (state?.status === 'ready') {
+      mountPage(pageNumber); void nextTick(() => {if (!closed) mountPage(pageNumber);});
+      if (pageNumber === 1) scheduleNativeOutline(true);
+    }
   });
   if (viewport.value) {viewport.value.scrollTop = 0; viewport.value.scrollLeft = 0;}
   currentPage.value = pageInput.value = 1;
   emit('page-change', 1);
   updateViewport();
-  void loadNativeOutline();
-  const workbench = ensurePaperWorkbench();
-  workbench.loadDocument(props.document, props.translations);
+  outlinePending = true; scheduleNativeOutline(false);
+  ensurePaperWorkbench().loadDocument(props.document, props.translations);
 }
 watch(() => props.document, (document, previous) => {
   fullPassageDialog.value?.close(); fullPassage.value = undefined;
   informationController?.setEnabled(false); informationWanted = false;
   if (!mounted) return;
   if (document.binary?.kind === 'pdf' && previous.binary?.kind === 'pdf' && document.binary.bytes === previous.binary.bytes) {
-    // OCR 逐页补入文字时保持当前页、缩放和已有画布，不把读者拉回第一页。
-    materialNavigation.cancel(); materialRenderDocument = document;
-    updateViewport();
+    materialNavigation.cancel(); materialRenderDocument = document; updateViewport();
     for (const pageNumber of sourceHosts.keys()) mountPage(pageNumber);
   } else createScheduler();
   syncInformationHighlight();
@@ -2234,18 +2229,16 @@ watch(() => props.document, (document, previous) => {
 // 原版缩放保留文字节点与 Range；重排阅读或切换视图时再重新扫描正文。
 watch([() => readable.value ? zoom.value : undefined, presentation, () => props.mode], () => informationController?.refresh(), {flush: 'pre'});
 watch([readingTheme, textColor], () => informationController?.refreshTheme(), {flush: 'post'});
-watch([presentation, () => props.mode, outlineOpen], () => {highlight.value = undefined; if (mounted) scheduleViewport();}, {flush: 'post'});
+watch([presentation, () => props.mode, outlineOpen], () => {
+  highlight.value = undefined;
+  if (outlineOpen.value) scheduleNativeOutline(true);
+  if (mounted) scheduleViewport();
+}, {flush: 'post'});
 watch([residentLayouts, states], () => {
   if (!mounted || closed || !paperWorkbench) return;
-  const readyPages = residentLayouts.value
-    .filter(layout => states.value.get(layout.page.pageNumber)?.status === 'ready')
-    .map(layout => layout.page.pageNumber);
-  paperWorkbench.syncResidentPages(readyPages);
+  paperWorkbench.syncResidentPages(residentLayouts.value.filter(layout => states.value.get(layout.page.pageNumber)?.status === 'ready').map(layout => layout.page.pageNumber));
 }, {flush: 'post'});
-watch(() => props.outlineTranslationKey, () => {
-  resetOutlineTranslations();
-  syncFallbackOutlineTranslations();
-}, {flush: 'post'});
+watch(() => props.outlineTranslationKey, () => {resetOutlineTranslations(); syncFallbackOutlineTranslations();}, {flush: 'post'});
 watch([outline, outlineLanguage, () => props.translating, hasTranslatedSegment, () => props.translateOutlineTitles], syncFallbackOutlineTranslations, {flush: 'post'});
 watch([overlayPages, states], sampleBlockColors, {flush: 'post'});
 // 在 DOM 更新前记录可见段落；新译文或换行只移动其前后的内容，不能把同页阅读点按比例移走。
@@ -2257,11 +2250,7 @@ watch([readingPlans, zoom, presentation, viewportWidth, textScale, textFont, lin
   const generation = ++readingUpdateGeneration;
   void nextTick(() => {
     if (closed || generation !== readingUpdateGeneration) return;
-    if (!measureReadingHeights()) {
-      if (pendingReadingAnchor && !pendingZoomAnchor) restoreReadingAnchor(pendingReadingAnchor);
-      pendingReadingAnchor = undefined;
-      scheduleViewport();
-    }
+    if (!measureReadingHeights()) {if (pendingReadingAnchor && !pendingZoomAnchor) restoreReadingAnchor(pendingReadingAnchor); pendingReadingAnchor = undefined; scheduleViewport();}
   });
 }, {flush: 'pre'});
 // 必须在 DOM 改变总高度前读取旧页；否则切到较短的阅读模式时，浏览器已把 scrollTop 限制到新底部。
@@ -2269,13 +2258,10 @@ watch(layouts, async (next, previous) => {
   if (!mounted || closed) return;
   if (next.length === previous.length && next.every((layout, index) => {
     const old = previous[index];
-    return layout.page.pageNumber === old.page.pageNumber && layout.top === old.top && layout.rowHeight === old.rowHeight
-      && layout.width === old.width && layout.height === old.height;
+    return layout.page.pageNumber === old.page.pageNumber && layout.top === old.top && layout.rowHeight === old.rowHeight && layout.width === old.width && layout.height === old.height;
   })) {scheduleViewport(); return;}
-  const generation = ++layoutUpdateGeneration, identity = documentIdentity.value;
-  const anchor = readAnchor(previous);
-  const zoomAnchor = pendingZoomAnchor;
-  const readingAnchor = readable.value ? pendingReadingAnchor ?? lastReadingAnchor : undefined;
+  const generation = ++layoutUpdateGeneration, identity = documentIdentity.value, anchor = readAnchor(previous);
+  const zoomAnchor = pendingZoomAnchor, readingAnchor = readable.value ? pendingReadingAnchor ?? lastReadingAnchor : undefined;
   await nextTick();
   if (closed || generation !== layoutUpdateGeneration || identity !== documentIdentity.value) return;
   if (!(zoomAnchor && restoreZoomAnchor(zoomAnchor)) && !(readingAnchor && restoreReadingAnchor(readingAnchor)) && viewport.value) {const layout = layouts.value[anchor.index]; if (layout) viewport.value.scrollTop = layout.top + layout.rowHeight * anchor.fraction;}
@@ -2284,10 +2270,8 @@ watch(layouts, async (next, previous) => {
   updateViewport();
 }, {flush: 'pre'});
 onMounted(() => {
-  mounted = true;
-  syncInformationHighlight();
-  viewportWidth.value = viewport.value?.clientWidth || 920;
-  viewportHeight.value = viewport.value?.clientHeight || 720;
+  mounted = true; syncInformationHighlight();
+  viewportWidth.value = viewport.value?.clientWidth || 920; viewportHeight.value = viewport.value?.clientHeight || 720;
   createScheduler();
   window.addEventListener('resize', fitToolbarMenus);
   globalThis.document.addEventListener('selectionchange', handleSelectionChange);
@@ -2303,49 +2287,31 @@ onMounted(() => {
     observer = new ResizeObserver(entries => {
       const scroll = viewport.value;
       // 页签隐藏（v-show）时尺寸变为 0；标记隐藏并忽略零尺寸回调，避免重置视口宽度或把用户退回第一页。
-      if (!scroll || scroll.clientWidth === 0 || scroll.clientHeight === 0) {
-        viewportHidden = true;
-        return;
-      }
+      if (!scroll || scroll.clientWidth === 0 || scroll.clientHeight === 0) {viewportHidden = true; return;}
       viewportHidden = false;
       if (!pendingReadingAnchor && readable.value) pendingReadingAnchor = lastReadingAnchor;
-      // 先完成全部只读几何测量（滚动状态与重排页高度），再统一写回 scrollTop，避免读写交错触发强制重排。
-      const nextWidth = scroll.clientWidth;
-      const nextHeight = scroll.clientHeight;
-      const currentTop = scroll.scrollTop;
-      const currentScrollHeight = scroll.scrollHeight;
+      const nextWidth = scroll.clientWidth, nextHeight = scroll.clientHeight, currentTop = scroll.scrollTop, currentScrollHeight = scroll.scrollHeight;
       const keepBottom = currentTop > 0 && currentTop + viewportHeight.value >= currentScrollHeight - 1;
       measureReadingHeights(entries.map(entry => entry.target));
-      viewportWidth.value = nextWidth;
-      viewportHeight.value = nextHeight;
+      viewportWidth.value = nextWidth; viewportHeight.value = nextHeight;
       if (keepBottom) scroll.scrollTop = Math.max(0, currentScrollHeight - nextHeight);
-      scheduleViewport();
-      void nextTick(fitToolbarMenus);
+      scheduleViewport(); void nextTick(fitToolbarMenus);
     });
-    observer.observe(viewport.value);
-    readingHosts.forEach(host => observer!.observe(host));
+    observer.observe(viewport.value); readingHosts.forEach(host => observer!.observe(host));
   }
 });
 onBeforeUnmount(() => {
   hypothesisRequested.value = false; hypothesisRevision += 1; void hypothesisClient?.dispose();
-  materialNavigation.dispose();
-  closed = true;
-  outlineGeneration += 1;
-  releaseOutlineLease();
-  resetOutlineTranslations();
-  fullPassageDialog.value?.close();
-  figureLightboxDialog.value?.close();
-  closeFigureLightboxState();
-  clearFigureBlobUrls();
+  materialNavigation.dispose(); closed = true; outlineGeneration += 1;
+  cancelDeferredOutline(); releaseOutlineLease(); resetOutlineTranslations();
+  fullPassageDialog.value?.close(); figureLightboxDialog.value?.close(); closeFigureLightboxState(); clearFigureBlobUrls();
   disposeZoomGestures?.();
   clearTimeout(rasterTimer); rasterTimer = undefined; pendingZoomAnchor = undefined;
   clearTimeout(scrollSettleTimer); scrollSettleTimer = undefined;
   clearTimeout(searchDebounceTimer); searchDebounceTimer = undefined;
   window.removeEventListener('resize', fitToolbarMenus);
-  informationController?.dispose(); informationController = undefined;
-  paperWorkbench?.dispose(); paperWorkbench = undefined;
-  readingUpdateGeneration += 1;
-  observer?.disconnect();
+  informationController?.dispose(); informationController = undefined; paperWorkbench?.dispose(); paperWorkbench = undefined;
+  readingUpdateGeneration += 1; observer?.disconnect();
   globalThis.document.removeEventListener('selectionchange', handleSelectionChange);
   globalThis.document.removeEventListener('keydown', handleInformationHotkey, true);
   globalThis.document.removeEventListener('keydown', handleGlobalShortcuts);
@@ -2357,17 +2323,9 @@ onBeforeUnmount(() => {
   globalThis.document.body.removeEventListener('fluentread-pdf-selection-range-change', handleCardRange);
   if (animationFrame !== undefined) window.cancelAnimationFrame(animationFrame);
   scheduler?.dispose();
-  states.value = new Map();
-  readingHeights.value = new Map();
-  blockColors.value = new Map();
-  translationLowerCache.clear();
-  outlineItemsCache = null;
-  lastReadingPlans = new Map();
-  lastOverlayPages = new Map();
-  measureContext = undefined;
-  sourceHosts.clear();
-  translatedHosts.clear();
-  readingHosts.clear(); regionHosts.clear();
+  states.value = new Map(); readingHeights.value = new Map(); clearBlockColors(); dirtyPageVersions.clear();
+  translationLowerCache.clear(); outlineItemsCache = null; lastReadingPlans = new Map(); lastOverlayPages = new Map();
+  measureContext = undefined; sourceHosts.clear(); translatedHosts.clear(); readingHosts.clear(); regionHosts.clear();
 });
 </script>
 

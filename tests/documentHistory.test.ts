@@ -1944,5 +1944,108 @@ describe('document history storage', () => {
         });
         rawBigDb.close();
         expect((await fastBig.load('big-fast'))?.translations).toEqual(['乙']);
+
+        // Legacy record (no storageVersion) with parsedXmlStripped=true exercises the writeAll fallback rehydration path.
+        const legacyZipFactory = new IDBFactory();
+        const legacyZipHistory = createDocumentHistory(legacyZipFactory);
+        expect(await legacyZipHistory.save(record('legacy-zip', 1, {bytes: docxBytes, format: 'docx', parsed: cases[0].doc, parsedVersion: 27}))).toBe(true);
+        const legacyZipDb = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = legacyZipFactory.open('FluentReadDocumentHistory', 4);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        const legacyMeta = await new Promise<any>((resolve, reject) => {
+            const req = legacyZipDb.transaction('documents', 'readonly').objectStore('documents').get('legacy-zip');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        delete legacyMeta.storageVersion;
+        await new Promise<void>((resolve, reject) => {
+            const tx = legacyZipDb.transaction('documents', 'readwrite');
+            tx.objectStore('documents').put(legacyMeta);
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        });
+        legacyZipDb.close();
+        const legacyLoaded = await createDocumentHistory(legacyZipFactory).loadChecked('legacy-zip');
+        expect(legacyLoaded.status).toBe('ok');
+        expect((legacyLoaded.status === 'ok' ? legacyLoaded.record?.parsed as any : null)?.binary?.parts?.[0]?.source).toContain('Hello Docx');
+
+        // Cover restoreDocumentHistoryRevisions with pdfAnnotations, storedPayloadBytes(hasPayload=false, no payloadBytes), and v3 upgrade with pre-existing v4 stores.
+        const pdfDoc: ParsedDocument = {
+            fileName: 'ann.pdf',
+            format: 'pdf',
+            label: 'PDF',
+            segments: [{id: 0, source: 'Alpha'}],
+            parts: [],
+            binary: {kind: 'pdf', bytes: new Uint8Array([1]), pages: [{pageNumber: 1, width: 100, height: 100, blocks: [], segmentIndexes: [0]}]},
+        };
+        const annRestored = restoreDocumentHistoryRevisions(
+            record('ann-doc', 1, {parsed: pdfDoc, parsedVersion: 27, translations: ['甲'], pdfAnnotations: [{id: 'a1', page: 1, kind: 'highlight' as const, color: 'yellow' as const, quote: 'Alpha', note: '', rects: [{x: 0.1, y: 0.1, width: 0.2, height: 0.05}]}]}),
+            pdfDoc,
+            27,
+        );
+        expect(annRestored.pdfAnnotations).toHaveLength(1);
+        expect(restoreDocumentHistoryRevisions(
+            record('ann-doc', 1, {parsed: pdfDoc, parsedVersion: 27, translations: ['甲']}),
+            pdfDoc,
+            27,
+            [0],
+        ).translations).toEqual(['甲']);
+
+        const partialV3Factory = new IDBFactory();
+        const pv3 = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = partialV3Factory.open('FluentReadDocumentHistory', 3);
+            req.onupgradeneeded = () => {
+                req.result.createObjectStore('documents', {keyPath: 'id'});
+                const meta = req.result.createObjectStore('metadata', {keyPath: 'key'});
+                meta.put({key: 'generation', value: 'g:pv3'});
+                meta.put({key: 'sequence', value: 1});
+                req.result.createObjectStore('rawBytes', {keyPath: 'id'});
+                req.result.createObjectStore('parsedSnapshots', {keyPath: 'id'});
+                req.result.createObjectStore('translationChunks', {keyPath: ['docId', 'chunkIndex']});
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        await new Promise<void>((resolve, reject) => {
+            const tx = pv3.transaction('documents', 'readwrite');
+            tx.objectStore('documents').put({id: 'skip-nopayload', name: 's.txt', format: 'txt', size: 10, total: 1, completed: 0, updatedAt: 1, mimeType: 'text/plain', fingerprint: '', hasPayload: false});
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        });
+        pv3.close();
+        const pv3History = createDocumentHistory(partialV3Factory);
+        expect(await pv3History.save(record('pv3-new', 2, {bytes: new Uint8Array([9])}))).toBe(true);
+        expect((await pv3History.load('skip-nopayload'))?.hasPayload).toBe(false);
+
+        // Defensive guard: fake IDB factories may invoke onupgradeneeded() with undefined event.
+        const undefEventStore = new Set<string>();
+        const undefTx = {
+            objectStore: () => ({
+                put: () => undefined,
+                get: () => { const r: any = {}; queueMicrotask(() => r.onsuccess?.()); return r; },
+                openCursor: () => { const r: any = {result: null}; queueMicrotask(() => r.onsuccess?.()); return r; },
+            }),
+        };
+        const undefDb = {
+            objectStoreNames: {contains: (name: string) => undefEventStore.has(name)},
+            createObjectStore: (name: string) => { undefEventStore.add(name); return {put: () => undefined}; },
+            transaction: () => undefTx,
+            close: () => undefined,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        };
+        const undefFactory = {
+            open: () => {
+                const req: any = {result: undefDb, transaction: undefTx};
+                queueMicrotask(() => {
+                    req.onupgradeneeded?.();
+                    req.onsuccess?.();
+                });
+                return req;
+            },
+        } as unknown as IDBFactory;
+        expect(await createDocumentHistory(undefFactory).list()).toEqual([]);
     });
 });

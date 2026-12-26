@@ -5,7 +5,7 @@
  * 模块边界：仅负责导航与滚动定位，不修改文档内容、译文或翻译状态；所有状态读写经 options 回调注入。
  */
 import {nextTick, type Ref} from 'vue';
-import {findDocxBlockPage, type ParsedDocument} from '@/src/app/document-translation';
+import {findDocxBlockPage, type ParsedDocument} from '../workspaceApi';
 
 export interface UseDocumentLocateSegmentOptions {
   readerPageSize: number;

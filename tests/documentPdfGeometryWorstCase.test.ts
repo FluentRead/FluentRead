@@ -3,7 +3,8 @@ import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {parseDocumentFile, pdfTextAtoms, pdfTextBlocks, pdfTextLines, type PdfTextAtom, type PdfTextLine} from '@/src/features/document-translation/services/binary';
+import {parseDocumentFile, type PdfTextAtom, type PdfTextLine} from '@/src/features/document-translation/services/binary';
+import {pdfTextAtoms, pdfTextBlocks, pdfTextLines} from '@/src/features/document-translation/services/pdfParse';
 
 const pdfPort = vi.hoisted(() => ({getDocument: vi.fn()}));
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({GlobalWorkerOptions: {}, getDocument: pdfPort.getDocument}));
@@ -23,7 +24,7 @@ function counted(lines: PdfTextLine[]) {
 // The child transpiles the whole actual source. These require ports only bind unrelated imports;
 // no grouping implementation is copied. The marker is emitted after loading, before any measured call.
 function worstCaseChild(kind: string) {
-    const sourcePath = process.env.FLUENTREAD_PDF_BINARY_SOURCE ?? fileURLToPath(new URL('../src/features/document-translation/services/binary.ts', import.meta.url));
+    const sourcePath = process.env.FLUENTREAD_PDF_BINARY_SOURCE ?? fileURLToPath(new URL('../src/features/document-translation/services/pdfParse.ts', import.meta.url));
     const typescriptPath = createRequire(import.meta.url).resolve('typescript');
     const program = `
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), ts = require(${JSON.stringify(typescriptPath)});

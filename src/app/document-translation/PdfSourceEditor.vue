@@ -70,11 +70,27 @@ onMounted(() => {dialog.value?.showModal(); resizeInputs(); window.addEventListe
 onBeforeUnmount(() => {window.removeEventListener('resize', resizeInputs); disposed = true; controller?.abort(); releasePreview(); dialog.value?.close();});
 </script>
 <style scoped>
-.pdf-source-editor {width: min(1040px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line, #dde2ea); border-radius: 16px; background: var(--surface, #fff); color: var(--ink, #242b3d); overflow: auto;}
-.pdf-source-editor::backdrop {background: #19233d66;}
-header, footer {display: flex; align-items: center; gap: 12px;} header h2 {margin: 0; flex: 1; font-size: 19px;} footer {margin-top: 20px;} footer span {flex: 1;}
-.pdf-source-block {display: grid; gap: 8px; margin-top: 20px;}.pdf-source-block select {width: 100%; min-width: 0; padding: 9px; border: 1px solid var(--line, #dde2ea); border-radius: 8px; background: inherit; color: inherit;}
-.pdf-source-hint {font-size: 13px; line-height: 1.6; color: var(--muted, #606b80);}.pdf-source-shortcut-hint {font-size: 12px; color: var(--muted, #606b80);}.pdf-source-columns {display: grid; grid-template-columns: 1fr 1fr; gap: 20px;}.pdf-source-columns section {min-width: 0;}.pdf-source-columns h3 {font-size: 14px; margin: 8px 0;}
-.pdf-source-image, .pdf-source-lines {max-height: 52vh; overflow: auto;}.pdf-source-image {background: white;}.pdf-source-image img {display: block; width: 100%; height: auto;}.pdf-source-lines {display: grid; gap: 8px;}.pdf-source-lines label {display: flex; align-items: center; gap: 7px;}.pdf-source-lines span {width: 20px; text-align: right; flex-shrink: 0; font-size: 11px; color: var(--muted, #606b80);}.pdf-source-lines textarea {resize: none; overflow: hidden; line-height: 1.5; min-height: 36px;min-width: 0; width: 100%; padding: 8px; border: 1px solid var(--line, #dde2ea); border-radius: 6px; color: inherit; background: inherit; font: inherit; font-size: 13px;}
-@media(max-width:700px) {.pdf-source-editor {padding: 16px;}.pdf-source-columns {grid-template-columns: 1fr;}.pdf-source-image {max-height: 28vh;}.pdf-source-lines {max-height: 36vh;}footer {flex-wrap: wrap;}}
+.pdf-source-editor {width: min(1040px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: var(--fr-space-6, 24px); border: 1px solid var(--fr-color-line, var(--line)); border-radius: var(--fr-radius-xl, 16px); background: var(--fr-color-surface, var(--surface)); color: var(--fr-color-ink, var(--ink)); box-shadow: var(--fr-shadow-lg); overflow: auto;}
+.pdf-source-editor::backdrop {background: rgba(16, 24, 40, 0.42);}
+header, footer {display: flex; align-items: center; gap: var(--fr-space-3, 12px);} header h2 {margin: 0; flex: 1; font-size: var(--fr-text-xl, 18px); font-weight: 600; line-height: var(--fr-leading-heading, 1.3);} footer {margin-top: var(--fr-space-5, 20px);} footer span {flex: 1;}
+.pdf-source-block {display: grid; gap: var(--fr-space-2, 8px); margin-top: var(--fr-space-5, 20px);}
+.pdf-source-block select {width: 100%; min-width: 0; min-height: 36px; padding: var(--fr-space-2, 8px) var(--fr-space-3, 12px); border: 1px solid var(--fr-color-line, var(--line)); border-radius: var(--fr-radius-sm, 8px); background: var(--fr-color-surface-soft, var(--surface-soft)); color: var(--fr-color-ink, var(--ink)); font-size: var(--fr-text-base, 13px);}
+.pdf-source-hint {font-size: var(--fr-text-base, 13px); line-height: var(--fr-leading-body, 1.6); color: var(--fr-color-muted, var(--muted));}
+.pdf-source-shortcut-hint {font-size: var(--fr-text-sm, 12px); color: var(--fr-color-muted, var(--muted));}
+.pdf-source-columns {display: grid; grid-template-columns: 1fr 1fr; gap: var(--fr-space-5, 20px);}
+.pdf-source-columns section {min-width: 0;}
+.pdf-source-columns h3 {font-size: var(--fr-text-md, 14px); font-weight: 600; margin: var(--fr-space-2, 8px) 0;}
+.pdf-source-image, .pdf-source-lines {max-height: 52vh; overflow: auto;}
+.pdf-source-image {background: var(--fr-color-surface, var(--surface)); border: 1px solid var(--fr-color-line, var(--line)); border-radius: var(--fr-radius-sm, 8px);}
+.pdf-source-image img {display: block; width: 100%; height: auto;}
+.pdf-source-lines {display: grid; gap: var(--fr-space-2, 8px);}
+.pdf-source-lines label {display: flex; align-items: center; gap: var(--fr-space-2, 8px);}
+.pdf-source-lines span {width: 20px; text-align: right; flex-shrink: 0; font-size: var(--fr-text-xs, 11px); font-variant-numeric: tabular-nums; color: var(--fr-color-muted, var(--muted));}
+.pdf-source-lines textarea {resize: none; overflow: hidden; line-height: 1.5; min-height: 36px; min-width: 0; width: 100%; padding: var(--fr-space-2, 8px); border: 1px solid var(--fr-color-line, var(--line)); border-radius: var(--fr-radius-xs, 6px); color: var(--fr-color-ink, var(--ink)); background: var(--fr-color-surface-soft, var(--surface-soft)); font: inherit; font-size: var(--fr-text-base, 13px);}
+.pdf-source-editor :is(button, select, textarea):focus-visible {outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--fr-color-brand-strong)); outline-offset: 2px;}
+@media (max-width: 700px) {.pdf-source-editor {padding: var(--fr-space-4, 16px);} .pdf-source-columns {grid-template-columns: 1fr;} .pdf-source-image {max-height: 28vh;} .pdf-source-lines {max-height: 36vh;} footer {flex-wrap: wrap;}}
+@media (prefers-reduced-motion: reduce) {.pdf-source-editor, .pdf-source-editor :is(button, select, textarea) {animation: none !important; transition: none !important;}}
+:global(:root[data-reduced-motion="true"]) .pdf-source-editor, :global(:root[data-reduced-motion="true"]) .pdf-source-editor :is(button, select, textarea) {animation: none !important; transition: none !important;}
+@media (forced-colors: active) {.pdf-source-editor {border: 1px solid CanvasText;} .pdf-source-editor :is(button, select, textarea) {border: 1px solid ButtonText; forced-color-adjust: auto;} .pdf-source-editor :is(button, select, textarea):focus-visible {outline: 2px solid Highlight;}}
+@media (any-pointer: coarse) {.pdf-source-editor button {min-height: 44px; min-width: 44px;} .pdf-source-block select, .pdf-source-lines textarea {min-height: 44px; font-size: 16px;}}
 </style>

@@ -988,13 +988,14 @@ describe('Glossary integration and user-content boundaries', () => {
 
   it('reuses the branded three-state selector across profiles, documents, and subtitle settings', () => {
     const source = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
-    for (const path of ['src/features/settings/ui/QuickTranslationProfiles.vue', 'src/app/document-translation/DocumentApp.vue', 'src/features/settings/ui/SettingsSections.vue']) {
+    for (const path of ['src/features/settings/ui/QuickTranslationProfiles.vue', 'src/app/document-translation/DocumentLanding.vue', 'src/features/settings/ui/SettingsSections.vue']) {
       expect(source(path)).toContain('GlossaryLibrarySelect');
     }
     const selector = source('src/ui/components/GlossaryLibrarySelect.vue');
-    expect(selector).toContain('<UiSelect'); expect(selector).toContain('type="checkbox"');
-    for (const mode of ['inherit', 'none', 'selected']) expect(selector).toContain(`value="${mode}"`);
+    expect(selector).toContain('<UiSelectLite'); expect(selector).toContain('type="checkbox"');
+    for (const mode of ['inherit', 'none', 'selected']) expect(selector).toContain(`value: '${mode}'`);
     expect(selector).not.toContain('<el-select');
+    expect(selector).not.toContain('element-plus');
     expect(source('src/features/glossary/ui/GlossarySettings.vue')).toContain('data-i18n-ignore');
     expect(source('src/features/glossary/ui/GlossarySettings.vue')).not.toContain('v-html');
   });

@@ -398,6 +398,80 @@ describe('UiSelectLite (zero-Element-Plus combobox/listbox)', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
     vi.unstubAllGlobals();
   });
+
+  it('supports multiple mode with numeric values, #tag slot, placeholder, Space/Enter toggling, and Escape close', async () => {
+    const selected = ref<number[]>([2]);
+    const useTagSlot = ref(false);
+    const opts = [
+      {value: 1, label: 'Alpha'},
+      {value: 2, label: 'Beta'},
+      {value: 3, label: 'Gamma', disabled: true},
+    ];
+    activeContainer = doc.createElement('div');
+    doc.body.appendChild(activeContainer);
+    activeApp = createApp({
+      setup: () => () => h(UiSelectLite, {
+        modelValue: selected.value,
+        multiple: true,
+        placeholder: 'Pick columns',
+        filterable: true,
+        options: opts,
+        'onUpdate:modelValue': (val: number[]) => { selected.value = val; },
+      }, useTagSlot.value ? {tag: ({count}: {count: number}) => h('span', {class: 'custom-tag'}, `${count} chosen`)} : undefined),
+    });
+    activeApp.mount(activeContainer);
+    await settle();
+
+    const trigger = activeContainer.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+    expect(trigger.textContent).toContain('Beta');
+
+    // Non-array & empty placeholder & unmatched numeric value fallback
+    selected.value = '' as unknown as number[];
+    await settle();
+    expect(trigger.textContent).toContain('Pick columns');
+    selected.value = [];
+    await settle();
+    expect(trigger.textContent).toContain('Pick columns');
+    selected.value = [99];
+    await settle();
+    expect(trigger.textContent).toContain('99');
+    useTagSlot.value = true;
+    await settle();
+    expect(trigger.querySelector('.custom-tag')?.textContent).toBe('1 chosen');
+
+    // Open, verify aria-multiselectable, toggle with Space & Enter without closing
+    selected.value = [2];
+    await settle();
+    trigger.click();
+    await settle();
+    const listbox = doc.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(listbox.getAttribute('aria-multiselectable')).toBe('true');
+
+    // Search input Space key must NOT toggle an option
+    const search = doc.querySelector<HTMLInputElement>('[role="searchbox"]')!;
+    search.dispatchEvent(keyEvent(' '));
+    await settle();
+    expect(selected.value).toEqual([2]);
+
+    // ArrowDown to Alpha (wraps from Beta -> wraps past disabled Gamma -> Alpha) and toggle with Enter & Space
+    search.dispatchEvent(keyEvent('Home'));
+    await settle();
+    search.dispatchEvent(keyEvent('Enter'));
+    await settle();
+    expect(selected.value).toEqual([2, 1]);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    // Toggle Alpha off with Space dispatched on trigger
+    trigger.dispatchEvent(keyEvent(' '));
+    await settle();
+    expect(selected.value).toEqual([2]);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    // Escape closes and restores focus
+    trigger.dispatchEvent(keyEvent('Escape'));
+    await settle();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
 });
 
 describe('countModifiedSettings shallow-ref cache parity', () => {

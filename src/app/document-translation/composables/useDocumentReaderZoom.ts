@@ -5,7 +5,7 @@
  * 模块边界：不直接解析文档或改变翻译状态，仅读写传入的 readerScale ref 及当前阅读视口 DOM/手势监听器。
  */
 import {nextTick, type Ref} from 'vue';
-import {installDocumentZoomGestures, type ParsedDocument} from '@/src/app/document-translation';
+import {installDocumentZoomGestures, type ParsedDocument} from '../workspaceApi';
 
 type ReaderZoomPoint = {clientX: number; clientY: number};
 type ReaderZoomSurface = {

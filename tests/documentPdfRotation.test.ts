@@ -10,9 +10,9 @@ import {describe, expect, it, vi} from 'vitest';
 import {
     createDocumentDownload,
     parseBinaryDocument,
-    pdfPageTextGeometry,
     type PdfRasterPageInput,
 } from '@/src/features/document-translation/services/binary';
+import {pdfPageTextGeometry} from '@/src/features/document-translation/services/pdfParse';
 
 const rotations = [0, 90, 180, 270] as const;
 const heading = 'Rotated source heading';

@@ -12,7 +12,7 @@ import {
   type DocxInlineRun,
   type DocumentRenderMode,
   type ParsedDocument,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export function docxRunClasses(run: DocxInlineRun): Record<string, boolean> {
   return {

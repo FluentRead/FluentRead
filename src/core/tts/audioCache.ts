@@ -27,12 +27,20 @@ export interface TtsAudioCacheKeyInput {
     readonly text: string;
 }
 
+export interface TtsPersistentAudioStore {
+    get(key: string): Promise<TtsCachedAudioPayload | undefined>;
+    set(key: string, payload: TtsCachedAudioPayload, ttlMs: number): Promise<void>;
+    delete(key: string): Promise<void>;
+    clear(): Promise<void>;
+}
+
 export interface TtsAudioCacheOptions {
     readonly maxEntries?: number;
     readonly maxBytes?: number;
     readonly maxEntryBytes?: number;
     readonly ttlMs?: number;
     readonly now?: () => number;
+    readonly persistentStore?: TtsPersistentAudioStore;
 }
 
 export interface TtsAudioCacheStats {
@@ -49,8 +57,13 @@ interface StoredEntry {
     readonly expiresAt: number;
 }
 
+interface InFlightResult {
+    readonly payload: TtsCachedAudioPayload;
+    readonly cached: boolean;
+}
+
 interface InFlightTask {
-    readonly promise: Promise<TtsCachedAudioPayload>;
+    readonly promise: Promise<InFlightResult>;
     readonly controller: AbortController;
     waiters: number;
 }
@@ -106,6 +119,7 @@ export class TtsAudioCache {
     private readonly maxEntryBytes: number;
     private readonly ttlMs: number;
     private readonly now: () => number;
+    private readonly persistentStore?: TtsPersistentAudioStore;
     private readonly entries = new Map<string, StoredEntry>();
     private readonly inFlight = new Map<string, InFlightTask>();
     private totalBytes = 0;
@@ -119,6 +133,7 @@ export class TtsAudioCache {
         this.maxEntryBytes = Math.max(1, Math.min(this.maxBytes, options.maxEntryBytes ?? DEFAULT_TTS_AUDIO_CACHE_LIMITS.maxEntryBytes));
         this.ttlMs = Math.max(1, options.ttlMs ?? DEFAULT_TTS_AUDIO_CACHE_LIMITS.ttlMs);
         this.now = options.now ?? (() => Date.now());
+        this.persistentStore = options.persistentStore;
     }
 
     private deleteEntry(key: string): void {
@@ -193,16 +208,36 @@ export class TtsAudioCache {
                     return Promise.reject(error);
                 }
             };
+            const synthesizeAndStore = (): Promise<InFlightResult> =>
+                runProducer().then((result) => {
+                    // clear() 或取消后不写回旧结果；降级回退音频不污染主缓存键。
+                    if (this.inFlight.get(key) === created && !controller.signal.aborted && !result.fallbackFrom) {
+                        if (this.set(key, result) && this.persistentStore) {
+                            void Promise.resolve(this.persistentStore.set(key, result, this.ttlMs)).catch(() => undefined);
+                        }
+                    }
+                    return {payload: result, cached: false};
+                });
+            const persistentStore = this.persistentStore;
+            const runWithPersistentLookup = (): Promise<InFlightResult> => {
+                if (!persistentStore) return synthesizeAndStore();
+                return Promise.resolve()
+                    .then(() => persistentStore.get(key))
+                    .catch(() => undefined)
+                    .then((persisted) => {
+                        if (persisted && this.inFlight.get(key) === created && !controller.signal.aborted) {
+                            this.set(key, persisted);
+                            this.hits += 1;
+                            return {payload: persisted, cached: true};
+                        }
+                        if (controller.signal.aborted) throw createAbortError();
+                        return synthesizeAndStore();
+                    });
+            };
             const created: InFlightTask = {
                 controller,
                 waiters: 0,
-                promise: runProducer().then((result) => {
-                    // clear() 或取消后不写回旧结果；降级回退音频不污染主缓存键。
-                    if (this.inFlight.get(key) === created && !controller.signal.aborted && !result.fallbackFrom) {
-                        this.set(key, result);
-                    }
-                    return result;
-                }).finally(() => {
+                promise: runWithPersistentLookup().finally(() => {
                     if (this.inFlight.get(key) === created) this.inFlight.delete(key);
                 }),
             };
@@ -225,9 +260,9 @@ export class TtsAudioCache {
         };
 
         try {
-            const payload = await awaitWithSignal(currentTask.promise, signal, () => releaseWaiter(true));
+            const result = await awaitWithSignal(currentTask.promise, signal, () => releaseWaiter(true));
             releaseWaiter(false);
-            return {payload, cached: false};
+            return result;
         } catch (error) {
             releaseWaiter(false);
             throw error;
@@ -239,6 +274,9 @@ export class TtsAudioCache {
         this.totalBytes = 0;
         for (const task of this.inFlight.values()) task.controller.abort();
         this.inFlight.clear();
+        if (this.persistentStore) {
+            void Promise.resolve(this.persistentStore.clear()).catch(() => undefined);
+        }
     }
 
     stats(): TtsAudioCacheStats {

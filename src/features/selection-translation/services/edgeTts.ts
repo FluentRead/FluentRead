@@ -28,10 +28,14 @@ import {
 import {
     buildEdgeTtsSsml,
     concatEdgeTtsAudio,
+    createOrderedChunkEmitter,
+    edgeTtsLimits,
     edgeTtsTokenExpiry,
     edgeTtsVoiceCandidatesForLanguage,
     formatEdgeTtsRate,
+    splitAdaptiveOnlineTtsText,
     splitEdgeTtsText,
+    type OnlineTtsStreamChunk,
 } from './edgeTtsPolicy';
 import {isAcceptableAudioContentType, looksLikeHtmlOrJsonPayload} from './ttsResponseValidation';
 
@@ -56,6 +60,7 @@ export interface SynthesizeEdgeTtsOptions {
     readonly sessionStorage?: EdgeTtsSessionStorage | null;
     readonly tokenTimeoutMs?: number;
     readonly chunkTimeoutMs?: number;
+    readonly onChunk?: (chunk: OnlineTtsStreamChunk) => void;
 }
 
 const SIGNATURE_SECRET_BASE64 = 'oik6PdDdMnOXemTbwvMn9de/h9lFnfBaCWbGMMZqqoSaQaqUOqjVGm5NqsmjcBI1x+sS9ugjB55HEJWRiFXYFw==';
@@ -64,10 +69,11 @@ const ENDPOINT_URL = 'https://dev.microsofttranslator.com/apps/endpoint?api-vers
 const OUTPUT_FORMAT = 'audio-24khz-48kbitrate-mono-mp3';
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36 Edg/127.0.0.0';
 const SESSION_TOKEN_STORAGE_KEY = 'fluentReadEdgeTtsEndpointToken';
-const TOKEN_REFRESH_MARGIN_MS = 3 * 60 * 1_000;
+const TOKEN_SOFT_REFRESH_MARGIN_MS = 3 * 60 * 1_000;
+const TOKEN_HARD_EXPIRY_MARGIN_MS = 30 * 1_000;
 const DEFAULT_TOKEN_TIMEOUT_MS = 8_000;
 const DEFAULT_CHUNK_TIMEOUT_MS = 15_000;
-const CHUNK_CONCURRENCY = 2;
+const CHUNK_CONCURRENCY = 3;
 const VALID_REGION_PATTERN = /^[a-z][a-z0-9-]{0,63}$/iu;
 
 interface EndpointToken {
@@ -138,13 +144,28 @@ function resolveSessionStorage(override?: EdgeTtsSessionStorage | null): EdgeTts
         : null;
 }
 
-function isFreshEndpointToken(value: unknown, now = Date.now()): value is EndpointToken {
+function isUsableEndpointToken(value: unknown, now = Date.now()): value is EndpointToken {
     if (!value || typeof value !== 'object') return false;
     const record = value as Record<string, unknown>;
     return typeof record.token === 'string' && Boolean(record.token.trim())
         && typeof record.region === 'string' && VALID_REGION_PATTERN.test(record.region)
         && typeof record.expiresAt === 'number' && Number.isFinite(record.expiresAt)
-        && now < record.expiresAt - TOKEN_REFRESH_MARGIN_MS;
+        && now < record.expiresAt - TOKEN_HARD_EXPIRY_MARGIN_MS;
+}
+
+function needsSoftRefresh(token: EndpointToken, now = Date.now()): boolean {
+    return now >= token.expiresAt - TOKEN_SOFT_REFRESH_MARGIN_MS;
+}
+
+function startTokenRefresh(timeoutMs: number, storage: EdgeTtsSessionStorage | null): Promise<EndpointToken> {
+    if (!pendingTokenPromise) {
+        pendingTokenPromise = fetchEndpointToken(timeoutMs, storage).finally(() => {
+            pendingTokenPromise = null;
+        });
+        // 防止所有调用方提前取消或后台 SWR 刷新失败时产生未处理拒绝。
+        void pendingTokenPromise.catch(() => undefined);
+    }
+    return pendingTokenPromise;
 }
 
 async function readCachedSessionToken(storage: EdgeTtsSessionStorage | null): Promise<EndpointToken | null> {
@@ -152,7 +173,7 @@ async function readCachedSessionToken(storage: EdgeTtsSessionStorage | null): Pr
     try {
         const stored = await storage.get(SESSION_TOKEN_STORAGE_KEY);
         const candidate = stored?.[SESSION_TOKEN_STORAGE_KEY];
-        return isFreshEndpointToken(candidate) ? candidate : null;
+        return isUsableEndpointToken(candidate) ? candidate : null;
     } catch {
         return null;
     }
@@ -288,24 +309,25 @@ async function getEndpointToken(
     options?: SynthesizeEdgeTtsOptions,
 ): Promise<EndpointToken> {
     throwIfAborted(signal);
-    if (isFreshEndpointToken(endpointToken)) return endpointToken;
-
     const storage = resolveSessionStorage(options?.sessionStorage);
+    const timeoutMs = options?.tokenTimeoutMs ?? DEFAULT_TOKEN_TIMEOUT_MS;
+    if (isUsableEndpointToken(endpointToken)) {
+        if (needsSoftRefresh(endpointToken)) {
+            startTokenRefresh(timeoutMs, storage);
+        }
+        return endpointToken;
+    }
+
     const fromSession = await awaitWithSignal(readCachedSessionToken(storage), signal);
     if (fromSession) {
         endpointToken = fromSession;
+        if (needsSoftRefresh(fromSession)) {
+            startTokenRefresh(timeoutMs, storage);
+        }
         return fromSession;
     }
 
-    if (!pendingTokenPromise) {
-        const timeoutMs = options?.tokenTimeoutMs ?? DEFAULT_TOKEN_TIMEOUT_MS;
-        pendingTokenPromise = fetchEndpointToken(timeoutMs, storage).finally(() => {
-            pendingTokenPromise = null;
-        });
-        // 防止所有调用方提前取消后，共享 token 请求失败产生未处理拒绝。
-        void pendingTokenPromise.catch(() => undefined);
-    }
-    return awaitWithSignal(pendingTokenPromise, signal);
+    return awaitWithSignal(startTokenRefresh(timeoutMs, storage), signal);
 }
 
 async function synthesizeChunk(
@@ -366,6 +388,7 @@ async function synthesizeWithVoice(
 ): Promise<EdgeTtsAudio> {
     const timeoutMs = options?.chunkTimeoutMs ?? DEFAULT_CHUNK_TIMEOUT_MS;
     const audioBuffers = new Array<ArrayBuffer>(chunks.length);
+    const emitter = createOrderedChunkEmitter(chunks.length, 'audio/mpeg', voice, options?.onChunk);
     const batchController = new AbortController();
     const onCallerAbort = () => batchController.abort(signal?.reason);
     if (signal?.aborted) throw createAbortError();
@@ -390,6 +413,7 @@ async function synthesizeWithVoice(
                     batchController.signal,
                     timeoutMs,
                 );
+                emitter?.push(currentIndex, audioBuffers[currentIndex]!);
             } catch (error) {
                 if (!hasError) {
                     hasError = true;
@@ -434,7 +458,7 @@ export async function synthesizeEdgeTts(
     if (rawVoices.length === 0) throw new Error('Edge TTS voice is unavailable for this language');
     const voices = options?.breaker ? options.breaker.orderVoices(rawVoices) : rawVoices;
 
-    const chunks = splitEdgeTtsText(text);
+    const chunks = splitAdaptiveOnlineTtsText(splitEdgeTtsText(text), edgeTtsLimits.chunks, {triggerChars: 180});
     const rate = formatEdgeTtsRate(options?.rate);
     const storage = resolveSessionStorage(options?.sessionStorage);
     let endpoint = await getEndpointToken(signal, options);
@@ -444,12 +468,25 @@ export async function synthesizeEdgeTts(
 
     for (let index = 0; index < voices.length; index++) {
         const voice = voices[index]!;
+        let emittedAny = false;
+        const attemptOptions = options?.onChunk
+            ? {
+                ...options,
+                onChunk: (chunk: OnlineTtsStreamChunk) => {
+                    emittedAny = true;
+                    options.onChunk!(chunk);
+                },
+            }
+            : options;
         while (true) {
             try {
-                return await synthesizeWithVoice(voice, endpoint, chunks, rate, signal, options);
+                return await synthesizeWithVoice(voice, endpoint, chunks, rate, signal, attemptOptions);
             } catch (error) {
                 if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
                     throw createAbortError();
+                }
+                if (emittedAny) {
+                    throw error;
                 }
                 const classified = classifyTtsError(error);
                 if (classified.kind === 'auth') {

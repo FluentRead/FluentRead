@@ -512,6 +512,15 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         const aborted = new AbortController();
         aborted.abort();
         await expect(fallbackPool.runLayout({atoms: [], graphics: [], width: 600, height: 800}, aborted.signal)).rejects.toThrow(/取消/u);
+        expect((await fallbackPool.runStripBatch({
+            bytes: new Uint8Array(8),
+            regions: [],
+            options: {toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
+        })).ok).toBe(true);
+        expect(await fallbackPool.runScanGraphics({
+            pixels: {width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).fill(255)},
+            pointsPerPixel: 1,
+        })).toEqual([]);
         fallbackPool.dispose();
         fallbackPool.dispose();
 
@@ -791,6 +800,147 @@ describe('Wave 2B-3 Heavy Compute: PDF 4-Worker Pool & Worker Entry', () => {
         expect(posted[3]!.msg).toEqual({id: 4, ok: false, error: 'worker-non-error'});
         expect(posted[4]!.msg.ok).toBe(true);
         expect(posted[4]!.transfer).toHaveLength(0);
+
+        // New Wave 2 RPCs: stripBatch (deduplicated Transferables), pagePipeline (with & without verticalText), scanGraphics
+        const batchBytes = new TextEncoder().encode('BT /F1 10 Tf 10 10 Td (Batch) Tj ET');
+        scope.onmessage!({
+            data: {
+                id: 6,
+                kind: 'stripBatch',
+                payload: {
+                    bytes: batchBytes,
+                    regions: [
+                        {mode: 'erase-inside', targetRects: [], toPageMatrix: [1, 0, 0, 1, 0, 0]},
+                        {mode: 'erase-inside', targetRects: [], toPageMatrix: [1, 0, 0, 1, 0, 0]},
+                    ],
+                    options: {toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
+                },
+            },
+        } as unknown as MessageEvent<PdfComputeWorkerRequest>);
+        // Both unmodified regions share the same raw buffer -> deduplicated to 1 Transferable!
+        expect(posted[5]!.msg.ok).toBe(true);
+        expect(posted[5]!.transfer).toHaveLength(1);
+
+        const verticalTextPayload = {
+            items: [
+                {str: 'Model Accuracy Score', width: 80, height: 10, transform: [0, 10, -10, 0, 30, 120], fontName: 'f1'},
+            ],
+            styles: {f1: {fontFamily: 'sans-serif', ascent: 0.8, descent: -0.2}},
+            transform: [1, 0, 0, -1, 0, 300],
+        };
+        scope.onmessage!({
+            data: {
+                id: 7,
+                kind: 'pagePipeline',
+                payload: {
+                    atoms: [],
+                    rawAtoms: [],
+                    graphics: [
+                        {kind: 'path', x: 40, y: 80, width: 180, height: 160},
+                        {kind: 'path', x: 40, y: 260, width: 100, height: 2},
+                    ],
+                    width: 400,
+                    height: 300,
+                    verticalText: verticalTextPayload,
+                },
+            },
+        } as unknown as MessageEvent<PdfComputeWorkerRequest>);
+        expect(posted[6]!.msg.ok).toBe(true);
+        expect((posted[6]!.msg as {result: {blocks: unknown[]; layoutBoundaries: unknown[]}}).result.layoutBoundaries).toHaveLength(1);
+        expect((posted[6]!.msg as {result: {blocks: Array<{kind?: string}>}}).result.blocks.some(b => b.kind === 'figure-text')).toBe(true);
+
+        scope.onmessage!({
+            data: {
+                id: 8,
+                kind: 'pagePipeline',
+                payload: {atoms: [], rawAtoms: [], graphics: [], width: 400, height: 300, maxLayoutBoundaries: 1},
+            },
+        } as unknown as MessageEvent<PdfComputeWorkerRequest>);
+        expect(posted[7]!.msg.ok).toBe(true);
+
+        const scanData = new Uint8ClampedArray(16 * 16 * 4).fill(255);
+        scope.onmessage!({
+            data: {id: 9, kind: 'scanGraphics', payload: {pixels: {width: 16, height: 16, data: scanData}, pointsPerPixel: 1}},
+        } as unknown as MessageEvent<PdfComputeWorkerRequest>);
+        expect(posted[8]!.msg.ok).toBe(true);
+        expect((posted[8]!.msg as {result: unknown[]}).result).toEqual([]);
+
+        // Pool API coverage: runStripBatch, runPagePipeline, runScanGraphics, promote(), prioritize
+        holdNext = false;
+        heldReplies.length = 0;
+        const wave2Pool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: makeMockWorker});
+        expect((await wave2Pool.runStripBatch({
+            bytes: new TextEncoder().encode('BT (A) Tj ET'),
+            regions: [{mode: 'erase-inside', targetRects: []}],
+            options: {toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
+        })).ok).toBe(true);
+        expect((await wave2Pool.runPagePipeline({
+            atoms: [], rawAtoms: [], graphics: [], width: 200, height: 200, verticalText: verticalTextPayload,
+        })).preservedRegions).toEqual([]);
+        expect((await wave2Pool.runPagePipeline({
+            atoms: [], rawAtoms: [], graphics: [{kind: 'path', x: 0, y: 0, width: 20, height: 1}], width: 200, height: 200,
+        })).layoutBoundaries).toHaveLength(1);
+        const rawPixels = new Uint8ClampedArray(16 * 16 * 4).fill(255);
+        expect(await wave2Pool.runScanGraphics({pixels: {width: 16, height: 16, data: rawPixels}, pointsPerPixel: 1, transferPixels: true})).toEqual([]);
+        const slicePixels = new Uint8ClampedArray(new ArrayBuffer(16 * 16 * 4 + 8), 4, 16 * 16 * 4).fill(255);
+        expect(await wave2Pool.runScanGraphics({pixels: {width: 16, height: 16, data: slicePixels}, pointsPerPixel: 1})).toEqual([]);
+        expect(handlePdfComputeWorkerRequest({
+            id: 10, kind: 'stripBatch', payload: {bytes: new TextEncoder().encode('BT (B) Tj ET'), regions: [], options: {toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()}},
+        }).ok).toBe(true);
+        expect(handlePdfComputeWorkerRequest({
+            id: 11, kind: 'scanGraphics', payload: {pixels: {width: 16, height: 16, data: new Uint8ClampedArray(16 * 16 * 4).fill(255)}, pointsPerPixel: 1},
+        }).ok).toBe(true);
+
+        // Queue promotion & prioritize ordering
+        holdNext = true;
+        wave2Pool.promote('empty');
+        const dispatchOrder: number[] = [];
+        const pHold = wave2Pool.runLayout({atoms: [], graphics: [], width: 100, height: 100}, undefined, {priorityKey: 1});
+        const pLow = wave2Pool.runLayout({atoms: [], graphics: [], width: 100, height: 100}, undefined, {priorityKey: 2});
+        const pPromoted = wave2Pool.runLayout({atoms: [], graphics: [], width: 100, height: 100}, undefined, {priorityKey: 3});
+        const pUrgent = wave2Pool.runLayout({atoms: [], graphics: [], width: 100, height: 100}, undefined, {priorityKey: 4, prioritize: true});
+        wave2Pool.promote('no-match');
+        wave2Pool.promote(3);
+        const origPost = createdPorts.at(-1)!.postMessage;
+        createdPorts.at(-1)!.postMessage = (req, transfer) => {
+            dispatchOrder.push(req.id);
+            origPost(req, transfer);
+        };
+        holdNext = false;
+        while (heldReplies.length) heldReplies.shift()!();
+        await Promise.all([pHold, pLow, pPromoted, pUrgent]);
+        // Expected order in queue after prioritize(4) then promote(3): [3 (id 8), 4 (id 9), 2 (id 7)]
+        expect(dispatchOrder).toEqual([8, 9, 7]);
+        wave2Pool.dispose();
+
+        // Fallback detach error on scanGraphics & stripBatch
+        const crashScanPool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: makeMockWorker});
+        const savedPortFactory = createdPorts.length;
+        const makeCrashPort = (kind: 'scanGraphics' | 'stripBatch'): PdfWorkerPort => ({
+            onmessage: null,
+            onerror: null,
+            postMessage(req) {
+                if (kind === 'scanGraphics' && req.kind === 'scanGraphics') {
+                    (req.payload.pixels as {data: Uint8ClampedArray}).data = new Uint8ClampedArray(0);
+                } else if (kind === 'stripBatch' && req.kind === 'stripBatch') {
+                    (req.payload as {bytes: Uint8Array}).bytes = new Uint8Array(0);
+                }
+                queueMicrotask(() => this.onerror?.({message: 'detached'}));
+            },
+            terminate: vi.fn(),
+        });
+        void savedPortFactory;
+        const scanCrashPool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: () => makeCrashPort('scanGraphics')});
+        await expect(scanCrashPool.runScanGraphics({
+            pixels: {width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4)}, pointsPerPixel: 1, transferPixels: true,
+        })).rejects.toThrow(/移交/u);
+        scanCrashPool.dispose();
+        const batchCrashPool = createPdfComputeWorkerPool({maxWorkers: 1, createWorker: () => makeCrashPort('stripBatch')});
+        await expect(batchCrashPool.runStripBatch({
+            bytes: new Uint8Array(8), transferBytes: true, regions: [], options: {toPageMatrix: [1, 0, 0, 1, 0, 0], fontMetrics: new Map()},
+        })).rejects.toThrow(/移交/u);
+        batchCrashPool.dispose();
+        crashScanPool.dispose();
     });
 });
 

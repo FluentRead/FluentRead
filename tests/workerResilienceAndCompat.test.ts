@@ -112,15 +112,27 @@ describe('worker-preload-build plugin', () => {
         await expect(helperModule.__vitePreload(async () => { throw new Error('worker import failed'); }, ['assets/PopupApp.css']))
             .rejects.toThrow('worker import failed');
 
-        // 2. 扩展页面 DOM 模式：对 .css 依赖归一化路径、去重（含 head 已有链接与重复调用），并容忍样式加载失败。
-        const existingLink = {getAttribute: (name: string) => (name === 'href' ? '/assets/ui-primitives.css' : null)};
-        const appended: Array<{rel: string; crossOrigin: string; href: string; listeners: Map<string, () => void>}> = [];
+        // 2. 扩展页面 DOM 模式：对 .css 依赖归一化路径、去重（含 head 已有链接与重复调用）并等待加载完成，对 .js 依赖注入非阻塞 modulepreload 且容忍样式加载失败。
+        const existingCssLink = {rel: 'stylesheet', getAttribute: (name: string) => (name === 'href' ? '/assets/ui-primitives.css' : null)};
+        const existingJsLink = {rel: 'modulepreload', getAttribute: (name: string) => (name === 'href' ? '/chunks/already-preloaded.js' : null)};
+        const appended: Array<{rel: string; crossOrigin?: string; href: string; listeners: Map<string, () => void>}> = [];
         const fakeHead = {
-            querySelectorAll: () => [existingLink, ...appended.map((item) => ({getAttribute: (n: string) => (n === 'href' ? item.href : null)}))],
-            appendChild(link: {rel: string; crossOrigin: string; href: string; listeners: Map<string, () => void>}) {
+            querySelectorAll: (selector: string) => {
+                const wantRel = selector.includes('modulepreload') ? 'modulepreload' : 'stylesheet';
+                const existing = wantRel === 'modulepreload' ? [existingJsLink] : [existingCssLink];
+                return [
+                    ...existing,
+                    ...appended
+                        .filter((item) => item.rel === wantRel)
+                        .map((item) => ({getAttribute: (n: string) => (n === 'href' ? item.href : null)})),
+                ];
+            },
+            appendChild(link: {rel: string; crossOrigin?: string; href: string; listeners: Map<string, () => void>}) {
                 appended.push(link);
-                const event = link.href.includes('broken') ? 'error' : 'load';
-                queueMicrotask(() => link.listeners.get(event)?.());
+                if (link.rel === 'stylesheet') {
+                    const event = link.href.includes('broken') ? 'error' : 'load';
+                    queueMicrotask(() => link.listeners.get(event)?.());
+                }
                 return link;
             },
         };
@@ -130,7 +142,7 @@ describe('worker-preload-build plugin', () => {
                 const listeners = new Map<string, () => void>();
                 return {
                     rel: '',
-                    crossOrigin: '',
+                    crossOrigin: undefined as string | undefined,
                     href: '',
                     listeners,
                     addEventListener(type: string, cb: () => void) {
@@ -141,17 +153,29 @@ describe('worker-preload-build plugin', () => {
         });
         await expect(helperModule.__vitePreload(
             async () => ({page: 'popup'}),
-            ['assets/ui-primitives.css', 'assets/PopupApp.css', '/assets/PopupApp.css', 'chunks/PopupApp.js', 'assets/broken.css'],
+            [
+                'assets/ui-primitives.css',
+                'assets/PopupApp.css',
+                '/assets/PopupApp.css',
+                'chunks/already-preloaded.js',
+                'chunks/PopupApp.js',
+                '/chunks/PopupApp.js',
+                'assets/icon.png',
+                'assets/broken.css',
+            ],
         )).resolves.toEqual({page: 'popup'});
-        expect(appended.map((link) => ({rel: link.rel, href: link.href}))).toEqual([
-            {rel: 'stylesheet', href: '/assets/PopupApp.css'},
-            {rel: 'stylesheet', href: '/assets/broken.css'},
+        expect(appended.map((link) => ({rel: link.rel, href: link.href, crossOrigin: link.crossOrigin}))).toEqual([
+            {rel: 'stylesheet', href: '/assets/PopupApp.css', crossOrigin: undefined},
+            {rel: 'modulepreload', href: '/chunks/PopupApp.js', crossOrigin: ''},
+            {rel: 'stylesheet', href: '/assets/broken.css', crossOrigin: undefined},
         ]);
-        // 再次调用同一 CSS 依赖不重复注入 <link>
-        await expect(helperModule.__vitePreload(async () => ({again: true}), ['assets/PopupApp.css'])).resolves.toEqual({again: true});
-        expect(appended).toHaveLength(2);
-        // 瞬时加载失败的样式从 seen 移除，允许后续重试（且不给同源链接附加多余 crossOrigin）
-        expect(WORKER_SAFE_PRELOAD_HELPER_CODE).not.toContain('crossOrigin');
+        // .js modulepreload 不挂载任何 load/error 阻塞监听，纯 fire-and-forget
+        expect(appended[1]!.listeners.size).toBe(0);
+        // 再次调用同一 CSS / JS 依赖不重复注入 <link>
+        await expect(helperModule.__vitePreload(async () => ({again: true}), ['assets/PopupApp.css', 'chunks/PopupApp.js'])).resolves.toEqual({again: true});
+        expect(appended).toHaveLength(3);
+        // 瞬时加载失败的样式从 seen 移除，允许后续重试
+        expect(WORKER_SAFE_PRELOAD_HELPER_CODE).toContain('if (isJs) link.crossOrigin = "";');
         expect(WORKER_SAFE_PRELOAD_HELPER_CODE).toContain('seen.delete(href)');
     }, 20_000);
 });

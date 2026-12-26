@@ -603,22 +603,52 @@ export async function createPdfPagePreview(
     }
 }
 
-async function withRenderedPdfFigureCanvas<T>(
-    input: {
-        bytes: Uint8Array;
-        pageNumber: number;
-        rect: {x: number; y: number; width: number; height: number};
-        sourceRotation?: number;
-        rotation?: number;
-        signal?: AbortSignal;
-    },
-    consume: (canvas: HTMLCanvasElement) => Promise<T> | T,
-): Promise<T> {
+function uint8ToBase64(bytes: Uint8Array): string {
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    return btoa(binary);
+}
+
+async function canvasToPngDataUrl(canvas: HTMLCanvasElement, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    const offscreen = canvas as unknown as {convertToBlob?: (options?: {type?: string}) => Promise<Blob>};
+    if (typeof offscreen.convertToBlob === 'function') {
+        const blob = await offscreen.convertToBlob({type: 'image/png'});
+        signal?.throwIfAborted();
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        signal?.throwIfAborted();
+        return `data:image/png;base64,${uint8ToBase64(bytes)}`;
+    }
+    if (typeof canvas.toBlob === 'function') {
+        const bytes = await canvasToImageBytes(canvas, signal, 'png');
+        signal?.throwIfAborted();
+        return `data:image/png;base64,${uint8ToBase64(bytes)}`;
+    }
+    const url = canvas.toDataURL('image/png');
+    signal?.throwIfAborted();
+    return url;
+}
+
+/**
+ * 批量渲染同一 PDF 页的多个嵌入插图区域（未旋转内容坐标），共享单次 `pdf.getPage` 与单张复用 Canvas，
+ * 并通过异步 `convertToBlob`/`toBlob` 输出 PNG，避免同步 `toDataURL` 阻塞主线程。
+ */
+export async function renderPdfFigureImages(input: {
+    bytes: Uint8Array;
+    pageNumber: number;
+    rects: readonly {x: number; y: number; width: number; height: number}[];
+    sourceRotation?: number;
+    rotation?: number;
+    signal?: AbortSignal;
+}): Promise<Array<{image: string; width: number; height: number}>> {
     if (typeof globalThis.document === 'undefined' || typeof globalThis.window === 'undefined') {
         throw new Error('当前环境无法渲染 PDF 插图，请在浏览器扩展中打开');
     }
     input.signal?.throwIfAborted();
-    const {bytes, pageNumber, rect, signal} = input;
+    if (!input.rects.length) return [];
+    const {bytes, pageNumber, rects, signal} = input;
     const resource = browserPdfDocument(bytes);
     resource.users += 1;
     const controller = new AbortController();
@@ -633,36 +663,42 @@ async function withRenderedPdfFigureCanvas<T>(
         const pdf = await awaitPdfTask(resource.promise, controller.signal);
         page = await awaitPdfTask(pdf.getPage(pageNumber), controller.signal, latePage => latePage.cleanup());
         controller.signal.throwIfAborted();
-        const scale = Math.min(
-            6,
-            Math.max(3, 1800 / Math.max(1, rect.width, rect.height)),
-            Math.sqrt(4_000_000 / Math.max(1, rect.width * rect.height)),
-            2400 / Math.max(1, rect.width, rect.height),
-        );
-        const viewport = page.getViewport({scale, rotation: input.sourceRotation ?? input.rotation ?? 0});
         canvas = globalThis.document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(rect.width * scale));
-        canvas.height = Math.max(1, Math.round(rect.height * scale));
-        const context = canvas.getContext('2d', {alpha: false});
-        if (!context) throw new Error('浏览器 Canvas 初始化失败');
-        context.fillStyle = '#ffffff';
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        const task = page.render({
-            canvas: null,
-            canvasContext: context,
-            viewport,
-            transform: [1, 0, 0, 1, -rect.x * scale, -rect.y * scale],
-        });
-        const cancel = () => task.cancel();
-        controller.signal.addEventListener('abort', cancel, {once: true});
-        if (controller.signal.aborted) cancel();
-        try {
-            await task.promise;
+        const results: Array<{image: string; width: number; height: number}> = [];
+        for (const rect of rects) {
             controller.signal.throwIfAborted();
-        } finally {
-            controller.signal.removeEventListener('abort', cancel);
+            const scale = Math.min(
+                6,
+                Math.max(3, 1800 / Math.max(1, rect.width, rect.height)),
+                Math.sqrt(4_000_000 / Math.max(1, rect.width * rect.height)),
+                2400 / Math.max(1, rect.width, rect.height),
+            );
+            const viewport = page.getViewport({scale, rotation: input.sourceRotation ?? input.rotation ?? 0});
+            canvas.width = Math.max(1, Math.round(rect.width * scale));
+            canvas.height = Math.max(1, Math.round(rect.height * scale));
+            const context = canvas.getContext('2d', {alpha: false});
+            if (!context) throw new Error('浏览器 Canvas 初始化失败');
+            context.fillStyle = '#ffffff';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            const task = page.render({
+                canvas: null,
+                canvasContext: context,
+                viewport,
+                transform: [1, 0, 0, 1, -rect.x * scale, -rect.y * scale],
+            });
+            const cancel = () => task.cancel();
+            controller.signal.addEventListener('abort', cancel, {once: true});
+            if (controller.signal.aborted) cancel();
+            try {
+                await task.promise;
+                controller.signal.throwIfAborted();
+            } finally {
+                controller.signal.removeEventListener('abort', cancel);
+            }
+            const image = await canvasToPngDataUrl(canvas, controller.signal);
+            results.push({image, width: canvas.width, height: canvas.height});
         }
-        return await consume(canvas);
+        return results;
     } catch (error) {
         failed = true;
         throw error;
@@ -686,7 +722,7 @@ async function withRenderedPdfFigureCanvas<T>(
  * 仅以高分辨率渲染 PDF 单个嵌入插图区域（未旋转内容坐标），供图内文字 OCR 与原位重绘使用。
  * 通过 PDF.js transform 平移直接裁切目标框，小架构图可放大至 6x（约 430 dpi）而不分配整页大画布。
  */
-export function renderPdfFigureImage(input: {
+export async function renderPdfFigureImage(input: {
     bytes: Uint8Array;
     pageNumber: number;
     rect: {x: number; y: number; width: number; height: number};
@@ -694,11 +730,15 @@ export function renderPdfFigureImage(input: {
     rotation?: number;
     signal?: AbortSignal;
 }): Promise<{image: string; width: number; height: number}> {
-    return withRenderedPdfFigureCanvas(input, (canvas) => ({
-        image: canvas.toDataURL('image/png'),
-        width: canvas.width,
-        height: canvas.height,
-    }));
+    const [result] = await renderPdfFigureImages({
+        bytes: input.bytes,
+        pageNumber: input.pageNumber,
+        rects: [input.rect],
+        sourceRotation: input.sourceRotation,
+        rotation: input.rotation,
+        signal: input.signal,
+    });
+    return result;
 }
 
 /** 非阻塞 OCR 页面渲染端口：通过异步 toBlob 输出二进制字节而非主线程同步 900 万像素 Base64 字符串。 */
@@ -714,7 +754,7 @@ export async function renderPdfPageBlob(
         signal?.throwIfAborted();
         const graphics = await readPdfScanGraphics(canvas, width, signal);
         signal?.throwIfAborted();
-        const regions = cropPdfScanRegions(canvas, graphics, width, signal);
+        const regions = await cropPdfScanRegions(canvas, graphics, width, signal);
         const encoded = await canvasToImageBytes(canvas, signal, format);
         signal?.throwIfAborted();
         return {bytes: encoded, format, width: canvas.width, height: canvas.height, graphics, regions};

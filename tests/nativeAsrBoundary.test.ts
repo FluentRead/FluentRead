@@ -93,7 +93,7 @@ describe('native ASR remaining transport boundaries', () => {
         const form = fetch.mock.calls[0][1]!.body as FormData;
         expect(form.get('language')).toBe(sourceLanguage === ' en ' ? 'en' : null);
         expect(form.get('model')).toBe('Qwen/Qwen3-ASR-1.7B');
-        expect(form.get('response_format')).toBe('json');
+        expect(form.get('response_format')).toBe('verbose_json');
         expect(form.get('stream')).toBe('false');
         const file = form.get('file') as File;
         expect(file.type).toBe('audio/wav');
@@ -268,5 +268,70 @@ describe('native ASR remaining transport boundaries', () => {
         vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(body)));
         await expect(transcribeNativeQwenPcm16(pcm, {...options(), signal: controller.signal})).rejects.toThrow('late cancellation');
         expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('falls back from verbose_json to json on HTTP 400/422 without burning transient retries', async () => {
+        for (const status of [400, 422]) {
+            const fetch = vi.fn<typeof globalThis.fetch>()
+                .mockResolvedValueOnce(new Response('unsupported format', {status}))
+                .mockResolvedValueOnce(new Response('busy', {status: 429, headers: {'retry-after': '0'}}))
+                .mockResolvedValueOnce(new Response('busy', {status: 503, headers: {'retry-after': '0'}}))
+                .mockResolvedValueOnce(new Response(JSON.stringify({text: `fallback-${status}`})));
+            vi.stubGlobal('fetch', fetch);
+            const result = await transcribeNativeQwenPcm16(pcm, options());
+            expect(result).toEqual({
+                text: `fallback-${status}`,
+                model: 'Qwen/Qwen3-ASR-1.7B',
+                audioDurationMs: 0.0625,
+            });
+            expect(fetch).toHaveBeenCalledTimes(4);
+            expect((fetch.mock.calls[0][1]!.body as FormData).get('response_format')).toBe('verbose_json');
+            expect((fetch.mock.calls[1][1]!.body as FormData).get('response_format')).toBe('json');
+        }
+    });
+
+    it('parses real verbose_json segment and word timestamps into timingSource model while skipping malformed entries', async () => {
+        vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(new Response(JSON.stringify({
+            text: 'hello world',
+            segments: [
+                null,
+                {start: -1, end: 1, text: 'bad start'},
+                {start: 2, end: 1, text: 'bad end'},
+                {start: 0, end: 1, text: 42},
+                {start: 0, end: 1, text: '   '},
+                {start: 0.1234, end: 1.5678, text: ' hello '},
+                {start: 1.6, end: 2.2, text: 'world'},
+            ],
+        }))));
+        await expect(transcribeNativeQwenPcm16(pcm, options())).resolves.toEqual({
+            text: 'hello world',
+            model: 'Qwen/Qwen3-ASR-1.7B',
+            audioDurationMs: 0.0625,
+            segments: [
+                {startMs: 123, endMs: 1568, text: 'hello'},
+                {startMs: 1600, endMs: 2200, text: 'world'},
+            ],
+            timingSource: 'model',
+        });
+
+        // Falls back to words when segments is absent or contains no valid items.
+        vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(new Response(JSON.stringify({
+            text: 'hi there',
+            segments: [],
+            words: [
+                {start: 0, end: 0.3, word: ' hi '},
+                {start: 0.3, end: 0.7, word: 'there'},
+            ],
+        }))));
+        await expect(transcribeNativeQwenPcm16(pcm, options())).resolves.toEqual({
+            text: 'hi there',
+            model: 'Qwen/Qwen3-ASR-1.7B',
+            audioDurationMs: 0.0625,
+            segments: [
+                {startMs: 0, endMs: 300, text: 'hi'},
+                {startMs: 300, endMs: 700, text: 'there'},
+            ],
+            timingSource: 'model',
+        });
     });
 });

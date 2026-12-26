@@ -43,7 +43,7 @@
         :disabled="!props.supported || props.saving"
         :onClick="actions.disabled"
       >
-        <span>{{ props.extensionDisabled ? translateLegacy('已禁用扩展') : translateLegacy('在此网站禁用扩展') }}</span>
+        <span>{{ props.extensionDisabled ? translateLegacy('已禁用扩展') : translateLegacy('此网站禁用') }}</span>
         <i aria-hidden="true" :class="{'site-rule-saving': props.saving}" />
       </button>
     </div>

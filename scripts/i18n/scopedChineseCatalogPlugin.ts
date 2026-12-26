@@ -13,6 +13,10 @@ const ZH_CN_MODULE_PATTERN = /[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]zh-CN(
 const ZH_CN_RELATIVE_IMPORTER = /[\\/]src[\\/]core[\\/]i18n[\\/]index\.ts$/u;
 const VIRTUAL_SCOPED_ZH_CN_ID = '\0fluentread-scoped-zh-cn';
 const VIRTUAL_COMPACT_ZH_CN_ID = '\0fluentread-compact-zh-cn';
+const VIRTUAL_POPUP_ZH_CN_ID = '\0fluentread-popup-zh-cn';
+const VIRTUAL_DEFERRED_ZH_CN_ID = '\0fluentread-deferred-zh-cn';
+const POPUP_MAIN_ENTRY_PATTERN = /[\\/]entrypoints[\\/]popup[\\/]main\.ts$/u;
+const FULL_UI_PAGE_ENTRY_PATTERN = /[\\/]entrypoints[\\/](?:options|sidepanel|document|selection|offscreen)[\\/]main\.ts$/u;
 const SENTINEL = '__FLUENTREAD_SCOPED_ZH_CN_CATALOG__';
 const INDICES_SENTINEL = '__FLUENTREAD_SCOPED_ZH_CN_INDICES__';
 const FULL_ZH_KEY_INDEX = new Map(Object.keys(zhCNMessages).map((key, index) => [key, index]));
@@ -225,8 +229,7 @@ const indexedEntries: readonly IndexedChineseEntry[] = Object.entries(zhCNMessag
     };
 });
 
-/** 通过 TypeScript 词法扫描器提取所有解码后的字符串字面量、嵌套模板片段、点分键与动态拼接前缀，免疫正则字面量引号失同步并避免整棵 AST 构树。 */
-function extractBundleLookupIndex(code: string): {
+export interface BundleLookupIndex {
     readonly exactStrings: ReadonlySet<string>;
     readonly keyTokens: ReadonlySet<string>;
     readonly dotPrefixes: ReadonlySet<string>;
@@ -236,7 +239,10 @@ function extractBundleLookupIndex(code: string): {
     readonly hanChars: ReadonlySet<number>;
     readonly hanBigrams: ReadonlySet<number>;
     readonly asciiLiterals: ReadonlySet<string>;
-} {
+}
+
+/** 通过 TypeScript 词法扫描器提取所有解码后的字符串字面量、嵌套模板片段、点分键与动态拼接前缀，免疫正则字面量引号失同步并避免整棵 AST 构树。 */
+export function extractBundleLookupIndex(code: string): BundleLookupIndex {
     const exactStrings = new Set<string>();
     const keyTokens = new Set<string>();
     const dotPrefixes = new Set<string>();
@@ -538,34 +544,83 @@ export function encodeCompactChineseCatalog(catalog: Readonly<Record<string, str
     };
 }
 
+function emitCompactCatalogModule(catalog: Readonly<Record<string, string>>): string {
+    const {keysBlob, valuesBlob} = encodeCompactChineseCatalog(catalog);
+    return [
+        `const _kl = ${serializeJsString(keysBlob)}.split("\\n");`,
+        `const _vl = ${serializeJsString(valuesBlob)}.split("\\n");`,
+        'const _u = (s) => (s.includes("\\\\") ? s.replace(/\\\\([\\\\nr])/gu, (_, c) => (c === "n" ? "\\n" : c === "r" ? "\\r" : "\\\\")) : s);',
+        'const _m = {};',
+        'let _p = "";',
+        'if (_kl[0]) {',
+        '  for (let i = 0; i < _kl.length; i += 1) {',
+        '    const l = _kl[i];',
+        '    _p = _p.slice(0, l.charCodeAt(0) - 32) + l.slice(1);',
+        '    _m[_p] = _u(_vl[i]);',
+        '  }',
+        '}',
+        'export const zhCNMessages = _m;',
+        '',
+    ].join('\n');
+}
+
+export interface CompactChineseCatalogBuildPluginOptions {
+    /** 开启后将 Popup 的简体中文目录拆分为自动裁剪的小块，其余扩展页面继续共享完整 zh-cn-catalog。 */
+    readonly splitPopup?: boolean;
+    /** 项目根目录（splitPopup 启用时用于自动追踪 Popup 源码闭包）。 */
+    readonly root?: string;
+    /** 可选的自定义 Popup 简体中文目录提供器（便于构建与测试解耦）。 */
+    readonly getPopupCatalog?: () => Readonly<Record<string, string>>;
+}
+
 /** 在扩展 UI 页面构建时，用保序前缀键列 + 独立中文值列替代 52 个零散子对象拼装，降低 zh-cn-catalog 体积与解析开销。 */
-export function compactChineseCatalogBuildPlugin(): Plugin {
+export function compactChineseCatalogBuildPlugin(
+    options: CompactChineseCatalogBuildPluginOptions = {},
+): Plugin {
+    const splitPopup = options.splitPopup === true;
     return {
         name: 'fluentread-compact-chinese-catalog',
         enforce: 'pre',
         resolveId(source: string, importer?: string) {
-            return isZhCnCatalogRequest(source, importer) ? VIRTUAL_COMPACT_ZH_CN_ID : null;
+            if (splitPopup && (source === VIRTUAL_COMPACT_ZH_CN_ID || source === VIRTUAL_POPUP_ZH_CN_ID)) {
+                return source;
+            }
+            if (!isZhCnCatalogRequest(source, importer)) return null;
+            return splitPopup ? VIRTUAL_DEFERRED_ZH_CN_ID : VIRTUAL_COMPACT_ZH_CN_ID;
         },
         load(id: string) {
-            if (id !== VIRTUAL_COMPACT_ZH_CN_ID) return null;
-            const {keysBlob, valuesBlob} = encodeCompactChineseCatalog(zhCNMessages);
-            return [
-                `const _kl = ${serializeJsString(keysBlob)}.split("\\n");`,
-                `const _vl = ${serializeJsString(valuesBlob)}.split("\\n");`,
-                'const _u = (s) => (s.includes("\\\\") ? s.replace(/\\\\([\\\\nr])/gu, (_, c) => (c === "n" ? "\\n" : c === "r" ? "\\r" : "\\\\")) : s);',
-                'const _m = {};',
-                'let _p = "";',
-                'if (_kl[0]) {',
-                '  for (let i = 0; i < _kl.length; i += 1) {',
-                '    const l = _kl[i];',
-                '    _p = _p.slice(0, l.charCodeAt(0) - 32) + l.slice(1);',
-                '    _m[_p] = _u(_vl[i]);',
-                '  }',
-                '}',
-                'export const zhCNMessages = _m;',
-                '',
-            ].join('\n');
+            if (id === VIRTUAL_DEFERRED_ZH_CN_ID) {
+                return 'export const zhCNMessages = {};\n';
+            }
+            if (id === VIRTUAL_COMPACT_ZH_CN_ID) {
+                return emitCompactCatalogModule(zhCNMessages);
+            }
+            if (splitPopup && id === VIRTUAL_POPUP_ZH_CN_ID) {
+                if (!options.getPopupCatalog) {
+                    throw new Error('splitPopup requires getPopupCatalog provider');
+                }
+                return emitCompactCatalogModule(options.getPopupCatalog());
+            }
+            return null;
         },
+        ...(splitPopup ? {
+            transform(code: string, id: string) {
+                const cleanId = id.split('?', 1)[0] ?? id;
+                if (POPUP_MAIN_ENTRY_PATTERN.test(cleanId)) {
+                    return {
+                        code: `import {zhCNMessages as __frPopupZh} from ${JSON.stringify(VIRTUAL_POPUP_ZH_CN_ID)};\nimport {registerDefaultChineseCatalog as __frRegZh} from '@/src/core/i18n';\n__frRegZh(__frPopupZh);\n${code}`,
+                        map: null,
+                    };
+                }
+                if (FULL_UI_PAGE_ENTRY_PATTERN.test(cleanId)) {
+                    return {
+                        code: `import {zhCNMessages as __frFullZh} from ${JSON.stringify(VIRTUAL_COMPACT_ZH_CN_ID)};\nimport {registerDefaultChineseCatalog as __frRegZh} from '@/src/core/i18n';\n__frRegZh(__frFullZh);\n${code}`,
+                        map: null,
+                    };
+                }
+                return null;
+            },
+        } : {}),
     };
 }
 

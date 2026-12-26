@@ -1095,6 +1095,27 @@ describe('translation broker', () => {
         expect(mocks.service).toHaveBeenCalledTimes(calls);
     });
 
+    it('skips single mirror cache writes when documentBatch is true for aiMultiSegment requests', async () => {
+        Object.assign(mocks.config, {service: 'ai', useCache: true});
+        mocks.service.mockImplementation(async (message: {origin: string}) => message.origin.replaceAll('paragraph', '段落'));
+        const sources = ['First long document paragraph for mirror write check.', 'Second long document paragraph for mirror write check.'];
+        const docRequest = attachTranslationGlossaryContext({
+            origin: sources, glossaryContext: 'document' as const, aiMultiSegment: true, documentBatch: true,
+        }, {context: 'document'});
+        await expect(translateWithCache(docRequest)).resolves.toEqual(sources.map(text => text.replaceAll('paragraph', '段落')));
+        const docIdentities = translationCacheIdentities();
+        expect(docIdentities.some(item => item.requestMode === 'ai-multi-segment')).toBe(true);
+        expect(docIdentities.some(item => item.requestMode === 'single')).toBe(false);
+
+        await mocks.cacheClear();
+        mocks.buildTranslationCacheKey.mockClear();
+        const webSources = ['First long web paragraph for mirror write check.', 'Second long web paragraph for mirror write check.'];
+        await expect(translateWithCache({origin: webSources, aiMultiSegment: true})).resolves.toEqual(webSources.map(text => text.replaceAll('paragraph', '段落')));
+        const webIdentities = translationCacheIdentities();
+        expect(webIdentities.some(item => item.requestMode === 'ai-multi-segment')).toBe(true);
+        expect(webIdentities.some(item => item.requestMode === 'single')).toBe(true);
+    });
+
     it.each(['page', 'document'] as const)('untrusted %s payload cannot enable document batch execution', async glossaryContext => {
         mocks.config.service = 'freeTranslation';
         mocks.service.mockResolvedValue(['合格译文']);

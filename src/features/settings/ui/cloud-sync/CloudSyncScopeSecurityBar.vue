@@ -7,7 +7,7 @@
 <template>
   <div class="cloud-scope" role="group" :aria-label="t('settings.cloud.scopeTitle')" data-testid="cloud-sync-scope">
     <el-tooltip effect="light" placement="top" :show-after="200" :content="t('settings.cloud.scopeSettingsDescription')">
-      <div class="cloud-scope-pill is-locked">
+      <div class="cloud-scope-pill is-locked is-active">
         <label :for="`${kind}-include-settings`" class="cloud-scope-pill-label">
           <span class="cloud-scope-icon" aria-hidden="true">
             <svg viewBox="0 0 16 16" fill="none">
@@ -23,6 +23,7 @@
         </label>
         <el-switch
           :id="`${kind}-include-settings`"
+          class="cloud-switch-required"
           size="small"
           :model-value="true"
           disabled
@@ -145,6 +146,7 @@
         </div>
         <el-switch
           :id="`${kind}-e2ee-enabled`"
+          :class="{'cloud-switch-required': Boolean(requireCustomPassphrase && e2eeEnabled)}"
           size="small"
           :model-value="e2eeEnabled"
           :disabled="disabled || e2eeSetupVisible || e2eeDisableVisible || (requireCustomPassphrase && e2eeEnabled)"

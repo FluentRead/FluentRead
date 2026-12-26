@@ -7,7 +7,7 @@ import {
 import {normalizeCompletedVideoAiSubtitleCues} from '@/src/features/video-subtitle/transcriptionCache';
 import type { VideoAiAudioChunk, VideoAiFullCaptureOptions } from '@/src/features/video-subtitle/content/video-ai/fullCapture';
 import {registerVideoPcmWorklet, type PcmWorkletScope} from '@/src/features/video-subtitle/content/video-ai/pcmWorklet';
-import {VideoAiTranscriptStabilizer} from '@/src/features/video-subtitle/content/video-ai/streamingTranscript';
+import {VideoAiTranscriptStabilizer, type VideoAiStabilizedCue} from '@/src/features/video-subtitle/content/video-ai/streamingTranscript';
 import {mergeVideoAiSubtitleCues, normalizeVideoAiSubtitleTimeline} from '@/src/features/video-subtitle/content/video-ai/cueTimeline';
 
 afterEach(() => {
@@ -1697,20 +1697,136 @@ describe('HTML live and long-media playback capture', () => {
     f.capturedTrack.emitEnded(); await vi.waitFor(() => expect(f.controller.getPhase()).toBe('ready'));
     expect(f.complete).toHaveBeenCalledOnce(); expect(f.error).not.toHaveBeenCalled(); f.controller.destroy();
   });
-  it.each(['seeking', 'ratechange'])('invalidates discontinuous %s timestamps and cleans listeners', async event => {
-    const f = live(); f.controller.start();
+  it('flushes and preserves cues on seek and supported ratechange, rejects out-of-range ratechange, and ignores no-op ratechange', async () => {
+    const chunks: VideoAiAudioChunk[] = [];
+    const previews: Array<Array<{startMs: number; text: string}>> = [];
+    const f = live({
+      transcribe: vi.fn(async chunk => {
+        chunks.push({...chunk, pcm: new Float32Array()});
+        const text = `Segment ${chunk.sequence} spoken.`;
+        return {text, segments: [{startMs: 200, endMs: 1_200, text}]};
+      }),
+      onCuesProgress: cues => previews.push(cues.map(cue => ({startMs: cue.startMs, text: cue.text}))),
+    });
+    f.source.currentTime = 10;
+    f.controller.start();
     for (let n = 0; n < 8; n++) await Promise.resolve();
-    expect(f.source.listenerCount(event)).toBe(1);
-    if (event === 'ratechange') {
-      f.source.emit(event);
-      expect(f.controller.getPhase()).toBe('capturing');
-      expect(f.error).not.toHaveBeenCalled();
-      f.source.playbackRate = 1.5;
-    }
-    f.source.emit(event);
-    expect(f.controller.getPhase()).toBe('error'); expect(f.error).toHaveBeenCalledOnce();
-    expect(f.complete).not.toHaveBeenCalled(); expect(f.source.listenerCount(event)).toBe(0);
-    expect(f.play).not.toHaveBeenCalled(); expect(f.pause).not.toHaveBeenCalled(); f.controller.destroy();
+    expect(f.source.listenerCount('seeking')).toBe(1);
+    expect(f.source.listenerCount('ratechange')).toBe(1);
+    const processor = FullFakeContext.instances.at(-1)!.processor;
+
+    // 4.5s at 1x -> window 1 at startMs=10_000 (media time [10s, 14.5s])
+    f.source.currentTime = 14.5;
+    processor.emit(new Float32Array(4.5 * 16_000).fill(0.04));
+    await vi.waitFor(() => expect(chunks).toHaveLength(1));
+    expect(chunks[0]).toMatchObject({startMs: 10_000, durationMs: 4_500, audioDurationMs: 4_500, playbackRate: 1});
+
+    // No-op ratechange does not flush or fail.
+    f.source.emit('ratechange');
+    expect(f.controller.getPhase()).toBe('capturing');
+    expect(f.error).not.toHaveBeenCalled();
+
+    // Emit 2s more at 1x, then seek to 120s: flushes pre-seek audio (13.3s..16.5s) and preserves cues!
+    f.source.currentTime = 16.5;
+    processor.emit(new Float32Array(2 * 16_000).fill(0.04));
+    f.source.currentTime = 120;
+    f.source.emit('seeking');
+    await vi.waitFor(() => expect(chunks).toHaveLength(2));
+    expect(chunks[1]).toMatchObject({startMs: 13_300, durationMs: 3_200, audioDurationMs: 3_200, playbackRate: 1});
+    expect(f.controller.getPhase()).toBe('capturing');
+    expect(f.error).not.toHaveBeenCalled();
+
+    // Empty seek (no buffered samples) and seek with non-finite currentTime also re-anchor cleanly without error.
+    f.source.currentTime = Number.NaN;
+    f.source.emit('seeking');
+    f.source.currentTime = 120;
+    f.source.emit('seeking');
+
+    // Switch rate mid-session to 2x, emit 8s steady wall-clock PCM (16s media time) at [120s, 136s].
+    f.source.playbackRate = 2;
+    f.source.emit('ratechange');
+    f.source.currentTime = 136;
+    processor.emit(new Float32Array(8 * 16_000).fill(0.04));
+    await vi.waitFor(() => expect(chunks).toHaveLength(3));
+    expect(chunks[2]).toMatchObject({startMs: 120_000, durationMs: 16_000, audioDurationMs: 8_000, playbackRate: 2});
+
+    // Seek with a short (<900ms) overlapped tail drops the redundant tiny tail cleanly.
+    f.source.currentTime = 137;
+    processor.emit(new Float32Array(0.5 * 16_000).fill(0.04));
+    f.source.currentTime = 200;
+    f.source.emit('seeking');
+
+    // Out-of-range ratechange fails cleanly and removes listeners.
+    f.source.playbackRate = 3;
+    f.source.emit('ratechange');
+    expect(f.controller.getPhase()).toBe('error');
+    expect(f.error).toHaveBeenCalledOnce();
+    expect(f.error.mock.calls[0]![0].message).toContain('0.5–2.5 倍速');
+    expect(f.source.listenerCount('seeking')).toBe(0);
+    expect(f.source.listenerCount('ratechange')).toBe(0);
+    expect(previews.length).toBeGreaterThan(0);
+    expect(f.play).not.toHaveBeenCalled();
+    expect(f.pause).not.toHaveBeenCalled();
+    f.controller.destroy();
+  });
+  it('preserves pre-seek cues when finishing right after a seek with no further audio and handles silent seek flush', async () => {
+    const transcribe = vi.fn(async (chunk: VideoAiAudioChunk) => ({
+      text: `Kept cue ${chunk.sequence}.`,
+      segments: [{startMs: 0, endMs: 1_000, text: `Kept cue ${chunk.sequence}.`}],
+    }));
+    const f = live({transcribe});
+    f.source.currentTime = 4.5;
+    f.controller.start();
+    for (let n = 0; n < 8; n++) await Promise.resolve();
+    const processor = FullFakeContext.instances.at(-1)!.processor;
+    processor.emit(new Float32Array(4.5 * 16_000).fill(0.04));
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1));
+    f.source.currentTime = 90;
+    f.source.emit('seeking');
+    expect(f.controller.finishPlaybackCapture()).toBe(true);
+    await vi.waitFor(() => expect(f.controller.getPhase()).toBe('ready'));
+    const cues = f.complete.mock.calls[0]![0] as Array<{startMs: number; text: string}>;
+    expect(cues.some(cue => cue.text === 'Kept cue 1.')).toBe(true);
+    expect(f.error).not.toHaveBeenCalled();
+    f.controller.destroy();
+  });
+  it('releases flushed playback window buffers on cancel and handles late seeking/ratechange after cancel', async () => {
+    let resolveFirst!: (value: {text: string; segments: Array<{startMs: number; endMs: number; text: string}>}) => void;
+    const f = live({
+      transcribe: vi.fn(() => new Promise<{text: string; segments: Array<{startMs: number; endMs: number; text: string}>}>(resolve => { resolveFirst = resolve; })),
+    });
+    f.source.currentTime = 4.5;
+    f.controller.start();
+    for (let n = 0; n < 8; n++) await Promise.resolve();
+    const processor = FullFakeContext.instances.at(-1)!.processor;
+    processor.emit(new Float32Array(4.5 * 16_000).fill(0.04));
+    await vi.waitFor(() => expect(resolveFirst).toBeTypeOf('function'));
+    // Buffer a second window and seek while window 1 is still in flight -> queues flushedPlaybackWindows
+    f.source.currentTime = 8;
+    processor.emit(new Float32Array(3.5 * 16_000).fill(0.04));
+    f.source.currentTime = 60;
+    f.source.emit('seeking');
+    f.controller.cancel();
+    resolveFirst({text: 'Cancelled window.', segments: [{startMs: 0, endMs: 1_000, text: 'Cancelled window.'}]});
+    for (let n = 0; n < 8; n++) await Promise.resolve();
+    expect(f.controller.getPhase()).toBe('idle');
+    expect(f.complete).not.toHaveBeenCalled();
+    // Stale direct calls to flushAndReanchorPlaybackSegment after cancel are ignored
+    (f.controller as unknown as {flushAndReanchorPlaybackSegment: (epoch: number, video: HTMLMediaElement, rate: number) => void})
+      .flushAndReanchorPlaybackSegment(0, f.source as unknown as HTMLMediaElement, 1);
+    f.controller.destroy();
+  });
+  it('ignores seeking and ratechange callbacks when phase is no longer capturing', async () => {
+    const f = live();
+    f.controller.start();
+    for (let n = 0; n < 8; n++) await Promise.resolve();
+    // Flip phase while listener is still registered before finishCapture completes
+    (f.controller as unknown as {phase: string}).phase = 'transcribing';
+    f.source.playbackRate = 2;
+    f.source.emit('ratechange');
+    f.source.emit('seeking');
+    expect(f.error).not.toHaveBeenCalled();
+    f.controller.destroy();
   });
   it.each([false, true])('reads cloned srcObject audio when captureStream is %s and keeps the original track alive', async emptyCapture => {
     const f = live(); const original = new FullFakeTrack(), clone = new FullFakeTrack();
@@ -1740,34 +1856,143 @@ describe('HTML live and long-media playback capture', () => {
     FullFakeContext.instances.at(-1)!.processor.emit(new Float32Array(61 * 16000).fill(.04));
     expect(f.error.mock.calls[0]![0].message).toContain('跟不上播放'); expect(f.pause).not.toHaveBeenCalled(); f.controller.destroy();
   });
-  it('finishes a live session at twenty minutes while consuming bounded rolling windows', async () => {
+  it('continues a live playback session past twenty minutes with bounded rolling windows until finished', async () => {
     const f = live(); f.source.currentTime = 0; f.controller.start(); for (let n = 0; n < 8; n++) await Promise.resolve();
     const block = new Float32Array(160000).fill(.04); const processor = FullFakeContext.instances.at(-1)!.processor;
-    for (let n = 0; n < 120; n++) {
+    for (let n = 0; n < 125; n++) {
       f.source.currentTime = (n + 1) * 10; processor.emit(block);
       for (let turn = 0; turn < 20; turn++) await Promise.resolve();
       // 与真实媒体一样让出宏任务，允许有界识别 producer 的公平调度继续消费。
       await new Promise(resolve => setTimeout(resolve, 0));
     }
+    expect(f.controller.getPhase()).toBe('capturing');
+    expect(f.error).not.toHaveBeenCalled();
+    expect(f.controller.finishPlaybackCapture()).toBe(true);
     await vi.waitFor(() => expect(f.controller.getPhase()).toBe('ready'));
     expect(f.complete).toHaveBeenCalledOnce(); expect(f.error).not.toHaveBeenCalled(); expect(f.pause).not.toHaveBeenCalled(); f.controller.destroy();
   });
-  it('rejects a nonstandard playback rate without changing it', () => {
-    const f = live(); f.source.playbackRate = 2;
-    expect(f.controller.start()).toBe(false); expect(f.error.mock.calls[0]![0].message).toContain('1 倍速');
-    expect(f.source.playbackRate).toBe(2); f.controller.destroy();
+  it('supports 0.5x–2.5x playback rates by scaling chunk and segment timestamps, and rejects out-of-range rates', async () => {
+    for (const rate of [0.5, 1.5, 2.5]) {
+      const chunks: VideoAiAudioChunk[] = [];
+      const f = live({
+        transcribe: vi.fn(async chunk => {
+          chunks.push({...chunk, pcm: new Float32Array()});
+          return {
+            text: `Scaled at ${rate}x.`,
+            segments: [
+              {startMs: 1_000, endMs: 3_000, text: `Scaled at ${rate}x.`},
+              {startMs: Number.NaN, endMs: Number.NaN, text: ''},
+            ],
+          };
+        }),
+      });
+      f.source.playbackRate = rate;
+      f.source.currentTime = 10 + 4.5 * rate;
+      expect(f.controller.start()).toBe(true);
+      for (let n = 0; n < 8; n++) await Promise.resolve();
+      FullFakeContext.instances.at(-1)!.processor.emit(new Float32Array(4.5 * 16_000).fill(0.04));
+      await vi.waitFor(() => expect(chunks).toHaveLength(1));
+      expect(chunks[0]).toMatchObject({
+        startMs: 10_000,
+        durationMs: 4_500 * rate,
+        audioDurationMs: 4_500,
+        playbackRate: rate,
+      });
+      f.controller.finishPlaybackCapture();
+      await vi.waitFor(() => expect(f.controller.getPhase()).toBe('ready'));
+      const cues = f.complete.mock.calls[0]![0] as Array<{startMs: number; spokenEndMs: number; text: string}>;
+      expect(cues[0]!.startMs).toBeCloseTo(10_000 + 1_000 * rate, 1);
+      expect(cues[0]!.spokenEndMs).toBeCloseTo(10_000 + 3_000 * rate, 1);
+      expect(f.source.playbackRate).toBe(rate);
+      f.controller.destroy();
+    }
+
+    // Exercise non-finite startMs and endMs passthrough in scalePlaybackSegments when aligned segments lie in silence.
+    const prefixSilence = new Float32Array(4.5 * 16_000);
+    prefixSilence.fill(0.04, 2 * 16_000);
+    const nonFiniteStart = live({
+      transcribe: vi.fn(async () => ({
+        text: 'Non-finite start.',
+        segments: [
+          {startMs: Number.NaN, endMs: 1_000, text: ''},
+          {startMs: 2_000, endMs: 3_500, text: 'Non-finite start.'},
+        ],
+      })),
+    });
+    nonFiniteStart.source.playbackRate = 1.5;
+    expect(nonFiniteStart.controller.start()).toBe(true);
+    for (let n = 0; n < 8; n++) await Promise.resolve();
+    FullFakeContext.instances.at(-1)!.processor.emit(prefixSilence);
+    nonFiniteStart.controller.finishPlaybackCapture();
+    await vi.waitFor(() => expect(nonFiniteStart.controller.getPhase()).toBe('ready'));
+    nonFiniteStart.controller.destroy();
+
+    const suffixSilence = new Float32Array(4.5 * 16_000);
+    suffixSilence.fill(0.04, 0, 2 * 16_000);
+    const nonFiniteEnd = live({
+      transcribe: vi.fn(async () => ({
+        text: 'Non-finite end.',
+        segments: [
+          {startMs: 0, endMs: 1_500, text: 'Non-finite end.'},
+          {startMs: 3_000, endMs: undefined, text: ''},
+        ],
+      })),
+    });
+    nonFiniteEnd.source.playbackRate = 1.5;
+    expect(nonFiniteEnd.controller.start()).toBe(true);
+    for (let n = 0; n < 8; n++) await Promise.resolve();
+    FullFakeContext.instances.at(-1)!.processor.emit(suffixSilence);
+    nonFiniteEnd.controller.finishPlaybackCapture();
+    await vi.waitFor(() => expect(nonFiniteEnd.controller.getPhase()).toBe('ready'));
+    nonFiniteEnd.controller.destroy();
+
+    // Exercise skipping a <900ms digitally silent tail on seek after the first window completes at a pause boundary.
+    const silentTail = live({
+      transcribe: vi.fn(async () => ({
+        text: 'Speech before silent tail.',
+        segments: [{startMs: 0, endMs: 1_000, text: 'Speech before silent tail.'}],
+      })),
+    });
+    silentTail.source.currentTime = 4.5;
+    expect(silentTail.controller.start()).toBe(true);
+    for (let n = 0; n < 8; n++) await Promise.resolve();
+    const silentTailProcessor = FullFakeContext.instances.at(-1)!.processor;
+    const withPause = new Float32Array(4.5 * 16_000);
+    withPause.fill(0.05, 0, 3 * 16_000);
+    silentTailProcessor.emit(withPause);
+    await vi.waitFor(() => expect(silentTail.controller.getProgress().windowCount).toBe(1));
+    // Remaining 750ms tail (3.75s..4.5s) is pure digital silence (<900ms) -> dropped on seek without queuing a window.
+    silentTail.source.currentTime = 120;
+    silentTail.source.emit('seeking');
+    expect(silentTail.controller.getProgress().windowCount).toBe(1);
+    silentTail.controller.finishPlaybackCapture();
+    await vi.waitFor(() => expect(silentTail.controller.getPhase()).toBe('ready'));
+    silentTail.controller.destroy();
+
+    for (const invalidRate of [0.25, 3, Number.NaN]) {
+      const f = live();
+      f.source.playbackRate = invalidRate;
+      expect(f.controller.start()).toBe(false);
+      expect(f.error.mock.calls[0]![0].message).toContain('0.5–2.5 倍速');
+      f.controller.destroy();
+    }
   });
 
-  it('falls back to read-only playback capture on X MSE blob when fast audio is unavailable and rejects non-1x rate', async () => {
+  it('falls back to read-only playback capture on X MSE blob at 1.5x rate and rejects unsupported rate >2.5x', async () => {
     const source = new FullFakeVideo();
     source.currentSrc = 'blob:https://x.com/mse-video';
     source.src = 'blob:https://x.com/mse-video';
     source.duration = 45;
+    source.playbackRate = 1.5;
     const capturedTrack = new FullFakeTrack();
     source.captureStream = () => new FullFakeMediaStream([capturedTrack]) as unknown as MediaStream;
     vi.stubGlobal('window', {AudioContext: FullFakeContext, setTimeout, clearTimeout});
     vi.stubGlobal('MediaStream', FullFakeMediaStream);
-    const transcribe = vi.fn(async (_chunk: VideoAiAudioChunk) => ({text: 'Fallback speech.', segments: [{startMs: 0, endMs: 1_500, text: 'Fallback speech.'}]}));
+    const chunks: VideoAiAudioChunk[] = [];
+    const transcribe = vi.fn(async (chunk: VideoAiAudioChunk) => {
+      chunks.push({...chunk, pcm: new Float32Array()});
+      return {text: 'Fallback speech.', segments: [{startMs: 0, endMs: 1_500, text: 'Fallback speech.'}]};
+    });
     const complete = vi.fn(async () => undefined);
     const error = vi.fn();
     const controller = new VideoAiFullCaptureController({
@@ -1785,14 +2010,17 @@ describe('HTML live and long-media playback capture', () => {
     for (let n = 0; n < 8; n += 1) await Promise.resolve();
     expect(controller.getProgress().captureMode).toBe('playback');
     FullFakeContext.instances.at(-1)!.processor.emit(new Float32Array(5 * 16_000).fill(0.05));
+    await vi.waitFor(() => expect(chunks).toHaveLength(1));
+    expect(chunks[0]!.playbackRate).toBe(1.5);
+    expect(chunks[0]!.durationMs).toBe(4_500 * 1.5);
     controller.finishPlaybackCapture();
     await vi.waitFor(() => expect(controller.getPhase()).toBe('ready'));
     expect(complete).toHaveBeenCalledOnce();
     expect(error).not.toHaveBeenCalled();
     controller.destroy();
 
-    // 回退到只读播放采集时若用户开了倍速，给出明确错误提示且不篡改倍速。
-    source.playbackRate = 1.5;
+    // 回退到只读播放采集时若倍速超出 0.5–2.5x，给出明确错误提示且不篡改倍速。
+    source.playbackRate = 3;
     const fastError = vi.fn();
     const fastRateController = new VideoAiFullCaptureController({
       getVideo: () => source as unknown as HTMLVideoElement,
@@ -1807,9 +2035,125 @@ describe('HTML live and long-media playback capture', () => {
     });
     expect(fastRateController.start()).toBe(true);
     await vi.waitFor(() => expect(fastError).toHaveBeenCalledOnce());
-    expect(fastError.mock.calls[0]![0].message).toContain('1 倍速');
-    expect(source.playbackRate).toBe(1.5);
+    expect(fastError.mock.calls[0]![0].message).toContain('0.5–2.5 倍速');
+    expect(source.playbackRate).toBe(3);
     fastRateController.destroy();
+  });
+
+  it('splits fast-decode audio into independent ArrayBuffers so trimming releases consumed blocks', async () => {
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, setTimeout, clearTimeout});
+    vi.stubGlobal('MediaStream', FullFakeMediaStream);
+    const audio = new Float32Array(65 * 16_000).fill(0.04);
+    const source = new FullFakeVideo();
+    source.duration = 65;
+    let initialBlocks: Float32Array[] = [];
+    let resolveTranscribe!: () => void;
+    const controller = new VideoAiFullCaptureController({
+      getVideo: () => source as unknown as HTMLVideoElement,
+      getAudio: async () => audio,
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe: vi.fn(async () => {
+        await new Promise<void>(resolve => { resolveTranscribe = resolve; });
+        return {text: 'Block speech.', segments: [{startMs: 0, endMs: 1_000, text: 'Block speech.'}]};
+      }),
+      onTranscriptionComplete: vi.fn(async () => undefined),
+      onError: vi.fn(),
+      onProgress: progress => {
+        if (progress.captureMode === 'fast-decode' && initialBlocks.length === 0) {
+          initialBlocks = [...(controller as unknown as {audioBlocks: Float32Array[]}).audioBlocks];
+        }
+      },
+      onStateChange: vi.fn(),
+    });
+    expect(controller.start()).toBe(true);
+    await vi.waitFor(() => expect(resolveTranscribe).toBeTypeOf('function'));
+    expect(initialBlocks).toHaveLength(3);
+    for (const block of initialBlocks) {
+      expect(block.buffer).not.toBe(audio.buffer);
+      expect(block.byteLength).toBe(block.buffer.byteLength);
+    }
+    expect(new Set(initialBlocks.map(block => block.buffer)).size).toBe(3);
+    const remainingBlocks = (controller as unknown as {audioBlocks: Float32Array[]}).audioBlocks;
+    expect(remainingBlocks.length).toBeLessThan(initialBlocks.length);
+    controller.cancel();
+    controller.destroy();
+  });
+
+  it('yields between windows via MessageChannel and closes both ports on completion and abort', async () => {
+    const channels: Array<{
+      port1: {onmessage: (() => void) | null; close: ReturnType<typeof vi.fn>};
+      port2: {postMessage: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>};
+    }> = [];
+    class FakeMessageChannel {
+      port1 = {onmessage: null as (() => void) | null, close: vi.fn()};
+      port2 = {
+        postMessage: vi.fn(() => {
+          queueMicrotask(() => this.port1.onmessage?.());
+        }),
+        close: vi.fn(),
+      };
+      constructor() {
+        channels.push(this);
+      }
+    }
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, MessageChannel: FakeMessageChannel, setTimeout, clearTimeout});
+    vi.stubGlobal('MediaStream', FullFakeMediaStream);
+    const audio = new Float32Array(60 * 16_000).fill(0.04);
+    const source = new FullFakeVideo();
+    source.duration = 60;
+    const transcribe = vi.fn(async (chunk: VideoAiAudioChunk) => ({
+      text: `MC ${chunk.sequence}.`,
+      segments: [{startMs: 0, endMs: 1_000, text: `MC ${chunk.sequence}.`}],
+    }));
+    const controller = new VideoAiFullCaptureController({
+      getVideo: () => source as unknown as HTMLVideoElement,
+      getAudio: async () => audio,
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: vi.fn(async () => undefined),
+      onError: vi.fn(),
+      onStateChange: vi.fn(),
+    });
+    expect(controller.start()).toBe(true);
+    await vi.waitFor(() => expect(controller.getPhase()).toBe('ready'));
+    expect(channels.length).toBeGreaterThan(0);
+    for (const channel of channels) {
+      expect(channel.port2.postMessage).toHaveBeenCalledOnce();
+      expect(channel.port1.onmessage).toBeNull();
+      expect(channel.port1.close).toHaveBeenCalledOnce();
+      expect(channel.port2.close).toHaveBeenCalledOnce();
+    }
+    controller.destroy();
+
+    // Cancel during an active MessageChannel yield closes both ports and ignores a late onmessage delivery.
+    const captured: {onMessage: (() => void) | null} = {onMessage: null};
+    const abortChannels: Array<{
+      port1: {onmessage: (() => void) | null; close: ReturnType<typeof vi.fn>};
+      port2: {postMessage: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>};
+    }> = [];
+    class ManualMessageChannel {
+      port1 = {onmessage: null as (() => void) | null, close: vi.fn()};
+      port2 = {
+        postMessage: vi.fn(() => { captured.onMessage = this.port1.onmessage; }),
+        close: vi.fn(),
+      };
+      constructor() {
+        abortChannels.push(this);
+      }
+    }
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, MessageChannel: ManualMessageChannel, setTimeout, clearTimeout});
+    const abortController = new AbortController();
+    const pendingYield = (controller as unknown as {yieldFullTranscription: (signal: AbortSignal) => Promise<void>})
+      .yieldFullTranscription(abortController.signal);
+    expect(abortChannels).toHaveLength(1);
+    abortController.abort();
+    await pendingYield;
+    captured.onMessage?.();
+    expect(abortChannels[0].port1.onmessage).toBeNull();
+    expect(abortChannels[0].port1.close).toHaveBeenCalledOnce();
+    expect(abortChannels[0].port2.close).toHaveBeenCalledOnce();
   });
 
   it('skips ambient background noise windows without calling Whisper while still transcribing speech windows', async () => {
@@ -1882,5 +2226,252 @@ describe('HTML live and long-media playback capture', () => {
     expect(f.controller.finishPlaybackCapture()).toBe(true);
     await vi.waitFor(() => expect(f.controller.getPhase()).toBe('ready'));
     f.controller.destroy();
+  });
+
+  it('rolls back incremental cue progress cleanly when a partial cue is updated on the next window', async () => {
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, setTimeout, clearTimeout});
+    vi.stubGlobal('MediaStream', FullFakeMediaStream);
+    const progressSnapshots: VideoAiStabilizedCue[][] = [];
+    const complete = vi.fn<(cues: VideoAiStabilizedCue[], sessionId: number) => Promise<void>>(async () => undefined);
+    const transcribe = vi.fn()
+      .mockResolvedValueOnce({
+        text: 'First stable sentence is ready now. We opened the lab.',
+        segments: [
+          { startMs: 0, endMs: 2_500, text: 'First stable sentence is ready now.' },
+          { startMs: 10_800, endMs: 11_900, text: 'We opened the lab.' },
+        ],
+      })
+      .mockResolvedValueOnce({
+        text: 'We opened the lab every morning.',
+        segments: [
+          { startMs: 0, endMs: 2_200, text: 'We opened the lab every morning.' },
+        ],
+      });
+    const controller = new VideoAiFullCaptureController({
+      getVideo: () => ({ duration: 24, currentSrc: 'https://video.example/demo.mp4', src: '' } as unknown as HTMLMediaElement),
+      getAudio: async () => new Float32Array(24 * 16_000).fill(0.08),
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onCuesProgress: (cues) => progressSnapshots.push(cues),
+      onTranscriptionComplete: complete,
+      onError: vi.fn(),
+      onStateChange: vi.fn(),
+    });
+    expect(controller.start()).toBe(true);
+    await vi.waitFor(() => expect(controller.getPhase()).toBe('ready'));
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenCalledOnce();
+    const finalCues = complete.mock.calls[0]![0] as VideoAiStabilizedCue[];
+    expect(finalCues.some((cue) => cue.text.includes('every morning'))).toBe(true);
+    expect(finalCues.filter((cue) => cue.text.includes('We opened the lab'))).toHaveLength(1);
+    expect(progressSnapshots.length).toBeGreaterThan(0);
+    controller.destroy();
+  });
+  it('lifts 20m/48MB caps for streamAudio, forwards seekToMs, skips ambient silence, and enforces 20m cap on Tier 3 fallback', async () => {
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, setTimeout, clearTimeout});
+    vi.stubGlobal('MediaStream', FullFakeMediaStream);
+    const speech = new Float32Array(16_000).fill(0.08);
+    const silence = new Float32Array(16_000);
+    const complete = vi.fn<(cues: VideoAiStabilizedCue[], sessionId: number) => Promise<void>>(async () => undefined);
+    const onError = vi.fn();
+    const onCuesProgress = vi.fn();
+    const transcribe = vi.fn(async () => ({text: 'Long streamed line.', segments: [{startMs: 0, endMs: 1_000, text: 'Long streamed line.'}]}));
+    const seenSeek: Array<number | undefined> = [];
+
+    const controller = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 3_600, currentSrc: 'https://video.example/long.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, _signal, opts) => {
+        seenSeek.push(opts.seekToMs);
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: silence, sequence: 0});
+        await opts.onWindow({startMs: 1_000, endMs: 2_000, pcm: speech, sequence: 1});
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onCuesProgress,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    controller.seekToMs(12_000);
+    expect(controller.start()).toBe(true);
+    await vi.waitFor(() => expect(controller.getPhase()).not.toBe('capturing'));
+    await vi.waitFor(() => expect(controller.getPhase()).not.toBe('transcribing'));
+    await vi.waitFor(() => expect(controller.getPhase()).not.toBe('translating'));
+    expect(controller.getError()).toBe('');
+    expect(controller.getPhase()).toBe('ready');
+    expect(seenSeek).toEqual([12_000]);
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledOnce();
+    expect(controller.getProgress().durationMs).toBe(3_600_000);
+    controller.destroy();
+
+    // seekToMs option callback and empty/silent streamAudio failure
+    const silentCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 2_000, currentSrc: 'https://video.example/silent.mp4', src: ''} as unknown as HTMLMediaElement),
+      seekToMs: () => 500,
+      streamAudio: async (_video, _signal, opts) => {
+        seenSeek.push(opts.seekToMs);
+        await opts.onWindow({startMs: 500, endMs: 1_500, pcm: silence, sequence: 0});
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    silentCtrl.seekToMs(-10);
+    expect(silentCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(silentCtrl.getPhase()).toBe('error'));
+    expect(seenSeek[1]).toBe(500);
+    expect(silentCtrl.getError()).toContain('没有捕获到可识别的视频音频');
+    silentCtrl.destroy();
+
+    // streamAudio returns skipped -> error; returns unhandled on >20m -> Tier 3 cap error
+    const skippedCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 10, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, _signal, opts) => {
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: speech, sequence: 0});
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe: async () => ({skipped: true}),
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(skippedCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(skippedCtrl.getPhase()).toBe('error'));
+    expect(skippedCtrl.getError()).toContain('跳过');
+    skippedCtrl.destroy();
+
+    const fallbackLongCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 1_800, currentSrc: 'https://video.example/long.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async () => ({handled: false, fallbackReason: 'av-drift'}),
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(fallbackLongCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(fallbackLongCtrl.getPhase()).toBe('error'));
+    expect(fallbackLongCtrl.getError()).toContain('20 分钟');
+    fallbackLongCtrl.destroy();
+
+    const fallbackShortComplete = vi.fn();
+    const fallbackShortCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 60, currentSrc: 'https://video.example/short.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async () => ({handled: false, fallbackReason: 'decoder-unavailable'}),
+      getAudio: async () => speech,
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe: async () => ({text: 'short fallback line'}),
+      onTranscriptionComplete: fallbackShortComplete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(fallbackShortCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(fallbackShortCtrl.getPhase()).toBe('ready'));
+    expect(fallbackShortComplete).toHaveBeenCalledOnce();
+    fallbackShortCtrl.destroy();
+
+    const streamingFlagOnlyCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 1_800, currentSrc: 'https://video.example/long.mp4', src: ''} as unknown as HTMLMediaElement),
+      streaming: true,
+      getAudio: async () => speech,
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(streamingFlagOnlyCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(streamingFlagOnlyCtrl.getPhase()).toBe('error'));
+    expect(streamingFlagOnlyCtrl.getError()).toContain('20 分钟');
+    streamingFlagOnlyCtrl.destroy();
+
+    // 取消中断 streamAudio（onWindow 内与返回后）
+    const abortCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 60, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, signal, opts) => {
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: speech, sequence: 0});
+        expect(signal.aborted).toBe(true);
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe: async () => {
+        abortCtrl.cancel();
+        return {text: 'late'};
+      },
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(abortCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(abortCtrl.getPhase()).toBe('idle'));
+    abortCtrl.destroy();
+
+    const preAbortWindowCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: NaN, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, _signal, opts) => {
+        preAbortWindowCtrl.cancel();
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: speech, sequence: 0});
+        return {handled: true};
+      },
+      getModel: () => 'tiny',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(preAbortWindowCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(preAbortWindowCtrl.getPhase()).toBe('idle'));
+    preAbortWindowCtrl.destroy();
+
+    const abortAfterStreamCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: NaN, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async () => {
+        abortAfterStreamCtrl.cancel();
+        return {handled: true};
+      },
+      getModel: () => 'tiny',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(abortAfterStreamCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(abortAfterStreamCtrl.getPhase()).toBe('idle'));
+    abortAfterStreamCtrl.destroy();
+
+    // 无时长（NaN）与空字幕结果
+    const noCueCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: NaN, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, _signal, opts) => {
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: speech, sequence: 0});
+        return {handled: true};
+      },
+      getModel: () => 'tiny',
+      isSupported: () => true,
+      transcribe: async () => ({text: '', segments: []}),
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(noCueCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(noCueCtrl.getPhase()).toBe('error'));
+    expect(noCueCtrl.getError()).toContain('Base');
+    noCueCtrl.destroy();
   });
 });

@@ -10,7 +10,34 @@ import type {TranslationCacheStats} from '@/src/services/translation/cache';
 export const CLEAR_TRANSLATION_CACHE_MESSAGE = 'clearTranslationCache' as const;
 export const TRANSLATION_CACHE_CLEARED_MESSAGE = 'translationCacheCleared' as const;
 export const GET_TRANSLATION_CACHE_STATS_MESSAGE = 'getTranslationCacheStats' as const;
+export const BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE = 'bulkLookupTranslationCache' as const;
+export const TRANSLATION_CACHE_BULK_LOOKUP_MAX_ORIGINS = 2048;
 const INVALIDATION_GRACE_MS = 1_000;
+
+export interface TranslationCacheBulkLookupRequest {
+    readonly origins: readonly string[];
+    readonly serviceOverride?: string;
+    readonly sourceLanguage?: string;
+    readonly targetLanguage?: string;
+    readonly modelOverride?: string;
+    readonly enableAIContext?: boolean;
+    readonly enableNativeBatch?: boolean;
+    readonly context?: string;
+    readonly pageContext?: string;
+    readonly subtitleContext?: string;
+    readonly glossaryIds?: readonly string[];
+    readonly aiMultiSegment?: boolean;
+    readonly documentBatch?: boolean;
+}
+
+export interface BulkLookupTranslationCacheMessage {
+    type: typeof BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE;
+    request: TranslationCacheBulkLookupRequest;
+}
+
+export type BulkLookupTranslationCacheResponse =
+    | {success: true; translations: Array<string | null>}
+    | {success: false; error: string};
 
 export interface TranslationCacheContext {
     sender?: {
@@ -23,9 +50,10 @@ export interface TranslationCacheContext {
 export interface TranslationCacheSenderGuards {
     readonly isStatsSender?: (sender: TranslationCacheContext['sender']) => boolean;
     readonly isClearSender?: (sender: TranslationCacheContext['sender']) => boolean;
+    readonly isBulkLookupSender?: (sender: TranslationCacheContext['sender']) => boolean;
 }
 
-/** 构造生产环境的缓存消息发送者守卫：统计仅限扩展自身页面，清理允许扩展页及同扩展已挂载网页标签（如命令面板）。 */
+/** 构造生产环境的缓存消息发送者守卫：统计与批量预查仅限扩展自身页面，清理允许扩展页及同扩展已挂载网页标签（如命令面板）。 */
 export function createTranslationCacheSenderGuards(
     runtimeId: string,
     extensionOrigin: string,
@@ -34,6 +62,7 @@ export function createTranslationCacheSenderGuards(
         Boolean(sender && sender.id === runtimeId && typeof sender.url === 'string' && sender.url.startsWith(extensionOrigin));
     return {
         isStatsSender: isExtensionSender,
+        isBulkLookupSender: isExtensionSender,
         isClearSender: sender => isExtensionSender(sender) || Boolean(
             sender
             && sender.id === runtimeId
@@ -61,17 +90,45 @@ export function createTranslationCacheStatsHandler(
     };
 }
 
-/** 将设置用量查询与已有清空协议注册为同一组缓存能力。 */
+/** 为文档翻译等扩展页面提供单次批量缓存预查，未命中位置返回 null。 */
+export function createTranslationCacheBulkLookupHandler(
+    bulkLookup: (request: TranslationCacheBulkLookupRequest) => Promise<Array<string | null>>,
+    isBulkLookupSender?: (sender: TranslationCacheContext['sender']) => boolean,
+): BackgroundMessageHandler<TranslationCacheContext | undefined, BulkLookupTranslationCacheMessage, BulkLookupTranslationCacheResponse> {
+    return {
+        type: BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE,
+        async handle(message, context) {
+            if (isBulkLookupSender && !isBulkLookupSender(context?.sender)) {
+                return {success: false, error: '当前上下文无权批量读取翻译缓存'};
+            }
+            const request = message.request;
+            if (!request || typeof request !== 'object' || !Array.isArray(request.origins)
+                || request.origins.length > TRANSLATION_CACHE_BULK_LOOKUP_MAX_ORIGINS
+                || request.origins.some(item => typeof item !== 'string')) {
+                return {success: false, error: '批量缓存查询参数无效'};
+            }
+            if (request.origins.length === 0) return {success: true, translations: []};
+            return {success: true, translations: await bulkLookup(request)};
+        },
+    };
+}
+
+/** 将设置用量查询、已有清空协议与可选批量预查注册为同一组缓存能力。 */
 export function createTranslationCacheHandlers(
     clear: () => Promise<void>,
     getStats: () => Promise<TranslationCacheStats>,
     broadcast: () => Promise<void | boolean>,
     guards?: TranslationCacheSenderGuards,
+    bulkLookup?: (request: TranslationCacheBulkLookupRequest) => Promise<Array<string | null>>,
 ): Array<BackgroundMessageHandler<TranslationCacheContext | undefined>> {
-    return [
+    const handlers: Array<BackgroundMessageHandler<TranslationCacheContext | undefined>> = [
         createTranslationCacheHandler(clear, broadcast, guards?.isClearSender),
         createTranslationCacheStatsHandler(getStats, guards?.isStatsSender),
     ];
+    if (bulkLookup) {
+        handlers.push(createTranslationCacheBulkLookupHandler(bulkLookup, guards?.isBulkLookupSender ?? guards?.isStatsSender));
+    }
+    return handlers;
 }
 
 export interface ClearTranslationCacheMessage {

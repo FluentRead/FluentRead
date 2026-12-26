@@ -37,7 +37,16 @@ vi.mock('@/src/services/config/store', async () => {
         requestConfigPatch: (patch: unknown, send: (message: unknown) => Promise<unknown>) => send({patch}),
     };
 });
-vi.mock('@/src/services/translation/client', async original => ({...await original<typeof import('@/src/services/translation/client')>(), translateText: ports.single, translateTextBatch: ports.batch}));
+vi.mock('@/src/services/translation/client', async original => ({
+    ...await original<typeof import('@/src/services/translation/client')>(),
+    translateText: ports.single,
+    translateTextBatch: ports.batch,
+    translateTextBatchStreaming: async (origins: string[], context: string, options: object, onSegment?: (index: number, text: string) => void) => {
+        const result = await ports.batch(origins, context, options);
+        if (Array.isArray(result) && onSegment) result.forEach((text, index) => onSegment(index, text));
+        return result;
+    },
+}));
 vi.mock('@/src/features/document-translation/services/binary', async () => {
     const actual = await vi.importActual<typeof import('@/src/features/document-translation/services/binary')>('@/src/features/document-translation/services/binary');
     ports.download.mockImplementation(actual.createDocumentDownload);
@@ -298,9 +307,9 @@ describe('document user actions: configuration consumers', () => {
         ]);
         await fire(button('开始翻译', dialog('document-settings-heading')), 'click');
         expect(dialog('document-settings-heading').open).toBe(false);
-        expect(ports.batch).toHaveBeenCalledWith(['Original text.'], 'form.txt', expect.objectContaining({
+        await vi.waitFor(() => expect(ports.batch).toHaveBeenCalledWith(['Original text.'], 'form.txt', expect.objectContaining({
             serviceOverride: 'freeTranslation', sourceLanguage: 'en', glossaryIds: [], glossaryContext: 'document',
-        }));
+        })));
     });
 
     it('keeps translation disabled during hydration, then consumes external pause and settings navigation without echo-saving', async () => {

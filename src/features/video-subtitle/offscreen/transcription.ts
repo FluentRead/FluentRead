@@ -22,7 +22,8 @@ import {
   type LocalMediaBinaryChannelMessage,
   type VideoLocalTranscriptionModel,
 } from '@/src/features/video-subtitle/transcription';
-import { cacheVideoAiQ4ModelFiles, removeVideoAiModelFiles } from './modelCache';
+import {probeWebGpuAdapter} from '@/src/shared/onnx/webgpu';
+import { cacheVideoAiModelFiles, removeVideoAiModelFiles } from './modelCache';
 import type {DownloadProgress} from '@/src/core/download/progress';
 import type {ModelSourcePreference} from '@/src/platform/http/modelDownloads';
 import type {VideoPreparationResult, VideoTranscriptionCancelReason, VideoTranscriptionResult, VideoTranscriptionSegment} from '@/src/core/messaging/video';
@@ -99,6 +100,29 @@ let workerGeneration = 0;
 let currentTranscriptionStreamId = '';
 let transcriptionCancellationVersion = 0;
 let preferredDevice: 'auto' | 'wasm' = 'auto';
+let forceSingleThreadWasm = false;
+let confirmedBackend: 'webgpu' | 'wasm' | undefined;
+let leasedStreamId = '';
+const wasmThreadErrors = new WeakSet<Error>();
+
+function isWasmThreadError(error: unknown): boolean {
+  if (error instanceof Error && wasmThreadErrors.has(error)) return true;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /pthread|sharedarraybuffer|worker thread|failed to spawn thread|wasm.*thread|could not create.*thread|thread creation/i.test(message);
+}
+
+function ensureStreamResidencyLease(streamId: string): void {
+  leasedStreamId = streamId;
+  // offscreen/transcription 自身持有唯一的 idleDisposeTimer，到期/完成/取消/卸载都会显式释放租约；此处不再叠建重复定时器。
+  sharedLocalModelResidency.acquireLease('video-transcription', streamId, {timeoutMs: 0});
+}
+
+function releaseStreamResidencyLease(): void {
+  if (!leasedStreamId) return;
+  const id = leasedStreamId;
+  leasedStreamId = '';
+  sharedLocalModelResidency.releaseLease('video-transcription', id);
+}
 
 function terminateWorker(error = new Error('本地视频 AI 字幕已取消'), releaseStream = false): void {
   firstAudioWarmLease = null;
@@ -107,6 +131,8 @@ function terminateWorker(error = new Error('本地视频 AI 字幕已取消'), r
   const current = transcriptionWorker;
   transcriptionWorker = null;
   transcriptionWorkerModel = '';
+  confirmedBackend = undefined;
+  leasedStreamId = '';
   sharedLocalModelResidency.markDisposed('video-transcription');
   if (releaseStream) activeStreamId = '';
   current?.terminate();
@@ -133,9 +159,14 @@ function getWorker(): Worker {
     let response: WorkerResponse;
     try { response = parseVideoWorkerResponse(event.data, pending.type); }
     catch (error) { pending.reject(error); return; }
-    if (response.success) pending.resolve(response);
-    else if (response.retryWithCpu === true) {
+    if (response.success) {
+      if (response.backend === 'webgpu' || response.backend === 'wasm') confirmedBackend = response.backend;
+      pending.resolve(response);
+    } else if (response.retryWithCpu === true) {
       const error = createWorkerLifecycleError(response.error || '本地视频 AI GPU Worker 失败，准备使用 CPU 重试');
+      if (response.singleThreadWasm === true || isWasmThreadError(response.error)) {
+        wasmThreadErrors.add(error);
+      }
       // The current request was removed above; explicitly reject it after the
       // worker teardown so the fallback helper can create a fresh CPU Worker.
       terminateWorker(error);
@@ -153,10 +184,14 @@ function getWorker(): Worker {
 
 function requestWorker(message: Omit<WorkerRequest, 'requestId'>, transfer: Transferable[] = [], timeoutMs: number): Promise<WorkerResponse> {
   const generation = workerGeneration;
+  // 已确认运行在 WebGPU 的活跃 ASR 不再与 CPU 本地翻译争抢同一个 CPU 槽位。
+  if (confirmedBackend === 'webgpu' && message.device !== 'wasm') {
+    return requestWorkerNow(message, transfer, timeoutMs);
+  }
   return withLocalInferenceBudget(() => {
     if (generation !== workerGeneration) throw new Error('本地视频 AI 字幕已取消');
     return requestWorkerNow(message, transfer, timeoutMs);
-  });
+  }, undefined, 'interactive');
 }
 
 function requestWorkerNow(
@@ -225,7 +260,9 @@ async function requestWorkerWithCpuFallback(
   const deadlineAt = Date.now() + timeoutMs;
   const cancellationVersion = transcriptionCancellationVersion;
   const useWasmOnly = preferredDevice === 'wasm';
-  const firstMessage = useWasmOnly ? {...message, device: 'wasm' as const} : message;
+  const firstMessage = useWasmOnly
+    ? {...message, device: 'wasm' as const, singleThreadWasm: forceSingleThreadWasm}
+    : {...message, singleThreadWasm: forceSingleThreadWasm};
   // 已锁定 WASM 时直接给出完整超时，不再对半切分；首次自动路径为冷启动
   // WebGPU 着色器编译保留 65% 预算，同时为单次 CPU 重建留出余量。
   const firstAttemptTimeout = useWasmOnly
@@ -238,6 +275,7 @@ async function requestWorkerWithCpuFallback(
     if (cancellationVersion !== transcriptionCancellationVersion) throw new Error('本地视频 AI 字幕已取消');
     const remainingMs = deadlineAt - Date.now();
     if (!isWorkerLifecycleError(error)) throw error;
+    if (isWasmThreadError(error)) forceSingleThreadWasm = true;
     if (!useWasmOnly) preferredDevice = 'wasm';
     if (useWasmOnly || remainingMs <= 0) {
       activeStreamId = '';
@@ -245,8 +283,9 @@ async function requestWorkerWithCpuFallback(
     }
     try {
       const next = typeof retry === 'function' ? retry() : {message: retry!, transfer: retryTransfer};
-      return await requestWorker({...next.message, device: 'wasm'}, next.transfer, remainingMs);
+      return await requestWorker({...next.message, device: 'wasm', singleThreadWasm: forceSingleThreadWasm}, next.transfer, remainingMs);
     } catch (retryError) {
+      if (isWasmThreadError(retryError)) forceSingleThreadWasm = true;
       if (isWorkerLifecycleError(retryError)) activeStreamId = '';
       throw retryError;
     }
@@ -503,7 +542,10 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
     audio: workerAudio,
   }, buildRetryPayload, [workerAudio.buffer], eagerRetryAudio ? [eagerRetryAudio.buffer] : [], getVideoLocalTranscriptionWorkerTimeoutMs(request.model));
   if (response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
-  if (activeStreamId === request.streamId) firstAudioWarmLease = {streamId: request.streamId!, deadlineAt: 0};
+  if (activeStreamId === request.streamId) {
+    firstAudioWarmLease = {streamId: request.streamId!, deadlineAt: 0};
+    ensureStreamResidencyLease(request.streamId!);
+  }
   return {
     text: response.text,
     segments: Array.isArray(response.segments) ? response.segments : [],
@@ -516,9 +558,17 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
     inferenceMs: typeof response.inferenceMs === 'number' ? response.inferenceMs : undefined,
     audioDurationMs: typeof response.audioDurationMs === 'number' ? response.audioDurationMs : undefined,
     threads: typeof response.threads === 'number' ? response.threads : undefined,
-    dtype: response.dtype === 'q4' || response.dtype === 'q8' ? response.dtype : undefined,
+    dtype: response.dtype === 'fp16' || response.dtype === 'q4' || response.dtype === 'q8' ? response.dtype : undefined,
     ...normalizeVideoAiRecognitionMetadata(response),
   };
+}
+
+async function resolvePreferredDownloadDtype(): Promise<'fp16' | 'q8'> {
+  if (preferredDevice !== 'wasm') {
+    const gpu = await probeWebGpuAdapter();
+    if (gpu.available && gpu.f16) return 'fp16';
+  }
+  return 'q8';
 }
 
 async function prepareLocalVideoTranscriptionModelNow(
@@ -530,12 +580,13 @@ async function prepareLocalVideoTranscriptionModelNow(
   customMirrorUrl?: string,
 ): Promise<LocalVideoTranscriptionPreparation> {
   if (!keepWarm) {
-    await cacheVideoAiQ4ModelFiles(model, onProgress, {
+    const targetDtype = await resolvePreferredDownloadDtype();
+    await cacheVideoAiModelFiles(model, targetDtype, onProgress, {
       preference,
       signal,
       ...(customMirrorUrl ? {customMirrorUrl} : {}),
     });
-    return { model, dtype: 'q4' };
+    return { model, dtype: targetDtype };
   }
   const response = await requestWorkerWithCpuFallback({ type: 'prepare', model }, { type: 'prepare', model }, [], [], model === 'small' ? 600_000 : MODEL_PREPARE_TIMEOUT_MS);
   if (response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
@@ -544,7 +595,7 @@ async function prepareLocalVideoTranscriptionModelNow(
     backend: response.backend === 'webgpu' || response.backend === 'wasm' ? response.backend : undefined,
     gpuInfo: typeof response.gpuInfo === 'string' ? response.gpuInfo : undefined,
     threads: typeof response.threads === 'number' ? response.threads : undefined,
-    dtype: response.dtype === 'q4' || response.dtype === 'q8' ? response.dtype : undefined,
+    dtype: response.dtype === 'fp16' || response.dtype === 'q4' || response.dtype === 'q8' ? response.dtype : undefined,
     ...normalizeVideoAiRecognitionMetadata(response),
   };
   return result;
@@ -598,9 +649,11 @@ function drainQueue(): void {
           prepareJob.abortController.signal,
           prepareJob.customMirrorUrl,
         );
-        if (prepareJob.keepWarm && prepareJob.streamId && activeStreamId === prepareJob.streamId
-          && pendingTranscription?.request.streamId !== prepareJob.streamId && !firstAudioWarmLease) {
-          firstAudioWarmLease = {streamId: prepareJob.streamId, deadlineAt: Date.now() + MODEL_FIRST_AUDIO_WARM_LEASE_MS};
+        if (prepareJob.keepWarm && prepareJob.streamId && activeStreamId === prepareJob.streamId) {
+          if (pendingTranscription?.request.streamId !== prepareJob.streamId && !firstAudioWarmLease) {
+            firstAudioWarmLease = {streamId: prepareJob.streamId, deadlineAt: Date.now() + MODEL_FIRST_AUDIO_WARM_LEASE_MS};
+          }
+          ensureStreamResidencyLease(prepareJob.streamId);
         }
         prepareJob.resolve(prepared);
       } else {
@@ -737,10 +790,12 @@ export async function cancelLocalVideoTranscription(
     firstAudioWarmLease = null;
     // ownsStream 的其他归属已在上方排除，此处只可能由 activeStreamId 持有。
     activeStreamId = '';
+    releaseStreamResidencyLease();
     scheduleIdleDisposal();
     return;
   }
   firstAudioWarmLease = null;
+  releaseStreamResidencyLease();
   if (currentTranscriptionStreamId === normalizedStreamId) transcriptionCancellationVersion += 1;
   if (activeStreamId === normalizedStreamId) activeStreamId = '';
   if (pendingTranscription?.request.streamId === normalizedStreamId) {
@@ -803,6 +858,7 @@ export function cancelVideoAiModelPrepare(model?: unknown): boolean {
 export function disposeLocalVideoTranscriber(): void {
   const cancelError = new Error('本地视频 AI 字幕已取消');
   preferredDevice = 'auto';
+  forceSingleThreadWasm = false;
   transcriptionCancellationVersion += 1;
   activePrepareJob?.abortController.abort();
   if (pendingTranscription) {

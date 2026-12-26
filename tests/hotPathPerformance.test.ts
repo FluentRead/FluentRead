@@ -489,6 +489,74 @@ describe('hot path runtime performance & parity regressions', () => {
         } finally {
             vi.unstubAllEnvs();
         }
+
+        // Batch reading memory lookup, duplicate cues, target-language skip, contextOptions forwarding, and error check
+        const {translateVideoSubtitlesBatchWithMemory, buildBatchVideoSubtitleContext} = await import('@/src/features/video-subtitle/content/readingMemory');
+        const batchCues = [
+            {startMs: 0, durationMs: 2000, text: 'First cue'},
+            {startMs: 2500, durationMs: 2000, text: 'Second cue'},
+            {startMs: 5000, durationMs: 2000, text: 'Third cue'},
+        ];
+        expect(buildBatchVideoSubtitleContext(batchCues, [])).toBeUndefined();
+        expect(buildBatchVideoSubtitleContext(batchCues, ['Missing'])).toBeUndefined();
+        const batchCtx = buildBatchVideoSubtitleContext(batchCues, ['Third cue', 'First cue', 'First cue', 'Missing']);
+        expect(batchCtx).toContain('Third cue');
+
+        const translateBatch = vi.fn(async (items: string[]) => items.map(item => `B:${item}`));
+        const batchPorts = {
+            ...ports,
+            getCues: () => batchCues,
+            translateBatch,
+            resolveCorrection: vi.fn(async (query: {source: string}) => (
+                query.source === 'First cue'
+                    ? {exact: {id: makeUuid(60), scope: {kind: 'material', id: createMaterialId('https://example.test/v'), label: 'V'}, source: 'First cue', translation: '首句记忆', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', revision: 1}, suggestions: [], conflicts: []}
+                    : null
+            )) as never,
+        };
+        const zhLine = '这是一句已经翻译好的中文字幕。';
+        expect(await translateVideoSubtitlesBatchWithMemory([], undefined, 'en', batchPorts)).toEqual([]);
+        expect(await translateVideoSubtitlesBatchWithMemory([zhLine, 'First cue'], undefined, 'en', batchPorts)).toEqual([zhLine, '首句记忆']);
+        expect(await translateVideoSubtitlesBatchWithMemory([zhLine, 'First cue', 'Second cue', 'Third cue'], undefined, 'en', batchPorts, {discourseContext: 'disc'}))
+            .toEqual([zhLine, '首句记忆', 'B:Second cue', 'B:Third cue']);
+        expect(translateBatch).toHaveBeenCalledWith(
+            ['Second cue', 'Third cue'],
+            undefined,
+            'en',
+            expect.objectContaining({prefetch: true, discourseContext: 'disc', subtitleContext: expect.stringContaining('First cue')}),
+        );
+        // Single pending item or missing translateBatch falls back to single translate with prefetch: true
+        translate.mockClear();
+        expect(await translateVideoSubtitlesBatchWithMemory(['Second cue'], undefined, 'en', {...batchPorts, resolveCorrection: undefined, config: {on: true, personalCorrectionsEnabled: false}}, {prefetch: true}))
+            .toEqual(['T:Second cue']);
+        expect(translate).toHaveBeenCalledWith('Second cue', undefined, 'en', expect.objectContaining({prefetch: true}));
+        // Count mismatch throws
+        translateBatch.mockResolvedValueOnce(['only-one']);
+        await expect(translateVideoSubtitlesBatchWithMemory(['Second cue', 'Third cue'], undefined, 'en', {...batchPorts, resolveCorrection: undefined, config: {on: true, personalCorrectionsEnabled: false}}))
+            .rejects.toThrow('批量视频字幕翻译返回数量不匹配');
+        // Single-cue forwarding preserves prefetch and discourseContext
+        translate.mockClear();
+        await translateVideoSubtitleWithMemory('Second cue', undefined, 'en', {...batchPorts, resolveCorrection: undefined, config: {on: true, personalCorrectionsEnabled: false}}, {prefetch: true, discourseContext: 'talk'});
+        expect(translate).toHaveBeenCalledWith('Second cue', undefined, 'en', expect.objectContaining({prefetch: true, discourseContext: 'talk'}));
+
+        // createVideoSubtitleTranslator forwards optional language/prefetch cleanly
+        const {createVideoSubtitleTranslator} = await import('@/src/features/video-subtitle/content/readingMemory');
+        const directTranslate = vi.fn(async (text: string) => `D:${text}`);
+        const translator = createVideoSubtitleTranslator({
+            getHref: () => 'https://example.test/v',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => [],
+            getSourceLanguage: () => 'en',
+            config: {on: true, personalCorrectionsEnabled: false},
+            translate: directTranslate,
+        });
+        const sig = new AbortController().signal;
+        await expect(translator.translate('Line one', sig)).resolves.toBe('D:Line one');
+        expect(directTranslate).toHaveBeenLastCalledWith('Line one', sig);
+        await expect(translator.translate('Line two', sig, 'en')).resolves.toBe('D:Line two');
+        expect(directTranslate).toHaveBeenLastCalledWith('Line two', sig, 'en');
+        await expect(translator.translate('Line three', sig, 'en', true)).resolves.toBe('D:Line three');
+        expect(directTranslate).toHaveBeenLastCalledWith('Line three', sig, 'en', {prefetch: true});
     });
 
     it('document translation skips building 2000 CorrectionQuery objects when reading memory is disabled', async () => {

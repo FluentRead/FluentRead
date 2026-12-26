@@ -29,6 +29,7 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, ref, shallowRef, watch, type Component} from 'vue';
 import browser from 'webextension-polyfill';
+import './popup-onboarding.css';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import type {Config} from '@/src/core/config/model';
 import {resolveUiLanguageFromLocale} from '@/src/core/i18n/language';

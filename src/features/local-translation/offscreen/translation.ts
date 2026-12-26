@@ -2,7 +2,7 @@
  * @file src/features/local-translation/offscreen/translation.ts
  *
  * 文件职责：在 Offscreen Document 中管理本地翻译 Worker、模型缓存和请求取消。
- * 主要内容：串行复用模型 Worker，排队和模型状态读取期间可取消并释放请求；在途请求取消先立即拒绝调用方并向 Worker 发送协作取消，在宽限期内完成排空即可保留热模型，超时或显式释放才终止实例；按设备内存保温并保护仍有效的任务，显式释放使旧代状态等待和队列失效；按模型切换时终止旧实例，隔离旧实例的迟到错误，并提供下载、状态、清除和文本翻译能力。
+ * 主要内容：串行复用模型 Worker，排队和模型状态读取期间可取消并释放请求；在途请求取消先立即拒绝调用方并向 Worker 发送协作取消，在宽限期内完成排空即可保留热模型，超时或显式释放才终止实例；按设备内存保温并保护仍有效的任务，显式释放使旧代状态等待和队列失效；按模型切换时终止旧实例，隔离旧实例的迟到错误，并提供下载、状态、清除、单条文本翻译和保留单会话串行安全的批量翻译 translateLocalBatch。
  * 模块边界：Worker 回复先经 feature 公共协议校验，不读取配置、不访问宿主网页 DOM；模型目录和语言码解析由 core 负责。
  */
 import {createLocalInferenceBudget, withLocalInferenceBudget} from '@/src/shared/onnx/resources';
@@ -170,7 +170,7 @@ function getWorker(): Worker {
     return worker;
 }
 
-function requestWorker(message: WorkerCommand, timeoutMs: number, signal?: AbortSignal): Promise<WorkerResponse> {
+function requestWorker(message: Extract<WorkerCommand, {type: 'translate'}>, timeoutMs: number, signal?: AbortSignal): Promise<WorkerResponse> {
     clearIdleDispose();
     const generation = workerGeneration;
     const cancellation = cancellationGeneration;
@@ -185,7 +185,7 @@ function requestWorker(message: WorkerCommand, timeoutMs: number, signal?: Abort
         }
         terminateWorker();
         return requestWorkerNow({...message,singleThread:true},Math.max(1,deadline-Date.now()),signal);
-    }, signal);
+    }, signal, message.priority ?? 'interactive');
 }
 
 function requestWorkerNow(
@@ -251,6 +251,115 @@ function modelResult(response: WorkerResponse, fallback: string): string {
     return response.result;
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return promise;
+    return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        const finish = (callback: () => void) => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener('abort', onAbort);
+            callback();
+        };
+        const onAbort = () => finish(() => reject(createAbortError()));
+        signal.addEventListener('abort', onAbort, {once: true});
+        void promise.then(
+            (value) => finish(() => resolve(value)),
+            (error) => finish(() => reject(error)),
+        );
+    });
+}
+
+function linkAbortSignals(
+    batchSignal: AbortSignal | undefined,
+    itemSignal: AbortSignal | undefined,
+): {signal?: AbortSignal; cleanup: () => void} {
+    if (!itemSignal) return {signal: batchSignal, cleanup: () => undefined};
+    if (!batchSignal) return {signal: itemSignal, cleanup: () => undefined};
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    batchSignal.addEventListener('abort', abort, {once: true});
+    itemSignal.addEventListener('abort', abort, {once: true});
+    return {
+        signal: controller.signal,
+        cleanup: () => {
+            batchSignal.removeEventListener('abort', abort);
+            itemSignal.removeEventListener('abort', abort);
+        },
+    };
+}
+
+export interface LocalTranslationBatchItem extends LocalTranslationRequest {
+    readonly id?: string;
+    readonly signal?: AbortSignal;
+}
+
+export type LocalTranslationBatchItemResult =
+    | {readonly index: number; readonly id?: string; readonly success: true; readonly result: string; readonly loadMs?: number}
+    | {readonly index: number; readonly id?: string; readonly success: false; readonly cancelled?: true; readonly error: string};
+
+export interface LocalTranslationBatchOptions {
+    readonly signal?: AbortSignal;
+    readonly priority?: 'interactive' | 'batch';
+    readonly onModelLoad?: (ms: number) => void;
+}
+
+async function runLocalTranslationItem(
+    request: LocalTranslationRequest,
+    signal: AbortSignal | undefined,
+    generation: number,
+    lifetime: AbortSignal,
+    onModelLoad?: (ms: number) => void,
+    unavailableModels?: Set<LocalTranslationModelId>,
+): Promise<string> {
+    if (generation !== cancellationGeneration || signal?.aborted) throw createAbortError();
+    if (typeof request.text !== 'string' || !request.text.trim()) return request.text || '';
+    const model = normalizeLocalTranslationModel(request.model);
+    const detectionText = typeof request.sourceLanguageDetectionText === 'string'
+        && request.sourceLanguageDetectionText.trim() ? request.sourceLanguageDetectionText : request.text;
+    const sourceLanguage = resolveLocalTranslationLanguageCode(model, request.sourceLanguage, detectionText);
+    const targetLanguage = resolveLocalTranslationLanguageCode(model, request.targetLanguage);
+    if (sourceLanguage === targetLanguage) return request.text;
+    if (unavailableModels?.has(model)) throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+    const cachedUpdatedAt = readyModels.get(model);
+    let updatedAt: number;
+    if (cachedUpdatedAt !== undefined) {
+        updatedAt = cachedUpdatedAt;
+    } else {
+        const state = await readStatus(signal, lifetime);
+        if (generation !== cancellationGeneration) throw createAbortError();
+        syncReadyModels(state);
+        const modelState = state.tasks.find((task) => task.model === model);
+        if (modelState?.phase !== 'ready') {
+            unavailableModels?.add(model);
+            throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+        }
+        updatedAt = modelState.updatedAt;
+    }
+
+    try {
+        const response = await requestWorker({
+            type: 'translate', model, text: request.text, sourceLanguage, targetLanguage,
+            ...(request.format ? {format: request.format} : {}),
+            ...(request.priority ? {priority: request.priority} : {}),
+        }, TRANSLATION_TIMEOUT_MS, signal);
+        if (generation !== cancellationGeneration || signal?.aborted) throw createAbortError();
+        const text = modelResult(response, '本地翻译未返回有效译文');
+        if (response.loadMs !== undefined) onModelLoad?.(response.loadMs);
+        return text;
+    } catch (error) {
+        if (error instanceof Error && ['LOCAL_TRANSLATION_NOT_DOWNLOADED', 'LOCAL_TRANSLATION_INTEGRITY'].includes(error.message)
+            && generation === cancellationGeneration && !signal?.aborted) {
+            readyModels.delete(model);
+            unavailableModels?.add(model);
+            terminateWorker();
+            // 状态复验不能阻塞请求取消；迟到结果需在管理器内校验原状态版本。
+            void downloads.reconcileUnavailable(model, updatedAt, error.message === 'LOCAL_TRANSLATION_INTEGRITY' ? 'integrity' : 'missing').catch(() => undefined);
+        }
+        throw error;
+    }
+}
+
 export async function translateLocalText(
     request: LocalTranslationRequest,
     signal?: AbortSignal,
@@ -261,72 +370,86 @@ export async function translateLocalText(
     const lifetime = translationLifetime.signal;
     activeTranslations++;
     clearIdleDispose();
-    const run = async (): Promise<string> => {
-        if (generation !== cancellationGeneration || signal?.aborted) throw createAbortError();
-        if (typeof request.text !== 'string' || !request.text.trim()) return request.text || '';
-        const model = normalizeLocalTranslationModel(request.model);
-        const detectionText = typeof request.sourceLanguageDetectionText === 'string'
-            && request.sourceLanguageDetectionText.trim() ? request.sourceLanguageDetectionText : request.text;
-        const sourceLanguage = resolveLocalTranslationLanguageCode(model, request.sourceLanguage, detectionText);
-        const targetLanguage = resolveLocalTranslationLanguageCode(model, request.targetLanguage);
-        if (sourceLanguage === targetLanguage) return request.text;
-        const cachedUpdatedAt = readyModels.get(model);
-        let updatedAt: number;
-        if (cachedUpdatedAt !== undefined) {
-            updatedAt = cachedUpdatedAt;
-        } else {
-            const state = await readStatus(signal, lifetime);
-            if (generation !== cancellationGeneration) throw createAbortError();
-            syncReadyModels(state);
-            const modelState = state.tasks.find((task) => task.model === model);
-            if (modelState?.phase !== 'ready') {
-                throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
-            }
-            updatedAt = modelState.updatedAt;
-        }
-
-        try {
-            const response = await requestWorker({
-                type: 'translate', model, text: request.text, sourceLanguage, targetLanguage,
-                ...(request.format ? {format: request.format} : {}),
-                ...(request.priority ? {priority: request.priority} : {}),
-            }, TRANSLATION_TIMEOUT_MS, signal);
-            if (generation !== cancellationGeneration || signal?.aborted) throw createAbortError();
-            const text = modelResult(response, '本地翻译未返回有效译文');
-            if (response.loadMs !== undefined) onModelLoad?.(response.loadMs);
-            return text;
-        } catch (error) {
-            if (error instanceof Error && ['LOCAL_TRANSLATION_NOT_DOWNLOADED', 'LOCAL_TRANSLATION_INTEGRITY'].includes(error.message)
-                && generation === cancellationGeneration && !signal?.aborted) {
-                readyModels.delete(model);
-                terminateWorker();
-                // 状态复验不能阻塞请求取消；迟到结果需在管理器内校验原状态版本。
-                void downloads.reconcileUnavailable(model, updatedAt, error.message === 'LOCAL_TRANSLATION_INTEGRITY' ? 'integrity' : 'missing').catch(() => undefined);
-            }
-            throw error;
-        }
-    };
     // 全文预取可以让位给手动悬停、划词、设置试译和字幕。只在模型拥有者处调度，保留热会话。
-    const queued = runInTranslationQueue(run, signal, request.priority ?? 'interactive').finally(() => {
+    const queued = runInTranslationQueue(
+        () => runLocalTranslationItem(request, signal, generation, lifetime, onModelLoad),
+        signal,
+        request.priority ?? 'interactive',
+    ).finally(() => {
         activeTranslations--;
         scheduleIdleDispose();
     });
-    if (!signal) return queued;
-    return new Promise<string>((resolve, reject) => {
-        let settled = false;
-        const finish = (callback: () => void) => {
-            if (settled) return;
-            settled = true;
-            signal.removeEventListener('abort', onAbort);
-            callback();
-        };
-        const onAbort = () => finish(() => reject(createAbortError()));
-        signal.addEventListener('abort', onAbort, {once: true});
-        void queued.then(
-            (value) => finish(() => resolve(value)),
-            (error) => finish(() => reject(error)),
-        );
+    return raceWithAbort(queued, signal);
+}
+
+/** 单次排队串行执行一批本地翻译，保留单会话 Worker 安全与 readyModels 缓存复用。 */
+export async function translateLocalBatch(
+    requests: readonly LocalTranslationBatchItem[],
+    options: LocalTranslationBatchOptions = {},
+): Promise<LocalTranslationBatchItemResult[]> {
+    const batchSignal = options.signal;
+    if (batchSignal?.aborted) throw createAbortError();
+    if (requests.length === 0) return [];
+    const generation = cancellationGeneration;
+    const lifetime = translationLifetime.signal;
+    const queuePriority = options.priority
+        ?? (requests.some((item) => item.priority === 'interactive') ? 'interactive' : 'batch');
+    activeTranslations++;
+    clearIdleDispose();
+    const queued = runInTranslationQueue(async (): Promise<LocalTranslationBatchItemResult[]> => {
+        const results = new Array<LocalTranslationBatchItemResult>(requests.length);
+        const unavailableModels = new Set<LocalTranslationModelId>();
+        for (let index = 0; index < requests.length; index += 1) {
+            if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
+            const item = requests[index]!;
+            const idField = item.id !== undefined ? {id: item.id} : {};
+            if (item.signal?.aborted) {
+                results[index] = {index, ...idField, success: false, cancelled: true, error: '本地翻译请求已取消'};
+                continue;
+            }
+            const linked = linkAbortSignals(batchSignal, item.signal);
+            let itemLoadMs: number | undefined;
+            try {
+                const result = await runLocalTranslationItem(
+                    item,
+                    linked.signal,
+                    generation,
+                    lifetime,
+                    (ms) => {
+                        itemLoadMs = ms;
+                        options.onModelLoad?.(ms);
+                    },
+                    unavailableModels,
+                );
+                results[index] = {
+                    index,
+                    ...idField,
+                    success: true,
+                    result,
+                    ...(itemLoadMs !== undefined ? {loadMs: itemLoadMs} : {}),
+                };
+            } catch (error) {
+                if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
+                if (item.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+                    results[index] = {index, ...idField, success: false, cancelled: true, error: '本地翻译请求已取消'};
+                } else {
+                    results[index] = {
+                        index,
+                        ...idField,
+                        success: false,
+                        error: error instanceof Error ? error.message : String(error),
+                    };
+                }
+            } finally {
+                linked.cleanup();
+            }
+        }
+        return results;
+    }, batchSignal, queuePriority).finally(() => {
+        activeTranslations--;
+        scheduleIdleDispose();
     });
+    return raceWithAbort(queued, batchSignal);
 }
 
 export async function prepareLocalTranslationModel(

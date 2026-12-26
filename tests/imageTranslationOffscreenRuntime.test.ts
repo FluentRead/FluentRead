@@ -2781,6 +2781,12 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
         expect(clampDrawBoundsToHorizontalBorders(bounds, raw, new Uint8ClampedArray(4), 80, 60, [255, 250, 230, 255])).toBe(bounds);
         expect(clampDrawBoundsToHorizontalBorders(bounds, {x0: 12, y0: 20, x1: 15, y1: 40}, pixels, 80, 60, [255, 250, 230, 255])).toBe(bounds);
         expect(clampDrawBoundsToHorizontalBorders(bounds, raw, pixels, 80, 60, [255, 250, 230, 255])).toBe(bounds);
+        const bordered = new Uint8ClampedArray(pixels);
+        for (let x = 12; x < 58; x++) {
+            bordered.set([100, 100, 100, 255], (18 * 80 + x) * 4);
+            bordered.set([100, 100, 100, 255], (42 * 80 + x) * 4);
+        }
+        expect(clampDrawBoundsToHorizontalBorders(bounds, raw, bordered, 80, 60, [255, 250, 230, 255])).toEqual({x0: 10, y0: 19, x1: 60, y1: 42});
     });
 
     it('翻译等待期间单遍抓取像素，复用单一 Canvas 且不重复采样', async () => {

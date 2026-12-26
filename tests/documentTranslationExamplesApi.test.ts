@@ -22,12 +22,24 @@ vi.mock('@/src/services/translation/client', async original => ({
     ...await original<typeof import('@/src/services/translation/client')>(),
     translateText: mocks.translateText,
     translateTextBatch: mocks.translateTextBatch,
+    translateTextBatchStreaming: async (
+        origins: string[],
+        context: string,
+        options: Record<string, unknown>,
+        onSegment?: (index: number, translation: string) => void,
+    ) => {
+        const result = await mocks.translateTextBatch(origins, context, options);
+        if (Array.isArray(result) && onSegment) {
+            result.forEach((text, index) => onSegment(index, text));
+        }
+        return result;
+    },
 }));
 
 import {getDocumentFormat, parseDocument, renderDocument} from '@/src/features/document-translation/core/document';
 import {createDocumentDownload, parseBinaryDocument, type PdfPageRasterizer} from '@/src/features/document-translation/services/binary';
 import {configurePdfResources, getPdfResources} from '@/src/features/document-translation/services/pdfResources';
-import {translateDocumentSegments} from '@/src/app/document-translation/runtime';
+import {resolveDocumentBatchProfile, translateDocumentSegments} from '@/src/app/document-translation/runtime';
 import {
     DOCUMENT_BINARY_EXAMPLES,
     DOCUMENT_EXAMPLES,
@@ -125,10 +137,21 @@ describe('document translation examples API regression', () => {
         });
         const segments = Array.from({length: 33}, (_, id) => ({id, source: `Sentence ${id}`}));
         expect(await translateDocumentSegments(segments, {fileName: 'paper.pdf'})).toHaveLength(33);
-        expect(mocks.translateTextBatch.mock.calls.map(call => call[0].length)).toEqual([16, 16, 1]);
+        expect(mocks.translateTextBatch.mock.calls.map(call => call[0].length)).toEqual([24, 9]);
         for (const call of mocks.translateTextBatch.mock.calls) expect(call[2]).toMatchObject({aiMultiSegment: true, modelOverride: 'first-model'});
         expect(mocks.config.enableAIMultiSegment).toBe(false);
         expect(mocks.translateText).not.toHaveBeenCalled();
+    });
+
+    it('resolves document batch profiles per service and bounds maxConcurrentTranslations at 10', () => {
+        expect(resolveDocumentBatchProfile('azureTranslator', undefined, 25)).toEqual({items: 250, characters: 45_000, concurrency: 10});
+        expect(resolveDocumentBatchProfile('googleCloudTranslation', undefined, 4)).toEqual({items: 128, characters: 28_000, concurrency: 4});
+        expect(resolveDocumentBatchProfile('deepL', undefined, 8)).toEqual({items: 50, characters: 100_000, concurrency: 8});
+        expect(resolveDocumentBatchProfile('google', undefined, 10)).toEqual({items: 32, characters: 10_000, concurrency: 2});
+        expect(resolveDocumentBatchProfile('google', undefined, 1)).toEqual({items: 32, characters: 10_000, concurrency: 1});
+        expect(resolveDocumentBatchProfile('openai', 'gpt-4o-mini', undefined)).toEqual({items: 24, characters: 6_000, concurrency: 10});
+        expect(resolveDocumentBatchProfile('chromeTranslator', undefined, 6)).toEqual({concurrency: 6});
+        expect(resolveDocumentBatchProfile('microsoft', undefined, 0)).toEqual({concurrency: 10});
     });
 
     it.each([

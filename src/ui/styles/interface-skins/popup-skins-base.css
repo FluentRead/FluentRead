@@ -445,6 +445,17 @@
   background: var(--skin-surface-soft);
 }
 
+:root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .cache-clear-button {
+  border-radius: var(--skin-pill-radius, 9999px);
+  color: var(--skin-muted);
+}
+
+:root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .cache-clear-button:hover:not(:disabled),
+:root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .cache-clear-button.is-clearing {
+  color: var(--skin-ink);
+  background: var(--skin-surface-soft);
+}
+
 /* 抽屉、开关圆钮对比度、键盘按键提示与 Element Plus 气泡 */
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .switch[aria-checked="true"] {
   background: var(--skin-switch-on-bg, var(--skin-brand));

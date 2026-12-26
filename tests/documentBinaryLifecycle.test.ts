@@ -822,3 +822,45 @@ it.each(['preview', 'rasterizer'] as const)('documentbinaryAudit rejects %s canc
     expect(encoded).toHaveBeenCalledOnce();
     expect(canvases.every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true);
 });
+
+it('parsePdfProgressive cleans up late Phase-0 shell pages on abort and suppresses unhandled rejections from Phase-2 siblings', async () => {
+    const {parsePdfProgressive} = await import('@/src/features/document-translation/services/pdfParse');
+    const bytes = sourceBytes();
+    const lateShellPage = {cleanup: vi.fn()};
+    const lateShell = deferred<typeof lateShellPage>();
+    const controller = new AbortController();
+    port.getDocument.mockImplementationOnce(() => ({
+        promise: Promise.resolve({
+            numPages: 1,
+            getPage: () => {
+                queueMicrotask(() => {
+                    controller.abort(new Error('canceled during shell'));
+                    lateShell.resolve(lateShellPage);
+                });
+                return lateShell.promise;
+            },
+        }),
+        destroy,
+    }));
+    const abortedRun = parsePdfProgressive('late-shell.pdf', bytes, {signal: controller.signal}).promise;
+    await expect(abortedRun).rejects.toThrow('canceled during shell');
+    await vi.dynamicImportSettled();
+    expect(lateShellPage.cleanup).toHaveBeenCalledOnce();
+
+    let callCount = 0;
+    port.getDocument.mockImplementationOnce(() => ({
+        promise: Promise.resolve({
+            numPages: 4,
+            getPage: async (pageNumber: number) => {
+                callCount += 1;
+                // Shell calls (1..4) succeed; Phase-2 calls (after shell) reject page 3 and 4
+                if (callCount > 4 && pageNumber >= 3) {
+                    throw new Error(`boom-${pageNumber}`);
+                }
+                return page;
+            },
+        }),
+        destroy,
+    }));
+    await expect(parsePdfProgressive('phase2-fail.pdf', bytes, {initialPages: 2}).promise).rejects.toThrow(/boom-/u);
+});

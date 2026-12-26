@@ -1,5 +1,10 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {BilibiliAiSource, type BilibiliAiPorts} from '@/src/features/video-subtitle/content/bilibiliAiSource';
+import {
+    BilibiliAiSource,
+    createMemoizedBilibiliAiSource,
+    createMemoizedBilibiliCidResolver,
+    type BilibiliAiPorts,
+} from '@/src/features/video-subtitle/content/bilibiliAiSource';
 import type {VideoAiFullCaptureOptions} from '@/src/features/video-subtitle/content/video-ai/fullCapture';
 const harness = vi.hoisted(() => ({options: null as VideoAiFullCaptureOptions | null, start: vi.fn(), cancel: vi.fn(), destroy: vi.fn()}));
 vi.mock('@/src/features/video-subtitle/content/video-ai/fullCapture', () => ({VideoAiFullCaptureController: class {
@@ -109,5 +114,122 @@ describe('B 站 AI 字幕会话', () => {
         expect(f.send.mock.calls[0][0]).toMatchObject({type: 'fluentReadPrepareLocalVideoModel', model: 'Qwen/Qwen3-ASR-1.7B', provider: 'native-qwen', keepWarm: true});
         expect(f.send.mock.calls[1][0]).toMatchObject({type: 'fluentReadCancelLocalVideoTranscription', model: 'Qwen/Qwen3-ASR-1.7B', provider: 'native-qwen', reason: 'cancel'});
         f.source.sync('one'); expect(f.source.status).toBe('running');
+    });
+    it('命中 B 站持久化缓存时直接恢复字幕并跳过模型检查与采集', async () => {
+        const f = fixture();
+        const cachedCues = [{startMs: 0, durationMs: 1200, spokenEndMs: 1200, text: 'Cached sentence.'}];
+        f.ports.getCid = vi.fn(async () => 456);
+        f.send.mockImplementationOnce(async message => {
+            expect(message).toEqual({
+                type: 'fluentReadGetVideoAiSubtitleCache',
+                source: {mediaId: 'bilibili:one:456'},
+                model: 'small',
+                videoSourceLanguage: 'en',
+                provider: 'browser',
+            });
+            return {success: true, hit: true, cues: cachedCues};
+        });
+        await f.source.start(true);
+        expect(f.source.status).toBe('ready');
+        expect(f.source.progress).toBe(1);
+        expect(f.source.cues).toEqual(cachedCues);
+        expect(harness.start).not.toHaveBeenCalled();
+    });
+    it('缓存未命中时在完整识别结束后写入 bilibili:part:cid，并在 native-qwen 下隔离 endpoint', async () => {
+        const f = fixture();
+        f.ports.getProvider = () => 'native-qwen';
+        f.ports.getCid = vi.fn(async () => 789);
+        f.send.mockImplementationOnce(async () => ({success: true, hit: false, cues: []}));
+        await f.source.start();
+        expect(f.source.status).toBe('running');
+        expect(harness.start).toHaveBeenCalledOnce();
+        const completed = [{startMs: 0, durationMs: 1000, text: 'Completed line.', availableAtMs: 0, spokenEndMs: 1000}];
+        f.send.mockResolvedValueOnce({success: true, cached: true});
+        await f.options.onTranscriptionComplete(completed, 1);
+        expect(f.send.mock.calls.at(-1)![0]).toEqual({
+            type: 'fluentReadSetVideoAiSubtitleCache',
+            source: {mediaId: 'bilibili:one:789'},
+            model: 'Qwen/Qwen3-ASR-1.7B',
+            videoSourceLanguage: 'en',
+            provider: 'native-qwen',
+            nativeBaseUrl: 'http://127.0.0.1:8000',
+            cues: completed,
+        });
+        // Stale sessionId must not overwrite cache
+        const writes = f.send.mock.calls.length;
+        await f.options.onTranscriptionComplete(completed, 999);
+        expect(f.send).toHaveBeenCalledTimes(writes);
+    });
+    it('getCid 失败或返回无效 CID 时回退正常识别且不阻塞；取消隔离迟到缓存/CID 结果', async () => {
+        const badCid = fixture();
+        badCid.ports.getCid = vi.fn(async () => 0);
+        await badCid.source.start();
+        expect(badCid.source.status).toBe('running');
+        expect(harness.start).toHaveBeenCalledOnce();
+
+        const failCid = fixture();
+        failCid.ports.getCid = vi.fn(async () => { throw new Error('bridge timeout'); });
+        await failCid.source.start();
+        expect(failCid.source.status).toBe('running');
+
+        for (const action of ['stop', 'destroy'] as const) {
+            const raceCid = fixture();
+            let resolveCid!: (cid: number) => void;
+            raceCid.ports.getCid = vi.fn(() => new Promise<number>(resolve => { resolveCid = resolve; }));
+            const pending = raceCid.source.start();
+            if (action === 'stop') raceCid.source.stop(); else raceCid.source.destroy();
+            resolveCid(321);
+            await pending;
+            expect(harness.start).toHaveBeenCalledTimes(2);
+
+            const raceCidErr = fixture();
+            let rejectCid!: (error: Error) => void;
+            raceCidErr.ports.getCid = vi.fn(() => new Promise<number>((_resolve, reject) => { rejectCid = reject; }));
+            const pendingErr = raceCidErr.source.start();
+            if (action === 'stop') raceCidErr.source.stop(); else raceCidErr.source.destroy();
+            rejectCid(new Error('late cid error'));
+            await pendingErr;
+            expect(raceCidErr.source.error).toBe('');
+
+            const raceCache = fixture();
+            raceCache.ports.getCid = vi.fn(async () => 654);
+            let resolveCache!: (value: unknown) => void;
+            raceCache.send.mockImplementationOnce(() => new Promise(resolve => { resolveCache = resolve; }));
+            const pendingCache = raceCache.source.start();
+            await vi.waitFor(() => expect(resolveCache).toBeTypeOf('function'));
+            if (action === 'stop') raceCache.source.stop(); else raceCache.source.destroy();
+            resolveCache({success: true, hit: true, cues: [{startMs: 0, durationMs: 1000, text: 'Stale.'}]});
+            await pendingCache;
+            expect(raceCache.source.cues).toEqual([]);
+        }
+    });
+    it('按分 P 复用已解析的 CID，并向 BilibiliAiSource 与 readAudio 共享同一解析器', async () => {
+        const resolveCid = vi.fn(async (part: string) => part === 'BV1:1' ? 111 : part === 'BV1:2' ? 222 : 0);
+        const resolver = createMemoizedBilibiliCidResolver(resolveCid);
+        const signal = new AbortController().signal;
+        expect(await resolver('BV1:1', signal)).toBe(111);
+        expect(await resolver('BV1:1', signal)).toBe(111);
+        expect(resolveCid).toHaveBeenCalledTimes(1);
+        expect(await resolver('BV1:2', signal)).toBe(222);
+        expect(resolveCid).toHaveBeenCalledTimes(2);
+        expect(await resolver('BV1:bad', signal)).toBe(0);
+        expect(await resolver('', signal)).toBe(0);
+
+        const sharedResolve = vi.fn(async () => 333);
+        const readAudio = vi.fn(async (_video: HTMLMediaElement, sig: AbortSignal, manifest: (part: string, s: AbortSignal) => Promise<number>) => {
+            expect(await manifest('BV1:3', sig)).toBe(333);
+            return new Float32Array();
+        });
+        const send = vi.fn(async () => ({success: true, hit: false, cues: []}));
+        const source = createMemoizedBilibiliAiSource({
+            send, getVideo: () => null, getModel: () => 'small', getLanguage: () => 'en',
+            getProvider: () => 'native-qwen', getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+            changed: vi.fn(), resolveCid: sharedResolve, readAudio,
+        });
+        source.sync('BV1:3');
+        await source.start();
+        await harness.options!.getAudio!({} as HTMLMediaElement, signal);
+        expect(sharedResolve).toHaveBeenCalledTimes(1);
+        expect(readAudio).toHaveBeenCalledTimes(1);
     });
 });

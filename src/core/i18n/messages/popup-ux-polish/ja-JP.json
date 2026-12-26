@@ -6,5 +6,10 @@
   "popup.services.configureAction": "設定へ",
   "popup.commandPalette.title": "コマンドパレット",
   "popup.commandPalette.openWithShortcut": "コマンドパレットを開く ({shortcut})",
-  "popup.onboarding.shortcutHint": "コマンドパレット · Ctrl ホバーで即翻訳"
+  "popup.onboarding.shortcutHint": "コマンドパレット · Ctrl ホバーで即翻訳",
+  "popup.cacheClear.cleared": "消去済み",
+  "popup.cacheClear.unconfirmed": "未確認",
+  "popup.cacheClear.failed": "消去失敗",
+  "popup.cacheClear.failedHint": "翻訳キャッシュを消去できませんでした。もう一度クリックしてください。",
+  "popup.brand.doubleClickWebsite": "ダブルクリックで公式サイトを開く"
 }

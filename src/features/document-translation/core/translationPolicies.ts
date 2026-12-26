@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/core/translationPolicies.ts
  * 文件职责：抽离文档分段翻译中的纯拆批、优先级重排校验、部分译文提取、退避延迟计算、表情符号清洗及篇章块构造策略。
- * 主要内容：导出 boundedBatchLimit、takeTranslationBatch、applySegmentPriorityOrder、stripInventedPictographs、buildDocumentContext、buildDocumentDiscourseBlocks、extractPartialBatchTranslations 与 computeRetryBackoffDelay，使文档翻译编排器保持轻量且各策略可独立 100% 单测。
+ * 主要内容：导出 boundedBatchLimit、resolveBatchProfileLimit、takeTranslationBatch、applySegmentPriorityOrder、stripInventedPictographs、buildDocumentContext、buildDocumentDiscourseBlocks、extractPartialBatchTranslations 与 computeRetryBackoffDelay，使文档翻译编排器保持轻量且各策略可独立 100% 单测。
  * 模块边界：无浏览器、网络、定时器或服务层依赖的纯算法模块，供 services/translation 复用，不发起翻译或持有会话状态。
  */
 import type {DocumentSegment} from './document';
@@ -15,25 +15,52 @@ export interface DocumentDiscourseBlockSpec {
 
 const PICTOGRAPH = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
 
+/** 解析服务默认批处理参数；未提供或非正数/非有限值时回退到保守默认。 */
+export function resolveBatchProfileLimit(value: number | undefined, fallback: number): number {
+    return Number.isFinite(value) && value! >= 1 ? Math.floor(value!) : fallback;
+}
+
 /** 将调用方传入的批次数量/字符上限收敛到 [1, fallback] 的正整数范围。 */
 export function boundedBatchLimit(value: number | undefined, fallback: number): number {
     return Number.isFinite(value) && value! >= 1 ? Math.min(fallback, Math.floor(value!)) : fallback;
 }
 
-/** 从队首取出一批：至少一个片段，其后在数量与字符预算内尽量多取。 */
+/** 从队首取出一批：至少一个片段，其后在数量、字符预算与可选同章约束内尽量多取。 */
 export function takeTranslationBatch(
     queue: readonly DocumentSegment[],
     start: number,
     itemLimit: number,
     characterLimit: number,
+    getSection?: (segment: DocumentSegment) => string,
 ): DocumentSegment[] {
     let end = start;
     let characters = 0;
-    while (end < queue.length && (end === start || (end - start < itemLimit && characters + queue[end].source.length <= characterLimit))) {
+    const section = getSection ? getSection(queue[start]!) : undefined;
+    while (end < queue.length && (end === start || (
+        end - start < itemLimit
+        && characters + queue[end].source.length <= characterLimit
+        && (!getSection || getSection(queue[end]) === section)
+    ))) {
         characters += queue[end].source.length;
         end += 1;
     }
     return queue.slice(start, end);
+}
+
+/** 判断当前批次是否命中阅读器当前激活页/视口范围，以赋予交互优先级。 */
+export function isPriorityViewportBatch(
+    batch: readonly DocumentSegment[],
+    priorityKeyValue: unknown,
+): boolean {
+    if (!priorityKeyValue || typeof priorityKeyValue !== 'object') return false;
+    const key = priorityKeyValue as {pages?: {map?: unknown} | null; start?: unknown};
+    if (typeof key.start !== 'number' || !Number.isFinite(key.start)) return false;
+    const start = key.start;
+    if (key.pages?.map instanceof Map) {
+        const pageMap = key.pages.map;
+        return batch.some(segment => pageMap.get(segment.id) === start);
+    }
+    return batch.some(segment => segment.id >= start && segment.id < start + 16);
 }
 
 /** 重排结果只有在与待译片段一一对应时才采用，调用方的失误不能丢失或重复片段。 */

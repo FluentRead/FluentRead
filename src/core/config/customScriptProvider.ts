@@ -9,8 +9,12 @@
 import {isPublicMirrorHostname} from '@/src/core/edge-ai/mirrorPolicy';
 import {isRecord} from '@/src/shared/function/guards';
 import {sha256Hex} from '@/src/shared/function/sha256';
+import {
+    CUSTOM_SCRIPT_PROVIDER_ID_PREFIX,
+    isCustomScriptProviderId,
+} from './catalog/services';
 
-export const CUSTOM_SCRIPT_PROVIDER_ID_PREFIX = 'custom-script:' as const;
+export {CUSTOM_SCRIPT_PROVIDER_ID_PREFIX, isCustomScriptProviderId};
 /** provider registry 中承载所有脚本服务的适配器键；真实服务 ID 带稳定后缀，由适配器从配置快照解析。 */
 export const CUSTOM_SCRIPT_PROVIDER_REGISTRY_KEY = 'custom-script' as const;
 export const MAX_CUSTOM_SCRIPT_PROVIDERS = 20 as const;
@@ -22,7 +26,6 @@ export const CUSTOM_SCRIPT_TIMEOUT_MIN_MS = 1_000 as const;
 export const CUSTOM_SCRIPT_TIMEOUT_MAX_MS = 60_000 as const;
 export const DEFAULT_CUSTOM_SCRIPT_TIMEOUT_MS = 15_000 as const;
 
-const CUSTOM_SCRIPT_PROVIDER_SUFFIX = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
 const CUSTOM_SCRIPT_PROVIDER_ID_ATTEMPTS = 32;
 let fallbackIdSequence = 0;
 
@@ -70,13 +73,6 @@ function boundedString(value: unknown, maximumLength: number): string {
 
 function ownValue(provider: Record<string, unknown>, field: string): unknown {
     return Object.hasOwn(provider, field) ? provider[field] : undefined;
-}
-
-/** 只接受 `custom-script:` 前缀加稳定后缀，截断或空后缀不能变成另一服务。 */
-export function isCustomScriptProviderId(value: unknown): value is string {
-    return typeof value === 'string'
-        && value.startsWith(CUSTOM_SCRIPT_PROVIDER_ID_PREFIX)
-        && CUSTOM_SCRIPT_PROVIDER_SUFFIX.test(value.slice(CUSTOM_SCRIPT_PROVIDER_ID_PREFIX.length));
 }
 
 /**

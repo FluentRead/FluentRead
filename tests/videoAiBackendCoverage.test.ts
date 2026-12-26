@@ -1,11 +1,14 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
-const {cacheVideoAiQ4ModelFiles} = vi.hoisted(() => ({
+const {cacheVideoAiModelFiles, cacheVideoAiQ4ModelFiles} = vi.hoisted(() => ({
+  cacheVideoAiModelFiles: vi.fn<
+    (model?: unknown, dtype?: 'q4' | 'q8' | 'fp16', onProgress?: (progress: {loaded: number; total: number}) => void, options?: unknown) => Promise<void>
+  >(async () => undefined),
   cacheVideoAiQ4ModelFiles: vi.fn<
     (model?: unknown, onProgress?: (progress: {loaded: number; total: number}) => void, options?: unknown) => Promise<void>
   >(async () => undefined),
 }));
-vi.mock('@/src/features/video-subtitle/offscreen/modelCache', () => ({cacheVideoAiQ4ModelFiles}));
+vi.mock('@/src/features/video-subtitle/offscreen/modelCache', () => ({cacheVideoAiModelFiles, cacheVideoAiQ4ModelFiles}));
 
 import {
   normalizeVideoLocalTranscriptionModels,
@@ -285,15 +288,30 @@ describe('video transcription offscreen transport branches', () => {
 
   it('caches cold models, rejects stream conflicts, and cancels queued prepare jobs', async () => {
     installWorker();
-    await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'q4'});
-    expect(cacheVideoAiQ4ModelFiles).toHaveBeenCalledWith('base', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'q8'});
+    expect(cacheVideoAiModelFiles).toHaveBeenCalledWith('base', 'q8', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    // WebGPU 支持 shader-f16 时预下载 fp16 权重，与运行期保持一致。
+    const gpuAdapter = vi.fn(async () => ({info: {vendor: 'apple'}, features: {has: (f: string) => f === 'shader-f16'}}));
+    vi.stubGlobal('navigator', {gpu: {requestAdapter: gpuAdapter}});
+    await expect(prepareLocalVideoTranscriptionModel('small')).resolves.toMatchObject({model: 'small', dtype: 'fp16'});
+    expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('small', 'fp16', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    // 当会话已确认粘滞到单线程 WASM 时，预下载跳过 WebGPU 探测并直接下载 q8。
+    const lockWarm = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true, streamId: 'warm-stream'});
+    await tick();
+    CoverageWorker.instances.at(-1)!.reply({requestId: CoverageWorker.instances.at(-1)!.lastMessage!.requestId, success: true, model: 'tiny', backend: 'wasm', threads: 1, dtype: 'q8'});
+    await lockWarm;
+    await cancelLocalVideoTranscription('warm-stream');
+    gpuAdapter.mockClear();
+    await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'q8'});
+    expect(gpuAdapter).not.toHaveBeenCalled();
+    vi.stubGlobal('navigator', {});
     // 预下载通过进度分发器向调用方透传模型缓存的真实字节进度。
     const onProgress = vi.fn();
-    cacheVideoAiQ4ModelFiles.mockImplementationOnce(async (_model, report) => {
+    cacheVideoAiModelFiles.mockImplementationOnce(async (_model, _dtype, report) => {
       report?.({loaded: 42, total: 100});
     });
     await prepareLocalVideoTranscriptionModel('tiny', {onProgress});
-    expect(cacheVideoAiQ4ModelFiles).toHaveBeenLastCalledWith('tiny', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('tiny', 'q8', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
     expect(onProgress).toHaveBeenCalledWith({loaded: 42, total: 100});
 
     const warm = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true, streamId: 'warm-stream'});
@@ -301,6 +319,13 @@ describe('video transcription offscreen transport branches', () => {
     const worker = CoverageWorker.instances.at(-1)!;
     worker.reply({requestId: worker.lastMessage!.requestId, success: true, model: 'tiny', backend: 'other', gpuInfo: 'gpu', threads: 1, dtype: 'other'});
     await expect(warm).resolves.toEqual({model: 'tiny', backend: undefined, gpuInfo: 'gpu', threads: 1, dtype: undefined});
+    await cancelLocalVideoTranscription('warm-stream');
+
+    const fp16Warm = prepareLocalVideoTranscriptionModel('small', {keepWarm: true, streamId: 'warm-stream'});
+    await tick();
+    const fp16Worker = CoverageWorker.instances.at(-1)!;
+    fp16Worker.reply({requestId: fp16Worker.lastMessage!.requestId, success: true, model: 'small', backend: 'webgpu', gpuInfo: 'gpu', dtype: 'fp16', encoderDtype: 'fp16', decoderDtype: 'fp16'});
+    await expect(fp16Warm).resolves.toMatchObject({model: 'small', backend: 'webgpu', dtype: 'fp16', encoderDtype: 'fp16', decoderDtype: 'fp16'});
     await cancelLocalVideoTranscription('warm-stream');
 
     const first = transcribeLocalVideoAudio({streamId: 'coverage-stream', audioPcm16Base64: 'AAAAAA=='});
@@ -554,7 +579,7 @@ describe('video transcription offscreen lifecycle branches', () => {
     await cancelLocalVideoTranscription('coverage-stream');
     await expect(warm).rejects.toThrow('已取消');
     await expect(active).rejects.toThrow('取消');
-    await expect(cached).resolves.toMatchObject({model: 'base', dtype: 'q4'});
+    await expect(cached).resolves.toMatchObject({model: 'base', dtype: 'q8'});
   });
 
   it('keeps cache preparation queued behind active transcription', async () => {
@@ -565,7 +590,7 @@ describe('video transcription offscreen lifecycle branches', () => {
     const worker = CoverageWorker.instances.at(-1)!;
     worker.reply({requestId: worker.lastMessage!.requestId, success: true, text: 'active', segments: []});
     await expect(active).resolves.toMatchObject({text: 'active'});
-    await expect(queued).resolves.toMatchObject({model: 'base', dtype: 'q4'});
+    await expect(queued).resolves.toMatchObject({model: 'base', dtype: 'q8'});
   });
 
   it('guards duplicate idle disposal while the first close is pending', async () => {
@@ -638,7 +663,7 @@ describe('video transcription offscreen lifecycle branches', () => {
     const pendingResult = expect(pending).resolves.toMatchObject({skipped: true});
     await cancelLocalVideoTranscription('coverage-stream', 'complete');
     await cancelLocalVideoTranscription('coverage-stream');
-    await expect(cached).resolves.toMatchObject({model: 'base', dtype: 'q4'});
+    await expect(cached).resolves.toMatchObject({model: 'base', dtype: 'q8'});
     await pendingResult;
   });
 });

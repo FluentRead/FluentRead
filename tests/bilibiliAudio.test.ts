@@ -158,4 +158,70 @@ describe('B 站独立音轨读取', () => {
         expect((await stalledPending).message).toContain('读取超时');
         expect(vi.getTimerCount()).toBe(0);
     });
+    it('支持 2-stage 流描述符（streaming 解除 20 分钟限制）与 Safari Range 分片读取回退', async () => {
+        const {fetchBilibiliAudioRangeChunk, resolveBilibiliAudioStreamDescriptor} = await import('@/src/features/video-subtitle/content/bilibiliAudio');
+        const longVideo = {duration: 2_400} as HTMLVideoElement;
+        const apiFetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify({
+            code: 0,
+            data: {timelength: 2_400_000, dash: {audio: [track()]}},
+        })));
+        const manifest = vi.fn(async () => 456);
+        const controller = new AbortController();
+
+        await expect(resolveBilibiliAudioStreamDescriptor(part, longVideo, controller.signal, {fetch: apiFetch, manifest}))
+            .rejects.toThrow('20 分钟');
+        await expect(resolveBilibiliAudioStreamDescriptor(part, longVideo, controller.signal, {fetch: apiFetch, manifest}, {streaming: true}))
+            .resolves.toEqual({
+                platform: 'bilibili',
+                part,
+                cid: 456,
+                bangumi: false,
+                durationSeconds: 2_400,
+                candidateUrls: [url],
+            });
+
+        // Safari Range 回退：闭合与开放字节区间、Content-Range 解析与非法参数拒绝
+        const rangeFetch = vi.fn<typeof globalThis.fetch>()
+            .mockResolvedValueOnce(new Response(new Uint8Array([9, 8, 7]), {status: 206, headers: {'content-range': 'bytes 0-2/1024'}}))
+            .mockResolvedValueOnce(new Response(new Uint8Array([6, 5]), {status: 200, headers: {'content-range': 'invalid'}}))
+            .mockResolvedValueOnce(new Response(new Uint8Array([4]), {status: 206, headers: {'content-range': 'bytes 5-5/99999999999999999999'}}))
+            .mockResolvedValueOnce(new Response(new Uint8Array([3]), {status: 206}));
+        expect(await fetchBilibiliAudioRangeChunk(url, {start: 0, end: 2}, controller.signal, rangeFetch)).toEqual({
+            bytes: new Uint8Array([9, 8, 7]),
+            totalBytes: 1024,
+            status: 206,
+        });
+        expect(rangeFetch.mock.calls[0]![1]).toMatchObject({credentials: 'omit', redirect: 'error', headers: {Range: 'bytes=0-2'}});
+        expect(await fetchBilibiliAudioRangeChunk(url, {start: 3}, controller.signal, rangeFetch)).toEqual({
+            bytes: new Uint8Array([6, 5]),
+            status: 200,
+        });
+        expect(rangeFetch.mock.calls[1]![1]).toMatchObject({headers: {Range: 'bytes=3-'}});
+        expect(await fetchBilibiliAudioRangeChunk(url, {start: 5, end: 5}, controller.signal, rangeFetch)).toEqual({
+            bytes: new Uint8Array([4]),
+            status: 206,
+        });
+        expect(await fetchBilibiliAudioRangeChunk(url, {start: 6, end: 6}, controller.signal, rangeFetch)).toEqual({
+            bytes: new Uint8Array([3]),
+            status: 206,
+        });
+        await expect(fetchBilibiliAudioRangeChunk('https://evil.example/a.m4s', {start: 0, end: 1}, controller.signal, rangeFetch)).rejects.toThrow('无效的 B 站');
+        await expect(fetchBilibiliAudioRangeChunk(url, {start: -1}, controller.signal, rangeFetch)).rejects.toThrow('字节范围');
+        await expect(fetchBilibiliAudioRangeChunk(url, {start: 5, end: 2}, controller.signal, rangeFetch)).rejects.toThrow('字节范围');
+
+        // resolveBilibiliAudioStreamDescriptor 的外部取消与 90 秒超时保护
+        const aborting = new AbortController();
+        const waitManifest = vi.fn((_p: string, sig: AbortSignal) => new Promise<number>((_resolve, reject) => {
+            sig.addEventListener('abort', () => reject(sig.reason), {once: true});
+        }));
+        const abortedPromise = resolveBilibiliAudioStreamDescriptor(part, longVideo, aborting.signal, {fetch: apiFetch, manifest: waitManifest}, {streaming: true});
+        aborting.abort(new Error('desc cancelled'));
+        await expect(abortedPromise).rejects.toThrow('desc cancelled');
+
+        vi.useFakeTimers();
+        const timeoutPromise = resolveBilibiliAudioStreamDescriptor(part, longVideo, new AbortController().signal, {fetch: apiFetch, manifest: waitManifest}, {streaming: true}).catch(err => err);
+        await vi.advanceTimersByTimeAsync(90_000);
+        expect((await timeoutPromise).message).toContain('读取超时');
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

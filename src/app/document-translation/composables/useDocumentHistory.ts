@@ -23,6 +23,8 @@ import {
 export const DOCUMENT_SESSION_KEY = 'fluentread.document.open';
 /** PDF 版面解析升级（含内嵌光栅插图边界、裁剪文本过滤与表格结构增强）后重解析旧快照，按原文及位置恢复校订。 */
 export const DOCUMENT_PARSED_VERSION = 27;
+const EMPTY_BYTES = new Uint8Array(0);
+const ANNOTATION_SAVE_DEBOUNCE_MS = 350;
 
 export interface DocumentHistoryStoreLike {
   listChecked: () => Promise<{status: 'unavailable'} | {status: 'ok'; entries: DocumentHistorySummary[]}>;
@@ -59,6 +61,31 @@ export function useDocumentHistory(options: UseDocumentHistoryOptions) {
   const historyMutationPending = ref(false);
   let historyRequestEpoch = 0;
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
+  let annotationTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const handleBeforeUnload = () => {
+    persistHistory();
+  };
+
+  function clearAnnotationTimer(): void {
+    if (annotationTimer === undefined) return;
+    clearTimeout(annotationTimer);
+    annotationTimer = undefined;
+    globalThis.window?.removeEventListener?.('beforeunload', handleBeforeUnload);
+  }
+
+  function scheduleAnnotationSave(): void {
+    if (!options.historyAvailable) return;
+    if (annotationTimer === undefined) {
+      globalThis.window?.addEventListener?.('beforeunload', handleBeforeUnload);
+    } else {
+      clearTimeout(annotationTimer);
+    }
+    annotationTimer = setTimeout(() => {
+      clearAnnotationTimer();
+      persistHistory();
+    }, ANNOTATION_SAVE_DEBOUNCE_MS);
+  }
 
   function rememberOpenDocument(id: string | undefined | null): void {
     try {
@@ -97,15 +124,17 @@ export function useDocumentHistory(options: UseDocumentHistoryOptions) {
       clearTimeout(historyTimer);
       historyTimer = undefined;
     }
+    clearAnnotationTimer();
     if (!options.historyAvailable) return;
     for (const item of options.documentQueue.value) {
       if (!item.document || !item.historyId || item.historyReadUnavailable || item.historyConflict || item.revision === item.savedRevision) continue;
       const rawSize = item.bytes?.byteLength ?? item.originalFile?.size ?? 0;
-      if (!item.bytes && rawSize > DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES) {
+      const oversizedWithoutBytes = !item.bytes && rawSize > DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES;
+      if (oversizedWithoutBytes) {
         item.historyPayloadSkipped = true;
+      } else if (!item.bytes) {
         continue;
       }
-      if (!item.bytes) continue;
       const segments = options.taskSegments(item);
       const completed = countCompletedTranslations(item.translations, segments);
       void options.historyCommitter.save(item, {
@@ -118,7 +147,8 @@ export function useDocumentHistory(options: UseDocumentHistoryOptions) {
         total: segments.length,
         completed,
         updatedAt: Date.now(),
-        bytes: item.bytes,
+        bytes: item.bytes ?? EMPTY_BYTES,
+        ...(oversizedWithoutBytes ? {hasPayload: false} : {}),
         translations: [...toRaw(item.translations)],
         ...(item.delimitedColumns ? {delimitedColumns: [...item.delimitedColumns]} : {}),
         ...(item.bypassCache ? {bypassCache: true} : {}),
@@ -138,7 +168,7 @@ export function useDocumentHistory(options: UseDocumentHistoryOptions) {
     if (!task || task.document?.binary?.kind !== 'pdf') return;
     task.pdfAnnotations = normalizePdfAnnotations(annotations, task.document.binary.pages.length);
     task.revision += 1;
-    persistHistory();
+    scheduleAnnotationSave();
   }
 
   function scheduleHistorySave(): void {
@@ -230,6 +260,9 @@ export function useDocumentHistory(options: UseDocumentHistoryOptions) {
   function dispose(): void {
     clearTimeout(historyTimer);
     historyTimer = undefined;
+    if (annotationTimer !== undefined) {
+      persistHistory();
+    }
   }
 
   return {

@@ -282,4 +282,112 @@ describe('common paper layouts survive real PDF parsing', () => {
             expect(fragments.length, `${name} 的碎片段落：${JSON.stringify(fragments.slice(0, 12))}`).toBeLessThanOrEqual(Math.max(3, body.length * 0.1));
         }
     }, 600_000);
+
+    it('streams parsePdfProgressive through shell, initial, prioritized pages, and online running header/footer suppression', async () => {
+        const {parsePdfProgressive} = await import('@/src/features/document-translation/services/pdfParse');
+        const {
+            buildRunningHeaderFooterTemplate,
+            matchesRunningHeaderFooterTemplate,
+        } = await import('@/src/features/document-translation/core/pdfDocumentPostPass');
+
+        // Build a 6-page PDF with a shared running header and distinct page body paragraphs
+        const pdf = await PDFDocument.create();
+        const font = await pdf.embedFont(StandardFonts.Helvetica);
+        for (let pageNo = 1; pageNo <= 6; pageNo += 1) {
+            const page = pdf.addPage([600, 800]);
+            if (pageNo === 6) page.setRotation(degrees(90));
+            page.drawText(`Annual Technical Report - ${pageNo}`, {x: 50, y: 720, size: 9, font});
+            page.drawText(`This is body content paragraph on progressive page ${pageNo} with enough words to count as prose.`, {x: 50, y: 500, size: 12, font});
+            page.drawText(`Second paragraph on page ${pageNo} describing layout geometry and progressive parsing behavior.`, {x: 50, y: 450, size: 12, font});
+        }
+        const bytes = await pdf.save();
+
+        // Invalid signature rejects cleanly; corrupt payload with %PDF- header triggers classifyPdfLoadError
+        await expect(parsePdfProgressive('bad.pdf', new Uint8Array([1, 2, 3, 4])).promise).rejects.toThrow(/签名无效/u);
+        await expect(parsePdfProgressive('corrupt.pdf', new TextEncoder().encode('%PDF-1.7\ncorrupt')).promise).rejects.toThrow(/PDF 解析失败/u);
+
+        // Full progressive lifecycle with prioritizePage preemption + online running header suppression
+        const updates: Array<{phase: string; completed: number; total: number; pageNumber?: number}> = [];
+        const session = parsePdfProgressive('prog.pdf', bytes, {
+            initialPages: 2,
+            onUpdate: update => {
+                updates.push({phase: update.phase, completed: update.completedPages, total: update.totalPages, pageNumber: update.pageNumber});
+                if (update.phase === 'initial') {
+                    session.prioritizePage(6);
+                    session.prioritizePage(Number.NaN);
+                }
+            },
+        });
+        session.prioritizePage(5);
+        const result = await session.promise;
+        expect(updates[0]).toMatchObject({phase: 'shell', completed: 0, total: 6});
+        expect(updates[1]).toMatchObject({phase: 'initial', completed: 2, total: 6});
+        expect(updates.at(-1)).toMatchObject({phase: 'complete', completed: 6, total: 6});
+        const pageUpdates = updates.filter(u => u.phase === 'page');
+        expect(pageUpdates).toHaveLength(4);
+        expect(pageUpdates[0].pageNumber).toBe(6);
+        expect(result.segments.every(seg => !seg.source.startsWith('Annual Technical Report'))).toBe(true);
+
+        // Abort during parsePdfProgressive rejects cleanly
+        const abortCtrl = new AbortController();
+        abortCtrl.abort();
+        await expect(parsePdfProgressive('aborted.pdf', bytes, {signal: abortCtrl.signal}).promise).rejects.toThrow();
+
+        // Direct unit coverage for getPriorityPage & running header/footer template helpers
+        const withGetter = parsePdfProgressive('getter.pdf', bytes, {
+            initialPages: 0,
+            getPriorityPage: () => 4,
+        });
+        expect((await withGetter.promise).binary?.kind).toBe('pdf');
+
+        // 1-page full-bleed PNG PDF covers scanned + ocrRegions fields in finalizePdfPageRecord
+        const scanPdf = await PDFDocument.create();
+        const onePxPng = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+        const img = await scanPdf.embedPng(onePxPng);
+        const scanPage = scanPdf.addPage([400, 600]);
+        scanPage.drawImage(img, {x: 0, y: 0, width: 400, height: 600});
+        const scanDoc = await parsePdfProgressive('scan.pdf', await scanPdf.save()).promise;
+        expect((scanDoc.binary as {pages: Array<{scanned?: boolean; ocrRegions?: unknown[]}>}).pages[0].scanned).toBe(true);
+        expect((scanDoc.binary as {pages: Array<{scanned?: boolean; ocrRegions?: unknown[]}>}).pages[0].ocrRegions?.length).toBeGreaterThan(0);
+
+        const basePage = {pageNumber: 1, width: 600, height: 800, segmentIndexes: [0], blocks: []};
+        expect(buildRunningHeaderFooterTemplate([basePage], []).keys.size).toBe(0);
+        const headerBlock = (pageNumber: number) => ({
+            segmentIndex: 0,
+            source: `Journal Vol ${pageNumber}`,
+            x: 40, y: 20, width: 200, height: 12,
+            fontSize: 9, lineHeight: 11, lineCount: 1, fontFamily: 'sans-serif', fontWeight: 400 as const, textAlign: 'left' as const, kind: 'text' as const,
+        });
+        const uniqueHeaderBlock = {
+            ...headerBlock(2),
+            segmentIndex: 2,
+            source: 'One-off Top Note',
+        };
+        const bodyBlock = {
+            segmentIndex: 1,
+            source: 'Main body paragraph text sample.',
+            x: 40, y: 300, width: 400, height: 14,
+            fontSize: 12, lineHeight: 14, lineCount: 1, fontFamily: 'sans-serif', fontWeight: 400 as const, textAlign: 'left' as const, kind: 'text' as const,
+        };
+        const segs = [
+            {id: 0, source: 'Journal Vol 1'},
+            {id: 1, source: 'Main body paragraph text sample.'},
+            {id: 2, source: 'One-off Top Note'},
+        ];
+        const template = buildRunningHeaderFooterTemplate([
+            {pageNumber: 1, width: 600, height: 800, segmentIndexes: [0, 1], blocks: [headerBlock(1), bodyBlock]},
+            {pageNumber: 2, width: 600, height: 800, segmentIndexes: [1, 2], blocks: [uniqueHeaderBlock, bodyBlock]},
+            {pageNumber: 3, width: 600, height: 800, segmentIndexes: [0, 1], blocks: [headerBlock(3), bodyBlock]},
+        ], segs);
+        expect(template.keys.size).toBe(1);
+        expect(matchesRunningHeaderFooterTemplate(headerBlock(4), basePage, template)).toBe(true);
+        expect(matchesRunningHeaderFooterTemplate({...headerBlock(4), kind: 'footer'}, basePage, template)).toBe(false);
+        expect(matchesRunningHeaderFooterTemplate({...headerBlock(4), kind: 'heading', fontSize: 12, fontWeight: 600}, basePage, template)).toBe(false);
+        expect(matchesRunningHeaderFooterTemplate({...headerBlock(4), lineCount: 3}, basePage, template)).toBe(false);
+        expect(matchesRunningHeaderFooterTemplate({...headerBlock(4), fontSize: 20}, basePage, template)).toBe(false);
+        expect(matchesRunningHeaderFooterTemplate({...headerBlock(4), y: 400}, basePage, template)).toBe(false);
+        expect(matchesRunningHeaderFooterTemplate({...headerBlock(4), source: undefined}, basePage, template)).toBe(false);
+        expect(matchesRunningHeaderFooterTemplate({...headerBlock(4), source: '12'}, basePage, template)).toBe(false);
+        expect(matchesRunningHeaderFooterTemplate(headerBlock(4), basePage, {keys: new Set(), maxFontSize: 14})).toBe(false);
+    });
 });

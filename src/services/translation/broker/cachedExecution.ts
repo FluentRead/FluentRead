@@ -545,7 +545,10 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                         // 步骤 2：按原请求顺序回填结果，并合并单次事务写入有效译文。
                         const result = [...validatedCached] as Array<string | null>;
                         const entriesToWrite: Array<{key: string; value: string}> = [];
-                        const singleMirrors = cacheMode === 'ai-multi-segment' ? new Map<string, string | null>() : undefined;
+                        // 文档批处理跳过逐段 single 镜像写入，避免长文档双倍放大 IndexedDB 写入并过早触发 10,000 条淘汰扫描。
+                        const singleMirrors = cacheMode === 'ai-multi-segment' && message.documentBatch !== true
+                            ? new Map<string, string | null>()
+                            : undefined;
                         const writtenKeys = new Set<string>();
                         missingEntries.forEach(({index, origin}) => {
                             const itemKey = resolvedItemKeys[index]!;

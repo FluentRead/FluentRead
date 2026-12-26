@@ -586,12 +586,11 @@ describe('native video background ownership', () => {
     it.each([undefined, 'complete'])('waits for deferred native transport after cancel: %s', async reason => {
         const f = nativeFixture();
         const transport = deferred<{text: string; model: string; audioDurationMs: number}>();
-        f.nativeTranscribe.mockReturnValue(transport.promise);
+        f.nativeTranscribe.mockReturnValueOnce(transport.promise);
         const work = f.transcribe();
         const rejected = expect(work).rejects.toThrow('generation 已取消');
         await Promise.resolve(); await Promise.resolve();
         expect(f.nativeTranscribe).toHaveBeenCalledOnce();
-        await expect(f.transcribe()).rejects.toThrow('仍在进行');
         let settled = false;
         const cancel = f.cancel(reason).then((value: unknown) => {settled = true; return value;});
         const signal = (f.nativeTranscribe.mock.calls[0] as unknown as [string, {signal: AbortSignal}])[1].signal;
@@ -602,6 +601,59 @@ describe('native video background ownership', () => {
         await rejected;
         await expect(cancel).resolves.toEqual(reason === 'complete' ? {success: true, completed: true} : {success: true});
         expect(f.offscreen.sendIfPresent).not.toHaveBeenCalled();
+    });
+    it('allows bounded native loopback concurrency up to 3, queues the 4th window, cancels queued waiters, and reports model timingSource', async () => {
+        const f = nativeFixture();
+        const gates = [0, 1, 2, 3].map(() => deferred<{text: string; model: string; audioDurationMs: number; segments?: Array<{startMs: number; endMs: number; text: string}>}>());
+        gates.forEach(gate => f.nativeTranscribe.mockReturnValueOnce(gate.promise));
+        const requests = [0, 1, 2, 3].map(() => f.transcribe());
+        await vi.waitFor(() => expect(f.nativeTranscribe).toHaveBeenCalledTimes(3));
+        gates[0]!.resolve({
+            text: 'seg-0',
+            model: selection.model,
+            audioDurationMs: 1000,
+            segments: [{startMs: 0, endMs: 800, text: 'seg-0'}],
+        });
+        await expect(requests[0]).resolves.toMatchObject({success: true, text: 'seg-0', provider: 'native-qwen', timingSource: 'model'});
+        await vi.waitFor(() => expect(f.nativeTranscribe).toHaveBeenCalledTimes(4));
+        gates[1]!.resolve({text: 'seg-1', model: selection.model, audioDurationMs: 1000});
+        gates[2]!.resolve({text: 'seg-2', model: selection.model, audioDurationMs: 1000});
+        gates[3]!.resolve({text: 'seg-3', model: selection.model, audioDurationMs: 1000});
+        await expect(requests[1]).resolves.toMatchObject({timingSource: 'audio-window'});
+        await expect(requests[2]).resolves.toMatchObject({timingSource: 'audio-window'});
+        await expect(requests[3]).resolves.toMatchObject({timingSource: 'audio-window'});
+        await f.cancel('complete');
+
+        // 4th queued waiter rejects immediately on cancel while active transports are awaited.
+        const f2 = nativeFixture();
+        const cancelGates = [0, 1, 2].map(() => deferred<{text: string; model: string; audioDurationMs: number}>());
+        cancelGates.forEach(gate => f2.nativeTranscribe.mockReturnValueOnce(gate.promise));
+        const active = [0, 1, 2].map(() => f2.transcribe());
+        const activeErrors = active.map(p => expect(p).rejects.toThrow('generation 已取消'));
+        await vi.waitFor(() => expect(f2.nativeTranscribe).toHaveBeenCalledTimes(3));
+        const queued = expect(f2.transcribe()).rejects.toThrow('generation 已取消');
+        const otherQueued = expect(f2.transcribe()).rejects.toThrow('generation 已取消');
+        const cancelling = f2.cancel();
+        await queued;
+        await otherQueued;
+        cancelGates.forEach(gate => gate.resolve({text: 'done', model: selection.model, audioDurationMs: 1}));
+        await Promise.all(activeErrors);
+        await expect(cancelling).resolves.toEqual({success: true});
+
+        // One window error cancels queued waiters cleanly without leaving stale owner.
+        const f3 = nativeFixture();
+        const errGates = [0, 1, 2].map(() => deferred<{text: string; model: string; audioDurationMs: number}>());
+        errGates.forEach(gate => f3.nativeTranscribe.mockReturnValueOnce(gate.promise));
+        const errActive = [0, 1, 2].map(() => f3.transcribe());
+        await vi.waitFor(() => expect(f3.nativeTranscribe).toHaveBeenCalledTimes(3));
+        const errQueued = expect(f3.transcribe()).rejects.toThrow('generation 已取消');
+        errGates[0]!.reject(new Error('loopback failure'));
+        await expect(errActive[0]).rejects.toThrow('loopback failure');
+        errGates[1]!.resolve({text: 'ok', model: selection.model, audioDurationMs: 1});
+        errGates[2]!.resolve({text: 'ok', model: selection.model, audioDurationMs: 1});
+        await expect(errActive[1]).rejects.toThrow('generation 已取消');
+        await expect(errActive[2]).rejects.toThrow('generation 已取消');
+        await errQueued;
     });
     it('allows a new generation only after old native cancellation settles', async () => {
         const f = nativeFixture();
@@ -655,5 +707,87 @@ describe('native video runtime hydration gate', () => {
             vi.doUnmock('@/src/features/video-subtitle/background/handlers');
             vi.resetModules();
         }
+    });
+    it('routes Bilibili DNR audio chunks and direct media stream preparation with strict validation and Safari fallback', async () => {
+        const offscreen = {hasDocument: vi.fn(), ensureDocument: vi.fn(), send: vi.fn(), sendIfPresent: vi.fn()} as unknown as import('@/src/platform/offscreen/client').OffscreenClient;
+        const storage = {get: vi.fn(async () => ({})), set: vi.fn(async () => undefined)};
+        const url = 'https://audio.bilivideo.com/test.m4s';
+        const bilibiliReferrer = vi.fn(async <T>(_u: string, op: () => Promise<T>) => op());
+        let dnrAvailable = true;
+        const fetchMock = vi.fn<typeof fetch>()
+            .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), {status: 206, headers: {'content-range': 'bytes 0-2/10'}}))
+            .mockResolvedValueOnce(new Response(new Uint8Array([4, 5]), {status: 200}))
+            .mockResolvedValueOnce(new Response('denied', {status: 403}))
+            .mockResolvedValueOnce(new Response('big', {status: 200, headers: {'content-length': '100'}}))
+            .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3, 4, 5]), {status: 200}));
+        const handlers = createVideoSubtitleBackgroundHandlers({
+            offscreen,
+            storage,
+            bilibiliReferrer: bilibiliReferrer as unknown as NonNullable<import('@/src/features/video-subtitle/background/handlers').VideoSubtitleBackgroundDependencies['bilibiliReferrer']>,
+            hasBilibiliReferrerSupport: () => dnrAvailable,
+            fetch: fetchMock,
+        });
+        const fetchChunk = find(handlers, 'fluentReadFetchBilibiliAudioChunk');
+        const prepareDirect = find(handlers, 'fluentReadPrepareDirectMediaStream');
+
+        await expect(fetchChunk.handle(null, {})).rejects.toThrow('无效的 B 站');
+        await expect(fetchChunk.handle({url: 'https://evil.example/a.m4s'}, {})).rejects.toThrow('无效的 B 站');
+        await expect(fetchChunk.handle({url, rangeStart: -1}, {})).rejects.toThrow('字节范围');
+        await expect(fetchChunk.handle({url, rangeStart: 5, rangeEnd: 2}, {})).rejects.toThrow('字节范围');
+
+        expect(await fetchChunk.handle({url, rangeStart: 0, rangeEnd: 2, maxBytes: 1024}, {})).toEqual({
+            success: true,
+            status: 206,
+            totalBytes: 10,
+            audioBase64: btoa(String.fromCharCode(1, 2, 3)),
+        });
+        expect(bilibiliReferrer).toHaveBeenCalledTimes(1);
+        expect(await fetchChunk.handle({url, rangeStart: 3}, {})).toEqual({
+            success: true,
+            status: 200,
+            audioBase64: btoa(String.fromCharCode(4, 5)),
+        });
+        expect(await fetchChunk.handle({url}, {})).toEqual({
+            success: true,
+            fallback: 'content-script-range',
+            reason: 'http-auth-required',
+            status: 403,
+        });
+        await expect(fetchChunk.handle({url, maxBytes: 4}, {})).rejects.toThrow('无效或过大');
+        await expect(fetchChunk.handle({url, maxBytes: 4}, {})).rejects.toThrow('超过读取上限');
+
+        expect(await prepareDirect.handle({kind: 'bilibili-dash', candidateUrls: [url, 'https://evil.example/x']}, {})).toEqual({
+            success: true, mode: 'offscreen', dnrAvailable: true, candidateUrls: [url],
+        });
+        expect(await prepareDirect.handle({kind: 'bilibili-dash', candidateUrls: ['https://evil.example/x']}, {})).toEqual({
+            success: true, mode: 'content-script-range', reason: 'no-valid-candidate-url', candidateUrls: [],
+        });
+        expect(await prepareDirect.handle({kind: 'bilibili-dash'}, {})).toEqual({
+            success: true, mode: 'content-script-range', reason: 'no-valid-candidate-url', candidateUrls: [],
+        });
+
+        dnrAvailable = false;
+        expect(await fetchChunk.handle({url}, {})).toEqual({success: true, fallback: 'content-script-range', reason: 'dnr-unavailable'});
+        expect(await prepareDirect.handle({kind: 'bilibili-dash', candidateUrls: [url]}, {})).toEqual({
+            success: true, mode: 'content-script-range', reason: 'dnr-unavailable', candidateUrls: [url],
+        });
+
+        expect(await prepareDirect.handle({kind: 'url', url: 'blob:https://x.com/1'}, {})).toEqual({success: true, mode: 'playback', reason: 'ephemeral-url'});
+        expect(await prepareDirect.handle({kind: 'hls', url: 'ftp://x.com/a.m3u8'}, {})).toEqual({success: true, mode: 'playback', reason: 'unsupported-protocol'});
+        expect(await prepareDirect.handle({kind: 'hls', url: 'not-a-url'}, {})).toEqual({success: true, mode: 'playback', reason: 'invalid-url'});
+        expect(await prepareDirect.handle({kind: 'hls', url: 'https://video.twimg.com/a.m3u8', candidateUrls: ['https://video.twimg.com/b.m3u8', 'ftp://bad']}, {})).toEqual({
+            success: true, mode: 'offscreen', dnrAvailable: false, url: 'https://video.twimg.com/a.m3u8', candidateUrls: ['https://video.twimg.com/b.m3u8'],
+        });
+        expect(await prepareDirect.handle({kind: 'url', url: 'https://video.twimg.com/a.mp4'}, {})).toEqual({
+            success: true, mode: 'offscreen', dnrAvailable: false, url: 'https://video.twimg.com/a.mp4', candidateUrls: [],
+        });
+        expect(await prepareDirect.handle({kind: 'url'}, {})).toEqual({success: true, mode: 'playback', reason: 'ephemeral-url'});
+        await expect(prepareDirect.handle(null, {})).rejects.toThrow('直连媒体流描述符');
+
+        const defaultHandlers = createVideoSubtitleBackgroundHandlers({offscreen, storage});
+        vi.stubGlobal('browser', undefined);
+        expect(await find(defaultHandlers, 'fluentReadFetchBilibiliAudioChunk').handle({url}, {})).toEqual({
+            success: true, fallback: 'content-script-range', reason: 'dnr-unavailable',
+        });
     });
 });

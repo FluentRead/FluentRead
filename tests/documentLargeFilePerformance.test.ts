@@ -41,6 +41,7 @@ import {
 } from '@/src/features/document-translation/services/history';
 import {createDocumentImportWorkflow} from '@/src/features/document-translation/services/importWorkflow';
 import {parsePdf} from '@/src/features/document-translation/services/pdfParse';
+import * as pdfLayoutWorkerPool from '@/src/features/document-translation/services/pdfLayoutWorkerPool';
 import {
     createPdfDocumentSource,
     createUint8ArrayRangeTransport,
@@ -663,6 +664,92 @@ describe('DOCX >256 paragraph cooperative yielding and PDF pipelined prefetch', 
             if (progress.completed === 1) controller.abort(new Error('stop-prefetch'));
         })).rejects.toThrow('stop-prefetch');
     });
+
+    it('dispatches multiple layoutPool.runLayout jobs concurrently across worker pool and aborts cleanly', async () => {
+        const pdfDoc = await PDFDocument.create();
+        const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+        for (let i = 1; i <= 5; i += 1) {
+            const page = pdfDoc.addPage([400, 300]);
+            page.drawText(`Concurrent layout page ${i}.`, {x: 40, y: 200, size: 14, font});
+        }
+        const bytes = await pdfDoc.save();
+        vi.stubGlobal('navigator', {hardwareConcurrency: 4});
+        const realCreate = pdfLayoutWorkerPool.createPdfComputeWorkerPool;
+        const makeFakeWorkerPool = (onDispatch?: (req: pdfLayoutWorkerPool.PdfComputeWorkerRequest, worker: pdfLayoutWorkerPool.PdfWorkerPort) => void) => {
+            let inFlight = 0;
+            let maxInFlight = 0;
+            let maxPoolSize = 0;
+            const pendingResponses: Array<() => void> = [];
+            const pool = realCreate({
+                maxWorkers: 4,
+                createWorker: () => {
+                    const port: pdfLayoutWorkerPool.PdfWorkerPort = {
+                        onmessage: null,
+                        onerror: null,
+                        postMessage(message) {
+                            inFlight += 1;
+                            maxInFlight = Math.max(maxInFlight, inFlight);
+                            maxPoolSize = Math.max(maxPoolSize, pool.size);
+                            if (onDispatch) {
+                                onDispatch(message, port);
+                                return;
+                            }
+                            const response = pdfLayoutWorkerPool.handlePdfComputeWorkerRequest(message);
+                            pendingResponses.push(() => {
+                                inFlight -= 1;
+                                port.onmessage?.({data: response} as MessageEvent<pdfLayoutWorkerPool.PdfComputeWorkerResponse>);
+                            });
+                            // Wait until the full prefetch window is queued/in-flight before replying in reverse order.
+                            if (pendingResponses.length === pdfLayoutWorkerPool.PDF_PARSE_PREFETCH_WINDOW) {
+                                queueMicrotask(() => {
+                                    while (pendingResponses.length) pendingResponses.pop()!();
+                                });
+                            } else if (message.id === 5) {
+                                queueMicrotask(() => {
+                                    while (pendingResponses.length) pendingResponses.pop()!();
+                                });
+                            }
+                        },
+                        terminate: vi.fn(),
+                    };
+                    return port;
+                },
+            });
+            return {
+                pool,
+                stats: () => ({maxInFlight, maxPoolSize}),
+            };
+        };
+
+        try {
+            const first = makeFakeWorkerPool();
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(first.pool);
+            const parsed = await parsePdf('concurrent-layout.pdf', bytes);
+            expect(first.stats().maxInFlight).toBeGreaterThanOrEqual(2);
+            expect(first.stats().maxPoolSize).toBeGreaterThanOrEqual(2);
+            expect(parsed.segments.map(s => s.source)).toEqual([
+                'Concurrent layout page 1.',
+                'Concurrent layout page 2.',
+                'Concurrent layout page 3.',
+                'Concurrent layout page 4.',
+                'Concurrent layout page 5.',
+            ]);
+
+            // Abort while multiple layout workers are actively in flight.
+            const controller = new AbortController();
+            const aborting = makeFakeWorkerPool(() => {
+                if (aborting.stats().maxInFlight >= 2) {
+                    queueMicrotask(() => controller.abort(new Error('abort-concurrent-layout')));
+                }
+            });
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(aborting.pool);
+            await expect(parsePdf('concurrent-abort.pdf', bytes, controller.signal)).rejects.toThrow('abort-concurrent-layout');
+            expect(aborting.stats().maxInFlight).toBeGreaterThanOrEqual(2);
+            expect(aborting.stats().maxPoolSize).toBeGreaterThanOrEqual(2);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
 });
 
 describe('translation lightweight reuse keys (!enableAIContext and subtitle+AIContext)', () => {
@@ -765,7 +852,8 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
                 mimeType: 'application/pdf',
                 format: 'pdf',
                 hasPayload: false,
-                translations: [],
+                chunkCount: 0,
+                translationLength: 0,
                 translated: 0,
                 total: 1,
                 updatedAt: 1,
@@ -775,11 +863,24 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
             ['generation', {key: 'generation', value: 'g:test'}],
             ['sequence', {key: 'sequence', value: 1}],
         ]);
-        const payloadsMap = new Map<string, Record<string, unknown>>();
-        const storeFor = (name: string) => name === 'documents' ? docsMap : name === 'metadata' ? metaMap : payloadsMap;
+        const rawBytesMap = new Map<string, Record<string, unknown>>();
+        const parsedMap = new Map<string, Record<string, unknown>>();
+        const chunksMap = new Map<string, Record<string, unknown>>();
+        const v4Stores = new Set(['documents', 'metadata', 'rawBytes', 'parsedSnapshots', 'translationChunks']);
+        const storeFor = (name: string) => (
+            name === 'documents' ? docsMap
+                : name === 'metadata' ? metaMap
+                    : name === 'rawBytes' ? rawBytesMap
+                        : name === 'parsedSnapshots' ? parsedMap
+                            : chunksMap
+        );
+        const keyOf = (val: Record<string, unknown>) => Array.isArray(val.docId) || 'chunkIndex' in val
+            ? `${val.docId}:${val.chunkIndex}`
+            : String(val.id ?? val.key);
         const fakeDb = {
-            objectStoreNames: {contains: () => true},
+            objectStoreNames: {contains: (name: string) => v4Stores.has(name)},
             createObjectStore: vi.fn(),
+            deleteObjectStore: vi.fn(),
             close: vi.fn(),
             transaction: () => {
                 let pendingOps = 0;
@@ -798,6 +899,25 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
                     });
                     return req;
                 };
+                const makeCursor = (values: Array<{key: unknown; value: Record<string, unknown>}>) => {
+                    let idx = 0;
+                    pendingOps += 1;
+                    const req: {result: unknown; onsuccess?: () => void; onerror?: () => void} = {result: null};
+                    const step = () => {
+                        if (idx < values.length) {
+                            const entry = values[idx++];
+                            req.result = {key: entry.key, value: entry.value, continue: () => queueMicrotask(step)};
+                            req.onsuccess?.();
+                        } else {
+                            req.result = null;
+                            req.onsuccess?.();
+                            pendingOps -= 1;
+                            if (pendingOps === 0) scheduleComplete();
+                        }
+                    };
+                    queueMicrotask(step);
+                    return req;
+                };
                 const tx: {
                     objectStore: (name: string) => unknown;
                     abort: () => void;
@@ -813,33 +933,15 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
                             get: (key: string) => makeReq(map.get(key)),
                             getAll: () => makeReq([...map.values()]),
                             put: (val: Record<string, unknown>) => {
-                                map.set(String(val.id ?? val.key), val);
+                                map.set(keyOf(val), val);
                                 return makeReq(undefined);
                             },
-                            delete: (key: string) => {
-                                map.delete(key);
+                            delete: (key: string | readonly unknown[]) => {
+                                if (typeof key === 'string') map.delete(key);
                                 return makeReq(undefined);
                             },
-                            openCursor: () => {
-                                const values = [...map.values()];
-                                let idx = 0;
-                                pendingOps += 1;
-                                const req: {result: unknown; onsuccess?: () => void; onerror?: () => void} = {result: null};
-                                const step = () => {
-                                    if (idx < values.length) {
-                                        const value = values[idx++];
-                                        req.result = {value, continue: () => queueMicrotask(step)};
-                                        req.onsuccess?.();
-                                    } else {
-                                        req.result = null;
-                                        req.onsuccess?.();
-                                        pendingOps -= 1;
-                                        if (pendingOps === 0) scheduleComplete();
-                                    }
-                                };
-                                queueMicrotask(step);
-                                return req;
-                            },
+                            openCursor: () => makeCursor([...map.entries()].map(([k, v]) => ({key: k, value: v}))),
+                            openKeyCursor: () => makeCursor([...map.entries()].map(([k, v]) => ({key: k, value: v}))),
                         };
                     },
                 };
@@ -848,7 +950,10 @@ describe('history v3 edge resilience (existing payloads store on upgrade & parti
         };
         const fakeFactory = {
             open: () => {
-                const req: {result: unknown; onupgradeneeded?: () => void; onsuccess?: () => void} = {result: fakeDb};
+                const req: {result: unknown; transaction?: unknown; onupgradeneeded?: () => void; onsuccess?: () => void} = {
+                    result: fakeDb,
+                    transaction: fakeDb.transaction(),
+                };
                 queueMicrotask(() => {
                     req.onupgradeneeded?.();
                     req.onsuccess?.();

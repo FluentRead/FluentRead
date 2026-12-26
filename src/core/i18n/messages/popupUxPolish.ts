@@ -1,7 +1,7 @@
 /**
  * @file src/core/i18n/messages/popupUxPolish.ts
  * 文件职责：提供 Popup 与首次引导体验优化（popup-ux-polish）模块的八语言静态界面文案目录。
- * 主要内容：统一维护 popup-ux-polish 目录下的简体中文、繁体中文与六语 JSON 文案资源，涵盖一键开启、语言互换、服务去配置、命令面板入口及引导快捷键提示。
+ * 主要内容：统一维护 popup-ux-polish 目录下的简体中文、繁体中文与六语 JSON 文案资源，涵盖一键开启、语言互换、服务去配置、命令面板入口、引导快捷键提示及缓存清理原位状态文案。
  * 模块边界：纯静态界面文案资源封装，不包含运行时状态管理、网络请求、浏览器 API 调用或用户配置持久化逻辑。
  */
 import type {UiLanguage} from '../types';

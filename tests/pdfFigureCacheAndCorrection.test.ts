@@ -112,15 +112,26 @@ function makeCacheValue(bytesLength = 8, updatedAt = 1000, overrides: Partial<Pd
 
 interface MockIdbOptions {
     openBehavior?: 'ok' | 'error' | 'throw';
-    existingStore?: boolean;
+    existingStores?: boolean;
     failOps?: Partial<Record<'get' | 'put' | 'delete' | 'clear' | 'count' | 'getAll', 'request-error' | 'request-error-null' | 'tx-error' | 'tx-error-null' | 'tx-abort' | 'tx-abort-null'>>;
-    initialRecords?: Array<{key: string; value: unknown; updatedAt: number}>;
+    initialMeta?: Array<{key: string; value: unknown}>;
+    initialBlobs?: Array<{key: string; bytes: Uint8Array}>;
 }
 
-function createMockIdbFactory(options: MockIdbOptions = {}): {factory: IDBFactory; records: Map<string, {key: string; value: unknown; updatedAt: number}>} {
-    const records = new Map<string, {key: string; value: unknown; updatedAt: number}>();
-    for (const item of options.initialRecords ?? []) records.set(item.key, item);
-    const createdStores = new Set<string>(options.existingStore ? ['figures'] : []);
+function createMockIdbFactory(options: MockIdbOptions = {}): {
+    factory: IDBFactory;
+    metaRecords: Map<string, Record<string, unknown>>;
+    blobRecords: Map<string, {key: string; bytes: Uint8Array}>;
+    blobGetAllCalls: number[];
+} {
+    const metaRecords = new Map<string, Record<string, unknown>>();
+    for (const item of options.initialMeta ?? []) {
+        metaRecords.set(item.key, item.value as Record<string, unknown>);
+    }
+    const blobRecords = new Map<string, {key: string; bytes: Uint8Array}>();
+    for (const item of options.initialBlobs ?? []) blobRecords.set(item.key, item);
+    const createdStores = new Set<string>(options.existingStores ? ['figureMeta', 'figureBlobs'] : []);
+    const blobGetAllCalls: number[] = [];
 
     function schedule(fn: () => void): void {
         queueMicrotask(fn);
@@ -140,7 +151,7 @@ function createMockIdbFactory(options: MockIdbOptions = {}): {factory: IDBFactor
                     createdStores.add(storeName);
                     return {} as IDBObjectStore;
                 },
-                transaction: (_storeName: string, _mode?: IDBTransactionMode) => {
+                transaction: (_storeNames: string | string[], _mode?: IDBTransactionMode) => {
                     const tx = {
                         error: null as DOMException | null,
                         oncomplete: null as (() => void) | null,
@@ -193,23 +204,30 @@ function createMockIdbFactory(options: MockIdbOptions = {}): {factory: IDBFactor
                         return req;
                     };
 
-                    (tx as unknown as {objectStore: () => IDBObjectStore}).objectStore = () => ({
-                        get: (key: string) => makeReq('get', () => records.get(key)),
-                        put: (value: {key: string; value: unknown; updatedAt: number}) => makeReq('put', () => {
-                            records.set(value.key, value);
-                            return value.key;
-                        }),
-                        delete: (key: string) => makeReq('delete', () => {
-                            records.delete(key);
-                            return undefined;
-                        }),
-                        clear: () => makeReq('clear', () => {
-                            records.clear();
-                            return undefined;
-                        }),
-                        count: () => makeReq('count', () => records.size),
-                        getAll: () => makeReq('getAll', () => [...records.values()]),
-                    } as unknown as IDBObjectStore);
+                    (tx as unknown as {objectStore: (name: string) => IDBObjectStore}).objectStore = (name: string) => {
+                        const isBlob = name === 'figureBlobs';
+                        const storeMap = (isBlob ? blobRecords : metaRecords) as Map<string, any>;
+                        return {
+                            get: (key: string) => makeReq('get', () => storeMap.get(key)),
+                            put: (value: {key: string}) => makeReq('put', () => {
+                                storeMap.set(value.key, value);
+                                return value.key;
+                            }),
+                            delete: (key: string) => makeReq('delete', () => {
+                                storeMap.delete(key);
+                                return undefined;
+                            }),
+                            clear: () => makeReq('clear', () => {
+                                storeMap.clear();
+                                return undefined;
+                            }),
+                            count: () => makeReq('count', () => storeMap.size),
+                            getAll: () => makeReq('getAll', () => {
+                                if (isBlob) blobGetAllCalls.push(1);
+                                return [...storeMap.values()];
+                            }),
+                        } as unknown as IDBObjectStore;
+                    };
                     return tx;
                 },
             } as unknown as IDBDatabase;
@@ -227,28 +245,35 @@ function createMockIdbFactory(options: MockIdbOptions = {}): {factory: IDBFactor
         },
     } as unknown as IDBFactory;
 
-    return {factory, records};
+    return {factory, metaRecords, blobRecords, blobGetAllCalls};
 }
 
 describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correction', () => {
-    it('hashes string and Uint8Array image payloads deterministically and isolates cache keys by metadata', () => {
-        expect(PDF_FIGURE_CACHE_VERSION).toBe(2);
+    it('hashes raw PNG bytes decoded from Data URL and Uint8Array payloads asynchronously and isolates cache keys by metadata', async () => {
+        expect(PDF_FIGURE_CACHE_VERSION).toBe(3);
         expect(PDF_FIGURE_CACHE_DEFAULT_MAX_ENTRIES).toBe(64);
         expect(PDF_FIGURE_CACHE_DEFAULT_MAX_BYTES).toBe(24 * 1024 * 1024);
 
-        const hashA = hashPdfFigureContent('data:image/png;base64,AAA');
-        const hashB = hashPdfFigureContent(new Uint8Array([1, 2, 3]));
-        expect(hashA).toHaveLength(64);
+        const pngBase64 = btoa(String.fromCharCode(...MINIMAL_PNG));
+        const hashFromDataUrl = await hashPdfFigureContent(`data:image/png;base64,${pngBase64}`);
+        const hashFromBytes = await hashPdfFigureContent(MINIMAL_PNG);
+        const hashFromSlice = await hashPdfFigureContent(new Uint8Array([0, ...MINIMAL_PNG, 9]).subarray(1, 1 + MINIMAL_PNG.length));
+        const hashB = await hashPdfFigureContent(new Uint8Array([1, 2, 3]));
+        const hashPlain = await hashPdfFigureContent('plain-text-payload');
+        expect(hashFromDataUrl).toHaveLength(64);
+        expect(hashFromDataUrl).toBe(hashFromBytes);
+        expect(hashFromSlice).toBe(hashFromBytes);
         expect(hashB).toHaveLength(64);
-        expect(hashA).not.toBe(hashB);
+        expect(hashFromDataUrl).not.toBe(hashB);
+        expect(hashPlain).toHaveLength(64);
 
-        const baseKey = buildPdfFigureCacheKey({
-            imageData: 'data:image/png;base64,AAA',
+        const baseKey = await buildPdfFigureCacheKey({
+            imageData: 'data:image/png;base64,AAA=',
             sourceLanguage: '  ',
             targetLanguage: 'ZH-CN',
         });
-        const sameKey = buildPdfFigureCacheKey({
-            imageData: 'data:image/png;base64,AAA',
+        const sameKey = await buildPdfFigureCacheKey({
+            imageData: 'data:image/png;base64,AAA=',
             sourceLanguage: 'auto',
             targetLanguage: 'zh-cn',
             serviceId: 'default',
@@ -257,22 +282,22 @@ describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correc
         });
         expect(baseKey).toBe(sameKey);
 
-        const modelA = buildPdfFigureCacheKey({
-            imageData: 'data:image/png;base64,AAA',
+        const modelA = await buildPdfFigureCacheKey({
+            imageData: 'data:image/png;base64,AAA=',
             sourceLanguage: 'en',
             targetLanguage: 'zh-cn',
             serviceId: 'openai',
             modelId: 'GPT-4o',
         });
-        const modelASame = buildPdfFigureCacheKey({
-            imageData: 'data:image/png;base64,AAA',
+        const modelASame = await buildPdfFigureCacheKey({
+            imageData: 'data:image/png;base64,AAA=',
             sourceLanguage: 'en',
             targetLanguage: 'zh-cn',
             serviceId: 'openai',
             modelId: 'gpt-4o',
         });
-        const modelB = buildPdfFigureCacheKey({
-            imageData: 'data:image/png;base64,AAA',
+        const modelB = await buildPdfFigureCacheKey({
+            imageData: 'data:image/png;base64,AAA=',
             sourceLanguage: 'en',
             targetLanguage: 'zh-cn',
             serviceId: 'openai',
@@ -281,8 +306,8 @@ describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correc
         expect(modelA).toBe(modelASame);
         expect(modelA).not.toBe(modelB);
 
-        const differentService = buildPdfFigureCacheKey({
-            imageData: 'data:image/png;base64,AAA',
+        const differentService = await buildPdfFigureCacheKey({
+            imageData: 'data:image/png;base64,AAA=',
             sourceLanguage: 'en',
             targetLanguage: 'zh-cn',
             serviceId: 'deepl',
@@ -334,7 +359,7 @@ describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correc
         expect(await cache.size()).toBe(0);
     });
 
-    it('supports IndexedDB L2 persistence, pruning, corruption handling, and graceful fallback', async () => {
+    it('supports split figureMeta + figureBlobs IndexedDB L2 persistence, metadata-only pruning, corruption handling, and graceful fallback', async () => {
         // Null IndexedDB factory falls back cleanly to L1 memory
         const memOnly = createPdfFigureIndexedDbCache({indexedDB: null, maxEntries: 4, maxBytes: 16});
         await memOnly.set('m1', makeCacheValue(4, 10));
@@ -346,20 +371,29 @@ describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correc
         await memOnly.clear();
         expect(await memOnly.size()).toBe(0);
 
-        // Full IndexedDB mock with initial records (including a corrupt record & existing store)
-        const {factory, records} = createMockIdbFactory({
-            existingStore: false,
-            initialRecords: [
-                {key: 'corrupt', value: {bad: true}, updatedAt: 50},
-                {key: 'corrupt-null', value: null, updatedAt: 40},
-                {key: 'persisted', value: makeCacheValue(6, 500), updatedAt: 500},
-                {key: 'persisted-jpeg', value: makeCacheValue(4, 450, {format: 'jpeg'}), updatedAt: 450},
+        const pngEntry = makeCacheValue(6, 500, {unchanged: true});
+        const jpegEntry = makeCacheValue(4, 450, {format: 'jpeg'});
+        // Full IndexedDB mock with initial records (including corrupt records & missing blob)
+        const {factory, metaRecords, blobRecords, blobGetAllCalls} = createMockIdbFactory({
+            existingStores: false,
+            initialMeta: [
+                {key: 'corrupt', value: {key: 'corrupt', bad: true, updatedAt: 50, byteLength: Number.NaN}},
+                {key: 'corrupt-null', value: {key: 'corrupt-null'}},
+                {key: 'corrupt-prim', value: 42},
+                {key: 'missing-blob', value: {key: 'missing-blob', format: 'png', width: 10, height: 10, lines: [], byteLength: 4, updatedAt: 60}},
+                {key: 'persisted', value: {key: 'persisted', format: 'png', width: pngEntry.width, height: pngEntry.height, lines: pngEntry.lines, unchanged: true, byteLength: 6, updatedAt: 500}},
+                {key: 'persisted-jpeg', value: {key: 'persisted-jpeg', format: 'jpeg', width: jpegEntry.width, height: jpegEntry.height, lines: jpegEntry.lines, byteLength: 4, updatedAt: 450}},
+            ],
+            initialBlobs: [
+                {key: 'persisted', bytes: pngEntry.bytes},
+                {key: 'persisted-jpeg', bytes: jpegEntry.bytes},
             ],
         });
         const idbCache = createPdfFigureIndexedDbCache({indexedDB: factory, maxEntries: 2, maxBytes: 16});
         // L1 miss -> L2 hit hydrates L1 (covers both png and jpeg valid formats)
         const loaded = await idbCache.get('persisted');
         expect(loaded?.bytes.byteLength).toBe(6);
+        expect(loaded?.unchanged).toBe(true);
         const loadedJpeg = await idbCache.get('persisted-jpeg');
         expect(loadedJpeg?.format).toBe('jpeg');
         // Second read hits L1 directly
@@ -367,24 +401,33 @@ describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correc
         // Corrupt & missing records return undefined
         expect(await idbCache.get('corrupt')).toBeUndefined();
         expect(await idbCache.get('corrupt-null')).toBeUndefined();
+        expect(await idbCache.get('corrupt-prim')).toBeUndefined();
+        metaRecords.delete('corrupt-prim');
+        expect(await idbCache.get('missing-blob')).toBeUndefined();
         expect(await idbCache.get('not-found')).toBeUndefined();
 
-        // Writing new entries triggers pruneDb (evicting oldest entries past maxEntries / maxBytes)
-        await idbCache.set('new-1', makeCacheValue(8, 1000));
+        // Writing new entries triggers pruneDb on figureMeta ONLY (never calls getAll on figureBlobs)
+        await idbCache.set('new-1', makeCacheValue(8, 1000, {unchanged: true}));
         await idbCache.set('new-2', makeCacheValue(8, 2000));
+        expect(blobGetAllCalls).toHaveLength(0);
         expect(await idbCache.size()).toBe(2);
-        expect(records.has('new-1')).toBe(true);
-        expect(records.has('new-2')).toBe(true);
-        expect(records.has('corrupt')).toBe(false);
+        expect(metaRecords.has('new-1')).toBe(true);
+        expect(metaRecords.has('new-2')).toBe(true);
+        expect(blobRecords.has('new-1')).toBe(true);
+        expect(blobRecords.has('new-2')).toBe(true);
+        expect(metaRecords.has('corrupt')).toBe(false);
+        expect(blobRecords.has('persisted')).toBe(false);
 
-        // Delete & clear hit IDB
+        // Delete & clear hit both IDB stores
         await idbCache.delete('new-1');
-        expect(records.has('new-1')).toBe(false);
+        expect(metaRecords.has('new-1')).toBe(false);
+        expect(blobRecords.has('new-1')).toBe(false);
         await idbCache.clear();
-        expect(records.size).toBe(0);
+        expect(metaRecords.size).toBe(0);
+        expect(blobRecords.size).toBe(0);
 
-        // Existing store skips createObjectStore & respects default globalThis.indexedDB when omitted
-        const existing = createMockIdbFactory({existingStore: true});
+        // Existing stores skip createObjectStore & respect default globalThis.indexedDB when omitted
+        const existing = createMockIdbFactory({existingStores: true});
         const prevGlobalIdb = globalThis.indexedDB;
         Object.defineProperty(globalThis, 'indexedDB', {value: existing.factory, configurable: true});
         try {
@@ -634,7 +677,7 @@ describe('pdfFigureImageTranslate cache integration and rerenderCorrectedPdfFigu
             size: vi.fn(async () => 0),
         };
         const flakyWorkflow = createPdfFigureImageWorkflow({
-            cropFigure: async () => ({image: 'data:image/png;base64,FLAKY', width: 120, height: 80}),
+            cropFigure: async () => ({image: 'data:image/png;base64,RkxBS1k=', width: 120, height: 80}),
             recognizeAndRender: async () => ({
                 bytes: MINIMAL_PNG,
                 format: 'png',
@@ -719,7 +762,7 @@ describe('pdfFigureImageTranslate cache integration and rerenderCorrectedPdfFigu
             nextText: '编码模块',
             targetLanguage: 'zh-CN',
             ports: {
-                cropFigure: async () => ({image: 'data:image/png;base64,CROP', width: 120, height: 80}),
+                cropFigure: async () => ({image: 'data:image/png;base64,Q1JPUA==', width: 120, height: 80}),
                 rerenderLines,
                 cache,
             },
@@ -735,7 +778,7 @@ describe('pdfFigureImageTranslate cache integration and rerenderCorrectedPdfFigu
             sourceLanguage: 'en',
             targetLanguage: 'zh-CN',
             ports: {
-                cropFigure: async () => ({image: 'data:image/png;base64,CROP2', width: 120, height: 80}),
+                cropFigure: async () => ({image: 'data:image/png;base64,Q1JPUDI=', width: 120, height: 80}),
                 rerenderLines: async ({lines}) => ({bytes: new Uint8Array(), format: 'png', width: 120, height: 80, lines: [...lines], unchanged: true}),
                 cache: {
                     ...cache,
@@ -747,7 +790,7 @@ describe('pdfFigureImageTranslate cache integration and rerenderCorrectedPdfFigu
 
         // Workflow rerenderCorrected: missing port, stale/disposed guard, error & abort handling, success
         const noPortWorkflow = createPdfFigureImageWorkflow({
-            cropFigure: async () => ({image: 'data:image/png;base64,X', width: 120, height: 80}),
+            cropFigure: async () => ({image: 'data:image/png;base64,WA==', width: 120, height: 80}),
             recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: []}),
         });
         const missingPortError = vi.fn();
@@ -760,7 +803,7 @@ describe('pdfFigureImageTranslate cache integration and rerenderCorrectedPdfFigu
 
         let isCurrentFlag = true;
         const wf = createPdfFigureImageWorkflow({
-            cropFigure: async () => ({image: 'data:image/png;base64,Y', width: 120, height: 80}),
+            cropFigure: async () => ({image: 'data:image/png;base64,WQ==', width: 120, height: 80}),
             recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: []}),
             rerenderLines,
             cache,
@@ -776,7 +819,7 @@ describe('pdfFigureImageTranslate cache integration and rerenderCorrectedPdfFigu
 
         // Stale after rerender suppresses onFigureComplete
         const staleWf = createPdfFigureImageWorkflow({
-            cropFigure: async () => {isCurrentFlag = false; return {image: 'data:image/png;base64,Z', width: 120, height: 80};},
+            cropFigure: async () => {isCurrentFlag = false; return {image: 'data:image/png;base64,Wg==', width: 120, height: 80};},
             recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: []}),
             rerenderLines,
         });
@@ -788,7 +831,7 @@ describe('pdfFigureImageTranslate cache integration and rerenderCorrectedPdfFigu
         // Rerender failure calls onFigureError; abort suppresses onFigureError
         const failErr = vi.fn();
         const failWf = createPdfFigureImageWorkflow({
-            cropFigure: async () => ({image: 'data:image/png;base64,F', width: 120, height: 80}),
+            cropFigure: async () => ({image: 'data:image/png;base64,Rg==', width: 120, height: 80}),
             recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: []}),
             rerenderLines: async () => {throw new Error('paint boom');},
         });
@@ -802,7 +845,7 @@ describe('pdfFigureImageTranslate cache integration and rerenderCorrectedPdfFigu
         const abortCtrl = new AbortController();
         const abortErr = vi.fn();
         const abortWf = createPdfFigureImageWorkflow({
-            cropFigure: async () => {abortCtrl.abort(); return {image: 'data:image/png;base64,A', width: 120, height: 80};},
+            cropFigure: async () => {abortCtrl.abort(); return {image: 'data:image/png;base64,QQ==', width: 120, height: 80};},
             recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: []}),
             rerenderLines,
         });
@@ -820,6 +863,150 @@ describe('pdfFigureImageTranslate cache integration and rerenderCorrectedPdfFigu
             targetLanguage: 'zh-CN',
             isCurrent: () => true,
         })).toBeNull();
+    });
+
+    it('batches same-page figure renders via cropPageFigures and falls back cleanly on error or abort', async () => {
+        const baseDoc = makePdfDocument();
+        const multiDoc: ParsedDocument = {
+            ...baseDoc,
+            binary: {
+                kind: 'pdf',
+                bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46]),
+                pages: [
+                    {
+                        pageNumber: 1,
+                        width: 400,
+                        height: 600,
+                        sourceRotation: 90,
+                        blocks: [{
+                            segmentIndex: -1,
+                            source: 'Figure 1: Architecture overview.',
+                            x: 10, y: 105, width: 160, height: 14,
+                            fontSize: 10, lineHeight: 12, lineCount: 1,
+                            fontFamily: 'sans-serif', fontWeight: 400, textAlign: 'left', kind: 'caption',
+                        }],
+                        segmentIndexes: [],
+                        preservedRegions: [
+                            {id: 'fig-1', kind: 'figure', x: 10, y: 20, width: 120, height: 80, hasRasterImage: true},
+                            {id: 'fig-2', kind: 'figure', x: 150, y: 20, width: 120, height: 80, hasRasterImage: true},
+                        ],
+                    },
+                    {
+                        pageNumber: 2,
+                        width: 400,
+                        height: 600,
+                        blocks: [],
+                        segmentIndexes: [],
+                        preservedRegions: [
+                            {id: 'fig-3', kind: 'figure', x: 10, y: 20, width: 120, height: 80, hasRasterImage: true},
+                        ],
+                    },
+                ],
+            },
+        };
+        const cropFigure = vi.fn(async () => ({image: 'data:image/png;base64,U0lORw==', width: 120, height: 80}));
+        const cropPageFigures = vi.fn(async ({rects}: {rects: readonly unknown[]}) =>
+            rects.map((_, idx) => (idx === 0 ? undefined as unknown as {image: string; width: number; height: number} : {image: 'data:image/png;base64,QkFUQ0g=', width: 120, height: 80})));
+        const workflow = createPdfFigureImageWorkflow({
+            cropFigure,
+            cropPageFigures,
+            recognizeAndRender: async ({translateTexts}) => {
+                expect(await translateTexts([])).toEqual([]);
+                expect(await translateTexts(['A', 'A', 'B'])).toEqual(['A', 'A', 'B']);
+                return {bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: []};
+            },
+        });
+        const results = await workflow.translateAll(multiDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            pageNumbers: new Set([1, 2]),
+            translateTexts: async () => [],
+            isCurrent: () => true,
+        });
+        expect(results).toHaveLength(3);
+        expect(cropPageFigures).toHaveBeenCalledTimes(1);
+        expect(cropPageFigures).toHaveBeenCalledWith(expect.objectContaining({pageNumber: 1, sourceRotation: 90}));
+        expect(cropFigure).toHaveBeenCalledTimes(2);
+
+        // Also cover batch without sourceRotation and rerenderCorrectedPdfFigure with sourceRotation
+        const unrotatedBatchDoc: ParsedDocument = {
+            ...multiDoc,
+            binary: {
+                kind: 'pdf',
+                bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46]),
+                pages: [{...(multiDoc.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>).pages[0], sourceRotation: undefined}],
+            },
+        };
+        const unrotatedBatch = vi.fn(async ({rects}: {rects: readonly unknown[]}) =>
+            rects.map(() => ({image: 'data:image/png;base64,QkFUQ0g=', width: 120, height: 80})));
+        const unrotatedWf = createPdfFigureImageWorkflow({
+            cropFigure: vi.fn(),
+            cropPageFigures: unrotatedBatch,
+            recognizeAndRender: async ({translateTexts}) => {
+                await translateTexts(['X']);
+                return {bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: []};
+            },
+        });
+        expect(await unrotatedWf.translateAll(unrotatedBatchDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+        })).toHaveLength(2);
+        const rotatedCrop = vi.fn(async () => ({image: 'data:image/png;base64,Uk9U', width: 120, height: 80}));
+        await rerenderCorrectedPdfFigure({
+            document: multiDoc,
+            figure: makeFigure(),
+            lineIndex: 0,
+            nextText: '旋转编码器',
+            targetLanguage: 'zh-CN',
+            ports: {
+                cropFigure: rotatedCrop,
+                rerenderLines: async ({lines}) => ({bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: [...lines]}),
+            },
+        });
+        expect(rotatedCrop).toHaveBeenCalledWith(expect.objectContaining({sourceRotation: 90}));
+
+        // Batch error falls back cleanly to single cropFigure
+        const fallbackCrop = vi.fn(async () => ({image: 'data:image/png;base64,RkI=', width: 120, height: 80}));
+        const fallbackWf = createPdfFigureImageWorkflow({
+            cropFigure: fallbackCrop,
+            cropPageFigures: vi.fn(async () => {throw new Error('batch boom');}),
+            recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: []}),
+        });
+        const fallbackResults = await fallbackWf.translateAll(multiDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+        });
+        expect(fallbackResults).toHaveLength(3);
+        expect(fallbackCrop).toHaveBeenCalledTimes(3);
+
+        // Abort inside cropPageFigures stops cleanly without invoking onFigureError
+        const ctrl = new AbortController();
+        const abortOnError = vi.fn();
+        const abortWf = createPdfFigureImageWorkflow({
+            cropFigure: vi.fn(),
+            cropPageFigures: vi.fn(async () => {ctrl.abort(); throw new Error('aborted batch');}),
+            recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 120, height: 80, lines: []}),
+        });
+        expect(await abortWf.translateAll(multiDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            signal: ctrl.signal,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+            onFigureError: abortOnError,
+        })).toEqual([]);
+        expect(abortOnError).not.toHaveBeenCalled();
+
+        // Non-base64 data URL hashes cleanly via UTF-8 fallback
+        expect(await hashPdfFigureContent('data:image/svg+xml,<svg/>')).toHaveLength(64);
     });
 });
 

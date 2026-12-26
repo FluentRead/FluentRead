@@ -299,11 +299,19 @@
   background: var(--surface-soft, var(--el-fill-color-light));
 }
 .cloud-scope-pill.is-locked {
-  background: var(--surface-soft, var(--el-fill-color-light));
+  background: transparent;
 }
-.cloud-scope-pill.is-locked .el-switch {
-  --el-switch-on-color: var(--fr-color-line-strong, var(--el-border-color-darker));
-  opacity: 0.72;
+.cloud-scope-pill.is-locked .el-switch.is-checked.is-disabled,
+.cloud-switch-required.el-switch.is-checked.is-disabled {
+  --el-switch-on-color: var(--fr-color-brand, var(--brand));
+  --el-switch-border-color: var(--fr-color-brand, var(--brand));
+  opacity: 1;
+}
+.cloud-scope-pill.is-locked .el-switch.is-checked.is-disabled .el-switch__core,
+.cloud-switch-required.el-switch.is-checked.is-disabled .el-switch__core {
+  background-color: var(--fr-color-brand, var(--brand));
+  border-color: var(--fr-color-brand, var(--brand));
+  cursor: not-allowed;
 }
 .cloud-scope-pill-label {
   display: flex;
@@ -328,12 +336,10 @@
   transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
     color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
 }
+.cloud-scope-pill.is-active .cloud-scope-icon,
 .cloud-scope-pill.is-locked .cloud-scope-icon {
-  background: var(--surface, var(--el-bg-color));
-}
-.cloud-scope-pill.is-active .cloud-scope-icon {
-  background: var(--brand-soft, var(--el-color-primary-light-9));
-  color: var(--brand-strong, var(--el-color-primary));
+  background: var(--fr-color-brand-soft, var(--brand-soft, var(--el-color-primary-light-9)));
+  color: var(--fr-color-brand-strong, var(--brand-strong, var(--el-color-primary)));
 }
 .cloud-scope-icon svg {
   width: 14px;
@@ -348,22 +354,19 @@
 .cloud-scope-copy strong {
   font-size: var(--fr-text-base, 13px);
   font-weight: 500;
-  color: var(--ink, var(--el-text-color-primary));
+  color: var(--fr-color-ink, var(--ink, var(--el-text-color-primary)));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cloud-scope-pill.is-locked .cloud-scope-copy strong {
-  color: var(--muted, var(--el-text-color-secondary));
-}
 .cloud-scope-req {
-  padding: 0 5px;
+  padding: 1px 6px;
   border-radius: var(--fr-radius-full, 9999px);
-  background: var(--fr-neutral-badge-bg, var(--surface, var(--el-bg-color)));
-  color: var(--fr-neutral-badge-ink, var(--muted, var(--el-text-color-secondary)));
+  background: var(--fr-neutral-badge-bg, var(--surface-soft, var(--el-fill-color-light)));
+  color: var(--fr-neutral-badge-ink, var(--ink, var(--el-text-color-primary)));
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
-  line-height: 1.5;
+  line-height: 1.45;
   flex-shrink: 0;
 }
 .cloud-scope-pill > .el-switch {
@@ -1570,7 +1573,7 @@ label.drive-value {
   height: 100%;
   border-radius: var(--fr-radius-full, 9999px);
   background: var(--brand-strong, var(--el-color-primary));
-  transition: width var(--fr-duration-normal, 220ms) var(--fr-ease-out, ease-out);
+  transition: background-color var(--fr-duration-normal, 220ms) var(--fr-ease-out, ease-out);
 }
 .browser-quota-fill.is-warning {
   background: var(--fr-warning, var(--el-color-warning));
@@ -1661,6 +1664,11 @@ label.drive-value {
   .cloud-merge-card,
   .seg-btn.is-active {
     border: 1px solid ButtonText;
+  }
+  .cloud-scope-pill.is-locked .el-switch.is-checked.is-disabled .el-switch__core,
+  .cloud-switch-required.el-switch.is-checked.is-disabled .el-switch__core {
+    background-color: Highlight;
+    border-color: Highlight;
   }
   .seg-btn:focus-visible,
   .cloud-merge-card:focus-visible,

@@ -153,7 +153,7 @@ async function parseBinaryBytes(
 ): Promise<ParsedDocument> {
     let parsed: ParsedDocument;
     if (format === 'pdf') {
-        parsed = await parsePdf(fileName, bytes, options.signal, options.onPdfProgress);
+        parsed = await parsePdf(fileName, bytes, options.signal, options.onPdfProgress, options.password);
     } else if (format === 'epub') {
         parsed = await parseEpub(fileName, bytes, options.signal);
     } else if (format === 'doc') {

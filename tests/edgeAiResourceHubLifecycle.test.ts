@@ -1,7 +1,7 @@
 /**
  * @file tests/edgeAiResourceHubLifecycle.test.ts
- * 文件职责：在真实 Vue SFC 渲染与生命周期下验证端侧 AI 资源中心面板的等高概览区、全宽硬件详情抽屉、紧凑方格模型网格、两步确认清理、模型动作与失活保护。
- * 主要内容：使用 linkedom 与 vue.createRenderer 挂载 EdgeAiResourceHub.vue，覆盖无镜像配置 UI 契约、快照加载与骨架重试、硬件详情展开/收起与强制探测、紧凑模型卡片网格与传输进度 ARIA、模型 prepare/pause/cancel/remove、静默轮询与 3 秒切换缓存、两步确认空闲清理（取消/Escape/8 秒超时/请求中保护）、零硬编码 hex 校验以及失活后忽略迟到回复。
+ * 文件职责：在真实 Vue SFC 渲染与生命周期下验证端侧 AI 资源中心的无嵌套单层分组布局、内联硬件详情抽屉、平铺模型清单、两步确认清理、模型动作与失活保护。
+ * 主要内容：使用 linkedom 与 vue.createRenderer 挂载 EdgeAiResourceHub.vue，覆盖无镜像配置 UI 契约、快照加载与骨架重试、硬件详情内联展开/收起与强制探测、平铺模型清单与传输进度 ARIA、模型 prepare/pause/cancel/remove、静默轮询与 3 秒切换缓存、两步确认空闲清理（取消/Escape/8 秒超时/请求中保护）、零硬编码 hex 与无卡片套娃校验以及失活后忽略迟到回复。
  * 模块边界：只替换 browser.runtime.sendMessage 与 Element Plus 轻量控件壳，保持 Vue 组件模板、状态机与 tokens.css 约束真实执行。
  */
 
@@ -288,13 +288,18 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         expect(root.querySelector('[data-testid="edge-mirror-probe"]')).toBeNull();
         expect(root.querySelector('[data-testid="edge-custom-mirror-input"]')).toBeNull();
 
-        // Compact hardware readiness summary + collapsible full-width hardware details drawer
+        // Compact hardware readiness summary + inline collapsible hardware details drawer belonging directly to Runtime row
+        const hwCard = root.querySelector('[data-testid="edge-hardware-card"]')!;
         expect(root.querySelector('[data-testid="edge-hardware-verdict"]')?.textContent).toContain('edgeAi.hardware.statusGpu');
         expect(root.querySelector('[data-testid="edge-hardware-facts"]')?.textContent).toContain('WebGPU');
         expect(root.querySelector('[data-testid="edge-hardware-facts"]')?.textContent).toContain('edgeAi.hardware.builtinReady');
+        expect(root.querySelectorAll('section.settings-group').length).toBe(2);
 
-        const hwToggle = root.querySelector('[data-testid="edge-hw-details-toggle"]')!;
-        const hwDrawer = root.querySelector('[data-testid="edge-hw-details"]')!;
+        const hwToggle = hwCard.querySelector('[data-testid="edge-hw-details-toggle"]')!;
+        const hwDrawer = hwCard.querySelector('[data-testid="edge-hw-details"]')!;
+        expect(hwToggle).not.toBeNull();
+        expect(hwDrawer).not.toBeNull();
+        expect(hwDrawer.querySelector('h4')).toBeNull();
         expect(hwToggle.getAttribute('aria-expanded')).toBe('false');
         expect(hwToggle.getAttribute('aria-controls')).toBe('edge-hw-details-drawer');
         expect(hwDrawer.hasAttribute('hidden')).toBe(true);
@@ -633,7 +638,7 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         await settle();
     });
 
-    it('uses tokens.css variables exclusively with zero hardcoded hex colors, keeps aligned tile layout CSS, and excludes edge-ai from userscript options nav', () => {
+    it('uses tokens.css variables exclusively with zero hardcoded hex colors, enforces single-layer layout CSS without nested cards, and excludes edge-ai from userscript options nav', () => {
         for (const path of [
             'src/features/settings/ui/EdgeAiResourceHub.vue',
             'src/features/settings/ui/services/SmartRoutingSettings.vue',
@@ -645,8 +650,8 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         }
         const edgeHubStyle = readFileSync(resolve(process.cwd(), 'src/features/settings/ui/EdgeAiResourceHub.vue'), 'utf8')
             .match(/<style\b[^>]*>([\s\S]*?)<\/style>/u)?.[1] ?? '';
-        expect(edgeHubStyle).toMatch(/\.edge-overview-strip\s*\{[^}]*align-items:\s*stretch;/su);
-        expect(edgeHubStyle).toMatch(/\.edge-hw-drawer\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;/su);
+        expect(edgeHubStyle).not.toContain('.edge-card');
+        expect(edgeHubStyle).toMatch(/\.edge-overview-row\s*\+\s*\.edge-overview-row::before\s*\{[^}]*height:\s*1px;/su);
         expect(edgeHubStyle).toMatch(/\.edge-hw-drawer\[hidden\]\s*\{[^}]*display:\s*none;/su);
         expect(edgeHubStyle).toMatch(/\.edge-model-grid\s*\{[^}]*display:\s*grid;/su);
         const optionsApp = readFileSync(resolve(process.cwd(), 'src/app/options/OptionsApp.vue'), 'utf8');

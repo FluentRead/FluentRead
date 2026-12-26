@@ -20,7 +20,7 @@ import {
     type PdfExportExtendedOptions,
 } from '@/src/features/document-translation/services/pdf-export/pdfExportPresets';
 import {normalizePdfRotation, pdfCanonicalToDisplayRect, type PdfRect} from '@/src/features/document-translation/core/pdfCoordinates';
-import {createDocumentSegmentTranslator} from '@/src/features/document-translation/services/translation';
+import {createDocumentSegmentTranslator, type DocumentBatchProfile} from '@/src/features/document-translation/services/translation';
 import {
     acquirePdfDocument,
     canvasToImageBytes,
@@ -28,6 +28,7 @@ import {
     rasterizePdfReadingPages,
     rasterizePdfTranslationPage,
     renderPdfFigureImage,
+    renderPdfFigureImages,
     renderPdfPageBlob,
     renderPdfReadingPages,
     renderPdfSourceCanvas,
@@ -42,17 +43,49 @@ import type {PdfOcrLine, PdfPageRecognition, PdfPageRecognitionInput, PdfRegionR
 import {
     streamRecognizePdfDocument,
     type PdfOcrEngine,
+    type PdfPageRegionsOcrInput,
     type PdfRegionOcrInput,
     type StreamRecognizePdfOptions,
 } from '@/src/features/document-translation/services/pdfOcrPipeline';
 import {config, configReady} from '@/src/services/config/store';
 import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
+import {normalizeMaxConcurrentTranslations} from '@/src/core/config/scheduling';
 import {isReadingMemoryEnabled, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
 import type {
     DocumentRenderMode,
     ParsedDocument,
 } from '@/src/features/document-translation/core/document';
+
+const DOCUMENT_MAX_CONCURRENCY = 10;
+
+/** 按冻结服务、模型与用户全局并发上限计算文档翻译批处理默认容量和并发数。 */
+export function resolveDocumentBatchProfile(
+    service: string,
+    model?: string,
+    maxConcurrentTranslations?: number,
+): DocumentBatchProfile {
+    const concurrency = Math.min(
+        DOCUMENT_MAX_CONCURRENCY,
+        normalizeMaxConcurrentTranslations(maxConcurrentTranslations),
+    );
+    if (service === services.azureTranslator) {
+        return {items: 250, characters: 45_000, concurrency};
+    }
+    if (service === services.googleCloudTranslation) {
+        return {items: 128, characters: 28_000, concurrency};
+    }
+    if (service === services.deepL) {
+        return {items: 50, characters: 100_000, concurrency};
+    }
+    if (service === services.google) {
+        return {items: 32, characters: 10_000, concurrency: Math.min(2, concurrency)};
+    }
+    if (servicesType.isUseAIContext(service, model)) {
+        return {items: 24, characters: 6_000, concurrency};
+    }
+    return {concurrency};
+}
 
 /** WXT 组合根：把运行时配置和翻译 API 注入纯文档业务服务。 */
 export const translateDocumentSegments = createDocumentSegmentTranslator({
@@ -68,13 +101,37 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
     getRequestTimeout: (service, batch) => getTranslationTimeout(service, undefined, batch),
     supportsBatch: (service) => service === services.freeTranslation || supportsNativeTranslationBatch(service),
     supportsAIMultiSegment: (service, model) => servicesType.isUseAIContext(service, model),
+    getBatchProfile: (service, model) => resolveDocumentBatchProfile(service, model, config.maxConcurrentTranslations),
     isPersonalCorrectionsEnabled: () => isReadingMemoryEnabled(config),
     lookupPersonalCorrections: async (queries, signal) => {
-        const lookups = await resolvePersonalCorrectionBatch(queries, {signal});
+        const lookups = await resolvePersonalCorrectionBatch(queries, {signal, exactOnly: true});
         return lookups.map(item => item?.exact ? {translation: item.exact.translation} : undefined);
+    },
+    bulkLookupCache: async (origins, context, options) => {
+        if (options.glossaryIds === null) return origins.map(() => null);
+        const {bulkLookupTranslationCache} = await import('@/src/services/translation/cacheManagement');
+        return bulkLookupTranslationCache({
+            origins,
+            context,
+            serviceOverride: options.serviceOverride,
+            modelOverride: options.modelOverride,
+            sourceLanguage: options.sourceLanguage,
+            targetLanguage: options.targetLanguage,
+            enableAIContext: options.enableAIContext,
+            enableNativeBatch: options.enableNativeBatch,
+            pageContext: options.pageContext,
+            subtitleContext: options.subtitleContext,
+            glossaryIds: options.glossaryIds,
+            aiMultiSegment: options.aiMultiSegment,
+            documentBatch: options.documentBatch,
+        }, {signal: options.signal});
     },
     translateText,
     translateTextBatch,
+    translateTextBatchStream: async (sources, context, options, onSegment) => {
+        const {translateTextBatchStreaming} = await import('@/src/services/translation/client');
+        return translateTextBatchStreaming(sources, context, options, onSegment);
+    },
 });
 
 /**
@@ -447,6 +504,15 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
                 rect,
                 signal,
             }),
+        cropPageFigures: ({bytes, pageNumber, sourceRotation, rotation, rects, signal}) =>
+            renderPdfFigureImages({
+                bytes,
+                pageNumber,
+                ...(sourceRotation ? {sourceRotation} : {}),
+                ...(rotation !== undefined ? {rotation} : {}),
+                rects,
+                signal,
+            }),
         recognizeAndRender: async ({image, width, height, sourceLanguage, targetLanguage, translateTexts, signal}) => {
             if (config.imageTranslationInferenceBackend === 'cpu' || config.imageTranslationInferenceBackend === 'auto') {
                 const {mangaInferenceClient} = await import('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient');
@@ -481,53 +547,70 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
 /** 构造支持整页扫描识别与混合页内嵌图像区域补识的可插拔 OCR 引擎。 */
 export function createPdfHybridOcrEngine(sourceLanguage: string): PdfOcrEngine {
     const pageRecognizer = createPdfPageRecognizer(sourceLanguage);
+    const recognizePageRegions = async (input: PdfPageRegionsOcrInput): Promise<readonly PdfOcrLine[]> => {
+        if (typeof globalThis.document === 'undefined' || !input.regions.length) return [];
+        input.signal?.throwIfAborted();
+        const lease = acquirePdfDocument(input.bytes);
+        void lease.promise.catch(() => undefined);
+        try {
+            const canvas = await renderPdfSourceCanvas(input.bytes, input.pageNumber, input.pageWidth, input.signal, true);
+            try {
+                const scaleX = canvas.width / Math.max(1, input.pageWidth);
+                const scaleY = canvas.height / Math.max(1, input.pageHeight);
+                const invScaleX = input.pageWidth / canvas.width;
+                const invScaleY = input.pageHeight / canvas.height;
+                const cropCanvas = globalThis.document.createElement('canvas');
+                const collected: PdfOcrLine[] = [];
+                try {
+                    const {recognizeDocumentImage} = await import('@/src/features/image-translation/ocr');
+                    for (const region of input.regions) {
+                        input.signal?.throwIfAborted();
+                        const cropX = Math.max(0, Math.floor(region.x * scaleX));
+                        const cropY = Math.max(0, Math.floor(region.y * scaleY));
+                        const cropW = Math.max(1, Math.min(canvas.width - cropX, Math.ceil(region.width * scaleX)));
+                        const cropH = Math.max(1, Math.min(canvas.height - cropY, Math.ceil(region.height * scaleY)));
+                        cropCanvas.width = cropW;
+                        cropCanvas.height = cropH;
+                        const cropCtx = cropCanvas.getContext('2d');
+                        if (!cropCtx) return collected;
+                        cropCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+                        const cropBytes = await canvasToImageBytes(cropCanvas, input.signal, 'png');
+                        input.signal?.throwIfAborted();
+                        const lines = await withTransientImageUrl(cropBytes, 'png', cropUrl =>
+                            recognizeDocumentImage(cropUrl, sourceLanguage, input.signal, {
+                                documentLayout: 'sparse',
+                                ...(input.useCache === false ? {useCache: false} : {}),
+                            }),
+                        );
+                        input.signal?.throwIfAborted();
+                        collected.push(...mapRecognizedDocumentLines(lines, invScaleX, invScaleY, cropX, cropY));
+                    }
+                    return collected;
+                } finally {
+                    cropCanvas.width = cropCanvas.height = 0;
+                }
+            } finally {
+                canvas.width = canvas.height = 0;
+            }
+        } finally {
+            lease.release();
+        }
+    };
     return {
         id: 'document-hybrid-ocr',
         supports: () => true,
         recognizePage: input => pageRecognizer(input),
-        async recognizeRegion(input: PdfRegionOcrInput): Promise<readonly PdfOcrLine[]> {
-            if (typeof globalThis.document === 'undefined') return [];
-            input.signal?.throwIfAborted();
-            const lease = acquirePdfDocument(input.bytes);
-            void lease.promise.catch(() => undefined);
-            try {
-                const canvas = await renderPdfSourceCanvas(input.bytes, input.pageNumber, input.pageWidth, input.signal, true);
-                try {
-                    input.signal?.throwIfAborted();
-                    const scaleX = canvas.width / Math.max(1, input.pageWidth);
-                    const scaleY = canvas.height / Math.max(1, input.pageHeight);
-                    const cropX = Math.max(0, Math.floor(input.region.x * scaleX));
-                    const cropY = Math.max(0, Math.floor(input.region.y * scaleY));
-                    const cropW = Math.max(1, Math.min(canvas.width - cropX, Math.ceil(input.region.width * scaleX)));
-                    const cropH = Math.max(1, Math.min(canvas.height - cropY, Math.ceil(input.region.height * scaleY)));
-                    const cropCanvas = globalThis.document.createElement('canvas');
-                    cropCanvas.width = cropW;
-                    cropCanvas.height = cropH;
-                    let cropBytes: Uint8Array;
-                    try {
-                        const cropCtx = cropCanvas.getContext('2d');
-                        if (!cropCtx) return [];
-                        cropCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-                        cropBytes = await canvasToImageBytes(cropCanvas, input.signal, 'png');
-                    } finally {
-                        cropCanvas.width = cropCanvas.height = 0;
-                    }
-                    const {recognizeDocumentImage} = await import('@/src/features/image-translation/ocr');
-                    input.signal?.throwIfAborted();
-                    const lines = await withTransientImageUrl(cropBytes, 'png', cropUrl =>
-                        recognizeDocumentImage(cropUrl, sourceLanguage, input.signal, {
-                            documentLayout: 'sparse',
-                            ...(input.useCache === false ? {useCache: false} : {}),
-                        }),
-                    );
-                    input.signal?.throwIfAborted();
-                    return mapRecognizedDocumentLines(lines, input.pageWidth / canvas.width, input.pageHeight / canvas.height, cropX, cropY);
-                } finally {
-                    canvas.width = canvas.height = 0;
-                }
-            } finally {
-                lease.release();
-            }
+        recognizePageRegions,
+        recognizeRegion(input: PdfRegionOcrInput): Promise<readonly PdfOcrLine[]> {
+            return recognizePageRegions({
+                bytes: input.bytes,
+                pageNumber: input.pageNumber,
+                pageWidth: input.pageWidth,
+                pageHeight: input.pageHeight,
+                regions: [input.region],
+                signal: input.signal,
+                ...(input.useCache === undefined ? {} : {useCache: input.useCache}),
+            });
         },
     };
 }

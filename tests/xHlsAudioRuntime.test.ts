@@ -376,4 +376,45 @@ describe('X 首页音轨恢复', () => {
     reader.reset();
     expect(await reader.read(nextVideo, signal)).toHaveLength(16_000);
   });
+  it('resolves lightweight stream descriptor and reads bounded X Range chunks with strict host/range checks', async () => {
+    const {readXMediaRangeChunk} = await import('@/src/features/video-subtitle/content/hlsAudioRuntime');
+    const mp4 = 'https://video.twimg.com/ext_tw_video/111/pu/vid/sample.mp4';
+    const {reader, video, signal, fetcher} = fixture([mp4]);
+    expect(await reader.resolveDescriptor(video, signal)).toEqual({
+      platform: 'x',
+      sourceId: '111',
+      durationSeconds: 1,
+      candidates: [{url: mp4, manifestText: null}],
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const noIdVideo = {currentSrc: 'blob:x', src: '', poster: '', duration: 0} as HTMLVideoElement;
+    const single = fixture(['https://video.twimg.com/ext_tw_video/999/pu/vid/a.mp4']);
+    expect(await single.reader.resolveDescriptor(noIdVideo, signal)).toEqual({
+      platform: 'x',
+      durationSeconds: 0,
+      candidates: [{url: 'https://video.twimg.com/ext_tw_video/999/pu/vid/a.mp4', manifestText: null}],
+    });
+    const aborted = new AbortController();
+    aborted.abort();
+    expect(await reader.resolveDescriptor(video, aborted.signal)).toBeNull();
+
+    const rangeFetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), {status: 206, headers: {'content-range': 'bytes 0-2/500'}}))
+      .mockResolvedValueOnce(new Response(new Uint8Array([4]), {status: 200}));
+    expect(await readXMediaRangeChunk(mp4, {start: 0, end: 2}, signal, rangeFetch)).toEqual({
+      bytes: new Uint8Array([1, 2, 3]),
+      totalBytes: 500,
+      status: 206,
+    });
+    expect(rangeFetch.mock.calls[0]![1]).toMatchObject({credentials: 'omit', headers: {Range: 'bytes=0-2'}});
+    expect(await readXMediaRangeChunk(mp4, {start: 3}, signal, rangeFetch)).toEqual({
+      bytes: new Uint8Array([4]),
+      status: 200,
+    });
+    expect(rangeFetch.mock.calls[1]![1]).toMatchObject({headers: {Range: 'bytes=3-'}});
+    await expect(readXMediaRangeChunk('https://evil.example/a.mp4', {start: 0}, signal, rangeFetch)).rejects.toThrow('不属于 X');
+    await expect(readXMediaRangeChunk(mp4, {start: -1}, signal, rangeFetch)).rejects.toThrow('字节范围');
+    await expect(readXMediaRangeChunk(mp4, {start: 5, end: 2}, signal, rangeFetch)).rejects.toThrow('字节范围');
+  });
 });

@@ -89,11 +89,18 @@ function isUnresponsiveExistingDocumentError(error: unknown): boolean {
     return error instanceof Error && (error as RecoverableOffscreenError).unresponsiveExistingDocument === true;
 }
 
+const PORT_CLOSED_ERROR_TEXT = 'message port closed before a response was received';
+const PORT_CLOSED_PROBE_TIMEOUT_MS = 1_500;
+
+function isPortClosedError(error: unknown): boolean {
+    return errorMessage(error).includes(PORT_CLOSED_ERROR_TEXT);
+}
+
 function isMissingReceiverError(error: unknown): boolean {
     const message = errorMessage(error);
     return message.includes('Receiving end does not exist')
         || message.includes('Could not establish connection')
-        || message.includes('message port closed before a response was received');
+        || message.includes(PORT_CLOSED_ERROR_TEXT);
 }
 
 function normalizeTimeoutMs(value: number | undefined, fallback: number): number {
@@ -489,6 +496,27 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
             } catch (error) {
                 if (options.signal?.aborted || isAbortError(error)) throw error;
                 if (!isMissingReceiverError(error)) throw error;
+                if (isPortClosedError(error)) {
+                    const probeEpoch = documentEpoch;
+                    const probeBudgetEnd = Date.now() + PORT_CLOSED_PROBE_TIMEOUT_MS;
+                    const probeDeadlineAt = deadlineAt === undefined
+                        ? probeBudgetEnd
+                        : Math.min(deadlineAt, probeBudgetEnd);
+                    let alive = false;
+                    try {
+                        const probe = await sendWithoutCreating<{
+                            success?: boolean;
+                            ready?: boolean;
+                        }, OffscreenMessage>({type: OFFSCREEN_READY_MESSAGE_TYPE}, probeDeadlineAt, options.signal);
+                        alive = probe?.success === true && probe.ready === true;
+                    } catch (probeError) {
+                        if (options.signal?.aborted || isAbortError(probeError)) throw probeError;
+                    }
+                    if (alive) {
+                        if (documentEpoch === probeEpoch) documentReady = true;
+                        throw error;
+                    }
+                }
                 invalidateDocumentReady();
                 const rebuildDeadlineAt = deadlineAt ?? Date.now() + preparationTimeoutMs;
                 await runWithinDeadline(

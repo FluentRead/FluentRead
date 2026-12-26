@@ -141,3 +141,93 @@ export function setAtPath(root: unknown, path: Array<string | number>, value: un
     current[path[path.length - 1]] = value;
     return root;
 }
+
+interface JsonOverrideNode {
+    hasValue: boolean;
+    value?: string;
+    children: Map<string | number, JsonOverrideNode>;
+}
+
+/** 仅渲染前 maxLength 个字符的格式化 JSON，避免预览摘录场景整棵树深拷贝和全量序列化。 */
+export function renderJsonBounded(
+    root: unknown,
+    entries: readonly {path: Array<string | number>; value: string}[],
+    maxLength: number,
+): string {
+    const overrideRoot: JsonOverrideNode = {hasValue: false, children: new Map()};
+    for (const entry of entries) {
+        let node = overrideRoot;
+        for (const key of entry.path) {
+            let next = node.children.get(key);
+            if (!next) {
+                next = {hasValue: false, children: new Map()};
+                node.children.set(key, next);
+            }
+            node = next;
+        }
+        node.hasValue = true;
+        node.value = entry.value;
+    }
+
+    const output: string[] = [];
+    let length = 0;
+    const append = (text: string): boolean => {
+        const remaining = maxLength - length;
+        if (text.length >= remaining) {
+            output.push(text.slice(0, remaining));
+            length = maxLength;
+            return false;
+        }
+        output.push(text);
+        length += text.length;
+        return true;
+    };
+
+    const writeValue = (rawValue: unknown, override: JsonOverrideNode | undefined, depth: number): boolean => {
+        const value = override?.hasValue ? override.value : rawValue;
+        if (value === null || typeof value !== 'object') {
+            return append(JSON.stringify(value));
+        }
+        const indent = '  '.repeat(depth);
+        const childIndent = `${indent}  `;
+        if (Array.isArray(value)) {
+            if (value.length === 0) return append('[]');
+            if (!append('[\n')) return false;
+            for (let index = 0; index < value.length; index += 1) {
+                if (index > 0 && !append(',\n')) return false;
+                if (!append(childIndent)) return false;
+                const item = value[index];
+                const childOverride = override?.children.get(index);
+                const serializedItem = childOverride?.hasValue ? childOverride.value : item;
+                if (serializedItem === undefined || typeof serializedItem === 'function' || typeof serializedItem === 'symbol') {
+                    if (!append('null')) return false;
+                } else if (!writeValue(item, childOverride, depth + 1)) {
+                    return false;
+                }
+            }
+            return append(`\n${indent}]`);
+        }
+        const keys = Object.keys(value);
+        let written = 0;
+        const record = value as Record<string, unknown>;
+        for (let index = 0; index < keys.length; index += 1) {
+            const key = keys[index];
+            const childOverride = override?.children.get(key);
+            const rawChild = record[key];
+            const effectiveChild = childOverride?.hasValue ? childOverride.value : rawChild;
+            if (effectiveChild === undefined || typeof effectiveChild === 'function' || typeof effectiveChild === 'symbol') continue;
+            if (written === 0) {
+                if (!append('{\n')) return false;
+            } else if (!append(',\n')) {
+                return false;
+            }
+            if (!append(`${childIndent}${JSON.stringify(key)}: `)) return false;
+            if (!writeValue(rawChild, childOverride, depth + 1)) return false;
+            written += 1;
+        }
+        return written === 0 ? append('{}') : append(`\n${indent}}`);
+    };
+
+    writeValue(root, overrideRoot, 0);
+    return output.join('');
+}

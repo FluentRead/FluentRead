@@ -110,4 +110,53 @@ describe('parsePdf password and structured error handling', () => {
         })).rejects.toMatchObject({code: 'PASSWORD_REQUIRED'});
         expect(destroyThrow).toHaveBeenCalled();
     });
+
+    it('forwards options.password through parseDocumentFile and runs getTextContent/getOperatorList concurrently', async () => {
+        const {parseDocumentFile} = await import('@/src/features/document-translation/services/binary');
+        let observedPassword: string | undefined;
+        getDocumentMock.mockImplementationOnce((params: {password?: string}) => {
+            observedPassword = params.password;
+            return {
+                promise: Promise.resolve({numPages: 0}),
+                destroy: vi.fn(async () => undefined),
+            };
+        });
+        const file = {
+            name: 'protected.pdf',
+            size: validHeader.byteLength,
+            arrayBuffer: async () => validHeader.slice().buffer,
+            text: async () => '',
+        };
+        await parseDocumentFile(file, {password: 'forwarded-secret'});
+        expect(observedPassword).toBe('forwarded-secret');
+
+        let resolveText!: (value: {items: unknown[]; styles: Record<string, unknown>}) => void;
+        let operatorListCalled = false;
+        let cleanupCalled = 0;
+        getDocumentMock.mockImplementationOnce(() => ({
+            promise: Promise.resolve({
+                numPages: 2,
+                getPage: async (pageNumber: number) => ({
+                    getViewport: () => ({width: 400, height: 300, rotation: 0, transform: [1, 0, 0, -1, 0, 300]}),
+                    getTextContent: () => pageNumber === 1
+                        ? new Promise(resolve => {resolveText = resolve;})
+                        : Promise.resolve({items: [], styles: {}}),
+                    ...(pageNumber === 1 ? {
+                        getOperatorList: async () => {
+                            operatorListCalled = true;
+                            resolveText({items: [], styles: {}});
+                            return {fnArray: [], argsArray: []};
+                        },
+                    } : {}),
+                    cleanup: () => {cleanupCalled += 1;},
+                }),
+            }),
+            destroy: vi.fn(async () => undefined),
+        }));
+        const parsed = await parsePdf('concurrent-extract.pdf', validHeader);
+        expect(operatorListCalled).toBe(true);
+        expect(cleanupCalled).toBe(2);
+        expect(parsed.binary?.kind).toBe('pdf');
+        if (parsed.binary?.kind === 'pdf') expect(parsed.binary.pages).toHaveLength(2);
+    });
 });

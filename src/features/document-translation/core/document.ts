@@ -62,6 +62,7 @@ import {
     getAtPath,
     parseDelimitedDocument,
     parseJsonDocument,
+    renderJsonBounded,
     setAtPath,
 } from './formats/jsonAndDelimited';
 
@@ -412,18 +413,24 @@ export function renderDocument(
     if (maxLength === 0) return '';
     if (document.format !== 'json') return renderParts(document, translations, mode, maxLength, options.xhtml ?? false);
 
-    let output = cloneJsonValue(document.jsonValue);
+    const replacements: Array<{path: Array<string | number>; value: string}> = [];
     document.jsonEntries?.forEach((entry) => {
-        const original = getAtPath(output, entry.path);
+        const original = getAtPath(document.jsonValue, entry.path);
         if (typeof original !== 'string') return;
         const translation = resolveDocumentTranslation(original.trim(), translations[entry.segmentIndex]);
         if (!hasDistinctTranslation(original, translation)) return;
         const value = mode === 'bilingual'
             ? `${entry.prefix}${original.trim()}\n${translation}${entry.suffix}`
             : `${entry.prefix}${translation}${entry.suffix}`;
-        output = setAtPath(output, entry.path, value);
+        replacements.push({path: entry.path, value});
     });
-    return JSON.stringify(output, null, 2).slice(0, maxLength);
+    if (Number.isFinite(maxLength)) {
+        return renderJsonBounded(document.jsonValue, replacements, maxLength);
+    }
+
+    let output = cloneJsonValue(document.jsonValue);
+    for (const entry of replacements) output = setAtPath(output, entry.path, entry.value);
+    return JSON.stringify(output, null, 2);
 }
 
 export function createDocumentDownloadName(fileName: string, mode: DocumentRenderMode): string {

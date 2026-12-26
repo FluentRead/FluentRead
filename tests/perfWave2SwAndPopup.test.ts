@@ -135,6 +135,7 @@ describe('Wave 2B–3: Background SW static cold-import hygiene & alarm bridge',
             prepareConfigSaveRequest: vi.fn(),
             prepareConfigPatchRequest: vi.fn(),
             saveConfig: vi.fn(),
+            subscribeConfig: vi.fn(() => () => {}),
             incrementConfigCount: vi.fn(),
             applyConfigHistoryAction: vi.fn(),
         }));

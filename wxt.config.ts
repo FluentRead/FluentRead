@@ -12,6 +12,7 @@ import {kokoroPhonemizerBuildPlugin} from './scripts/wasm/kokoro-phonemizer-buil
 import {kokoroTransformersBuildPlugin} from './scripts/wasm/kokoro-transformers-build';
 import {transformersV3SlimBuildPlugin} from './scripts/wasm/transformers-v3-slim-build';
 import {compactChineseCatalogBuildPlugin} from './scripts/i18n/scopedChineseCatalogPlugin';
+import {getPopupScopeCatalog} from './scripts/i18n/popupScopedCatalog';
 import {workerPreloadBuildPlugin} from './scripts/wasm/worker-preload-build';
 import {prepareStrippedWasmFile} from './scripts/wasm/wasm-section-strip';
 import {packageOverrideOnnxDiagnostics, packageWasmDiagnostics} from './scripts/wasm/package-diagnostics';
@@ -360,7 +361,14 @@ export default defineConfig({
             extendSubframeSiteRulesBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendScopedChineseCatalogBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             if (hasExtensionUiPages(entrypoints)) {
-                viteConfig.plugins = [...(viteConfig.plugins ?? []), compactChineseCatalogBuildPlugin()];
+                viteConfig.plugins = [
+                    ...(viteConfig.plugins ?? []),
+                    compactChineseCatalogBuildPlugin({
+                        splitPopup: true,
+                        root: __dirname,
+                        getPopupCatalog: () => getPopupScopeCatalog(__dirname).zhCNMessages,
+                    }),
+                ];
             }
             pruneEntrypointVitePlugins(entrypoints, viteConfig as {plugins?: unknown[]});
             configureContentScriptVuePlugin(entrypoints, viteConfig as {plugins?: unknown[]});
@@ -368,11 +376,14 @@ export default defineConfig({
             configureExtensionUiChunks(entrypoints, viteConfig, {
                 enableModuleBackgroundBridge: moduleBackgroundBridgeEnabled,
             });
-            // Vite 默认的动态导入预加载帮助器访问 window.dispatchEvent；合并了模块 Worker 与扩展 UI 页面的构建组改为双环境安全预加载器（Worker 零 DOM 透传、UI 页面按需去重注入异步 CSS）。
+            // Vite 默认的动态导入预加载帮助器访问 window.dispatchEvent；合并了模块 Worker 与扩展 UI 页面的构建组改为双环境安全预加载器（Worker 零 DOM 透传、UI 页面保留 HTML modulepreload 并按需去重注入异步 CSS 与非阻塞 JS 预加载）。
             if (entrypoints.some(entrypoint =>
                 (entrypoint.type === 'unlisted-script' && entrypoint.name !== 'videoPcmWorklet')
                 || (entrypoint.type === 'background' && (entrypoint.options as {type?: unknown} | undefined)?.type === 'module'))) {
-                viteConfig.build = {...viteConfig.build, modulePreload: false};
+                viteConfig.build = {
+                    ...viteConfig.build,
+                    modulePreload: hasExtensionUiPages(entrypoints) ? {polyfill: false} : false,
+                };
                 viteConfig.plugins = [workerPreloadBuildPlugin(), ...(viteConfig.plugins ?? [])];
             }
             attachRolldownTransformFilters(viteConfig as {plugins?: unknown[]});

@@ -586,6 +586,7 @@ describe('P0-3: Background SW fault isolation & early message registration', () 
         });
         vi.doMock('@/src/features/vocabulary/repository', () => ({vocabularyBook: {}, vocabularyBookDb: {}}));
         vi.doMock('@/src/app/translation/runtime', () => ({
+            bulkLookupTranslationCache: vi.fn(),
             clearTranslationCache: vi.fn(),
             getTranslationCacheStats: vi.fn(),
             translateWithCache: vi.fn(),
@@ -694,6 +695,7 @@ describe('P0-3: Background SW fault isolation & early message registration', () 
         });
         vi.doMock('@/src/features/vocabulary/repository', () => ({vocabularyBook: {}, vocabularyBookDb: {}}));
         vi.doMock('@/src/app/translation/runtime', () => ({
+            bulkLookupTranslationCache: vi.fn(),
             clearTranslationCache: vi.fn(),
             getTranslationCacheStats: vi.fn(),
             translateWithCache: vi.fn(),

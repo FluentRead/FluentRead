@@ -6,5 +6,10 @@
   "popup.services.configureAction": "설정하기",
   "popup.commandPalette.title": "명령 팔레트",
   "popup.commandPalette.openWithShortcut": "명령 팔레트 열기 ({shortcut})",
-  "popup.onboarding.shortcutHint": "명령 팔레트 · Ctrl 호버로 즉시 번역"
+  "popup.onboarding.shortcutHint": "명령 팔레트 · Ctrl 호버로 즉시 번역",
+  "popup.cacheClear.cleared": "지워짐",
+  "popup.cacheClear.unconfirmed": "미확인",
+  "popup.cacheClear.failed": "지우기 실패",
+  "popup.cacheClear.failedHint": "번역 캐시를 지우지 못했습니다. 다시 클릭해 시도하세요.",
+  "popup.brand.doubleClickWebsite": "더블 클릭하여 공식 웹사이트 열기"
 }

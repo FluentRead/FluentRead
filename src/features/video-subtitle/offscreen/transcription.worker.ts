@@ -4,7 +4,7 @@
  * 主要内容：配置 WASM/WebGPU 和分模块精度、串行复用模型，每窗整体只安排一次 CPU 间歇（WebGPU 跳过人工休眠），每窗检测语言并共享特征与编码，跳过数字静音、恢复裁剪偏移，在退化重试时复用已检出语种及同窗特征/编码张量避免重复语言检测与编码计算，仅对真实 WebGPU 或多线程 WASM 初始化/推理故障标记 CPU 回退。生成计时器协作停止解码；独立 Offscreen owner 的墙钟超时负责终止 Worker，同线程计时器不保证原生算子中的实时中断。
  * 模块边界：只运行模型与 Worker 消息循环，入站先经唯一 Worker 协议校验；不访问页面 DOM、后台消息或共享 Offscreen 业务状态。
  */
-import {forceSingleThreadInference, localCooperativePacerOptions, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {forceSingleThreadInference, localCooperativePacerOptions, localHighThroughputWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import { env, InterruptableStoppingCriteria, pipeline, Tensor } from '@huggingface/transformers';
 import {
@@ -18,15 +18,16 @@ import {
 import {
   VIDEO_AI_MODEL_REMOTE_HOST,
   VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE,
-  cacheVideoAiQ8ModelFiles,
   createVideoAiModelCache,
 } from './modelCache';
 import {VIDEO_AI_MODEL_REVISION} from '@/src/features/video-subtitle/modelFiles';
 import {parseWhisperChunkTimestamps} from './timestampParser';
 import {buildWhisperTranscriptionGenerationOptions, chooseWhisperSourceLanguage, normalizeWhisperSourceLanguage, type WhisperDetectedLanguage} from './transcriptionOptions';
 import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, isOnnxJspiUnsupportedError, resolveOnnxWasmAssetPaths, withCompressedWasmBinary} from '@/src/shared/onnx/wasmBinary';
-import {probeWebGpu} from '@/src/shared/onnx/webgpu';
+import {probeWebGpuAdapter} from '@/src/shared/onnx/webgpu';
 import {prepareWhisperEncoderReuse, prepareWhisperProcessorReuse, withWhisperStoppingCriteria, type WhisperAudioProcessor, type WhisperEncoderReuse, type WhisperEncoderReuseModel, type WhisperProcessorReuse} from './whisperEncoderReuse';
+import {computeWhisperInputFeaturesTensor} from './whisperMelSpectrogram';
+import {createLiveRepetitionStoppingCriteria, installFastWhisperLogitsProcessors} from './whisperFastLogits';
 import type {InferenceBackend} from '@/src/core/messaging/inference';
 import type {VideoTranscriptionResult, VideoTranscriptionSegment} from '@/src/core/messaging/video';
 import {readWorkerRequestId} from '@/src/core/messaging/validation';
@@ -40,7 +41,7 @@ type LocalTranscriber = ((
   processor?: WhisperAudioProcessor;
   model?: ((inputs: Record<string, unknown>) => Promise<{logits?: {data: ArrayLike<number>; dims?: readonly number[]}}>) & WhisperEncoderReuseModel & {
     config?: {model_type?: unknown; is_encoder_decoder?: unknown; is_multilingual?: unknown; decoder_start_token_id?: unknown};
-    generation_config?: {is_multilingual?: unknown; decoder_start_token_id?: unknown; lang_to_id?: unknown};
+    generation_config?: {is_multilingual?: unknown; decoder_start_token_id?: unknown; lang_to_id?: unknown; eos_token_id?: unknown; no_timestamps_token_id?: unknown};
   };
 };
 
@@ -75,11 +76,12 @@ let transcriberModelId = '';
 let transcriberBackend: LocalTranscriptionBackend | undefined;
 let transcriberGpuInfo = '';
 let transcriberThreads = 1;
-let transcriberDtype: 'q4' | 'q8' | undefined;
+let transcriberDtype: 'fp16' | 'q4' | 'q8' | undefined;
 let transcriberEncoderDtype: VideoAiModelDtype | undefined;
 let wasmRuntimeThreads: number | null = null;
-let webGpuProbePromise: Promise<{available: boolean; info: string}> | null = null;
+let webGpuProbePromise: Promise<{available: boolean; f16: boolean; info: string}> | null = null;
 let webGpuProbeInfo = '';
+let webGpuF16Supported = false;
 let webGpuDisabled = false;
 let workerTaskQueue: Promise<void> = Promise.resolve();
 const autoLanguageLock = createWhisperAutoLanguageLock();
@@ -97,7 +99,7 @@ env.remoteHost = VIDEO_AI_MODEL_REMOTE_HOST;
 env.remotePathTemplate = VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE.replace('{revision}', VIDEO_AI_MODEL_REVISION);
 
 if (env.backends.onnx.wasm) {
-  env.backends.onnx.wasm.numThreads = localWasmThreads();
+  env.backends.onnx.wasm.numThreads = localHighThroughputWasmThreads();
   // Dedicated worker 已经是隔离执行上下文；proxy worker 在扩展页面中
   // 反而会触发 extension:// WASM 加载失败，因此保持关闭。
   configureOnnxWasmBackend(env.backends.onnx.wasm, resolveOnnxWasmAssetPaths(extensionUrl));
@@ -121,7 +123,9 @@ async function configureModelCache(): Promise<void> {
 
 const extensionUrl = (path: string) => resolveExtensionAssetUrl(path, self.location.href);
 
-function configureWasmThreads(_model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): number {
+function configureWasmThreads(
+  model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>,
+): number {
   // ORT initializes one thread pool per worker lifetime. The offscreen owner
   // recreates this worker when the selected model changes, so the first model
   // reliably determines the pool size and subsequent requests reuse it.
@@ -129,10 +133,9 @@ function configureWasmThreads(_model: ReturnType<typeof normalizeVideoLocalTrans
     transcriberThreads = wasmRuntimeThreads;
     return wasmRuntimeThreads;
   }
-  // 只有真正支持 SharedArrayBuffer 的隔离上下文才允许 pthread；否则
-  // ONNX Runtime 会强制退回单线程。可用时最多开 2 个线程，避免把
-  // Whisper 的内存峰值翻倍，同时让较长窗口不再完全占满单核。
-  const threads = localWasmThreads();
+  const available = localHighThroughputWasmThreads();
+  // Whisper 编码器始终跑固定 30s（1500 帧），仅 tiny 保守封顶 2 线程以避免小张量 pthread 同步倒挂。
+  const threads = model === 'tiny' ? Math.min(2, available) : available;
   if (env.backends.onnx.wasm) env.backends.onnx.wasm.numThreads = threads;
   wasmRuntimeThreads = threads;
   transcriberThreads = threads;
@@ -141,8 +144,9 @@ function configureWasmThreads(_model: ReturnType<typeof normalizeVideoLocalTrans
 
 async function canUseWebGpu(): Promise<boolean> {
   if (webGpuDisabled) return false;
-  const result = await (webGpuProbePromise ||= probeWebGpu());
+  const result = await (webGpuProbePromise ||= probeWebGpuAdapter());
   webGpuProbeInfo = result.info;
+  webGpuF16Supported = result.f16;
   return result.available && !webGpuDisabled;
 }
 
@@ -163,42 +167,29 @@ function initializeOnnxPipeline<T>(createPipeline: () => Promise<T>, skipRest = 
   );
 }
 
-async function createWasmTranscriber(modelId: string, model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): Promise<LocalTranscriber> {
-  const create = async (dtype: 'q4' | 'q8') => {
-    const createPipeline = () => pipeline('automatic-speech-recognition', modelId, {
-      // ORT 的 CPU arena / memory pattern 会为动态 Whisper 窗口保留大块
-      // 中间张量。浏览器实时字幕更看重可回收峰值，关闭后由有界窗口和暖
-      // session 复用承担性能，避免 renderer 长时间停留在 GB 级 RSS。
-      session_options: {
-        // q8 合并权重同样避开锁定 ORT 的 QDQ 转置缺陷；q4 保留默认完整优化。
-        ...(dtype === 'q8' ? {extra: {optimization: {disable_specified_optimizers: 'QDQSelectorActionTransformer'}}} : {}),
-        enableCpuMemArena: false,
-        enableMemPattern: false,
-        executionMode: 'sequential',
-      },
-      device: 'wasm',
-      dtype: model === 'small' ? {encoder_model: 'fp32', decoder_model_merged: dtype} : dtype,
-      revision: VIDEO_AI_MODEL_REVISION,
-    }) as unknown as Promise<LocalTranscriber>;
-    const transcriber = await initializeOnnxPipeline(createPipeline);
-    transcriberDtype = dtype;
-    transcriberEncoderDtype = model === 'small' ? 'fp32' : dtype;
-    return transcriber;
-  };
+async function createWasmTranscriber(modelId: string): Promise<LocalTranscriber> {
+  const createPipeline = () => pipeline('automatic-speech-recognition', modelId, {
+    // ORT 的 CPU arena / memory pattern 会为动态 Whisper 窗口保留大块
+    // 中间张量。实测 arenaON 仅快 1.0% 且 RSS 相同，保持关闭以维持可回收峰值。
+    session_options: {
+      // q8 避开锁定 ORT 的 QDQSelectorActionTransformer 转置缺陷；Tiny/Base/Small 均经 13 语种验证。
+      extra: {optimization: {disable_specified_optimizers: 'QDQSelectorActionTransformer'}},
+      enableCpuMemArena: false,
+      enableMemPattern: false,
+      executionMode: 'sequential',
+    },
+    device: 'wasm',
+    dtype: 'q8',
+    revision: VIDEO_AI_MODEL_REVISION,
+  }) as unknown as Promise<LocalTranscriber>;
 
   try {
-    try {
-      return await create('q4');
-    } catch (q4Error) {
-      // Small 的质量档位固定 FP32 encoder/q4 decoder；失败不偷偷下载另一整组精度。
-      if (model === 'small') throw q4Error;
-      console.warn('[FluentRead] Worker WASM/q4 Whisper 初始化失败，退回 WASM/q8', q4Error);
-      // q8 是真实 fallback；写入当前选择的缓存，后续重建 worker 不会再次下载。
-      await cacheVideoAiQ8ModelFiles(model);
-      return await create('q8');
-    }
+    const transcriber = await initializeOnnxPipeline(createPipeline);
+    transcriberDtype = 'q8';
+    transcriberEncoderDtype = 'q8';
+    return transcriber;
   } catch (error) {
-    if (localWasmThreads() > 1) throw new WasmThreadFallbackError(error);
+    if (transcriberThreads > 1) throw new WasmThreadFallbackError(error);
     throw error;
   }
 }
@@ -212,23 +203,27 @@ async function createLocalTranscriber(
   if (await canUseWebGpu()) {
     let gpuTranscriber: LocalTranscriber | null = null;
     try {
+      const useFp16 = webGpuF16Supported;
+      const gpuDtype: 'fp16' | 'q4' = useFp16 ? 'fp16' : 'q4';
       const createPipeline = () => pipeline('automatic-speech-recognition', modelId, {
         session_options: {
           enableCpuMemArena: false,
           enableMemPattern: false,
           executionMode: 'sequential',
+          // v4.2.0 session.js 仅对 decoder_model_merged 覆写 present.*；encoder_model 保留此 GPU-pin 设置，避免每 token 回传 encoder_hidden_states。
+          ...(!env.backends.onnx.wasm?.proxy ? {preferredOutputLocation: {last_hidden_state: 'gpu-buffer' as const}} : {}),
         },
         device: 'webgpu',
-        dtype: model === 'small' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q4',
+        dtype: useFp16 ? 'fp16' : (model === 'small' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q4'),
         revision: VIDEO_AI_MODEL_REVISION,
       }) as unknown as Promise<LocalTranscriber>;
       gpuTranscriber = await initializeOnnxPipeline(createPipeline, true);
       transcriberBackend = 'webgpu';
-      transcriberDtype = 'q4';
-      transcriberEncoderDtype = model === 'small' ? 'fp32' : 'q4';
+      transcriberDtype = gpuDtype;
+      transcriberEncoderDtype = useFp16 ? 'fp16' : (model === 'small' ? 'fp32' : 'q4');
       transcriberGpuInfo = webGpuProbeInfo;
       transcriberThreads = 0;
-      console.info('[FluentRead] 本地视频 Worker 使用 WebGPU/q4 推理', transcriberGpuInfo);
+      console.info(`[FluentRead] 本地视频 Worker 使用 WebGPU/${gpuDtype} 推理`, transcriberGpuInfo);
       return gpuTranscriber;
     } catch (error) {
       disableWebGpu(error);
@@ -247,7 +242,7 @@ async function createLocalTranscriber(
   }
 
   configureWasmThreads(model);
-  const transcriber = await createWasmTranscriber(modelId, model);
+  const transcriber = await createWasmTranscriber(modelId);
   transcriberBackend = 'wasm';
   transcriberGpuInfo = '';
   console.info(`[FluentRead] 本地视频 Worker 使用 WASM/${transcriberDtype} 推理（${transcriberThreads} 线程）`);
@@ -291,7 +286,7 @@ async function runModelInference<T>(operation: () => Promise<T>): Promise<T> {
     return await operation();
   } catch (error) {
     if (transcriberBackend === 'webgpu') throw new WebGpuFallbackError(error);
-    if (transcriberBackend === 'wasm' && localWasmThreads() > 1) throw new WasmThreadFallbackError(error);
+    if (transcriberBackend === 'wasm' && transcriberThreads > 1) throw new WasmThreadFallbackError(error);
     throw error;
   }
 }
@@ -322,7 +317,8 @@ async function detectWhisperSourceLanguage(
     || !Number.isSafeInteger(decoderStartTokenId)) return null;
   if (!langToId || typeof langToId !== 'object') throw new Error('Whisper 模型缺少语言 token 配置');
 
-  const processed = await processor(audio);
+  const fastFeature = computeWhisperInputFeaturesTensor(audio, processor, Tensor);
+  const processed = fastFeature ? {input_features: fastFeature} : await processor(audio);
   const decoderInputIds = new Tensor(
     'int64', BigInt64Array.from([BigInt(decoderStartTokenId)]), [1, 1],
   );
@@ -340,7 +336,9 @@ async function detectWhisperSourceLanguage(
       if (!language) throw new Error('Whisper 首步没有可用的语言 token logits');
       detected = language;
     } finally {
-      // 检测的 logits/KV 与起始 token 先释放；清理失败不能把租约交给 generation。
+      // Transformers.js 3.8.1 与 4.2.0 的 generate() 均无法直接复用仅含 encoder cross-KV 的 past_key_values：
+      // 只要 past_key_values 非空即置 use_cache_branch=true，缺少 decoder self-KV 校验失败，且会把多 token init_tokens 截成末 token；
+      // 因此此处必须立即释放首步 logits 与 KV，避免显存泄漏。
       try {disposeTensorTree(output);}
       finally {decoderInputIds.dispose?.();}
     }
@@ -357,6 +355,38 @@ async function detectWhisperSourceLanguage(
     // 未交给 generation 的 encoder 属于检测失败；其释放失败也不能跳过特征。
     // Compatible features remain owned by this request until generation's
     // finally; unsupported processors retain the original second processing.
+    try {if (!handedToGeneration) encoder?.dispose();}
+    finally {if (!handedToGeneration && !processedCleanupAttempted) disposeTensorTree(processed);}
+  }
+}
+
+async function prepareExplicitWindowReuse(
+  transcriber: LocalTranscriber,
+  audio: Float32Array,
+): Promise<ReusedWhisperWindow & {processor: WhisperProcessorReuse | null}> {
+  const processor = transcriber.processor;
+  const model = transcriber.model;
+  if (!processor || !model) return {encoder: null, processed: null, processor: null};
+  const fastFeature = computeWhisperInputFeaturesTensor(audio, processor, Tensor);
+  const canReuseEncoder = typeof model._prepare_encoder_decoder_kwargs_for_generation === 'function';
+  if (!fastFeature && !canReuseEncoder) return {encoder: null, processed: null, processor: null};
+  const processed = fastFeature ? {input_features: fastFeature} : await processor(audio);
+  let encoder: WhisperEncoderReuse | null = null;
+  let processorReuse: WhisperProcessorReuse | null = null;
+  let handedToGeneration = false;
+  let processedCleanupAttempted = false;
+  try {
+    encoder = canReuseEncoder
+      ? await runModelInference(() => prepareWhisperEncoderReuse(model, processed, env.version))
+      : null;
+    processorReuse = prepareWhisperProcessorReuse(transcriber, audio, processed, env.version);
+    if (!processorReuse) {
+      processedCleanupAttempted = true;
+      disposeTensorTree(processed);
+    }
+    handedToGeneration = true;
+    return {encoder, processed: processorReuse ? processed : null, processor: processorReuse};
+  } finally {
     try {if (!handedToGeneration) encoder?.dispose();}
     finally {if (!handedToGeneration && !processedCleanupAttempted) disposeTensorTree(processed);}
   }
@@ -471,21 +501,36 @@ async function transcribeAudioOnce(
   try {
     // 同一窗内的编码复用、语言检测与解码属于单次窗口任务，只在整窗外围安排一次
     // CPU 间歇（WebGPU 跳过人工休眠），避免子步骤之间被重复插入休眠。
-    const {output, languageDetection, interrupted} = await paceLocalInference(async () => {
+    const {output, languageDetection, interrupted, repetitionAborted} = await paceLocalInference(async () => {
       let detected: Awaited<ReturnType<typeof resolveWhisperSourceLanguage>> | undefined;
+      let explicitWindow: Awaited<ReturnType<typeof prepareExplicitWindowReuse>> | undefined;
       if (!explicitSourceLanguage) {
         detected = await resolveWhisperSourceLanguage(transcriber, boundedAudio);
         owned.encoder = detected.encoder;
         owned.processed = detected.processed;
+      } else if (!reusedWindow) {
+        explicitWindow = await prepareExplicitWindowReuse(transcriber, boundedAudio);
+        owned.encoder = explicitWindow.encoder;
+        owned.processed = explicitWindow.processed;
       }
       const effectiveSourceLanguage = explicitSourceLanguage || detected!.language;
-      const activeEncoder = reusedWindow?.encoder ?? detected?.encoder ?? null;
+      const activeEncoder = reusedWindow?.encoder ?? detected?.encoder ?? explicitWindow?.encoder ?? null;
       const activeProcessor = reusedWindow?.processed
         ? prepareWhisperProcessorReuse(transcriber, boundedAudio, reusedWindow.processed, env.version)
-        : detected?.processor ?? null;
+        : detected?.processor ?? explicitWindow?.processor ?? null;
       // 正文、timestamp 和 EOS 共用 decoder 预算。Base/Small 保留多字节语言所需容量；
       // Tiny 使用已验证的有界时长预算，所有模型仍受独立停止条件约束。
       const stoppingCriteria = new InterruptableStoppingCriteria();
+      const genConfig = transcriber.model?.generation_config;
+      const rawEos = genConfig?.eos_token_id;
+      const eosTokenId = typeof rawEos === 'number'
+        ? rawEos
+        : Array.isArray(rawEos) && typeof rawEos[0] === 'number' ? rawEos[0] : undefined;
+      const timestampBegin = typeof genConfig?.no_timestamps_token_id === 'number'
+        ? genConfig.no_timestamps_token_id + 1
+        : undefined;
+      const liveRepetitionCriteria = createLiveRepetitionStoppingCriteria({eosTokenId, timestampBegin});
+      const restoreLogitsProcessors = installFastWhisperLogitsProcessors(transcriber.model);
       const timeout = self.setTimeout(() => stoppingCriteria.interrupt(), inferenceTimeoutMs);
       try {
         const options = buildWhisperTranscriptionGenerationOptions(model, effectiveSourceLanguage, generationAudioSeconds, stoppingCriteria);
@@ -494,7 +539,7 @@ async function transcribeAudioOnce(
           options.repetition_penalty = 1.15;
         }
         const operation = (generationOptions: Record<string, unknown>) => withWhisperStoppingCriteria(
-          transcriber.model, stoppingCriteria, env.version,
+          transcriber.model, [stoppingCriteria, liveRepetitionCriteria], env.version,
           () => runModelInference(() => transcriber(boundedAudio, generationOptions)),
         );
         const generate = () => activeEncoder
@@ -512,9 +557,11 @@ async function transcribeAudioOnce(
             encoderReuse: Boolean(detected.encoder),
           } : undefined,
           interrupted: stoppingCriteria.interrupted,
+          repetitionAborted: liveRepetitionCriteria.interrupted,
         };
       } finally {
-        self.clearTimeout(timeout);
+        try {restoreLogitsProcessors();}
+        finally {self.clearTimeout(timeout);}
       }
     }, localCooperativePacerOptions(transcriberBackend === 'webgpu'));
     if (interrupted) {
@@ -522,7 +569,7 @@ async function transcribeAudioOnce(
       throw transcriberBackend === 'webgpu' ? new WebGpuFallbackError(error) : error;
     }
 
-    if (isDegenerateVideoTranscript(output?.text) || (Array.isArray(output?.chunks)
+    if (repetitionAborted || isDegenerateVideoTranscript(output?.text) || (Array.isArray(output?.chunks)
       && output.chunks.some(chunk => isDegenerateVideoTranscript(chunk?.text)))) {
       if (!retryDegenerate) {
         autoLanguageLock.reset(sessionKey);
@@ -674,8 +721,10 @@ workerScope.onmessage = (event) => {
   catch { post({requestId, success: false, error: '视频 Worker请求消息格式无效'}); return; }
   enqueueWorkerTask(async () => {
     try {
-      if (request.device === 'wasm') {
+      if (request.singleThreadWasm) {
         forceSingleThreadInference();
+      }
+      if (request.device === 'wasm') {
         const hadGpuSession = transcriberBackend === 'webgpu';
         disableWebGpu('调用方锁定本 Worker 使用 WASM');
         if (hadGpuSession) await disposeTranscriber();
@@ -704,7 +753,10 @@ workerScope.onmessage = (event) => {
         success: false,
         error: error instanceof Error ? error.message : String(error),
       };
-      if (!isOnnxJspiUnsupportedError(error) && (error instanceof WebGpuFallbackError || error instanceof WasmThreadFallbackError)) response.retryWithCpu = true;
+      if (!isOnnxJspiUnsupportedError(error) && (error instanceof WebGpuFallbackError || error instanceof WasmThreadFallbackError)) {
+        response.retryWithCpu = true;
+        if (error instanceof WasmThreadFallbackError) response.singleThreadWasm = true;
+      }
       post(response);
     }
   });

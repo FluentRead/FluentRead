@@ -53,7 +53,7 @@ const features = [
           <i aria-hidden="true" /><span>始终翻译此网站</span>
         </button>
         <button type="button" class="fr-popup-spec-rule" :class="{ active: disableSite }" :aria-pressed="disableSite" @click="disableSite = !disableSite">
-          <i aria-hidden="true" /><span>在此网站禁用扩展</span>
+          <i aria-hidden="true" /><span>此网站禁用</span>
         </button>
       </div>
     </section>

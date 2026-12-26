@@ -7,7 +7,7 @@
 import type {VideoSubtitleStyleTokens} from './types';
 
 export function buildVideoSubtitleResponsiveCss(tokens: VideoSubtitleStyleTokens): string {
-  const {translationMenuId, translationButtonId, fallbackControlsClass, displayTranslationOnlyClass, displayOriginalOnlyClass, translationOverlayId, displayHiddenClass} = tokens;
+  const {translationMenuId, translationButtonId, translationActiveClass, fallbackControlsClass, displayTranslationOnlyClass, displayOriginalOnlyClass, translationOverlayId, displayHiddenClass} = tokens;
   return `font-size: 12px !important;
 line-height: 1.3 !important;
 white-space: normal !important;
@@ -334,10 +334,16 @@ background: var(--fr-video-menu-brand-soft) !important;
 @keyframes fluent-read-video-download-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
 .${fallbackControlsClass},
+#${translationButtonId},
+#${translationButtonId} .fluent-read-video-subtitle-button-icon,
 #${translationMenuId} .fluent-read-video-menu-download[aria-busy="true"]::before,
 #${translationMenuId} .fluent-read-video-menu-ai .fluent-read-video-menu-progress { animation: none !important; transition: none !important; }
+#${translationButtonId}:active .fluent-read-video-subtitle-button-icon { transform: none !important; }
 }
 @media (forced-colors: active) {
+#${translationButtonId}#${translationButtonId} { opacity: 1 !important; }
+#${translationButtonId}#${translationButtonId} .fluent-read-video-subtitle-button-icon { filter: none !important; }
+#${translationButtonId}#${translationButtonId}.${translationActiveClass} .fluent-read-video-subtitle-button-icon { border: 1.5px solid Highlight !important; }
 #${translationMenuId} .fluent-read-video-menu-mode[aria-checked="true"],
 #${translationMenuId} .fluent-read-video-model-option[aria-checked="true"],
 #${translationMenuId} .fluent-read-video-menu-reading-toggle[aria-checked="true"],

@@ -168,6 +168,10 @@ describe('写作入口真实组件生命周期', () => {
         expect(css).toContain('button[aria-expanded="true"]');
         expect(css).toContain(':host([data-theme=dark]) button:focus-visible');
         expect(css).toContain('prefers-reduced-motion:reduce');
+        expect(css).toContain('opacity:.68;filter:grayscale(.88)');
+        expect(css).toContain('button:hover img,button:focus-visible img,button[aria-expanded="true"] img{opacity:.94;filter:grayscale(.28)}');
+        expect(css).toContain('@media (prefers-reduced-motion:reduce){button,img{transition:none}}');
+        expect(css).toContain('@media (forced-colors:active){img{opacity:1;filter:none}}');
 
         // Compact chat site (Discord) sets data-compact="true"
         app!.unmount();

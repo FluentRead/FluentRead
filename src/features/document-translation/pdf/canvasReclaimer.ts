@@ -6,6 +6,7 @@
  */
 
 export const DEFAULT_MAX_RETAINED_CANVASES = 8;
+export const DEFAULT_MAX_RETAINED_BYTES = 128 * 1024 * 1024;
 export const DEFAULT_VIEWPORT_BUFFER_PAGES = 2;
 
 export interface ReclaimableCanvasContextLike {
@@ -37,6 +38,8 @@ export interface PdfCanvasPageView {
 export interface PdfCanvasReclaimerOptions {
     /** 允许同时保留位图的最大画布数（默认 8）。 */
     readonly maxRetainedCanvases?: number;
+    /** 允许同时保留位图的最大字节数（按 RGBA 4B/px 估算，默认 128 MB）。 */
+    readonly maxRetainedBytes?: number;
     /** 相对可见页保留的缓冲页数，超出范围的离屏页自动回收（默认 2）。 */
     readonly viewportBufferPages?: number;
     /** 回收时将画布宽高收缩到的像素维度（0 或 1，默认 0 以立即释放位图内存）。 */
@@ -59,7 +62,16 @@ interface TrackedPageView {
     readonly cssWidth?: number;
     readonly cssHeight?: number;
     readonly canvases: readonly ReclaimableCanvasLike[];
+    readonly byteCount: number;
     readonly onReclaim?: () => void;
+}
+
+function estimateCanvasBytes(canvases: readonly ReclaimableCanvasLike[]): number {
+    let bytes = 0;
+    for (const canvas of canvases) {
+        bytes += Math.max(0, canvas.width) * Math.max(0, canvas.height) * 4;
+    }
+    return bytes;
 }
 
 function normalizeLimit(value: number | undefined, fallback: number, minimum: number): number {
@@ -103,26 +115,34 @@ export function reclaimCanvasBackingStore(
 /**
  * 有界活跃页 Canvas LRU 与离屏画布回收控制器。
  * - 可见页受保护，优先淘汰最早访问的离屏页；
- * - 超出视口缓冲范围或超过 `maxRetainedCanvases` 上限时回收离屏画布并标记需重绘；
+ * - 超出视口缓冲范围、超过 `maxRetainedCanvases` 或 `maxRetainedBytes` 上限时回收离屏画布并标记需重绘；
  * - `dispose()` 释放全部已追踪画布并重置状态。
  */
 export class PdfCanvasReclaimer {
     private maxRetainedCanvases: number;
+    private maxRetainedBytes: number;
     private readonly viewportBufferPages: number;
     private readonly shrinkDimension: 0 | 1;
     private readonly tracked = new Map<number, TrackedPageView>();
     private readonly visiblePages = new Set<number>();
     private readonly rerenderRequired = new Set<number>();
     private retainedCanvasCount = 0;
+    private retainedBytes = 0;
 
     constructor(options: PdfCanvasReclaimerOptions = {}) {
         this.maxRetainedCanvases = normalizeLimit(options.maxRetainedCanvases, DEFAULT_MAX_RETAINED_CANVASES, 1);
+        this.maxRetainedBytes = normalizeLimit(options.maxRetainedBytes, DEFAULT_MAX_RETAINED_BYTES, 1);
         this.viewportBufferPages = normalizeLimit(options.viewportBufferPages, DEFAULT_VIEWPORT_BUFFER_PAGES, 0);
         this.shrinkDimension = options.shrinkDimension ?? 0;
     }
 
     setMaxRetainedCanvases(limit: number): readonly number[] {
         this.maxRetainedCanvases = normalizeLimit(limit, DEFAULT_MAX_RETAINED_CANVASES, 1);
+        return this.enforceCanvasCap();
+    }
+
+    setMaxRetainedBytes(limit: number): readonly number[] {
+        this.maxRetainedBytes = normalizeLimit(limit, DEFAULT_MAX_RETAINED_BYTES, 1);
         return this.enforceCanvasCap();
     }
 
@@ -134,18 +154,22 @@ export class PdfCanvasReclaimer {
         const previous = this.tracked.get(view.pageIndex);
         if (previous) {
             this.retainedCanvasCount -= previous.canvases.length;
+            this.retainedBytes -= previous.byteCount;
             this.tracked.delete(view.pageIndex);
         }
         if (canvases.length > 0) {
+            const byteCount = estimateCanvasBytes(canvases);
             this.tracked.set(view.pageIndex, {
                 pageIndex: view.pageIndex,
                 container: view.container,
                 cssWidth: view.cssWidth,
                 cssHeight: view.cssHeight,
                 canvases,
+                byteCount,
                 onReclaim: view.onReclaim,
             });
             this.retainedCanvasCount += canvases.length;
+            this.retainedBytes += byteCount;
         }
         return this.enforceCanvasCap(view.pageIndex);
     }
@@ -179,6 +203,7 @@ export class PdfCanvasReclaimer {
         if (!entry) return false;
         this.tracked.delete(pageIndex);
         this.retainedCanvasCount -= entry.canvases.length;
+        this.retainedBytes -= entry.byteCount;
         preserveContainerDimensions(entry.container, entry.cssWidth, entry.cssHeight);
         for (const canvas of entry.canvases) {
             reclaimCanvasBackingStore(canvas, {
@@ -205,6 +230,10 @@ export class PdfCanvasReclaimer {
         return this.retainedCanvasCount;
     }
 
+    getRetainedBytes(): number {
+        return this.retainedBytes;
+    }
+
     getTrackedPageIndexes(): number[] {
         return [...this.tracked.keys()];
     }
@@ -228,9 +257,11 @@ export class PdfCanvasReclaimer {
 
     private enforceCanvasCap(protectedPageIndex?: number): number[] {
         const reclaimed: number[] = [];
-        if (this.retainedCanvasCount <= this.maxRetainedCanvases) return reclaimed;
+        if (this.retainedCanvasCount <= this.maxRetainedCanvases && this.retainedBytes <= this.maxRetainedBytes) {
+            return reclaimed;
+        }
         for (const pageIndex of this.tracked.keys()) {
-            if (this.retainedCanvasCount <= this.maxRetainedCanvases) break;
+            if (this.retainedCanvasCount <= this.maxRetainedCanvases && this.retainedBytes <= this.maxRetainedBytes) break;
             if (pageIndex === protectedPageIndex || this.visiblePages.has(pageIndex)) continue;
             this.reclaimPage(pageIndex);
             reclaimed.push(pageIndex);

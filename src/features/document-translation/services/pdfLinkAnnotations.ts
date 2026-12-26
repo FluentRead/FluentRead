@@ -108,12 +108,27 @@ function extractDestinationTargetY(dest: readonly unknown[], targetPageHeight: n
     return clamp01((targetPageHeight - rawY) / targetPageHeight);
 }
 
-/** 读取单页 PDF.js 内部 Link 注解，解析为有界、归一坐标的 PaperLinkInput 列表；单条损坏自动跳过。 */
+const PDF_LINK_RESOLUTION_CONCURRENCY = 12;
+
+export interface PdfLinkResolutionCache {
+    readonly destinations: Map<string, Promise<readonly unknown[] | null>>;
+    readonly pageRefs: Map<unknown, Promise<number>>;
+}
+
+export function createPdfLinkResolutionCache(): PdfLinkResolutionCache {
+    return {
+        destinations: new Map(),
+        pageRefs: new Map(),
+    };
+}
+
+/** 读取单页 PDF.js 内部 Link 注解，解析为有界、归一坐标的 PaperLinkInput 列表；缓存命名目的地与页引用并以 12 路有界并发解析，单条损坏自动跳过。 */
 export async function extractPdfPageInternalLinks(
     pdf: PdfJsDocumentDestinationLike,
     page: PdfJsPageAnnotationsLike,
     pageModel: Pick<PdfDocumentPage, 'pageNumber' | 'width' | 'height' | 'rotation'>,
     pages: readonly Pick<PdfDocumentPage, 'pageNumber' | 'height'>[],
+    cache: PdfLinkResolutionCache = createPdfLinkResolutionCache(),
 ): Promise<PaperLinkInput[]> {
     if (typeof page.getAnnotations !== 'function') return [];
     let rawAnnotations: readonly PdfJsLinkAnnotationLike[];
@@ -124,7 +139,7 @@ export async function extractPdfPageInternalLinks(
     }
     if (!Array.isArray(rawAnnotations) || !rawAnnotations.length) return [];
 
-    const results: PaperLinkInput[] = [];
+    const candidates: Array<{annotation: PdfJsLinkAnnotationLike; rect: NormalizedPageRect}> = [];
     const cap = Math.min(rawAnnotations.length, MAX_PDF_LINK_ANNOTATIONS_PER_PAGE);
     for (let index = 0; index < cap; index += 1) {
         const annotation = rawAnnotations[index];
@@ -133,36 +148,64 @@ export async function extractPdfPageInternalLinks(
         if (annotation.url || annotation.unsafeUrl || annotation.dest === undefined || annotation.dest === null) continue;
         const rect = normalizePdfAnnotationRect(annotation.rect, pageModel.width, pageModel.height, pageModel.rotation ?? 0, page.view);
         if (!rect) continue;
-
-        try {
-            const resolvedDest = typeof annotation.dest === 'string'
-                ? (typeof pdf.getDestination === 'function' ? await pdf.getDestination(annotation.dest) : null)
-                : Array.isArray(annotation.dest) ? annotation.dest : null;
-            if (!Array.isArray(resolvedDest) || resolvedDest[0] === undefined || resolvedDest[0] === null) continue;
-
-            let targetPageIndex = -1;
-            if (typeof resolvedDest[0] === 'number') {
-                targetPageIndex = resolvedDest[0];
-            } else if (typeof pdf.getPageIndex === 'function') {
-                targetPageIndex = await pdf.getPageIndex(resolvedDest[0]);
-            }
-            if (!Number.isInteger(targetPageIndex) || targetPageIndex < 0 || targetPageIndex >= pages.length) continue;
-
-            const targetPage = pages[targetPageIndex]!;
-            const targetNormY = extractDestinationTargetY(resolvedDest, targetPage.height);
-            results.push({
-                pageNumber: pageModel.pageNumber,
-                rect,
-                targetPageNumber: targetPage.pageNumber,
-                targetNormY,
-                label: typeof annotation.contents === 'string' && annotation.contents.trim() ? annotation.contents.trim() : undefined,
-            });
-        } catch {
-            // 损坏的目的地或失效页引用按单条跳过，不能阻塞整页其余文献链接。
-        }
+        candidates.push({annotation, rect});
     }
+    if (!candidates.length) return [];
 
-    return results;
+    const getCachedDestination = (name: string): Promise<readonly unknown[] | null> => {
+        const cached = cache.destinations.get(name);
+        if (cached) return cached;
+        const pending = Promise.resolve().then(() => pdf.getDestination!(name));
+        void pending.catch(() => undefined);
+        cache.destinations.set(name, pending);
+        return pending;
+    };
+    const getCachedPageIndex = (ref: unknown): Promise<number> => {
+        const cached = cache.pageRefs.get(ref);
+        if (cached) return cached;
+        const pending = Promise.resolve().then(() => pdf.getPageIndex!(ref));
+        void pending.catch(() => undefined);
+        cache.pageRefs.set(ref, pending);
+        return pending;
+    };
+
+    const slots = new Array<PaperLinkInput | undefined>(candidates.length);
+    let cursor = 0;
+    const workerCount = Math.min(PDF_LINK_RESOLUTION_CONCURRENCY, candidates.length);
+    await Promise.all(Array.from({length: workerCount}, async () => {
+        while (cursor < candidates.length) {
+            const index = cursor++;
+            const {annotation, rect} = candidates[index];
+            try {
+                const resolvedDest = typeof annotation.dest === 'string'
+                    ? (typeof pdf.getDestination === 'function' ? await getCachedDestination(annotation.dest) : null)
+                    : Array.isArray(annotation.dest) ? annotation.dest : null;
+                if (!Array.isArray(resolvedDest) || resolvedDest[0] === undefined || resolvedDest[0] === null) continue;
+
+                let targetPageIndex = -1;
+                if (typeof resolvedDest[0] === 'number') {
+                    targetPageIndex = resolvedDest[0];
+                } else if (typeof pdf.getPageIndex === 'function') {
+                    targetPageIndex = await getCachedPageIndex(resolvedDest[0]);
+                }
+                if (!Number.isInteger(targetPageIndex) || targetPageIndex < 0 || targetPageIndex >= pages.length) continue;
+
+                const targetPage = pages[targetPageIndex]!;
+                const targetNormY = extractDestinationTargetY(resolvedDest, targetPage.height);
+                slots[index] = {
+                    pageNumber: pageModel.pageNumber,
+                    rect,
+                    targetPageNumber: targetPage.pageNumber,
+                    targetNormY,
+                    label: typeof annotation.contents === 'string' && annotation.contents.trim() ? annotation.contents.trim() : undefined,
+                };
+            } catch {
+                // 损坏的目的地或失效页引用按单条跳过，不能阻塞整页其余文献链接。
+            }
+        }
+    }));
+
+    return slots.filter((item): item is PaperLinkInput => item !== undefined);
 }
 
 function mapPdfBlockKind(kind: PdfDocumentBlock['kind']): PaperBlockInput['kind'] {

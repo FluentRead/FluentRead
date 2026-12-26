@@ -286,7 +286,7 @@
 
       <!-- 第 2 行：三联图标范围胶囊 -->
       <div class="cloud-scope fr-cloud-scope" role="group" :aria-label="tc('dashboard.scope')">
-        <label class="cloud-scope-pill is-locked fr-cloud-scope-pill">
+        <label class="cloud-scope-pill is-locked is-active fr-cloud-scope-pill">
           <span class="cloud-scope-pill-label">
             <span class="cloud-scope-icon" aria-hidden="true">
               <UiIcon name="sliders" :size="14" />

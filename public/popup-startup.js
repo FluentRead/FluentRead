@@ -58,6 +58,41 @@
     } catch {
         // 样式注入失败不影响默认占位与预唤醒。
     }
+    const vmStorageKey = 'fr_popup_vm_v1';
+    const browserSession = globals.browser?.storage?.session;
+    const chromeSession = globals.chrome?.storage?.session;
+    try {
+        if (typeof browserSession?.get === 'function') {
+            globals.__fluentReadPopupVmRead = Promise.resolve(browserSession.get(vmStorageKey))
+                .then(result => (result && typeof result === 'object' ? result[vmStorageKey] : undefined))
+                .catch(() => undefined);
+            return;
+        }
+        if (typeof chromeSession?.get === 'function') {
+            const chromeRuntime = globals.chrome?.runtime;
+            globals.__fluentReadPopupVmRead = new Promise(resolve => {
+                let settled = false;
+                const finish = value => {
+                    if (settled) return;
+                    settled = true;
+                    resolve(value && typeof value === 'object' ? value[vmStorageKey] : undefined);
+                };
+                const maybePromise = chromeSession.get(vmStorageKey, result => {
+                    if (chromeRuntime?.lastError) {
+                        finish(undefined);
+                        return;
+                    }
+                    finish(result);
+                });
+                if (maybePromise && typeof maybePromise.then === 'function') {
+                    maybePromise.then(finish, () => finish(undefined));
+                }
+            }).catch(() => undefined);
+            return;
+        }
+    } catch {
+        // storage.session 不可用时安全回落至既有 popupStartup 预唤醒。
+    }
     const message = {type: 'popupStartup'};
     const markWarmupFailed = () => {
         globals.__fluentReadPopupWarmupFailed = true;

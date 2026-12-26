@@ -12,7 +12,7 @@ import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 export const PDF_READING_FONT_PATH = '/pdf-fonts/FluentReadNotoSansSC-Regular.woff2';
 export const PDF_READING_FONT_BYTES = 5_112_688;
 export const PDF_READING_FONT_SHA256 = '14703e46fadf7d61c61df0d476e3f9e7e8fadfdffec4188561d99142d0831cc0';
-export const PDF_READING_FONT_REVISION = '59d3a2c9666b1a47afcf0fee762d36c7dae3b123';
+export const PDF_READING_FONT_REVISION = 'bfd27f4f09450b5d63846f80be1217dd2d5fc84c';
 export const PDF_READING_FONT_CACHE = 'fluentread-pdf-reading-font-v1';
 export const PDF_READING_FONT_CACHE_KEY = `https://fluentread.app/__optional_assets__/pdf-font/${PDF_READING_FONT_SHA256}.woff2`;
 
@@ -160,8 +160,17 @@ export interface PdfReadingEmbeddedFont {
 }
 
 const VARIATION_SEQUENCE = /[^\uFE00-\uFE0F\u{E0100}-\u{E01EF}][\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
+const HAS_VARIATION_SELECTOR = /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u;
 /** 仅对无复杂组合/连写变形的简单字符段启用逐码点快路径，确保与 CustomFontEmbedder.widthOfTextAtSize 逐位一致。 */
 const SIMPLE_PER_CHAR_RUN = /^[\u0020-\u024F\u0370-\u052F\u2000-\u2BFF\u3000-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]+$/u;
+
+interface Woff2TableEntry {
+    tag: string;
+    length: number;
+    offset: number;
+    transformed?: boolean;
+    transformLength?: number | null;
+}
 
 interface ParsedFontMetrics {
     ascent?: number;
@@ -169,6 +178,13 @@ interface ParsedFontMetrics {
     capHeight?: number;
     unitsPerEm?: number;
     characterSet?: number[];
+    directory?: {
+        flavor?: number;
+        tables?: Record<string, Woff2TableEntry>;
+    };
+    stream?: {
+        buffer?: Uint8Array;
+    };
 }
 
 interface FontMetadataCache {
@@ -179,20 +195,110 @@ interface FontMetadataCache {
     supported: ReadonlySet<number>;
 }
 
-/** 仅缓存不可变的字符集与度量，不共享可变 fontkit Font 实例，避免变体序列 layout() 改写共享 glyph.codePoints。 */
-const fontMetadataCache = new WeakMap<Uint8Array, FontMetadataCache>();
+interface CachedFontEntry {
+    meta: FontMetadataCache;
+    embedBytes: Uint8Array;
+}
 
-function extractFontMetadata(bytes: Uint8Array, parsed: ParsedFontMetrics): FontMetadataCache {
-    const cached = fontMetadataCache.get(bytes);
-    if (cached) return cached;
-    const unitsPerEm = parsed.unitsPerEm!;
-    const ascent = parsed.ascent!;
-    const descent = parsed.descent!;
-    const capHeight = parsed.capHeight!;
-    const supported = new Set(parsed.characterSet!);
-    const meta: FontMetadataCache = {ascent, descent, capHeight, unitsPerEm, supported};
-    fontMetadataCache.set(bytes, meta);
-    return meta;
+const MAX_SHA256_FONT_CACHE = 8;
+/** 仅缓存不可变的字符集、度量与解压后的只读 SFNT 字节，不共享可变 fontkit Font 实例，避免变体序列 layout() 改写共享 glyph.codePoints。 */
+const fontEntryByBuffer = new WeakMap<Uint8Array, CachedFontEntry>();
+const fontEntryBySha256 = new Map<string, CachedFontEntry>();
+
+async function computeBytesSha256(bytes: Uint8Array): Promise<string> {
+    const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? bytes.buffer as ArrayBuffer
+        : bytes.slice().buffer;
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** 将未做字形表变换的 WOFF2 一次性重组为标准 SFNT/TTF 字节，消除后续 embedFont 重复执行 Brotli 解压。 */
+function woff2ToSfntBytes(sourceBytes: Uint8Array, parsed: ParsedFontMetrics): Uint8Array {
+    if (
+        sourceBytes.byteLength < 4
+        || sourceBytes[0] !== 0x77
+        || sourceBytes[1] !== 0x4f
+        || sourceBytes[2] !== 0x46
+        || sourceBytes[3] !== 0x32
+    ) {
+        return sourceBytes;
+    }
+    const dir = parsed.directory;
+    const src = parsed.stream?.buffer;
+    if (!dir?.tables || !dir.flavor || !src) return sourceBytes;
+    const tables = Object.values(dir.tables);
+    if (!tables.length || tables.some(table => table.transformed || table.transformLength != null)) {
+        return sourceBytes;
+    }
+    const sorted = tables.sort((a, b) => (a.tag < b.tag ? -1 : 1));
+    const numTables = sorted.length;
+    const headerSize = 12 + numTables * 16;
+    let totalSize = headerSize;
+    for (const table of sorted) totalSize += (table.length + 3) & ~3;
+    const out = new Uint8Array(totalSize);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, dir.flavor, false);
+    view.setUint16(4, numTables, false);
+    let maxPow2 = 1;
+    let entrySelector = 0;
+    while (maxPow2 * 2 <= numTables) {
+        maxPow2 *= 2;
+        entrySelector += 1;
+    }
+    view.setUint16(6, maxPow2 * 16, false);
+    view.setUint16(8, entrySelector, false);
+    view.setUint16(10, numTables * 16 - maxPow2 * 16, false);
+    let offset = headerSize;
+    for (let index = 0; index < numTables; index += 1) {
+        const table = sorted[index];
+        const record = 12 + index * 16;
+        for (let charIndex = 0; charIndex < 4; charIndex += 1) {
+            out[record + charIndex] = table.tag.charCodeAt(charIndex);
+        }
+        view.setUint32(record + 4, 0, false);
+        view.setUint32(record + 8, offset, false);
+        view.setUint32(record + 12, table.length, false);
+        out.set(src.subarray(table.offset, table.offset + table.length), offset);
+        offset += (table.length + 3) & ~3;
+    }
+    return out;
+}
+
+async function resolveCachedFontEntry(
+    bytes: Uint8Array,
+    fontkit: {create(data: Uint8Array): ParsedFontMetrics},
+    signal?: AbortSignal,
+): Promise<CachedFontEntry> {
+    const byBuffer = fontEntryByBuffer.get(bytes);
+    if (byBuffer) return byBuffer;
+    const hash = await computeBytesSha256(bytes);
+    signal?.throwIfAborted();
+    const byHash = fontEntryBySha256.get(hash);
+    if (byHash) {
+        fontEntryBySha256.delete(hash);
+        fontEntryBySha256.set(hash, byHash);
+        fontEntryByBuffer.set(bytes, byHash);
+        return byHash;
+    }
+    const parsed = fontkit.create(bytes);
+    const meta: FontMetadataCache = {
+        ascent: parsed.ascent!,
+        descent: parsed.descent!,
+        capHeight: parsed.capHeight!,
+        unitsPerEm: parsed.unitsPerEm!,
+        supported: new Set(parsed.characterSet!),
+    };
+    const entry: CachedFontEntry = {
+        meta,
+        embedBytes: woff2ToSfntBytes(bytes, parsed),
+    };
+    if (fontEntryBySha256.size >= MAX_SHA256_FONT_CACHE) {
+        fontEntryBySha256.delete(fontEntryBySha256.keys().next().value!);
+    }
+    fontEntryBySha256.set(hash, entry);
+    fontEntryByBuffer.set(bytes, entry);
+    return entry;
 }
 
 export function findUnsupportedFontReason(text: string, supportedSets: readonly ReadonlySet<number>[]): string | null {
@@ -211,15 +317,14 @@ export function findUnsupportedFontReason(text: string, supportedSets: readonly 
     return null;
 }
 
-/** 仅读取或缓存字体字符集而不向 PDFDocument 注册字体，避免全页回退光栅或微图时留下 5 个孤儿空字体对象。 */
+/** 仅读取或缓存字体字符集与解压后 SFNT 字节而不向 PDFDocument 注册字体，避免全页回退光栅或微图时留下 5 个孤儿空字体对象。 */
 export async function getPdfFontSupportedSet(bytes: Uint8Array, signal?: AbortSignal): Promise<ReadonlySet<number>> {
-    const cached = fontMetadataCache.get(bytes);
-    if (cached) return cached.supported;
+    const cached = fontEntryByBuffer.get(bytes);
+    if (cached) return cached.meta.supported;
     signal?.throwIfAborted();
     const {default: fontkit} = await import('@pdf-lib/fontkit');
     signal?.throwIfAborted();
-    const parsed = (fontkit as {create(data: Uint8Array): ParsedFontMetrics}).create(bytes);
-    return extractFontMetadata(bytes, parsed).supported;
+    return (await resolveCachedFontEntry(bytes, fontkit as {create(data: Uint8Array): ParsedFontMetrics}, signal)).meta.supported;
 }
 
 export async function embedPdfReadingFont(
@@ -233,25 +338,26 @@ export async function embedPdfReadingFont(
     signal?.throwIfAborted();
     pdf.registerFontkit(fontkit);
 
-    // 不依赖字体默认启用的拉丁连字；测量和输出都使用同一套可见字形。
-    const font = await pdf.embedFont(bytes, {subset: true, features: {liga: false}});
-    const embedderFont = (font as unknown as {embedder: {font: ParsedFontMetrics}}).embedder.font;
-    const primaryMeta = extractFontMetadata(bytes, embedderFont);
+    const fontkitApi = fontkit as {create(data: Uint8Array): ParsedFontMetrics};
+    const primaryEntry = await resolveCachedFontEntry(bytes, fontkitApi, signal);
+    const primaryMeta = primaryEntry.meta;
     const primarySupported = primaryMeta.supported;
+    const primaryEmbedBytes = primaryEntry.embedBytes;
+
+    // 不依赖字体默认启用的拉丁连字；测量和输出都使用同一套可见字形。每次嵌入传入只读 SFNT 字节以保持独立可变 fontkit 实例。
+    const font = await pdf.embedFont(primaryEmbedBytes, {subset: true, features: {liga: false}});
     signal?.throwIfAborted();
 
     interface FallbackFontSlot {
-        bytes: Uint8Array;
+        embedBytes: Uint8Array;
         supported: ReadonlySet<number>;
         embedded?: PDFFont;
     }
-    const fallbackSlots: FallbackFontSlot[] = fallbackBytesList.map(fbBytes => {
-        const cached = fontMetadataCache.get(fbBytes);
-        if (cached) return {bytes: fbBytes, supported: cached.supported};
-        const parsed = (fontkit as {create(data: Uint8Array): ParsedFontMetrics}).create(fbBytes);
-        const meta = extractFontMetadata(fbBytes, parsed);
-        return {bytes: fbBytes, supported: meta.supported};
-    });
+    const fallbackSlots: FallbackFontSlot[] = [];
+    for (const fbBytes of fallbackBytesList) {
+        const entry = await resolveCachedFontEntry(fbBytes, fontkitApi, signal);
+        fallbackSlots.push({embedBytes: entry.embedBytes, supported: entry.meta.supported});
+    }
 
     const rawAscentRatio = primaryMeta.ascent / primaryMeta.unitsPerEm;
     const capRatio = primaryMeta.capHeight / primaryMeta.unitsPerEm;
@@ -365,7 +471,7 @@ export async function embedPdfReadingFont(
                     if (isPdfReadingVariationSelector(character) || /^[\n\r\t]$/u.test(character) || primarySupported.has(code)) continue;
                     const slot = resolveFallbackSlot(code);
                     if (slot && !slot.embedded) {
-                        slot.embedded = await pdf.embedFont(slot.bytes, {subset: true, features: {liga: false}});
+                        slot.embedded = await pdf.embedFont(slot.embedBytes, {subset: true, features: {liga: false}});
                         signal?.throwIfAborted();
                     }
                 }
@@ -373,8 +479,8 @@ export async function embedPdfReadingFont(
             for (const match of text.matchAll(VARIATION_SEQUENCE)) {
                 if (variationFonts.has(match[0])) continue;
                 const baseCode = match[0].codePointAt(0)!;
-                const sourceBytes = primarySupported.has(baseCode) ? bytes : resolveFallbackSlot(baseCode)!.bytes;
-                // fontkit 与 pdf-lib 都按 glyph id 复用映射；一个序列一份子集，复用已解码句柄零重复解压。
+                const sourceBytes = primarySupported.has(baseCode) ? primaryEmbedBytes : resolveFallbackSlot(baseCode)!.embedBytes;
+                // fontkit 与 pdf-lib 都按 glyph id 复用映射；一个序列一份子集，复用已解压 SFNT 字节零重复 Brotli 解压。
                 const variant = await pdf.embedFont(sourceBytes, {subset: true, features: {liga: false}});
                 signal?.throwIfAborted();
                 variant.widthOfTextAtSize(match[0], 1);
@@ -382,6 +488,10 @@ export async function embedPdfReadingFont(
             }
         },
         measureText(text, size) {
+            if (!text) return 0;
+            if (variationFonts.size === 0 && fallbackSlots.length === 0 && !HAS_VARIATION_SELECTOR.test(text)) {
+                return runWidth(font, text, size);
+            }
             return runs(text).reduce((width, run) => width + runWidth(run.font, run.text, size), 0);
         },
         drawText(page, text, options) {

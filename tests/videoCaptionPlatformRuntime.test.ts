@@ -486,7 +486,7 @@ describe('完整课程字幕公共挂载', () => {
         const translated = () => f.shadow()!.querySelector<HTMLElement>('.translation')!;
         expect(source().textContent).toBe(f.source); expect(source().hidden).toBe(false);
         expect(translated().textContent).toBe('测试译文');
-        expect(f.translate).toHaveBeenCalledWith(f.source, expect.any(AbortSignal));
+        expect(f.translate).toHaveBeenCalledWith(f.source, expect.any(AbortSignal), undefined, {prefetch: false});
         const count = f.fetch.mock.calls.length;
         f.choose('translation-only'); await vi.advanceTimersByTimeAsync(100);
         expect(source().hidden).toBe(true); expect(translated().textContent).toBe('测试译文');
@@ -563,7 +563,7 @@ describe('完整课程字幕公共挂载', () => {
     it('Udemy 原文从完整轨加载，不翻译页面的机器译文；切课取消旧字幕并保留菜单', async () => {
         const f = courseFixture('udemy'); f.start(); await vi.advanceTimersByTimeAsync(350);
         expect(f.shadow()?.querySelector('.source')?.textContent).toBe(f.source);
-        expect(f.translate).toHaveBeenCalledWith(f.source, expect.any(AbortSignal));
+        expect(f.translate).toHaveBeenCalledWith(f.source, expect.any(AbortSignal), undefined, {prefetch: false});
         const count = f.fetch.mock.calls.length;
         f.window.location.hash = '#overview'; await vi.advanceTimersByTimeAsync(300); expect(f.fetch).toHaveBeenCalledTimes(count);
         f.video.currentTime = .8; await vi.advanceTimersByTimeAsync(300); expect(f.fetch).toHaveBeenCalledTimes(count);
@@ -984,22 +984,22 @@ describe('B 站无字幕本地识别接入', () => {
     it('后台页不自动读取音轨，切回当前页后启动', async () => {
         const f = aiFixture();
         Object.defineProperty(f.document, 'hidden', {value: true, configurable: true});
-        f.config.videoCourseAutoStart.bilibili = true; f.start(); await vi.advanceTimersByTimeAsync(500);
+        f.config.videoCourseAutoStart.bilibili = true; f.start(); await vi.advanceTimersByTimeAsync(2000);
         expect(f.send).not.toHaveBeenCalled();
         Object.defineProperty(f.document, 'hidden', {value: false});
         await vi.advanceTimersByTimeAsync(500);
         expect(bilibiliCapture.start).toHaveBeenCalledOnce();
     });
     it('默认不读音频，自动开启只在明确空字幕后启动且逐句翻译，完整后可导出', async () => {
-        const f = aiFixture(); f.start(); await vi.advanceTimersByTimeAsync(100);
+        const f = aiFixture(); f.start(); await vi.advanceTimersByTimeAsync(2000);
         expect(f.send).not.toHaveBeenCalled(); expect(bilibiliCapture.start).not.toHaveBeenCalled();
-        f.config.videoCourseAutoStart.bilibili = true; f.change(); await vi.advanceTimersByTimeAsync(500);
+        f.config.videoCourseAutoStart.bilibili = true; f.change(); await vi.advanceTimersByTimeAsync(2000);
         expect(bilibiliCapture.start).toHaveBeenCalledOnce(); expect(f.send).toHaveBeenCalledOnce();
         expect(f.generate().textContent).toBe('停止生成');
         const cues = [{startMs: 0, durationMs: 1000, text: 'Hello from the Bilibili audio.', availableAtMs: 0, spokenEndMs: 1000}];
         bilibiliCapture.options!.onCuesProgress!(cues, 1); await vi.advanceTimersByTimeAsync(200);
         expect(f.shadow()!.querySelector('.source')!.textContent).toBe(cues[0].text);
-        expect(f.translate).toHaveBeenCalledWith(cues[0].text, expect.any(AbortSignal), f.config.videoSourceLanguage);
+        expect(f.translate).toHaveBeenCalledWith(cues[0].text, expect.any(AbortSignal), f.config.videoSourceLanguage, {prefetch: false});
         const download = f.menu().querySelector<HTMLButtonElement>('[data-action="download-subtitles"]')!;
         expect(download.disabled).toBe(true);
         expect(f.menu().querySelector<HTMLButtonElement>('[data-action="open-sentence-learning"]')!.disabled).toBe(true);
@@ -1010,12 +1010,49 @@ describe('B 站无字幕本地识别接入', () => {
         download.click(); await vi.advanceTimersByTimeAsync(0);
         expect(f.download).toHaveBeenCalledWith(expect.stringContaining(cues[0].text), 'ai', expect.any(Array), 'srt');
     });
+    it('B 站无签名空列表等待 1.5s wbi/v2 复查：迟到原生轨不误启 ASR，确认无字幕后才启动', async () => {
+        const f = aiFixture();
+        let resourceList: string[] = [];
+        const portsWithCaption = f.ports as typeof f.ports & {captionSource?: Record<string, unknown>};
+        Object.assign(f.ports, {
+            captionSource: {
+                ...portsWithCaption.captionSource,
+                resources: () => resourceList,
+            },
+        });
+        f.fetch.mockImplementation(async input => {
+            const url = String(input);
+            if (url.includes('wbi/v2')) return new Response(JSON.stringify({code: 0, data: {cid: 456, subtitle: {subtitles: [{lan: 'en', subtitle_url: '//aisubtitle.hdslb.com/late.json'}]}}}));
+            if (url.includes('hdslb.com')) return new Response(JSON.stringify({body: [{from: 0, to: 1, content: f.source}]}));
+            return new Response(JSON.stringify({code: 0, data: {cid: 456, subtitle: {subtitles: []}}}));
+        });
+        f.config.videoCourseAutoStart.bilibili = true;
+        f.start();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(f.send).not.toHaveBeenCalled();
+        expect(bilibiliCapture.start).not.toHaveBeenCalled();
+        resourceList = ['https://api.bilibili.com/x/player/wbi/v2?cid=456&w_rid=late'];
+        await vi.advanceTimersByTimeAsync(600);
+        expect(f.send).not.toHaveBeenCalled();
+        expect(bilibiliCapture.start).not.toHaveBeenCalled();
+        expect(f.shadow()!.querySelector('.source')!.textContent).toBe(f.source);
+
+        // 切换到无原生字幕且 wbi/v2 真正返回空列表的新视频：窗口期内不启动，复查确认空后启动 ASR。
+        resourceList = [];
+        f.fetch.mockImplementation(async () => new Response(JSON.stringify({code: 0, data: {cid: 456, subtitle: {subtitles: []}}})));
+        Object.defineProperty(f.window, 'location', {value: new URL('https://www.bilibili.com/video/BV193s56tEx2/'), configurable: true});
+        f.change();
+        await vi.advanceTimersByTimeAsync(1499);
+        expect(bilibiliCapture.start).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(bilibiliCapture.start).toHaveBeenCalledOnce();
+    });
     it('BV1wRWX6SEmX 标题已声明中文字幕时，即使接口空列表也不自动生成', async () => {
         const f = aiFixture();
         Object.defineProperty(f.window, 'location', {value: new URL('https://www.bilibili.com/video/BV1wRWX6SEmX/'), configurable: true});
         const title = f.document.createElement('h1'); title.textContent = '【CoRL 2026】中文字幕｜Reed Lu - Sharpa 的三条路径，一套技术栈';
         f.document.body.appendChild(title); f.config.videoCourseAutoStart.bilibili = true;
-        f.start(); await vi.advanceTimersByTimeAsync(500);
+        f.start(); await vi.advanceTimersByTimeAsync(2000);
         expect(f.fetch).toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled(); expect(bilibiliCapture.start).not.toHaveBeenCalled();
         f.clickGenerate(); await vi.advanceTimersByTimeAsync(100);
         expect(bilibiliCapture.start).toHaveBeenCalledOnce();
@@ -1024,7 +1061,7 @@ describe('B 站无字幕本地识别接入', () => {
     });
     it('标题迟到时停止自动生成；切换到未标注字幕的视频可再次自动生成', async () => {
         const f = aiFixture(); f.config.videoCourseAutoStart.bilibili = true;
-        f.start(); await vi.advanceTimersByTimeAsync(500); expect(bilibiliCapture.start).toHaveBeenCalledOnce();
+        f.start(); await vi.advanceTimersByTimeAsync(2000); expect(bilibiliCapture.start).toHaveBeenCalledOnce();
         const title = f.document.createElement('h1'); title.textContent = '【中英字幕】talk'; f.document.body.appendChild(title);
         const before = bilibiliCapture.cancel.mock.calls.length;
         f.change(); await vi.advanceTimersByTimeAsync(100);
@@ -1032,7 +1069,7 @@ describe('B 站无字幕本地识别接入', () => {
         expect(f.generate().textContent).toBe('生成 AI 字幕');
         title.textContent = 'SuperMimic CoRL 发布会';
         Object.defineProperty(f.window, 'location', {value: new URL('https://www.bilibili.com/video/BV193s56tEx2/'), configurable: true});
-        f.change(); await vi.advanceTimersByTimeAsync(500); expect(bilibiliCapture.start).toHaveBeenCalledTimes(2);
+        f.change(); await vi.advanceTimersByTimeAsync(2000); expect(bilibiliCapture.start).toHaveBeenCalledTimes(2);
     });
     it('存在平台字幕或字幕内容解析失败时均不触发自动识别', async () => {
         const f = aiFixture(); let valid = true;
@@ -1063,7 +1100,7 @@ describe('B 站无字幕本地识别接入', () => {
     });
     it('原生轨就绪时保持原生优先，缺模型和识别错误显示明确状态', async () => {
         const f = aiFixture(); f.send.mockResolvedValueOnce({success: true, models: []});
-        f.config.videoCourseAutoStart.bilibili = true; f.start(); await vi.advanceTimersByTimeAsync(500);
+        f.config.videoCourseAutoStart.bilibili = true; f.start(); await vi.advanceTimersByTimeAsync(2000);
         expect(f.menu().querySelector('[data-source-status]')!.textContent).toContain('下载');
         expect(bilibiliCapture.start).not.toHaveBeenCalled();
         f.clickGenerate(); await vi.advanceTimersByTimeAsync(100);
@@ -1090,7 +1127,7 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         await vi.advanceTimersByTimeAsync(120);
         // 失败后自动回退到原生 .closed-captions DOM
         expect(f.shadow()?.querySelector('.source')?.textContent).toBe('Native caption');
-        expect(f.translate).toHaveBeenCalledWith('Native caption', expect.any(AbortSignal));
+        expect(f.translate).toHaveBeenCalledWith('Native caption', expect.any(AbortSignal), undefined, {prefetch: false});
 
         // 存在可用 TextTrack 时优先回退到 TextTrack（含 activeCues O(1) 快路径与 offset 回退）
         const activeTrack = new f.window.EventTarget() as unknown as TextTrack & {mode: TextTrackMode; cues: unknown[]; activeCues: unknown[]};
@@ -1179,9 +1216,11 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         await vi.advanceTimersByTimeAsync(100);
         // 片头静默期（currentTime=0.5s, 第一句在 2s）AI 30s 预取窗口已预热后续句子，并附带相邻字幕上下文
         expect(f.translate).toHaveBeenCalledWith('First long cue.', expect.any(AbortSignal), undefined, {
+            prefetch: true,
             subtitleContext: expect.stringContaining('Second cue at 15s.'),
         });
         expect(f.translate).toHaveBeenCalledWith('Second cue at 15s.', expect.any(AbortSignal), undefined, {
+            prefetch: true,
             subtitleContext: expect.stringContaining('First long cue.'),
         });
 
@@ -1584,6 +1623,36 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         resolvers.get('六番目')!(null);
         await vi.advanceTimersByTimeAsync(0);
         expect(readingEl.hidden).toBe(true);
+        dispose();
+    });
+
+    it('ports.translateBatch 将多条预取字幕合并批译并透传 prefetch: true 与上下文', async () => {
+        const f = courseFixture('edx');
+        const translateBatch = vi.fn(async (texts: string[]) => texts.map(t => `批译:${t}`));
+        Object.assign(f.ports, {translateBatch});
+        f.config.videoCourseAutoStart.edx = true;
+        f.config.videoService = 'openai';
+        f.fetch.mockImplementation(async () => new Response(JSON.stringify({
+            start: [2000, 5000, 8000],
+            end: [4500, 7500, 10500],
+            text: ['Alpha cue line.', 'Beta cue line.', 'Gamma cue line.'],
+        })));
+        Object.assign(f.video, {currentTime: 0.5, paused: false, playbackRate: 1});
+        const dispose = f.start();
+        await vi.advanceTimersByTimeAsync(120);
+        expect(translateBatch).toHaveBeenCalledWith(
+            ['Alpha cue line.', 'Beta cue line.', 'Gamma cue line.'],
+            expect.any(AbortSignal),
+            undefined,
+            expect.objectContaining({
+                prefetch: true,
+                subtitleContext: expect.stringContaining('Gamma cue line.'),
+            }),
+        );
+        expect(f.translate).not.toHaveBeenCalled();
+        f.video.currentTime = 3;
+        f.video.dispatchEvent(new f.window.Event('seeked'));
+        expect(f.shadow()?.querySelector('.translation')?.textContent).toBe('批译:Alpha cue line.');
         dispose();
     });
 });

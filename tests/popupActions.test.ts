@@ -33,7 +33,17 @@ describe('Popup actions across configuration and page state', () => {
             }
             expect(catalog['popup.languageSwap.toggleTarget']).toContain('{language}');
             expect(catalog['popup.commandPalette.openWithShortcut']).toContain('{shortcut}');
+            expect(catalog['popup.brand.doubleClickWebsite'].trim().length).toBeGreaterThan(0);
         }
+        expect(popupUxPolishChineseMessages['popup.brand.doubleClickWebsite']).toBe('双击跳转到官网');
+    });
+
+    it('Popup 品牌图标在默认与全部工艺皮肤下悬停均不跳动或缩放', () => {
+        const popupCss = readFileSync(resolve(__dirname, '../src/app/popup/popup.css'), 'utf8');
+        const brandIconVue = readFileSync(resolve(__dirname, '../src/ui/components/PopupBrandIcon.vue'), 'utf8');
+        expect(popupCss).not.toContain('popup-brand-wiggle');
+        expect(popupCss).not.toMatch(/\.brand-icon-link[^}]*animation\s*:/u);
+        expect(brandIconVue).not.toMatch(/\.popup-brand-wrap[^}]*:hover/u);
     });
 });
 

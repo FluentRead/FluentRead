@@ -10,6 +10,8 @@ import * as runtime from 'vue'
 import {parseHTML} from 'linkedom'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {Config, normalizeConfig} from '@/src/core/config/model'
+import {projectPopupViewModel} from '@/src/app/background/popupViewModelMirror'
+import type {PopupViewModelV1} from '@/src/core/config/popupViewModel'
 import {zhCNMessages} from '@/src/core/i18n/messages/zh-CN'
 import {getThunderbirdPopupMessages, thunderbirdPopupMessages} from '@/src/core/i18n/messages/thunderbirdPopup'
 import {enUSMessages} from '@/src/core/i18n/messages/en-US'
@@ -36,7 +38,7 @@ function permissionEvent(kind:'added'|'removed'){for(const listener of permissio
 function permissionText(key:string,params:Record<string,unknown>={}){void bundleRevision.value;if(!localized)return key;const id=locale.value==='en-US'&&englishLoaded?'en-US':'zh-CN';let text=catalogs[id][key]||key;for(const[k,v]of Object.entries(params))text=text.replaceAll('{'+k+'}',String(v));return text}
 const close=vi.fn(),noticeFocus=vi.fn(),patches=vi.fn(),handoff=vi.fn(),getTab=vi.fn(),getSourceTab=vi.fn(),send=vi.fn(),createTab=vi.fn(),openOptions=vi.fn(),runtimeSend=vi.fn(),reloadTab=vi.fn(),openSidepanel=vi.fn()
 const applyInterfaceSkinMock=vi.fn(),applyInterfaceReducedMotionMock=vi.fn(),persistPopupStartupAppearanceMock=vi.fn(),resolveRuntimeInterfaceSkinMock=vi.fn((skin:unknown,_mode?:unknown,_options?:{forceReroll?:boolean})=>skin||'default')
-let config:Config,subscribe:(value:Config)=>void,tabEvents:Record<string,Set<(...args:any[])=>void>>,runtimeEvents:Set<(...args:any[])=>void>
+let config:Config,subscribe:(value:Config)=>void,vmSubscribe:(value:PopupViewModelV1)=>void,vmRevision=1,tabEvents:Record<string,Set<(...args:any[])=>void>>,runtimeEvents:Set<(...args:any[])=>void>
 type ConfigStore = typeof import('@/src/services/config/store')
 type ConfigSender = NonNullable<Parameters<ConfigStore['requestConfigPatch']>[1]>
 type ConfigWireMessage = Parameters<ConfigSender>[0]
@@ -79,7 +81,9 @@ beforeEach(async()=>{
   viewport=Object.assign(document.createElement('div'),{width:320,height:600,offsetLeft:0,offsetTop:0});win.visualViewport=viewport;win.innerWidth=320;win.innerHeight=600;viewportFrames=new Map();let frame=0
   win.requestAnimationFrame=vi.fn((callback:FrameRequestCallback)=>{viewportFrames.set(++frame,callback);return frame});win.cancelAnimationFrame=vi.fn((id:number)=>viewportFrames.delete(id))
   for(const [key,value]of Object.entries({document,window:win,HTMLElement:win.HTMLElement,Event:win.Event,Node:win.Node,navigator:{languages:['zh-CN'],onLine:true}}))vi.stubGlobal(key,value)
-  config=new Config();config.uiLanguageSetupCompleted=true;config.on=true;config.service='google';config.alwaysTranslateDomains=[];config.disabledExtensionDomains=[]
+  config=new Config();config.uiLanguageSetupCompleted=true;config.on=true;config.service='google';config.alwaysTranslateDomains=[];config.disabledExtensionDomains=[];vmRevision=1
+  const projectFixtureVm=(value:Config=config)=>projectPopupViewModel(value,vmRevision,'0.0.35')
+  subscribe=(value:Config)=>{vmRevision+=1;vmSubscribe?.(projectFixtureVm(value))}
   getTab.mockResolvedValue([{id:7,windowId:3,url:'https://example.com/a'}]);send.mockImplementation(async(_id,message)=>message.type==='getFullPageTranslationState'?{isTranslated:false,documentToken:'popup-fixture-document'}:{status:'success',isTranslated:message.action==='fullPage',documentToken:'popup-fixture-document'});createTab.mockResolvedValue({id:8});openOptions.mockResolvedValue(undefined);runtimeSend.mockResolvedValue({success:true})
   getSourceTab.mockResolvedValue({id:7,windowId:3,url:'https://example.com/a'})
   fixture={capabilities:runtime.reactive({browser:'chrome',areaTranslation:true,imageTranslation:true}),ready:Promise.resolve(),darkMode:{matches:false,onchange:null}}
@@ -90,7 +94,16 @@ beforeEach(async()=>{
   vi.doMock('webextension-polyfill',()=>({default:{i18n:{getUILanguage:()=>fixture.browserLocale?.()},tabs:{query:getTab,get:getSourceTab,sendMessage:send,create:createTab,reload:reloadTab,
     ...Object.fromEntries(Object.entries(tabEvents).map(([name,set])=>[name,{addListener:(fn:any)=>set.add(fn),removeListener:(fn:any)=>set.delete(fn)}]))},
     runtime:{id:'fixture-extension',onMessage:{addListener:(fn:any)=>runtimeEvents.add(fn),removeListener:(fn:any)=>runtimeEvents.delete(fn)},getManifest:()=>({version:'0.0.35'}),getURL:(path:string)=>'extension://'+path,sendMessage:runtimeSend,openOptionsPage:openOptions}}}))
-  vi.doMock('@/src/services/config/store',()=>({config,configReady:fixture.ready,subscribeConfig:(fn:typeof subscribe)=>{subscribe=fn;return()=>{}},requestConfigPatch:async(value:unknown)=>patches(value),handoffPendingConfigPatches:(...args:unknown[])=>Promise.resolve(handoff(...args))}))
+  vi.doMock('@/src/services/config/store',()=>({config,configReady:fixture.ready,subscribeConfig:(_fn:typeof subscribe)=>()=>{},requestConfigPatch:async(value:unknown)=>patches(value),handoffPendingConfigPatches:(...args:unknown[])=>Promise.resolve(handoff(...args))}))
+  vi.doMock('@/src/app/popup/popupVmClient',()=>({
+    getPopupVm:()=>projectFixtureVm(),
+    ensurePopupVmReady:async()=>{await fixture.ready;return projectFixtureVm()},
+    refreshPopupVmFromBootstrap:async()=>null,
+    getPopupVmHydrationStatus:()=>'ready',
+    subscribePopupVm:(fn:typeof vmSubscribe)=>{vmSubscribe=fn;return()=>{}},
+    requestPopupPatch:async(value:unknown)=>patches(value),
+    handoffPendingPopupPatches:(...args:unknown[])=>Promise.resolve(handoff(...args)),
+  }))
   vi.doMock('@/src/platform/storage/configStorageRuntime',()=>({get configStorage(){return persistencePort}}))
   vi.doMock('@/src/platform/storage/credentialContext',()=>({isTrustedCredentialStorageContext:()=>true}))
   vi.doMock('@/src/ui/i18n',()=>({useUiI18n:()=>({language:locale,bundleRevision,t:permissionText,translateLegacy:(text:string)=>text})}))
@@ -770,7 +783,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     expect(document.querySelector('[data-popup-quick-feature="highlight"]')).toBeNull()
     expect(document.querySelector('[data-information-highlight-drawer]')).toBeNull()
     expect(state.visiblePopupQuickFeatureIds).not.toContain('highlight')
-    await openFeature('hover');state.config.informationHighlight.enabled=false;state.config.on=false;state.config.on=true
+    await openFeature('hover');config.informationHighlight.enabled=false;subscribe(config);state.config.on=false;state.config.on=true
     getTab.mockResolvedValue([{id:8,windowId:3,url:'https://example.net/b'}]);tabEvent('onUpdated',7,{status:'loading'},{id:7,windowId:3,active:true});await drain()
     vi.advanceTimersByTime(10000);await drain()
     const messages=[...send.mock.calls.map(call=>call[1]),...runtimeSend.mock.calls.map(call=>call[0])]
@@ -945,9 +958,9 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},sender);await drain()
     await openDiagnosticDetails();const preview=document.querySelector('[data-diagnostic-preview]')!
     eventOf(preview)();await drain();expect(document.querySelector('.diagnostic-report pre')).not.toBeNull()
-    if(change==='service')state.config.service='bing'
-    if(change==='key'){state.config.apiKeys.openai=['fixture-key-after'];state.config.token.openai='fixture-key-after'}
-    if(change==='endpoint')state.config.proxy.openai='https://changed-endpoint.example/v1'
+    if(change==='service'){config.service='bing';subscribe(config)}
+    if(change==='key'){config.apiKeys.openai=['fixture-key-after'];config.token.openai='fixture-key-after';subscribe(config)}
+    if(change==='endpoint'){config.proxy.openai='https://changed-endpoint.example/v1';subscribe(config)}
     await drain();expect(document.querySelector('.fluentread-diagnostic')).toBeNull();expect(document.querySelector('.diagnostic-report pre')).toBeNull()
     expect(document.body.textContent).not.toMatch(/fixture-key-before|fixture-key-after|changed-endpoint/)
   })
@@ -993,45 +1006,44 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     send.mockResolvedValueOnce({isTranslated:true});await mount();getTab.mockResolvedValue([{id:8,url:'https://example.net/b'}]);send.mockResolvedValueOnce({isTranslated:false});await eventOf(button('page-translation'))();await drain();expect(commands()).toHaveLength(0);expect(state.currentSiteDomain).toBe('example.net');expect(button('page-translation').getAttribute('aria-pressed')).toBe('false')
   })
   it('子组件缓存的旧站点按钮不通过新 props 和新父回调修改新页面',async()=>{
-    await mount();const old=eventOf(document.querySelector('[data-setting="disable-extension-site"]')!);getTab.mockResolvedValue([{id:8,url:'https://example.net/b'}]);await state.hydrateCurrentSite();await drain();old();await settle();expect(state.config.disabledExtensionDomains).toEqual([]);eventOf(document.querySelector('[data-setting="disable-extension-site"]')!)();await settle();expect(state.config.disabledExtensionDomains).toEqual(['example.net'])
+    await mount();const old=eventOf(document.querySelector('[data-setting="disable-extension-site"]')!);getTab.mockResolvedValue([{id:8,url:'https://example.net/b'}]);await state.hydrateCurrentSite();await drain();old();await drain();expect(state.config.disabledExtensionDomains).toEqual([]);eventOf(document.querySelector('[data-setting="disable-extension-site"]')!)();await vi.waitFor(()=>expect(state.config.disabledExtensionDomains).toEqual(['example.net']))
   })
   it('禁用优先于始终/全局自动翻译，保留偏好并用提示说明网站范围',async()=>{
     config.alwaysTranslateDomains=['example.com'];config.autoTranslate=true;config.disabledExtensionDomains=['example.com'];await mount()
     const always=document.querySelector('[data-setting="always-translate-site"]')!,disabled=document.querySelector('[data-setting="disable-extension-site"]')!
     expect(always.getAttribute('aria-checked')).toBe('false');expect(always.textContent).toContain('自动翻译已暂停');expect(always.getAttribute('title')).toContain('恢复扩展后继续自动翻译');expect(always.getAttribute('aria-description')).toContain('子域名');expect(disabled.getAttribute('title')).toContain('禁用优先于自动翻译')
-    eventOf(disabled)();await drain();expect(state.config.alwaysTranslateDomains).toEqual(['example.com']);expect(state.config.disabledExtensionDomains).toEqual([]);expect(document.querySelector('[data-setting="always-translate-site"]')!.getAttribute('aria-checked')).toBe('true')
+    eventOf(disabled)();await vi.waitFor(()=>expect(state.config.disabledExtensionDomains).toEqual([]));await drain();expect(state.config.alwaysTranslateDomains).toEqual(['example.com']);expect(document.querySelector('[data-setting="always-translate-site"]')!.getAttribute('aria-checked')).toBe('true')
   })
   it('禁用按钮可中断在途翻译，规则保存期间锁定两个开关并在完成后不展示卡片底部提示行',async()=>{
     await mount();const reply=deferred(),commit=deferred();send.mockReturnValueOnce(reply.promise);const pending=eventOf(button('page-translation'))();await drain()
-    const disabled=document.querySelector('[data-setting="disable-extension-site"]')!;expect(disabled.hasAttribute('disabled')).toBe(false);patches.mockReturnValueOnce(commit.promise);eventOf(disabled)();await drain()
+    const disabled=document.querySelector('[data-setting="disable-extension-site"]')!;expect(disabled.hasAttribute('disabled')).toBe(false);patches.mockReturnValueOnce(commit.promise);eventOf(disabled)();await vi.waitFor(()=>expect(state.pageState.busy).toBe(false));await drain()
     expect(state.pageState.busy).toBe(false);expect(state.pageState.savingRule).toBe(true);expect(document.querySelectorAll('.site-rule-saving')).toHaveLength(2);expect(state.notice).toBe('');expect(patches).toHaveBeenCalledWith(expect.objectContaining({disabledExtensionDomains:['example.com']}))
     for(const element of document.querySelectorAll('.site-rule-button')) {expect(element.hasAttribute('disabled')).toBe(true);expect(element.getAttribute('aria-busy')).toBe('true')}
     reply.resolve({status:'success',isTranslated:true});await pending;await drain();expect(state.pageTranslated).toBe(false);commit.resolve(undefined);await drain()
     expect(state.pageState.savingRule).toBe(false);expect(state.notice).toBe('');expect(document.querySelector('.notice')).toBeNull();expect(document.querySelector('[data-setting="disable-extension-site"]')?.textContent).toContain('已禁用扩展')
   })
   it('站点保存失败回读权威配置且不展示卡片底部提示行，不能声称保存或启动翻译',async()=>{
-    await mount();const commit=deferred();patches.mockReturnValueOnce(commit.promise);eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain();expect(commands()).toHaveLength(0)
+    await mount();const commit=deferred();patches.mockReturnValueOnce(commit.promise);eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await vi.waitFor(()=>expect(patches).toHaveBeenCalledOnce());await drain();expect(commands()).toHaveLength(0)
     // 配置服务失败时回读权威存储并订阅回滚，不在翻译卡片增加 .notice 行。
     subscribe({...config,alwaysTranslateDomains:[]} as Config);commit.reject(Error('write failed'));await drain()
     expect(state.pageState.savingRule).toBe(false);expect(state.config.alwaysTranslateDomains).toEqual([]);expect(state.notice).toBe('');expect(document.querySelector('.notice')).toBeNull();expect(commands()).toHaveLength(0)
   })
   it('站点保存保留同 tick 尚未由 post watcher 提交的其他用户草稿',async()=>{
     await mount();const {messages,records}=await attachPersistence()
-    state.config.to='ja';state.config.nativeBatchTranslationEnabled.google=false;state.config.alwaysTranslateDomains=['example.com'];await state.persistSiteRulePatch({alwaysTranslateDomains:['example.com']});await drain()
-    expect(messages).toHaveLength(1);expect(messages[0].config).toMatchObject({to:'ja',nativeBatchTranslationEnabled:{google:false},alwaysTranslateDomains:['example.com']})
-    expect(records.get('local:config')).toMatchObject({to:'ja',nativeBatchTranslationEnabled:{google:false},alwaysTranslateDomains:['example.com']});expect(state.config.to).toBe('ja');expect(state.config.alwaysTranslateDomains).toEqual(['example.com'])
+    state.config.to='ja';state.config.display=0;state.config.alwaysTranslateDomains=['example.com'];await state.persistSiteRulePatch({alwaysTranslateDomains:['example.com']});await drain()
+    expect(messages).toHaveLength(1);expect(messages[0].config).toMatchObject({to:'ja',display:0,alwaysTranslateDomains:['example.com']})
+    expect(records.get('local:config')).toMatchObject({to:'ja',display:0,alwaysTranslateDomains:['example.com']});expect(state.config.to).toBe('ja');expect(state.config.alwaysTranslateDomains).toEqual(['example.com'])
   })
-  it('共享 store 同步捕获嵌套草稿，旧 ACK 不覆盖等待期间的新草稿',async()=>{
+  it('共享 store 同步捕获草稿，旧 ACK 不覆盖等待期间的新草稿',async()=>{
     await mount();const first=deferred<void>(),second=deferred<void>(),{messages,records}=await attachPersistence([first,second])
-    const nestedDraft=state.config.nativeBatchTranslationEnabled
-    state.config.to='ja';state.config.nativeBatchTranslationEnabled.google=false;state.config.alwaysTranslateDomains=['example.com'];const pending=state.persistSiteRulePatch({alwaysTranslateDomains:['example.com']})
-    // 不等待微任务就修改同一个嵌套对象；生产 requestConfigPatch 必须已复制前一份字段值。
-    nestedDraft.google=true;state.config.to='fr';state.config.nativeBatchTranslationEnabled.google=true;await drain()
-    expect(messages).toHaveLength(1);expect(messages[0].config).toMatchObject({to:'ja',nativeBatchTranslationEnabled:{google:false},alwaysTranslateDomains:['example.com']});expect(patches).toHaveBeenCalledTimes(2)
+    state.config.to='ja';state.config.display=0;state.config.alwaysTranslateDomains=['example.com'];const pending=state.persistSiteRulePatch({alwaysTranslateDomains:['example.com']})
+    // 不等待微任务就修改草稿；生产 requestConfigPatch 必须已复制前一份字段值。
+    state.config.to='fr';state.config.display=1;await drain()
+    expect(messages).toHaveLength(1);expect(messages[0].config).toMatchObject({to:'ja',display:0,alwaysTranslateDomains:['example.com']});expect(patches).toHaveBeenCalledTimes(2)
     first.resolve();await pending;await drain()
-    expect(state.config.to).toBe('fr');expect(state.config.nativeBatchTranslationEnabled.google).toBe(true);expect(messages).toHaveLength(2);expect(messages[1].config).toMatchObject({to:'fr',nativeBatchTranslationEnabled:{google:true}});expect(messages[1].config).not.toHaveProperty('alwaysTranslateDomains')
+    expect(state.config.to).toBe('fr');expect(state.config.display).toBe(1);expect(messages).toHaveLength(2);expect(messages[1].config).toMatchObject({to:'fr',display:1});expect(messages[1].config).not.toHaveProperty('alwaysTranslateDomains')
     second.resolve();await persistenceStore!.waitForConfigPersistenceQueue();await drain()
-    expect(records.get('local:config')).toMatchObject({to:'fr',nativeBatchTranslationEnabled:{google:true},alwaysTranslateDomains:['example.com']});expect(state.config.alwaysTranslateDomains).toEqual(['example.com'])
+    expect(records.get('local:config')).toMatchObject({to:'fr',display:1,alwaysTranslateDomains:['example.com']});expect(state.config.alwaysTranslateDomains).toEqual(['example.com'])
   })
   it.each(['url','loading','activate','remove'])('%s 导航事件使已发出的旧翻译回复失效',async kind=>{
     await mount();const reply=deferred();send.mockImplementationOnce(()=>reply.promise);const pending=eventOf(button('page-translation'))();await drain();expect(commands()).toHaveLength(1)
@@ -1138,6 +1150,126 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
         second.resolve({success:true});await newer;expect(state.clearingCache).toBe(false);expect(state.notice).toBe('');expect(document.querySelector('.notice')).toBeNull()
       }
     }finally{error.mockRestore();schedules.mockRestore();releases.mockRestore()}
+  })
+  it('[cache-feedback] 快速清理补足最小旋转节拍、去重期间重复点击并展示完成态后自动复位',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true;await mount()
+    runtimeSend.mockResolvedValue({success:true})
+    const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-clear-cache"]')!
+    const liveStatus=()=>document.querySelector('[data-testid="popup-cache-status"]')!
+    expect(btn().getAttribute('data-cache-state')).toBe('idle')
+    expect(btn().getAttribute('data-i18n-ignore')).not.toBeNull()
+    expect(btn().textContent?.trim()).toBe('清除缓存')
+    await eventOf(btn())();await drain()
+    expect(state.clearingCache).toBe(false)
+    expect(btn().getAttribute('data-cache-state')).toBe('clearing')
+    expect(btn().hasAttribute('disabled')).toBe(true)
+    expect(btn().getAttribute('aria-busy')).toBe('true')
+    expect(btn().querySelector('.cache-clear-spinner')).not.toBeNull()
+    expect(btn().textContent?.trim()).toBe('清理中…')
+    expect(liveStatus().textContent).toBe('')
+    await eventOf(btn())();await drain()
+    expect(runtimeSend).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(319);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('clearing')
+    await vi.advanceTimersByTimeAsync(1);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+    expect(btn().hasAttribute('disabled')).toBe(false)
+    expect(btn().getAttribute('aria-busy')).toBe('false')
+    expect(btn().querySelector('.cache-clear-icon.is-check')).not.toBeNull()
+    expect(btn().textContent?.trim()).toBe('已清除')
+    expect(btn().getAttribute('title')).toBe('翻译缓存已清空')
+    expect(liveStatus().textContent).toBe('翻译缓存已清空')
+    // 停留期内再次点击取消旧复位定时器并立即开始新一轮清理
+    await vi.advanceTimersByTimeAsync(1000);await drain()
+    await eventOf(btn())();await drain()
+    expect(runtimeSend).toHaveBeenCalledTimes(2)
+    expect(btn().getAttribute('data-cache-state')).toBe('clearing')
+    await vi.advanceTimersByTimeAsync(320);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+    await vi.advanceTimersByTimeAsync(2199);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+    await vi.advanceTimersByTimeAsync(1);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('idle')
+    expect(btn().textContent?.trim()).toBe('清除缓存')
+    expect(liveStatus().textContent).toBe('')
+  })
+  it.each(['config','media'] as const)('[cache-feedback] 减少动效（%s）跳过最小旋转延迟直接显示完成态',async source=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true
+    if(source==='config')config.animations=false
+    else win.matchMedia=(query:string)=>query.includes('prefers-reduced-motion')?{matches:true,onchange:null}:fixture.darkMode
+    await mount();runtimeSend.mockResolvedValueOnce({success:true})
+    const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-clear-cache"]')!
+    await eventOf(btn())();await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+    expect(btn().textContent?.trim()).toBe('已清除')
+    await vi.advanceTimersByTimeAsync(2200);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('idle')
+  })
+  it('[cache-feedback] 部分页面同步未完成时显示 cleared-pending 并在 3000ms 后复位',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true;await mount()
+    runtimeSend.mockResolvedValueOnce({success:true,invalidationPending:true})
+    const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-clear-cache"]')!
+    await eventOf(btn())();await vi.advanceTimersByTimeAsync(320);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared-pending')
+    expect(btn().textContent?.trim()).toBe('已清除')
+    expect(btn().getAttribute('title')).toBe('后台缓存已清除，部分页面仍在同步')
+    expect(document.querySelector('[data-testid="popup-cache-status"]')?.textContent).toBe('后台缓存已清除，部分页面仍在同步')
+    await vi.advanceTimersByTimeAsync(2999);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared-pending')
+    await vi.advanceTimersByTimeAsync(1);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('idle')
+  })
+  it('[cache-feedback] 失败与超时 0ms 呈现原位提示且可立即重试，未重试时 4000ms 复位',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true;await mount()
+    const error=vi.spyOn(console,'error').mockImplementation(()=>{})
+    const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-clear-cache"]')!
+    try{
+      runtimeSend.mockResolvedValueOnce({success:false,error:'fixture'})
+      await eventOf(btn())();await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('error')
+      expect(btn().hasAttribute('disabled')).toBe(false)
+      expect(btn().textContent?.trim()).toBe('清理失败')
+      expect(btn().getAttribute('title')).toBe('缓存清理失败，请点击“清除缓存”重试')
+      expect(document.querySelector('[data-testid="popup-cache-status"]')?.textContent).toBe('缓存清理失败，请点击“清除缓存”重试')
+      await vi.advanceTimersByTimeAsync(3999);await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('error')
+      await vi.advanceTimersByTimeAsync(1);await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('idle')
+
+      // 超时 0ms 进入 unconfirmed 且可直接重试成功
+      const hung=deferred()
+      runtimeSend.mockReturnValueOnce(hung.promise).mockResolvedValueOnce({success:true})
+      const pending=eventOf(btn())()
+      await vi.advanceTimersByTimeAsync(15000);await pending;await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('unconfirmed')
+      expect(btn().hasAttribute('disabled')).toBe(false)
+      expect(btn().textContent?.trim()).toBe('未确认')
+      expect(btn().getAttribute('title')).toBe('暂未确认清除结果，请稍后刷新')
+      await eventOf(btn())();await vi.advanceTimersByTimeAsync(320);await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+      await vi.advanceTimersByTimeAsync(2200);await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('idle')
+    }finally{error.mockRestore()}
+  })
+  it.each(['cached','pagehide','unmount'] as const)('[cache-feedback] %s 立即释放反馈定时器且重开不跳回旧状态',async reason=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true;await mount()
+    const schedules=vi.spyOn(globalThis,'setTimeout'),releases=vi.spyOn(globalThis,'clearTimeout')
+    runtimeSend.mockResolvedValue({success:true})
+    try{
+      await eventOf(document.querySelector('[data-testid="popup-clear-cache"]')!)();await drain()
+      const feedbackTimers=schedules.mock.results.filter((_,index)=>schedules.mock.calls[index][1]===320)
+      expect(feedbackTimers).toHaveLength(1)
+      const feedbackTimer=feedbackTimers[0].value
+      if(reason==='cached')shown.value=false;else if(reason==='pagehide')win.dispatchEvent(new win.Event('pagehide'));else app.unmount()
+      await drain();expect(releases).toHaveBeenCalledWith(feedbackTimer)
+      expect(state.cacheClearPhase).toBe('idle')
+      if(reason==='cached'){shown.value=true;await drain()}else if(reason==='pagehide'){win.dispatchEvent(new win.Event('pageshow'));await drain()}
+      if(reason!=='unmount'){
+        await vi.advanceTimersByTimeAsync(4000);await drain()
+        expect(state.cacheClearPhase).toBe('idle')
+        expect(document.querySelector('[data-testid="popup-clear-cache"]')?.getAttribute('data-cache-state')).toBe('idle')
+      }
+    }finally{schedules.mockRestore();releases.mockRestore()}
   })
   it('赞赏打开不抢新焦点，旧遮罩不能关闭新弹窗；Tab/Escape 保持焦点归属',async()=>{
     await mount();const outsider=document.createElement('button');document.body.appendChild(outsider);const pending=eventOf(document.querySelector('.donation-button')!)();focused=outsider;await pending;expect(focused).toBe(outsider);const oldOverlay=eventOf(document.querySelector('.donation-overlay')!),oldClose=eventOf(document.querySelector('.donation-close')!);oldClose();expect(focused).toBe(outsider);await drain();await eventOf(document.querySelector('.donation-button')!)();await drain();const qr=document.querySelector('.donation-qr-frame')!;eventOf(qr)();await drain();expect(qr.getAttribute('aria-pressed')).toBe('true');eventOf(qr)();await drain();expect(qr.getAttribute('aria-pressed')).toBe('false');const overlay=document.querySelector('.donation-overlay')!;oldOverlay({target:overlay,currentTarget:overlay});expect(state.donationVisible).toBe(true);focused=outsider;const tab=new win.Event('keydown',{cancelable:true});Object.assign(tab,{key:'Tab',shiftKey:false});document.dispatchEvent(tab);expect(focused).toBe(document.querySelector('.donation-close'));const reverse=new win.Event('keydown',{cancelable:true});Object.assign(reverse,{key:'Tab',shiftKey:true});document.dispatchEvent(reverse);expect(focused).toBe(document.querySelector('.donation-kofi'));const escape=new win.Event('keydown',{cancelable:true});Object.assign(escape,{key:'Escape'});document.dispatchEvent(escape);expect(state.donationVisible).toBe(false);expect(focused).toBe(document.querySelector('.donation-button'))
@@ -1432,7 +1564,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
       await mount()
       const errorHandler=vi.fn();app.config.errorHandler=errorHandler
       for(let i=0;i<100&&!document.querySelector('.brand-icon-link img.popup-brand-img');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
-      expect(document.querySelector('.brand-icon-link img.popup-brand-img')?.getAttribute('src')).toBe('/icon/128.png')
+      expect(document.querySelector('.brand-icon-link img.popup-brand-img')?.getAttribute('src')).toBe('/icon/64.png')
       runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0})
       for(let i=0;i<100&&!document.querySelector('[data-async-load-error="diagnostic"]');i++){await new Promise<void>(resolve=>rawSetTimeout(resolve,2));await settle()}
       const fallback=document.querySelector('[data-async-load-error="diagnostic"]')
@@ -1684,7 +1816,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
     await mount()
     expect(document.querySelector('[data-testid="popup-command-palette"]')).toBeNull()
     expect(document.querySelector('.header-actions .command-palette-entry')).toBeNull()
-    expect(state.config.commandPaletteEnabled).toBe(true)
+    expect(config.commandPaletteEnabled).toBe(true)
   })
   it('同语种诊断的 switch-language 动作在推荐语言不同时一键切换目标语言并重译，在推荐语言相同时聚焦目标语言下拉框',async()=>{
     localized=true

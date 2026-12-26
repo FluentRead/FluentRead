@@ -55,7 +55,7 @@ const props = withDefaults(defineProps<{
   transition: background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
 }
 
-.settings-item:hover { background: transparent; }
+.settings-item:not(.disabled):hover { background: var(--fr-nav-hover, var(--fr-color-surface-hover)); }
 .settings-item.disabled { opacity: .58; }
 
 .settings-item-copy {

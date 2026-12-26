@@ -10,6 +10,8 @@ import {parseHTML} from 'linkedom';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {App, Plugin} from 'vue';
 import {Config, normalizeConfig} from '@/src/core/config/model';
+import {projectPopupViewModel} from '@/src/app/background/popupViewModelMirror';
+import type {PopupViewModelV1} from '@/src/core/config/popupViewModel';
 import {customModelString} from '@/src/core/config/catalog';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 import {translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
@@ -19,7 +21,9 @@ import type {PopupActiveTab} from '@/src/app/popup/pageActions';
 const language = runtime.ref<UiLanguage>('zh-CN');
 const bundleRevision = runtime.ref(0);
 const config = new Config();
-const listeners = new Set<(value: Config) => void>();
+const listeners = new Set<(value: PopupViewModelV1) => void>();
+let vmRevision = 1;
+const projectConfig = (value: Config = config) => projectPopupViewModel(value, vmRevision, '0.0.35');
 const patches = vi.fn(), openOptions = vi.fn(), createTab = vi.fn(), runtimeSend = vi.fn();
 const queryTabs = vi.fn<() => Promise<PopupActiveTab[]>>();
 const send = vi.fn<(id: number, message: {type: string; action?: string}) => Promise<unknown>>();
@@ -32,7 +36,9 @@ function publish(update: (draft: Config) => void) {
   const next = normalizeConfig(config);
   update(next);
   Object.assign(config, next);
-  for (const listener of listeners) listener(next);
+  vmRevision += 1;
+  const vm = projectConfig(next);
+  for (const listener of listeners) listener(vm);
 }
 function summary() {
   const button = document.querySelector<HTMLButtonElement>('[data-testid="popup-feature-services"]');
@@ -54,8 +60,17 @@ vi.mock('webextension-polyfill', () => {
       getURL: (path: string) => 'extension://' + path, sendMessage: (...args: unknown[]) => runtimeSend(...args), openOptionsPage: () => openOptions()}}};
 });
 vi.mock('@/src/services/config/store', () => ({get config() {return config;}, configReady: Promise.resolve(),
-  subscribeConfig: (fn: (value: Config) => void) => {listeners.add(fn);return () => listeners.delete(fn);},
+  subscribeConfig: () => () => {},
   requestConfigPatch: async (value: unknown) => patches(value), handoffPendingConfigPatches: async () => {}}));
+vi.mock('@/src/app/popup/popupVmClient', () => ({
+  getPopupVm: () => projectConfig(),
+  ensurePopupVmReady: async () => projectConfig(),
+  refreshPopupVmFromBootstrap: async () => null,
+  getPopupVmHydrationStatus: () => 'ready',
+  subscribePopupVm: (fn: (value: PopupViewModelV1) => void) => {listeners.add(fn); return () => listeners.delete(fn);},
+  requestPopupPatch: async (value: unknown) => patches(value),
+  handoffPendingPopupPatches: async () => {},
+}));
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language, bundleRevision,
   t: (key: string, params?: Parameters<typeof translate>[2]) => translate(key, language.value, params),
   translateLegacy: (text: string) => translateLegacyText(text, language.value)})}));
@@ -69,6 +84,16 @@ vi.mock('@/src/app/popup/PopupDrawer', () => ({__esModule: true, default: {setup
   return () => attrs.modelValue || attrs['model-value'] ? runtime.h('div', {class: 'drawer-port'}, slots.default?.()) : null;}}}));
 vi.mock('@/src/app/popup/PopupServices.vue', () => ({__esModule: true, default: {emits: ['close'], setup(_: unknown, {emit}: any) {
   return () => runtime.h('button', {class: 'service-panel-close', onClick: () => emit('close')}, 'Close');}}}));
+vi.mock('@/src/app/popup/popupServicesLoader', () => ({
+  loadPopupServicesRuntime: async () => ({
+    config,
+    normalize: normalizeConfig,
+    subscribe: () => () => {},
+    persistPatch: async (value: unknown) => patches(value),
+    handoffPending: async () => {},
+    buildServiceOptions: () => [],
+  }),
+}));
 
 beforeEach(() => {
   vi.clearAllMocks();listeners.clear();tabUpdated.clear();language.value = 'zh-CN';bundleRevision.value = 0;
@@ -386,10 +411,10 @@ describe('Popup 首页关键信息', () => {
     const before = JSON.stringify(config);
     // 使用实际 i18n 插件和资源，只替换它的配置/浏览器/语言资源加载端口。
     vi.doMock('@/src/services/config/store', () => ({config, configReady: Promise.resolve(), getConfigRevision: () => 0,
-      subscribeConfig: (listener: (value: Config) => void) => {listeners.add(listener);return () => listeners.delete(listener);},
+      subscribeConfig: () => () => {},
       requestConfigPatch: patches}));
     vi.doMock('webextension-polyfill', () => ({default: {runtime: {sendMessage: vi.fn()}}}));
-    vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: async () => true, prepareUiLanguageBundleForBoot: async () => true}));
+    vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: async () => true, prepareUiLanguageBundleForBoot: async () => true, ensurePopupUiLanguageBundle: async () => true, preparePopupUiLanguageBundleForBoot: async () => true}));
     try {
       const {createUiI18nPlugin} = await vi.importActual<typeof import('@/src/ui/i18n')>('@/src/ui/i18n');
       await mount(createUiI18nPlugin({documentRoot: document.body}));
@@ -557,6 +582,51 @@ describe('Popup 首页关键信息', () => {
     await mount();
     expect(tooltipDisabledOf('[data-testid="sidebar-translation"]')).toBe('true');
   });
+
+  it('品牌图标悬停显示双击官网提示且单击不跳转，双击与键盘 Enter 打开官网并支持暂停态与异常回退', async () => {
+    const closeSpy = vi.fn();
+    vi.stubGlobal('close', closeSpy);
+    await mount();
+    const brandLink = () => document.querySelector<HTMLAnchorElement>('.brand-icon-link')!;
+    const brandTooltipContent = () => document.querySelector<HTMLElement>('[data-testid="popup-brand-tooltip"]')!;
+
+    expect(brandLink().getAttribute('href')).toBe('https://read.thinkstu.com');
+    expect(brandLink().getAttribute('aria-label')).toBe('流畅阅读 · 双击跳转到官网');
+    expect(brandTooltipContent().textContent).toContain('双击跳转到官网');
+    expect(brandTooltipContent().textContent).toContain('read.thinkstu.com');
+
+    // 切换英文时提示文案与无障碍名称同步更新
+    language.value = 'en-US';await settle();
+    expect(brandLink().getAttribute('aria-label')).toBe('FluentRead · Double-click to open official website');
+    expect(brandTooltipContent().textContent).toContain('Double-click to open official website');
+
+    // 单击阻止默认跳转，不打开官网也不关闭弹窗
+    const singleClick = new window.Event('click', {cancelable: true});
+    brandLink().dispatchEvent(singleClick);await settle();
+    expect(singleClick.defaultPrevented).toBe(true);
+    expect(createTab).not.toHaveBeenCalled();
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    // 双击打开官网并关闭弹窗
+    brandLink().dispatchEvent(new window.Event('dblclick', {cancelable: true}));await settle();
+    expect(createTab).toHaveBeenCalledExactlyOnceWith({url: 'https://read.thinkstu.com'});
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    // 键盘 Enter（含插件暂停态）也能打开官网
+    createTab.mockClear();closeSpy.mockClear();
+    publish(next => {next.on = false;});await settle();
+    const enterKey = Object.assign(new window.Event('keydown', {cancelable: true}), {key: 'Enter'});
+    brandLink().dispatchEvent(enterKey);await settle();
+    expect(enterKey.defaultPrevented).toBe(true);
+    expect(createTab).toHaveBeenCalledExactlyOnceWith({url: 'https://read.thinkstu.com'});
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    // 创建标签页失败时保持弹窗打开，不抛未捕获异常
+    createTab.mockRejectedValueOnce(new Error('tab create failed'));
+    closeSpy.mockClear();
+    brandLink().dispatchEvent(new window.Event('dblclick', {cancelable: true}));await settle();
+    expect(closeSpy).not.toHaveBeenCalled();
+  });
 });
 
 vi.mock('@/src/app/popup/PopupLanguageSelect.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
@@ -564,6 +634,10 @@ vi.mock('@/src/app/popup/PopupLanguageSelect.vue', () => ({default: {setup(_: un
 vi.mock('@/src/features/self-help/ui/DiagnosticNotice.vue', () => ({__esModule: true, default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
 
 vi.mock('@/src/ui/components/ServiceIcon.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
+vi.mock('@/src/app/popup/PopupServiceAvatar.vue', () => ({
+  default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}},
+  ensurePopupServiceBrandIconsLoaded: () => Promise.resolve(),
+}));
 
 vi.mock('@/src/ui/components/UiLanguageOnboarding.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('div', attrs, slots.default?.());}}}));
 

@@ -14,6 +14,7 @@ import {
     prepareConfigPatchRequest,
     prepareConfigSaveRequest,
     saveConfig,
+    subscribeConfig,
 } from '@/src/services/config/store';
 import {
     configAutoBackupsReady,
@@ -46,7 +47,12 @@ import {
     type LazySingleBackgroundHandlerHandle,
 } from './lazyMessageHandlers';
 import {createConfigAutoBackupRestoreHandler} from './handlers/configAutoBackup';
-import {createConfigStorageReadHandler, createPopupStartupHandler} from './handlers/configStorage';
+import {
+    createConfigStorageReadHandler,
+    createPopupBootstrapHandler,
+    createPopupStartupHandler,
+} from './handlers/configStorage';
+import {createPopupViewModelMirror, type PopupViewModelSessionStorage} from './popupViewModelMirror';
 import {createConfigCountIncrementHandler} from './handlers/configCount';
 import {createConfigHistoryHandler} from './handlers/configHistory';
 import {createOfficialSiteRuleHandlers} from './officialSiteRuleRuntime';
@@ -194,6 +200,21 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
         runMutation: mutations.run,
         isExtensionUrl,
     });
+    const popupVmMirror = createPopupViewModelMirror({
+        ready: configReady,
+        getConfig: () => config,
+        getRevision: getConfigRevision,
+        subscribe: subscribeConfig,
+        getExtVersion: () => {
+            try {
+                return browser.runtime.getManifest().version || '';
+            } catch {
+                return '';
+            }
+        },
+        sessionStorage: (browser.storage as {session?: PopupViewModelSessionStorage} | undefined)?.session,
+        warn: (message, error) => console.warn(message, error),
+    });
     return [
         ...createOfficialSiteRuleHandlers<TContext>(),
         googleDriveHandler,
@@ -206,6 +227,11 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
         createPopupStartupHandler({
             ready: configReady,
             getSetupCompleted: () => config.uiLanguageSetupCompleted,
+            isExtensionUrl,
+        }),
+        createPopupBootstrapHandler({
+            ready: configReady,
+            getPopupViewModel: () => popupVmMirror.syncNow(),
             isExtensionUrl,
         }),
         createConfigStorageReadHandler({

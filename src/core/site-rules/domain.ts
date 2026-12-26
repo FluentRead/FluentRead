@@ -155,15 +155,20 @@ export function normalizeFloatingBallDisabledDomains(value: unknown): string[] {
     return normalizeSiteDomains(value);
 }
 
-function isSiteInDomainList(input: string | URL, domains: unknown): boolean {
-    if (!Array.isArray(domains) || domains.length === 0) return false;
+/** 在域名列表中查找与当前页面匹配的可注册域名，与 subframeDomain 保持 1:1 导出契约。 */
+export function findMatchingSiteDomain(input: string | URL, domains: unknown): string | null {
+    if (!Array.isArray(domains) || domains.length === 0) return null;
     const currentDomain = getSiteBaseDomain(input);
-    if (!currentDomain) return false;
+    if (!currentDomain) return null;
     // 匹配只需要存在性；命中后不再解析其余条目，也不建立无用途的去重名单。
     for (const item of domains) {
-        if (typeof item === 'string' && getSiteBaseDomain(item) === currentDomain) return true;
+        if (typeof item === 'string' && getSiteBaseDomain(item) === currentDomain) return currentDomain;
     }
-    return false;
+    return null;
+}
+
+function isSiteInDomainList(input: string | URL, domains: unknown): boolean {
+    return findMatchingSiteDomain(input, domains) !== null;
 }
 
 export function isAlwaysTranslateSite(

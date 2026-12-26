@@ -1572,4 +1572,60 @@ describe('translation API request lifecycle performance', () => {
     }
   });
 
+  it('translateVideoText 对 prefetch 字幕使用 batch 优先级，当前字幕保持 interactive', async () => {
+    mocks.sendMessage.mockResolvedValue('译文');
+    await translateVideoText('Prefetched cue', undefined, undefined, {prefetch: true});
+    await translateVideoText('Active cue');
+    expect(mocks.sendMessage.mock.calls[0]?.[0]).toMatchObject({origin: 'Prefetched cue', priority: 'batch'});
+    expect(mocks.sendMessage.mock.calls[1]?.[0]).toMatchObject({origin: 'Active cue', priority: 'interactive'});
+  });
+
+  it('translateVideoTextBatch 支持空数组、空白跳过、单句直通、AI 多段合批与返回格式校验', async () => {
+    const {translateVideoTextBatch} = await import('@/src/services/translation/client');
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(translateVideoTextBatch(['Cue'], preAborted.signal)).rejects.toMatchObject({name: 'AbortError'});
+    await expect(translateVideoTextBatch([])).resolves.toEqual([]);
+    await expect(translateVideoTextBatch([' ', '\t'])).resolves.toEqual([' ', '\t']);
+
+    mocks.sendMessage.mockResolvedValueOnce('单句译文');
+    await expect(translateVideoTextBatch(['Only one', '   '], undefined, 'en', {prefetch: true})).resolves.toEqual(['单句译文', '   ']);
+    expect(mocks.sendMessage.mock.calls[0]?.[0]).toMatchObject({origin: 'Only one', priority: 'batch'});
+
+    mocks.config.service = 'openai';
+    mocks.config.videoService = 'openai';
+    mocks.config.nativeBatchTranslationEnabled = {openai: false};
+    mocks.sendMessage.mockResolvedValueOnce(['译A', '译B']);
+    await expect(translateVideoTextBatch(['Cue A', 'Cue B', ''], undefined, 'en', {
+      subtitleContext: 'ctx',
+      discourseContext: 'disc',
+    })).resolves.toEqual(['译A', '译B', '']);
+    expect(mocks.sendMessage.mock.calls[1]?.[0]).toMatchObject({
+      origin: ['Cue A', 'Cue B'],
+      priority: 'batch',
+      aiMultiSegment: true,
+      subtitleContext: 'ctx',
+      discourseContext: 'disc',
+    });
+
+    mocks.sendMessage.mockResolvedValueOnce(['译C', '译D']);
+    await expect(translateVideoTextBatch(['Cue C', 'Cue D'], undefined, 'en', {prefetch: false})).resolves.toEqual(['译C', '译D']);
+    expect(mocks.sendMessage.mock.calls[2]?.[0]).toMatchObject({origin: ['Cue C', 'Cue D'], priority: 'interactive'});
+
+    // Non-AI service omits aiMultiSegment
+    mocks.config.service = 'google';
+    mocks.config.videoService = 'google';
+    mocks.sendMessage.mockResolvedValueOnce(['G1', 'G2']);
+    await expect(translateVideoTextBatch(['X1', 'X2'])).resolves.toEqual(['G1', 'G2']);
+    expect(mocks.sendMessage.mock.calls[3]?.[0].aiMultiSegment).toBeUndefined();
+
+    // Invalid batch shapes throw for scheduler fallback
+    mocks.sendMessage.mockResolvedValueOnce('not-array');
+    await expect(translateVideoTextBatch(['A', 'B'])).rejects.toThrow('批量翻译返回格式异常');
+    mocks.sendMessage.mockResolvedValueOnce(['only-one']);
+    await expect(translateVideoTextBatch(['A', 'B'])).rejects.toThrow('批量翻译返回格式异常');
+    mocks.sendMessage.mockResolvedValueOnce(['ok', 123]);
+    await expect(translateVideoTextBatch(['A', 'B'])).rejects.toThrow('批量翻译返回格式异常');
+  });
+
 });

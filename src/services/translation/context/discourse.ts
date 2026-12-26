@@ -293,6 +293,17 @@ function definitionScore(source: string, tokens: ReadonlyMap<string, boolean>): 
     return matches.size * 3 + acronyms * 4 + (strongDefinitionMarker.test(source) ? 10 : definitionMarker.test(source) ? 1 : 0);
 }
 
+function trimRollingAnchor(text: string, maxSentences = 2, maxChars = 240): string {
+    const trimmed = text.trim();
+    if (trimmed.length <= maxChars) return trimmed;
+    const sentences = trimmed.match(/[^.!?。！？]+[.!?。！？]?/gu);
+    if (sentences && sentences.length > maxSentences) {
+        const tail = sentences.slice(-maxSentences).map(part => part.trim()).filter(Boolean).join(' ');
+        return tail.length <= maxChars ? tail : tail.slice(-maxChars);
+    }
+    return trimmed.slice(0, maxChars);
+}
+
 function evidenceFor(block: StoredBlock, kind: Evidence['kind'], source: string, translation?: string): Evidence {
     const evidence: Evidence = {
         kind,
@@ -327,6 +338,18 @@ export function createDiscourseContext() {
         frozenInput = undefined;
         frozenFingerprint = '';
         focusedSection = undefined;
+    }
+
+    function storePair(liveBlock: StoredBlock, source: string, translation: string, confirmed: boolean) {
+        if (!source.trim() || !translation.trim()) return;
+        const key = `${liveBlock.key}:${source}`;
+        if (pairs.get(key)?.confirmed && !confirmed) return;
+        pairs.delete(key);
+        pairs.set(key, {block: liveBlock, source, translation, confirmed});
+        if (pairs.size > discourseContextLimits.pairs) {
+            const oldest = [...pairs].find(([, pair]) => !pair.confirmed) ?? [...pairs][0];
+            pairs.delete(oldest[0]);
+        }
     }
 
     /** 显式 revision 由采集器保证正文变化时更新，允许同一版本的有界窗口移动而不丢失译文。 */
@@ -465,20 +488,33 @@ export function createDiscourseContext() {
             scored.sort((left, right) => right.score - left.score);
             return scored.map(item => item.evidence);
         };
+        const stableConfirmed = eligiblePairs
+            .filter(pair => pair.confirmed)
+            .sort((left, right) => left.block.index - right.block.index)
+            .map(pair => evidenceFor(pair.block, 'user_confirmed', pair.source, pair.translation));
+        const rollingMachine = eligiblePairs
+            .filter(pair => !pair.confirmed)
+            .slice(0, 2)
+            .map(pair => evidenceFor(pair.block, 'previous_machine', trimRollingAnchor(pair.source), trimRollingAnchor(pair.translation)));
+        const rollingNearby = nearby
+            .reverse()
+            .filter(block => !eligiblePairs.some(pair => pair.block.key === block.key))
+            .map(block => evidenceFor(block, 'nearby', trimRollingAnchor(block.source)));
+        // 稳定前缀（用户确认、章节开头、定义）固定在前，易变的滚动尾部与当前位置置后，最大化 LLM 前缀缓存命中率。
         const candidates: Evidence[] = [
-            ...eligiblePairs.filter(pair => pair.confirmed).map(pair => evidenceFor(pair.block, 'user_confirmed', pair.source, pair.translation)),
+            ...stableConfirmed,
             ...(sectionOpening && !nearby.includes(sectionOpening) ? [evidenceFor(sectionOpening, 'section_opening', sectionOpening.source)] : []),
             ...definitions(true, tokens),
-            ...eligiblePairs.filter(pair => !pair.confirmed).map(pair => evidenceFor(pair.block, 'previous_machine', pair.source, pair.translation)),
-            ...nearby.reverse().filter(block => !eligiblePairs.some(pair => pair.block.key === block.key)).map(block => evidenceFor(block, 'nearby', block.source)),
             ...definitions(false, crossTokens),
+            ...rollingMachine,
+            ...rollingNearby,
         ];
         const reference = {
             version: 1,
             section: current.section,
-            position: current.position,
             ...referencePolicy,
             evidence: [] as Evidence[],
+            position: current.position,
         };
         let encodedLength = encode(reference).length;
         const admitted = new Set<string>();
@@ -507,20 +543,24 @@ export function createDiscourseContext() {
                 if (!liveBlock || liveBlock.sourceRevision !== current.sourceRevision) return;
                 committed = true;
                 originCopies.forEach((source, index) => {
-                    const translation = translations[index].slice(0, discourseContextLimits.blockCharacters);
-                    if (!source.trim() || !translation.trim()) return;
-                    const key = `${current.key}:${source}`;
-                    if (pairs.get(key)?.confirmed && !confirmed) return;
-                    pairs.delete(key);
-                    pairs.set(key, {block: liveBlock, source, translation, confirmed});
-                    if (pairs.size > discourseContextLimits.pairs) {
-                        const oldest = [...pairs].find(([, pair]) => !pair.confirmed) ?? [...pairs][0];
-                        pairs.delete(oldest[0]);
-                    }
+                    storePair(liveBlock, source, translations[index].slice(0, discourseContextLimits.blockCharacters), confirmed);
                 });
             },
         };
     }
 
-    return {replace, prepare, clear};
+    /** 轻量直写已译片段，避免批内提交时反复触发 replace 与 prepare 全量扫描。 */
+    function commitBlock(blockId: string, source: string, translation: string, confirmed = false): boolean {
+        const liveBlock = blocksByKey.get(fingerprint([blockId]));
+        if (!liveBlock) return false;
+        storePair(
+            liveBlock,
+            source.slice(0, discourseContextLimits.blockCharacters),
+            translation.slice(0, discourseContextLimits.blockCharacters),
+            confirmed,
+        );
+        return true;
+    }
+
+    return {replace, prepare, commitBlock, clear};
 }

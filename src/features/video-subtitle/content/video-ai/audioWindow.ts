@@ -10,6 +10,7 @@ export const VIDEO_AI_SAMPLE_RATE = 16_000;
 const AMBIENT_SILENCE_MAX_RMS = 0.0018;
 const AMBIENT_SILENCE_MAX_PEAK = 0.008;
 const AMBIENT_SILENCE_MAX_ACTIVE_FRAME_RATIO = 0.02;
+const AMBIENT_SILENCE_ACTIVE_FRAME_RMS = 0.0025;
 const BASE64_CODES = new Uint8Array(64);
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 for (let index = 0; index < 64; index += 1) BASE64_CODES[index] = BASE64_ALPHABET.charCodeAt(index);
@@ -178,8 +179,8 @@ export class VideoAiStreamingResampler {
 }
 
 /**
- * 与 Worker 输入共用数字静音门；非零声音交由模型识别，不能以固定音量
- * 推断没有人声。RMS 与活动帧比例仅作统计，不因长停顿稀释整片语音。
+ * 与 Worker 输入共用数字静音门；active 仅判断是否存在超过数字静音步长的非零声音，
+ * activeFrameRatio 按环境底噪帧门统计，供环境底噪静音过滤使用。
  */
 export function measureVideoAiSpeechActivity(
   audio: Float32Array,
@@ -205,7 +206,7 @@ export function measureVideoAiSpeechActivity(
       energy += squared;
     }
     const frameRms = Math.sqrt(frameEnergy / Math.max(1, frameEnd - frameStart));
-    if (frameRms > WHISPER_DIGITAL_SILENCE_PEAK) activeFrames += 1;
+    if (frameRms > AMBIENT_SILENCE_ACTIVE_FRAME_RMS) activeFrames += 1;
     frameCount += 1;
   }
 

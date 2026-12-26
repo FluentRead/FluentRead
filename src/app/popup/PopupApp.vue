@@ -3,9 +3,9 @@
  默认布局：以原有玫红配色和独立卡片组织语言、服务与翻译，各控件使用固定槽位；完整服务名和局部翻译用途可由悬停或聚焦查看。
  服务启用：默认服务提示和功能选择同步用户关闭状态，具体候选与旧选择保护由 PopupServices 执行。
  文件职责：实现浏览器 Popup 的主交互界面，连接当前标签页状态、翻译配置、可插拔皮肤、功能抽屉和高频操作，让现场开关与显示操作保持简短，将长期偏好引导到对应设置页，并为从划词抽屉打开的设置保留明确返回原网页的入口。
- 主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的智能高亮、译文字体与双语/仅译文图标组成紧凑三图标工具栏与网站规则同行，共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域，内部图标在悬停和键盘聚焦时缓慢单次摇摆并遵循动画偏好，停留后显示可用 Escape 关闭的官网提示；全文翻译进度与完成状态由主按钮反馈，失败时在主操作内的预留区域呈现自助诊断入口，不挤动网站开关，配置修复定位当前服务，本地报告由用户预览并手动导出；翻译卡片底部不展示额外 `.notice` 提示行以避免撑动弹窗布局，仅抽屉内保留错误提示并在抽屉关闭时清理；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并通过开关自身状态反馈保存忙碌与结果；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
+ 主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的智能高亮、译文字体与双语/仅译文图标组成紧凑三图标工具栏与网站规则同行，共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域且悬停不再跳动，停留或键盘聚焦后显示可用 Escape 关闭的“双击跳转到官网”提示，双击或按 Enter 打开官网；全文翻译进度与完成状态由主按钮反馈，失败时在主操作内的预留区域呈现自助诊断入口，不挤动网站开关，配置修复定位当前服务，本地报告由用户预览并手动导出；翻译卡片底部不展示额外 `.notice` 提示行以避免撑动弹窗布局，仅抽屉内保留错误提示并在抽屉关闭时清理；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并通过开关自身状态反馈保存忙碌与结果；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
  信息层级：服务摘要左侧保留网页默认服务与配置模型，右侧叠放所有已分配的去重服务图标（最多 4 个槽位，超出以 +N 表示），悬停提示同步列出全部已分配服务；悬停和划词的快捷开关与标题同排，独立快捷方案的作用范围仍明确说明，圈选快捷键只在操作示意中展示。
- 缓存清理：每次清理拥有独立的可取消等待，失活或卸载释放旧等待，超时恢复按钮，后台完成或失败后恢复按钮状态，不在翻译卡片增加提示行；全局暂停不取消清理，旧回复不能覆盖新请求。
+ 缓存清理：每次清理拥有独立的可取消等待，失活或卸载释放旧等待与反馈定时器；clearingCache 严格跟踪真实后台请求，独立 cacheClearPhase 驱动最小旋转节拍（减少动效下为 0ms）、成功/部分同步/未确认/失败原位图标与文案停留并经外部 live region 播报，全局暂停不取消清理，旧回复不能覆盖新请求，不在翻译卡片增加提示行。
  顶部入口：支持的浏览器提供带悬停和键盘提示的侧边栏图标，按配置从当前标签页或窗口打开 Chromium 面板，Firefox 直接使用原生侧栏；保留打开所需的用户手势，成功后关闭弹窗，失败保留重试入口；赞助按钮位于设置按钮左侧，以咖啡图标配“赞助”文字与完整支持提示呈现。插件关闭时顶栏版本槽位直接展示“插件已关闭”以避免窄栏截断，翻译操作区在悬停或键盘聚焦时弹出带箭头与“去设置”快捷入口的定制提示卡片并支持 Escape 收起，同时为其余禁用控件提供统一的开启提示、抑制功能本身冗余 tooltip；站点禁用或抽屉/赞赏覆盖层打开时继续抑制冗余悬停提示，并保留无障碍名称与站点级仅译文原因说明。
  模块边界：组件编排 UI、浏览器导航事件与生命周期；页内面板通过授权来源固定发起网页，页面消息归属由 pageActions 管理，不实现翻译 provider、缓存存储或 content 挂载；公共配置由 services/config 管理；配置草稿复用共享编辑会话，保留 post 合并和关闭补丁交接。
 -->
@@ -29,7 +29,7 @@
       v-if="showLanguageOnboarding"
       :initial-language="onboardingLanguage"
       :enable-scenario-step="true"
-      :current-config="config"
+      :current-config="servicesConfig ?? undefined"
       :apply-scenario-patch="applyOnboardingScenarioPatch"
       @confirmed="handleLanguageOnboardingConfirmed"
     />
@@ -42,8 +42,9 @@
           :trigger="['hover', 'focus']"
           :trigger-keys="[]"
           :disabled="!popupContext.active.value || drawerVisible || donationVisible"
-          :show-after="500"
+          :show-after="250"
           :hide-after="0"
+          :enterable="false"
           :persistent="false"
           :show-arrow="false"
           placement="bottom-start"
@@ -52,20 +53,22 @@
           popper-class="popup-brand-tooltip"
         >
           <template #content>
-            <span class="brand-tooltip-copy"><span>{{ t('common.brand') }} · {{ t('options.aboutWebsite') }}</span><small>read.thinkstu.com</small></span>
+            <span class="brand-tooltip-copy" data-testid="popup-brand-tooltip"><span>{{ t('popup.brand.doubleClickWebsite') }}</span><small>read.thinkstu.com</small></span>
           </template>
           <a
             class="brand-icon-link"
-            href="https://read.thinkstu.com"
+            :href="OFFICIAL_WEBSITE_URL"
             target="_blank"
             rel="noopener noreferrer"
-            :aria-label="t('options.aboutWebsite')"
-            :data-animated="config.animations"
+            :aria-label="`${t('common.brand')} · ${t('popup.brand.doubleClickWebsite')}`"
+            @click.prevent
+            @dblclick="popupActions.website"
+            @keydown.enter.prevent="popupActions.website"
           >
             <span v-if="activeInterfaceSkin === 'default'" class="popup-brand-wrap" data-brand-skin="default">
-              <img class="popup-brand-img" src="/icon/128.png" alt="" width="32" height="32" />
+              <img class="popup-brand-img" src="/icon/64.png" alt="" width="32" height="32" />
             </span>
-            <PopupBrandIcon v-else :skin="activeInterfaceSkin" src="/icon/128.png" />
+            <PopupBrandIcon v-else :skin="activeInterfaceSkin" src="/icon/64.png" />
           </a>
         </UiTooltip>
         <div class="brand-copy">
@@ -164,14 +167,16 @@
           <template #content><span class="translation-tool-tooltip-copy popup-label-tooltip-copy" data-i18n-ignore>{{ providerSummaryTitle }}</span></template>
           <button class="provider-summary" type="button" data-testid="popup-feature-services" data-i18n-ignore
             :aria-label="providerSummaryLabel" :aria-description="providerSummaryHelp" aria-haspopup="dialog"
-            :aria-expanded="drawerVisible && activeDrawer === 'services'" :onClick="popupActions.services">
+            :aria-expanded="drawerVisible && activeDrawer === 'services'"
+            @pointerenter="prewarmServicesDrawer" @focusin="prewarmServicesDrawer"
+            :onClick="popupActions.services">
             <span class="provider-summary-copy">
               <span class="provider-summary-heading"><small>{{ t('popup.providers.title') }}</small><strong>{{ providerLabel(config.service) }}</strong></span>
               <small v-if="providerSummaryModel" class="provider-summary-model">{{ providerSummaryModel }}</small>
             </span>
             <span class="provider-summary-icons" aria-hidden="true">
               <span v-for="service in visibleAssignedProviders" :key="service" class="provider-avatar">
-                <ServiceIcon :service="service" :label="providerLabel(service)" size="small" />
+                <PopupServiceAvatar :service="service" :label="providerLabel(service)" />
               </span>
               <span v-if="overflowProviderCount > 0" class="provider-avatar provider-overflow">+{{ overflowProviderCount }}</span>
               <span class="provider-summary-chevron">›</span>
@@ -255,7 +260,7 @@
           <button class="plugin-disabled-settings-link" type="button" data-testid="popup-disabled-banner-settings" :onClick="popupActions.generalSettings">{{ translateLegacy('去设置') }}</button>
         </span>
       </div>
-      <p v-if="thunderbirdPageNotice" class="notice error" data-testid="thunderbird-page-notice" role="alert">{{ notice }}</p>
+      <p v-if="thunderbirdPageNotice" class="notice error" data-testid="thunderbird-page-notice" role="alert">{{ translateLegacy(notice) }}</p>
       <PopupSafariSiteAccessCard
         v-if="safariSiteAccessPromptVisible"
         :origin-pattern="safariSiteOriginPattern"
@@ -418,7 +423,7 @@
         href="https://github.com/Bistutu/FluentRead"
         target="_blank"
         rel="noreferrer"
-        aria-label="在 GitHub 查看流畅阅读开源项目"
+        :aria-label="translateLegacy('在 GitHub 查看流畅阅读开源项目')"
         :title="t('popup.openSourceProject')"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -427,9 +432,35 @@
         <span>{{ t('popup.openSourceProject') }}</span>
         <span class="external-mark" aria-hidden="true">↗</span>
       </a>
-      <button type="button" :disabled="clearingCache" :title="clearingCache ? translateLegacy('清理中…') : t('popup.clearCache')" :onClick="popupActions.cache">{{ clearingCache ? translateLegacy('清理中…') : t('popup.clearCache') }}</button>
+      <button
+        type="button"
+        class="cache-clear-button"
+        :class="`is-${cacheClearPhase}`"
+        data-testid="popup-clear-cache"
+        :data-cache-state="cacheClearPhase"
+        data-i18n-ignore
+        :disabled="cacheClearBusy"
+        :aria-busy="cacheClearBusy"
+        :aria-label="cacheClearAriaLabel"
+        :title="cacheClearTooltip"
+        :onClick="popupActions.cache"
+      >
+        <span v-if="cacheClearPhase === 'clearing'" class="cache-clear-spinner" aria-hidden="true" />
+        <svg v-else-if="cacheClearPhase === 'cleared' || cacheClearPhase === 'cleared-pending'" class="cache-clear-icon is-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.5 8.5 6.5 11.5 12.5 4.8" />
+        </svg>
+        <svg v-else-if="cacheClearPhase === 'unconfirmed' || cacheClearPhase === 'error'" class="cache-clear-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" />
+          <path d="M8 5v3.2M8 10.9h.01" />
+        </svg>
+        <svg v-else class="cache-clear-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.8 4.5h10.4M6 4.5V3.3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2M4.3 4.5l.6 8a1 1 0 0 0 1 .9h4.2a1 1 0 0 0 1-.9l.6-8" />
+        </svg>
+        <span class="cache-clear-label">{{ cacheClearLabel }}</span>
+      </button>
     </footer>
     </template>
+    <span class="popup-sr-only" role="status" aria-live="polite" data-testid="popup-cache-status" data-i18n-ignore>{{ cacheClearLiveStatus }}</span>
 
     <el-drawer
       v-if="drawerMounted"
@@ -457,11 +488,11 @@
             <p v-if="activeDrawer === 'hover' && quickHoverProfiles.length" class="independent-profile-note">{{ t('popup.quickTranslation.defaultOnly', {count: quickHoverProfiles.length}) }}</p>
           </div>
         </div>
-        <button type="button" aria-label="关闭" :onClick="drawerActions.close">×</button>
+        <button type="button" :aria-label="t('common.close')" :onClick="drawerActions.close">×</button>
         </header>
 
       <div v-if="activeDrawer === 'services'" class="drawer-content provider-drawer-content">
-        <PopupServices ref="servicesPanel" :config="config" :service-options="allServiceOptions" :active="drawerVisible && activeDrawer === 'services'" :onClose="drawerActions.close" :onConfigureService="drawerActions.configureService" />
+        <PopupServices v-if="servicesConfig" ref="servicesPanel" :config="servicesConfig" :service-options="allServiceOptions" :active="drawerVisible && activeDrawer === 'services'" :onClose="drawerActions.close" :onConfigureService="drawerActions.configureService" />
       </div>
       <PopupSecondaryDrawerContent
         v-else
@@ -481,7 +512,7 @@
         :on-open-site-settings="popupActions.siteSettings"
       />
 
-        <p v-if="notice && noticeType === 'error'" class="notice error" role="alert">{{ notice }}</p>
+        <p v-if="notice && noticeType === 'error'" class="notice error" role="alert">{{ translateLegacy(notice) }}</p>
         <button v-if="activeDrawer !== 'services'" class="drawer-settings-link" type="button" data-i18n-ignore :onClick="drawerActions.options">
           <span><strong>{{ t('popup.quickSettings.moreSettings') }}</strong></span>
           <span aria-hidden="true">↗</span>
@@ -502,46 +533,41 @@ import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '
 import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRefs, watch } from 'vue';
 import browser from 'webextension-polyfill';
 import type {Tabs} from 'webextension-polyfill';
+import type {Config} from '@/src/core/config/model';
 import {
-  config as runtimeConfig,
-  configReady,
-  handoffPendingConfigPatches,
-  requestConfigPatch,
-  subscribeConfig,
-} from '@/src/services/config/store';
-import {normalizeConfig, type Config} from '@/src/core/config/model';
-import {createApiKeyCheckRevision} from '@/src/core/config/apiKeyCheckIdentity';
-import {resolveUiLanguageFromLocale, type UiLanguage} from '@/src/core/i18n';
+  applyPopupPatchToViewModel,
+  clonePopupViewModel,
+  diffPopupPatch,
+  findPopupQuickHotkeyConflict,
+  popupQuickActionKey,
+  type PopupQuickTranslationProfileSummary,
+  type PopupViewModelV1,
+} from '@/src/core/config/popupViewModel';
+import {resolveUiLanguageFromLocale, type UiLanguage} from '@/src/core/i18n/language';
+import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {
   getMultilingualTargetLanguageLabel,
-  options,
-  resolveConfiguredModel,
-  servicesType,
-} from '@/src/core/config/catalog';
-import {getTargetLanguageForUiLanguage} from '@/src/core/config/catalog/targetLanguageLabels';
+  getTargetLanguageForUiLanguage,
+} from '@/src/core/config/catalog/targetLanguageLabels';
 import {isLanguageCodeMatch} from '@/src/core/language/codes';
-import {
-  enabledQuickTranslationProfiles,
-  findEnabledQuickTranslationHotkeyConflict,
-    quickTranslationActionKey,
-  type QuickTranslationProfile,
-} from '@/src/core/config/quickTranslation';
 import {resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {areaTranslationHotkeyDisplayName, resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation';
 import {sectionTranslationHotkeyDisplayName} from '@/src/core/config/sectionTranslation';
-import {
-  getCustomOpenAIProvider,
-  withCustomOpenAIServiceOptions,
-} from '@/src/core/config/customOpenAI';
-import {withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
-import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
-import { getMissingCredentialMessage } from '@/src/core/config/validation';
 import {
   interfaceSkinUsesContentHeight,
   type InterfaceSkin,
   type PopupQuickFeatureId,
 } from '@/src/core/config/interfaceAppearance';
 import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/subframeDomain';
+import {
+  ensurePopupVmReady,
+  getPopupVm,
+  handoffPendingPopupPatches,
+  refreshPopupVmFromBootstrap,
+  requestPopupPatch,
+  subscribePopupVm,
+} from './popupVmClient';
+import type {PopupServicesRuntime} from './popupServicesLoader';
 import {createPopupPageActions, isSafariSiteAccessDiagnostic, type PopupPageState, type PopupSiteRulePatch} from './pageActions';
 import {createPopupTabSource} from './sourceTab';
 import {createPopupPageFontActions, type PopupPageFontState} from './pageFontActions';
@@ -560,12 +586,18 @@ import {createPopupKeydownHandler, observePopupDrawerViewport} from './usePopupD
 import {getEmbeddedPopupTabId, closePopupSurface} from './embedded';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {useSafariFreePool} from './useSafariFreePool';
-import {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
 import {applyInterfaceFont, applyInterfaceReducedMotion, applyInterfaceSkin, persistPopupStartupAppearance, resolveRuntimeInterfaceSkin} from '@/src/ui/interfaceAppearance';
 import {ensureInterfaceSkinStyles} from '@/src/ui/interfaceSkinStyles';
-import { requestTranslationCacheClear } from './cache';
+import {
+  requestTranslationCacheClear,
+  resolvePopupCacheClearFinishDelayMs,
+  resolvePopupCacheClearHoldMs,
+  resolvePopupCacheClearPresentation,
+  type PopupCacheClearOutcomePhase,
+  type PopupCacheClearPhase,
+} from './cache';
 import {TranslationCacheRequestTimeoutError} from '@/src/services/translation/cacheRequest';
-import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
+import PopupServiceAvatar, {ensurePopupServiceBrandIconsLoaded} from './PopupServiceAvatar.vue';
 import {popupQuickFeatureIconPaths, popupQuickFeatureIconTones, type PopupQuickFeatureIconTone} from '@/src/ui/popupQuickFeatureIcons';
 import {useUiI18n} from '@/src/ui/i18n';
 import {getThunderbirdPopupMessages} from '@/src/core/i18n/messages/thunderbirdPopup';
@@ -575,10 +607,6 @@ import {isBrowserTabId} from '@/src/platform/browser/ids';
 import {canOpenTranslationSidepanel, openTranslationSidepanel} from '@/src/platform/browser/translationSidepanel';
 import {getOriginDisplayHost, hasSafariOriginAccess, requestSafariOriginAccess, toOriginMatchPattern} from '@/src/platform/browser/safariSitePermissions';
 import {createPdfReaderUrl, getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource';
-import {
-  getTranslationServiceUnavailableMessage,
-  isTranslationServiceAvailable,
-} from '@/src/services/translation/capabilities';
 
 type DrawerName = 'services' | 'hover' | 'selection' | 'appearance' | 'image';
 type SettingsSection = 'settings-selection' | 'settings-general' | 'settings-interface' | 'settings-image-translation' | 'settings-area-translation' | 'settings-translation' | 'settings-services' | 'settings-sites' | 'settings-video' | 'settings-vocabulary';
@@ -594,7 +622,10 @@ interface PopupQuickFeatureViewModel {
   ariaLabel?: string;
   open: () => void | Promise<void>;
 }
-import {featureServiceDefinitions, getFeatureService} from '@/src/core/config/featureServices';
+const POPUP_DISPLAY_OPTIONS = [
+  {value: 0, label: '仅译文模式'},
+  {value: 1, label: '双语对照模式'},
+] as const;
 const PopupServices = defineAsyncComponent(() => import('./PopupServices.vue'));
 let donationOverlayPromise: Promise<typeof import('./PopupDonationOverlay.vue')> | undefined;
 const loadDonationOverlay = () => (donationOverlayPromise ??= import('./PopupDonationOverlay.vue'));
@@ -623,7 +654,7 @@ const ElDrawer = defineAsyncComponent(() => import('./PopupDrawer'));
 const defaultBrandIconFallback = {
   render() {
     return h('span', {class: 'popup-brand-wrap', 'data-brand-skin': 'default'}, [
-      h('img', {class: 'popup-brand-img', src: '/icon/128.png', alt: '', width: 32, height: 32}),
+      h('img', {class: 'popup-brand-img', src: '/icon/64.png', alt: '', width: 32, height: 32}),
     ]);
   },
 };
@@ -634,7 +665,10 @@ const PopupBrandIcon = defineAsyncComponent({
   errorComponent: defaultBrandIconFallback,
   onError(_error, _retry, fail) { fail(); },
 });
-const UiLanguageOnboarding = defineAsyncComponent(() => import('@/src/ui/components/UiLanguageOnboarding.vue'));
+const UiLanguageOnboarding = defineAsyncComponent(() => Promise.all([
+  import('@/src/ui/components/UiLanguageOnboarding.vue'),
+  import('./popup-onboarding.css'),
+]).then(([mod]) => mod.default));
 const {language, t, translateLegacy} = useUiI18n();
 const diagnosticNoticeFallback = {
   setup() {
@@ -655,8 +689,13 @@ const DiagnosticNotice = defineAsyncComponent({
   errorComponent: diagnosticNoticeFallback,
 });
 const version = browser.runtime.getManifest().version;
-// composition root 已等待配置服务；首次渲染直接使用完整快照，不能先暴露默认布局。
-const config = ref(normalizeConfig(runtimeConfig));
+// composition root 已等待视图模型；首次渲染直接使用完整非敏感快照，不能先暴露默认布局。
+const config = ref<PopupViewModelV1>(clonePopupViewModel(getPopupVm()));
+const servicesRuntime = shallowRef<PopupServicesRuntime | null>(null);
+const servicesConfig = ref<Config | null>(null);
+let servicesLoaderPromise: Promise<PopupServicesRuntime> | undefined;
+let unsubscribeServicesConfig: (() => void) | undefined;
+let lastSyncedServicesSnapshot = '';
 const onboardingLanguage = ref<UiLanguage>('zh-CN');
 const drawerVisible = ref(false);
 const drawerMounted = ref(false);
@@ -682,6 +721,19 @@ const currentSiteTranslationOnly = computed(() => Boolean(pageState.domain && co
 const currentPageDisplay = computed(() => resolveSiteTranslationDisplay(config.value, pageState.url));
 const pageTranslationLabel = computed(() => t(currentPdfSource.value ? 'document.pdfReading.openReader' : pageTranslated.value ? 'popup.restoreCurrentPage' : 'popup.translateCurrentPage'));
 const clearingCache = ref(false);
+const cacheClearPhase = ref<PopupCacheClearPhase>('idle');
+let cacheFeedbackTimer: ReturnType<typeof setTimeout> | undefined;
+let cacheFeedbackGeneration = 0;
+const cacheClearPresentation = computed(() => resolvePopupCacheClearPresentation(cacheClearPhase.value));
+const cacheClearBusy = computed(() => clearingCache.value || cacheClearPresentation.value.busy);
+const cacheClearLabel = computed(() => t(cacheClearPresentation.value.labelKey));
+const cacheClearTooltip = computed(() => t(cacheClearPresentation.value.detailKey));
+const cacheClearAriaLabel = computed(() => cacheClearPhase.value === 'idle' || cacheClearPhase.value === 'clearing'
+  ? cacheClearLabel.value
+  : `${cacheClearLabel.value} · ${cacheClearTooltip.value}`);
+const cacheClearLiveStatus = computed(() => cacheClearPhase.value === 'idle' || cacheClearPhase.value === 'clearing'
+  ? ''
+  : cacheClearTooltip.value);
 const donationVisible = ref(false);
 const donationQrEnlarged = ref(false);
 const donationCard = shallowRef<HTMLElement | null>(null);
@@ -716,7 +768,59 @@ const drawerSettingsSection: Record<DrawerName, SettingsSection> = {
   image: 'settings-image-translation',
 };
 const sendConfigMessage = browser.runtime.sendMessage.bind(browser.runtime);
-const persistConfigPatch = (value: unknown) => requestConfigPatch(value, sendConfigMessage);
+let lastSyncedVm: PopupViewModelV1 = clonePopupViewModel(config.value);
+let vmHydrated = false;
+const persistConfigPatch = (value: Partial<PopupViewModelV1>) => {
+  const diff = diffPopupPatch(lastSyncedVm, value);
+  if (diff) lastSyncedVm = applyPopupPatchToViewModel(lastSyncedVm, diff.changes);
+  return requestPopupPatch(value, sendConfigMessage);
+};
+
+function syncVmIfSessionUnavailable(): void {
+  const session = (browser as unknown as {storage?: {session?: {get?: unknown}}}).storage?.session;
+  if (typeof session?.get === 'function' || pageExited.value) return;
+  void refreshPopupVmFromBootstrap();
+}
+
+function prewarmServicesDrawer(): Promise<PopupServicesRuntime | null> {
+  if (servicesRuntime.value) return Promise.resolve(servicesRuntime.value);
+  servicesLoaderPromise ??= import('./popupServicesLoader').then(mod => mod.loadPopupServicesRuntime());
+  return servicesLoaderPromise.then((runtime) => {
+    if (pageExited.value) return null;
+    servicesRuntime.value = runtime;
+    if (!servicesConfig.value) {
+      const normalized = runtime.normalize(runtime.config);
+      lastSyncedServicesSnapshot = JSON.stringify(normalized);
+      servicesConfig.value = normalized;
+      unsubscribeServicesConfig?.();
+      unsubscribeServicesConfig = runtime.subscribe((next) => {
+        if (!servicesConfig.value) return;
+        const nextNormalized = runtime.normalize(next);
+        lastSyncedServicesSnapshot = JSON.stringify(nextNormalized);
+        Object.assign(servicesConfig.value, nextNormalized);
+        syncVmIfSessionUnavailable();
+      });
+    }
+    return runtime;
+  }).catch((error) => {
+    servicesLoaderPromise = undefined;
+    console.warn('[FluentRead] 加载 Popup 服务面板失败', error);
+    return null;
+  });
+}
+
+watch(servicesConfig, (draft) => {
+  if (!draft || !servicesRuntime.value || pageExited.value) return;
+  const serialized = JSON.stringify(draft);
+  if (serialized === lastSyncedServicesSnapshot) return;
+  lastSyncedServicesSnapshot = serialized;
+  pageExitSaveStarted = false;
+  void servicesRuntime.value.persistPatch(draft)
+    .then(() => syncVmIfSessionUnavailable())
+    .catch((error) => {
+      console.warn('[FluentRead] 保存服务分配失败', error);
+    });
+}, {deep: true, flush: 'post'});
 
 function readBrowserUiLocale(): unknown {
   const browserI18n = (browser as unknown as {i18n?: {getUILanguage?: () => unknown}}).i18n;
@@ -739,55 +843,22 @@ const sectionTranslationLabel = computed(() => {
   const shortcut = sectionTranslationHotkeyDisplayName(config.value.sectionTranslationHotkey, config.value.customSectionTranslationHotkey);
   return `${title} · ${t('popup.sectionTranslationShortcut', {shortcut})}`;
 });
-// 自定义接口名称属于用户配置；内置服务才复用旧 UI 名称的本地化。
-const builtInServiceLabels = new Map<string, string>(
-  options.services.filter((item: any) => !item.disabled).map((item: any) => [item.value, item.label]),
-);
-const customProviderNames = computed(() => new Map([...config.value.customOpenAIProviders, ...config.value.compositeTranslationProviders].map(provider => [provider.id, provider.name])));
 const allServiceOptions = computed(() => {
-  if (!drawerMounted.value || activeDrawer.value !== 'services') return [];
-  return withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(
-    options.services,
-    config.value.customOpenAIProviders,
-    config.value.customScriptProviders,
-  ), config.value.compositeTranslationProviders).filter((item: any) => !item.disabled).map((item: any) => {
-    const localizedLabel = customProviderNames.value.get(item.value) ?? translateLegacy(item.label);
-    return {
-      ...item,
-      label: localizedLabel,
-      description: item.description ? translateLegacy(item.description) : item.description,
-      searchTerms: [...(item.searchTerms || []), localizedLabel],
-    };
-  });
+  if (!drawerMounted.value || activeDrawer.value !== 'services' || !servicesRuntime.value || !servicesConfig.value) return [];
+  return servicesRuntime.value.buildServiceOptions(servicesConfig.value, translateLegacy);
 });
 const providerLabel = (service: string) => {
-  const customName = customProviderNames.value.get(service);
+  const customName = config.value.customProviderNames[service];
   if (customName !== undefined) return customName || service;
-  const builtInLabel = builtInServiceLabels.get(service);
+  const builtInLabel = config.value.serviceLabels[service];
   return (builtInLabel ? translateLegacy(builtInLabel) : '') || service;
 };
-const assignedProviders = computed(() => [...new Set([
-  config.value.service,
-  ...featureServiceDefinitions.map(feature => getFeatureService(config.value, feature) || config.value.service),
-  ...enabledQuickTranslationProfiles(config.value.quickTranslationProfiles).map(profile => profile.service).filter(Boolean),
-])]);
+const assignedProviders = computed(() => config.value.assignedProviders);
 const assignedProvidersSlice = computed(() => sliceVisibleAssignedProviders(assignedProviders.value));
 const visibleAssignedProviders = computed(() => assignedProvidersSlice.value.visible);
 const overflowProviderCount = computed(() => assignedProvidersSlice.value.overflow);
-const selectedServiceUnavailableMessage = computed(() => isTranslationServiceDisabled(config.value.disabledTranslationServices, config.value.service)
-  ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(config.value.service));
-const selectedCustomOpenAIProvider = computed(() => getCustomOpenAIProvider(
-  config.value.customOpenAIProviders,
-  config.value.service,
-));
-const aiContextModel = computed(() => selectedCustomOpenAIProvider.value
-  ? config.value.model[config.value.service] || selectedCustomOpenAIProvider.value.models[0] || ''
-  : resolveConfiguredModel(
-    config.value.model[config.value.service],
-    config.value.customModel[config.value.service],
-  ));
 // 服务摘要只呈现该服务支持的配置模型；附加请求体仍可能覆盖最终请求模型。
-const providerSummaryModel = computed(() => servicesType.isUseModel(config.value.service) ? aiContextModel.value : '');
+const providerSummaryModel = computed(() => config.value.providerSummaryModel);
 const providerSummaryModelLabel = computed(() => providerSummaryModel.value
   ? t('featureServices.configuredModel', {model: providerSummaryModel.value}) : '');
 const providerSummaryLabel = computed(() => [t('featureServices.open'), t('featureServices.default'),
@@ -801,8 +872,9 @@ const providerSummaryTitle = computed(() => (assignedProviders.value.length > 1
     ]
   : [providerLabel(config.value.service), providerSummaryModelLabel.value]
 ).filter(Boolean).join('\n'));
-const missingCredentialMessage = computed(() => getMissingCredentialMessage(config.value.service, config.value));
-const credentialWarning = computed(() => selectedServiceUnavailableMessage.value || missingCredentialMessage.value);
+const credentialWarning = computed(() => config.value.credentialWarning === '__SERVICE_DISABLED__'
+  ? t('settings.services.library.serviceDisabledMessage')
+  : config.value.credentialWarning);
 const isThunderbird = browserCapabilities.browser === 'thunderbird';
 const thunderbirdPopupCopy = computed(() => getThunderbirdPopupMessages(language.value));
 const thunderbirdPageNotice = computed(() => isThunderbird && !drawerVisible.value && Boolean(notice.value) && noticeType.value === 'error');
@@ -870,8 +942,8 @@ const siteSwitchLabels = computed(() => buildPopupSiteSwitchLabels({
   autoTranslate: config.value.autoTranslate,
   siteRuleEnabled: currentSiteRuleEnabled.value,
 }));
-const currentSiteSwitchLabel = computed(() => siteSwitchLabels.value.alwaysLabel);
-const currentSiteExtensionSwitchLabel = computed(() => siteSwitchLabels.value.disableLabel);
+const currentSiteSwitchLabel = computed(() => translateLegacy(siteSwitchLabels.value.alwaysLabel));
+const currentSiteExtensionSwitchLabel = computed(() => translateLegacy(siteSwitchLabels.value.disableLabel));
 const siteRuleModuleProps = computed(() => ({
   active: popupContext.active.value,
   context: pageContext.revision.value,
@@ -886,40 +958,38 @@ const siteRuleModuleProps = computed(() => ({
   switchLabel: currentSiteSwitchLabel.value,
   extensionSwitchLabel: currentSiteExtensionSwitchLabel.value,
 }));
-const styleLabel = computed(() => options.styles.find((item: any) => item.value === config.value.style)?.label || '默认样式');
+const styleLabel = computed(() => translateLegacy(config.value.styleLabel || '默认样式'));
 const defaultHoverHotkey = computed(() => resolveConfiguredHotkey(config.value.hotkey, config.value.customHotkey));
 const defaultHoverEnabled = computed(() => Boolean(defaultHoverHotkey.value && defaultHoverHotkey.value !== 'none'));
-const hoverKey = computed(() => defaultHoverEnabled.value ? defaultHoverHotkey.value : '未设置');
-const quickHoverProfiles = computed(() => enabledQuickTranslationProfiles(config.value.quickTranslationProfiles, 'hover')
-  .filter((profile) => isTranslationServiceAvailable(profile.service || config.value.service)));
+const hoverKey = computed(() => defaultHoverEnabled.value ? defaultHoverHotkey.value : translateLegacy('未设置'));
+const quickHoverProfiles = computed(() => config.value.quickTranslationProfiles
+  .filter((profile) => profile.enabled && profile.action === 'hover' && profile.serviceAvailable));
 const hoverProfileCount = computed(() => quickHoverProfiles.value.length + (defaultHoverEnabled.value ? 1 : 0));
 const hoverPreviewKey = computed(() => resolveConfiguredHotkey(defaultHoverEnabled.value ? config.value.hotkey
   : quickHoverProfiles.value.length ? 'custom' : config.value.hoverShortcutBeforeDisable,
   !defaultHoverEnabled.value && quickHoverProfiles.value.length ? quickHoverProfiles.value[0].hotkey : config.value.customHotkey) || t('common.notSet'));
 const hoverSummary = computed(() => quickHoverProfiles.value.length
   ? t('popup.quickTranslation.profileCount', {count: hoverProfileCount.value})
-  : defaultHoverEnabled.value ? hoverKey.value.replace('Control', 'Ctrl') : '已关闭');
-function quickProfileSummary(profile: QuickTranslationProfile): string {
+  : defaultHoverEnabled.value ? hoverKey.value.replace('Control', 'Ctrl') : translateLegacy('已关闭'));
+function quickProfileSummary(profile: PopupQuickTranslationProfileSummary): string {
   const service = profile.service || config.value.service;
   const serviceName = providerLabel(service);
-  if (!servicesType.isUseModel(service)) return serviceName;
-  const model = profile.model || resolveConfiguredModel(config.value.model[service], config.value.customModel[service]);
-  return model ? `${serviceName} · ${model}` : serviceName;
+  return profile.model ? `${serviceName} · ${profile.model}` : serviceName;
 }
 const selectionSummary = computed(() => config.value.selectionTranslatorMode === 'disabled'
-  ? '已关闭' : config.value.selectionTranslatorTrigger === 'contextMenu'
+  ? translateLegacy('已关闭') : config.value.selectionTranslatorTrigger === 'contextMenu'
     ? t('selectionTrigger.contextMenu')
-    : options.selectionTranslatorTriggers.find(item => item.value === config.value.selectionTranslatorTrigger)?.label || '显示图标');
-const displaySummary = computed(() => currentPageDisplay.value === 1 ? `双语 · ${styleLabel.value}` : '仅显示译文');
+    : translateLegacy(config.value.selectionTriggerLabel || '显示图标'));
+const displaySummary = computed(() => currentPageDisplay.value === 1 ? `${translateLegacy('双语')} · ${styleLabel.value}` : translateLegacy('仅显示译文'));
 const imageTranslationSummary = computed(() => !browserCapabilities.imageTranslation
-  ? '当前浏览器不可用'
-  : config.value.selectionAreaEnabled ? areaHotkeyDisplayName.value : config.value.disableImageTranslator ? '已关闭' : '悬停图片');
+  ? translateLegacy('当前浏览器不可用')
+  : config.value.selectionAreaEnabled ? areaHotkeyDisplayName.value : config.value.disableImageTranslator ? translateLegacy('已关闭') : translateLegacy('悬停图片'));
 const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQuickFeatureViewModel>>(() => {
   const current = popupContext.capture();
   return {
   hover: {
     id: 'hover',
-    label: '鼠标悬停翻译',
+    label: translateLegacy('鼠标悬停翻译'),
     summary: hoverSummary.value,
     iconTone: popupQuickFeatureIconTones.hover,
     showStatus: true,
@@ -928,7 +998,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   },
   selection: {
     id: 'selection',
-    label: '划词翻译',
+    label: translateLegacy('划词翻译'),
     summary: selectionSummary.value,
     iconTone: popupQuickFeatureIconTones.selection,
     showStatus: true,
@@ -937,7 +1007,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   },
   appearance: {
     id: 'appearance',
-    label: '译文显示',
+    label: translateLegacy('译文显示'),
     summary: displaySummary.value,
     iconTone: popupQuickFeatureIconTones.appearance,
     showStatus: false,
@@ -945,7 +1015,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   },
   image: {
     id: 'image',
-    label: '图片翻译',
+    label: translateLegacy('图片翻译'),
     summary: imageTranslationSummary.value,
     iconTone: popupQuickFeatureIconTones.image,
     showStatus: true,
@@ -954,19 +1024,20 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   },
   document: {
     id: 'document',
-    label: '文档翻译',
+    label: translateLegacy('文档翻译'),
     summary: 'PDF/Word/MD',
     iconTone: popupQuickFeatureIconTones.document,
     showStatus: false,
     className: 'document-feature-card',
     dataFeature: 'document-translation',
-    ariaLabel: '打开文档翻译',
+    ariaLabel: translateLegacy('打开文档翻译'),
     open: () => {if (current()) return openDocumentTranslation()},
   },
 };});
 const visiblePopupQuickFeatures = computed(() => visiblePopupQuickFeatureIds.value
-  .map((featureId) => popupQuickFeatureViewModels.value[featureId]));
-const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译' }[activeDrawer.value]));
+  .map((featureId) => popupQuickFeatureViewModels.value[featureId])
+  .filter((feature): feature is PopupQuickFeatureViewModel => Boolean(feature)));
+const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: translateLegacy('译文显示设置'), image: translateLegacy('图片翻译') }[activeDrawer.value]));
 const selectionModes = [
   { value: 'bilingual', label: '双语显示' },
   { value: 'translation-only', label: '仅译文' },
@@ -988,13 +1059,12 @@ const pageConfigurationIdentity = computed(() => [
   config.value.from,
   config.value.to,
   config.value.display,
-  config.value.model[config.value.service],
-  config.value.customModel[config.value.service],
+  config.value.providerSummaryModel,
   encodeIdentityList(config.value.disabledExtensionDomains),
   encodeIdentityList(config.value.alwaysTranslateDomains),
   config.value.autoTranslate,
   credentialWarning.value,
-  createApiKeyCheckRevision(config.value, config.value.service),
+  config.value.apiKeyCheckRevision,
 ].map(encodeIdentityPart).join('|'));
 const pageContext = useSettingsActionContext(() => popupContext.active.value, () => [pageConfigurationIdentity.value]);
 const isSafari = computed(() => browserCapabilities.browser === 'safari');
@@ -1112,11 +1182,13 @@ const donationActions = computed(() => {
   return {open: () => {if (current() && sequence === donationRevision.value) return openDonation()},
     close, overlay: (event: MouseEvent) => {if (event.target === event.currentTarget) close()}};
 });
+const OFFICIAL_WEBSITE_URL = 'https://read.thinkstu.com';
 const popupActions = computed(() => {
   const current = popupContext.capture();
   const bind = (run: () => void | Promise<void>) => () => {if (current()) return run()};
   return {settings: bind(() => openOptions()), generalSettings: bind(() => openOptions('settings-general')), siteSettings: bind(() => openOptions('settings-sites')), serviceSettings: bind(() => openOptions('settings-services', undefined, config.value.service)),
     enablePlugin: bind(enablePluginNow),
+    website: bind(openOfficialWebsite),
     services: bind(() => openDrawer('services')), sidebar: bind(openSidebarTranslation), cache: bind(clearCache)};
 });
 const enablingPlugin = ref(false);
@@ -1156,7 +1228,7 @@ const languageSwapButton = computed(() => {
       },
     };
   }
-  const targetOption = options.to.find(item => item.value === decision.nextTarget);
+  const targetOption = translationLanguageOptions.find(item => item.value === decision.nextTarget);
   const nextTargetName = getMultilingualTargetLanguageLabel(decision.nextTarget, targetOption?.label || decision.nextTarget, language.value).split(' / ')[0];
   return {
     label: t('popup.languageSwap.toggleTarget', {language: nextTargetName}),
@@ -1220,7 +1292,7 @@ const thunderbirdAutoTranslateButton = computed(() => {
 const drawerContext = useSettingsActionContext(() => popupContext.active.value && drawerVisible.value,
   () => [config.value, activeDrawer.value, config.value.on, config.value.hotkey, config.value.customHotkey,
     config.value.selectionTranslatorMode, config.value.selectionAreaEnabled,
-    config.value.disableImageTranslator, config.value.display, config.value.service, config.value.enableAIContext,
+    config.value.disableImageTranslator, config.value.display, config.value.service,
     browserCapabilities.areaTranslation, browserCapabilities.imageTranslation]);
 const pageFontState = reactive<PopupPageFontState>({busy: false, error: ''});
 // 全局偏好不绑定标签页或文档身份；已接受的保存由共享配置队列接续。
@@ -1266,11 +1338,11 @@ const drawerActions = computed(() => {
 });
 const drawerSelectionModes = computed(() => {
   const current = drawerContext.capture();
-  return selectionModes.map(item => ({...item, choose: () => {if (current() && config.value.on && config.value.selectionTranslatorMode !== 'disabled') setSelectionMode(item.value)}}));
+  return selectionModes.map(item => ({...item, label: translateLegacy(item.label), choose: () => {if (current() && config.value.on && config.value.selectionTranslatorMode !== 'disabled') setSelectionMode(item.value)}}));
 });
 const drawerDisplayModes = computed(() => {
   const current = drawerContext.capture();
-  return options.display.map(item => ({...item, disabled: !config.value.on,
+  return POPUP_DISPLAY_OPTIONS.map(item => ({...item, label: translateLegacy(item.label), disabled: !config.value.on,
     choose: () => {if (current() && config.value.on) config.value.display = item.value}}));
 });
 watch(popupContext.active, enabled => {if (!enabled) {drawerVisible.value = false;donationVisible.value = false;clearNotice()}}, {flush: 'sync'});
@@ -1294,6 +1366,7 @@ watch(cacheContext.active, enabled => {
     cacheController = undefined;
     controller?.abort();
     clearingCache.value = false;
+    resetCacheFeedback();
   }
 }, {flush: 'sync'});
 
@@ -1332,24 +1405,34 @@ function handleLanguageOnboardingConfirmed(language: UiLanguage): void {
 
 async function applyOnboardingScenarioPatch(patch: Partial<Config>): Promise<void> {
   if (Object.keys(patch).length === 0) return;
-  await persistConfigPatch(patch);
+  const runtime = await prewarmServicesDrawer();
+  if (runtime) {
+    await runtime.persistPatch(patch);
+    syncVmIfSessionUnavailable();
+    return;
+  }
+  await persistConfigPatch(patch as Partial<PopupViewModelV1>);
 }
 
-const configEditor = useConfigEditor({
-  copySnapshot: normalizeConfig,
-  readDraft: () => config.value,
-  writeDraft: snapshot => {Object.assign(config.value, snapshot);},
-  saveDraft: snapshot => persistConfigPatch(snapshot),
-  subscribe: subscribeConfig,
-  ready: configReady,
-  readAuthority: () => runtimeConfig,
-  flush: 'post',
-  onEdited: () => {pageExitSaveStarted = false;},
-  onSaved: () => {},
-  onSaveError: error => console.warn('[FluentRead] 保存 popup 设置失败', error),
-  onReady: () => {},
-  onReadyError: error => console.warn('[FluentRead] 无法读取 popup 配置', error),
+function syncDraftFromVm(snapshot: PopupViewModelV1): void {
+  const cloned = clonePopupViewModel(snapshot);
+  lastSyncedVm = clonePopupViewModel(cloned);
+  Object.assign(config.value, cloned);
+}
+const unsubscribeVm = subscribePopupVm((snapshot) => {
+  syncDraftFromVm(snapshot);
 });
+void ensurePopupVmReady().then((snapshot) => {
+  vmHydrated = true;
+  if (!pageExited.value) syncDraftFromVm(snapshot);
+}).catch((error) => console.warn('[FluentRead] 无法读取 popup 配置', error));
+const stopDraftWatch = watch(config, (draft) => {
+  if (!hydrated.value || !vmHydrated || pageExited.value) return;
+  const diff = diffPopupPatch(lastSyncedVm, draft);
+  if (!diff) return;
+  pageExitSaveStarted = false;
+  void persistConfigPatch(draft).catch((error) => console.warn('[FluentRead] 保存 popup 设置失败', error));
+}, {deep: true, flush: 'post'});
 
 // 站点操作等待后台确认；捕获完整当前草稿，让共享 store 同步归一化并计算字段差量，
 // 同 tick 尚未提交的其他用户修改也随补丁保留，避免窄补丁的乐观订阅覆盖草稿。
@@ -1498,6 +1581,17 @@ function handleInitialSafariFocusIn(event: FocusEvent): void {
   if (!isSafari.value || userInteractedWithPopup) return;
   if (isInitialSafariSelectInput(event.target)) event.target.blur();
 }
+let brandIconsIdleHandle: number | undefined;
+let brandIconsIdleUsesRic = false;
+function cancelBrandIconsPrefetch(): void {
+  if (brandIconsIdleHandle === undefined) return;
+  if (brandIconsIdleUsesRic && typeof window.cancelIdleCallback === 'function') {
+    window.cancelIdleCallback(brandIconsIdleHandle);
+  } else {
+    clearTimeout(brandIconsIdleHandle);
+  }
+  brandIconsIdleHandle = undefined;
+}
 onMounted(() => {
   browser.runtime.onMessage.addListener(handlePageResultMessage);
   document.addEventListener('keydown', handlePopupKeydown);
@@ -1510,15 +1604,30 @@ onMounted(() => {
     document.addEventListener('focusin', handleInitialSafariFocusIn, true);
     blurInitialSafariSelectFocus();
   }
+  const prefetch = () => {
+    brandIconsIdleHandle = undefined;
+    if (!pageExited.value) void ensurePopupServiceBrandIconsLoaded();
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    brandIconsIdleUsesRic = true;
+    brandIconsIdleHandle = window.requestIdleCallback(prefetch, {timeout: 300});
+  } else {
+    brandIconsIdleUsesRic = false;
+    brandIconsIdleHandle = window.setTimeout(prefetch, 120);
+  }
 });
 onUnmounted(() => {
+  cancelBrandIconsPrefetch();
   releaseDrawerViewport?.();
   releaseDrawerViewport = undefined;
   persistOnPageExit();
   pageExited.value = true;
   window.removeEventListener('pagehide', saveOnPageHide);
   window.removeEventListener('pageshow', resumeOnPageShow);
-  configEditor.dispose();
+  stopDraftWatch();
+  unsubscribeVm();
+  unsubscribeServicesConfig?.();
+  unsubscribeServicesConfig = undefined;
   browser.runtime.onMessage.removeListener(handlePageResultMessage);
   document.removeEventListener('keydown', handlePopupKeydown);
   document.removeEventListener('pointerdown', markPopupUserInteraction, true);
@@ -1530,6 +1639,7 @@ onUnmounted(() => {
   if (typeof darkMode.removeEventListener === 'function') darkMode.removeEventListener('change', handleSystemThemeChange);
   else darkMode.onchange = null;
   delete document.documentElement.dataset.popupHeight;
+  resetCacheFeedback();
   clearNotice();
 });
 
@@ -1563,11 +1673,15 @@ window.addEventListener('pageshow', resumeOnPageShow);
 // 再把未确认补丁链同步交给后台接续，避免页面销毁后本地排队的下一次修改丢失。
 // 空补丁链不发送消息，普通查看后关闭仍不重复保存。
 function persistOnPageExit() {
-  if (!hydrated.value || !config.value.uiLanguageSetupCompleted || pageExitSaveStarted) return;
+  if (!hydrated.value || !vmHydrated || !config.value.uiLanguageSetupCompleted || pageExitSaveStarted) return;
   pageExitSaveStarted = true;
   void persistConfigPatch(config.value).catch((error) => console.warn('[FluentRead] popup 关闭前后台保存设置失败', error));
-  void handoffPendingConfigPatches(sendConfigMessage, sendConfigMessage)
+  void handoffPendingPopupPatches(sendConfigMessage)
     .catch((error) => console.warn('[FluentRead] popup 关闭前交接设置失败', error));
+  if (servicesRuntime.value && servicesConfig.value) {
+    void servicesRuntime.value.persistPatch(servicesConfig.value).catch((error) => console.warn('[FluentRead] popup 关闭前保存服务设置失败', error));
+    void servicesRuntime.value.handoffPending().catch((error) => console.warn('[FluentRead] popup 关闭前交接服务设置失败', error));
+  }
 }
 
 function clearNotice() {
@@ -1587,7 +1701,7 @@ function showNotice(message: string, type: 'error' = 'error') {
 }
 
 // 配置订阅是内容功能的唯一状态来源；避免无 revision 的广播晚到后覆盖新快照。
-function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;}
+function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;if (name === 'services') void prewarmServicesDrawer();}
 async function openOptions(section?: SettingsSection, target?: string, service?: string, repairSource = false) {
   if (!popupContext.active.value) return;
   const current = popupContext.capture();
@@ -1614,6 +1728,15 @@ async function openOptions(section?: SettingsSection, target?: string, service?:
   }
 }
 
+async function openOfficialWebsite() {
+  if (!popupContext.active.value) return;
+  const current = popupContext.capture();
+  try {
+    await browser.tabs.create({url: OFFICIAL_WEBSITE_URL});
+    if (current()) closePopupSurface();
+  } catch { /* 官网入口打开失败时保持弹窗打开以便重试，不在翻译卡片新增提示行。 */ }
+}
+
 async function openDocumentTranslation() {
   if (!popupContext.active.value || !config.value.on) return;
   const current = popupContext.capture();
@@ -1627,17 +1750,77 @@ async function openDocumentTranslation() {
   } catch { /* 文档入口失败时保持弹窗打开以便重试，不在翻译卡片新增提示行。 */ }
 }
 
+function clearCacheFeedbackTimer() {
+  if (cacheFeedbackTimer !== undefined) {
+    clearTimeout(cacheFeedbackTimer);
+    cacheFeedbackTimer = undefined;
+  }
+}
+
+function resetCacheFeedback() {
+  cacheFeedbackGeneration += 1;
+  clearCacheFeedbackTimer();
+  cacheClearPhase.value = 'idle';
+}
+
+function prefersReducedMotion(): boolean {
+  return config.value.animations === false
+    || (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)')?.matches === true);
+}
+
+function scheduleCacheClearOutcome(
+  outcome: PopupCacheClearOutcomePhase,
+  startedAt: number,
+  current: () => boolean,
+  generation: number,
+) {
+  const applyOutcome = () => {
+    if (!current() || generation !== cacheFeedbackGeneration) return;
+    cacheClearPhase.value = outcome;
+    clearCacheFeedbackTimer();
+    cacheFeedbackTimer = setTimeout(() => {
+      cacheFeedbackTimer = undefined;
+      if (current() && generation === cacheFeedbackGeneration) cacheClearPhase.value = 'idle';
+    }, resolvePopupCacheClearHoldMs(outcome));
+  };
+  const finishDelay = outcome === 'cleared' || outcome === 'cleared-pending'
+    ? resolvePopupCacheClearFinishDelayMs(startedAt, performance.now(), prefersReducedMotion())
+    : 0;
+  clearCacheFeedbackTimer();
+  if (finishDelay > 0) {
+    cacheFeedbackTimer = setTimeout(() => {
+      cacheFeedbackTimer = undefined;
+      applyOutcome();
+    }, finishDelay);
+  } else {
+    applyOutcome();
+  }
+}
+
 async function clearCache() {
-  if (!popupContext.active.value || clearingCache.value) return;
+  if (!popupContext.active.value || cacheClearBusy.value) return;
   const current = cacheContext.capture();
   const controller = new AbortController();
+  const generation = ++cacheFeedbackGeneration;
+  const startedAt = performance.now();
+  clearCacheFeedbackTimer();
   cacheController = controller;
   clearingCache.value = true;
+  cacheClearPhase.value = 'clearing';
   try {
-    await requestTranslationCacheClear((message) => browser.runtime.sendMessage(message), {signal: controller.signal});
+    const result = await requestTranslationCacheClear((message) => browser.runtime.sendMessage(message), {signal: controller.signal});
+    if (current() && cacheController === controller) {
+      scheduleCacheClearOutcome(result.invalidationPending ? 'cleared-pending' : 'cleared', startedAt, current, generation);
+    }
   } catch (error) {
-    if (current() && cacheController === controller && !(error instanceof TranslationCacheRequestTimeoutError)) {
-      console.error(error);
+    if (current() && cacheController === controller) {
+      if (error instanceof TranslationCacheRequestTimeoutError) {
+        scheduleCacheClearOutcome('unconfirmed', startedAt, current, generation);
+      } else {
+        console.error(error);
+        scheduleCacheClearOutcome('error', startedAt, current, generation);
+      }
     }
   } finally {
     if (cacheController === controller) {
@@ -1648,9 +1831,9 @@ async function clearCache() {
 }
 
 function quickTranslationConflictMessage(hotkey: string): string {
-  const conflict = findEnabledQuickTranslationHotkeyConflict(config.value.quickTranslationProfiles, hotkey);
+  const conflict = findPopupQuickHotkeyConflict(config.value.quickTranslationProfiles, hotkey);
   if (!conflict) return '';
-  const group = t(`quickTranslation.heading.${quickTranslationActionKey(conflict.action)}`);
+  const group = t(`quickTranslation.heading.${popupQuickActionKey(conflict.action)}`);
   return t('quickTranslation.conflictProfilePopup', {group});
 }
 function toggleDefaultHoverShortcut() {

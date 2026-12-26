@@ -689,12 +689,12 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
         });
     };
     class MangaDetection extends DetectionService {
-        private readonly evidenceSideLimit:number|undefined;
+        private readonly evidenceSideLimit:number|'auto'|undefined;
         lastDetectedBoxes:MangaOcrItem['box'][]=[];
         readonly detectionCore=createMangaDetectionCore();
         constructor(session:ConstructorParameters<typeof DetectionService>[0],options:ConstructorParameters<typeof DetectionService>[1]){
             super(session,options);
-            this.evidenceSideLimit=typeof options?.maxSideLength==='number'?options.maxSideLength:undefined;
+            this.evidenceSideLimit=options?.maxSideLength;
             // 只装饰本实例公开的处理器入口，不改 SDK 私有后处理，也不创建第二个模型会话。
             const createProcessor=this.platform.canvas.createProcessor.bind(this.platform.canvas);
             this.platform.canvas.createProcessor=canvas=>{

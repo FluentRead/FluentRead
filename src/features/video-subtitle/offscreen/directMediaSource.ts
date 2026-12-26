@@ -1,0 +1,460 @@
+/**
+ * @file src/features/video-subtitle/offscreen/directMediaSource.ts
+ * 文件职责：在 Offscreen 文档中统一编排直连 URL / HLS / B 站 DASH 与零拷贝本地 File/Blob 的流式解封装与内嵌软字幕探测。
+ * 主要内容：复用 streamingAudioDecoder 的 probeEmbeddedSubtitleTracks 与 streamDecodedAudioWindows，以 credentials: 'omit' 匿名直连绕过页面 CORS，在 401/403/blob/DNR 不可用时返回明确的 fallback 信号供内容脚本或播放采集无缝回退，并通过 BroadcastChannel/MessagePort 接收零拷贝 File/Blob 引用。
+ * 模块边界：不直接导入 mediabunny（仅依赖 ./streamingAudioDecoder），不持有页面 Cookie 或执行 Whisper 推理；DNR Referer 规则与网络依赖均由调用方注入。
+ */
+import {
+    probeEmbeddedSubtitleTracks,
+    streamDecodedAudioWindows,
+    type EmbeddedSubtitleCue,
+    type EmbeddedSubtitleTrackResult,
+    type StreamingAudioDecodeOptions,
+    type StreamingAudioDecodeResult,
+    type StreamingAudioSource,
+    type StreamingAudioWindow,
+    type StreamingDecodeTier,
+} from './streamingAudioDecoder';
+
+export const DIRECT_MEDIA_STREAM_CHANNEL_NAME = 'fluentread-direct-media-stream-v1' as const;
+
+export type DirectMediaFallback = 'content-script' | 'content-script-range' | 'playback' | 'whole-file';
+
+interface DirectMediaCommonFields {
+    readonly expectedDurationMs?: number;
+    readonly seekToMs?: number;
+    readonly firstWindowMs?: number;
+    readonly windowMs?: number;
+    readonly overlapMs?: number;
+    readonly probeSubtitles?: boolean;
+}
+
+export type DirectMediaRequest =
+    | ({
+        readonly kind: 'url';
+        readonly url: string;
+        readonly headers?: Record<string, string>;
+    } & DirectMediaCommonFields)
+    | ({
+        readonly kind: 'hls';
+        readonly url: string;
+        readonly candidateUrls?: readonly string[];
+    } & DirectMediaCommonFields)
+    | ({
+        readonly kind: 'bilibili-dash';
+        readonly candidateUrls: readonly string[];
+        readonly dnrAvailable?: boolean;
+    } & DirectMediaCommonFields)
+    | ({
+        readonly kind: 'blob';
+        readonly file: Blob;
+    } & DirectMediaCommonFields);
+
+export type DirectMediaResult =
+    | {
+        readonly status: 'subtitles';
+        readonly sourceKind: DirectMediaRequest['kind'];
+        readonly language?: string;
+        readonly codec?: string;
+        readonly cues: readonly EmbeddedSubtitleCue[];
+    }
+    | {
+        readonly status: 'streamed';
+        readonly sourceKind: DirectMediaRequest['kind'];
+        readonly tier: StreamingDecodeTier;
+        readonly windowCount: number;
+        readonly durationMs: number;
+        readonly usedUrl?: string;
+    }
+    | {
+        readonly status: 'fallback';
+        readonly sourceKind: DirectMediaRequest['kind'];
+        readonly fallback: DirectMediaFallback;
+        readonly reason: string;
+        readonly httpStatus?: number;
+    };
+
+export interface DirectMediaStreamOptions {
+    readonly signal?: AbortSignal;
+    readonly userAgent?: string;
+    readonly onWindow: (window: StreamingAudioWindow) => Promise<void> | void;
+}
+
+export interface DirectMediaDependencies {
+    readonly fetch?: typeof fetch;
+    readonly probeSubtitles?: (source: StreamingAudioSource, options?: {signal?: AbortSignal}) => Promise<EmbeddedSubtitleTrackResult | null>;
+    readonly streamAudio?: (source: StreamingAudioSource, options: StreamingAudioDecodeOptions) => Promise<StreamingAudioDecodeResult>;
+    readonly withBilibiliReferrer?: <T>(url: string, operation: () => Promise<T>) => Promise<T>;
+}
+
+interface DirectBlobChannelMessage {
+    readonly kind: 'stream-blob-ping' | 'stream-blob-pong' | 'stream-blob' | 'stream-blob-window' | 'stream-blob-result';
+    readonly requestId: string;
+    readonly file?: Blob;
+    readonly seekToMs?: number;
+    readonly window?: StreamingAudioWindow;
+    readonly result?: {
+        readonly handled: boolean;
+        readonly subtitles?: readonly EmbeddedSubtitleCue[];
+        readonly language?: string;
+        readonly fallback?: 'whole-file' | 'pcm16';
+        readonly fallbackReason?: string;
+        readonly durationMs?: number;
+    };
+}
+
+interface MessageEndpoint {
+    onmessage: ((event: MessageEvent<unknown>) => void) | null;
+    postMessage(message: unknown): void;
+    close(): void;
+}
+
+function isHttpUrl(value: string): boolean {
+    try {
+        const parsed = new URL(value);
+        return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password;
+    } catch {
+        return false;
+    }
+}
+
+function isOfficialBilibiliAudioUrl(value: string): boolean {
+    try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'https:'
+            && !parsed.port
+            && !parsed.username
+            && !parsed.password
+            && /(?:^|\.)(?:bilivideo\.com|bilivideo\.cn|hdslb\.com)$/.test(parsed.hostname);
+    } catch {
+        return false;
+    }
+}
+
+function isStreamingFallbackTier(tier: StreamingDecodeTier): tier is 'fallback-whole-file' | 'fallback-playback' {
+    return tier === 'fallback-whole-file' || tier === 'fallback-playback';
+}
+
+function createStatusTrackingFetch(baseFetch: typeof fetch, tracker: {httpStatus?: number}, extraInit?: RequestInit): typeof fetch {
+    return async (input, init) => {
+        const response = await baseFetch(input, {
+            ...extraInit,
+            ...init,
+            credentials: 'omit',
+        });
+        if (response.status === 401 || response.status === 403) {
+            tracker.httpStatus = response.status;
+        }
+        return response;
+    };
+}
+
+function buildDecodeOptions(
+    request: DirectMediaCommonFields,
+    options: DirectMediaStreamOptions,
+): StreamingAudioDecodeOptions {
+    return {
+        ...(request.windowMs !== undefined ? {windowMs: request.windowMs} : {}),
+        ...(request.firstWindowMs !== undefined ? {firstWindowMs: request.firstWindowMs} : {}),
+        ...(request.overlapMs !== undefined ? {overlapMs: request.overlapMs} : {}),
+        ...(request.expectedDurationMs !== undefined ? {expectedDurationMs: request.expectedDurationMs} : {}),
+        ...(request.seekToMs !== undefined ? {seekToMs: request.seekToMs} : {}),
+        ...(options.signal ? {signal: options.signal} : {}),
+        ...(options.userAgent !== undefined ? {userAgent: options.userAgent} : {}),
+        onWindow: options.onWindow,
+    };
+}
+
+async function tryProbeSubtitles(
+    source: StreamingAudioSource,
+    sourceKind: DirectMediaRequest['kind'],
+    shouldProbe: boolean,
+    probeFn: NonNullable<DirectMediaDependencies['probeSubtitles']>,
+    signal?: AbortSignal,
+): Promise<Extract<DirectMediaResult, {status: 'subtitles'}> | null> {
+    if (!shouldProbe) return null;
+    const found = await probeFn(source, signal ? {signal} : undefined);
+    if (!found || found.cues.length === 0) return null;
+    return {
+        status: 'subtitles',
+        sourceKind,
+        ...(found.language ? {language: found.language} : {}),
+        ...(found.codec ? {codec: found.codec} : {}),
+        cues: found.cues,
+    };
+}
+
+async function streamUrlCandidates(
+    sourceKind: 'url' | 'hls',
+    urls: readonly string[],
+    request: DirectMediaCommonFields & {readonly headers?: Record<string, string>},
+    options: DirectMediaStreamOptions,
+    deps: Required<Pick<DirectMediaDependencies, 'fetch' | 'probeSubtitles' | 'streamAudio'>>,
+): Promise<DirectMediaResult> {
+    const validUrls = [...new Set(urls.filter(isHttpUrl))];
+    if (validUrls.length === 0) {
+        return {
+            status: 'fallback',
+            sourceKind,
+            fallback: 'playback',
+            reason: 'ephemeral-or-unsupported-url',
+        };
+    }
+    const shouldProbe = request.probeSubtitles !== false;
+    let lastReason = 'stream-failed';
+    let lastAuthStatus: number | undefined;
+
+    for (const candidateUrl of validUrls) {
+        if (options.signal?.aborted) {
+            return {status: 'fallback', sourceKind, fallback: 'playback', reason: 'aborted'};
+        }
+        const tracker: {httpStatus?: number} = {};
+        const customFetch = createStatusTrackingFetch(deps.fetch, tracker);
+        const source: StreamingAudioSource = {
+            kind: 'url',
+            url: candidateUrl,
+            ...(request.headers ? {headers: request.headers} : {}),
+            customFetch,
+        };
+        const subtitles = await tryProbeSubtitles(source, sourceKind, shouldProbe, deps.probeSubtitles, options.signal);
+        if (subtitles) return subtitles;
+        const decoded = await deps.streamAudio(source, buildDecodeOptions(request, options));
+        if (tracker.httpStatus !== undefined) {
+            lastAuthStatus = tracker.httpStatus;
+            lastReason = 'http-auth-required';
+            continue;
+        }
+        if (!isStreamingFallbackTier(decoded.tier)) {
+            return {
+                status: 'streamed',
+                sourceKind,
+                tier: decoded.tier,
+                windowCount: decoded.windowCount,
+                durationMs: decoded.durationMs,
+                usedUrl: candidateUrl,
+            };
+        }
+        lastReason = decoded.fallbackReason ?? decoded.errorMessage ?? decoded.tier;
+    }
+
+    if (lastAuthStatus !== undefined) {
+        return {
+            status: 'fallback',
+            sourceKind,
+            fallback: 'content-script',
+            reason: lastReason,
+            httpStatus: lastAuthStatus,
+        };
+    }
+    return {
+        status: 'fallback',
+        sourceKind,
+        fallback: 'playback',
+        reason: lastReason,
+    };
+}
+
+/** 统一协调直连 URL / HLS / B 站 DASH 与本地 Blob 的软字幕探测及四级流式解封装。 */
+export async function streamDirectMediaSource(
+    request: DirectMediaRequest,
+    options: DirectMediaStreamOptions,
+    deps: DirectMediaDependencies = {},
+): Promise<DirectMediaResult> {
+    const resolvedDeps = {
+        fetch: deps.fetch ?? fetch,
+        probeSubtitles: deps.probeSubtitles ?? probeEmbeddedSubtitleTracks,
+        streamAudio: deps.streamAudio ?? streamDecodedAudioWindows,
+    };
+    const shouldProbe = request.probeSubtitles !== false;
+
+    if (request.kind === 'blob') {
+        const source: StreamingAudioSource = {kind: 'blob', file: request.file};
+        const subtitles = await tryProbeSubtitles(source, 'blob', shouldProbe, resolvedDeps.probeSubtitles, options.signal);
+        if (subtitles) return subtitles;
+        const decoded = await resolvedDeps.streamAudio(source, buildDecodeOptions(request, options));
+        if (isStreamingFallbackTier(decoded.tier)) {
+            return {
+                status: 'fallback',
+                sourceKind: 'blob',
+                fallback: decoded.tier === 'fallback-playback' ? 'playback' : 'whole-file',
+                reason: decoded.fallbackReason ?? decoded.errorMessage ?? decoded.tier,
+            };
+        }
+        return {
+            status: 'streamed',
+            sourceKind: 'blob',
+            tier: decoded.tier,
+            windowCount: decoded.windowCount,
+            durationMs: decoded.durationMs,
+        };
+    }
+
+    if (request.kind === 'url') {
+        return streamUrlCandidates('url', [request.url], request, options, resolvedDeps);
+    }
+
+    if (request.kind === 'hls') {
+        return streamUrlCandidates('hls', [request.url, ...(request.candidateUrls ?? [])], request, options, resolvedDeps);
+    }
+
+    // B 站 DASH：由内容脚本先完成 2 KB 带 Cookie 的 playurl 解析，再由 Offscreen 借 DNR Referer 直连。
+    const candidates = [...new Set(request.candidateUrls.filter(isOfficialBilibiliAudioUrl))];
+    if (candidates.length === 0) {
+        return {
+            status: 'fallback',
+            sourceKind: 'bilibili-dash',
+            fallback: 'content-script-range',
+            reason: 'no-valid-candidate-url',
+        };
+    }
+    if (request.dnrAvailable === false) {
+        return {
+            status: 'fallback',
+            sourceKind: 'bilibili-dash',
+            fallback: 'content-script-range',
+            reason: 'dnr-unavailable',
+        };
+    }
+    let lastReason = 'stream-failed';
+    let lastAuthStatus: number | undefined;
+    for (const candidateUrl of candidates) {
+        if (options.signal?.aborted) {
+            return {status: 'fallback', sourceKind: 'bilibili-dash', fallback: 'content-script-range', reason: 'aborted'};
+        }
+        const tracker: {httpStatus?: number} = {};
+        const customFetch = createStatusTrackingFetch(resolvedDeps.fetch, tracker, {
+            redirect: 'error',
+            referrer: 'https://www.bilibili.com/',
+        });
+        const source: StreamingAudioSource = {kind: 'url', url: candidateUrl, customFetch};
+        const run = async () => {
+            const subtitles = await tryProbeSubtitles(source, 'bilibili-dash', shouldProbe, resolvedDeps.probeSubtitles, options.signal);
+            if (subtitles) return {subtitles};
+            const decoded = await resolvedDeps.streamAudio(source, buildDecodeOptions(request, options));
+            return {decoded};
+        };
+        const outcome = deps.withBilibiliReferrer
+            ? await deps.withBilibiliReferrer(candidateUrl, run)
+            : await run();
+        if ('subtitles' in outcome && outcome.subtitles) return outcome.subtitles;
+        if (tracker.httpStatus !== undefined) {
+            lastAuthStatus = tracker.httpStatus;
+            lastReason = 'http-auth-required';
+            continue;
+        }
+        const decoded = outcome.decoded!;
+        if (!isStreamingFallbackTier(decoded.tier)) {
+            return {
+                status: 'streamed',
+                sourceKind: 'bilibili-dash',
+                tier: decoded.tier,
+                windowCount: decoded.windowCount,
+                durationMs: decoded.durationMs,
+                usedUrl: candidateUrl,
+            };
+        }
+        lastReason = decoded.fallbackReason ?? decoded.errorMessage ?? decoded.tier;
+    }
+    return {
+        status: 'fallback',
+        sourceKind: 'bilibili-dash',
+        fallback: 'content-script-range',
+        reason: lastReason,
+        ...(lastAuthStatus !== undefined ? {httpStatus: lastAuthStatus} : {}),
+    };
+}
+
+function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaDependencies = {}): () => void {
+    endpoint.onmessage = (event: MessageEvent<unknown>) => {
+        const data = event.data as Partial<DirectBlobChannelMessage> | null;
+        if (!data || typeof data !== 'object' || typeof data.requestId !== 'string') return;
+        const requestId = data.requestId;
+        if (data.kind === 'stream-blob-ping') {
+            endpoint.postMessage({kind: 'stream-blob-pong', requestId} satisfies DirectBlobChannelMessage);
+            return;
+        }
+        if (data.kind !== 'stream-blob' || typeof Blob === 'undefined' || !(data.file instanceof Blob)) return;
+        void streamDirectMediaSource(
+            {
+                kind: 'blob',
+                file: data.file,
+                ...(data.seekToMs !== undefined ? {seekToMs: data.seekToMs} : {}),
+            },
+            {
+                onWindow: (window) => {
+                    endpoint.postMessage({kind: 'stream-blob-window', requestId, window} satisfies DirectBlobChannelMessage);
+                },
+            },
+            deps,
+        ).then(
+            (outcome) => {
+                if (outcome.status === 'subtitles') {
+                    endpoint.postMessage({
+                        kind: 'stream-blob-result',
+                        requestId,
+                        result: {
+                            handled: true,
+                            subtitles: outcome.cues,
+                            ...(outcome.language ? {language: outcome.language} : {}),
+                        },
+                    } satisfies DirectBlobChannelMessage);
+                    return;
+                }
+                if (outcome.status === 'streamed') {
+                    endpoint.postMessage({
+                        kind: 'stream-blob-result',
+                        requestId,
+                        result: {handled: true, durationMs: outcome.durationMs},
+                    } satisfies DirectBlobChannelMessage);
+                    return;
+                }
+                endpoint.postMessage({
+                    kind: 'stream-blob-result',
+                    requestId,
+                    result: {handled: false, fallback: 'whole-file', fallbackReason: outcome.reason},
+                } satisfies DirectBlobChannelMessage);
+            },
+            (error) => {
+                endpoint.postMessage({
+                    kind: 'stream-blob-result',
+                    requestId,
+                    result: {
+                        handled: false,
+                        fallback: 'whole-file',
+                        fallbackReason: error instanceof Error ? error.message : String(error),
+                    },
+                } satisfies DirectBlobChannelMessage);
+            },
+        );
+    };
+    return () => {
+        endpoint.onmessage = null;
+        endpoint.close();
+    };
+}
+
+/** 绑定零拷贝 MessagePort 接收来自本地媒体页面的 File/Blob 流式请求。 */
+export function attachDirectMediaMessagePort(port: MessagePort, deps: DirectMediaDependencies = {}): () => void {
+    return attachDirectMediaEndpoint(port, deps);
+}
+
+let activeDirectMediaCleanup: (() => void) | null = null;
+
+/** 在 Offscreen 上下文安装同源 BroadcastChannel 零拷贝 File/Blob 流式通道。 */
+export function installDirectMediaStreamChannel(
+    channelName: string = DIRECT_MEDIA_STREAM_CHANNEL_NAME,
+    deps: DirectMediaDependencies = {},
+): boolean {
+    if (typeof BroadcastChannel === 'undefined') return false;
+    disposeDirectMediaStreamChannel();
+    const channel = new BroadcastChannel(channelName);
+    activeDirectMediaCleanup = attachDirectMediaEndpoint(channel, deps);
+    return true;
+}
+
+export function disposeDirectMediaStreamChannel(): void {
+    if (!activeDirectMediaCleanup) return;
+    const cleanup = activeDirectMediaCleanup;
+    activeDirectMediaCleanup = null;
+    cleanup();
+}

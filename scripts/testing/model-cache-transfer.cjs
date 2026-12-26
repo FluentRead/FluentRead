@@ -13,19 +13,21 @@ const {pipeline} = require('node:stream/promises');
 
 const FILES = new Set(['config.json', 'generation_config.json', 'preprocessor_config.json', 'tokenizer.json', 'tokenizer_config.json',
   'onnx/encoder_model_q4.onnx', 'onnx/decoder_model_merged_q4.onnx', 'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx',
-  'onnx/encoder_model.onnx']);
+  'onnx/encoder_model_fp16.onnx', 'onnx/decoder_model_merged_fp16.onnx', 'onnx/encoder_model.onnx']);
 const MAX_FILE_BYTES = 256 * 1024 * 1024;
-const SMALL_ENCODER_MAX_BYTES = 384 * 1024 * 1024;
+const SMALL_LARGE_FILE_MAX_BYTES = 384 * 1024 * 1024;
 const SUPPORTED_MODELS = ['tiny', 'base', 'small'];
 function knownModelFile(url) {
   const match = String(url).match(/^https:\/\/modelscope\.cn\/models\/onnx-community\/whisper-(tiny|base|small)\/resolve\/master\/(.+)$/);
   return match && FILES.has(match[2]) ? {model: match[1], name: match[2]} : null;
 }
-// A larger bound is specific to the canonical Small FP32 encoder; no decoder/arbitrary file grows.
+// Larger bound is specific to canonical Small FP32 encoder (~336 MiB) and Small FP16 decoder (~294 MiB).
 function modelFileMaxBytes(url) {
   const known = knownModelFile(url);
   if (!known) return 0;
-  return known.model === 'small' && known.name === 'onnx/encoder_model.onnx' ? SMALL_ENCODER_MAX_BYTES : MAX_FILE_BYTES;
+  return known.model === 'small' && (known.name === 'onnx/encoder_model.onnx' || known.name === 'onnx/decoder_model_merged_fp16.onnx')
+    ? SMALL_LARGE_FILE_MAX_BYTES
+    : MAX_FILE_BYTES;
 }
 function modelSourceIdentity(entry) {
   const known = knownModelFile(entry.url);

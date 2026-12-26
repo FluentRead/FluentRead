@@ -251,6 +251,8 @@ describe('严格alpha保护、预算和数字guard屏障',()=>{
             const budgetCanvas=new PixelCanvas();
             expect(()=>prepareImageAlphaTextLayout(budgetCanvas.context as unknown as CanvasRenderingContext2D,text,box,16,'left',{remaining:8192,characters:4_194_304})).toThrow(MangaAlphaProtectionLimitError);
             expect(budgetCanvas.context.measureText).toHaveBeenCalledTimes(8191);
+            expect(()=>prepareImageAlphaTextLayout(budgetCanvas.context as unknown as CanvasRenderingContext2D,'abc',box,16,'left',{remaining:0,characters:10})).toThrow(MangaAlphaProtectionLimitError);
+            expect(()=>prepareImageAlphaTextLayout(budgetCanvas.context as unknown as CanvasRenderingContext2D,'abc',box,16,'left',{remaining:10,characters:2})).toThrow(MangaAlphaProtectionLimitError);
         }
     });
     it('重复长组合字素的全文指标也预付字符工作，度量中途耗尽时整页保留完整阅读结果',async()=>{

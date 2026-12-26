@@ -37,10 +37,10 @@ const initiallyOpen = props.defaultOpen
   width: min(100%, 1080px);
   min-width: 0;
   margin: 0 auto var(--fr-card-gap, 20px);
-  border: 0;
-  border-radius: var(--fr-radius-lg, 12px);
+  border: 1px solid var(--fr-card-border, var(--line));
+  border-radius: var(--fr-card-radius, var(--fr-radius-lg, 12px));
   background: var(--fr-color-surface-soft, var(--surface-soft));
-  box-shadow: var(--fr-shadow-ring, 0 0 0 0.5px var(--line));
+  box-shadow: var(--fr-card-shadow, var(--fr-shadow-xs));
 }
 .settings-disclosure-summary {
   position: relative;
@@ -49,7 +49,7 @@ const initiallyOpen = props.defaultOpen
   gap: 12px;
   min-height: 64px;
   padding: var(--fr-card-heading-padding-block, 16px) var(--fr-card-padding-inline, 20px);
-  border-radius: var(--fr-radius-lg, 12px);
+  border-radius: calc(var(--fr-card-radius, var(--fr-radius-lg, 12px)) - 1px);
   color: var(--ink);
   background: transparent;
   list-style: none;
@@ -71,25 +71,29 @@ const initiallyOpen = props.defaultOpen
 .settings-disclosure[open] > .settings-disclosure-summary::before {
   content: '';
   position: absolute;
-  right: var(--fr-card-padding-inline, 20px);
+  right: 0;
   bottom: 0;
-  left: var(--fr-card-padding-inline, 20px);
+  left: 0;
   height: 1px;
-  background: var(--fr-border-subtle, var(--line));
+  background: var(--fr-color-line, var(--line));
   pointer-events: none;
 }
 .settings-disclosure[open] > .settings-disclosure-summary .settings-disclosure-chevron { transform: rotate(90deg); }
-.settings-disclosure-body { min-width: 0; border-radius: 0 0 var(--fr-radius-lg, 12px) var(--fr-radius-lg, 12px); }
+.settings-disclosure-body {
+  min-width: 0;
+  overflow: clip;
+  border-radius: 0 0 calc(var(--fr-card-radius, var(--fr-radius-lg, 12px)) - 1px) calc(var(--fr-card-radius, var(--fr-radius-lg, 12px)) - 1px);
+}
 .settings-disclosure-body > :deep(.settings-group) { width: 100%; margin: 0; border: 0; border-start-start-radius: 0; border-start-end-radius: 0; background: transparent; box-shadow: none; }
 .settings-disclosure-body > :deep(.settings-item + .settings-item) { position: relative; border-top: 0; }
 .settings-disclosure-body > :deep(.settings-item + .settings-item)::before {
   content: '';
   position: absolute;
   top: 0;
-  right: var(--fr-card-padding-inline, 20px);
-  left: var(--fr-card-padding-inline, 20px);
+  right: 0;
+  left: 0;
   height: 1px;
-  background: var(--fr-border-subtle, var(--line));
+  background: var(--fr-color-line, var(--line));
   pointer-events: none;
 }
 @supports (interpolate-size: allow-keywords) {

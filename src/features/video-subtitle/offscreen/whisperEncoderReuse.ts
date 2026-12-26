@@ -125,6 +125,7 @@ export async function withWhisperStoppingCriteria<T>(
   if (activeStoppingRequests.has(model)) throw new Error('Whisper 请求停止条件不能并发或跨请求使用');
   const descriptor = Object.getOwnPropertyDescriptor(model, '_get_stopping_criteria');
   if (descriptor && !descriptor.configurable) throw new Error('Whisper 请求停止条件接口不可恢复');
+  const extraCriteria = Array.isArray(stoppingCriteria) ? stoppingCriteria : [stoppingCriteria];
   Object.defineProperty(model, '_get_stopping_criteria', {
     configurable: true, writable: true, enumerable: descriptor?.enumerable ?? false,
     value(this: WhisperEncoderReuseModel, generationConfig: unknown, existing?: unknown) {
@@ -132,7 +133,9 @@ export async function withWhisperStoppingCriteria<T>(
       if (!Array.isArray(criteria?.criteria) || typeof criteria.push !== 'function') {
         throw new Error('Whisper 请求停止条件接口未返回有效列表');
       }
-      if (!criteria.criteria.includes(stoppingCriteria)) criteria.push(stoppingCriteria);
+      for (const criterion of extraCriteria) {
+        if (!criteria.criteria.includes(criterion)) criteria.push(criterion);
+      }
       return criteria;
     },
   });

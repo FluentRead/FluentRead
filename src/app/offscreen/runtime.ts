@@ -15,7 +15,7 @@ import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownload
 import {createExtensionPageRuntime, installExtensionPageMessageListener, type ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
 import {createOffscreenMessageListener} from './messageRouter';
 import {parseSelectionTtsRoute} from '@/src/features/selection-translation/protocol';
-import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
+import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, DOWNLOAD_PROGRESS_MESSAGE, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
 import {LOCAL_MEDIA_BINARY_CHANNEL_NAME, normalizeVideoLocalTranscriptionModel, type LocalMediaBinaryChannelMessage} from '@/src/features/video-subtitle/transcription';
 import {createReadAlongStreamPlayer, createSelectionTtsPlayer, type ReadAlongAudioContextPort} from './ttsPlayback';
 import type {ReadAlongPortEvent} from '@/src/core/messaging/offscreen';
@@ -27,8 +27,11 @@ type ChromeTranslationModule = typeof import('./translation');
 type LocalTranslationModule = typeof import('@/src/features/local-translation/offscreen/translation');
 type ReadingAnnotationRuntime = ReturnType<typeof import('@/src/features/video-subtitle/offscreen/readingAnnotation').createReadingAnnotationRuntime>;
 type VideoTranscriptionModule = typeof import('@/src/features/video-subtitle/offscreen/transcription');
+type DirectMediaSourceModule = typeof import('@/src/features/video-subtitle/offscreen/directMediaSource');
 type VideoModelCacheModule = typeof import('@/src/features/video-subtitle/offscreen/modelCache');
 type LocalTtsModule = typeof import('@/src/features/local-tts/offscreen/tts');
+
+const DIRECT_MEDIA_STREAM_CHANNEL_NAME = 'fluentread-direct-media-stream-v1';
 
 type NativeBase64Decoder = (encoded: string) => Uint8Array;
 
@@ -89,6 +92,51 @@ export function getOffscreenModelResidencySnapshot(): LocalModelResidencySnapsho
 /** 主动按 LRU 顺序驱逐空闲常驻本地推理引擎（默认全部空闲驱逐）。 */
 export function evictIdleOffscreenModels(targetCapacity = 0): number {
     return sharedLocalModelResidency.evictIdle(targetCapacity);
+}
+
+const VIDEO_AI_KEEP_ALIVE_INTERVAL_MS = 15_000;
+const VIDEO_AI_KEEP_ALIVE_ID = 'video-ai-keepalive';
+
+/** 在无下载字节的预热/转写期间周期性向后台发保活心跳，避免 MV3 Service Worker 5 分钟空闲被硬杀。 */
+export function createVideoAiKeepAlive(
+    send: () => void,
+    intervalMs = VIDEO_AI_KEEP_ALIVE_INTERVAL_MS,
+): {track<T>(run: () => Promise<T>): Promise<T>; dispose(): void} {
+    let active = 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let disposed = false;
+    const stop = () => {
+        if (timer !== undefined) {
+            clearInterval(timer);
+            timer = undefined;
+        }
+    };
+    const start = () => {
+        if (disposed || timer !== undefined) return;
+        timer = setInterval(() => {
+            try { send(); } catch { /* 已失效的 runtime 无需中断推理。 */ }
+        }, intervalMs);
+    };
+    return {
+        async track(run) {
+            active += 1;
+            start();
+            try {
+                return await run();
+            } finally {
+                active -= 1;
+                if (active <= 0) {
+                    active = 0;
+                    stop();
+                }
+            }
+        },
+        dispose() {
+            disposed = true;
+            active = 0;
+            stop();
+        },
+    };
 }
 
 function applyMirrorProbes(probes: readonly EdgeMirrorProbeResult[]): void {
@@ -170,6 +218,9 @@ export function startOffscreenApp(): void {
             if (activeImageOps === 0) stopImageKeepAlive();
         }
     };
+    const videoAiKeepAlive = createVideoAiKeepAlive(() => {
+        runtime.sendMessage({type: DOWNLOAD_PROGRESS_MESSAGE, id: VIDEO_AI_KEEP_ALIVE_ID}, () => void runtime.lastError);
+    });
 
     const imageTranslation = createLazyLoader<ImageTranslationModule>(
         async () => {
@@ -241,6 +292,47 @@ export function startOffscreenApp(): void {
             });
         };
     }
+    let closeDirectMediaBootstrap: (() => void) | undefined;
+    const pendingDirectMediaPongs = new Set<string>();
+    const directMediaSource = createLazyLoader<DirectMediaSourceModule>(
+        async () => {
+            const mod = await import('@/src/features/video-subtitle/offscreen/directMediaSource');
+            mod.installDirectMediaStreamChannel();
+            closeDirectMediaBootstrap?.();
+            return mod;
+        },
+        (mod) => { mod.disposeDirectMediaStreamChannel(); },
+    );
+    if (typeof BroadcastChannel !== 'undefined') {
+        const directBootstrapChannel = new BroadcastChannel(DIRECT_MEDIA_STREAM_CHANNEL_NAME);
+        let directBootstrapClosed = false;
+        closeDirectMediaBootstrap = () => {
+            if (directBootstrapClosed) return;
+            directBootstrapClosed = true;
+            directBootstrapChannel.onmessage = null;
+            for (const requestId of pendingDirectMediaPongs) {
+                try {
+                    directBootstrapChannel.postMessage({kind: 'stream-blob-pong', requestId});
+                } catch { /* 发送端已关闭时忽略迟到 pong。 */ }
+            }
+            pendingDirectMediaPongs.clear();
+            directBootstrapChannel.close();
+        };
+        directBootstrapChannel.onmessage = (event: MessageEvent<unknown>) => {
+            const data = event.data as {kind?: unknown; requestId?: unknown} | null;
+            if (!data || data.kind !== 'stream-blob-ping' || typeof data.requestId !== 'string') return;
+            if (!pendingDirectMediaPongs.has(data.requestId)) {
+                if (pendingDirectMediaPongs.size >= MAX_BOOTSTRAP_PONGS) {
+                    pendingDirectMediaPongs.delete(pendingDirectMediaPongs.values().next().value!);
+                }
+                pendingDirectMediaPongs.add(data.requestId);
+            }
+            void directMediaSource.load().catch((error) => {
+                console.warn('[FluentRead] 直连媒体流模块引导加载失败', error);
+                pendingDirectMediaPongs.clear();
+            });
+        };
+    }
     const videoModelCache = createLazyLoader<VideoModelCacheModule>(() => import('@/src/features/video-subtitle/offscreen/modelCache'));
     const localTts = createLazyLoader<LocalTtsModule>(
         () => import('@/src/features/local-tts/offscreen/tts'),
@@ -300,6 +392,8 @@ export function startOffscreenApp(): void {
         },
         translate: async (data, signal) =>
             (chromeTranslation.getLoaded() ?? await chromeTranslation.load()).translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal),
+        translateBatch: async (items, signal, options) =>
+            (chromeTranslation.getLoaded() ?? await chromeTranslation.load()).translateBatchWithChromeApi(items, self as ChromeTranslationEnvironment, signal, options),
         ttsPlayer,
         readAlongPlayer,
         translateImage: (image, sourceLanguage, title, signal, requestId, manga, ocrEngine, mangaViewport, inferenceBackend, preferRenderPlan) =>
@@ -323,10 +417,10 @@ export function startOffscreenApp(): void {
         },
         removeMangaModels: async () => (await imageTranslation.load()).removeMangaModels(),
         videoAi: {
-            transcribe: async (request) => (await videoTranscription.load()).transcribeLocalVideoAudio(request),
-            // 预热只加载已缓存的模型；只有预下载才有网络进度可发布。
+            transcribe: (request) => videoAiKeepAlive.track(async () => (await videoTranscription.load()).transcribeLocalVideoAudio(request)),
+            // 预热只加载已缓存的模型；只有预下载才有网络进度可发布，两者均需 15 秒保活维持 MV3 SW 活跃。
             prepare: (request) => request.keepWarm === true
-                ? loadVideoTranscriptionForPrepare(request.model).then((mod) => mod.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId}))
+                ? videoAiKeepAlive.track(() => loadVideoTranscriptionForPrepare(request.model).then((mod) => mod.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId})))
                 : downloads.track(
                     videoModelDownloadId(normalizeVideoLocalTranscriptionModel(request.model)),
                     async onProgress => (await loadVideoTranscriptionForPrepare(request.model)).prepareLocalVideoTranscriptionModel(request.model, {
@@ -352,6 +446,7 @@ export function startOffscreenApp(): void {
         },
         localTranslation: {
             translate: async (request, signal, onModelLoad) => (await loadLocalTranslation()).translateLocalText(request, signal, onModelLoad),
+            translateBatch: async (items, options) => (await loadLocalTranslation()).translateLocalBatch(items, options),
             prepare: async (request) => {
                 const mod = await loadLocalTranslation();
                 const options = request.preference || request.mirrorUrl ? {
@@ -537,6 +632,7 @@ export function startOffscreenApp(): void {
         removePageListener?.();
         listener.dispose();
         downloads.dispose();
+        videoAiKeepAlive.dispose();
         downloadNotifications.dispose();
         readingAnnotation.dispose();
         ttsPlayer.dispose();
@@ -548,6 +644,8 @@ export function startOffscreenApp(): void {
         localTts.dispose();
         videoTranscription.dispose();
         closeLocalMediaBootstrap?.();
+        directMediaSource.dispose();
+        closeDirectMediaBootstrap?.();
         videoModelCache.dispose();
         sharedLocalModelResidency.reset();
     }, {once: true});

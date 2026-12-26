@@ -6,5 +6,10 @@
   "popup.services.configureAction": "Configurar",
   "popup.commandPalette.title": "Paleta de comandos",
   "popup.commandPalette.openWithShortcut": "Abrir paleta de comandos ({shortcut})",
-  "popup.onboarding.shortcutHint": "Paleta de comandos · Mantén Ctrl al pasar para traducir"
+  "popup.onboarding.shortcutHint": "Paleta de comandos · Mantén Ctrl al pasar para traducir",
+  "popup.cacheClear.cleared": "Borrado",
+  "popup.cacheClear.unconfirmed": "Sin confirmar",
+  "popup.cacheClear.failed": "Error",
+  "popup.cacheClear.failedHint": "No se pudo borrar la caché de traducción. Haz clic para reintentar.",
+  "popup.brand.doubleClickWebsite": "Haz doble clic para abrir el sitio oficial"
 }

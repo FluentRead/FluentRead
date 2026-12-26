@@ -16,6 +16,7 @@ import {
   VideoAiStreamingResampler,
 } from './audioWindow';
 import {
+  createIncrementalCueMerger,
   mergeVideoAiSubtitleCues,
   normalizeVideoAiSubtitleTimeline,
 } from './cueTimeline';
@@ -49,7 +50,7 @@ export interface VideoAiTranscriptionSegment {
 
 export interface VideoAiTranscriptionResult extends VideoAiRecognitionMetadata {
   provider?: 'browser' | 'native-qwen';
-  timingSource?: 'audio-window';
+  timingSource?: 'audio-window' | 'model';
   text?: string;
   segments?: VideoAiTranscriptionSegment[];
   /** 当 offscreen 正在处理另一条流时，旧请求被丢弃；这不是识别错误。 */
@@ -61,7 +62,7 @@ export interface VideoAiTranscriptionResult extends VideoAiRecognitionMetadata {
   inferenceMs?: number;
   audioDurationMs?: number;
   threads?: number;
-  dtype?: 'q4' | 'q8';
+  dtype?: 'fp16' | 'q4' | 'q8';
 }
 
 
@@ -84,8 +85,33 @@ export interface VideoAiFullCaptureProgress {
   windowCount: number;
 }
 
+export interface VideoAiStreamingAudioWindow {
+  startMs: number;
+  endMs: number;
+  pcm: Float32Array;
+  sequence: number;
+}
+
+export interface VideoAiStreamingAudioResult {
+  handled: boolean;
+  fallbackReason?: string;
+}
+
 export interface VideoAiFullCaptureOptions {
   getVideo: () => HTMLMediaElement | null;
+  /** 可选的流式音频读取器；使用流式路径时解除整文件 20 分钟/48 MB 上限并支持 seekToMs。 */
+  streamAudio?: (
+    video: HTMLMediaElement,
+    signal: AbortSignal,
+    options: {
+      seekToMs?: number;
+      onWindow: (window: VideoAiStreamingAudioWindow) => Promise<void> | void;
+    },
+  ) => Promise<VideoAiStreamingAudioResult | null>;
+  /** 显式声明调用方处于流式模式（仅在流式未回退整文件前跳过 20 分钟启动门槛）。 */
+  streaming?: boolean;
+  /** 可选的播放头跳转提示（毫秒），用于流式解码从当前播放位置优先开始。 */
+  seekToMs?: (video: HTMLMediaElement) => number | undefined;
   /** 可选的 HLS/独立音轨快速读取器，返回 16 kHz 单声道 PCM。 */
   getAudio?: (video: HTMLMediaElement, signal: AbortSignal) => Promise<Float32Array | null>;
   /** 可选的独立扫描元素/源，由 X runtime 提供以支持 MSE/blob 媒体。 */
@@ -120,6 +146,8 @@ interface FullAudioWindow {
   overlapMs?: number;
   startMs: number;
   endMs: number;
+  offsetMs: number;
+  playbackRate: number;
   pcm: Float32Array;
 }
 
@@ -132,6 +160,8 @@ const FULL_FAST_BASE_FIRST_WINDOW_MS = 12_000;
 const FULL_FAST_BASE_STEADY_WINDOW_MS = 26_000;
 const PLAYBACK_FIRST_WINDOW_MS = 4_500;
 const PLAYBACK_STEADY_WINDOW_MS = 8_000;
+const PLAYBACK_MIN_RATE = 0.5;
+const PLAYBACK_MAX_RATE = 2.5;
 const FULL_WINDOW_OVERLAP_MS = 1_200;
 const FULL_MIN_WINDOW_MS = 900;
 const FULL_MAX_DURATION_MS = 20 * 60 * 1_000;
@@ -147,6 +177,23 @@ const FULL_SCAN_VIDEO_LOAD_TIMEOUT_MS = 2_500;
 
 const FULL_CANCELLED_ERROR = '本地视频 AI 字幕已取消';
 const FULL_TOO_LONG_ERROR = '当前视频超过 20 分钟，完整本地识别会占用过多内存，请改用较短视频';
+const PLAYBACK_RATE_UNSUPPORTED_ERROR = '实时本地字幕仅支持 0.5–2.5 倍速播放，请调整倍速后重试';
+
+function isSupportedPlaybackRate(rate: number): boolean {
+  return Number.isFinite(rate) && rate >= PLAYBACK_MIN_RATE && rate <= PLAYBACK_MAX_RATE;
+}
+
+function scalePlaybackSegments(
+  segments: readonly VideoAiTranscriptionSegment[],
+  rate: number,
+): VideoAiTranscriptionSegment[] {
+  if (rate === 1) return [...segments];
+  return segments.map(segment => ({
+    ...segment,
+    startMs: Number.isFinite(segment.startMs) ? segment.startMs! * rate : segment.startMs,
+    endMs: Number.isFinite(segment.endMs) ? segment.endMs! * rate : segment.endMs,
+  }));
+}
 
 function toError(value: unknown, fallback: string): Error {
   return value instanceof Error ? value : new Error(typeof value === 'string' ? value : fallback);
@@ -172,7 +219,8 @@ function splitAudioIntoBlocks(audio: Float32Array): Float32Array[] {
   if (audio.length <= FAST_AUDIO_BLOCK_SAMPLES) return [audio];
   const blocks: Float32Array[] = [];
   for (let offset = 0; offset < audio.length; offset += FAST_AUDIO_BLOCK_SAMPLES) {
-    blocks.push(audio.subarray(offset, Math.min(audio.length, offset + FAST_AUDIO_BLOCK_SAMPLES)));
+    // 使用 slice 分配独立 ArrayBuffer，保证 trimAudioBlocksBefore splice 后能真实释放已消费内存。
+    blocks.push(audio.slice(offset, Math.min(audio.length, offset + FAST_AUDIO_BLOCK_SAMPLES)));
   }
   return blocks;
 }
@@ -262,6 +310,9 @@ export class VideoAiFullCaptureController {
   private audioBlocks: Float32Array[] = [];
   private audioBlocksStartSample = 0;
   private bufferedSamples = 0;
+  private priorCapturedSamples = 0;
+  private activePlaybackRate = 1;
+  private flushedPlaybackWindows: Array<{window: FullAudioWindow; sequence: number}> = [];
   private audioHasSpeech = false;
   private captureStartOffsetMs = 0;
   private expectedDurationMs = 0;
@@ -271,6 +322,11 @@ export class VideoAiFullCaptureController {
   private fullTranscriptionChain: Promise<void> | null = null;
   private readonly fullTranscriptionStabilizer = new VideoAiTranscriptStabilizer({mode: 'complete'});
   private readonly fullCuesById = new Map<string, VideoAiStabilizedCue>();
+  private readonly fullProgressCueMerger = createIncrementalCueMerger<VideoAiStabilizedCue>({
+    afterMerge: (merged) => merged.filter(cue => !cue.partial).map(cue => ({...cue})),
+    consolidate: consolidateVideoAiFullCues,
+  });
+  private fullDirtyFromMs = Infinity;
   private fullStableCuesDirty = false;
   private fullTranscriptionError: Error | null = null;
   private fullCaptureFinished = false;
@@ -281,6 +337,7 @@ export class VideoAiFullCaptureController {
   private fullWindowCount = 0;
   private lastProgressNotifyAt = 0;
   private audioAbortController: AbortController | null = null;
+  private pendingSeekMs: number | undefined;
   private progress: VideoAiFullCaptureProgress = {
     phase: 'idle',
     progress: 0,
@@ -293,6 +350,16 @@ export class VideoAiFullCaptureController {
   private error = '';
 
   constructor(private readonly options: VideoAiFullCaptureOptions) {}
+
+  seekToMs(positionMs: number): void {
+    this.pendingSeekMs = Number.isFinite(positionMs) && positionMs >= 0 ? positionMs : undefined;
+  }
+
+  private consumeInitialSeekMs(video: HTMLMediaElement): number | undefined {
+    const candidate = this.pendingSeekMs ?? this.options.seekToMs?.(video);
+    this.pendingSeekMs = undefined;
+    return typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0 ? candidate : undefined;
+  }
 
   getPhase(): VideoAiFullCapturePhase {
     return this.phase;
@@ -334,18 +401,19 @@ export class VideoAiFullCaptureController {
     const legacyCaptureStream = video?.mozCaptureStream;
     const AudioContextClass = getAudioContextConstructor();
     const playback = Boolean(video && this.options.capturePlayback?.(video));
+    const streamingEnabled = Boolean(this.options.streamAudio || this.options.streaming);
     const suppliedStream = video?.srcObject as MediaStream | null;
     const hasSuppliedAudio = typeof suppliedStream?.getAudioTracks === 'function';
-    if (!video || (!captureStream && !legacyCaptureStream && !this.options.getAudio && !hasSuppliedAudio)
-      || ((playback || !this.options.getAudio) && !AudioContextClass)) {
+    if (!video || (!captureStream && !legacyCaptureStream && !this.options.getAudio && !this.options.streamAudio && !hasSuppliedAudio)
+      || ((playback || (!this.options.getAudio && !this.options.streamAudio)) && !AudioContextClass)) {
       this.failBeforeStart(new Error('当前浏览器无法完整采集媒体音频，请使用桌面版 Edge 或 Chrome'));
       return false;
     }
 
-    if (playback && video.playbackRate !== 1) {
-      this.failBeforeStart(new Error('实时本地字幕需要 1 倍速播放，请调整倍速后重试')); return false;
+    if (playback && !isSupportedPlaybackRate(video.playbackRate)) {
+      this.failBeforeStart(new Error(PLAYBACK_RATE_UNSUPPORTED_ERROR)); return false;
     }
-    if (!playback && Number.isFinite(video.duration) && video.duration * 1_000 > FULL_MAX_DURATION_MS) {
+    if (!playback && !streamingEnabled && Number.isFinite(video.duration) && video.duration * 1_000 > FULL_MAX_DURATION_MS) {
       this.failBeforeStart(new Error(FULL_TOO_LONG_ERROR));
       return false;
     }
@@ -358,8 +426,9 @@ export class VideoAiFullCaptureController {
     const audioAbortController = new AbortController();
     this.audioAbortController = audioAbortController;
     this.resetAudio();
+    if (playback) this.activePlaybackRate = video.playbackRate;
     this.expectedDurationMs = !playback && Number.isFinite(video.duration) && video.duration > 0
-      ? Math.min(FULL_MAX_DURATION_MS, video.duration * 1_000)
+      ? (streamingEnabled ? video.duration * 1_000 : Math.min(FULL_MAX_DURATION_MS, video.duration * 1_000))
       : 0;
     this.setProgress({
       phase: 'capturing',
@@ -475,6 +544,16 @@ export class VideoAiFullCaptureController {
       this.options.onSessionStart?.(session);
       if (!this.isCurrentSession(session) || signal.aborted) return;
       let playback = this.progress.captureMode === 'playback';
+      if (!playback && this.options.streamAudio) {
+        const seekToMs = this.consumeInitialSeekMs(video);
+        const streamed = await this.runStreamingAudio(video, session, signal, seekToMs);
+        if (streamed || !this.isCurrentSession(session)) return;
+        if (Number.isFinite(video.duration) && video.duration * 1_000 > FULL_MAX_DURATION_MS) {
+          throw new Error(FULL_TOO_LONG_ERROR);
+        }
+      } else if (!playback && this.options.streaming && Number.isFinite(video.duration) && video.duration * 1_000 > FULL_MAX_DURATION_MS) {
+        throw new Error(FULL_TOO_LONG_ERROR);
+      }
       const customAudio = !playback && this.options.getAudio
         ? await this.options.getAudio(video, signal)
         : null;
@@ -506,8 +585,9 @@ export class VideoAiFullCaptureController {
       }
 
       if (!playback && AudioContextClass && captureStreamFactory && this.options.fallbackToPlayback?.(video)) {
-        if (video.playbackRate !== 1) throw new Error('实时本地字幕需要 1 倍速播放，请调整倍速后重试');
+        if (!isSupportedPlaybackRate(video.playbackRate)) throw new Error(PLAYBACK_RATE_UNSUPPORTED_ERROR);
         playback = true;
+        this.activePlaybackRate = video.playbackRate;
         this.expectedDurationMs = 0;
         this.setProgress({captureMode: 'playback', durationMs: 0});
       }
@@ -624,7 +704,7 @@ export class VideoAiFullCaptureController {
         if (this.bufferedSamples === 0 && this.audioBlocksStartSample === 0) {
           const currentTimeMs = Number.isFinite(audioVideo.currentTime) ? Math.max(0, audioVideo.currentTime * 1_000) : 0;
           const blockDurationMs = pcm.length * 1_000 / VIDEO_AI_SAMPLE_RATE;
-          this.captureStartOffsetMs = Math.max(0, currentTimeMs - blockDurationMs);
+          this.captureStartOffsetMs = Math.max(0, currentTimeMs - blockDurationMs * this.activePlaybackRate);
         }
         // resampler.process 已经返回了独立的 Float32Array；这里直接保留，
         // 避免每个采集回调再复制一遍 PCM。
@@ -634,12 +714,9 @@ export class VideoAiFullCaptureController {
           this.audioHasSpeech = true;
         }
         const capturedSamples = this.audioBlocksStartSample + this.bufferedSamples;
-        const capturedMs = this.captureStartOffsetMs + capturedSamples * 1_000 / VIDEO_AI_SAMPLE_RATE;
+        const capturedMs = this.captureStartOffsetMs + capturedSamples * 1_000 / VIDEO_AI_SAMPLE_RATE * this.activePlaybackRate;
         if (playback && this.bufferedSamples > 60 * VIDEO_AI_SAMPLE_RATE) {
           this.fail(new Error('本地识别速度跟不上播放，已停止以保护浏览器性能，请暂停后重试')); return;
-        }
-        if (playback && capturedSamples >= FULL_MAX_DURATION_MS * VIDEO_AI_SAMPLE_RATE / 1000) {
-          void this.finishCapture(epoch); return;
         }
         if (!playback && capturedMs > FULL_MAX_DURATION_MS + 1_000) {
           this.fail(new Error('本地视频音频缓冲超过安全上限，已停止以保护浏览器性能'));
@@ -687,15 +764,23 @@ export class VideoAiFullCaptureController {
         }, FULL_CAPTURE_FINALIZE_DELAY_MS);
       };
       audioVideo.addEventListener('ended', handleVideoEnded);
-      const initialPlaybackRate = video.playbackRate;
-      const discontinuity = () => this.fail(new Error('媒体位置或倍速已改变，请重新开始本地字幕'));
-      const onRateChange = () => {
-        if (Math.abs(video.playbackRate - initialPlaybackRate) > 1e-3) discontinuity();
+      const onSeeking = () => {
+        this.flushAndReanchorPlaybackSegment(epoch, video, this.activePlaybackRate);
       };
-      if (playback) {video.addEventListener('seeking', discontinuity); video.addEventListener('ratechange', onRateChange);}
+      const onRateChange = () => {
+        if (!this.isCurrentSession(epoch) || this.phase !== 'capturing') return;
+        const nextRate = video.playbackRate;
+        if (Math.abs(nextRate - this.activePlaybackRate) <= 1e-3) return;
+        if (!isSupportedPlaybackRate(nextRate)) {
+          this.fail(new Error(PLAYBACK_RATE_UNSUPPORTED_ERROR));
+          return;
+        }
+        this.flushAndReanchorPlaybackSegment(epoch, video, nextRate);
+      };
+      if (playback) {video.addEventListener('seeking', onSeeking); video.addEventListener('ratechange', onRateChange);}
       this.videoEndedCleanup = () => {
         audioVideo.removeEventListener('ended', handleVideoEnded);
-        if (playback) {video.removeEventListener('seeking', discontinuity); video.removeEventListener('ratechange', onRateChange);}
+        if (playback) {video.removeEventListener('seeking', onSeeking); video.removeEventListener('ratechange', onRateChange);}
       };
 
       await context.resume();
@@ -900,6 +985,137 @@ export class VideoAiFullCaptureController {
     });
   }
 
+  private async runStreamingAudio(
+    video: HTMLMediaElement,
+    session: number,
+    signal: AbortSignal,
+    seekToMs: number | undefined,
+  ): Promise<boolean> {
+    let hasWindow = false;
+    let hasSpeech = false;
+    let lastTranscribedMs = seekToMs ?? 0;
+    const outcome = await this.options.streamAudio!(video, signal, {
+      ...(seekToMs !== undefined ? {seekToMs} : {}),
+      onWindow: async (window) => {
+        if (signal.aborted || !this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
+        hasWindow = true;
+        this.fullWindowCount = Math.max(this.fullWindowCount, window.sequence + 1);
+        const audioDurationMs = window.pcm.length * 1_000 / VIDEO_AI_SAMPLE_RATE;
+        const activity = measureVideoAiSpeechActivity(window.pcm);
+        if (activity.active) hasSpeech = true;
+        const chunk: VideoAiAudioChunk = {
+          pcm: window.pcm,
+          startMs: window.startMs,
+          durationMs: window.endMs - window.startMs,
+          audioDurationMs,
+          playbackRate: 1,
+          sequence: window.sequence + 1,
+          sessionId: session,
+        };
+        let result: VideoAiTranscriptionResult = {text: '', segments: []};
+        if (!isVideoAiAmbientSilence(activity)) {
+          result = await this.options.transcribe(chunk);
+          if (result.skipped) throw new Error('本地视频 AI 完整识别请求被跳过，请重试');
+        }
+        if (signal.aborted || !this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
+        const segments = alignVideoAiSegmentsToSpeech(
+          window.pcm,
+          result.segments?.length ? result.segments : [{startMs: 0, endMs: audioDurationMs, text: result.text}],
+          this.fullAttributedSpeechEndMs - window.startMs,
+        );
+        this.fullAttributedSpeechEndMs = window.startMs + Math.max(0, ...segments.map(segment => segment.endMs!));
+        const cues = this.fullTranscriptionStabilizer.ingest({
+          startMs: chunk.startMs,
+          durationMs: chunk.durationMs,
+          availableAtMs: 0,
+          text: result.text,
+          segments,
+        });
+        this.absorbCues(cues);
+        this.emitProgressCuesIfDirty(session);
+        lastTranscribedMs = Math.max(lastTranscribedMs, window.endMs);
+        this.phase = 'transcribing';
+        const progress = 0.45 + Math.min(0.4, lastTranscribedMs / Math.max(1, this.expectedDurationMs || lastTranscribedMs) * 0.4);
+        this.setProgress({
+          phase: 'transcribing',
+          captureMode: 'fast-decode',
+          progress,
+          capturedMs: lastTranscribedMs,
+          durationMs: this.expectedDurationMs || lastTranscribedMs,
+          transcribedMs: lastTranscribedMs,
+          windowIndex: window.sequence + 1,
+          windowCount: this.fullWindowCount,
+        });
+      },
+    });
+    if (signal.aborted || !this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
+    if (!outcome?.handled) {
+      this.resetFullTranscriptionState();
+      this.phase = 'capturing';
+      return false;
+    }
+    if (!hasWindow || !hasSpeech) {
+      this.fail(new Error('没有捕获到可识别的视频音频，请确认视频有声音后重试'));
+      return true;
+    }
+    this.phase = 'transcribing';
+    await this.finalizeTranscribedCues(session, lastTranscribedMs);
+    return true;
+  }
+
+  private async finalizeTranscribedCues(session: number, capturedDurationMs: number): Promise<void> {
+    const flushed = this.fullTranscriptionStabilizer.flush(0, true);
+    this.absorbCues(flushed);
+    const cues = normalizeVideoAiSubtitleTimeline(consolidateVideoAiFullCues(mergeVideoAiSubtitleCues([
+      ...this.fullCuesById.values(),
+    ]).map((cue) => ({
+      ...cue,
+      // 完整采集已结束：流式短句标记不再代表未完成的识别会话。
+      partial: false,
+      availableAtMs: 0,
+      translationAvailableAtMs: 0,
+    })) as unknown as VideoAiStabilizedCue[])) as unknown as VideoAiStabilizedCue[];
+    if (cues.length === 0) throw new Error(normalizeVideoLocalTranscriptionModel(this.options.getModel()) !== 'tiny'
+      ? '本地 AI 没有识别出可读字幕，请确认视频有清晰人声并检查视频原语言后重试'
+      : '本地 AI 没有识别出可读字幕，请换用 Base 模型重试');
+    this.phase = 'translating';
+    this.setProgress({
+      phase: 'translating',
+      progress: 0.85,
+      windowIndex: this.fullWindowCount,
+      windowCount: this.fullWindowCount,
+      transcribedMs: capturedDurationMs,
+    });
+    if (!this.isCurrentSession(session) || this.phase !== 'translating') return;
+    await this.options.onTranscriptionComplete(cues, session);
+    if (!this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
+
+    this.phase = 'ready';
+    this.setProgress({
+      phase: 'ready',
+      progress: 1,
+      windowIndex: this.fullWindowCount,
+      windowCount: this.fullWindowCount,
+      transcribedMs: capturedDurationMs,
+    });
+    if (!this.isCurrentSession(session) || this.phase !== 'ready') return;
+    this.releaseAudioBuffers();
+    this.options.onStateChange();
+  }
+
+  private emitProgressCuesIfDirty(session: number): void {
+    if (this.options.onCuesProgress && this.fullStableCuesDirty) {
+      this.fullStableCuesDirty = false;
+      const stableCues = this.fullProgressCueMerger.merge(
+        [...this.fullCuesById.values()],
+        this.fullDirtyFromMs,
+      );
+      this.fullDirtyFromMs = Infinity;
+      if (stableCues.length > 0) this.options.onCuesProgress(stableCues, session);
+      if (!this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
+    }
+  }
+
   private async finishCapture(session: number): Promise<void> {
     if (!this.isCurrentSession(session) || this.phase !== 'capturing') return;
     this.clearFinalizeTimer();
@@ -908,7 +1124,7 @@ export class VideoAiFullCaptureController {
       if (!this.isCurrentSession(session) || this.phase !== 'capturing') return;
     }
     this.stopAudioGraph();
-    const capturedSamples = this.audioBlocksStartSample + this.bufferedSamples;
+    const capturedSamples = this.priorCapturedSamples + this.audioBlocksStartSample + this.bufferedSamples;
     if (capturedSamples === 0 || !this.audioHasSpeech) {
       this.fail(new Error('没有捕获到可识别的视频音频，请确认视频有声音后重试'));
       return;
@@ -935,44 +1151,7 @@ export class VideoAiFullCaptureController {
       await transcriptionChain!;
       if (this.fullTranscriptionError) throw this.fullTranscriptionError;
       if (!this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
-
-      const flushed = this.fullTranscriptionStabilizer.flush(0, true);
-      this.absorbCues(flushed);
-      const cues = normalizeVideoAiSubtitleTimeline(consolidateVideoAiFullCues(mergeVideoAiSubtitleCues([
-        ...this.fullCuesById.values(),
-      ]).map((cue) => ({
-        ...cue,
-        // 完整采集已结束：流式短句标记不再代表未完成的识别会话。
-        partial: false,
-        availableAtMs: 0,
-        translationAvailableAtMs: 0,
-      })) as unknown as VideoAiStabilizedCue[])) as unknown as VideoAiStabilizedCue[];
-      if (cues.length === 0) throw new Error(normalizeVideoLocalTranscriptionModel(this.options.getModel()) !== 'tiny'
-        ? '本地 AI 没有识别出可读字幕，请确认视频有清晰人声并检查视频原语言后重试'
-        : '本地 AI 没有识别出可读字幕，请换用 Base 模型重试');
-      this.phase = 'translating';
-      this.setProgress({
-        phase: 'translating',
-        progress: 0.85,
-        windowIndex: this.fullWindowCount,
-        windowCount: this.fullWindowCount,
-        transcribedMs: capturedDurationMs,
-      });
-      if (!this.isCurrentSession(session) || this.phase !== 'translating') return;
-      await this.options.onTranscriptionComplete(cues, session);
-      if (!this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
-
-      this.phase = 'ready';
-      this.setProgress({
-        phase: 'ready',
-        progress: 1,
-        windowIndex: this.fullWindowCount,
-        windowCount: this.fullWindowCount,
-        transcribedMs: capturedDurationMs,
-      });
-      if (!this.isCurrentSession(session) || this.phase !== 'ready') return;
-      this.releaseAudioBuffers();
-      this.options.onStateChange();
+      await this.finalizeTranscribedCues(session, capturedDurationMs);
     } catch (error) {
       if (!this.isCurrentSession(session)) return;
       this.fail(toError(error, '本地视频完整 AI 字幕失败'));
@@ -984,6 +1163,9 @@ export class VideoAiFullCaptureController {
   private absorbCues(incoming: VideoAiStabilizedCue[]): void {
     for (const cue of incoming) {
       const normalized = { ...cue, availableAtMs: 0, translationAvailableAtMs: 0 } as VideoAiStabilizedCue;
+      const existing = this.fullCuesById.get(normalized.cueId!);
+      if (existing) this.fullDirtyFromMs = Math.min(this.fullDirtyFromMs, existing.startMs);
+      this.fullDirtyFromMs = Math.min(this.fullDirtyFromMs, normalized.startMs);
       this.fullCuesById.set(normalized.cueId!, normalized);
       if (!normalized.partial) this.fullStableCuesDirty = true;
     }
@@ -1016,6 +1198,8 @@ export class VideoAiFullCaptureController {
     return {
       startMs: startSample * 1_000 / VIDEO_AI_SAMPLE_RATE,
       endMs: endSample * 1_000 / VIDEO_AI_SAMPLE_RATE,
+      offsetMs: this.captureStartOffsetMs,
+      playbackRate: this.activePlaybackRate,
       pcm,
     };
   }
@@ -1070,6 +1254,40 @@ export class VideoAiFullCaptureController {
     return getWindowLengthMs(model);
   }
 
+  private flushAndReanchorPlaybackSegment(
+    epoch: number,
+    video: HTMLMediaElement,
+    nextPlaybackRate: number,
+  ): void {
+    if (!this.isCurrentSession(epoch) || this.phase !== 'capturing') return;
+    const capturedSamples = this.audioBlocksStartSample + this.bufferedSamples;
+    const capturedMs = capturedSamples * 1_000 / VIDEO_AI_SAMPLE_RATE;
+    const startMs = this.fullNextWindowStartMs;
+    const overlapMs = this.fullNextWindowOverlapMs;
+    if (capturedMs > startMs + 1) {
+      const durationMs = capturedMs - startMs;
+      const window = this.createFullAudioWindowFromBlocks(startMs, capturedMs);
+      const keepFlushed = !(this.fullWindowSequence > 0
+        && durationMs < FULL_MIN_WINDOW_MS
+        && !measureVideoAiSpeechActivity(window.pcm).active);
+      if (keepFlushed) {
+        window.overlapMs = overlapMs;
+        this.flushedPlaybackWindows.push({window, sequence: this.fullWindowSequence++});
+        this.fullWindowCount += 1;
+      }
+    }
+    this.priorCapturedSamples += capturedSamples;
+    this.resampler.reset();
+    this.audioBlocks = [];
+    this.audioBlocksStartSample = 0;
+    this.bufferedSamples = 0;
+    this.fullNextWindowStartMs = 0;
+    this.fullNextWindowOverlapMs = 0;
+    this.activePlaybackRate = nextPlaybackRate;
+    this.captureStartOffsetMs = Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime * 1_000) : 0;
+    if (this.flushedPlaybackWindows.length > 0) this.queueAvailableFullTranscriptionWindows(epoch);
+  }
+
   /** 音频继续扫描时也只启动一个 producer，不按整片时长扩张 Promise 链。 */
   private queueAvailableFullTranscriptionWindows(session: number, forceTail = false): void {
     if (!this.isCurrentSession(session) || this.phase !== 'capturing') return;
@@ -1077,7 +1295,9 @@ export class VideoAiFullCaptureController {
     if (this.fullTranscriptionChain) return;
     const capturedMs = (this.audioBlocksStartSample + this.bufferedSamples) * 1_000 / VIDEO_AI_SAMPLE_RATE;
     const windowLengthMs = this.getCurrentWindowLengthMs();
-    if (!this.fullCaptureFinished && capturedMs + 1 < this.fullNextWindowStartMs + windowLengthMs) return;
+    if (!this.fullCaptureFinished
+      && this.flushedPlaybackWindows.length === 0
+      && capturedMs + 1 < this.fullNextWindowStartMs + windowLengthMs) return;
 
     const signal = this.audioAbortController!.signal;
     this.fullTranscriptionChain = Promise.resolve().then(async () => {
@@ -1112,7 +1332,27 @@ export class VideoAiFullCaptureController {
   }
 
   private yieldFullTranscription(signal: AbortSignal): Promise<void> {
-    const timerWindow = window;
+    const timerWindow = window as typeof window & {MessageChannel?: typeof MessageChannel};
+    const Channel = timerWindow.MessageChannel;
+    if (typeof Channel === 'function') {
+      // 优先使用 MessageChannel 让出宏任务，避免后台标签页 setTimeout 被浏览器钳制到 1 秒以上。
+      return new Promise(resolve => {
+        const channel = new Channel();
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          channel.port1.onmessage = null;
+          channel.port1.close();
+          channel.port2.close();
+          signal.removeEventListener('abort', finish);
+          resolve();
+        };
+        channel.port1.onmessage = finish;
+        signal.addEventListener('abort', finish, {once: true});
+        channel.port2.postMessage(undefined);
+      });
+    }
     return new Promise(resolve => {
       const finish = () => {
         timerWindow.clearTimeout(timer);
@@ -1126,6 +1366,7 @@ export class VideoAiFullCaptureController {
 
   /** 每次只复制一个原规则窗口；已复制前缀可以释放，未消费音频继续保留。 */
   private takeNextFullAudioWindow(): {window: FullAudioWindow; sequence: number} | null {
+    if (this.flushedPlaybackWindows.length > 0) return this.flushedPlaybackWindows.shift()!;
     const capturedMs = (this.audioBlocksStartSample + this.bufferedSamples) * 1_000 / VIDEO_AI_SAMPLE_RATE;
     const startMs = this.fullNextWindowStartMs;
     const overlapMs = this.fullNextWindowOverlapMs;
@@ -1169,13 +1410,17 @@ export class VideoAiFullCaptureController {
       if (window.overlapMs === 0) {
         this.absorbCues(this.fullTranscriptionStabilizer.flush(0, true));
         this.fullTranscriptionStabilizer.reset(true);
+        this.fullAttributedSpeechEndMs = 0;
       }
+      const segmentOffsetMs = window.offsetMs;
+      const segmentRate = window.playbackRate;
+      const audioDurationMs = window.pcm.length * 1_000 / VIDEO_AI_SAMPLE_RATE;
       const chunk: VideoAiAudioChunk = {
         pcm: window.pcm,
-        startMs: window.startMs + this.captureStartOffsetMs,
-        durationMs: window.endMs - window.startMs,
-        audioDurationMs: window.pcm.length * 1_000 / VIDEO_AI_SAMPLE_RATE,
-        playbackRate: 1,
+        startMs: segmentOffsetMs + window.startMs * segmentRate,
+        durationMs: (window.endMs - window.startMs) * segmentRate,
+        audioDurationMs,
+        playbackRate: segmentRate,
         sequence: sequence + 1,
         sessionId: session,
       };
@@ -1187,28 +1432,23 @@ export class VideoAiFullCaptureController {
       if (!this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
       // 重叠窗口开头会重新带上前一窗已经归属的词尾；把该终点交给对齐器，
       // 让下一句从其后的停顿之后起声，而不是贴在上一句的结尾。
-      const segments = alignVideoAiSegmentsToSpeech(window.pcm, result.segments?.length
-        ? result.segments : [{startMs: 0, endMs: chunk.durationMs, text: result.text}],
-      this.fullAttributedSpeechEndMs - window.startMs);
+      const segments = alignVideoAiSegmentsToSpeech(
+        window.pcm,
+        result.segments?.length ? result.segments : [{startMs: 0, endMs: audioDurationMs, text: result.text}],
+        this.fullAttributedSpeechEndMs - window.startMs,
+      );
       this.fullAttributedSpeechEndMs = window.startMs
         + Math.max(0, ...segments.map(segment => segment.endMs!));
       const cues = this.fullTranscriptionStabilizer.ingest({
-        startMs: window.startMs + this.captureStartOffsetMs,
+        startMs: chunk.startMs,
         durationMs: chunk.durationMs,
         availableAtMs: 0,
         text: result.text,
-        segments,
+        segments: scalePlaybackSegments(segments, segmentRate),
       });
       this.absorbCues(cues);
-      if (this.options.onCuesProgress && this.fullStableCuesDirty) {
-        this.fullStableCuesDirty = false;
-        const stableCues = normalizeVideoAiSubtitleTimeline(consolidateVideoAiFullCues((mergeVideoAiSubtitleCues([
-          ...this.fullCuesById.values(),
-          ]) as VideoAiStabilizedCue[]).filter(cue => !cue.partial).map(cue => ({...cue})))) as VideoAiStabilizedCue[];
-        if (stableCues.length > 0) this.options.onCuesProgress(stableCues, session);
-        if (!this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
-      }
-      const transcribedMs = window.endMs;
+      this.emitProgressCuesIfDirty(session);
+      const transcribedMs = window.endMs * segmentRate;
       const progressPhase = this.phase === 'capturing' ? 'capturing' : 'transcribing';
       const progress = progressPhase === 'capturing'
         ? Math.min(0.45, transcribedMs / Math.max(1, this.expectedDurationMs) * 0.45)
@@ -1230,6 +1470,8 @@ export class VideoAiFullCaptureController {
     this.fullTranscriptionChain = null;
     this.fullTranscriptionStabilizer.reset();
     this.fullCuesById.clear();
+    this.fullProgressCueMerger.reset();
+    this.fullDirtyFromMs = Infinity;
     this.fullStableCuesDirty = false;
     this.fullTranscriptionError = null;
     this.fullCaptureFinished = false;
@@ -1242,16 +1484,17 @@ export class VideoAiFullCaptureController {
 
   private resetAudio(): void {
     this.resampler.reset();
-    this.audioBlocks = [];
-    this.audioBlocksStartSample = 0;
-    this.bufferedSamples = 0;
-    this.audioHasSpeech = false;
+    this.releaseAudioBuffers();
+    this.priorCapturedSamples = 0;
+    this.activePlaybackRate = 1;
     this.captureStartOffsetMs = 0;
     this.expectedDurationMs = 0;
     this.resetFullTranscriptionState();
   }
 
   private releaseAudioBuffers(): void {
+    for (const item of this.flushedPlaybackWindows) item.window.pcm = new Float32Array();
+    this.flushedPlaybackWindows = [];
     this.audioBlocks = [];
     this.audioBlocksStartSample = 0;
     this.bufferedSamples = 0;

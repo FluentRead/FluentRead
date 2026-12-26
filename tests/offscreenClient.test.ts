@@ -1149,25 +1149,21 @@ describe('Offscreen platform client', () => {
         expect(runtime.getContexts).toHaveBeenCalledWith({contextTypes: ['OFFSCREEN_DOCUMENT']});
     });
 
-    it('rebuilds once when the message port closes before a response is received', async () => {
+    it('preserves the singleton offscreen document when a port-closed error passes the liveness probe', async () => {
         let runtimeError: {message?: string} | undefined;
-        let businessAttempts = 0;
+        let readyCount = 0;
         const runtime: OffscreenRuntimeApi = {
             get lastError() { return runtimeError; },
             getContexts: vi.fn(async () => [{}]),
             sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
                 if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    readyCount += 1;
                     callback({success: true, ready: true});
                     return;
                 }
-                businessAttempts += 1;
-                if (businessAttempts === 1) {
-                    runtimeError = {message: 'The message port closed before a response was received.'};
-                    callback(undefined);
-                    runtimeError = undefined;
-                    return;
-                }
-                callback({success: true, recovered: true});
+                runtimeError = {message: 'The message port closed before a response was received.'};
+                callback(undefined);
+                runtimeError = undefined;
             }),
         };
         const closeDocument = vi.fn(async () => undefined);
@@ -1178,10 +1174,150 @@ describe('Offscreen platform client', () => {
             readyRetryAttempts: 1,
         });
 
-        await expect(client.send<{success: boolean; recovered: boolean}>({type: 'PING'}))
-            .resolves.toEqual({success: true, recovered: true});
-        expect(closeDocument).toHaveBeenCalledOnce();
-        expect(createDocument).toHaveBeenCalledOnce();
+        await expect(client.send({type: 'PING'}))
+            .rejects.toThrow('The message port closed before a response was received.');
+        expect(readyCount).toBe(2);
+        expect(closeDocument).not.toHaveBeenCalled();
+        expect(createDocument).not.toHaveBeenCalled();
+        // 文档仍存活时保持就绪快路径，后续业务请求可直接发送而无需重建或重新 getContexts。
+        expect(runtime.getContexts).toHaveBeenCalledOnce();
+    });
+
+    it('rebuilds once when a port-closed error fails the liveness probe and propagates abort during probe', async () => {
+        vi.useFakeTimers();
+        for (const probeMode of ['dead', 'timeout', 'unready'] as const) {
+            let runtimeError: {message?: string} | undefined;
+            let businessAttempts = 0;
+            let probeTriggered = false;
+            const runtime: OffscreenRuntimeApi = {
+                get lastError() { return runtimeError; },
+                getContexts: vi.fn(async () => [{}]),
+                sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
+                    if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                        if (probeTriggered && closeDocument.mock.calls.length === 0) {
+                            if (probeMode === 'dead') {
+                                runtimeError = {message: 'Could not establish connection. Receiving end does not exist.'};
+                                callback(undefined);
+                                runtimeError = undefined;
+                            } else if (probeMode === 'unready') {
+                                callback({success: false, ready: false});
+                            }
+                            return;
+                        }
+                        callback({success: true, ready: true});
+                        return;
+                    }
+                    businessAttempts += 1;
+                    if (businessAttempts === 1) {
+                        probeTriggered = true;
+                        runtimeError = {message: 'The message port closed before a response was received.'};
+                        callback(undefined);
+                        runtimeError = undefined;
+                        return;
+                    }
+                    callback({success: true, recovered: true});
+                }),
+            };
+            const closeDocument = vi.fn(async () => undefined);
+            const createDocument = vi.fn(async () => undefined);
+            const client = createOffscreenClient({
+                getRuntime: () => runtime,
+                getOffscreen: () => ({createDocument, closeDocument}),
+                readyRetryAttempts: 1,
+            });
+            const pending = client.send<{success: boolean; recovered: boolean}>(
+                {type: 'PING'},
+                probeMode === 'timeout' ? {timeoutMs: 5_000} : undefined,
+            );
+            if (probeMode === 'timeout') await vi.advanceTimersByTimeAsync(1_500);
+            await expect(pending).resolves.toEqual({success: true, recovered: true});
+            expect(closeDocument).toHaveBeenCalledOnce();
+            expect(createDocument).toHaveBeenCalledOnce();
+        }
+
+        // 在快速存活探测期间主动取消，必须直接抛出 AbortError 而不关闭或重建文档。
+        let runtimeError: {message?: string} | undefined;
+        let probing = false;
+        const closeDocument = vi.fn(async () => undefined);
+        const createDocument = vi.fn(async () => undefined);
+        const controller = new AbortController();
+        const runtime: OffscreenRuntimeApi = {
+            get lastError() { return runtimeError; },
+            getContexts: vi.fn(async () => [{}]),
+            sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
+                if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    if (probing) {
+                        controller.abort();
+                        return;
+                    }
+                    callback({success: true, ready: true});
+                    return;
+                }
+                probing = true;
+                runtimeError = {message: 'The message port closed before a response was received.'};
+                callback(undefined);
+                runtimeError = undefined;
+            }),
+        };
+        const client = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({createDocument, closeDocument}),
+            readyRetryAttempts: 1,
+        });
+        await expect(client.send({type: 'PING'}, {signal: controller.signal, timeoutMs: 5_000}))
+            .rejects.toMatchObject({name: 'AbortError'});
+        expect(closeDocument).not.toHaveBeenCalled();
+        expect(createDocument).not.toHaveBeenCalled();
+    });
+
+    it('skips restoring documentReady after a port-closed alive probe if another call invalidated epoch mid-probe', async () => {
+        let runtimeError: {message?: string} | undefined;
+        let injectedPortClosed = false;
+        let probing = false;
+        let finishProbe!: (response: unknown) => void;
+        let readyCount = 0;
+        const runtime: OffscreenRuntimeApi = {
+            get lastError() { return runtimeError; },
+            getContexts: vi.fn(async () => [{}]),
+            sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
+                if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    readyCount += 1;
+                    if (probing) {
+                        finishProbe = callback;
+                        return;
+                    }
+                    callback({success: true, ready: true});
+                    return;
+                }
+                if (!injectedPortClosed) {
+                    injectedPortClosed = true;
+                    probing = true;
+                    runtimeError = {message: 'The message port closed before a response was received.'};
+                    callback(undefined);
+                    runtimeError = undefined;
+                    return;
+                }
+                callback({success: true, ok: true});
+            }),
+        };
+        const closeDocument = vi.fn(async () => undefined);
+        const createDocument = vi.fn(async () => undefined);
+        const client = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({createDocument, closeDocument}),
+            readyRetryAttempts: 1,
+        });
+        const pending = client.send({type: 'PING'}).catch((error) => error);
+        await vi.waitFor(() => expect(finishProbe).toBeTypeOf('function'));
+        // 并发 ensureDocument / hasDocument 递增 epoch 后，迟到 alive 探测仍不得强行置位 documentReady。
+        (runtime.getContexts as ReturnType<typeof vi.fn>).mockResolvedValueOnce([]);
+        await expect(client.hasDocument()).resolves.toBe(false);
+        finishProbe({success: true, ready: true});
+        await expect(pending).resolves.toMatchObject({message: 'The message port closed before a response was received.'});
+        expect(closeDocument).not.toHaveBeenCalled();
+        probing = false;
+        await expect(client.send({type: 'AFTER'})).resolves.toEqual({success: true, ok: true});
+        expect(readyCount).toBe(3);
     });
 
     it('uses capped exponential backoff for ready polling and cleans timers when deadline expires', async () => {

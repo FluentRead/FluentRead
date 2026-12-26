@@ -785,7 +785,13 @@
       "tests/imageTranslationFirstPrinciplesRegression.test.ts",
       "tests/imageTranslationPrompting.test.ts",
       "tests/imageMaskBox.test.ts",
-      "tests/imagePersistentRenderCache.test.ts"
+      "tests/imagePersistentRenderCache.test.ts",
+      "tests/popupScopedI18nAndAssets.test.ts",
+      "tests/popupZeroSwWake.test.ts",
+      "tests/videoWhisperFastHotpaths.test.ts",
+      "tests/wave1StreamingEngine.test.ts",
+      "tests/videoDirectMediaSource.test.ts",
+      "tests/videoStreamingAudioDecoder.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

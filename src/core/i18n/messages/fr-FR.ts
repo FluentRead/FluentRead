@@ -1933,7 +1933,7 @@ const frFRLegacyTextBase: Readonly<Record<string, string>> = {
     '配置提醒': 'Rappel de configuration',
     '开源项目': 'Projet open source',
     '插件已关闭': "L’extension est désactivée",
-    '在此网站禁用扩展': 'Désactiver l’extension sur ce site',
+    '此网站禁用': 'Désactiver sur ce site',
     '已禁用扩展': 'Extension désactivée',
     '网页翻译和快捷功能正在运行。': 'La traduction web et les raccourcis sont actifs.',
     '当前已暂停，其他偏好仍可继续调整。': 'Actuellement en pause. Vous pouvez continuer à modifier les autres préférences.',

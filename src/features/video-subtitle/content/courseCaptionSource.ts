@@ -75,15 +75,18 @@ export class CourseCaptionSource {
         void this.loadWithRetry(request, controller.signal).then(result => {
             if (controller.signal.aborted || this.controller !== controller) return;
             this.cues = result.cues; this.language = result.language;
-            this.status = result.cues.length ? 'ready' : 'empty';
             if (!result.cues.length && result.bilibiliUnsignedCid !== undefined) {
+                this.status = 'loading';
                 this.scheduleBilibiliRecheck(request, result.bilibiliUnsignedCid);
+                return;
             }
+            this.status = result.cues.length ? 'ready' : 'empty';
         }).catch(() => {
             if (!controller.signal.aborted && this.controller === controller) this.status = 'error';
         }).finally(() => {
             if (!controller.signal.aborted && this.controller === controller) {
-                this.controller = null; this.ports.changed();
+                this.controller = null;
+                if (this.status !== 'loading') this.ports.changed();
             }
         });
     }
@@ -160,17 +163,29 @@ export class CourseCaptionSource {
         this.recheckTimer = setTimeout(() => {
             this.recheckTimer = null;
             const signed = this.findSignedBilibiliUrl(cid);
-            if (!signed) return;
+            if (!signed) {
+                this.status = 'empty';
+                this.ports.changed();
+                return;
+            }
             this.abortController();
             const controller = this.controller = new AbortController();
             void this.loadBilibiliFromUrl(request, cid, signed, controller.signal).then(result => {
-                if (controller.signal.aborted || this.controller !== controller || !result.cues.length) return;
-                this.cues = result.cues;
-                this.language = result.language;
-                this.status = 'ready';
+                if (controller.signal.aborted || this.controller !== controller) return;
+                if (result.cues.length) {
+                    this.cues = result.cues;
+                    this.language = result.language;
+                    this.status = 'ready';
+                } else {
+                    this.status = 'empty';
+                }
                 this.ports.changed();
             }).catch(() => {
-                // 延迟复查失败时维持既有空状态，避免覆盖此前确认结果。
+                if (!controller.signal.aborted && this.controller === controller) {
+                    // 延迟复查失败时收敛为空状态，避免停留在 loading 永久阻塞回退。
+                    this.status = 'empty';
+                    this.ports.changed();
+                }
             }).finally(() => {
                 if (this.controller === controller) this.controller = null;
             });

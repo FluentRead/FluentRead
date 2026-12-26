@@ -73,7 +73,7 @@
               data-preview-popup-module="siteRule"
             >
               <span class="preview-site-rule-button" aria-hidden="true"><span>{{ translateLegacy('始终翻译此网站') }}</span><i /></span>
-              <span class="preview-site-rule-button preview-site-disable" aria-hidden="true"><span>{{ translateLegacy('在此网站禁用扩展') }}</span><i /></span>
+              <span class="preview-site-rule-button preview-site-disable" aria-hidden="true"><span>{{ translateLegacy('此网站禁用') }}</span><i /></span>
             </PopupLayoutPreviewItem>
             <span class="preview-tools" aria-hidden="true">
               <span>Aa</span>
@@ -91,7 +91,7 @@
           data-preview-popup-module="siteRule"
         >
           <span class="preview-site-rule-button" aria-hidden="true"><span>{{ translateLegacy('始终翻译此网站') }}</span><i /></span>
-          <span class="preview-site-rule-button preview-site-disable" aria-hidden="true"><span>{{ translateLegacy('在此网站禁用扩展') }}</span><i /></span>
+          <span class="preview-site-rule-button preview-site-disable" aria-hidden="true"><span>{{ translateLegacy('此网站禁用') }}</span><i /></span>
         </PopupLayoutPreviewItem>
 
         <PopupLayoutPreviewItem

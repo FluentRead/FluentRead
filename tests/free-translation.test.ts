@@ -1936,20 +1936,23 @@ describe('document-only mixed free-pool batching', () => {
         expect(googleOwnerMock).not.toHaveBeenCalled();
     });
 
-    it('a scalar winner consumes only the first raw source, then an available native candidate consumes the remainder', async () => {
+    it('prioritizes native-batch candidates over scalar providers for document batches without slot-protocol round-trips', async () => {
         mockConfig.freeTranslationOrder = ['alibabaFree', 'microsoft', 'google'];
         officialMock.mockImplementation(async (_id, request) => `译:${request.origin}`);
         microsoftMock.mockImplementation(async (texts: string[]) => valid(texts));
         const {attachTranslationRouteObserver} = await import('@/src/services/translation/requestSnapshot');
+        const slotProtocol = await import('@/src/core/translation/slotProtocol');
+        const serializeSpy = vi.spyOn(slotProtocol, 'serializeTranslationSlots');
+        const parseSpy = vi.spyOn(slotProtocol, 'parseTranslationSlots');
         const observed: Array<{route: string; chars: number}> = [];
         const originals = sources(4);
         await expect(settle(freeTranslation(withProviderSnapshot(attachTranslationRouteObserver({origin: originals, documentBatch: true}, event => observed.push(event)), mockConfig))))
             .resolves.toEqual(valid(originals));
-        expect(officialMock).toHaveBeenCalledOnce();
-        expect(officialMock.mock.calls[0]![1].origin).toBe(originals[0]);
-        expect(microsoftMock.mock.calls.map(call => call[0])).toEqual([originals.slice(1)]);
-        expect(observed).toEqual([{route: 'alibabaFree', chars: originals[0]!.length, outcome: 'success', durationMs: 0},
-            {route: 'microsoft', chars: originals.slice(1).join('').length, outcome: 'success', durationMs: 0}]);
+        expect(officialMock).not.toHaveBeenCalled();
+        expect(microsoftMock.mock.calls.map(call => call[0])).toEqual([originals]);
+        expect(serializeSpy).not.toHaveBeenCalled();
+        expect(parseSpy).not.toHaveBeenCalled();
+        expect(observed).toEqual([{route: 'microsoft', chars: originals.join('').length, outcome: 'success', durationMs: 0}]);
         expect(mockConfig.freeTranslationOrder).toEqual(['alibabaFree', 'microsoft', 'google']);
     });
 
@@ -2036,14 +2039,14 @@ describe('document-only mixed free-pool batching', () => {
         expect(officialMock).not.toHaveBeenCalled();
     });
 
-    it('bounds groups by escaped characters and eight slots, preserves singleton long sources and out-of-order completion', async () => {
+    it('bounds document groups by escaped characters and 24 slots, preserves singleton long sources and out-of-order completion', async () => {
         mockConfig.freeTranslationOrder = ['microsoft'];
-        const originals = ['&'.repeat(400), ...sources(9)];
+        const originals = ['&'.repeat(665), ...sources(25)];
         microsoftMock.mockImplementation((texts: string[]) => new Promise(resolve => {
             setTimeout(() => resolve(valid(texts)), texts[0]!.startsWith('&') ? 500 : 0);
         }));
         await expect(settle(freeTranslation(withProviderSnapshot({origin: originals, documentBatch: true}, mockConfig)))).resolves.toEqual(valid(originals));
-        expect(microsoftMock.mock.calls.map(call => call[0])).toEqual([[originals[0]], originals.slice(1, 9), originals.slice(9)]);
+        expect(microsoftMock.mock.calls.map(call => call[0])).toEqual([[originals[0]], originals.slice(1, 25), originals.slice(25)]);
     });
 
     it.each(['resolve', 'reject'] as const)('cancelled scalar continuation returns immediately and ignores late %s without starting other slots', async late => {
@@ -2252,6 +2255,138 @@ describe('document-only mixed free-pool batching', () => {
         await flush();
         expect(microsoftMock).toHaveBeenCalledOnce();
         expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('overflows to scalar providers in bounded parallel when all native candidates fail', async () => {
+        mockConfig.freeTranslationOrder = ['alibabaFree', 'laraFree', 'microsoft'];
+        microsoftMock.mockRejectedValue(httpFailure(503));
+        let active = 0;
+        let maxActive = 0;
+        officialMock.mockImplementation(async (_id, request) => {
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            await new Promise(resolve => setTimeout(resolve, 100));
+            active -= 1;
+            return `译:${request.origin}`;
+        });
+        const originals = sources(2);
+        await expect(settle(freeTranslation(withProviderSnapshot({origin: originals, documentBatch: true}, mockConfig))))
+            .resolves.toEqual(valid(originals));
+        expect(microsoftMock).toHaveBeenCalledOnce();
+        expect(officialMock).toHaveBeenCalledTimes(2);
+        expect(maxActive).toBe(2);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('translateDocumentFreeScalarSlots enforces bounded concurrency, empty guard, validation, and abort cleanup', async () => {
+        const {translateDocumentFreeScalarSlots} = await import('@/src/providers/translation/documentFreeBatch');
+        expect(await translateDocumentFreeScalarSlots([], 4, undefined, vi.fn())).toEqual([]);
+        const pre = new AbortController();
+        pre.abort(new Error('pre-aborted'));
+        await expect(translateDocumentFreeScalarSlots(['a'], 2, pre.signal, vi.fn())).rejects.toBe(pre.signal.reason);
+
+        await expect(translateDocumentFreeScalarSlots(['a'], 2, undefined, async () => '   '))
+            .rejects.toThrow('文档槽位不完整');
+
+        let active = 0;
+        let maxActive = 0;
+        const ok = await translateDocumentFreeScalarSlots(['a', 'b', 'c'], 2, undefined, async text => {
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            await Promise.resolve();
+            active -= 1;
+            return `t:${text}`;
+        });
+        expect(ok).toEqual(['t:a', 't:b', 't:c']);
+        expect(maxActive).toBe(2);
+
+        const controller = new AbortController();
+        const reason = new Error('mid-scalar-abort');
+        let resolveFirst!: (value: string) => void;
+        const pending = translateDocumentFreeScalarSlots(['a', 'b'], 1, controller.signal,
+            () => new Promise<string>(resolve => {resolveFirst = resolve;}));
+        const rejected = expect(pending).rejects.toBe(reason);
+        controller.abort(reason);
+        resolveFirst('late');
+        await rejected;
+    });
+
+    it('translateDocumentFreeNativeGroups handles pre-abort, malformed array, mid-abort, and error stop', async () => {
+        const {translateDocumentFreeNativeGroups} = await import('@/src/providers/translation/documentFreeBatch');
+        const pre = new AbortController();
+        pre.abort(new Error('pre-native-abort'));
+        await expect(translateDocumentFreeNativeGroups(['a'], [{indexes: [0], sources: ['a']}], 1, pre.signal, vi.fn()))
+            .rejects.toBe(pre.signal.reason);
+
+        await expect(translateDocumentFreeNativeGroups(['a', 'b'], [{indexes: [0, 1], sources: ['a', 'b']}], 1, undefined, async () => ['only']))
+            .rejects.toThrow('文档槽位不完整');
+        await expect(translateDocumentFreeNativeGroups(['a'], [{indexes: [0], sources: ['a']}], 1, undefined, async () => ['   ']))
+            .rejects.toThrow('文档槽位不完整');
+
+        const controller = new AbortController();
+        const reason = new Error('mid-native-abort');
+        let resolveFirst!: (value: string[]) => void;
+        const pending = translateDocumentFreeNativeGroups(
+            ['a', 'b'],
+            [{indexes: [0], sources: ['a']}, {indexes: [1], sources: ['b']}],
+            1,
+            controller.signal,
+            () => new Promise<string[]>(resolve => {resolveFirst = resolve;}),
+        );
+        const rejected = expect(pending).rejects.toBe(reason);
+        controller.abort(reason);
+        resolveFirst(['late']);
+        await rejected;
+    });
+
+    it('rejects blank scalar first-slot output and retries non-document mixed-native protocol failure once', async () => {
+        const {serializeDocumentFreeFirstSlot} = await import('@/src/providers/translation/documentFreeBatch');
+        expect(() => serializeDocumentFreeFirstSlot(['a', 'b'], '   ')).toThrow('首段未返回有效译文');
+
+        mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree'];
+        microsoftMock.mockImplementationOnce(async (texts: string[]) => valid(texts.slice(0, 1)))
+            .mockImplementation(async (texts: string[]) => valid(texts));
+        officialMock.mockRejectedValueOnce(httpFailure(503))
+            .mockImplementation(async (_id, request) => `译:${request.origin}`);
+        const originals = sources(9);
+        await expect(settle(freeTranslation(withProviderSnapshot({origin: originals}, mockConfig))))
+            .resolves.toEqual(valid(originals));
+        expect(microsoftMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+        // Non-document mixed-native HTTP failure without protocol marker rethrows without retry (line 849)
+        mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree'];
+        microsoftMock.mockRejectedValue(httpFailure(503));
+        officialMock.mockRejectedValue(httpFailure(503));
+        await expect(settle(freeTranslation(withProviderSnapshot({origin: originals}, mockConfig))))
+            .rejects.toThrow('HTTP 503');
+    });
+
+    it('skips slot packing when non-document mixed-native scalar first slot resolves after abort', async () => {
+        mockConfig.freeTranslationOrder = ['alibabaFree', 'microsoft'];
+        let resolveScalar!: (value: string) => void;
+        officialMock.mockReturnValueOnce(new Promise<string>(resolve => {resolveScalar = resolve;}));
+        const controller = new AbortController();
+        const reason = new Error('Cancel mixed-native scalar');
+        const pending = freeTranslation(withProviderSnapshot({origin: sources(9), abortSignal: controller.signal}, mockConfig));
+        const aborted = expect(pending).rejects.toBe(reason);
+        await flush();
+        controller.abort(reason);
+        resolveScalar('迟到首槽');
+        await aborted;
+    });
+
+    it('rejects an injected slot marker in non-document mixed-native packFreeGroupTranslations and falls back cleanly', async () => {
+        mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree'];
+        const originals = sources(9);
+        microsoftMock.mockImplementationOnce(async (texts: string[]) => {
+            const values = valid(texts);
+            values[1] = serializeTranslationSlots(texts).starts[0]!;
+            return values;
+        }).mockImplementation(async (texts: string[]) => valid(texts));
+        officialMock.mockImplementation(async (_id, request) => `译:${request.origin}`);
+        await expect(settle(freeTranslation(withProviderSnapshot({origin: originals}, mockConfig))))
+            .resolves.toEqual(valid(originals));
+        expect(microsoftMock.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
 });
 

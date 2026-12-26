@@ -7,6 +7,7 @@
 import type {DocumentSegment, ParsedDocument, PdfDocumentBlock, PdfDocumentPage, PdfOcrRegionCandidate, PdfPageClassification} from '../core/document';
 import {analyzePdfPageLayout, type PdfLayoutAtom} from '../core/pdfLayoutAnalysis';
 import {pdfScanLayoutGraphics, type PdfScanGraphic} from '../core/pdfScanGraphics';
+import {createPdfComputeWorkerPool} from './pdfLayoutWorkerPool';
 import {pdfPageSegments} from './pdfParse';
 
 /** 一行识别出的文字及其在页面上的位置（PDF 点，原点在页面左上角）。 */
@@ -63,12 +64,24 @@ export interface PdfRegionOcrInput {
     useCache?: boolean;
 }
 
-/** 可插拔 OCR 引擎契约：支持整页识别及可选的混合页局部区域识别。 */
+export interface PdfPageRegionsOcrInput {
+    bytes: Uint8Array;
+    pageNumber: number;
+    pageWidth: number;
+    pageHeight: number;
+    regions: readonly PdfOcrRegionCandidate[];
+    signal?: AbortSignal;
+    useCache?: boolean;
+}
+
+/** 可插拔 OCR 引擎契约：支持整页识别、可选的 1 页前瞻光栅预取，以及可选的混合页同页多区域共享画布识别。 */
 export interface PdfOcrEngine {
     readonly id: string;
     supports(context: PdfOcrEngineContext): boolean;
     recognizePage(input: PdfPageRecognitionInput): Promise<readonly PdfOcrLine[] | PdfPageRecognition>;
     recognizeRegion?(input: PdfRegionOcrInput): Promise<readonly PdfOcrLine[]>;
+    recognizePageRegions?(input: PdfPageRegionsOcrInput): Promise<readonly PdfOcrLine[]>;
+    prefetchPage?(input: PdfPageRecognitionInput): void;
 }
 
 export interface PdfOcrEngineRegistry {
@@ -243,6 +256,12 @@ function materializeIncrementalPdf(
 
     for (let index = 0; index < slots.length; index += 1) {
         const slot = slots[index];
+        // 未变更的零片段页（如未识别的扫描尾页）不持有全局 segmentIndex，仅更新偏移即可，无需重复克隆。
+        if (!slot.dirty && slot.segments.length === 0) {
+            slot.baseOffset = offset;
+            nextPages[index] = slot.page;
+            continue;
+        }
         const needsShift = slot.dirty || slot.baseOffset !== offset;
         if (!needsShift) {
             nextPages[index] = slot.page;
@@ -279,6 +298,26 @@ function materializeIncrementalPdf(
         segments: allSegments,
         binary: {...binary, pages: nextPages},
     };
+}
+
+function peekNextPendingIndex(remaining: readonly number[], priorityPage?: () => number | undefined): number | undefined {
+    if (!remaining.length) return undefined;
+    if (remaining.length === 1 || !priorityPage) return remaining[0];
+    const current = priorityPage();
+    if (typeof current !== 'number' || !Number.isFinite(current)) return remaining[0];
+    const targetIndex = Math.max(0, Math.floor(current) - 1);
+    let bestPos = 0;
+    let bestDistance = Math.abs(remaining[0] - targetIndex);
+    for (let position = 1; position < remaining.length; position += 1) {
+        const candidate = remaining[position];
+        const distance = Math.abs(candidate - targetIndex);
+        // 待处理页号唯一，等距时至多一前一后；优先向后阅读方向（更大页号）。
+        if (distance < bestDistance || (distance === bestDistance && candidate > remaining[bestPos])) {
+            bestDistance = distance;
+            bestPos = position;
+        }
+    }
+    return remaining[bestPos];
 }
 
 function selectNextPendingIndex(remaining: number[], priorityPage?: () => number | undefined): number {
@@ -350,7 +389,7 @@ function isEngineRegistry(value: PdfOcrEngine | PdfOcrEngineRegistry): value is 
 
 /**
  * 流式逐页/局部区域识别 PDF：每完成一页即增量更新不可变文档快照并通知上层，
- * 支持动态阅读位置优先、可插拔引擎注册表、混合页内嵌图补识与单页异常隔离。
+ * 支持动态阅读位置优先、1 页前瞻光栅预取、Worker 池版面分析、可插拔引擎注册表、混合页同页多区域共享画布补识与单页异常隔离。
  */
 export async function streamRecognizePdfDocument(
     document: ParsedDocument,
@@ -366,152 +405,203 @@ export async function streamRecognizePdfDocument(
     const remaining = start > 0 ? [...pending.slice(start), ...pending.slice(0, start)] : [...pending];
     const totalPages = remaining.length;
     const slots = buildInitialSlots(document, binary);
+    const layoutPool = createPdfComputeWorkerPool();
     let currentDocument = document;
     let anyRecognized = false;
     let completed = 0;
 
     options.onProgress?.({completed: 0, total: totalPages});
 
-    while (remaining.length > 0) {
-        options.signal?.throwIfAborted();
-        const pageIndex = selectNextPendingIndex(remaining, options.priorityPage);
-        const page = binary.pages[pageIndex];
-        const isHybridRegionPass = !page.scanned && page.classification === 'hybrid'
-            && Boolean(options.includeHybridRegions && page.ocrRegions?.length);
-        const context: PdfOcrEngineContext = {
-            pageNumber: page.pageNumber,
-            width: page.width,
-            height: page.height,
-            classification: page.classification,
-            sourceLanguage: options.sourceLanguage,
-            hasRegionCandidates: Boolean(page.ocrRegions?.length),
-        };
-        const engine = isEngineRegistry(engineOrRegistry) ? engineOrRegistry.resolve(context) : engineOrRegistry;
-        if (!engine) {
-            const reason = `未找到支持第 ${page.pageNumber} 页的 OCR 引擎`;
-            if (!options.continueOnError) throw new Error(reason);
-            completed += 1;
-            options.onPageRecognized?.({
+    try {
+        while (remaining.length > 0) {
+            options.signal?.throwIfAborted();
+            const pageIndex = selectNextPendingIndex(remaining, options.priorityPage);
+            const page = binary.pages[pageIndex];
+            const isHybridRegionPass = !page.scanned && page.classification === 'hybrid'
+                && Boolean(options.includeHybridRegions && page.ocrRegions?.length);
+            const context: PdfOcrEngineContext = {
                 pageNumber: page.pageNumber,
-                document: currentDocument,
-                newSegmentIds: [],
-                completedPages: completed,
-                totalPages,
-                failedPageError: reason,
-            });
-            options.onProgress?.({completed, total: totalPages});
-            continue;
-        }
+                width: page.width,
+                height: page.height,
+                classification: page.classification,
+                sourceLanguage: options.sourceLanguage,
+                hasRegionCandidates: Boolean(page.ocrRegions?.length),
+            };
+            const engine = isEngineRegistry(engineOrRegistry) ? engineOrRegistry.resolve(context) : engineOrRegistry;
+            if (!engine) {
+                const reason = `未找到支持第 ${page.pageNumber} 页的 OCR 引擎`;
+                if (!options.continueOnError) throw new Error(reason);
+                completed += 1;
+                options.onPageRecognized?.({
+                    pageNumber: page.pageNumber,
+                    document: currentDocument,
+                    newSegmentIds: [],
+                    completedPages: completed,
+                    totalPages,
+                    failedPageError: reason,
+                });
+                options.onProgress?.({completed, total: totalPages});
+                continue;
+            }
 
-        try {
-            let newSegmentIds: number[] = [];
-            if (isHybridRegionPass && !page.ocrRecognized && engine.recognizeRegion) {
-                const collectedLines: PdfOcrLine[] = [];
-                for (const region of page.ocrRegions!) {
+            // 1 页前瞻光栅预取：提前触发下一页整页识别的渲染准备，与当前页版面/推理重叠。
+            const nextIndex = peekNextPendingIndex(remaining, options.priorityPage);
+            if (nextIndex !== undefined && !isHybridRegionPass) {
+                const nextPage = binary.pages[nextIndex];
+                const nextIsHybrid = !nextPage.scanned && nextPage.classification === 'hybrid'
+                    && Boolean(options.includeHybridRegions && nextPage.ocrRegions?.length);
+                if (!nextIsHybrid) {
+                    const nextContext: PdfOcrEngineContext = {
+                        pageNumber: nextPage.pageNumber,
+                        width: nextPage.width,
+                        height: nextPage.height,
+                        classification: nextPage.classification,
+                        sourceLanguage: options.sourceLanguage,
+                        hasRegionCandidates: Boolean(nextPage.ocrRegions?.length),
+                    };
+                    const nextEngine = isEngineRegistry(engineOrRegistry) ? engineOrRegistry.resolve(nextContext) : engineOrRegistry;
+                    if (nextEngine?.prefetchPage) {
+                        nextEngine.prefetchPage({
+                            bytes: binary.bytes,
+                            pageNumber: nextPage.pageNumber,
+                            width: nextPage.width,
+                            height: nextPage.height,
+                            signal: options.signal,
+                            ...(options.pageIndexes === undefined ? {} : {useCache: false}),
+                        });
+                    }
+                }
+            }
+
+            try {
+                let newSegmentIds: number[] = [];
+                if (isHybridRegionPass && !page.ocrRecognized && (engine.recognizePageRegions || engine.recognizeRegion)) {
+                    let collectedLines: PdfOcrLine[];
+                    if (engine.recognizePageRegions) {
+                        const batchLines = await engine.recognizePageRegions({
+                            bytes: binary.bytes,
+                            pageNumber: page.pageNumber,
+                            pageWidth: page.width,
+                            pageHeight: page.height,
+                            regions: page.ocrRegions!,
+                            signal: options.signal,
+                            ...(options.pageIndexes === undefined ? {} : {useCache: false}),
+                        });
+                        options.signal?.throwIfAborted();
+                        collectedLines = [...batchLines];
+                    } else {
+                        collectedLines = [];
+                        for (const region of page.ocrRegions!) {
+                            options.signal?.throwIfAborted();
+                            const regionLines = await engine.recognizeRegion!({
+                                bytes: binary.bytes,
+                                pageNumber: page.pageNumber,
+                                pageWidth: page.width,
+                                pageHeight: page.height,
+                                region,
+                                signal: options.signal,
+                                ...(options.pageIndexes === undefined ? {} : {useCache: false}),
+                            });
+                            options.signal?.throwIfAborted();
+                            collectedLines.push(...regionLines);
+                        }
+                    }
+                    const atoms = ocrAtoms(collectedLines, page.width, page.height);
+                    const layout = await layoutPool.runLayout({atoms, graphics: [], width: page.width, height: page.height}, options.signal);
                     options.signal?.throwIfAborted();
-                    const regionLines = await engine.recognizeRegion({
+                    if (layout.blocks.length) {
+                        const localSegments: DocumentSegment[] = [...slots[pageIndex].segments];
+                        const existingCount = localSegments.length;
+                        const appended = pdfPageSegments(layout.blocks, page.pageNumber, localSegments);
+                        const baseOrder = page.blocks.length;
+                        const appendedBlocks = appended.blocks.map((block, offset) => ({
+                            ...block,
+                            readingOrder: baseOrder + offset,
+                        }));
+                        slots[pageIndex].page = {
+                            ...page,
+                            blocks: [...page.blocks, ...appendedBlocks],
+                            ocrRecognized: true,
+                            ocrReviewRegions: [
+                                ...(page.ocrReviewRegions ?? []),
+                                ...validReviewRegions(collectedLines, page.width, page.height),
+                            ],
+                        };
+                        slots[pageIndex].segments = localSegments;
+                        slots[pageIndex].dirty = true;
+                        anyRecognized = true;
+                        currentDocument = materializeIncrementalPdf(document, binary, slots);
+                        const updatedPage = (currentDocument.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>).pages[pageIndex];
+                        newSegmentIds = updatedPage.segmentIndexes.slice(existingCount);
+                        options.onCheckpoint?.(currentDocument);
+                    }
+                } else if (!isHybridRegionPass) {
+                    const recognition = await engine.recognizePage({
                         bytes: binary.bytes,
                         pageNumber: page.pageNumber,
-                        pageWidth: page.width,
-                        pageHeight: page.height,
-                        region,
+                        width: page.width,
+                        height: page.height,
                         signal: options.signal,
                         ...(options.pageIndexes === undefined ? {} : {useCache: false}),
                     });
                     options.signal?.throwIfAborted();
-                    collectedLines.push(...regionLines);
-                }
-                const atoms = ocrAtoms(collectedLines, page.width, page.height);
-                const layout = analyzePdfPageLayout({atoms, graphics: [], width: page.width, height: page.height});
-                if (layout.blocks.length) {
-                    const localSegments: DocumentSegment[] = [...slots[pageIndex].segments];
-                    const existingCount = localSegments.length;
-                    const appended = pdfPageSegments(layout.blocks, page.pageNumber, localSegments);
-                    const baseOrder = page.blocks.length;
-                    const appendedBlocks = appended.blocks.map((block, offset) => ({
-                        ...block,
-                        readingOrder: baseOrder + offset,
-                    }));
-                    slots[pageIndex].page = {
-                        ...page,
-                        blocks: [...page.blocks, ...appendedBlocks],
-                        ocrRecognized: true,
-                        ocrReviewRegions: [
-                            ...(page.ocrReviewRegions ?? []),
-                            ...validReviewRegions(collectedLines, page.width, page.height),
-                        ],
-                    };
-                    slots[pageIndex].segments = localSegments;
-                    slots[pageIndex].dirty = true;
-                    anyRecognized = true;
-                    currentDocument = materializeIncrementalPdf(document, binary, slots);
-                    const updatedPage = (currentDocument.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>).pages[pageIndex];
-                    newSegmentIds = updatedPage.segmentIndexes.slice(existingCount);
-                    options.onCheckpoint?.(currentDocument);
-                }
-            } else if (!isHybridRegionPass) {
-                const recognition = await engine.recognizePage({
-                    bytes: binary.bytes,
-                    pageNumber: page.pageNumber,
-                    width: page.width,
-                    height: page.height,
-                    signal: options.signal,
-                    ...(options.pageIndexes === undefined ? {} : {useCache: false}),
-                });
-                options.signal?.throwIfAborted();
-                const lines = 'lines' in recognition ? mergeRegionLines(recognition, page.width, page.height) : recognition;
-                const atoms = ocrAtoms(lines, page.width, page.height);
-                const graphics = 'lines' in recognition ? pdfScanLayoutGraphics(recognition.graphics, atoms) : [];
-                const layout = analyzePdfPageLayout({atoms, graphics, width: page.width, height: page.height});
-                orderOcrFootnotes(layout, page.height);
-                // 空结果不能把扫描页变成“完成”；保留原页和重试入口，也不删掉原生页眉页脚。
-                if (layout.blocks.length) {
-                    const localSegments: DocumentSegment[] = [];
-                    const {blocks} = pdfPageSegments(layout.blocks, page.pageNumber, localSegments);
-                    const {rotation, ...upright} = page;
-                    slots[pageIndex].page = {
-                        ...upright,
-                        ...(rotation ? {sourceRotation: rotation} : {}),
-                        blocks,
-                        segmentIndexes: [],
-                        preservedRegions: layout.preservedRegions,
-                        ocrReviewRegions: validReviewRegions(lines, page.width, page.height),
-                        ocrRecognized: true,
-                        scanned: false,
-                    };
-                    slots[pageIndex].segments = localSegments;
-                    slots[pageIndex].dirty = true;
-                    anyRecognized = true;
-                    if (options.onCheckpoint || options.onPageRecognized) {
-                        currentDocument = materializeIncrementalPdf(document, binary, slots);
-                        newSegmentIds = (currentDocument.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>).pages[pageIndex].segmentIndexes;
-                        options.onCheckpoint?.(currentDocument);
+                    const lines = 'lines' in recognition ? mergeRegionLines(recognition, page.width, page.height) : recognition;
+                    const atoms = ocrAtoms(lines, page.width, page.height);
+                    const graphics = 'lines' in recognition ? pdfScanLayoutGraphics(recognition.graphics, atoms) : [];
+                    const layout = await layoutPool.runLayout({atoms, graphics, width: page.width, height: page.height}, options.signal);
+                    options.signal?.throwIfAborted();
+                    orderOcrFootnotes(layout, page.height);
+                    // 空结果不能把扫描页变成“完成”；保留原页和重试入口，也不删掉原生页眉页脚。
+                    if (layout.blocks.length) {
+                        const localSegments: DocumentSegment[] = [];
+                        const {blocks} = pdfPageSegments(layout.blocks, page.pageNumber, localSegments);
+                        const {rotation, ...upright} = page;
+                        slots[pageIndex].page = {
+                            ...upright,
+                            ...(rotation ? {sourceRotation: rotation} : {}),
+                            blocks,
+                            segmentIndexes: [],
+                            preservedRegions: layout.preservedRegions,
+                            ocrReviewRegions: validReviewRegions(lines, page.width, page.height),
+                            ocrRecognized: true,
+                            scanned: false,
+                        };
+                        slots[pageIndex].segments = localSegments;
+                        slots[pageIndex].dirty = true;
+                        anyRecognized = true;
+                        if (options.onCheckpoint || options.onPageRecognized) {
+                            currentDocument = materializeIncrementalPdf(document, binary, slots);
+                            newSegmentIds = (currentDocument.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>).pages[pageIndex].segmentIndexes;
+                            options.onCheckpoint?.(currentDocument);
+                        }
                     }
                 }
+                completed += 1;
+                options.onPageRecognized?.({
+                    pageNumber: page.pageNumber,
+                    document: currentDocument,
+                    newSegmentIds,
+                    completedPages: completed,
+                    totalPages,
+                });
+                options.onProgress?.({completed, total: totalPages});
+            } catch (error) {
+                options.signal?.throwIfAborted();
+                if (!options.continueOnError) throw error;
+                completed += 1;
+                options.onPageRecognized?.({
+                    pageNumber: page.pageNumber,
+                    document: currentDocument,
+                    newSegmentIds: [],
+                    completedPages: completed,
+                    totalPages,
+                    failedPageError: error instanceof Error ? error.message : String(error),
+                });
+                options.onProgress?.({completed, total: totalPages});
             }
-            completed += 1;
-            options.onPageRecognized?.({
-                pageNumber: page.pageNumber,
-                document: currentDocument,
-                newSegmentIds,
-                completedPages: completed,
-                totalPages,
-            });
-            options.onProgress?.({completed, total: totalPages});
-        } catch (error) {
-            options.signal?.throwIfAborted();
-            if (!options.continueOnError) throw error;
-            completed += 1;
-            options.onPageRecognized?.({
-                pageNumber: page.pageNumber,
-                document: currentDocument,
-                newSegmentIds: [],
-                completedPages: completed,
-                totalPages,
-                failedPageError: error instanceof Error ? error.message : String(error),
-            });
-            options.onProgress?.({completed, total: totalPages});
         }
+    } finally {
+        layoutPool.dispose();
     }
 
     options.signal?.throwIfAborted();

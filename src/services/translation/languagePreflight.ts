@@ -5,7 +5,6 @@
  * 模块边界：本服务不读取页面语言或全局目标配置、不更改原文或 provider 的源语言、不发送网络请求；浏览器不支持该能力时维持纯识别行为，结构化内部包由调用方显式绕过检测。
  */
 
-import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {isLanguageCodeMatch} from '@/src/core/language/codes';
 import {identifyTextLanguage} from '@/src/core/language/identify';
 import {acceptSupplementalLanguage, getSupplementalLanguageCandidate} from '@/src/core/language/supplement';
@@ -76,11 +75,12 @@ export function createLanguagePreflight(detector: Detector) {
 
     return async (text: string, target: string, excluded: readonly string[] = [], signal?: AbortSignal): Promise<boolean> => {
         if (signal?.aborted) throw aborted();
-        if (shouldSkipTranslationForTarget(text, target, excluded)) return true;
         const local = identifyTextLanguage(text);
+        if (local.status === 'empty') return true;
         const languages = [target, ...excluded];
         const matchesConfigured = (detected: string | undefined): boolean =>
             languages.some(language => isLanguageCodeMatch(detected, language));
+        if (local.status === 'identified') return local.languages.some(matchesConfigured);
         // 本地非未知或最佳猜测与目标/排除语言不匹配时直接放行，避免逐窗补充统计。
         if (local.status !== 'unknown' || !matchesConfigured(local.bestGuess)) return false;
         const candidate = getSupplementalLanguageCandidate(text);

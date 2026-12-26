@@ -12,6 +12,7 @@ import {
   watch,
   type PropType,
 } from 'vue';
+import './popup-drawer.css';
 
 export default defineComponent({
   name: 'PopupDrawer',

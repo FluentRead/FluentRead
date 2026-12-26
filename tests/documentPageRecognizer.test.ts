@@ -9,6 +9,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
     render: vi.fn(),
     renderFigure: vi.fn(),
+    renderFigureImages: vi.fn(),
     recognize: vi.fn(),
     repair: vi.fn(),
     renderSourceCanvas: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock('@/src/features/document-translation/ui/pdfPreview', () => ({
     rasterizePdfReadingPages: vi.fn(),
     rasterizePdfTranslationPage: vi.fn(),
     renderPdfFigureImage: mocks.renderFigure,
+    renderPdfFigureImages: mocks.renderFigureImages,
     renderPdfPageBlob: mocks.render,
     renderPdfReadingPages: vi.fn(),
     renderPdfSourceCanvas: mocks.renderSourceCanvas,
@@ -371,6 +373,17 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
             rect: {x: 10, y: 20, width: 100, height: 80},
         });
         expect(mocks.renderFigure).toHaveBeenCalledWith(expect.objectContaining({pageNumber: 2, sourceRotation: 90}));
+        mocks.renderFigureImages.mockResolvedValue([{image: 'data:image/png;base64,OK', width: 100, height: 100}]);
+        await ports.cropPageFigures!({
+            bytes: new Uint8Array([1]),
+            pageNumber: 2,
+            pageWidth: 600,
+            pageHeight: 800,
+            rotation: 180,
+            sourceRotation: 90,
+            rects: [{x: 10, y: 20, width: 100, height: 80}],
+        });
+        expect(mocks.renderFigureImages).toHaveBeenCalledWith(expect.objectContaining({pageNumber: 2, rotation: 180, sourceRotation: 90}));
     });
 
     it('crops hybrid PDF image regions, runs sparse recognizeDocumentImage, maps coordinates back, and releases resources', async () => {

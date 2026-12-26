@@ -62,3 +62,33 @@ defineProps<{
 
 const {t} = useUiI18n();
 </script>
+
+<style>
+.safari-site-access-card {
+  display: grid; gap: 6px; margin-top: 8px; padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--fr-warning) 30%, var(--line));
+  border-radius: var(--fr-control-radius, 8px);
+  color: var(--ink); background: var(--fr-warning-soft);
+  font-size: var(--fr-text-xs, 11px); line-height: 1.5;
+}
+.safari-site-access-card.is-granted {
+  border-color: color-mix(in srgb, var(--fr-success) 30%, var(--line));
+  background: var(--fr-success-soft);
+}
+.safari-site-access-card strong { font-size: var(--fr-text-sm, 12px); font-weight: 600; color: var(--ink); }
+.safari-site-access-card p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.safari-site-access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.safari-site-access-primary {
+  min-height: 28px; padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--brand) 38%, var(--line));
+  border-radius: var(--fr-radius-xs, 6px); color: var(--brand-strong); background: var(--surface);
+  font-size: var(--fr-text-xs, 11px); font-weight: 600; cursor: pointer;
+}
+.safari-site-access-primary:hover:not(:disabled) { border-color: var(--brand); background: var(--brand-soft); }
+.safari-site-access-primary:disabled { opacity: .6; cursor: wait; }
+.safari-site-access-dismiss {
+  min-height: 28px; padding: 4px 8px; border: 1px solid var(--line);
+  border-radius: var(--fr-radius-xs, 6px); color: var(--muted); background: transparent;
+  font-size: var(--fr-text-xs, 11px); font-weight: 500; cursor: pointer;
+}
+.safari-site-access-dismiss:hover { color: var(--ink); background: var(--surface); }
+</style>

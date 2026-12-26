@@ -1245,4 +1245,433 @@ describe('Offscreen 本地模型可取消请求', () => {
             vi.useRealTimers();
         }
     });
+
+    it('CHROME_TRANSLATE_BATCH 校验参数、支持子项预取消/单项取消/整批取消、注入批执行器与并发回退', async () => {
+        const {CHROME_TRANSLATE_BATCH_MESSAGE_TYPE} = await import('@/src/app/offscreen/routes/translationRoutes');
+        vi.stubGlobal('navigator', {hardwareConcurrency: 8});
+        try {
+            // Validation rejections.
+            for (const bad of [
+                {requestId: 'bad id', items: [{data: {}}]},
+                {requestId: 'b1', maxConcurrency: 0, items: [{data: {}}]},
+                {requestId: 'b1', items: []},
+                {requestId: 'b1', items: Array.from({length: 33}, () => ({data: {}}))},
+                {requestId: 'b1', items: [null]},
+                {requestId: 'b1', items: [{id: 'b1', data: {}}]},
+                {requestId: 'b1', items: [{id: 'dup', data: {}}, {id: 'dup', data: {}}]},
+            ]) {
+                expect((await dispatch({type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE, ...bad})).response)
+                    .toMatchObject({success: false});
+            }
+
+            // Pre-cancelled batch.
+            await dispatch({type: OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE, requestId: 'pre-batch'});
+            expect((await dispatch({
+                type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE,
+                requestId: 'pre-batch',
+                items: [{data: {text: 'a'}}],
+            })).response).toMatchObject({success: false, cancelled: true, requestId: 'pre-batch'});
+
+            // Fallback single-item executor runs with bounded concurrency > 1 and isolates item cancel + errors.
+            const gate = deferred<void>();
+            const itemPending = deferred<string>();
+            let inFlight = 0;
+            let maxInFlight = 0;
+            const translate = vi.fn(async (data: any, signal: AbortSignal) => {
+                inFlight += 1;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+                if (data.text === 'cancel-me') {
+                    return await new Promise<string>((_resolve, reject) => {
+                        signal.addEventListener('abort', () => {
+                            inFlight -= 1;
+                            reject(new DOMException('aborted', 'AbortError'));
+                        }, {once: true});
+                    });
+                }
+                if (data.text === 'invalid') { inFlight -= 1; return 42 as never; }
+                if (data.text === 'fail') { inFlight -= 1; throw new Error('item fail'); }
+                await gate.promise;
+                inFlight -= 1;
+                return `ok:${data.text}`;
+            });
+            const fallbackListener = createOffscreenMessageListener({
+                ...mocks,
+                translate,
+                ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            });
+            await dispatch({type: OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE, requestId: 'item-pre'}, fallbackListener);
+            const batchPromise = dispatch({
+                type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE,
+                requestId: 'chrome-batch-1',
+                items: [
+                    {id: 'item-pre', data: {text: 'pre'}},
+                    {id: 'item-cancel', data: {text: 'cancel-me'}},
+                    {id: 'item-ok-1', data: {text: 'one'}},
+                    {id: 'item-ok-2', data: {text: 'two'}},
+                    {id: 'item-inv', data: {text: 'invalid'}},
+                    {id: 'item-fail', data: {text: 'fail'}},
+                ],
+            }, fallbackListener);
+            await vi.waitFor(() => expect(maxInFlight).toBeGreaterThanOrEqual(2));
+            // Duplicate active batch ID and duplicate active item ID are rejected.
+            expect((await dispatch({type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE, requestId: 'chrome-batch-1', items: [{data: {}}]}, fallbackListener)).response)
+                .toMatchObject({success: false});
+            expect((await dispatch({type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE, requestId: 'chrome-batch-dup', items: [{id: 'item-ok-1', data: {}}]}, fallbackListener)).response)
+                .toMatchObject({success: false});
+            await dispatch({type: OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE, requestId: 'item-cancel'}, fallbackListener);
+            gate.resolve();
+            const fallbackResponse = (await batchPromise).response as {success: boolean; results: Array<Record<string, unknown>>};
+            expect(fallbackResponse.success).toBe(true);
+            expect(fallbackResponse.results[0]).toMatchObject({index: 0, id: 'item-pre', success: false, cancelled: true});
+            expect(fallbackResponse.results[1]).toMatchObject({index: 1, id: 'item-cancel', success: false, cancelled: true});
+            expect(fallbackResponse.results[2]).toEqual({index: 2, id: 'item-ok-1', success: true, result: 'ok:one'});
+            expect(fallbackResponse.results[3]).toEqual({index: 3, id: 'item-ok-2', success: true, result: 'ok:two'});
+            expect(fallbackResponse.results[4]).toMatchObject({index: 4, id: 'item-inv', success: false, error: 'Chrome 翻译结果无效'});
+            expect(fallbackResponse.results[5]).toMatchObject({index: 5, id: 'item-fail', success: false, error: 'item fail'});
+
+            // All items pre-cancelled skips executor completely.
+            await dispatch({type: OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE, requestId: 'only-pre'}, fallbackListener);
+            translate.mockClear();
+            expect((await dispatch({
+                type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE,
+                requestId: 'chrome-all-pre',
+                items: [{id: 'only-pre', data: {text: 'skip'}}],
+            }, fallbackListener)).response).toEqual({
+                success: true,
+                requestId: 'chrome-all-pre',
+                results: [{index: 0, id: 'only-pre', success: false, cancelled: true, error: 'Chrome 翻译请求已取消'}],
+            });
+            expect(translate).not.toHaveBeenCalled();
+
+            // Injected translateBatch formats success/invalid/cancelled/error and rejects mismatched array.
+            const translateBatch = vi.fn(async (items: ReadonlyArray<{id?: string}>) => items.map((item, idx) => (
+                idx === 0 ? {index: 0, id: item.id, success: true as const, result: 'batch-ok'}
+                    : idx === 1 ? {index: 1, id: item.id, success: true as const, result: 99 as never}
+                        : idx === 2 ? {index: 2, id: item.id, success: false as const, cancelled: true as const, error: new Error('c')}
+                            : {index: 3, id: item.id, success: false as const, error: createChromePreparationRequiredError('en', 'ja')}
+            )));
+            const injectedListener = createOffscreenMessageListener({
+                ...mocks,
+                translateBatch,
+                ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            });
+            const injectedRes = (await dispatch({
+                type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE,
+                requestId: 'cb-injected',
+                maxConcurrency: 2,
+                items: [{id: 'cb-i0', data: {text: 'a'}}, {data: {text: 'b'}}, {data: {text: 'c'}}, {data: {text: 'd'}}],
+            }, injectedListener)).response as {success: boolean; results: Array<Record<string, unknown>>};
+            expect(injectedRes.results[0]).toEqual({index: 0, id: 'cb-i0', success: true, result: 'batch-ok'});
+            expect(injectedRes.results[1]).toMatchObject({index: 1, success: false, error: 'Chrome 翻译结果无效'});
+            expect(injectedRes.results[2]).toMatchObject({index: 2, success: false, cancelled: true});
+            expect(injectedRes.results[3]).toMatchObject({index: 3, success: false, errorCode: 'preparation-required'});
+            translateBatch.mockResolvedValueOnce([] as never);
+            expect((await dispatch({
+                type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE,
+                requestId: 'cb-bad-len',
+                items: [{data: {text: 'a'}}],
+            }, injectedListener)).response).toMatchObject({success: false, error: 'Chrome 翻译批量结果无效'});
+
+            // Whole-batch abort while fallback item is running.
+            translate.mockImplementationOnce((_d: any, s: AbortSignal) => new Promise<string>((_r, rej) => {
+                s.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), {once: true});
+            }));
+            const abortBatch = dispatch({
+                type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE,
+                requestId: 'cb-abort',
+                items: [{data: {text: 'hang'}}, {data: {text: 'queued'}}],
+            }, fallbackListener);
+            await Promise.resolve();
+            await dispatch({type: OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE, requestId: 'cb-abort'}, fallbackListener);
+            expect((await abortBatch).response).toMatchObject({success: false, cancelled: true});
+            itemPending.resolve('unused');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('LOCAL_TRANSLATE_BATCH 校验参数、支持子项取消、注入批执行器与单条顺序回退', async () => {
+        const {LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE} = await import('@/src/app/offscreen/routes/translationRoutes');
+        const model = LOCAL_TRANSLATION_MODEL_IDS.m2m100;
+        expect((await dispatch({type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE, requestId: 'no-local', model, items: []})).response)
+            .toMatchObject({success: false, error: '本地翻译未启用'});
+
+        const localTranslate = vi.fn(async (req: OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE'], signal: AbortSignal, onLoad: (ms: number) => void) => {
+            if (req.text === 'cancel-me') {
+                return await new Promise<string>((_resolve, reject) => {
+                    signal.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError')), {once: true});
+                });
+            }
+            if (req.text === 'bad-res') return 123 as never;
+            if (req.text === 'fail') throw new Error('local fail');
+            onLoad(42);
+            return `loc:${req.text}`;
+        });
+        const localFallback = createOffscreenMessageListener({
+            ...mocks,
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            localTranslation: {
+                translate: localTranslate,
+                prepare: vi.fn(async () => translationSnapshot()),
+                status: vi.fn(async () => ({models: []})),
+                removeModel: vi.fn(async () => undefined),
+            },
+        });
+        for (const bad of [
+            {requestId: 'l-bad', priority: 'urgent', model, items: [{text: 'a', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}]},
+            {requestId: 'l-bad', model, items: [null]},
+            {requestId: 'l-bad', model, items: [{text: 'a', sourceLanguage: 'en', targetLanguage: 'zh-Hans', sourceLanguageDetectionText: 9}]},
+        ]) {
+            expect((await dispatch({type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE, ...bad}, localFallback)).response)
+                .toMatchObject({success: false});
+        }
+
+        await dispatch({type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, requestId: 'l-pre-batch'}, localFallback);
+        expect((await dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'l-pre-batch',
+            model,
+            items: [{text: 'a', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}],
+        }, localFallback)).response).toMatchObject({success: false, cancelled: true});
+
+        await dispatch({type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, requestId: 'l-pre-item'}, localFallback);
+        const seqPromise = dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'l-seq',
+            model,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            format: 'plain',
+            priority: 'batch',
+            items: [
+                {id: 'l-pre-item', text: 'pre'},
+                {id: 'l-ok', text: 'ok', sourceLanguageDetectionText: 'English sample'},
+                {id: 'l-cancel', text: 'cancel-me'},
+                {id: 'l-bad', text: 'bad-res'},
+                {id: 'l-fail', text: 'fail'},
+            ],
+        }, localFallback);
+        await vi.waitFor(() => expect(localTranslate).toHaveBeenCalledTimes(2));
+        expect((await dispatch({type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE, requestId: 'l-seq', model, sourceLanguage: 'en', targetLanguage: 'zh-Hans', items: [{text: 'x'}]}, localFallback)).response)
+            .toMatchObject({success: false});
+        await dispatch({type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, requestId: 'l-cancel'}, localFallback);
+        const seqRes = (await seqPromise).response as {success: boolean; loadMs?: number; results: Array<Record<string, unknown>>};
+        expect(seqRes.success).toBe(true);
+        expect(seqRes.loadMs).toBe(42);
+        expect(seqRes.results[0]).toMatchObject({index: 0, id: 'l-pre-item', success: false, cancelled: true});
+        expect(seqRes.results[1]).toEqual({index: 1, id: 'l-ok', success: true, result: 'loc:ok', loadMs: 42});
+        expect(seqRes.results[2]).toMatchObject({index: 2, id: 'l-cancel', success: false, cancelled: true});
+        expect(seqRes.results[3]).toMatchObject({index: 3, id: 'l-bad', success: false, error: '本地翻译结果无效'});
+        expect(seqRes.results[4]).toMatchObject({index: 4, id: 'l-fail', success: false, error: 'local fail'});
+
+        // All pre-cancelled short-circuit.
+        await dispatch({type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, requestId: 'l-only-pre'}, localFallback);
+        localTranslate.mockClear();
+        expect((await dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'l-all-pre',
+            model,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            items: [{id: 'l-only-pre', text: 'skip'}],
+        }, localFallback)).response).toMatchObject({success: true, results: [{index: 0, id: 'l-only-pre', cancelled: true}]});
+        expect(localTranslate).not.toHaveBeenCalled();
+
+        // Injected local translateBatch path (with batchPriority, id, and repeated loadMs).
+        const translateBatch = vi.fn(async (items: ReadonlyArray<{id?: string}>, options: {onModelLoad?: (ms: number) => void}) => {
+            options.onModelLoad?.(17);
+            options.onModelLoad?.(23);
+            return items.map((item, idx) => (
+                idx === 0 ? {index: 0, id: item.id, success: true as const, result: 'ok', loadMs: 17}
+                    : idx === 1 ? {index: 1, id: item.id, success: true as const, result: 7 as never}
+                        : idx === 2 ? {index: 2, id: item.id, success: false as const, cancelled: true as const, error: 'cancelled'}
+                            : {index: 3, id: item.id, success: false as const, error: 'boom'}
+            ));
+        });
+        const injectedLocal = createOffscreenMessageListener({
+            ...mocks,
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            localTranslation: {
+                translate: localTranslate,
+                translateBatch,
+                prepare: vi.fn(async () => translationSnapshot()),
+                status: vi.fn(async () => ({models: []})),
+                removeModel: vi.fn(async () => undefined),
+            },
+        });
+        const injectedLocalRes = (await dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'lb-inj',
+            model,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            priority: 'batch',
+            items: [
+                {id: 'lb-i0', text: 'a', sourceLanguageDetectionText: 'sample', format: 'inline-markup', priority: 'interactive'},
+                {text: 'b'},
+                {text: 'c'},
+                {text: 'd'},
+            ],
+        }, injectedLocal)).response as {success: boolean; loadMs?: number; results: Array<Record<string, unknown>>};
+        expect(injectedLocalRes.loadMs).toBe(17);
+        expect(injectedLocalRes.results[0]).toEqual({index: 0, id: 'lb-i0', success: true, result: 'ok', loadMs: 17});
+        expect(injectedLocalRes.results[1]).toMatchObject({index: 1, success: false, error: '本地翻译结果无效'});
+        expect(injectedLocalRes.results[2]).toMatchObject({index: 2, success: false, cancelled: true});
+        expect(injectedLocalRes.results[3]).toMatchObject({index: 3, success: false, error: 'boom'});
+
+        translateBatch.mockResolvedValueOnce([] as never);
+        expect((await dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'lb-bad-len',
+            model,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            items: [{text: 'a'}],
+        }, injectedLocal)).response).toMatchObject({success: false, error: '本地翻译批量结果无效'});
+        localTranslate.mockImplementationOnce((_r, s) => new Promise((_res, rej) => {
+            s.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), {once: true});
+        }));
+        const lAbort = dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'lb-abort',
+            model,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            items: [{text: 'hang'}],
+        }, localFallback);
+        await Promise.resolve();
+        await dispatch({type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, requestId: 'lb-abort'}, localFallback);
+        expect((await lAbort).response).toMatchObject({success: false, cancelled: true});
+
+        // Queued Chrome fallback item cancelled before worker dequeues it + undefined navigator + batch abort between items.
+        vi.stubGlobal('navigator', undefined);
+        const qGate = deferred<void>();
+        const qTranslate = vi.fn(async (data: any) => {
+            if (data.text === 'first') await qGate.promise;
+            return `q:${data.text}`;
+        });
+        const qListener = createOffscreenMessageListener({
+            ...mocks,
+            translate: qTranslate,
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+        });
+        const qPromise = dispatch({
+            type: 'CHROME_TRANSLATE_BATCH',
+            requestId: 'q-chrome',
+            maxConcurrency: 2,
+            items: [{id: 'q1', data: {text: 'first'}}, {id: 'q2', data: {text: 'second'}}],
+        }, qListener);
+        await vi.waitFor(() => expect(qTranslate).toHaveBeenCalledOnce());
+        await dispatch({type: OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE, requestId: 'q2'}, qListener);
+        qGate.resolve();
+        expect((await qPromise).response).toMatchObject({
+            success: true,
+            results: [{index: 0, id: 'q1', success: true, result: 'q:first'}, {index: 1, id: 'q2', success: false, cancelled: true}],
+        });
+        vi.stubGlobal('navigator', {hardwareConcurrency: 0});
+        const qGate2 = deferred<void>();
+        qTranslate.mockImplementationOnce(async () => { await qGate2.promise; return 'done'; });
+        const qAbortPromise = dispatch({
+            type: 'CHROME_TRANSLATE_BATCH',
+            requestId: 'q-chrome-abort',
+            items: [{data: {text: 'first'}}, {data: {text: 'second'}}],
+        }, qListener);
+        await vi.waitFor(() => expect(qTranslate).toHaveBeenCalledTimes(2));
+        await dispatch({type: OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE, requestId: 'q-chrome-abort'}, qListener);
+        qGate2.resolve();
+        expect((await qAbortPromise).response).toMatchObject({success: false, cancelled: true});
+        vi.unstubAllGlobals();
+
+        // Queued local fallback item cancelled before sequential loop reaches it + single-item loadMs + batch abort between items + no-loadMs item.
+        const lqGate = deferred<void>();
+        const lqTranslate = vi.fn(async (req: OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE'], _s: AbortSignal, onLoad: (ms: number) => void) => {
+            if (req.text !== 'no-load') onLoad(9);
+            if (req.text === 'first' || req.text === 'abort-between') await lqGate.promise;
+            return `lq:${req.text}`;
+        });
+        const lqListener = createOffscreenMessageListener({
+            ...mocks,
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            localTranslation: {
+                translate: lqTranslate,
+                prepare: vi.fn(async () => translationSnapshot()),
+                status: vi.fn(async () => ({models: []})),
+                removeModel: vi.fn(async () => undefined),
+            },
+        });
+        expect((await dispatch({
+            type: 'LOCAL_TRANSLATION_TRANSLATE',
+            requestId: 'single-load',
+            model,
+            text: 'hi',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+        }, lqListener)).response).toEqual({success: true, result: 'lq:hi', requestId: 'single-load', loadMs: 9});
+        const lqPromise = dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'lq-batch',
+            model,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            items: [{id: 'lq1', text: 'first'}, {id: 'lq2', text: 'second'}, {text: 'no-load'}, {text: 'third'}],
+        }, lqListener);
+        await vi.waitFor(() => expect(lqTranslate).toHaveBeenCalledTimes(2));
+        await dispatch({type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, requestId: 'lq2'}, lqListener);
+        lqGate.resolve();
+        expect((await lqPromise).response).toMatchObject({
+            success: true,
+            loadMs: 9,
+            results: [
+                {index: 0, id: 'lq1', success: true, result: 'lq:first', loadMs: 9},
+                {index: 1, id: 'lq2', success: false, cancelled: true},
+                {index: 2, success: true, result: 'lq:no-load'},
+                {index: 3, success: true, result: 'lq:third', loadMs: 9},
+            ],
+        });
+        const lqGate2 = deferred<void>();
+        lqTranslate.mockImplementationOnce(async () => { await lqGate2.promise; return 'done'; });
+        const lqAbortBetween = dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'lq-abort-between',
+            model,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            items: [{text: 'abort-between'}, {text: 'never'}],
+        }, lqListener);
+        await vi.waitFor(() => expect(lqTranslate).toHaveBeenCalledTimes(5));
+        await dispatch({type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, requestId: 'lq-abort-between'}, lqListener);
+        lqGate2.resolve();
+        expect((await lqAbortBetween).response).toMatchObject({success: false, cancelled: true});
+
+        // Queued local batch item without loadMs & without id on injected translateBatch, plus loadMs when onModelLoad wasn't called.
+        const noLoadInjected = createOffscreenMessageListener({
+            ...mocks,
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            localTranslation: {
+                translate: localTranslate,
+                translateBatch: vi.fn()
+                    .mockResolvedValueOnce([{index: 0, success: true as const, result: 'ok-no-load'}])
+                    .mockResolvedValueOnce([{index: 0, success: true as const, result: 'ok-item-load', loadMs: 33}]),
+                prepare: vi.fn(async () => translationSnapshot()),
+                status: vi.fn(async () => ({models: []})),
+                removeModel: vi.fn(async () => undefined),
+            },
+        });
+        expect((await dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'lb-no-load',
+            model,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            items: [{text: 'x'}],
+        }, noLoadInjected)).response).toEqual({success: true, requestId: 'lb-no-load', results: [{index: 0, success: true, result: 'ok-no-load'}]});
+        expect((await dispatch({
+            type: LOCAL_TRANSLATE_BATCH_MESSAGE_TYPE,
+            requestId: 'lb-item-load',
+            model,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            items: [{text: 'y'}],
+        }, noLoadInjected)).response).toEqual({success: true, requestId: 'lb-item-load', loadMs: 33, results: [{index: 0, success: true, result: 'ok-item-load', loadMs: 33}]});
+    });
 });

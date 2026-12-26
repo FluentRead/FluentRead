@@ -57,39 +57,144 @@ export interface BilibiliAudioPorts {
     decode(audio: ArrayBuffer): Promise<AudioBuffer>;
 }
 
-export async function readBilibiliAudio(part: string, video: HTMLMediaElement, signal: AbortSignal, ports: BilibiliAudioPorts): Promise<Float32Array> {
+export interface BilibiliAudioStreamDescriptor {
+    readonly platform: 'bilibili';
+    readonly part: string;
+    readonly cid: number;
+    readonly bangumi: boolean;
+    readonly durationSeconds: number;
+    readonly candidateUrls: readonly string[];
+}
+
+export interface BilibiliAudioDescriptorOptions {
+    readonly streaming?: boolean;
+}
+
+export interface BilibiliAudioRangeRequest {
+    readonly start: number;
+    readonly end?: number;
+}
+
+export interface BilibiliAudioRangeChunk {
+    readonly bytes: Uint8Array<ArrayBuffer>;
+    readonly totalBytes?: number;
+    readonly status: number;
+}
+
+const DEFAULT_BILIBILI_RANGE_MAX_BYTES = 4 * 1024 * 1024;
+
+function parseContentRangeTotal(header: string | null): number | undefined {
+    if (!header) return undefined;
+    const match = header.match(/\/(\d+)\s*$/);
+    if (!match) return undefined;
+    const total = Number(match[1]);
+    return Number.isSafeInteger(total) && total >= 0 ? total : undefined;
+}
+
+async function resolveDescriptorWithSignal(
+    part: string,
+    video: HTMLMediaElement,
+    signal: AbortSignal,
+    ports: Pick<BilibiliAudioPorts, 'fetch' | 'manifest'>,
+    options: BilibiliAudioDescriptorOptions = {},
+): Promise<BilibiliAudioStreamDescriptor> {
     const bangumi = isBilibiliBangumiPart(part);
     if (!bangumi && !/^(?:BV[\dA-Za-z]{10}|av\d+):[1-9]\d*$/.test(part)) throw new Error('无法确定当前视频分 P');
     const duration = video.duration;
-    if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_BILIBILI_AUDIO_SECONDS) throw new Error('本地 AI 字幕仅支持 20 分钟以内的视频');
+    const allowLong = options.streaming === true;
+    if (!Number.isFinite(duration) || duration <= 0 || (!allowLong && duration > MAX_BILIBILI_AUDIO_SECONDS)) {
+        throw new Error('本地 AI 字幕仅支持 20 分钟以内的视频');
+    }
+    signal.throwIfAborted();
+    const cid = await ports.manifest(part, signal);
+    signal.throwIfAborted();
+    if (!Number.isSafeInteger(cid) || cid <= 0) throw new Error('无效的视频分 P 身份');
+    const id = part.split(':')[0];
+    const url = new URL(bangumi ? 'https://api.bilibili.com/pgc/player/web/playurl' : 'https://api.bilibili.com/x/player/playurl');
+    const idParam = bangumi
+        ? {[id.startsWith('ep') ? 'ep_id' : 'season_id']: id.slice(2)}
+        : {[id.startsWith('av') ? 'avid' : 'bvid']: id.startsWith('av') ? id.slice(2) : id};
+    url.search = new URLSearchParams({cid: String(cid), ...idParam, fnval: '16', fnver: '0', qn: '16', fourk: '0'}).toString();
+    const response = captionRecord(JSON.parse(await readVideoCaptionText(url.href,
+        (input, init) => ports.fetch(input, {...init, redirect: 'error'}),
+        {signal, credentials: 'include', maxBytes: 2_000_000})));
+    if (response.code !== 0) throw new Error('无法读取当前视频音轨，请确认视频可播放后重试');
+    const payload = bangumi && response.result ? captionRecord(response.result) : captionRecord(response.data);
+    if (Boolean(payload.is_drm) || Boolean(payload.drm_tech_type)) {
+        throw new Error('当前番剧受 DRM 保护，无法读取独立音轨');
+    }
+    const declaredDuration = typeof payload.timelength === 'number' ? payload.timelength / 1000 : captionRecord(payload.dash).duration;
+    if (typeof declaredDuration !== 'number' || !Number.isFinite(declaredDuration) || declaredDuration <= 0
+        || (!allowLong && declaredDuration > MAX_BILIBILI_AUDIO_SECONDS) || Math.abs(declaredDuration - duration) > 2) {
+        throw new Error('接口音轨时长与当前视频不匹配');
+    }
+    const candidateUrls = chooseBilibiliAudioCandidates(payload);
+    return {
+        platform: 'bilibili',
+        part,
+        cid,
+        bangumi,
+        durationSeconds: declaredDuration,
+        candidateUrls,
+    };
+}
+
+/** 阶段一：在内容脚本保留携带当前账号 Cookie 的轻量 playurl JSON 请求，返回官方 DASH 音轨流描述符供 Offscreen 直连或 Range 回退。 */
+export async function resolveBilibiliAudioStreamDescriptor(
+    part: string,
+    video: HTMLMediaElement,
+    signal: AbortSignal,
+    ports: Pick<BilibiliAudioPorts, 'fetch' | 'manifest'>,
+    options: BilibiliAudioDescriptorOptions = {},
+): Promise<BilibiliAudioStreamDescriptor> {
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal.reason);
+    signal.throwIfAborted();
+    signal.addEventListener('abort', abort, {once: true});
+    const timeout = setTimeout(() => controller.abort(new Error('B 站音轨读取超时，请重试')), 90_000);
+    try {
+        return await resolveDescriptorWithSignal(part, video, controller.signal, ports, options);
+    } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', abort);
+    }
+}
+
+/** 阶段二（Safari 或 DNR 不可用回退）：按字节范围抓取压缩后的官方 .m4s 分片，避免整轨 Base64 PCM 传输。 */
+export async function fetchBilibiliAudioRangeChunk(
+    url: string,
+    range: BilibiliAudioRangeRequest,
+    signal: AbortSignal,
+    fetchFn: typeof fetch,
+    maxBytes: number = DEFAULT_BILIBILI_RANGE_MAX_BYTES,
+): Promise<BilibiliAudioRangeChunk> {
+    const validUrl = normalizeOfficialBilibiliAudioUrl(url);
+    if (!validUrl) throw new Error('无效的 B 站官方音频地址');
+    if (!Number.isSafeInteger(range.start) || range.start < 0
+        || (range.end !== undefined && (!Number.isSafeInteger(range.end) || range.end < range.start))) {
+        throw new Error('无效的 B 站音轨字节范围');
+    }
+    const rangeHeader = `bytes=${range.start}-${range.end === undefined ? '' : range.end}`;
+    const media = await fetchFn(validUrl, {
+        signal,
+        redirect: 'error',
+        credentials: 'omit',
+        referrer: 'https://www.bilibili.com/',
+        headers: {Range: rangeHeader},
+    });
+    const totalBytes = parseContentRangeTotal(media.headers.get('content-range'));
+    const bytes = await readBoundedMediaResponse(media, maxBytes, signal);
+    return {bytes, ...(totalBytes !== undefined ? {totalBytes} : {}), status: media.status};
+}
+
+export async function readBilibiliAudio(part: string, video: HTMLMediaElement, signal: AbortSignal, ports: BilibiliAudioPorts): Promise<Float32Array> {
     const controller = new AbortController();
     const abort = () => controller.abort(signal.reason);
     signal.throwIfAborted(); signal.addEventListener('abort', abort, {once: true});
     const timeout = setTimeout(() => controller.abort(new Error('B 站音轨读取超时，请重试')), 90_000);
     try {
-        const cid = await ports.manifest(part, controller.signal);
-        controller.signal.throwIfAborted();
-        if (!Number.isSafeInteger(cid) || cid <= 0) throw new Error('无效的视频分 P 身份');
-        const id = part.split(':')[0];
-        const url = new URL(bangumi ? 'https://api.bilibili.com/pgc/player/web/playurl' : 'https://api.bilibili.com/x/player/playurl');
-        const idParam = bangumi
-            ? {[id.startsWith('ep') ? 'ep_id' : 'season_id']: id.slice(2)}
-            : {[id.startsWith('av') ? 'avid' : 'bvid']: id.startsWith('av') ? id.slice(2) : id};
-        url.search = new URLSearchParams({cid: String(cid), ...idParam, fnval: '16', fnver: '0', qn: '16', fourk: '0'}).toString();
-        const response = captionRecord(JSON.parse(await readVideoCaptionText(url.href,
-            (input, init) => ports.fetch(input, {...init, redirect: 'error'}),
-            {signal: controller.signal, credentials: 'include', maxBytes: 2_000_000})));
-        if (response.code !== 0) throw new Error('无法读取当前视频音轨，请确认视频可播放后重试');
-        const payload = bangumi && response.result ? captionRecord(response.result) : captionRecord(response.data);
-        if (Boolean(payload.is_drm) || Boolean(payload.drm_tech_type)) {
-            throw new Error('当前番剧受 DRM 保护，无法读取独立音轨');
-        }
-        const declaredDuration = typeof payload.timelength === 'number' ? payload.timelength / 1000 : captionRecord(payload.dash).duration;
-        if (typeof declaredDuration !== 'number' || !Number.isFinite(declaredDuration) || declaredDuration <= 0
-            || declaredDuration > MAX_BILIBILI_AUDIO_SECONDS || Math.abs(declaredDuration - duration) > 2) {
-            throw new Error('接口音轨时长与当前视频不匹配');
-        }
-        const audioCandidates = chooseBilibiliAudioCandidates(payload);
+        const descriptor = await resolveDescriptorWithSignal(part, video, controller.signal, ports);
+        const audioCandidates = descriptor.candidateUrls;
         let encoded!: Uint8Array<ArrayBuffer>;
         for (let index = 0; index < audioCandidates.length; index += 1) {
             try {

@@ -40,7 +40,7 @@ export function createMangaDetectionCore(observeRegionPixels?:(data:Float32Array
     const invalidate=(value:Frame)=>{value.disabled=true;value.data=undefined;value.scores.clear();value.refinements.clear();};
     return {
         beginPage(abort?:AbortSignal){active=true;signal=abort;frame=undefined;negative=new WeakMap();pixels=regions=0;refinementBudget=createMangaDetectionRefinementBudget();refinements=[];refinementOverflow=false;},
-        beginFrame(sourceWidth:number|undefined,sourceHeight:number|undefined,maxSide:number|undefined,source?:MangaDetectionRefinementSource):object|undefined {
+        beginFrame(sourceWidth:number|undefined,sourceHeight:number|undefined,maxSide:number|'auto'|undefined,source?:MangaDetectionRefinementSource):object|undefined {
             if(!alive())return;
             // 不支持交错检测帧；一旦所有权不明，本页保持原行为。
             if(frame){active=false;frame=undefined;negative=new WeakMap();return;}

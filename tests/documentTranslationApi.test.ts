@@ -490,24 +490,33 @@ describe('document translation transient AI batching', () => {
         expect(mocks.translateText.mock.calls.every(call => call[2].modelOverride === 'translation-only')).toBe(true);
     });
 
-    it('keeps AI discourse sequential even when document slot batching is available', async () => {
+    it('batches contiguous same-section AI discourse segments compactly while preserving causal cross-batch evidence', async () => {
         mocks.defaultService = 'openai';
         const definition = 'Accumulation Protocol (AP) schedules replicas.';
         const usage = 'AP sends the next replica.';
-        mocks.translateText.mockImplementation(async source => {
-            await Promise.resolve();
-            return source === definition ? '累积协议（AP）调度副本。' : 'AP 发送下一个副本。';
-        });
-        const result = await createAITranslator()([{id: 0, source: definition, contextLabel: 'Replication chapter'}, {id: 1, source: usage}], {
+        const batchSegments = [
+            {id: 0, source: definition, contextLabel: 'Replication chapter'},
+            ...Array.from({length: 15}, (_, index) => ({id: index + 1, source: `Step ${index + 1} configures AP.`})),
+            {id: 16, source: usage},
+        ];
+        mocks.translateTextBatch.mockImplementation(async (sources: string[]) =>
+            sources.map(source => source === definition ? '累积协议（AP）调度副本。' : `译 ${source}`));
+        const result = await createAITranslator()(batchSegments, {
             fileName: 'context.epub', enableAIContext: true, batchTranslation: true,
         });
-        expect(result).toEqual(['累积协议（AP）调度副本。', 'AP 发送下一个副本。']);
-        expect(mocks.translateTextBatch).not.toHaveBeenCalled();
-        expect(mocks.translateText).toHaveBeenCalledTimes(2);
-        expect(mocks.translateText.mock.calls.every(call => call[2].enableNativeBatch === false && call[2].enableAIContext === true)).toBe(true);
-        expect(JSON.parse(mocks.translateText.mock.calls[1][2].discourseContext).evidence).toContainEqual(expect.objectContaining({
-            kind: 'previous_machine', source: definition, translation: '累积协议（AP）调度副本。',
-        }));
+        expect(result[0]).toBe('累积协议（AP）调度副本。');
+        expect(result[16]).toBe(`译 ${usage}`);
+        expect(mocks.translateText).not.toHaveBeenCalled();
+        expect(mocks.translateTextBatch).toHaveBeenCalledTimes(2);
+        expect(mocks.translateTextBatch.mock.calls.map(call => call[0].length)).toEqual([16, 1]);
+        expect(mocks.translateTextBatch.mock.calls.every(call => call[2].enableNativeBatch === true && call[2].enableAIContext === true)).toBe(true);
+        const secondDiscourse = JSON.parse(mocks.translateTextBatch.mock.calls[1][2].discourseContext);
+        expect(secondDiscourse.evidence[0]).toMatchObject({
+            kind: 'definition', blockId: '0', source: definition,
+        });
+        const rollingMachine = secondDiscourse.evidence.filter((item: {kind: string}) => item.kind === 'previous_machine');
+        expect(rollingMachine.map((item: {blockId: string}) => item.blockId)).toEqual(['15', '14']);
+        expect(Object.keys(secondDiscourse).at(-1)).toBe('position');
     });
 
     it('deduplicates slot batches within each chapter without joining identical sources across chapters', async () => {
@@ -632,7 +641,7 @@ describe('document translation transient AI batching', () => {
         expect(committed).not.toHaveBeenCalled();
     });
 
-    it.each(['resolve', 'reject'])('retains an in-flight echoed batch fallback on %s and stops starting later single requests after a peer failure', async completion => {
+    it.each(['resolve', 'reject'])('retains in-flight echoed batch fallbacks on %s and stops starting later single requests after a peer failure', async completion => {
         mocks.defaultService = 'openai';
         const batches: Array<{resolve: (value: string[]) => void; reject: (error: Error) => void}> = [];
         const singles: Array<{resolve: (value: string) => void; reject: (error: Error) => void}> = [];
@@ -643,16 +652,18 @@ describe('document translation transient AI batching', () => {
         const outcome = expect(running).rejects.toThrow('第 17 段文档翻译失败：quota exhausted');
         await vi.waitFor(() => expect(batches).toHaveLength(3));
         batches[0].reject(Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'}));
-        await vi.waitFor(() => expect(singles).toHaveLength(1));
+        await vi.waitFor(() => expect(singles).toHaveLength(3));
         batches[1].reject(new Error('quota exhausted'));
         await new Promise(resolve => setTimeout(resolve, 0));
-        if (completion === 'resolve') singles[0].resolve('late translation');
-        else singles[0].reject(new Error('late failure'));
+        singles.forEach((single, index) => {
+            if (completion === 'resolve') single.resolve(`late translation ${index}`);
+            else single.reject(new Error(`late failure ${index}`));
+        });
         batches[2].resolve(translated(segments.slice(32, 48).map(segment => segment.source)));
         await outcome;
-        expect(mocks.translateText).toHaveBeenCalledOnce();
+        expect(mocks.translateText).toHaveBeenCalledTimes(3);
         expect(committed.mock.calls.map(call => call[0].id).sort((left, right) => left - right))
-            .toEqual([...(completion === 'resolve' ? [0] : []), ...Array.from({length: 16}, (_, index) => index + 32)]);
+            .toEqual([...(completion === 'resolve' ? [0, 1, 2] : []), ...Array.from({length: 16}, (_, index) => index + 32)]);
     });
 
     it('does not restart a batch after its backoff if another worker already failed', async () => {
@@ -1330,13 +1341,20 @@ describe('document translation retry backoff', () => {
         const translate = createDocumentSegmentTranslator({waitUntilReady: mocks.waitUntilReady, getDefaultService: () => 'openai',
             supportsBatch: () => false, supportsAIMultiSegment: () => true, translateText: mocks.translateText, translateTextBatch: mocks.translateTextBatch});
         mocks.translateTextBatch.mockRejectedValueOnce(Object.assign(new Error('fallback'), {code}));
-        mocks.translateText.mockRejectedValueOnce(rateLimit(90_000)).mockResolvedValueOnce('译一')
-            .mockRejectedValueOnce(Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'}));
+        let firstAttempt = 0;
+        mocks.translateText.mockImplementation(async (source: string) => {
+            if (source === 'First') {
+                firstAttempt += 1;
+                if (firstAttempt === 1) throw rateLimit(90_000);
+                return '译一';
+            }
+            throw Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'});
+        });
         const committed = vi.fn(), {waits, sleep} = sleeper();
         expect(await translate(segments, {fileName: 'fallback.pdf', useCache: false, onSegment: committed,
             retryBackoff: {maxWaitMs: 600_000, sleep}})).toEqual(['译一', 'Second']);
         expect(waits).toEqual([90_000]); expect(mocks.translateTextBatch).toHaveBeenCalledOnce();
-        expect(mocks.translateText.mock.calls.map(call => call[0])).toEqual(['First', 'First', 'Second']);
+        expect(mocks.translateText.mock.calls.map(call => call[0]).sort()).toEqual(['First', 'First', 'Second']);
         expect(committed).toHaveBeenCalledTimes(2);
         for (const call of mocks.translateText.mock.calls) expect(call[2]).toMatchObject({useCache: false, enableNativeBatch: false});
     });
@@ -2270,5 +2288,521 @@ describe('document translation batch recovery and priority optimizations', () =>
         const segments = [{id: 0, source: 'One'}, {id: 1, source: 'Two'}];
         expect(await translateDocumentSegments(segments, {fileName: 'fast.txt', prioritize})).toEqual(['译 One', '译 Two']);
         expect(calls.every(length => length > 0)).toBe(true);
+    });
+});
+
+describe('document translation batch profiles and AI slow-start ramp', () => {
+    it('uses gateway getBatchProfile as defaults while allowing caller options only to tighten', async () => {
+        const translator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => mocks.defaultService,
+            supportsBatch: service => service === 'azureTranslator',
+            getBatchProfile: () => ({items: 25, characters: 500, concurrency: 6}),
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+        });
+        mocks.defaultService = 'azureTranslator';
+        mocks.translateTextBatch.mockImplementation(async (sources: string[]) => sources.map(source => `译 ${source}`));
+        const segments = Array.from({length: 30}, (_, id) => ({id, source: `S${id}`}));
+
+        await translator(segments, {fileName: 'azure.pdf', batchLimits: {items: 99, characters: 9_999}, batchConcurrency: 99});
+        expect(mocks.translateTextBatch.mock.calls.map(call => call[0].length)).toEqual([25, 5]);
+
+        mocks.translateTextBatch.mockClear();
+        await translator(segments, {fileName: 'azure-tight.pdf', batchLimits: {items: 10}, batchConcurrency: 1});
+        expect(mocks.translateTextBatch.mock.calls.map(call => call[0].length)).toEqual([10, 10, 10]);
+
+        // Non-positive or non-finite profile values fall back to conservative defaults (16 / 3500 / 3).
+        const fallbackTranslator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'azureTranslator',
+            supportsBatch: () => true,
+            getBatchProfile: () => ({items: 0, characters: Number.NaN, concurrency: -1}),
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+        });
+        mocks.translateTextBatch.mockClear();
+        await fallbackTranslator(segments.slice(0, 17), {fileName: 'fallback.pdf'});
+        expect(mocks.translateTextBatch.mock.calls.map(call => call[0].length)).toEqual([16, 1]);
+    });
+
+    it('applies getBatchProfile concurrency to scalar workers only when AI discourse context is disabled', async () => {
+        const translator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'chromeTranslator',
+            supportsBatch: () => false,
+            getBatchProfile: () => ({concurrency: 6}),
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+        });
+        const segments = Array.from({length: 6}, (_, id) => ({id, source: `Line ${id}`}));
+        const releases: Array<() => void> = [];
+        let active = 0;
+        let peak = 0;
+        mocks.translateText.mockImplementation(async (source: string) => {
+            active += 1;
+            peak = Math.max(peak, active);
+            await new Promise<void>(resolve => releases.push(resolve));
+            active -= 1;
+            return `译 ${source}`;
+        });
+
+        const run = translator(segments, {fileName: 'scalar.txt', enableAIContext: false});
+        await vi.waitFor(() => expect(releases).toHaveLength(6));
+        expect(peak).toBe(6);
+        releases.splice(0).forEach(release => release());
+        await run;
+
+        // With AI context enabled, scalar workers stay strictly sequential.
+        active = 0;
+        peak = 0;
+        const seqRun = translator(segments.slice(0, 2), {fileName: 'scalar-seq.txt', enableAIContext: true});
+        await vi.waitFor(() => expect(releases).toHaveLength(1));
+        expect(peak).toBe(1);
+        releases.shift()!();
+        await vi.waitFor(() => expect(releases).toHaveLength(1));
+        releases.shift()!();
+        await seqRun;
+    });
+
+    it('ramps AI multi-segment concurrency from 3 to profile limit only after the first clean batch completes', async () => {
+        const translator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            getBatchProfile: () => ({items: 24, characters: 6_000, concurrency: 6}),
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+        });
+        const segments = Array.from({length: 10}, (_, id) => ({id, source: `Paragraph ${id}`}));
+        const pending: Array<{sources: string[]; resolve(value: string[]): void; reject(error: Error): void}> = [];
+        mocks.translateTextBatch.mockImplementation((sources: string[]) => new Promise((resolve, reject) => {
+            pending.push({sources, resolve, reject});
+        }));
+
+        const task = translator(segments, {fileName: 'ramp.pdf', batchLimits: {items: 1}});
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+        // Non-clean batch (echo) must not trigger slow-start ramp.
+        mocks.translateText.mockResolvedValueOnce('单 0');
+        pending[0].reject(Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'}));
+        await vi.waitFor(() => expect(pending).toHaveLength(4));
+        // First clean batch lets worker 1 claim its next batch and unlocks workers 3..5 (6 in flight: pending[2..7]).
+        pending[1].resolve(['译 1']);
+        await vi.waitFor(() => expect(pending).toHaveLength(8));
+        pending.slice(2).forEach(entry => entry.resolve(entry.sources.map(source => `译 ${source}`)));
+        await vi.waitFor(() => expect(pending).toHaveLength(10));
+        pending.slice(8).forEach(entry => entry.resolve(entry.sources.map(source => `译 ${source}`)));
+        expect(await task).toHaveLength(10);
+    });
+
+    it('unblocks parked slow-start workers cleanly on fatal failure, abort, and short queues without leaking', async () => {
+        const translator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            getBatchProfile: () => ({items: 24, characters: 6_000, concurrency: 6}),
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+        });
+        const segments = Array.from({length: 6}, (_, id) => ({id, source: `Paragraph ${id}`}));
+        const pending: Array<{sources: string[]; resolve(value: string[]): void; reject(error: Error): void}> = [];
+        mocks.translateTextBatch.mockImplementation((sources: string[]) => new Promise((resolve, reject) => {
+            pending.push({sources, resolve, reject});
+        }));
+
+        // Fatal error before any clean batch completes stops at 3 requests.
+        const failing = translator(segments, {fileName: 'fail-ramp.pdf', batchLimits: {items: 1}});
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+        pending[0].reject(new Error('401 unauthorized'));
+        pending[1].resolve(['ok 1']);
+        pending[2].resolve(['ok 2']);
+        await expect(failing).rejects.toThrow('401 unauthorized');
+        expect(mocks.translateTextBatch).toHaveBeenCalledTimes(3);
+
+        // Abort before any clean batch completes releases parked workers immediately.
+        pending.length = 0;
+        mocks.translateTextBatch.mockClear();
+        const controller = new AbortController();
+        const aborted = translator(segments, {fileName: 'abort-ramp.pdf', batchLimits: {items: 1}, signal: controller.signal});
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+        controller.abort();
+        await expect(aborted).rejects.toMatchObject({name: 'AbortError'});
+        pending.forEach(entry => entry.resolve(entry.sources.map(source => `late ${source}`)));
+        expect(mocks.translateTextBatch).toHaveBeenCalledTimes(3);
+
+        // Queue exhausted by non-clean initial batches still unlocks and exits parked workers cleanly.
+        pending.length = 0;
+        mocks.translateTextBatch.mockClear();
+        mocks.translateText.mockImplementation(async source => `单 ${source}`);
+        const exhausted = translator(segments.slice(0, 4), {fileName: 'short-echo.pdf', batchLimits: {items: 1}});
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+        const echo = Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'});
+        pending[0].reject(echo);
+        pending[1].reject(echo);
+        pending[2].reject(echo);
+        await vi.waitFor(() => expect(pending).toHaveLength(4));
+        pending[3].reject(echo);
+        expect(await exhausted).toEqual(segments.slice(0, 4).map(segment => `单 ${segment.source}`));
+    });
+});
+
+describe('Wave 1 document streaming, bisection, discourse concurrency, priority, and cache pre-pass', () => {
+    it('streams incremental AI multi-segment lines, skips unsupported streams cleanly, and avoids double-counting repaired slots', async () => {
+        const progress: number[] = [];
+        const emitted: Array<{id: number; translation: string}> = [];
+        const stream = vi.fn(async (sources: string[], _ctx: string, options: object, onSegment: (index: number, text: string) => void) => {
+            expect(options).toMatchObject({documentBatch: true, aiMultiSegment: true, skipLanguageDetection: true});
+            onSegment(-1, 'ignore-oob');
+            onSegment(0, '   ');
+            onSegment(0, '流式零');
+            onSegment(1, '流式一旧');
+            return sources.map((_, index) => index === 0 ? '流式零' : '修复一');
+        });
+        const translator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+            translateTextBatchStream: stream,
+        });
+        const result = await translator(
+            [{id: 0, source: 'Alpha'}, {id: 1, source: 'Beta'}],
+            {
+                fileName: 'stream.pdf',
+                sourceLanguage: 'en',
+                onProgress: ({completed}) => progress.push(completed),
+                onSegment: seg => emitted.push(seg),
+            },
+        );
+        expect(result).toEqual(['流式零', '修复一']);
+        expect(progress.at(-1)).toBe(2);
+        expect(emitted).toEqual([
+            {id: 0, translation: '流式零'},
+            {id: 1, translation: '流式一旧'},
+            {id: 1, translation: '修复一'},
+        ]);
+        expect(mocks.translateTextBatch).not.toHaveBeenCalled();
+
+        // Unsupported streaming falls back cleanly to translateTextBatch
+        stream.mockRejectedValueOnce(Object.assign(new Error('翻译流式通道不可用'), {code: 'TRANSLATION_STREAM_UNSUPPORTED'}));
+        mocks.translateTextBatch.mockResolvedValueOnce(['回退零', '回退一']);
+        await expect(translator([{id: 0, source: 'Gamma'}, {id: 1, source: 'Delta'}], {fileName: 'fallback-stream.pdf'}))
+            .resolves.toEqual(['回退零', '回退一']);
+        expect(mocks.translateTextBatch).toHaveBeenCalledOnce();
+
+        // Real non-unsupported stream errors are rethrown without silently falling back
+        stream.mockRejectedValueOnce(new Error('401 unauthorized'));
+        mocks.translateTextBatch.mockClear();
+        await expect(translator([{id: 0, source: 'Epsilon'}, {id: 1, source: 'Zeta'}], {fileName: 'auth-stream.pdf'}))
+            .rejects.toThrow('401 unauthorized');
+        expect(mocks.translateTextBatch).not.toHaveBeenCalled();
+    });
+
+    it('bisects truncated batches (16 -> 8 -> 4) and lowers session budget without setting permanent singleFallback', async () => {
+        const sizes: number[] = [];
+        let truncatedCount = 0;
+        const translator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            translateText: mocks.translateText,
+            translateTextBatch: vi.fn(async (sources: string[]) => {
+                sizes.push(sources.length);
+                if (sources.length > 4) {
+                    truncatedCount += 1;
+                    throw Object.assign(new Error('finish_reason=length'), {outputLengthExceeded: true});
+                }
+                return sources.map(source => `译 ${source}`);
+            }),
+        });
+        const items = Array.from({length: 20}, (_, id) => ({id, source: `Sentence ${id}`}));
+        const result = await translator(items, {fileName: 'long.pdf', batchConcurrency: 1});
+        expect(result).toEqual(items.map(item => `译 ${item.source}`));
+        expect(truncatedCount).toBe(3); // 16 -> 8 -> 8
+        expect(sizes).toContain(16);
+        expect(sizes).toContain(8);
+        expect(sizes).toContain(4);
+        // After lowering dynamicItemLimit to 4, the remaining 4-item batch goes straight as 4 (no singleFallback)
+        expect(sizes.at(-1)).toBe(4);
+        expect(mocks.translateText).not.toHaveBeenCalled();
+    });
+
+    it('runs distinct AI discourse sections concurrently while serializing batches within the same section', async () => {
+        const inFlight: string[] = [];
+        let maxInFlight = 0;
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
+        const seenSections: string[] = [];
+        const translator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            translateText: mocks.translateText,
+            translateTextBatch: vi.fn(async (sources: string[]) => {
+                const tag = sources[0]!.startsWith('S1') ? 'S1' : 'S2';
+                seenSections.push(sources[0]!);
+                inFlight.push(tag);
+                maxInFlight = Math.max(maxInFlight, inFlight.length);
+                if (sources[0] === 'S1-0') await firstGate;
+                else await Promise.resolve();
+                inFlight.splice(inFlight.indexOf(tag), 1);
+                return sources.map(source => `译 ${source}`);
+            }),
+        });
+        const items = [
+            {id: 0, source: 'S1-0', contextLabel: 'Chapter 1'},
+            {id: 1, source: 'S1-1'},
+            {id: 2, source: 'S2-0', contextLabel: 'Chapter 2'},
+            {id: 3, source: 'S2-1'},
+        ];
+        const task = translator(items, {fileName: 'sections.epub', enableAIContext: true, batchLimits: {items: 1}, batchConcurrency: 2});
+        await vi.waitFor(() => expect(seenSections).toContain('S2-0'));
+        expect(maxInFlight).toBe(2);
+        // S1-1 must not start while S1-0 is still in flight
+        expect(seenSections).not.toContain('S1-1');
+        releaseFirst();
+        await expect(task).resolves.toEqual(items.map(item => `译 ${item.source}`));
+        expect(seenSections.indexOf('S1-0')).toBeLessThan(seenSections.indexOf('S1-1'));
+    });
+
+    it('tags active viewport batches as interactive, background pages as batch, orders personal corrections by priority, and consumes bulkLookupCache', async () => {
+        const pageMap = new Map<number, number>([[0, 0], [1, 1], [2, 2]]);
+        const priorityKey = () => ({pages: {map: pageMap, count: 3}, total: 3, start: 1});
+        const prioritize = (pending: readonly {id: number; source: string}[]) =>
+            [...pending].sort((a, b) => ((pageMap.get(a.id)! - 1 + 3) % 3) - ((pageMap.get(b.id)! - 1 + 3) % 3));
+        const lookupPersonalCorrections = vi.fn(async (queries: ReadonlyArray<{source: string}>) =>
+            queries.map(query => query.source === 'Page 2' ? {translation: '校订二'} : undefined));
+        const bulkLookupCache = vi.fn(async (origins: readonly string[]) =>
+            origins.map(origin => origin === 'Page 0' ? '缓存零' : null));
+        mocks.translateTextBatch.mockImplementation(async (sources: string[]) => sources.map(source => `译 ${source}`));
+        const translator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'microsoft',
+            supportsBatch: () => true,
+            lookupPersonalCorrections,
+            bulkLookupCache,
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+        });
+        const items = [
+            {id: 0, source: 'Page 0'},
+            {id: 1, source: 'Page 1'},
+            {id: 2, source: 'Page 2'},
+        ];
+        const result = await translator(items, {
+            fileName: 'slides.pdf',
+            materialId: 'mat-priority',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            prioritize,
+            priorityKey,
+            batchLimits: {items: 1},
+            batchConcurrency: 1,
+        });
+        expect(result).toEqual(['缓存零', '译 Page 1', '校订二']);
+        // Active page (id=1) is queried first in personal corrections
+        expect(lookupPersonalCorrections.mock.calls[0][0].map((q: {source: string}) => q.source)).toEqual(['Page 1', 'Page 2', 'Page 0']);
+        expect(bulkLookupCache).toHaveBeenCalledOnce();
+        expect(mocks.translateTextBatch).toHaveBeenCalledOnce();
+        expect(mocks.translateTextBatch.mock.calls[0][2]).toMatchObject({priority: 'interactive', skipLanguageDetection: true});
+
+        // Background page receives priority: 'batch' and tolerates correction/cache lookup failures
+        lookupPersonalCorrections.mockRejectedValueOnce(new Error('corrections down'));
+        bulkLookupCache.mockRejectedValueOnce(new Error('cache down'));
+        mocks.translateTextBatch.mockClear();
+        await translator(items, {
+            fileName: 'slides.pdf',
+            materialId: 'mat-priority',
+            sourceLanguage: 'auto',
+            targetLanguage: 'zh-Hans',
+            prioritize,
+            priorityKey,
+            batchLimits: {items: 1},
+            batchConcurrency: 1,
+        });
+        const priorities = mocks.translateTextBatch.mock.calls.map(call => call[2].priority);
+        expect(priorities).toEqual(['interactive', 'batch', 'batch']);
+        expect(mocks.translateTextBatch.mock.calls[0][2].skipLanguageDetection).toBeUndefined();
+    });
+
+    it('handles non-PDF viewport priority, output-limit single remaining fallback, and parallel fallback cancellation cleanly', async () => {
+        // Non-PDF viewport start range + output-length error carrying partial preserving all except 1
+        mocks.translateTextBatch.mockRejectedValueOnce(Object.assign(new Error('max_tokens'), {
+            outputLengthExceeded: true,
+            partialTranslations: ['保留零', undefined],
+        }));
+        mocks.translateText.mockResolvedValueOnce('补译一');
+        const translator = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+        });
+        const out = await translator([{id: 0, source: 'A'}, {id: 1, source: 'B'}], {
+            fileName: 'notes.txt',
+            prioritize: pending => [...pending],
+            priorityKey: () => ({pages: null, total: 2, start: 0}),
+        });
+        expect(out).toEqual(['保留零', '补译一']);
+        expect(mocks.translateTextBatch.mock.calls[0][2].priority).toBe('interactive');
+
+        // Abort while fallback workers wait on shared semaphore wakes them immediately
+        mocks.translateText.mockClear();
+        const ac = new AbortController();
+        const echo = Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'});
+        mocks.translateTextBatch.mockRejectedValueOnce(echo);
+        mocks.translateText.mockImplementation(() => new Promise(() => undefined));
+        const aborted = translator(
+            Array.from({length: 5}, (_, id) => ({id, source: `Item ${id}`})),
+            {fileName: 'abort-fallback.pdf', signal: ac.signal, batchConcurrency: 2},
+        );
+        await vi.waitFor(() => expect(mocks.translateText).toHaveBeenCalledTimes(2));
+        ac.abort();
+        await expect(aborted).rejects.toMatchObject({name: 'AbortError'});
+    });
+
+    it('covers remaining streaming, bisection, section-bound, and shared fallback semaphore branches', async () => {
+        // 1. All segments satisfied by personal corrections -> cacheCandidates empty (bulkLookupCache skipped)
+        const bulkLookupCache = vi.fn(async () => []);
+        const lookupPersonalCorrections = vi.fn(async () => [{translation: '人工一'}]);
+        const corrOnly = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'microsoft',
+            supportsBatch: () => true,
+            lookupPersonalCorrections,
+            bulkLookupCache,
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+        });
+        expect(await corrOnly([{id: 0, source: 'Only'}], {fileName: 'done.pdf', materialId: 'm', targetLanguage: 'zh-Hans'})).toEqual(['人工一']);
+        expect(bulkLookupCache).not.toHaveBeenCalled();
+
+        // 2. Streaming commits all slots then throws outputLengthExceeded and untranslatedEcho (remaining.length === 0)
+        //    plus callback firing after abort/stop is ignored, and left bisection fatal failure stops right half
+        const stream = vi.fn()
+            .mockImplementationOnce(async (_s: string[], _c: string, _o: Record<string, unknown>, onSeg: (i: number, t: string) => void) => {
+                onSeg(0, '已流零');
+                onSeg(1, '已流一');
+                throw Object.assign(new Error('max_tokens'), {outputLengthExceeded: true});
+            })
+            .mockImplementationOnce(async (_s: string[], _c: string, _o: Record<string, unknown>, onSeg: (i: number, t: string) => void) => {
+                onSeg(0, '回显流零');
+                onSeg(1, '回显流一');
+                throw Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'});
+            });
+        mocks.translateText.mockClear();
+        const streamTx = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+            translateTextBatchStream: stream,
+        });
+        expect(await streamTx([{id: 0, source: 'S0'}, {id: 1, source: 'S1'}], {fileName: 'stream-trunc.pdf'})).toEqual(['已流零', '已流一']);
+        expect(await streamTx([{id: 0, source: 'E0'}, {id: 1, source: 'E1'}], {fileName: 'stream-echo.pdf'})).toEqual(['回显流零', '回显流一']);
+        expect(mocks.translateText).not.toHaveBeenCalled();
+
+        // 3. Output-limit bisection stops before right half when left half hits fatal error
+        let bisectCalls = 0;
+        const bisectStopTx = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            translateText: mocks.translateText,
+            translateTextBatch: vi.fn(async (sources: string[]) => {
+                bisectCalls += 1;
+                if (sources.length > 2) throw Object.assign(new Error('max_tokens'), {outputLengthExceeded: true});
+                throw new Error('403 denied');
+            }),
+        });
+        await expect(bisectStopTx(
+            [{id: 0, source: 'L0'}, {id: 1, source: 'L1'}, {id: 2, source: 'R0'}, {id: 3, source: 'R1'}],
+            {fileName: 'bisect-stop.pdf', batchConcurrency: 1},
+        )).rejects.toThrow('403 denied');
+        expect(bisectCalls).toBe(2);
+
+        // 4. Streaming callback ignored after signal abort
+        const abortCtrl = new AbortController();
+        const abortStreamTx = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+            translateTextBatchStream: async (_s, _c, _o, onSeg) => {
+                abortCtrl.abort();
+                onSeg(0, 'late');
+                return ['late'];
+            },
+        });
+        await expect(abortStreamTx([{id: 0, source: 'A'}], {fileName: 'abort-stream.pdf', signal: abortCtrl.signal}))
+            .rejects.toMatchObject({name: 'AbortError'});
+
+        // 5. Concurrent AI section claiming covers section-char break, out-of-order cursor skipping, and waiting->empty exit
+        const releases: Array<() => void> = [];
+        const sectionTx = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            translateText: mocks.translateText,
+            translateTextBatch: vi.fn(async (sources: string[]) => {
+                if (sources[0]?.startsWith('C1')) {
+                    await new Promise<void>(resolve => releases.push(resolve));
+                }
+                return sources.map(source => `译 ${source}`);
+            }),
+        });
+        const secTask = sectionTx([
+            {id: 0, source: 'C1 aaaa', contextLabel: 'Chap 1'},
+            {id: 1, source: 'C1 bbbb'},
+            {id: 2, source: 'C2 c', contextLabel: 'Chap 2'},
+            {id: 3, source: 'C2 d'},
+        ], {fileName: 'sec-bounds.epub', enableAIContext: true, batchLimits: {items: 3, characters: 100}, batchConcurrency: 3});
+        await vi.waitFor(() => expect(releases).toHaveLength(1));
+        releases.shift()!();
+        expect(await secTask).toEqual(['译 C1 aaaa', '译 C1 bbbb', '译 C2 c', '译 C2 d']);
+        // Also cover character-limit break inside enableAIContext section batching
+        const charRes = await sectionTx([
+            {id: 0, source: 'D1 aaaa', contextLabel: 'Chap 1'},
+            {id: 1, source: 'D1 bbbb'},
+        ], {fileName: 'sec-char.epub', enableAIContext: true, batchLimits: {items: 2, characters: 8}, batchConcurrency: 1});
+        expect(charRes).toEqual(['译 D1 aaaa', '译 D1 bbbb']);
+
+        // 6. Abort while a second batch's fallback worker waits on the shared semaphore (covers acquireFallbackSlot false return)
+        const echoCtrl = new AbortController();
+        const echoBatches: Array<{reject: (error: Error) => void}> = [];
+        mocks.translateText.mockClear().mockImplementation(() => new Promise(() => undefined));
+        const waitFallbackTx = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            supportsAIMultiSegment: () => true,
+            translateText: mocks.translateText,
+            translateTextBatch: vi.fn(() => new Promise<string[]>((_resolve, reject) => echoBatches.push({reject}))),
+        });
+        const waitAbortTask = waitFallbackTx(
+            Array.from({length: 6}, (_, id) => ({id, source: `W${id}`})),
+            {fileName: 'wait-fallback.pdf', batchLimits: {items: 3}, batchConcurrency: 2, signal: echoCtrl.signal},
+        );
+        await vi.waitFor(() => expect(echoBatches).toHaveLength(2));
+        const echoErr = Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'});
+        echoBatches[0]!.reject(echoErr);
+        echoBatches[1]!.reject(echoErr);
+        await vi.waitFor(() => expect(mocks.translateText).toHaveBeenCalledTimes(2));
+        echoCtrl.abort();
+        await expect(waitAbortTask).rejects.toMatchObject({name: 'AbortError'});
     });
 });

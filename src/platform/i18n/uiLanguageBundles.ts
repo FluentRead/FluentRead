@@ -73,6 +73,11 @@ export interface UiLanguageBundleLoaderDependencies {
     readonly fetch: (url: string) => Promise<BundleResponse>;
     readonly warn: (message: string, error: unknown) => void;
     readonly loadRemoteBase?: (delta: DeltaUiLanguageBundle) => Promise<UiLanguageBundle>;
+    readonly resolveBundlePath?: (language: RegisteredUiLanguage) => string;
+}
+
+export function getPopupUiLanguageBundlePath(language: RegisteredUiLanguage): string {
+    return `i18n/popup/${language}.json`;
 }
 
 export type EnsureUiLanguageBundle = (language: unknown) => Promise<boolean>;
@@ -251,9 +256,10 @@ async function defaultLoadRemoteBase(delta: DeltaUiLanguageBundle): Promise<UiLa
 export function createUiLanguageBundleLoader(dependencies: UiLanguageBundleLoaderDependencies): EnsureUiLanguageBundle {
     const pending = new Map<RegisteredUiLanguage, Promise<boolean>>();
     const loadRemoteBase = dependencies.loadRemoteBase ?? defaultLoadRemoteBase;
+    const resolveBundlePath = dependencies.resolveBundlePath ?? getUiLanguageBundlePath;
 
     async function load(language: RegisteredUiLanguage): Promise<boolean> {
-        const response = await dependencies.fetch(dependencies.resolveUrl(getUiLanguageBundlePath(language)));
+        const response = await dependencies.fetch(dependencies.resolveUrl(resolveBundlePath(language)));
         if (!response.ok) throw new Error(`界面语言资源加载失败：HTTP ${response.status}`);
         const payload = await response.json();
         if (isDeltaUiLanguageBundle(payload) && payload.language === language) {
@@ -308,6 +314,25 @@ export const ensureUiLanguageBundle: EnsureUiLanguageBundle = createUiLanguageBu
     fetch: (url) => fetch(url),
     warn: (message, error) => console.warn(message, error),
 });
+
+const loadScopedPopupUiLanguageBundle: EnsureUiLanguageBundle = createUiLanguageBundleLoader({
+    resolveUrl: resolveExtensionUrl,
+    fetch: (url) => fetch(url),
+    warn: () => undefined,
+    resolveBundlePath: getPopupUiLanguageBundlePath,
+});
+
+/** Popup 专属语言包加载器：优先读取体积小且 100% 离线的 i18n/popup/{locale}.json，缺失时无损回退至全量资源包。 */
+export async function ensurePopupUiLanguageBundle(value: unknown): Promise<boolean> {
+    if (await loadScopedPopupUiLanguageBundle(value)) return true;
+    return ensureUiLanguageBundle(value);
+}
+
+/** Popup 首屏语言准备：7 种非中文语言均直接离线命中紧凑包（零远程基线合并），缺失时回退全量首屏准备策略。 */
+export async function preparePopupUiLanguageBundleForBoot(value: unknown): Promise<boolean> {
+    if (await loadScopedPopupUiLanguageBundle(value)) return true;
+    return prepareUiLanguageBundleForBoot(value);
+}
 
 /**
  * 面向首屏启动的非阻塞语言包准备：内置中文、离线紧凑包（en-US/zh-TW）以及已命中内存或 CacheStorage

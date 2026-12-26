@@ -262,6 +262,13 @@ describe('Whisper 3.8.1 请求停止条件适配', () => {
       expect(result.criteria).toEqual([...f.previousCriteria, stop]);
       expect(result.criteria.filter(value => value === stop)).toHaveLength(1);
     });
+    const extraStop = () => [false];
+    await withWhisperStoppingCriteria(f.model, [stop, extraStop], '4.2.0', async () => {
+      const result = f.model._get_stopping_criteria!({max_length: 443}, stop);
+      expect(result.criteria).toEqual([...f.previousCriteria, stop, extraStop]);
+      expect(result.criteria.filter(value => value === stop)).toHaveLength(1);
+      expect(result.criteria.filter(value => value === extraStop)).toHaveLength(1);
+    });
     expect(f.model._get_stopping_criteria).toBe(f.original);
     expect(Object.getOwnPropertyDescriptor(f.model, '_get_stopping_criteria')).toEqual(descriptor);
   });

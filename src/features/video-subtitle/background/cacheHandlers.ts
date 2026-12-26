@@ -37,7 +37,7 @@ export function createVideoAiSubtitleCacheHandlers(repository: VideoAiSubtitleCa
       const input = request(message);
       const identity = buildVideoAiSubtitleCacheIdentity(input);
       if (!identity) return {success: true, hit: false, cacheKey: null, cues: []};
-      const cues = await repository.get(input);
+      const cues = await repository.get(input, undefined, {includePartial: message.includePartial === true});
       return {success: true, hit: cues !== null, cacheKey: buildVideoAiSubtitleCacheKey(identity), cues: cues || []};
     },
   };
@@ -46,7 +46,7 @@ export function createVideoAiSubtitleCacheHandlers(repository: VideoAiSubtitleCa
     async handle(message: any) {
       const input = request(message);
       const cues = Array.isArray(message.cues) ? message.cues as VideoSubtitleCue[] : message.cues;
-      const cached = await repository.set(input, cues);
+      const cached = await repository.set(input, cues, undefined, {partial: message.partial === true});
       return {success: true, cached};
     },
   };

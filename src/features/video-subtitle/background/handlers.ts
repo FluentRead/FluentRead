@@ -13,6 +13,8 @@ import type {OffscreenClient} from '@/src/platform/offscreen/client';
 import {VIDEO_LOCAL_TRANSCRIPTION_MODELS, VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY, VIDEO_LOCAL_TRANSCRIPTION_STATE_MESSAGE, getVideoLocalTranscriptionRequestTimeoutMs, normalizeVideoLocalTranscriptionModels, normalizeVideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
 import {VideoAiCanceledGenerationRegistry} from '@/src/features/video-subtitle/content/video-ai/generationRegistry';
 import {readCachedVideoAiModelState} from '@/src/features/video-subtitle/offscreen/modelCache';
+import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
+import {canUseBilibiliAudioReferrer, isEligibleBilibiliAudioUrl, withBilibiliAudioReferrer} from './bilibiliReferrer';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 
 type Owner = {tabId: number; streamId: string; generation: number};
@@ -27,6 +29,9 @@ export interface VideoSubtitleBackgroundDependencies {
     readonly closeWhenIdle?: () => Promise<void>;
     readonly readNativeSettings?: () => {enabled: boolean; provider: VideoTranscriptionProvider; baseUrl: string; sourceLanguage: string};
     readonly nativeTranscribe?: typeof transcribeNativeQwenPcm16;
+    readonly bilibiliReferrer?: typeof withBilibiliAudioReferrer;
+    readonly hasBilibiliReferrerSupport?: () => boolean;
+    readonly fetch?: typeof fetch;
 }
 
 function tabId(context: Context): number { return typeof context.sender?.tab?.id === 'number' ? context.sender.tab.id : -1; }
@@ -48,6 +53,18 @@ function isMissingOffscreenReceiverError(error: unknown): boolean {
 }
 
 const MODEL_STATE_READ_TIMEOUT_MS = 10_000;
+export const MAX_NATIVE_CONCURRENCY = 3;
+
+interface NativeWorkEntry {
+    readonly owner: ActiveOwner;
+    readonly work: Promise<unknown>;
+}
+
+interface NativeWaiter {
+    readonly owner: ActiveOwner;
+    readonly start: () => void;
+    readonly cancel: () => void;
+}
 
 function parseVideoBackgroundMessage(value: unknown): VideoBackgroundInput {
     return parseMessage(value, isVideoBackgroundInput, '本地视频 AI');
@@ -57,10 +74,61 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
     const offscreen = dependencies.offscreen;
     const cancelled = new VideoAiCanceledGenerationRegistry();
     let owner: ActiveOwner | null = null;
-    let nativeWork: {owner: ActiveOwner; work: Promise<unknown>} | null = null;
-    const nativeAdmissions = new Set<ActiveOwner>();
+    const nativeActive = new Set<NativeWorkEntry>();
+    const nativeWaiters: NativeWaiter[] = [];
     let activeModelRequests = 0;
     let removingModel = false;
+    const cancelNativeWaiters = (target: ActiveOwner): void => {
+        for (let index = nativeWaiters.length - 1; index >= 0; index -= 1) {
+            if (nativeWaiters[index]!.owner === target) {
+                const [waiter] = nativeWaiters.splice(index, 1);
+                waiter!.cancel();
+            }
+        }
+    };
+    const drainNativeActiveForOwner = async (target: ActiveOwner): Promise<void> => {
+        const pending = [...nativeActive].filter(entry => entry.owner === target).map(entry => entry.work);
+        if (pending.length > 0) await Promise.allSettled(pending);
+    };
+    const canStartNativeFor = (target: ActiveOwner): boolean => (
+        nativeActive.size < MAX_NATIVE_CONCURRENCY
+        && [...nativeActive].every(entry => entry.owner === target)
+    );
+    const pumpNativeWaiters = (): void => {
+        while (nativeWaiters.length > 0 && canStartNativeFor(nativeWaiters[0]!.owner)) {
+            nativeWaiters.shift()!.start();
+        }
+    };
+    const enqueueNativeTask = <T>(requestOwner: ActiveOwner, task: () => Promise<T>): Promise<T> => (
+        new Promise<T>((resolve, reject) => {
+            const start = () => {
+                let entry!: NativeWorkEntry;
+                const work = Promise.resolve().then(task).catch((error) => {
+                    // Cancel sibling waiters before finally pumps the queue.
+                    cancelled.mark(requestOwner);
+                    requestOwner.controller.abort();
+                    cancelNativeWaiters(requestOwner);
+                    if (owner === requestOwner) owner = null;
+                    throw error;
+                }).finally(() => {
+                    nativeActive.delete(entry);
+                    pumpNativeWaiters();
+                });
+                entry = {owner: requestOwner, work};
+                nativeActive.add(entry);
+                work.then(resolve, reject);
+            };
+            if (canStartNativeFor(requestOwner)) {
+                start();
+                return;
+            }
+            nativeWaiters.push({
+                owner: requestOwner,
+                start,
+                cancel: () => reject(new Error('本地视频 AI 字幕 generation 已取消')),
+            });
+        })
+    );
     releaseOwnerForTab = (tab: number) => {
         if (owner?.tabId !== tab) return;
         const previous = owner;
@@ -103,7 +171,8 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
         cancelled.mark(next);
         next.controller.abort();
         if (next.provider === 'native-qwen') {
-            if (nativeWork?.owner === next) await nativeWork.work.catch(() => undefined);
+            cancelNativeWaiters(next);
+            await drainNativeActiveForOwner(next);
             return;
         }
         try {
@@ -144,22 +213,14 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             const next = ownerFrom(message, context);
             const previous = assertOwner(next);
             const requestOwner = claimOwner(next, message);
-            if (requestOwner.provider === 'native-qwen' && nativeAdmissions.has(requestOwner)) {
-                throw new Error('本机转写仍在进行，请等待当前音频窗口完成');
-            }
-            if (requestOwner.provider === 'native-qwen') nativeAdmissions.add(requestOwner);
             owner = requestOwner;
             try {
                 if (previous) await cancelOwner(previous);
                 assertCurrentOwner(requestOwner);
                 if (requestOwner.provider === 'native-qwen') {
-                    if (nativeWork) await nativeWork.work.catch(() => undefined);
-                    assertCurrentOwner(requestOwner);
                     assertNativeSettings(requestOwner);
                     if (!message.audioPcm16Base64) throw new Error('原生转写需要 PCM16 音频');
-                    // Serial fullCapture must not replace a pending audio window.
-                    // Claim before invoking any transport callback.
-                    const record = {owner: requestOwner, work: Promise.resolve().then(async () => {
+                    return await enqueueNativeTask(requestOwner, async () => {
                         assertCurrentOwner(requestOwner);
                         assertNativeSettings(requestOwner);
                         const result = await (dependencies.nativeTranscribe || transcribeNativeQwenPcm16)(message.audioPcm16Base64!, {
@@ -168,12 +229,9 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
                         });
                         assertCurrentOwner(requestOwner);
                         assertNativeSettings(requestOwner);
-                        return {...result, success: true, provider: 'native-qwen', timingSource: 'audio-window'};
-                    })};
-                    nativeWork = record;
-                    try { return await record.work; }
-                    // 下一条原生请求必须先 await 此 work；创建者的 finally 总在等待者接管前清理。
-                    finally { nativeWork = null; }
+                        const timingSource = result.segments?.length ? 'model' : 'audio-window';
+                        return {...result, success: true, provider: 'native-qwen', timingSource};
+                    });
                 }
                 const response = await sendOffscreenRequest(offscreen, {type: 'VIDEO_AI_TRANSCRIBE', streamId: workerStream(next), model: normalizeVideoLocalTranscriptionModel(message.model), sourceLanguage: message.sourceLanguage, audioPcm16Base64: message.audioPcm16Base64, audioBase64: message.audioBase64}, {signal: requestOwner.controller.signal, timeoutMs: getVideoLocalTranscriptionRequestTimeoutMs(message.model), cancelMessage: {type: 'VIDEO_AI_CANCEL', streamId: workerStream(next)}});
                 assertCurrentOwner(requestOwner);
@@ -181,10 +239,9 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             } catch (error) {
                 cancelled.mark(requestOwner);
                 requestOwner.controller.abort();
+                if (requestOwner.provider === 'native-qwen') cancelNativeWaiters(requestOwner);
                 if (owner === requestOwner) owner = null;
                 throw error;
-            } finally {
-                nativeAdmissions.delete(requestOwner);
             }
         },
     };
@@ -215,7 +272,8 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
                     return {success: true, model: NATIVE_QWEN_ASR_MODEL, provider: 'native-qwen', preparation: 'client-only'};
                 }
                 const model = normalizeVideoLocalTranscriptionModel(message.model);
-                const response = await sendOffscreenRequest(offscreen, {type: 'VIDEO_AI_PREPARE', streamId: workerStream(next), model, keepWarm: true}, {signal: requestOwner.controller.signal, timeoutMs: model === 'small' ? 600_000 : 120_000, cancelMessage: {type: 'VIDEO_AI_CANCEL', streamId: workerStream(next)}});
+                const canonicalStreamId = workerStream(next);
+                const response = await sendOffscreenRequest(offscreen, {type: 'VIDEO_AI_PREPARE', streamId: canonicalStreamId, model, keepWarm: true}, {signal: requestOwner.controller.signal, timeoutMs: model === 'small' ? 600_000 : 120_000, cancelMessage: {type: 'VIDEO_AI_CANCEL', streamId: canonicalStreamId}});
                 if (response?.success !== true) {
                     cancelled.mark(requestOwner);
                     requestOwner.controller.abort();
@@ -225,7 +283,7 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
                 assertCurrentOwner(requestOwner);
                 const models = await rememberDownloadedModel(model);
                 assertCurrentOwner(requestOwner);
-                return {...response, model, models};
+                return {...response, model, models, workerStreamId: canonicalStreamId};
             } catch (error) {
                 // Retire shared work before dropping the handle needed to cancel it.
                 cancelled.mark(requestOwner);
@@ -246,7 +304,8 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             owner = null;
             if (target.provider === 'native-qwen') {
                 if (message.reason !== 'complete') target.controller.abort();
-                if (nativeWork?.owner === target) await nativeWork.work.catch(() => undefined);
+                cancelNativeWaiters(target);
+                await drainNativeActiveForOwner(target);
                 return message.reason === 'complete' ? {success: true, completed: true} : {success: true};
             }
             if (message.reason === 'complete') {
@@ -364,7 +423,124 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             finally { activeModelRequests -= 1; }
         },
     });
-    return [guardModelRequest(transcribe), guardModelRequest(prepare), cancel, cancelPrepare, activeDownloads, modelState, removeModel, moveModelToShared];
+    const MAX_BILIBILI_CHUNK_BYTES = 4 * 1024 * 1024;
+    const isDnrAvailable = () => (dependencies.hasBilibiliReferrerSupport ? dependencies.hasBilibiliReferrerSupport() : canUseBilibiliAudioReferrer());
+    const runWithBilibiliReferrer = dependencies.bilibiliReferrer ?? withBilibiliAudioReferrer;
+    const fetchImpl = dependencies.fetch ?? fetch;
+    const encodeBase64 = (bytes: Uint8Array): string => {
+        let binary = '';
+        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 0x8000)));
+        }
+        return btoa(binary);
+    };
+    const fetchBilibiliAudioChunk: BackgroundMessageHandler<Context> = {
+        type: 'fluentReadFetchBilibiliAudioChunk',
+        async handle(input: unknown) {
+            const payload = (input && typeof input === 'object' ? input : {}) as {
+                url?: unknown;
+                rangeStart?: unknown;
+                rangeEnd?: unknown;
+                maxBytes?: unknown;
+            };
+            const url = typeof payload.url === 'string' ? payload.url : '';
+            if (!isEligibleBilibiliAudioUrl(url)) throw new Error('无效的 B 站官方音频地址');
+            if (!isDnrAvailable()) {
+                return {success: true, fallback: 'content-script-range', reason: 'dnr-unavailable'};
+            }
+            const headers: Record<string, string> = {};
+            if (payload.rangeStart !== undefined) {
+                const start = payload.rangeStart;
+                const end = payload.rangeEnd;
+                if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0
+                    || (end !== undefined && (typeof end !== 'number' || !Number.isSafeInteger(end) || end < start))) {
+                    throw new Error('无效的 B 站音轨字节范围');
+                }
+                headers.Range = `bytes=${start}-${end === undefined ? '' : end}`;
+            }
+            const rawMax = typeof payload.maxBytes === 'number' && Number.isSafeInteger(payload.maxBytes) && payload.maxBytes > 0
+                ? payload.maxBytes
+                : MAX_BILIBILI_CHUNK_BYTES;
+            const limit = Math.min(MAX_BILIBILI_CHUNK_BYTES, rawMax);
+            const response = await runWithBilibiliReferrer(url, () => fetchImpl(url, {
+                method: 'GET',
+                credentials: 'omit',
+                redirect: 'error',
+                headers,
+            }));
+            if (response.status === 401 || response.status === 403) {
+                cancelUnreadResponseBody(response);
+                return {success: true, fallback: 'content-script-range', reason: 'http-auth-required', status: response.status};
+            }
+            if (!response.ok || Number(response.headers.get('content-length')) > limit) {
+                cancelUnreadResponseBody(response);
+                throw new Error('视频音轨响应无效或过大');
+            }
+            const contentRange = response.headers.get('content-range');
+            const totalMatch = contentRange?.match(/\/(\d+)\s*$/);
+            const totalBytes = totalMatch && Number.isSafeInteger(Number(totalMatch[1])) ? Number(totalMatch[1]) : undefined;
+            const buffer = new Uint8Array(await response.arrayBuffer());
+            if (buffer.byteLength > limit) throw new Error('视频音轨超过读取上限');
+            return {
+                success: true,
+                status: response.status,
+                ...(totalBytes !== undefined ? {totalBytes} : {}),
+                audioBase64: encodeBase64(buffer),
+            };
+        },
+    };
+    const prepareDirectMediaStream: BackgroundMessageHandler<Context> = {
+        type: 'fluentReadPrepareDirectMediaStream',
+        async handle(input: unknown) {
+            const payload = (input && typeof input === 'object' ? input : {}) as {
+                kind?: unknown;
+                url?: unknown;
+                candidateUrls?: unknown;
+            };
+            if (payload.kind === 'bilibili-dash') {
+                const rawCandidates = Array.isArray(payload.candidateUrls) ? payload.candidateUrls : [];
+                const candidateUrls = rawCandidates.filter((item): item is string => typeof item === 'string' && isEligibleBilibiliAudioUrl(item));
+                if (!isDnrAvailable()) {
+                    return {success: true, mode: 'content-script-range', reason: 'dnr-unavailable', candidateUrls};
+                }
+                if (candidateUrls.length === 0) {
+                    return {success: true, mode: 'content-script-range', reason: 'no-valid-candidate-url', candidateUrls: []};
+                }
+                return {success: true, mode: 'offscreen', dnrAvailable: true, candidateUrls};
+            }
+            if (payload.kind === 'url' || payload.kind === 'hls') {
+                const url = typeof payload.url === 'string' ? payload.url : '';
+                if (!url || /^(?:blob|data):/i.test(url)) {
+                    return {success: true, mode: 'playback', reason: 'ephemeral-url'};
+                }
+                try {
+                    const parsed = new URL(url);
+                    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+                        return {success: true, mode: 'playback', reason: 'unsupported-protocol'};
+                    }
+                } catch {
+                    return {success: true, mode: 'playback', reason: 'invalid-url'};
+                }
+                const candidateUrls = Array.isArray(payload.candidateUrls)
+                    ? payload.candidateUrls.filter((item): item is string => typeof item === 'string' && /^https?:/i.test(item))
+                    : [];
+                return {success: true, mode: 'offscreen', dnrAvailable: false, url, candidateUrls};
+            }
+            throw new Error('无效的直连媒体流描述符');
+        },
+    };
+    return [
+        guardModelRequest(transcribe),
+        guardModelRequest(prepare),
+        cancel,
+        cancelPrepare,
+        activeDownloads,
+        modelState,
+        removeModel,
+        moveModelToShared,
+        fetchBilibiliAudioChunk,
+        prepareDirectMediaStream,
+    ];
 }
 
 export function releaseVideoSubtitleOwnerForTab(tabId: number): void {

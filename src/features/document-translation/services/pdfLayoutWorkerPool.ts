@@ -5,10 +5,28 @@
  * 模块边界：仅承担可序列化 PDF 纯计算任务分派与协议封装，不直接加载 PDF.js、不访问 DOM 或网络。
  */
 import {analyzePdfPageLayout} from '../core/pdfLayoutAnalysis';
-import {stripPdfContentText, type StripPdfContentOptions, type StripPdfContentResult} from '../core/pdfContentStrip';
+import {
+    stripPdfContentStreamBatch,
+    stripPdfContentText,
+    type PdfStripBatchOptions,
+    type PdfStripRegionRequest,
+    type StripPdfContentBatchResult,
+    type StripPdfContentOptions,
+    type StripPdfContentResult,
+} from '../core/pdfContentStrip';
+import {
+    extractVerticalFigureLabels,
+    type VerticalTextSourceItem,
+    type VerticalTextSourceStyle,
+} from '../core/pdfFigureText';
+import type {PdfGraphicsShape, PdfLayoutAtom, PdfLayoutBlock, Rectangle} from '../core/pdfLayoutGeometry';
+import {classifyPdfPage, type PdfPageClassificationResult} from '../core/pdfPageClassifier';
+import {detectPdfScanGraphicsSync, type PdfScanGraphic, type PdfScanPixels} from '../core/pdfScanGraphics';
+import type {PdfPreservedRegion} from '../core/document';
 
 export const PDF_LAYOUT_MAX_WORKERS = 4;
 export const PDF_PARSE_PREFETCH_WINDOW = 4;
+const DEFAULT_MAX_LAYOUT_BOUNDARIES = 2048;
 
 export type PdfLayoutWorkerInput = Parameters<typeof analyzePdfPageLayout>[0];
 export type PdfPageLayoutResult = ReturnType<typeof analyzePdfPageLayout>;
@@ -20,12 +38,60 @@ export interface PdfStripWorkerInput {
     readonly transferBytes?: boolean;
 }
 
+export interface PdfStripBatchWorkerInput {
+    readonly bytes: Uint8Array;
+    readonly regions: readonly PdfStripRegionRequest[];
+    readonly options: Omit<PdfStripBatchOptions, 'resolveForm'>;
+    /** 仅当调用方放弃 bytes 缓冲所有权且 bytes 占据完整底层 ArrayBuffer 时设为 true 以零拷贝移交。 */
+    readonly transferBytes?: boolean;
+}
+
+export interface PdfPageVerticalTextInput {
+    readonly items: readonly VerticalTextSourceItem[];
+    readonly styles: Record<string, VerticalTextSourceStyle>;
+    readonly transform: number[];
+    readonly bodyBlocks?: readonly Rectangle[];
+}
+
+export interface PdfPagePipelineWorkerInput {
+    readonly atoms: readonly PdfLayoutAtom[];
+    readonly rawAtoms: readonly PdfLayoutAtom[];
+    readonly graphics: readonly PdfGraphicsShape[];
+    readonly width: number;
+    readonly height: number;
+    readonly maxLayoutBoundaries?: number;
+    readonly verticalText?: PdfPageVerticalTextInput;
+}
+
+export interface PdfPagePipelineResult {
+    readonly blocks: PdfLayoutBlock[];
+    readonly preservedRegions: PdfPreservedRegion[];
+    readonly layoutBoundaries: PdfGraphicsShape[];
+    readonly classification: PdfPageClassificationResult;
+}
+
+export interface PdfScanGraphicsWorkerInput {
+    readonly pixels: PdfScanPixels;
+    readonly pointsPerPixel: number;
+    readonly transferPixels?: boolean;
+}
+
+export type PdfComputeTaskResult =
+    | PdfPageLayoutResult
+    | StripPdfContentResult
+    | StripPdfContentBatchResult
+    | PdfPagePipelineResult
+    | PdfScanGraphic[];
+
 export type PdfComputeWorkerRequest =
     | {readonly id: number; readonly kind: 'layout'; readonly payload: PdfLayoutWorkerInput}
-    | {readonly id: number; readonly kind: 'strip'; readonly payload: PdfStripWorkerInput};
+    | {readonly id: number; readonly kind: 'strip'; readonly payload: PdfStripWorkerInput}
+    | {readonly id: number; readonly kind: 'stripBatch'; readonly payload: PdfStripBatchWorkerInput}
+    | {readonly id: number; readonly kind: 'pagePipeline'; readonly payload: PdfPagePipelineWorkerInput}
+    | {readonly id: number; readonly kind: 'scanGraphics'; readonly payload: PdfScanGraphicsWorkerInput};
 
 export type PdfComputeWorkerResponse =
-    | {readonly id: number; readonly ok: true; readonly result: PdfPageLayoutResult | StripPdfContentResult}
+    | {readonly id: number; readonly ok: true; readonly result: PdfComputeTaskResult}
     | {readonly id: number; readonly ok: false; readonly error: string};
 
 export interface PdfWorkerPort {
@@ -35,10 +101,19 @@ export interface PdfWorkerPort {
     terminate(): void;
 }
 
+export interface PdfComputeTaskOptions {
+    readonly priorityKey?: number | string;
+    readonly prioritize?: boolean;
+}
+
 export interface PdfComputeWorkerPool {
     readonly size: number;
-    runLayout(input: PdfLayoutWorkerInput, signal?: AbortSignal): Promise<PdfPageLayoutResult>;
-    runStrip(input: PdfStripWorkerInput, signal?: AbortSignal): Promise<StripPdfContentResult>;
+    runLayout(input: PdfLayoutWorkerInput, signal?: AbortSignal, options?: PdfComputeTaskOptions): Promise<PdfPageLayoutResult>;
+    runStrip(input: PdfStripWorkerInput, signal?: AbortSignal, options?: PdfComputeTaskOptions): Promise<StripPdfContentResult>;
+    runStripBatch(input: PdfStripBatchWorkerInput, signal?: AbortSignal, options?: PdfComputeTaskOptions): Promise<StripPdfContentBatchResult>;
+    runPagePipeline(input: PdfPagePipelineWorkerInput, signal?: AbortSignal, options?: PdfComputeTaskOptions): Promise<PdfPagePipelineResult>;
+    runScanGraphics(input: PdfScanGraphicsWorkerInput, signal?: AbortSignal, options?: PdfComputeTaskOptions): Promise<PdfScanGraphic[]>;
+    promote(priorityKey: number | string): void;
     dispose(): void;
 }
 
@@ -57,13 +132,60 @@ export function resolvePdfLayoutWorkerCount(
     return Math.min(PDF_LAYOUT_MAX_WORKERS, validCap, validCores);
 }
 
+/** 执行纯页面几何管线：版面分析 → 可选竖排图内标注提取 → 页面分类 → 分隔边界裁剪。 */
+export function runPdfPagePipelineTask(input: PdfPagePipelineWorkerInput): PdfPagePipelineResult {
+    const {blocks: horizontalBlocks, preservedRegions} = analyzePdfPageLayout({
+        atoms: input.atoms,
+        graphics: input.graphics,
+        width: input.width,
+        height: input.height,
+    });
+    const verticalFigureBlocks = input.verticalText
+        ? extractVerticalFigureLabels(
+            input.verticalText.items,
+            input.verticalText.styles,
+            {width: input.width, height: input.height, transform: input.verticalText.transform},
+            preservedRegions.filter(region => region.kind === 'figure'),
+            input.graphics,
+            input.verticalText.bodyBlocks,
+        )
+        : [];
+    const blocks = verticalFigureBlocks.length
+        ? [
+            ...horizontalBlocks,
+            ...verticalFigureBlocks.map((block, offset) => ({...block, readingOrder: horizontalBlocks.length + offset})),
+        ]
+        : horizontalBlocks;
+    const classification = classifyPdfPage({
+        atoms: input.rawAtoms,
+        blocks,
+        graphics: input.graphics,
+        width: input.width,
+        height: input.height,
+    });
+    const boundaryCap = input.maxLayoutBoundaries ?? DEFAULT_MAX_LAYOUT_BOUNDARIES;
+    const layoutBoundaries = input.graphics
+        .filter(shape => shape.kind === 'path' && (shape.width >= 12 && shape.height <= 5 || shape.height >= 12 && shape.width <= 5))
+        .slice(0, boundaryCap);
+    return {blocks, preservedRegions, layoutBoundaries, classification};
+}
+
 /** 在 Worker 或主线程执行单次 PDF 纯计算任务并生成统一响应。 */
 export function handlePdfComputeWorkerRequest(request: PdfComputeWorkerRequest): PdfComputeWorkerResponse {
     try {
         if (request.kind === 'layout') {
             return {id: request.id, ok: true, result: analyzePdfPageLayout(request.payload)};
         }
-        return {id: request.id, ok: true, result: stripPdfContentText(request.payload.bytes, request.payload.options)};
+        if (request.kind === 'strip') {
+            return {id: request.id, ok: true, result: stripPdfContentText(request.payload.bytes, request.payload.options)};
+        }
+        if (request.kind === 'stripBatch') {
+            return {id: request.id, ok: true, result: stripPdfContentStreamBatch(request.payload.bytes, request.payload.regions, request.payload.options)};
+        }
+        if (request.kind === 'pagePipeline') {
+            return {id: request.id, ok: true, result: runPdfPagePipelineTask(request.payload)};
+        }
+        return {id: request.id, ok: true, result: detectPdfScanGraphicsSync(request.payload.pixels, request.payload.pointsPerPixel)};
     } catch (error) {
         return {
             id: request.id,
@@ -90,19 +212,18 @@ function defaultCreatePdfWorker(): PdfWorkerPort | null {
     }
 }
 
-function prepareStripTransfer(input: PdfStripWorkerInput): {
-    payload: PdfStripWorkerInput;
+function prepareOwnedBytes(bytes: Uint8Array, transferBytes?: boolean): {
+    owned: Uint8Array;
     transfer: Transferable[];
     callerBufferTransferred: boolean;
 } {
-    const {bytes, options, transferBytes} = input;
     const isFullBuffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
     if (transferBytes === true && isFullBuffer) {
-        return {payload: {bytes, options}, transfer: [bytes.buffer], callerBufferTransferred: true};
+        return {owned: bytes, transfer: [bytes.buffer], callerBufferTransferred: true};
     }
     // 切片视图或调用方保留所有权时复制为独立完整 ArrayBuffer 再移交，避免意外 detach 调用方缓冲。
     const owned = bytes.slice();
-    return {payload: {bytes: owned, options}, transfer: [owned.buffer], callerBufferTransferred: false};
+    return {owned, transfer: [owned.buffer], callerBufferTransferred: false};
 }
 
 interface WorkerSlot {
@@ -113,14 +234,15 @@ interface WorkerSlot {
 
 interface QueuedTask {
     readonly id: number;
+    readonly priorityKey?: number | string;
     readonly request: PdfComputeWorkerRequest;
     readonly transfer: Transferable[];
     readonly callerBufferTransferred: boolean;
     readonly originalByteLength: number;
     readonly signal?: AbortSignal;
     readonly onAbort?: () => void;
-    readonly fallback: () => PdfPageLayoutResult | StripPdfContentResult;
-    readonly resolve: (value: PdfPageLayoutResult | StripPdfContentResult) => void;
+    readonly fallback: () => PdfComputeTaskResult;
+    readonly resolve: (value: PdfComputeTaskResult) => void;
     readonly reject: (error: unknown) => void;
 }
 
@@ -160,8 +282,10 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
     const settleFallback = (task: QueuedTask, forceRejectOnDetached = false) => {
         cleanupTask(task);
         if (forceRejectOnDetached && task.callerBufferTransferred) {
-            const stripBytes = (task.request as Extract<PdfComputeWorkerRequest, {kind: 'strip'}>).payload.bytes;
-            if (stripBytes.byteLength !== task.originalByteLength) {
+            const payload = task.request.kind === 'scanGraphics'
+                ? task.request.payload.pixels.data
+                : (task.request as Extract<PdfComputeWorkerRequest, {kind: 'strip' | 'stripBatch'}>).payload.bytes;
+            if (payload.byteLength !== task.originalByteLength) {
                 task.reject(new Error('PDF 计算 Worker 异常退出且输入缓冲已移交'));
                 return;
             }
@@ -238,11 +362,16 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
         }
     };
 
-    const submit = <T extends PdfPageLayoutResult | StripPdfContentResult>(
-        kind: 'layout' | 'strip',
-        payload: PdfLayoutWorkerInput | PdfStripWorkerInput,
+    const submit = <T extends PdfComputeTaskResult>(
+        buildRequest: (id: number) => {
+            request: PdfComputeWorkerRequest;
+            transfer?: Transferable[];
+            callerBufferTransferred?: boolean;
+            originalByteLength?: number;
+        },
         fallback: () => T,
         signal?: AbortSignal,
+        taskOptions?: PdfComputeTaskOptions,
     ): Promise<T> => {
         if (signal?.aborted) {
             return Promise.reject(new DOMException('PDF 计算任务已取消', 'AbortError'));
@@ -251,19 +380,7 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
             return Promise.resolve().then(fallback);
         }
         const id = nextId++;
-        let request: PdfComputeWorkerRequest;
-        let transfer: Transferable[] = [];
-        let callerBufferTransferred = false;
-        let originalByteLength = 0;
-        if (kind === 'layout') {
-            request = {id, kind: 'layout', payload: payload as PdfLayoutWorkerInput};
-        } else {
-            const prepared = prepareStripTransfer(payload as PdfStripWorkerInput);
-            request = {id, kind: 'strip', payload: prepared.payload};
-            transfer = prepared.transfer;
-            callerBufferTransferred = prepared.callerBufferTransferred;
-            originalByteLength = (payload as PdfStripWorkerInput).bytes.byteLength;
-        }
+        const built = buildRequest(id);
         return new Promise<T>((resolve, reject) => {
             let task!: QueuedTask;
             const onAbort = () => {
@@ -283,18 +400,20 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
             };
             task = {
                 id,
-                request,
-                transfer,
-                callerBufferTransferred,
-                originalByteLength,
+                priorityKey: taskOptions?.priorityKey,
+                request: built.request,
+                transfer: built.transfer ?? [],
+                callerBufferTransferred: built.callerBufferTransferred ?? false,
+                originalByteLength: built.originalByteLength ?? 0,
                 signal,
                 onAbort: signal ? onAbort : undefined,
                 fallback,
-                resolve: resolve as (value: PdfPageLayoutResult | StripPdfContentResult) => void,
+                resolve: resolve as (value: PdfComputeTaskResult) => void,
                 reject,
             };
             signal?.addEventListener('abort', onAbort, {once: true});
-            queue.push(task);
+            if (taskOptions?.prioritize) queue.unshift(task);
+            else queue.push(task);
             dispatch();
         });
     };
@@ -303,11 +422,90 @@ export function createPdfComputeWorkerPool(options: PdfComputeWorkerPoolOptions 
         get size() {
             return slots.length;
         },
-        runLayout(input, signal) {
-            return submit('layout', input, () => analyzePdfPageLayout(input), signal);
+        runLayout(input, signal, taskOptions) {
+            return submit(
+                id => ({request: {id, kind: 'layout', payload: input}}),
+                () => analyzePdfPageLayout(input),
+                signal,
+                taskOptions,
+            );
         },
-        runStrip(input, signal) {
-            return submit('strip', input, () => stripPdfContentText(input.bytes, input.options), signal);
+        runStrip(input, signal, taskOptions) {
+            return submit(
+                id => {
+                    const prepared = prepareOwnedBytes(input.bytes, input.transferBytes);
+                    return {
+                        request: {id, kind: 'strip', payload: {bytes: prepared.owned, options: input.options}},
+                        transfer: prepared.transfer,
+                        callerBufferTransferred: prepared.callerBufferTransferred,
+                        originalByteLength: input.bytes.byteLength,
+                    };
+                },
+                () => stripPdfContentText(input.bytes, input.options),
+                signal,
+                taskOptions,
+            );
+        },
+        runStripBatch(input, signal, taskOptions) {
+            return submit(
+                id => {
+                    const prepared = prepareOwnedBytes(input.bytes, input.transferBytes);
+                    return {
+                        request: {id, kind: 'stripBatch', payload: {bytes: prepared.owned, regions: input.regions, options: input.options}},
+                        transfer: prepared.transfer,
+                        callerBufferTransferred: prepared.callerBufferTransferred,
+                        originalByteLength: input.bytes.byteLength,
+                    };
+                },
+                () => stripPdfContentStreamBatch(input.bytes, input.regions, input.options),
+                signal,
+                taskOptions,
+            );
+        },
+        runPagePipeline(input, signal, taskOptions) {
+            return submit(
+                id => ({request: {id, kind: 'pagePipeline', payload: input}}),
+                () => runPdfPagePipelineTask(input),
+                signal,
+                taskOptions,
+            );
+        },
+        runScanGraphics(input, signal, taskOptions) {
+            return submit(
+                id => {
+                    const data = input.pixels.data;
+                    const isFullBuffer = data.byteOffset === 0 && data.byteLength === data.buffer.byteLength;
+                    const owned = input.transferPixels === true && isFullBuffer ? data : data.slice();
+                    return {
+                        request: {
+                            id,
+                            kind: 'scanGraphics',
+                            payload: {
+                                pixels: {width: input.pixels.width, height: input.pixels.height, data: owned},
+                                pointsPerPixel: input.pointsPerPixel,
+                            },
+                        },
+                        transfer: [owned.buffer],
+                        callerBufferTransferred: owned === data,
+                        originalByteLength: data.byteLength,
+                    };
+                },
+                () => detectPdfScanGraphicsSync(input.pixels, input.pointsPerPixel),
+                signal,
+                taskOptions,
+            );
+        },
+        promote(priorityKey) {
+            if (!queue.length) return;
+            const promoted: QueuedTask[] = [];
+            const rest: QueuedTask[] = [];
+            for (const task of queue) {
+                if (task.priorityKey === priorityKey) promoted.push(task);
+                else rest.push(task);
+            }
+            if (!promoted.length) return;
+            queue.length = 0;
+            queue.push(...promoted, ...rest);
         },
         dispose() {
             if (disposed) return;

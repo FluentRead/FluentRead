@@ -5,7 +5,14 @@
  * 模块边界：本模块不访问 IndexedDB、不调整淘汰策略也不写配置；后台拥有缓存数据，配置上限仍通过配置服务保存。
  */
 import browser from 'webextension-polyfill';
-import {sendTranslationCacheRequest, type CacheRequestOptions, type TranslationCacheClearResult, type TranslationCacheRequestType} from './cacheRequest';
+import {
+    CACHE_REQUEST_TIMEOUT_MS,
+    sendTranslationCacheRequest,
+    TranslationCacheRequestTimeoutError,
+    type CacheRequestOptions,
+    type TranslationCacheClearResult,
+    type TranslationCacheRequestType,
+} from './cacheRequest';
 
 export interface TranslationCacheStats {
     bytes: number;
@@ -13,6 +20,25 @@ export interface TranslationCacheStats {
     maxBytes: number;
     maxEntries: number;
 }
+
+export interface TranslationCacheBulkLookupRequest {
+    readonly origins: readonly string[];
+    readonly serviceOverride?: string;
+    readonly sourceLanguage?: string;
+    readonly targetLanguage?: string;
+    readonly modelOverride?: string;
+    readonly enableAIContext?: boolean;
+    readonly enableNativeBatch?: boolean;
+    readonly context?: string;
+    readonly pageContext?: string;
+    readonly subtitleContext?: string;
+    readonly glossaryIds?: readonly string[];
+    readonly aiMultiSegment?: boolean;
+    readonly documentBatch?: boolean;
+}
+
+const BULK_LOOKUP_MESSAGE_TYPE = 'bulkLookupTranslationCache' as const;
+const BULK_LOOKUP_MAX_ORIGINS = 2048;
 
 /** 页数只是按每页 50 条结果折算；缓存不是页面快照，空缓存按每条 1 KiB 作参考。 */
 export function estimateTranslationCacheCapacity(
@@ -55,4 +81,60 @@ export async function clearManagedTranslationCache(options: CacheRequestOptions 
         throw new Error('缓存管理请求失败');
     }
     return {invalidationPending: response.invalidationPending === true};
+}
+
+async function sendBulkLookupChunk(
+    request: TranslationCacheBulkLookupRequest,
+    {signal, deadline}: CacheRequestOptions,
+): Promise<Array<string | null>> {
+    const remaining = deadline === undefined ? CACHE_REQUEST_TIMEOUT_MS
+        : Math.min(CACHE_REQUEST_TIMEOUT_MS, deadline - performance.now());
+    if (signal?.aborted) throw new DOMException('缓存管理等待已取消', 'AbortError');
+    if (!(remaining > 0)) throw new TranslationCacheRequestTimeoutError();
+    let timer!: ReturnType<typeof setTimeout>;
+    let cancel!: () => void;
+    const interrupted = new Promise<never>((_resolve, reject) => {
+        cancel = () => reject(new DOMException('缓存管理等待已取消', 'AbortError'));
+        signal?.addEventListener('abort', cancel, {once: true});
+        timer = setTimeout(() => reject(new TranslationCacheRequestTimeoutError()), remaining);
+    });
+    let raw: unknown;
+    try {
+        const response = new Promise<unknown>(resolve => resolve(browser.runtime.sendMessage({
+            type: BULK_LOOKUP_MESSAGE_TYPE,
+            request,
+        })));
+        raw = await Promise.race([response, interrupted]);
+    } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
+    }
+    const {translations} = requireSuccess(raw);
+    if (!Array.isArray(translations)
+        || translations.length !== request.origins.length
+        || translations.some(item => item !== null && typeof item !== 'string')) {
+        throw new Error('批量缓存查询响应无效');
+    }
+    return translations as Array<string | null>;
+}
+
+/** 批量预查后台翻译缓存；按 2048 条分片发送，返回与 origins 顺序一致的命中译文（未命中为 null）。 */
+export async function bulkLookupTranslationCache(
+    request: TranslationCacheBulkLookupRequest,
+    options: CacheRequestOptions = {},
+): Promise<Array<string | null>> {
+    if (options.signal?.aborted) throw new DOMException('缓存管理等待已取消', 'AbortError');
+    if (request.origins.length === 0) return [];
+    if (request.origins.length <= BULK_LOOKUP_MAX_ORIGINS) {
+        return sendBulkLookupChunk(request, options);
+    }
+    const results: Array<string | null> = [];
+    for (let offset = 0; offset < request.origins.length; offset += BULK_LOOKUP_MAX_ORIGINS) {
+        const chunk = await sendBulkLookupChunk(
+            {...request, origins: request.origins.slice(offset, offset + BULK_LOOKUP_MAX_ORIGINS)},
+            options,
+        );
+        results.push(...chunk);
+    }
+    return results;
 }

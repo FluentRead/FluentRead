@@ -29,6 +29,7 @@ import type {ParsedDocument, PdfDocumentPage} from '@/src/features/document-tran
 import {
     collectPdfContentResourceRefs,
     multiplyPdfMatrix,
+    stripPdfContentStreamBatch,
     stripPdfContentText,
     stripUnusedFontOperators,
     tokenizePdfContentStream,
@@ -51,6 +52,7 @@ import {
 } from '@/src/features/document-translation/services/pdfVectorEmbed';
 import {createDocumentDownload, parseBinaryDocument} from '@/src/features/document-translation/services/binary';
 import {embedPdfReadingFont} from '@/src/features/document-translation/services/pdfReadingFont';
+import * as pdfLayoutWorkerPool from '@/src/features/document-translation/services/pdfLayoutWorkerPool';
 
 const standardFontDataUrl = join(dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'standard_fonts') + '/';
 const fontBytes = new Uint8Array(readFileSync(new URL('../assets/pdf-fonts/FluentReadNotoSansSC-Regular.woff2', import.meta.url)));
@@ -1916,7 +1918,11 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
         const mockPool: import('@/src/features/document-translation/services/pdfLayoutWorkerPool').PdfComputeWorkerPool = {
             size: 1,
             runLayout: vi.fn(),
+            runPagePipeline: vi.fn(),
+            runScanGraphics: vi.fn(),
             runStrip: runStripSpy,
+            runStripBatch: vi.fn(),
+            promote: vi.fn(),
             dispose: vi.fn(),
         };
 
@@ -1984,5 +1990,392 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
             throw new DOMException('cancelled', 'AbortError');
         });
         await expect(embedder.prepareCroppedRegionAsync(1, {}, {x: 0, y: 0, width: 10, height: 10}, midAbort.signal)).rejects.toThrow();
+    });
+
+    it('pipelines vector strip preparation across a 4-page sliding window and cleans up misses, unused prefetches, and aborts', async () => {
+        const src = await PDFDocument.create();
+        const helv = await src.embedFont(StandardFonts.Helvetica);
+        const pages: PdfDocumentPage[] = [];
+        const segments = [];
+        const translations: string[] = [];
+        for (let i = 1; i <= 5; i += 1) {
+            const p = src.addPage([400, 600]);
+            p.drawText(`VectorPage ${i}`, {x: 40, y: 520, size: 12, font: helv});
+            pages.push({
+                pageNumber: i,
+                width: 400,
+                height: 600,
+                segmentIndexes: [i - 1],
+                blocks: [
+                    {
+                        segmentIndex: i - 1,
+                        x: 40,
+                        y: 66,
+                        width: 140,
+                        height: 18,
+                        kind: 'text',
+                        fontSize: 12,
+                        lineHeight: 14,
+                        lineCount: 1,
+                        fontFamily: 'sans',
+                        fontWeight: 400,
+                        textAlign: 'left',
+                    },
+                    {segmentIndex: -1, x: 40, y: 120, width: 100, height: 14, preserveSource: true, fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+                    {segmentIndex: -1, x: 40, y: 140, width: 100, height: 14, preserveSource: true, fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                        lines: [{x: 40, y: 140, width: 60, height: 12, text: 'Run'}, {x: 100, y: 140, width: 0, height: 12, text: ''}]},
+                ],
+            });
+            segments.push({id: i - 1, source: `VectorPage ${i}`});
+            translations.push(`矢量第${i}页`);
+        }
+        const bytes = await src.save();
+        const doc: ParsedDocument = {
+            fileName: 'prefetch-vector.pdf',
+            format: 'pdf',
+            label: 'PDF 文件',
+            parts: [],
+            segments,
+            binary: {kind: 'pdf', bytes, pages},
+        };
+
+        vi.stubGlobal('navigator', {hardwareConcurrency: 4});
+        const realCreate = pdfLayoutWorkerPool.createPdfComputeWorkerPool;
+        const makePool = (
+            flushAt = 4,
+            onPost?: (message: pdfLayoutWorkerPool.PdfComputeWorkerRequest, port: pdfLayoutWorkerPool.PdfWorkerPort) => void,
+        ) => {
+            let inFlight = 0;
+            let maxInFlight = 0;
+            let maxPoolSize = 0;
+            let totalDispatched = 0;
+            const queued: Array<() => void> = [];
+            const pool = realCreate({
+                maxWorkers: 4,
+                createWorker: () => {
+                    const port: pdfLayoutWorkerPool.PdfWorkerPort = {
+                        onmessage: null,
+                        onerror: null,
+                        postMessage(message) {
+                            inFlight += 1;
+                            totalDispatched += 1;
+                            maxInFlight = Math.max(maxInFlight, inFlight);
+                            maxPoolSize = Math.max(maxPoolSize, pool.size);
+                            if (onPost) {
+                                onPost(message, port);
+                                return;
+                            }
+                            const response = pdfLayoutWorkerPool.handlePdfComputeWorkerRequest(message);
+                            queued.push(() => {
+                                inFlight -= 1;
+                                port.onmessage?.({data: response} as MessageEvent<pdfLayoutWorkerPool.PdfComputeWorkerResponse>);
+                            });
+                            if (queued.length === flushAt || totalDispatched === 5) {
+                                queueMicrotask(() => {
+                                    while (queued.length) queued.pop()!();
+                                });
+                            }
+                        },
+                        terminate: vi.fn(),
+                    };
+                    return port;
+                },
+            });
+            return {pool, stats: () => ({maxInFlight, maxPoolSize, totalDispatched})};
+        };
+
+        try {
+            const parallel = makePool(4);
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(parallel.pool);
+            const output = await renderPdf(doc, translations, 'translated', {
+                pdfVectorLayout: true,
+                pdfFontLoader: async () => fontBytes,
+            });
+            expect(parallel.stats().maxInFlight).toBe(4);
+            expect(parallel.stats().maxPoolSize).toBeGreaterThanOrEqual(2);
+            expect(parallel.stats().totalDispatched).toBe(5);
+            const extracted = await extractText(output);
+            expect(extracted.map((_, i) => extracted[i].includes(`矢量第${i + 1}页`))).toEqual([true, true, true, true, true]);
+            expect(countOrphanIndirectObjects(await PDFDocument.load(output))).toBe(0);
+
+            // Custom strategy covers cache-miss fallback and releasePageDecodeCache(pageNumber) branch.
+            const missPool = makePool(1);
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(missPool.pool);
+            await renderPdf(
+                {...doc, binary: {kind: 'pdf', bytes, pages: [pages[0]]}},
+                ['缓存未命中'],
+                'translated',
+                {pdfVectorLayout: true, pdfFontLoader: async () => fontBytes},
+                [{
+                    id: 'miss-check',
+                    supports: () => true,
+                    async render(ctx) {
+                        const res = await ctx.sourceEmbedder!.prepareStrippedPageAsync(1, ctx.pageData, [], [], ctx.options.signal);
+                        expect(res?.ok).toBe(true);
+                        ctx.sourceEmbedder!.releasePageDecodeCache(1);
+                        ctx.outputPdf.addPage([ctx.pageData.width, ctx.pageData.height]);
+                        return true;
+                    },
+                }],
+            );
+
+            // Early raster fallback on unsupported glyph cleans up unconsumed prefetch entries cleanly.
+            const fallbackPool = makePool(1);
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(fallbackPool.pool);
+            const fallbackRaster = vi.fn(async () => ({data: onePixelPng, format: 'png' as const, textItems: []}));
+            await renderPdf(
+                {...doc, binary: {kind: 'pdf', bytes, pages: [pages[0]]}},
+                ['缺字🦄'],
+                'translated',
+                {pdfVectorLayout: true, pdfFontLoader: async () => fontBytes, pdfPageRasterizer: fallbackRaster},
+            );
+            expect(fallbackRaster).toHaveBeenCalledOnce();
+
+            // Abort while multiple vector strip jobs are in flight leaves zero unhandled rejections.
+            const controller = new AbortController();
+            const abortPool = makePool(4, () => {
+                if (abortPool.stats().maxInFlight >= 2) {
+                    queueMicrotask(() => controller.abort(new Error('abort-vector-prefetch')));
+                }
+            });
+            vi.spyOn(pdfLayoutWorkerPool, 'createPdfComputeWorkerPool').mockReturnValueOnce(abortPool.pool);
+            await expect(renderPdf(doc, translations, 'translated', {
+                pdfVectorLayout: true,
+                pdfFontLoader: async () => fontBytes,
+                signal: controller.signal,
+            })).rejects.toThrow('abort-vector-prefetch');
+            expect(abortPool.stats().maxInFlight).toBeGreaterThanOrEqual(2);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('covers Wave 2 single-pass batch strip, validateOnly, resource pruning fallback, empty batch crop, and SHA-256 SFNT font cache branches', async () => {
+        const metrics = new Map<string, PdfContentFontMetrics>([['F1', {twoByte: false, defaultWidth: 500}]]);
+        const identity = [1, 0, 0, 1, 0, 0] as const;
+
+        // 1. stripPdfContentStreamBatch: empty regions, validateOnly on depth/malformed/4..7 Tr/nested Do, and full resource ops
+        expect(stripPdfContentStreamBatch(encodeAscii('BT ET'), [], {toPageMatrix: identity, fontMetrics: metrics})).toEqual({ok: true, results: []});
+        const badDepth = stripPdfContentStreamBatch(encodeAscii('/Fm Do'), [{mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 100, height: 100}], validateOnly: true}], {
+            toPageMatrix: identity,
+            fontMetrics: metrics,
+            maxDepth: -1,
+        });
+        expect(badDepth.ok).toBe(false);
+        expect(badDepth.results[0].contentBytes.byteLength).toBe(0);
+        const badStream = stripPdfContentStreamBatch(encodeAscii('(unterminated'), [{mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 100, height: 100}], validateOnly: true}], {
+            toPageMatrix: identity,
+            fontMetrics: metrics,
+        });
+        expect(badStream.ok).toBe(false);
+        expect(badStream.results[0].contentBytes.byteLength).toBe(0);
+
+        const nestedForm: PdfContentFormInfo = {
+            bytes: encodeAscii('BT /F1 12 Tf 10 10 Td (FormText) Tj ET'),
+            matrix: identity,
+            fontMetrics: metrics,
+        };
+        const multiStream = encodeAscii([
+            '/FDead 12 Tf /FKeep 12 Tf',
+            '/GS1 gs /CS1 CS /DeviceRGB CS /CS2 cs /Pattern cs /P1 SCN /P2 scn /Sh1 sh /Tag /Prop1 BDC /Tag2 /Prop2 DP',
+            'BT /FKeep 12 Tf 10 10 Td (Keep) Tj 123 Tj 123 TJ',
+            '10 10 Td (Erase) Tj 7 Tr 10 10 Td (Clip) Tj 0 Tr',
+            '10 10 Td [(Keep2)] TJ ET',
+            '/Fm1 Do',
+        ].join(' '));
+        const multiBatch = stripPdfContentStreamBatch(multiStream, [
+            {mode: 'erase-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: false, pruneUnusedFonts: true},
+            {mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: true},
+        ], {
+            toPageMatrix: identity,
+            fontMetrics: metrics,
+            resolveForm: name => (name === 'Fm1' ? nestedForm : null),
+        });
+        expect(multiBatch.ok).toBe(false);
+        expect(multiBatch.results[0].ok).toBe(false);
+        expect(multiBatch.results[1].ok).toBe(false);
+
+        const validateCleanForm: PdfContentFormInfo = {
+            bytes: encodeAscii('BT /F1 12 Tf 10 10 Td (Clean) Tj ET'),
+            matrix: identity,
+            fontMetrics: metrics,
+        };
+        const validBatch = stripPdfContentStreamBatch(
+            encodeAscii('/FDead 12 Tf /FKeep 12 Tf /CS1 CS /P1 SCN /GS1 gs /Sh1 sh /Tag /Prop1 BDC BT /FKeep 12 Tf 10 10 Td (Keep) Tj 123 Tj 123 TJ 10 50 Td (Gone) Tj ET /FmClean Do'),
+            [
+                {mode: 'erase-inside', targetRects: [{x: 5, y: -60, width: 80, height: 20}], pruneUnusedFonts: true},
+                {mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: true},
+            ],
+            {
+                toPageMatrix: identity,
+                fontMetrics: metrics,
+                resolveForm: name => (name === 'FmClean' ? validateCleanForm : null),
+            },
+        );
+        expect(validBatch.ok).toBe(true);
+        const batchOut = decodeAscii(validBatch.results[0].contentBytes);
+        expect(batchOut).not.toContain('/FDead 12 Tf');
+        expect(validBatch.results[0].usedResources?.colorSpaces.has('CS1')).toBe(true);
+        expect(validBatch.results[0].usedResources?.patterns.has('P1')).toBe(true);
+        expect(validBatch.results[0].usedResources?.extGStates.has('GS1')).toBe(true);
+        expect(validBatch.results[0].usedResources?.shadings.has('Sh1')).toBe(true);
+        expect(validBatch.results[0].usedResources?.properties.has('Prop1')).toBe(true);
+        expect(validBatch.results[1].contentBytes.byteLength).toBe(0);
+
+        // Dead Tf pruning with both leading and trailing edits exercises mergeDeadTfEdits ordering
+        const deadAndLive = stripPdfContentText(
+            encodeAscii('BT /F1 12 Tf 10 740 Td (Drop1) Tj /FDead1 12 Tf /FKeep 12 Tf 10 700 Td (Keep) Tj /FDead2 12 Tf ET'),
+            {
+                mode: 'erase-inside',
+                targetRects: [{x: 5, y: 50, width: 80, height: 20, blockIndex: 0}],
+                toPageMatrix: [1, 0, 0, -1, 0, 800],
+                fontMetrics: metrics,
+                pruneUnusedFonts: true,
+            },
+        );
+        expect(deadAndLive.ok).toBe(true);
+        expect(deadAndLive.deadTfStripped).toBe(true);
+        expect(decodeAscii(deadAndLive.bytes)).not.toContain('/FDead1');
+        expect(decodeAscii(deadAndLive.bytes)).not.toContain('/FDead2');
+
+        const tjClipValidate = stripPdfContentStreamBatch(
+            encodeAscii('BT /F1 12 Tf 7 Tr 10 10 Td [(ClipTJ)] TJ ET'),
+            [{mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: true}],
+            {toPageMatrix: identity, fontMetrics: metrics},
+        );
+        expect(tjClipValidate.ok).toBe(false);
+
+        const validateOnlyOps = stripPdfContentStreamBatch(
+            encodeAscii('/F1 12 Tf /GS1 gs /CS1 CS /P1 SCN /Sh1 sh /Tag /Prop1 BDC BT 0 Tr 10 10 Td 123 Tj 123 TJ [(Ok)] TJ ET /FmClean Do'),
+            [{mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: true}],
+            {toPageMatrix: identity, fontMetrics: metrics, resolveForm: name => (name === 'FmClean' ? validateCleanForm : null)},
+        );
+        expect(validateOnlyOps.ok).toBe(true);
+
+        const noFontTj = stripPdfContentStreamBatch(
+            encodeAscii('BT 1 0 0 1 10 10 Tm [(Keep)] TJ 1 0 0 1 10 50 Tm [(Drop)] TJ ET'),
+            [{mode: 'erase-inside', targetRects: [{x: 5, y: -60, width: 80, height: 20}], pruneUnusedFonts: true}],
+            {toPageMatrix: identity, fontMetrics: metrics},
+        );
+        expect(noFontTj.ok).toBe(true);
+
+        const noFontTjWithAdvance = stripPdfContentStreamBatch(
+            encodeAscii('BT 1 0 0 1 10 10 Tm [(Drop)] TJ [(Next)] TJ ET'),
+            [{mode: 'erase-inside', targetRects: [{x: 5, y: -20, width: 25, height: 20}], pruneUnusedFonts: true}],
+            {toPageMatrix: identity, fontMetrics: metrics},
+        );
+        expect(noFontTjWithAdvance.ok).toBe(true);
+
+        const noFontTjKeepAll = stripPdfContentStreamBatch(
+            encodeAscii('BT 123 12 Tf 1 0 0 1 10 10 Tm [(Keep)] TJ 1 0 0 1 10 10 Tm 123 Tj 123 TJ / 12 Tf 1 0 0 1 10 10 Tm [(Drop) -5000 (Keep)] TJ 1 0 0 1 10 10 Tm (AB) Tj ET'),
+            [{mode: 'erase-inside', targetRects: [{x: 5, y: 5, width: 10, height: 20}], pruneUnusedFonts: true}],
+            {toPageMatrix: identity, fontMetrics: metrics},
+        );
+        expect(noFontTjKeepAll.ok).toBe(true);
+
+        // 2. prunePdfResourcesForStream: patched form without precomputed usedResources falls back cleanly
+        const src = await PDFDocument.create();
+        const dst = await PDFDocument.create();
+        const page = src.addPage([200, 200]);
+        page.node.set(PDFName.of('Contents'), src.context.register(src.context.flateStream('BT /F1 12 Tf 10 10 Td (Hi) Tj ET', {})));
+        const formRef = src.context.register(src.context.flateStream('BT /F1 12 Tf 10 10 Td (Sub) Tj ET', {
+            Type: 'XObject',
+            Subtype: 'Form',
+            BBox: [0, 0, 200, 200],
+        }));
+        const resDict = src.context.obj({XObject: {FmSub: formRef}});
+        page.node.set(PDFName.of('Resources'), resDict);
+        const copier = PDFObjectCopier.for(src.context, dst.context);
+        const pruned = prunePdfResourcesForStream(
+            src,
+            dst,
+            copier,
+            resDict,
+            encodeAscii('/FmSub Do'),
+            new Map([['FmSub', {bytes: encodeAscii('BT ET'), nestedForms: new Map()}]]),
+        );
+        expect(pruned.resources.lookupMaybe(PDFName.of('XObject'), PDFDict)).toBeDefined();
+
+        // 3. pdfVectorEmbed: empty prepareCroppedRegionsBatch + workerPool returning without usedResources
+        const workerFallbackEmbedder = createPdfSourceEmbedder(src, dst, {
+            workerPool: {
+                size: 1,
+                runLayout: async () => {throw new Error('unused');},
+                runPagePipeline: async () => {throw new Error('unused');},
+                runScanGraphics: async () => {throw new Error('unused');},
+                runStrip: async input => ({
+                    ok: true,
+                    bytes: input.bytes,
+                    strippedCount: 1,
+                    strippedBlockIndexes: new Set<number>(),
+                    blockColors: new Map(),
+                    modifiedForms: new Map(),
+                }),
+                runStripBatch: async () => {throw new Error('unused');},
+                promote: () => undefined,
+                dispose: () => undefined,
+            },
+        });
+        expect(workerFallbackEmbedder.prepareCroppedRegionsBatch(1, {}, [])).toEqual([]);
+        const strippedFromWorker = await workerFallbackEmbedder.prepareStrippedPageAsync(1, {}, [], []);
+        expect(strippedFromWorker?.ok).toBe(true);
+        const committedFromWorker = workerFallbackEmbedder.commitStrippedPage(strippedFromWorker!);
+        expect(committedFromWorker.ok).toBe(true);
+
+        // 4. pdfReadingFont: subarray SHA-256 slice, non-WOFF2 raw bytes, transformed/missing-dir/unsorted WOFF2, and >8 LRU eviction
+        const padded = new Uint8Array(fontBytes.length + 16);
+        padded.set(fontBytes, 8);
+        const subView = padded.subarray(8, 8 + fontBytes.length);
+        const subPdf = await PDFDocument.create();
+        const subEmbedded = await embedPdfReadingFont(subPdf, subView);
+        expect(subEmbedded.measureText('', 12)).toBe(0);
+        expect(subEmbedded.measureText('Hello', 12)).toBeGreaterThan(0);
+
+        const rawTtf = new Uint8Array([0x00, 0x01, 0x00, 0x00]);
+        const mockFontkit = {
+            create: vi.fn((data: Uint8Array) => ({
+                ascent: 800,
+                descent: -200,
+                capHeight: 700,
+                unitsPerEm: 1000,
+                characterSet: [65],
+                ...(data[0] === 0x77 && data[4] === 1 ? {directory: {flavor: 0x10000, tables: {glyf: {tag: 'glyf', length: 4, offset: 0, transformed: true}}}, stream: {buffer: new Uint8Array(8)}} : {}),
+                ...(data[0] === 0x77 && data[4] === 2 ? {
+                    directory: {
+                        flavor: 0x10000,
+                        tables: {
+                            ztab: {tag: 'ztab', length: 4, offset: 0},
+                            atab: {tag: 'atab', length: 4, offset: 4},
+                            mtab: {tag: 'mtab', length: 4, offset: 8},
+                        },
+                    },
+                    stream: {buffer: new Uint8Array(12)},
+                } : {}),
+            })),
+        };
+        vi.resetModules();
+        vi.doMock('@pdf-lib/fontkit', () => ({default: mockFontkit}));
+        const isolatedFontMod = await import('@/src/features/document-translation/services/pdfReadingFont');
+        try {
+            // Non-WOFF2 bytes + 9 distinct buffers to trigger MAX_SHA256_FONT_CACHE eviction
+            for (let i = 0; i < 9; i += 1) {
+                const buf = new Uint8Array([0x00, 0x01, 0x00, i]);
+                const set = await isolatedFontMod.getPdfFontSupportedSet(buf);
+                expect(set.has(65)).toBe(true);
+            }
+            // WOFF2 header without directory -> returns original bytes safely
+            const noDirWoff2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00]);
+            expect((await isolatedFontMod.getPdfFontSupportedSet(noDirWoff2)).has(65)).toBe(true);
+            // WOFF2 header with transformed table -> returns original bytes safely
+            const transformedWoff2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x01]);
+            expect((await isolatedFontMod.getPdfFontSupportedSet(transformedWoff2)).has(65)).toBe(true);
+            // WOFF2 header with unsorted untransformed tables -> assembles sorted SFNT cleanly
+            const unsortedWoff2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x02]);
+            expect((await isolatedFontMod.getPdfFontSupportedSet(unsortedWoff2)).has(65)).toBe(true);
+        } finally {
+            vi.doUnmock('@pdf-lib/fontkit');
+            vi.resetModules();
+        }
+        expect(rawTtf.length).toBe(4);
     });
 });

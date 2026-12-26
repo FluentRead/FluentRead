@@ -9,7 +9,7 @@
     <div class="interaction-preview hover-translation-preview" :class="{'preview-disabled': !hoverProfileCount}">
       <span class="cursor" aria-hidden="true">↖</span><span aria-hidden="true">＋</span>
       <button class="hover-keycap" type="button" :aria-label="t('popup.quickSettings.chooseHoverShortcut')" :title="t('popup.quickSettings.chooseHoverShortcut')" :onClick="drawerActions.translationSettings" data-i18n-ignore>{{ hoverPreviewKey }}</button>
-      <span aria-hidden="true">＝</span><strong>即时翻译</strong>
+      <span aria-hidden="true">＝</span><strong>{{ translateLegacy('即时翻译') }}</strong>
     </div>
     <div v-if="quickHoverProfiles.length" class="quick-profile-preview" data-testid="popup-quick-hover-profiles">
       <label>{{ t('popup.quickTranslation.extraProfiles') }}</label>
@@ -23,8 +23,8 @@
 
   <div v-else-if="activeDrawer === 'selection'" class="drawer-content">
     <div class="choice-block">
-      <label>翻译模式</label>
-      <div class="chips two" role="group" aria-label="划词翻译模式">
+      <label>{{ translateLegacy('翻译模式') }}</label>
+      <div class="chips two" role="group" :aria-label="translateLegacy('划词翻译模式')">
         <button v-for="item in drawerSelectionModes" :key="item.value" type="button" :class="{ selected: (config.selectionTranslatorMode === 'disabled' ? config.selectionTranslatorModeBeforeDisable : config.selectionTranslatorMode) === item.value }" :aria-pressed="(config.selectionTranslatorMode === 'disabled' ? config.selectionTranslatorModeBeforeDisable : config.selectionTranslatorMode) === item.value" :disabled="config.selectionTranslatorMode === 'disabled'" :onClick="item.choose">{{ item.label }}</button>
       </div>
     </div>
@@ -32,33 +32,33 @@
 
   <div v-else-if="activeDrawer === 'image'" class="drawer-content image-methods">
     <div v-if="!imageTranslationSupported" class="capability-unavailable" role="status">
-      <strong>当前浏览器暂不支持图片翻译与 OCR</strong>
+      <strong>{{ translateLegacy('当前浏览器暂不支持图片翻译与 OCR') }}</strong>
       <small>{{ t('ocr.packs.unavailable') }}</small>
     </div>
-    <button v-if="imageTranslationSupported" class="image-method" :class="{enabled: !config.disableImageTranslator}" type="button" role="switch" :aria-checked="!config.disableImageTranslator" aria-label="启用或关闭图片翻译" :onClick="drawerActions.image">
+    <button v-if="imageTranslationSupported" class="image-method" :class="{enabled: !config.disableImageTranslator}" type="button" role="switch" :aria-checked="!config.disableImageTranslator" :aria-label="translateLegacy('启用或关闭图片翻译')" :onClick="drawerActions.image">
       <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg>
       <span class="image-method-copy"><strong>{{ t('popup.image.web') }}</strong><small>{{ t('popup.image.webHint') }}</small></span>
       <span class="switch compact" :aria-checked="!config.disableImageTranslator" aria-hidden="true"><i /></span>
     </button>
     <div v-if="!areaTranslationSupported" class="capability-unavailable" role="status">
-      <strong>当前浏览器暂不支持圈选翻译</strong>
+      <strong>{{ translateLegacy('当前浏览器暂不支持圈选翻译') }}</strong>
       <small>{{ t('area.settings.unavailable') }}</small>
     </div>
-    <button v-else class="image-method" :class="{enabled: config.selectionAreaEnabled}" type="button" role="switch" :aria-checked="config.selectionAreaEnabled" aria-label="启用或关闭圈选翻译" :onClick="drawerActions.area">
+    <button v-else class="image-method" :class="{enabled: config.selectionAreaEnabled}" type="button" role="switch" :aria-checked="config.selectionAreaEnabled" :aria-label="translateLegacy('启用或关闭圈选翻译')" :onClick="drawerActions.area">
       <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
       <span class="image-method-copy"><strong>{{ t('popup.image.area') }}</strong><small>{{ t('popup.image.areaHint') }}</small></span>
       <span class="switch compact" :aria-checked="config.selectionAreaEnabled" aria-hidden="true"><i /></span>
     </button>
     <div v-if="areaTranslationSupported" class="area-translation-preview quick-area-preview" :class="{'preview-disabled': !config.selectionAreaEnabled}" data-testid="area-translation-demo">
       <span class="area-hotkey"><kbd v-for="(key, index) in areaPreviewKeys" :key="index" data-i18n-ignore>{{ key }}</kbd></span>
-      <span aria-hidden="true">＋</span><span class="area-ring" aria-hidden="true" /><span aria-hidden="true">＝</span><strong>翻译选中区域</strong>
+      <span aria-hidden="true">＋</span><span class="area-ring" aria-hidden="true" /><span aria-hidden="true">＝</span><strong>{{ translateLegacy('翻译选中区域') }}</strong>
     </div>
   </div>
 
   <div v-else class="drawer-content">
     <div class="choice-block">
       <label>{{ translateLegacy('全局翻译模式') }}</label>
-      <div class="chips two" role="group" aria-label="翻译模式">
+      <div class="chips two" role="group" :aria-label="translateLegacy('翻译模式')">
         <button v-for="item in drawerDisplayModes" :key="item.value" type="button" :class="{ selected: config.display === item.value }" :aria-pressed="config.display === item.value" :disabled="item.disabled" :onClick="item.choose">{{ item.label }}</button>
       </div>
       <p v-if="currentSiteTranslationOnly" class="drawer-help">{{ translateLegacy('此网站已设为仅译文，可在网站偏好中修改') }} <button type="button" :onClick="onOpenSiteSettings">{{ translateLegacy('网站偏好') }}</button></p>
@@ -67,8 +67,10 @@
 </template>
 
 <script lang="ts" setup>
-import type {Config} from '@/src/core/config/model';
-import type {QuickTranslationProfile} from '@/src/core/config/quickTranslation';
+import type {
+  PopupQuickTranslationProfileSummary,
+  PopupViewModelV1,
+} from '@/src/core/config/popupViewModel';
 import {useUiI18n} from '@/src/ui/i18n';
 
 export interface PopupDrawerChoiceItem<TValue = string | number> {
@@ -86,11 +88,18 @@ export interface PopupSecondaryDrawerActions {
 
 defineProps<{
   activeDrawer: 'services' | 'hover' | 'selection' | 'appearance' | 'image';
-  config: Config;
+  config: Pick<
+    PopupViewModelV1,
+    'selectionTranslatorMode'
+    | 'selectionTranslatorModeBeforeDisable'
+    | 'disableImageTranslator'
+    | 'selectionAreaEnabled'
+    | 'display'
+  >;
   hoverProfileCount: number;
   hoverPreviewKey: string;
-  quickHoverProfiles: readonly QuickTranslationProfile[];
-  quickProfileSummary: (profile: QuickTranslationProfile) => string;
+  quickHoverProfiles: readonly PopupQuickTranslationProfileSummary[];
+  quickProfileSummary: (profile: PopupQuickTranslationProfileSummary) => string;
   drawerSelectionModes: readonly PopupDrawerChoiceItem[];
   drawerDisplayModes: readonly PopupDrawerChoiceItem[];
   areaPreviewKeys: readonly string[];

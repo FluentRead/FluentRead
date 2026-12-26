@@ -801,7 +801,7 @@ describe('local translation idle disposal while waiting for shared capacity', ()
       );
       await flush();
       expect(budget).toHaveBeenCalledTimes(3);
-      expect(budget).toHaveBeenLastCalledWith(expect.any(Function), controller.signal);
+      expect(budget).toHaveBeenLastCalledWith(expect.any(Function), controller.signal, 'interactive');
       expect(original.messages).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(185_000);
       expect(settled).toBe(false);
@@ -1195,6 +1195,142 @@ describe('local translation Offscreen message route', () => {
       await owner.removeLocalTranslationModel(LOCAL_TRANSLATION_MODEL_IDS.opusZhEn);
       await expect(owner.translateLocalText({model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, text: 'Post', sourceLanguage: 'en', targetLanguage: 'zh'})).resolves.toBe('你好');
       expect(status).toHaveBeenCalledTimes(2);
+    } finally {
+      owner.disposeLocalTranslationWorker();
+      vi.doUnmock('@/src/features/local-translation/offscreen/downloads');
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('translateLocalBatch preserves single-slot serialization, reuses readyModels, short-circuits missing models, and isolates item aborts', async () => {
+    vi.resetModules();
+    const status = vi.fn(async () => ({version: 2 as const, tasks: [{model: LOCAL_TRANSLATION_MODEL_IDS.opusZhEn, phase: 'ready' as const, downloadedBytes: 1, totalBytes: 1, bytesPerSecond: 0, updatedAt: 100}]}));
+    vi.doMock('@/src/features/local-translation/offscreen/downloads', () => ({
+      createLocalTranslationDownloadManager: () => ({
+        status,
+        start: vi.fn(),
+        pause: vi.fn(),
+        remove: vi.fn(),
+        reconcileUnavailable: vi.fn(async () => undefined),
+      }),
+    }));
+    const workers: Array<{onmessage?: (e: any) => void; terminate: ReturnType<typeof vi.fn>; messages: any[]}> = [];
+    let releaseItem: (() => void) | undefined;
+    class BatchWorker {
+      onmessage?: (event: any) => void;
+      terminate = vi.fn();
+      messages: any[] = [];
+      constructor() { workers.push(this); }
+      postMessage(message: any) {
+        this.messages.push(message);
+        if (message.type === 'cancel') {
+          queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: false, error: 'cancelled'}}));
+          return;
+        }
+        if (message.text === 'wait') {
+          releaseItem = () => this.onmessage?.({data: {requestId: message.requestId, success: true, result: 'late'}});
+          return;
+        }
+        if (message.text === 'missing-after') {
+          queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: false, error: 'LOCAL_TRANSLATION_NOT_DOWNLOADED'}}));
+          return;
+        }
+        if (message.text === 'fail') {
+          queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: false, error: 'boom'}}));
+          return;
+        }
+        queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: true, result: `zh:${message.text}`, loadMs: 12}}));
+      }
+    }
+    vi.stubGlobal('Worker', BatchWorker);
+    vi.stubGlobal('window', {setTimeout, clearTimeout, location: {href: 'https://extension.test/offscreen.html'}});
+    const owner = await import('@/src/features/local-translation/offscreen/translation');
+    const model = LOCAL_TRANSLATION_MODEL_IDS.opusZhEn;
+    try {
+      expect(await owner.translateLocalBatch([])).toEqual([]);
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await expect(owner.translateLocalBatch([{model, text: 'x', sourceLanguage: 'en', targetLanguage: 'zh'}], {signal: preAborted.signal}))
+        .rejects.toMatchObject({name: 'AbortError'});
+
+      const loadTimes: number[] = [];
+      const itemAbort = new AbortController();
+      const preItemAbort = new AbortController();
+      preItemAbort.abort();
+      const batchPromise = owner.translateLocalBatch([
+        {id: 'pre', model, text: 'skip', sourceLanguage: 'en', targetLanguage: 'zh', signal: preItemAbort.signal},
+        {id: 'ok1', model, text: 'one', sourceLanguage: 'en', targetLanguage: 'zh', priority: 'batch'},
+        {id: 'wait', model, text: 'wait', sourceLanguage: 'en', targetLanguage: 'zh', signal: itemAbort.signal},
+        {id: 'fail', model, text: 'fail', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {id: 'ok2', model, text: 'two', sourceLanguage: 'en', targetLanguage: 'zh', priority: 'interactive'},
+      ], {onModelLoad: (ms) => loadTimes.push(ms)});
+      await vi.waitFor(() => expect(releaseItem).toBeDefined());
+      itemAbort.abort();
+      releaseItem?.();
+      const results = await batchPromise;
+      expect(status).toHaveBeenCalledTimes(1);
+      expect(loadTimes).toEqual([12, 12]);
+      expect(results[0]).toMatchObject({index: 0, id: 'pre', success: false, cancelled: true});
+      expect(results[1]).toEqual({index: 1, id: 'ok1', success: true, result: 'zh:one', loadMs: 12});
+      expect(results[2]).toMatchObject({index: 2, id: 'wait', success: false, cancelled: true});
+      expect(results[3]).toMatchObject({index: 3, id: 'fail', success: false, error: 'boom'});
+      expect(results[4]).toEqual({index: 4, id: 'ok2', success: true, result: 'zh:two', loadMs: 12});
+
+      // Missing model short-circuits remaining items in the same batch.
+      const missingRes = await owner.translateLocalBatch([
+        {model, text: 'missing-after', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model, text: 'second', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      expect(missingRes[0]).toMatchObject({success: false, error: 'LOCAL_TRANSLATION_NOT_DOWNLOADED'});
+      expect(missingRes[1]).toMatchObject({success: false, error: 'LOCAL_TRANSLATION_NOT_DOWNLOADED'});
+      expect(status).toHaveBeenCalledTimes(1);
+
+      // Batch abort rejects cleanly when both batch and item signals are active.
+      const batchAbort = new AbortController();
+      const itemWithBatch = new AbortController();
+      releaseItem = undefined;
+      const hanging = owner.translateLocalBatch([
+        {model, text: 'wait', sourceLanguage: 'en', targetLanguage: 'zh', signal: itemWithBatch.signal},
+      ], {signal: batchAbort.signal});
+      status.mockResolvedValueOnce({version: 2, tasks: [{model, phase: 'ready', downloadedBytes: 1, totalBytes: 1, bytesPerSecond: 0, updatedAt: 101}]});
+      await vi.waitFor(() => expect(releaseItem).toBeDefined());
+      batchAbort.abort();
+      await expect(hanging).rejects.toMatchObject({name: 'AbortError'});
+
+      // Batch abort triggered inside onModelLoad before next item + item without loadMs + non-Error rejection.
+      const betweenAbort = new AbortController();
+      const betweenRes = owner.translateLocalBatch([
+        {model, text: 'one', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model, text: 'two', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ], {signal: betweenAbort.signal, onModelLoad: () => betweenAbort.abort()});
+      await expect(betweenRes).rejects.toMatchObject({name: 'AbortError'});
+
+      // Item with no loadMs and item throwing a non-Error value.
+      const origPost = BatchWorker.prototype.postMessage;
+      BatchWorker.prototype.postMessage = function (message: any) {
+        if (message.text === 'no-load') {
+          this.messages.push(message);
+          queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: true, result: 'plain'}}));
+          return;
+        }
+        origPost.call(this, message);
+      };
+      try {
+        const misc = await owner.translateLocalBatch([
+          {model, text: 'no-load', sourceLanguage: 'en', targetLanguage: 'zh'},
+          {model, text: 123 as any, sourceLanguage: 'en', targetLanguage: 'zh'},
+        ]);
+        expect(misc[0]).toEqual({index: 0, success: true, result: 'plain'});
+        expect(misc[1]).toEqual({index: 1, success: true, result: 123});
+      } finally {
+        BatchWorker.prototype.postMessage = origPost;
+      }
+      status.mockRejectedValueOnce('status-down');
+      owner.disposeLocalTranslationWorker();
+      const statusFailRes = await owner.translateLocalBatch([
+        {model, text: 'retry', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      expect(statusFailRes[0]).toEqual({index: 0, success: false, error: 'status-down'});
     } finally {
       owner.disposeLocalTranslationWorker();
       vi.doUnmock('@/src/features/local-translation/offscreen/downloads');

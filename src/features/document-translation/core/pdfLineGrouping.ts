@@ -347,22 +347,38 @@ export function pdfLayoutLines(
     const ordered = rows.map(row => [...row.runs].sort((a, b) => a.x - b.x));
     const clearAt = (row: readonly PdfLayoutAtom[], x: number) => !row.some(run => run.x < x + 1.5 && right(run) > x - 1.5);
     const adjacent = (at: number, from: number, font: number) => Boolean(rows[at]) && Math.abs(rows[at].baseline - rows[from].baseline) <= font * 2.2;
+    const hasClearGap = (lo: number, hi: number, rowA: readonly PdfLayoutAtom[], rowB?: readonly PdfLayoutAtom[]): boolean => {
+        // 某个 x 在行内留白，当且仅当它不落入任何字形的开区间 (run.x - 1.5, right(run) + 1.5)。
+        // ordered 内各行已按 run.x 升序排列，双指针归并一次扫描即可精确判定 [lo, hi] 是否存在未被覆盖的点。
+        let cursor = lo;
+        let i = 0;
+        let j = 0;
+        const lenA = rowA.length;
+        const lenB = rowB ? rowB.length : 0;
+        while (i < lenA || j < lenB) {
+            const run = j >= lenB || (i < lenA && rowA[i].x <= rowB![j].x) ? rowA[i++] : rowB![j++];
+            const blockStart = run.x - 1.5;
+            const blockEnd = right(run) + 1.5;
+            if (blockEnd <= cursor) continue;
+            if (blockStart >= cursor) return true;
+            if (blockEnd > hi) return false;
+            cursor = blockEnd;
+        }
+        return true;
+    };
     /**
      * 真实栏间距会被相邻行在同一竖带上共同让出：1 表示某一侧连续两行（或该侧仅有的一行）留白，0 表示上下邻行都占用，-1 表示至少一侧没有邻行可供比较。
      * 松散对齐的词间距即使偶尔与一行邻行对齐，也难以连续两行落在同一竖带。
      */
     const gutterSupport = (rowIndex: number, start: number, end: number, font: number): -1 | 0 | 1 => {
         const span = end - start;
-        if (Number.isFinite(span)) {
-            const inner = span - 3;
-            const stepX = Math.max(2, inner / 512);
-            const count = Math.min(512, Math.floor(inner / stepX));
-            for (let index = 0; index <= count; index += 1) {
-                const x = start + 1.5 + index * stepX;
-                for (const step of [-1, 1]) {
-                    if (!adjacent(rowIndex + step, rowIndex, font) || !clearAt(ordered[rowIndex + step], x)) continue;
-                    if (!adjacent(rowIndex + step * 2, rowIndex + step, font) || clearAt(ordered[rowIndex + step * 2], x)) return 1;
-                }
+        if (Number.isFinite(span) && span >= 3) {
+            const lo = start + 1.5;
+            const hi = end - 1.5;
+            for (const step of [-1, 1]) {
+                if (!adjacent(rowIndex + step, rowIndex, font)) continue;
+                const rowB = adjacent(rowIndex + step * 2, rowIndex + step, font) ? ordered[rowIndex + step * 2] : undefined;
+                if (hasClearGap(lo, hi, ordered[rowIndex + step], rowB)) return 1;
             }
         }
         return adjacent(rowIndex - 1, rowIndex, font) && adjacent(rowIndex + 1, rowIndex, font) ? 0 : -1;

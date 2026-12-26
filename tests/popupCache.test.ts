@@ -1,5 +1,14 @@
 import {describe, expect, it, vi} from 'vitest';
-import {requestTranslationCacheClear} from '@/src/app/popup/cache';
+import {
+    POPUP_CACHE_CLEAR_MIN_FEEDBACK_MS,
+    POPUP_CACHE_CLEARED_HOLD_MS,
+    POPUP_CACHE_ISSUE_HOLD_MS,
+    POPUP_CACHE_PENDING_HOLD_MS,
+    requestTranslationCacheClear,
+    resolvePopupCacheClearFinishDelayMs,
+    resolvePopupCacheClearHoldMs,
+    resolvePopupCacheClearPresentation,
+} from '@/src/app/popup/cache';
 
 describe('popup translation cache clear', () => {
     it('只接受后台明确确认的成功响应', async () => {
@@ -34,5 +43,53 @@ describe('popup translation cache clear', () => {
             .rejects.toThrow('worker stopped');
         await expect(requestTranslationCacheClear(async () => ({success: false, error: 500})))
             .rejects.toThrow('后台未确认缓存清理成功');
+    });
+
+    it('映射全部六种原位清理阶段的文案键与忙碌态', () => {
+        expect(resolvePopupCacheClearPresentation('idle')).toEqual({
+            labelKey: 'popup.clearCache',
+            detailKey: 'popup.clearCache',
+            busy: false,
+        });
+        expect(resolvePopupCacheClearPresentation('clearing')).toEqual({
+            labelKey: 'popup.clearingCache',
+            detailKey: 'popup.clearingCache',
+            busy: true,
+        });
+        expect(resolvePopupCacheClearPresentation('cleared')).toEqual({
+            labelKey: 'popup.cacheClear.cleared',
+            detailKey: 'settings.cache.cleared',
+            busy: false,
+        });
+        expect(resolvePopupCacheClearPresentation('cleared-pending')).toEqual({
+            labelKey: 'popup.cacheClear.cleared',
+            detailKey: 'settings.cache.clearedPendingPages',
+            busy: false,
+        });
+        expect(resolvePopupCacheClearPresentation('unconfirmed')).toEqual({
+            labelKey: 'popup.cacheClear.unconfirmed',
+            detailKey: 'settings.cache.clearUnconfirmed',
+            busy: false,
+        });
+        expect(resolvePopupCacheClearPresentation('error')).toEqual({
+            labelKey: 'popup.cacheClear.failed',
+            detailKey: 'popup.cacheClear.failedHint',
+            busy: false,
+        });
+    });
+
+    it('按结果阶段返回对应停留时长', () => {
+        expect(resolvePopupCacheClearHoldMs('cleared')).toBe(POPUP_CACHE_CLEARED_HOLD_MS);
+        expect(resolvePopupCacheClearHoldMs('cleared-pending')).toBe(POPUP_CACHE_PENDING_HOLD_MS);
+        expect(resolvePopupCacheClearHoldMs('unconfirmed')).toBe(POPUP_CACHE_ISSUE_HOLD_MS);
+        expect(resolvePopupCacheClearHoldMs('error')).toBe(POPUP_CACHE_ISSUE_HOLD_MS);
+    });
+
+    it('计算最小视觉反馈延迟并在减少动效或耗时足够时归零', () => {
+        expect(resolvePopupCacheClearFinishDelayMs(100, 110, true)).toBe(0);
+        expect(resolvePopupCacheClearFinishDelayMs(100, 150, false)).toBe(POPUP_CACHE_CLEAR_MIN_FEEDBACK_MS - 50);
+        expect(resolvePopupCacheClearFinishDelayMs(100, 100 + POPUP_CACHE_CLEAR_MIN_FEEDBACK_MS, false)).toBe(0);
+        expect(resolvePopupCacheClearFinishDelayMs(100, 100 + POPUP_CACHE_CLEAR_MIN_FEEDBACK_MS + 80, false)).toBe(0);
+        expect(resolvePopupCacheClearFinishDelayMs(200, 150, false)).toBe(POPUP_CACHE_CLEAR_MIN_FEEDBACK_MS);
     });
 });

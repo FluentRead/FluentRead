@@ -2133,7 +2133,7 @@ const esESLegacyTextBase: Readonly<Record<string, string>> = {
     '译文显示设置': 'Configuración de visualización de traducción',
     '已暂停': 'Pausada',
     '全局自动翻译': 'Traducción automática para todos los sitios web',
-    '在此网站禁用扩展': 'Desactivar la extensión en esta web',
+    '此网站禁用': 'Desactivar en este sitio',
     '已禁用扩展': 'Extensión deshabilitada',
     '翻译结果': 'Resultado de la traducción',
     '复制': 'Copiado',

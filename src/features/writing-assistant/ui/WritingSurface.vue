@@ -67,7 +67,8 @@ const ENTRY_STYLE = [
   ':host{color-scheme:light}',
   ':host([data-theme=dark]){color-scheme:dark}',
   'button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;box-sizing:border-box;padding:0 11px;border:1px solid #d5dce6;border-radius:999px;background:#ffffff;color:#28323f;font:500 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;white-space:nowrap;margin:0;transition:background-color .14s ease,border-color .14s ease,color .14s ease,box-shadow .14s ease}',
-  'img{width:16px;height:16px;object-fit:contain;flex-shrink:0}',
+  'img{width:16px;height:16px;border-radius:4px;object-fit:contain;flex-shrink:0;opacity:.68;filter:grayscale(.88);transition:opacity .14s cubic-bezier(.23,1,.32,1),filter .14s cubic-bezier(.23,1,.32,1)}',
+  'button:hover img,button:focus-visible img,button[aria-expanded="true"] img{opacity:.94;filter:grayscale(.28)}',
   'button:hover,button[aria-expanded="true"]{background:#fdf0f4;border-color:#d93867;color:#c42d5a}',
   'button:focus-visible{outline:2px solid #d93867;outline-offset:2px}',
   ':host([data-site="github"]) button{height:32px;padding:0 12px;border-radius:6px;border-color:#d0d7de;background:#f6f8fa;color:#24292f;font-size:13px;box-shadow:0 1px 0 rgba(31,35,40,.04)}',
@@ -79,7 +80,8 @@ const ENTRY_STYLE = [
   ':host([data-theme=dark][data-site="github"]) button{background:#212830;border-color:#3d444d;color:#f0f6fc;box-shadow:none}',
   ':host([data-theme=dark][data-site="github"]) button:hover,:host([data-theme=dark][data-site="github"]) button[aria-expanded="true"]{background:#36202a;border-color:#f67da2;color:#ffffff}',
   ':host([data-theme=dark]) button:focus-visible{outline-color:#f67da2}',
-  '@media (prefers-reduced-motion:reduce){button{transition:none}}',
+  '@media (prefers-reduced-motion:reduce){button,img{transition:none}}',
+  '@media (forced-colors:active){img{opacity:1;filter:none}}',
 ].join('');
 
 let sharedEntrySheet: CSSStyleSheet | null = null;

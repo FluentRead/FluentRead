@@ -31,7 +31,7 @@ Click the puzzle-shaped **Extensions** icon beside your address bar, find **Flue
 
 The popup also puts everyday controls within reach:
 
-- **Section & site pills**: Click **Section** to translate one block only, or toggle **Always translate this website** / **Disable extension on this website**.
+- **Section & site pills**: Click **Section** to translate one block only, or toggle **Always translate this website** / **Disable on this site**.
 - **Display toggles**: Switch between **Bilingual** and **Translation only** from the card footer, or click **Aa** for a cleaner reading font.
 - **Quick cards**: Toggle **Hover translation** (<kbd>Control</kbd>), **Selection translation** (off by default), **Image translation** (with <kbd>Shift</kbd> + <kbd>Z</kbd> area crop), and **Document translation**.
 

@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {probeWebGpu} from '@/src/shared/onnx/webgpu';
+import {probeWebGpu, probeWebGpuAdapter} from '@/src/shared/onnx/webgpu';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -92,5 +92,23 @@ describe('local audio hardware WebGPU probe', () => {
             },
         });
         await expect(probeWebGpu()).resolves.toEqual({available: true, info: 'gpu'});
+    });
+
+    it('reports shader-f16 accurately on probeWebGpuAdapter without affecting probeWebGpu', async () => {
+        const makeNav = (adapter: Record<string, unknown> | null) => ({
+            gpu: {requestAdapter: vi.fn().mockResolvedValue(adapter)},
+        });
+        await expect(probeWebGpuAdapter(makeNav({info: {vendor: 'apple'}, features: {has: (f: string) => f === 'shader-f16'}})))
+            .resolves.toEqual({available: true, f16: true, info: 'apple'});
+        await expect(probeWebGpuAdapter(makeNav({info: {vendor: 'intel'}, features: {has: () => false}})))
+            .resolves.toEqual({available: true, f16: false, info: 'intel'});
+        await expect(probeWebGpuAdapter(makeNav({info: {vendor: 'no-features'}})))
+            .resolves.toEqual({available: true, f16: false, info: 'no-features'});
+        await expect(probeWebGpuAdapter(makeNav({isFallbackAdapter: true, features: {has: () => true}})))
+            .resolves.toEqual({available: false, f16: false, info: ''});
+        await expect(probeWebGpuAdapter(makeNav({limits: {maxBufferSize: 64}, features: {has: () => true}})))
+            .resolves.toEqual({available: false, f16: false, info: ''});
+        await expect(probeWebGpuAdapter(makeNav(null)))
+            .resolves.toEqual({available: false, f16: false, info: ''});
     });
 });

@@ -373,6 +373,12 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
       'src/features/image-translation/ui/image-ocr-settings.css',
       'src/features/image-translation/ui/MangaModelSettings.vue',
       'src/features/area-translation/ui/AreaTranslator.vue',
+      'src/app/document-translation/document-page.css',
+      'src/features/document-translation/ui/pdf-reader.css',
+      'src/app/document-translation/components/DocumentConfigPopover.vue',
+      'src/app/document-translation/PdfSourceEditor.vue',
+      'src/features/document-translation/ui/ReadAlongBar.vue',
+      'src/ui/components/UiSelectLite.vue',
     ]
 
     for (const relPath of governedUiFiles) {
@@ -385,7 +391,36 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
       expect(source, `${relPath} must define :focus-visible styling`).toContain(':focus-visible')
     }
 
+    const docFocusInheritedFiles = [
+      'src/app/document-translation/DocumentLanding.vue',
+      'src/app/document-translation/DocumentWorkspace.vue',
+      'src/app/document-translation/components/DocumentActivityPill.vue',
+      'src/app/document-translation/components/DocumentAppearancePopover.vue',
+      'src/app/document-translation/components/DocumentExportMenu.vue',
+      'src/app/document-translation/components/WorkspaceTopbar.vue',
+      'src/features/document-translation/ui/PdfAnnotations.vue',
+    ]
+
+    for (const relPath of docFocusInheritedFiles) {
+      const source = read(relPath)
+      expect(checkRawHexColors(relPath, source), `${relPath} must emit zero raw-hex warnings`).toEqual([])
+      expect(source, `${relPath} must not contain <11px or fractional font sizes`).not.toMatch(sub11OrFractionalFont)
+      expect(source, `${relPath} must not contain non-standard weights 550/650/750`).not.toMatch(nonStandardWeight)
+      expect(source, `${relPath} must not use border-radius: 999px (use 9999px / --fr-radius-full)`).not.toMatch(legacyPillRadius)
+      expect(source, `${relPath} must define prefers-reduced-motion`).toContain('prefers-reduced-motion')
+    }
+
+    const glossarySelect = read('src/ui/components/GlossaryLibrarySelect.vue')
+    expect(checkRawHexColors('src/ui/components/GlossaryLibrarySelect.vue', glossarySelect)).toEqual([])
+    expect(glossarySelect).not.toMatch(sub11OrFractionalFont)
+    expect(glossarySelect).not.toMatch(nonStandardWeight)
+    expect(glossarySelect).not.toMatch(legacyPillRadius)
+    expect(glossarySelect).toContain(':focus-visible')
+    expect(glossarySelect).toContain('forced-colors: active')
+    expect(glossarySelect).toContain('any-pointer: coarse')
+
     const docEditor = read('src/app/document-translation/DocumentSegmentEditor.vue')
+    expect(checkRawHexColors('src/app/document-translation/DocumentSegmentEditor.vue', docEditor)).toEqual([])
     expect(docEditor).not.toMatch(sub11OrFractionalFont)
     expect(docEditor).not.toMatch(nonStandardWeight)
     expect(docEditor).not.toMatch(legacyPillRadius)

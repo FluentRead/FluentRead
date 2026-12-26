@@ -155,11 +155,15 @@ export async function translateTextSlotsDirectly(
     if (local && !sample) {
         return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext);
     }
-    const batchFriendly = isCompositeTranslationProviderId(snapshot.service)
+    // 设备端引擎在网页内联槽执行中保留独立语种检测样本（Chrome）与短语槽协议（Hy-MT3），不走数组直发。
+    const isOnDeviceSlotService = local || snapshot.service === services.chromeTranslator;
+    const batchFriendly = !isOnDeviceSlotService && (
+        isCompositeTranslationProviderId(snapshot.service)
         || supportsNativeTranslationBatch(snapshot.service)
         || snapshot.service === services.freeTranslation
         || snapshot.service === services.bilibili
-        || (servicesType.isMachine(snapshot.service) && supportsTranslationBatch(snapshot.service));
+        || (servicesType.isMachine(snapshot.service) && supportsTranslationBatch(snapshot.service))
+    );
     if (batchFriendly) {
         if (!fullPageSession?.active || fullPageSession.retainSettledResults === false) {
             return translateArrayWithValidation(origins, snapshot, {signal, queueSession}, context, discourseContext);

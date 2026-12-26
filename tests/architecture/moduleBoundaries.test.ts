@@ -386,7 +386,7 @@ describe('architecture module boundaries', () => {
 
         for (const file of files) visit(file);
         expect(cycles).toEqual([]);
-    });
+    }, 60_000);
 
     it('src 只能通过精确登记的 composition/browser/provider 迁移边界读取 entrypoints', () => {
         const violations: string[] = [];

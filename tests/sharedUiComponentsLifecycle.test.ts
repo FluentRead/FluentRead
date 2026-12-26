@@ -254,7 +254,8 @@ describe('shared UI actual client SFC lifecycle', () => {
     const buttons = () => [...mounted.root.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
     expect(mounted.root.querySelector('[role="radiogroup"]')!.getAttribute('aria-label')).toBe('Display');expect(buttons()[1].disabled).toBe(true);
     const track = mounted.root.querySelector<HTMLElement>('[role="radiogroup"]')!;
-    expect(mounted.root.querySelector('.segmented-thumb')).not.toBeNull();
+    expect(track.classList.contains('has-active')).toBe(true);
+    expect(track.children).toHaveLength(3);
     expect(track.style.getPropertyValue('--seg-count')).toBe('3');
     expect(track.style.getPropertyValue('--seg-index')).toBe('0');
     for (const [from, name, value] of [[0, 'ArrowRight', 3], [2, 'ArrowDown', 'a'], [0, 'ArrowLeft', 3], [2, 'ArrowUp', 'a'], [0, 'End', 3], [2, 'Home', 'a']] as const) {
@@ -269,10 +270,10 @@ describe('shared UI actual client SFC lifecycle', () => {
     mounted.props.disabled = false;mounted.props.options.forEach((option: any) => {option.disabled = true;});await settle();
     expect(key(buttons()[0], 'End').defaultPrevented).toBe(false);expect(update).not.toHaveBeenCalled();expect(dom.frames.size).toBe(0);
     mounted.props.modelValue = 'unmatched';await settle();
-    expect(mounted.root.querySelector('.segmented-thumb')).toBeNull();
+    expect(track.classList.contains('has-active')).toBe(false);
     expect(track.style.getPropertyValue('--seg-index')).toBe('0');
     mounted.props.options = [];await settle();expect(buttons()).toHaveLength(0);
-    expect(mounted.root.querySelector('.segmented-thumb')).toBeNull();
+    expect(track.classList.contains('has-active')).toBe(false);
     expect(track.style.getPropertyValue('--seg-count')).toBe('1');
   });
   it('coalesces 100 segmented key events into one focus frame with identical emitted selection', async () => {

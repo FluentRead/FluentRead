@@ -674,7 +674,19 @@ async function launchFocusSafePersistentContext({
   if (background && !headless && process.platform !== 'darwin') {
     throw new Error('不抢焦点的可见后台窗口目前只支持 macOS；请显式使用 --headed 或 --headless');
   }
-  const resolvedBrowser = await resolveCompatibleBrowserPath({ browserPath, browserArgs, chromium });
+  const hasExplicitBrowserPath = typeof browserPath === 'string' && browserPath.trim().length > 0;
+  const requiredMajor = readRequiredExtensionMajorVersion(browserArgs);
+  const resolvedBrowser = (!hasExplicitBrowserPath && !background && requiredMajor === 0)
+    ? {
+        browserPath,
+        browserName: describeBrowserName(browserPath),
+        version: null,
+        major: null,
+        requiredMajor: 0,
+        fallbackUsed: false,
+        rejected: [],
+      }
+    : await resolveCompatibleBrowserPath({ browserPath, browserArgs, chromium });
   browserPath = resolvedBrowser.browserPath;
   if (!background || headless) {
     const context = await chromium.launchPersistentContext(profileDir, {

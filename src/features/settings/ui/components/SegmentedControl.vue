@@ -8,13 +8,12 @@
   <div
     ref="groupElement"
     class="segmented-control"
-    :class="{ compact, disabled }"
+    :class="{ compact, disabled, 'has-active': activeIndex >= 0 }"
     :style="trackStyle"
     role="radiogroup"
     :aria-label="label"
     :aria-disabled="disabled"
   >
-    <span v-if="activeIndex >= 0" class="segmented-thumb" aria-hidden="true" />
     <button
       v-for="(option, index) in options"
       :key="String(option.value)"
@@ -126,7 +125,8 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
   background: var(--fr-field-bg, var(--surface-soft));
 }
 
-.segmented-thumb {
+.segmented-control.has-active::before {
+  content: '';
   position: absolute;
   top: 2px;
   bottom: 2px;
@@ -142,7 +142,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
   pointer-events: none;
 }
 
-.segmented-control.disabled .segmented-thumb {
+.segmented-control.disabled.has-active::before {
   opacity: .65;
 }
 
@@ -178,7 +178,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
   color: var(--ink);
   font-weight: 500;
 }
-.segmented-control:is(.translation-style-categories, .writing-segmented) .segmented-thumb {
+.segmented-control:is(.translation-style-categories, .writing-segmented)::before {
   display: none;
 }
 .segmented-control:is(.translation-style-categories, .writing-segmented) button.active {
@@ -188,20 +188,20 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
 .segmented-control button:disabled { cursor: not-allowed; opacity: .55; }
 .segmented-control button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
-  .segmented-thumb,
+  .segmented-control.has-active::before,
   .segmented-control button { transition: none; }
   .segmented-control button:active:not(:disabled) { transform: none; }
 }
-:global(:root[data-reduced-motion="true"]) .segmented-thumb,
+:global(:root[data-reduced-motion="true"]) .segmented-control.has-active::before,
 :global(:root[data-reduced-motion="true"]) .segmented-control button,
-:host([data-reduced-motion="true"]) .segmented-thumb,
+:host([data-reduced-motion="true"]) .segmented-control.has-active::before,
 :host([data-reduced-motion="true"]) .segmented-control button { transition: none; }
 :global(:root[data-reduced-motion="true"]) .segmented-control button:active:not(:disabled),
 :host([data-reduced-motion="true"]) .segmented-control button:active:not(:disabled) { transform: none; }
 
 @media (forced-colors: active) {
   .segmented-control { border: 1px solid CanvasText; }
-  .segmented-thumb { display: none; }
+  .segmented-control::before { display: none; }
   .segmented-control button.active {
     background: Highlight;
     color: HighlightText;

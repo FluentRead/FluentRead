@@ -11,6 +11,7 @@ import {
     CONFIG_STORAGE_READ_MESSAGE,
     type ConfigIndexedDbKey,
 } from '@/src/platform/storage/configStorage';
+import {POPUP_BOOTSTRAP_MESSAGE_TYPE, type PopupViewModelV1} from '@/src/core/config/popupViewModel';
 import {sanitizeConfigCredentials} from '@/src/core/config/credentials';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import type {ConfigPersistenceContext} from './configPersistence';
@@ -123,6 +124,27 @@ export function createPopupStartupHandler(dependencies: {
             if (!dependencies.isExtensionUrl(senderUrl)) throw new Error('当前上下文无权读取菜单启动提示');
             await dependencies.ready;
             return {success: true, uiLanguageSetupCompleted: dependencies.getSetupCompleted()};
+        },
+    };
+}
+
+/**
+ * 冷启动 session 缺失或 Safari 无 storage.session 时的单次 Popup 视图模型回退入口：
+ * 仅允许扩展同源页面调用，返回严格非敏感的 PopupViewModelV1 并尽力预热 session 缓存。
+ */
+export function createPopupBootstrapHandler(dependencies: {
+    ready: Promise<unknown>;
+    getPopupViewModel(): Promise<PopupViewModelV1> | PopupViewModelV1;
+    isExtensionUrl(url: string): boolean;
+}): BackgroundMessageHandler<ConfigPersistenceContext> {
+    return {
+        type: POPUP_BOOTSTRAP_MESSAGE_TYPE,
+        async handle(_message, context) {
+            const senderUrl = typeof context.sender?.url === 'string' ? context.sender.url : '';
+            if (!dependencies.isExtensionUrl(senderUrl)) throw new Error('当前上下文无权读取菜单视图模型');
+            await dependencies.ready;
+            const vm = await dependencies.getPopupViewModel();
+            return {success: true, vm};
         },
     };
 }

@@ -10,6 +10,8 @@ import {parseHTML} from 'linkedom';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {App, Plugin} from 'vue';
 import {Config, normalizeConfig} from '@/src/core/config/model';
+import {projectPopupViewModel} from '@/src/app/background/popupViewModelMirror';
+import type {PopupViewModelV1} from '@/src/core/config/popupViewModel';
 import {customModelString} from '@/src/core/config/catalog';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 import {translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
@@ -19,7 +21,9 @@ import type {PopupActiveTab} from '@/src/app/popup/pageActions';
 const language = runtime.ref<UiLanguage>('zh-CN');
 const bundleRevision = runtime.ref(0);
 const config = new Config();
-const listeners = new Set<(value: Config) => void>();
+const listeners = new Set<(value: PopupViewModelV1) => void>();
+let vmRevision = 1;
+const projectConfig = (value: Config = config) => projectPopupViewModel(value, vmRevision, '0.0.35');
 const patches = vi.fn(), openOptions = vi.fn(), createTab = vi.fn(), runtimeSend = vi.fn();
 const queryTabs = vi.fn<() => Promise<PopupActiveTab[]>>();
 const send = vi.fn<(id: number, message: {type: string; action?: string}) => Promise<unknown>>();
@@ -32,7 +36,9 @@ function publish(update: (draft: Config) => void) {
   const next = normalizeConfig(config);
   update(next);
   Object.assign(config, next);
-  for (const listener of listeners) listener(next);
+  vmRevision += 1;
+  const vm = projectConfig(next);
+  for (const listener of listeners) listener(vm);
 }
 function summary() {
   const button = document.querySelector<HTMLButtonElement>('[data-testid="popup-feature-services"]');
@@ -54,8 +60,17 @@ vi.mock('webextension-polyfill', () => {
       getURL: (path: string) => 'extension://' + path, sendMessage: (...args: unknown[]) => runtimeSend(...args), openOptionsPage: () => openOptions()}}};
 });
 vi.mock('@/src/services/config/store', () => ({get config() {return config;}, configReady: Promise.resolve(),
-  subscribeConfig: (fn: (value: Config) => void) => {listeners.add(fn);return () => listeners.delete(fn);},
+  subscribeConfig: () => () => {},
   requestConfigPatch: async (value: unknown) => patches(value), handoffPendingConfigPatches: async () => {}}));
+vi.mock('@/src/app/popup/popupVmClient', () => ({
+  getPopupVm: () => projectConfig(),
+  ensurePopupVmReady: async () => projectConfig(),
+  refreshPopupVmFromBootstrap: async () => null,
+  getPopupVmHydrationStatus: () => 'ready',
+  subscribePopupVm: (fn: (value: PopupViewModelV1) => void) => {listeners.add(fn); return () => listeners.delete(fn);},
+  requestPopupPatch: async (value: unknown) => patches(value),
+  handoffPendingPopupPatches: async () => {},
+}));
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language, bundleRevision,
   t: (key: string, params?: Parameters<typeof translate>[2]) => translate(key, language.value, params),
   translateLegacy: (text: string) => translateLegacyText(text, language.value)})}));
@@ -69,6 +84,16 @@ vi.mock('@/src/app/popup/PopupDrawer', () => ({__esModule: true, default: {setup
   return () => attrs.modelValue || attrs['model-value'] ? runtime.h('div', {class: 'drawer-port'}, slots.default?.()) : null;}}}));
 vi.mock('@/src/app/popup/PopupServices.vue', () => ({__esModule: true, default: {emits: ['close'], setup(_: unknown, {emit}: any) {
   return () => runtime.h('button', {class: 'service-panel-close', onClick: () => emit('close')}, 'Close');}}}));
+vi.mock('@/src/app/popup/popupServicesLoader', () => ({
+  loadPopupServicesRuntime: async () => ({
+    config,
+    normalize: normalizeConfig,
+    subscribe: () => () => {},
+    persistPatch: async (value: unknown) => patches(value),
+    handoffPending: async () => {},
+    buildServiceOptions: () => [],
+  }),
+}));
 
 beforeEach(() => {
   vi.clearAllMocks();listeners.clear();tabUpdated.clear();language.value = 'zh-CN';bundleRevision.value = 0;
@@ -386,7 +411,7 @@ describe('Popup 首页关键信息', () => {
     const before = JSON.stringify(config);
     // 使用实际 i18n 插件和资源，只替换它的配置/浏览器/语言资源加载端口。
     vi.doMock('@/src/services/config/store', () => ({config, configReady: Promise.resolve(), getConfigRevision: () => 0,
-      subscribeConfig: (listener: (value: Config) => void) => {listeners.add(listener);return () => listeners.delete(listener);},
+      subscribeConfig: () => () => {},
       requestConfigPatch: patches}));
     vi.doMock('webextension-polyfill', () => ({default: {runtime: {sendMessage: vi.fn()}}}));
     vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: async () => true, prepareUiLanguageBundleForBoot: async () => true}));

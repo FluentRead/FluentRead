@@ -11,7 +11,7 @@ const ports = vi.hoisted(() => ({
 vi.mock('@/src/services/config/store', () => ({
     config: ports.config, get configReady() {return ports.ready;}, get configHistoryReady() {return ports.historyReady;},
     getConfigRevision: () => ports.revision, prepareConfigSaveRequest: ports.prepareSave, prepareConfigPatchRequest: ports.preparePatch,
-    saveConfig: ports.save, incrementConfigCount: ports.count, applyConfigHistoryAction: ports.history,
+    saveConfig: ports.save, subscribeConfig: () => () => {}, incrementConfigCount: ports.count, applyConfigHistoryAction: ports.history,
 }));
 vi.mock('@/src/services/config/autoBackupStore', () => ({get configAutoBackupsReady() {return ports.backupReady;}, restoreConfigAutoBackup: ports.backup}));
 vi.mock('@/src/platform/storage/configStorageRuntime', () => ({configStorage: {getItem: ports.getItem}}));

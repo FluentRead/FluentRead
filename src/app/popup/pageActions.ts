@@ -6,6 +6,7 @@
  */
 import {diagnoseFailure, normalizeDiagnostic, type Diagnostic} from '@/src/services/diagnostics'
 import type {Config} from '@/src/core/config/model'
+import {findMatchingSiteDomain, getSiteBaseDomain as getSubframeHostname} from '@/src/core/site-rules/subframeDomain'
 import {isBrowserTabId} from '@/src/platform/browser/ids'
 import {getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource'
 import type {PopupActiveTab} from './pageContracts'
@@ -24,10 +25,16 @@ export interface PopupPageState {
   highlightKnown?: boolean
   highlightBusy?: boolean
 }
+export type PopupPageConfigSlice = Pick<
+  Config,
+  'on' | 'autoTranslate' | 'alwaysTranslateDomains' | 'disabledExtensionDomains'
+> & {
+  translationOnlyDomains?: readonly string[]
+}
 export type PopupSiteRulePatch = Partial<Pick<Config, 'alwaysTranslateDomains' | 'disabledExtensionDomains'>>
 export interface PopupPagePorts {
   state: PopupPageState
-  config: () => Config
+  config: () => PopupPageConfigSlice
   active: () => boolean
   warning: () => string
   getTab: () => Promise<PopupActiveTab | undefined>
@@ -48,8 +55,7 @@ const THUNDERBIRD_MAIL_URL_PATTERN = /^(?:about:(?:3pane|message)$|(?:imap|mailb
 const THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE = 'thunderbirdTranslateMessageTab'
 let siteBaseDomainLoader: Promise<(input: string | URL) => string | null> | undefined
 
-async function resolveSiteBaseDomain(url: string): Promise<string> {
-  if (!/^https?:/iu.test(url.trim())) return ''
+async function resolveCanonicalSiteBaseDomain(url: string): Promise<string> {
   siteBaseDomainLoader ??= import('@/src/core/site-rules/domain').then(mod => mod.getSiteBaseDomain)
   return (await siteBaseDomainLoader)(url) || ''
 }
@@ -108,6 +114,17 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (record.phase === 'unsupported') state.highlightSupported = false
     return state.highlightSupported !== false
   }
+  function resolveReadSiteDomain(url: string): string {
+    if (!/^https?:/iu.test(url.trim())) return ''
+    const cfg = ports.config()
+    const matched = findMatchingSiteDomain(url, [
+      ...cfg.alwaysTranslateDomains,
+      ...cfg.disabledExtensionDomains,
+      ...(cfg.translationOnlyDomains ?? []),
+    ])
+    if (matched) return matched
+    return getSubframeHostname(url) || ''
+  }
   const disabled = () => Boolean(state.domain && ports.config().disabledExtensionDomains.includes(state.domain))
   function invalidate() {
     revision += 1;readSequence += 1;stateSequence += 1;operation = null;state.busy = false;state.highlightBusy = false
@@ -117,7 +134,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
   function capture() {const captured = revision;return () => ports.active() && captured === revision}
   async function bindTab(tab: PopupActiveTab & {id: number}, isStillCurrent: () => boolean): Promise<boolean> {
     const url = tab.pendingUrl || tab.url || ''
-    const domain = await resolveSiteBaseDomain(url)
+    const domain = resolveReadSiteDomain(url)
     if (!isStillCurrent()) return false
     state.tabId = tab.id;state.windowId = tab.windowId;state.url = url;state.domain = domain
     return true
@@ -282,12 +299,28 @@ export function createPopupPageActions(ports: PopupPagePorts) {
   }
   function beginRule(enabled: boolean, interrupt = false) {
     if (!ports.active() || state.savingRule || (!interrupt && state.busy) || !state.domain || state.tabId === null || typeof enabled !== 'boolean') return
-    const token = Symbol(), before = revision, tabId = state.tabId, url = state.url, domain = state.domain
+    const token = Symbol(), before = revision, tabId = state.tabId, url = state.url
+    let domain = state.domain
     ruleOperation = token;state.savingRule = true
     // 配置提交会同步使页面翻译失效；已验证的保存意图仍归属于原网站。
     const current = () => ports.active() && ruleOperation === token && state.tabId === tabId && state.url === url && state.domain === domain
-    return {domain, current, validating: () => current() && before === revision,
-      finish: () => {if (ruleOperation === token) {ruleOperation = null;state.savingRule = false}}}
+    return {
+      get domain() {return domain},
+      async resolveCanonicalDomain(): Promise<string> {
+        const canonical = await resolveCanonicalSiteBaseDomain(url)
+        if (!current()) return ''
+        if (!canonical) {
+          state.domain = ''
+          return ''
+        }
+        domain = canonical
+        state.domain = canonical
+        return canonical
+      },
+      current,
+      validating: () => current() && before === revision,
+      finish: () => {if (ruleOperation === token) {ruleOperation = null;state.savingRule = false}},
+    }
   }
   async function saveRule(field: keyof PopupSiteRulePatch, enabled: boolean, task: NonNullable<ReturnType<typeof beginRule>>) {
     const domains = ports.config()[field], domain = task.domain
@@ -302,6 +335,8 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     const task = beginRule(enabled, true);if (!task) return
     try {
       const tabId = await target(task.validating);if (tabId === undefined || !task.validating()) return
+      const canonicalDomain = await task.resolveCanonicalDomain()
+      if (!canonicalDomain || !task.validating()) return
       if (!await saveRule('disabledExtensionDomains', enabled, task)) return
       ports.notice(enabled ? `已在 ${task.domain} 禁用扩展` : `已恢复 ${task.domain} 的扩展`)
     } catch {if (task.current()) ports.notice('无法读取当前网站，请重试', 'error')}
@@ -311,6 +346,8 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     const task = beginRule(enabled);if (!task) return
     try {
       const tabId = await target(task.validating);if (tabId === undefined || !task.validating()) return
+      const canonicalDomain = await task.resolveCanonicalDomain()
+      if (!canonicalDomain || !task.validating()) return
       const cfg = ports.config(), domain = task.domain
       if (cfg.autoTranslate) {ports.notice('所有网站自动翻译已开启，请在完整设置中关闭全局开关');return}
       if (disabled()) {ports.notice(`当前已在 ${domain} 禁用扩展，请先恢复扩展`);return}

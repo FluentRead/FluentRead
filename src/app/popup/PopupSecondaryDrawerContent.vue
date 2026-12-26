@@ -67,8 +67,10 @@
 </template>
 
 <script lang="ts" setup>
-import type {Config} from '@/src/core/config/model';
-import type {QuickTranslationProfile} from '@/src/core/config/quickTranslation';
+import type {
+  PopupQuickTranslationProfileSummary,
+  PopupViewModelV1,
+} from '@/src/core/config/popupViewModel';
 import {useUiI18n} from '@/src/ui/i18n';
 
 export interface PopupDrawerChoiceItem<TValue = string | number> {
@@ -86,11 +88,18 @@ export interface PopupSecondaryDrawerActions {
 
 defineProps<{
   activeDrawer: 'services' | 'hover' | 'selection' | 'appearance' | 'image';
-  config: Config;
+  config: Pick<
+    PopupViewModelV1,
+    'selectionTranslatorMode'
+    | 'selectionTranslatorModeBeforeDisable'
+    | 'disableImageTranslator'
+    | 'selectionAreaEnabled'
+    | 'display'
+  >;
   hoverProfileCount: number;
   hoverPreviewKey: string;
-  quickHoverProfiles: readonly QuickTranslationProfile[];
-  quickProfileSummary: (profile: QuickTranslationProfile) => string;
+  quickHoverProfiles: readonly PopupQuickTranslationProfileSummary[];
+  quickProfileSummary: (profile: PopupQuickTranslationProfileSummary) => string;
   drawerSelectionModes: readonly PopupDrawerChoiceItem[];
   drawerDisplayModes: readonly PopupDrawerChoiceItem[];
   areaPreviewKeys: readonly string[];

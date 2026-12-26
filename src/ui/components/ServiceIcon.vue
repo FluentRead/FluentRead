@@ -82,8 +82,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {getServiceBrandIcon} from '@/src/ui/assets/serviceBrandIcons'
-import {isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI'
-import {isCustomScriptProviderId} from '@/src/core/config/customScriptProvider'
+import {isCustomOpenAIProviderId, isCustomScriptProviderId} from '@/src/core/config/catalog/services'
 
 const props = withDefaults(defineProps<{
   service: string

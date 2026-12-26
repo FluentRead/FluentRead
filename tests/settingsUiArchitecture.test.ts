@@ -598,7 +598,7 @@ describe('options UI composition architecture', () => {
     expect(popup).toMatch(/\bcreatePopupPageActions\s*\(/u)
     expect(pageActions).toMatch(/import\s*\{[^}]*\bisBrowserTabId\b[^}]*\}\s*from\s*['"]@\/src\/platform\/browser\/ids['"]/u)
     expect(pageActions).toMatch(/\bisBrowserTabId\s*\(/u)
-    expect(popup).toContain('requestConfigPatch')
+    expect(popup).toContain('requestPopupPatch')
     expect(popup).toContain('config.interfaceVisibility.popupQuickFeatures')
     expect(popup).toContain('config.value.interfaceVisibility.popupSiteRule')
     expect(popup).toContain('config.interfaceVisibility.popupFooter')
@@ -759,14 +759,13 @@ describe('options UI composition architecture', () => {
 
   it('uses patches for ordinary autosaves and hands pending popup and settings chains to the config service on exit', () => {
     const popup = source('src/app/popup/PopupApp.vue')
+    const popupVmClient = source('src/app/popup/popupVmClient.ts')
     const settings = source('src/features/settings/ui/SettingsSections.vue')
 
-    for (const content of [popup, settings]) {
-      expect(content).toContain('requestConfigPatch')
-      expect(content).toContain('saveDraft: snapshot => persistConfigPatch(snapshot)')
-      expect(content).toContain('useConfigEditor({')
-      expect(content).not.toContain('replace 作为队列 flush/barrier')
-    }
+    expect(settings).toContain('requestConfigPatch')
+    expect(settings).toContain('saveDraft: snapshot => persistConfigPatch(snapshot)')
+    expect(settings).toContain('useConfigEditor({')
+    expect(settings).not.toContain('replace 作为队列 flush/barrier')
     expect(settings).not.toContain('requestConfigSave')
     expect(settings).not.toContain('persistConfigReplace(config.value)')
     expect(settings).toContain('persistConfigPatch(config.value)')
@@ -774,9 +773,16 @@ describe('options UI composition architecture', () => {
     expect(settings).toContain("window.addEventListener('beforeunload', persistOnPageExit);")
     expect(settings).toContain("window.removeEventListener('beforeunload', persistOnPageExit);")
     expect(settings).toContain("window.addEventListener('pagehide', saveOnPageHide);")
+
     expect(popup).not.toContain('requestConfigSave')
+    expect(popup).not.toContain('replace 作为队列 flush/barrier')
+    expect(popup).toContain('requestPopupPatch')
+    expect(popup).toContain('persistConfigPatch(draft)')
     expect(popup).toContain('persistConfigPatch(config.value)')
-    expect(popup).toContain('handoffPendingConfigPatches(sendConfigMessage, sendConfigMessage)')
+    expect(popup).toContain('handoffPendingPopupPatches(sendConfigMessage)')
+    expect(popupVmClient).toContain("mode: 'patch'")
+    expect(popupVmClient).toContain('POPUP_PERSIST_MESSAGE')
+    expect(popupVmClient).toContain('POPUP_PERSIST_BATCH_MESSAGE')
   })
 
   it('hydrates settings drafts through normalizeConfig so nested edits cannot mutate the runtime baseline', () => {

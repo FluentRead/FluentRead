@@ -437,6 +437,7 @@ describe('Wave 2 cs-shared-core decomposition & craft skin CSS slicer', () => {
         expect(names).toContain('shared-feature-domains');
         expect(names).toContain('shared-services-core');
         expect(names).toContain('shared-config-runtime');
+        expect(names).toContain('shared-ui-primitives');
         expect(names).toContain('shared-core');
 
         const seenFiles = new Set<string>();
@@ -460,10 +461,13 @@ describe('Wave 2 cs-shared-core decomposition & craft skin CSS slicer', () => {
         expect(choose('/repo/src/core/config/mangaReaderProfiles.ts')).toBe('cs-feature-domains');
         expect(choose('/repo/src/core/config/manga.ts')).toBe('cs-feature-domains');
         expect(choose('/repo/src/ui/translationLoadingIndicator.ts')).toBe('cs-translation-dom');
-        expect(choose('/repo/src/features/full-page-translation/toolbarStatus.ts')).toBe('cs-shared-core');
+        expect(choose('/repo/src/features/full-page-translation/toolbarStatus.ts')).toBe('cs-ui-primitives');
+        expect(choose('/repo/src/core/config/popupViewModel.ts')).toBe('cs-ui-primitives');
+        expect(choose('/repo/src/core/i18n/language.ts')).toBe('cs-ui-primitives');
+        expect(choose('/repo/src/platform/browser/capabilities.ts')).toBe('cs-ui-primitives');
         expect(choose('/repo/src/services/config/authorityState.ts')).toBe('cs-config-runtime');
         expect(choose('/repo/src/services/translation/capabilities.ts')).toBe('cs-config-runtime');
-        expect(choose('/repo/src/services/translation/errors.ts')).toBe('cs-config-runtime');
+        expect(choose('/repo/src/services/translation/errors.ts')).toBe('cs-ui-primitives');
         expect(choose('/repo/src/services/translation/requestScheduler.ts')).toBe('cs-services-core');
         expect(choose('/repo/src/core/config/validation.ts')).toBe('cs-shared-core');
     });
@@ -865,8 +869,7 @@ describe('Wave 2 pageActions lazy domain binding cancellation & public-suffix ed
             warning: () => '',
             getTab: async () => {
                 if (invalidateAfterGetTab) {
-                    // 1st microtask resumes after getTab() and enters bindTab(); 2nd microtask invalidates during await resolveSiteBaseDomain()
-                    queueMicrotask(() => queueMicrotask(() => actions.invalidate()));
+                    actions.invalidate();
                 }
                 return activeTab;
             },
@@ -878,14 +881,22 @@ describe('Wave 2 pageActions lazy domain binding cancellation & public-suffix ed
             thunderbird: false,
         });
 
-        // 1. Bare public suffix URL resolves to empty domain string
+        // 1. Bare public suffix URL avoids eager tldts on read, then rejects and clears domain on write
         await actions.hydrate();
         expect(state.tabId).toBe(11);
+        expect(state.domain).toBe('co.uk');
+        await actions.setAlways(true);
         expect(state.domain).toBe('');
 
-        // 2. Invalidation mid-bindTab during hydrate() aborts without sending getFullPageTranslationState
-        send.mockClear();
+        // 2. Multi-label TLD matches configured canonical domain on read without loading tldts
+        cfg.alwaysTranslateDomains = ['bbc.co.uk'];
         activeTab = {id: 12, url: 'https://news.bbc.co.uk/article'};
+        await actions.hydrate();
+        expect(state.tabId).toBe(12);
+        expect(state.domain).toBe('bbc.co.uk');
+
+        // 3. Invalidation mid-getTab during hydrate() aborts without sending getFullPageTranslationState
+        send.mockClear();
         invalidateAfterGetTab = true;
         await actions.hydrate();
         expect(state.tabId).toBeNull();

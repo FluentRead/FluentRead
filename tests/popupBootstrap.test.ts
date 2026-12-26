@@ -31,7 +31,17 @@ vi.mock('element-plus', () => Object.fromEntries(
 vi.mock('../src/app/options/OptionsApp.vue', () => ({default: {kind: 'options'}}));
 vi.mock('../src/ui/components/UiSelect.vue', () => ({default: {kind: 'ui-select'}}));
 vi.mock('../src/services/config/store', () => ({config: ports.config, get configReady() {return ports.ready;}, getConfigRevision: () => 0, requestConfigPatch: vi.fn(), getConfigHydrationStatus: () => ports.hydration, subscribeConfig: ports.subscribe}));
+vi.mock('../src/app/popup/popupVmClient', () => ({
+    getPopupVm: () => ports.config,
+    ensurePopupVmReady: async () => {await ports.ready; return ports.config;},
+    getPopupVmHydrationStatus: () => ports.hydration,
+    subscribePopupVm: ports.subscribe,
+    requestPopupPatch: vi.fn(),
+    handoffPendingPopupPatches: vi.fn(),
+}));
+vi.mock('../src/services/interfaceFonts', () => ({createInterfaceFontLoader: vi.fn(), getCachedInterfaceFonts: vi.fn()}));
 vi.mock('../src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: ports.plugin}));
+vi.mock('../src/ui/useThemeMode', () => ({configureThemeConfigSource: vi.fn()}));
 vi.mock('../src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureBundle, prepareUiLanguageBundleForBoot: ports.ensureBundle}));
 vi.mock('../src/ui/interfaceAppearance', () => ({configureInterfaceFontRuntime: vi.fn(), prepareInterfaceFont: ports.font, applyInterfaceSkin: ports.skin, applyInterfaceTheme: ports.theme, applyInterfaceReducedMotion: ports.reducedMotion, persistPopupStartupAppearance: ports.persistStartupAppearance, resolveRuntimeInterfaceSkin: ports.resolveSkin}));
 function deferred() {let resolve!: () => void, reject!: (error: Error) => void; const promise = new Promise<void>((yes, no) => {resolve = yes;reject = no;}); return {promise, resolve, reject};}
@@ -471,7 +481,7 @@ describe('Popup fresh configuration bootstrap', () => {
             pageTransition('pageshow',true);expect(document.documentElement.getAttribute(attribute)).toBe('');
         }
         expect(ports.createApp).toHaveBeenCalledOnce();expect(ports.mount).toHaveBeenCalledOnce();expect(ports.mainLoaded).toHaveBeenCalledOnce();
-        expect(ports.font).toHaveBeenCalledOnce();expect(ports.ensureBundle).toHaveBeenCalledOnce();
+        expect(ports.font).not.toHaveBeenCalled();expect(ports.ensureBundle).toHaveBeenCalledOnce();
         expect(ports.platform).toHaveBeenCalledTimes(browser==='firefox'?1:0);expect(matchMedia).toHaveBeenCalledTimes(browser==='safari'?3:0);
         expect(add.mock.calls.map(([type])=>type)).toEqual(['pagehide','pageshow']);
         ports.unmountCallbacks.forEach(fn=>fn());expect(document.documentElement.hasAttribute(attribute)).toBe(false);
@@ -512,13 +522,13 @@ describe('Popup fresh configuration bootstrap', () => {
         expect(document.documentElement.hasAttribute('data-fluentread-android-popup')).toBe(false);expect(ports.mount).toHaveBeenCalledOnce();
         expect(remove.mock.calls.map(([type])=>type)).toEqual(['pagehide','pageshow']);
     });
-    it.each(['configuration','font'] as const)('挂载前 pending %s 的 persisted hide 仍终止，恢复和异步结果不能补挂载',async pendingResource=>{
-        ports.browser='safari';const gate=deferred();
+    it.each(['configuration','language'] as const)('挂载前 pending %s 的 persisted hide 仍终止，恢复和异步结果不能补挂载',async pendingResource=>{
+        ports.browser='safari';ports.config.uiLanguageSetupCompleted=pendingResource==='language';const gate=deferred();
         vi.stubGlobal('window',Object.assign(new EventTarget(),{matchMedia:vi.fn(()=>({matches:true}))}));
         if(pendingResource==='configuration'){ports.ready=gate.promise;vi.resetModules();bootstrap=await import('../src/app/popup/mount');}
-        else ports.font.mockReturnValueOnce(gate.promise);
+        else ports.ensureBundle.mockReturnValueOnce(gate.promise);
         const pending=bootstrap.mountPreparedPopupApp('#owned');
-        if(pendingResource==='font')await vi.waitFor(()=>expect(ports.font).toHaveBeenCalledOnce());
+        if(pendingResource==='language')await vi.waitFor(()=>expect(ports.ensureBundle).toHaveBeenCalledOnce());
         pageTransition('pagehide',true);pageTransition('pageshow',true);gate.resolve();await pending;pageTransition('pageshow',true);
         expect(ports.createApp).not.toHaveBeenCalled();expect(document.documentElement.hasAttribute('data-fluentread-safari-touch-popup')).toBe(false);
     });
@@ -549,10 +559,10 @@ describe('Popup fresh configuration bootstrap', () => {
         ports.config.uiLanguageSetupCompleted = true; gate.resolve(); await pending;
         expect(ports.createApp).toHaveBeenCalledWith({kind: 'main'});
     });
-    it('loads only the onboarding root, prepares its font and registers normal UI ports', async () => {
+    it('loads only the onboarding root without blocking mount on system font and registers normal UI ports', async () => {
         await bootstrap.mountPreparedPopupApp('#owned');
         expect(ports.mainLoaded).not.toHaveBeenCalled(); expect(ports.ensureBundle).not.toHaveBeenCalled();
-        expect(ports.font).toHaveBeenCalledWith('system'); expect(ports.createApp).toHaveBeenCalledWith({kind: 'onboarding'});
+        expect(ports.font).not.toHaveBeenCalled(); expect(ports.createApp).toHaveBeenCalledWith({kind: 'onboarding'});
         expect(ports.plugin).toHaveBeenCalledWith({documentRoot: document.body, documentTitleKey: 'metadata.popupTitle'});
         expect(ports.use).toHaveBeenCalledWith({kind: 'i18n'}); expect(ports.component).not.toHaveBeenCalled();
         expect(ports.mount).toHaveBeenCalledWith('#owned');
@@ -565,16 +575,15 @@ describe('Popup fresh configuration bootstrap', () => {
         expect(ports.font).not.toHaveBeenCalled(); expect(ports.ensureBundle).not.toHaveBeenCalled(); expect(ports.createApp).not.toHaveBeenCalled();
         expect(remove).toHaveBeenCalledWith('pagehide', expect.any(Function));
     });
-    it.each(['main', 'onboarding', 'font', 'language'] as const)('rechecks blocked hydration after pending %s resources and cleans its exit listener', async resource => {
+    it.each(['main', 'onboarding', 'language'] as const)('rechecks blocked hydration after pending %s resources and cleans its exit listener', async resource => {
         ports.config.uiLanguageSetupCompleted = resource !== 'onboarding';
         const gate = deferred(), remove = vi.spyOn(window, 'removeEventListener');
         if (resource === 'main') ports.mainGate = gate.promise;
         if (resource === 'onboarding') ports.onboardingGate = gate.promise;
-        if (resource === 'font') ports.font.mockReturnValueOnce(gate.promise);
         if (resource === 'language') ports.ensureBundle.mockReturnValueOnce(gate.promise);
         const pending = bootstrap.mountPreparedPopupApp('#owned');
         const outcome = expect(pending).rejects.toThrow('Popup configuration is not ready');
-        const called = resource === 'main' ? ports.mainLoaded : resource === 'onboarding' ? ports.onboardingLoaded : resource === 'font' ? ports.font : ports.ensureBundle;
+        const called = resource === 'main' ? ports.mainLoaded : resource === 'onboarding' ? ports.onboardingLoaded : ports.ensureBundle;
         await vi.waitFor(() => expect(called).toHaveBeenCalledOnce());
         ports.hydration = 'blocked'; gate.resolve(); await outcome;
         expect(ports.createApp).not.toHaveBeenCalled(); expect(remove).toHaveBeenCalledWith('pagehide', expect.any(Function));
@@ -628,15 +637,71 @@ describe('Popup fresh configuration bootstrap', () => {
         const pending = bootstrap.mountPreparedPopupApp('#owned'); await vi.waitFor(() => expect(ports.mainLoaded).toHaveBeenCalledOnce());
         ports.config.uiLanguage = 'ja-JP'; gate.resolve(); await pending;
         expect(ports.ensureBundle.mock.calls.map(([language]) => language)).toEqual(['en-US', 'ja-JP']);
-        expect(ports.font).toHaveBeenCalledOnce(); expect(ports.createApp).toHaveBeenCalledOnce();
+        expect(ports.font).not.toHaveBeenCalled(); expect(ports.createApp).toHaveBeenCalledOnce();
     });
-    it('waits for a newly selected font without preparing the unchanged language again', async () => {
-        ports.config.uiLanguageSetupCompleted = true; const root = deferred(); const font = deferred(); ports.mainGate = root.promise;
-        const pending = bootstrap.mountPreparedPopupApp('#owned'); await vi.waitFor(() => expect(ports.mainLoaded).toHaveBeenCalledOnce());
-        ports.config.interfaceFont = 'inter'; ports.font.mockReturnValueOnce(font.promise); root.resolve();
-        await vi.waitFor(() => expect(ports.font).toHaveBeenCalledTimes(2)); expect(ports.createApp).not.toHaveBeenCalled();
-        font.resolve(); await pending; expect(ports.font).toHaveBeenLastCalledWith('inter');
-        expect(ports.ensureBundle).toHaveBeenCalledOnce(); expect(ports.createApp).toHaveBeenCalledOnce();
+    it('loads non-system interface font asynchronously after mount via rAF without blocking first paint', async () => {
+        ports.config.uiLanguageSetupCompleted = true;
+        ports.config.interfaceFont = 'inter';
+        const frames: FrameRequestCallback[] = [];
+        const cancelAnimationFrame = vi.fn();
+        const target = Object.assign(new EventTarget(), {
+            requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => { frames.push(cb); return frames.length; }),
+            cancelAnimationFrame,
+        });
+        vi.stubGlobal('window', target);
+        const i18nMod = await import('../src/ui/i18n');
+        const themeMod = await import('../src/ui/useThemeMode');
+        await bootstrap.mountPreparedPopupApp('#owned');
+        expect(ports.mount).toHaveBeenCalledOnce();
+        expect(ports.font).not.toHaveBeenCalled();
+        expect(frames).toHaveLength(1);
+        ports.font.mockRejectedValueOnce(new Error('post-paint font failed'));
+        frames[0]!(0);
+        await vi.waitFor(() => expect(ports.font).toHaveBeenCalledWith('inter'));
+
+        // Verify registered UI ports execute cleanly (i18n + theme) including zh-CN fast-path & non-zh-CN bundle load
+        const i18nPorts = (i18nMod.configureUiI18nRuntimePorts as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0];
+        expect(i18nPorts.getUiLanguage()).toBe('en-US');
+        await expect(i18nPorts.configReady).resolves.toBeUndefined();
+        expect(i18nPorts.getConfigRevision()).toBeUndefined();
+        await i18nPorts.requestConfigPatch({to: 'ja'});
+        expect(await i18nPorts.ensureUiLanguageBundle('zh-CN')).toBe(true);
+        await i18nPorts.ensureUiLanguageBundle('en-US');
+        const themePorts = (themeMod.configureThemeConfigSource as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0];
+        expect(themePorts.getConfig()).toBe(ports.config);
+        const themeSpy = vi.fn();
+        const unsubTheme = themePorts.subscribe(themeSpy);
+        expect(themeSpy).toHaveBeenCalledWith(ports.config);
+        unsubTheme();
+
+        // Trigger a subsequent font update via subscriber, then dispose before rAF fires to verify cancelAnimationFrame
+        const fontSub = ports.subscribe.mock.calls[0]?.[0];
+        fontSub?.({...ports.config, interfaceFont: 'roboto'});
+        expect(frames).toHaveLength(2);
+        ports.unmountCallbacks.forEach(fn => fn());
+        expect(cancelAnimationFrame).toHaveBeenCalledWith(2);
+        // Firing stale rAF callback after dispose does nothing
+        frames[1]!(0);
+        // Second mount in same module hits idempotent ensurePopupUiPortsRegistered early return
+        await bootstrap.mountPreparedPopupApp('#owned');
+    });
+    it('falls back to setTimeout(0) for post-paint font when requestAnimationFrame is unavailable, skips zh-CN bundle load, and cancels pending timer on unmount', async () => {
+        vi.useFakeTimers();
+        ports.config.uiLanguageSetupCompleted = true;
+        ports.config.uiLanguage = 'zh-CN';
+        ports.config.interfaceFont = 'roboto';
+        vi.stubGlobal('window', new EventTarget());
+        await bootstrap.mountPreparedPopupApp('#owned');
+        expect(ports.ensureBundle).not.toHaveBeenCalled();
+        expect(ports.font).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        await vi.waitFor(() => expect(ports.font).toHaveBeenCalledWith('roboto'));
+        // Reschedule via subscriber then unmount before timer fires to cover clearTimeout path
+        const fontSub = ports.subscribe.mock.calls.at(-1)?.[0];
+        fontSub?.({...ports.config, interfaceFont: 'manrope'});
+        ports.unmountCallbacks.forEach(fn => fn());
+        await vi.advanceTimersByTimeAsync(1);
+        expect(ports.font).toHaveBeenCalledTimes(1);
     });
     it('does not mount after its page leaves during configuration hydration', async () => {
         const target = new EventTarget(); vi.stubGlobal('window', target); const remove = vi.spyOn(target, 'removeEventListener');
@@ -647,8 +712,9 @@ describe('Popup fresh configuration bootstrap', () => {
     });
     it('does not mount after its page leaves during asset preparation', async () => {
         const target = new EventTarget(); vi.stubGlobal('window', target); const remove = vi.spyOn(target, 'removeEventListener');
-        const gate = deferred(); ports.font.mockReturnValueOnce(gate.promise);
-        const pending = bootstrap.mountPreparedPopupApp('#owned'); await vi.waitFor(() => expect(ports.font).toHaveBeenCalledOnce());
+        ports.config.uiLanguageSetupCompleted = true;
+        const gate = deferred(); ports.ensureBundle.mockReturnValueOnce(gate.promise);
+        const pending = bootstrap.mountPreparedPopupApp('#owned'); await vi.waitFor(() => expect(ports.ensureBundle).toHaveBeenCalledOnce());
         target.dispatchEvent(new Event('pagehide')); ports.hydration = 'blocked'; gate.resolve(); await pending;
         expect(ports.createApp).not.toHaveBeenCalled(); expect(remove).toHaveBeenCalledWith('pagehide', expect.any(Function));
     });
@@ -657,9 +723,9 @@ describe('Popup fresh configuration bootstrap', () => {
         vi.resetModules(); bootstrap = await import('../src/app/popup/mount');
         await expect(bootstrap.mountPreparedPopupApp('#owned')).rejects.toThrow('config failed'); expect(ports.createApp).not.toHaveBeenCalled();
     });
-    it.each(['font', 'language'])('does not mount before required %s preparation succeeds', async type => {
+    it('does not mount before required language preparation succeeds', async () => {
         ports.config.uiLanguageSetupCompleted = true;
-        (type === 'font' ? ports.font : ports.ensureBundle).mockRejectedValueOnce(new Error('asset failed'));
+        ports.ensureBundle.mockRejectedValueOnce(new Error('asset failed'));
         await expect(bootstrap.mountPreparedPopupApp('#owned')).rejects.toThrow('asset failed'); expect(ports.createApp).not.toHaveBeenCalled();
     });
     it('does not mount when its chosen root cannot be loaded', async () => {
@@ -759,7 +825,7 @@ describe('Popup fixed tab host lifecycle', () => {
         pageTransition('pagehide',true);expect(document.documentElement.hasAttribute(attribute)).toBe(false);
         pageTransition('pageshow',true);expect(document.documentElement.getAttribute(attribute)).toBe('');
         expect(ports.currentTab).toHaveBeenCalledOnce();expect(ports.createApp).toHaveBeenCalledOnce();expect(ports.mount).toHaveBeenCalledOnce();
-        expect(ports.mainLoaded).toHaveBeenCalledOnce();expect(ports.ensureBundle).toHaveBeenCalledOnce();expect(ports.font).toHaveBeenCalledOnce();
+        expect(ports.mainLoaded).toHaveBeenCalledOnce();expect(ports.ensureBundle).toHaveBeenCalledOnce();expect(ports.font).not.toHaveBeenCalled();
         expect(add.mock.calls.map(([type])=>type)).toEqual(['pagehide','pageshow']);
         ports.unmountCallbacks.forEach(fn=>fn());expect(document.documentElement.hasAttribute(attribute)).toBe(false);
         expect(remove.mock.calls.map(([type])=>type)).toEqual(['pagehide','pageshow']);

@@ -253,6 +253,7 @@ describe('configMessageHandlers 组合层安全 wiring（watch 驱逐与信任�
             prepareConfigSaveRequest: vi.fn(),
             prepareConfigPatchRequest: vi.fn(),
             saveConfig: vi.fn(),
+            subscribeConfig: vi.fn(() => () => {}),
             incrementConfigCount: vi.fn(),
             applyConfigHistoryAction: vi.fn(async () => ({cursor: 0})),
         }));

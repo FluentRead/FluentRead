@@ -50,6 +50,7 @@ beforeEach(async () => {
   vi.doMock('webextension-polyfill', () => ({default: {i18n: {getUILanguage: fixture.locale}}}))
   vi.doMock('@/src/ui/i18n', () => ({useUiI18n: () => ({language: fixture.language, t: (key: string) => key, translateLegacy: (text: string) => fixture.language.value === 'en-US' && text === '自动检测' ? 'Detect language' : text})}))
   vi.doMock('@/src/core/config/catalog', () => ({options: fixture.options, getMultilingualTargetLanguageLabel: fixture.label}))
+  vi.doMock('@/src/core/config/catalog/targetLanguageLabels', () => ({getMultilingualTargetLanguageLabel: fixture.label}))
   vi.doMock('@/src/services/config/store', () => ({config: fixture.config, subscribeConfig: fixture.subscribe}))
   vi.doMock('@/src/ui/interfaceAppearance', () => ({applyInterfaceSkin: (value: string) => fixture.appearance('skin', value), applyInterfaceFont: (value: string) => fixture.appearance('font', value), applyInterfaceTheme: (value: string) => fixture.appearance('theme', value)}))
   vi.doMock('@/src/ui/components/UiSelectLite.vue', () => ({default: {inheritAttrs: false, props: ['options', 'touchHeight', 'modelValue', 'disabled'], setup(props: any, {attrs, slots, expose}: any) {

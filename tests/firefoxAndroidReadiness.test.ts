@@ -13,6 +13,7 @@ vi.mock('webextension-polyfill', () => ({
 }));
 import {installBackgroundBadge} from '@/src/app/background/badgeRuntime';
 import {TabTranslationStateStore} from '@/src/app/background/tabTranslationState';
+import {createDefaultPopupViewModel} from '@/src/core/config/popupViewModel';
 import {
     applyRuntimeBrowserConstraints,
     hasCaptureVisibleTabApi,
@@ -468,7 +469,26 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
             browserCapabilities: {browser: 'firefox', manifestVersion: 2},
         }));
         vi.stubGlobal('browser', {
-            runtime: {getPlatformInfo: vi.fn(async () => ({os: 'android'}))},
+            runtime: {
+                getPlatformInfo: vi.fn(async () => ({os: 'android'})),
+                getManifest: () => ({version: '0.0.44'}),
+                sendMessage: vi.fn(async () => ({
+                    success: true,
+                    vm: {
+                        ...createDefaultPopupViewModel('0.0.44'),
+                        uiLanguageSetupCompleted: true,
+                        uiLanguage: 'zh-CN',
+                        interfaceFont: 'system',
+                        interfaceSkin: 'default',
+                        interfaceSkinMode: 'fixed',
+                        theme: 'light',
+                    },
+                })),
+            },
+            storage: {
+                session: {get: vi.fn(async () => ({}))},
+                onChanged: {addListener: vi.fn(), removeListener: vi.fn()},
+            },
             tabs: {getCurrent: vi.fn(async () => undefined)},
             extension: {getViews: vi.fn(() => [])},
         });

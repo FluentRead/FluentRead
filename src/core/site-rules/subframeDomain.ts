@@ -117,15 +117,23 @@ function hostnameMatchesDomain(hostname: string, domain: string): boolean {
 }
 
 function isSiteInDomainList(input: string | URL, domains: unknown): boolean {
-    if (!Array.isArray(domains) || domains.length === 0) return false;
+    return findMatchingSiteDomain(input, domains) !== null;
+}
+
+/**
+ * 在后台已规范化的域名列表中按点对齐后缀查找命中项，返回命中的规范域名。
+ * 供 Popup 只读打开时复用后台规范名单（如 `news.bbc.co.uk` 命中 `bbc.co.uk`），避免首屏加载 tldts。
+ */
+export function findMatchingSiteDomain(input: string | URL, domains: unknown): string | null {
+    if (!Array.isArray(domains) || domains.length === 0) return null;
     const hostname = extractNormalizedHostname(input);
-    if (!hostname) return false;
+    if (!hostname) return null;
     for (const item of domains) {
         if (typeof item !== 'string') continue;
         const normalized = extractNormalizedHostname(item);
-        if (normalized && hostnameMatchesDomain(hostname, normalized)) return true;
+        if (normalized && hostnameMatchesDomain(hostname, normalized)) return normalized;
     }
-    return false;
+    return null;
 }
 
 export function isAlwaysTranslateSite(input: string | URL, domains: unknown): boolean {

@@ -120,6 +120,27 @@ export const referenceAiPlatformServices = Object.freeze([
 
 export const customModelString = '自定义模型' as const;
 
+export const CUSTOM_OPENAI_PROVIDER_ID_PREFIX = 'custom:' as const;
+export const LEGACY_CUSTOM_OPENAI_PROVIDER_ID = 'custom' as const;
+const CUSTOM_OPENAI_PROVIDER_SUFFIX = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+
+export const CUSTOM_SCRIPT_PROVIDER_ID_PREFIX = 'custom-script:' as const;
+const CUSTOM_SCRIPT_PROVIDER_SUFFIX = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+
+/** 只接受保留的旧 ID 或带 custom: 前缀的稳定新 ID。 */
+export function isCustomOpenAIProviderId(value: unknown): value is string {
+    if (value === LEGACY_CUSTOM_OPENAI_PROVIDER_ID) return true;
+    if (typeof value !== 'string' || !value.startsWith(CUSTOM_OPENAI_PROVIDER_ID_PREFIX)) return false;
+    return CUSTOM_OPENAI_PROVIDER_SUFFIX.test(value.slice(CUSTOM_OPENAI_PROVIDER_ID_PREFIX.length));
+}
+
+/** 只接受 `custom-script:` 前缀加稳定后缀，截断或空后缀不能变成另一服务。 */
+export function isCustomScriptProviderId(value: unknown): value is string {
+    return typeof value === 'string'
+        && value.startsWith(CUSTOM_SCRIPT_PROVIDER_ID_PREFIX)
+        && CUSTOM_SCRIPT_PROVIDER_SUFFIX.test(value.slice(CUSTOM_SCRIPT_PROVIDER_ID_PREFIX.length));
+}
+
 /** 解析实际发送给 provider 的模型。 */
 export function resolveConfiguredModel(selectedModel?: string, customModel?: string): string {
     return selectedModel === customModelString ? customModel || '' : selectedModel || '';

@@ -7,17 +7,20 @@
  */
 
 import {isRecord} from '@/src/shared/function/guards';
+import {
+    CUSTOM_OPENAI_PROVIDER_ID_PREFIX,
+    LEGACY_CUSTOM_OPENAI_PROVIDER_ID,
+    isCustomOpenAIProviderId,
+} from './catalog/services';
 import {getCustomScriptServiceOptions, type CustomScriptProvider} from './customScriptProvider';
 
+export {CUSTOM_OPENAI_PROVIDER_ID_PREFIX, LEGACY_CUSTOM_OPENAI_PROVIDER_ID, isCustomOpenAIProviderId};
 export const MAX_CUSTOM_OPENAI_MODELS_PER_PROVIDER = 50 as const;
 export const MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH = 80 as const;
 export const MAX_CUSTOM_OPENAI_PROVIDER_ENDPOINT_LENGTH = 2_048 as const;
 export const MAX_CUSTOM_OPENAI_MODEL_LENGTH = 256 as const;
-export const CUSTOM_OPENAI_PROVIDER_ID_PREFIX = 'custom:' as const;
-export const LEGACY_CUSTOM_OPENAI_PROVIDER_ID = 'custom' as const;
 export const CUSTOM_OPENAI_RESERVED_MODEL_ID = '自定义模型' as const;
 
-const CUSTOM_OPENAI_PROVIDER_SUFFIX = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
 const CUSTOM_OPENAI_PROVIDER_ID_ATTEMPTS = 32;
 let fallbackIdSequence = 0;
 
@@ -62,13 +65,6 @@ export function normalizeCustomOpenAIModels(
         if (models.length >= MAX_CUSTOM_OPENAI_MODELS_PER_PROVIDER) break;
     }
     return models;
-}
-
-/** 只接受保留的旧 ID 或带 custom: 前缀的稳定新 ID。 */
-export function isCustomOpenAIProviderId(value: unknown): value is string {
-    if (value === LEGACY_CUSTOM_OPENAI_PROVIDER_ID) return true;
-    if (typeof value !== 'string' || !value.startsWith(CUSTOM_OPENAI_PROVIDER_ID_PREFIX)) return false;
-    return CUSTOM_OPENAI_PROVIDER_SUFFIX.test(value.slice(CUSTOM_OPENAI_PROVIDER_ID_PREFIX.length));
 }
 
 /**

@@ -34,7 +34,8 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import UiSelectLite from '@/src/ui/components/UiSelectLite.vue';
-import {getMultilingualTargetLanguageLabel, options} from '@/src/core/config/catalog';
+import {translationLanguageOptions} from '@/src/core/language/catalog';
+import {getMultilingualTargetLanguageLabel} from '@/src/core/config/catalog/targetLanguageLabels';
 import {useUiI18n} from '@/src/ui/i18n';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {getVisualViewportRect, observeVisualViewport, type VisualViewportRect} from '@/src/platform/dom/visualViewport';
@@ -49,7 +50,8 @@ const pageExited = ref(false);
 let persistedHidden = false;
 let terminal = false;
 const controlRevision = ref(0);
-const choices = computed(() => props.source ? options.from : options.to);
+const fromLanguageOptions = [{value: 'auto', label: '自动检测'}, ...translationLanguageOptions];
+const choices = computed(() => props.source ? fromLanguageOptions : translationLanguageOptions);
 const context = useSettingsActionContext(() => !props.disabled && !pageExited.value,
   () => [Boolean(props.source), props.modelValue, menuOpen.value]);
 let releaseViewport: (() => void) | undefined;

@@ -16,10 +16,15 @@ const FILES = new Set(['config.json', 'generation_config.json', 'preprocessor_co
   'onnx/encoder_model_fp16.onnx', 'onnx/decoder_model_merged_fp16.onnx', 'onnx/encoder_model.onnx']);
 const MAX_FILE_BYTES = 256 * 1024 * 1024;
 const SMALL_LARGE_FILE_MAX_BYTES = 384 * 1024 * 1024;
-const SUPPORTED_MODELS = ['tiny', 'base', 'small'];
+const SENSEVOICE_MODEL_ID = 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17';
+const SENSEVOICE_FILES = new Set(['model.int8.onnx', 'tokens.txt']);
+const SUPPORTED_MODELS = ['tiny', 'base', 'small', 'sensevoice-small'];
 function knownModelFile(url) {
-  const match = String(url).match(/^https:\/\/modelscope\.cn\/models\/onnx-community\/whisper-(tiny|base|small)\/resolve\/master\/(.+)$/);
-  return match && FILES.has(match[2]) ? {model: match[1], name: match[2]} : null;
+  const value = String(url);
+  const match = value.match(/^https:\/\/modelscope\.cn\/models\/onnx-community\/whisper-(tiny|base|small)\/resolve\/master\/(.+)$/);
+  if (match && FILES.has(match[2])) return {model: match[1], name: match[2]};
+  const svMatch = value.match(/^https:\/\/huggingface\.co\/csukuangfj\/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17\/resolve\/main\/(.+)$/);
+  return svMatch && SENSEVOICE_FILES.has(svMatch[1]) ? {model: 'sensevoice-small', name: svMatch[1]} : null;
 }
 // Larger bound is specific to canonical Small FP32 encoder (~336 MiB) and Small FP16 decoder (~294 MiB).
 function modelFileMaxBytes(url) {
@@ -31,15 +36,19 @@ function modelFileMaxBytes(url) {
 }
 function modelSourceIdentity(entry) {
   const known = knownModelFile(entry.url);
-  assert.ok(known, 'Only registered public Whisper URLs may be transferred');
-  const modelId = 'onnx-community/whisper-' + known.model;
+  assert.ok(known, 'Only registered public model URLs may be transferred');
+  const isSenseVoice = known.model === 'sensevoice-small';
+  const modelId = isSenseVoice ? SENSEVOICE_MODEL_ID : 'onnx-community/whisper-' + known.model;
   for (const key of ['actualModelId', 'sourceModelId']) if (entry[key] !== undefined) assert.equal(entry[key], modelId, 'Cache scope must identify the actual canonical model');
   if (entry.controllerModelAlias !== undefined) assert.equal(entry.controllerModelAlias, known.model, 'Model aliases are not canonical cache sources');
   if (entry.sourceUrl !== undefined) {
     const name = known.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const source = String(entry.sourceUrl).match(new RegExp('^https://huggingface\\.co/onnx-community/whisper-' + known.model + '/resolve/(master|[a-f0-9]{40})/' + name + '$'));
+    const sourcePattern = isSenseVoice
+      ? new RegExp('^https://(?:huggingface\\.co|hf-mirror\\.com)/' + SENSEVOICE_MODEL_ID + '/resolve/(main|[a-f0-9]{40})/' + name + '$')
+      : new RegExp('^https://huggingface\\.co/onnx-community/whisper-' + known.model + '/resolve/(master|[a-f0-9]{40})/' + name + '$');
+    const source = String(entry.sourceUrl).match(sourcePattern);
     assert.ok(entry.sourceUrl === entry.url || source, 'Model source must be the matching canonical public model/file');
-    if (entry.sourceRevision !== undefined) assert.equal(entry.sourceRevision, source ? source[1] : 'master', 'Model source revision disagrees with its URL');
+    if (entry.sourceRevision !== undefined) assert.equal(entry.sourceRevision, source ? source[1] : (isSenseVoice ? 'main' : 'master'), 'Model source revision disagrees with its URL');
   }
   if (known.model === 'small') {
     assert.equal(entry.sourceModelId, modelId, 'Small imports require explicit canonical source identity');
@@ -155,8 +164,11 @@ async function startTransferServer({entries, origin, directory, signal, onFile} 
           fs.renameSync(temporary, file);
         } catch (error) {fs.rmSync(temporary, {force: true}); throw error;}
         finally {streams.delete(output);}
+        const known = knownModelFile(entry.url);
+        const isSenseVoice = known.model === 'sensevoice-small';
+        const modelId = isSenseVoice ? SENSEVOICE_MODEL_ID : 'onnx-community/whisper-' + known.model;
         transfer = {url: entry.url, file: entry.file, contentType: entry.contentType, bytes, sha256: hash.digest('hex'),
-          sourceModelId: 'onnx-community/whisper-' + knownModelFile(entry.url).model, actualModelId: 'onnx-community/whisper-' + knownModelFile(entry.url).model, sourceUrl: entry.url, sourceRevision: 'master', wallMs: Date.now() - startedAt};
+          sourceModelId: modelId, actualModelId: modelId, sourceUrl: entry.url, sourceRevision: isSenseVoice ? 'main' : 'master', wallMs: Date.now() - startedAt};
         response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(transfer));
       } else return fail(405);
       transfers.push(transfer); onFile?.(transfer);
@@ -186,13 +198,13 @@ async function startTransferServer({entries, origin, directory, signal, onFile} 
   return {url: `http://127.0.0.1:${port}/${token}`, transfers, close};
 }
 async function seedModelCache(control, {directory, models = ['tiny', 'base'], signal, fileTimeoutMs = 120000, onFile, preflightOnly = false} = {}) {
-  assert.ok(models.length > 0 && models.every(model => SUPPORTED_MODELS.includes(model)), 'Only tiny/base/small model caches are supported');
+  assert.ok(models.length > 0 && models.every(model => SUPPORTED_MODELS.includes(model)), 'Only tiny/base/small/sensevoice-small model caches are supported');
   assert.ok(Number.isSafeInteger(fileTimeoutMs) && fileTimeoutMs > 0, 'Transfer timeout must be positive');
   const verified = await loadVerifiedModelCache(directory, {signal});
-  // Confirm extension-origin fetch/CacheStorage with a small JSON before any weight transfer.
+  // Confirm extension-origin fetch/CacheStorage with a small JSON/text metadata file before any weight transfer.
   const eligible = verified.entries.filter(entry => models.includes(knownModelFile(entry.url).model)).sort((a, b) => a.bytes - b.bytes);
-  const preflight = eligible.find(entry => knownModelFile(entry.url).name.endsWith('.json') && entry.bytes <= 2 * 1024 * 1024);
-  assert.ok(preflight, 'A small registered JSON file is required for loopback preflight');
+  const preflight = eligible.find(entry => /\.(?:json|txt)$/.test(knownModelFile(entry.url).name) && entry.bytes <= 2 * 1024 * 1024);
+  assert.ok(preflight, 'A small registered JSON or text file is required for loopback preflight');
   const entries = preflightOnly ? [preflight] : [preflight, ...eligible.filter(entry => entry !== preflight)];
   const server = await startTransferServer({entries, origin: extensionOrigin(control), signal, onFile});
   const started = Date.now();
@@ -219,13 +231,18 @@ async function seedModelCache(control, {directory, models = ['tiny', 'base'], si
   } finally {await server.close();}
 }
 async function exportModelCache(control, {directory, models = ['tiny', 'base'], existingEntries = [], fileTimeoutMs = 120000, signal} = {}) {
-  assert.ok(models.length > 0 && models.every(model => SUPPORTED_MODELS.includes(model)), 'Only tiny/base/small model caches are supported');
+  assert.ok(models.length > 0 && models.every(model => SUPPORTED_MODELS.includes(model)), 'Only tiny/base/small/sensevoice-small model caches are supported');
   assert.ok(Number.isSafeInteger(fileTimeoutMs) && fileTimeoutMs > 0, 'Transfer timeout must be positive');
   const cached = await control.evaluate(async () => (await (await caches.open('transformers-cache')).keys()).map(request => request.url));
   const entries = cached.flatMap(url => {
     const known = knownModelFile(url);
+    const contentType = known?.name.endsWith('.json')
+      ? 'application/json'
+      : known?.name.endsWith('.txt')
+        ? 'text/plain; charset=utf-8'
+        : 'application/octet-stream';
     return known && models.includes(known.model) && !existingEntries.some(entry => entry.url === url)
-      ? [{url, file: `${known.model}/${known.name}`, contentType: known.name.endsWith('.json') ? 'application/json' : 'application/octet-stream', maxBytes: modelFileMaxBytes(url)}] : [];
+      ? [{url, file: `${known.model}/${known.name}`, contentType, maxBytes: modelFileMaxBytes(url)}] : [];
   });
   if (!entries.length) return [];
   const server = await startTransferServer({entries, origin: extensionOrigin(control), directory, signal});

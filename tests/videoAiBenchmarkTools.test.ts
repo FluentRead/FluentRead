@@ -17,22 +17,32 @@ const require = createRequire(import.meta.url);
 const {runBenchmarkSmoke} = require('../scripts/testing/video-ai-benchmark-smoke.cjs') as {
     runBenchmarkSmoke: () => Promise<{success: boolean; checks: string[]; maxEvaluateArgumentBytes: number; transferredBytes: number}>;
 };
-const {knownModelFile, modelFileMaxBytes, modelSourceIdentity, loadVerifiedModelCache, exportModelCache} = require('../scripts/testing/model-cache-transfer.cjs') as {
+const {knownModelFile, modelFileMaxBytes, modelSourceIdentity, loadVerifiedModelCache, seedModelCache, exportModelCache} = require('../scripts/testing/model-cache-transfer.cjs') as {
     knownModelFile: (url: string) => {model: string; name: string} | null;
     modelFileMaxBytes: (url: string) => number;
     modelSourceIdentity: (entry: Record<string, unknown>) => {model: string; name: string};
-    loadVerifiedModelCache: (directory: string) => Promise<unknown>;
-    exportModelCache: (control: unknown, options: Record<string, unknown>) => Promise<unknown>;
+    loadVerifiedModelCache: (directory: string) => Promise<{entries: Array<Record<string, unknown>>}>;
+    seedModelCache: (control: unknown, options: Record<string, unknown>) => Promise<{entries: number; preflight: {url: string; passed: boolean}}>;
+    exportModelCache: (control: unknown, options: Record<string, unknown>) => Promise<Array<Record<string, unknown>>>;
 };
 
-const {modelResultMetadata} = require('../scripts/testing/video-ai-corpus.cjs') as {
+const {canonicalModelId, productionWindowSecondsForModel, modelResultMetadata} = require('../scripts/testing/video-ai-corpus.cjs') as {
+    canonicalModelId: (model: string) => string;
+    productionWindowSecondsForModel: (model: string) => number;
     modelResultMetadata: (model: string, result?: Record<string, unknown>) => Record<string, unknown>;
 };
 const smallScope = 'https://modelscope.cn/models/onnx-community/whisper-small/resolve/master/';
+const senseVoiceModelId = 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17';
+const senseVoiceScope = `https://huggingface.co/${senseVoiceModelId}/resolve/main/`;
 const canonicalSmall = (name: string) => ({
     url: smallScope + name, file: 'small/' + name,
     sourceModelId: 'onnx-community/whisper-small', actualModelId: 'onnx-community/whisper-small',
     sourceUrl: smallScope + name, sourceRevision: 'master',
+});
+const canonicalSenseVoice = (name: string) => ({
+    url: senseVoiceScope + name, file: 'sensevoice-small/' + name,
+    sourceModelId: senseVoiceModelId, actualModelId: senseVoiceModelId,
+    sourceUrl: senseVoiceScope + name, sourceRevision: 'main',
 });
 
 describe('video AI benchmark tools', () => {
@@ -136,14 +146,14 @@ describe('video AI benchmark tools', () => {
         } finally {fs.rmSync(temporary, {recursive: true, force: true});}
     });
 
-    it('keeps CLI defaults at Tiny/Base and plans explicit Small without a browser', () => {
+    it('keeps CLI defaults at Tiny/Base and plans explicit Small and SenseVoice without a browser', () => {
         const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'fluentread-small-cli-plan-'));
         try {
             const pcm = Buffer.alloc(32000), audio = path.join(temporary, 'speech.pcm16le');
             fs.writeFileSync(audio, pcm);
             const manifest = path.join(temporary, 'corpus.json');
             fs.writeFileSync(manifest, JSON.stringify({samples: [{id: 'unit-english', file: 'speech.pcm16le', format: 'pcm16le', reference: 'hello', language: 'en', durationMs: 1000, sha256: createHash('sha256').update(pcm).digest('hex'), source: {kind: 'hermetic-test', license: 'self-created'}}]}));
-            for (const models of [undefined, 'small']) {
+            for (const models of [undefined, 'small', 'sensevoice-small']) {
                 const output = path.join(temporary, models || 'default');
                 const script = path.resolve(__dirname, '../scripts/run-video-ai-recognition-benchmark.cjs');
                 const args = [script, '--validate-only', '--corpus-manifest', manifest, '--artifacts-dir', output, ...(models ? ['--models', models] : [])];
@@ -153,10 +163,119 @@ describe('video AI benchmark tools', () => {
                 expect(report.browserLaunched).toBe(false);
                 expect(report.allCasesSucceeded).toBeNull();
                 expect(report.scope).toContain('no browser or ASR executed');
-                expect(report.models).toEqual(models ? ['small'] : ['tiny', 'base']);
+                expect(report.models).toEqual(models ? [models] : ['tiny', 'base']);
                 expect(report.casePlan).toHaveLength(models ? 2 : 4);
-                expect(new Set(report.casePlan.map((entry: {model: string}) => entry.model))).toEqual(new Set(models ? ['small'] : ['tiny', 'base']));
+                expect(new Set(report.casePlan.map((entry: {model: string}) => entry.model))).toEqual(new Set(models ? [models] : ['tiny', 'base']));
+                if (models === 'sensevoice-small') {
+                    expect(report.evidence).toContain('Real production local ASR');
+                }
             }
+        } finally {fs.rmSync(temporary, {recursive: true, force: true});}
+    });
+
+    it('supports SenseVoice canonical identity, metadata, production window, and tokens.txt cache roundtrip', async () => {
+        expect(canonicalModelId('sensevoice-small')).toBe(senseVoiceModelId);
+        expect(canonicalModelId('small')).toBe('onnx-community/whisper-small');
+        expect(() => canonicalModelId('unknown-model')).toThrow('Unsupported benchmark model');
+        expect(productionWindowSecondsForModel('tiny')).toBe(10);
+        expect(productionWindowSecondsForModel('base')).toBe(14);
+        expect(productionWindowSecondsForModel('small')).toBe(14);
+        expect(productionWindowSecondsForModel('sensevoice-small')).toBe(14);
+        expect(() => productionWindowSecondsForModel('unknown-model')).toThrow('Unsupported benchmark model');
+
+        expect(modelResultMetadata('sensevoice-small', {model: 'sensevoice-small', dtype: 'q8', encoderDtype: 'q8', decoderDtype: 'q8'})).toMatchObject({
+            requestedModelId: senseVoiceModelId,
+            actualModelId: senseVoiceModelId,
+            workerReportedModel: 'sensevoice-small',
+            encoderDtype: 'q8',
+            decoderDtype: 'q8',
+            precisionReportedComplete: true,
+        });
+        expect(modelResultMetadata('sensevoice-small', {model: 'small', dtype: 'q8', encoderDtype: 'q8', decoderDtype: 'q8'})).toMatchObject({
+            requestedModelId: senseVoiceModelId,
+            actualModelId: null,
+            workerReportedModel: 'small',
+        });
+
+        expect(knownModelFile(senseVoiceScope + 'model.int8.onnx')).toEqual({model: 'sensevoice-small', name: 'model.int8.onnx'});
+        expect(knownModelFile(senseVoiceScope + 'tokens.txt')).toEqual({model: 'sensevoice-small', name: 'tokens.txt'});
+        expect(modelFileMaxBytes(senseVoiceScope + 'model.int8.onnx')).toBe(256 * 1024 * 1024);
+        expect(modelFileMaxBytes(senseVoiceScope + 'tokens.txt')).toBe(256 * 1024 * 1024);
+        expect(modelSourceIdentity(canonicalSenseVoice('model.int8.onnx')).model).toBe('sensevoice-small');
+        expect(modelSourceIdentity({
+            ...canonicalSenseVoice('tokens.txt'),
+            sourceUrl: `https://hf-mirror.com/${senseVoiceModelId}/resolve/main/tokens.txt`,
+            sourceRevision: 'main',
+        }).model).toBe('sensevoice-small');
+        expect(modelSourceIdentity({
+            ...canonicalSenseVoice('tokens.txt'),
+            sourceUrl: `https://huggingface.co/${senseVoiceModelId}/resolve/${'b'.repeat(40)}/tokens.txt`,
+            sourceRevision: 'b'.repeat(40),
+        }).model).toBe('sensevoice-small');
+        for (const badUrl of [
+            senseVoiceScope + 'arbitrary.onnx',
+            `https://huggingface.co/${senseVoiceModelId}/resolve/master/tokens.txt`,
+            `https://modelscope.cn/models/${senseVoiceModelId}/resolve/main/tokens.txt`,
+        ]) expect(knownModelFile(badUrl)).toBeNull();
+        for (const change of [
+            {actualModelId: 'onnx-community/whisper-small'},
+            {sourceModelId: 'onnx-community/whisper-small'},
+            {controllerModelAlias: 'small'},
+            {sourceRevision: 'master'},
+            {sourceUrl: `https://huggingface.co/onnx-community/whisper-small/resolve/main/tokens.txt`},
+        ]) expect(() => modelSourceIdentity({...canonicalSenseVoice('tokens.txt'), ...change})).toThrow();
+
+        const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'fluentread-sensevoice-cache-'));
+        try {
+            const svDir = path.join(temporary, 'sensevoice-small');
+            fs.mkdirSync(svDir, {recursive: true});
+            const tokens = Buffer.from('<blank> 0\n<unk> 1\n', 'utf8');
+            const weights = Buffer.alloc(1024, 7);
+            fs.writeFileSync(path.join(svDir, 'tokens.txt'), tokens);
+            fs.writeFileSync(path.join(svDir, 'model.int8.onnx'), weights);
+            const entries = [
+                {...canonicalSenseVoice('tokens.txt'), bytes: tokens.length, sha256: createHash('sha256').update(tokens).digest('hex')},
+                {...canonicalSenseVoice('model.int8.onnx'), bytes: weights.length, sha256: createHash('sha256').update(weights).digest('hex')},
+            ];
+            fs.writeFileSync(path.join(temporary, 'manifest.json'), JSON.stringify({entries}));
+
+            const store = new Map<string, {body: Buffer; headers: Record<string, string>}>();
+            const origin = 'chrome-extension://' + 'c'.repeat(32);
+            const control = {
+                url: () => origin + '/popup.html',
+                evaluate: (fn: (...args: unknown[]) => unknown, input: unknown) => vm.runInNewContext('(' + fn.toString() + ')(input)', {
+                    input, fetch, Response, ReadableStream, AbortController, setTimeout, clearTimeout,
+                    isSecureContext: true, location: {origin},
+                    caches: {
+                        open: async () => ({
+                            put: async (url: string, response: Response) => {
+                                store.set(url, {body: Buffer.from(await response.arrayBuffer()), headers: Object.fromEntries(response.headers)});
+                            },
+                            match: async (url: string) => store.has(url) ? new Response(new Uint8Array(store.get(url)!.body), {headers: store.get(url)!.headers}) : undefined,
+                            keys: async () => [...store.keys()].map(url => ({url})),
+                        }),
+                    },
+                }),
+            };
+
+            const seeded = await seedModelCache(control, {directory: temporary, models: ['sensevoice-small']});
+            expect(seeded.entries).toBe(2);
+            expect(seeded.preflight).toMatchObject({url: senseVoiceScope + 'tokens.txt', passed: true});
+
+            const exportDir = path.join(temporary, 'export');
+            fs.mkdirSync(exportDir);
+            const exported = await exportModelCache(control, {directory: exportDir, models: ['sensevoice-small']});
+            expect(exported).toHaveLength(2);
+            const tokensEntry = exported.find(item => item.file === 'sensevoice-small/tokens.txt');
+            expect(tokensEntry).toMatchObject({
+                contentType: 'text/plain; charset=utf-8',
+                sourceModelId: senseVoiceModelId,
+                actualModelId: senseVoiceModelId,
+                sourceRevision: 'main',
+            });
+            fs.writeFileSync(path.join(exportDir, 'manifest.json'), JSON.stringify({entries: exported}));
+            const verified = await loadVerifiedModelCache(exportDir);
+            expect(verified.entries).toHaveLength(2);
         } finally {fs.rmSync(temporary, {recursive: true, force: true});}
     });
 });

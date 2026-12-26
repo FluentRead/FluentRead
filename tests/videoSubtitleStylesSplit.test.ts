@@ -42,7 +42,13 @@ describe('videoSubtitleStyles split byte identity', () => {
     expect(css).toContain('#fr-trans-menu');
     expect(css).toContain('--fr-k-fill');
     expect(css.includes('${')).toBe(false);
-    expect(digest).toBe('6bc0480a511e4d4f17cd69f223f667f4c043cb9bb56f9bdc40a9a89745d7531b');
+    expect(digest).toBe('18a3d458035048f10e6270a1851daa308a3e4c0654289308715ecb3141ba7152');
+  });
+
+  it('uses a balanced 2x2 grid for local ASR model options while keeping 3 columns for downloads', () => {
+    const css = buildVideoSubtitleStyleText(SAMPLE_TOKENS);
+    expect(css).toMatch(/#fr-trans-menu \.fluent-read-video-model-options\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\) !important;/s);
+    expect(css).toMatch(/#fr-trans-menu \.fluent-read-video-menu-downloads\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\) !important;/s);
   });
 
   it('softens embedded video player button icon states with accessible focus, reduced-motion, and forced-colors rules', () => {

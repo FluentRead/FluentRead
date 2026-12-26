@@ -59,12 +59,11 @@ vi.mock('@/src/shared/onnx/wasmBinary', async () => {
     };
 });
 const webGpuMocks = vi.hoisted(() => ({
-    probeWebGpu: vi.fn(async () => ({available: false, info: ''})),
+    probeWebGpuAdapter: vi.fn(async () => ({available: false, f16: false, info: ''})),
 }));
 
 vi.mock('@/src/shared/onnx/webgpu', () => webGpuMocks);
 const modelCacheMocks = vi.hoisted(() => ({
-    cacheVideoAiQ8ModelFiles: vi.fn(async () => undefined),
     createVideoAiModelCache: vi.fn(async (): Promise<any> => ({cache: {}, localCache: {}})),
 }));
 vi.mock('@/src/features/video-subtitle/offscreen/modelCache', () => ({
@@ -89,12 +88,12 @@ async function waitForWorkerMessages(scope: Record<string, any>, count: number):
     }
 }
 
-async function loadProtocolWorker(transcriber: any, backend: 'webgpu' | 'wasm' = 'wasm') {
+async function loadProtocolWorker(transcriber: any, backend: 'webgpu' | 'wasm' = 'wasm', f16 = false) {
     vi.resetModules();
     const scope = createWorkerScope();
     vi.stubGlobal('self', scope);
     vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-    webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: backend === 'webgpu', info: 'native GPU'});
+    webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: backend === 'webgpu', f16, info: 'native GPU'});
     workerMocks.pipeline.mockReset().mockResolvedValue(transcriber);
     (await import('@/src/app/offscreen/videoTranscriptionWorker')).startVideoTranscriptionWorkerApp();
     return scope;
@@ -305,12 +304,14 @@ describe('视频 AI Worker timestamp parser', () => {
             expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 1, success: false, error: '本地视频 AI 推理超过 15 秒', retryWithCpu: true});
         } finally {vi.useRealTimers();vi.unstubAllGlobals();}
     });
-    it.each(['webgpu', 'wasm'])('Small 使用独立真实模型 ID 和固定混合精度，暖调用及模型切换诊断准确：%s', async backend => {
+    it.each(['webgpu-fp16', 'webgpu-fallback', 'wasm'] as const)('Small 使用独立真实模型 ID 与目标精度，暖调用及模型切换诊断准确：%s', async mode => {
         vi.resetModules();
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: backend === 'webgpu', info: 'native GPU'});
+        const isWebGpu = mode !== 'wasm';
+        const isFp16 = mode === 'webgpu-fp16';
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: isWebGpu, f16: isFp16, info: 'native GPU'});
         const small: any = vi.fn(async () => ({text: 'A quality subtitle.', chunks: []}));
         small.dispose = vi.fn(async () => undefined);
         const base = vi.fn(async () => ({text: 'A standard subtitle.', chunks: []}));
@@ -318,23 +319,35 @@ describe('视频 AI Worker timestamp parser', () => {
         (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
         scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'small'}});
         await waitForWorkerMessages(scope, 1);
+        const expectedSmallDtype = isFp16 ? 'fp16' : (isWebGpu ? 'q4' : 'q8');
+        const expectedSmallEncoder = isFp16 ? 'fp16' : (isWebGpu ? 'fp32' : 'q8');
         expect(workerMocks.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', 'onnx-community/whisper-small', expect.objectContaining({
-            device: backend, dtype: {encoder_model: 'fp32', decoder_model_merged: 'q4'},
-            session_options: {enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'},
+            device: isWebGpu ? 'webgpu' : 'wasm',
+            dtype: mode === 'webgpu-fallback' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : expectedSmallDtype,
+            session_options: isWebGpu
+                ? {enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential', preferredOutputLocation: {last_hidden_state: 'gpu-buffer'}}
+                : {extra: {optimization: {disable_specified_optimizers: 'QDQSelectorActionTransformer'}}, enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'},
         }));
-        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, model: 'small', backend, dtype: 'q4', encoderDtype: 'fp32', decoderDtype: 'q4'}));
+        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+            success: true, model: 'small', backend: isWebGpu ? 'webgpu' : 'wasm',
+            dtype: expectedSmallDtype, encoderDtype: expectedSmallEncoder, decoderDtype: expectedSmallDtype,
+        }));
         scope.onmessage({data: {requestId: 2, type: 'prepare', model: 'small'}});
         await waitForWorkerMessages(scope, 2);
         scope.onmessage({data: {requestId: 3, type: 'transcribe', model: 'small', sourceLanguage: 'en', audio: new Float32Array(16_000).fill(.04)}});
         await waitForWorkerMessages(scope, 3);
         expect(workerMocks.pipeline).toHaveBeenCalledOnce();
         expect(small).toHaveBeenCalledWith(expect.any(Float32Array), expect.objectContaining({language: 'en', max_new_tokens: 64}));
-        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, model: 'small', encoderDtype: 'fp32', decoderDtype: 'q4'}));
+        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+            success: true, model: 'small', encoderDtype: expectedSmallEncoder, decoderDtype: expectedSmallDtype,
+        }));
         expect(scope.postMessage.mock.calls[2][0].detectedLanguage).toBeUndefined();
         scope.onmessage({data: {requestId: 4, type: 'prepare', model: 'base'}});
         await waitForWorkerMessages(scope, 4);
         expect(small.dispose).toHaveBeenCalledOnce();
-        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, model: 'base', encoderDtype: 'q4', decoderDtype: 'q4'}));
+        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+            success: true, model: 'base', encoderDtype: expectedSmallDtype, decoderDtype: expectedSmallDtype,
+        }));
         // A silent Small request has not loaded Small and must not attribute Base's held session to it.
         scope.onmessage({data: {requestId: 5, type: 'transcribe', model: 'small', audio: new Float32Array(16_000)}});
         await waitForWorkerMessages(scope, 5);
@@ -343,20 +356,18 @@ describe('视频 AI Worker timestamp parser', () => {
         vi.unstubAllGlobals();
     });
 
-    it('Small WASM 混合精度初始化失败时不另下载全 q8 权重', async () => {
+    it('Small WASM q8 初始化失败时直接报错，不偷偷回退下载其他精度', async () => {
         vi.resetModules();
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: false, info: ''});
-        modelCacheMocks.cacheVideoAiQ8ModelFiles.mockClear();
-        workerMocks.pipeline.mockReset().mockRejectedValue(new Error('Small mixed session failed'));
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: false, f16: false, info: ''});
+        workerMocks.pipeline.mockReset().mockRejectedValue(new Error('Small q8 session failed'));
         (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
         scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'small'}});
         await waitForWorkerMessages(scope, 1);
         expect(workerMocks.pipeline).toHaveBeenCalledOnce();
-        expect(modelCacheMocks.cacheVideoAiQ8ModelFiles).not.toHaveBeenCalled();
-        expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 1, success: false, error: 'Small mixed session failed'});
+        expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 1, success: false, error: 'Small q8 session failed'});
         vi.unstubAllGlobals();
     });
 
@@ -372,7 +383,7 @@ describe('视频 AI Worker timestamp parser', () => {
             };
             vi.stubGlobal('self', scope);
             vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-            webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: false, info: ''});
+            webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: false, f16: false, info: ''});
             let iterations = 0;
             const originalHook = () => {
                 const criteria: any[] = [];
@@ -387,7 +398,7 @@ describe('视频 AI Worker timestamp parser', () => {
                 }
                 return {text: 'Incomplete output.', chunks: []};
             });
-            transcriber.model = {config: {model_type: 'whisper'}, _get_stopping_criteria: originalHook};
+            transcriber.model = {config: {model_type: 'whisper'}, generation_config: {eos_token_id: 50257, no_timestamps_token_id: 50363}, _get_stopping_criteria: originalHook};
             workerMocks.pipeline.mockReset().mockResolvedValue(transcriber);
             (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
             scope.onmessage({data: {requestId: 1, type: 'transcribe', model: 'small', sourceLanguage: 'en', audio: new Float32Array(16_000).fill(.04)}});
@@ -403,19 +414,17 @@ describe('视频 AI Worker timestamp parser', () => {
         }
     });
 
-    it.each(['tiny', 'base'])('旧模型的 WASM q8 恢复保留原优化器和真实双模块精度：%s', async model => {
+    it.each(['tiny', 'base', 'small'])('CPU WASM 默认使用 q8 并禁用 QDQSelectorActionTransformer：%s', async model => {
         vi.resetModules();
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: false, info: ''});
-        modelCacheMocks.cacheVideoAiQ8ModelFiles.mockClear();
-        workerMocks.pipeline.mockReset().mockRejectedValueOnce(new Error('q4 failed')).mockResolvedValueOnce(vi.fn());
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: false, f16: false, info: ''});
+        workerMocks.pipeline.mockReset().mockResolvedValueOnce(vi.fn());
         (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
         scope.onmessage({data: {requestId: 1, type: 'prepare', model}});
         await waitForWorkerMessages(scope, 1);
-        expect(modelCacheMocks.cacheVideoAiQ8ModelFiles).toHaveBeenCalledWith(model);
-        expect(workerMocks.pipeline).toHaveBeenLastCalledWith('automatic-speech-recognition', 'onnx-community/whisper-' + model, expect.objectContaining({
+        expect(workerMocks.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', 'onnx-community/whisper-' + model, expect.objectContaining({
             device: 'wasm', dtype: 'q8', session_options: expect.objectContaining({extra: {optimization: {disable_specified_optimizers: 'QDQSelectorActionTransformer'}}}),
         }));
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, model, backend: 'wasm', dtype: 'q8', encoderDtype: 'q8', decoderDtype: 'q8'}));
@@ -431,7 +440,7 @@ describe('视频 AI Worker timestamp parser', () => {
             vi.stubGlobal('self', scope);
             vi.stubGlobal('navigator', {hardwareConcurrency: 1});
             workerMocks.env.version = '3.8.1';
-            webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: false, info: ''});
+            webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: false, f16: false, info: ''});
             let iterations = 0;
             const originalHook = vi.fn(() => {
                 const criteria: any[] = [];
@@ -477,12 +486,12 @@ describe('视频 AI Worker timestamp parser', () => {
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
         workerMocks.pipeline.mockReset();
-        webGpuMocks.probeWebGpu.mockReset();
+        webGpuMocks.probeWebGpuAdapter.mockReset();
         (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
         scope.onmessage({data: {requestId: 1, type: 'transcribe', sourceLanguage: 'auto', audio: new Float32Array(160_000)}});
         await waitForWorkerMessages(scope, 1);
         expect(workerMocks.pipeline).not.toHaveBeenCalled();
-        expect(webGpuMocks.probeWebGpu).not.toHaveBeenCalled();
+        expect(webGpuMocks.probeWebGpuAdapter).not.toHaveBeenCalled();
         expect(scope.postMessage).toHaveBeenCalledWith(expect.objectContaining({success: true, text: '', segments: [], inferenceMs: 0, audioDurationMs: 10_000}));
         vi.unstubAllGlobals();
     });
@@ -492,7 +501,7 @@ describe('视频 AI Worker timestamp parser', () => {
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: false, info: ''});
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: false, f16: false, info: ''});
         const transcriber = vi.fn(async (_audio: Float32Array, _options: Record<string, unknown>) => ({text: 'A complete sentence.', chunks: withTimestamps ? [{timestamp: [.16, 1.16], text: 'A complete sentence.'}] : []}));
         workerMocks.pipeline.mockReset().mockResolvedValue(transcriber);
         (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
@@ -589,7 +598,7 @@ describe('视频 AI Worker timestamp parser', () => {
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockResolvedValue({available: false, info: ''});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: false, f16: false, info: ''});
         const transcriber: any = vi.fn(async (_audio, options) => ({text: options.language === 'zh' ? '我挟天子以令诸侯。' : 'uncertain', chunks: []}));
         transcriber.processor = vi.fn(async () => ({input_features: new workerMocks.Tensor('float32', new Float32Array([0]), [1])}));
         const logits = [[0, 1.1, 1], [0, 0, 9], [0, 0, 9]];
@@ -619,7 +628,7 @@ describe('视频 AI Worker timestamp parser', () => {
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockResolvedValue({available: false, info: ''});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: false, f16: false, info: ''});
         workerMocks.env.version = '3.8.1';
         const tensors: any[] = [];
         const shared = new workerMocks.Tensor('float32', new Float32Array([.1]), [1, 1500, 384]);
@@ -710,7 +719,7 @@ describe('视频 AI Worker timestamp parser', () => {
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockResolvedValue({available: false, info: ''});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: false, f16: false, info: ''});
         const features: any[] = [], encoders: any[] = [];
         const transcriber: any = vi.fn(async (audio, options) => {
             const processed = await transcriber.processor(audio);
@@ -834,7 +843,7 @@ describe('视频 AI Worker timestamp parser', () => {
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockResolvedValue({available: false, info: ''});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: false, f16: false, info: ''});
         const repeated = '全套 不' + '吻'.repeat(50);
         const transcriber: any = vi.fn()
             .mockResolvedValueOnce({text: repeated, chunks: []})
@@ -861,7 +870,7 @@ describe('视频 AI Worker timestamp parser', () => {
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockResolvedValue({available: false, info: ''});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: false, f16: false, info: ''});
         const transcriber: any = vi.fn()
             .mockResolvedValueOnce({text: '看起来正常。', chunks: [{text: '吻'.repeat(50), timestamp: [0, 1]}]})
             .mockResolvedValueOnce({text: '恢复的字幕。', chunks: [{text: '恢复的字幕。', timestamp: [0, 1]}]});
@@ -896,7 +905,7 @@ describe('视频 AI Worker timestamp parser', () => {
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 8});
         workerMocks.pipeline.mockReset();
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: true, info: 'Apple / MTL / GPU'});
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: true, f16: false, info: 'Apple / MTL / GPU'});
         const gpuTranscriber: any = vi.fn(async () => ({text: 'GPU result', chunks: []}));
         gpuTranscriber.dispose = vi.fn(async () => undefined);
         workerMocks.pipeline.mockResolvedValue(gpuTranscriber);
@@ -906,11 +915,11 @@ describe('视频 AI Worker timestamp parser', () => {
         scope.onmessage?.({data: {requestId: 1, type: 'prepare', model: 'tiny'}});
         for (let index = 0; index < 10 && scope.postMessage.mock.calls.length < 1; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
 
-        expect(webGpuMocks.probeWebGpu).toHaveBeenCalledTimes(1);
+        expect(webGpuMocks.probeWebGpuAdapter).toHaveBeenCalledTimes(1);
         expect(workerMocks.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', expect.any(String), expect.objectContaining({
             device: 'webgpu',
             dtype: 'q4',
-            session_options: expect.objectContaining({enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'}),
+            session_options: expect.objectContaining({enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential', preferredOutputLocation: {last_hidden_state: 'gpu-buffer'}}),
         }));
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
             success: true,
@@ -933,7 +942,7 @@ describe('视频 AI Worker timestamp parser', () => {
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 4});
         workerMocks.pipeline.mockReset();
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: true, info: 'Discrete GPU'});
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: true, f16: false, info: 'Discrete GPU'});
 
         const gpuTranscriber: any = vi.fn(async () => ({text: 'should not run', chunks: []}));
         gpuTranscriber.processor = vi.fn(async () => ({input_features: new workerMocks.Tensor('float32', new Float32Array([0]), [1])}));
@@ -965,7 +974,7 @@ describe('视频 AI Worker timestamp parser', () => {
         expect(gpuTranscriber.dispose).toHaveBeenCalledTimes(1);
         expect(workerMocks.pipeline.mock.calls.map(([, , options]) => options.device)).toEqual(['webgpu']);
         expect(workerMocks.pipeline).toHaveBeenCalledTimes(1);
-        expect(webGpuMocks.probeWebGpu).toHaveBeenCalledTimes(1);
+        expect(webGpuMocks.probeWebGpuAdapter).toHaveBeenCalledTimes(1);
         vi.unstubAllGlobals();
     });
 
@@ -975,7 +984,7 @@ describe('视频 AI Worker timestamp parser', () => {
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 4});
         workerMocks.pipeline.mockReset();
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: true, info: 'Discrete GPU'});
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: true, f16: false, info: 'Discrete GPU'});
         const gpuTranscriber: any = vi.fn();
         gpuTranscriber.processor = vi.fn();
         gpuTranscriber.model = vi.fn();
@@ -1007,7 +1016,7 @@ describe('视频 AI Worker timestamp parser', () => {
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 4});
         workerMocks.pipeline.mockReset();
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: true, info: 'Discrete GPU'});
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: true, f16: false, info: 'Discrete GPU'});
         workerMocks.pipeline.mockRejectedValue(new Error('GPU init failed'));
 
         const workerModule = await import('@/src/features/video-subtitle/offscreen/transcription.worker');
@@ -1018,7 +1027,7 @@ describe('视频 AI Worker timestamp parser', () => {
         expect(workerMocks.pipeline.mock.calls.map(([, , options]) => options.device)).toEqual(['webgpu']);
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: false, error: 'GPU init failed', retryWithCpu: true}));
         expect(workerMocks.pipeline).toHaveBeenCalledTimes(1);
-        expect(webGpuMocks.probeWebGpu).toHaveBeenCalledTimes(1);
+        expect(webGpuMocks.probeWebGpuAdapter).toHaveBeenCalledTimes(1);
         vi.unstubAllGlobals();
     });
 
@@ -1028,7 +1037,7 @@ describe('视频 AI Worker timestamp parser', () => {
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 4});
         workerMocks.pipeline.mockReset();
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: true, info: 'Discrete GPU'});
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: true, f16: false, info: 'Discrete GPU'});
         const gpuTranscriber: any = vi.fn(async () => { throw new Error('GPU inference failed'); });
         gpuTranscriber.dispose = vi.fn(async () => undefined);
         workerMocks.pipeline.mockResolvedValue(gpuTranscriber);
@@ -1056,7 +1065,7 @@ describe('视频 AI Worker timestamp parser', () => {
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
         workerMocks.pipeline.mockReset();
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: false, info: ''});
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: false, f16: false, info: ''});
         const cpuTranscriber: any = vi.fn(async () => { throw new Error('CPU inference failed'); });
         workerMocks.pipeline.mockResolvedValue(cpuTranscriber);
 
@@ -1084,7 +1093,7 @@ describe('视频 AI Worker timestamp parser', () => {
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 4});
         workerMocks.pipeline.mockReset();
-        webGpuMocks.probeWebGpu.mockReset().mockResolvedValue({available: true, info: 'Discrete GPU'});
+        webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: true, f16: false, info: 'Discrete GPU'});
         const gpuTranscriber: any = vi.fn(async () => ({text: 'GPU result', chunks: []}));
         gpuTranscriber.dispose = vi.fn(async () => undefined);
         const cpuTranscriber: any = vi.fn(async () => ({text: 'CPU result', chunks: []}));
@@ -1101,8 +1110,8 @@ describe('视频 AI Worker timestamp parser', () => {
 
         expect(gpuTranscriber.dispose).toHaveBeenCalledTimes(1);
         expect(workerMocks.pipeline.mock.calls.map(([, , options]) => options.device)).toEqual(['webgpu', 'wasm']);
-        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'wasm', dtype: 'q4'}));
-        expect(webGpuMocks.probeWebGpu).toHaveBeenCalledTimes(1);
+        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'wasm', dtype: 'q8'}));
+        expect(webGpuMocks.probeWebGpuAdapter).toHaveBeenCalledTimes(1);
         vi.unstubAllGlobals();
     });
 
@@ -1274,7 +1283,7 @@ describe('视频 AI Worker timestamp parser', () => {
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {hardwareConcurrency: 1});
-        webGpuMocks.probeWebGpu.mockResolvedValue({available: false, info: ''});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: false, f16: false, info: ''});
         let callIndex = 0;
         const makeTranscriber = () => {
             const fn: any = vi.fn(async () => {
@@ -1308,5 +1317,168 @@ describe('视频 AI Worker timestamp parser', () => {
         await waitForWorkerMessages(scope, 4);
         expect(base.model).toHaveBeenCalledTimes(1);
         vi.unstubAllGlobals();
+    });
+
+    it('B9 显式语言退化重试与实时短周期重复中断均复用同窗特征与编码，并覆盖 fast Mel 命中与回退', async () => {
+        const makeMelFilters = (nMels = 80, nFreqBins = 201) => {
+            const filters = new Float32Array(nMels * nFreqBins);
+            for (let m = 0; m < nMels; m += 1) filters[m * nFreqBins + (m % nFreqBins)] = 1;
+            return filters;
+        };
+        const runScenario = async (scenario: 'explicit-fast-mel' | 'explicit-fast-mel-no-encoder' | 'explicit-fallback-no-proc-reuse' | 'explicit-encoder-fail' | 'live-rep-abort' | 'auto-fast-mel' | 'webgpu-proxy') => {
+            vi.resetModules();
+            const scope = createWorkerScope();
+            vi.stubGlobal('self', scope);
+            vi.stubGlobal('navigator', {hardwareConcurrency: 1});
+            const prevWasm = workerMocks.env.backends.onnx.wasm;
+            if (scenario === 'webgpu-proxy') {
+                workerMocks.env.backends.onnx.wasm = {proxy: true};
+                webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: true, f16: true, info: 'Proxy GPU'});
+            } else {
+                workerMocks.env.backends.onnx.wasm = {};
+                webGpuMocks.probeWebGpuAdapter.mockReset().mockResolvedValue({available: false, f16: false, info: ''});
+            }
+            const encoders: any[] = [];
+            const features: any[] = [];
+            const logitsRestore = vi.fn();
+            const transcriber: any = vi.fn(async (audio, options) => {
+                if (scenario === 'explicit-fast-mel' || scenario === 'explicit-fast-mel-no-encoder' || scenario === 'explicit-fallback-no-proc-reuse') {
+                    const p = await transcriber.processor(audio);
+                    if (scenario === 'explicit-fast-mel') {
+                        expect(options.encoder_outputs).toBe(encoders[0]);
+                        expect(p.input_features).toBeInstanceOf(workerMocks.Tensor);
+                        expect(p.input_features.dims).toEqual([1, 80, 3000]);
+                    }
+                    if (scenario === 'explicit-fast-mel-no-encoder') {
+                        expect(options.encoder_outputs).toBeUndefined();
+                        expect(p.input_features.dims).toEqual([1, 80, 3000]);
+                    }
+                    if (transcriber.mock.calls.length === 1) return {text: 'Repeated phrase. '.repeat(10), chunks: []};
+                    expect(options).toMatchObject({language: 'en', no_repeat_ngram_size: 4, repetition_penalty: 1.15});
+                    return {text: 'Recovered explicit sentence.', chunks: []};
+                }
+                if (scenario === 'live-rep-abort') {
+                    const criteria = transcriber.model._get_stopping_criteria({max_length: 443});
+                    if (transcriber.mock.calls.length === 1) {
+                        const loopTokens = Array.from({length: 30}, (_, idx) => BigInt(100 + (idx % 3)));
+                        expect(criteria.criteria.some((c: any) => typeof c === 'function' && c([loopTokens])[0])).toBe(true);
+                        return {text: 'short loop', chunks: []};
+                    }
+                    const normalTokens = Array.from({length: 30}, (_, idx) => BigInt(200 + idx));
+                    expect(criteria.criteria.some((c: any) => typeof c === 'function' && c([normalTokens])[0])).toBe(false);
+                    expect(options).toMatchObject({no_repeat_ngram_size: 4, repetition_penalty: 1.15});
+                    return {text: 'Recovered after live loop abort.', chunks: []};
+                }
+                return {text: 'ok', chunks: []};
+            });
+            transcriber.processor = vi.fn(async () => {
+                const feat = new workerMocks.Tensor('float32', new Float32Array([0.1]), [1, 80, 3000]);
+                features.push(feat);
+                return {input_features: feat};
+            });
+            if (scenario === 'explicit-fast-mel' || scenario === 'explicit-fast-mel-no-encoder' || scenario === 'auto-fast-mel' || scenario === 'live-rep-abort') {
+                transcriber.processor.feature_extractor = {
+                    config: {sampling_rate: 16_000, chunk_length: 30, hop_length: 160, n_fft: 400, feature_size: 80, nb_max_frames: 3000, n_samples: 480_000, mel_filters: makeMelFilters()},
+                };
+            }
+            const originalHook = () => ({criteria: [] as unknown[], push(item: unknown) {this.criteria.push(item);}});
+            const originalLogitsHook = () => ({processors: []});
+            transcriber.model = vi.fn(async () => ({logits: new workerMocks.Tensor('float32', new Float32Array([0, 9, 0]), [1, 1, 3])}));
+            Object.assign(transcriber.model, {
+                config: {model_type: 'whisper', is_encoder_decoder: true, is_multilingual: true, decoder_start_token_id: 0},
+                main_input_name: 'input_features',
+                forward_params: ['input_features', 'decoder_input_ids'],
+                generation_config: {
+                    lang_to_id: {'<|en|>': 1, '<|zh|>': 2},
+                    eos_token_id: scenario === 'live-rep-abort' ? [50257] : undefined,
+                    no_timestamps_token_id: scenario === 'live-rep-abort' ? 50363 : undefined,
+                },
+                _get_stopping_criteria: originalHook,
+                _get_logits_processor: originalLogitsHook,
+                ...(scenario === 'explicit-fast-mel-no-encoder' ? {} : {
+                    _prepare_encoder_decoder_kwargs_for_generation: vi.fn(async () => {
+                        if (scenario === 'explicit-encoder-fail') throw new Error('explicit encoder failed');
+                        const enc = new workerMocks.Tensor('float32', new Float32Array([0.1]), [1, 1500, 384]);
+                        encoders.push(enc);
+                        return {encoder_outputs: enc};
+                    }),
+                }),
+            });
+            if (scenario === 'explicit-fallback-no-proc-reuse') {
+                // Non-configurable processor prevents processor reuse so prepareExplicitWindowReuse disposes immediately.
+                Object.defineProperty(transcriber, 'processor', {value: transcriber.processor, configurable: false});
+            }
+            workerMocks.pipeline.mockReset().mockResolvedValue(transcriber);
+            try {
+                (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
+                if (scenario === 'webgpu-proxy') {
+                    scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'tiny'}});
+                    await waitForWorkerMessages(scope, 1);
+                    const opts = workerMocks.pipeline.mock.calls[0][2];
+                    expect(opts.device).toBe('webgpu');
+                    expect(opts.dtype).toBe('fp16');
+                    expect(opts.session_options).not.toHaveProperty('preferredOutputLocation');
+                    expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'webgpu', dtype: 'fp16', encoderDtype: 'fp16', decoderDtype: 'fp16'}));
+                } else {
+                    scope.onmessage({data: {
+                        requestId: 1, type: 'transcribe', model: 'base',
+                        sourceLanguage: scenario === 'auto-fast-mel' ? 'auto' : 'en',
+                        audio: new Float32Array(16_000).fill(0.04),
+                    }});
+                    await waitForWorkerMessages(scope, 1);
+                    if (scenario === 'explicit-fast-mel') {
+                        expect(transcriber.model._prepare_encoder_decoder_kwargs_for_generation).toHaveBeenCalledTimes(1);
+                        expect(transcriber.processor).not.toHaveBeenCalled();
+                        expect(transcriber).toHaveBeenCalledTimes(2);
+                        expect(encoders[0].disposed).toBe(true);
+                        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, text: 'Recovered explicit sentence.'}));
+                    } else if (scenario === 'explicit-fast-mel-no-encoder') {
+                        expect(transcriber.processor).not.toHaveBeenCalled();
+                        expect(transcriber).toHaveBeenCalledTimes(2);
+                        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, text: 'Recovered explicit sentence.'}));
+                    } else if (scenario === 'explicit-fallback-no-proc-reuse') {
+                        // Even without processor reuse, owned.encoder is still retained and reused across retry.
+                        expect(transcriber.model._prepare_encoder_decoder_kwargs_for_generation).toHaveBeenCalledTimes(1);
+                        expect(features[0].disposed).toBe(true);
+                        expect(encoders.every(e => e.disposed)).toBe(true);
+                        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, text: 'Recovered explicit sentence.'}));
+                    } else if (scenario === 'explicit-encoder-fail') {
+                        expect(features[0].disposed).toBe(true);
+                        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: false, error: 'explicit encoder failed'}));
+                    } else if (scenario === 'live-rep-abort') {
+                        expect(transcriber).toHaveBeenCalledTimes(2);
+                        expect(transcriber.model._prepare_encoder_decoder_kwargs_for_generation).toHaveBeenCalledTimes(1);
+                        expect(encoders[0].disposed).toBe(true);
+                        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, text: 'Recovered after live loop abort.'}));
+                    } else if (scenario === 'auto-fast-mel') {
+                        expect(transcriber.processor).not.toHaveBeenCalled();
+                        expect(transcriber.model._prepare_encoder_decoder_kwargs_for_generation).toHaveBeenCalledTimes(1);
+                        expect(encoders[0].disposed).toBe(true);
+                        expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, detectedLanguage: 'en', encoderReuse: true}));
+                    }
+                    expect(transcriber.model._get_logits_processor).toBe(originalLogitsHook);
+                    expect(transcriber.model._get_stopping_criteria).toBe(originalHook);
+                }
+            } finally {
+                workerMocks.env.backends.onnx.wasm = prevWasm;
+                logitsRestore();
+                vi.unstubAllGlobals();
+            }
+        };
+        for (const s of ['explicit-fast-mel', 'explicit-fast-mel-no-encoder', 'explicit-fallback-no-proc-reuse', 'explicit-encoder-fail', 'live-rep-abort', 'auto-fast-mel', 'webgpu-proxy'] as const) {
+            await runScenario(s);
+        }
+    });
+
+    it('自动语种锁在到达复检周期后释放锁定以重新探测语言', async () => {
+        const {createWhisperAutoLanguageLock} = await import('@/src/features/video-subtitle/offscreen/transcription.worker');
+        const lock = createWhisperAutoLanguageLock({minConsecutive: 2, minConfidence: 0.9, recheckInterval: 2});
+        lock.observe('s', 'ja', 0.95);
+        lock.observe('s', 'ja', 0.96);
+        expect(lock.resolve('s')).toEqual({language: 'ja', confidence: 0.96});
+        expect(lock.resolve('s')).toBeNull();
+        expect(lock.resolve('s')).toEqual({language: 'ja', confidence: 0.96});
+        lock.reset('s');
+        expect(lock.resolve('s')).toBeNull();
     });
 });

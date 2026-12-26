@@ -7,7 +7,7 @@ import {
 import {normalizeCompletedVideoAiSubtitleCues} from '@/src/features/video-subtitle/transcriptionCache';
 import type { VideoAiAudioChunk, VideoAiFullCaptureOptions } from '@/src/features/video-subtitle/content/video-ai/fullCapture';
 import {registerVideoPcmWorklet, type PcmWorkletScope} from '@/src/features/video-subtitle/content/video-ai/pcmWorklet';
-import {VideoAiTranscriptStabilizer} from '@/src/features/video-subtitle/content/video-ai/streamingTranscript';
+import {VideoAiTranscriptStabilizer, type VideoAiStabilizedCue} from '@/src/features/video-subtitle/content/video-ai/streamingTranscript';
 import {mergeVideoAiSubtitleCues, normalizeVideoAiSubtitleTimeline} from '@/src/features/video-subtitle/content/video-ai/cueTimeline';
 
 afterEach(() => {
@@ -2226,5 +2226,46 @@ describe('HTML live and long-media playback capture', () => {
     expect(f.controller.finishPlaybackCapture()).toBe(true);
     await vi.waitFor(() => expect(f.controller.getPhase()).toBe('ready'));
     f.controller.destroy();
+  });
+
+  it('rolls back incremental cue progress cleanly when a partial cue is updated on the next window', async () => {
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, setTimeout, clearTimeout});
+    vi.stubGlobal('MediaStream', FullFakeMediaStream);
+    const progressSnapshots: VideoAiStabilizedCue[][] = [];
+    const complete = vi.fn<(cues: VideoAiStabilizedCue[], sessionId: number) => Promise<void>>(async () => undefined);
+    const transcribe = vi.fn()
+      .mockResolvedValueOnce({
+        text: 'First stable sentence is ready now. We opened the lab.',
+        segments: [
+          { startMs: 0, endMs: 2_500, text: 'First stable sentence is ready now.' },
+          { startMs: 10_800, endMs: 11_900, text: 'We opened the lab.' },
+        ],
+      })
+      .mockResolvedValueOnce({
+        text: 'We opened the lab every morning.',
+        segments: [
+          { startMs: 0, endMs: 2_200, text: 'We opened the lab every morning.' },
+        ],
+      });
+    const controller = new VideoAiFullCaptureController({
+      getVideo: () => ({ duration: 24, currentSrc: 'https://video.example/demo.mp4', src: '' } as unknown as HTMLMediaElement),
+      getAudio: async () => new Float32Array(24 * 16_000).fill(0.08),
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onCuesProgress: (cues) => progressSnapshots.push(cues),
+      onTranscriptionComplete: complete,
+      onError: vi.fn(),
+      onStateChange: vi.fn(),
+    });
+    expect(controller.start()).toBe(true);
+    await vi.waitFor(() => expect(controller.getPhase()).toBe('ready'));
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenCalledOnce();
+    const finalCues = complete.mock.calls[0]![0] as VideoAiStabilizedCue[];
+    expect(finalCues.some((cue) => cue.text.includes('every morning'))).toBe(true);
+    expect(finalCues.filter((cue) => cue.text.includes('We opened the lab'))).toHaveLength(1);
+    expect(progressSnapshots.length).toBeGreaterThan(0);
+    controller.destroy();
   });
 });

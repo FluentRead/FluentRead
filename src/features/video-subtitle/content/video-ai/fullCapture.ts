@@ -16,6 +16,7 @@ import {
   VideoAiStreamingResampler,
 } from './audioWindow';
 import {
+  createIncrementalCueMerger,
   mergeVideoAiSubtitleCues,
   normalizeVideoAiSubtitleTimeline,
 } from './cueTimeline';
@@ -61,7 +62,7 @@ export interface VideoAiTranscriptionResult extends VideoAiRecognitionMetadata {
   inferenceMs?: number;
   audioDurationMs?: number;
   threads?: number;
-  dtype?: 'q4' | 'q8';
+  dtype?: 'fp16' | 'q4' | 'q8';
 }
 
 
@@ -296,6 +297,11 @@ export class VideoAiFullCaptureController {
   private fullTranscriptionChain: Promise<void> | null = null;
   private readonly fullTranscriptionStabilizer = new VideoAiTranscriptStabilizer({mode: 'complete'});
   private readonly fullCuesById = new Map<string, VideoAiStabilizedCue>();
+  private readonly fullProgressCueMerger = createIncrementalCueMerger<VideoAiStabilizedCue>({
+    afterMerge: (merged) => merged.filter(cue => !cue.partial).map(cue => ({...cue})),
+    consolidate: consolidateVideoAiFullCues,
+  });
+  private fullDirtyFromMs = Infinity;
   private fullStableCuesDirty = false;
   private fullTranscriptionError: Error | null = null;
   private fullCaptureFinished = false;
@@ -1016,6 +1022,9 @@ export class VideoAiFullCaptureController {
   private absorbCues(incoming: VideoAiStabilizedCue[]): void {
     for (const cue of incoming) {
       const normalized = { ...cue, availableAtMs: 0, translationAvailableAtMs: 0 } as VideoAiStabilizedCue;
+      const existing = this.fullCuesById.get(normalized.cueId!);
+      if (existing) this.fullDirtyFromMs = Math.min(this.fullDirtyFromMs, existing.startMs);
+      this.fullDirtyFromMs = Math.min(this.fullDirtyFromMs, normalized.startMs);
       this.fullCuesById.set(normalized.cueId!, normalized);
       if (!normalized.partial) this.fullStableCuesDirty = true;
     }
@@ -1299,9 +1308,11 @@ export class VideoAiFullCaptureController {
       this.absorbCues(cues);
       if (this.options.onCuesProgress && this.fullStableCuesDirty) {
         this.fullStableCuesDirty = false;
-        const stableCues = normalizeVideoAiSubtitleTimeline(consolidateVideoAiFullCues((mergeVideoAiSubtitleCues([
-          ...this.fullCuesById.values(),
-          ]) as VideoAiStabilizedCue[]).filter(cue => !cue.partial).map(cue => ({...cue})))) as VideoAiStabilizedCue[];
+        const stableCues = this.fullProgressCueMerger.merge(
+          [...this.fullCuesById.values()],
+          this.fullDirtyFromMs,
+        );
+        this.fullDirtyFromMs = Infinity;
         if (stableCues.length > 0) this.options.onCuesProgress(stableCues, session);
         if (!this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
       }
@@ -1327,6 +1338,8 @@ export class VideoAiFullCaptureController {
     this.fullTranscriptionChain = null;
     this.fullTranscriptionStabilizer.reset();
     this.fullCuesById.clear();
+    this.fullProgressCueMerger.reset();
+    this.fullDirtyFromMs = Infinity;
     this.fullStableCuesDirty = false;
     this.fullTranscriptionError = null;
     this.fullCaptureFinished = false;

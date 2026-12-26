@@ -93,7 +93,7 @@ function completeWorker(worker: FakeWorker, model: 'tiny' | 'base' | 'small' = '
 describe('video AI offscreen queue', () => {
     it('keeps completion from discarding a queued warm preparation, then cancels only that queued stream', async () => {
         vi.useFakeTimers();installWorker();const download=deferred();
-        const cache=vi.spyOn(modelCache,'cacheVideoAiQ4ModelFiles').mockReturnValueOnce(download.promise);
+        const cache=vi.spyOn(modelCache,'cacheVideoAiModelFiles').mockReturnValueOnce(download.promise);
         try {
             const storing=prepareLocalVideoTranscriptionModel('tiny');await drain();
             const other=prepareLocalVideoTranscriptionModel('small',{keepWarm:true,streamId:'queued-other'});
@@ -206,7 +206,7 @@ describe('video AI offscreen queue', () => {
         const fetcher = vi.fn(async (_url: string) => new Response('{}', {headers: {'Content-Length': '2', 'Content-Type': 'application/json'}}));
         vi.stubGlobal('fetch', fetcher);
         const reports: import('@/src/core/download/progress').DownloadProgress[] = [];
-        await expect(prepareLocalVideoTranscriptionModel('small', {preference, onProgress: progress => reports.push(progress)})).resolves.toMatchObject({model: 'small', dtype: 'q4'});
+        await expect(prepareLocalVideoTranscriptionModel('small', {preference, onProgress: progress => reports.push(progress)})).resolves.toMatchObject({model: 'small', dtype: 'q8'});
         await drain();
         expect(fetcher).toHaveBeenCalledOnce();
         expect(new URL(fetcher.mock.calls[0][0]).hostname).toBe(host);
@@ -783,7 +783,7 @@ describe('模型预热的有界首音频租期', () => {
         await vi.advanceTimersByTimeAsync(120_000);
         expect(worker.terminated).toBe(true);
         vi.stubGlobal('caches', {open: async () => ({match: async () => new Response(null)})});
-        await expect(prepareLocalVideoTranscriptionModel('tiny', {streamId: 'not-warm-owner'})).resolves.toMatchObject({dtype: 'q4'});
+        await expect(prepareLocalVideoTranscriptionModel('tiny', {streamId: 'not-warm-owner'})).resolves.toMatchObject({dtype: 'q8'});
         await drain();
         expect(FakeWorker.instances).toHaveLength(1);
         await vi.advanceTimersByTimeAsync(120_000);
@@ -793,7 +793,7 @@ describe('模型预热的有界首音频租期', () => {
         installWorker();
         const gate = deferred();
         let emitProgress: ((progress: import('@/src/core/download/progress').DownloadProgress) => void) | undefined;
-        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiQ4ModelFiles').mockImplementation(async (model, onProgress) => {
+        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiModelFiles').mockImplementation(async (model, _dtype, onProgress) => {
             if (model === 'small') {
                 emitProgress = onProgress;
                 await gate.promise;
@@ -815,6 +815,7 @@ describe('模型预热的有界首音频租期', () => {
             const early = prepareLocalVideoTranscriptionModel('small', {onProgress: p => earlyReports.push(p)});
             expect(early).toBe(first);
             expect(earlyReports).toHaveLength(0);
+            await drain();
             expect(emitProgress).toBeDefined();
             emitProgress!({loaded: 0, total: 590_000_000, transfer: {source: 'modelscope', state: 'connecting', attempt: 1, attempts: 3}});
             expect(getActiveVideoAiModelDownloads()).toEqual([
@@ -829,10 +830,10 @@ describe('模型预热的有界首音频租期', () => {
             emitProgress!({loaded: 590_000_000, total: 590_000_000, transfer: {source: 'modelscope', state: 'receiving', attempt: 1, attempts: 3}});
             gate.resolve();
             await expect(Promise.all([first, early, second, queued])).resolves.toEqual([
-                {model: 'small', dtype: 'q4'},
-                {model: 'small', dtype: 'q4'},
-                {model: 'small', dtype: 'q4'},
-                {model: 'base', dtype: 'q4'},
+                {model: 'small', dtype: 'q8'},
+                {model: 'small', dtype: 'q8'},
+                {model: 'small', dtype: 'q8'},
+                {model: 'base', dtype: 'q8'},
             ]);
             expect(getActiveVideoAiModelDownloads()).toEqual([]);
             expect(firstReports).toHaveLength(2);
@@ -873,7 +874,7 @@ describe('模型预热的有界首音频租期', () => {
         // Also verify active non-warm download prepare abort + queued prepare rejection on dispose.
         let capturedSignal: AbortSignal | undefined;
         const gate = deferred();
-        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiQ4ModelFiles').mockImplementationOnce(async (_model, _onProgress, options) => {
+        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiModelFiles').mockImplementationOnce(async (_model, _dtype, _onProgress, options) => {
             capturedSignal = options?.signal;
             await gate.promise;
             if (capturedSignal?.aborted) throw new DOMException('aborted', 'AbortError');
@@ -1090,7 +1091,7 @@ describe('模型预热的有界首音频租期', () => {
     it('rejects a queued prepareJob in drainQueue when another stream acquired activeStreamId before prepare ran', async () => {
         installWorker();
         const downloadGate = deferred();
-        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiQ4ModelFiles').mockReturnValueOnce(downloadGate.promise);
+        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiModelFiles').mockReturnValueOnce(downloadGate.promise);
         try {
             const bgDownload = prepareLocalVideoTranscriptionModel('tiny');
             await drain();

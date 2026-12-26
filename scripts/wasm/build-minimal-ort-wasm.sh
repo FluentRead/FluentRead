@@ -245,6 +245,7 @@ BUILD_ARGS=(
   --cmake_extra_defines
   "onnxruntime_BUILD_UNIT_TESTS=OFF"
   "CMAKE_CXX_STANDARD=20"
+  # Keep -Oz for glue, protobuf, optimizer, and schema TUs; MLAS and CPU kernel targets override to -O3 below.
   "CMAKE_C_FLAGS_MINSIZEREL=-Oz -DNDEBUG"
   "CMAKE_CXX_FLAGS_MINSIZEREL=-Oz -DNDEBUG"
   "CMAKE_EXE_LINKER_FLAGS=-sDYNAMIC_EXECUTION=0"
@@ -590,6 +591,21 @@ if common_h.exists():
             1,
         )
         common_h.write_text(cht, encoding="utf-8")
+# 5f. Compile MLAS and CPU kernel targets with -O3 in MinSizeRel while keeping -Oz for glue/schema/protobuf TUs.
+cmake_root = ort_src / "cmake" / "CMakeLists.txt"
+if cmake_root.exists():
+    cml = cmake_root.read_text(encoding="utf-8")
+    if "FLUENTREAD_MLAS_KERNELS_O3" not in cml:
+        cmake_root.write_text(
+            cml
+            + "\n# FLUENTREAD_MLAS_KERNELS_O3\n"
+            + "foreach(_fr_o3_target onnxruntime_mlas onnxruntime_providers)\n"
+            + "  if(TARGET ${_fr_o3_target})\n"
+            + "    target_compile_options(${_fr_o3_target} PRIVATE $<$<CONFIG:MinSizeRel>:-O3>)\n"
+            + "  endif()\n"
+            + "endforeach()\n",
+            encoding="utf-8",
+        )
 PY
 
 echo "[build-minimal-ort-wasm] Configuring ONNX Runtime WASM (${VARIANT})..."

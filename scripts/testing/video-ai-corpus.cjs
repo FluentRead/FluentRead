@@ -96,13 +96,13 @@ const words = value => String(value).toLowerCase().replace(/[\p{P}\p{S}]/gu, ' '
 function scoreClip(clip, text) {return editMetric(clip.reference, text, clip.metric === 'wer' ? words : characters);}
 function modelResultMetadata(requestedModel, result = {}) {
   assert.ok(['tiny', 'base', 'small'].includes(requestedModel), 'Unsupported benchmark model');
-  const validDtype = value => ['fp32', 'q4', 'q8'].includes(value) ? value : null;
+  const validDtype = value => ['fp32', 'fp16', 'q4', 'q8'].includes(value) ? value : null;
   const encoderDtype = validDtype(result.encoderDtype), decoderDtype = validDtype(result.decoderDtype);
   return {requestedModelId: 'onnx-community/whisper-' + requestedModel,
     actualModelId: result.model === requestedModel ? 'onnx-community/whisper-' + result.model : null,
     workerReportedModel: result.model ?? null, encoderDtype, decoderDtype,
     precisionReportedComplete: encoderDtype !== null && decoderDtype !== null,
     legacyDtype: result.dtype ?? null,
-    expectedSmallPrecision: requestedModel === 'small' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : undefined};
+    expectedSmallPrecision: requestedModel === 'small' ? {encoder_model: 'q8', decoder_model_merged: 'q8'} : undefined};
 }
 module.exports = {loadVideoAiCorpus, languageModes, corpusCases, scoreClip, characters, words, modelResultMetadata};

@@ -5,9 +5,9 @@
  * 模块边界：只编排 Popup 的 Safari 免费池状态与授权前校验，不读写配置存储，也不直接操作标签页消息；页面动作与上下文失效由调用方通过回调注入。
  */
 import {computed, onMounted, onUnmounted, ref, shallowRef, watch, type ComputedRef, type Ref} from 'vue';
-import {services} from '@/src/core/config/catalog';
+import {services} from '@/src/core/config/catalog/services';
 import {FREE_TRANSLATION_PROVIDERS} from '@/src/core/config/freeTranslation';
-import type {Config} from '@/src/core/config/model';
+import type {PopupViewModelV1} from '@/src/core/config/popupViewModel';
 import {waitForSettingsTask} from '@/src/features/settings/model/taskWait';
 import type {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
@@ -22,7 +22,7 @@ import type {PopupPageState} from './pageActions';
 export type SafariFreePoolPageAction = 'toggle' | 'section' | 'retry';
 
 export interface UseSafariFreePoolOptions {
-  config: Ref<Config>;
+  config: Ref<Pick<PopupViewModelV1, 'on' | 'from' | 'to' | 'service' | 'freeTranslationOrder'>>;
   popupContext: ReturnType<typeof useSettingsActionContext>;
   pageContext: ReturnType<typeof useSettingsActionContext>;
   pageState: PopupPageState;
@@ -78,7 +78,7 @@ export function useSafariFreePool(options: UseSafariFreePoolOptions) {
   // 仅在无可用授权线路或权限异常/拒绝时提示；已有可用线路时保持与其他浏览器一致的简洁主界面。
   const safariFreePoolNoticeVisible = computed(() => safariFreePool.value && (
     Boolean(freePoolError.value)
-    || (freePoolAccess.value !== null && freePoolAccess.value.grantedIds.length === 0)
+    || (freePoolAccess.value != null && freePoolAccess.value.grantedIds.length === 0)
   ));
 
   function refreshFreePoolAccess(clearError = true, preserveReady = false): void {

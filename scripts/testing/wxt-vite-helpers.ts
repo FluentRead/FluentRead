@@ -985,15 +985,36 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/features/information-highlight/domain/presentation.ts',
         ],
     }),
+    defineBridgeBundle('ui-primitives', {
+        localFiles: [
+            // 纯零耦合原语叶模块：严禁依赖 cs-shared-core 或 cs-config-runtime，供 Popup、UI 与内容脚本共享
+            'src/platform/browser/capabilities.ts',
+            'src/core/i18n/language.ts',
+            'src/core/i18n/serviceLabels.ts',
+            'src/features/full-page-translation/toolbarStatus.ts',
+            'src/core/language/codes.ts',
+            'src/core/language/chinese.ts',
+            'src/core/language/catalog.ts',
+            'src/core/config/catalog/targetLanguageLabels.ts',
+            'src/core/config/catalog/services.ts',
+            'src/core/config/freeTranslation.ts',
+            'src/platform/dom/visualViewport.ts',
+            'src/core/site-rules/subframeDomain.ts',
+            'src/core/config/interfaceAppearance.ts',
+            'src/core/config/interfaceSkinRandom.ts',
+            'src/core/hotkey/index.ts',
+            'src/core/config/areaTranslation.ts',
+            'src/core/config/sectionTranslation.ts',
+            'src/services/translation/errors.ts',
+            'src/core/config/popupViewModel.ts',
+        ],
+    }),
     defineBridgeBundle('core', {
         bareSpecifiers: ['@ctrl/tinycolor', '@wxt-dev/storage'],
         localFiles: [
-            // Lightweight language codes & scripts (no franc-min / statistical detection tables)
-            'src/core/language/codes.ts',
-            'src/core/language/catalog.ts',
+            // Lightweight language scripts & part-of-speech helpers (no franc-min / statistical detection tables)
             'src/core/language/scripts.ts',
             'src/core/language/partOfSpeech.ts',
-            'src/core/language/chinese.ts',
             // Config model, schemas, catalogs & pure normalization
             'src/core/config/model/configClass.ts',
             'src/core/config/model/normalizeConfig.ts',
@@ -1009,7 +1030,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/config/videoSubtitleAppearance.ts',
             'src/core/config/videoSentenceLearningAppearance.ts',
             'src/core/config/videoSubtitleShortcut.ts',
-            'src/core/config/interfaceAppearance.ts',
             'src/core/config/localTranslation.ts',
             'src/core/config/selectionTts.ts',
             'src/core/config/selectionDictionary.ts',
@@ -1018,15 +1038,12 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/config/vision.ts',
             'src/core/config/catalog/models.ts',
             'src/core/config/catalog/options.ts',
-            'src/core/config/catalog/services.ts',
             'src/core/config/catalog/regions.ts',
             'src/core/config/catalog/prompts.ts',
-            'src/core/config/catalog/targetLanguageLabels.ts',
             'src/core/config/catalog/serviceTypes.ts',
             'src/core/config/sentenceHighlight.ts',
             'src/core/config/quickTranslation.ts',
             'src/core/config/dictionaryWorkspace.ts',
-            'src/core/config/freeTranslation.ts',
             'src/core/config/apiKeyCheckIdentity.ts',
             'src/core/config/doubaoSeedTranslation.ts',
             'src/core/config/deeplx.ts',
@@ -1046,8 +1063,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/config/paragraphCopy.ts',
             'src/core/config/scheduling.ts',
             'src/core/config/commandPalette.ts',
-            'src/core/config/sectionTranslation.ts',
-            'src/core/config/areaTranslation.ts',
             'src/core/config/customBody.ts',
             'src/core/config/modelThinking.ts',
             'src/core/config/apiKeys.ts',
@@ -1056,7 +1071,7 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/config/translationCache.ts',
             'src/core/config/videoCourse.ts',
             'src/core/config/aiRequestTimeout.ts',
-            // Core lightweight schemas, hotkey, i18n, messaging & model helpers
+            // Core lightweight schemas, i18n, messaging & model helpers
             'src/core/glossary/model.ts',
             'src/core/privacy/policy.ts',
             'src/core/site-adaptation/schema.ts',
@@ -1066,10 +1081,7 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/core/messaging/readingAnnotation.ts',
             'src/core/messaging/validation.ts',
             'src/core/messaging/inference.ts',
-            'src/core/hotkey/index.ts',
             'src/core/harness/promptDefaults.ts',
-            'src/core/i18n/language.ts',
-            'src/core/i18n/serviceLabels.ts',
             'src/core/i18n/remoteLanguagePacks.ts',
             'src/core/assets/mirrors.ts',
             'src/core/tts/speechProgress.ts',
@@ -1077,8 +1089,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             // Pure worker-clean platform & shared utilities (never include webextension-polyfill / WXT browser APIs)
             'src/platform/http/errors.ts',
             'src/platform/http/runtime.ts',
-            'src/platform/dom/visualViewport.ts',
-            'src/platform/browser/capabilities.ts',
             'src/platform/storage/credentialContext.ts',
             'src/platform/storage/configEncryption.ts',
             'src/platform/assets/verifiedAssetCache.ts',
@@ -1088,7 +1098,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
             'src/shared/function/throttle.ts',
             'src/shared/function/truncateUtf16.ts',
             'src/shared/function/sha256.ts',
-            'src/features/full-page-translation/toolbarStatus.ts',
             'src/core/config/sensitiveKeys.ts',
         ],
         aliasLocalFiles: [
@@ -1135,7 +1144,6 @@ export const SHARED_CONTENT_BRIDGE_TARGETS: readonly SharedContentBridgeTarget[]
     defineBridgeBundle('config-runtime', {
         localFiles: [
             'src/services/translation/capabilities.ts',
-            'src/services/translation/errors.ts',
             'src/services/config/application.ts',
             'src/services/config/authority.ts',
             'src/services/config/mutationClient.ts',
@@ -1273,13 +1281,16 @@ const SHARED_TEXT_PROCESSING_CHUNK_PATTERN = buildChunkModulePattern([
     'src/core/personal-corrections/public.ts',
 ]);
 
+const SHARED_UI_PRIMITIVES_CHUNK_PATTERN = buildChunkModulePattern([
+    ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-ui-primitives')?.localFiles ?? []),
+]);
+
 const SHARED_CORE_CHUNK_MODULE_PATHS: readonly string[] = [
     ...(SHARED_CONTENT_BRIDGE_TARGETS.find((target) => target.entryName === 'shared-core')?.localFiles ?? []),
     'src/core/config/sensitiveKeys.ts',
     'src/core/config/sectionTranslationRules.ts',
     'src/platform/dom/fullscreen.ts',
     'src/core/site-adaptation/officialRelease.ts',
-    'src/core/site-rules/subframeDomain.ts',
     'src/core/config/harness.ts',
     'src/core/config/inputTranslation.ts',
     'src/core/config/writingReadiness.ts',
@@ -1884,6 +1895,7 @@ export function configureSharedContentScriptBuild(
                         {name: 'cs-services-core', priority: 39, includeDependenciesRecursively: false, test: SHARED_SERVICES_CORE_CHUNK_PATTERN},
                         {name: 'cs-config-runtime', priority: 38, includeDependenciesRecursively: false, test: SHARED_CONFIG_RUNTIME_CHUNK_PATTERN},
                         {name: 'cs-text-processing', priority: 37, includeDependenciesRecursively: false, test: SHARED_TEXT_PROCESSING_CHUNK_PATTERN},
+                        {name: 'cs-ui-primitives', priority: 36, includeDependenciesRecursively: false, test: SHARED_UI_PRIMITIVES_CHUNK_PATTERN},
                         {name: 'cs-shared-core', priority: 35, includeDependenciesRecursively: false, test: SHARED_CORE_CHUNK_PATTERN},
                         {name: 'vue-runtime', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]|[\\/]src[\\/]ui[\\/]i18n[\\/]legacyDom(?:\.[jt]s)?$)/u},
                         {name: 'cs-html-entities', priority: 30, test: /(?:[\\/]node_modules[\\/]entities[\\/]|fluentread-entities-slim|[\\/]src[\\/]shared[\\/]text[\\/]htmlEntities(?:\.[jt]s)?$)/u},

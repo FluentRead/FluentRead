@@ -10,6 +10,8 @@ import * as runtime from 'vue'
 import {parseHTML} from 'linkedom'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {Config, normalizeConfig} from '@/src/core/config/model'
+import {projectPopupViewModel} from '@/src/app/background/popupViewModelMirror'
+import type {PopupViewModelV1} from '@/src/core/config/popupViewModel'
 import {zhCNMessages} from '@/src/core/i18n/messages/zh-CN'
 import {getThunderbirdPopupMessages, thunderbirdPopupMessages} from '@/src/core/i18n/messages/thunderbirdPopup'
 import {enUSMessages} from '@/src/core/i18n/messages/en-US'
@@ -36,7 +38,7 @@ function permissionEvent(kind:'added'|'removed'){for(const listener of permissio
 function permissionText(key:string,params:Record<string,unknown>={}){void bundleRevision.value;if(!localized)return key;const id=locale.value==='en-US'&&englishLoaded?'en-US':'zh-CN';let text=catalogs[id][key]||key;for(const[k,v]of Object.entries(params))text=text.replaceAll('{'+k+'}',String(v));return text}
 const close=vi.fn(),noticeFocus=vi.fn(),patches=vi.fn(),handoff=vi.fn(),getTab=vi.fn(),getSourceTab=vi.fn(),send=vi.fn(),createTab=vi.fn(),openOptions=vi.fn(),runtimeSend=vi.fn(),reloadTab=vi.fn(),openSidepanel=vi.fn()
 const applyInterfaceSkinMock=vi.fn(),applyInterfaceReducedMotionMock=vi.fn(),persistPopupStartupAppearanceMock=vi.fn(),resolveRuntimeInterfaceSkinMock=vi.fn((skin:unknown,_mode?:unknown,_options?:{forceReroll?:boolean})=>skin||'default')
-let config:Config,subscribe:(value:Config)=>void,tabEvents:Record<string,Set<(...args:any[])=>void>>,runtimeEvents:Set<(...args:any[])=>void>
+let config:Config,subscribe:(value:Config)=>void,vmSubscribe:(value:PopupViewModelV1)=>void,vmRevision=1,tabEvents:Record<string,Set<(...args:any[])=>void>>,runtimeEvents:Set<(...args:any[])=>void>
 type ConfigStore = typeof import('@/src/services/config/store')
 type ConfigSender = NonNullable<Parameters<ConfigStore['requestConfigPatch']>[1]>
 type ConfigWireMessage = Parameters<ConfigSender>[0]
@@ -79,7 +81,9 @@ beforeEach(async()=>{
   viewport=Object.assign(document.createElement('div'),{width:320,height:600,offsetLeft:0,offsetTop:0});win.visualViewport=viewport;win.innerWidth=320;win.innerHeight=600;viewportFrames=new Map();let frame=0
   win.requestAnimationFrame=vi.fn((callback:FrameRequestCallback)=>{viewportFrames.set(++frame,callback);return frame});win.cancelAnimationFrame=vi.fn((id:number)=>viewportFrames.delete(id))
   for(const [key,value]of Object.entries({document,window:win,HTMLElement:win.HTMLElement,Event:win.Event,Node:win.Node,navigator:{languages:['zh-CN'],onLine:true}}))vi.stubGlobal(key,value)
-  config=new Config();config.uiLanguageSetupCompleted=true;config.on=true;config.service='google';config.alwaysTranslateDomains=[];config.disabledExtensionDomains=[]
+  config=new Config();config.uiLanguageSetupCompleted=true;config.on=true;config.service='google';config.alwaysTranslateDomains=[];config.disabledExtensionDomains=[];vmRevision=1
+  const projectFixtureVm=(value:Config=config)=>projectPopupViewModel(value,vmRevision,'0.0.35')
+  subscribe=(value:Config)=>{vmRevision+=1;vmSubscribe?.(projectFixtureVm(value))}
   getTab.mockResolvedValue([{id:7,windowId:3,url:'https://example.com/a'}]);send.mockImplementation(async(_id,message)=>message.type==='getFullPageTranslationState'?{isTranslated:false,documentToken:'popup-fixture-document'}:{status:'success',isTranslated:message.action==='fullPage',documentToken:'popup-fixture-document'});createTab.mockResolvedValue({id:8});openOptions.mockResolvedValue(undefined);runtimeSend.mockResolvedValue({success:true})
   getSourceTab.mockResolvedValue({id:7,windowId:3,url:'https://example.com/a'})
   fixture={capabilities:runtime.reactive({browser:'chrome',areaTranslation:true,imageTranslation:true}),ready:Promise.resolve(),darkMode:{matches:false,onchange:null}}
@@ -90,7 +94,16 @@ beforeEach(async()=>{
   vi.doMock('webextension-polyfill',()=>({default:{i18n:{getUILanguage:()=>fixture.browserLocale?.()},tabs:{query:getTab,get:getSourceTab,sendMessage:send,create:createTab,reload:reloadTab,
     ...Object.fromEntries(Object.entries(tabEvents).map(([name,set])=>[name,{addListener:(fn:any)=>set.add(fn),removeListener:(fn:any)=>set.delete(fn)}]))},
     runtime:{id:'fixture-extension',onMessage:{addListener:(fn:any)=>runtimeEvents.add(fn),removeListener:(fn:any)=>runtimeEvents.delete(fn)},getManifest:()=>({version:'0.0.35'}),getURL:(path:string)=>'extension://'+path,sendMessage:runtimeSend,openOptionsPage:openOptions}}}))
-  vi.doMock('@/src/services/config/store',()=>({config,configReady:fixture.ready,subscribeConfig:(fn:typeof subscribe)=>{subscribe=fn;return()=>{}},requestConfigPatch:async(value:unknown)=>patches(value),handoffPendingConfigPatches:(...args:unknown[])=>Promise.resolve(handoff(...args))}))
+  vi.doMock('@/src/services/config/store',()=>({config,configReady:fixture.ready,subscribeConfig:(_fn:typeof subscribe)=>()=>{},requestConfigPatch:async(value:unknown)=>patches(value),handoffPendingConfigPatches:(...args:unknown[])=>Promise.resolve(handoff(...args))}))
+  vi.doMock('@/src/app/popup/popupVmClient',()=>({
+    getPopupVm:()=>projectFixtureVm(),
+    ensurePopupVmReady:async()=>{await fixture.ready;return projectFixtureVm()},
+    refreshPopupVmFromBootstrap:async()=>null,
+    getPopupVmHydrationStatus:()=>'ready',
+    subscribePopupVm:(fn:typeof vmSubscribe)=>{vmSubscribe=fn;return()=>{}},
+    requestPopupPatch:async(value:unknown)=>patches(value),
+    handoffPendingPopupPatches:(...args:unknown[])=>Promise.resolve(handoff(...args)),
+  }))
   vi.doMock('@/src/platform/storage/configStorageRuntime',()=>({get configStorage(){return persistencePort}}))
   vi.doMock('@/src/platform/storage/credentialContext',()=>({isTrustedCredentialStorageContext:()=>true}))
   vi.doMock('@/src/ui/i18n',()=>({useUiI18n:()=>({language:locale,bundleRevision,t:permissionText,translateLegacy:(text:string)=>text})}))
@@ -770,7 +783,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     expect(document.querySelector('[data-popup-quick-feature="highlight"]')).toBeNull()
     expect(document.querySelector('[data-information-highlight-drawer]')).toBeNull()
     expect(state.visiblePopupQuickFeatureIds).not.toContain('highlight')
-    await openFeature('hover');state.config.informationHighlight.enabled=false;state.config.on=false;state.config.on=true
+    await openFeature('hover');config.informationHighlight.enabled=false;subscribe(config);state.config.on=false;state.config.on=true
     getTab.mockResolvedValue([{id:8,windowId:3,url:'https://example.net/b'}]);tabEvent('onUpdated',7,{status:'loading'},{id:7,windowId:3,active:true});await drain()
     vi.advanceTimersByTime(10000);await drain()
     const messages=[...send.mock.calls.map(call=>call[1]),...runtimeSend.mock.calls.map(call=>call[0])]
@@ -945,9 +958,9 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'authentication'}},sender);await drain()
     await openDiagnosticDetails();const preview=document.querySelector('[data-diagnostic-preview]')!
     eventOf(preview)();await drain();expect(document.querySelector('.diagnostic-report pre')).not.toBeNull()
-    if(change==='service')state.config.service='bing'
-    if(change==='key'){state.config.apiKeys.openai=['fixture-key-after'];state.config.token.openai='fixture-key-after'}
-    if(change==='endpoint')state.config.proxy.openai='https://changed-endpoint.example/v1'
+    if(change==='service'){config.service='bing';subscribe(config)}
+    if(change==='key'){config.apiKeys.openai=['fixture-key-after'];config.token.openai='fixture-key-after';subscribe(config)}
+    if(change==='endpoint'){config.proxy.openai='https://changed-endpoint.example/v1';subscribe(config)}
     await drain();expect(document.querySelector('.fluentread-diagnostic')).toBeNull();expect(document.querySelector('.diagnostic-report pre')).toBeNull()
     expect(document.body.textContent).not.toMatch(/fixture-key-before|fixture-key-after|changed-endpoint/)
   })
@@ -993,45 +1006,44 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     send.mockResolvedValueOnce({isTranslated:true});await mount();getTab.mockResolvedValue([{id:8,url:'https://example.net/b'}]);send.mockResolvedValueOnce({isTranslated:false});await eventOf(button('page-translation'))();await drain();expect(commands()).toHaveLength(0);expect(state.currentSiteDomain).toBe('example.net');expect(button('page-translation').getAttribute('aria-pressed')).toBe('false')
   })
   it('子组件缓存的旧站点按钮不通过新 props 和新父回调修改新页面',async()=>{
-    await mount();const old=eventOf(document.querySelector('[data-setting="disable-extension-site"]')!);getTab.mockResolvedValue([{id:8,url:'https://example.net/b'}]);await state.hydrateCurrentSite();await drain();old();await settle();expect(state.config.disabledExtensionDomains).toEqual([]);eventOf(document.querySelector('[data-setting="disable-extension-site"]')!)();await settle();expect(state.config.disabledExtensionDomains).toEqual(['example.net'])
+    await mount();const old=eventOf(document.querySelector('[data-setting="disable-extension-site"]')!);getTab.mockResolvedValue([{id:8,url:'https://example.net/b'}]);await state.hydrateCurrentSite();await drain();old();await drain();expect(state.config.disabledExtensionDomains).toEqual([]);eventOf(document.querySelector('[data-setting="disable-extension-site"]')!)();await vi.waitFor(()=>expect(state.config.disabledExtensionDomains).toEqual(['example.net']))
   })
   it('禁用优先于始终/全局自动翻译，保留偏好并用提示说明网站范围',async()=>{
     config.alwaysTranslateDomains=['example.com'];config.autoTranslate=true;config.disabledExtensionDomains=['example.com'];await mount()
     const always=document.querySelector('[data-setting="always-translate-site"]')!,disabled=document.querySelector('[data-setting="disable-extension-site"]')!
     expect(always.getAttribute('aria-checked')).toBe('false');expect(always.textContent).toContain('自动翻译已暂停');expect(always.getAttribute('title')).toContain('恢复扩展后继续自动翻译');expect(always.getAttribute('aria-description')).toContain('子域名');expect(disabled.getAttribute('title')).toContain('禁用优先于自动翻译')
-    eventOf(disabled)();await drain();expect(state.config.alwaysTranslateDomains).toEqual(['example.com']);expect(state.config.disabledExtensionDomains).toEqual([]);expect(document.querySelector('[data-setting="always-translate-site"]')!.getAttribute('aria-checked')).toBe('true')
+    eventOf(disabled)();await vi.waitFor(()=>expect(state.config.disabledExtensionDomains).toEqual([]));await drain();expect(state.config.alwaysTranslateDomains).toEqual(['example.com']);expect(document.querySelector('[data-setting="always-translate-site"]')!.getAttribute('aria-checked')).toBe('true')
   })
   it('禁用按钮可中断在途翻译，规则保存期间锁定两个开关并在完成后不展示卡片底部提示行',async()=>{
     await mount();const reply=deferred(),commit=deferred();send.mockReturnValueOnce(reply.promise);const pending=eventOf(button('page-translation'))();await drain()
-    const disabled=document.querySelector('[data-setting="disable-extension-site"]')!;expect(disabled.hasAttribute('disabled')).toBe(false);patches.mockReturnValueOnce(commit.promise);eventOf(disabled)();await drain()
+    const disabled=document.querySelector('[data-setting="disable-extension-site"]')!;expect(disabled.hasAttribute('disabled')).toBe(false);patches.mockReturnValueOnce(commit.promise);eventOf(disabled)();await vi.waitFor(()=>expect(state.pageState.busy).toBe(false));await drain()
     expect(state.pageState.busy).toBe(false);expect(state.pageState.savingRule).toBe(true);expect(document.querySelectorAll('.site-rule-saving')).toHaveLength(2);expect(state.notice).toBe('');expect(patches).toHaveBeenCalledWith(expect.objectContaining({disabledExtensionDomains:['example.com']}))
     for(const element of document.querySelectorAll('.site-rule-button')) {expect(element.hasAttribute('disabled')).toBe(true);expect(element.getAttribute('aria-busy')).toBe('true')}
     reply.resolve({status:'success',isTranslated:true});await pending;await drain();expect(state.pageTranslated).toBe(false);commit.resolve(undefined);await drain()
     expect(state.pageState.savingRule).toBe(false);expect(state.notice).toBe('');expect(document.querySelector('.notice')).toBeNull();expect(document.querySelector('[data-setting="disable-extension-site"]')?.textContent).toContain('已禁用扩展')
   })
   it('站点保存失败回读权威配置且不展示卡片底部提示行，不能声称保存或启动翻译',async()=>{
-    await mount();const commit=deferred();patches.mockReturnValueOnce(commit.promise);eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await drain();expect(commands()).toHaveLength(0)
+    await mount();const commit=deferred();patches.mockReturnValueOnce(commit.promise);eventOf(document.querySelector('[data-setting="always-translate-site"]')!)();await vi.waitFor(()=>expect(patches).toHaveBeenCalledOnce());await drain();expect(commands()).toHaveLength(0)
     // 配置服务失败时回读权威存储并订阅回滚，不在翻译卡片增加 .notice 行。
     subscribe({...config,alwaysTranslateDomains:[]} as Config);commit.reject(Error('write failed'));await drain()
     expect(state.pageState.savingRule).toBe(false);expect(state.config.alwaysTranslateDomains).toEqual([]);expect(state.notice).toBe('');expect(document.querySelector('.notice')).toBeNull();expect(commands()).toHaveLength(0)
   })
   it('站点保存保留同 tick 尚未由 post watcher 提交的其他用户草稿',async()=>{
     await mount();const {messages,records}=await attachPersistence()
-    state.config.to='ja';state.config.nativeBatchTranslationEnabled.google=false;state.config.alwaysTranslateDomains=['example.com'];await state.persistSiteRulePatch({alwaysTranslateDomains:['example.com']});await drain()
-    expect(messages).toHaveLength(1);expect(messages[0].config).toMatchObject({to:'ja',nativeBatchTranslationEnabled:{google:false},alwaysTranslateDomains:['example.com']})
-    expect(records.get('local:config')).toMatchObject({to:'ja',nativeBatchTranslationEnabled:{google:false},alwaysTranslateDomains:['example.com']});expect(state.config.to).toBe('ja');expect(state.config.alwaysTranslateDomains).toEqual(['example.com'])
+    state.config.to='ja';state.config.display=0;state.config.alwaysTranslateDomains=['example.com'];await state.persistSiteRulePatch({alwaysTranslateDomains:['example.com']});await drain()
+    expect(messages).toHaveLength(1);expect(messages[0].config).toMatchObject({to:'ja',display:0,alwaysTranslateDomains:['example.com']})
+    expect(records.get('local:config')).toMatchObject({to:'ja',display:0,alwaysTranslateDomains:['example.com']});expect(state.config.to).toBe('ja');expect(state.config.alwaysTranslateDomains).toEqual(['example.com'])
   })
-  it('共享 store 同步捕获嵌套草稿，旧 ACK 不覆盖等待期间的新草稿',async()=>{
+  it('共享 store 同步捕获草稿，旧 ACK 不覆盖等待期间的新草稿',async()=>{
     await mount();const first=deferred<void>(),second=deferred<void>(),{messages,records}=await attachPersistence([first,second])
-    const nestedDraft=state.config.nativeBatchTranslationEnabled
-    state.config.to='ja';state.config.nativeBatchTranslationEnabled.google=false;state.config.alwaysTranslateDomains=['example.com'];const pending=state.persistSiteRulePatch({alwaysTranslateDomains:['example.com']})
-    // 不等待微任务就修改同一个嵌套对象；生产 requestConfigPatch 必须已复制前一份字段值。
-    nestedDraft.google=true;state.config.to='fr';state.config.nativeBatchTranslationEnabled.google=true;await drain()
-    expect(messages).toHaveLength(1);expect(messages[0].config).toMatchObject({to:'ja',nativeBatchTranslationEnabled:{google:false},alwaysTranslateDomains:['example.com']});expect(patches).toHaveBeenCalledTimes(2)
+    state.config.to='ja';state.config.display=0;state.config.alwaysTranslateDomains=['example.com'];const pending=state.persistSiteRulePatch({alwaysTranslateDomains:['example.com']})
+    // 不等待微任务就修改草稿；生产 requestConfigPatch 必须已复制前一份字段值。
+    state.config.to='fr';state.config.display=1;await drain()
+    expect(messages).toHaveLength(1);expect(messages[0].config).toMatchObject({to:'ja',display:0,alwaysTranslateDomains:['example.com']});expect(patches).toHaveBeenCalledTimes(2)
     first.resolve();await pending;await drain()
-    expect(state.config.to).toBe('fr');expect(state.config.nativeBatchTranslationEnabled.google).toBe(true);expect(messages).toHaveLength(2);expect(messages[1].config).toMatchObject({to:'fr',nativeBatchTranslationEnabled:{google:true}});expect(messages[1].config).not.toHaveProperty('alwaysTranslateDomains')
+    expect(state.config.to).toBe('fr');expect(state.config.display).toBe(1);expect(messages).toHaveLength(2);expect(messages[1].config).toMatchObject({to:'fr',display:1});expect(messages[1].config).not.toHaveProperty('alwaysTranslateDomains')
     second.resolve();await persistenceStore!.waitForConfigPersistenceQueue();await drain()
-    expect(records.get('local:config')).toMatchObject({to:'fr',nativeBatchTranslationEnabled:{google:true},alwaysTranslateDomains:['example.com']});expect(state.config.alwaysTranslateDomains).toEqual(['example.com'])
+    expect(records.get('local:config')).toMatchObject({to:'fr',display:1,alwaysTranslateDomains:['example.com']});expect(state.config.alwaysTranslateDomains).toEqual(['example.com'])
   })
   it.each(['url','loading','activate','remove'])('%s 导航事件使已发出的旧翻译回复失效',async kind=>{
     await mount();const reply=deferred();send.mockImplementationOnce(()=>reply.promise);const pending=eventOf(button('page-translation'))();await drain();expect(commands()).toHaveLength(1)
@@ -1804,7 +1816,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
     await mount()
     expect(document.querySelector('[data-testid="popup-command-palette"]')).toBeNull()
     expect(document.querySelector('.header-actions .command-palette-entry')).toBeNull()
-    expect(state.config.commandPaletteEnabled).toBe(true)
+    expect(config.commandPaletteEnabled).toBe(true)
   })
   it('同语种诊断的 switch-language 动作在推荐语言不同时一键切换目标语言并重译，在推荐语言相同时聚焦目标语言下拉框',async()=>{
     localized=true

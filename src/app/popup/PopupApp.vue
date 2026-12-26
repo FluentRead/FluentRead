@@ -29,7 +29,7 @@
       v-if="showLanguageOnboarding"
       :initial-language="onboardingLanguage"
       :enable-scenario-step="true"
-      :current-config="config"
+      :current-config="servicesConfig ?? undefined"
       :apply-scenario-patch="applyOnboardingScenarioPatch"
       @confirmed="handleLanguageOnboardingConfirmed"
     />
@@ -167,7 +167,9 @@
           <template #content><span class="translation-tool-tooltip-copy popup-label-tooltip-copy" data-i18n-ignore>{{ providerSummaryTitle }}</span></template>
           <button class="provider-summary" type="button" data-testid="popup-feature-services" data-i18n-ignore
             :aria-label="providerSummaryLabel" :aria-description="providerSummaryHelp" aria-haspopup="dialog"
-            :aria-expanded="drawerVisible && activeDrawer === 'services'" :onClick="popupActions.services">
+            :aria-expanded="drawerVisible && activeDrawer === 'services'"
+            @pointerenter="prewarmServicesDrawer" @focusin="prewarmServicesDrawer"
+            :onClick="popupActions.services">
             <span class="provider-summary-copy">
               <span class="provider-summary-heading"><small>{{ t('popup.providers.title') }}</small><strong>{{ providerLabel(config.service) }}</strong></span>
               <small v-if="providerSummaryModel" class="provider-summary-model">{{ providerSummaryModel }}</small>
@@ -490,7 +492,7 @@
         </header>
 
       <div v-if="activeDrawer === 'services'" class="drawer-content provider-drawer-content">
-        <PopupServices ref="servicesPanel" :config="config" :service-options="allServiceOptions" :active="drawerVisible && activeDrawer === 'services'" :onClose="drawerActions.close" :onConfigureService="drawerActions.configureService" />
+        <PopupServices v-if="servicesConfig" ref="servicesPanel" :config="servicesConfig" :service-options="allServiceOptions" :active="drawerVisible && activeDrawer === 'services'" :onClose="drawerActions.close" :onConfigureService="drawerActions.configureService" />
       </div>
       <PopupSecondaryDrawerContent
         v-else
@@ -531,46 +533,41 @@ import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '
 import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRefs, watch } from 'vue';
 import browser from 'webextension-polyfill';
 import type {Tabs} from 'webextension-polyfill';
+import type {Config} from '@/src/core/config/model';
 import {
-  config as runtimeConfig,
-  configReady,
-  handoffPendingConfigPatches,
-  requestConfigPatch,
-  subscribeConfig,
-} from '@/src/services/config/store';
-import {normalizeConfig, type Config} from '@/src/core/config/model';
-import {createApiKeyCheckRevision} from '@/src/core/config/apiKeyCheckIdentity';
-import {resolveUiLanguageFromLocale, type UiLanguage} from '@/src/core/i18n';
+  applyPopupPatchToViewModel,
+  clonePopupViewModel,
+  diffPopupPatch,
+  findPopupQuickHotkeyConflict,
+  popupQuickActionKey,
+  type PopupQuickTranslationProfileSummary,
+  type PopupViewModelV1,
+} from '@/src/core/config/popupViewModel';
+import {resolveUiLanguageFromLocale, type UiLanguage} from '@/src/core/i18n/language';
+import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {
   getMultilingualTargetLanguageLabel,
-  options,
-  resolveConfiguredModel,
-  servicesType,
-} from '@/src/core/config/catalog';
-import {getTargetLanguageForUiLanguage} from '@/src/core/config/catalog/targetLanguageLabels';
+  getTargetLanguageForUiLanguage,
+} from '@/src/core/config/catalog/targetLanguageLabels';
 import {isLanguageCodeMatch} from '@/src/core/language/codes';
-import {
-  enabledQuickTranslationProfiles,
-  findEnabledQuickTranslationHotkeyConflict,
-    quickTranslationActionKey,
-  type QuickTranslationProfile,
-} from '@/src/core/config/quickTranslation';
 import {resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {areaTranslationHotkeyDisplayName, resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation';
 import {sectionTranslationHotkeyDisplayName} from '@/src/core/config/sectionTranslation';
-import {
-  getCustomOpenAIProvider,
-  withCustomOpenAIServiceOptions,
-} from '@/src/core/config/customOpenAI';
-import {withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
-import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
-import { getMissingCredentialMessage } from '@/src/core/config/validation';
 import {
   interfaceSkinUsesContentHeight,
   type InterfaceSkin,
   type PopupQuickFeatureId,
 } from '@/src/core/config/interfaceAppearance';
 import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/subframeDomain';
+import {
+  ensurePopupVmReady,
+  getPopupVm,
+  handoffPendingPopupPatches,
+  refreshPopupVmFromBootstrap,
+  requestPopupPatch,
+  subscribePopupVm,
+} from './popupVmClient';
+import type {PopupServicesRuntime} from './popupServicesLoader';
 import {createPopupPageActions, isSafariSiteAccessDiagnostic, type PopupPageState, type PopupSiteRulePatch} from './pageActions';
 import {createPopupTabSource} from './sourceTab';
 import {createPopupPageFontActions, type PopupPageFontState} from './pageFontActions';
@@ -589,7 +586,6 @@ import {createPopupKeydownHandler, observePopupDrawerViewport} from './usePopupD
 import {getEmbeddedPopupTabId, closePopupSurface} from './embedded';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {useSafariFreePool} from './useSafariFreePool';
-import {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
 import {applyInterfaceFont, applyInterfaceReducedMotion, applyInterfaceSkin, persistPopupStartupAppearance, resolveRuntimeInterfaceSkin} from '@/src/ui/interfaceAppearance';
 import {ensureInterfaceSkinStyles} from '@/src/ui/interfaceSkinStyles';
 import {
@@ -611,10 +607,6 @@ import {isBrowserTabId} from '@/src/platform/browser/ids';
 import {canOpenTranslationSidepanel, openTranslationSidepanel} from '@/src/platform/browser/translationSidepanel';
 import {getOriginDisplayHost, hasSafariOriginAccess, requestSafariOriginAccess, toOriginMatchPattern} from '@/src/platform/browser/safariSitePermissions';
 import {createPdfReaderUrl, getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource';
-import {
-  getTranslationServiceUnavailableMessage,
-  isTranslationServiceAvailable,
-} from '@/src/services/translation/capabilities';
 
 type DrawerName = 'services' | 'hover' | 'selection' | 'appearance' | 'image';
 type SettingsSection = 'settings-selection' | 'settings-general' | 'settings-interface' | 'settings-image-translation' | 'settings-area-translation' | 'settings-translation' | 'settings-services' | 'settings-sites' | 'settings-video' | 'settings-vocabulary';
@@ -630,7 +622,10 @@ interface PopupQuickFeatureViewModel {
   ariaLabel?: string;
   open: () => void | Promise<void>;
 }
-import {featureServiceDefinitions, getFeatureService} from '@/src/core/config/featureServices';
+const POPUP_DISPLAY_OPTIONS = [
+  {value: 0, label: '仅译文模式'},
+  {value: 1, label: '双语对照模式'},
+] as const;
 const PopupServices = defineAsyncComponent(() => import('./PopupServices.vue'));
 let donationOverlayPromise: Promise<typeof import('./PopupDonationOverlay.vue')> | undefined;
 const loadDonationOverlay = () => (donationOverlayPromise ??= import('./PopupDonationOverlay.vue'));
@@ -691,8 +686,13 @@ const DiagnosticNotice = defineAsyncComponent({
   errorComponent: diagnosticNoticeFallback,
 });
 const version = browser.runtime.getManifest().version;
-// composition root 已等待配置服务；首次渲染直接使用完整快照，不能先暴露默认布局。
-const config = ref(normalizeConfig(runtimeConfig));
+// composition root 已等待视图模型；首次渲染直接使用完整非敏感快照，不能先暴露默认布局。
+const config = ref<PopupViewModelV1>(clonePopupViewModel(getPopupVm()));
+const servicesRuntime = shallowRef<PopupServicesRuntime | null>(null);
+const servicesConfig = ref<Config | null>(null);
+let servicesLoaderPromise: Promise<PopupServicesRuntime> | undefined;
+let unsubscribeServicesConfig: (() => void) | undefined;
+let lastSyncedServicesSnapshot = '';
 const onboardingLanguage = ref<UiLanguage>('zh-CN');
 const drawerVisible = ref(false);
 const drawerMounted = ref(false);
@@ -765,7 +765,59 @@ const drawerSettingsSection: Record<DrawerName, SettingsSection> = {
   image: 'settings-image-translation',
 };
 const sendConfigMessage = browser.runtime.sendMessage.bind(browser.runtime);
-const persistConfigPatch = (value: unknown) => requestConfigPatch(value, sendConfigMessage);
+let lastSyncedVm: PopupViewModelV1 = clonePopupViewModel(config.value);
+let vmHydrated = false;
+const persistConfigPatch = (value: Partial<PopupViewModelV1>) => {
+  const diff = diffPopupPatch(lastSyncedVm, value);
+  if (diff) lastSyncedVm = applyPopupPatchToViewModel(lastSyncedVm, diff.changes);
+  return requestPopupPatch(value, sendConfigMessage);
+};
+
+function syncVmIfSessionUnavailable(): void {
+  const session = (browser as unknown as {storage?: {session?: {get?: unknown}}}).storage?.session;
+  if (typeof session?.get === 'function' || pageExited.value) return;
+  void refreshPopupVmFromBootstrap();
+}
+
+function prewarmServicesDrawer(): Promise<PopupServicesRuntime | null> {
+  if (servicesRuntime.value) return Promise.resolve(servicesRuntime.value);
+  servicesLoaderPromise ??= import('./popupServicesLoader').then(mod => mod.loadPopupServicesRuntime());
+  return servicesLoaderPromise.then((runtime) => {
+    if (pageExited.value) return null;
+    servicesRuntime.value = runtime;
+    if (!servicesConfig.value) {
+      const normalized = runtime.normalize(runtime.config);
+      lastSyncedServicesSnapshot = JSON.stringify(normalized);
+      servicesConfig.value = normalized;
+      unsubscribeServicesConfig?.();
+      unsubscribeServicesConfig = runtime.subscribe((next) => {
+        if (!servicesConfig.value) return;
+        const nextNormalized = runtime.normalize(next);
+        lastSyncedServicesSnapshot = JSON.stringify(nextNormalized);
+        Object.assign(servicesConfig.value, nextNormalized);
+        syncVmIfSessionUnavailable();
+      });
+    }
+    return runtime;
+  }).catch((error) => {
+    servicesLoaderPromise = undefined;
+    console.warn('[FluentRead] 加载 Popup 服务面板失败', error);
+    return null;
+  });
+}
+
+watch(servicesConfig, (draft) => {
+  if (!draft || !servicesRuntime.value || pageExited.value) return;
+  const serialized = JSON.stringify(draft);
+  if (serialized === lastSyncedServicesSnapshot) return;
+  lastSyncedServicesSnapshot = serialized;
+  pageExitSaveStarted = false;
+  void servicesRuntime.value.persistPatch(draft)
+    .then(() => syncVmIfSessionUnavailable())
+    .catch((error) => {
+      console.warn('[FluentRead] 保存服务分配失败', error);
+    });
+}, {deep: true, flush: 'post'});
 
 function readBrowserUiLocale(): unknown {
   const browserI18n = (browser as unknown as {i18n?: {getUILanguage?: () => unknown}}).i18n;
@@ -788,55 +840,22 @@ const sectionTranslationLabel = computed(() => {
   const shortcut = sectionTranslationHotkeyDisplayName(config.value.sectionTranslationHotkey, config.value.customSectionTranslationHotkey);
   return `${title} · ${t('popup.sectionTranslationShortcut', {shortcut})}`;
 });
-// 自定义接口名称属于用户配置；内置服务才复用旧 UI 名称的本地化。
-const builtInServiceLabels = new Map<string, string>(
-  options.services.filter((item: any) => !item.disabled).map((item: any) => [item.value, item.label]),
-);
-const customProviderNames = computed(() => new Map([...config.value.customOpenAIProviders, ...config.value.compositeTranslationProviders].map(provider => [provider.id, provider.name])));
 const allServiceOptions = computed(() => {
-  if (!drawerMounted.value || activeDrawer.value !== 'services') return [];
-  return withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(
-    options.services,
-    config.value.customOpenAIProviders,
-    config.value.customScriptProviders,
-  ), config.value.compositeTranslationProviders).filter((item: any) => !item.disabled).map((item: any) => {
-    const localizedLabel = customProviderNames.value.get(item.value) ?? translateLegacy(item.label);
-    return {
-      ...item,
-      label: localizedLabel,
-      description: item.description ? translateLegacy(item.description) : item.description,
-      searchTerms: [...(item.searchTerms || []), localizedLabel],
-    };
-  });
+  if (!drawerMounted.value || activeDrawer.value !== 'services' || !servicesRuntime.value || !servicesConfig.value) return [];
+  return servicesRuntime.value.buildServiceOptions(servicesConfig.value, translateLegacy);
 });
 const providerLabel = (service: string) => {
-  const customName = customProviderNames.value.get(service);
+  const customName = config.value.customProviderNames[service];
   if (customName !== undefined) return customName || service;
-  const builtInLabel = builtInServiceLabels.get(service);
+  const builtInLabel = config.value.serviceLabels[service];
   return (builtInLabel ? translateLegacy(builtInLabel) : '') || service;
 };
-const assignedProviders = computed(() => [...new Set([
-  config.value.service,
-  ...featureServiceDefinitions.map(feature => getFeatureService(config.value, feature) || config.value.service),
-  ...enabledQuickTranslationProfiles(config.value.quickTranslationProfiles).map(profile => profile.service).filter(Boolean),
-])]);
+const assignedProviders = computed(() => config.value.assignedProviders);
 const assignedProvidersSlice = computed(() => sliceVisibleAssignedProviders(assignedProviders.value));
 const visibleAssignedProviders = computed(() => assignedProvidersSlice.value.visible);
 const overflowProviderCount = computed(() => assignedProvidersSlice.value.overflow);
-const selectedServiceUnavailableMessage = computed(() => isTranslationServiceDisabled(config.value.disabledTranslationServices, config.value.service)
-  ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(config.value.service));
-const selectedCustomOpenAIProvider = computed(() => getCustomOpenAIProvider(
-  config.value.customOpenAIProviders,
-  config.value.service,
-));
-const aiContextModel = computed(() => selectedCustomOpenAIProvider.value
-  ? config.value.model[config.value.service] || selectedCustomOpenAIProvider.value.models[0] || ''
-  : resolveConfiguredModel(
-    config.value.model[config.value.service],
-    config.value.customModel[config.value.service],
-  ));
 // 服务摘要只呈现该服务支持的配置模型；附加请求体仍可能覆盖最终请求模型。
-const providerSummaryModel = computed(() => servicesType.isUseModel(config.value.service) ? aiContextModel.value : '');
+const providerSummaryModel = computed(() => config.value.providerSummaryModel);
 const providerSummaryModelLabel = computed(() => providerSummaryModel.value
   ? t('featureServices.configuredModel', {model: providerSummaryModel.value}) : '');
 const providerSummaryLabel = computed(() => [t('featureServices.open'), t('featureServices.default'),
@@ -850,8 +869,9 @@ const providerSummaryTitle = computed(() => (assignedProviders.value.length > 1
     ]
   : [providerLabel(config.value.service), providerSummaryModelLabel.value]
 ).filter(Boolean).join('\n'));
-const missingCredentialMessage = computed(() => getMissingCredentialMessage(config.value.service, config.value));
-const credentialWarning = computed(() => selectedServiceUnavailableMessage.value || missingCredentialMessage.value);
+const credentialWarning = computed(() => config.value.credentialWarning === '__SERVICE_DISABLED__'
+  ? t('settings.services.library.serviceDisabledMessage')
+  : config.value.credentialWarning);
 const isThunderbird = browserCapabilities.browser === 'thunderbird';
 const thunderbirdPopupCopy = computed(() => getThunderbirdPopupMessages(language.value));
 const thunderbirdPageNotice = computed(() => isThunderbird && !drawerVisible.value && Boolean(notice.value) && noticeType.value === 'error');
@@ -935,12 +955,12 @@ const siteRuleModuleProps = computed(() => ({
   switchLabel: currentSiteSwitchLabel.value,
   extensionSwitchLabel: currentSiteExtensionSwitchLabel.value,
 }));
-const styleLabel = computed(() => options.styles.find((item: any) => item.value === config.value.style)?.label || '默认样式');
+const styleLabel = computed(() => config.value.styleLabel || '默认样式');
 const defaultHoverHotkey = computed(() => resolveConfiguredHotkey(config.value.hotkey, config.value.customHotkey));
 const defaultHoverEnabled = computed(() => Boolean(defaultHoverHotkey.value && defaultHoverHotkey.value !== 'none'));
 const hoverKey = computed(() => defaultHoverEnabled.value ? defaultHoverHotkey.value : '未设置');
-const quickHoverProfiles = computed(() => enabledQuickTranslationProfiles(config.value.quickTranslationProfiles, 'hover')
-  .filter((profile) => isTranslationServiceAvailable(profile.service || config.value.service)));
+const quickHoverProfiles = computed(() => config.value.quickTranslationProfiles
+  .filter((profile) => profile.enabled && profile.action === 'hover' && profile.serviceAvailable));
 const hoverProfileCount = computed(() => quickHoverProfiles.value.length + (defaultHoverEnabled.value ? 1 : 0));
 const hoverPreviewKey = computed(() => resolveConfiguredHotkey(defaultHoverEnabled.value ? config.value.hotkey
   : quickHoverProfiles.value.length ? 'custom' : config.value.hoverShortcutBeforeDisable,
@@ -948,17 +968,15 @@ const hoverPreviewKey = computed(() => resolveConfiguredHotkey(defaultHoverEnabl
 const hoverSummary = computed(() => quickHoverProfiles.value.length
   ? t('popup.quickTranslation.profileCount', {count: hoverProfileCount.value})
   : defaultHoverEnabled.value ? hoverKey.value.replace('Control', 'Ctrl') : '已关闭');
-function quickProfileSummary(profile: QuickTranslationProfile): string {
+function quickProfileSummary(profile: PopupQuickTranslationProfileSummary): string {
   const service = profile.service || config.value.service;
   const serviceName = providerLabel(service);
-  if (!servicesType.isUseModel(service)) return serviceName;
-  const model = profile.model || resolveConfiguredModel(config.value.model[service], config.value.customModel[service]);
-  return model ? `${serviceName} · ${model}` : serviceName;
+  return profile.model ? `${serviceName} · ${profile.model}` : serviceName;
 }
 const selectionSummary = computed(() => config.value.selectionTranslatorMode === 'disabled'
   ? '已关闭' : config.value.selectionTranslatorTrigger === 'contextMenu'
     ? t('selectionTrigger.contextMenu')
-    : options.selectionTranslatorTriggers.find(item => item.value === config.value.selectionTranslatorTrigger)?.label || '显示图标');
+    : config.value.selectionTriggerLabel || '显示图标');
 const displaySummary = computed(() => currentPageDisplay.value === 1 ? `双语 · ${styleLabel.value}` : '仅显示译文');
 const imageTranslationSummary = computed(() => !browserCapabilities.imageTranslation
   ? '当前浏览器不可用'
@@ -1014,7 +1032,8 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   },
 };});
 const visiblePopupQuickFeatures = computed(() => visiblePopupQuickFeatureIds.value
-  .map((featureId) => popupQuickFeatureViewModels.value[featureId]));
+  .map((featureId) => popupQuickFeatureViewModels.value[featureId])
+  .filter((feature): feature is PopupQuickFeatureViewModel => Boolean(feature)));
 const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译' }[activeDrawer.value]));
 const selectionModes = [
   { value: 'bilingual', label: '双语显示' },
@@ -1037,13 +1056,12 @@ const pageConfigurationIdentity = computed(() => [
   config.value.from,
   config.value.to,
   config.value.display,
-  config.value.model[config.value.service],
-  config.value.customModel[config.value.service],
+  config.value.providerSummaryModel,
   encodeIdentityList(config.value.disabledExtensionDomains),
   encodeIdentityList(config.value.alwaysTranslateDomains),
   config.value.autoTranslate,
   credentialWarning.value,
-  createApiKeyCheckRevision(config.value, config.value.service),
+  config.value.apiKeyCheckRevision,
 ].map(encodeIdentityPart).join('|'));
 const pageContext = useSettingsActionContext(() => popupContext.active.value, () => [pageConfigurationIdentity.value]);
 const isSafari = computed(() => browserCapabilities.browser === 'safari');
@@ -1207,7 +1225,7 @@ const languageSwapButton = computed(() => {
       },
     };
   }
-  const targetOption = options.to.find(item => item.value === decision.nextTarget);
+  const targetOption = translationLanguageOptions.find(item => item.value === decision.nextTarget);
   const nextTargetName = getMultilingualTargetLanguageLabel(decision.nextTarget, targetOption?.label || decision.nextTarget, language.value).split(' / ')[0];
   return {
     label: t('popup.languageSwap.toggleTarget', {language: nextTargetName}),
@@ -1271,7 +1289,7 @@ const thunderbirdAutoTranslateButton = computed(() => {
 const drawerContext = useSettingsActionContext(() => popupContext.active.value && drawerVisible.value,
   () => [config.value, activeDrawer.value, config.value.on, config.value.hotkey, config.value.customHotkey,
     config.value.selectionTranslatorMode, config.value.selectionAreaEnabled,
-    config.value.disableImageTranslator, config.value.display, config.value.service, config.value.enableAIContext,
+    config.value.disableImageTranslator, config.value.display, config.value.service,
     browserCapabilities.areaTranslation, browserCapabilities.imageTranslation]);
 const pageFontState = reactive<PopupPageFontState>({busy: false, error: ''});
 // 全局偏好不绑定标签页或文档身份；已接受的保存由共享配置队列接续。
@@ -1321,7 +1339,7 @@ const drawerSelectionModes = computed(() => {
 });
 const drawerDisplayModes = computed(() => {
   const current = drawerContext.capture();
-  return options.display.map(item => ({...item, disabled: !config.value.on,
+  return POPUP_DISPLAY_OPTIONS.map(item => ({...item, disabled: !config.value.on,
     choose: () => {if (current() && config.value.on) config.value.display = item.value}}));
 });
 watch(popupContext.active, enabled => {if (!enabled) {drawerVisible.value = false;donationVisible.value = false;clearNotice()}}, {flush: 'sync'});
@@ -1384,24 +1402,34 @@ function handleLanguageOnboardingConfirmed(language: UiLanguage): void {
 
 async function applyOnboardingScenarioPatch(patch: Partial<Config>): Promise<void> {
   if (Object.keys(patch).length === 0) return;
-  await persistConfigPatch(patch);
+  const runtime = await prewarmServicesDrawer();
+  if (runtime) {
+    await runtime.persistPatch(patch);
+    syncVmIfSessionUnavailable();
+    return;
+  }
+  await persistConfigPatch(patch as Partial<PopupViewModelV1>);
 }
 
-const configEditor = useConfigEditor({
-  copySnapshot: normalizeConfig,
-  readDraft: () => config.value,
-  writeDraft: snapshot => {Object.assign(config.value, snapshot);},
-  saveDraft: snapshot => persistConfigPatch(snapshot),
-  subscribe: subscribeConfig,
-  ready: configReady,
-  readAuthority: () => runtimeConfig,
-  flush: 'post',
-  onEdited: () => {pageExitSaveStarted = false;},
-  onSaved: () => {},
-  onSaveError: error => console.warn('[FluentRead] 保存 popup 设置失败', error),
-  onReady: () => {},
-  onReadyError: error => console.warn('[FluentRead] 无法读取 popup 配置', error),
+function syncDraftFromVm(snapshot: PopupViewModelV1): void {
+  const cloned = clonePopupViewModel(snapshot);
+  lastSyncedVm = clonePopupViewModel(cloned);
+  Object.assign(config.value, cloned);
+}
+const unsubscribeVm = subscribePopupVm((snapshot) => {
+  syncDraftFromVm(snapshot);
 });
+void ensurePopupVmReady().then((snapshot) => {
+  vmHydrated = true;
+  if (!pageExited.value) syncDraftFromVm(snapshot);
+}).catch((error) => console.warn('[FluentRead] 无法读取 popup 配置', error));
+const stopDraftWatch = watch(config, (draft) => {
+  if (!hydrated.value || !vmHydrated || pageExited.value) return;
+  const diff = diffPopupPatch(lastSyncedVm, draft);
+  if (!diff) return;
+  pageExitSaveStarted = false;
+  void persistConfigPatch(draft).catch((error) => console.warn('[FluentRead] 保存 popup 设置失败', error));
+}, {deep: true, flush: 'post'});
 
 // 站点操作等待后台确认；捕获完整当前草稿，让共享 store 同步归一化并计算字段差量，
 // 同 tick 尚未提交的其他用户修改也随补丁保留，避免窄补丁的乐观订阅覆盖草稿。
@@ -1570,7 +1598,10 @@ onUnmounted(() => {
   pageExited.value = true;
   window.removeEventListener('pagehide', saveOnPageHide);
   window.removeEventListener('pageshow', resumeOnPageShow);
-  configEditor.dispose();
+  stopDraftWatch();
+  unsubscribeVm();
+  unsubscribeServicesConfig?.();
+  unsubscribeServicesConfig = undefined;
   browser.runtime.onMessage.removeListener(handlePageResultMessage);
   document.removeEventListener('keydown', handlePopupKeydown);
   document.removeEventListener('pointerdown', markPopupUserInteraction, true);
@@ -1616,11 +1647,15 @@ window.addEventListener('pageshow', resumeOnPageShow);
 // 再把未确认补丁链同步交给后台接续，避免页面销毁后本地排队的下一次修改丢失。
 // 空补丁链不发送消息，普通查看后关闭仍不重复保存。
 function persistOnPageExit() {
-  if (!hydrated.value || !config.value.uiLanguageSetupCompleted || pageExitSaveStarted) return;
+  if (!hydrated.value || !vmHydrated || !config.value.uiLanguageSetupCompleted || pageExitSaveStarted) return;
   pageExitSaveStarted = true;
   void persistConfigPatch(config.value).catch((error) => console.warn('[FluentRead] popup 关闭前后台保存设置失败', error));
-  void handoffPendingConfigPatches(sendConfigMessage, sendConfigMessage)
+  void handoffPendingPopupPatches(sendConfigMessage)
     .catch((error) => console.warn('[FluentRead] popup 关闭前交接设置失败', error));
+  if (servicesRuntime.value && servicesConfig.value) {
+    void servicesRuntime.value.persistPatch(servicesConfig.value).catch((error) => console.warn('[FluentRead] popup 关闭前保存服务设置失败', error));
+    void servicesRuntime.value.handoffPending().catch((error) => console.warn('[FluentRead] popup 关闭前交接服务设置失败', error));
+  }
 }
 
 function clearNotice() {
@@ -1640,7 +1675,7 @@ function showNotice(message: string, type: 'error' = 'error') {
 }
 
 // 配置订阅是内容功能的唯一状态来源；避免无 revision 的广播晚到后覆盖新快照。
-function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;}
+function openDrawer(name: DrawerName) {if (!popupContext.active.value || (!config.value.on && name !== 'services')) return;clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;if (name === 'services') void prewarmServicesDrawer();}
 async function openOptions(section?: SettingsSection, target?: string, service?: string, repairSource = false) {
   if (!popupContext.active.value) return;
   const current = popupContext.capture();
@@ -1770,9 +1805,9 @@ async function clearCache() {
 }
 
 function quickTranslationConflictMessage(hotkey: string): string {
-  const conflict = findEnabledQuickTranslationHotkeyConflict(config.value.quickTranslationProfiles, hotkey);
+  const conflict = findPopupQuickHotkeyConflict(config.value.quickTranslationProfiles, hotkey);
   if (!conflict) return '';
-  const group = t(`quickTranslation.heading.${quickTranslationActionKey(conflict.action)}`);
+  const group = t(`quickTranslation.heading.${popupQuickActionKey(conflict.action)}`);
   return t('quickTranslation.conflictProfilePopup', {group});
 }
 function toggleDefaultHoverShortcut() {

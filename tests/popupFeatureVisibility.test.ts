@@ -274,7 +274,9 @@ describe('popup feature visibility', () => {
         const center = source('src/features/translation-center/ui/TranslationCenter.vue');
         const documentApp = source('src/app/document-translation/DocumentApp.vue');
         const userscript = source('userscript/QuickPanel.vue');
-        for (const entry of [popup, center, documentApp, userscript]) {
+        expect(popup).toContain('translationLanguageOptions');
+        expect(popup).not.toContain('options.form');
+        for (const entry of [center, documentApp, userscript]) {
             expect(entry).toContain('options.from');
             expect(entry).not.toContain('options.form');
         }
@@ -326,14 +328,13 @@ describe('popup feature visibility', () => {
         expect(popup).toContain(':data-config-ready="hydrated ? \'true\' : \'false\'"');
         expect(popup).toContain(':inert="!hydrated"');
         expect(popup).toContain(':aria-busy="!hydrated"');
-        expect(popup).toContain('useConfigEditor({');
         expect(popup).toContain("flush: 'post'");
-        expect(popup).toContain('ready: configReady');
-        expect(popup).toContain('saveDraft: snapshot => persistConfigPatch(snapshot)');
+        expect(popup).toContain('ensurePopupVmReady()');
+        expect(popup).toContain('persistConfigPatch(draft)');
         expect(popup).toContain('!config.value.uiLanguageSetupCompleted');
         expect(styles).toContain('.popup-shell.config-loading { pointer-events: none; }');
-        expect(startup.indexOf('await configReady')).toBeLessThan(startup.indexOf('const app = createApp(App)'));
-        expect(popup).toContain('const config = ref(normalizeConfig(runtimeConfig))');
+        expect(startup.indexOf('await ensurePopupVmReady()')).toBeLessThan(startup.indexOf('const app = createApp(App)'));
+        expect(popup).toContain('clonePopupViewModel(getPopupVm())');
         expect(popup).not.toContain('ref(new Config())');
         expect(popup.indexOf('applyInterfaceSkin(activeInterfaceSkin.value)')).toBeLessThan(popup.indexOf('hydrated.value = true'));
     });
@@ -514,9 +515,11 @@ describe('popup feature visibility', () => {
 
     it('keeps multi-profile editing in options while surfacing an accurate popup summary', () => {
         const popup = `${source('src/app/popup/PopupApp.vue')}\n${source('src/app/popup/PopupSecondaryDrawerContent.vue')}`;
+        const mirror = source('src/app/background/popupViewModelMirror.ts');
         const styles = source('src/app/popup/popup.css');
 
-        expect(popup).toContain("enabledQuickTranslationProfiles(config.value.quickTranslationProfiles, 'hover')");
+        expect(mirror).toContain('enabledQuickTranslationProfiles(config.quickTranslationProfiles)');
+        expect(popup).toContain("profile.action === 'hover'");
         expect(popup).toContain('data-testid="popup-quick-hover-profiles"');
         expect(popup).toContain('{{ quickProfileSummary(profile) }}');
         expect(popup).toContain("t('popup.quickTranslation.defaultHoverShortcut')");
@@ -529,16 +532,18 @@ describe('popup feature visibility', () => {
         expect(popup).not.toContain('aria-label="启用或关闭鼠标悬停翻译"');
         expect(popup).toContain("t('popup.quickTranslation.extraProfiles')");
         expect(popup).not.toContain('<QuickTranslationProfiles');
-        expect(popup).toContain('findEnabledQuickTranslationHotkeyConflict');
+        expect(popup).toContain('findPopupQuickHotkeyConflict');
         expect(popup).not.toContain('CustomHotkeyInput');
         expect(styles).toContain('.quick-profile-preview-row');
     });
 
     it('filters Chrome Translator but renders old synchronized selections as unavailable', () => {
         const popup = `${source('src/app/popup/PopupApp.vue')}\n${source('src/app/popup/PopupSecondaryDrawerContent.vue')}`;
+        const mirror = source('src/app/background/popupViewModelMirror.ts');
 
         expect(source('src/app/popup/PopupServices.vue')).toContain('isTranslationServiceAvailable(option.value)');
-        expect(popup).toContain('selectedServiceUnavailableMessage');
+        expect(mirror).toContain('getTranslationServiceUnavailableMessage(config.service)');
+        expect(popup).toContain('credentialWarning');
         expect(popup).not.toContain("activeDrawer === 'video'");
         expect(source('src/features/settings/ui/SettingsSections.vue')).toContain('<el-option v-if="selectedTextServiceUnavailableMessage" :label="defaultTextServiceLabel" :value="config.service" disabled />');
         expect(popup).toContain("t('ocr.packs.unavailable')");
@@ -547,9 +552,10 @@ describe('popup feature visibility', () => {
 
     it('opens a lazy per-feature provider panel with service and model search', () => {
         const popup = source('src/app/popup/PopupApp.vue');
+        const loader = source('src/app/popup/popupServicesLoader.ts');
         const panel = source('src/app/popup/PopupServices.vue');
         expect(popup).toContain("defineAsyncComponent(() => import('./PopupServices.vue'))");
-        expect(popup).toContain('withCustomOpenAIServiceOptions(');
+        expect(loader).toContain('withCustomOpenAIServiceOptions(');
         expect(panel).toContain('searchServiceOptions(');
         expect(panel).toContain('searchableModels.value');
         expect(panel).toContain('provider.models');

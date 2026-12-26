@@ -20,10 +20,9 @@ defineProps<{modelValue: boolean; title: string; description?: string; disabled?
 const emit = defineEmits<{'update:modelValue': [value: boolean]}>();
 </script>
 <style scoped>
-.feature-enable-card { margin: 0 0 var(--fr-card-gap, 20px); border: 0; border-radius: var(--fr-card-radius, var(--fr-radius-lg, 12px)); background: var(--fr-card-background, var(--surface, var(--fr-color-surface))); box-shadow: var(--fr-shadow-ring, var(--fr-card-shadow, none)); overflow: hidden; }
-.feature-enable-card.enabled { background: var(--fr-card-background, var(--surface, var(--fr-color-surface))); }
+.feature-enable-card { margin: 0 0 var(--fr-card-gap, 20px); border: 0; border-radius: var(--fr-card-radius, var(--fr-radius-lg, 12px)); background: var(--fr-color-surface-soft, var(--surface-soft)); box-shadow: var(--fr-shadow-ring, 0 0 0 1px var(--line)); overflow: hidden; }
 .feature-enable-card button { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; min-height: 74px; padding: 16px var(--fr-card-padding-inline, 20px); border: 0; color: var(--ink, var(--fr-color-ink)); background: transparent; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
-.feature-enable-card button:hover:not(:disabled) { background: var(--surface-soft, var(--fr-color-surface-soft)); }
+.feature-enable-card button:hover:not(:disabled) { background: var(--fr-nav-hover, var(--fr-color-surface-hover)); }
 .feature-enable-card button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong, var(--fr-color-brand-strong))); outline-offset: -3px; }
 .feature-enable-copy { display: block; min-width: 0; flex: 1; }
 .feature-enable-control { display: flex; align-items: center; gap: 10px; flex: none; }

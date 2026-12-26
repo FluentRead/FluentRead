@@ -202,7 +202,12 @@ export async function verifySafariBuild(directory) {
         assert(!source.includes(':html:wxt:'), `Safari 共享内容脚本 chunk 残留错误事件命名空间 :html:wxt:（content-scripts/chunks/${entry.name}）`);
     }
     const supportedEsm = utf8.decode(await readFile(await artifactPath(absolute, 'content-scripts/chunks/supportedFrame.esm.js')));
-    assert(/\.getURL\s*\(\s*(["'`])\/?content-scripts\/supportedFrame\.css\1\s*\)/u.test(supportedEsm),
+    const courseChunkMatch = supportedEsm.match(/import\s*\(\s*(["'`])\.\/(courseCaptionFrame-[^"'`\s]+\.js)\1\s*\)/u);
+    const courseChunkSource = courseChunkMatch
+        ? utf8.decode(await readFile(await artifactPath(absolute, `content-scripts/chunks/${courseChunkMatch[2]}`)))
+        : '';
+    const supportedCssPattern = /\.getURL\s*\(\s*(["'`])\/?content-scripts\/supportedFrame\.css\1\s*\)/u;
+    assert(supportedCssPattern.test(supportedEsm) || supportedCssPattern.test(courseChunkSource),
         'Safari 共用子 frame ESM 入口缺少 supportedFrame.css 加载引用');
     const contentLoaderPath = manifest.content_scripts.flatMap(entry => entry.js ?? []).find(file => file === 'content-scripts/content.js');
     if (contentLoaderPath) {

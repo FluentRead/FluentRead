@@ -350,6 +350,28 @@ describe('frame UI CSS artifact contract', () => {
         const value = fixture(2);
         value.manifest.web_accessible_resources.push(cssFile('supportedFrame'));
         expect(() => verifyFrameUiStyles(value.manifest, value.files, value.scripts, 'Firefox')).toThrow(/共用子 frame/u);
+
+        const dynamicChunk = 'content-scripts/chunks/courseCaptionFrame-0a7TUe5U.js';
+        const dynamicOk = fixture();
+        dynamicOk.files.push(dynamicChunk);
+        dynamicOk.scripts[supportedEsm] = 'export async function __fluentReadBoot(){return import(`./courseCaptionFrame-0a7TUe5U.js`);}';
+        dynamicOk.scripts[dynamicChunk] = 'export function startCourseCaptionFrameApp(){return browser.runtime.getURL(`content-scripts/supportedFrame.css`);}';
+        expect(() => verifyFrameUiStyles(dynamicOk.manifest, dynamicOk.files, dynamicOk.scripts, 'Chrome')).not.toThrow();
+
+        const dynamicEdits: ((entry: FrameFixture) => void)[] = [
+            entry => {entry.files.splice(entry.files.indexOf(dynamicChunk), 1); delete entry.scripts[dynamicChunk];},
+            entry => {entry.scripts[dynamicChunk] = 'export function startCourseCaptionFrameApp(){return browser.runtime.getURL(`icon/128.png`);}';},
+            entry => {entry.scripts[dynamicChunk] += ';browser.runtime.getURL(`/content-scripts/other.css`);';},
+            entry => {entry.scripts[dynamicChunk] += ';"Failed to load styles @";';},
+        ];
+        for (const edit of dynamicEdits) {
+            const invalid = fixture();
+            invalid.files.push(dynamicChunk);
+            invalid.scripts[supportedEsm] = 'export async function __fluentReadBoot(){return import(`./courseCaptionFrame-0a7TUe5U.js`);}';
+            invalid.scripts[dynamicChunk] = 'export function startCourseCaptionFrameApp(){return browser.runtime.getURL(`content-scripts/supportedFrame.css`);}';
+            edit(invalid);
+            expect(() => verifyFrameUiStyles(invalid.manifest, invalid.files, invalid.scripts, 'Chrome')).toThrow(/共用子 frame/u);
+        }
     });
 
     it('共享内容脚本 chunks 必须声明稳定 WAR、保留 4 个 ESM 入口且不得包含 :html:wxt:', async () => {
@@ -832,6 +854,13 @@ describe('Safari unsigned delivery contract', () => {
             writeDomRuntime(directory);
             writeFileSync(resolve(directory, 'content-scripts/chunks/supportedFrame.esm.js'), 'export async function __fluentReadBoot(){}');
             await expect(verifySafariBuild(directory)).rejects.toThrow('supportedFrame.css');
+            const safariDynamicChunk = resolve(directory, 'content-scripts/chunks/courseCaptionFrame-0a7TUe5U.js');
+            writeFileSync(resolve(directory, 'content-scripts/chunks/supportedFrame.esm.js'), 'export async function __fluentReadBoot(){return import(`./courseCaptionFrame-0a7TUe5U.js`);}');
+            writeFileSync(safariDynamicChunk, 'export function startCourseCaptionFrameApp(){return browser.runtime.getURL(`content-scripts/supportedFrame.css`);}');
+            await expect(verifySafariBuild(directory)).resolves.toEqual(expect.objectContaining({extension: directory, version: '0.0.38'}));
+            writeFileSync(safariDynamicChunk, 'export function startCourseCaptionFrameApp(){}');
+            await expect(verifySafariBuild(directory)).rejects.toThrow('supportedFrame.css');
+            rmSync(safariDynamicChunk);
             writeDomRuntime(directory);
             rmSync(resolve(directory, 'content-scripts/chunks/videoSubtitleFrame.esm.js'));
             await expect(verifySafariBuild(directory)).rejects.toThrow('ENOENT');

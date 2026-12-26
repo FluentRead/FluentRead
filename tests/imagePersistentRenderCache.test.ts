@@ -409,7 +409,16 @@ describe('persistentRenderCache core', () => {
     });
 
     it('estimates payload bytes including optional color and sourceText fields', () => {
-        const rich = makePayload();
+        const rich = makePayload({
+            lines: [{
+                text: '你好',
+                sourceText: 'Hello',
+                bbox: {x0: 0, y0: 0, x1: 80, y1: 20},
+                backgroundColor: '#ffffff',
+                translationFailed: true,
+            }],
+        });
+        expect(rich.lines[0].translationFailed).toBe(true);
         const minimal = makePayload({
             renderPlan: makePlan({
                 vectorErases: [],

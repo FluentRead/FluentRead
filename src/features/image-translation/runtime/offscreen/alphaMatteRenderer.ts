@@ -27,6 +27,7 @@ export type OffscreenImageTranslationLine = OcrLine & {
     sourceText?: string;
     renderSkipped?: true;
     numericUncertain?: true;
+    translationFailed?: true;
 };
 
 export interface OffscreenImageTranslationResult {

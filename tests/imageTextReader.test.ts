@@ -237,3 +237,37 @@ it('对照与复制不重复相同结果，混合结果仍展示正常译文', a
     expect(body().querySelectorAll('pre')).toHaveLength(1);
     expect(body().textContent).toBe('Hello world');
 });
+
+describe('图片文字半成功失败段落标注', () => {
+    it('翻译失败段落带有 is-failed 标记与本地化说明，保留原文且复制不混入提示', async () => {
+        let language = 'zh';
+        reader.dispose();
+        reader = createImageTextReader(
+            text => language === 'en' && text === '此段翻译失败，已保留原文' ? 'This segment failed to translate; original kept' : text,
+            onClose,
+        );
+        document.body.append(reader.element);
+        reader.setLines([
+            {sourceText: 'Hello', text: '你好'},
+            {sourceText: 'Retry me', text: 'Retry me', translationFailed: true},
+        ], {source: 'en', target: 'zh-Hans'});
+        reader.open();
+        const articles = Array.from(body().querySelectorAll('article'));
+        expect(articles).toHaveLength(2);
+        expect(articles[0].classList.contains('is-failed')).toBe(false);
+        expect(articles[1].classList.contains('is-failed')).toBe(true);
+        expect(articles[1].classList.contains('is-original')).toBe(true);
+        const note = articles[1].querySelector('.fr-image-reader-note')!;
+        expect(note.textContent).toBe('此段翻译失败，已保留原文');
+        expect(articles[1].querySelector('pre')?.getAttribute('lang')).toBe('en');
+        expect((compare() as HTMLElement).hidden).toBe(false);
+
+        event(copy());
+        await Promise.resolve();
+        expect(writeText).toHaveBeenLastCalledWith('你好\n\nRetry me');
+
+        language = 'en';
+        reader.refreshLanguage();
+        expect(note.textContent).toBe('This segment failed to translate; original kept');
+    });
+});

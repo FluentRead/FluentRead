@@ -13,7 +13,7 @@ import {
   type MaterialRecord,
   type MaterialSelection,
   type ParsedDocument,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 import {captureDocumentMaterialLocator, resolveMaterialDocumentResume} from '../materialResume';
 
 export interface MaterialPdfReaderHandle {
@@ -50,7 +50,7 @@ export interface UseDocumentMaterialSyncOptions {
   downloadNotice: Ref<string>;
   importError: Ref<string>;
   restoring: Ref<boolean>;
-  historyLoadChecked: (fingerprint: string) => Promise<{status: string; record?: {id: string}}>;
+  historyLoadChecked: (fingerprint: string) => Promise<{status: string; record?: {id: string} | null}>;
   openHistory: (entry: {id: string}) => Promise<void>;
   focusNativeReader: (event: PointerEvent) => void;
   historyOpenUnavailableText: () => string;
@@ -66,6 +66,7 @@ export function useDocumentMaterialSync(options: UseDocumentMaterialSyncOptions)
   let materialResumeRevision = 0;
   let materialPositionCaptureAllowed = false;
   let interruptMaterialResume: (() => void) | undefined;
+  let activeResumeKey = '';
 
   function markMaterialReadingIntent(event: Event): void {
     if (!event.isTrusted) return;
@@ -189,80 +190,87 @@ export function useDocumentMaterialSync(options: UseDocumentMaterialSyncOptions)
     const item = options.activeTask.value;
     const doc = options.parsedDocument.value;
     if (!record || !item?.historyId || !doc || options.isDisposed()) return;
+    const resumeKey = `${materialEpoch}:${record.id}:${item.historyId}`;
+    if (activeResumeKey === resumeKey) return;
     if (item.historyId !== record.source.fingerprint) {
       options.importError.value = '所选文件与材料内容指纹不一致。请选择原文件；同名文件不会覆盖原材料。';
       return;
     }
+    activeResumeKey = resumeKey;
     const request = ++materialResumeRevision;
     const owner = materialEpoch;
     const locator = record.locator;
     materialPositionCaptureAllowed = false;
-    const position = resolveMaterialDocumentResume(locator, item.historyId, doc, options.readerPageSize);
-    if (position.status === 'unresolved' || position.status === 'unlocated') {
-      documentMaterialId.value = record.id;
-      options.downloadNotice.value = position.status === 'unresolved'
-        ? '原文位置已变化或无法唯一匹配，已保留原定位。请找到原文后点击「更新学习位置」。'
-        : '旧材料未保存可用的阅读位置。请找到原文后点击「更新学习位置」。';
-      return;
-    }
-    const section = position.section;
-    const page = position.page;
-    if (section?.startsWith('epub:') || (section && /^\d+$/u.test(section))) {
-      options.epubChapterIndex.value = Math.min(
-        Math.max(0, Number(section.replace(/^epub:/u, '')) || 0),
-        Math.max(0, options.epubChaptersLength() - 1),
-      );
-    }
-    if (section?.startsWith('docx:')) {
-      options.docxPartIndex.value = Math.min(
-        Math.max(0, Number(section.slice(5)) || 0),
-        Math.max(0, options.docxPartsLength() - 1),
-      );
-    }
-    if (section?.startsWith('xlsx:')) {
-      options.xlsxSheetIndex.value = Math.min(
-        Math.max(0, Number(section.slice(5)) || 0),
-        Math.max(0, options.xlsxSheetsLength() - 1),
-      );
-    }
-    await nextTick();
-    if (options.isDisposed() || request !== materialResumeRevision || owner !== materialEpoch || doc !== options.parsedDocument.value || pendingMaterialResume !== record) return;
-    const pdfReader = materialPdfReader.value;
-    if (
-      doc.binary?.kind === 'pdf'
-      && (typeof pdfReader?.resumePage !== 'function'
-        || (position.status === 'exact' && (typeof pdfReader?.resumeLocation !== 'function' || typeof pdfReader?.cancelMaterialResume !== 'function')))
-    ) return;
-    documentMaterialId.value = record.id;
-    options.downloadNotice.value = position.status === 'coarse' ? '已恢复保存的页码或章节，请核对原文；开始阅读后记录新的位置。' : '';
-    options.readerPage.value = Math.max(1, Math.min(page, options.readerPageCount.value));
-    await nextTick();
-    if (options.isDisposed() || request !== materialResumeRevision || owner !== materialEpoch || doc !== options.parsedDocument.value || pendingMaterialResume !== record) return;
-    if (doc.binary?.kind === 'pdf') {
-      let restored: boolean;
-      if (position.status === 'exact') {
-        const interrupt = () => {
-          if (options.isDisposed() || request !== materialResumeRevision || owner !== materialEpoch || doc !== options.parsedDocument.value || pendingMaterialResume !== record) return;
-          materialResumeRevision += 1;
-          interruptMaterialResume = undefined;
-          pdfReader!.cancelMaterialResume();
-          pendingMaterialResume = undefined;
-          options.downloadNotice.value = '已停止自动定位，继续记录当前阅读位置。';
-        };
-        interruptMaterialResume = interrupt;
-        try { restored = await pdfReader!.resumeLocation(position.segmentIndex); }
-        finally { if (interruptMaterialResume === interrupt) interruptMaterialResume = undefined; }
-      } else {
-        await pdfReader!.resumePage(page);
-        restored = true;
-      }
-      if (options.isDisposed() || request !== materialResumeRevision || owner !== materialEpoch || doc !== options.parsedDocument.value || pendingMaterialResume !== record) return;
-      if (!restored) {
-        options.downloadNotice.value = '原段落布局尚未就绪，已保留阅读位置。请重新打开这份材料重试。';
+    try {
+      const position = resolveMaterialDocumentResume(locator, item.historyId, doc, options.readerPageSize);
+      if (position.status === 'unresolved' || position.status === 'unlocated') {
+        documentMaterialId.value = record.id;
+        options.downloadNotice.value = position.status === 'unresolved'
+          ? '原文位置已变化或无法唯一匹配，已保留原定位。请找到原文后点击「更新学习位置」。'
+          : '旧材料未保存可用的阅读位置。请找到原文后点击「更新学习位置」。';
         return;
       }
+      const section = position.section;
+      const page = position.page;
+      if (section?.startsWith('epub:') || (section && /^\d+$/u.test(section))) {
+        options.epubChapterIndex.value = Math.min(
+          Math.max(0, Number(section.replace(/^epub:/u, '')) || 0),
+          Math.max(0, options.epubChaptersLength() - 1),
+        );
+      }
+      if (section?.startsWith('docx:')) {
+        options.docxPartIndex.value = Math.min(
+          Math.max(0, Number(section.slice(5)) || 0),
+          Math.max(0, options.docxPartsLength() - 1),
+        );
+      }
+      if (section?.startsWith('xlsx:')) {
+        options.xlsxSheetIndex.value = Math.min(
+          Math.max(0, Number(section.slice(5)) || 0),
+          Math.max(0, options.xlsxSheetsLength() - 1),
+        );
+      }
+      await nextTick();
+      if (options.isDisposed() || request !== materialResumeRevision || owner !== materialEpoch || doc !== options.parsedDocument.value || pendingMaterialResume !== record) return;
+      const pdfReader = materialPdfReader.value;
+      if (
+        doc.binary?.kind === 'pdf'
+        && (typeof pdfReader?.resumePage !== 'function'
+          || (position.status === 'exact' && (typeof pdfReader?.resumeLocation !== 'function' || typeof pdfReader?.cancelMaterialResume !== 'function')))
+      ) return;
+      documentMaterialId.value = record.id;
+      options.downloadNotice.value = position.status === 'coarse' ? '已恢复保存的页码或章节，请核对原文；开始阅读后记录新的位置。' : '';
+      options.readerPage.value = Math.max(1, Math.min(page, options.readerPageCount.value));
+      await nextTick();
+      if (options.isDisposed() || request !== materialResumeRevision || owner !== materialEpoch || doc !== options.parsedDocument.value || pendingMaterialResume !== record) return;
+      if (doc.binary?.kind === 'pdf') {
+        let restored: boolean;
+        if (position.status === 'exact') {
+          const interrupt = () => {
+            if (options.isDisposed() || request !== materialResumeRevision || owner !== materialEpoch || doc !== options.parsedDocument.value || pendingMaterialResume !== record) return;
+            materialResumeRevision += 1;
+            interruptMaterialResume = undefined;
+            pdfReader!.cancelMaterialResume();
+            pendingMaterialResume = undefined;
+            options.downloadNotice.value = '已停止自动定位，继续记录当前阅读位置。';
+          };
+          interruptMaterialResume = interrupt;
+          try { restored = await pdfReader!.resumeLocation(position.segmentIndex); }
+          finally { if (interruptMaterialResume === interrupt) interruptMaterialResume = undefined; }
+        } else {
+          await pdfReader!.resumePage(page);
+          restored = true;
+        }
+        if (options.isDisposed() || request !== materialResumeRevision || owner !== materialEpoch || doc !== options.parsedDocument.value || pendingMaterialResume !== record) return;
+        if (!restored) {
+          options.downloadNotice.value = '原段落布局尚未就绪，已保留阅读位置。请重新打开这份材料重试。';
+          return;
+        }
+      }
+      pendingMaterialResume = undefined;
+    } finally {
+      if (activeResumeKey === resumeKey) activeResumeKey = '';
     }
-    pendingMaterialResume = undefined;
   }
 
   async function restoreMaterialDocument(id: string): Promise<void> {
@@ -286,6 +294,7 @@ export function useDocumentMaterialSync(options: UseDocumentMaterialSyncOptions)
         return;
       }
       await options.openHistory(existing);
+      if (options.isDisposed() || owner !== materialEpoch) return;
       await applyMaterialResume();
     } catch (error) {
       if (!options.isDisposed() && owner === materialEpoch) {
@@ -323,21 +332,26 @@ export function useDocumentMaterialSync(options: UseDocumentMaterialSyncOptions)
 
   watch(options.activeDocumentId, () => {
     materialEpoch++;
+    materialResumeRevision++;
+    activeResumeKey = '';
     materialPositionCaptureAllowed = false;
     clearTimeout(materialPositionTimer);
     documentMaterialId.value = '';
     materialSaving.value = false;
-    void nextTick(applyMaterialResume);
+    if (pendingMaterialResume) void nextTick(applyMaterialResume);
   });
 
   watch(materialPdfReader, reader => {
-    if (typeof reader?.resumePage === 'function' && pendingMaterialResume) void applyMaterialResume();
+    if (typeof reader?.resumePage === 'function' && pendingMaterialResume) {
+      void applyMaterialResume();
+    }
   }, {flush: 'post'});
 
   watch([options.pdfPage, options.readerPage, options.epubChapterIndex, options.docxPartIndex, options.xlsxSheetIndex], queueMaterialPositionCapture);
 
   function dispose(): void {
     materialEpoch++;
+    activeResumeKey = '';
     clearTimeout(materialPositionTimer);
   }
 

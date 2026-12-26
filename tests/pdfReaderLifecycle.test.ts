@@ -3278,3 +3278,122 @@ describe('PDF figure hover controls and lightbox comparison', () => {
         expect(pdfPage.getViewport).toHaveBeenCalledWith(expect.objectContaining({rotation: 90}));
     });
 });
+
+describe('Wave 3 PDF reader DOM reduction, dirty-batch reactivity, visible-page-range and deferred outline', () => {
+    it('merges run-level erase rects into compact line/block bands clipped against preservedRegions', async () => {
+        const doc = model(1);
+        if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
+        const page = doc.binary.pages[0];
+        page.width = 612;
+        page.height = 792;
+        page.preservedRegions = [
+            {id: 'eq-inline', kind: 'formula', x: 140, y: 88, width: 40, height: 12},
+        ];
+        page.blocks = [{
+            segmentIndex: 0, kind: 'text',
+            x: 50, y: 70, width: 250, height: 60, fontSize: 12, lineHeight: 16, lineCount: 3,
+            fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+            lines: [
+                {
+                    x: 50, y: 70, width: 250, height: 14, text: 'Line one with many runs',
+                    runs: Array.from({length: 12}, (_, i) => ({x: 50 + i * 20, y: 70, width: 18, height: 14, text: `r${i}`})),
+                },
+                {
+                    x: 50, y: 86, width: 250, height: 14, text: 'Line two around formula',
+                    runs: Array.from({length: 12}, (_, i) => ({x: 50 + i * 20, y: 86, width: 18, height: 14, text: `s${i}`})),
+                },
+                {
+                    x: 50, y: 102, width: 250, height: 14, text: 'Line three merged',
+                    runs: Array.from({length: 12}, (_, i) => ({x: 50 + i * 20, y: 102, width: 18, height: 14, text: `t${i}`})),
+                },
+            ],
+        }];
+        const {root} = mountReader(doc, 'bilingual', ['已翻译段落文本']);
+        await componentFlush(); flushFrames(); await componentFlush();
+
+        const eraseNodes = [...root.querySelectorAll('.pdf-translation-erase')] as HTMLElement[];
+        // 36 inline runs collapse down to 4 bands: line1, line2-left, line2-right, line3 (preserved formula untouched).
+        expect(eraseNodes.length).toBeLessThanOrEqual(4);
+        for (const el of eraseNodes) {
+            const left = 50 + Number.parseFloat(el.style.left);
+            const top = 70 + Number.parseFloat(el.style.top);
+            const right = left + Number.parseFloat(el.style.width);
+            const bottom = top + Number.parseFloat(el.style.height);
+            const overlapsFormula = left < 180 && right > 140 && top < 100 && bottom > 88;
+            expect(overlapsFormula).toBe(false);
+        }
+    });
+
+    it('recomputes only dirty resident pages via translationBatchVersion and emits visible-page-range', async () => {
+        const doc = model(6);
+        const batchVersion = ref(0);
+        const lastIds = ref<number[]>([]);
+        const visibleRanges: Array<{firstPage: number; lastPage: number; currentPage: number}> = [];
+        const translations = ref(Array.from({length: 6}, (_, i) => `译文 ${i + 1}`));
+        const {document: domDoc} = {document};
+        const root = domDoc.createElement('div');
+        domDoc.body.append(root);
+        const renderer = createRenderer<any, any>({
+            createElement: tag => domDoc.createElement(tag), createText: v => domDoc.createTextNode(v), createComment: v => domDoc.createComment(v),
+            setText: (n, t) => {n.nodeValue = t;}, setElementText: (n, t) => {n.textContent = t;},
+            parentNode: n => n.parentNode, nextSibling: n => n.nextSibling,
+            querySelector: (s: string) => domDoc.querySelector(s),
+            insert: (n, p, a) => p.insertBefore(n, a || null), remove: n => n.remove(),
+            patchProp: (n, key, old, val) => {
+                if (key.startsWith('on')) {if (key.includes(':')) return; const ev = key.slice(2).toLowerCase(); if (old) n.removeEventListener(ev, old); if (val) n.addEventListener(ev, val);}
+                else if (key === 'style') {if (typeof val === 'string') n.style.cssText = val; else for (const [k, v] of Object.entries(val || {})) n.style.setProperty(k, String(v));}
+                else if (val == null || (val === false && !key.startsWith('aria-'))) n.removeAttribute(key);
+                else n.setAttribute(key, String(val));
+            },
+        });
+        mountedApp = renderer.createApp({
+            setup: () => () => h(PdfReader, {
+                document: doc, mode: 'bilingual', translations: translations.value,
+                translationBatchVersion: batchVersion.value, lastBatchSegmentIds: lastIds.value,
+                onVisiblePageRange: (range: {firstPage: number; lastPage: number; currentPage: number}) => {visibleRanges.push(range);},
+            }),
+        });
+        mountedApp.mount(root);
+        await componentFlush(); flushFrames(); await componentFlush();
+        expect(visibleRanges.length).toBeGreaterThanOrEqual(1);
+        expect(visibleRanges[0]).toMatchObject({firstPage: 1, currentPage: 1});
+        expect(visibleRanges[0].lastPage).toBeGreaterThanOrEqual(1);
+
+        const state = mountedApp._instance.subTree.component.setupState;
+        const page1Before = state.overlayPages.get(1);
+        const page2Before = state.overlayPages.get(2);
+        expect(page1Before).toBeTruthy();
+        expect(page2Before).toBeTruthy();
+
+        // Mutate segment 0 (page 1) in-place and bump translationBatchVersion with lastBatchSegmentIds=[0].
+        translations.value[0] = '译文 1（已更新）';
+        lastIds.value = [0];
+        batchVersion.value = 1;
+        await componentFlush();
+        expect(state.overlayPages.get(1)).not.toBe(page1Before);
+        expect(state.overlayPages.get(1)[0].lines.map((l: {text: string}) => l.text).join('')).toContain('已更新');
+        // Clean resident page 2 reuses the exact cached array reference in O(1).
+        expect(state.overlayPages.get(2)).toBe(page2Before);
+    });
+
+    it('defers loadNativeOutline until Page 1 reaches ready status', async () => {
+        const page1Gate = deferred<void>();
+        const getOutline = vi.fn(async () => [{title: 'Deferred Heading', dest: [0]}]);
+        const gatedPage = {
+            ...pdfPage,
+            render: vi.fn(() => ({promise: page1Gate.promise, cancel: vi.fn()})),
+        };
+        ports.getDocument.mockReturnValueOnce({
+            promise: Promise.resolve({getPage: vi.fn(async () => gatedPage), getOutline}),
+            destroy,
+        });
+        const doc = model(2);
+        mountReader(doc, 'source');
+        await componentFlush();
+        // Page 1 has not finished painting yet, so getOutline must not contend with initial paint.
+        expect(getOutline).not.toHaveBeenCalled();
+
+        page1Gate.resolve();
+        await vi.waitFor(() => expect(getOutline).toHaveBeenCalledOnce());
+    });
+});

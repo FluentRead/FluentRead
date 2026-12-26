@@ -10,7 +10,7 @@ import {
   resolveEpubChapterAssets,
   type EpubTocItem,
   type ParsedDocument,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export interface UseDocumentEpubAssetsOptions {
   parsedDocument: Ref<ParsedDocument | null>;

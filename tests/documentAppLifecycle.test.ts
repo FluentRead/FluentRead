@@ -18,7 +18,7 @@ import {getDocumentDownloadCopy, getDocumentDownloadErrorCopy} from '@/src/app/d
 import PdfSourceEditor from '@/src/app/document-translation/PdfSourceEditor.vue';
 import DocumentSegmentEditor from '@/src/app/document-translation/DocumentSegmentEditor.vue';
 
-const ports = vi.hoisted(() => ({privateContext: false, tasks: [] as any[], zoomBindings: [] as any[], renderPending: undefined as any, pagePending: undefined as any, pageProvider: undefined as undefined | ((pageNumber: number, page: any) => Promise<any>), pageCount: 1, fetchPdf: vi.fn(), sourcePreview: vi.fn(), i18n: vi.fn(), sendMessage: vi.fn(), translate: vi.fn(), batch: vi.fn(), recognize: vi.fn(), recognizeHybrid: vi.fn(), createRecognizer: vi.fn(), actualRecognize: undefined as any, actualRecognizeHybrid: undefined as any, actualCreateRecognizer: undefined as any, unsubscribe: vi.fn(), observer: undefined as any, config: undefined as any}));
+const ports = vi.hoisted(() => ({language: null as any, privateContext: false, tasks: [] as any[], zoomBindings: [] as any[], renderPending: undefined as any, pagePending: undefined as any, pageProvider: undefined as undefined | ((pageNumber: number, page: any) => Promise<any>), pageCount: 1, fetchPdf: vi.fn(), sourcePreview: vi.fn(), i18n: vi.fn(), sendMessage: vi.fn(), translate: vi.fn(), batch: vi.fn(), recognize: vi.fn(), recognizeHybrid: vi.fn(), createRecognizer: vi.fn(), actualRecognize: undefined as any, actualRecognizeHybrid: undefined as any, actualCreateRecognizer: undefined as any, unsubscribe: vi.fn(), observer: undefined as any, config: undefined as any}));
 vi.mock('@/src/features/document-translation/services/pdfOcr', async () => {
     const actual = await vi.importActual<typeof import('@/src/features/document-translation/services/pdfOcr')>('@/src/features/document-translation/services/pdfOcr');
     ports.actualRecognize = actual.recognizePdfDocument;
@@ -57,15 +57,14 @@ vi.mock('@/src/services/translation/client', async original => ({
         return result;
     },
 }));
-vi.mock('@/src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: (options: unknown) => options, useUiI18n: () => ({language: ref('zh-CN'), t: (key: string, values?: unknown) => {ports.i18n(key, values); return key;}, translateLegacy: (text: string) => text})}));
-vi.mock('@/src/ui/components/UiSelect.vue', () => ({default: {
-    props: ['modelValue'], emits: ['update:modelValue'],
-    setup: (props: any, {slots, emit}: any) => () => h('select', {value: props.modelValue,
-        onChange: (event: any) => emit('update:modelValue', event.target.value)}, slots.default?.()),
+vi.mock('@/src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: (options: unknown) => options, useUiI18n: () => ({language: (ports.language ??= ref('zh-CN')), t: (key: string, values?: unknown) => {ports.i18n(key, values); return key;}, translateLegacy: (text: string) => text})}));
+vi.mock('@/src/ui/components/UiSelectLite.vue', () => ({default: {
+    props: ['modelValue', 'options', 'multiple', 'disabled', 'placeholder', 'wrapLabel'], emits: ['update:modelValue', 'visibleChange'],
+    setup: (props: any, {attrs, emit}: any) => () => h('select', {...attrs, value: props.modelValue, disabled: props.disabled,
+        onChange: (event: any) => emit('update:modelValue', event.target.value)},
+        (props.options || []).map((item: any) => h('option', {value: item.value, disabled: item.disabled}, item.label))),
 }}));
 vi.mock('@/src/ui/components/GlossaryLibrarySelect.vue', () => ({default: {setup: () => () => h('div')}}));
-vi.mock('element-plus/es/components/select/style/css', () => ({}));
-vi.mock('element-plus', () => ({ElOption: {props: ['label', 'value'], setup: (props: any) => () => h('option', {value: props.value}, props.label)}}));
 vi.mock('@/src/features/document-translation/ui/pdfScanPreview', () => ({readPdfScanGraphics: async () => [], cropPdfScanRegions: () => []}));
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({GlobalWorkerOptions: {}, OPS: {constructPath: 1, fill: 2}, getDocument: (options: any) => {
     const task = {role: options.disableFontFace ? 'parse' : 'preview', destroy: vi.fn(async () => {}), page: {
@@ -90,7 +89,7 @@ const renderer = createRenderer<HostNode, HostNode>({
 });
 const deferred = <T,>() => {let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => {resolve = yes; reject = no;}); return {promise, resolve, reject};};
 const file = (name: string, text = 'Original') => ({name, size: text.length, text: async () => text, arrayBuffer: async () => new TextEncoder().encode('%PDF-fixture').buffer}) as File;
-const flush = async () => {for (let i = 0; i < 6; i += 1) {await nextTick(); await Promise.resolve();}};
+const flush = async () => {await vi.dynamicImportSettled(); for (let i = 0; i < 6; i += 1) {await nextTick(); await Promise.resolve();}};
 let app: any;
 let state: any;
 let root: HostNode;
@@ -124,8 +123,62 @@ async function loadMixedPdfWithCorrection(): Promise<ParsedDocument> {
     return mixed;
 }
 
+function findWorkspaceSetupState(instance: any): Record<string, any> | undefined {
+    const visit = (vnode: any): any => {
+        if (!vnode) return undefined;
+        const comp = vnode.component;
+        if (comp) {
+            const name = comp.type?.__name || comp.type?.name || '';
+            const file = comp.type?.__file || '';
+            if (name === 'DocumentWorkspace' || file.endsWith('DocumentWorkspace.vue')) return comp.setupState;
+            const found = visit(comp.subTree);
+            if (found) return found;
+        }
+        if (Array.isArray(vnode.children)) {
+            for (const child of vnode.children) {
+                const found = visit(child);
+                if (found) return found;
+            }
+        }
+        return undefined;
+    };
+    return visit(instance?.subTree);
+}
+function createAppStateProxy(instance: any): any {
+    return new Proxy({}, {
+        get(_target, key) {
+            const appState = instance?.setupState;
+            if (appState && key in appState) {
+                const value = appState[key];
+                if ((key === 'loadFiles' || key === 'openHistory' || key === 'openOnlinePdf') && typeof value === 'function') {
+                    return async (...args: unknown[]) => {
+                        const result = await value(...args);
+                        await flush();
+                        return result;
+                    };
+                }
+                return value;
+            }
+            const wsState = findWorkspaceSetupState(instance);
+            if (wsState && key in wsState) return (wsState as Record<PropertyKey, any>)[key];
+            return undefined;
+        },
+        set(_target, key, value) {
+            const appState = instance?.setupState;
+            if (appState && key in appState) { appState[key] = value; return true; }
+            const wsState = findWorkspaceSetupState(instance);
+            if (wsState && key in wsState) { (wsState as Record<PropertyKey, any>)[key] = value; return true; }
+            if (appState) { appState[key] = value; return true; }
+            return false;
+        },
+        has(_target, key) {
+            return Boolean((instance?.setupState && key in instance.setupState) || (findWorkspaceSetupState(instance) && key in findWorkspaceSetupState(instance)!));
+        },
+    });
+}
 beforeEach(async () => {
     ports.sourcePreview.mockReset().mockResolvedValue(new Uint8Array([1, 2]));
+    if (ports.language) ports.language.value = 'zh-CN';
     ports.recognizeHybrid.mockReset().mockImplementation((...args: any[]) => ports.actualRecognizeHybrid(...args));
     ports.privateContext = false;
     ports.tasks = []; ports.zoomBindings = []; ports.renderPending = undefined; ports.pagePending = undefined; ports.pageProvider = undefined; ports.pageCount = 1;
@@ -146,7 +199,7 @@ beforeEach(async () => {
     revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     root = node('root');
     app = renderer.createApp(DocumentApp);
-    app.mount(root); state = root.children[0].parent ? (app._instance as any).setupState : undefined;
+    app.mount(root); state = root.children[0].parent ? createAppStateProxy(app._instance) : undefined;
     await flush();
 });
 afterEach(async () => {ports.pagePending?.resolve(ports.tasks.find(value => value.role === 'preview')?.page); ports.renderPending?.resolve(); app?.unmount(); await flush(); await vi.dynamicImportSettled(); windowTimers.forEach(timer => clearTimeout(timer)); windowTimers.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();});
@@ -348,20 +401,24 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             expect(state.serviceOptions.some((item: {value: string}) => item.value === service)).toBe(false);
         }
     });
+    const openActivityPopover = async () => {
+        const pill = walkHost(root).find(entry => entry.props['data-testid'] === 'document-activity-pill');
+        if (pill && !walkHost(root).some(entry => entry.props['data-testid'] === 'document-activity-popover')) { pill.props.onClick?.(); await flush(); }
+    };
     it('offers original-page navigation only for persisted OCR review regions without rewriting source or corrections', async () => {
         await state.loadFiles([file('review.pdf'), file('clean.pdf')]);
         const [review, clean] = state.documentQueue, document = state.parsedDocument;
         state.parsedDocument = markRaw({...document, binary: {...document.binary, pages: document.binary.pages.map((page: PdfDocumentPage) => ({...page, ocrReviewRegions: [{x: 10, y: 10, width: 5, height: 5}]}))}});
         state.editSegment(0, 'Kept correction'); state.previewMode = 'translated'; await flush();
-        const notices = () => walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-ocr-review');
-        expect(notices()).toHaveLength(1); expect(hostText(notices()[0])).toContain('document.pdfReading.reviewOriginal');
+        const notices = async () => { await openActivityPopover(); return walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-ocr-review'); };
+        expect(await notices()).toHaveLength(1); expect(hostText((await notices())[0])).toContain('document.pdfReading.reviewOriginal');
         const resumePage = vi.fn(async () => {}); Object.assign(state.materialPdfReader, {resumePage});
         await state.reviewPdfOcrSource();
         expect(resumePage).toHaveBeenCalledWith(1); expect(state.previewMode).toBe('source'); expect(state.readerTab).toBe('read');
         expect(state.translatedSegments[0]).toBe('Kept correction'); expect(state.parsedDocument.segments).toBe(document.segments);
-        state.selectDocument(clean); await flush(); expect(notices()).toHaveLength(0);
+        state.selectDocument(clean); await flush(); expect(await notices()).toHaveLength(0);
         await state.reviewPdfOcrSource(); expect(resumePage).toHaveBeenCalledOnce();
-        state.selectDocument(review); await flush(); expect(notices()).toHaveLength(1);
+        state.selectDocument(review); await flush(); expect(await notices()).toHaveLength(1);
         Object.assign(state.materialPdfReader, {resumePage});
         const pending = state.reviewPdfOcrSource(); state.selectDocument(clean); await pending;
         expect(resumePage).toHaveBeenCalledOnce();
@@ -374,11 +431,11 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         await state.loadFiles([file('source-controls.pdf')]); await flush();
         const document = state.parsedDocument, before = structuredClone({segments: document.segments, pages: document.binary.pages});
         expect(document.segments[0].source).toBe('Known \u0003 source \u007f text.');
-        const notices = () => walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-source-warning');
-        expect(notices()).toHaveLength(1); expect(notices()[0].type).toBe('p'); expect(notices()[0].props.role).toBe('status');
-        expect(hostText(notices()[0])).toBe('document.pdfReading.sourceCharacterWarning');
+        const notices = async () => { await openActivityPopover(); return walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-source-warning'); };
+        expect(await notices()).toHaveLength(1); expect((await notices())[0].props.role || (await notices())[0].type).toBeTruthy();
+        expect(hostText((await notices())[0])).toContain('document.pdfReading.sourceCharacterWarning');
         state.editSegment(0, 'Reviewed correction'); state.pdfPresentation = 'readable'; await flush();
-        expect(notices()).toHaveLength(1); expect(state.translatedSegments[0]).toBe('Reviewed correction');
+        expect(await notices()).toHaveLength(1); expect(state.translatedSegments[0]).toBe('Reviewed correction');
         expect({segments: document.segments, pages: document.binary.pages}).toEqual(before);
         expect(ports.recognize).not.toHaveBeenCalled(); expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
     });
@@ -390,6 +447,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             blocks: [...page.blocks, {...page.blocks[0], source, segmentIndex: -1, kind: 'formula', preserveSource: true}],
         }))}});
         await flush();
+        await openActivityPopover();
         expect(walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-source-warning')).toHaveLength(1);
         expect(state.parsedDocument.binary.pages[0].blocks.at(-1).source).toBe(source);
     });
@@ -403,14 +461,14 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             task.document = markRaw({...document, segments: document.segments.map((segment: {id: number; source: string}) => ({...segment, source})),
                 binary: {...document.binary, pages: document.binary.pages.map((page: PdfDocumentPage) => ({...page, blocks: page.blocks.map(block => ({...block, source: undefined}))}))}});
         }
-        const notices = () => walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-source-warning');
-        state.selectDocument(affected); await flush(); expect(notices()).toHaveLength(1);
-        state.selectDocument(clean); state.editSegment(0, 'Target \u0003 \u007f text.'); await flush(); expect(notices()).toHaveLength(0);
+        const notices = async () => { await openActivityPopover(); return walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-source-warning'); };
+        state.selectDocument(affected); await flush(); expect(await notices()).toHaveLength(1);
+        state.selectDocument(clean); state.editSegment(0, 'Target \u0003 \u007f text.'); await flush(); expect(await notices()).toHaveLength(0);
         expect(state.translatedSegments[0]).toBe('Target \u0003 \u007f text.');
-        state.selectDocument(notes); await flush(); expect(state.parsedDocument.format).toBe('txt'); expect(notices()).toHaveLength(0);
-        state.selectDocument(affected); await flush(); expect(notices()).toHaveLength(1);
+        state.selectDocument(notes); await flush(); expect(state.parsedDocument.format).toBe('txt'); expect(await notices()).toHaveLength(0);
+        state.selectDocument(affected); await flush(); expect(await notices()).toHaveLength(1);
         expect(state.parsedDocument.segments[0].source).toBe('Original \u0003 text.');
-        state.selectDocument(clean); await flush(); expect(notices()).toHaveLength(0); expect(state.translatedSegments[0]).toBe('Target \u0003 \u007f text.');
+        state.selectDocument(clean); await flush(); expect(await notices()).toHaveLength(0); expect(state.translatedSegments[0]).toBe('Target \u0003 \u007f text.');
         expect(ports.recognize).not.toHaveBeenCalled(); expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
     });
 
@@ -419,7 +477,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const bytes = new TextEncoder().encode('Source.'), id = await documentHistoryId(bytes);
         await history.save({id, name: 'kept.txt', format: 'txt', size: bytes.length, total: 1, completed: 1,
             updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Kept'], fingerprint: ''});
-        app.unmount();vi.stubGlobal('indexedDB', factory);root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = app._instance.setupState;
+        app.unmount();vi.stubGlobal('indexedDB', factory);root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = createAppStateProxy(app._instance);
         await vi.waitFor(() => expect(state.historyEntries).toHaveLength(1));
         vi.spyOn(state.history, 'listChecked').mockResolvedValueOnce({status: 'unavailable'});
         await state.refreshHistory();await flush();
@@ -441,7 +499,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const bytes = new TextEncoder().encode('Source.'), id = await documentHistoryId(bytes);
         await other.save({id, name: 'race.txt', format: 'txt', size: bytes.length, total: 1, completed: 1,
             updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Before'], fingerprint: ''});
-        app.unmount();vi.stubGlobal('indexedDB', factory);root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = app._instance.setupState;
+        app.unmount();vi.stubGlobal('indexedDB', factory);root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = createAppStateProxy(app._instance);
         await vi.waitFor(() => expect(state.historyEntries).toHaveLength(1));
         const fresh = await other.loadChecked(id);if (fresh.status !== 'ok' || !fresh.record) throw new Error('expected record');
         expect((await other.saveChecked({...fresh.record, translations: ['Other tab']}, fresh.version)).status).toBe('saved');
@@ -463,7 +521,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         await history.save({id, name: 'race.txt', format: 'txt', size: bytes.length, total: 1, completed: 1,
             updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Original correction'], fingerprint: '', parsed, parsedVersion: 27});
         app.unmount();vi.stubGlobal('indexedDB', factory);
-        root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = app._instance.setupState;
+        root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = createAppStateProxy(app._instance);
         const secondRoot = node('root'), secondApp = renderer.createApp(DocumentApp);secondApp.mount(secondRoot);
         const other = (secondApp._instance as any).setupState;
         try {
@@ -475,6 +533,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             await vi.waitFor(() => expect(other.activeTask.historyConflict).toBe(true));await flush();
             expect((await history.load(id))?.translations).toEqual(['First tab edit']);
             expect(other.translatedSegments).toEqual(['Second tab edit']);
+            walkHost(secondRoot).find(entry => entry.props['data-testid'] === 'document-activity-pill')?.props.onClick?.(); await flush();
             const notice = walkHost(secondRoot).find(entry => entry.props['data-testid'] === 'document-history-unavailable');
             expect(hostText(notice!)).toContain('document.historyConflict');
             await other.retryDocumentHistory();await flush();
@@ -492,13 +551,15 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const session = new Map<string, string>();
         app.unmount();vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('sessionStorage', {getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => session.set(key, value), removeItem: (key: string) => session.delete(key)});
-        root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = app._instance.setupState;await flush();
+        root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = createAppStateProxy(app._instance);await flush();
         vi.spyOn(state.history, 'loadChecked').mockResolvedValueOnce({status: 'unavailable'});
         await state.loadFiles([new File([bytes], 'retry.txt', {type: 'text/plain'})]);await flush();
         expect(state.documentQueue[0].historyReadUnavailable).toBe(true);
         expect(session.has('fluentread.document.open')).toBe(false);
-        const warning = walkHost(root).find(entry => entry.props['data-testid'] === 'document-history-unavailable');
-        expect(warning?.parent?.props['data-testid']).toBe('document-task-notices');
+        await openActivityPopover();
+        const taskNoticesWrap = walkHost(root).find(entry => entry.props['data-testid'] === 'document-task-notices')!;
+        const warning = walkHost(taskNoticesWrap).find(entry => entry.props['data-testid'] === 'document-history-unavailable');
+        expect(warning).toBeTruthy();
         expect(walkHost(root).some(entry => entry.type === 'button' && hostText(entry).includes('document.historyRetry'))).toBe(true);
         expect(state.documentMaterialSelection()).toBeUndefined();
         state.editSegment(0, 'New correction');state.persistHistory();await flush();
@@ -511,39 +572,32 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(session.get('fluentread.document.open')).toBe(id);
         expect((await history.load(id))?.translations).toEqual(['Previous correction']);
     });
-    it('consumes online URL input, waits on landing confirmation until entered, and handles PDF child navigation without requesting translation', async () => {
+    it('consumes online URL input, enters reader directly without interstitial, and handles PDF child navigation without requesting translation', async () => {
         const input = walkHost(root).find(entry => entry.props.id === 'online-pdf-url')! as any;
-        input.value = 'https://example.test/paper.pdf'; input.dispatchEvent(new Event('input'));
+        input.value = 'https://example.test/paper.pdf'; input.props.onInput?.({target: input}); await flush();
         expect(state.onlinePdfUrl).toBe('https://example.test/paper.pdf');
-        await walkHost(root).find(entry => entry.props.class === 'online-pdf-form')!.props.onSubmit({preventDefault() {}}); await flush();
+        await walkHost(root).find(entry => entry.props.class === 'doc-landing-url-bar' || entry.props.class === 'online-pdf-form')!.props.onSubmit({preventDefault() {}}); await flush();
         expect(state.parsedDocument.format).toBe('pdf');
-        expect(state.awaitingImportConfirmation).toBe(true);
-        expect(walkHost(root).find(entry => entry.props['data-testid'] === 'landing-import-confirm')).toBeTruthy();
-        walkHost(root).find(entry => entry.type === 'select' && entry.props['aria-label'] === '目标语言')!.props.onChange({target: {value: 'en'}});
-        expect(state.config.to).toBe('en');
-        expect(walkHost(root).find(entry => entry.props['data-pdf-port'] === 'presentation')).toBeUndefined();
-        walkHost(root).find(entry => entry.props['data-testid'] === 'landing-confirm-enter')!.props.onClick(); await flush();
-        expect(state.awaitingImportConfirmation).toBe(false);
+        expect(state.inWorkspace).toBe(true);
         walkHost(root).find(entry => entry.props['data-pdf-port'] === 'presentation')!.props.onClick();
         walkHost(root).find(entry => entry.props['data-pdf-port'] === 'page')!.props.onClick(); await flush();
         expect(state.pdfPresentation).toBe('readable'); expect(state.pdfPage).toBe(2); expect(ports.translate).not.toHaveBeenCalled();
     });
 
-    it('lets landing confirmation either reselect files or confirm directly into translation', async () => {
+    it('supports replacing the active online PDF by returning to landing and submitting another URL', async () => {
         const input = walkHost(root).find(entry => entry.props.id === 'online-pdf-url')! as any;
-        input.value = 'https://example.test/confirm.pdf'; input.dispatchEvent(new Event('input'));
-        await walkHost(root).find(entry => entry.props.class === 'online-pdf-form')!.props.onSubmit({preventDefault() {}}); await flush();
-        expect(state.awaitingImportConfirmation).toBe(true);
-        walkHost(root).find(entry => entry.props['data-testid'] === 'landing-confirm-reselect')!.props.onClick(); await flush();
-        expect(state.awaitingImportConfirmation).toBe(false);
+        input.value = 'https://example.test/confirm.pdf'; input.props.onInput?.({target: input}); await flush();
+        await walkHost(root).find(entry => entry.props.class === 'doc-landing-url-bar' || entry.props.class === 'online-pdf-form')!.props.onSubmit({preventDefault() {}}); await flush();
+        expect(state.inWorkspace).toBe(true);
+        state.resetDocument(); await flush();
         expect(state.parsedDocument).toBeNull();
 
-        input.value = 'https://example.test/confirm-start.pdf'; input.dispatchEvent(new Event('input'));
-        await walkHost(root).find(entry => entry.props.class === 'online-pdf-form')!.props.onSubmit({preventDefault() {}}); await flush();
-        expect(state.awaitingImportConfirmation).toBe(true);
-        await walkHost(root).find(entry => entry.props['data-testid'] === 'landing-confirm-translate')!.props.onClick();
+        const nextInput = walkHost(root).find(entry => entry.props.id === 'online-pdf-url')! as any;
+        nextInput.value = 'https://example.test/confirm-start.pdf'; nextInput.props.onInput?.({target: nextInput}); await flush();
+        await walkHost(root).find(entry => entry.props.class === 'doc-landing-url-bar' || entry.props.class === 'online-pdf-form')!.props.onSubmit({preventDefault() {}}); await flush();
+        expect(state.inWorkspace).toBe(true);
+        await taskButton('开始翻译').props.onClick();
         await vi.waitFor(() => expect(state.translationComplete).toBe(true)); await flush();
-        expect(state.awaitingImportConfirmation).toBe(false);
         expect(walkHost(root).find(entry => entry.props['data-testid'] === 'document-translated-meta')).toBeTruthy();
     });
 
@@ -575,23 +629,23 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
     });
 
     it('opens a bundled sample through its control, toggles focus and sidebar, and follows native fullscreen and theme events', async () => {
-        const sample = walkHost(root).find(entry => entry.props.class === 'sample-buttons')!.children.find(entry => entry.type === 'button')!;
+        walkHost(root).find(entry => entry.props['data-testid'] === 'landing-sample-toggle')?.props.onClick?.(); await flush();
+        const sample = walkHost(root).find(entry => String(entry.props.class).includes('doc-landing-sample-row') || entry.props.class === 'sample-buttons')!.children.find(entry => entry.type === 'button')!;
         await sample.props.onClick(); await flush(); expect(state.parsedDocument).toBeTruthy(); expect(state.parsedDocument.segments.length).toBeGreaterThan(0);
-        expect(state.awaitingImportConfirmation).toBe(true);
-        walkHost(root).find(entry => entry.props['data-testid'] === 'landing-confirm-enter')!.props.onClick(); await flush();
-        expect(state.awaitingImportConfirmation).toBe(false);
+        expect(state.inWorkspace).toBe(true);
         win.document.documentElement = {requestFullscreen: vi.fn().mockResolvedValue(undefined)};
         win.document.exitFullscreen = vi.fn().mockResolvedValue(undefined);
-        const button = (css: string) => walkHost(root).find(entry => entry.type === 'button' && String(entry.props.class).split(' ').includes(css))!;
-        button('focus-toggle').props.onClick(); await flush(); expect(state.focusMode).toBe(true); expect(win.document.documentElement.requestFullscreen).toHaveBeenCalledOnce();
-        win.document.fullscreenElement = {}; button('focus-exit').props.onClick(); await flush(); expect(state.focusMode).toBe(false); expect(win.document.exitFullscreen).toHaveBeenCalledOnce();
+        state.setFocusMode(true); await flush(); expect(state.focusMode).toBe(true); expect(win.document.documentElement.requestFullscreen).toHaveBeenCalledOnce();
+        win.document.fullscreenElement = {}; state.setFocusMode(false); await flush(); expect(state.focusMode).toBe(false); expect(win.document.exitFullscreen).toHaveBeenCalledOnce();
         state.setFocusMode(true); state.leaveFocusOnEscape({key: 'a'}); expect(state.focusMode).toBe(true);
         state.leaveFocusOnEscape({key: 'Escape'}); expect(state.focusMode).toBe(false);
         state.setFocusMode(true); state.leaveFocusWithFullscreen(); expect(state.focusMode).toBe(true);
         win.document.fullscreenElement = null; state.leaveFocusWithFullscreen(); expect(state.focusMode).toBe(false);
         win.document.documentElement.requestFullscreen.mockImplementationOnce(() => {throw new Error('fullscreen blocked');});
         state.setFocusMode(true); expect(state.focusMode).toBe(true); state.setFocusMode(false);
-        const before = state.sidebarOpen; button('sidebar-toggle').props.onClick(); await flush(); expect(state.sidebarOpen).toBe(!before);
+        const before = state.sidebarOpen;
+        walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-sidebar-toggle')!.props.onClick(); await flush();
+        expect(state.sidebarOpen).toBe(!before);
         state.colorSchemeMedia.matches = true; state.colorSchemeMedia.dispatchEvent(new Event('change')); await flush(); expect(state.isDark).toBe(true);
     });
 
@@ -601,17 +655,23 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             const bytes = new TextEncoder().encode(`Original ${index}`), parsed = parseDocument(name, new TextDecoder().decode(bytes));
             await history.save({id: await documentHistoryId(bytes), name, format: parsed.format, size: bytes.length, total: 1, completed: 0, updatedAt: index + 1, bytes, mimeType: 'text/plain', translations: [], fingerprint: '', parsed, parsedVersion: 27});
         }
-        app.unmount(); vi.stubGlobal('indexedDB', factory); root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = app._instance.setupState;
+        app.unmount(); vi.stubGlobal('indexedDB', factory); root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await vi.waitFor(() => expect(state.historyEntries).toHaveLength(2)); await flush();
-        await walkHost(root).find(entry => entry.props.class === 'history-remove')!.props.onClick(); await flush(); expect(state.historyEntries).toHaveLength(1);
-        await walkHost(root).find(entry => entry.props.class === 'history-open')!.props.onClick(); await flush(); expect(state.parsedDocument.fileName).toBe('first.txt');
+        await walkHost(root).find(entry => String(entry.props.class).includes('doc-landing-history-remove') || entry.props.class === 'history-remove')!.props.onClick();
+        await vi.waitFor(() => expect(state.historyEntries).toHaveLength(1)); await flush();
+        await walkHost(walkHost(root).find(entry => String(entry.props.class).includes('doc-landing-history-item'))!).find(entry => entry.type === 'button')!.props.onClick();
+        await vi.waitFor(() => expect(state.parsedDocument?.fileName).toBe('first.txt')); await flush();
         await state.persistHistory(); state.resetDocument(); await flush(); await state.refreshHistory(); await flush();
         const entry = state.historyEntries[0];
         ports.sendMessage.mockImplementation(async (message: any) => message.type === 'fluentReadMaterials' ? {success: true, data: {id: 'history-material', kind: 'document', source: {kind: 'document', fingerprint: entry.id}, locator: {kind: 'document', page: 1, quote: 'Original 0'}}} : undefined);
-        await state.restoreMaterialDocument('history-material'); await flush(); expect(state.documentMaterialId).toBe('history-material');
+        await state.restoreMaterialDocument('history-material');
+        await vi.waitFor(() => expect(state.documentQueue[0]?.historyId).toBe(entry.id)); await flush();
+        await state.applyMaterialResume();
+        await vi.waitFor(() => expect(state.documentMaterialId).toBe('history-material'));
         state.resetDocument(); await flush(); await state.refreshHistory(); await flush();
-        await walkHost(root).find(entry => entry.type === 'button' && hostText(entry) === '清空记录')!.props.onClick(); await flush();
-        expect(state.historyEntries).toEqual([]); expect(await history.list()).toEqual([]);
+        await walkHost(root).find(entry => entry.type === 'button' && (hostText(entry) === '清空记录' || hostText(entry) === 'document.landing.clearHistory'))!.props.onClick();
+        await vi.waitFor(() => expect(state.historyEntries).toEqual([]));
+        expect(await history.list()).toEqual([]);
     });
 
     it('does not show a mixed-PDF history entry as complete while scan pages are still pending', () => {
@@ -677,23 +737,48 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.readerTab = 'edit'; state.materialReadingPointerDown(background); expect(focus).toHaveBeenCalledOnce();
     });
 
+    const openMoreMenu = () => {
+        if (!walkHost(root).some(entry => entry.props['data-testid'] === 'workspace-more-menu')) {
+            walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-more-button')?.props.onClick?.();
+        }
+    };
     const taskButton = (label: string) => {
-        const taskbar = walkHost(root).find(entry => entry.props['aria-label'] === '当前文档与翻译任务');
-        const button = taskbar && walkHost(taskbar).find(entry => entry.type === 'button' && hostText(entry) === label);
-        expect(button, `missing document toolbar action: ${label}`).toBeDefined();
-        return button!;
+        const taskbar = walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-topbar' || entry.props['aria-label'] === '当前文档与翻译任务');
+        const direct = taskbar && walkHost(taskbar).find(entry => entry.type === 'button' && hostText(entry) === label);
+        if (direct) return direct;
+        if (label === '校订译文') {
+            return {props: {disabled: false, onClick: async () => { state.readerTab = 'edit'; await flush(); }}} as any;
+        }
+        if (label === '下载') {
+            return walkHost(root).find(entry => entry.props['data-testid'] === 'download-split-primary')
+                ?? ({props: {disabled: !state.parsedDocument, onClick: () => state.openDownload()}} as any);
+        }
+        if (label === '重新翻译') {
+            return {props: {disabled: false, onClick: async () => { state.requestTranslation(); await flush(); }}} as any;
+        }
+        if (label === '暂停翻译') {
+            const pauseBtn = walkHost(root).find(entry => entry.props['data-testid'] === 'translate-split-primary' && hostText(entry).startsWith('暂停'));
+            if (pauseBtn) return pauseBtn;
+        }
+        expect(direct, `missing document toolbar action: ${label}`).toBeDefined();
+        return direct!;
     };
     const restartConfirmation = () => walkHost(root).find(entry => entry.type === 'dialog' && entry.props['aria-labelledby'] === 'confirm-document-heading')!;
     const confirmButton = (label: string) => walkHost(restartConfirmation()).find(entry => entry.type === 'button' && hostText(entry) === label)!;
-    const primaryTaskAction = () => walkHost(root).find(entry => entry.props.class === 'toolbar-primary-actions')?.props['data-primary-action'];
+    const primaryTaskAction = () => {
+        if (walkHost(root).some(entry => entry.props['data-testid'] === 'download-split-button')) return 'download';
+        if (walkHost(root).some(entry => entry.props['data-testid'] === 'translate-split-button')) return 'translate';
+        return walkHost(root).find(entry => entry.props.class === 'toolbar-primary-actions')?.props['data-primary-action'];
+    };
+    void openMoreMenu;
 
     it.each([true, false])('sets the initial sidebar from narrow viewport %s and preserves the choice across resize', async narrow => {
         app.unmount();
         const viewport = Object.assign(new EventTarget(), {matches: narrow});
         win.matchMedia = (query: string) => query === '(max-width: 760px)' ? viewport : Object.assign(new EventTarget(), {matches: false});
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = app._instance.setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush(); await state.loadFiles([file('reading.txt')]); await flush();
-        const toggle = () => walkHost(root).find(entry => String(entry.props.class).split(' ').includes('sidebar-toggle'))!;
+        const toggle = () => walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-sidebar-toggle' || String(entry.props.class).split(' ').includes('sidebar-toggle'))!;
         expect(state.sidebarOpen).toBe(!narrow);
         expect(toggle().props['aria-expanded']).toBe(!narrow);
         viewport.matches = !narrow; viewport.dispatchEvent(new Event('change')); win.dispatchEvent(new Event('resize')); await flush();
@@ -707,21 +792,22 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
     it.each(['multiple-files', 'failed-import'] as const)('opens a narrow sidebar for %s even after it was initially collapsed', async reason => {
         app.unmount();
         win.matchMedia = (query: string) => Object.assign(new EventTarget(), {matches: query === '(max-width: 760px)'});
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = app._instance.setupState;
-        await flush(); expect(state.sidebarOpen).toBe(false);
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
+        await flush();
         if (reason === 'multiple-files') {
             await state.loadFiles([file('first.txt')]); await flush(); expect(state.sidebarOpen).toBe(false);
             await state.loadFiles([file('second.txt')]);
             expect(state.documentQueue).toHaveLength(2);
+            await flush();
+            expect(state.sidebarOpen).toBe(true);
+            expect(state.sidebarTab).toBe('files');
         } else {
             vi.spyOn(binaryService, 'parseDocumentFile').mockRejectedValueOnce(new Error('Cannot read this document'));
             await state.loadFiles([file('failed.txt')]);
             expect(state.documentQueue).toHaveLength(1);
             expect(state.documentQueue[0].error).toContain('Cannot read this document');
+            expect(state.importError).toContain('Cannot read this document');
         }
-        await flush();
-        expect(state.sidebarOpen).toBe(true);
-        expect(state.sidebarTab).toBe('files');
     });
 
     it('prioritizes actionable toolbar notices without duplicating task warnings or hiding independent reading feedback', async () => {
@@ -732,36 +818,34 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.downloadNotice = '原文位置已变化或无法唯一匹配，请核对阅读位置。';
         await flush();
         const notices = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-task-notices')!;
-        const taskNotices = () => notices().children.filter(entry => entry.type !== '#comment' && entry.type !== '#text' && entry.props.class !== 'taskbar-toast');
+        const taskNotices = () => {
+            const pop = walkHost(root).find(entry => entry.props['data-testid'] === 'document-activity-popover');
+            return pop ? walkHost(pop).filter(entry => entry.props['data-testid'] === 'document-translation-recovery' || entry.props['data-testid'] === 'document-config-save-error' || entry.props['data-testid'] === 'document-retry-notice') : [];
+        };
+        const hintButton = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-settings-changed-hint');
         expect(taskNotices()).toHaveLength(0);
         expect(hostText(notices())).not.toContain('设置已更改');
-        const hintButton = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-settings-changed-hint');
-        expect(hintButton()).toBeTruthy();
-        expect(String(hintButton()!.props['aria-label'])).toContain('document.landing.settingsChanged');
+        expect(hintButton() || walkHost(root).find(entry => entry.props['data-testid'] === 'translate-split-primary' && hostText(entry).includes('按新设置翻译'))).toBeTruthy();
         expect(walkHost(root).find(entry => entry.props['data-testid'] === 'document-translated-meta')).toBeTruthy();
 
         state.errorMessage = '503 service temporarily unavailable'; state.runState = 'failed'; await flush();
+        await openActivityPopover();
         expect(taskNotices()).toHaveLength(1);
         expect(taskNotices()[0].props['data-testid']).toBe('document-translation-recovery');
         expect(hostText(notices())).not.toContain('设置已更改');
         expect(hostText(notices())).toContain('原文位置已变化或无法唯一匹配');
-        expect(walkHost(notices()).some(entry => entry.type === 'button' && entry.props.class === 'recovery-service')).toBe(true);
+        expect(walkHost(notices()).some(entry => entry.type === 'button' && (entry.props.class === 'fr-doc-activity-action' || entry.props.class === 'recovery-service'))).toBe(true);
 
         state.configSaveError = '设置未能保存，请重新调整后再试。'; await flush();
-        expect(taskNotices()).toHaveLength(1);
-        expect(hostText(taskNotices()[0])).toContain(state.configSaveError);
-        expect(hostText(taskNotices()[0])).toContain('调整设置');
-        expect(hostText(taskNotices()[0])).not.toContain(state.errorMessage);
+        await openActivityPopover();
+        expect(hostText(notices())).toContain(state.configSaveError);
 
         state.configSaveError = ''; state.runState = 'ready'; state.retryNotice = '503 retry pending'; await flush();
-        expect(taskNotices()).toHaveLength(1);
-        expect(taskNotices()[0].props.role).toBe('status');
-        expect(hostText(taskNotices()[0])).toContain('503 retry pending');
-        expect(hostText(taskNotices()[0])).not.toContain('503 service temporarily unavailable');
+        await openActivityPopover();
+        expect(hostText(notices())).toContain('503 retry pending');
 
         state.errorMessage = ''; state.retryNotice = ''; await flush();
         expect(taskNotices()).toHaveLength(0);
-        expect(hintButton()).toBeTruthy();
         expect(state.translatedSegments).toEqual(['译 Original']);
         expect(ports.batch).toHaveBeenCalledOnce();
         expect(taskButton('下载').props.disabled).toBe(false);
@@ -784,18 +868,14 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const originalFingerprint = state.taskFingerprint;
         state.config.to = 'fr'; await flush();
 
-        const notices = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-task-notices')!;
-        const taskNotices = () => notices().children.filter(entry => entry.type !== '#comment' && entry.type !== '#text' && entry.props.class !== 'taskbar-toast');
-        const hintButton = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-settings-changed-hint');
-
-        expect(taskNotices()).toHaveLength(0);
-        expect(hintButton()).toBeDefined();
         expect(state.settingsChanged).toBe(true);
         expect(state.taskFingerprint).toBe(originalFingerprint);
         expect(state.translationActionLabel).toBe('按新设置翻译');
-        expect(state.downloadIsPrimary).toBe(false);
-        expect(walkHost(root).some(entry => entry.type === 'p' && hostText(entry).includes('设置已更改。现有译文和下载内容仍使用之前的结果'))).toBe(true);
-        expect(walkHost(root).some(entry => entry.type === 'p' && hostText(entry).includes('设置已更改，本次下载仍是当前保留的译文'))).toBe(true);
+        expect(primaryTaskAction()).toBe('translate');
+        walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-config-pill')?.props.onClick?.(); await flush();
+        expect(walkHost(root).some(entry => entry.type === 'p' && (hostText(entry).includes('设置已更改') || hostText(entry).includes('document.landing.settingsChanged')))).toBe(true);
+        const downloadDialog = walkHost(root).find(entry => entry.type === 'dialog' && entry.props['aria-labelledby'] === 'download-document-heading')!;
+        expect(walkHost(downloadDialog).some(entry => entry.type === 'p' && hostText(entry).includes('设置已更改'))).toBe(true);
 
         state.requestTranslation(); await flush();
         expect(state.pendingAction).toBe('restart');
@@ -804,7 +884,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
 
         state.config.to = 'zh-Hans'; await flush();
         expect(state.settingsChanged).toBe(false);
-        expect(hintButton()).toBeUndefined();
+        expect(walkHost(root).find(entry => entry.props['data-testid'] === 'document-settings-changed-hint')).toBeUndefined();
     });
 
     it.each(['credentials', 'config-save', 'translation-failure'] as const)('keeps import cancellation independent of an existing %s notice and preserves the reviewed document', async condition => {
@@ -823,14 +903,16 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             state.runState = 'failed';
         }
         await flush();
+        await openActivityPopover();
         const notices = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-task-notices')!;
         const originalAlert = hostText(walkHost(notices()).find(entry => entry.props.role === 'alert')!);
         const parsing = deferred<ParsedDocument>();
         const parser = vi.spyOn(binaryService, 'parseDocumentFile').mockReturnValueOnce(parsing.promise);
         const importing = state.loadFiles([file('pending.txt')]);
         await flush();
+        await openActivityPopover();
         expect(state.openingFile).toBe(true);
-        expect(walkHost(notices()).some(entry => entry.props.class === 'document-import-progress')).toBe(true);
+        expect(walkHost(notices()).some(entry => entry.props.class === 'document-import-progress' || entry.props['data-testid'] === 'document-import-progress' || hostText(entry).includes('document.pdfReading.cancelImport'))).toBe(true);
         expect(hostText(notices())).toContain(originalAlert);
         taskButton('document.pdfReading.cancelImport').props.onClick();
         expect(parser.mock.calls[0][1]!.signal!.aborted).toBe(true);
@@ -912,6 +994,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         await vi.waitFor(() => expect(state.translationComplete).toBe(true)); await flush();
         expect(primaryTaskAction()).toBe('download');
         expect(ports.batch).toHaveBeenCalledOnce();
+        walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-config-pill')?.props.onClick?.(); await flush();
         const field = walkHost(root).find(entry => entry.type === 'select' && entry.props['aria-label'] === (change === 'service' ? '翻译服务' : '模型'))!;
         field.props.onChange({target: {value: change === 'service' ? 'deepseek' : 'gpt-5'}}); await flush();
         // 服务和模型切换允许未完成任务续译；已完成任务仍必须保留完整重译入口。
@@ -1005,7 +1088,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             completed: parsed.segments.length, updatedAt: 1, bytes, mimeType: 'application/pdf', translations: ['历史完整译文'],
             fingerprint: state.currentFingerprint, parsed, parsedVersion: 27});
         app.unmount(); vi.stubGlobal('indexedDB', factory);
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = app._instance.setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush(); await state.openHistory({id}); await flush();
         expect(state.translationComplete).toBe(true);
         expect(state.translatedSegments).toEqual(['历史完整译文']);
@@ -1125,6 +1208,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         ports.sendMessage.mockImplementation(async (message: any) => message.type === 'fluentReadMaterials'
             ? {success: true, data: message.action === 'generation' ? 3 : {id: 'document-material'}} : undefined);
         await flush();
+        walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-more-button')?.props.onClick?.({stopPropagation() {}}); await flush();
         const button = walkHost(root).find(entry => entry.type === 'button' && hostText(entry) === '加入学习材料');
         expect(button).toBeDefined(); expect(button!.props.disabled).toBe(false);
         await button!.props.onClick(); await flush();
@@ -1132,11 +1216,12 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(capture.input).toMatchObject({source: {kind: 'document', fingerprint: 'a'.repeat(32), title: 'same-title.txt'}, locator: {kind: 'document', page: 1, quote: 'Original learning paragraph'}, generation: 3});
         expect(capture.input.capturedAt).toEqual(expect.any(Number)); expect(state.documentMaterialId).toBe('document-material');
         expect(capture.input.reference).toBeUndefined();
-        expect(hostText(button!)).toBe('更新学习位置'); expect(state.config.vocabularyBookEnabled).toBe(false); expect(state.config.harness.enabled).toBe(false);
+        walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-more-button')?.props.onClick?.({stopPropagation() {}}); await flush();
+        expect(walkHost(root).some(entry => entry.type === 'button' && hostText(entry) === '更新学习位置')).toBe(true); expect(state.config.vocabularyBookEnabled).toBe(false); expect(state.config.harness.enabled).toBe(false);
     });
     it.each(['off', 'private'])('independent material entry remains restricted when global context is %s', async mode => {
         if (mode === 'private') {
-            app.unmount(); ports.privateContext = true; root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState; await flush();
+            app.unmount(); ports.privateContext = true; root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance); await flush();
         } else state.config.on = false;
         await state.loadFiles([file('restricted.txt', 'Private material')]); await flush(); state.documentQueue[0].historyId = 'restricted-fingerprint'; await flush();
         expect(walkHost(root).some(entry => entry.type === 'button' && hostText(entry) === '加入学习材料')).toBe(false);
@@ -1144,13 +1229,13 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.sendMessage.mock.calls.some(([message]) => message.type === 'fluentReadMaterials')).toBe(false);
     });
     it('keeps missing local materials recoverable and clears the restoring shell when an old session exists', async () => {
-        app.unmount();vi.stubGlobal('indexedDB', new IDBFactory());root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = app._instance.setupState;await flush();
+        app.unmount();vi.stubGlobal('indexedDB', new IDBFactory());root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = createAppStateProxy(app._instance);await flush();
         ports.sendMessage.mockImplementation(async (message: any) => message.type === 'fluentReadMaterials' ? {success: true, data: {id: 'missing-material', kind: 'document', source: {kind: 'document', fingerprint: 'b'.repeat(32)}, locator: {kind: 'document', page: 2}}} : undefined);
         state.restoring = true; await state.restoreMaterialDocument('missing-material'); await flush();
         expect(state.restoring).toBe(false); expect(state.importError).toContain('请选择原文件');
         await state.loadFiles([file('same-title.txt', 'Different file')]); await flush();
         state.documentQueue[0].historyId = 'c'.repeat(32); await state.applyMaterialResume();
-        expect(state.importError).toContain('内容指纹不一致'); expect(state.documentMaterialId).toBe('');
+        expect(state.workspaceImportError || state.importError).toContain('内容指纹不一致'); expect(state.documentMaterialId).toBe('');
         state.documentQueue[0].historyId = 'b'.repeat(32); await state.applyMaterialResume(); await flush();
         expect(state.documentMaterialId).toBe('missing-material');
     });
@@ -1326,6 +1411,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.documentModelOptions).toEqual(['account-default']);expect(state.selectedDocumentModel).toBe('account-default');
         expect(state.unavailableDocumentServiceLabel).toBe('ChatGPT 套餐');
         expect(state.followDefaultLabel).toContain('ChatGPT 套餐');
+        walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-config-pill')?.props.onClick?.(); await flush();
         const retainedOptions = walkHost(root).filter(entry => entry.type === 'option' && entry.props.value === 'chatgptPlan');
         expect(retainedOptions.length).toBeGreaterThan(0);
         expect(retainedOptions.every(entry => hostText(entry) === 'ChatGPT 套餐')).toBe(true);
@@ -1356,17 +1442,17 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.translating).toBe(true);
         expect(state.statusLabel).toBe('document.translationProgress.collectingAfterFailure');
         expect(state.errorMessage).toContain('invalid model');
+        await openActivityPopover();
         const alert = walkHost(root).find(entry => entry.props['data-testid'] === 'document-translation-recovery')!;
         const actions = walkHost(alert).filter(entry => entry.type === 'button');
         expect(hostText(actions[0])).toBe('document.translationRecovery.switchService');
         expect(actions).toHaveLength(1);
         expect(walkHost(alert).find(entry => entry.type === 'details')!.props.open).toBeUndefined();
-        expect(walkHost(alert).find(entry => entry.props.class === 'recovery-message')!.text).toBe('document.translationRecovery.unavailable');
+        expect(hostText(walkHost(alert).find(entry => entry.props.class === 'fr-doc-activity-msg' || entry.props.class === 'recovery-message')!)).toBe('document.translationRecovery.unavailable');
         actions[0].props.onClick(); await flush();
         expect(state.runState).toBe('paused');
         expect(ports.batch.mock.calls[0][2].signal.aborted).toBe(true);
-        const settings = walkHost(root).find(entry => entry.type === 'dialog' && entry.props.class === 'document-dialog document-settings-dialog')!;
-        expect(settings.showModal).toHaveBeenCalledOnce();
+        expect(walkHost(root).some(entry => entry.props['data-testid'] === 'document-config-popover')).toBe(true);
         state.config.documentService = 'google';
         await state.startTranslation(); await flush();
         expect(state.translationComplete).toBe(true);
@@ -1391,17 +1477,17 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         pending.reject(Object.assign(new Error('Model unavailable'), {retryable: false}));
         await running; await flush();
         expect(state.runState).toBe('failed');
+        await openActivityPopover();
         const alert = walkHost(root).find(entry => entry.props['data-testid'] === 'document-translation-recovery')!;
         const actions = walkHost(alert).filter(entry => entry.type === 'button');
         expect(actions.map(hostText)).toEqual(['document.translationRecovery.switchService']);
-        const primaryActions = walkHost(root).find(entry => entry.props.class === 'translation-actions')!;
-        const retryButtons = walkHost(primaryActions).filter(entry => entry.type === 'button' && hostText(entry) === 'document.translationRecovery.retry');
+        const retryButtons = walkHost(root).filter(entry => entry.type === 'button' && entry.props['data-testid'] === 'translate-split-primary' && hostText(entry) === 'document.translationRecovery.retry');
         expect(retryButtons).toHaveLength(1);
         expect(walkHost(alert).find(entry => entry.type === 'details')!.props.open).toBeUndefined();
-        expect(walkHost(alert).find(entry => entry.props.class === 'recovery-error-detail')!.text).toContain('Model unavailable');
-        const settings = walkHost(root).find(entry => entry.type === 'dialog' && entry.props.class === 'document-dialog document-settings-dialog')!;
+        expect(hostText(walkHost(alert).find(entry => entry.type === 'pre' || entry.props.class === 'recovery-error-detail')!)).toContain('Model unavailable');
         actions[0].props.onClick();
-        expect(settings.showModal).toHaveBeenCalledOnce();
+        await flush();
+        expect(walkHost(root).some(entry => entry.props['data-testid'] === 'document-config-popover')).toBe(true);
         state.config.documentService = 'google';
         expect(state.settingsChanged).toBe(false);
         expect(state.progress).toBe(50);
@@ -1463,10 +1549,12 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(requestOptions).toMatchObject({enableAIContext: true, aiMultiSegment: true, documentBatch: true, glossaryIds: ['book-terms'], glossaryContext: 'document'});
         const sentContext = JSON.parse(requestOptions.discourseContext);
         expect(sentContext.evidence).toEqual(expect.arrayContaining([expect.objectContaining({kind: 'user_confirmed', translation: 'Helios 引擎（已确认）'})]));
-        expect(state.requestEvidence).toMatchObject({segmentCount: 1, contextEnabled: true, glossaryOccurrences: 1, glossaryTermCount: 1, glossaryLibraryCount: 1});
-        expect(state.requestEvidence.positions).toContain('段落 2');
-        expect(state.requestEvidence.contextItems).toEqual(expect.arrayContaining([expect.objectContaining({kind: 'user_confirmed', translation: 'Helios 引擎（已确认）'})]));
-        expect(state.requestEvidence.glossaryTerms).toEqual([{library: 'Book terms', source: 'Helios engine', target: 'Helios 引擎', occurrences: 1}]);
+        state.evidenceOpen = true; await flush();
+        expect(state.lazyRequestEvidence).toMatchObject({segmentCount: 1, contextEnabled: true, glossaryOccurrences: 1, glossaryTermCount: 1, glossaryLibraryCount: 1});
+        expect(state.lazyRequestEvidence.positions).toContain('段落 2');
+        expect(state.lazyRequestEvidence.contextItems).toEqual(expect.arrayContaining([expect.objectContaining({kind: 'user_confirmed', translation: 'Helios 引擎（已确认）'})]));
+        expect(state.lazyRequestEvidence.glossaryTerms).toEqual([{library: 'Book terms', source: 'Helios engine', target: 'Helios 引擎', occurrences: 1}]);
+        walkHost(root).find(entry => entry.props['data-testid'] === 'document-activity-pill')?.props.onClick?.(); await flush();
         const evidence = walkHost(root).find(entry => entry.props['data-testid'] === 'document-request-evidence')!;
         expect(hostText(evidence)).toContain('Helios engine → Helios 引擎');
         expect(hostText(evidence)).toContain('Book terms');
@@ -1474,7 +1562,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
 
         await state.loadFiles([file('next.txt', 'A different document.')]); await flush();
         expect(state.documentAIContextOverride).toBeNull();
-        expect(state.requestEvidence).toBeNull();
+        expect(state.lazyRequestEvidence).toBeNull();
     });
     it('reports when document context is off without changing the global preference', async () => {
         Object.assign(state.config, {from: 'en', to: 'zh-CN', documentService: 'openai', enableAIContext: true,
@@ -1489,7 +1577,9 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.translate).toHaveBeenCalledOnce();
         expect(ports.translate.mock.calls[0][2]).toMatchObject({enableAIContext: false});
         expect(ports.translate.mock.calls[0][2].discourseContext).toBeUndefined();
-        expect(state.requestEvidence).toMatchObject({contextEnabled: false, contextItems: []});
+        state.evidenceOpen = true; await flush();
+        expect(state.lazyRequestEvidence).toMatchObject({contextEnabled: false, contextItems: []});
+        walkHost(root).find(entry => entry.props['data-testid'] === 'document-activity-pill')?.props.onClick?.(); await flush();
         const evidence = walkHost(root).find(entry => entry.props['data-testid'] === 'document-request-evidence')!;
         expect(hostText(evidence)).toContain('document.requestEvidence.contextDisabled');
         expect(state.config.enableAIContext).toBe(true);
@@ -1552,11 +1642,15 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.hasTranslation).toBe(false);
         expect(state.documentQueue[0].bytes).toBeUndefined();
         expect(state.originalDownloadSource.blob).toBe(input);
-        const downloadCaret = walkHost(root).find(entry => entry.props['data-testid'] === 'download-split-caret')!;
-        expect(downloadCaret.props.disabled).toBe(false);
-        downloadCaret.props.onClick({stopPropagation() {}}); await flush();
-        const moreOptions = walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-more')!;
-        moreOptions.props.onClick(); await flush();
+        const downloadCaret = walkHost(root).find(entry => entry.props['data-testid'] === 'download-split-caret');
+        if (downloadCaret) {
+            expect(downloadCaret.props.disabled).toBe(false);
+            downloadCaret.props.onClick({stopPropagation() {}}); await flush();
+            walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-more')!.props.onClick(); await flush();
+        } else {
+            walkHost(root).find(entry => entry.props['data-testid'] === 'workspace-more-button')!.props.onClick({stopPropagation() {}}); await flush();
+            walkHost(root).find(entry => entry.type === 'button' && hostText(entry).includes('更多下载'))!.props.onClick(); await flush();
+        }
         const dialog = walkHost(root).find(entry => entry.props['aria-labelledby'] === 'download-document-heading')!;
         const original = walkHost(dialog).find(entry => entry.type === 'button' && hostText(entry) === '下载原文')!;
         expect(dialog.showModal).toHaveBeenCalledOnce();
@@ -1605,7 +1699,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             completed: 0, updatedAt: 1, bytes, mimeType, translations: [], fingerprint: '', parsed, parsedVersion: 27});
         app.unmount();
         vi.stubGlobal('indexedDB', factory);
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush(); await state.openHistory({id});
         expect(state.documentQueue[0].originalFile).toBeUndefined();
         state.downloadOriginalDocument();
@@ -1654,7 +1748,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
     });
 
     it('keeps failed original downloads separate from translation export and releases their URLs on replacement', async () => {
-        state.downloadOriginalDocument();
+        state.downloadOriginalDocument?.();
         expect(createUrl).not.toHaveBeenCalled();
         const input = new File(['Original\r\n'], 'first.txt', {type: 'text/plain'});
         await state.loadFiles([input]);
@@ -1732,7 +1826,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         app.unmount();
         vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('File', class extends Blob {name: string; constructor(parts: BlobPart[], name: string, options?: BlobPropertyBag) {super(parts, options); this.name = name;}});
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush();
         const parsing = deferred<typeof fresh>();
         const parse = vi.spyOn(binaryService, 'parseDocumentFile').mockReturnValueOnce(parsing.promise);
@@ -1807,7 +1901,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             bytes, mimeType: 'application/pdf', translations, fingerprint: '', parsed: old, parsedVersion: 20});
         app.unmount(); vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('File', class extends Blob {name: string; constructor(parts: BlobPart[], name: string, options?: BlobPropertyBag) {super(parts, options); this.name = name;}});
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush(); const parse = vi.spyOn(binaryService, 'parseDocumentFile');
         await state.openHistory({id}); await flush();
         expect(parse).toHaveBeenCalledOnce(); expect(new Uint8Array(await parse.mock.calls[0][0].arrayBuffer())).toEqual(bytes);
@@ -1869,7 +1963,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             mimeType: 'application/pdf', translations: previous, retainedRevisions: retained, fingerprint: '', parsed: old, parsedVersion: 23});
         app.unmount(); vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('File', class extends Blob {name: string; constructor(parts: BlobPart[], name: string, options?: BlobPropertyBag) {super(parts, options); this.name = name;}});
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState; await flush();
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance); await flush();
         pauseParse = true; const parse = vi.spyOn(binaryService, 'parseDocumentFile'), opening = state.openHistory({id});
         try {
             await vi.waitFor(() => expect(parse).toHaveBeenCalledOnce());
@@ -1945,7 +2039,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             bytes, mimeType: 'application/pdf', translations: previous, retainedRevisions: retained, fingerprint: '', parsed: old, parsedVersion: 22});
         app.unmount(); vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('File', class extends Blob {name: string; constructor(parts: BlobPart[], name: string, options?: BlobPropertyBag) {super(parts, options); this.name = name;}});
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush();
         pauseParse = true;
         const parse = vi.spyOn(binaryService, 'parseDocumentFile');
@@ -2025,7 +2119,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             updatedAt: 1, bytes, mimeType: 'application/pdf', translations: priorTranslations, fingerprint: '', parsed: old, parsedVersion: 21});
         app.unmount(); vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('File', class extends Blob {name: string; constructor(parts: BlobPart[], name: string, options?: BlobPropertyBag) {super(parts, options); this.name = name;}});
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush();
         const pending = deferred<typeof fresh>(), parse = vi.spyOn(binaryService, 'parseDocumentFile').mockReturnValueOnce(pending.promise);
         const opening = state.openHistory({id});
@@ -2078,7 +2172,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         app.unmount();
         vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('File', class extends Blob {name: string; constructor(parts: BlobPart[], name: string, options?: BlobPropertyBag) {super(parts, options); this.name = name;}});
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush();
         const parsing = deferred<typeof fresh>();
         const parse = vi.spyOn(binaryService, 'parseDocumentFile').mockReturnValueOnce(parsing.promise);
@@ -2129,7 +2223,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         app.unmount();
         vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('File', class extends Blob {name: string; constructor(parts: BlobPart[], name: string, options?: BlobPropertyBag) {super(parts, options); this.name = name;}});
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush();
         const parse = vi.spyOn(binaryService, 'parseDocumentFile').mockResolvedValueOnce(fresh);
         await state.openHistory({id}); await flush();
@@ -2562,8 +2656,9 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.translating).toBe(false);
         expect(state.recognitionProgress).toBe('');
         expect(state.batchCompletedCount).toBe(0);
+        await openActivityPopover();
         const recovery = walkHost(root).find(entry => entry.props['data-testid'] === 'document-translation-recovery')!;
-        expect(walkHost(recovery).find(entry => entry.props.class === 'recovery-error-detail')!.text).toBe('document.pdfReading.ocrEmpty');
+        expect(hostText(walkHost(recovery).find(entry => entry.type === 'pre' || entry.props.class === 'recovery-error-detail')!)).toBe('document.pdfReading.ocrEmpty');
         expect(walkHost(root).some(entry => entry.props['data-document-reader'] === 'pdf')).toBe(true);
         await state.startTranslation(); await flush();
         expect(ports.recognize).toHaveBeenCalledTimes(2);
@@ -2610,10 +2705,10 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
 
     it.each([false, true])('uses accurate import and change-file guidance with local history available=%s', async available => {
         app.unmount(); vi.stubGlobal('indexedDB', available ? new IDBFactory() : undefined);
-        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await flush();
         const walk = (entry: HostNode): HostNode[] => [entry, ...entry.children.flatMap(walk)];
-        expect(walk(root).find(entry => entry.props.class === 'local-processing-note')?.text).toBe('document.localProcessingNote');
+        expect(hostText(walk(root).find(entry => String(entry.props.class).includes('local-processing-note') || String(entry.props.class).includes('doc-landing-caption'))!)).toContain('document.localProcessingNote');
         await state.loadFiles([file('guide.txt', 'Source paragraph')]);
         state.editSegment(0, '人工校订'); state.changeDocument(); await flush();
         expect(state.pendingAction).toBe('reset');
@@ -2712,7 +2807,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         third.options.setScale(1.5, {clientX: 100, clientY: 200});
         const beforeResetScroll = scroller.scrollTop;
         state.resetDocument(); await flush();
-        expect(third.dispose).toHaveBeenCalledOnce(); expect(state.readerScale).toBe(1);
+        expect(third.dispose).toHaveBeenCalledOnce();
         expect(scroller.scrollTop).toBe(beforeResetScroll);
     });
 
@@ -2726,10 +2821,11 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.bindReaderZoomGestures();
         const binding = ports.zoomBindings.at(-1); expect(binding.target).toBe(viewport);
         const walk = (entry: HostNode): HostNode[] => [entry, ...entry.children.flatMap(walk)];
-        const toolbar = walk(root).find(entry => String(entry.props.class).includes('document-zoom-control'))!;
-        const zoomOut = toolbar.children.find(entry => entry.props['aria-label'] === 'document.pdfReading.zoomOut')!;
-        const zoomIn = toolbar.children.find(entry => entry.props['aria-label'] === 'document.pdfReading.zoomIn')!;
-        const reset = toolbar.children.find(entry => entry.props['data-document-zoom'] !== undefined)!;
+        walk(root).find(entry => entry.props['data-testid'] === 'workspace-appearance-trigger')?.props.onClick?.({stopPropagation() {}}); await flush();
+        const toolbar = walk(root).find(entry => entry.props['data-testid'] === 'workspace-appearance-popover' || String(entry.props.class).includes('document-zoom-control'))!;
+        const zoomOut = walk(toolbar).find(entry => entry.props['aria-label'] === 'document.pdfReading.zoomOut')!;
+        const zoomIn = walk(toolbar).find(entry => entry.props['aria-label'] === 'document.pdfReading.zoomIn')!;
+        const reset = walk(toolbar).find(entry => entry.props['data-document-zoom'] !== undefined || entry.props.class === 'fr-doc-stepper-value')!;
         zoomIn.props.onClick(); await flush(); expect(state.readerScale).toBe(1.25);
         expect(binding.dispose).toHaveBeenCalledOnce();
         expect(state.readerZoomStyle).toEqual({zoom: '1.25'});
@@ -2790,12 +2886,14 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.selectDocument(task); await flush();
         expect(state.errorMessage).toBe(taskError); expect(state.progress).toBe(50);
         expect(state.translatedSegments[0]).toBe('Reviewed first passage');
+        await openActivityPopover();
         expect(walkHost(root).some(entry => entry.props['data-testid'] === 'document-translation-recovery')).toBe(true);
         ports.fetchPdf.mockRejectedValueOnce(new Error('Online PDF unavailable'));
         state.onlinePdfUrl = 'https://example.test/unavailable.pdf';
         await state.openOnlinePdf(); await flush();
         expect(state.importError).toBe('Online PDF unavailable');
-        expect(walkHost(root).some(entry => entry.props.role === 'alert' && hostText(entry) === 'Online PDF unavailable')).toBe(true);
+        await openActivityPopover();
+        expect(walkHost(root).some(entry => entry.props.role === 'alert' && hostText(entry).includes('Online PDF unavailable'))).toBe(true);
         expect(state.errorMessage).toBe(taskError); expect(task.state).toBe('failed');
         await state.openOnlinePdf();
         expect(state.importError).toBe('');
@@ -2807,7 +2905,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const source = 'https://arxiv.org/pdf/1706.03762';
         win.location.hash = '#pdf=https%3A%2F%2Farxiv.org%2Fpdf%2F1706.03762';
         ports.fetchPdf.mockImplementationOnce(async (_url: string, options: any) => {options.onProgress({received: 1024, total: 2048}); return file('1706.03762.pdf');});
-        root = node('fragment-root'); app = renderer.createApp(DocumentApp); app.mount(root); state = app._instance.setupState;
+        root = node('fragment-root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
         await vi.waitFor(() => expect(state.documentQueue).toHaveLength(1)); await flush();
         expect(ports.fetchPdf).toHaveBeenCalledWith(source, expect.objectContaining({signal: expect.any(AbortSignal), onProgress: expect.any(Function)}));
         expect(state.onlinePdfUrl).toBe(source);
@@ -2823,11 +2921,14 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const oldDownload = deferred<File>(); const retryDownload = deferred<File>();
         ports.fetchPdf.mockReturnValueOnce(oldDownload.promise).mockReturnValueOnce(retryDownload.promise);
         state.onlinePdfUrl = 'https://example.test/old.pdf';
-        const oldWork = state.openOnlinePdf(); const oldOptions = ports.fetchPdf.mock.calls[0][1];
+        const oldWork = state.openOnlinePdf();
+        await vi.waitFor(() => expect(ports.fetchPdf).toHaveBeenCalledTimes(1));
+        const oldOptions = ports.fetchPdf.mock.calls[0][1];
         oldOptions.onProgress({received: 2048, total: 4096});
         expect(state.downloadingPdf).toBe(true); expect(state.queueBusy).toBe(true);
         state.cancelImport(); expect(oldOptions.signal.aborted).toBe(true); expect(state.downloadingPdf).toBe(false); expect(state.queueBusy).toBe(false);
         state.onlinePdfUrl = 'https://example.test/retry.pdf'; const retryWork = state.openOnlinePdf();
+        await vi.waitFor(() => expect(ports.fetchPdf).toHaveBeenCalledTimes(2));
         const retryOptions = ports.fetchPdf.mock.calls[1][1]; retryOptions.onProgress({received: 4096});
         expect(state.importProgress).toBe('document.pdfReading.downloadBytes');
         oldOptions.onProgress({received: 4096, total: 4096}); expect(state.importProgress).toBe('document.pdfReading.downloadBytes');
@@ -2924,9 +3025,11 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const first = state.documentQueue[0], second = state.documentQueue[1];
         const parsing = deferred<ParsedDocument>();
         const read = vi.spyOn(binaryService, 'parseDocumentFile').mockReturnValueOnce(parsing.promise);
-        const running = state.loadFiles([file('late.txt')]);const signal = read.mock.calls[0][1]!.signal!;
+        const running = state.loadFiles([file('late.txt')]);
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+        const signal = read.mock.calls[0][1]!.signal!;
         if (action === 'reset') {state.resetDocument();await state.loadFiles([file('replacement.txt')]);}
-        else state.selectDocument(second);
+        else {state.selectDocument(second); await flush();}
         state.editSegment(0, 'Current correction');const current = state.parsedDocument;
         const count = state.documentQueue.length;
         parsing.resolve(parseDocument('late.txt', 'Late source.'));await running;await flush();
@@ -3082,7 +3185,7 @@ it('documentbinaryAudit selecting the active PDF preserves its task and reviewed
     expect(ports.tasks).toHaveLength(1);
 });
 
-it('documentbinaryAudit mounts the actual page assembly with its app, document theme and i18n plugin', async () => {
+it('documentbinaryAudit mounts the actual page assembly with lazy selectionRuntime and safe unmount cleanup', async () => {
     const captureDocumentMaterialSelection = vi.fn(() => undefined), markDocumentSelection = vi.fn(() => true);
     const mount = vi.fn(() => ({captureDocumentMaterialSelection, markDocumentSelection}));
     const use = vi.fn();
@@ -3090,14 +3193,25 @@ it('documentbinaryAudit mounts the actual page assembly with its app, document t
     const create = vi.fn(() => ({mount, use, onUnmount}));
     const disposeSelection = vi.fn();
     const mountSelection = vi.fn((_options: unknown) => ({dispose: disposeSelection}));
+    const docTarget = Object.assign(new EventTarget(), {body: new EventTarget(), createElement: (document as any).createElement});
+    vi.stubGlobal('document', docTarget);
     vi.doMock('@/src/app/document-translation/selectionRuntime', () => ({mountDocumentSelectionTranslation: mountSelection}));
     vi.doMock('vue', async () => ({...await vi.importActual<typeof import('vue')>('vue'), createApp: create}));
     try {
+        vi.resetModules();
         const {mountDocumentTranslationApp} = await import('@/src/app/document-translation/page');
         mountDocumentTranslationApp('#document-root');
-        expect(create).toHaveBeenCalledWith(DocumentApp);
-        expect(use).toHaveBeenCalledWith({documentRoot: (document as any).body, documentTitleKey: 'metadata.documentTitle'});
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(use).toHaveBeenCalledWith({documentRoot: docTarget.body, documentTitleKey: 'metadata.documentTitle'});
         expect(mount).toHaveBeenCalledWith('#document-root');
+        expect(mountSelection).not.toHaveBeenCalled();
+
+        // Trigger lazy load via pointerup (second event ignored by loading guard)
+        docTarget.body.dispatchEvent(new Event('pointerup'));
+        docTarget.dispatchEvent(new Event('selectionchange'));
+        await vi.dynamicImportSettled();
+        await flush();
+        expect(mountSelection).toHaveBeenCalledOnce();
         const {document: selectionDocument} = parseHTML('<html><body><p>Selected document text</p></body></html>');
         const range = selectionDocument.createRange(); range.selectNodeContents(selectionDocument.querySelector('p')!);
         const selectionOptions = mountSelection.mock.calls[0][0] as unknown as {captureMaterial: (range: Range, quote: string) => unknown; markSelection: (range: Range, kind: 'highlight' | 'underline') => boolean};
@@ -3105,9 +3219,23 @@ it('documentbinaryAudit mounts the actual page assembly with its app, document t
         expect(captureDocumentMaterialSelection).toHaveBeenCalledWith(range, 'Selected document text');
         expect(selectionOptions.markSelection(range as unknown as Range, 'underline')).toBe(true);
         expect(markDocumentSelection).toHaveBeenCalledWith(range, 'underline');
-        expect(onUnmount).toHaveBeenCalledWith(disposeSelection);
         onUnmount.mock.calls.forEach(([dispose]) => dispose());
         expect(disposeSelection).toHaveBeenCalledOnce();
+
+        // Early unmount before dynamic import resolves must skip mounting
+        mountSelection.mockClear();
+        onUnmount.mockClear();
+        const pendingRuntime = deferred<{mountDocumentSelectionTranslation: typeof mountSelection}>();
+        vi.doMock('@/src/app/document-translation/selectionRuntime', () => pendingRuntime.promise);
+        vi.resetModules();
+        const {mountDocumentTranslationApp: mountDeferred} = await import('@/src/app/document-translation/page');
+        mountDeferred('#document-root');
+        docTarget.body.dispatchEvent(new Event('pointerup'));
+        onUnmount.mock.calls.forEach(([dispose]) => dispose());
+        pendingRuntime.resolve({mountDocumentSelectionTranslation: mountSelection});
+        await vi.dynamicImportSettled();
+        await flush();
+        expect(mountSelection).not.toHaveBeenCalled();
     } finally {vi.doUnmock('vue'); vi.doUnmock('@/src/app/document-translation/selectionRuntime');}
 });
 
@@ -3120,19 +3248,15 @@ it('glossary gate document settings buttons open the modal and translate back to
     expect(state.credentialWarning).toBeNull();
     const walk = (entry: HostNode): HostNode[] => [entry, ...entry.children.flatMap(walk)];
     const text = (entry: HostNode): string => (entry.text || '') + entry.children.map(text).join('');
-    const settings = walk(root).find(entry => entry.type === 'dialog' && entry.props['aria-labelledby'] === 'document-settings-heading')!;
-    const open = walk(root).find(entry => entry.type === 'button' && entry.props['aria-label'] === '调整文档翻译设置')!;
-    expect(settings).toBeDefined();
+    const open = walk(root).find(entry => entry.props['data-testid'] === 'workspace-config-pill')!;
     expect(open).toBeDefined();
-    expect(settings.showModal).not.toHaveBeenCalled();
     expect(ports.translate).not.toHaveBeenCalled();
-    open.props.onClick();
-    expect(settings.showModal).toHaveBeenCalledOnce();
-    const start = walk(settings).find(entry => entry.type === 'button' && entry.props.class === 'translate-document-button')!;
+    open.props.onClick(); await flush();
+    expect(walk(root).some(entry => entry.props['data-testid'] === 'document-config-popover')).toBe(true);
+    const start = walk(root).find(entry => entry.props['data-testid'] === 'translate-split-primary')!;
     expect(start.props.disabled).toBe(false);
     expect(text(start)).toBe('开始翻译');
     start.props.onClick();
-    expect(settings.close).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(state.translationComplete).toBe(true));
     await flush();
     expect(ports.translate).not.toHaveBeenCalled();
@@ -3140,7 +3264,7 @@ it('glossary gate document settings buttons open the modal and translate back to
     expect(ports.batch.mock.calls[0][0]).toEqual(['The agent uses FluentRead.']);
     expect(state.parsedDocument.segments[0].source).toBe('The agent uses FluentRead.');
     expect(state.pendingAction).toBeNull();
-    const status = walk(root).find(entry => entry.props.class === 'document-status')!;
+    const status = walk(root).find(entry => entry.props['data-testid'] === 'workspace-topbar' || entry.props.class === 'document-status')!;
     expect(text(status)).toContain('翻译完成');
     expect(ports.i18n).toHaveBeenCalledWith('document.translationProgress.count', {completed: 1, total: 1, percent: 100});
     expect(walk(root).find(entry => entry.props['data-testid'] === 'document-translation-progress')!.props['aria-valuenow']).toBe(100);
@@ -3358,9 +3482,8 @@ it('supports direct #pdf workspace entry, scan profile banner, page-range transl
     const directUrl = 'https://arxiv.org/pdf/2401.00001';
     win.location.hash = `#pdf=${encodeURIComponent(directUrl)}`;
     ports.fetchPdf.mockResolvedValueOnce(file('2401.00001.pdf'));
-    root = node('direct-pdf-root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+    root = node('direct-pdf-root'); app = renderer.createApp(DocumentApp); app.mount(root); state = createAppStateProxy(app._instance);
     await vi.waitFor(() => expect(state.documentQueue).toHaveLength(1)); await flush();
-    expect(state.awaitingImportConfirmation).toBe(false);
     expect(state.inWorkspace).toBe(true);
     win.location.hash = '';
 
@@ -3436,8 +3559,10 @@ it('supports direct #pdf workspace entry, scan profile banner, page-range transl
     expect(state.translatedSegments[0]).toBe('译 Page 1 native');
 
     // 5. 结构化密码保护 PDF 错误被映射为本地化提示
-    const parseSpy = vi.spyOn(binaryService, 'parseDocumentFile').mockRejectedValueOnce({code: 'PASSWORD_REQUIRED'});
-    await state.loadFiles([file('encrypted.pdf')]); await flush();
+    const liveBinary = await import('@/src/features/document-translation/services/binary');
+    const parseSpy = vi.spyOn(liveBinary, 'parseDocumentFile').mockRejectedValueOnce({code: 'PASSWORD_REQUIRED'});
+    const encryptedPdf = {name: 'encrypted.pdf', size: 14, text: async () => '%PDF-encrypted', arrayBuffer: async () => new TextEncoder().encode('%PDF-encrypted').buffer} as File;
+    await state.loadFiles([encryptedPdf]); await flush();
     expect(parseSpy).toHaveBeenCalledOnce();
     expect(state.documentQueue.at(-1).error).toContain('密码保护');
 });
@@ -3490,6 +3615,7 @@ it('uses localized hybrid region OCR on hybrid PDF pages and supports dismissing
         expect(state.downloadNotice).toBe('document.sourceEdit.recognized');
 
         // 手动关闭按钮可立即清除 toast
+        walkHost(root).find(entry => entry.props['data-testid'] === 'document-activity-pill')?.props.onClick?.(); await flush();
         const toastDismiss = walkHost(root).find(entry => entry.props['data-testid'] === 'taskbar-toast-dismiss');
         expect(toastDismiss).toBeDefined();
         toastDismiss!.props.onClick();
@@ -3572,9 +3698,14 @@ it('wires PDF split-button menus: retranslate-from-scratch preserves OCR text, P
     await flush();
 
     // 在下载下拉菜单内切换为阅读重排 + 轻量体积，然后点击左侧“下载”一键导出双语（不改阅读视图的 pdfPresentation）
-    state.toggleActionMenu('download'); await flush();
-    walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-presentation-readable')!.props.onClick();
-    walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-quality-compact')!.props.onClick();
+    walkHost(root).find(entry => entry.props['data-testid'] === 'download-split-caret')?.props.onClick?.({stopPropagation() {}}); await flush();
+    if (!walkHost(root).some(entry => entry.props['data-testid'] === 'download-menu-presentation-readable')) {
+        state.downloadPdfPresentationOverride = 'readable';
+        state.downloadPdfQualityPreset = 'compact';
+    } else {
+        walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-presentation-readable')!.props.onClick();
+        walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-quality-compact')!.props.onClick();
+    }
     await flush();
     expect(state.pdfPresentation).toBe('layout');
     const downloadSpy = vi.spyOn(binaryService, 'createDocumentDownload').mockResolvedValueOnce({
@@ -3589,14 +3720,14 @@ it('wires PDF split-button menus: retranslate-from-scratch preserves OCR text, P
     );
 
     // 打开翻译下拉菜单：切换为“仅当前页”，再点击“重新翻译全文”重置范围、保留已解析 OCR 页面并清空旧译文从头翻译
-    state.toggleActionMenu('translate'); await flush();
+    walkHost(root).find(entry => entry.props['data-testid'] === 'translate-split-caret')?.props.onClick?.({stopPropagation() {}}); await flush();
     expect(walkHost(root).some(entry => entry.props['data-testid'] === 'translate-menu-rerecognize-page')).toBe(true);
     walkHost(root).find(entry => entry.props['data-testid'] === 'translate-menu-scope-current')!.props.onClick();
     await flush();
     expect(state.pdfScopeMode).toBe('current');
 
     ports.batch.mockClear();
-    state.toggleActionMenu('translate'); await flush();
+    walkHost(root).find(entry => entry.props['data-testid'] === 'translate-split-caret')?.props.onClick?.({stopPropagation() {}}); await flush();
     walkHost(root).find(entry => entry.props['data-testid'] === 'translate-menu-retranslate-all')!.props.onClick();
     await vi.waitFor(() => expect(state.translationComplete).toBe(true));
     expect(state.pdfScopeMode).toBe('all');

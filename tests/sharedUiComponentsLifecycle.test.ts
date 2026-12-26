@@ -110,6 +110,21 @@ vi.mock('element-plus', async () => {
   return {ClickOutside, ElSelect, ElOption, ElColorPicker, ElTooltip, useLocale: actualVendor.useLocale, localeContextKey: actualVendor.localeContextKey,
     useGlobalConfig: actualVendor.useGlobalConfig, useGlobalComponentSettings: actualVendor.useGlobalComponentSettings};
 });
+vi.mock('@/src/ui/components/UiSelectLite.vue', async () => {
+  const {defineComponent, h} = await import('vue');
+  return {
+    default: defineComponent({
+      inheritAttrs: false,
+      props: ['modelValue', 'options', 'disabled', 'wrapLabel'],
+      emits: ['update:modelValue', 'visibleChange'],
+      setup(props, {attrs, emit}) {
+        const port: any = {props, emit};
+        ports.selects.push(port);
+        return () => h('div', {...attrs, 'data-select-lite-port': '', 'data-value': String(props.modelValue)});
+      },
+    }),
+  };
+});
 import {createApp, defineComponent, h, KeepAlive, markRaw, nextTick, reactive, ref, Suspense, withDirectives, type App, type Component} from 'vue';
 import {ElOption} from 'element-plus';
 import UiSelect from '@/src/ui/components/UiSelect.vue';
@@ -408,7 +423,7 @@ describe('shared UI actual client SFC lifecycle', () => {
   it('rejects late disabled mode and checkbox events and preserves the controlled selection', async () => {
     const update = vi.fn();const mounted = await mount(GlossaryLibrarySelect, {modelValue: ['a'], libraries, enabled: true}, {listeners: {'onUpdate:modelValue': update}});
     const checkbox = mounted.root.querySelector('input')!;mounted.props.disabled = true;await settle();
-    (checkbox as HTMLInputElement).checked = false;ports.selects[0].emit('change', 'none');event(checkbox, 'change');await settle();expect(update).not.toHaveBeenCalled();
+    (checkbox as HTMLInputElement).checked = false;ports.selects[0].emit('update:modelValue', 'none');event(checkbox, 'change');await settle();expect(update).not.toHaveBeenCalled();
     expect(mounted.root.querySelector('fieldset')!.hasAttribute('disabled')).toBe(true);
   });
   it('rejects stale library toggles after mode or library props change', async () => {
@@ -416,22 +431,22 @@ describe('shared UI actual client SFC lifecycle', () => {
     const checkbox = mounted.root.querySelector('input')!;(checkbox as HTMLInputElement).checked = true;
     mounted.props.libraries = [libraries[1]];await settle();event(checkbox, 'change');expect(update).not.toHaveBeenCalled();
     mounted.props.modelValue = null;await settle();event(checkbox, 'change');expect(update).not.toHaveBeenCalled();
-    ports.selects[0].emit('change', 'unexpected');expect(update).not.toHaveBeenCalled();
-    mounted.props.libraries = [];await settle();ports.selects[0].emit('change', 'selected');expect(update).not.toHaveBeenCalled();
+    ports.selects[0].emit('update:modelValue', 'unexpected');expect(update).not.toHaveBeenCalled();
+    mounted.props.libraries = [];await settle();ports.selects[0].emit('update:modelValue', 'selected');expect(update).not.toHaveBeenCalled();
   });
   it('does not reset libraries on repeated selected mode or repeat identical checkbox writes', async () => {
     const update = vi.fn();const mounted = await mount(GlossaryLibrarySelect, {modelValue: ['a', 'b'], libraries, enabled: true}, {listeners: {'onUpdate:modelValue': update}});
-    ports.selects[0].emit('change', 'selected');const checkbox = mounted.root.querySelector('input')!;(checkbox as HTMLInputElement).checked = true;event(checkbox, 'change');
+    ports.selects[0].emit('update:modelValue', 'selected');const checkbox = mounted.root.querySelector('input')!;(checkbox as HTMLInputElement).checked = true;event(checkbox, 'change');
     expect(update).not.toHaveBeenCalled();(checkbox as HTMLInputElement).checked = false;event(checkbox, 'change');expect(update).toHaveBeenLastCalledWith(['b']);
   });
   it('implements inherit, none and explicit-library transitions and prioritized state hints', async () => {
     let mounted: Awaited<ReturnType<typeof mount>>;
     const update = vi.fn(value => {mounted.props.modelValue = value;});
     mounted = await mount(GlossaryLibrarySelect, {modelValue: undefined, libraries, enabled: false, unsupported: true}, {listeners: {'onUpdate:modelValue': update}});
-    expect(mounted.root.textContent).toContain('glossary.disabledHint');ports.selects[0].emit('change', 'selected');await settle();expect(update).toHaveBeenLastCalledWith(['a']);
+    expect(mounted.root.textContent).toContain('glossary.disabledHint');ports.selects[0].emit('update:modelValue', 'selected');await settle();expect(update).toHaveBeenLastCalledWith(['a']);
     const second = mounted.root.querySelectorAll('input')[1] as HTMLInputElement;second.checked = true;event(second, 'change');await settle();expect(update).toHaveBeenLastCalledWith(['a', 'b']);
     mounted.props.enabled = true;await settle();expect(mounted.root.textContent).toContain('glossary.unsupportedHint');mounted.props.unsupported = false;await settle();expect(mounted.root.textContent).toContain('glossary.scopeHint');
-    ports.selects[0].emit('change', 'none');await settle();expect(update).toHaveBeenLastCalledWith([]);ports.selects[0].emit('change', 'inherit');await settle();expect(update).toHaveBeenLastCalledWith(null);
+    ports.selects[0].emit('update:modelValue', 'none');await settle();expect(update).toHaveBeenLastCalledWith([]);ports.selects[0].emit('update:modelValue', 'inherit');await settle();expect(update).toHaveBeenLastCalledWith(null);
     mounted.props.showCopy = false;await settle();expect(mounted.root.querySelector('small')).toBeNull();expect(mounted.root.querySelector('.glossary-select-label')).toBeNull();
   });
   it('uses the same guarded behavior for a consumer supplied glossary mode-control slot', async () => {

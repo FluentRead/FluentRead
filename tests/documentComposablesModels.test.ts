@@ -9,7 +9,7 @@ import {reactive, ref} from 'vue';
 import {Config} from '@/src/core/config/model';
 import {featureServiceDefinitions} from '@/src/core/config/featureServices';
 import * as featureModels from '@/src/core/config/featureModels';
-import {parseDocument, type DocumentQueueItem, type EpubTocItem, type ParsedDocument} from '@/src/app/document-translation';
+import {parseDocument, type DocumentQueueItem, type EpubTocItem, type ParsedDocument} from '@/src/app/document-translation/workspaceApi';
 import {
   APPEARANCE_STORAGE_KEY,
   readSavedAppearance,
@@ -38,7 +38,7 @@ import {
 import {useDocumentSettingsModel} from '@/src/app/document-translation/composables/useDocumentSettingsModel';
 import {useDocumentFocusAndMenus} from '@/src/app/document-translation/composables/useDocumentFocusAndMenus';
 import {useDocumentReadingPriority} from '@/src/app/document-translation/composables/useDocumentReadingPriority';
-import {useDocumentTranslationBatch} from '@/src/app/document-translation/composables/useDocumentTranslationBatch';
+import {computeViewportWindowSegmentIds, createViewportJitScheduler, useDocumentTranslationBatch} from '@/src/app/document-translation/composables/useDocumentTranslationBatch';
 import {useDocumentBatchQueue} from '@/src/app/document-translation/composables/useDocumentBatchQueue';
 
 vi.mock('webextension-polyfill', () => ({
@@ -1097,6 +1097,106 @@ describe('useDocumentTranslationBatch', () => {
     batch.enqueueTranslationSegment(0, 'x', 5);
     batch.flushTranslationBatch();
     expect(applyBatch).toHaveBeenCalledTimes(4);
+  });
+
+  it('computes viewport ±2 windows and schedules/aborts JIT follow-reading jobs cleanly', async () => {
+    vi.useFakeTimers();
+    expect(computeViewportWindowSegmentIds(null, {firstPage: 1, lastPage: 1, currentPage: 1}, [])).toEqual([]);
+
+    const pdfDoc = {
+      segments: [{id: 0}, {id: 1}, {id: 2}, {id: 3}, {id: 4}, {id: 5}],
+      binary: {
+        kind: 'pdf',
+        pages: [
+          {pageNumber: 1, segmentIndexes: [0, 0]},
+          {pageNumber: 2, segmentIndexes: [1]},
+          {pageNumber: 3, segmentIndexes: [2]},
+          {pageNumber: 4, segmentIndexes: [3]},
+          {pageNumber: 5, segmentIndexes: [4]},
+          undefined as unknown as {pageNumber: number; segmentIndexes: number[]},
+        ],
+      },
+    };
+    expect(computeViewportWindowSegmentIds(pdfDoc, {firstPage: 3, lastPage: 3, currentPage: 3}, ['', 'done', '', '', ''], 2)).toEqual([2, 3, 4, 0]);
+    expect(computeViewportWindowSegmentIds(pdfDoc, {firstPage: 1, lastPage: 1, currentPage: 1}, [], 1, {scopeIds: new Set([1])})).toEqual([1]);
+    expect(computeViewportWindowSegmentIds(pdfDoc, {firstPage: 6, lastPage: 6, currentPage: 6}, [], 1)).toEqual([4]);
+
+    expect(computeViewportWindowSegmentIds({segments: []}, {firstPage: 1, lastPage: 1, currentPage: 1}, [])).toEqual([]);
+    const nonPdfDoc = {segments: [{id: 0}, {id: 1}, {id: 2}, {id: 3}, {id: 4}]};
+    expect(computeViewportWindowSegmentIds(nonPdfDoc, {firstPage: 2, lastPage: 2, currentPage: 2}, ['', '', '', '', ''], 1, {pageSize: 2})).toEqual([0, 1, 2, 3, 4]);
+
+    const calls: Array<{first: number; signal: AbortSignal}> = [];
+    const resolvers: Array<() => void> = [];
+    const scheduler = createViewportJitScheduler({
+      debounceMs: 120,
+      radius: 2,
+      runWindow: async (range, signal) => {
+        calls.push({first: range.firstPage, signal});
+        await new Promise<void>(resolve => { resolvers.push(resolve); });
+      },
+    });
+    expect(scheduler.isActive()).toBe(false);
+    // updateRange while inactive is a no-op
+    scheduler.updateRange({firstPage: 2, lastPage: 2, currentPage: 2});
+    expect(calls).toHaveLength(0);
+
+    scheduler.start({firstPage: 1, lastPage: 1, currentPage: 1});
+    expect(scheduler.isActive()).toBe(true);
+    expect(scheduler.getWindowKey()).toBe('1-3');
+    expect(calls).toHaveLength(1);
+
+    // Same window while in-flight is skipped
+    scheduler.updateRange({firstPage: 1, lastPage: 1, currentPage: 1});
+    vi.advanceTimersByTime(150);
+    expect(calls).toHaveLength(1);
+
+    // Scrolling to a new window aborts stale in-flight job and starts new window after debounce
+    scheduler.updateRange({firstPage: 5, lastPage: 5, currentPage: 5});
+    expect(calls[0].signal.aborted).toBe(true);
+    vi.advanceTimersByTime(120);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].first).toBe(5);
+
+    // Resolving superseded first promise does not clear active controller
+    resolvers[0]();
+    await Promise.resolve();
+    resolvers[1]();
+    await Promise.resolve();
+
+    // Stop during pending debounce prevents launch
+    scheduler.updateRange({firstPage: 8, lastPage: 8, currentPage: 8});
+    scheduler.stop();
+    vi.advanceTimersByTime(200);
+    expect(calls).toHaveLength(2);
+    expect(scheduler.isActive()).toBe(false);
+    expect(scheduler.getWindowKey()).toBe('');
+
+    // Dispose aborts active run
+    scheduler.start({firstPage: 2, lastPage: 2, currentPage: 2});
+    scheduler.dispose();
+    expect(calls[2].signal.aborted).toBe(true);
+    resolvers[2]();
+    await Promise.resolve();
+
+    // Default options + superseded controller finally leaves newer controller intact
+    const defaultResolvers: Array<() => void> = [];
+    const defaultScheduler = createViewportJitScheduler({
+      runWindow: async () => {
+        await new Promise<void>(resolve => { defaultResolvers.push(resolve); });
+      },
+    });
+    defaultScheduler.start({firstPage: 1, lastPage: 1, currentPage: 1});
+    defaultScheduler.start({firstPage: 4, lastPage: 4, currentPage: 4});
+    expect(defaultScheduler.getWindowKey()).toBe('2-6');
+    defaultResolvers[0]();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    defaultResolvers[1]();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    defaultScheduler.dispose();
   });
 });
 

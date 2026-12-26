@@ -9,7 +9,7 @@ import {
   type EpubTocItem,
   type ParsedDocument,
   type RichOutlineItem,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export interface DocumentOutlineRow {
   key: string;

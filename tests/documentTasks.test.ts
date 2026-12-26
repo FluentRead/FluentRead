@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from 'vitest';
-import {markRaw, nextTick, toRaw, watch} from 'vue';
+import {isReactive, markRaw, nextTick, toRaw, watch} from 'vue';
 import {parseDocument} from '@/src/features/document-translation/core/document';
-import {applyDocumentTranslations, countCompletedTranslations, createDocumentTaskState, useDocumentTasks, type DocumentQueueItem} from '@/src/features/document-translation/ui/useDocumentTasks';
+import {applyDocumentTranslations, countCompletedTranslations, createDocumentTaskState, markTaskAssetsRaw, useDocumentTasks, type DocumentQueueItem} from '@/src/features/document-translation/ui/useDocumentTasks';
 
 const task = (id: number): DocumentQueueItem => ({
     ...createDocumentTaskState(), id, name: `${id}.txt`, document: markRaw(parseDocument(`${id}.txt`, 'Source')),
@@ -87,6 +87,7 @@ describe('document task state ownership', () => {
         first.confirmedTranslationIds.push(0);
         first.bypassCache = true;
         expect(second.translations).toEqual([]);
+        expect(second.confirmedTranslationIds.push).toBeTypeOf('function');
         expect(second.confirmedTranslationIds).toEqual([]);
         expect(second.bypassCache).toBe(false);
         tasks.documentQueue.value.push(first, second);
@@ -139,7 +140,7 @@ describe('document task state ownership', () => {
         expect(applyDocumentTranslations(multi, [{id: 0, translation: ''}])).toBe(0);
         expect(tasks.translatedSegments.value).toBe(beforeRef);
 
-        // Batch of multiple updates commits in a single reactive replacement.
+        // Batch of multiple updates commits in-place with a single reactive notification.
         const delta = tasks.setDocumentTranslationBatch([
             {id: 0, translation: '甲'},
             {id: 1, translation: '乙'},
@@ -152,6 +153,7 @@ describe('document task state ownership', () => {
         expect(delta).toBe(3);
         expect(notifications).toHaveBeenCalledOnce();
         expect(tasks.translatedSegments.value).toEqual(['甲', '乙改', '  ', '丁']);
+        expect(tasks.translatedSegments.value).toBe(beforeRef);
         expect(tasks.completedCount.value).toBe(3);
         expect(tasks.hasTranslation.value).toBe(true);
 
@@ -205,9 +207,47 @@ describe('document task state ownership', () => {
         expect(tasks.activeTask.value!.translations).toEqual(['', '二改', '']);
         expect(tasks.completedCount.value).toBe(1);
 
+        // Unowned task direct applyDocumentTranslations leaves listener lookup safe
+        const orphan = task(99);
+        expect(applyDocumentTranslations(orphan, [{id: 0, translation: 'ok'}])).toBe(1);
+
         // Clearing resets batch metadata
         tasks.clear();
         expect(tasks.lastBatchSegmentIds.value).toEqual([]);
         expect(tasks.completedCount.value).toBe(0);
+    });
+
+    it('marks task assets raw, preserves frozen translation array fallback, and keeps pdfFigureImages raw', () => {
+        const tasks = useDocumentTasks();
+        const fullItem = markTaskAssetsRaw({
+            ...task(20),
+            originalFile: new File(['x'], 'x.txt'),
+            bytes: new Uint8Array([1, 2, 3]),
+        });
+        expect(isReactive(fullItem.translations)).toBe(false);
+        expect(isReactive(fullItem.pdfFigureImages)).toBe(false);
+        expect(isReactive(fullItem.bytes)).toBe(false);
+
+        const minimalItem = markTaskAssetsRaw({
+            ...createDocumentTaskState(),
+            id: 21,
+            name: 'empty.txt',
+        });
+        expect(minimalItem.document).toBeNull();
+
+        // Frozen backing array falls back to cloning once and replaces translatedSegments ref cleanly
+        const frozen = Object.freeze(['']);
+        tasks.documentQueue.value.push(fullItem);
+        tasks.activeDocumentId.value = 20;
+        tasks.translatedSegments.value = frozen as string[];
+        expect(tasks.setDocumentTranslationBatch([{id: 0, translation: ''}])).toBe(0);
+        expect(tasks.setDocumentTranslationBatch([{id: 0, translation: '解冻译文'}])).toBe(1);
+        expect(tasks.translatedSegments.value).not.toBe(frozen);
+        expect(tasks.translatedSegments.value).toEqual(['解冻译文']);
+
+        // Assigning pdfFigureImages stores markRaw object
+        const figs = {'1:r1': {key: '1:r1', pageNumber: 1, regionId: 'r1', lines: []} as never};
+        tasks.pdfFigureImages.value = figs;
+        expect(isReactive(tasks.pdfFigureImages.value)).toBe(false);
     });
 });

@@ -788,7 +788,10 @@
       "tests/videoWhisperFastHotpaths.test.ts",
       "tests/wave1StreamingEngine.test.ts",
       "tests/videoDirectMediaSource.test.ts",
-      "tests/videoStreamingAudioDecoder.test.ts"
+      "tests/videoStreamingAudioDecoder.test.ts",
+      "tests/documentLandingComponent.test.ts",
+      "tests/documentWorkspaceComponents.test.ts",
+      "tests/documentWorkspaceFull.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

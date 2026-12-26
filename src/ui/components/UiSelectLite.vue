@@ -1,7 +1,7 @@
 <!--
  @file src/ui/components/UiSelectLite.vue
- 文件职责：提供零 Element Plus 依赖的轻量可搜索单选下拉控件，用于 Popup 等首屏敏感界面。
- 主要内容：原生 combobox 触发器与 Teleport listbox 弹层，支持关键字筛选、ArrowUp/ArrowDown/Home/End/Enter/Escape 键盘导航、ARIA aria-expanded/aria-controls/aria-activedescendant/aria-selected、按需挂接外部点击与重定位监听、触屏可见视口高度变量及完整卸载清理。
+ 文件职责：提供零 Element Plus 依赖的轻量可搜索单选/多选下拉控件，用于 Popup 与文档翻译等首屏敏感界面。
+ 主要内容：原生 combobox 触发器与 Teleport listbox 弹层，支持单选与 multiple 多选模式（#tag 槽位、aria-multiselectable、切换不关闭弹层）、关键字筛选、ArrowUp/ArrowDown/Home/End/Enter/Space/Escape 键盘导航、ARIA aria-expanded/aria-controls/aria-activedescendant/aria-selected、按需挂接外部点击与重定位监听、触屏可见视口高度变量及完整卸载清理。
  模块边界：不读写配置或浏览器持久化状态，仅受控发射 update:modelValue 与 visibleChange。
 -->
 <template>
@@ -11,6 +11,7 @@
     :class="{
       'is-open': open,
       'is-disabled': disabled,
+      'is-multiple': multiple,
       'fr-select-lite--wrap-label': wrapLabel && !open,
     }"
   >
@@ -31,7 +32,10 @@
       @keydown="handleKeydown"
     >
       <span class="fr-select-lite__label">
-        <slot name="label">{{ selectedLabel }}</slot>
+        <slot v-if="multiple" name="tag" :values="selectedValues" :count="selectedValues.length">
+          {{ selectedLabel }}
+        </slot>
+        <slot v-else name="label">{{ selectedLabel }}</slot>
       </span>
       <svg class="fr-select-lite__caret" viewBox="0 0 16 16" aria-hidden="true">
         <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -49,55 +53,56 @@
           :style="popperStyle"
           @pointerdown.stop
         >
-        <div v-if="filterable" class="fr-select-lite__search-wrap">
-          <svg v-if="showSearchIcon" class="fr-select-lite__search-icon" viewBox="0 0 20 20" aria-hidden="true">
-            <circle cx="8.5" cy="8.5" r="5.5" />
-            <path d="m12.5 12.5 4 4" />
-          </svg>
-          <input
-            ref="searchInputRef"
-            v-model="query"
-            type="text"
-            class="fr-select-lite__search"
-            role="searchbox"
-            :placeholder="searchPlaceholder"
-            :aria-label="searchPlaceholder"
-            autocomplete="off"
-            @keydown="handleKeydown"
-          >
-        </div>
-        <div
-          :id="listboxId"
-          ref="listRef"
-          role="listbox"
-          class="fr-select-lite__list"
-        >
-          <div v-if="options.length === 0" class="fr-select-lite__empty">{{ noDataText }}</div>
-          <div v-else-if="filteredOptions.length === 0" class="fr-select-lite__empty">{{ noMatchText }}</div>
-          <div
-            v-for="(item, index) in filteredOptions"
-            :id="optionDomId(index)"
-            :key="item.value"
-            role="option"
-            class="fr-select-lite__option"
-            :class="{
-              'is-selected': item.value === modelValue,
-              'is-active': index === activeIndex,
-              'is-disabled': Boolean(item.disabled),
-            }"
-            :aria-selected="item.value === modelValue"
-            :aria-disabled="item.disabled ? 'true' : undefined"
-            :data-value="item.value"
-            :data-i18n-ignore="ignoreI18n ? '' : undefined"
-            @pointerenter="setActiveIndex(index)"
-            @click="chooseItem(item)"
-          >
-            {{ item.label }}
+          <div v-if="filterable" class="fr-select-lite__search-wrap">
+            <svg v-if="showSearchIcon" class="fr-select-lite__search-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="8.5" cy="8.5" r="5.5" />
+              <path d="m12.5 12.5 4 4" />
+            </svg>
+            <input
+              ref="searchInputRef"
+              v-model="query"
+              type="text"
+              class="fr-select-lite__search"
+              role="searchbox"
+              :placeholder="searchPlaceholder"
+              :aria-label="searchPlaceholder"
+              autocomplete="off"
+              @keydown="handleKeydown"
+            >
           </div>
-        </div>
-        <div v-if="$slots.footer" class="fr-select-lite__footer">
-          <slot name="footer" />
-        </div>
+          <div
+            :id="listboxId"
+            ref="listRef"
+            role="listbox"
+            class="fr-select-lite__list"
+            :aria-multiselectable="multiple ? 'true' : undefined"
+          >
+            <div v-if="options.length === 0" class="fr-select-lite__empty">{{ noDataText }}</div>
+            <div v-else-if="filteredOptions.length === 0" class="fr-select-lite__empty">{{ noMatchText }}</div>
+            <div
+              v-for="(item, index) in filteredOptions"
+              :id="optionDomId(index)"
+              :key="item.value"
+              role="option"
+              class="fr-select-lite__option"
+              :class="{
+                'is-selected': isSelected(item.value),
+                'is-active': index === activeIndex,
+                'is-disabled': Boolean(item.disabled),
+              }"
+              :aria-selected="isSelected(item.value)"
+              :aria-disabled="item.disabled ? 'true' : undefined"
+              :data-value="item.value"
+              :data-i18n-ignore="ignoreI18n ? '' : undefined"
+              @pointerenter="setActiveIndex(index)"
+              @click="chooseItem(item)"
+            >
+              {{ item.label }}
+            </div>
+          </div>
+          <div v-if="$slots.footer" class="fr-select-lite__footer">
+            <slot name="footer" />
+          </div>
         </div>
       </Transition>
     </Teleport>
@@ -107,8 +112,10 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onDeactivated, ref, shallowRef, useId, watch} from 'vue';
 
+export type UiSelectLiteValue = string | number;
+
 export interface UiSelectLiteOption {
-  readonly value: string;
+  readonly value: UiSelectLiteValue;
   readonly label: string;
   readonly disabled?: boolean;
 }
@@ -116,8 +123,10 @@ export interface UiSelectLiteOption {
 defineOptions({inheritAttrs: false});
 
 const props = withDefaults(defineProps<{
-  modelValue: string;
+  modelValue: UiSelectLiteValue | readonly UiSelectLiteValue[];
   options: readonly UiSelectLiteOption[];
+  multiple?: boolean;
+  placeholder?: string;
   disabled?: boolean;
   title?: string;
   filterable?: boolean;
@@ -130,6 +139,8 @@ const props = withDefaults(defineProps<{
   noDataText?: string;
   ignoreI18n?: boolean;
 }>(), {
+  multiple: false,
+  placeholder: '',
   disabled: false,
   filterable: false,
   showSearchIcon: true,
@@ -142,7 +153,7 @@ const props = withDefaults(defineProps<{
 });
 
 const emit = defineEmits<{
-  (event: 'update:modelValue', value: string): void;
+  (event: 'update:modelValue', value: any): void;
   (event: 'visibleChange', open: boolean): void;
 }>();
 
@@ -164,13 +175,29 @@ const popperCoords = ref<{top: number; left: number; width: number; maxHeight: n
   up: false,
 });
 
-const selectedLabel = computed(() => props.options.find(item => item.value === props.modelValue)?.label ?? props.modelValue);
+const selectedValues = computed<UiSelectLiteValue[]>(() =>
+  Array.isArray(props.modelValue) ? [...props.modelValue] : [],
+);
+
+function isSelected(value: UiSelectLiteValue): boolean {
+  return props.multiple ? selectedValues.value.includes(value) : value === props.modelValue;
+}
+
+const selectedLabel = computed(() => {
+  if (props.multiple) {
+    if (selectedValues.value.length === 0) return props.placeholder;
+    return selectedValues.value
+      .map(value => props.options.find(item => item.value === value)?.label ?? String(value))
+      .join(', ');
+  }
+  return props.options.find(item => item.value === props.modelValue)?.label ?? String(props.modelValue);
+});
 
 const filteredOptions = computed(() => {
   const term = query.value.trim().toLowerCase();
   if (!props.filterable || !term) return props.options;
   return props.options.filter(item =>
-    item.label.toLowerCase().includes(term) || item.value.toLowerCase().includes(term),
+    item.label.toLowerCase().includes(term) || String(item.value).toLowerCase().includes(term),
   );
 });
 
@@ -212,7 +239,7 @@ function updatePosition(): void {
 }
 
 function syncActiveToSelected(): void {
-  const idx = filteredOptions.value.findIndex(item => item.value === props.modelValue && !item.disabled);
+  const idx = filteredOptions.value.findIndex(item => isSelected(item.value) && !item.disabled);
   activeIndex.value = idx >= 0 ? idx : Math.max(0, filteredOptions.value.findIndex(item => !item.disabled));
 }
 
@@ -244,6 +271,13 @@ function toggleOpen(): void {
 
 function chooseItem(item: UiSelectLiteOption): void {
   if (item.disabled) return;
+  if (props.multiple) {
+    const next = selectedValues.value.includes(item.value)
+      ? selectedValues.value.filter(value => value !== item.value)
+      : [...selectedValues.value, item.value];
+    emit('update:modelValue', next);
+    return;
+  }
   emit('update:modelValue', item.value);
   setOpen(false, true);
 }
@@ -305,7 +339,7 @@ function handleKeydown(event: KeyboardEvent): void {
     }
     return;
   }
-  if (event.key === 'Enter') {
+  if (event.key === 'Enter' || (event.key === ' ' && event.target !== searchInputRef.value)) {
     event.preventDefault();
     const item = filteredOptions.value[activeIndex.value];
     if (item && !item.disabled) chooseItem(item);
@@ -379,29 +413,36 @@ defineExpose({
   min-height: var(--fr-control-min-height, 38px);
   padding: 6px 12px;
   border: 1px solid var(--line, var(--fr-color-line));
-  border-radius: var(--fr-control-radius, 8px);
+  border-radius: var(--fr-radius-sm, 8px);
   background: var(--surface, var(--fr-color-surface));
-  color: var(--ink);
-  font-size: 13px;
+  color: var(--ink, var(--fr-color-ink));
+  font-size: var(--fr-text-base, 13px);
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition:
+    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-select-lite__trigger:not(:disabled):hover {
-  border-color: var(--fr-color-line-strong, var(--line));
-  background: var(--surface);
+  border-color: var(--fr-color-line-strong, var(--line, var(--fr-color-line)));
+  background: var(--fr-color-surface-hover, var(--surface-soft, var(--fr-color-surface-soft)));
+}
+.fr-select-lite__trigger:not(:disabled):active {
+  transform: scale(0.99);
 }
 .fr-select-lite__trigger:focus-visible,
 .fr-select-lite.is-open .fr-select-lite__trigger {
-  outline: none;
-  border-color: var(--brand-strong);
-  background: var(--surface);
-  box-shadow: var(--fr-focus-ring);
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--fr-color-brand-strong));
+  outline-offset: 2px;
+  border-color: var(--brand-strong, var(--fr-color-brand-strong));
+  background: var(--surface, var(--fr-color-surface));
 }
-.fr-select-lite__trigger:disabled { opacity: .6; cursor: not-allowed; }
+.fr-select-lite__trigger:disabled { opacity: 0.6; cursor: not-allowed; }
 .fr-select-lite__label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fr-select-lite--wrap-label .fr-select-lite__label { white-space: normal; overflow: visible; line-height: 1.4; overflow-wrap: anywhere; }
-.fr-select-lite__caret { width: 14px; height: 14px; flex: none; color: var(--muted); transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
+.fr-select-lite__caret { width: 14px; height: 14px; flex: none; color: var(--muted, var(--fr-color-muted)); transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
 .fr-select-lite.is-open .fr-select-lite__caret { transform: rotate(180deg); }
 
 .fr-select-lite-popper {
@@ -409,61 +450,64 @@ defineExpose({
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line);
-  border-radius: var(--fr-menu-radius, 14px);
-  background: var(--surface);
-  box-shadow: var(--fr-menu-shadow);
+  border: 1px solid var(--line, var(--fr-color-line));
+  border-radius: var(--fr-radius-lg, 12px);
+  background: var(--fr-surface-elevated, var(--surface, var(--fr-color-surface)));
+  box-shadow: var(--fr-shadow-md, var(--fr-menu-shadow));
   overflow: hidden;
 }
 .fr-select-lite__search-wrap {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px 4px;
-  border-bottom: 1px solid var(--line);
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--fr-border-subtle, var(--line, var(--fr-color-line)));
 }
-.fr-select-lite__search-icon { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; }
+.fr-select-lite__search-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted, var(--fr-color-muted)); stroke-width: 1.5; stroke-linecap: round; }
 .fr-select-lite__search {
   width: 100%;
   min-width: 0;
   border: none;
   outline: none;
   background: transparent;
-  color: var(--ink);
-  font-size: 13px;
+  color: var(--ink, var(--fr-color-ink));
+  font-size: var(--fr-text-base, 13px);
   padding: 2px 0;
 }
 .fr-select-lite__list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
+  padding: 4px;
   overscroll-behavior: contain;
 }
 .fr-select-lite__option {
   display: flex;
   align-items: center;
   position: relative;
-  min-height: 36px;
-  margin: 2px 0;
-  padding: 8px 34px 8px 12px;
-  border-radius: 9px;
-  color: var(--ink);
-  font-size: 13px;
+  min-height: 32px;
+  margin: 0;
+  padding: 6px 32px 6px 10px;
+  border-radius: var(--fr-radius-sm, 8px);
+  color: var(--ink, var(--fr-color-ink));
+  font-size: var(--fr-text-base, 13px);
+  font-weight: 500;
   line-height: 1.45;
   cursor: pointer;
   overflow-wrap: anywhere;
+  transition:
+    background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--fr-duration-micro, 90ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
-.fr-select-lite__option.is-active:not(.is-disabled) { background: var(--surface-soft); }
+.fr-select-lite__option.is-active:not(.is-disabled) { background: var(--fr-color-surface-hover, var(--surface-soft, var(--fr-color-surface-soft))); }
 .fr-select-lite__option.is-selected {
-  color: var(--brand-strong);
-  background: var(--brand-soft);
-  font-weight: 600;
+  color: var(--brand-strong, var(--fr-color-brand-strong));
+  background: var(--brand-soft, var(--fr-color-brand-soft));
 }
 .fr-select-lite__option.is-selected::after {
   content: '';
   position: absolute;
-  right: 14px;
+  right: 12px;
   top: 50%;
   width: 5px;
   height: 9px;
@@ -471,34 +515,62 @@ defineExpose({
   border-width: 0 1.7px 1.7px 0;
   transform: translateY(-65%) rotate(45deg);
 }
-.fr-select-lite__option.is-disabled { color: var(--muted); cursor: not-allowed; }
-.fr-select-lite__empty { padding: 20px 14px; color: var(--muted); font-size: 13px; text-align: center; }
+.fr-select-lite__option.is-disabled { color: var(--muted, var(--fr-color-muted)); opacity: 0.6; cursor: not-allowed; }
+.fr-select-lite__empty { padding: 16px 12px; color: var(--muted, var(--fr-color-muted)); font-size: var(--fr-text-sm, 12px); text-align: center; }
 .fr-select-lite-pop-enter-active {
-  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+  transition:
+    opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-select-lite-pop-leave-active {
   pointer-events: none;
-  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+  transition:
+    opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-select-lite-pop-enter-from,
 .fr-select-lite-pop-leave-to {
   opacity: 0;
-  transform: translateY(-4px) scale(0.98);
+  transform: translate3d(0, -4px, 0) scale(0.98);
 }
 .fr-select-lite-pop-enter-from[data-placement="top"],
 .fr-select-lite-pop-leave-to[data-placement="top"] {
-  transform: translateY(4px) scale(0.98);
+  transform: translate3d(0, 4px, 0) scale(0.98);
 }
-.fr-select-lite__footer { border-top: 1px solid var(--line); padding: 6px; }
+.fr-select-lite__footer { border-top: 1px solid var(--fr-border-subtle, var(--line, var(--fr-color-line))); padding: 4px; }
+
 @media (prefers-reduced-motion: reduce) {
   .fr-select-lite__trigger,
   .fr-select-lite__caret,
+  .fr-select-lite__option,
   .fr-select-lite-pop-enter-active,
   .fr-select-lite-pop-leave-active {
     transition: none;
     animation: none;
   }
+  .fr-select-lite__trigger:not(:disabled):active { transform: none; }
+}
+:root[data-reduced-motion="true"] .fr-select-lite__trigger,
+:root[data-reduced-motion="true"] .fr-select-lite__caret,
+:root[data-reduced-motion="true"] .fr-select-lite__option,
+:root[data-reduced-motion="true"] .fr-select-lite-pop-enter-active,
+:root[data-reduced-motion="true"] .fr-select-lite-pop-leave-active {
+  transition: none;
+  animation: none;
+}
+@media (forced-colors: active) {
+  .fr-select-lite__trigger,
+  .fr-select-lite-popper {
+    border: 1px solid ButtonText;
+    forced-color-adjust: auto;
+  }
+  .fr-select-lite__trigger:focus-visible { outline: 2px solid Highlight; }
+}
+@media (any-pointer: coarse) {
+  .fr-select-lite__trigger,
+  .fr-select-lite__option {
+    min-height: 44px;
+  }
+  .fr-select-lite__search { font-size: 16px; }
 }
 </style>

@@ -11,7 +11,6 @@ import {documentSourceLocators, matchDocumentSourceLocators} from '../core/mater
 import {normalizePdfAnnotations, type PdfAnnotation} from '../core/pdfAnnotations';
 import {normalizeWebArticleProgress} from '../core/webArticle';
 import type {DocumentSegment, ParsedDocument, PdfDocumentBlock, PdfDocumentLine, PdfDocumentPage, PdfDocumentRun} from '../core/document';
-import {getParsedZipIndex, openArchiveReader} from './archive';
 
 export const DOCUMENT_HISTORY_MAX_ENTRIES = 20;
 export const DOCUMENT_HISTORY_MAX_BYTES = 300 * 1024 * 1024;
@@ -534,13 +533,23 @@ function stripStoredParsedBinaryBytes(parsed: unknown, bytes: Uint8Array): {pars
     return {parsed: {...(parsed as Record<string, unknown>), binary: {...binaryRecord, bytes: EMPTY_BYTES}}, shared: true};
 }
 
+function isZipBackedKind(kind: string | undefined): kind is 'docx' | 'epub' | 'pptx' | 'xlsx' {
+    return kind === 'docx' || kind === 'epub' || kind === 'pptx' || kind === 'xlsx';
+}
+
+type ZipIndexReader = (input: Uint8Array) => {canSplice: boolean; filePathSet: ReadonlySet<string>} | null | undefined;
+
 /** 对于可直接从原始 ZIP bytes 重建 XML 的 Office/ePub 文档，持久化快照不再重复保存完整未压缩 XML 字符串。 */
-function stripZipBackedXmlSources(parsed: unknown, bytes: Uint8Array): {parsed: unknown; xmlStripped: boolean} {
+function stripZipBackedXmlSources(
+    parsed: unknown,
+    bytes: Uint8Array,
+    getZipIndex?: ZipIndexReader,
+): {parsed: unknown; xmlStripped: boolean} {
     const binary = (parsed as Partial<ParsedDocument> | null)?.binary;
-    if (!binary || (binary.kind !== 'docx' && binary.kind !== 'epub' && binary.kind !== 'pptx' && binary.kind !== 'xlsx')) {
+    if (!binary || (binary.kind !== 'docx' && binary.kind !== 'epub' && binary.kind !== 'pptx' && binary.kind !== 'xlsx') || !getZipIndex) {
         return {parsed, xmlStripped: false};
     }
-    const index = getParsedZipIndex(bytes);
+    const index = getZipIndex(bytes);
     if (!index || !index.canSplice) return {parsed, xmlStripped: false};
     const hasAll = (paths: readonly string[]) => paths.every(path => index.filePathSet.has(path));
     const snapshot = parsed as Partial<ParsedDocument>;
@@ -579,6 +588,7 @@ async function rehydrateZipBackedXmlSources(record: DocumentHistoryRecord): Prom
     const parsed = record.parsed as Partial<ParsedDocument>;
     const binary = parsed.binary as Extract<NonNullable<ParsedDocument['binary']>, {kind: 'docx' | 'epub' | 'pptx' | 'xlsx'}>;
     const label = binary.kind === 'docx' ? 'DOCX' : binary.kind === 'epub' ? 'ePub' : binary.kind === 'pptx' ? 'PPTX' : 'XLSX';
+    const {openArchiveReader} = await import('./archive');
     const reader = await openArchiveReader(record.bytes, label);
     if (binary.kind === 'docx' || binary.kind === 'pptx') {
         const parts = await Promise.all(binary.parts.map(async part => ({
@@ -619,10 +629,11 @@ function buildParsedSnapshotRecord(
     rawParsed: unknown,
     bytes: Uint8Array,
     parsedVersion: number | undefined,
+    getZipIndex?: ZipIndexReader,
 ): StoredParsedSnapshotRecord | null {
     if (rawParsed === undefined && parsedVersion === undefined) return null;
     const {parsed: strippedBinary, shared} = stripStoredParsedBinaryBytes(rawParsed, bytes);
-    const {parsed, xmlStripped} = stripZipBackedXmlSources(strippedBinary, bytes);
+    const {parsed, xmlStripped} = stripZipBackedXmlSources(strippedBinary, bytes, getZipIndex);
     return {
         id,
         ...(parsed !== undefined ? {parsed} : {}),
@@ -630,6 +641,20 @@ function buildParsedSnapshotRecord(
         ...(shared ? {parsedBinaryShared: true} : {}),
         ...(xmlStripped ? {parsedXmlStripped: true} : {}),
     };
+}
+
+async function buildParsedSnapshotRecordAsync(
+    id: string,
+    rawParsed: unknown,
+    bytes: Uint8Array,
+    parsedVersion: number | undefined,
+): Promise<StoredParsedSnapshotRecord | null> {
+    const kind = (rawParsed as Partial<ParsedDocument> | null)?.binary?.kind;
+    if (isZipBackedKind(kind)) {
+        const {getParsedZipIndex} = await import('./archive');
+        return buildParsedSnapshotRecord(id, rawParsed, bytes, parsedVersion, getParsedZipIndex);
+    }
+    return buildParsedSnapshotRecord(id, rawParsed, bytes, parsedVersion);
 }
 
 function prepareMetaForStorage(
@@ -844,7 +869,7 @@ export function createDocumentHistory(
                 if (!db.objectStoreNames.contains(RAW_BYTES)) db.createObjectStore(RAW_BYTES, {keyPath: 'id'});
                 if (!db.objectStoreNames.contains(PARSED_SNAPSHOTS)) db.createObjectStore(PARSED_SNAPSHOTS, {keyPath: 'id'});
                 if (!db.objectStoreNames.contains(TRANSLATION_CHUNKS)) db.createObjectStore(TRANSLATION_CHUNKS, {keyPath: ['docId', 'chunkIndex']});
-                migrateLegacyDatabaseToV4(db, opened.transaction!, event?.oldVersion ?? 0);
+                migrateLegacyDatabaseToV4(db, opened.transaction!, event.oldVersion);
             };
             opened.onsuccess = () => {
                 const database = opened.result;
@@ -1191,7 +1216,7 @@ export function createDocumentHistory(
             async signal => {
                 const {meta} = prepareMetaForStorage(record, version, payloadSkipped, nextChunks.length);
                 const parsedSnapshot = needsParsedSnapshot
-                    ? buildParsedSnapshotRecord(record.id, record.parsed, record.bytes, record.parsedVersion)
+                    ? await buildParsedSnapshotRecordAsync(record.id, record.parsed, record.bytes, record.parsedVersion)
                     : undefined;
                 let conflict = false;
                 let miss = false;
@@ -1252,7 +1277,7 @@ export function createDocumentHistory(
         return guarded<CheckedSave>({status: 'unavailable'}, async signal => {
             const {nextChunks, dirty} = diffTranslationChunks(record.translations, null);
             const {meta} = prepareMetaForStorage(record, version, payloadSkipped, nextChunks.length);
-            const parsedSnapshot = payloadSkipped ? null : buildParsedSnapshotRecord(record.id, record.parsed, record.bytes, record.parsedVersion);
+            const parsedSnapshot = payloadSkipped ? null : await buildParsedSnapshotRecordAsync(record.id, record.parsed, record.bytes, record.parsedVersion);
             let conflict = false;
             await writeAll(signal, (target, metaStore, rawBytesStore, parsedStore, chunksStore) => readVersion(target, metaStore, record.id, (current, actual) => {
                 if (actual !== expected) {conflict = true; return;}
@@ -1303,7 +1328,7 @@ export function createDocumentHistory(
             return guarded(false, async signal => {
                 const {nextChunks, dirty} = diffTranslationChunks(record.translations, null);
                 const {meta} = prepareMetaForStorage(record, version, payloadSkipped, nextChunks.length);
-                const parsedSnapshot = payloadSkipped ? null : buildParsedSnapshotRecord(record.id, record.parsed, record.bytes, record.parsedVersion);
+                const parsedSnapshot = payloadSkipped ? null : await buildParsedSnapshotRecordAsync(record.id, record.parsed, record.bytes, record.parsedVersion);
                 await writeAll(signal, (target, metaStore, rawBytesStore, parsedStore, chunksStore) => nextOrder(target, metaStore, order => {
                     if (payloadSkipped) {
                         rawBytesStore.delete(record.id);

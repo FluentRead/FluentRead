@@ -14,7 +14,7 @@
       <label class="editor-filter"><input v-model="onlyPending" type="checkbox" />只看未翻译</label>
       <span class="editor-progress-pill">{{ t('document.pdfReading.editorSummary', {completed: completedCount, total: scopedSegments.length}) }}</span>
       <span>{{ filteredSegments.length }} 个片段</span>
-      <label v-if="pageCount > 1" class="editor-page-select">页码<ElSelect class="document-select" append-to=".document-app" v-model="page" aria-label="校订页码"><ElOption v-for="index in pageOptions" :key="index" :value="index" :label="`${index} / ${pageCount}`" /></ElSelect></label>
+      <label v-if="pageCount > 1" class="editor-page-select">页码<UiSelectLite class="document-select" v-model="page" :options="pageSelectOptions" :wrap-label="false" aria-label="校订页码" /></label>
     </div>
     <p v-if="disabled" class="editor-note">翻译进行中，可查看已完成的片段；暂停后即可校订。</p>
     <p v-if="hasVisiblePlaceholders" class="segment-placeholder-hint">{{ translateLegacy('<g1>…</g1> 这类标记对应原文里的链接、加粗等格式，保留它们，译文才带有这些格式。') }}</p>
@@ -53,9 +53,7 @@
 </template>
 <script setup lang="ts">
 import {hasDistinctTranslation} from '@/src/core/translation/result';
-import ElSelect from '@/src/ui/components/UiSelect.vue';
-import {ElOption} from 'element-plus';
-import 'element-plus/es/components/select/style/css';
+import UiSelectLite, {type UiSelectLiteOption} from '@/src/ui/components/UiSelectLite.vue';
 import {useUiI18n} from "@/src/ui/i18n";
 const {t, translateLegacy} = useUiI18n();
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
@@ -192,6 +190,9 @@ const pageOptions = computed(() => {
   for (let index = 10; index < total; index += Math.max(10, Math.floor(total / 20))) pages.add(index);
   return [...pages].sort((a, b) => a - b);
 });
+const pageSelectOptions = computed<UiSelectLiteOption[]>(() =>
+  pageOptions.value.map(index => ({value: index, label: `${index} / ${pageCount.value}`})),
+);
 const visibleSegments = computed(() => filteredSegments.value.slice((page.value - 1) * 40, page.value * 40));
 const hasVisiblePlaceholders = computed(() => visibleSegments.value.some(segment => hasDocumentPlaceholder(props.translations[segment.id])));
 let lastHandledFocusId: number | null = null;
@@ -235,9 +236,9 @@ defineExpose({focusSegment});
 .editor-search-label { flex: 1; min-width: 0; }
 .editor-search-label input[type="search"] { padding-right: 34px; }
 .editor-search-label input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
-.editor-search-clear { position: absolute; right: 8px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--fr-color-muted); font-size: var(--fr-text-md, 14px); line-height: 1; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
+.editor-search-clear { position: absolute; right: 8px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--fr-radius-full, 9999px); background: transparent; color: var(--fr-color-muted); font-size: var(--fr-text-md, 14px); line-height: 1; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
 .editor-search-clear:hover { color: var(--fr-color-ink); background: var(--fr-color-line); }
-.editor-search-clear:focus-visible { outline: 2px solid var(--fr-color-brand-strong); outline-offset: 2px; }
+.editor-search-clear:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--fr-color-brand-strong)); outline-offset: 2px; }
 .editor-search-clear:active { transform: scale(0.985); }
 .editor-progress-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: var(--fr-radius-full, 9999px); background: var(--fr-color-surface-soft); border: 1px solid var(--fr-color-line); color: var(--fr-color-ink); font-size: var(--fr-text-sm, 12px); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .compact-action { padding: 5px 10px; font-size: var(--fr-text-sm, 12px); align-self: flex-start; }
@@ -248,5 +249,18 @@ defineExpose({focusSegment});
 @media (prefers-reduced-motion: reduce) {
   .editor-search-clear { transition: none; }
   .editor-search-clear:active { transform: none; }
+}
+:root[data-reduced-motion="true"] .editor-search-clear { transition: none; }
+:root[data-reduced-motion="true"] .editor-search-clear:active { transform: none; }
+@media (forced-colors: active) {
+  .editor-progress-pill,
+  .editor-search-clear { border: 1px solid ButtonText; forced-color-adjust: auto; }
+  .editor-search-clear:focus-visible { outline: 2px solid Highlight; }
+}
+@media (any-pointer: coarse) {
+  .editor-search-clear,
+  .compact-action,
+  .segment-locate-button { min-height: 44px; min-width: 44px; }
+  .editor-search-label input[type="search"] { font-size: 16px; }
 }
 </style>

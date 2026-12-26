@@ -15,7 +15,7 @@ import {
   type ParsedDocument,
   type PdfExportProgress,
   type PdfReadingPresentation,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export type OriginalDocumentDownloadSource =
   | {fileName: string; blob: File}

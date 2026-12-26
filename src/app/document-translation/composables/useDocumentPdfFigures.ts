@@ -22,7 +22,7 @@ import {
   type PdfFigureImageTarget,
   type PdfFigureProgress,
   type PdfTranslatedFigureImage,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export interface UseDocumentPdfFiguresOptions {
   config: Config;

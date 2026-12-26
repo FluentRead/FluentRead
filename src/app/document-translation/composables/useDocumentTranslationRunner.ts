@@ -24,7 +24,7 @@ import {
   type PdfFigureProgress,
   type PdfTranslatedFigureImage,
   type PdfTranslationScopeMode,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 import type {GlossaryRetranslation} from './useDocumentGlossaryReview';
 import type {RawRequestEvidence} from '../model/documentRequestEvidence';
 

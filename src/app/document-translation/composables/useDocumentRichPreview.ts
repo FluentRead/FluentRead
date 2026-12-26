@@ -25,7 +25,7 @@ import {
   type DocumentRenderMode,
   type ParsedDocument,
   type RichOutlineItem,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export const RICH_PREVIEW_PAGINATION_THRESHOLD = 400;
 export const RICH_PREVIEW_PAGE_SIZE = 200;
@@ -152,6 +152,9 @@ export function useDocumentRichPreview(options: UseDocumentRichPreviewOptions) {
     doc.querySelector?.(`[data-segment-id="${localId}"]`)?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
   }
 
+  let lastSyncedFrameDoc: Document | null = null;
+  let lastSyncedHtml = '';
+
   function refreshRichPreview(forceFull = false): void {
     clearTimeout(richPreviewTimer);
     richPreviewTimer = undefined;
@@ -193,6 +196,8 @@ export function useDocumentRichPreview(options: UseDocumentRichPreviewOptions) {
       richFrameHtml.value = html;
       return;
     }
+    lastSyncedFrameDoc = richFrame.value!.contentDocument;
+    lastSyncedHtml = html;
     options.applyRichReaderZoom();
     markRichPreviewBusy(richFrame.value, options.translating.value);
     options.richOutline.value = collectRichOutline(richFrame.value);
@@ -201,10 +206,10 @@ export function useDocumentRichPreview(options: UseDocumentRichPreviewOptions) {
 
   function scheduleRichPreview(): void {
     if (richPreviewTimer !== undefined || !richPreviewDocument.value) return;
-    richPreviewTimer = setTimeout(
-      () => refreshRichPreview(false),
-      richPreviewInterval(richPreviewDocument.value.segments.length),
-    );
+    const delay = pendingRichSegmentIds.size > 0
+      ? 100
+      : Math.min(250, richPreviewInterval(richPreviewDocument.value.segments.length));
+    richPreviewTimer = setTimeout(() => refreshRichPreview(false), delay);
   }
 
   function handleRichFrameLoad(): void {
@@ -216,7 +221,14 @@ export function useDocumentRichPreview(options: UseDocumentRichPreviewOptions) {
     loadedRichDocument = frameDoc;
     options.syncRichReadAlongSafePadding(frameDoc);
     options.onFrameAttachReadAlong(frameDoc);
-    refreshRichPreview(true);
+    if (frameDoc && frameDoc === lastSyncedFrameDoc && lastSyncedHtml === richFrameHtml.value) {
+      options.applyRichReaderZoom();
+      markRichPreviewBusy(richFrame.value, options.translating.value);
+      options.richOutline.value = collectRichOutline(richFrame.value);
+      activeRichHeadingIndex.value = findActiveRichOutlineIndex(richFrame.value);
+    } else {
+      refreshRichPreview(true);
+    }
     options.bindReaderZoomGestures();
     const frameWindow = richFrame.value?.contentWindow;
     const cleanups: Array<() => void> = [];

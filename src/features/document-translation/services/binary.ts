@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/services/binary.ts
- * 文件职责：作为 PDF、EPUB、DOCX/DOC、PPTX/PPT、XLSX/XLS 二进制文档与纯文本文件的统一导入导出门面，校验字节大小与编码并按格式及魔数嗅探分发到各独立子服务。
- * 主要内容：提供 parseBinaryDocument、parseDocumentFile 与 createDocumentDownload 公共入口，内部导入使用零拷贝字节视图与 O(N) utf8ByteLength 避免大文件重复拷贝，支持旧版 Office 原生解析与误命名 OOXML 反向嗅探，并将旧版 Office 译文导出为现代可编辑 `.docx`/`.pptx`/`.xlsx`。
+ * 文件职责：作为 PDF、EPUB、DOCX/DOC、PPTX/PPT、XLSX/XLS 二进制文档与纯文本文件的统一导入导出门面，校验字节大小与编码并按格式及魔数嗅探动态加载对应子服务。
+ * 主要内容：提供 parseBinaryDocument、parseDocumentFile 与 createDocumentDownload 公共入口；解析与导出子模块（pdfParse、pdfExport、epubBinary、docxBinary、officeBinary、legacyOfficeBinary）均通过动态 import() 按需加载，避免文档首页冷启动静态拉入 PDF/Office/EPUB/pako/jszip/saxes 依赖；保留纯转发符号导出以维持既有模块契约。
  * 模块边界：仅负责格式分发、编码解码与公共契约导出，具体二进制解析与导出实现分别归属 binaryShared、pdfParse、pdfExport、epubBinary、docxBinary、officeBinary 与 legacyOfficeBinary。
  */
 import {
@@ -52,15 +52,6 @@ import {
     type PdfTextLine,
     type PdfTextStyle,
 } from './binaryShared';
-import {
-    parsePdf,
-    pdfPageSegments,
-    pdfPageTextGeometry,
-    pdfTextAtoms,
-    pdfTextBlocks,
-    pdfTextLines,
-} from './pdfParse';
-import {renderPdf} from './pdfExport';
 import type {
     PdfBackgroundRepairInput,
     PdfBackgroundRepairPatch,
@@ -73,43 +64,13 @@ import type {
     PdfPageRange,
     PdfReadingRegionCrop,
 } from './pdf-export/pdfExportPresets';
-import {chapterTitle, parseEpub, renderEpub} from './epubBinary';
-import {
-    docxParagraphRole,
-    docxParagraphText,
-    docxPartTitle,
-    docxTextNodes,
-    parseDocx,
-    renderDocx,
-    renderDocxPart,
-} from './docxBinary';
-import {parsePptx, parseXlsx, renderPptx, renderXlsx} from './officeBinary';
-import {
-    parseLegacyDoc,
-    parseLegacyPpt,
-    parseLegacyXls,
-    renderLegacyDoc,
-    renderLegacyPpt,
-    renderLegacyXls,
-} from './legacyOfficeBinary';
 
 export {
     assertArchiveSafety,
-    chapterTitle,
-    docxParagraphRole,
-    docxParagraphText,
-    docxPartTitle,
-    docxTextNodes,
     isBinaryDocumentFormat,
     median,
     normalizeZipPath,
     parseXmlAttributes,
-    pdfPageSegments,
-    pdfPageTextGeometry,
-    pdfTextAtoms,
-    pdfTextBlocks,
-    pdfTextLines,
-    renderDocxPart,
     resolveZipPath,
     xmlDecode,
     xmlEscape,
@@ -153,30 +114,47 @@ async function parseBinaryBytes(
 ): Promise<ParsedDocument> {
     let parsed: ParsedDocument;
     if (format === 'pdf') {
+        const {parsePdf} = await import('./pdfParse');
         parsed = await parsePdf(fileName, bytes, options.signal, options.onPdfProgress, options.password);
     } else if (format === 'epub') {
+        const {parseEpub} = await import('./epubBinary');
         parsed = await parseEpub(fileName, bytes, options.signal);
     } else if (format === 'doc') {
+        const {parseLegacyDoc} = await import('./legacyOfficeBinary');
         parsed = await parseLegacyDoc(fileName, bytes, options.signal);
     } else if (format === 'ppt') {
+        const {parseLegacyPpt} = await import('./legacyOfficeBinary');
         parsed = await parseLegacyPpt(fileName, bytes, options.signal);
     } else if (format === 'xls') {
+        const {parseLegacyXls} = await import('./legacyOfficeBinary');
         parsed = await parseLegacyXls(fileName, bytes, options.signal);
     } else if (format === 'docx') {
         const sniffed = sniffOfficeContainer(bytes, 'docx');
-        parsed = sniffed === 'ole2' || sniffed === 'rtf' || sniffed === 'wordml' || sniffed === 'mhtml' || sniffed === 'html'
-            ? await parseLegacyDoc(fileName, bytes, options.signal)
-            : await parseDocx(fileName, bytes, options.signal);
+        if (sniffed === 'ole2' || sniffed === 'rtf' || sniffed === 'wordml' || sniffed === 'mhtml' || sniffed === 'html') {
+            const {parseLegacyDoc} = await import('./legacyOfficeBinary');
+            parsed = await parseLegacyDoc(fileName, bytes, options.signal);
+        } else {
+            const {parseDocx} = await import('./docxBinary');
+            parsed = await parseDocx(fileName, bytes, options.signal);
+        }
     } else if (format === 'pptx') {
         const sniffed = sniffOfficeContainer(bytes, 'pptx');
-        parsed = sniffed === 'ole2'
-            ? await parseLegacyPpt(fileName, bytes, options.signal)
-            : await parsePptx(fileName, bytes, options.signal);
+        if (sniffed === 'ole2') {
+            const {parseLegacyPpt} = await import('./legacyOfficeBinary');
+            parsed = await parseLegacyPpt(fileName, bytes, options.signal);
+        } else {
+            const {parsePptx} = await import('./officeBinary');
+            parsed = await parsePptx(fileName, bytes, options.signal);
+        }
     } else {
         const sniffed = sniffOfficeContainer(bytes, 'xlsx');
-        parsed = sniffed === 'ole2' || sniffed === 'spreadsheetml' || sniffed === 'mhtml' || sniffed === 'html'
-            ? await parseLegacyXls(fileName, bytes, options.signal)
-            : await parseXlsx(fileName, bytes, options.signal);
+        if (sniffed === 'ole2' || sniffed === 'spreadsheetml' || sniffed === 'mhtml' || sniffed === 'html') {
+            const {parseLegacyXls} = await import('./legacyOfficeBinary');
+            parsed = await parseLegacyXls(fileName, bytes, options.signal);
+        } else {
+            const {parseXlsx} = await import('./officeBinary');
+            parsed = await parseXlsx(fileName, bytes, options.signal);
+        }
     }
     options.signal?.throwIfAborted();
     return parsed;
@@ -267,23 +245,31 @@ export async function createDocumentDownload(
         if (!options.pdfVectorLayout && !options.pdfPageRasterizer && !options.pdfReadingRasterizer && !options.pdfReadingRenderer) {
             throw new Error('当前环境未提供 PDF 页面渲染器，请在浏览器扩展中下载');
         }
+        const {renderPdf} = await import('./pdfExport');
         data = await renderPdf(document, resolved, mode, options);
     } else if (document.format === 'epub') {
+        const {renderEpub} = await import('./epubBinary');
         data = await renderEpub(document, resolved, mode, options);
     } else if (document.format === 'docx') {
+        const {renderDocx} = await import('./docxBinary');
         data = await renderDocx(document, resolved, mode, options);
     } else if (document.format === 'doc') {
         exportFormat = 'docx';
+        const {renderLegacyDoc} = await import('./legacyOfficeBinary');
         data = await renderLegacyDoc(document, resolved, mode, options);
     } else if (document.format === 'pptx') {
+        const {renderPptx} = await import('./officeBinary');
         data = await renderPptx(document, resolved, mode, options);
     } else if (document.format === 'ppt') {
         exportFormat = 'pptx';
+        const {renderLegacyPpt} = await import('./legacyOfficeBinary');
         data = await renderLegacyPpt(document, resolved, mode, options);
     } else if (document.format === 'xlsx') {
+        const {renderXlsx} = await import('./officeBinary');
         data = await renderXlsx(document, resolved, mode, options);
     } else if (document.format === 'xls') {
         exportFormat = 'xlsx';
+        const {renderLegacyXls} = await import('./legacyOfficeBinary');
         data = await renderLegacyXls(document, resolved, mode, options);
     } else {
         data = renderDocument(document, resolved, mode);

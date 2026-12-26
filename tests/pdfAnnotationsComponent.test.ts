@@ -325,3 +325,29 @@ describe('expanded annotation colors & Hypothesis JSON import/export UI (#1359, 
         expect(ports.export).not.toHaveBeenCalled();
     });
 });
+
+it('stops global selectionchange polling while closed, captures active selection on open, and detaches on close', async () => {
+    const getSelection = vi.fn(() => selection);
+    vi.stubGlobal('window', {getSelection});
+    const view = mount(); await flush();
+    select('.pdf-reading-paragraph span', 'Deferred capture');
+    document.dispatchEvent(new document.defaultView!.Event('selectionchange'));
+    expect(getSelection).not.toHaveBeenCalled();
+    expect(view.state.candidate).toBeUndefined();
+
+    // Opening the panel captures the active selection immediately and attaches selectionchange.
+    view.open.value = true; await flush();
+    expect(getSelection).toHaveBeenCalledTimes(1);
+    expect(view.state.candidate?.quote).toBe('Deferred capture');
+    select('.pdf-reading-paragraph span', 'Live update', 1);
+    document.dispatchEvent(new document.defaultView!.Event('selectionchange'));
+    await flush();
+    expect(getSelection).toHaveBeenCalledTimes(2);
+    expect(view.state.candidate?.quote).toBe('Live update');
+
+    // Closing detaches selectionchange so background selection events stop polling.
+    view.open.value = false; await flush();
+    getSelection.mockClear();
+    document.dispatchEvent(new document.defaultView!.Event('selectionchange'));
+    expect(getSelection).not.toHaveBeenCalled();
+});

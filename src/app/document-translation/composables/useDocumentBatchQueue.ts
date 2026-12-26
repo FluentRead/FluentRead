@@ -11,7 +11,7 @@ import {
   type DocumentQueueItem,
   type DocumentRenderMode,
   type ParsedDocument,
-} from '@/src/app/document-translation';
+} from '../workspaceApi';
 
 export interface UseDocumentBatchQueueOptions {
   config: Config;

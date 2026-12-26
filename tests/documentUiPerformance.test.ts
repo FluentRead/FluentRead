@@ -446,12 +446,17 @@ describe('useDocumentTasks markRaw translations & rAF/32ms batch coalescing', ()
 describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office routing & rich pagination', () => {
     const req = createRequire(import.meta.url);
     const appFile = 'src/app/document-translation/DocumentApp.vue';
-    const {descriptor} = parseSfc(readFileSync(appFile, 'utf8'), {filename: appFile});
-    const compiledApp = ts.transpileModule(compileScript(descriptor, {id: 'document-ui-perf-test'}).content, {
+    const workspaceFile = 'src/app/document-translation/DocumentWorkspace.vue';
+    const appDescriptor = parseSfc(readFileSync(appFile, 'utf8'), {filename: appFile}).descriptor;
+    const workspaceDescriptor = parseSfc(readFileSync(workspaceFile, 'utf8'), {filename: workspaceFile}).descriptor;
+    const compiledApp = ts.transpileModule(compileScript(appDescriptor, {id: 'document-ui-perf-app-test'}).content, {
+        compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true},
+    }).outputText;
+    const compiledWorkspace = ts.transpileModule(compileScript(workspaceDescriptor, {id: 'document-ui-perf-ws-test'}).content, {
         compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true},
     }).outputText;
 
-    async function mountDocumentApp(overrides: {
+    async function mountSplit(overrides: {
         parseDocumentFile?: (file: File) => Promise<ParsedDocument>;
         saveChecked?: () => Promise<Record<string, unknown>>;
     } = {}) {
@@ -471,6 +476,12 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
             ...documentCore, ...presentation, ...preview, ...richPreviewSync, ...formatReaders,
             ...pdfOcr, ...documentTasks, ...pdfWorkspaceModel, ...glossary,
             getPdfWorkspaceMessage, useConfigEditor,
+            documentGlossaryDestinations: () => [],
+            applyInterfaceFont: () => 'system',
+            applyInterfaceReducedMotion: () => {},
+            loadWorkspaceApi: async () => api,
+            loadBilingualArchive: async () => ({restoreDocumentFromBilingualArchive: () => null, exportDocumentBilingualArchive: async () => ({html: '', fileName: 'archive.html', skippedAssets: 0})}),
+            materialGet: async () => undefined,
             createPdfFigureImageWorkflow,
             createPdfFigureImagePorts: () => ({}),
             translatePdfFigureLabels: async () => [],
@@ -514,6 +525,8 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
             createReadAlongController: () => ({play: () => {}, pause: () => {}, resume: () => {}, stop: () => {}, next: () => {}, prev: () => {}, seek: () => {}, setRate: () => {}, setTrack: () => {}, updateQueue: () => {}, getState: () => ({phase: 'idle', index: 0, total: 0, rate: 1, track: 'source'}), dispose: () => {}}),
             buildReadAlongQueue: () => [],
             ReadAlongBar: {},
+            UiSelectLite: {},
+            GlossaryLibrarySelect: {},
             READ_ALONG_PORT_NAME: 'fluentReadReadAlong',
             BILINGUAL_ARCHIVE_MANIFEST_MIME: 'application/vnd.fluentread.bilingual-archive+json',
             exportDocumentBilingualArchive: async () => ({html: '', fileName: 'archive.html', skippedAssets: 0}),
@@ -527,7 +540,7 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
         const localModuleCache = new Map<string, Record<string, any>>();
         const loadModule = (id: string, fromFile: string): any => {
             if (id === 'vue') return {...vue, onMounted: () => {}, onUnmounted: (fn: () => void) => unload.push(fn)};
-            if (id === './index' || id === '@/src/app/document-translation' || id === '@/src/core/translation/result') return api;
+            if (id === './index' || id === './workspaceApi' || id === '../workspaceApi' || id === '@/src/app/document-translation' || id === '@/src/app/document-translation/workspaceApi' || id === '@/src/core/translation/result') return api;
             if (id === './downloadCopy') return downloadCopy;
             if (id === './glossaryCopy') return glossaryCopy;
             if (id === './materialResume' || id === '../materialResume') return materialResume;
@@ -546,12 +559,50 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
             }
             return req(id);
         };
-        const exports: Record<string, any> = {};
-        new Function('require', 'exports', compiledApp)((id: string) => loadModule(id, resolve(appFile)), exports);
+        const appExports: Record<string, any> = {};
+        new Function('require', 'exports', compiledApp)((id: string) => loadModule(id, resolve(appFile)), appExports);
+        const wsExports: Record<string, any> = {};
+        new Function('require', 'exports', compiledWorkspace)((id: string) => loadModule(id, resolve(workspaceFile)), wsExports);
         const scope = vue.effectScope();
-        const state = scope.run(() => vue.proxyRefs(exports.default.setup({}, {expose: () => {}})))!;
+        const appRaw = appExports.default.setup({}, {expose: () => {}});
+        const appState = scope.run(() => vue.proxyRefs(appRaw))!;
+        const wsProps = {
+            config: appState.config,
+            hydrated: true,
+            configSaveError: '',
+            isDark: false,
+            materialPrivate: false,
+            historyAvailable: true,
+            historyMutationPending: false,
+            documentTasks: appState.documentTasks,
+            history: appState.history,
+            historyCommitter: appState.historyCommitter,
+            openingFile: false,
+            downloadingPdf: false,
+            importProgress: '',
+            importRatio: 0,
+            importError: '',
+            pendingMaterialResumeId: '',
+            saveConfigEditor: async () => {},
+        };
+        const wsRaw = scope.run(() => wsExports.default.setup(wsProps, {
+            expose: () => {},
+            emit: (event: string) => {
+                if (event === 'persist-history') appState.persistHistory();
+                if (event === 'schedule-history-save') appState.scheduleHistorySave();
+            },
+        }))!;
+        const state = vue.proxyRefs({
+            ...appRaw,
+            ...wsRaw,
+            loadFiles: appRaw.loadFiles,
+            persistHistory: appRaw.persistHistory,
+            scheduleHistorySave: appRaw.scheduleHistorySave,
+            activeTask: appState.documentTasks.activeTask,
+        });
         await nextTick();
         return {
+            appState,
             state,
             cleanup: () => {
                 unload.forEach((fn) => fn());
@@ -616,7 +667,7 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
         };
 
         const hugeTxt = Array.from({length: 3_050}, (_, i) => `Paragraph ${i}`).join('\n\n');
-        const {state, cleanup} = await mountDocumentApp({
+        const {appState, state, cleanup} = await mountSplit({
             parseDocumentFile: async (input: File) => {
                 if (input.name.endsWith('.doc')) return fakeDocParsed('doc');
                 if (input.name.endsWith('.xls')) return fakeDocParsed('xls');
@@ -627,16 +678,12 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
         });
 
         try {
-            // Landing exposes tiered limits & legacy Office extensions with accurate per-card size caps.
-            expect(state.landingSizeLimitText).toContain('document.landing.sizeLimitTiered');
-            const cards = state.formatCards as Array<{code: string; maxBytes: number}>;
-            const byCode = new Map(cards.map((c) => [c.code, c.maxBytes]));
-            expect(byCode.get('PDF')).toBe(documentCore.PDF_MAX_BYTES);
-            expect(byCode.get('PPT/PPTX')).toBe(documentCore.PPTX_MAX_BYTES);
-            expect(byCode.get('DOC/DOCX')).toBe(documentCore.RICH_DOCUMENT_MAX_BYTES);
-            expect(byCode.get('XLS/XLSX')).toBe(documentCore.RICH_DOCUMENT_MAX_BYTES);
-            expect(byCode.get('EPUB')).toBe(documentCore.RICH_DOCUMENT_MAX_BYTES);
-            expect(byCode.get('TXT')).toBe(documentCore.DOCUMENT_MAX_BYTES);
+            // Landing exposes tiered limits (12 rainbow format sticker chips removed in Wave 3).
+            expect(appState.landingSizeLimitText).toContain('document.landing.sizeLimitTiered');
+            expect(appState.landingSizeLimitText).toContain(String(Math.round(documentCore.PDF_MAX_BYTES / 1024 / 1024)));
+            expect(appState.landingSizeLimitText).toContain(String(Math.round(documentCore.PPTX_MAX_BYTES / 1024 / 1024)));
+            expect(appState.landingSizeLimitText).toContain(String(Math.round(documentCore.RICH_DOCUMENT_MAX_BYTES / 1024 / 1024)));
+            expect(appState.landingSizeLimitText).toContain(String(Math.round(documentCore.DOCUMENT_MAX_BYTES / 1024 / 1024)));
 
             // Legacy .doc / .xls / .ppt route to their matching structured readers + show export notice.
             const makeFile = (name: string, size = 128, text = '') => ({

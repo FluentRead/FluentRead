@@ -1,20 +1,11 @@
 /**
  * @file src/app/document-translation/index.ts
- * 服务启用：转发统一关闭状态判断与候选过滤，文档 UI 继续只依赖本 public API。
- * 文件职责：汇总文档翻译页面所需的公开业务、配置和运行时能力，形成 DocumentApp 唯一的 app 层依赖入口。
- * 主要内容：转发文档解析/格式/预览 API、PDF 工作台状态与导出预设模型、模块化 PDF 工作台文案、Config 与凭据校验、服务模型目录与服务标识、配置读取、共享草稿编辑会话、字段级保存与实时订阅、分段翻译、文档请求术语匹配、下载生成、统一图标与分段控件，以及平台能力过滤与不可用提示。
- * 模块边界：该文件只整理稳定公开面，不执行页面挂载、不持有配置副本，也不暴露 document feature 内部实现；实际适配在 runtime，UI 状态在 DocumentApp。
+ * 服务启用：转发统一关闭状态判断与候选过滤，文档首页外壳只依赖本轻量 public API。
+ * 文件职责：提供文档翻译首页与冷启动外壳 DocumentApp 所需的最小轻量依赖集合，以及异步加载 workspaceApi 与双语归档的惰性入口。
+ * 主要内容：仅导出配置模型/目录/凭据校验、i18n/外观辅助、零 Element Plus 的 UiSelectLite/GlossaryLibrarySelect/UiIcon、纯叶子文档类型与任务/历史/导入控制器（不含 public.ts、runtime.ts、pdfWorkspaceModel、archive/jszip、saxes、pdfParse、reading-memory 或 bilingual-archive 静态依赖）；通过 loadWorkspaceApi() 与 loadBilingualArchive() 按需加载重型能力。
+ * 模块边界：不静态导入 src/features/document-translation/public.ts、./runtime 或 ./workspaceApi，确保冷启动首页 JS 维持最小体积；DocumentApp.vue 的 @/src/* 依赖仍唯一经由本文件。
  */
-export * from '@/src/features/document-translation/public';
-export {hasDistinctTranslation} from '@/src/core/translation/result';
-export {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
-export {buildGlossaryRevision, findGlossaryMatches, getGlossaryScopeReason, resolveGlossaryEntries} from '@/src/core/glossary';
-export {createDocumentMaterialId} from '@/src/core/personal-corrections/public';
-export {personalCorrections} from '@/src/services/personal-corrections/public';
-export {isReadingMemoryEnabled, promoteTermToGlossary, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
-export {materialCapture, materialGet, materialGeneration, MATERIAL_RESUME_PARAMETER, type MaterialRecord, type MaterialSelection} from '@/src/features/vocabulary/material/public';
 export {Config} from '@/src/core/config/model';
-export {TranslationRequestError, serializeTranslationError} from '@/src/services/translation/errors';
 export {getMissingCredentialMessage} from '@/src/core/config/validation';
 export {filterEnabledTranslationServices, isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
 export {
@@ -33,44 +24,68 @@ export {
     getFeatureModelOverrideById,
     setFeatureModelOverride,
 } from '@/src/core/config/featureServices';
-export {getCompositeTranslationConfigFingerprint, hasCompositeTranslationAIContext, isCompositeTranslationProviderId,
-    withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
+export {
+    getCompositeTranslationConfigFingerprint,
+    hasCompositeTranslationAIContext,
+    isCompositeTranslationProviderId,
+    withCompositeTranslationServiceOptions,
+} from '@/src/core/config/compositeTranslation';
 export {
     config as runtimeConfig,
     configReady,
     requestConfigPatch,
     subscribeConfig,
 } from '@/src/services/config/store';
-export {createDocumentDownload, createPdfFigureImagePorts, createPdfPageRecognizer, documentRetryBackoff, recognizeHybridPdfRegions, translateDocumentSegments, translatePdfFigureLabels} from './runtime';
-export {mountDocumentReencounter} from './reencounterRuntime';
-export {useUiI18n} from '@/src/ui/i18n';
-export {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
-export {default as GlossaryLibrarySelect} from '@/src/ui/components/GlossaryLibrarySelect.vue';
 export {
     filterAvailableTranslationServices,
     getTranslationServiceUnavailableMessage,
     supportsTranslationGlossary,
 } from '@/src/services/translation/capabilities';
-
-export {
-    buildPdfExportExtraOptions,
-    classifyPdfImportError,
-    deriveDownloadSplitMenuState,
-    deriveTranslateSplitMenuState,
-    isPdfPageOcrEligible,
-    PDF_EXPORT_PRESETS,
-    resolveDocumentReaderDescriptor,
-    resolvePdfTranslationScope,
-    type PdfExportQualityPreset,
-    type PdfTranslationScopeMode,
-} from '@/src/features/document-translation/ui/pdfWorkspaceModel';
-export {getPdfWorkspaceMessage, type PdfWorkspaceMessageKey} from '@/src/core/i18n/messages/pdfWorkspace';
-export {default as ElSelect} from '@/src/ui/components/UiSelect.vue';
+export {useUiI18n} from '@/src/ui/i18n';
+export {applyInterfaceFont, applyInterfaceReducedMotion} from '@/src/ui/interfaceAppearance';
+export {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
+export {default as GlossaryLibrarySelect} from '@/src/ui/components/GlossaryLibrarySelect.vue';
+export {default as UiSelectLite, type UiSelectLiteOption, type UiSelectLiteValue} from '@/src/ui/components/UiSelectLite.vue';
 export {default as UiIcon} from '@/src/ui/components/UiIcon.vue';
-export {default as SegmentedControl} from '@/src/features/settings/ui/components/SegmentedControl.vue';
-export {READ_ALONG_PORT_NAME} from '@/src/core/messaging/offscreen';
+export {getPdfWorkspaceMessage, type PdfWorkspaceMessageKey} from '@/src/core/i18n/messages/pdfWorkspace';
 export {
-    BILINGUAL_ARCHIVE_MANIFEST_MIME,
-    exportDocumentBilingualArchive,
-    restoreDocumentFromBilingualArchive,
-} from '@/src/features/bilingual-archive/public';
+    DOCUMENT_MAX_BYTES,
+    PDF_MAX_BYTES,
+    PPTX_MAX_BYTES,
+    RICH_DOCUMENT_MAX_BYTES,
+    documentSegmentsInColumns,
+    getDocumentAcceptAttribute,
+    type DocumentFormat,
+    type DocumentRenderMode,
+    type ParsedDocument,
+} from '@/src/features/document-translation/core/document';
+export {
+    DOCUMENT_QUICK_SAMPLES,
+    computeHistoryProgress,
+    extractDocumentSourceHost,
+    filterDocumentHistory,
+    formatDocumentFileSize,
+    getDocumentFormatTone,
+} from '@/src/features/document-translation/ui/presentation';
+export {
+    DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES,
+    createDocumentHistory,
+    type DocumentHistory,
+    type DocumentHistoryRecord,
+    type DocumentHistorySummary,
+} from '@/src/features/document-translation/services/history';
+export {createDocumentHistoryCommitter} from '@/src/features/document-translation/services/historyCommitter';
+export {createDocumentImportWorkflow} from '@/src/features/document-translation/services/importWorkflow';
+export {
+    countCompletedTranslations,
+    createDocumentTaskState,
+    useDocumentTasks,
+    type DocumentQueueItem,
+} from '@/src/features/document-translation/ui/useDocumentTasks';
+export {normalizePdfAnnotations, type PdfAnnotation} from '@/src/features/document-translation/core/pdfAnnotations';
+export {READER_ARTICLE_PARAMETER, WEB_ARTICLE_PARAMETER} from '@/src/features/document-translation/core/webArticle';
+export type {MaterialSelection} from '@/src/features/vocabulary/material/protocol';
+export const MATERIAL_RESUME_PARAMETER = '__fluentread_material';
+export const BILINGUAL_ARCHIVE_MANIFEST_MIME = 'application/vnd.fluentread.bilingual-archive+json';
+export const loadBilingualArchive = () => import('@/src/features/bilingual-archive/public');
+export const loadWorkspaceApi = () => import('./workspaceApi');

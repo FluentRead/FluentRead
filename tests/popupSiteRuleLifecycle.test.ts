@@ -59,6 +59,7 @@ describe('PopupSiteRule 真实组件的网站规则与事件归属', () => {
         expect(button('always').getAttribute('aria-description')).toContain('及其子域名');
         expect(button('disabled').getAttribute('title')).toContain('禁用优先于自动翻译');
         expect(button('always').textContent).toContain('始终翻译此网站');
+        expect(button('disabled').textContent).toContain('此网站禁用');
         click('always');click('disabled');
         expect(always).toHaveBeenLastCalledWith(true);expect(disabled).toHaveBeenLastCalledWith(true);
         props.alwaysTranslated = true;props.extensionDisabled = true;await nextTick();

@@ -629,10 +629,10 @@ export function draftSiteRuleHint(targets, ruleLookup, subtype = 'general') {
         starterPack,
         notesZh: subtype === 'video-subtitles'
             ? `内置网页规则目录目前未收录 \`${host}\`；视频字幕适配涉及播放器字幕轨道接入，请确认页面是否包含原生字幕或是否需使用本地 ASR。`
-            : `内置网站适配目录目前尚未收录 \`${host}\`。如只需临时整站跳过翻译，可在弹窗中开启 **在此网站禁用扩展**；也可在 **设置 → 规则与工具 → 网站规则 → 内容规则** 测试下方草稿：`,
+            : `内置网站适配目录目前尚未收录 \`${host}\`。如只需临时整站跳过翻译，可在弹窗中开启 **此网站禁用**；也可在 **设置 → 规则与工具 → 网站规则 → 内容规则** 测试下方草稿：`,
         notesEn: subtype === 'video-subtitles'
             ? `No built-in site rule was found for \`${host}\`. For video subtitles, please confirm whether native captions are present or if local ASR is used.`
-            : `No built-in site rule was found for \`${host}\`. To disable translation on this domain immediately, toggle **Disable extension on this website** in the popup, or test this starter rule under **Settings → Rules & Tools → Website rules → Content rules**:`,
+            : `No built-in site rule was found for \`${host}\`. To disable translation on this domain immediately, toggle **Disable on this site** in the popup, or test this starter rule under **Settings → Rules & Tools → Website rules → Content rules**:`,
     };
 }
 

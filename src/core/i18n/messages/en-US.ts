@@ -2103,7 +2103,7 @@ const enUSLegacyTextBase: Readonly<Record<string, string>> = {
     '已暂停': 'Paused',
     '插件已关闭': "Extension is off",
     '全局自动翻译': 'Automatic translation for all websites',
-    '在此网站禁用扩展': 'Disable extension on this website',
+    '此网站禁用': 'Disable on this site',
     '已禁用扩展': 'Extension disabled',
     '翻译结果': 'Translation result',
     '复制': 'Copy',

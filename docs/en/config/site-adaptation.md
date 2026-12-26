@@ -19,7 +19,7 @@ When multiple rules match the same page, FluentRead applies them from highest to
 
 ## Site preferences {#always-translate-or-leave-a-site-untouched}
 
-Toggle **Always translate this website** or **Disable extension on this website** in the popup, or manage all domains under **Rules & Tools → Website rules → Site preferences**:
+Toggle **Always translate this website** or **Disable on this site** in the popup, or manage all domains under **Rules & Tools → Website rules → Site preferences**:
 
 | Preference | Effect |
 | --- | --- |

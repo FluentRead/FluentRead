@@ -368,11 +368,14 @@ export default defineConfig({
             configureExtensionUiChunks(entrypoints, viteConfig, {
                 enableModuleBackgroundBridge: moduleBackgroundBridgeEnabled,
             });
-            // Vite 默认的动态导入预加载帮助器访问 window.dispatchEvent；合并了模块 Worker 与扩展 UI 页面的构建组改为双环境安全预加载器（Worker 零 DOM 透传、UI 页面按需去重注入异步 CSS）。
+            // Vite 默认的动态导入预加载帮助器访问 window.dispatchEvent；合并了模块 Worker 与扩展 UI 页面的构建组改为双环境安全预加载器（Worker 零 DOM 透传、UI 页面保留 HTML modulepreload 并按需去重注入异步 CSS 与非阻塞 JS 预加载）。
             if (entrypoints.some(entrypoint =>
                 (entrypoint.type === 'unlisted-script' && entrypoint.name !== 'videoPcmWorklet')
                 || (entrypoint.type === 'background' && (entrypoint.options as {type?: unknown} | undefined)?.type === 'module'))) {
-                viteConfig.build = {...viteConfig.build, modulePreload: false};
+                viteConfig.build = {
+                    ...viteConfig.build,
+                    modulePreload: hasExtensionUiPages(entrypoints) ? {polyfill: false} : false,
+                };
                 viteConfig.plugins = [workerPreloadBuildPlugin(), ...(viteConfig.plugins ?? [])];
             }
             attachRolldownTransformFilters(viteConfig as {plugins?: unknown[]});

@@ -1,16 +1,16 @@
 /**
  * @file src/features/area-translation/core.ts
- * 文件职责：提供圈选翻译不依赖浏览器 API 的拖拽矩形规范化与最小可用尺寸判断，并单向再导出图片翻译协议中的截图裁剪几何契约。
- * 主要内容：定义 AreaPoint，导出 normalizeAreaRect 与 isUsableAreaRect，并从 image-translation/protocol 再导出 AreaRect、AreaTranslationSelection、ImageCropRect 与 areaRectToImageCrop。
- * 模块边界：该模块保持纯函数与纯类型，不读取 DOM、配置或图片内容；触发快捷键归 core/config/areaTranslation，事件监听属于 UI，跨 feature 几何裁剪契约由 image-translation 统一拥有。
+ * 文件职责：提供圈选翻译不依赖浏览器 API 的拖拽矩形规范化与最小可用尺寸判断，并单向再导出共享图像层中的截图裁剪几何契约。
+ * 主要内容：定义 AreaPoint，导出 normalizeAreaRect 与 isUsableAreaRect，并从 shared/image/areaRect 再导出 AreaRect、AreaTranslationSelection、ImageCropRect 与 areaRectToImageCrop。
+ * 模块边界：该模块保持纯函数与纯类型，不读取 DOM、配置、浏览器扩展 API 或图片内容；触发快捷键归 core/config/areaTranslation，事件监听属于 UI，纯几何裁剪契约由 shared/image/areaRect 统一拥有。
  */
 export {
     areaRectToImageCrop,
     type AreaRect,
     type AreaTranslationSelection,
     type ImageCropRect,
-} from '@/src/features/image-translation/protocol';
-import type {AreaRect} from '@/src/features/image-translation/protocol';
+} from '@/src/shared/image/areaRect';
+import type {AreaRect} from '@/src/shared/image/areaRect';
 
 export interface AreaPoint {
     x: number;

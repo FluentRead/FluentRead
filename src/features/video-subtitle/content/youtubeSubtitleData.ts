@@ -414,7 +414,6 @@ function mergeWordStreamCues(cues: VideoSubtitleCue[]): VideoSubtitleCue[] {
 }
 
 function parseJson3Events(value: unknown): VideoSubtitleCue[] {
-  if (!value || typeof value !== 'object') return [];
   const events = (value as { events?: YoutubeTimedTextEvent[] }).events;
   if (!Array.isArray(events)) return [];
 
@@ -432,50 +431,110 @@ function parseJson3Events(value: unknown): VideoSubtitleCue[] {
   });
 }
 
-function parseXmlEvents(source: string): VideoSubtitleCue[] {
-  if (typeof DOMParser !== 'undefined') {
-    const documentRoot = new DOMParser().parseFromString(source, 'text/xml');
-    const nodes = Array.from(documentRoot.querySelectorAll('text'));
-    if (nodes.length > 0) {
-      return nodes.flatMap((node) => {
-        const start = numericValue(node.getAttribute('start'));
-        const durationAttribute = node.getAttribute('dur');
-        const duration = durationAttribute === null ? 0 : numericValue(durationAttribute);
-        if (start === null || start < 0 || duration === null || duration < 0) return [];
-        const startMs = start * 1000;
-        const durationMs = duration * 1000;
-        if (!Number.isFinite(startMs) || !Number.isFinite(durationMs)) return [];
-        const text = cleanCueText(node.textContent || '');
-        return text ? [{ startMs, durationMs, text }] : [];
-      });
-    }
-  }
-
-  return Array.from(source.matchAll(/<text\b([^>]*)>([\s\S]*?)<\/text>/gi)).flatMap((match) => {
-    const attributes = match[1]!;
-    const start = numericValue(attributes.match(/\bstart\s*=\s*["']([^"']*)["']/i)?.[1]);
-    const durationAttribute = attributes.match(/\bdur\s*=\s*["']([^"']*)["']/i)?.[1];
-    const duration = durationAttribute === undefined ? 0 : numericValue(durationAttribute);
+function parseXmlTextNodes(documentRoot: Document): VideoSubtitleCue[] {
+  return Array.from(documentRoot.querySelectorAll('text')).flatMap((node) => {
+    const start = numericValue(node.getAttribute('start'));
+    const durationAttribute = node.getAttribute('dur');
+    const duration = durationAttribute === null ? 0 : numericValue(durationAttribute);
     if (start === null || start < 0 || duration === null || duration < 0) return [];
     const startMs = start * 1000;
     const durationMs = duration * 1000;
-    const text = cleanCueText(match[2]);
-    return Number.isFinite(startMs) && Number.isFinite(durationMs) && text ? [{ startMs, durationMs, text }] : [];
+    if (!Number.isFinite(startMs) || !Number.isFinite(durationMs)) return [];
+    const text = cleanCueText(node.textContent || '');
+    return text ? [{ startMs, durationMs, text }] : [];
   });
 }
 
-/** 解析 YouTube JSON3 或 XML timedtext 响应为统一时间轴。 */
+function parseSrv3ParagraphNodes(documentRoot: Document): VideoSubtitleCue[] {
+  return Array.from(documentRoot.querySelectorAll('p')).flatMap((node) => {
+    const startMs = numericValue(node.getAttribute('t'));
+    const durationAttribute = node.getAttribute('d');
+    const durationMs = durationAttribute === null ? 0 : numericValue(durationAttribute);
+    if (startMs === null || startMs < 0 || durationMs === null || durationMs < 0 || !Number.isFinite(startMs + durationMs)) return [];
+    const text = cleanCueText(node.textContent || '');
+    return text ? [{ startMs, durationMs, text }] : [];
+  });
+}
+
+function parseXmlEvents(source: string): VideoSubtitleCue[] {
+  if (typeof DOMParser !== 'undefined') {
+    const documentRoot = new DOMParser().parseFromString(source, 'text/xml');
+    const textCues = parseXmlTextNodes(documentRoot);
+    if (textCues.length > 0) return textCues;
+    const srv3Cues = parseSrv3ParagraphNodes(documentRoot);
+    if (srv3Cues.length > 0) return srv3Cues;
+  }
+
+  const textMatches = Array.from(source.matchAll(/<text\b([^>]*)>([\s\S]*?)<\/text>/gi));
+  if (textMatches.length > 0) {
+    return textMatches.flatMap((match) => {
+      const attributes = match[1]!;
+      const start = numericValue(attributes.match(/\bstart\s*=\s*["']([^"']*)["']/i)?.[1]);
+      const durationAttribute = attributes.match(/\bdur\s*=\s*["']([^"']*)["']/i)?.[1];
+      const duration = durationAttribute === undefined ? 0 : numericValue(durationAttribute);
+      if (start === null || start < 0 || duration === null || duration < 0) return [];
+      const startMs = start * 1000;
+      const durationMs = duration * 1000;
+      const text = cleanCueText(match[2]);
+      return Number.isFinite(startMs) && Number.isFinite(durationMs) && text ? [{ startMs, durationMs, text }] : [];
+    });
+  }
+
+  return Array.from(source.matchAll(/<p\b([^>]*)>([\s\S]*?)<\/p>/gi)).flatMap((match) => {
+    const attributes = match[1]!;
+    const startMs = numericValue(attributes.match(/\bt\s*=\s*["']([^"']*)["']/i)?.[1]);
+    const durationAttribute = attributes.match(/\bd\s*=\s*["']([^"']*)["']/i)?.[1];
+    const durationMs = durationAttribute === undefined ? 0 : numericValue(durationAttribute);
+    if (startMs === null || startMs < 0 || durationMs === null || durationMs < 0 || !Number.isFinite(startMs + durationMs)) return [];
+    const text = cleanCueText(match[2]);
+    return text ? [{ startMs, durationMs, text }] : [];
+  });
+}
+
+function parseWebVttTimestamp(value: string): number | null {
+  const match = value.trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{2})\.(\d{3})$/);
+  if (!match) return null;
+  const hours = match[1] ? Number(match[1]) : 0;
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3]);
+  const millis = Number(match[4]);
+  if (minutes >= 60 || seconds >= 60) return null;
+  return ((hours * 3600 + minutes * 60 + seconds) * 1000) + millis;
+}
+
+function parseWebVttEvents(source: string): VideoSubtitleCue[] {
+  const blocks = source.replace(/\r\n?/g, '\n').split(/\n{2,}/);
+  const cues: VideoSubtitleCue[] = [];
+  for (const block of blocks) {
+    const lines = block.split('\n');
+    const first = lines[0]!.trim();
+    if (!first || /^WEBVTT(?:\s|$)/i.test(first) || /^(?:NOTE|STYLE|REGION)(?:\s|$)/i.test(first)) continue;
+    const timingIndex = lines.findIndex((line) => line.includes('-->'));
+    if (timingIndex < 0) continue;
+    const [rawStart = '', rawRest = ''] = lines[timingIndex].split('-->');
+    const startMs = parseWebVttTimestamp(rawStart);
+    const endMs = parseWebVttTimestamp(rawRest.trim().split(/\s+/)[0] || '');
+    if (startMs === null || endMs === null || endMs <= startMs) continue;
+    const text = cleanCueText(lines.slice(timingIndex + 1).join('\n'));
+    if (text) cues.push({ startMs, durationMs: endMs - startMs, text });
+  }
+  return cues;
+}
+
+/** 解析 YouTube JSON3、srv1/srv3 XML 或 WebVTT timedtext 响应为统一时间轴。 */
 export function parseYoutubeTimedTextResponse(source: string): VideoSubtitleCue[] {
   const trimmed = source.trim();
   if (!trimmed) return [];
-  try {
-    const json = JSON.parse(trimmed);
-    const cues = parseJson3Events(json);
-    if (cues.length > 0) return cues;
-  } catch {
-    // 尝试 XML/VTT 回退。
+  if (trimmed[0] === '{') {
+    try {
+      return parseJson3Events(JSON.parse(trimmed));
+    } catch {
+      return [];
+    }
   }
-  return parseXmlEvents(trimmed);
+  if (trimmed[0] === '<') return parseXmlEvents(trimmed);
+  if (/^WEBVTT(?:\s|$)/i.test(trimmed)) return parseWebVttEvents(trimmed);
+  return [];
 }
 
 export function finalizeVideoSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtitleCue[] {

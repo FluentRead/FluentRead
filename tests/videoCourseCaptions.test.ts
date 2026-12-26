@@ -10,7 +10,7 @@ import {normalizeVideoCourseAutoStart} from '@/src/core/config/videoCourse';
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import {captionRecord, chooseBilibiliCaption, chooseUdemyCaption, getBilibiliPart, getCourseCaptionRequest, hasBilibiliCaptionHint, isBilibiliBangumiPart, parseCourseCaptionJson, resolveCourseCaptionUrl, type CourseCaptionRequest} from '@/src/features/video-subtitle/content/courseCaptionData';
 import {CourseCaptionSource} from '@/src/features/video-subtitle/content/courseCaptionSource';
-import {installBilibiliCaptionBridge, requestBilibiliCaptionManifest} from '@/src/features/video-subtitle/content/bilibiliCaptionBridge';
+import {getBilibiliCapturedSubtitles, installBilibiliCaptionBridge, requestBilibiliCaptionManifest, requestBilibiliCapturedSubtitles} from '@/src/features/video-subtitle/content/bilibiliCaptionBridge';
 import {startBilibiliCaptionBridgeApp} from '@/src/app/content/bilibiliCaptionBridge';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -98,8 +98,9 @@ describe('课程字幕配置与身份', () => {
         expect(getCourseCaptionRequest('bilibili', bili, video())?.id).toBe('BV1xx411c7mD:2');
         const original = getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'zh-Hans')!;
         expect(original.language).toBe('auto'); expect(original.target).toBe('zh-Hans');
+        expect(getCourseCaptionRequest('bilibili', bili, video(), 'en', 'zh-Hans')?.key).toBe('BV1xx411c7mD:2:en');
         expect(getCourseCaptionRequest('bilibili', bili, video(), 'en', 'zh-Hans')?.key).not.toBe(original.key);
-        expect(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'en')?.key).not.toBe(original.key);
+        expect(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'en')?.key).toBe(original.key);
         expect(getCourseCaptionRequest('bilibili', new URL('/bangumi/play/ep1', bili), video())?.id).toBe('ep1');
         expect(getCourseCaptionRequest('bilibili', new URL('/bangumi/play/ss2', bili), video())?.id).toBe('ss2');
         expect(getCourseCaptionRequest('bilibili', new URL('/bangumi/media/md1', bili), video())).toBeNull();
@@ -108,19 +109,30 @@ describe('课程字幕配置与身份', () => {
         expect(getCourseCaptionRequest('edx', edx, video())).toBeNull();
         const {document} = parseHTML('<div class="video" data-block-id="block-1"><video></video><div class="langs-list"><button class="is-active" data-lang-code="es"></button></div></div>');
         const block = document.querySelector<HTMLElement>('.video')!, element = document.querySelector('video') as unknown as HTMLVideoElement;
+        const parseSpy = vi.spyOn(JSON, 'parse');
         block.dataset.metadata = JSON.stringify({transcriptLanguage: 'en', transcriptTranslationUrl: '/transcript/__lang__'});
         const selected = getCourseCaptionRequest('edx', edx, element)!;
         expect(selected.language).toBe('es'); expect(selected.url).toBe('https://courses.edx.org/transcript/es');
+        expect(getCourseCaptionRequest('edx', edx, element)?.url).toBe(selected.url);
+        expect(parseSpy).toHaveBeenCalledTimes(1);
         document.querySelector('button')!.remove();
         expect(getCourseCaptionRequest('edx', edx, element)!.key).not.toBe(selected.key);
+        expect(parseSpy).toHaveBeenCalledTimes(1);
         block.removeAttribute('data-block-id'); block.id = 'fallback'; expect(getCourseCaptionRequest('edx', edx, element)?.id).toBe('fallback');
         block.id = ''; expect(getCourseCaptionRequest('edx', edx, element)).toBeNull();
         block.id = 'block';
-        for (const metadata of ['broken', '{}', JSON.stringify({transcriptLanguage: 'bad?x', transcriptTranslationUrl: '/transcript/__lang__'}),
+        block.dataset.metadata = 'broken';
+        expect(getCourseCaptionRequest('edx', edx, element)).toBeNull();
+        expect(getCourseCaptionRequest('edx', edx, element)).toBeNull();
+        expect(parseSpy).toHaveBeenCalledTimes(2);
+        for (const metadata of ['{}', JSON.stringify({transcriptLanguage: 'bad?x', transcriptTranslationUrl: '/transcript/__lang__'}),
             JSON.stringify({transcriptLanguage: 'en', transcriptTranslationUrl: 'https://evil.test/subtitles'})]) {
             block.dataset.metadata = metadata; expect(getCourseCaptionRequest('edx', edx, element)).toBeNull();
         }
+        block.dataset.metadata = '';
+        expect(getCourseCaptionRequest('edx', edx, element)).toBeNull();
         block.removeAttribute('data-metadata'); expect(getCourseCaptionRequest('edx', edx, element)).toBeNull();
+        parseSpy.mockRestore();
     });
 });
 
@@ -228,7 +240,174 @@ describe('课程字幕请求生命周期', () => {
         finishEnglish(json(biliBody)); await new Promise(resolve => setTimeout(resolve, 0));
         expect(f.source.status).toBe('ready'); expect(f.source.language).toBe('zh-Hans');
         expect(f.source.cues).toEqual([{startMs: 0, durationMs: 1000, text: '当前选择的中文字幕。'}]);
+        expect(f.manifest).toHaveBeenCalledTimes(1);
+        expect(f.fetch.mock.calls.filter(([url]) => String(url).includes('api.bilibili.com'))).toHaveLength(1);
         expect(f.changed).toHaveBeenCalledOnce();
+        // 切换回未缓存的英文字幕仅拉取 CDN JSON；再切回中文零请求直接命中轨道缓存。
+        f.fetch.mockImplementation(async input => {
+            const url = String(input);
+            return json({body: [{from: 0, to: 1, content: url.endsWith('/en.json') ? cue.text : '当前选择的中文字幕。'}]});
+        });
+        const beforeFetch = f.fetch.mock.calls.length;
+        f.source.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'zh-Hans'), 'same-media');
+        await settled(f.source);
+        expect(f.fetch).toHaveBeenCalledTimes(beforeFetch + 1);
+        expect(String(f.fetch.mock.calls.at(-1)![0])).toContain('/en.json');
+        expect(f.source.language).toBe('en-US');
+        const cachedCount = f.fetch.mock.calls.length;
+        f.source.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'en'), 'same-media');
+        expect(f.source.status).toBe('ready'); expect(f.source.language).toBe('zh-Hans');
+        expect(f.fetch).toHaveBeenCalledTimes(cachedCount);
+        // 相同目标语言或相同最高分轨道不触发请求。
+        f.source.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'en'), 'same-media');
+        f.source.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'fr'), 'same-media');
+        expect(f.fetch).toHaveBeenCalledTimes(cachedCount);
+        // 未完成加载时（无轨道缓存）切换 target，仅更新目标偏好而不重启 manifest/WBI 请求。
+        let resolveTracks!: (res: Response) => void;
+        const late = sourceFixture(bili);
+        late.fetch.mockImplementation(async input => {
+            if (String(input).includes('api.bilibili.com')) return new Promise(resolve => { resolveTracks = resolve; });
+            return json({body: [{from: 0, to: 1, content: 'Late target zh.'}]});
+        });
+        late.source.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'zh-Hans'), 'late-target');
+        late.source.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'en'), 'late-target');
+        late.source.sync({...getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'en')!, target: undefined}, 'late-target');
+        late.source.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'en'), 'late-target');
+        expect(late.manifest).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => expect(resolveTracks).toBeTypeOf('function'));
+        resolveTracks(json({code: 0, data: {cid: 456, subtitle: {subtitles: [
+            {...biliTrack('zh-Hans'), subtitle_url: '//aisubtitle.hdslb.com/zh.json'},
+            {...biliTrack('en-US'), subtitle_url: '//aisubtitle.hdslb.com/en.json'},
+        ]}}}));
+        await settled(late.source);
+        expect(late.source.language).toBe('zh-Hans');
+        expect(late.source.cues[0].text).toBe('Late target zh.');
+
+        // 加载同一条轨道期间 target 变化但仍选中该轨时保持 in-flight 请求；动态 base 不再信任相对轨道时安全退出。
+        let resolveSlow!: (res: Response) => void;
+        let currentBase = bili;
+        const slowSame = new CourseCaptionSource({
+            base: () => currentBase,
+            fetch: async input => {
+                if (String(input).includes('api.bilibili.com')) return json({code: 0, data: {cid: 456, subtitle: {subtitles: [{lan: 'en', subtitle_url: '/rel.json'}]}}});
+                return new Promise<Response>(resolve => { resolveSlow = resolve; });
+            },
+            manifest: vi.fn(async () => 456), resources: () => [], changed: vi.fn(),
+        });
+        slowSame.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'zh-Hans'), 'same-loading');
+        await vi.waitFor(() => expect(resolveSlow).toBeTypeOf('function'));
+        slowSame.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'fr'), 'same-loading');
+        resolveSlow(json(biliBody));
+        await settled(slowSame);
+        expect(slowSame.status).toBe('ready');
+        currentBase = new URL('https://evil.test/');
+        slowSame.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'de'), 'same-loading');
+        expect(slowSame.status).toBe('ready');
+    });
+
+    it('B 站优先复用桥接捕获的 WBI 字幕元数据，跳过 /x/player/v2 与 1500ms 延迟复查', async () => {
+        vi.useFakeTimers();
+        const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+            expect(String(input)).toBe('https://aisubtitle.hdslb.com/wbi.json');
+            return json(biliBody);
+        });
+        const captured = vi.fn(() => [{lan: 'en', subtitle_url: 'https://aisubtitle.hdslb.com/wbi.json'}]);
+        const source = new CourseCaptionSource({
+            base: bili, fetch: fetchFn, manifest: vi.fn(async () => 456), resources: () => [],
+            capturedSubtitles: captured, changed: vi.fn(),
+        });
+        source.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'zh-Hans'), 'wbi-hit');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(source.status).toBe('ready');
+        expect(source.cues).toEqual([cue]);
+        expect(captured).toHaveBeenCalledWith(456, expect.any(AbortSignal), false);
+        expect(fetchFn).toHaveBeenCalledTimes(1);
+
+        // 捕获到空列表 [] 时立即收敛 empty，跳过 /x/player/v2 与 1500ms 休眠。
+        const emptyFetch = vi.fn();
+        const emptySource = new CourseCaptionSource({
+            base: bili, fetch: emptyFetch, manifest: vi.fn(async () => 456), resources: () => [],
+            capturedSubtitles: () => [], changed: vi.fn(),
+        });
+        emptySource.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'zh-Hans'), 'wbi-empty');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(emptySource.status).toBe('empty');
+        expect(emptyFetch).not.toHaveBeenCalled();
+
+        // 初始未捕获、1500ms 复查时命中迟到捕获（有轨 / 空轨 / 复查等待期间 clear）。
+        let latePayload: readonly unknown[] | null = null;
+        const recheckFetch = vi.fn(async (input: RequestInfo | URL) => {
+            if (String(input).includes('hdslb.com')) return json(biliBody);
+            return json({code: 0, data: {cid: 456, subtitle: {subtitles: []}}});
+        });
+        const recheckSource = new CourseCaptionSource({
+            base: bili, fetch: recheckFetch, manifest: vi.fn(async () => 456), resources: () => [],
+            capturedSubtitles: () => latePayload, changed: vi.fn(),
+        });
+        recheckSource.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'zh-Hans'), 'wbi-recheck');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(recheckSource.status).toBe('loading');
+        latePayload = [{lan: 'en', subtitle_url: 'https://aisubtitle.hdslb.com/recheck.json'}];
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(recheckSource.status).toBe('ready');
+        expect(recheckFetch.mock.calls.filter(([u]) => String(u).includes('wbi/v2'))).toHaveLength(0);
+
+        latePayload = null;
+        recheckSource.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'zh-Hans'), 'wbi-recheck-empty');
+        await vi.advanceTimersByTimeAsync(0);
+        latePayload = [];
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(recheckSource.status).toBe('empty');
+
+        let resolveLateQuery!: (value: readonly unknown[] | null) => void;
+        const abortRecheck = new CourseCaptionSource({
+            base: bili, fetch: async () => json({code: 0, data: {cid: 456, subtitle: {subtitles: []}}}),
+            manifest: vi.fn(async () => 456), resources: () => [],
+            capturedSubtitles: (_cid, _sig, refresh) => refresh ? new Promise(resolve => { resolveLateQuery = resolve; }) : null,
+            changed: vi.fn(),
+        });
+        abortRecheck.sync(getCourseCaptionRequest('bilibili', bili, video(), 'auto', 'zh-Hans'), 'wbi-abort');
+        await vi.advanceTimersByTimeAsync(1500);
+        abortRecheck.clear();
+        resolveLateQuery([{lan: 'en', subtitle_url: 'https://aisubtitle.hdslb.com/stale.json'}]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(abortRecheck.status).toBe('idle');
+    });
+
+    it('Udemy 按 origin+slug 有界缓存 64 条课程元数据并支持 LRU 淘汰', async () => {
+        let currentBase = udemy;
+        const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.includes('/courses/')) return json({id: 77, locale: {locale: 'en_US'}});
+            if (url.includes('/subscribed-courses/')) return json({asset: {captions: [caption()]}});
+            return new Response(vtt);
+        });
+        const source = new CourseCaptionSource({
+            base: () => currentBase, fetch: fetchFn, manifest: vi.fn(async () => 456), resources: () => [], changed: vi.fn(),
+        });
+        const courseCalls = () => fetchFn.mock.calls.filter(([u]) => String(u).includes('/courses/')).length;
+        source.sync({platform: 'udemy', key: 'programming/1', id: 'programming/1', language: '', url: ''}, 'u1');
+        await settled(source);
+        source.sync({platform: 'udemy', key: 'programming/2', id: 'programming/2', language: '', url: ''}, 'u2');
+        await settled(source);
+        expect(courseCalls()).toBe(1);
+        // 不同企业子域隔离缓存键。
+        currentBase = new URL('https://other.udemy.com/course/programming/learn/lecture/1/');
+        source.sync({platform: 'udemy', key: 'programming/1', id: 'programming/1', language: '', url: ''}, 'u3');
+        await settled(source);
+        expect(courseCalls()).toBe(2);
+        // 填满 64 项后淘汰最旧课程（udemy|programming），再插入一项淘汰 other.udemy.com|programming。
+        currentBase = udemy;
+        for (let i = 0; i < 64; i += 1) {
+            source.sync({platform: 'udemy', key: `course-${i}/1`, id: `course-${i}/1`, language: '', url: ''}, `fill-${i}`);
+            await settled(source);
+        }
+        expect(courseCalls()).toBe(66);
+        // other.udemy.com|programming 已在 LRU 中被淘汰，重新拉取。
+        currentBase = new URL('https://other.udemy.com/course/programming/learn/lecture/2/');
+        source.sync({platform: 'udemy', key: 'programming/2', id: 'programming/2', language: '', url: ''}, 'evicted');
+        await settled(source);
+        expect(courseCalls()).toBe(67);
     });
 
     it('同一身份只读取一次，关闭后清空；失败需明确重试', async () => {
@@ -653,5 +832,273 @@ describe('只读 B 站播放器桥', () => {
         controller.abort(); await canceled;
         expect(() => requestBilibiliCaptionManifest(f.page, 'av123:2', controller.signal)).toThrow();
         const count = f.post.mock.calls.length; await vi.advanceTimersByTimeAsync(6000); expect(f.post).toHaveBeenCalledTimes(count);
+    });
+    it('__INITIAL_STATE__ 回退支持 bvid/多 P/aid/番剧，且不误用过期 P1 cid', () => {
+        const f = bridgePage();
+        const host = f.page as unknown as Record<string, unknown>;
+        const dispose = installBilibiliCaptionBridge(f.page);
+        host.__INITIAL_STATE__ = {bvid: 'BV1xx411c7mD', aid: 123, p: 1, videoData: {cid: 111}};
+        f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 's1', part: 'BV1xx411c7mD:1'});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-manifest:response', requestId: 's1', part: 'BV1xx411c7mD:1', cid: 111}, bili.origin);
+        f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 's2', part: 'av123:1'});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-manifest:response', requestId: 's2', part: 'av123:1', cid: 111}, bili.origin);
+        host.__INITIAL_STATE__ = {p: 2, videoData: {bvid: 'BV1xx411c7mD', aid: 123, cid: 111, pages: [{page: 1, cid: 111}, {page: 2, cid: 222}]}};
+        f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 's3', part: 'BV1xx411c7mD:2'});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-manifest:response', requestId: 's3', part: 'BV1xx411c7mD:2', cid: 222}, bili.origin);
+        const beforeMiss = f.post.mock.calls.length;
+        host.__INITIAL_STATE__ = {p: 3, videoData: {bvid: 'BV1xx411c7mD', cid: 111, pages: [{page: 1, cid: 111}]}};
+        f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 's4', part: 'BV1xx411c7mD:3'});
+        expect(f.post).toHaveBeenCalledTimes(beforeMiss);
+        host.__INITIAL_STATE__ = {p: 'bad', epInfo: {id: 55, season_id: 66, cid: 333}};
+        f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 's5', part: 'ep55'});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-manifest:response', requestId: 's5', part: 'ep55', cid: 333}, bili.origin);
+        host.__INITIAL_STATE__ = {epInfo: {id: 55, cid: 333}, mediaInfo: {season_id: 77}};
+        f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 's6', part: 'ss77'});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-manifest:response', requestId: 's6', part: 'ss77', cid: 333}, bili.origin);
+        const beforeBadEp = f.post.mock.calls.length;
+        host.__INITIAL_STATE__ = {epInfo: {id: 55, cid: 0}};
+        f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 's6b', part: 'ep55'});
+        expect(f.post).toHaveBeenCalledTimes(beforeBadEp);
+        // player.getManifest 优先于 __INITIAL_STATE__。
+        f.page.player = {getManifest: () => ({epId: 55, cid: 999})};
+        f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 's7', part: 'ep55'});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-manifest:response', requestId: 's7', part: 'ep55', cid: 999}, bili.origin);
+        dispose();
+    });
+    it('fetch/XHR 旁路有界捕获 /x/player/wbi/v2 元数据、剥离敏感字段、支持 LRU 与 BFCache 恢复', async () => {
+        const f = bridgePage(true);
+        const host = f.page as unknown as Record<string, unknown>;
+        const makeStreamResponse = (bodyText: string, status = 200, headers: Record<string, string> = {}) => {
+            const bytes = new TextEncoder().encode(bodyText);
+            return {
+                ok: status >= 200 && status < 300,
+                status,
+                headers: new Headers(headers),
+                clone: () => ({
+                    headers: new Headers(headers),
+                    body: new ReadableStream<Uint8Array>({
+                        start(controller) { controller.enqueue(bytes); controller.close(); },
+                    }),
+                }),
+            } as unknown as Response;
+        };
+        const makeTextOnlyResponse = (bodyText: string) => ({
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            clone: () => ({headers: new Headers(), body: undefined, text: async () => bodyText}),
+        } as unknown as Response);
+        const baseFetch = vi.fn(async (input: RequestInfo | URL) => {
+            const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : String((input as {url?: unknown} | null)?.url ?? '');
+            if (raw.includes('cid=456')) {
+                return makeStreamResponse(JSON.stringify({
+                    code: 0,
+                    data: {
+                        cid: 456, aid: 123, bvid: 'BV1xx411c7mD', vip: {status: 1}, login_mid: 999,
+                        subtitle: {subtitles: [
+                            {lan: 'en', subtitle_url: '//aisubtitle.hdslb.com/cap.json', secret: 'drop'},
+                            {lan: 'bad', subtitle_url: 'https://evil.test/steal.json'},
+                            {lan: 'broken', subtitle_url: 'https://['},
+                            {lan: '', subtitle_url: '//aisubtitle.hdslb.com/empty-lan.json'},
+                            {lan: 123, subtitle_url: '//aisubtitle.hdslb.com/non-string-lan.json'},
+                        ]},
+                    },
+                }));
+            }
+            if (raw.includes('cid=500')) return makeTextOnlyResponse(JSON.stringify({code: 0, data: {cid: 500, subtitle: {subtitles: []}}}));
+            if (raw.includes('cid=501')) return makeTextOnlyResponse('x'.repeat(2_000_001));
+            if (raw.includes('cid=502')) return makeStreamResponse('{}', 200, {'content-length': '2000001'});
+            if (raw.includes('cid=503')) {
+                const big = new TextEncoder().encode('x'.repeat(2_000_001));
+                return {
+                    ok: true, status: 200, headers: new Headers(),
+                    clone: () => ({
+                        headers: new Headers(),
+                        body: new ReadableStream<Uint8Array>({
+                            start(controller) { controller.enqueue(big); },
+                            cancel() { return Promise.reject(new Error('cancel failed')); },
+                        }),
+                    }),
+                } as unknown as Response;
+            }
+            if (raw.includes('cid=504')) return makeStreamResponse('not-json');
+            if (raw.includes('cid=505')) return makeStreamResponse(JSON.stringify({code: -400, data: {cid: 505, subtitle: {subtitles: []}}}));
+            if (raw.includes('cid=506')) return makeStreamResponse(JSON.stringify({code: 0, data: {cid: 0, subtitle: {subtitles: []}}}));
+            if (raw.includes('cid=507')) return makeStreamResponse(JSON.stringify({code: 0, data: {cid: 507, subtitle: {subtitles: null}}}));
+            if (raw.includes('cid=508')) return makeStreamResponse(JSON.stringify({code: 0, data: {cid: 508, subtitle: {subtitles: [{lan: 'en', subtitle_url: 'https://evil.test/only-bad.json'}]}}}));
+            if (raw.includes('cid=509')) return makeStreamResponse('{}', 500);
+            if (raw.includes('cid=510')) return makeStreamResponse('{}', 200);
+            if (raw.includes('cid=511')) return {ok: true, status: 200, clone: () => ({headers: new Headers(), body: undefined, text: async () => { throw new Error('clone failed'); }})} as unknown as Response;
+            if (raw.includes('cid=512')) return new Promise<Response>(resolve => setTimeout(() => resolve(makeStreamResponse(JSON.stringify({code: 0, data: {cid: 512, subtitle: {subtitles: []}}}))), 10));
+            const match = raw.match(/cid=(\d+)/);
+            return makeStreamResponse(JSON.stringify({code: 0, data: {cid: Number(match?.[1] || 1), subtitle: {subtitles: []}}}));
+        });
+        host.fetch = baseFetch;
+
+        class FakeXhr extends EventTarget {
+            responseType = '';
+            status = 200;
+            responseText = '';
+            open(_method: string, _url: unknown) { /* noop */ }
+            send(_body?: unknown) { this.dispatchEvent(new Event('load')); }
+        }
+        host.XMLHttpRequest = FakeXhr;
+        const originalOpen = FakeXhr.prototype.open;
+        const originalSend = FakeXhr.prototype.send;
+        f.page.player = {getManifest: () => ({bvid: 'BV1xx411c7mD', p: 2, cid: 456})};
+
+        const dispose = installBilibiliCaptionBridge(f.page);
+        const pageFetch = host.fetch as typeof baseFetch;
+        expect(pageFetch).not.toBe(baseFetch);
+        // 匹配 fetch：String / URL / Request；忽略非 WBI 与非法输入。
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=456&w_rid=secret');
+        await pageFetch(new URL('https://api.bilibili.com/x/player/v2?cid=500&w_rid=ok'));
+        await pageFetch({url: 'https://api.bilibili.com/x/player/wbi/v2?cid=501'} as Request);
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=502');
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=503');
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=504');
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=505');
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=506');
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=507');
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=508');
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=509');
+        await pageFetch('https://api.bilibili.com/x/player/v2?cid=510');
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=511');
+        await pageFetch('https://evil.test/x/player/wbi/v2?cid=510');
+        await pageFetch('https://[');
+        await pageFetch('' as string);
+        await pageFetch({} as Request);
+        await pageFetch(null as unknown as string);
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        // 触发 manifest 响应应附带剥离敏感字段后的 subtitlePayload。
+        f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 'cap1', part: 'BV1xx411c7mD:2'});
+        expect(f.post).toHaveBeenLastCalledWith({
+            type: 'fluent-read:bilibili-caption-manifest:response',
+            requestId: 'cap1',
+            part: 'BV1xx411c7mD:2',
+            cid: 456,
+            subtitlePayload: {cid: 456, aid: 123, bvid: 'BV1xx411c7mD', subtitles: [{lan: 'en', subtitle_url: 'https://aisubtitle.hdslb.com/cap.json'}]},
+        }, bili.origin);
+
+        // XHR 捕获成功、非 2xx 与非 text 响应均正确过滤。
+        const xhrOk = new FakeXhr();
+        xhrOk.responseText = JSON.stringify({code: 0, data: {cid: 777, subtitle: {subtitles: [{lan: 'ja', subtitle_url: 'https://aisubtitle.hdslb.com/ja.json'}]}}});
+        xhrOk.open('GET', 'https://api.bilibili.com/x/player/wbi/v2?cid=777');
+        xhrOk.send();
+        const xhrErr = new FakeXhr();
+        xhrErr.status = 500;
+        xhrErr.responseText = JSON.stringify({code: 0, data: {cid: 778, subtitle: {subtitles: []}}});
+        xhrErr.open('GET', 'https://api.bilibili.com/x/player/wbi/v2?cid=778');
+        xhrErr.send();
+        const xhrBin = new FakeXhr();
+        xhrBin.responseType = 'json';
+        xhrBin.open('GET', 'https://api.bilibili.com/x/player/wbi/v2?cid=779');
+        xhrBin.send();
+        const xhrOther = new FakeXhr();
+        xhrOther.open('GET', 'https://api.bilibili.com/x/player/v2?cid=780');
+        xhrOther.send();
+
+        // SUBTITLES_REQUEST：无效 cid 忽略，已捕获返回元数据，未捕获返回 null。
+        const beforeReq = f.post.mock.calls.length;
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:request', requestId: 'bad', cid: 0});
+        expect(f.post).toHaveBeenCalledTimes(beforeReq);
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:request', requestId: 'hit', cid: 777});
+        expect(f.post).toHaveBeenLastCalledWith({
+            type: 'fluent-read:bilibili-caption-subtitles:response',
+            requestId: 'hit',
+            cid: 777,
+            subtitlePayload: {cid: 777, subtitles: [{lan: 'ja', subtitle_url: 'https://aisubtitle.hdslb.com/ja.json'}]},
+        }, bili.origin);
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:request', requestId: 'miss', cid: 999});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-subtitles:response', requestId: 'miss', cid: 999, subtitlePayload: null}, bili.origin);
+
+        // LRU 淘汰超过 32 条。
+        for (let cid = 1000; cid < 1035; cid += 1) {
+            await pageFetch(`https://api.bilibili.com/x/player/wbi/v2?cid=${cid}`);
+        }
+        await new Promise(resolve => setTimeout(resolve, 0));
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:request', requestId: 'evicted', cid: 456});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-subtitles:response', requestId: 'evicted', cid: 456, subtitlePayload: null}, bili.origin);
+
+        // BFCache 挂起恢复原始 fetch/XHR，并忽略挂起期间完成的迟到响应；恢复后重装；dispose 彻底恢复并清空缓存。
+        const xhrLate = new FakeXhr();
+        xhrLate.responseText = JSON.stringify({code: 0, data: {cid: 513, subtitle: {subtitles: []}}});
+        xhrLate.open('GET', 'https://api.bilibili.com/x/player/wbi/v2?cid=513');
+        const origDispatch = xhrLate.dispatchEvent.bind(xhrLate);
+        let holdLoad = true;
+        xhrLate.dispatchEvent = (event: Event) => holdLoad && event.type === 'load' ? true : origDispatch(event);
+        xhrLate.send();
+        holdLoad = false;
+        const lateFetch = pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=512');
+        f.transition('pagehide', true, true);
+        xhrLate.dispatchEvent(new Event('load'));
+        await lateFetch;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(host.fetch).toBe(baseFetch);
+        expect(FakeXhr.prototype.open).toBe(originalOpen);
+        expect(FakeXhr.prototype.send).toBe(originalSend);
+        f.transition('pageshow', true, true);
+        expect(host.fetch).not.toBe(baseFetch);
+        f.dom!.dispatchEvent(new CustomEvent('fluentread-bilibili-bridge-enable'));
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:request', requestId: 'late-512', cid: 512});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-subtitles:response', requestId: 'late-512', cid: 512, subtitlePayload: null}, bili.origin);
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:request', requestId: 'late-513', cid: 513});
+        expect(f.post).toHaveBeenLastCalledWith({type: 'fluent-read:bilibili-caption-subtitles:response', requestId: 'late-513', cid: 513, subtitlePayload: null}, bili.origin);
+        // 宿主覆写 fetch/XHR 后 dispose 不误覆盖宿主实现。
+        const foreignOpen = function (this: FakeXhr, _m: string, _u: unknown) { /* foreign */ };
+        const foreignSend = function (this: FakeXhr) { /* foreign */ };
+        FakeXhr.prototype.open = foreignOpen;
+        FakeXhr.prototype.send = foreignSend;
+        dispose();
+        expect(host.fetch).toBe(baseFetch);
+        expect(FakeXhr.prototype.open).toBe(foreignOpen);
+        expect(FakeXhr.prototype.send).toBe(foreignSend);
+    });
+    it('隔离世界辅助函数缓存 manifest 返回的 subtitlePayload 并支持单次查询/超时/取消', async () => {
+        vi.useFakeTimers();
+        const f = bridgePage();
+        const controller = new AbortController();
+        const manifestPromise = requestBilibiliCaptionManifest(f.page, 'BV1xx411c7mD:2', controller.signal);
+        const manifestReq = f.post.mock.calls[0][0];
+        f.message({
+            type: 'fluent-read:bilibili-caption-manifest:response',
+            requestId: manifestReq.requestId,
+            part: 'BV1xx411c7mD:2',
+            cid: 456,
+            subtitlePayload: {cid: 456, subtitles: [{lan: 'en', subtitle_url: 'https://aisubtitle.hdslb.com/a.json'}]},
+        });
+        await expect(manifestPromise).resolves.toBe(456);
+        expect(getBilibiliCapturedSubtitles(f.page, 456)).toEqual([{lan: 'en', subtitle_url: 'https://aisubtitle.hdslb.com/a.json'}]);
+        // 缓存命中零 postMessage。
+        const beforeHit = f.post.mock.calls.length;
+        await expect(requestBilibiliCapturedSubtitles(f.page, 456, controller.signal)).resolves.toEqual([{lan: 'en', subtitle_url: 'https://aisubtitle.hdslb.com/a.json'}]);
+        expect(f.post).toHaveBeenCalledTimes(beforeHit);
+
+        // 未命中发一次查询，忽略错源/错号后消费有效载荷。
+        const q1 = requestBilibiliCapturedSubtitles(f.page, 600, controller.signal);
+        const req1 = f.post.mock.calls.at(-1)![0];
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:response', requestId: 'other', cid: 600, subtitlePayload: null});
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:response', requestId: req1.requestId, cid: 600, subtitlePayload: {cid: 600, subtitles: []}});
+        await expect(q1).resolves.toEqual([]);
+        expect(getBilibiliCapturedSubtitles(f.page, 600)).toEqual([]);
+
+        // 无效 payload（cid 不匹配或 subtitles 非数组）收敛为 null。
+        const q2 = requestBilibiliCapturedSubtitles(f.page, 601, controller.signal);
+        const req2 = f.post.mock.calls.at(-1)![0];
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:response', requestId: req2.requestId, cid: 601, subtitlePayload: {cid: 999, subtitles: []}});
+        await expect(q2).resolves.toBeNull();
+        const q2b = requestBilibiliCapturedSubtitles(f.page, 604, controller.signal);
+        const req2b = f.post.mock.calls.at(-1)![0];
+        f.message({type: 'fluent-read:bilibili-caption-subtitles:response', requestId: req2b.requestId, cid: 604, subtitlePayload: {cid: 604, subtitles: 'bad'}});
+        await expect(q2b).resolves.toBeNull();
+
+        // 超时返回 null；取消拒绝。
+        const qTimeout = requestBilibiliCapturedSubtitles(f.page, 602, controller.signal);
+        await vi.advanceTimersByTimeAsync(150);
+        await expect(qTimeout).resolves.toBeNull();
+        const qAbort = requestBilibiliCapturedSubtitles(f.page, 603, controller.signal);
+        controller.abort();
+        await expect(qAbort).rejects.toMatchObject({name: 'AbortError'});
     });
 });

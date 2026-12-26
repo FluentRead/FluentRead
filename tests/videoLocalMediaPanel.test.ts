@@ -963,4 +963,91 @@ describe('LocalMediaTranscriptionPanel 真实组件生命周期', () => {
         expect(cancelAnimationFrameMock).toHaveBeenCalledTimes(1);
         expect(rafQueue.size).toBe(0);
     });
+
+    it.each([
+        {name: 'videoService 为空时回退到 service=localTranslation 并启用分阶段翻译', videoService: '', service: 'localTranslation', expectPipelined: false},
+        {name: 'videoService=localTranslation 覆盖 service=openai 并启用分阶段翻译', videoService: 'localTranslation', service: 'openai', expectPipelined: false},
+        {name: 'videoService=openai 覆盖 service=localTranslation 并保持流式并发翻译', videoService: 'openai', service: 'localTranslation', expectPipelined: true},
+    ])('透传 getTranslationService：$name', async ({videoService, service, expectPipelined}) => {
+        const config = vue.reactive(new Config());
+        config.uiLanguage = 'zh-CN';
+        config.to = 'zh-Hans';
+        config.videoTranslationEnabled = true;
+        config.videoLocalModel = 'small';
+        config.videoService = videoService;
+        config.service = service;
+
+        const speech = makeSpeechPcm(125);
+        let asrCall = 0;
+        let resolveSecondWindow!: (value: unknown) => void;
+        let resolveSecondWindowStart!: () => void;
+        const secondWindowStarted = new Promise<void>(resolve => {
+            resolveSecondWindowStart = resolve;
+        });
+
+        const sendMessage = vi.fn<(msg: unknown) => Promise<unknown>>(async (msg: unknown) => {
+            const payload = msg as {type: string};
+            if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+            }
+            if (payload.type === 'fluentReadTranscribeLocalVideoAudio') {
+                const index = asrCall++;
+                if (index === 1) {
+                    resolveSecondWindowStart();
+                    return new Promise(resolve => { resolveSecondWindow = resolve; });
+                }
+                return {
+                    success: true,
+                    text: `Window ${index + 1} sentence is complete.`,
+                    segments: [{startMs: 500, endMs: 2500, text: `Window ${index + 1} sentence is complete.`}],
+                };
+            }
+            return {success: true};
+        });
+        const translateText = vi.fn(async (text: string) => `译:${text}`);
+
+        const {document, window, unmount} = mountPanel({
+            config,
+            active: true,
+            sendMessage,
+            translateText,
+            decodePorts: {
+                decodeAudioData: async () => ({
+                    duration: 125,
+                    length: speech.length,
+                    numberOfChannels: 1,
+                    sampleRate: VIDEO_AI_SAMPLE_RATE,
+                    getChannelData: () => speech,
+                } as unknown as AudioBuffer),
+            },
+        });
+        await flush();
+
+        const input = document.querySelector<HTMLInputElement>('[data-local-media-input]')!;
+        Object.defineProperty(input, 'files', {value: [makeFakeFile('phase.mp4', 'video/mp4', 8192)], configurable: true});
+        input.dispatchEvent(new window.Event('change', {bubbles: true}));
+        await flush();
+
+        document.querySelector<HTMLButtonElement>('[data-local-media-action="transcribe"]')!.click();
+        await secondWindowStarted;
+        await flush();
+
+        if (expectPipelined) {
+            expect(translateText).toHaveBeenCalled();
+        } else {
+            expect(translateText).not.toHaveBeenCalled();
+        }
+
+        resolveSecondWindow({
+            success: true,
+            text: 'Window 2 sentence is complete.',
+            segments: [{startMs: 500, endMs: 2500, text: 'Window 2 sentence is complete.'}],
+        });
+        await vi.waitFor(() => expect(document.querySelector('[data-local-media-status]')?.textContent).toContain('已生成'));
+        await flush();
+        expect(translateText).toHaveBeenCalled();
+
+        unmount();
+        unmountActive = undefined;
+    });
 });

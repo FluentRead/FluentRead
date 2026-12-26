@@ -3,6 +3,7 @@ import {parseHTML} from 'linkedom';
 import type {VideoAiFullCaptureOptions} from '@/src/features/video-subtitle/content/video-ai/fullCapture';
 import {Config} from '@/src/core/config/model';
 import {BilibiliAiSource} from '@/src/features/video-subtitle/content/bilibiliAiSource';
+import {installBilibiliCaptionBridge} from '@/src/features/video-subtitle/content/bilibiliCaptionBridge';
 import {mountPlatformCaptions} from '@/src/features/video-subtitle/content/platformRuntime';
 import {getActiveVideoSubtitleModeController} from '@/src/features/video-subtitle/content/activeModeController';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
@@ -495,8 +496,12 @@ describe('完整课程字幕公共挂载', () => {
         f.choose('bilingual'); await vi.advanceTimersByTimeAsync(100);
         expect(source().hidden).toBe(false); expect(translated().textContent).toBe('测试译文');
         expect(f.fetch).toHaveBeenCalledTimes(count); expect(f.translate).toHaveBeenCalledOnce();
+        const manifestCalls = f.manifest.mock.calls.length;
+        const apiCalls = f.fetch.mock.calls.filter(([url]) => String(url).includes('api.bilibili.com')).length;
         f.config.to = 'en'; f.change(); await vi.advanceTimersByTimeAsync(350);
         expect(source().textContent).toBe(chinese);
+        expect(f.manifest).toHaveBeenCalledTimes(manifestCalls);
+        expect(f.fetch.mock.calls.filter(([url]) => String(url).includes('api.bilibili.com'))).toHaveLength(apiCalls);
         f.config.from = 'en'; f.change(); await vi.advanceTimersByTimeAsync(350);
         expect(source().textContent).toBe(f.source);
         f.choose('off'); expect(f.document.getElementById('fluent-read-platform-captions')?.hidden).toBe(true);
@@ -1111,6 +1116,80 @@ describe('B 站无字幕本地识别接入', () => {
             : {code: 0, data: {cid: 456, subtitle: {subtitles: [{lan: 'en', subtitle_url: '//aisubtitle.hdslb.com/a.json'}]}}})));
         f.choose('off'); f.choose('bilingual'); await vi.advanceTimersByTimeAsync(500);
         expect(f.generate().hidden).toBe(true); expect(f.shadow()!.querySelector('.source')!.textContent).toBe(f.source);
+    });
+    it('向 BilibiliAiSource 独立传递真实 part，使 getCid 与 AI 缓存读写使用 BV:p 而非复合 aiKey', async () => {
+        const f = aiFixture();
+        const getCid = vi.fn(async () => 456);
+        const send = vi.fn(async (message: unknown) => {
+            const type = (message as {type?: string}).type;
+            if (type === 'fluentReadGetVideoAiSubtitleCache') return {success: true, hit: false, cues: []};
+            if (type === 'fluentReadGetLocalVideoModelState') return {success: true, models: ['small']};
+            return {success: true, cached: true};
+        });
+        Object.assign(f.ports, {
+            createBilibiliAi: (getVideo: () => HTMLVideoElement | null, changed: () => void) => new BilibiliAiSource({
+                send, getVideo, changed, getCid, getAudio: async () => new Float32Array(),
+                getModel: () => f.config.videoLocalModel, getLanguage: () => f.config.videoSourceLanguage,
+                getProvider: () => f.config.videoTranscriptionProvider, getNativeBaseUrl: () => f.config.videoNativeAsrBaseUrl,
+            }),
+        });
+        f.config.videoCourseAutoStart.bilibili = true;
+        f.start();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(getCid).toHaveBeenCalledWith('BV1xx411c7mD:1', expect.any(AbortSignal));
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'fluentReadGetVideoAiSubtitleCache',
+            source: {mediaId: 'bilibili:BV1xx411c7mD:1:456'},
+        }));
+        const cues = [{startMs: 0, durationMs: 1000, text: 'Cached Bilibili line.', availableAtMs: 0, spokenEndMs: 1000}];
+        await bilibiliCapture.options!.onTranscriptionComplete(cues, 1);
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'fluentReadSetVideoAiSubtitleCache',
+            source: {mediaId: 'bilibili:BV1xx411c7mD:1:456'},
+        }));
+    });
+    it('未覆盖 manifest 端口时默认接入桥接 WBI 字幕缓存（初始直读与复查刷新）', async () => {
+        const f = courseFixture('bilibili');
+        const page = f.window as unknown as Window & {
+            __INITIAL_STATE__?: Record<string, unknown>;
+            fetch?: typeof fetch;
+            addEventListener: typeof EventTarget.prototype.addEventListener;
+            removeEventListener: typeof EventTarget.prototype.removeEventListener;
+            dispatchEvent: typeof EventTarget.prototype.dispatchEvent;
+            postMessage: (data: unknown, origin: string) => void;
+        };
+        page.__INITIAL_STATE__ = {bvid: 'BV1xx411c7mD', p: 1, videoData: {cid: 456}};
+        const hostFetch = vi.fn(async () => new Response(JSON.stringify({
+            code: 0,
+            data: {cid: 456, subtitle: {subtitles: [{lan: 'en', subtitle_url: '//aisubtitle.hdslb.com/live.json'}]}},
+        })));
+        page.fetch = hostFetch;
+        page.postMessage = (data: unknown, origin: string) => {
+            page.dispatchEvent(Object.assign(new f.window.Event('message'), {data, origin, source: page}));
+        };
+        const disposeBridge = installBilibiliCaptionBridge(page);
+        disposals.push(disposeBridge);
+        const portsWithoutManifest = {...f.ports, captionSource: {fetch: f.fetch, resources: () => []}};
+        f.fetch.mockImplementation(async input => {
+            if (String(input).includes('hdslb.com')) return new Response(JSON.stringify({body: [{from: 0, to: 1, content: f.source}]}));
+            return new Response(JSON.stringify({code: 0, data: {cid: 456, subtitle: {subtitles: []}}}));
+        });
+        f.config.videoCourseAutoStart.bilibili = true;
+        disposals.push(mountPlatformCaptions(portsWithoutManifest));
+        await vi.advanceTimersByTimeAsync(100);
+        // 触发迟到 WBI 捕获，1500ms 复查走 refresh=true 路径直读桥接结果。
+        await (page.fetch as typeof fetch)('https://api.bilibili.com/x/player/wbi/v2?cid=456&w_rid=abc');
+        await vi.advanceTimersByTimeAsync(1600);
+        expect(f.shadow()!.querySelector('.source')!.textContent).toBe(f.source);
+
+        // 显式注入 capturedSubtitles 端口时优先使用该端口。
+        const customCaptured = vi.fn(() => [{lan: 'en', subtitle_url: 'https://aisubtitle.hdslb.com/custom.json'}]);
+        const f2 = courseFixture('bilibili');
+        Object.assign(f2.ports, {captionSource: {...(f2.ports as {captionSource?: Record<string, unknown>}).captionSource, capturedSubtitles: customCaptured}});
+        f2.config.videoCourseAutoStart.bilibili = true;
+        f2.start();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(customCaptured).toHaveBeenCalledWith(456, expect.any(AbortSignal), false);
     });
 });
 

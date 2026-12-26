@@ -104,6 +104,7 @@ export function createContentPageAvailabilityRuntime(
         dependencies.disposePageFeatures();
     };
     const reconcileLatest = async (): Promise<void> => {
+        const requestVersion = reconcileRequestVersion;
         // activate 可能跨越配置写入或站点规则变化；每次 await 后都重新读取权威状态。
         for (let attempt = 0; attempt < 2; attempt += 1) {
             if (!dependencies.isEnabled()) {
@@ -113,6 +114,9 @@ export function createContentPageAvailabilityRuntime(
             disabledStateApplied = false;
             syncMainWorldBridges(true);
             const activation = dependencies.activatePageFeatures();
+            // 视频字幕运行时独立动态加载；与页面功能激活并行启动以缩短冷启动 TTFS。
+            // 若激活期间禁用或持续失效，disablePageRuntime 会同步取消已挂载的视频运行时。
+            if (dependencies.isEnabled()) syncVideoSubtitlePage();
             // composition root 同步发布 featureController 并挂载按需样式，不阻塞在语言包读取上。
             // 全文会话自持 DOM observer 和取消域，不必等待 share-card 等 UI 完成。
             if (dependencies.isEnabled() && dependencies.isPageFeaturesActive()) refreshAutoTranslation();
@@ -121,8 +125,11 @@ export function createContentPageAvailabilityRuntime(
                 disablePageRuntime();
                 return;
             }
-            // 失效期间 dispose 会让刚完成的 activation 过期；重新激活而不是发布半激活状态。
-            if (!dependencies.isPageFeaturesActive()) continue;
+            // 失效期间 dispose 会让刚完成的 activation 过期；若已有更新请求则交由外层循环统一重跑，避免重复激活。
+            if (!dependencies.isPageFeaturesActive()) {
+                if (reconcileRequestVersion !== requestVersion) return;
+                continue;
+            }
             syncMainWorldBridges(true);
             syncVideoSubtitlePage();
             refreshAutoTranslation();

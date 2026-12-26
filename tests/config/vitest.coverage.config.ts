@@ -1638,6 +1638,9 @@ export default defineConfig({
                 'src/features/video-subtitle/background/bilibiliReferrer.ts',
                 'src/features/video-subtitle/offscreen/directMediaSource.ts',
                 'src/features/video-subtitle/offscreen/streamingAudioDecoder.ts',
+                'src/features/video-subtitle/offscreen/sileroVad.ts',
+                'src/features/video-subtitle/offscreen/speechPacker.ts',
+                'src/features/video-subtitle/offscreen/streamingPipeline.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

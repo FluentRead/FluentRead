@@ -1,8 +1,8 @@
 /** @file tests/mangaDetectionRecovery.test.ts 独立补救的原文/数值保护、双裁图一致性、原子替换、取消和资源边界。 */
 import {describe,it,expect,vi} from 'vitest';
-import {planMangaDetectionRecovery as plan,recoverMangaDetectionRegions as recover,MANGA_DETECTION_RECOVERY_LIMITS as limits,type MangaDetectionRecoveryPlan as Plan} from '@/src/features/image-translation/services/mangaDetectionRecovery';
-import type {MangaDetectionRefinement as Record,MangaDetectionRect as Rect} from '@/src/features/image-translation/services/mangaDetectionRefinement';
-import type {MangaOcrItem as Item} from '@/src/features/image-translation/services/mangaRegions';
+import {planMangaDetectionRecovery as plan,recoverMangaDetectionRegions as recover,MANGA_DETECTION_RECOVERY_LIMITS as limits,type MangaDetectionRecoveryPlan as Plan} from '@/src/features/image-translation/ocr/mangaDetectionRecovery';
+import type {MangaDetectionRefinement as Record,MangaDetectionRect as Rect} from '@/src/features/image-translation/ocr/mangaDetectionRefinement';
+import type {MangaOcrItem as Item} from '@/src/features/image-translation/core/mangaRegions';
 
 const bounds=(x0=76,y0=66,x1=180,y1=86):Rect=>({x0,y0,x1,y1});
 const item=(text:string,b:Rect,confidence=.99):Item=>({text,confidence,box:{x:b.x0,y:b.y0,width:b.x1-b.x0,height:b.y1-b.y0}});

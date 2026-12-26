@@ -2,8 +2,8 @@
  * 核对同一裁图中的二维字形顺序、三层对应及彩底完整词隙。实际模型回放见相邻紧裁用例。
  */
 import {describe,expect,it} from 'vitest';
-import {observeMangaRecognitionConnectedBands as bands} from '@/src/features/image-translation/services/mangaRecognitionConnectedBands';
-import {observeMangaRecognitionConnectedColorProjection as project} from '@/src/features/image-translation/services/mangaRecognitionInkProjection';
+import {observeMangaRecognitionConnectedBands as bands} from '@/src/features/image-translation/ocr/mangaRecognitionConnectedBands';
+import {observeMangaRecognitionConnectedColorProjection as project} from '@/src/features/image-translation/ocr/mangaRecognitionInkProjection';
 
 const width=240,height=48,levels=[16,32,64] as const;
 const letters=[[10,24],[29,43],[69,83],[88,102]] as const;

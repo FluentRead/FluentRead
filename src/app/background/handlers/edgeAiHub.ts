@@ -34,7 +34,7 @@ import {
     MANGA_INPAINT_ASSET,
     MANGA_OCR_MODEL_BYTES,
     MANGA_TEXT_SEGMENTATION_ASSET,
-} from '@/src/features/image-translation/services/mangaOcrAssets';
+} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
 import {
     VIDEO_LOCAL_TRANSCRIPTION_MODELS,
     VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY,

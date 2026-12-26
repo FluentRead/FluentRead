@@ -1,7 +1,7 @@
 import {describe,expect,it,vi} from 'vitest';
-import {createMangaTranslationSearch,layoutMangaTranslationText,MANGA_TEXT_FONT} from '@/src/features/image-translation/services/mangaTypography';
-import {drawMangaTranslations,sampleMangaBackgrounds} from '@/src/features/image-translation/services/mangaRendering';
-import type {MangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
+import {createMangaTranslationSearch,layoutMangaTranslationText,MANGA_TEXT_FONT} from '@/src/features/image-translation/rendering/mangaTypography';
+import {drawMangaTranslations,sampleMangaBackgrounds} from '@/src/features/image-translation/rendering/mangaRendering';
+import type {MangaAlphaProtection} from '@/src/features/image-translation/inpainting/mangaAlphaProtection';
 const measure = (text: string,size: number) => Array.from(text).length * size;
 function context() {return {save:vi.fn(),restore:vi.fn(),fillRect:vi.fn(),font:'',fillStyle:'',strokeStyle:'',lineWidth:0,
     beginPath:vi.fn(),rect:vi.fn(),clip:vi.fn(),measureText:vi.fn(function(this:{font:string},text:string){return {width:measure(text,Number(this.font.match(/ ([\d.]+)px/)![1]))};}),strokeText:vi.fn(),fillText:vi.fn()};}
@@ -222,7 +222,7 @@ describe('漫画专用完整排版',()=>{
     it('缺少字素分段器时仍按 Unicode 码点保留长词',async()=>{
         vi.resetModules();
         vi.stubGlobal('Intl',new Proxy(Intl,{get:(target,key)=>key==='Segmenter'?undefined:Reflect.get(target,key)}));
-        try {const {layoutMangaTranslationText: fallback,createMangaTranslationSearch: fallbackSearch}=await import('@/src/features/image-translation/services/mangaTypography');
+        try {const {layoutMangaTranslationText: fallback,createMangaTranslationSearch: fallbackSearch}=await import('@/src/features/image-translation/rendering/mangaTypography');
             expect(fallback('abc😊def',20,100,measure,10).lines.join('')).toBe('abc😊def');
             // 精确对照主线：缺少分段器时继续沿用原来的分词、标点绑定与码点回退。
             for(const [text,width,height,expected] of [

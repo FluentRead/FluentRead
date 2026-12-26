@@ -6,7 +6,7 @@
  */
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {IDBFactory} from 'fake-indexeddb';
-import {removeOcrModelFiles} from '@/src/features/image-translation/services/ocrModelCache';
+import {removeOcrModelFiles} from '@/src/features/image-translation/ocr/ocrModelCache';
 import {removeVideoAiModelFiles, cacheVideoAiQ4ModelFiles, getVideoAiModelFileUrl, VIDEO_AI_Q4_MODEL_FILES, VIDEO_AI_SMALL_MODEL_FILES} from '@/src/features/video-subtitle/offscreen/modelCache';
 import {createVideoSubtitleBackgroundHandlers} from '@/src/features/video-subtitle/background/handlers';
 import {createImageOcrLanguageRepository} from '@/src/features/image-translation/background/ocrLanguageRepository';

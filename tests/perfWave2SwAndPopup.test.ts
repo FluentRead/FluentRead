@@ -287,7 +287,7 @@ describe('Wave 2B–3: Background SW static cold-import hygiene & alarm bridge',
             getConfigAutoBackupsSnapshot: vi.fn(),
         }));
         vi.doMock('@/src/app/translation/runtime', () => ({cleanupTranslationCache: vi.fn()}));
-        vi.doMock('@/src/features/image-translation/services/legacyOcrCleanup', () => ({
+        vi.doMock('@/src/features/image-translation/adapters/legacyOcrCleanup', () => ({
             cleanupLegacyTesseractArtifacts: ocrCleanup,
         }));
         vi.doMock('@/src/features/information-highlight/services/legacyModelCleanup', () => ({
@@ -302,7 +302,7 @@ describe('Wave 2B–3: Background SW static cold-import hygiene & alarm bridge',
         vi.doUnmock('webextension-polyfill');
         vi.doUnmock('@/src/services/config/autoBackupStore');
         vi.doUnmock('@/src/app/translation/runtime');
-        vi.doUnmock('@/src/features/image-translation/services/legacyOcrCleanup');
+        vi.doUnmock('@/src/features/image-translation/adapters/legacyOcrCleanup');
         vi.doUnmock('@/src/features/information-highlight/services/legacyModelCleanup');
     });
 });

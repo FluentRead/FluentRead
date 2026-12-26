@@ -1,6 +1,20 @@
 {
-  "engineCapabilityTitle": "Local PaddleOCR · AI Vision for Extended Scripts",
-  "engineCapabilityDescription": "Chinese, Japanese, English, and Latin scripts run offline via PaddleOCR; Korean, Russian, Arabic, and Hebrew route to AI Vision.",
+  "engineCapabilityTitle": "3-Tier Recognition · Local Fast / Smart Hybrid / Cloud Vision",
+  "engineCapabilityDescription": "Smart Hybrid (default) runs local PaddleOCR for CJK & Latin scripts and auto-routes complex layouts or extended scripts to AI Vision.",
   "visionLlmBadge": "AI Vision",
-  "legacyPackHint": "Legacy language packs below are retained for cache cleanup and compatibility."
+  "legacyPackHint": "Legacy language packs below are retained for cache cleanup and compatibility.",
+  "engineLabel": "Recognition Engine",
+  "engineOptionPaddle": "Local Fast",
+  "engineOptionPaddleDesc": "Offline PaddleOCR only — low latency and zero cloud cost.",
+  "engineOptionHybrid": "Smart Hybrid (Recommended)",
+  "engineOptionHybridDesc": "Local-first with automatic AI Vision fallback for complex layouts and extended scripts.",
+  "engineOptionVision": "Cloud Vision",
+  "engineOptionVisionDesc": "Uses your configured AI Vision model for maximum accuracy on complex scenes.",
+  "engineStatusPaddle": "PaddleOCR",
+  "engineStatusHybrid": "Smart Hybrid",
+  "engineStatusVision": "Cloud Vision",
+  "engineCompactTitlePaddle": "PaddleOCR (Local Fast)",
+  "engineCompactTitleHybrid": "Smart Hybrid (Recommended)",
+  "engineCompactTitleVision": "Cloud Vision (AI Vision)",
+  "engineSaveError": "Failed to switch recognition engine. Please try again."
 }

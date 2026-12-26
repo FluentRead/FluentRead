@@ -1422,4 +1422,37 @@ describe('Offscreen platform client', () => {
         expect(readyCalls).toBe(2);
         expect(vi.getTimerCount()).toBe(0);
     });
+
+    it('exposes monotonic documentEpoch that increments across crash and rebuild', async () => {
+        let runtimeError: {message?: string} | undefined;
+        let generation = 0;
+        const runtime: OffscreenRuntimeApi = {
+            get lastError() { return runtimeError; },
+            getContexts: vi.fn(async () => generation === 0 ? [] : [{}]),
+            sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
+                if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    callback({success: true, ready: true});
+                    return;
+                }
+                if (generation === 1) {
+                    generation = 2;
+                    runtimeError = {message: 'Could not establish connection. Receiving end does not exist.'};
+                    callback(undefined);
+                    runtimeError = undefined;
+                    return;
+                }
+                callback({success: true, generation});
+            }),
+        };
+        const client = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({
+                createDocument: vi.fn(async () => { generation = generation === 0 ? 1 : 3; }),
+                closeDocument: vi.fn(async () => undefined),
+            }),
+        });
+        expect(client.getDocumentEpoch()).toBe(0);
+        await expect(client.send({type: 'FIRST'})).resolves.toEqual({success: true, generation: 3});
+        expect(client.getDocumentEpoch()).toBeGreaterThan(1);
+    });
 });

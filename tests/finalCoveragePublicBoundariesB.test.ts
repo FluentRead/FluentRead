@@ -131,7 +131,7 @@ describe('final boundary B provider composition public routing', () => {
 
 describe('final boundary B physical OCR line ordering', () => {
     it('orders equal-height ordinary-image lines left to right while preserving separate physical lines', async () => {
-        const {collectMangaRegions} = await import('@/src/features/image-translation/services/mangaBubbles');
+        const {collectMangaRegions} = await import('@/src/features/image-translation/ocr/mangaBubbles');
         const text = (value: string, x: number) => ({text: value, confidence: 0.99, box: {x, y: 40, width: 90, height: 12}});
         const regions = collectMangaRegions({results: [text('Right column', 210), text('Left column', 20)]}, 'en', 400, 400, 'image');
         expect(regions.map(region => ({text: region.text, bbox: region.bbox}))).toEqual([
@@ -162,8 +162,8 @@ async function ocrPaddleFixture(failFirst = false) {
         return [line];
     });
     const dispose = vi.fn(async () => undefined);
-    port('@/src/features/image-translation/services/mangaOcr', () => ({mangaOcrRuntime: {recognize, dispose}}));
-    const {recognizeImage} = await import('@/src/features/image-translation/services/ocrRuntime');
+    port('@/src/features/image-translation/ocr/mangaOcr', () => ({mangaOcrRuntime: {recognize, dispose}}));
+    const {recognizeImage} = await import('@/src/features/image-translation/ocr/ocrRuntime');
     return {recognizeImage, recognize, dispose, reason, image};
 }
 

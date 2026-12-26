@@ -5,9 +5,9 @@ import {
     createImageParagraphGapConsumer,
     getImageParagraphGapEvidence,
     produceImageParagraphGapProofs,
-} from '@/src/features/image-translation/services/imageParagraphGapEvidence';
-import {numericInformation, numericProtection} from '@/src/features/image-translation/services/mangaNumeric';
-import type {MangaOcrPage} from '@/src/features/image-translation/services/mangaBubbles';
+} from '@/src/features/image-translation/layout/imageParagraphGapEvidence';
+import {numericInformation, numericProtection} from '@/src/features/image-translation/core/mangaNumeric';
+import type {MangaOcrPage} from '@/src/features/image-translation/ocr/mangaBubbles';
 
 function region(
     text: string,
@@ -700,7 +700,7 @@ describe('近距像素屏障否决（分隔线、色阶、色块图例、标题�
             ],
         };
         for (const item of tightPeerPage.results) drawInkStripes(tightPeerP, w, item.box, [30, 30, 30, 255]);
-        expect(produceImageParagraphGapProofs(tightPeerPage, w, h, tightPeerP, undefined, true)).toEqual([]);
+        expect(produceImageParagraphGapProofs(tightPeerPage, w, h, tightPeerP, undefined, true).filter(p => p.mode === 'barrier-veto')).toEqual([]);
 
         const noisyTopP = makePlain();
         const noisyTopPage: MangaOcrPage = {
@@ -903,6 +903,10 @@ describe('近距像素屏障否决（分隔线、色阶、色块图例、标题�
         drawInkStripes(formP, w, bzd.box, [25, 25, 25, 255]);
         drawInkStripes(formP, w, bp.box, [25, 25, 25, 255]);
         expect(produceImageParagraphGapProofs({results: [bzd, numVal, bp, defVal]}, w, h, formP, undefined, false)).toEqual([]);
+        const leftNum = {text: '0.2', confidence: 0.99, box: {x: 10, y: 58, width: 32, height: 26}};
+        const leftRowA = {text: 'First line', confidence: 0.99, box: {x: 80, y: 20, width: 120, height: 22}};
+        const leftRowB = {text: 'Second line', confidence: 0.99, box: {x: 80, y: 60, width: 120, height: 22}};
+        expect(produceImageParagraphGapProofs({results: [leftNum, leftRowA, leftRowB]}, w, h, formP, undefined, false)).toEqual([]);
 
         // 4. 01/04 Total time: + 12h50m 与下方 Options + Display（右列未对齐）绝不合并；非冒号行配右侧 isolated 数值同样否决
         const timeRows: ImageTextRegion[] = [
@@ -969,5 +973,214 @@ describe('近距像素屏障否决（分隔线、色阶、色块图例、标题�
         const rc2 = {text: 'the left and right nozzles based', confidence: 0.99, box: {x: 272, y: 41, width: 200, height: 15}};
         for (const item of [lc1, lc2, rc1, rc2]) drawInkStripes(cardsP, cardsW, item.box, [30, 30, 30, 255]);
         expect(produceImageParagraphGapProofs({results: [lc1, lc2, rc1, rc2]}, cardsW, cardsH, cardsP, undefined, true)).toEqual([]);
+    });
+
+    it('双色选区高亮不误发 barrier-veto，真实分隔线与不同双色背景仍否决', () => {
+        const w = 320, h = 110;
+        const base = () => {
+            const p = new Uint8ClampedArray(w * h * 4);
+            drawRect(p, w, 0, 0, w, h, [255, 255, 255, 255]);
+            return p;
+        };
+        const l1 = {text: 'First highlighted sentence', confidence: 0.99, box: {x: 20, y: 20, width: 240, height: 24}};
+        const l2 = {text: 'second highlighted sentence', confidence: 0.99, box: {x: 20, y: 54, width: 240, height: 24}};
+
+        // L1 左 65% 白 + 右 35% 浅蓝；L2 左 70% 浅蓝 + 右 30% 白 -> sharedTwoTone=true，不触发 barrier-veto
+        const p = base();
+        drawRect(p, w, 176, 18, 262, 46, [210, 228, 255, 255]);
+        drawRect(p, w, 18, 52, 188, 80, [210, 228, 255, 255]);
+        drawInkStripes(p, w, l1.box, [25, 25, 25, 255]);
+        drawInkStripes(p, w, l2.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [l1, l2]}, w, h, p, undefined, true)).toEqual([]);
+
+        // 间隙内是浅蓝背景带（匹配 altBg）也不误判分隔线；真实灰分隔线仍触发 barrier-veto
+        const blueBand = p.slice();
+        drawRect(blueBand, w, 20, 48, 260, 50, [210, 228, 255, 255]);
+        expect(produceImageParagraphGapProofs({results: [l1, l2]}, w, h, blueBand, undefined, true)).toEqual([]);
+
+        const divider = p.slice();
+        drawRect(divider, w, 20, 48, 260, 50, [150, 150, 150, 255]);
+        expect(produceImageParagraphGapProofs({results: [l1, l2]}, w, h, divider, undefined, true).map(x => x.mode)).toEqual(['barrier-veto']);
+
+        // 两侧 altBg 相同但主色不同（白+浅蓝 vs 浅灰+浅蓝 -> sharedTwoTone=true）；完全不相交的双色（白+红 vs 蓝+绿）仍触发否决
+        const sameAlt = base();
+        drawRect(sameAlt, w, 176, 18, 262, 46, [210, 228, 255, 255]);
+        drawRect(sameAlt, w, 18, 52, 188, 80, [225, 225, 225, 255]);
+        drawRect(sameAlt, w, 188, 52, 262, 80, [210, 228, 255, 255]);
+        drawInkStripes(sameAlt, w, l1.box, [25, 25, 25, 255]);
+        drawInkStripes(sameAlt, w, l2.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [l1, l2]}, w, h, sameAlt, undefined, true)).toEqual([]);
+
+        const disjoint = base();
+        drawRect(disjoint, w, 212, 18, 262, 46, [255, 200, 200, 255]);
+        drawRect(disjoint, w, 18, 52, 262, 80, [190, 230, 190, 255]);
+        drawRect(disjoint, w, 212, 52, 262, 80, [190, 200, 250, 255]);
+        drawInkStripes(disjoint, w, l1.box, [25, 25, 25, 255]);
+        drawInkStripes(disjoint, w, l2.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [l1, l2]}, w, h, disjoint, undefined, true).map(x => x.mode)).toEqual(['barrier-veto']);
+    });
+
+    it('horizontal-stitch 仅在同底色(含双色高亮)、无竖线且墨色一致时产出正证据并由 permitsHorizontal 许可拼合', () => {
+        const w = 320, h = 100;
+        const makeBg = () => {
+            const p = new Uint8ClampedArray(w * h * 4);
+            drawRect(p, w, 0, 0, w, h, [255, 255, 255, 255]);
+            return p;
+        };
+        const left = {text: 'Left', confidence: 0.99, box: {x: 20, y: 30, width: 70, height: 20}};
+        const right = {text: 'Right', confidence: 0.99, box: {x: 100, y: 30, width: 80, height: 20}};
+
+        // 1. 词间干净白底同墨色 -> 产出 horizontal-stitch 并拼合 Left Right
+        const cleanP = makeBg();
+        drawInkStripes(cleanP, w, left.box, [25, 25, 25, 255]);
+        drawInkStripes(cleanP, w, right.box, [25, 25, 25, 255]);
+        const cleanOut = runBarrierPipeline({results: [left, right]}, w, h, cleanP);
+        expect(cleanOut.proofs.map(p => p.mode)).toEqual(['horizontal-stitch']);
+        expect(cleanOut.support?.permitsHorizontal?.(cleanOut.regions[0], cleanOut.regions[1])).toBe(true);
+        expect(cleanOut.support?.permitsHorizontal?.(cleanOut.regions[1], cleanOut.regions[0])).toBe(false);
+        expect(cleanOut.grouped.map(r => r.text)).toEqual(['Left Right']);
+
+        // 2. Pair 2 宽标题片段 "AI" (h=49) + "Model Company, Jensen" (790x68, padded 67,704 > 65,536) 仍可拼合
+        const pw = 960, ph = 140;
+        const pair2P = new Uint8ClampedArray(pw * ph * 4).fill(255);
+        const ai = {text: 'AI', confidence: 0.99, box: {x: 40, y: 36, width: 72, height: 49}};
+        const model = {text: 'Model Company, Jensen', confidence: 0.99, box: {x: 130, y: 26, width: 790, height: 68}};
+        drawInkStripes(pair2P, pw, ai.box, [22, 22, 22, 255]);
+        drawInkStripes(pair2P, pw, model.box, [22, 22, 22, 255]);
+        const pair2Out = runBarrierPipeline({results: [ai, model]}, pw, ph, pair2P);
+        expect(pair2Out.proofs.map(p => p.mode)).toEqual(['horizontal-stitch']);
+        expect(pair2Out.grouped.map(r => [r.text, r.fontSize])).toEqual([['AI Model Company, Jensen', 68]]);
+
+        // 3. 竖向 1px 分隔线、非共享底色阶跃、强墨色反差（含同亮度红绿差>=48）均不发 horizontal-stitch
+        const divP = cleanP.slice();
+        drawRect(divP, w, 95, 24, 96, 56, [130, 130, 130, 255]);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, divP, undefined, true)).toEqual([]);
+
+        const stepP = makeBg();
+        drawRect(stepP, w, 98, 22, 190, 58, [215, 220, 228, 255]);
+        drawInkStripes(stepP, w, left.box, [25, 25, 25, 255]);
+        drawInkStripes(stepP, w, right.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, stepP, undefined, true)).toEqual([]);
+
+        const inkP = makeBg();
+        drawInkStripes(inkP, w, left.box, [20, 20, 20, 255]);
+        drawInkStripes(inkP, w, right.box, [120, 120, 120, 255]);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, inkP, undefined, true)).toEqual([]);
+
+        const chromaP = makeBg();
+        drawInkStripes(chromaP, w, left.box, [20, 120, 20, 255]);
+        drawInkStripes(chromaP, w, right.box, [110, 80, 20, 255]);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, chromaP, undefined, true)).toEqual([]);
+
+        // 4. 同排双色选区高亮（左 白+浅蓝，右 浅蓝+白）仍产出 horizontal-stitch，且覆盖 altBgA/altBgB 分支
+        const hHiP = makeBg();
+        drawRect(hHiP, w, 68, 26, 168, 54, [210, 228, 255, 255]);
+        drawInkStripes(hHiP, w, left.box, [25, 25, 25, 255]);
+        drawInkStripes(hHiP, w, right.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, hHiP, undefined, true).map(p => p.mode)).toEqual(['horizontal-stitch']);
+
+        // 4b. altBg 容差 <=18 兼容轻微压缩偏移的双色蓝高亮，且 clipped 底缘(pad=1 命墨)重试 pad=2 后仍可水平拼合
+        const altTolP = cleanP.slice();
+        drawRect(altTolP, w, 68, 26, 168, 54, [210, 228, 255, 255]);
+        for (let x = 100; x < 168; x += 4) altTolP.set([200, 212, 240, 255], (29 * w + x) * 4);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, altTolP, undefined, true).map(p => p.mode)).toEqual(['horizontal-stitch']);
+
+        const clipP = cleanP.slice();
+        // 在 pad=1 底缘 (y=50) 涂黑模拟紧裁切笔划（pad=2 即 y=51 为干净白底）
+        drawRect(clipP, w, 20, 50, 90, 51, [20, 20, 20, 255]);
+        drawRect(clipP, w, 100, 50, 180, 51, [20, 20, 20, 255]);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, clipP, undefined, true).map(p => p.mode)).toEqual(['horizontal-stitch']);
+
+        // 5. 间隙内有遮挡、无墨迹、透明外环、观察窗超限、无 gapX 的非均匀竖列、回调篡改、预算耗尽与 MAX_PAIRS 早停
+        const mid = {text: 'I', confidence: 0.99, box: {x: 93, y: 32, width: 4, height: 16}};
+        expect(produceImageParagraphGapProofs({results: [left, mid, right]}, w, h, cleanP, undefined, true)).toEqual([]);
+
+        const touchRight = {text: 'Right', confidence: 0.99, box: {x: 90, y: 30, width: 80, height: 20}};
+        const touchP = makeBg();
+        drawInkStripes(touchP, w, left.box, [25, 25, 25, 255]);
+        drawInkStripes(touchP, w, touchRight.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [left, touchRight]}, w, h, touchP, undefined, true).map(p => p.mode)).toEqual(['horizontal-stitch']);
+
+        const shortL = {text: 'A', confidence: 0.99, box: {x: 20, y: 30, width: 20, height: 4}};
+        const shortR = {text: 'B', confidence: 0.99, box: {x: 42, y: 30, width: 20, height: 4}};
+        const shortP = makeBg();
+        drawInkStripes(shortP, w, shortL.box, [25, 25, 25, 255]);
+        drawInkStripes(shortP, w, shortR.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [shortL, shortR]}, w, h, shortP, undefined, true).map(p => p.mode)).toEqual(['horizontal-stitch']);
+
+        // 无墨迹（left/right）与透明外环均不产出 horizontal-stitch
+        const blankP = makeBg();
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, blankP, undefined, true)).toEqual([]);
+        const onlyLeftInk = makeBg();
+        drawInkStripes(onlyLeftInk, w, left.box, [25, 25, 25, 255]);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, onlyLeftInk, undefined, true)).toEqual([]);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, new Uint8ClampedArray(w * h * 4), undefined, true)).toEqual([]);
+
+        // 超高 box (oa undefined) 跳过
+        const hugeL = {text: 'HugeL', confidence: 0.99, box: {x: 0, y: 0, width: 400, height: 200}};
+        const hugeR = {text: 'HugeR', confidence: 0.99, box: {x: 408, y: 0, width: 400, height: 200}};
+        expect(produceImageParagraphGapProofs({results: [hugeL, hugeR]}, 900, 300, new Uint8ClampedArray(900 * 300 * 4).fill(255), undefined, true)).toEqual([]);
+
+        // 非均匀竖列不误判为分隔线 -> 产出 horizontal-stitch
+        const noisyColP = cleanP.slice();
+        for (let y = 30; y < 50; y++) noisyColP.set(y < 36 ? [40, 40, 40, 255] : y < 43 ? [130, 130, 130, 255] : [210, 210, 210, 255], (y * w + 95) * 4);
+        expect(produceImageParagraphGapProofs({results: [left, right]}, w, h, noisyColP, undefined, true).map(p => p.mode)).toEqual(['horizontal-stitch']);
+
+        // 回调中篡改 raw 对象 -> sameItem 拒绝
+        const mutL = {text: 'MutL', confidence: 0.99, box: {...left.box}};
+        const mutR = {text: 'MutR', confidence: 0.99, box: {...right.box}};
+        let mutChecks = 0;
+        expect(produceImageParagraphGapProofs({results: [mutL, mutR]}, w, h, cleanP, () => {
+            if (++mutChecks === 6) mutL.text = 'Changed';
+        }, true)).toEqual([]);
+
+        // 预算耗尽早停 (reserve(stitchCost) 失败)
+        const multiW = 1400, multiH = 300;
+        const multiP = new Uint8ClampedArray(multiW * multiH * 4).fill(255);
+        const hBudget: MangaOcrPage['results'] = [];
+        for (let row = 0; row < 20; row++) {
+            const x = 10 + (row % 2) * 510;
+            hBudget.push({text: `B${row}A`, confidence: 0.99, box: {x, y: 10 + row * 12, width: 480, height: 80}});
+            hBudget.push({text: `B${row}B`, confidence: 0.99, box: {x: x + 490, y: 10 + row * 12, width: 480, height: 80}});
+        }
+        expect(produceImageParagraphGapProofs({results: hBudget}, multiW, multiH, multiP, undefined, true).filter(p => p.mode === 'horizontal-stitch')).toEqual([]);
+
+        // 消费者：拒绝非 horizontalPotential 与伪造字段；同起点多条复用 Set；数组变更后失效
+        const validH = cleanOut.proofs[0];
+        const farR = {text: 'FarR', confidence: 0.99, box: {x: 200, y: 30, width: 80, height: 20}};
+        for (const bad of [
+            {...validH, flatOwner: {x: 50, anchorY: 28, targetY: 28, runStart: 40, runEnd: 60}},
+            {...validH, pixels: validH.pixels + 1},
+            {...validH, next: farR, nextSnapshot: {text: farR.text, confidence: farR.confidence, box: {...farR.box}}},
+        ]) {
+            const c = createImageParagraphGapConsumer({results: [left, right, farR], imageParagraphGapProofs: [bad]}, w, h);
+            const regs: ImageTextRegion[] = [left, right, farR].map(it => ({text: it.text, fontSize: it.box.height, bbox: {x0: it.box.x, y0: it.box.y, x1: it.box.x + it.box.width, y1: it.box.y + it.box.height}}));
+            regs.forEach((r, i) => c.record([left, right, farR][i], r));
+            c.seal(regs);
+            bindImageParagraphGapEvidence(regs, 'badh', w, h);
+            expect(getImageParagraphGapEvidence(regs, 'badh', w, h)).toBeUndefined();
+        }
+        const right2 = {text: 'Right2', confidence: 0.99, box: {x: 100, y: 30, width: 80, height: 20}};
+        const multiHPage: MangaOcrPage = {
+            results: [left, right, right2],
+            imageParagraphGapProofs: [
+                validH,
+                {...validH, ordinal: 2, next: right2, nextSnapshot: {text: right2.text, confidence: right2.confidence, box: {...right2.box}}},
+            ],
+        };
+        const hc = createImageParagraphGapConsumer(multiHPage, w, h);
+        const hRegs: ImageTextRegion[] = multiHPage.results.map(it => ({text: it.text, fontSize: it.box.height, bbox: {x0: it.box.x, y0: it.box.y, x1: it.box.x + it.box.width, y1: it.box.y + it.box.height}}));
+        hRegs.forEach((r, i) => hc.record(multiHPage.results[i], r));
+        hc.seal(hRegs);
+        bindImageParagraphGapEvidence(hRegs, 'multih', w, h);
+        const hs = getImageParagraphGapEvidence(hRegs, 'multih', w, h)!;
+        expect(hs.permitsHorizontal?.(hRegs[0], hRegs[1])).toBe(true);
+        expect(hs.permitsHorizontal?.(hRegs[0], hRegs[2])).toBe(true);
+        hRegs.push(region('Extra', 10, 10, 20));
+        expect(hs.permitsHorizontal?.(hRegs[0], hRegs[1])).toBe(false);
+
+        // horizontalScan 达到 MAX_PAIRS 早停
+        const hMany = Array.from({length: 135}, (_, i) => ({text: `H${i}`, confidence: 0.99, box: {x: 10 + i * 2, y: 30, width: 20, height: 14}}));
+        expect(produceImageParagraphGapProofs({results: hMany}, w * 2, h, new Uint8ClampedArray(w * 2 * h * 4).fill(255), undefined, true).filter(p => p.mode === 'horizontal-stitch')).toEqual([]);
     });
 });

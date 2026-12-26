@@ -72,7 +72,7 @@ async function patchConfig(popup, engine) {
 
 async function seedPaddle(popup) {
     if (!modelsDir) return;
-    const metadata = fs.readFileSync(path.resolve(__dirname, '../../src/features/image-translation/services/mangaOcrAssets.ts'), 'utf8');
+    const metadata = fs.readFileSync(path.resolve(__dirname, '../../src/features/image-translation/runtime/offscreen/mangaOcrAssets.ts'), 'utf8');
     const root = /const ROOT = '([^']+)'/.exec(metadata)?.[1];
     const assets = [...metadata.matchAll(/path: '([^']+)', bytes: (\d+),\s*sha256: '([a-f0-9]{64})'/g)].map(match => ({path: match[1], bytes: Number(match[2]), sha256: match[3]}));
     assert.ok(root); assert.equal(assets.length, 3);

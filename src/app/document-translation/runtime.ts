@@ -2,7 +2,7 @@
  * @file src/app/document-translation/runtime.ts
  * 字幕能力：通用提示词模型及含已启用 AI 成员的组合可消费相邻 cue；专用 MT 模型沿用原协议。
  * 文件职责：把通用翻译客户端、配置 store、图片翻译公开 OCR/背景修复契约与文档 feature 的纯服务连接起来，为页面提供可直接调用的分段翻译、扫描/混合 PDF 识别和文件下载适配器。
- * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；通过 image-translation 公开端口 recognizeDocumentImage 与异步 renderPdfPageBlob/canvasToImageBytes 临时 ObjectURL（在 finally 中即时释放）组装“非阻塞渲染页面 → 文档保真文字识别 → 换算坐标”的扫描与混合区域识别器，输出真实的 baseline、fontSize 与复核框；默认原版与重排导出优先启用矢量 PDF 管线，接入 rasterizePdfBlockPatch 单块缺字微图回退与基于 repairScannedDocumentRegion 的扫描页纹理背景修复（复用单张补丁画布与原位脏矩形写入），仅在实际触发时按需借用并释放 PDF.js 租约。
+ * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；通过 image-translation 公开端口 recognizeDocumentImage 与异步 renderPdfPageBlob/canvasToImageBytes 临时 ObjectURL（在 finally 中即时释放）组装“非阻塞渲染页面 → 文档保真文字识别 → 换算坐标”的扫描与混合区域识别器，输出真实的 baseline、fontSize 与复核框；默认原版与重排导出优先启用矢量 PDF 管线，接入 rasterizePdfBlockPatch 单块缺字微图回退与基于 runUnifiedBackgroundRepairSync 的扫描页纹理背景修复（复用单张补丁画布与原位脏矩形写入），仅在实际触发时按需借用并释放 PDF.js 租约。
  * 模块边界：本文件是 app adapter，不解析源文件、不维护页面进度，也不直接引入 image-translation 内部 Worker 实现；业务算法归 document-translation 与 image-translation 各自 feature，网络请求归 translation client。
  */
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
@@ -104,7 +104,7 @@ export function createPdfBackgroundRepairer(ensureLease: () => void): PdfBackgro
             input.signal?.throwIfAborted();
             const context = canvas.getContext('2d', {willReadFrequently: true});
             if (!context || canvas.width <= 0 || canvas.height <= 0) return [];
-            const {repairScannedDocumentRegion} = await import('@/src/features/image-translation/ocr');
+            const {runUnifiedBackgroundRepairSync} = await import('@/src/features/image-translation/inpainting/pipeline');
             input.signal?.throwIfAborted();
             const scaleX = canvas.width / Math.max(1, input.width);
             const scaleY = canvas.height / Math.max(1, input.height);
@@ -151,21 +151,21 @@ export function createPdfBackgroundRepairer(ensureLease: () => void): PdfBackgro
                             const ex1 = Math.min(cropX + cropW, displayBox.x + displayBox.width);
                             const ey1 = Math.min(cropY + cropH, displayBox.y + displayBox.height);
                             return ex1 > ex0 && ey1 > ey0
-                                ? [{x: ex0 - cropX, y: ey0 - cropY, width: ex1 - ex0, height: ey1 - ey0}]
+                                ? [{x0: ex0 - cropX, y0: ey0 - cropY, x1: ex1 - cropX, y1: ey1 - cropY}]
                                 : [];
                         })
                         : [];
                     const repairBoxes = mappedEraseBoxes.length
                         ? mappedEraseBoxes
-                        : [{x: relX, y: relY, width: bw, height: bh}];
-                    const repaired = repairScannedDocumentRegion(
+                        : [{x0: relX, y0: relY, x1: relX + bw, y1: relY + bh}];
+                    const repaired = runUnifiedBackgroundRepairSync(
                         rgba,
                         cropW,
                         cropH,
-                        repairBoxes,
+                        repairBoxes.map(bbox => ({bbox})),
                         {inPlace: true},
                     );
-                    if (repaired.repairedBoxes <= 0) continue;
+                    if (repaired.modifiedBoxes.length <= 0) continue;
                     patchCanvas ??= globalThis.document.createElement('canvas');
                     const quarterTurn = rotation === 90 || rotation === 270;
                     patchCanvas.width = quarterTurn ? bh : bw;
@@ -449,10 +449,10 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
             }),
         recognizeAndRender: async ({image, width, height, sourceLanguage, targetLanguage, translateTexts, signal}) => {
             if (config.imageTranslationInferenceBackend === 'cpu' || config.imageTranslationInferenceBackend === 'auto') {
-                const {mangaInferenceClient} = await import('@/src/features/image-translation/services/mangaInferenceClient');
+                const {mangaInferenceClient} = await import('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient');
                 mangaInferenceClient.setBackend(config.imageTranslationInferenceBackend);
             }
-            const {renderTranslatedDocumentFigure} = await import('@/src/features/image-translation/services/documentFigureRender');
+            const {renderTranslatedDocumentFigure} = await import('@/src/features/image-translation/runtime/offscreen/documentFigureRender');
             return renderTranslatedDocumentFigure({
                 image,
                 width,
@@ -465,7 +465,7 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
             });
         },
         rerenderLines: async ({image, width, height, targetLanguage, lines, signal}) => {
-            const {rerenderDocumentFigureLines} = await import('@/src/features/image-translation/services/documentFigureRender');
+            const {rerenderDocumentFigureLines} = await import('@/src/features/image-translation/runtime/offscreen/documentFigureRender');
             return rerenderDocumentFigureLines({
                 image,
                 width,

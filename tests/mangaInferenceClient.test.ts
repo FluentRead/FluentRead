@@ -5,11 +5,11 @@
  * 模块边界：不下载模型、不模拟 GPU 算子；断言可观察结果与资源释放，不改生产代码或共享配置。
  */
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import type {MangaInferenceMessage, MangaInferenceResponse} from '@/src/features/image-translation/services/mangaInferenceClient';
-import type {ImageTextSegmentationSource} from '@/src/features/image-translation/services/imageTextSegmentation';
+import type {MangaInferenceMessage, MangaInferenceResponse} from '@/src/features/image-translation/runtime/offscreen/mangaInferenceClient';
+import type {ImageTextSegmentationSource} from '@/src/features/image-translation/ocr/imageTextSegmentation';
 import {createLocalModelResidencyCoordinator} from '@/src/shared/onnx/modelResidency';
 
-type ClientModule = typeof import('@/src/features/image-translation/services/mangaInferenceClient');
+type ClientModule = typeof import('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient');
 type Client = ReturnType<ClientModule['createMangaInferenceClient']>;
 
 class ControlledWorker {
@@ -49,7 +49,7 @@ beforeEach(async () => {
     vi.stubGlobal('navigator', {hardwareConcurrency: 2, deviceMemory: 4});
     vi.stubGlobal('chrome', undefined);
     vi.stubGlobal('self', {location: {href: 'https://extension.test/offscreen/index.html'}});
-    module = await import('@/src/features/image-translation/services/mangaInferenceClient');
+    module = await import('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient');
 });
 
 afterEach(() => {
@@ -58,8 +58,8 @@ afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.doUnmock('onnxruntime-web/webgpu');
-    vi.doUnmock('@/src/features/image-translation/services/mangaOcr');
-    vi.doUnmock('@/src/features/image-translation/services/mangaInpainting');
+    vi.doUnmock('@/src/features/image-translation/ocr/mangaOcr');
+    vi.doUnmock('@/src/features/image-translation/inpainting/mangaInpainting');
 });
 
 describe('图片 CPU/WASM 偏好和诊断', () => {
@@ -171,6 +171,17 @@ describe('图片 CPU/WASM 偏好和诊断', () => {
         workers[0].fail('ONNX_WASM_JSPI_UNSUPPORTED: WebAssembly JSPI is required');
         await expect(request).rejects.toThrow('ONNX_WASM_JSPI_UNSUPPORTED');
         expect(workers).toHaveLength(1);
+    });
+
+    it('prepare 仅在 OCR 请求携带 sourceLanguage 时透传给 Worker', async () => {
+        const {client, workers} = harness();
+        const ocrPrep = client.prepare('ocr', undefined, undefined, 'en'); await flush();
+        expect(workers[0].latest).toMatchObject({type: 'prepare-ocr', sourceLanguage: 'en'});
+        workers[0].emit(); await ocrPrep;
+        const inpaintPrep = client.prepare('inpaint', undefined, undefined, 'en'); await flush();
+        expect(workers[0].latest.type).toBe('prepare-inpaint');
+        expect(workers[0].latest.sourceLanguage).toBeUndefined();
+        workers[0].emit(); await inpaintPrep;
     });
 });
 
@@ -715,11 +726,11 @@ describe('漫画推理阶段超时契约', () => {
         });
         const ort = {InferenceSession: {create: vi.fn()}};
         vi.doMock('onnxruntime-web/webgpu', () => ort);
-        vi.doMock('@/src/features/image-translation/services/mangaOcr', () => ({
+        vi.doMock('@/src/features/image-translation/ocr/mangaOcr', () => ({
             createBrowserMangaOcr: vi.fn(async () => ({recognize: () => recognizing.promise, destroy: async () => undefined})),
         }));
-        vi.doMock('@/src/features/image-translation/services/mangaInpainting', () => ({createBrowserMangaInpainter: createPainter}));
-        const {startMangaInferenceWorker} = await import('@/src/features/image-translation/services/mangaInference.worker');
+        vi.doMock('@/src/features/image-translation/inpainting/mangaInpainting', () => ({createBrowserMangaInpainter: createPainter}));
+        const {startMangaInferenceWorker} = await import('@/src/features/image-translation/runtime/offscreen/mangaInference.worker');
         const workers: ControlledWorker[] = [];
         const client = module.createMangaInferenceClient(() => {
             const worker = new ControlledWorker();
@@ -1035,7 +1046,7 @@ it('已完成seg准备在下一条排队消息同步取消时，不发布旧页r
 
 it.each(['prepare','segment'] as const)('全局删除释放后旧%s等待者不能创建新Worker或分配tensor',async stage=>{
     const h=harness();if(stage==='segment')await prepareText(h);
-    const {withMangaModelRemoval}=await import('@/src/features/image-translation/services/mangaOcrAssets');
+    const {withMangaModelRemoval}=await import('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets');
     let done!:()=>void;const removal=withMangaModelRemoval(()=>new Promise<void>(resolve=>{done=resolve;}));
     const factory=vi.fn(inputText),pending=observe<boolean|Uint8Array>(stage==='prepare'?h.client.prepareTextSegmentation():h.client.segmentText(factory));
     await Promise.resolve();h.client.dispose();done();await removal;
@@ -1127,13 +1138,13 @@ describe('漫画推理协作取消与端口清理', () => {
         });
         const ort = {InferenceSession: {create: vi.fn()}};
         vi.doMock('onnxruntime-web/webgpu', () => ort);
-        vi.doMock('@/src/features/image-translation/services/mangaOcr', () => ({
+        vi.doMock('@/src/features/image-translation/ocr/mangaOcr', () => ({
             createBrowserMangaOcr: vi.fn(async () => ({recognize, destroy: async () => undefined})),
         }));
-        vi.doMock('@/src/features/image-translation/services/mangaInpainting', () => ({
+        vi.doMock('@/src/features/image-translation/inpainting/mangaInpainting', () => ({
             createBrowserMangaInpainter: vi.fn(async () => ({run, release: async () => undefined})),
         }));
-        const {startMangaInferenceWorker} = await import('@/src/features/image-translation/services/mangaInference.worker');
+        const {startMangaInferenceWorker} = await import('@/src/features/image-translation/runtime/offscreen/mangaInference.worker');
         const workers: ControlledWorker[] = [];
         const client = module.createMangaInferenceClient(() => {
             const worker = new ControlledWorker();
@@ -1502,5 +1513,36 @@ describe('漫画推理协作取消与端口清理', () => {
         expect(h4.workers[1].postMessage.mock.calls.at(-1)![1]).toBeUndefined();
         h4.workers[1].emit({success: true, result: new Uint8ClampedArray(4)});
         await expect(pSub).resolves.toMatchObject({status: 'fulfilled'});
+    });
+
+    it('双通道队列让修补任务优先于排队 OCR 且连续三次后给 OCR 一个公平槽位', async () => {
+        const {client, workers} = harness();
+        const dispatched: string[] = [];
+        const activeOcr = client.request({type: 'recognize', image: 'img-1'});
+        await flush();
+        dispatched.push(String(workers[0].latest.image ?? workers[0].latest.type));
+
+        const queuedOcr2 = client.request({type: 'recognize', image: 'img-2'});
+        const queuedOcr3 = client.request({type: 'recognize', image: 'img-3'});
+        const p1 = client.request({type: 'inpaint'});
+        const p2 = client.request({type: 'inpaint'});
+        const p3 = client.request({type: 'inpaint'});
+        const p4 = client.request({type: 'inpaint'});
+        const finishNext = async () => {
+            workers[0].emit({success: true, result: {results: []}});
+            await flush();
+            const latest = workers[0].latest;
+            dispatched.push(String(latest.image ?? latest.type));
+        };
+
+        await finishNext(); // img-1 done -> p1 jumps ahead of img-2
+        await finishNext(); // p1 done -> p2
+        await finishNext(); // p2 done -> p3
+        await finishNext(); // p3 done -> fairness yields to img-2!
+        await finishNext(); // img-2 done -> p4
+        await finishNext(); // p4 done -> img-3
+        workers[0].emit({success: true, result: {results: []}});
+        await Promise.all([activeOcr, queuedOcr2, queuedOcr3, p1, p2, p3, p4]);
+        expect(dispatched).toEqual(['img-1', 'inpaint', 'inpaint', 'inpaint', 'img-2', 'inpaint', 'img-3']);
     });
 });

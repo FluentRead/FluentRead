@@ -5,7 +5,7 @@
  * 模块边界：纯几何和文字分类，不猜测读音、不修改输入、不调用 OCR 或翻译；歧义、已合段、数字保护及超预算输入保持原状。
  */
 import type {OcrLine} from '@/src/shared/image/types';
-import {numericProtection} from './services/mangaNumeric';
+import {numericProtection} from './core/mangaNumeric';
 
 interface RubyRegion extends OcrLine {guardOnly?:true;preserveSource?:true}
 const kana=/^[\p{Script=Hiragana}\p{Script=Katakana}ー]{1,8}$/u;

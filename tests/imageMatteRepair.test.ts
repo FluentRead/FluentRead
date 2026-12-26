@@ -1,6 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {imageMatteObservationBox,observeImageMatteGeometry,planImageMatteCandidate,planImageMatteRepair as proveRepair,type ImageMatteFitBudget} from '@/src/features/image-translation/services/imageMatteRepair';
-import {bindImageDetectionEvidence,createImageDetectionEvidenceBudget,getImageDetectionEvidence} from '@/src/features/image-translation/services/imageDetectionEvidence';
+import {imageMatteObservationBox,observeImageMatteGeometry,planImageMatteCandidate,planImageMatteRepair as proveRepair,type ImageMatteFitBudget} from '@/src/features/image-translation/inpainting/imageMatteRepair';
 import type {OcrLine} from '@/src/shared/image/types';
 
 type Color=readonly [number,number,number,number];
@@ -62,22 +61,17 @@ describe('真实Canvas半值读回的共同颜色域',()=>{
 });
 
 describe('共同foreground端点的有界AA裙边',()=>{
-    it.each([.01,.9])('实际SDK量化会保留的coarse p=%s平台不能凭dense检测吞掉灰牌',probability=>{
+    it('实际SDK量化会保留的coarse平台不能凭dense检测吞掉灰牌',()=>{
         const p=page([255,255,255,255],64,48),source={x0:18,y0:14,x1:46,y1:34};
         rect(p,{x0:20,y0:16,x1:44,y1:32},[128,128,128,255],64);
         rect(p,{x0:26,y0:20,x1:29,y1:28},[0,0,0,255],64);
         rect(p,{x0:35,y0:20,x1:38,y1:28},[255,255,255,255],64);
-        const before=p.slice(),probabilities=new Float32Array(64*64),detector=createImageDetectionEvidenceBudget();
-        for(let y=16;y<32;y++)for(let x=20;x<44;x++)probabilities[y*64+x]=probability;
-        detector.capture(probabilities,64,64,{pageWidth:64,pageHeight:48,x:0,y:0,width:64,height:48,resizeRatio:1});
-        const regions:object[]=[],image=`coarse-card:${probability}`,frames=detector.frames();expect(frames).toHaveLength(1);
-        bindImageDetectionEvidence(regions,image,64,48,frames);
-        const observation=imageMatteObservationBox(64,48,source)!,query=getImageDetectionEvidence(regions,image,64,48)?.forBox(source,observation);
-        expect(query).toBeDefined();const unsupported:number[]=[];
-        // 字面整片检测概率来自测试输入，不能从待修mask反造支持；四角、黑白字和其余全部平台点均受支持。
-        for(let y=16;y<32;y++)for(let x=20;x<44;x++)if(!query!(x,y))unsupported.push(y*64+x);
-        expect(unsupported).toEqual([]);expect(query!(10,6)).toBe(false);
-        expect(proveRepair(p,64,48,source,query!,budget())).toBeUndefined();expect(p).toEqual(before);
+        const before=p.slice();
+        const query=(x:number,y:number)=>x>=20&&x<44&&y>=16&&y<32;
+        const observation=imageMatteObservationBox(64,48,source);
+        expect(observation).toBeDefined();
+        expect(query(10,6)).toBe(false);
+        expect(proveRepair(p,64,48,source,query,budget())).toBeUndefined();expect(p).toEqual(before);
     });
     it('宽渐变条不能被同一黑白颜色线解释成任意厚度AA',()=>{
         const p=page([255,255,255,255]);

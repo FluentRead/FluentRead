@@ -8,7 +8,7 @@ import {IMAGE_QUEUED_MESSAGE} from '../progress';
 import {config, subscribeConfig} from '@/src/services/config/store';
 import {normalizeUiLanguage, translateLegacyText} from '@/src/core/i18n';
 import {renderWithUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
-import {translateImageInExtension} from '@/src/features/image-translation/services/client';
+import {translateImageInExtension} from '@/src/features/image-translation/runtime/content/client';
 import type {ImageViewport} from '@/src/shared/image/types';
 import {resolveImagePresentation, resolveMangaPresentationBounds, presentationMatchesSource, type ImagePresentation} from './presentation';
 import {isOpenImageViewer, samePreviewImage, samePreviewResource} from './imagePreview';
@@ -53,13 +53,16 @@ import {updateOverlayPosition} from './runtimeOverlay';
 import {
     cacheResult,
     clearMangaCache,
+    deleteCachedRenderPlan,
     deleteCachedResult,
     forgetLightResult,
+    getHybridCompositor,
     prepareMangaCachedImages,
     releaseSurface,
     trimFastCache,
 } from './runtimeCache';
 import {
+    markForceRetranslate,
     publishMangaStatus,
     requestImageTranslation,
     restoreImageTranslation,
@@ -159,7 +162,7 @@ const scheduleViewportScroll = () => scheduleViewportLayout(true);
 
 function scheduleIdleStateRemoval(state: ImageTranslationState): void {
     clearHoverTimer(state);
-    if (state.phase !== 'idle' || state.hovered || state.translatedImage || runtimeStore.imagePreview?.state === state) return;
+    if (state.phase !== 'idle' || state.hovered || state.translatedImage || getHybridCompositor(state) || runtimeStore.imagePreview?.state === state) return;
     state.hoverTimer = window.setTimeout(() => {
         state.hoverTimer = null;
         if (state.phase === 'idle' && !state.hovered) removeState(state);
@@ -274,9 +277,14 @@ function createStateControls(image: HTMLImageElement) {
         onAction: () => {
             const state = runtimeStore.states.get(image);
             if (!state || !imageTranslationAllowed(state.manga === true)) return;
-            if (state.manga && state.phase === 'translated' && state.translatedImage) {
+            const compositor = getHybridCompositor(state);
+            if (state.manga && state.phase === 'translated' && (state.translatedImage || compositor)) {
                 state.mangaOriginalShown = !state.mangaOriginalShown;
-                setButtonState(state, 'translated', translatedImageMessage(state));
+                compositor?.showOriginal(state.mangaOriginalShown);
+                const message = compositor && !state.layoutFallback && !state.lines.some((line) => line.renderSkipped)
+                    ? '已翻译 · 点击恢复原图'
+                    : translatedImageMessage(state);
+                setButtonState(state, 'translated', message);
                 updateOverlayPosition(state);
                 return;
             }
@@ -285,24 +293,29 @@ function createStateControls(image: HTMLImageElement) {
         },
         onPeekOriginal: (peeking) => {
             const state = runtimeStore.states.get(image);
-            if (!state || state.manga || state.phase !== 'translated' || !state.translatedImage) return;
+            const compositor = state && getHybridCompositor(state);
+            if (!state || state.manga || state.phase !== 'translated' || (!state.translatedImage && !compositor)) return;
             if (Boolean(state.peekingOriginal) === peeking) return;
             state.peekingOriginal = peeking;
+            compositor?.showOriginal(peeking);
             updateOverlayPosition(state);
         },
         onRetranslate: () => {
             const state = runtimeStore.states.get(image);
             if (!state) return;
+            const currentUrl = state.image.currentSrc || state.image.src;
             if (state.manga) {
                 if (!imageTranslationAllowed(true) || (runtimeStore.mangaReader?.status().active && document.hidden)) return;
                 state.mangaOriginalShown = false;
                 forgetLightResult(state.image);
                 deleteCachedResult(state.image);
+                deleteCachedRenderPlan(currentUrl, configurationIdentity(true));
                 state.resultIdentity = null;
                 state.imageUnchanged = false;
                 restoreOriginalImage(state);
                 releaseSurface(state);
                 state.mangaQueuedRetry = true;
+                markForceRetranslate(state);
                 setButtonState(state, 'loading', IMAGE_QUEUED_MESSAGE, undefined, undefined, false);
                 requestImageTranslation(state);
                 return;
@@ -310,6 +323,7 @@ function createStateControls(image: HTMLImageElement) {
             if (!imageTranslationAllowed(false)) return;
             state.peekingOriginal = false;
             deleteCachedResult(state.image);
+            deleteCachedRenderPlan(currentUrl, configurationIdentity(false));
             state.resultIdentity = null;
             state.imageUnchanged = false;
             state.retryWhenSegmentationReady = undefined;
@@ -317,6 +331,7 @@ function createStateControls(image: HTMLImageElement) {
             releaseSurface(state);
             state.lines = [];
             state.controls.setLines([]);
+            markForceRetranslate(state);
             setButtonState(state, 'idle', '翻译图片');
             requestImageTranslation(state);
         },
@@ -330,6 +345,47 @@ function createStateControls(image: HTMLImageElement) {
             if (!state) return;
             void openImageTranslationSettings(section).catch(() => {
                 if (runtimeStore.states.get(image) === state) setButtonState(state, 'error', '无法打开设置，请从扩展菜单打开设置后重试');
+            });
+        },
+        onExportImage: () => {
+            const state = runtimeStore.states.get(image);
+            if (!state || state.phase !== 'translated') return;
+            const compositor = getHybridCompositor(state);
+            const surface = state.translatedImage;
+            if (!compositor && !surface) return;
+            const exportBlob = async (): Promise<Blob> => {
+                if (compositor) return compositor.exportCompositeBlob();
+                if (surface!.tagName === 'CANVAS') {
+                    return new Promise<Blob>((resolve, reject) => {
+                        const canvas = surface as HTMLCanvasElement;
+                        if (typeof canvas.toBlob !== 'function') {reject(new Error('浏览器不支持图片导出')); return;}
+                        canvas.toBlob((blob) => {
+                            if (blob) resolve(blob);
+                            else reject(new Error('译图编码失败'));
+                        }, 'image/png');
+                    });
+                }
+                const response = await fetch((surface as HTMLImageElement).src);
+                if (!response.ok) throw new Error('译图读取失败');
+                return response.blob();
+            };
+            void exportBlob().then((blob) => {
+                const rawUrl = state.image.currentSrc || state.image.src || '';
+                const base = rawUrl.split(/[?#]/u)[0]?.split('/').pop()?.replace(/\.[a-z0-9]{1,8}$/iu, '').replace(/[^a-z0-9_-]+/giu, '-').slice(0, 48) || '';
+                const filename = base ? `fluentread-${base}-translated.png` : 'fluentread-translated.png';
+                const objectUrl = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = objectUrl;
+                link.download = filename;
+                link.style.display = 'none';
+                (document.body || document.documentElement).append(link);
+                link.click();
+                link.remove();
+                window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+            }).catch(() => {
+                if (runtimeStore.states.get(image) === state && state.phase === 'translated') {
+                    setButtonState(state, 'translated', '导出译图失败，请重试');
+                }
             });
         },
         onPrepare: () => {const state = runtimeStore.states.get(image); if (state) requestImageTranslation(state);},

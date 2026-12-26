@@ -18,7 +18,8 @@ import {
     harmonizeImageSiblingFontSizes,
     isAcceptableImageSourceInk,
     layoutImageTranslationText,
-} from '@/src/features/image-translation/services/rendering';
+} from '@/src/features/image-translation/rendering/rendering';
+import {IMAGE_TEXT_FONT} from '@/src/features/image-translation/rendering/imageTextFont';
 
 const segmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 
@@ -680,7 +681,7 @@ describe('图片译文排版与绘制', () => {
 
     it('旧环境缺少字素分割器时保留完整复杂词组并缩小字号', async () => {
         vi.stubGlobal('Intl', {Segmenter: undefined});
-        const {layoutImageTranslationText: fallbackLayout} = await import('@/src/features/image-translation/services/rendering');
+        const {layoutImageTranslationText: fallbackLayout} = await import('@/src/features/image-translation/rendering/rendering');
         const text = '😀'.repeat(10);
         const layout = fallbackLayout(text, 15, 30, (value, size) => Array.from(value).length * size);
         expect(layout.lines.join('')).toBe(text);
@@ -704,7 +705,7 @@ describe('图片译文排版与绘制', () => {
 
     it('无 Segmenter 时简单 ASCII、汉字和半角长音仍保留词界快路径', async () => {
         vi.stubGlobal('Intl', {Segmenter: undefined});
-        const {layoutImageTranslationText: fallbackLayout} = await import('@/src/features/image-translation/services/rendering');
+        const {layoutImageTranslationText: fallbackLayout} = await import('@/src/features/image-translation/rendering/rendering');
         const codepointMeasure = (value: string, size: number) => Array.from(value).length * size;
         for (const prefix of ['𠀀', '𛀁', 'ｶｰ', '가']) {
             expect(fallbackLayout(prefix + 'HELLO', 5, 4, codepointMeasure, 1).lines).toEqual([prefix, 'HELLO']);
@@ -716,7 +717,7 @@ describe('图片译文排版与绘制', () => {
 
     it('无 Segmenter 的窄框保留复杂词组、IVS、Jamo、ZWJ 和空白后的 SpacingMark', async () => {
         vi.stubGlobal('Intl', {Segmenter: undefined});
-        const {layoutImageTranslationText: fallbackLayout} = await import('@/src/features/image-translation/services/rendering');
+        const {layoutImageTranslationText: fallbackLayout} = await import('@/src/features/image-translation/rendering/rendering');
         const codepointMeasure = (value: string, size: number) => Array.from(value).length * size;
         for (const text of ['e\u0301HELLO', '𠀀\u{E0100}HELLO', 'ｶﾞHELLO', '가HELLO', '각HELLO',
             '👨‍👩‍👧‍👦HELLO', '漢🏽HELLO', '\u0600𠀀HELLO', 'x \u0301字HELLO', 'x \u0e33b', 'x \u0eb3b', 'x👩‍㊗️HELLO']) {
@@ -757,7 +758,7 @@ describe('图片译文排版与绘制', () => {
         'ນີ້ ແມ່ນ ການທົດສອບ ຫຼາຍ ຄຳ',
     ])('无 Segmenter 时多词段落保留正常空白换行与字号：%s', async text => {
         vi.stubGlobal('Intl', {Segmenter: undefined});
-        const {layoutImageTranslationText: fallbackLayout} = await import('@/src/features/image-translation/services/rendering');
+        const {layoutImageTranslationText: fallbackLayout} = await import('@/src/features/image-translation/rendering/rendering');
         const native = layoutImageTranslationText(text, 12, 30, measure, 1);
         const fallback = fallbackLayout(text, 12, 30, measure, 1);
         expect(native.fontSize).toBe(1);
@@ -1083,5 +1084,68 @@ describe('完整译文字形使用实际绘制路径预检',()=>{
         ctx.measureText.mockImplementationOnce(() => { throw new Error('boom'); });
         expect(() => getImageSingleLineWidth(ctx as never, '打印平台类型', 16)).toThrow('boom');
         expect(ctx.restore.mock.calls.length).toBe(beforeRestore + 1);
+    });
+    it('imageSourceInkGeometry 先按物理行归并同行拼接碎框，再计算行数、总宽与源墨迹包络', () => {
+        const context = canvasContext();
+        const line = {
+            text: 'AI Model Company',
+            fontSize: 40,
+            bbox: {x0: 10, y0: 10, x1: 210, y1: 110},
+            sourceBoxes: [
+                {x0: 10, y0: 10, x1: 210, y1: 45},
+                {x0: 10, y0: 60, x1: 70, y1: 95},
+                {x0: 75, y0: 60, x1: 210, y1: 95},
+            ],
+        };
+        const inkBoxes = [
+            {x0: 20, y0: 15, x1: 140, y1: 30},
+            {x0: 20, y0: 65, x1: 65, y1: 80},
+            {x0: 75, y0: 65, x1: 140, y1: 80},
+        ];
+        context.measureText.mockImplementation(text => ({
+            width: text === ' ' ? 20 : 1220,
+            actualBoundingBoxLeft: 0,
+            actualBoundingBoxRight: text === ' ' ? 20 : 1220,
+            actualBoundingBoxAscent: text === ' ' ? 0 : 75,
+            actualBoundingBoxDescent: 0,
+        }) as never);
+        const style = getImageSourceTextStyle(context as never, line, inkBoxes);
+        expect(style.fontSize).toBeCloseTo(19.918, 2);
+        expect(style.inkBounds).toEqual({x0: 20, y0: 15, x1: 140, y1: 80});
+    });
+    it('可选 fontWeight 参数在单行测宽、单行测高、横排绘字与竖排 CJK 中正确生效且非法/400 回退 400', () => {
+        const fonts: string[] = [];
+        const ctx = canvasContext();
+        Object.defineProperty(ctx, 'font', {
+            get: () => fonts.at(-1) ?? '',
+            set: (value: string) => { fonts.push(value); },
+            configurable: true,
+        });
+        ctx.measureText.mockReturnValue({
+            width: 80, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 80,
+            actualBoundingBoxAscent: 14, actualBoundingBoxDescent: 4,
+        } as never);
+        expect(getImageSingleLineWidth(ctx as never, 'BOLD', 20, 700)).toBe(88);
+        expect(getImageSingleLineWidth(ctx as never, 'SEMI', 20, 600)).toBe(88);
+        expect(getImageSingleLineWidth(ctx as never, 'REG', 20, 400)).toBe(88);
+        expect(getImageSingleLineHeight(ctx as never, 'BOLD', 120, 20, 700)).toBe(22);
+        expect(getImageSingleLineHeight(ctx as never, 'SEMI', 120, 20, 600)).toBe(22);
+        expect(fonts.slice(0, 5)).toEqual([
+            `700 20px ${IMAGE_TEXT_FONT}`,
+            `600 20px ${IMAGE_TEXT_FONT}`,
+            `400 20px ${IMAGE_TEXT_FONT}`,
+            `700 20px ${IMAGE_TEXT_FONT}`,
+            `600 20px ${IMAGE_TEXT_FONT}`,
+        ]);
+
+        fonts.length = 0;
+        drawTranslatedImageText(ctx as never, 'TITLE', 0, 0, 200, 60, 'rgb(255,255,255)', 24, 'center', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 700);
+        expect(fonts.length).toBeGreaterThan(0);
+        expect(fonts.every(font => font.startsWith('700 '))).toBe(true);
+
+        fonts.length = 0;
+        drawTranslatedImageText(ctx as never, '欢迎光临', 0, 0, 42, 160, 'rgb(255,255,255)', 20, 'center', undefined, '#111111', '#ffffff', undefined, undefined, undefined, undefined, true, 600);
+        expect(fonts).toHaveLength(1);
+        expect(fonts[0].startsWith('600 ')).toBe(true);
     });
 });

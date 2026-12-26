@@ -83,10 +83,27 @@ export interface OffscreenMessageDependencies {
         signal: AbortSignal,
         requestId: string,
         manga?: boolean,
-        ocrEngine?: 'tesseract' | 'paddle',
+        ocrEngine?: 'tesseract' | 'paddle' | 'hybrid' | 'vision',
         mangaViewport?: ImageViewport,
         inferenceBackend?: 'auto' | 'cpu',
+        preferRenderPlan?: boolean,
     ) => Promise<unknown>;
+    readonly renderPreRecognizedImage?: (input: {
+        image: string;
+        regions: Array<{
+            bbox: [number, number, number, number];
+            source: string;
+            translation: string;
+            role?: string;
+            align?: 'left' | 'center' | 'right';
+            skipRender?: boolean;
+        }>;
+        sourceLanguage: string;
+        title?: string;
+        signal?: AbortSignal;
+        requestId?: string;
+        preferRenderPlan?: boolean;
+    }) => Promise<unknown>;
     readonly translateArea: (
         image: string,
         sourceLanguage: string,

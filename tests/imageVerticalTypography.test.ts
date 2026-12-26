@@ -9,9 +9,9 @@ import {
     MIN_LEGIBLE_FONT_SIZE,
     positionVerticalCjkGlyphs,
     shouldRenderVerticalCjk,
-} from '@/src/features/image-translation/services/typographyCore';
-import {drawTranslatedImageText} from '@/src/features/image-translation/services/rendering';
-import {drawMangaTranslations} from '@/src/features/image-translation/services/mangaRendering';
+} from '@/src/features/image-translation/rendering/typographyCore';
+import {drawTranslatedImageText} from '@/src/features/image-translation/rendering/rendering';
+import {drawMangaTranslations} from '@/src/features/image-translation/rendering/mangaRendering';
 
 function createRecordingContext() {
     const ops: Array<{type: string; text?: string; x?: number; y?: number; angle?: number}> = [];

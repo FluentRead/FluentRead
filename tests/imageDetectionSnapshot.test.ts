@@ -3,7 +3,7 @@
  * 已加载栅格的单帧资格回归；只核签名、PNG块和工作上限，不将该检查当图片解码器。
  */
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {isSingleFrameImageData} from '@/src/features/image-translation/services/imageDetectionSnapshot';
+import {isSingleFrameImageData} from '@/src/features/image-translation/core/imageDetectionSnapshot';
 const signature=[137,80,78,71,13,10,26,10];
 const chunk=(type:string,data:number[]=[])=>[data.length>>>24,(data.length>>>16)&255,(data.length>>>8)&255,data.length&255,...Array.from(type,c=>c.charCodeAt(0)),...data,0,0,0,0];
 // 结构变体使用合成块；CRC/实际像素解码不属于被测资格函数的合同。

@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {planMangaOcrDeskew,trimMangaOcrDeskew} from '@/src/features/image-translation/services/mangaOcrDeskew';
+import {planMangaOcrDeskew,trimMangaOcrDeskew} from '@/src/features/image-translation/ocr/mangaOcrDeskew';
 
 function pixels(width=400,height=100,background=[255,255,255]){
     const data=new Uint8ClampedArray(width*height*4);

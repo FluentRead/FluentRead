@@ -1,31 +1,20 @@
 /**
  * @file src/features/area-translation/core.ts
- * 文件职责：提供圈选翻译不依赖浏览器 API 的键盘与几何算法，把用户拖拽的 CSS 视口区域安全规范化并映射到截图实际像素坐标。
- * 主要内容：定义 AreaPoint、AreaRect、AreaTranslationSelection 与 ImageCropRect，包含非有限值处理、视口裁剪、最小可用尺寸判断和缩放取整逻辑。
- * 模块边界：该模块保持纯函数与纯类型，不读取 DOM、配置或图片内容；触发快捷键的归一化与匹配归 core/config/areaTranslation，事件监听属于 UI，captureVisibleTab 属于后台，裁剪后的 OCR 和绘制由 image-translation 的 Offscreen 服务承担。
+ * 文件职责：提供圈选翻译不依赖浏览器 API 的拖拽矩形规范化与最小可用尺寸判断，并单向再导出图片翻译协议中的截图裁剪几何契约。
+ * 主要内容：定义 AreaPoint，导出 normalizeAreaRect 与 isUsableAreaRect，并从 image-translation/protocol 再导出 AreaRect、AreaTranslationSelection、ImageCropRect 与 areaRectToImageCrop。
+ * 模块边界：该模块保持纯函数与纯类型，不读取 DOM、配置或图片内容；触发快捷键归 core/config/areaTranslation，事件监听属于 UI，跨 feature 几何裁剪契约由 image-translation 统一拥有。
  */
+export {
+    areaRectToImageCrop,
+    type AreaRect,
+    type AreaTranslationSelection,
+    type ImageCropRect,
+} from '@/src/features/image-translation/protocol';
+import type {AreaRect} from '@/src/features/image-translation/protocol';
+
 export interface AreaPoint {
     x: number;
     y: number;
-}
-
-export interface AreaRect {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-}
-
-export interface AreaTranslationSelection extends AreaRect {
-    viewportWidth: number;
-    viewportHeight: number;
-}
-
-export interface ImageCropRect {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
 }
 
 function finiteOrZero(value: number): number {
@@ -64,29 +53,4 @@ export function isUsableAreaRect(rect: AreaRect, minimumSize = 12): boolean {
         && Number.isFinite(rect.height)
         && rect.width >= minimumSize
         && rect.height >= minimumSize;
-}
-
-/** 将 CSS 视口坐标映射到 captureVisibleTab 返回的像素坐标。 */
-export function areaRectToImageCrop(
-    selection: AreaTranslationSelection,
-    imageWidth: number,
-    imageHeight: number,
-): ImageCropRect {
-    const sourceWidth = Math.max(1, Math.floor(imageWidth));
-    const sourceHeight = Math.max(1, Math.floor(imageHeight));
-    const viewportWidth = Math.max(1, finiteOrZero(selection.viewportWidth));
-    const viewportHeight = Math.max(1, finiteOrZero(selection.viewportHeight));
-    const scaleX = sourceWidth / viewportWidth;
-    const scaleY = sourceHeight / viewportHeight;
-    const left = clamp(Math.floor(selection.left * scaleX), 0, sourceWidth - 1);
-    const top = clamp(Math.floor(selection.top * scaleY), 0, sourceHeight - 1);
-    const right = clamp(Math.ceil((selection.left + selection.width) * scaleX), left + 1, sourceWidth);
-    const bottom = clamp(Math.ceil((selection.top + selection.height) * scaleY), top + 1, sourceHeight);
-
-    return {
-        left,
-        top,
-        width: Math.max(1, right - left),
-        height: Math.max(1, bottom - top),
-    };
 }

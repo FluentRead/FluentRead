@@ -2,10 +2,10 @@ import {describe,expect,it,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {inflateSync} from 'node:zlib';
-import {createMangaViewWordBoundaryBudget,createMangaViewWordBoundaryConsumer,getMangaViewWordBoundaryProvenance,hasMangaViewWordBoundaryDifference,type MangaViewWordBoundaryProof} from '@/src/features/image-translation/services/mangaViewWordBoundary';
-import {collectMangaRegions,findMangaBubbleLayout,type MangaOcrPage} from '@/src/features/image-translation/services/mangaBubbles';
-import {bindImageParagraphGapEvidence,getImageParagraphGapEvidence,produceImageParagraphGapProofs} from '@/src/features/image-translation/services/imageParagraphGapEvidence';
-import {flattenOcrAlpha} from '@/src/features/image-translation/services/ocrPixels';
+import {createMangaViewWordBoundaryBudget,createMangaViewWordBoundaryConsumer,getMangaViewWordBoundaryProvenance,hasMangaViewWordBoundaryDifference,type MangaViewWordBoundaryProof} from '@/src/features/image-translation/ocr/mangaViewWordBoundary';
+import {collectMangaRegions,findMangaBubbleLayout,type MangaOcrPage} from '@/src/features/image-translation/ocr/mangaBubbles';
+import {bindImageParagraphGapEvidence,getImageParagraphGapEvidence,produceImageParagraphGapProofs} from '@/src/features/image-translation/layout/imageParagraphGapEvidence';
+import {flattenOcrAlpha} from '@/src/features/image-translation/ocr/ocrPixels';
 import {groupImageParagraphs} from '@/src/features/image-translation/paragraphs';
 
 function fixture(wholeText='AB CD',localText='ABCD',gaps=[2,9,2]){

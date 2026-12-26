@@ -3,9 +3,9 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 const remote = vi.hoisted(() => vi.fn());
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: vi.fn()}));
 vi.mock('@/src/services/config/store', () => ({config: {on: true, from: 'auto'}}));
-vi.mock('@/src/features/image-translation/services/client', () => ({fetchImageInExtension: remote}));
+vi.mock('@/src/features/image-translation/runtime/content/client', () => ({fetchImageInExtension: remote}));
 import {getImageData} from '@/src/features/image-translation/content/runtime';
-import {MAX_REMOTE_IMAGE_BYTES, fetchPageImageForOcr} from '@/src/features/image-translation/services/remoteImage';
+import {MAX_REMOTE_IMAGE_BYTES, fetchPageImageForOcr} from '@/src/features/image-translation/core/remoteImage';
 
 const readers: Reader[] = [];
 class Reader {
@@ -282,5 +282,60 @@ describe('图片像素读取与网页 CORS 权限', () => {
         const controller = new AbortController(); controller.abort();
         await expect(fetchPageImageForOcr('https://images.example.test/photo.png', controller.signal)).rejects.toMatchObject({name: 'AbortError'});
         expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('公网跨域无 CORS 图片跳过 Canvas 分配；带 crossorigin 的跨域 JPEG 直接读取原始字节避免 PNG 复编码', async () => {
+        const env = canvasFixture(4000, 3000, false, 'https://images.fixture.com/photo.png');
+        remote.mockResolvedValueOnce('data:image/png;base64,direct-ext');
+        await expect(getImageData(env.image, {timeoutMs: 100})).resolves.toBe('data:image/png;base64,direct-ext');
+        expect(document.createElement).not.toHaveBeenCalled();
+
+        const minimalJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+        for (const [prop, attr, expectedCredentials] of [
+            ['anonymous', 'anonymous', 'omit'],
+            ['use-credentials', 'use-credentials', 'include'],
+            [null, 'USE-CREDENTIALS', 'include'],
+        ] as const) {
+            const corsEnv = canvasFixture(400, 200, true, 'https://images.fixture.com/photo.jpg');
+            Object.defineProperty(corsEnv.image, 'crossOrigin', {value: prop, configurable: true});
+            corsEnv.image.getAttribute = (name: string) => (name === 'crossorigin' ? attr : null);
+            const fetch = vi.fn().mockResolvedValueOnce({
+                ok: true,
+                blob: async () => new Blob([minimalJpeg], {type: 'image/jpeg'}),
+            });
+            vi.stubGlobal('fetch', fetch);
+            await expect(getImageData(corsEnv.image)).resolves.toBe('data:image/png;base64,local');
+            expect(fetch).toHaveBeenCalledWith('https://images.fixture.com/photo.jpg', expect.objectContaining({
+                mode: 'cors',
+                credentials: expectedCredentials,
+                cache: 'force-cache',
+            }));
+            expect(document.createElement).not.toHaveBeenCalled();
+        }
+
+        // Invalid document.URL / opaque null origin safely falls back to canvas path.
+        const badUrlEnv = canvasFixture(400, 200, true, 'https://images.example.test/photo.png');
+        vi.stubGlobal('document', {URL: 'not-a-valid-url', createElement: vi.fn(() => badUrlEnv.canvas)});
+        await expect(getImageData(badUrlEnv.image)).resolves.toBe('data:image/png;base64,local');
+
+        const nullOriginEnv = canvasFixture(400, 200, true, 'https://images.example.test/photo.png');
+        vi.stubGlobal('document', {URL: 'about:blank', createElement: vi.fn(() => nullOriginEnv.canvas)});
+        await expect(getImageData(nullOriginEnv.image)).resolves.toBe('data:image/png;base64,local');
+
+        // Same-origin public HTTPS stays on raw local fetch path (does not bypass canvas/local read)
+        const sameOriginPublic = canvasFixture(400, 200, true, 'https://images.fixture.com/photo.jpg');
+        vi.stubGlobal('document', {URL: 'https://images.fixture.com/page', createElement: vi.fn(() => sameOriginPublic.canvas)});
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ok: true, blob: async () => new Blob([minimalJpeg], {type: 'image/jpeg'})}));
+        await expect(getImageData(sameOriginPublic.image)).resolves.toBe('data:image/png;base64,local');
+        expect(document.createElement).not.toHaveBeenCalled();
+
+        // Cross-origin image with crossOrigin property and no getAttribute still fetches raw bytes with CORS
+        const noGetAttrEnv = canvasFixture(400, 200, true, 'https://images.fixture.com/photo.jpg');
+        Object.defineProperty(noGetAttrEnv.image, 'crossOrigin', {value: 'anonymous', configurable: true});
+        Object.defineProperty(noGetAttrEnv.image, 'getAttribute', {value: undefined, configurable: true});
+        vi.stubGlobal('document', {URL: 'https://page.example.com/', createElement: vi.fn(() => noGetAttrEnv.canvas)});
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ok: true, blob: async () => new Blob([minimalJpeg], {type: 'image/jpeg'})}));
+        await expect(getImageData(noGetAttrEnv.image)).resolves.toBe('data:image/png;base64,local');
+        expect(document.createElement).not.toHaveBeenCalled();
     });
 });

@@ -15,7 +15,7 @@ for(let index=0;index<argv.length;index+=2){
 }
 if(!args['--before-ref']||!args['--out-dir'])throw new Error('须指定 --before-ref 与 --out-dir');
 const beforeCommit=execFileSync('git',['rev-parse','--verify',args['--before-ref']+'^{commit}'],{cwd:root,encoding:'utf8'}).trim();
-const relative='src/features/image-translation/services/mangaInpainting.ts',maskRelative='src/features/image-translation/mangaPatchResult.ts';
+const relative='src/features/image-translation/inpainting/mangaInpainting.ts',maskRelative='src/features/image-translation/mangaPatchResult.ts';
 const source=(file,before)=>before?execFileSync('git',['show',`${beforeCommit}:${file}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,file),'utf8');
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 function extract(text,name){

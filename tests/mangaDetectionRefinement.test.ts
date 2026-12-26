@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {collectMangaDetectionRefinementCores as collect,createMangaDetectionRefinementBudget as budget,MANGA_DETECTION_REFINEMENT_LIMITS as limits,hasCompleteMangaDetectionCropInk as complete,type MangaDetectionRect as Rect} from '@/src/features/image-translation/services/mangaDetectionRefinement';
+import {collectMangaDetectionRefinementCores as collect,createMangaDetectionRefinementBudget as budget,MANGA_DETECTION_REFINEMENT_LIMITS as limits,hasCompleteMangaDetectionCropInk as complete,type MangaDetectionRect as Rect} from '@/src/features/image-translation/ocr/mangaDetectionRefinement';
 
 function sample(width=128,height=128,region:Rect={x0:16,y0:16,x1:112,y1:112},parent:Rect={x0:8,y0:8,x1:120,y1:120}){
     const data=new Float32Array(width*height);

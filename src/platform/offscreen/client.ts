@@ -60,6 +60,7 @@ export interface OffscreenSendOptions {
 }
 
 export interface OffscreenClient {
+    getDocumentEpoch(): number;
     hasDocument(): Promise<boolean>;
     ensureDocument(options?: Omit<OffscreenSendOptions, 'cancelMessage'>): Promise<void>;
     send<
@@ -464,6 +465,7 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
     };
 
     return {
+        getDocumentEpoch: () => documentEpoch,
         hasDocument,
         ensureDocument,
         async send<TResponse, TMessage extends OffscreenMessage>(

@@ -1,6 +1,6 @@
 /** 纯像素空白候选的实际安全边缘、归属、障碍并集、预算和直方图搜索回归；不运行 OCR、模型或 Canvas。 */
 import {describe,expect,it,vi} from 'vitest';
-import {findMangaBlankSpaces,MANGA_BLANK_SPACE_PAGE_PIXELS,type MangaBlankSpaceBox,type MangaBlankSpaceBudget} from '@/src/features/image-translation/services/mangaBlankSpaces';
+import {findMangaBlankSpaces,MANGA_BLANK_SPACE_PAGE_PIXELS,type MangaBlankSpaceBox,type MangaBlankSpaceBudget} from '@/src/features/image-translation/layout/mangaBlankSpaces';
 
 function fixture(width=14,height=14,owner:MangaBlankSpaceBox={x0:2,y0:2,x1:12,y1:12}){
     const pixels=new Uint8ClampedArray(width*height*4);

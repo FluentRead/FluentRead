@@ -10,21 +10,66 @@ import {services, servicesType} from '@/src/core/config/catalog';
 import {getFeatureModelById, getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
 import {supportsNativeTranslationBatch, supportsTranslationBatch} from '@/src/services/translation/capabilities';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
+import {localInferenceLimits} from '@/src/shared/onnx/resources';
 import {createImageTranslationBackgroundHandlers, type ImageOcrLanguageRepository} from './handlers/imageTranslation';
 import {createVisionLlmOcrBridge} from '@/src/features/image-translation/background/visionOcrBridge';
+import {encodeVisionUploadJpeg} from '@/src/features/image-translation/rendering/imageIo';
 import {imageTranslationOffscreenAdapter, imageTranslationProgressTransport, imageTranslationSourceTransport} from '@/src/features/image-translation/background/offscreenAdapter';
+
+const DATA_URL_BASE64_RE = /^data:([^;,]+);base64,(.+)$/su;
+
+function createVisionAbortError(): Error {
+    const error = new Error('AI 视觉翻译请求已取消');
+    error.name = 'AbortError';
+    return error;
+}
+
+async function encodeVisionUploadInBackground(
+    image: string,
+    options: {readonly maxSide: number; readonly quality: number; readonly mimeType: 'image/jpeg'},
+    signal?: AbortSignal,
+): Promise<{readonly dataUrl: string; readonly width?: number; readonly height?: number}> {
+    if (typeof globalThis.createImageBitmap !== 'function' || typeof globalThis.OffscreenCanvas === 'undefined') {
+        return {dataUrl: image};
+    }
+    const match = DATA_URL_BASE64_RE.exec(image);
+    if (!match) return {dataUrl: image};
+    let bitmap: ImageBitmap | undefined;
+    try {
+        const binary = atob(match[2]);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        bitmap = await globalThis.createImageBitmap(new Blob([bytes], {type: match[1]}));
+        if (signal?.aborted) throw createVisionAbortError();
+        const encoded = await encodeVisionUploadJpeg(bitmap, bitmap.width, bitmap.height, {
+            maxSide: options.maxSide,
+            quality: options.quality,
+        });
+        return {dataUrl: encoded.dataUrl, width: encoded.width, height: encoded.height};
+    } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        return {dataUrl: image};
+    } finally {
+        bitmap?.close();
+    }
+}
 
 export function createImageTranslationRuntime(languages: ImageOcrLanguageRepository) {
     const getImageService = () => config.imageTranslationService || config.service;
+    const isPrivacyImageAllowed = () => config.privacyProtection?.enabled !== true;
     const isPromptBasedImageService = (service: string) => servicesType.isUseAIContext(
         service,
         getFeatureModelById(config, 'image', service),
     );
     const visionOcrBridge = createVisionLlmOcrBridge({
+        getConfig: () => config,
         getService: getImageService,
         getModel: service => getFeatureModelById(config, 'image', service),
         getModelVisionOverrides: () => config.modelVision,
+        isPrivacyImageAllowed,
         translateWithImage: translateWithCache,
+        encodeImage: encodeVisionUploadInBackground,
     });
     return createImageTranslationBackgroundHandlers({
         assertLanguagesDownloaded: languages.assertDownloaded, getDownloadedLanguages: languages.getDownloaded,
@@ -33,9 +78,13 @@ export function createImageTranslationRuntime(languages: ImageOcrLanguageReposit
         getTranslationService: getImageService,
         getTranslationModel: (service) => getFeatureModelOverrideById(config, 'image', service) || undefined,
         getGlossaryConfig: () => config,
-        getImageOcrEngine: () => config.imageTranslationOcrEngine, getImageInferenceBackend: () => config.imageTranslationInferenceBackend,
+        getImageOcrEngine: () => config.imageTranslationOcrEngine,
+        getImageInferenceBackend: () => config.imageTranslationInferenceBackend,
+        isPrivacyImageAllowed,
+        getWasmThreads: () => (browserCapabilities.offscreenDocument ? localInferenceLimits().threads : 1),
+        isCrossOriginIsolated: () => globalThis.crossOriginIsolated === true,
         isVisionOcrConfigured: visionOcrBridge.isVisionAvailable,
-        recognizeWithVision: visionOcrBridge.recognize,
+        translateWithVision: visionOcrBridge.translateStructured,
         supportsBatchTranslation: supportsTranslationBatch,
         supportsNativeBatch: service => supportsNativeTranslationBatch(service) || service === services.freeTranslation,
         supportsAIMultiSegment: isPromptBasedImageService,
@@ -45,3 +94,4 @@ export function createImageTranslationRuntime(languages: ImageOcrLanguageReposit
         ...imageTranslationProgressTransport,
     });
 }
+

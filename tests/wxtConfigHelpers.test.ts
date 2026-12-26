@@ -453,7 +453,7 @@ describe('wxt.config extracted helpers', () => {
         expect(choose('\0fluentread-kokoro-stub:empty')).toBe('vendor-ai');
         expect(choose('/app/node_modules/@ctrl/tinycolor/dist/module/index.js')).toBe('vendor-utils');
         expect(choose('/app/src/features/settings/ui/InterfaceSettings.vue')).toBeUndefined();
-        expect(choose('/app/src/features/image-translation/services/client.ts')).toBeUndefined();
+        expect(choose('/app/src/features/image-translation/runtime/content/client.ts')).toBeUndefined();
         expect(choose('/app/src/app/offscreen/imageTranslation.ts')).toBeUndefined();
         expect(choose('/app/src/features/local-tts/offscreen/tts.worker.ts')).toBeUndefined();
 
@@ -515,7 +515,7 @@ describe('wxt.config extracted helpers', () => {
         // 含 WXT browser / webextension-polyfill 依赖的模块严禁进入纯 Worker 可共享的 shared-core 桥接。
         expect(sharedBridge.resolveId('@/src/platform/storage/downloadProgress')).toBeNull();
         expect(sharedBridge.resolveId('@/src/services/site-adaptation/officialClient')).toBeNull();
-        expect(sharedBridge.resolveId('@/src/features/image-translation/services/client')).toBeNull();
+        expect(sharedBridge.resolveId('@/src/features/image-translation/runtime/content/client')).toBeNull();
         expect(sharedBridge.resolveId('other-pkg')).toBeNull();
 
         const pakoDedup = viteHelpers.pdfLibPakoDedupBuildPlugin('/repo');

@@ -16,7 +16,7 @@ import {
     OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE,
     OFFSCREEN_READY_MESSAGE_TYPE,
 } from '@/src/platform/offscreen/client';
-import {translateImageTextsInExtension} from '@/src/features/image-translation/services/offscreenRuntime';
+import {translateImageTextsInExtension} from '@/src/features/image-translation/runtime/offscreen/offscreenRuntime';
 
 const mocks = {
     downloadOcrLanguages: vi.fn(async () => undefined),
@@ -354,16 +354,102 @@ describe('Offscreen 消息静态路由', () => {
             const result = await dispatch({...message, inferenceBackend: invalid});
             expect(result.response).toMatchObject({success: false, error: '图片处理后端无效'});
         }
+        for (const badBackend of ['gpu', null, 1]) {
+            const areaBad = await dispatch({
+                type: 'FLUENT_READ_AREA_TRANSLATE_OFFSCREEN',
+                image: 'data:image/png,x',
+                sourceLanguage: 'en',
+                selection: {left: 0, top: 0, width: 10, height: 10, viewportWidth: 100, viewportHeight: 100},
+                inferenceBackend: badBackend,
+            });
+            expect(areaBad.response).toMatchObject({success: false, error: '图片处理后端无效'});
+        }
+        await expect(dispatch({
+            type: 'FLUENT_READ_AREA_TRANSLATE_OFFSCREEN',
+            image: 'data:image/png,x',
+            sourceLanguage: 'en',
+            selection: {left: 0, top: 0, width: 10, height: 10, viewportWidth: 100, viewportHeight: 100},
+            inferenceBackend: 'cpu',
+        })).resolves.toMatchObject({handled: true, response: {success: true}});
         expect(mocks.translateImage).toHaveBeenCalledTimes(calls);
     });
 
-    it('单图识别方式只接受 paddle 或省略，拒绝过时或任意引擎枚举', async () => {
+    it('单图识别方式接受 paddle/hybrid/vision 或省略，拒绝过时或任意引擎枚举', async () => {
         const message={type:'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',image:'data:image/png,x',sourceLanguage:'en',ocrEngine:'paddle'};
         await dispatch(message);
         expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.any(String),false,'paddle');
-        for(const ocrEngine of ['tesseract','auto','vision','unknown',null,{},true])expect((await dispatch({...message,ocrEngine})).response).toMatchObject({success:false,error:'图片识别方式无效'});
+        for (const ocrEngine of ['hybrid', 'vision'] as const) {
+            await expect(dispatch({...message, ocrEngine})).resolves.toMatchObject({handled: true, response: {success: true}});
+            expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.any(String),false,ocrEngine);
+        }
+        await expect(dispatch({...message, ocrEngine: 'hybrid', preferRenderPlan: true})).resolves.toMatchObject({handled: true, response: {success: true}});
+        expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.any(String),false,'hybrid',undefined,undefined,true);
+        await expect(dispatch({type:'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',url:'https://cdn.example.test/a.png',sourceLanguage:'en'})).resolves.toMatchObject({handled: true, response: {success: true}});
+        expect(mocks.fetchImage).toHaveBeenCalledWith('https://cdn.example.test/a.png', expect.any(AbortSignal));
+        for(const ocrEngine of ['tesseract','auto','unknown',null,{},true])expect((await dispatch({...message,ocrEngine})).response).toMatchObject({success:false,error:'图片识别方式无效'});
         await dispatch({type:'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',image:'data:image/png,x',sourceLanguage:'en'});
         expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.any(String),false,'paddle');
+    });
+
+    it('FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN 校验区域并调用注入渲染器', async () => {
+        const missing = {type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN', image: 'data:image/png,x', sourceLanguage: 'en', regions: []};
+        await expect(dispatch(missing)).resolves.toEqual({handled: true, response: {success: false, error: '视觉图片重绘不可用'}});
+        const renderPreRecognizedImage = vi.fn(async () => ({image: 'data:image/png,redrawn', lines: [{text: '你好'}]}));
+        const customHandler = createOffscreenMessageListener({
+            ...mocks,
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            renderPreRecognizedImage,
+        });
+        const regions = [{bbox: [10, 20, 300, 120] as [number, number, number, number], source: 'Hello', translation: '你好', role: 'body', align: 'center' as const, skipRender: false}];
+        await expect(dispatch({
+            type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN',
+            image: 'data:image/png,x',
+            sourceLanguage: 'en',
+            title: 'Page',
+            regions,
+            preferRenderPlan: true,
+        }, customHandler)).resolves.toEqual({handled: true, response: {success: true, image: 'data:image/png,redrawn', lines: [{text: '你好'}]}});
+        expect(renderPreRecognizedImage).toHaveBeenCalledWith({
+            image: 'data:image/png,x',
+            regions,
+            sourceLanguage: 'en',
+            title: 'Page',
+            signal: expect.any(AbortSignal),
+            requestId: expect.any(String),
+            preferRenderPlan: true,
+        });
+        const minimalRegion = [{bbox: [0, 0, 10, 10] as [number, number, number, number], source: 'a', translation: 'b'}];
+        await expect(dispatch({
+            type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN',
+            image: 'data:image/png,x',
+            sourceLanguage: 'en',
+            regions: minimalRegion,
+        }, customHandler)).resolves.toMatchObject({handled: true, response: {success: true}});
+        expect(renderPreRecognizedImage).toHaveBeenLastCalledWith({
+            image: 'data:image/png,x',
+            regions: minimalRegion,
+            sourceLanguage: 'en',
+            title: '',
+            signal: expect.any(AbortSignal),
+            requestId: expect.any(String),
+        });
+        for (const badRegions of [
+            'not-array',
+            [null],
+            [{bbox: [10, 10, 10, 20], source: 'a', translation: 'b'}],
+            [{bbox: [0, 0, 10, 10], source: 1, translation: 'b'}],
+            [{bbox: [0, 0, 10, 10], source: 'a', translation: 'b', role: 1}],
+            [{bbox: [0, 0, 10, 10], source: 'a', translation: 'b', align: 'justify'}],
+            [{bbox: [0, 0, 10, 10], source: 'a', translation: 'b', skipRender: 'yes'}],
+        ]) {
+            await expect(dispatch({
+                type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN',
+                image: 'data:image/png,x',
+                sourceLanguage: 'en',
+                regions: badRegions,
+            }, customHandler)).resolves.toMatchObject({handled: true, response: {success: false}});
+        }
+        customHandler.dispose();
     });
 
     it('图片本地模型错误在 Offscreen 路由保留稳定原因', async () => {

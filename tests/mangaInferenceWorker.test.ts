@@ -5,13 +5,13 @@
  * 模块边界：只替换模型与 ONNX 外部接口，不下载权重或验证真实浏览器 GPU；取消由客户端硬终止负责。
  */
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import type {MangaInferenceMessage, MangaInferenceProgress, MangaInferenceResponse} from '@/src/features/image-translation/services/mangaInferenceClient';
-import type {ImageTextSegmentationSource} from '@/src/features/image-translation/services/imageTextSegmentation';
+import type {MangaInferenceMessage, MangaInferenceProgress, MangaInferenceResponse} from '@/src/features/image-translation/runtime/offscreen/mangaInferenceClient';
+import type {ImageTextSegmentationSource} from '@/src/features/image-translation/ocr/imageTextSegmentation';
 
 const mocks = vi.hoisted(() => {
     const create = vi.fn();
     return {
-        createOcr: vi.fn(), createPainter: vi.fn(), create, session: {create},
+        createOcr: vi.fn(), createPainter: vi.fn(), applyPatch: vi.fn(), create, session: {create},
         initialization: vi.fn(),loadSeg:vi.fn(),inputs:[] as Array<{type:string;data:Float32Array;dims:number[];dispose:ReturnType<typeof vi.fn>}>,
         downloadListener: undefined as ((state?: {phase:'downloading'|'verifying'|'error'|'paused';file:string;loaded:number;total:number;source:string}) => void) | undefined,
         realInitialization: undefined as typeof import('@/src/shared/onnx/resources')['paceLocalInitialization'] | undefined,
@@ -22,7 +22,7 @@ vi.mock('onnxruntime-web/webgpu', () => ({InferenceSession: mocks.session,env:{w
     type:string;data:Float32Array;dims:number[];dispose=vi.fn();
     constructor(type:string,data:Float32Array,dims:number[]){this.type=type;this.data=data;this.dims=dims;mocks.inputs.push(this);}
 }}));
-vi.mock('@/src/features/image-translation/services/mangaOcrAssets',()=>({
+vi.mock('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets',()=>({
     loadMangaTextSegmentationAsset:mocks.loadSeg,
     MangaModelAssetError:MockMangaModelAssetError,
     subscribeMangaDownloadState:(listener: typeof mocks.downloadListener)=>{mocks.downloadListener=listener;return ()=>{mocks.downloadListener=undefined;};},
@@ -32,8 +32,8 @@ vi.mock('@/src/shared/onnx/resources', async importOriginal => {
     mocks.realInitialization = resources.paceLocalInitialization;
     return {...resources, paceLocalInitialization: <T>(operation: () => Promise<T>, options?: Parameters<typeof resources.paceLocalInitialization>[1]) => mocks.initialization(operation, options)};
 });
-vi.mock('@/src/features/image-translation/services/mangaOcr', () => ({createBrowserMangaOcr: mocks.createOcr}));
-vi.mock('@/src/features/image-translation/services/mangaInpainting', () => ({createBrowserMangaInpainter: mocks.createPainter}));
+vi.mock('@/src/features/image-translation/ocr/mangaOcr', () => ({createBrowserMangaOcr: mocks.createOcr}));
+vi.mock('@/src/features/image-translation/inpainting/mangaInpainting', () => ({createBrowserMangaInpainter: mocks.createPainter, applyMangaPatch: mocks.applyPatch}));
 
 type WorkerScope = {
     onmessage?: (event: MessageEvent<MangaInferenceMessage>) => void;
@@ -97,41 +97,12 @@ describe('漫画推理 Worker 消息处理器', () => {
         expect(failed).toMatchObject({success: false, error: 'session failed'});
         expect(scope.postMessage.mock.calls.filter(([message]) => message.executionProviders)).toHaveLength(1);
     });
-    it('普通图片可请求真实检测侧车，仅转移owned bit bytes，不把模型Float32概率张量转移',async()=>{
-        const bits=new Uint8Array([1,2]),originalProbability=new Float32Array([.9,.1]);
-        ocr.recognize.mockResolvedValue({results:[],imageDetectionFrames:[{pageWidth:4,pageHeight:4,x:0,y:0,width:4,height:4,bits}]});
-        const result=await send({requestId:44,type:'recognize',image:'image',profile:'image',imageDetectionEvidence:true});
-        expect(ocr.recognize).toHaveBeenCalledWith('image',{flatten:true,noCache:true,strategy:'per-box',signal:expect.any(AbortSignal),profile:'image',imageDetectionEvidence:true});
-        const [,transfer]=scope.postMessage.mock.calls.find(([message])=>message===result)!;
-        expect(transfer).toEqual([bits.buffer]);expect(transfer).not.toContain(originalProbability.buffer);
-    });
     it('漫画可请求像素段落证据且不生成检测帧传输',async()=>{
         ocr.recognize.mockResolvedValue({results:[],imageParagraphGapProofs:[]});
         const result=await send({requestId:47,type:'recognize',image:'manga',mangaParagraphGapEvidence:true});
         expect(ocr.recognize).toHaveBeenCalledWith('manga',{flatten:true,noCache:true,strategy:'per-box',signal:expect.any(AbortSignal),mangaParagraphGapEvidence:true});
         expect(result).toMatchObject({requestId:47,success:true,result:{results:[],imageParagraphGapProofs:[]}});
         expect(scope.postMessage.mock.calls.find(([message])=>message===result)![1]).toEqual([]);
-    });
-    it('侧车重复buffer只转移一次，非ArrayBuffer不列transfer，正常消息仍不含新flag',async()=>{
-        const bits=new Uint8Array([1]),shared=new Uint8Array(new SharedArrayBuffer(1));
-        const geometry={pageWidth:1,pageHeight:1,x:0,y:0,width:1,height:1};
-        ocr.recognize.mockResolvedValue({results:[],imageDetectionFrames:[{...geometry,bits},{...geometry,bits},{...geometry,bits:shared}]});
-        const result=await send({requestId:45,type:'recognize',image:'image'});
-        expect(ocr.recognize).toHaveBeenCalledWith('image',{flatten:true,noCache:true,strategy:'per-box',signal:expect.any(AbortSignal)});
-        expect(scope.postMessage.mock.calls.find(([message])=>message===result)![1]).toEqual([bits.buffer]);
-    });
-    it('不同侧车view共享同一ArrayBuffer时保留各自内容与边界，并且只转移底层buffer一次',async()=>{
-        const buffer=new ArrayBuffer(3),first=new Uint8Array(buffer,0,1),last=new Uint8Array(buffer,2,1);
-        first[0]=1;last[0]=2;
-        const geometry={pageWidth:2,pageHeight:1,y:0,width:1,height:1};
-        const frames=[{...geometry,x:0,bits:first},{...geometry,x:1,bits:last}],page={results:[],imageDetectionFrames:frames};
-        ocr.recognize.mockResolvedValue(page);
-        const result=await send({requestId:46,type:'recognize',image:'image',imageDetectionEvidence:true});
-        expect(result).toEqual({requestId:46,success:true,result:page});
-        expect(scope.postMessage.mock.calls.find(([message])=>message===result)![1]).toEqual([buffer]);
-        expect(frames.map(frame=>({offset:frame.bits.byteOffset,length:frame.bits.byteLength,value:frame.bits[0]})))
-            .toEqual([{offset:0,length:1,value:1},{offset:2,length:1,value:2}]);
-        expect(ocr.recognize).toHaveBeenCalledOnce();
     });
     it('拒绝空消息、不安全 ID 和未知操作，合法消息仍能执行', async () => {
         for (const data of [undefined, null, {}, {requestId: NaN, type: 'prepare-ocr'}, {requestId: 1.5, type: 'prepare-ocr'}, {requestId: Number.MAX_SAFE_INTEGER + 1, type: 'prepare-ocr'}, {requestId: '1', type: 'prepare-ocr'}, {requestId: 1, type: 'unknown'}]) {
@@ -170,6 +141,13 @@ describe('漫画推理 Worker 消息处理器', () => {
         expect(ocr.destroy).toHaveBeenCalledOnce();
         await send({requestId: 6, type: 'prepare-ocr'});
         expect(mocks.createOcr).toHaveBeenCalledTimes(2);
+    });
+
+    it('携带 sourceLanguage 时透传给 createBrowserMangaOcr 与 ocr.recognize', async () => {
+        await send({requestId: 10, type: 'prepare-ocr', sourceLanguage: 'en'});
+        expect(mocks.createOcr).toHaveBeenCalledWith(undefined, expect.any(Function), expect.any(Function), 'en');
+        await send({requestId: 11, type: 'recognize', image: 'en-page', sourceLanguage: 'en'});
+        expect(ocr.recognize).toHaveBeenCalledWith('en-page', {flatten: true, noCache: true, strategy: 'per-box', signal: expect.any(AbortSignal), sourceLanguage: 'en'});
     });
 
     it('inpaint 隐式准备模型、转发下载和初始化进度，并转移 Float32Array 的真实 ArrayBuffer', async () => {
@@ -354,7 +332,7 @@ describe('ONNX Asyncify 初始化串行锁', () => {
     it.each(['ocr', 'inpaint'] as const)('%s 的真实推理 pacer 内部能创建 CPU session 并完成回退，不与初始化队列互等', async kind => {
         const resources = await import('@/src/shared/onnx/resources');
         mocks.initialization.mockImplementation(mocks.realInitialization!);
-        const {protectMangaSession} = await import('@/src/features/image-translation/services/mangaSessionFallback');
+        const {protectMangaSession} = await import('@/src/features/image-translation/runtime/offscreen/mangaSessionFallback');
         const trace: string[] = [];
         const feeds = {image: new Float32Array([1]), mask: new Float32Array([1])};
         const page = {results: []};
@@ -945,5 +923,42 @@ describe('Worker 协作取消消息协议', () => {
             resetMirrorProbeResults();
             resetPreferredMirrorOrigins();
         }
+    });
+
+    it('处理 apply-patch 消息、取消守卫与 recognize mangaParagraphGapEvidence 透传', async () => {
+        const pixels = new Uint8ClampedArray(16).fill(255);
+        const output = new Float32Array(12).fill(0.5);
+        const payload = {
+            pixels,
+            width: 2,
+            region: {text: 'Hi', bbox: {x0: 0, y0: 0, x1: 2, y1: 2}, fontSize: 12},
+            mapping: {
+                patch: {image: new Float32Array(12), mask: new Float32Array(4), width: 2, height: 2},
+                left: 0,
+                top: 0,
+                sourceWidth: 2,
+                sourceHeight: 2,
+                contentWidth: 2,
+                contentHeight: 2,
+            },
+            output,
+        };
+        mocks.applyPatch.mockClear();
+        const applied = await send({requestId: 901, type: 'apply-patch', applyPatch: payload});
+        expect(applied).toMatchObject({requestId: 901, success: true, result: pixels});
+        expect(mocks.applyPatch).toHaveBeenCalledWith(pixels, 2, payload.region, payload.mapping, output);
+
+        // 排队期间取消时跳过 applyMangaPatch 并回报 aborted
+        const gate = deferred<{results: unknown[]}>();
+        ocr.recognize.mockReturnValueOnce(gate.promise);
+        mocks.applyPatch.mockClear();
+        scope.onmessage!({data: {requestId: 902, type: 'recognize', image: 'busy', cpu: false, profile: 'image', sourceLanguage: 'en', mangaParagraphGapEvidence: true}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 903, type: 'apply-patch', cpu: false, applyPatch: payload}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 903, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        gate.resolve({results: []});
+        await flush();
+        expect(ocr.recognize).toHaveBeenLastCalledWith('busy', expect.objectContaining({profile: 'image', sourceLanguage: 'en', mangaParagraphGapEvidence: true}));
+        expect(terminal().find(r => r.requestId === 903)).toMatchObject({success: false, aborted: true});
+        expect(mocks.applyPatch).not.toHaveBeenCalled();
     });
 });

@@ -2,11 +2,11 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {createMangaCanvas} from '@/src/features/image-translation/content/mangaCanvas';
 import {composeMangaPage} from '@/src/features/image-translation/content/mangaCompositor';
-import {encodeImageCanvas} from '@/src/features/image-translation/services/imageEncoding';
+import {encodeImageCanvas} from '@/src/features/image-translation/core/imageEncoding';
 import {createMangaReader} from '@/src/features/image-translation/content/mangaReader';
 import {createMangaReadingSnapshots} from '@/src/features/image-translation/content/mangaReadingSnapshots';
 vi.mock('@/src/features/image-translation/content/mangaCompositor', () => ({composeMangaPage: vi.fn()}));
-vi.mock('@/src/features/image-translation/services/imageEncoding', () => {
+vi.mock('@/src/features/image-translation/core/imageEncoding', () => {
     const encodeImageCanvas=vi.fn();return {encodeImageCanvas,encodeReadingImageCanvas:(canvas:HTMLCanvasElement,signal:AbortSignal)=>encodeImageCanvas(canvas,signal),readingImageEncodingBusy:()=>false};
 });
 const compose = vi.mocked(composeMangaPage);

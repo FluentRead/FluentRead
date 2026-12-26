@@ -25,7 +25,8 @@ import {
     type PointerHitEvent,
 } from './runtimeState';
 import {loadImage} from './runtimeImageData';
-import {ignorePreviewInputLayer, updateOverlayPosition} from './runtimeOverlay';
+import {HYBRID_COMPOSITOR_HOST_ATTR} from './hybridCompositor';
+import {getOverlayHybridCompositor, ignorePreviewInputLayer, updateOverlayPosition} from './runtimeOverlay';
 import {cacheResult, pruneDisconnectedCacheEntries} from './runtimeCache';
 import {showTranslatedImage} from './runtimeTranslation';
 
@@ -64,6 +65,13 @@ function imageAtPointer(event: Pick<MouseEvent, 'target' | 'clientX' | 'clientY'
             const rect = state.image.getBoundingClientRect();
             if (event.clientX >= rect.left && event.clientX < rect.right
                 && event.clientY >= rect.top && event.clientY < rect.bottom) return state.image;
+        }
+        return null;
+    }
+    const hybridHost = target.closest(`[data-fluent-read-ui="${HYBRID_COMPOSITOR_HOST_ATTR}"]`);
+    if (hybridHost) {
+        for (const state of runtimeStore.activeStates) {
+            if (getOverlayHybridCompositor(state)?.host === hybridHost) return state.image;
         }
         return null;
     }
@@ -212,6 +220,8 @@ export function pointerRemainsOnImage(image: HTMLImageElement, event: PointerEve
     if (!(related instanceof Node)) return false;
     if (related === runtimeStore.imageOverlayHost || Boolean(runtimeStore.imageOverlayHost?.contains(related))) return true;
     const state = runtimeStore.states.get(image);
+    const compositor = state && getOverlayHybridCompositor(state);
+    if (compositor && (related === compositor.host || compositor.host.contains(related))) return true;
     if (state && (state.overlay === related || state.overlay.contains(related) || state.controls.reader.contains(related))) return true;
     const sameImage = related === image || image.contains(related)
         || imageAtPointer({target: related, clientX: event.clientX, clientY: event.clientY}) === image;
@@ -281,12 +291,16 @@ export function handleImagePreviewClick(event: MouseEvent): void {
     clearPendingPreview();
     if (!imageTranslationAllowed(false) || event.target === runtimeStore.imageOverlayHost
         || !Array.from(runtimeStore.activeStates).some((state) => !state.manga && state.phase === 'translated')) return;
+    if (typeof window.getSelection === 'function' && window.getSelection()?.isCollapsed === false) return;
     const image = imageAtPointer(event);
     const source = image && runtimeStore.states.get(image);
     const bitmap = source?.translatedImage;
+    const compositor = source && getOverlayHybridCompositor(source);
+    const hasBitmap = bitmap instanceof HTMLImageElement;
+    const hasHybrid = Boolean(compositor && compositor.isVisible());
     if (!source || source === runtimeStore.imagePreview?.state || source.manga || source.phase !== 'translated'
-        || !(bitmap instanceof HTMLImageElement)
-        || (source.overlay.style.display === 'none' && (!source.localBitmapHost?.isConnected || bitmap.style.visibility !== 'visible'))
+        || (!hasBitmap && !hasHybrid)
+        || (source.overlay.style.display === 'none' && (!hasBitmap || !source.localBitmapHost?.isConnected || bitmap.style.visibility !== 'visible'))
         || source.resultIdentity !== configurationIdentity() || sourceIdentity(source.image) !== source.sourceIdentity) return;
     const pending = beginPendingPreview({
         sourceImage: source.image,
@@ -295,12 +309,38 @@ export function handleImagePreviewClick(event: MouseEvent): void {
         existingViewers: new Set(visibleImageViewers(document)),
         revision: runtimeStore.configurationRevision,
     });
-    // 点击时准备同一位图。宿主可以重排或重用缩略图节点，查看器仍只匹配点击时冻结的资源。
-    void loadImage(bitmap.src, pending.controller.signal).then((prepared) => {
-        if (pending !== runtimeStore.pendingPreview) return;
-        pending.bitmap = prepared;
-        scheduleOverlayPositionUpdate();
-    }, () => {if (pending === runtimeStore.pendingPreview) clearPendingPreview();});
+    if (hasBitmap) {
+        // 点击时准备同一位图。宿主可以重排或重用缩略图节点，查看器仍只匹配点击时冻结的资源。
+        void loadImage(bitmap.src, pending.controller.signal).then((prepared) => {
+            if (pending !== runtimeStore.pendingPreview) return;
+            pending.bitmap = prepared;
+            scheduleOverlayPositionUpdate();
+        }, () => {if (pending === runtimeStore.pendingPreview) clearPendingPreview();});
+        return;
+    }
+    if (!compositor || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+        clearPendingPreview();
+        return;
+    }
+    let objectUrl: string | undefined;
+    void compositor.exportCompositeBlob(pending.controller.signal)
+        .then((blob) => {
+            if (pending !== runtimeStore.pendingPreview) return undefined;
+            objectUrl = URL.createObjectURL(blob);
+            return loadImage(objectUrl, pending.controller.signal);
+        })
+        .then((prepared) => {
+            if (!prepared) return;
+            if (pending !== runtimeStore.pendingPreview) {
+                URL.revokeObjectURL(objectUrl!);
+                return;
+            }
+            pending.bitmap = prepared;
+            scheduleOverlayPositionUpdate();
+        }, () => {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            if (pending === runtimeStore.pendingPreview) clearPendingPreview();
+        });
 }
 
 function findPreviewTarget(

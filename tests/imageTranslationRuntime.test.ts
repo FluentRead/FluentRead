@@ -7,7 +7,7 @@ const client = vi.hoisted(() => ({translate: vi.fn(), prepare: vi.fn(), fetch: v
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: client.settings}));
 const configNotifications = vi.hoisted(() => new Set<() => void>());
 const rawSettings = vi.hoisted(() => ({on: true, disableImageTranslator: false, from: 'auto', to: 'zh-Hans', service: 'google', useCache: true, animations: false}));
-vi.mock('@/src/features/image-translation/services/client', () => ({
+vi.mock('@/src/features/image-translation/runtime/content/client', () => ({
     translateImageInExtension: client.translate,
     prepareImageOcrLanguages: client.prepare,
     fetchImageInExtension: client.fetch,
@@ -28,7 +28,11 @@ import type {MangaTranslationStatus} from '@/src/features/image-translation/cont
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 import * as controlsModule from '@/src/features/image-translation/content/controls';
 import {getImageData, registerMangaReadingOpener, retryFailedMangaTranslation} from '@/src/features/image-translation/content/runtime';
-import {importMangaModel,MANGA_OCR_CACHE,MANGA_TEXT_SEGMENTATION_ASSET} from '@/src/features/image-translation/services/mangaOcrAssets';
+import {deleteCachedRenderPlan} from '@/src/features/image-translation/content/runtimeCache';
+import {runtimeStore} from '@/src/features/image-translation/content/runtimeState';
+import type {ImageRenderPlan} from '@/src/features/image-translation/core/sceneIr';
+import {persistentRenderCache, type PersistentRenderPlanPayload} from '@/src/features/image-translation/runtime/content/persistentRenderCache';
+import {importMangaModel,MANGA_OCR_CACHE,MANGA_TEXT_SEGMENTATION_ASSET} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
 import {createVirtualModelResponsePort,virtualModelBuffer} from './helpers/virtualModelResponse';
 
 // 本文件断言非中文界面文案；扩展运行时按需加载，测试中一次注册全部语言资源包。
@@ -168,6 +172,7 @@ function setup(bitmapSize = {width:400,height:200}) {
         disconnect = vi.fn(); observe = vi.fn(); unobserve = vi.fn();
         constructor(public callback: ResizeObserverCallback) {resizeObservers.push(this);}
     });
+    vi.stubGlobal('browser', {runtime: {id: 'test-id', onMessage: {addListener: vi.fn(), removeListener: vi.fn()}}});
     vi.stubGlobal('document', document);
     vi.stubGlobal('window', windowObject);
     vi.stubGlobal('Node', domWindow.Node);
@@ -4130,5 +4135,192 @@ describe('Group E 性能与运行时卫生回归', () => {
         env.dispatch(spanInCard, 'pointermove', true, {clientX: 40, clientY: 220}); env.runFrames();
         expect(articleQuery).not.toHaveBeenCalled();
         expect(env.imageQuery).not.toHaveBeenCalled();
+    });
+
+    it('L3 持久化渲染计划接入：写入、L1 缺失命中回填且不重写、forceRetranslate 与 useCache=false 跳过、异步取消与配置变化守卫及 CTD 探测', async () => {
+        const plan: ImageRenderPlan = {
+            width: 400,
+            height: 200,
+            isOpaquePage: true,
+            mode: 'vector-overlay',
+            vectorErases: [{x: 0, y: 0, width: 120, height: 28, fill: [255, 255, 255]}],
+            highlightErases: [],
+            texturePatches: [],
+            textBlocks: [{
+                id: 1,
+                text: '持久译文',
+                bbox: {x0: 0, y0: 0, x1: 120, y1: 28},
+                align: 'left',
+                fontSize: 14,
+                lineHeight: 18,
+                fontWeight: 400,
+                fontStyle: 'sans',
+                color: 'rgb(0, 0, 0)',
+            }],
+        };
+        const hybridResult = {
+            image: '',
+            lines: [{text: '持久译文', sourceText: 'Persistent', bbox: {x0: 0, y0: 0, x1: 120, y1: 28}, backgroundColor: '#fff'}],
+            renderPlan: plan,
+        };
+        const store = new Map<string, PersistentRenderPlanPayload>();
+        const l3Get = vi.spyOn(persistentRenderCache, 'get').mockImplementation(async (key) => store.get(key));
+        const l3Put = vi.spyOn(persistentRenderCache, 'put').mockImplementation(async (key, payload) => {
+            store.set(key, payload);
+            return true;
+        });
+
+        const patchHybridCanvas = () => {
+            const createSpy = vi.mocked(document.createElement);
+            const prevImpl = createSpy.getMockImplementation()!;
+            createSpy.mockImplementation(((tag: string) => {
+                const el = prevImpl.call(document, tag);
+                if (tag === 'canvas') {
+                    const ctx2d = {
+                        setTransform: vi.fn(), clearRect: vi.fn(), save: vi.fn(), restore: vi.fn(),
+                        beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillRect: vi.fn(),
+                        drawImage: vi.fn(), measureText: (t: string) => ({width: t.length * 8}),
+                        strokeText: vi.fn(), fillText: vi.fn(),
+                        getImageData: vi.fn(() => ({data: new Uint8ClampedArray(8 * 8 * 4).fill(255)})),
+                    };
+                    (el as HTMLCanvasElement).getContext = vi.fn(() => ctx2d) as never;
+                }
+                return el;
+            }) as never);
+        };
+
+        const runSingle = (src: string) => {
+            const env = setup();
+            patchHybridCanvas();
+            env.image.src = src;
+            env.image.setAttribute('srcset', `${src} 1x`);
+            return env;
+        };
+
+        const urls = [
+            'https://example.test/l3-fresh.png',
+            'https://example.test/l3-abort.png',
+            'https://example.test/l3-config.png',
+            'https://example.test/l3-probe-false.png',
+            'https://example.test/l3-probe-reject.png',
+            'https://example.test/l3-probe-true.png',
+            'https://example.test/l3-probe-abort.png',
+            'https://example.test/l3-probe-config.png',
+            'https://example.test/l3-nocache.png',
+        ];
+        try {
+            // 1. 首次翻译写入 L1 与 L3；清空 L1 后命中 L3 并跳过网络 IPC 且不重复写入 L3；重译按钮跳过 L3 并携带 bypass flags。
+            client.translate.mockResolvedValueOnce(hybridResult);
+            const env1 = runSingle(urls[0]);
+            env1.hover(); env1.click(); await flush();
+            expect(client.translate).toHaveBeenCalledTimes(1);
+            expect(l3Get).toHaveBeenCalledTimes(1);
+            expect(l3Put).toHaveBeenCalledTimes(1);
+            deleteCachedRenderPlan(urls[0]);
+            unmountImageTranslator();
+
+            l3Get.mockClear(); l3Put.mockClear(); client.translate.mockClear();
+            const env1Hit = runSingle(urls[0]);
+            env1Hit.hover(); env1Hit.click(); await flush();
+            expect(l3Get).toHaveBeenCalledTimes(1);
+            expect(l3Put).not.toHaveBeenCalled();
+            expect(client.translate).not.toHaveBeenCalled();
+
+            const retranslateBtn = env1Hit.roots[0].querySelector<HTMLButtonElement>('.fr-image-retranslate')!;
+            l3Get.mockClear(); client.translate.mockResolvedValueOnce(hybridResult);
+            env1Hit.dispatch(retranslateBtn, 'click'); await flush();
+            expect(l3Get).not.toHaveBeenCalled();
+            expect(client.translate).toHaveBeenCalledWith(
+                expect.any(String),
+                'auto',
+                expect.any(String),
+                expect.objectContaining({forceRetranslate: true, bypassTranslationCache: true}),
+            );
+            unmountImageTranslator();
+
+            // 2. 等待 L3 期间取消/断开连接须安全退出且不发起 IPC。
+            const abortGate = deferred<typeof hybridResult | undefined>();
+            l3Get.mockReturnValueOnce(abortGate.promise.then((v) => v && {renderPlan: v.renderPlan, lines: v.lines, imageUnchanged: false}));
+            client.translate.mockClear();
+            const envAbort = runSingle(urls[1]);
+            envAbort.hover(); envAbort.click();
+            await vi.waitFor(() => expect(l3Get).toHaveBeenCalled());
+            envAbort.image.remove();
+            abortGate.resolve(hybridResult); await flush();
+            expect(client.translate).not.toHaveBeenCalled();
+            unmountImageTranslator();
+
+            // 3. 等待 L3 期间配置版本变更须抛出并进入错误态。
+            const cfgGate = deferred<undefined>();
+            l3Get.mockClear();
+            l3Get.mockReturnValueOnce(cfgGate.promise);
+            const envCfg = runSingle(urls[2]);
+            envCfg.hover(); envCfg.click();
+            await vi.waitFor(() => expect(l3Get).toHaveBeenCalled());
+            runtimeStore.configurationRevision += 1;
+            cfgGate.resolve(undefined); await flush();
+            expect(envCfg.roots[0].querySelector('.fr-image-feedback')?.textContent).toContain('翻译设置已更改');
+            expect(client.translate).not.toHaveBeenCalled();
+            unmountImageTranslator();
+
+            // 4. L3 命中 retryWhenSegmentationReady：false/reject 复用，true 回落重译，abort 退出，配置变更报错。
+            const retryPayload = {renderPlan: plan, lines: hybridResult.lines, imageUnchanged: false, retryWhenSegmentationReady: true as const};
+            for (const [url, mode] of [
+                [urls[3], 'false'],
+                [urls[4], 'reject'],
+                [urls[5], 'true'],
+            ] as const) {
+                l3Get.mockResolvedValueOnce(retryPayload);
+                client.translate.mockReset().mockResolvedValueOnce(hybridResult);
+                if (mode === 'false') client.settings.mockResolvedValueOnce({success: true, segmentationReady: false});
+                if (mode === 'reject') client.settings.mockRejectedValueOnce(new Error('probe-down'));
+                if (mode === 'true') client.settings.mockResolvedValueOnce({success: true, segmentationReady: true});
+                const envProbe = runSingle(url);
+                envProbe.hover(); envProbe.click(); await flush();
+                expect(client.translate).toHaveBeenCalledTimes(mode === 'true' ? 1 : 0);
+                unmountImageTranslator();
+            }
+
+            // abort during L3 segmentation probe
+            const probeAbortGate = deferred<{success: boolean; segmentationReady: boolean}>();
+            l3Get.mockResolvedValueOnce(retryPayload);
+            client.settings.mockClear();
+            client.settings.mockReturnValueOnce(probeAbortGate.promise);
+            client.translate.mockClear();
+            const envProbeAbort = runSingle(urls[6]);
+            envProbeAbort.hover(); envProbeAbort.click();
+            await vi.waitFor(() => expect(client.settings).toHaveBeenCalled());
+            envProbeAbort.image.remove();
+            probeAbortGate.resolve({success: true, segmentationReady: true}); await flush();
+            expect(client.translate).not.toHaveBeenCalled();
+            unmountImageTranslator();
+
+            // config revision changed during L3 segmentation probe
+            const probeCfgGate = deferred<{success: boolean; segmentationReady: boolean}>();
+            l3Get.mockResolvedValueOnce(retryPayload);
+            client.settings.mockClear();
+            client.settings.mockReturnValueOnce(probeCfgGate.promise);
+            client.translate.mockClear();
+            const envProbeCfg = runSingle(urls[7]);
+            envProbeCfg.hover(); envProbeCfg.click();
+            await vi.waitFor(() => expect(client.settings).toHaveBeenCalled());
+            runtimeStore.configurationRevision += 1;
+            probeCfgGate.resolve({success: true, segmentationReady: false}); await flush();
+            expect(envProbeCfg.roots[0].querySelector('.fr-image-feedback')?.textContent).toContain('翻译设置已更改');
+            expect(client.translate).not.toHaveBeenCalled();
+            unmountImageTranslator();
+
+            // 5. useCache=false 完全跳过 L3 读写。
+            settings.useCache = false;
+            l3Get.mockClear(); l3Put.mockClear();
+            client.translate.mockResolvedValueOnce(hybridResult);
+            const envNoCache = runSingle(urls[8]);
+            envNoCache.hover(); envNoCache.click(); await flush();
+            expect(l3Get).not.toHaveBeenCalled();
+            expect(l3Put).not.toHaveBeenCalled();
+            expect(client.translate).toHaveBeenCalledTimes(1);
+        } finally {
+            for (const url of urls) deleteCachedRenderPlan(url);
+        }
     });
 });

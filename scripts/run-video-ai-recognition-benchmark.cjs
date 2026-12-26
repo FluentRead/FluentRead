@@ -14,7 +14,7 @@ const {createRequire} = require('node:module');
 const {createHash} = require('node:crypto');
 const {guardBrowserClose} = require('./testing/owned-browser-close.cjs');
 const {loadVerifiedModelCache, seedModelCache, exportModelCache: exportRegisteredModelCache} = require('./testing/model-cache-transfer.cjs');
-const {loadVideoAiCorpus, corpusCases, scoreClip, modelResultMetadata} = require('./testing/video-ai-corpus.cjs');
+const {loadVideoAiCorpus, corpusCases, scoreClip, canonicalModelId, productionWindowSecondsForModel, modelResultMetadata} = require('./testing/video-ai-corpus.cjs');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? fallback : process.argv[i + 1]; };
 const runtime = arg('playwright-root');
 const helperPath = arg('focus-safe-helper');
@@ -73,7 +73,7 @@ function syntheticClips() {return texts.map(({reference, rate}, index) => {
     audioPcm16Base64: bytes.toString('base64'), audioSeconds: bytes.length / 32000, spokenAudioSeconds: spokenBytes.length / 32000};
 });}
 let clips;
-const report = {success: false, startedAt: new Date().toISOString(), evidence: cachePreflightOnly ? 'A registered public model JSON fetched and cached from a real extension origin; no ASR' : corpusManifest ? 'Real production Whisper on a SHA-fixed local corpus; automatic and explicit modes are separate, no live X audio' : 'Real Whisper on three synthetic Mandarin clips; raw CER excludes punctuation but counts simplified/traditional differences; no live X audio', models, languages, audioPaddingMs, silenceProbe, prepareTimeoutMs, inferenceTimeoutMs, extensionInstall: installWithCdp ? 'cdp' : 'flags', modelCache: null, results: [], phases: [],
+const report = {success: false, startedAt: new Date().toISOString(), evidence: cachePreflightOnly ? 'A registered public model JSON fetched and cached from a real extension origin; no ASR' : corpusManifest ? (models.includes('sensevoice-small') ? 'Real production local ASR on a SHA-fixed local corpus; automatic and explicit modes are separate, no live X audio' : 'Real production Whisper on a SHA-fixed local corpus; automatic and explicit modes are separate, no live X audio') : (models.includes('sensevoice-small') ? 'Real local ASR on three synthetic Mandarin clips; raw CER excludes punctuation but counts simplified/traditional differences; no live X audio' : 'Real Whisper on three synthetic Mandarin clips; raw CER excludes punctuation but counts simplified/traditional differences; no live X audio'), models, languages, audioPaddingMs, silenceProbe, prepareTimeoutMs, inferenceTimeoutMs, extensionInstall: installWithCdp ? 'cdp' : 'flags', modelCache: null, results: [], phases: [],
   scriptSha256: createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
   directWorkerWindowSeconds: 30, scopeLimit: 'Direct Worker samples can exceed production capture windows (10/14s); this matrix does not accept live X capture or translation'};
 const persist = () => fs.writeFileSync(path.join(artifacts, 'report.json'), JSON.stringify(report, null, 2));
@@ -103,6 +103,19 @@ function resultSummary(result, requestedModel = result.model) {
     ...(requestedModel ? modelResultMetadata(requestedModel, result) : {})};
 }
 function assertSmallIdentity(result, model) {
+  if (model === 'sensevoice-small') {
+    if (result.model === 'sensevoice-small') {
+      assert.equal(result.backend, 'wasm', 'SenseVoice Small must run on wasm backend');
+      assert.equal(result.encoderDtype, 'q8', 'Actual SenseVoice encoder precision must be reported as q8');
+      assert.equal(result.decoderDtype, 'q8', 'Actual SenseVoice decoder precision must be reported as q8');
+      return;
+    }
+    if (result.model === 'small') {
+      assertSmallIdentity(result, 'small');
+      return;
+    }
+    assert.fail(`Unexpected model reported for sensevoice-small request: ${String(result.model)}`);
+  }
   if (model !== 'small') return;
   assert.equal(result.model, 'small', 'Small must use its actual production model id, never a Base alias');
   if (result.backend === 'webgpu') {
@@ -231,7 +244,7 @@ async function main() {
         const failure = {success: false, sampleId: clip.id, sourceLanguage, mode, repetition, streamGroup: clip.streamGroup || null,
           audioSeconds: clip.audioSeconds, inputPcm16Sha256: clip.inputPcm16Sha256, stage, error: String(error.message || error),
           wallMs: elapsedMs, backend: modelReport.sessionPrepare?.backend || null, dtype: modelReport.sessionPrepare?.dtype || null,
-          backendFromPriorPrepare: true, encoderDtype: modelReport.sessionPrepare?.encoderDtype ?? null, decoderDtype: modelReport.sessionPrepare?.decoderDtype ?? null, requestedModelId: 'onnx-community/whisper-' + model, score: null};
+          backendFromPriorPrepare: true, encoderDtype: modelReport.sessionPrepare?.encoderDtype ?? null, decoderDtype: modelReport.sessionPrepare?.decoderDtype ?? null, requestedModelId: canonicalModelId(model), score: null};
         modelReport.runs.push(failure);
         phase('case-failed', {version: version.name, model, ...failure});
       };
@@ -295,12 +308,13 @@ async function main() {
           }
           const detectedLanguage = typeof result.detectedLanguage === 'string' ? result.detectedLanguage : null;
           const expectedLanguages = (Array.isArray(clip.language) ? clip.language : [clip.language]).filter(language => language !== 'mixed').map(language => language.toLowerCase().split(/[-_]/)[0]);
+          const productionWindowSeconds = productionWindowSecondsForModel(model);
           const run = {success: true, sampleId: clip.id, mode, sourceLanguage, repetition, streamGroup: clip.streamGroup || null, independentLanguageSession: !clip.streamGroup,
             expectedLanguages, detectedLanguage, languageCorrect: mode === 'auto' && detectedLanguage && expectedLanguages.length === 1 ? expectedLanguages.includes(detectedLanguage.split(/[-_]/)[0]) : null,
             multiLanguageGroundTruth: expectedLanguages.length > 1, languageEvaluation: detectedLanguage ? 'dominant-language-only; not code-switch coverage' : 'unknown; Worker did not expose detection metadata',
             languageConfidence: result.languageConfidence ?? null, languageDetectionMs: result.languageDetectionMs ?? null, encoderReuse: result.encoderReuse ?? null,
             audioSeconds: clip.audioSeconds, spokenAudioSeconds: clip.spokenAudioSeconds, inputPcm16Sha256: clip.inputPcm16Sha256,
-            productionWindowSeconds: model === 'tiny' ? 10 : 14, fitsProductionWindow: clip.audioSeconds <= (model === 'tiny' ? 10 : 14),
+            productionWindowSeconds, fitsProductionWindow: clip.audioSeconds <= productionWindowSeconds,
             wallMs, realTimeFactor: wallMs / 1000 / clip.audioSeconds, inferenceMs: result.inferenceMs ?? null,
             inferenceRealTimeFactor: Number.isFinite(result.inferenceMs) ? result.inferenceMs / 1000 / clip.audioSeconds : null,
             detectionIncludedInInferenceMs: result.languageDetectionMs !== undefined ? true : null, decodeMs: result.decodeMs ?? null,

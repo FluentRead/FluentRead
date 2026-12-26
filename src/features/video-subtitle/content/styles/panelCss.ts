@@ -266,7 +266,7 @@ line-height: 1.4 !important;
 }
 #${translationMenuId} .fluent-read-video-model-options {
 display: grid !important;
-grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
 align-items: stretch !important;
 gap: 4px !important;
 }

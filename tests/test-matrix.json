@@ -784,7 +784,9 @@
       "tests/fullPageMutationAndRendererEdges.test.ts",
       "tests/fullPageStateEdges.test.ts",
       "tests/videoWhisperFastHotpaths.test.ts",
-      "tests/wave1StreamingEngine.test.ts"
+      "tests/wave1StreamingEngine.test.ts",
+      "tests/videoDirectMediaSource.test.ts",
+      "tests/videoStreamingAudioDecoder.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

@@ -1703,4 +1703,312 @@ describe('本地音视频离线转写与导出会话', () => {
         drainResolvers.splice(0).forEach(resolve => resolve('late'));
         expect(await pendingDrain).toBe(false);
     });
+    it('支持流式本地媒体放宽 200 MiB 校验、零拷贝 Blob 流式传输、内嵌软字幕零 ASR 与 Int16Array 回退', async () => {
+        const [{validateLocalMediaForStreaming}, {createBlobStreamClient, createDirectBinaryTranscriptionTransport, LOCAL_MEDIA_DIRECT_MEDIA_CHANNEL_NAME}] = await Promise.all([
+            import('@/src/features/video-subtitle/local-media/mediaValidation'),
+            import('@/src/features/video-subtitle/local-media/transcriptionService'),
+        ]);
+        expect(validateLocalMediaForStreaming({name: 'long-lecture.mp4', type: 'video/mp4', size: MAX_LOCAL_MEDIA_FILE_BYTES + 100_000_000})).toEqual({
+            ok: true,
+            kind: 'video',
+            extension: '.mp4',
+            baseName: 'long-lecture',
+        });
+        expect(validateLocalMediaForStreaming({name: 'empty.mp4', type: 'video/mp4', size: 0})).toMatchObject({ok: false, code: 'empty'});
+        expect(validateLocalMediaForStreaming({name: 'bad.txt', type: 'text/plain', size: 100})).toMatchObject({ok: false, code: 'unsupportedFormat'});
+
+        // createBlobStreamClient: ping/pong、window、result、忽略无关消息、超时、abort、close
+        const posted: Array<Record<string, unknown>> = [];
+        const endpoint = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => {
+                const msg = data as Record<string, unknown>;
+                posted.push(msg);
+                if (msg.kind === 'stream-blob-ping') {
+                    queueMicrotask(() => {
+                        endpoint.onmessage?.({data: null} as MessageEvent<unknown>);
+                        endpoint.onmessage?.({data: {kind: 'stream-blob-pong', requestId: 'unknown'}} as MessageEvent<unknown>);
+                        endpoint.onmessage?.({data: {kind: 'stream-blob-pong', requestId: msg.requestId}} as MessageEvent<unknown>);
+                    });
+                } else if (msg.kind === 'stream-blob') {
+                    queueMicrotask(() => {
+                        endpoint.onmessage?.({data: {kind: 'noop', requestId: msg.requestId}} as MessageEvent<unknown>);
+                        endpoint.onmessage?.({data: {kind: 'stream-blob-window', requestId: msg.requestId, window: {startMs: 0, endMs: 1_000, pcm: new Float32Array([0.2]), sequence: 0}}} as MessageEvent<unknown>);
+                        endpoint.onmessage?.({data: {kind: 'stream-blob-result', requestId: msg.requestId, result: {handled: true, durationMs: 1_000}}} as MessageEvent<unknown>);
+                    });
+                }
+            },
+            close: vi.fn(),
+        };
+        const client = createBlobStreamClient(endpoint, 50, 1_000);
+        const windowsSeen: number[] = [];
+        const file = new Blob([new Uint8Array([1, 2, 3])], {type: 'video/mp4'});
+        const res = await client.streamBlob({
+            streamId: 's1', file, model: 'tiny', sourceLanguage: 'en', seekToMs: 100,
+            signal: new AbortController().signal,
+            onWindow: (w) => {
+                windowsSeen.push(w.sequence);
+                return Promise.reject(new Error('ignored window error'));
+            },
+        });
+        expect(res).toEqual({handled: true, durationMs: 1_000});
+        expect(windowsSeen).toEqual([0]);
+        expect(await client.streamBlob({streamId: 's1', file, model: 'tiny', sourceLanguage: 'en', signal: new AbortController().signal})).toEqual({handled: true, durationMs: 1_000});
+
+        // 二次调用复用 readyPromise 并测试握手后 abort
+        const midAbort = new AbortController();
+        let sentStreamBlob!: () => void;
+        const streamBlobSent = new Promise<void>(resolve => { sentStreamBlob = resolve; });
+        const hangingEndpoint = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => {
+                const msg = data as {kind: string; requestId: string};
+                if (msg.kind === 'stream-blob-ping') {
+                    queueMicrotask(() => hangingEndpoint.onmessage?.({data: {kind: 'stream-blob-pong', requestId: msg.requestId}} as MessageEvent<unknown>));
+                } else if (msg.kind === 'stream-blob') {
+                    sentStreamBlob();
+                }
+            },
+            close: vi.fn(),
+        };
+        const hangingClient = createBlobStreamClient(hangingEndpoint, 50, 40);
+        const abortedMid = hangingClient.streamBlob({streamId: 's', file, model: 'tiny', sourceLanguage: 'en', signal: midAbort.signal});
+        await streamBlobSent;
+        midAbort.abort();
+        expect(await abortedMid).toBeNull();
+        // 复用已完成握手的 readyPromise 并覆盖 close() 清理 pending
+        const pendingClose = hangingClient.streamBlob({streamId: 's', file, model: 'tiny', sourceLanguage: 'en', signal: new AbortController().signal});
+        await Promise.resolve();
+        hangingClient.close();
+        expect(await pendingClose).toBeNull();
+
+        const aborted = new AbortController();
+        aborted.abort();
+        expect(await client.streamBlob({streamId: 's1', file, model: 'tiny', sourceLanguage: 'en', signal: aborted.signal})).toBeNull();
+        client.close();
+        client.close();
+        expect(await client.streamBlob({streamId: 's1', file, model: 'tiny', sourceLanguage: 'en', signal: new AbortController().signal})).toBeNull();
+
+        // 握手超时与请求超时
+        vi.useFakeTimers();
+        const silentEndpoint = {onmessage: null, postMessage: vi.fn(), close: vi.fn()};
+        const silentClient = createBlobStreamClient(silentEndpoint, 20, 50);
+        const pingTimeout = silentClient.streamBlob({streamId: 's1', file, model: 'tiny', sourceLanguage: 'en', signal: new AbortController().signal});
+        await vi.advanceTimersByTimeAsync(25);
+        expect(await pingTimeout).toBeNull();
+        const reqTimeoutEndpoint = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => {
+                const msg = data as {kind: string; requestId: string};
+                if (msg.kind === 'stream-blob-ping') {
+                    queueMicrotask(() => reqTimeoutEndpoint.onmessage?.({data: {kind: 'stream-blob-pong', requestId: msg.requestId}} as MessageEvent<unknown>));
+                }
+            },
+            close: vi.fn(),
+        };
+        const reqTimeoutClient = createBlobStreamClient(reqTimeoutEndpoint, 20, 30);
+        const reqTimeout = reqTimeoutClient.streamBlob({streamId: 's1', file, model: 'tiny', sourceLanguage: 'en', signal: new AbortController().signal});
+        await vi.advanceTimersByTimeAsync(40);
+        expect(await reqTimeout).toBeNull();
+        reqTimeoutClient.close();
+        vi.useRealTimers();
+
+        // BroadcastChannel lazy streamBlob + close
+        const peers = new Map<string, Set<MockCh>>();
+        class MockCh {
+            onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+            constructor(readonly name: string) {
+                if (!peers.has(name)) peers.set(name, new Set());
+                peers.get(name)!.add(this);
+            }
+            postMessage(data: unknown) {
+                queueMicrotask(() => {
+                    for (const peer of peers.get(this.name) ?? []) {
+                        if (peer !== this) peer.onmessage?.({data} as MessageEvent<unknown>);
+                    }
+                });
+            }
+            close() {
+                peers.get(this.name)?.delete(this);
+                this.onmessage = null;
+            }
+        }
+        vi.stubGlobal('BroadcastChannel', MockCh);
+        const responder = new MockCh(LOCAL_MEDIA_DIRECT_MEDIA_CHANNEL_NAME);
+        responder.onmessage = (event) => {
+            const msg = event.data as {kind: string; requestId: string};
+            if (msg.kind === 'stream-blob-ping') responder.postMessage({kind: 'stream-blob-pong', requestId: msg.requestId});
+            if (msg.kind === 'stream-blob') responder.postMessage({kind: 'stream-blob-result', requestId: msg.requestId, result: {handled: false, fallback: 'whole-file'}});
+        };
+        const transport = createDirectBinaryTranscriptionTransport(`pcm-${crypto.randomUUID()}`, 50, 200)!;
+        expect(await transport.streamBlob!({streamId: 's', file, model: 'tiny', sourceLanguage: 'en', signal: new AbortController().signal})).toEqual({handled: false, fallback: 'whole-file'});
+        transport.close();
+        expect(await transport.streamBlob!({streamId: 's', file, model: 'tiny', sourceLanguage: 'en', signal: new AbortController().signal})).toBeNull();
+        responder.close();
+
+        // 会话级：内嵌软字幕零 ASR 跳过
+        const baseSend = async (raw: unknown) => {
+            const msg = raw as {type: string};
+            if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                return {success: true, models: ['tiny'], available: {tiny: true, base: false, small: false}};
+            }
+            if (msg.type === 'fluentReadPrepareLocalVideoModel') return {success: true, model: 'tiny'};
+            return {success: true};
+        };
+        const subtitleSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => `[ZH]${text}`,
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: {
+                transcribePcm16: vi.fn(async () => null),
+                streamBlob: async () => ({
+                    handled: true,
+                    subtitles: [{startMs: 0, endMs: 1_500, text: 'Embedded line'}],
+                }),
+                close: vi.fn(),
+            },
+            decode: {decodeAudioData: vi.fn()},
+            onUpdate: () => undefined,
+        });
+        expect(await subtitleSession.transcribe(file, true)).toBe(true);
+        expect(subtitleSession.getSnapshot().cues).toEqual([{startMs: 0, durationMs: 1_500, text: 'Embedded line', translation: '[ZH]Embedded line', translationError: undefined}]);
+
+        // 会话级：流式音频窗（2 窗触发 pipeline 翻译）
+        const pcm2 = makeSpeechPcm(2);
+        const streamedSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['tiny'], available: {tiny: true, base: false, small: false}};
+                }
+                if (msg.type === 'fluentReadPrepareLocalVideoModel') return {success: true, model: 'tiny', workerStreamId: 'ws:1'};
+                return {success: true, text: 'Streamed speech.', segments: [{startMs: 0, endMs: 1_200, text: 'Streamed speech.'}]};
+            },
+            translate: async text => `TR:${text}`,
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: {
+                transcribePcm16: async () => ({text: 'Streamed speech.', segments: [{startMs: 0, endMs: 1_200, text: 'Streamed speech.'}]}),
+                streamBlob: async (req) => {
+                    await req.onWindow?.({startMs: 0, endMs: 2_000, pcm: pcm2, sequence: 0});
+                    await req.onWindow?.({startMs: 2_000, endMs: 4_000, pcm: pcm2, sequence: 1});
+                    return {handled: true, durationMs: 4_000};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await streamedSession.transcribe(file, true)).toBe(true);
+        expect(streamedSession.getSnapshot().cues.some(c => c.text.includes('Streamed speech.'))).toBe(true);
+
+        // 会话级：streamBlob 返回 handled: false 自动回退 decodeLocalMediaToPcm16k
+        const decodeFallback = vi.fn(async () => makeAudioBuffer(pcm2));
+        const fallbackSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: {
+                transcribePcm16: async () => ({text: 'Fallback ok.', segments: [{startMs: 0, endMs: 1_000, text: 'Fallback ok.'}]}),
+                streamBlob: async () => ({handled: false, fallback: 'whole-file'}),
+                close: vi.fn(),
+            },
+            decode: {decodeAudioData: decodeFallback},
+            onUpdate: () => undefined,
+        });
+        expect(await fallbackSession.transcribe(file, false)).toBe(true);
+        expect(decodeFallback).toHaveBeenCalledOnce();
+
+        // 会话级：streamBlob onWindow 内出错中止
+        const errorSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['tiny'], available: {tiny: true, base: false, small: false}};
+                }
+                if (msg.type === 'fluentReadPrepareLocalVideoModel') return {success: true, model: 'tiny'};
+                return {success: false, error: 'stream window boom'};
+            },
+            translate: async text => text,
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlob: async (req) => {
+                    await req.onWindow?.({startMs: 0, endMs: 2_000, pcm: pcm2, sequence: 0});
+                    await req.onWindow?.({startMs: 2_000, endMs: 4_000, pcm: pcm2, sequence: 1});
+                    return {handled: true};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await errorSession.transcribe(file, false)).toBe(false);
+        expect(errorSession.getSnapshot().error).toBe('stream window boom');
+
+        // 会话级：streamBlob 内无 segments 且在第二窗取消、以及 streamBlob 返回后已取消
+        let cancelAfterWin!: LocalMediaTranscriptionSession;
+        cancelAfterWin = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: {
+                transcribePcm16: async () => {
+                    cancelAfterWin.cancel();
+                    return {text: 'Cancelled win'};
+                },
+                streamBlob: async (req) => {
+                    await req.onWindow?.({startMs: 0, endMs: 2_000, pcm: pcm2, sequence: 0});
+                    await req.onWindow?.({startMs: 2_000, endMs: 4_000, pcm: pcm2, sequence: 1});
+                    return {handled: true};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await cancelAfterWin.transcribe(file, false)).toBe(false);
+
+        const noSegSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: {
+                transcribePcm16: vi.fn()
+                    .mockResolvedValueOnce({text: ''})
+                    .mockResolvedValueOnce({text: 'Partial trailing words'})
+                    .mockResolvedValueOnce({text: 'Plain text only.'}),
+                streamBlob: async (req) => {
+                    await req.onWindow?.({startMs: 0, endMs: 2_000, pcm: pcm2, sequence: 0});
+                    await req.onWindow?.({startMs: 2_000, endMs: 4_000, pcm: pcm2, sequence: 1});
+                    await req.onWindow?.({startMs: 4_000, endMs: 6_000, pcm: pcm2, sequence: 2});
+                    return {handled: true};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await noSegSession.transcribe(file, false)).toBe(true);
+        expect(noSegSession.getSnapshot().cues.some(c => c.text.includes('Plain text only.'))).toBe(true);
+    });
 });

@@ -1121,6 +1121,16 @@ describe('offscreen 本地模型进度通知边界', () => {
                 disposeLocalMediaBinaryChannel: disposeChannel,
             };
         });
+        let rejectDirectLoad = false;
+        const installDirectChannel = vi.fn(() => true);
+        const disposeDirectChannel = vi.fn();
+        vi.doMock('@/src/features/video-subtitle/offscreen/directMediaSource', () => {
+            if (rejectDirectLoad) throw new Error('direct chunk failed');
+            return {
+                installDirectMediaStreamChannel: installDirectChannel,
+                disposeDirectMediaStreamChannel: disposeDirectChannel,
+            };
+        });
         const channels: Array<{onmessage: ((e: {data: unknown}) => void) | null; postMessage: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>}> = [];
         class FakeBroadcastChannel {
             onmessage: ((e: {data: unknown}) => void) | null = null;
@@ -1171,6 +1181,20 @@ describe('offscreen 本地模型进度通知边界', () => {
         await vi.waitFor(() => expect(channels[0]!.close).toHaveBeenCalledOnce());
         expect(installChannel).toHaveBeenCalledOnce();
         expect(channels[0]!.postMessage).toHaveBeenCalledTimes(2);
+
+        // Direct media bootstrap: ignore non-ping, dedupe + bound pending pongs, lazy-load, pong, close
+        channels[1]!.onmessage?.({data: {kind: 'other', requestId: 'x'}});
+        expect(installDirectChannel).not.toHaveBeenCalled();
+        channels[1]!.postMessage.mockImplementationOnce(() => { throw new Error('sender closed'); });
+        channels[1]!.onmessage?.({data: {kind: 'stream-blob-ping', requestId: 'dup'}});
+        channels[1]!.onmessage?.({data: {kind: 'stream-blob-ping', requestId: 'dup'}});
+        for (let i = 0; i < 33; i += 1) {
+            channels[1]!.onmessage?.({data: {kind: 'stream-blob-ping', requestId: `d-${i}`}});
+        }
+        await vi.waitFor(() => expect(channels[1]!.close).toHaveBeenCalledOnce());
+        expect(installDirectChannel).toHaveBeenCalledOnce();
+        expect(channels[1]!.postMessage).toHaveBeenCalledTimes(32);
+
         vi.useFakeTimers();
         try {
             const keepAliveSent: unknown[] = [];
@@ -1190,20 +1214,26 @@ describe('offscreen 本地模型进度通知边界', () => {
         }
         page.dispatchEvent(new Event('pagehide'));
         expect(disposeChannel).toHaveBeenCalledOnce();
+        expect(disposeDirectChannel).toHaveBeenCalledOnce();
 
-        // Also cover bootstrap catch branch when video module import fails
+        // Also cover bootstrap catch branches when video/direct module imports fail
         vi.resetModules();
         rejectVideoLoad = true;
+        rejectDirectLoad = true;
         channels.length = 0;
         (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
         channels[0]!.onmessage?.({data: {kind: 'ping', requestId: 'fail'}});
+        channels[1]!.onmessage?.({data: {kind: 'stream-blob-ping', requestId: 'direct-fail'}});
         await vi.waitFor(() => expect(channels[0]!.close).not.toHaveBeenCalled());
+        await vi.waitFor(() => expect(channels[1]!.close).not.toHaveBeenCalled());
         page.dispatchEvent(new Event('pagehide'));
         expect(channels[0]!.close).toHaveBeenCalledOnce();
+        expect(channels[1]!.close).toHaveBeenCalledOnce();
 
         vi.doUnmock('@/src/platform/browser/edgeHardwareProbe');
         vi.doUnmock('@/src/features/image-translation/services/mangaOcrAssets');
         vi.doUnmock('@/src/features/local-tts/offscreen/modelCache');
+        vi.doUnmock('@/src/features/video-subtitle/offscreen/directMediaSource');
     });
 
     it('emits 15s MV3 keep-alive heartbeats while video AI prepare/transcribe run and clears timers on finish or dispose', async () => {

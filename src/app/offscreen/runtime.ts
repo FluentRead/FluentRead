@@ -27,8 +27,11 @@ type ChromeTranslationModule = typeof import('./translation');
 type LocalTranslationModule = typeof import('@/src/features/local-translation/offscreen/translation');
 type ReadingAnnotationRuntime = ReturnType<typeof import('@/src/features/video-subtitle/offscreen/readingAnnotation').createReadingAnnotationRuntime>;
 type VideoTranscriptionModule = typeof import('@/src/features/video-subtitle/offscreen/transcription');
+type DirectMediaSourceModule = typeof import('@/src/features/video-subtitle/offscreen/directMediaSource');
 type VideoModelCacheModule = typeof import('@/src/features/video-subtitle/offscreen/modelCache');
 type LocalTtsModule = typeof import('@/src/features/local-tts/offscreen/tts');
+
+const DIRECT_MEDIA_STREAM_CHANNEL_NAME = 'fluentread-direct-media-stream-v1';
 
 type NativeBase64Decoder = (encoded: string) => Uint8Array;
 
@@ -259,6 +262,47 @@ export function startOffscreenApp(): void {
             void videoTranscription.load().catch((error) => {
                 console.warn('[FluentRead] 视频转写模块引导加载失败', error);
                 pendingBootstrapPongs.clear();
+            });
+        };
+    }
+    let closeDirectMediaBootstrap: (() => void) | undefined;
+    const pendingDirectMediaPongs = new Set<string>();
+    const directMediaSource = createLazyLoader<DirectMediaSourceModule>(
+        async () => {
+            const mod = await import('@/src/features/video-subtitle/offscreen/directMediaSource');
+            mod.installDirectMediaStreamChannel();
+            closeDirectMediaBootstrap?.();
+            return mod;
+        },
+        (mod) => { mod.disposeDirectMediaStreamChannel(); },
+    );
+    if (typeof BroadcastChannel !== 'undefined') {
+        const directBootstrapChannel = new BroadcastChannel(DIRECT_MEDIA_STREAM_CHANNEL_NAME);
+        let directBootstrapClosed = false;
+        closeDirectMediaBootstrap = () => {
+            if (directBootstrapClosed) return;
+            directBootstrapClosed = true;
+            directBootstrapChannel.onmessage = null;
+            for (const requestId of pendingDirectMediaPongs) {
+                try {
+                    directBootstrapChannel.postMessage({kind: 'stream-blob-pong', requestId});
+                } catch { /* 发送端已关闭时忽略迟到 pong。 */ }
+            }
+            pendingDirectMediaPongs.clear();
+            directBootstrapChannel.close();
+        };
+        directBootstrapChannel.onmessage = (event: MessageEvent<unknown>) => {
+            const data = event.data as {kind?: unknown; requestId?: unknown} | null;
+            if (!data || data.kind !== 'stream-blob-ping' || typeof data.requestId !== 'string') return;
+            if (!pendingDirectMediaPongs.has(data.requestId)) {
+                if (pendingDirectMediaPongs.size >= MAX_BOOTSTRAP_PONGS) {
+                    pendingDirectMediaPongs.delete(pendingDirectMediaPongs.values().next().value!);
+                }
+                pendingDirectMediaPongs.add(data.requestId);
+            }
+            void directMediaSource.load().catch((error) => {
+                console.warn('[FluentRead] 直连媒体流模块引导加载失败', error);
+                pendingDirectMediaPongs.clear();
             });
         };
     }
@@ -565,6 +609,8 @@ export function startOffscreenApp(): void {
         localTts.dispose();
         videoTranscription.dispose();
         closeLocalMediaBootstrap?.();
+        directMediaSource.dispose();
+        closeDirectMediaBootstrap?.();
         videoModelCache.dispose();
         sharedLocalModelResidency.reset();
     }, {once: true});

@@ -708,4 +708,86 @@ describe('native video runtime hydration gate', () => {
             vi.resetModules();
         }
     });
+    it('routes Bilibili DNR audio chunks and direct media stream preparation with strict validation and Safari fallback', async () => {
+        const offscreen = {hasDocument: vi.fn(), ensureDocument: vi.fn(), send: vi.fn(), sendIfPresent: vi.fn()} as unknown as import('@/src/platform/offscreen/client').OffscreenClient;
+        const storage = {get: vi.fn(async () => ({})), set: vi.fn(async () => undefined)};
+        const url = 'https://audio.bilivideo.com/test.m4s';
+        const bilibiliReferrer = vi.fn(async <T>(_u: string, op: () => Promise<T>) => op());
+        let dnrAvailable = true;
+        const fetchMock = vi.fn<typeof fetch>()
+            .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), {status: 206, headers: {'content-range': 'bytes 0-2/10'}}))
+            .mockResolvedValueOnce(new Response(new Uint8Array([4, 5]), {status: 200}))
+            .mockResolvedValueOnce(new Response('denied', {status: 403}))
+            .mockResolvedValueOnce(new Response('big', {status: 200, headers: {'content-length': '100'}}))
+            .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3, 4, 5]), {status: 200}));
+        const handlers = createVideoSubtitleBackgroundHandlers({
+            offscreen,
+            storage,
+            bilibiliReferrer: bilibiliReferrer as unknown as NonNullable<import('@/src/features/video-subtitle/background/handlers').VideoSubtitleBackgroundDependencies['bilibiliReferrer']>,
+            hasBilibiliReferrerSupport: () => dnrAvailable,
+            fetch: fetchMock,
+        });
+        const fetchChunk = find(handlers, 'fluentReadFetchBilibiliAudioChunk');
+        const prepareDirect = find(handlers, 'fluentReadPrepareDirectMediaStream');
+
+        await expect(fetchChunk.handle(null, {})).rejects.toThrow('无效的 B 站');
+        await expect(fetchChunk.handle({url: 'https://evil.example/a.m4s'}, {})).rejects.toThrow('无效的 B 站');
+        await expect(fetchChunk.handle({url, rangeStart: -1}, {})).rejects.toThrow('字节范围');
+        await expect(fetchChunk.handle({url, rangeStart: 5, rangeEnd: 2}, {})).rejects.toThrow('字节范围');
+
+        expect(await fetchChunk.handle({url, rangeStart: 0, rangeEnd: 2, maxBytes: 1024}, {})).toEqual({
+            success: true,
+            status: 206,
+            totalBytes: 10,
+            audioBase64: btoa(String.fromCharCode(1, 2, 3)),
+        });
+        expect(bilibiliReferrer).toHaveBeenCalledTimes(1);
+        expect(await fetchChunk.handle({url, rangeStart: 3}, {})).toEqual({
+            success: true,
+            status: 200,
+            audioBase64: btoa(String.fromCharCode(4, 5)),
+        });
+        expect(await fetchChunk.handle({url}, {})).toEqual({
+            success: true,
+            fallback: 'content-script-range',
+            reason: 'http-auth-required',
+            status: 403,
+        });
+        await expect(fetchChunk.handle({url, maxBytes: 4}, {})).rejects.toThrow('无效或过大');
+        await expect(fetchChunk.handle({url, maxBytes: 4}, {})).rejects.toThrow('超过读取上限');
+
+        expect(await prepareDirect.handle({kind: 'bilibili-dash', candidateUrls: [url, 'https://evil.example/x']}, {})).toEqual({
+            success: true, mode: 'offscreen', dnrAvailable: true, candidateUrls: [url],
+        });
+        expect(await prepareDirect.handle({kind: 'bilibili-dash', candidateUrls: ['https://evil.example/x']}, {})).toEqual({
+            success: true, mode: 'content-script-range', reason: 'no-valid-candidate-url', candidateUrls: [],
+        });
+        expect(await prepareDirect.handle({kind: 'bilibili-dash'}, {})).toEqual({
+            success: true, mode: 'content-script-range', reason: 'no-valid-candidate-url', candidateUrls: [],
+        });
+
+        dnrAvailable = false;
+        expect(await fetchChunk.handle({url}, {})).toEqual({success: true, fallback: 'content-script-range', reason: 'dnr-unavailable'});
+        expect(await prepareDirect.handle({kind: 'bilibili-dash', candidateUrls: [url]}, {})).toEqual({
+            success: true, mode: 'content-script-range', reason: 'dnr-unavailable', candidateUrls: [url],
+        });
+
+        expect(await prepareDirect.handle({kind: 'url', url: 'blob:https://x.com/1'}, {})).toEqual({success: true, mode: 'playback', reason: 'ephemeral-url'});
+        expect(await prepareDirect.handle({kind: 'hls', url: 'ftp://x.com/a.m3u8'}, {})).toEqual({success: true, mode: 'playback', reason: 'unsupported-protocol'});
+        expect(await prepareDirect.handle({kind: 'hls', url: 'not-a-url'}, {})).toEqual({success: true, mode: 'playback', reason: 'invalid-url'});
+        expect(await prepareDirect.handle({kind: 'hls', url: 'https://video.twimg.com/a.m3u8', candidateUrls: ['https://video.twimg.com/b.m3u8', 'ftp://bad']}, {})).toEqual({
+            success: true, mode: 'offscreen', dnrAvailable: false, url: 'https://video.twimg.com/a.m3u8', candidateUrls: ['https://video.twimg.com/b.m3u8'],
+        });
+        expect(await prepareDirect.handle({kind: 'url', url: 'https://video.twimg.com/a.mp4'}, {})).toEqual({
+            success: true, mode: 'offscreen', dnrAvailable: false, url: 'https://video.twimg.com/a.mp4', candidateUrls: [],
+        });
+        expect(await prepareDirect.handle({kind: 'url'}, {})).toEqual({success: true, mode: 'playback', reason: 'ephemeral-url'});
+        await expect(prepareDirect.handle(null, {})).rejects.toThrow('直连媒体流描述符');
+
+        const defaultHandlers = createVideoSubtitleBackgroundHandlers({offscreen, storage});
+        vi.stubGlobal('browser', undefined);
+        expect(await find(defaultHandlers, 'fluentReadFetchBilibiliAudioChunk').handle({url}, {})).toEqual({
+            success: true, fallback: 'content-script-range', reason: 'dnr-unavailable',
+        });
+    });
 });

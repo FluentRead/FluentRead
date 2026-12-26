@@ -1631,6 +1631,9 @@ export default defineConfig({
                 'src/features/writing-assistant/ui/composables/useWritingVersions.ts',
                 'src/features/video-subtitle/offscreen/whisperFastLogits.ts',
                 'src/features/video-subtitle/offscreen/whisperMelSpectrogram.ts',
+                'src/features/video-subtitle/background/bilibiliReferrer.ts',
+                'src/features/video-subtitle/offscreen/directMediaSource.ts',
+                'src/features/video-subtitle/offscreen/streamingAudioDecoder.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

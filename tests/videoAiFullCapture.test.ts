@@ -2268,4 +2268,193 @@ describe('HTML live and long-media playback capture', () => {
     expect(progressSnapshots.length).toBeGreaterThan(0);
     controller.destroy();
   });
+  it('lifts 20m/48MB caps for streamAudio, forwards seekToMs, skips ambient silence, and enforces 20m cap on Tier 3 fallback', async () => {
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, setTimeout, clearTimeout});
+    vi.stubGlobal('MediaStream', FullFakeMediaStream);
+    const speech = new Float32Array(16_000).fill(0.08);
+    const silence = new Float32Array(16_000);
+    const complete = vi.fn<(cues: VideoAiStabilizedCue[], sessionId: number) => Promise<void>>(async () => undefined);
+    const onError = vi.fn();
+    const onCuesProgress = vi.fn();
+    const transcribe = vi.fn(async () => ({text: 'Long streamed line.', segments: [{startMs: 0, endMs: 1_000, text: 'Long streamed line.'}]}));
+    const seenSeek: Array<number | undefined> = [];
+
+    const controller = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 3_600, currentSrc: 'https://video.example/long.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, _signal, opts) => {
+        seenSeek.push(opts.seekToMs);
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: silence, sequence: 0});
+        await opts.onWindow({startMs: 1_000, endMs: 2_000, pcm: speech, sequence: 1});
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onCuesProgress,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    controller.seekToMs(12_000);
+    expect(controller.start()).toBe(true);
+    await vi.waitFor(() => expect(controller.getPhase()).not.toBe('capturing'));
+    await vi.waitFor(() => expect(controller.getPhase()).not.toBe('transcribing'));
+    await vi.waitFor(() => expect(controller.getPhase()).not.toBe('translating'));
+    expect(controller.getError()).toBe('');
+    expect(controller.getPhase()).toBe('ready');
+    expect(seenSeek).toEqual([12_000]);
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledOnce();
+    expect(controller.getProgress().durationMs).toBe(3_600_000);
+    controller.destroy();
+
+    // seekToMs option callback and empty/silent streamAudio failure
+    const silentCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 2_000, currentSrc: 'https://video.example/silent.mp4', src: ''} as unknown as HTMLMediaElement),
+      seekToMs: () => 500,
+      streamAudio: async (_video, _signal, opts) => {
+        seenSeek.push(opts.seekToMs);
+        await opts.onWindow({startMs: 500, endMs: 1_500, pcm: silence, sequence: 0});
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    silentCtrl.seekToMs(-10);
+    expect(silentCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(silentCtrl.getPhase()).toBe('error'));
+    expect(seenSeek[1]).toBe(500);
+    expect(silentCtrl.getError()).toContain('没有捕获到可识别的视频音频');
+    silentCtrl.destroy();
+
+    // streamAudio returns skipped -> error; returns unhandled on >20m -> Tier 3 cap error
+    const skippedCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 10, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, _signal, opts) => {
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: speech, sequence: 0});
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe: async () => ({skipped: true}),
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(skippedCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(skippedCtrl.getPhase()).toBe('error'));
+    expect(skippedCtrl.getError()).toContain('跳过');
+    skippedCtrl.destroy();
+
+    const fallbackLongCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 1_800, currentSrc: 'https://video.example/long.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async () => ({handled: false, fallbackReason: 'av-drift'}),
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(fallbackLongCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(fallbackLongCtrl.getPhase()).toBe('error'));
+    expect(fallbackLongCtrl.getError()).toContain('20 分钟');
+    fallbackLongCtrl.destroy();
+
+    const streamingFlagOnlyCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 1_800, currentSrc: 'https://video.example/long.mp4', src: ''} as unknown as HTMLMediaElement),
+      streaming: true,
+      getAudio: async () => speech,
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(streamingFlagOnlyCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(streamingFlagOnlyCtrl.getPhase()).toBe('error'));
+    expect(streamingFlagOnlyCtrl.getError()).toContain('20 分钟');
+    streamingFlagOnlyCtrl.destroy();
+
+    // 取消中断 streamAudio（onWindow 内与返回后）
+    const abortCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 60, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, signal, opts) => {
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: speech, sequence: 0});
+        expect(signal.aborted).toBe(true);
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe: async () => {
+        abortCtrl.cancel();
+        return {text: 'late'};
+      },
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(abortCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(abortCtrl.getPhase()).toBe('idle'));
+    abortCtrl.destroy();
+
+    const preAbortWindowCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: NaN, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, _signal, opts) => {
+        preAbortWindowCtrl.cancel();
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: speech, sequence: 0});
+        return {handled: true};
+      },
+      getModel: () => 'tiny',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(preAbortWindowCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(preAbortWindowCtrl.getPhase()).toBe('idle'));
+    preAbortWindowCtrl.destroy();
+
+    const abortAfterStreamCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: NaN, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async () => {
+        abortAfterStreamCtrl.cancel();
+        return {handled: true};
+      },
+      getModel: () => 'tiny',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(abortAfterStreamCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(abortAfterStreamCtrl.getPhase()).toBe('idle'));
+    abortAfterStreamCtrl.destroy();
+
+    // 无时长（NaN）与空字幕结果
+    const noCueCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: NaN, currentSrc: 'https://video.example/a.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamAudio: async (_video, _signal, opts) => {
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: speech, sequence: 0});
+        return {handled: true};
+      },
+      getModel: () => 'tiny',
+      isSupported: () => true,
+      transcribe: async () => ({text: '', segments: []}),
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(noCueCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(noCueCtrl.getPhase()).toBe('error'));
+    expect(noCueCtrl.getError()).toContain('Base');
+    noCueCtrl.destroy();
+  });
 });

@@ -138,7 +138,7 @@
     "lzo1x": "1.0.1",
     "mathml-to-latex": "1.8.0",
     "mediabunny": "^1.66.8",
-    "onnxruntime-web": "1.23.2",
+    "onnxruntime-web": "1.31.1",
     "pako": "2.1.0",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",

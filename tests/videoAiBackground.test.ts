@@ -249,7 +249,7 @@ describe('video subtitle background ownership', () => {
     it('returns normalized downloaded model state through a background-only query', async () => {
         const {handlers} = setup();
         const result = await find(handlers, 'fluentReadGetLocalVideoModelState').handle({type: 'fluentReadGetLocalVideoModelState'}, context(1));
-        expect(result).toEqual({success: true, models: [], localModels: [], sharedModels: [], available: {tiny: false, base: false, small: false}});
+        expect(result).toEqual({success: true, models: [], localModels: [], sharedModels: [], available: {tiny: false, base: false, small: false, 'sensevoice-small': false}});
     });
     it('queries active offscreen downloads via sendIfPresent without creating offscreen', async () => {
         const {handlers, offscreen} = setup();
@@ -277,7 +277,7 @@ describe('video subtitle background ownership', () => {
         const {handlers, offscreen, storage} = setup();
         storage.get.mockResolvedValue({fluentReadVideoLocalTranscriptionModels: ['tiny', 'base', 'small']});
         const fetcher = vi.fn(), worker = vi.fn(); vi.stubGlobal('fetch', fetcher); vi.stubGlobal('Worker', worker);
-        await expect(find(handlers, 'fluentReadGetLocalVideoModelState').handle({}, context(1))).resolves.toEqual({success: true, models: ['base', 'small'], localModels: ['base', 'small'], sharedModels: [], available: {tiny: false, base: true, small: true}});
+        await expect(find(handlers, 'fluentReadGetLocalVideoModelState').handle({}, context(1))).resolves.toEqual({success: true, models: ['base', 'small'], localModels: ['base', 'small'], sharedModels: [], available: {tiny: false, base: true, small: true, 'sensevoice-small': false}});
         expect(storage.set).not.toHaveBeenCalled(); expect(offscreen.send).not.toHaveBeenCalled(); expect(offscreen.ensureDocument).not.toHaveBeenCalled();
         expect(fetcher).not.toHaveBeenCalled(); expect(worker).not.toHaveBeenCalled();
     });

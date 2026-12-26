@@ -20,6 +20,8 @@ import {
   VIDEO_AI_MODEL_REVISION,
   VIDEO_AI_Q4_MODEL_FILES,
   VIDEO_AI_Q8_MODEL_FILES,
+  VIDEO_AI_SENSEVOICE_MODEL_FILES,
+  VIDEO_AI_SENSEVOICE_MODEL_REVISION,
   VIDEO_AI_SMALL_MODEL_FILES,
   getVideoAiModelFileSets,
   type VideoAiModelFile,
@@ -38,11 +40,14 @@ export {
   VIDEO_AI_MODEL_REVISION,
   VIDEO_AI_Q4_MODEL_FILES,
   VIDEO_AI_Q8_MODEL_FILES,
+  VIDEO_AI_SENSEVOICE_MODEL_FILES,
+  VIDEO_AI_SENSEVOICE_MODEL_REVISION,
   VIDEO_AI_SMALL_MODEL_FILES,
 };
 
 export const VIDEO_AI_MODEL_REMOTE_HOST = 'https://modelscope.cn/models/';
 export const VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE = '{model}/resolve/{revision}/';
+export const VIDEO_AI_SENSEVOICE_REMOTE_HOST = 'https://huggingface.co/';
 
 const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
 const MODEL_FILE_DOWNLOAD_TIMEOUT_MS = 120_000;
@@ -71,7 +76,11 @@ function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number, timeoutM
 }
 
 export function getVideoAiModelFileUrl(model: unknown, file: string): string {
-  const modelId = getVideoLocalTranscriptionModelId(normalizeVideoLocalTranscriptionModel(model));
+  const normalized = normalizeVideoLocalTranscriptionModel(model);
+  const modelId = getVideoLocalTranscriptionModelId(normalized);
+  if (normalized === 'sensevoice-small') {
+    return `${VIDEO_AI_SENSEVOICE_REMOTE_HOST}${modelId}/resolve/${VIDEO_AI_SENSEVOICE_MODEL_REVISION}/${file}`;
+  }
   return `${VIDEO_AI_MODEL_REMOTE_HOST}${modelId}/resolve/${VIDEO_AI_MODEL_REVISION}/${file}`;
 }
 
@@ -220,17 +229,20 @@ export async function cacheVideoAiModelFiles(
   const resolved = await createVideoAiModelCache();
   const cache = resolved.cache;
 
-  const files = dtype === 'fp16'
-    ? VIDEO_AI_FP16_MODEL_FILES
-    : dtype === 'q8'
-      ? VIDEO_AI_Q8_MODEL_FILES
-      : normalizedModel === 'small'
-        ? VIDEO_AI_SMALL_MODEL_FILES
-        : VIDEO_AI_Q4_MODEL_FILES;
-  // q8 与 fp16 没有固定预计总量，各文件报出大小后给出精确合计；q4 保留既有 100/150/590 MB 预估。
+  const isSenseVoice = normalizedModel === 'sensevoice-small';
+  const files = isSenseVoice
+    ? VIDEO_AI_SENSEVOICE_MODEL_FILES
+    : dtype === 'fp16'
+      ? VIDEO_AI_FP16_MODEL_FILES
+      : dtype === 'q8'
+        ? VIDEO_AI_Q8_MODEL_FILES
+        : normalizedModel === 'small'
+          ? VIDEO_AI_SMALL_MODEL_FILES
+          : VIDEO_AI_Q4_MODEL_FILES;
+  // q8 与 fp16 没有固定预计总量，各文件报出大小后给出精确合计；q4 与 SenseVoice 使用预估总量。
   const tracker = createDownloadProgressTracker(
     files.length,
-    dtype === 'q4' ? getVideoLocalTranscriptionDownloadBytes(normalizedModel) : 0,
+    isSenseVoice || dtype === 'q4' ? getVideoLocalTranscriptionDownloadBytes(normalizedModel) : 0,
     progress => onProgress?.(progress),
   );
   const sessionMemory = createModelDownloadSessionMemory();
@@ -313,8 +325,8 @@ export async function cacheVideoAiModelFiles(
           throw error;
         }
       }, {
-        timeoutMs: normalizedModel === 'small' ? 300_000 : MODEL_FILE_DOWNLOAD_TIMEOUT_MS,
-        maxBytes: (normalizedModel === 'small' && (file === 'onnx/encoder_model.onnx' || file === 'onnx/decoder_model_merged_fp16.onnx') ? 384 : 256) * 1024 * 1024,
+        timeoutMs: normalizedModel === 'small' || isSenseVoice ? 300_000 : MODEL_FILE_DOWNLOAD_TIMEOUT_MS,
+        maxBytes: (isSenseVoice || (normalizedModel === 'small' && (file === 'onnx/encoder_model.onnx' || file === 'onnx/decoder_model_merged_fp16.onnx')) ? 384 : 256) * 1024 * 1024,
         signal: controller.signal,
         onProgress: progress.advance,
         onSourceStatus: tracker.transfer,

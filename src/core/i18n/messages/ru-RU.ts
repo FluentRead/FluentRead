@@ -19,6 +19,7 @@ import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
+import {videoAsrTurboMessages, videoAsrTurboLegacyText} from './videoAsrTurbo';
 import {selectionDictionaryMessages} from './selectionDictionary';
 import {sectionTranslationRulesRussianMessages} from './sectionTranslationRulesRussian';
 import {sectionTranslationRulesLegacyText} from './sectionTranslationRulesLegacy';
@@ -514,6 +515,7 @@ export const ruRUMessages: Record<keyof typeof enUSMessages, string> = {
     ...readingMemoryMessages["ru-RU"],
     ...modelThinkingMessages["ru-RU"],
     ...videoSubtitleShortcutMessages["ru-RU"],
+    ...videoAsrTurboMessages["ru-RU"],
     ...sectionTranslationRulesRussianMessages,
     "settings.requestLimits.retryIntervals": "Интервалы повторов",
     "settings.requestLimits.apiKeyRecovery": "Пауза неисправного API Key",
@@ -2262,6 +2264,7 @@ const ruRULegacyTextBase: Readonly<Record<string, string>> = {
     ...task7LegacyText['ru-RU'],
     ...interfaceSkinRandomLegacyText['ru-RU'],
     ...sharedVideoModelLegacyText['ru-RU'],
+    ...videoAsrTurboLegacyText['ru-RU'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'Клавиши MiMo pay-as-you-go обычно начинаются с sk-; Пожалуйста, убедитесь, что ключ взят со страницы ключей API.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'Инициализация сервиса OCR не удалась. Пожалуйста, откройте страницу настроек и попробуйте снова.',
     'Offscreen 文档': 'Документ за кадром',

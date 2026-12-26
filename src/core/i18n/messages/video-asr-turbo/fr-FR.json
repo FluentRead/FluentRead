@@ -1,0 +1,11 @@
+{
+  "messages": {
+    "video.modelSenseVoiceName": "Turbo (SenseVoice)",
+    "video.modelSenseVoiceHint": "Reconnaissance rapide zh/en/ja/ko/yue avec horodatage par mot (60 ms) ; repli auto vers Whisper Small pour les autres langues",
+    "video.modelSenseVoiceLicense": "Licence : FunASR Model License v1.1"
+  },
+  "legacy": {
+    "SenseVoice Small（极速模型）": "SenseVoice Small (turbo)",
+    "中英日韩粤极速识别，提供 60 ms 词级时间戳；其他语言自动回退 Whisper Small。": "Reconnaissance rapide zh/en/ja/ko/yue avec horodatage par mot de 60 ms ; repli automatique vers Whisper Small pour les autres langues."
+  }
+}

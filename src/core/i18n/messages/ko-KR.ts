@@ -19,6 +19,7 @@ import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
+import {videoAsrTurboMessages, videoAsrTurboLegacyText} from './videoAsrTurbo';
 import {selectionDictionaryMessages} from './selectionDictionary';
 import {sectionTranslationRulesKoreanMessages} from './sectionTranslationRulesAsian';
 import {mimoRetirementLegacyText} from './mimoRetirement';
@@ -514,6 +515,7 @@ export const koKRMessages: Record<keyof typeof enUSMessages, string> = {
     ...readingMemoryMessages["ko-KR"],
     ...modelThinkingMessages["ko-KR"],
     ...videoSubtitleShortcutMessages["ko-KR"],
+    ...videoAsrTurboMessages["ko-KR"],
     ...sectionTranslationRulesKoreanMessages,
     "settings.requestLimits.retryIntervals": "재시도 간격",
     "settings.requestLimits.apiKeyRecovery": "실패한 Key 쿨다운",
@@ -2262,6 +2264,7 @@ const koKRLegacyTextBase: Readonly<Record<string, string>> = {
     ...task7LegacyText['ko-KR'],
     ...interfaceSkinRandomLegacyText['ko-KR'],
     ...sharedVideoModelLegacyText['ko-KR'],
+    ...videoAsrTurboLegacyText['ko-KR'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'MiMo의 페이 페이 유 키는 보통 sk-로 시작합니다; 키가 API 키 페이지에서 가져오는지 꼭 확인해 주세요.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'OCR 서비스 초기화가 실패했습니다. 설정 페이지를 다시 열고 다시 시도해 주세요.',
     'Offscreen 文档': '오프스크린 문서',

@@ -27,7 +27,7 @@ export interface VideoWorkerResponse extends Partial<VideoTranscriptionResult> {
 }
 const audio: Validator<Float32Array> = (value): value is Float32Array => value instanceof Float32Array;
 const request = shape<VideoWorkerRequest>({
-    requestId: isPositiveSafeInteger, type: oneOf('prepare', 'transcribe'), model: optional(oneOf('tiny', 'base', 'small')),
+    requestId: isPositiveSafeInteger, type: oneOf('prepare', 'transcribe'), model: optional(oneOf('tiny', 'base', 'small', 'sensevoice-small')),
     sourceLanguage: optional(isString), languageSessionKey: optional(isString), audio: optional(audio), device: optional(oneOf('wasm')),
     singleThreadWasm: optional(isBoolean),
 });

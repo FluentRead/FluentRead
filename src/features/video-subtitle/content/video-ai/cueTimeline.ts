@@ -4,6 +4,7 @@
  * 主要内容：处理重叠窗口（先比较时间再比较文本，远离的 cue 跳过分词与 LCS）、短暂时间孔洞、迟到识别元数据和严格播放头可见性，将完成的识别字幕转换为可立即回放的原文时间轴。
  * 模块边界：只处理时间轴数据结构，不读取播放器、不触发翻译，也不修改页面 DOM。
  */
+import type { VideoTranscriptionWordTiming } from '@/src/core/messaging/video';
 import type { VideoSubtitleCue } from '../youtubeSubtitleData';
 import {
   areVideoAiTranscriptCorrectionVariants,
@@ -27,7 +28,40 @@ export const VIDEO_AI_MAX_CUE_COUNT = 1_200;
 
 type VideoAiTimelineCue = VideoSubtitleCue
   & Partial<Pick<VideoAiStabilizedCue, 'availableAtMs' | 'spokenEndMs'>>
-  & { translationAvailableAtMs?: number };
+  & { translationAvailableAtMs?: number; words?: VideoTranscriptionWordTiming[] };
+
+function clipCueWords(
+  words: readonly VideoTranscriptionWordTiming[] | undefined,
+  startMs: number,
+  endMs: number,
+): VideoTranscriptionWordTiming[] | undefined {
+  if (!words || words.length === 0) return undefined;
+  const clipped: VideoTranscriptionWordTiming[] = [];
+  for (const word of words) {
+    if (word.endMs < startMs || word.startMs >= endMs) continue;
+    const nextStart = Math.max(startMs, word.startMs);
+    const nextEnd = Math.min(endMs, Math.max(nextStart, word.endMs));
+    clipped.push({text: word.text, startMs: nextStart, endMs: nextEnd});
+  }
+  return clipped.length > 0 ? clipped : undefined;
+}
+
+function mergeCueWords(
+  previousWords: readonly VideoTranscriptionWordTiming[] | undefined,
+  nextWords: readonly VideoTranscriptionWordTiming[] | undefined,
+  startMs: number,
+  endMs: number,
+  correctionVariant: boolean,
+): VideoTranscriptionWordTiming[] | undefined {
+  const prevClipped = clipCueWords(previousWords, startMs, endMs);
+  const nextClipped = clipCueWords(nextWords, startMs, endMs);
+  if (correctionVariant) return nextClipped ?? prevClipped;
+  if (!prevClipped) return nextClipped;
+  if (!nextClipped) return prevClipped;
+  const splitStartMs = nextClipped[0]!.startMs;
+  const merged = [...prevClipped.filter((word) => word.startMs < splitStartMs), ...nextClipped];
+  return merged.length > 0 ? merged : undefined;
+}
 
 function normalizeCueText(text: string): string {
   return text.replace(/[\s\u3000]+/g, ' ').trim();
@@ -73,10 +107,12 @@ function getAiCueSpokenEndMs(cue: VideoSubtitleCue): number {
 
 function normalizeVideoAiCueEnd(cue: VideoAiTimelineCue): VideoAiTimelineCue {
   const spokenEndMs = getAiCueSpokenEndMs(cue);
+  const words = clipCueWords(cue.words, cue.startMs, spokenEndMs);
   return {
     ...cue,
     durationMs: Math.max(1, spokenEndMs - cue.startMs),
     spokenEndMs,
+    ...(words ? {words} : {}),
   };
 }
 
@@ -118,11 +154,15 @@ export function normalizeVideoAiSubtitleTimeline(cues: VideoSubtitleCue[]): Vide
     const previousSpokenEndMs = getAiCueSpokenEndMs(previous);
     if (cue.startMs < previousSpokenEndMs) {
       const boundedEndMs = Math.max(previous.startMs, cue.startMs);
-      result[result.length - 1] = {
+      const clippedWords = clipCueWords(previous.words, previous.startMs, boundedEndMs);
+      const nextPrevious: VideoAiTimelineCue = {
         ...previous,
         durationMs: Math.max(1, boundedEndMs - previous.startMs),
         spokenEndMs: boundedEndMs,
       };
+      if (clippedWords) nextPrevious.words = clippedWords;
+      else delete nextPrevious.words;
+      result[result.length - 1] = nextPrevious;
     } else if (typeof previous.spokenEndMs === 'number' && Number.isFinite(previous.spokenEndMs)) {
       // 保留 spoken gap：展示时长不能把静音区间重新填回上一句。
       result[result.length - 1] = {
@@ -155,7 +195,7 @@ export function mergeVideoAiSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtitl
     .sort((left, right) => left.startMs - right.startMs);
 
   const result: VideoAiTimelineCue[] = [];
-  for (const cue of ordered) {
+  for (const cue of ordered as VideoAiTimelineCue[]) {
     const previous = result[result.length - 1];
     if (!previous) {
       result.push(cue);
@@ -173,7 +213,8 @@ export function mergeVideoAiSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtitl
       const endMs = Math.max(previousEndMs, getAiCueEndMs(cue));
       const mergedText = correctionVariant ? cue.text : mergeVideoAiTranscriptText(previous.text, cue.text);
       const textChanged = mergedText !== previous.text;
-      result[result.length - 1] = {
+      const mergedWords = mergeCueWords(previous.words, cue.words, startMs, endMs, correctionVariant);
+      const nextCue: VideoAiTimelineCue = {
         ...previous,
         ...cue,
         startMs,
@@ -188,6 +229,9 @@ export function mergeVideoAiSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtitl
           getAiCueTranslationAvailableAtMs(cue),
         ) || undefined,
       };
+      if (mergedWords) nextCue.words = mergedWords;
+      else delete nextCue.words;
+      result[result.length - 1] = nextCue;
       continue;
     }
 
@@ -198,6 +242,11 @@ export function mergeVideoAiSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtitl
     }
     if (cue.startMs > previous.startMs && cue.startMs < previousEndMs) {
       previous.durationMs = Math.max(VIDEO_AI_CUE_MIN_DURATION_MS, cue.startMs - previous.startMs);
+      if (previous.words) {
+        const clipped = clipCueWords(previous.words, previous.startMs, cue.startMs);
+        if (clipped) previous.words = clipped;
+        else delete previous.words;
+      }
     }
     result.push(cue);
   }

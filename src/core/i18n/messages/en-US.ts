@@ -20,6 +20,7 @@ import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
+import {videoAsrTurboMessages, videoAsrTurboLegacyText} from './videoAsrTurbo';
 import {selectionDictionaryMessages} from './selectionDictionary';
 import {sectionTranslationRulesEnglishMessages} from './sectionTranslationRules';
 import {mimoRetirementLegacyText} from './mimoRetirement';
@@ -514,6 +515,7 @@ export const enUSMessages = {
     ...readingMemoryMessages["en-US"],
     ...modelThinkingMessages["en-US"],
     ...videoSubtitleShortcutMessages["en-US"],
+    ...videoAsrTurboMessages["en-US"],
     ...sectionTranslationRulesEnglishMessages,
     ...translationFontAlignmentMessages["en-US"],
     "settings.requestLimits.retryIntervals": "Retry intervals",
@@ -2253,6 +2255,7 @@ const enUSLegacyTextBase: Readonly<Record<string, string>> = {
     ...task7LegacyText['en-US'],
     ...interfaceSkinRandomLegacyText['en-US'],
     ...sharedVideoModelLegacyText['en-US'],
+    ...videoAsrTurboLegacyText['en-US'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'MiMo pay-as-you-go keys usually start with sk-; Please make sure the Key comes from the API Keys page.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'OCR service initialization failed. Please reopen the settings page and try again.',
     'Offscreen 文档': 'Offscreen document',

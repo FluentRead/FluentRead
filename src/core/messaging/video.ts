@@ -9,8 +9,8 @@ import type {VideoTranscriptionProvider} from '@/src/core/config/model';
 import {inferenceResponse as response} from './inference';
 import {arrayOf, isBoolean, isFiniteNumber, isNonEmptyString, isString, oneOf, optional, parseMessage, shape, type Validator} from './validation';
 const backend = oneOf('webgpu', 'wasm');
-const videoModel = oneOf('tiny', 'base', 'small');
-export type VideoTranscriptionModel = 'tiny' | 'base' | 'small';
+const videoModel = oneOf('tiny', 'base', 'small', 'sensevoice-small');
+export type VideoTranscriptionModel = 'tiny' | 'base' | 'small' | 'sensevoice-small';
 export const NATIVE_QWEN_ASR_MODEL = 'Qwen/Qwen3-ASR-1.7B' as const;
 export type VideoTranscriptionCancelReason = 'cancel' | 'complete';
 export interface VideoRecognitionMetadata {
@@ -21,7 +21,8 @@ export interface VideoRecognitionMetadata {
     encoderDtype?: 'fp32' | 'fp16' | 'q4' | 'q8';
     decoderDtype?: 'fp32' | 'fp16' | 'q4' | 'q8';
 }
-export interface VideoTranscriptionSegment {startMs: number; endMs: number; text: string}
+export interface VideoTranscriptionWordTiming {text: string; startMs: number; endMs: number}
+export interface VideoTranscriptionSegment {startMs: number; endMs: number; text: string; words?: VideoTranscriptionWordTiming[]}
 export interface VideoTranscriptionResult extends VideoRecognitionMetadata {
     provider?: VideoTranscriptionProvider;
     timingSource?: 'audio-window' | 'model';
@@ -67,9 +68,10 @@ const metadata = {
     detectedLanguage: optional(isString), languageConfidence: optional(isFiniteNumber), languageDetectionMs: optional(isFiniteNumber), encoderReuse: optional(isBoolean),
     encoderDtype: optional(oneOf('fp32', 'fp16', 'q4', 'q8')), decoderDtype: optional(oneOf('fp32', 'fp16', 'q4', 'q8')),
 };
+const videoWordTiming = shape<VideoTranscriptionWordTiming>({text: isString, startMs: isFiniteNumber, endMs: isFiniteNumber});
 export const isVideoTranscriptionResult = shape<VideoTranscriptionResult>({
     provider: optional(oneOf('browser', 'native-qwen')), timingSource: optional(oneOf('audio-window', 'model')),
-    ...metadata, text: isString, segments: optional(arrayOf(shape<VideoTranscriptionSegment>({startMs: isFiniteNumber, endMs: isFiniteNumber, text: isString}))),
+    ...metadata, text: isString, segments: optional(arrayOf(shape<VideoTranscriptionSegment>({startMs: isFiniteNumber, endMs: isFiniteNumber, text: isString, words: optional(arrayOf(videoWordTiming))}))),
     model: optional(isString), backend: optional(backend), gpuInfo: optional(isString), skipped: optional(isBoolean), decodeMs: optional(isFiniteNumber), inferenceMs: optional(isFiniteNumber),
     audioDurationMs: optional(isFiniteNumber), threads: optional(isFiniteNumber), dtype: optional(oneOf('fp16', 'q4', 'q8')),
 });
@@ -110,7 +112,7 @@ export interface VideoBackgroundResponseMap {
         models: VideoTranscriptionModel[];
         localModels?: VideoTranscriptionModel[];
         sharedModels?: VideoTranscriptionModel[];
-        available: {tiny: boolean; base: boolean; small: boolean};
+        available: {tiny: boolean; base: boolean; small: boolean; 'sensevoice-small'?: boolean};
     }>;
     fluentReadRemoveLocalVideoModel: InferenceResponse<{models: VideoTranscriptionModel[]}>;
     fluentReadMoveLocalVideoModelToShared: InferenceResponse<{models: VideoTranscriptionModel[]}>;
@@ -129,8 +131,8 @@ const videoResponses: {[K in VideoBackgroundRequestType]: Validator<VideoBackgro
         models: VideoTranscriptionModel[];
         localModels?: VideoTranscriptionModel[];
         sharedModels?: VideoTranscriptionModel[];
-        available: {tiny: boolean; base: boolean; small: boolean};
-    }>({models: arrayOf(videoModel), localModels: optional(arrayOf(videoModel)), sharedModels: optional(arrayOf(videoModel)), available: shape({tiny: isBoolean, base: isBoolean, small: isBoolean})})),
+        available: {tiny: boolean; base: boolean; small: boolean; 'sensevoice-small'?: boolean};
+    }>({models: arrayOf(videoModel), localModels: optional(arrayOf(videoModel)), sharedModels: optional(arrayOf(videoModel)), available: shape({tiny: isBoolean, base: isBoolean, small: isBoolean, 'sensevoice-small': optional(isBoolean)})})),
     fluentReadRemoveLocalVideoModel: response(shape<{models: VideoTranscriptionModel[]}>({models: arrayOf(videoModel)})),
     fluentReadMoveLocalVideoModelToShared: response(shape<{models: VideoTranscriptionModel[]}>({models: arrayOf(videoModel)})),
 };

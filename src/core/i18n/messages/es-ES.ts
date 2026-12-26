@@ -19,6 +19,7 @@ import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
+import {videoAsrTurboMessages, videoAsrTurboLegacyText} from './videoAsrTurbo';
 import {selectionDictionaryMessages} from './selectionDictionary';
 import {sectionTranslationRulesSpanishMessages} from './sectionTranslationRulesRomance';
 import {mimoRetirementLegacyText} from './mimoRetirement';
@@ -514,6 +515,7 @@ export const esESMessages: Record<keyof typeof enUSMessages, string> = {
     ...readingMemoryMessages["es-ES"],
     ...modelThinkingMessages["es-ES"],
     ...videoSubtitleShortcutMessages["es-ES"],
+    ...videoAsrTurboMessages["es-ES"],
     ...sectionTranslationRulesSpanishMessages,
     "settings.requestLimits.retryIntervals": "Intervalos de reintento",
     "settings.requestLimits.apiKeyRecovery": "Enfriamiento de la API key fallida",
@@ -2259,6 +2261,7 @@ const esESLegacyTextBase: Readonly<Record<string, string>> = {
     ...task7LegacyText['es-ES'],
     ...interfaceSkinRandomLegacyText['es-ES'],
     ...sharedVideoModelLegacyText['es-ES'],
+    ...videoAsrTurboLegacyText['es-ES'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'Las teclas de pago por uso de MiMo suelen empezar con sk-; Por favor, asegúrate de que la clave proviene de la página de Claves API.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'Falló la inicialización del servicio OCR. Por favor, vuelve a abrir la página de configuración e inténtalo de nuevo.',
     'Offscreen 文档': 'Documento fuera de pantalla',

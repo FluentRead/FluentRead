@@ -1118,9 +1118,9 @@ describe('i18n 全量界面扫描', () => {
       'readAlong.pause', 'readAlong.track.source',
       'translationStats.filter.service', 'translationStats.source.network', 'translationStats.log.image', 'translationStats.routes.column.route',
       'translationStats.services.column.requests', 'translationStats.log.source', 'translationStats.log.column.size',
-      'modelUsage.filter.service', 'modelUsage.log.cache', 'modelUsage.log.tokenCache', 'modelUsage.log.tokenTotal', ...videoOriginalLabels]);
+      'modelUsage.filter.service', 'modelUsage.log.cache', 'modelUsage.log.tokenCache', 'modelUsage.log.tokenTotal', 'video.modelSenseVoiceName', ...videoOriginalLabels]);
     // Sepia、Tokens、Total 与 Error 是西班牙语中与英文同形的标准用词。
-    const spanishCognates = new Set(['document.pdfReading.theme.sepia', ...videoOriginalLabels, 'shareCard.original', 'shareCard.theme.coral', 'document.pdfReading.zoom', 'document.pdfReading.original',
+    const spanishCognates = new Set(['document.pdfReading.theme.sepia', ...videoOriginalLabels, 'video.modelSenseVoiceName', 'shareCard.original', 'shareCard.theme.coral', 'document.pdfReading.zoom', 'document.pdfReading.original',
       'readAlong.track.source',
       // Color 是自然的西班牙语短标签，与英文同形。
       'informationHighlight.color', 'modelUsage.trend.metric.tokens', 'modelUsage.trend.tokensUnit', 'modelUsage.log.column.tokens', 'modelUsage.log.tokenTotal', 'modelUsage.outcome.error']);

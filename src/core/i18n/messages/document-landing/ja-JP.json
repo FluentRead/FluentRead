@@ -43,7 +43,7 @@
   "document.landing.pastedText": "クリップボードからテキストを取り込みました",
   "document.landing.pastedUrl": "クリップボードのリンクを開いています…",
   "document.landing.pastedFile": "クリップボードからファイルを取り込みました",
-  "document.landing.pastedFileName": "clipboard-text.txt",
+  "document.landing.pastedFileName": "クリップボードテキスト.txt",
   "document.landing.clearHistory": "消去",
   "document.landing.recentTitle": "最近",
   "document.landing.selectFile": "ファイルを選択",

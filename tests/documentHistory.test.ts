@@ -2018,5 +2018,34 @@ describe('document history storage', () => {
         const pv3History = createDocumentHistory(partialV3Factory);
         expect(await pv3History.save(record('pv3-new', 2, {bytes: new Uint8Array([9])}))).toBe(true);
         expect((await pv3History.load('skip-nopayload'))?.hasPayload).toBe(false);
+
+        // Defensive guard: fake IDB factories may invoke onupgradeneeded() with undefined event.
+        const undefEventStore = new Set<string>();
+        const undefTx = {
+            objectStore: () => ({
+                put: () => undefined,
+                get: () => { const r: any = {}; queueMicrotask(() => r.onsuccess?.()); return r; },
+                openCursor: () => { const r: any = {result: null}; queueMicrotask(() => r.onsuccess?.()); return r; },
+            }),
+        };
+        const undefDb = {
+            objectStoreNames: {contains: (name: string) => undefEventStore.has(name)},
+            createObjectStore: (name: string) => { undefEventStore.add(name); return {put: () => undefined}; },
+            transaction: () => undefTx,
+            close: () => undefined,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        };
+        const undefFactory = {
+            open: () => {
+                const req: any = {result: undefDb, transaction: undefTx};
+                queueMicrotask(() => {
+                    req.onupgradeneeded?.();
+                    req.onsuccess?.();
+                });
+                return req;
+            },
+        } as unknown as IDBFactory;
+        expect(await createDocumentHistory(undefFactory).list()).toEqual([]);
     });
 });

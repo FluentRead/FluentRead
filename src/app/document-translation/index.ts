@@ -88,4 +88,4 @@ export type {MaterialSelection} from '@/src/features/vocabulary/material/protoco
 export const MATERIAL_RESUME_PARAMETER = '__fluentread_material';
 export const BILINGUAL_ARCHIVE_MANIFEST_MIME = 'application/vnd.fluentread.bilingual-archive+json';
 export const loadBilingualArchive = () => import('@/src/features/bilingual-archive/public');
-export const loadWorkspaceApi = () => import('./workspaceApi');
+export const loadWorkspaceApi = () => import('./importRuntime');

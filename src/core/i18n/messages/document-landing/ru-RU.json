@@ -43,7 +43,7 @@
   "document.landing.pastedText": "Текст импортирован из буфера обмена",
   "document.landing.pastedUrl": "Открытие ссылки из буфера обмена…",
   "document.landing.pastedFile": "Файл импортирован из буфера обмена",
-  "document.landing.pastedFileName": "clipboard-text.txt",
+  "document.landing.pastedFileName": "текст-буфера.txt",
   "document.landing.clearHistory": "Очистить",
   "document.landing.recentTitle": "Недавние",
   "document.landing.selectFile": "Выбрать файл",

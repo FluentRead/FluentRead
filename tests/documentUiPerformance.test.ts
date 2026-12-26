@@ -696,7 +696,7 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
             await state.loadFiles([makeFile('legacy.doc')]);
             expect(state.isDocxDocument).toBe(true);
             expect(state.legacyOfficeExportNotice).toContain('document.landing.legacyOfficeExportNote');
-            expect(state.docxOutline).toHaveLength(1);
+            expect(state.outlineRows).toHaveLength(1);
 
             await state.loadFiles([makeFile('legacy.xls')]);
             expect(state.isXlsxDocument).toBe(true);

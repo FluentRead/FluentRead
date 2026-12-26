@@ -43,7 +43,7 @@
   "document.landing.pastedText": "Texte importé depuis le presse-papiers",
   "document.landing.pastedUrl": "Ouverture du lien depuis le presse-papiers…",
   "document.landing.pastedFile": "Fichier importé depuis le presse-papiers",
-  "document.landing.pastedFileName": "clipboard-text.txt",
+  "document.landing.pastedFileName": "texte-presse-papiers.txt",
   "document.landing.clearHistory": "Effacer",
   "document.landing.recentTitle": "Récents",
   "document.landing.selectFile": "Choisir un fichier",

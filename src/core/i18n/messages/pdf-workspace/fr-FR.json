@@ -98,5 +98,6 @@
   "workspace.status.updateMaterial": "Mettre à jour",
   "workspace.status.savingMaterial": "Enregistrement…",
   "workspace.status.focusMode": "Mode lecture",
-  "workspace.status.exitFocus": "Quitter"
+  "workspace.status.exitFocus": "Quitter",
+  "workspace.topbar.viewSourceUrl": "Voir la page d’origine"
 }

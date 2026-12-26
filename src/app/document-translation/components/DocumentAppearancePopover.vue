@@ -213,29 +213,29 @@ export interface DocumentAppearanceLabels {
 }
 
 const DEFAULT_LABELS: DocumentAppearanceLabels = {
-  appearance: '外观',
-  presentation: '版式',
-  pdfLayout: '原版排版',
-  pdfReflow: '重排阅读',
-  bilingualSplit: '左右对照',
-  bilingualStacked: '上下对照',
-  theme: '主题',
-  themeAuto: '跟随',
-  themeLight: '浅色',
-  themeSepia: '护眼',
-  themeGreen: '柔绿',
-  themeDark: '深色',
-  font: '字体',
-  fontSans: '无衬线',
-  fontSerif: '衬线',
-  textSize: '字号',
-  zoom: '缩放',
-  zoomOut: '缩小',
-  zoomIn: '放大',
-  resetZoom: '重置缩放',
-  lineSpacing: '行距',
-  paragraphSpacing: '段距',
-  hoverHighlight: '悬停对照高亮',
+  appearance: 'Appearance',
+  presentation: 'Presentation',
+  pdfLayout: 'Original layout',
+  pdfReflow: 'Reflow',
+  bilingualSplit: 'Side-by-side',
+  bilingualStacked: 'Stacked',
+  theme: 'Theme',
+  themeAuto: 'Auto',
+  themeLight: 'Light',
+  themeSepia: 'Sepia',
+  themeGreen: 'Mint',
+  themeDark: 'Dark',
+  font: 'Font',
+  fontSans: 'Sans',
+  fontSerif: 'Serif',
+  textSize: 'Text size',
+  zoom: 'Zoom',
+  zoomOut: 'Zoom out',
+  zoomIn: 'Zoom in',
+  resetZoom: 'Reset zoom',
+  lineSpacing: 'Line spacing',
+  paragraphSpacing: 'Paragraph spacing',
+  hoverHighlight: 'Hover highlight',
 };
 
 const props = withDefaults(defineProps<{
@@ -357,7 +357,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style>
 .fr-doc-appearance-wrap {
   position: relative;
   display: inline-flex;
@@ -537,96 +537,9 @@ onBeforeUnmount(() => {
   color: var(--fr-color-muted);
 }
 
-.fr-doc-switch-input {
-  appearance: none;
-  position: relative;
-  width: 34px;
-  height: 20px;
-  flex-shrink: 0;
-  border-radius: var(--fr-radius-full);
-  background: var(--fr-color-line-strong);
-  cursor: pointer;
-  transition: background-color var(--fr-duration-fast) var(--fr-ease-out);
-}
-
-.fr-doc-switch-input::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--fr-radius-full);
-  background: var(--fr-thumb-bg);
-  box-shadow: var(--fr-shadow-thumb);
-  transform: translate3d(0, 0, 0);
-  transition: transform var(--fr-duration-fast) var(--fr-ease-out);
-}
-
-.fr-doc-switch-input:checked {
-  background: var(--fr-color-brand);
-}
-
-.fr-doc-switch-input:checked::after {
-  transform: translate3d(14px, 0, 0);
-}
-
-.fr-doc-icon-btn:focus-visible,
-.fr-doc-appearance-seg button:focus-visible,
-.fr-doc-theme-chip:focus-visible,
-.fr-doc-stepper button:focus-visible,
-.fr-doc-switch-input:focus-visible {
-  outline: var(--fr-focus-width) solid var(--fr-focus-color);
-  outline-offset: 2px;
-}
-
 .fr-doc-appearance-popover {
   animation: fr-doc-pop-in var(--fr-duration-fast) var(--fr-ease-out);
   transform-origin: top right;
 }
-
-@keyframes fr-doc-pop-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fr-doc-appearance-wrap * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
-}
-
-:root[data-reduced-motion="true"] .fr-doc-appearance-wrap * {
-  transition-duration: 0.01ms !important;
-  animation-duration: 0.01ms !important;
-}
-
-@media (forced-colors: active) {
-  .fr-doc-appearance-popover,
-  .fr-doc-theme-chip {
-    border: 1px solid ButtonText;
-    forced-color-adjust: auto;
-  }
-  .fr-doc-icon-btn:focus-visible,
-  .fr-doc-appearance-seg button:focus-visible {
-    outline: 2px solid Highlight;
-  }
-}
-
-@media (any-pointer: coarse) {
-  .fr-doc-icon-btn,
-  .fr-doc-appearance-seg button,
-  .fr-doc-theme-chip,
-  .fr-doc-stepper button {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
+@media (prefers-reduced-motion:reduce){.fr-doc-appearance-popover{animation:none!important}}
 </style>

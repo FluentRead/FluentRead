@@ -621,7 +621,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style>
 .fr-doc-topbar {
   position: relative;
   height: 48px;
@@ -978,23 +978,12 @@ onBeforeUnmount(() => {
   box-shadow: var(--fr-shadow-md);
 }
 
-.fr-doc-menu-item {
+.fr-doc-cta-menu .fr-doc-menu-item {
   width: 100%;
-  min-height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--fr-space-2);
   padding: 6px var(--fr-space-3);
-  border: 0;
   border-radius: var(--fr-radius-sm);
-  background: transparent;
-  color: var(--fr-color-ink);
   font-size: var(--fr-text-sm);
   font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-menu-item.is-stacked {
@@ -1007,10 +996,6 @@ onBeforeUnmount(() => {
   font-size: var(--fr-text-xs);
   font-weight: 400;
   color: var(--fr-color-muted);
-}
-
-.fr-doc-menu-item:hover:not(:disabled) {
-  background: var(--fr-color-surface-hover);
 }
 
 .fr-doc-menu-item:disabled {
@@ -1060,30 +1045,9 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 
-.fr-doc-topbar-icon-btn:focus-visible,
-.fr-doc-segmented-item:focus-visible,
-.fr-doc-preset-pill:focus-visible,
-.fr-doc-split-primary:focus-visible,
-.fr-doc-split-caret:focus-visible,
-.fr-doc-menu-item:focus-visible {
-  outline: var(--fr-focus-width) solid var(--fr-focus-color);
-  outline-offset: 2px;
-}
-
 .fr-doc-cta-menu {
   animation: fr-doc-pop-in var(--fr-duration-fast) var(--fr-ease-out);
   transform-origin: top right;
-}
-
-@keyframes fr-doc-pop-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
 }
 
 @media (max-width: 960px) {
@@ -1109,38 +1073,5 @@ onBeforeUnmount(() => {
     max-width: 112px;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .fr-doc-topbar * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
-}
-
-:root[data-reduced-motion="true"] .fr-doc-topbar * {
-  transition-duration: 0.01ms !important;
-  animation-duration: 0.01ms !important;
-}
-
-@media (forced-colors: active) {
-  .fr-doc-topbar,
-  .fr-doc-segmented,
-  .fr-doc-preset-pill,
-  .fr-doc-cta-menu {
-    border: 1px solid ButtonText;
-    forced-color-adjust: auto;
-  }
-}
-
-@media (any-pointer: coarse) {
-  .fr-doc-topbar-icon-btn,
-  .fr-doc-segmented-item,
-  .fr-doc-preset-pill,
-  .fr-doc-split-primary,
-  .fr-doc-split-caret,
-  .fr-doc-menu-item {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
+@media (prefers-reduced-motion:reduce){.fr-doc-cta-menu,.fr-doc-topbar-progress i{transition:none!important;animation:none!important}}
 </style>

@@ -98,5 +98,6 @@
   "workspace.status.updateMaterial": "위치 업데이트",
   "workspace.status.savingMaterial": "저장 중…",
   "workspace.status.focusMode": "집중 모드",
-  "workspace.status.exitFocus": "집중 모드 종료"
+  "workspace.status.exitFocus": "집중 모드 종료",
+  "workspace.topbar.viewSourceUrl": "원래 웹페이지 보기"
 }

@@ -153,7 +153,7 @@ const emit = defineEmits<{
 }>();
 </script>
 
-<style scoped>
+<style>
 .fr-doc-export-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -172,27 +172,13 @@ const emit = defineEmits<{
   box-shadow: var(--fr-shadow-md);
 }
 
-.fr-doc-menu-item {
+.fr-doc-export-menu .fr-doc-menu-item {
   width: 100%;
-  min-height: 32px;
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--fr-space-2);
   padding: 0 var(--fr-space-3);
-  border: 0;
   border-radius: var(--fr-radius-sm);
-  background: transparent;
-  color: var(--fr-color-ink);
   font-size: var(--fr-text-sm);
   font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);
-}
-
-.fr-doc-menu-item:hover:not(:disabled) {
-  background: var(--fr-color-surface-hover);
 }
 
 .fr-doc-menu-item:disabled {
@@ -271,34 +257,5 @@ const emit = defineEmits<{
   opacity: 0.45;
   cursor: not-allowed;
 }
-
-.fr-doc-menu-item:focus-visible,
-.fr-doc-menu-pill:focus-visible {
-  outline: var(--fr-focus-width) solid var(--fr-focus-color);
-  outline-offset: -2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fr-doc-export-menu * {
-    transition-duration: 0.01ms !important;
-  }
-}
-
-:root[data-reduced-motion="true"] .fr-doc-export-menu * {
-  transition-duration: 0.01ms !important;
-}
-
-@media (forced-colors: active) {
-  .fr-doc-export-menu {
-    border: 1px solid ButtonText;
-    forced-color-adjust: auto;
-  }
-}
-
-@media (any-pointer: coarse) {
-  .fr-doc-menu-item,
-  .fr-doc-menu-pill {
-    min-height: 44px;
-  }
-}
+@media (prefers-reduced-motion:reduce){.fr-doc-menu-pill{transition:none!important}}
 </style>

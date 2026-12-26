@@ -43,7 +43,7 @@
   "document.landing.pastedText": "Texto importado desde el portapapeles",
   "document.landing.pastedUrl": "Abriendo enlace del portapapeles…",
   "document.landing.pastedFile": "Archivo importado desde el portapapeles",
-  "document.landing.pastedFileName": "clipboard-text.txt",
+  "document.landing.pastedFileName": "texto-portapapeles.txt",
   "document.landing.clearHistory": "Limpiar",
   "document.landing.recentTitle": "Recientes",
   "document.landing.selectFile": "Elegir archivo",

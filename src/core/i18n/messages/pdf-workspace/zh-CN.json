@@ -98,5 +98,6 @@
   "workspace.status.updateMaterial": "更新学习位置",
   "workspace.status.savingMaterial": "保存中…",
   "workspace.status.focusMode": "专注阅读",
-  "workspace.status.exitFocus": "退出专注阅读"
+  "workspace.status.exitFocus": "退出专注阅读",
+  "workspace.topbar.viewSourceUrl": "查看原网页"
 }

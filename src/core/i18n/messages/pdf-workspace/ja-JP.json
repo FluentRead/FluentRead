@@ -98,5 +98,6 @@
   "workspace.status.updateMaterial": "位置を更新",
   "workspace.status.savingMaterial": "保存中…",
   "workspace.status.focusMode": "集中モード",
-  "workspace.status.exitFocus": "集中モード終了"
+  "workspace.status.exitFocus": "集中モード終了",
+  "workspace.topbar.viewSourceUrl": "元のページを開く"
 }

@@ -1567,7 +1567,7 @@ const topbarLabels = computed<WorkspaceTopbarLabels>(() => ({
   topbarAria: '当前文档与翻译任务',
   backHome: t('document.pdfReading.homeBack'),
   toggleSidebar: translateLegacy('文件与目录'),
-  viewSourceUrl: translateLegacy('查看原网页'),
+  viewSourceUrl: wsText('workspace.topbar.viewSourceUrl'),
   readingModeAria: '阅读方式',
   workspaceTabAria: '文档工作区',
   modeSource: wsText('workspace.mode.source'),
@@ -3002,10 +3002,11 @@ defineExpose({
   setJitMode,
   openDownload,
   openSourceEditor,
+  docxOutline: documentOutline,
 });
 </script>
 
-<style scoped>
+<style>
 .fr-doc-workspace {
   position: relative;
   height: 100vh;
@@ -3139,17 +3140,11 @@ defineExpose({
   background: var(--fr-color-canvas);
 }
 
-.fr-doc-workspace :deep(.batch-progress b) {
+.fr-doc-workspace .batch-progress b {
   display: block;
   width: 100%;
   height: 100%;
   transform-origin: left center;
-}
-
-.fr-doc-focus-exit:focus-visible,
-.fr-doc-sidebar-tabs button:focus-visible {
-  outline: var(--fr-focus-width) solid var(--fr-focus-color);
-  outline-offset: 2px;
 }
 
 @media (max-width: 760px) {
@@ -3163,32 +3158,5 @@ defineExpose({
     box-shadow: var(--fr-shadow-lg);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .fr-doc-workspace * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
-}
-
-:root[data-reduced-motion="true"] .fr-doc-workspace * {
-  transition-duration: 0.01ms !important;
-  animation-duration: 0.01ms !important;
-}
-
-@media (forced-colors: active) {
-  .fr-doc-sidebar,
-  .fr-doc-pdf-subbar,
-  .fr-doc-focus-exit {
-    border-color: ButtonText;
-    forced-color-adjust: auto;
-  }
-}
-
-@media (any-pointer: coarse) {
-  .fr-doc-sidebar-tabs button,
-  .fr-doc-focus-exit {
-    min-height: 44px;
-  }
-}
+@media (prefers-reduced-motion:reduce){.fr-doc-sidebar-tabs button{transition:none!important}}
 </style>

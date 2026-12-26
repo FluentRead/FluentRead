@@ -7,7 +7,7 @@ import {afterAll, afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 const dom = await vi.hoisted(async () => {
     const {parseHTML} = await import('linkedom');
     const {window, document} = parseHTML('<html><body></body></html>');
-    const names = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'SVGElement', 'ShadowRoot', 'Event', 'CustomEvent'];
+    const names = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'SVGElement', 'ShadowRoot', 'Event', 'CustomEvent', 'requestAnimationFrame', 'cancelAnimationFrame'];
     const originals = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
     Object.defineProperty(window.Node.prototype, Symbol.toStringTag, {
         configurable: true, get() {return this.constructor.name;},
@@ -15,9 +15,28 @@ const dom = await vi.hoisted(async () => {
     for (const name of names) {
         Object.defineProperty(globalThis, name, {configurable: true, writable: true, value: (window as any)[name]});
     }
-    // PDF import only needs the extension asset origin; no worker or HTTP is used.
-    Object.defineProperty(globalThis, 'window', {configurable: true, writable: true,
-        value: {document, location: {origin: 'chrome-extension://final-coverage-A'}}});
+    const raf = (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0) as unknown as number;
+    const cancelRaf = (id: number) => clearTimeout(id);
+    Object.defineProperty(globalThis, 'requestAnimationFrame', {configurable: true, writable: true, value: raf});
+    Object.defineProperty(globalThis, 'cancelAnimationFrame', {configurable: true, writable: true, value: cancelRaf});
+    // PDF import only needs the extension asset origin; UiSelectLite also uses window listeners and rAF.
+    const windowStub = Object.assign(new EventTarget(), {
+        document,
+        location: {origin: 'chrome-extension://final-coverage-A'},
+        innerWidth: 1280,
+        innerHeight: 800,
+        requestAnimationFrame: raf,
+        cancelAnimationFrame: cancelRaf,
+        getComputedStyle: () => ({
+            transitionDelay: '0s',
+            transitionDuration: '0s',
+            animationDelay: '0s',
+            animationDuration: '0s',
+            transitionProperty: '',
+            animationName: '',
+        }),
+    });
+    Object.defineProperty(globalThis, 'window', {configurable: true, writable: true, value: windowStub});
     // linkedom's select.value is getter-only; the native select port needs writes.
     const values = new WeakMap<object, string>();
     Object.defineProperty(window.HTMLSelectElement.prototype, 'value', {
@@ -155,9 +174,11 @@ describe('final boundary A: document editor public props and DOM emits', () => {
         expect(textarea(mounted.root, 4).getAttribute('rows')).toBe('12');
         expect(row(mounted.root, 0).querySelector('small')!.textContent).toBe('未翻译');
         expect(row(mounted.root, 3).querySelector('small')!.textContent).toBe('已有译文');
-        const select = mounted.root.querySelector<HTMLSelectElement>('select[aria-label="校订页码"]')!;
-        expect(select.querySelectorAll('option')).toHaveLength(2);
-        select.value = '2'; event(select, 'change'); await settle();
+        const trigger = mounted.root.querySelector<HTMLButtonElement>('.editor-page-select .fr-select-lite__trigger')!;
+        trigger.click(); await settle();
+        const options = Array.from(dom.document.body.querySelectorAll<HTMLElement>('.fr-select-lite-popper [role="option"]'));
+        expect(options).toHaveLength(2);
+        options[1].click(); await settle();
         expect(mounted.root.querySelectorAll('.segment-edit-row')).toHaveLength(1);
         expect(row(mounted.root, 40).querySelector('.document-source')!.textContent).toBe('Other 35');
     });

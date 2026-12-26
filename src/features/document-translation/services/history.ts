@@ -869,7 +869,7 @@ export function createDocumentHistory(
                 if (!db.objectStoreNames.contains(RAW_BYTES)) db.createObjectStore(RAW_BYTES, {keyPath: 'id'});
                 if (!db.objectStoreNames.contains(PARSED_SNAPSHOTS)) db.createObjectStore(PARSED_SNAPSHOTS, {keyPath: 'id'});
                 if (!db.objectStoreNames.contains(TRANSLATION_CHUNKS)) db.createObjectStore(TRANSLATION_CHUNKS, {keyPath: ['docId', 'chunkIndex']});
-                migrateLegacyDatabaseToV4(db, opened.transaction!, event.oldVersion);
+                migrateLegacyDatabaseToV4(db, opened.transaction!, event?.oldVersion ?? 0);
             };
             opened.onsuccess = () => {
                 const database = opened.result;

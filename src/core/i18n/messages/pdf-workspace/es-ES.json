@@ -98,5 +98,6 @@
   "workspace.status.updateMaterial": "Actualizar posición",
   "workspace.status.savingMaterial": "Guardando…",
   "workspace.status.focusMode": "Modo enfoque",
-  "workspace.status.exitFocus": "Salir"
+  "workspace.status.exitFocus": "Salir",
+  "workspace.topbar.viewSourceUrl": "Ver la página original"
 }

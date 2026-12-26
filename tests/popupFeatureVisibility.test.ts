@@ -261,12 +261,12 @@ describe('popup feature visibility', () => {
         const popup = source('src/app/popup/PopupLanguageSelect.vue');
         const settings = source('src/features/settings/ui/SettingsSections.vue');
         const center = source('src/features/translation-center/ui/TranslationCenter.vue');
-        const documentApp = source('src/app/document-translation/DocumentApp.vue');
+        const documentWorkspace = source('src/app/document-translation/DocumentWorkspace.vue');
 
         expect(popup).toContain('getMultilingualTargetLanguageLabel(item.value, item.label, language.value)');
         expect(settings).toContain(':label="getMultilingualTargetLanguageLabel(item.value, item.label, language)"');
         expect(center).toContain('getMultilingualTargetLanguageLabel(item.value, item.label, language.value)');
-        expect(documentApp).toContain('getMultilingualTargetLanguageLabel(item.value, item.label, language)');
+        expect(documentWorkspace).toContain('getMultilingualTargetLanguageLabel(item.value, item.label, language.value)');
     });
 
     it('shares source-language choices across Popup, document, translation center and userscript', () => {

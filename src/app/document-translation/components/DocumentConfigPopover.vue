@@ -305,34 +305,34 @@ export interface DocumentConfigPopoverLabels {
 }
 
 const DEFAULT_LABELS: DocumentConfigPopoverLabels = {
-  title: '翻译设置',
-  close: '关闭',
-  done: '完成',
-  sourceLanguage: '源语言',
-  targetLanguage: '目标语言',
-  service: '翻译服务',
-  model: '模型',
-  manageModels: '管理模型 ↗',
-  configure: '去配置',
-  settingsChanged: '设置已更改。现有译文保留，按新设置翻译会从头开始。',
-  batchLabel: '批量合并翻译',
-  batchHint: '合并相邻短段以保持上下文连贯',
-  imagesLabel: '翻译 PDF 插图文字',
-  imagesHint: '识别并翻译图表中的标注文本',
-  contextLabel: '文档级上下文',
-  contextHint: '附带邻近段落与术语提升一致性',
-  contextUnavailable: '当前服务不支持额外上下文',
-  inheritGlobal: '恢复全局默认',
-  extractGlossary: '提取术语候选',
-  pdfScopeLabel: '翻译范围',
-  pdfScopeAll: '全部页面',
-  pdfScopeCurrent: '当前页',
-  pdfScopeRange: '自定义页码',
-  pdfRangePlaceholder: '例如 1-5 或 1,3,7-10',
-  pdfRangeInvalid: '请输入有效页码范围',
-  editSource: '校订原文',
-  rerecognizePage: '重识当前页',
-  globalSettings: '前往全局设置 ↗',
+  title: 'Translation settings',
+  close: 'Close',
+  done: 'Done',
+  sourceLanguage: 'Source language',
+  targetLanguage: 'Target language',
+  service: 'Service',
+  model: 'Model',
+  manageModels: 'Manage models ↗',
+  configure: 'Configure',
+  settingsChanged: 'Settings changed. Existing translations are kept; retranslating restarts from the beginning.',
+  batchLabel: 'Batch translate',
+  batchHint: 'Merge adjacent short segments to preserve context',
+  imagesLabel: 'Translate PDF figure text',
+  imagesHint: 'Recognize and translate labels inside charts and figures',
+  contextLabel: 'Document context',
+  contextHint: 'Include neighboring paragraphs and glossary for consistency',
+  contextUnavailable: 'Current service does not support extra context',
+  inheritGlobal: 'Restore global default',
+  extractGlossary: 'Extract glossary terms',
+  pdfScopeLabel: 'Translation scope',
+  pdfScopeAll: 'All pages',
+  pdfScopeCurrent: 'Current page',
+  pdfScopeRange: 'Custom range',
+  pdfRangePlaceholder: 'e.g. 1-5 or 1,3,7-10',
+  pdfRangeInvalid: 'Enter a valid page range',
+  editSource: 'Edit source',
+  rerecognizePage: 'Re-recognize page',
+  globalSettings: 'Open global settings ↗',
 };
 
 const props = withDefaults(defineProps<{
@@ -521,7 +521,7 @@ watch(() => props.open, (isOpen) => {
 onBeforeUnmount(unbindListeners);
 </script>
 
-<style scoped>
+<style>
 .fr-doc-popover {
   position: fixed;
   z-index: 1200;
@@ -529,11 +529,6 @@ onBeforeUnmount(unbindListeners);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: var(--fr-radius-lg);
-  border: 1px solid var(--fr-color-line);
-  background: var(--fr-surface-elevated);
-  color: var(--fr-color-ink);
-  box-shadow: var(--fr-shadow-md);
   font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 
@@ -706,45 +701,6 @@ onBeforeUnmount(unbindListeners);
   line-height: var(--fr-leading-ui);
 }
 
-.fr-doc-switch-input {
-  appearance: none;
-  position: relative;
-  width: 34px;
-  height: 20px;
-  flex-shrink: 0;
-  border-radius: var(--fr-radius-full);
-  background: var(--fr-color-line-strong);
-  cursor: pointer;
-  transition: background-color var(--fr-duration-fast) var(--fr-ease-out);
-}
-
-.fr-doc-switch-input::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--fr-radius-full);
-  background: var(--fr-thumb-bg);
-  box-shadow: var(--fr-shadow-thumb);
-  transform: translate3d(0, 0, 0);
-  transition: transform var(--fr-duration-fast) var(--fr-ease-out);
-}
-
-.fr-doc-switch-input:checked {
-  background: var(--fr-color-brand);
-}
-
-.fr-doc-switch-input:checked::after {
-  transform: translate3d(14px, 0, 0);
-}
-
-.fr-doc-switch-input:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .fr-doc-popover-pdf-section {
   display: flex;
   flex-direction: column;
@@ -877,56 +833,5 @@ onBeforeUnmount(unbindListeners);
   animation: fr-doc-pop-in var(--fr-duration-fast) var(--fr-ease-out);
   transform-origin: top right;
 }
-
-@keyframes fr-doc-pop-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fr-doc-popover,
-  .fr-doc-popover * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
-}
-
-:root[data-reduced-motion="true"] .fr-doc-popover,
-:root[data-reduced-motion="true"] .fr-doc-popover * {
-  transition-duration: 0.01ms !important;
-  animation-duration: 0.01ms !important;
-}
-
-@media (forced-colors: active) {
-  .fr-doc-popover,
-  .fr-doc-popover-secondary-btn,
-  .fr-doc-popover-input {
-    border: 1px solid ButtonText;
-    forced-color-adjust: auto;
-  }
-  .fr-doc-popover-close:focus-visible,
-  .fr-doc-popover-done-btn:focus-visible {
-    outline: 2px solid Highlight;
-  }
-}
-
-@media (any-pointer: coarse) {
-  .fr-doc-popover-close,
-  .fr-doc-popover-done-btn,
-  .fr-doc-popover-secondary-btn,
-  .fr-doc-mini-segmented button {
-    min-height: 44px;
-    min-width: 44px;
-  }
-  .fr-doc-popover-input {
-    min-height: 44px;
-    font-size: 16px;
-  }
-}
+@media (prefers-reduced-motion:reduce){.fr-doc-popover{animation:none!important}}
 </style>

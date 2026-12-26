@@ -98,5 +98,6 @@
   "workspace.status.updateMaterial": "Обновить позицию",
   "workspace.status.savingMaterial": "Сохранение…",
   "workspace.status.focusMode": "Режим фокуса",
-  "workspace.status.exitFocus": "Выйти"
+  "workspace.status.exitFocus": "Выйти",
+  "workspace.topbar.viewSourceUrl": "Открыть исходную страницу"
 }

@@ -200,7 +200,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style>
 .fr-doc-activity-wrap {
   position: relative;
   display: inline-flex;
@@ -437,57 +437,9 @@ onBeforeUnmount(() => {
   color: var(--fr-color-muted);
 }
 
-.fr-doc-activity-pill:focus-visible,
-.fr-doc-activity-close:focus-visible,
-.fr-doc-activity-action:focus-visible,
-.fr-doc-activity-dismiss:focus-visible {
-  outline: var(--fr-focus-width) solid var(--fr-focus-color);
-  outline-offset: 2px;
-}
-
 .fr-doc-activity-popover {
   animation: fr-doc-pop-in var(--fr-duration-fast) var(--fr-ease-out);
   transform-origin: top right;
 }
-
-@keyframes fr-doc-pop-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fr-doc-activity-wrap * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
-}
-
-:root[data-reduced-motion="true"] .fr-doc-activity-wrap * {
-  transition-duration: 0.01ms !important;
-  animation-duration: 0.01ms !important;
-}
-
-@media (forced-colors: active) {
-  .fr-doc-activity-pill,
-  .fr-doc-activity-popover {
-    border: 1px solid ButtonText;
-    forced-color-adjust: auto;
-  }
-}
-
-@media (any-pointer: coarse) {
-  .fr-doc-activity-pill,
-  .fr-doc-activity-close,
-  .fr-doc-activity-action,
-  .fr-doc-activity-dismiss {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
+@media (prefers-reduced-motion:reduce){.fr-doc-activity-popover{animation:none!important}}
 </style>

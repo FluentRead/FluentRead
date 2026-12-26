@@ -43,7 +43,7 @@
   "document.landing.pastedText": "클립보드에서 텍스트를 가져왔습니다",
   "document.landing.pastedUrl": "클립보드의 링크를 여는 중…",
   "document.landing.pastedFile": "클립보드에서 파일을 가져왔습니다",
-  "document.landing.pastedFileName": "clipboard-text.txt",
+  "document.landing.pastedFileName": "클립보드-텍스트.txt",
   "document.landing.clearHistory": "비우기",
   "document.landing.recentTitle": "최근",
   "document.landing.selectFile": "파일 선택",

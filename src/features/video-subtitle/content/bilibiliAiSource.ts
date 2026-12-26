@@ -178,3 +178,33 @@ export class BilibiliAiSource {
         this.cues = [];
     }
 }
+
+export function createMemoizedBilibiliCidResolver(
+    resolve: (part: string, signal: AbortSignal) => Promise<number>,
+): (part: string, signal: AbortSignal) => Promise<number> {
+    let resolvedPart = '';
+    let resolvedCid = 0;
+    return async (part: string, signal: AbortSignal): Promise<number> => {
+        if (part && part === resolvedPart && resolvedCid > 0) return resolvedCid;
+        const cid = await resolve(part, signal);
+        if (part && Number.isSafeInteger(cid) && cid > 0) {
+            resolvedPart = part;
+            resolvedCid = cid;
+        }
+        return cid;
+    };
+}
+
+export function createMemoizedBilibiliAiSource(
+    ports: Omit<BilibiliAiPorts, 'getCid' | 'getAudio'> & {
+        resolveCid(part: string, signal: AbortSignal): Promise<number>;
+        readAudio(video: HTMLMediaElement, signal: AbortSignal, manifest: (part: string, signal: AbortSignal) => Promise<number>): Promise<Float32Array>;
+    },
+): BilibiliAiSource {
+    const getCid = createMemoizedBilibiliCidResolver(ports.resolveCid);
+    return new BilibiliAiSource({
+        ...ports,
+        getCid,
+        getAudio: (video, signal) => ports.readAudio(video, signal, getCid),
+    });
+}

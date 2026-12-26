@@ -420,3 +420,69 @@ export function selectXSubtitleLanguageResources<T extends {languageCode?: strin
   const selectedCode = (exact || base || resources[0]).languageCode;
   return resources.filter((resource) => resource.languageCode === selectedCode);
 }
+
+export interface HtmlHlsSubtitleDiscovererOptions {
+  pageOrigin: () => string;
+  fetchText: (url: string, options: {signal: AbortSignal; credentials: RequestCredentials; maxBytes: number}) => Promise<string>;
+  isActive: () => boolean;
+  onCues: (url: string, cues: VideoSubtitleCue[]) => void;
+}
+
+/** 在非 X 的 HTML 媒体页预先发现 HLS master/media/WebVTT 原生字幕轨，避免无谓触发本地 ASR。 */
+export function createHtmlHlsSubtitleDiscoverer(options: HtmlHlsSubtitleDiscovererOptions) {
+  let lastKey = '';
+  let abort: AbortController | undefined;
+  return {
+    reset(): void {
+      abort?.abort();
+      abort = undefined;
+      lastKey = '';
+    },
+    sync(video: HTMLMediaElement | null, language: string): void {
+      if (!video || !options.isActive()) return;
+      const mediaUrl = video.currentSrc || video.src || video.querySelector<HTMLSourceElement>('source[src]')?.src || '';
+      const origin = options.pageOrigin();
+      if (!mediaUrl || !isSubtitleManifestOrSidecarUrl(mediaUrl, origin) || !/\.m3u8(?:[?#]|$)/i.test(mediaUrl)) return;
+      const key = `${mediaUrl}|${language}`;
+      if (lastKey === key) return;
+      abort?.abort();
+      lastKey = key;
+      const controller = new AbortController();
+      abort = controller;
+      const creds = (url: string): RequestCredentials => new URL(url).origin === origin ? 'include' : 'omit';
+      const stillCurrent = () => options.isActive() && !controller.signal.aborted && abort === controller;
+      void (async () => {
+        try {
+          const masterText = await options.fetchText(mediaUrl, {signal: controller.signal, credentials: creds(mediaUrl), maxBytes: 1_000_000});
+          if (!stillCurrent()) return;
+          const master = parseHlsSubtitleManifest(masterText, mediaUrl, {pageOrigin: origin});
+          if (master.cues.length > 0) {
+            options.onCues(mediaUrl, master.cues);
+            return;
+          }
+          const languages = master.resources.filter((resource) => resource.languageCode);
+          const selected = languages.length > 0 ? selectXSubtitleLanguageResources(languages, language) : master.resources;
+          for (const rendition of selected.slice(0, 1)) {
+            const text = await options.fetchText(rendition.url, {signal: controller.signal, credentials: creds(rendition.url), maxBytes: 1_000_000});
+            if (!stillCurrent()) return;
+            const parsed = parseHlsSubtitleManifest(text, rendition.url, {segmentStartMs: rendition.offsetMs, pageOrigin: origin});
+            if (parsed.cues.length > 0) {
+              options.onCues(rendition.url, parsed.cues);
+              continue;
+            }
+            for (const segment of parsed.resources.slice(0, 64)) {
+              const segmentText = await options.fetchText(segment.url, {signal: controller.signal, credentials: creds(segment.url), maxBytes: 1_000_000});
+              if (!stillCurrent()) return;
+              const segmentParsed = parseHlsSubtitleManifest(segmentText, segment.url, {segmentStartMs: segment.offsetMs, pageOrigin: origin});
+              if (segmentParsed.cues.length > 0) options.onCues(segment.url, segmentParsed.cues);
+            }
+          }
+        } catch {
+          // 跨域受限、清单不含字幕轨或网络失败时静默回退到原生 TextTrack 或本地识别。
+        } finally {
+          if (abort === controller) abort = undefined;
+        }
+      })();
+    },
+  };
+}

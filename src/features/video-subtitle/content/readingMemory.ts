@@ -13,6 +13,7 @@ import {sha256Hex} from '@/src/shared/function/sha256';
 import {getVideoMaterialId} from './learningSource';
 import {isVideoSubtitleInTargetLanguage} from './subtitleLanguage';
 import {normalizeVideoCaptionText} from './subtitleLogic';
+import {VideoTranslationCache} from './translationCache';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
 
 const cueIndexByTimeline = new WeakMap<readonly VideoSubtitleCue[], Map<string, number>>();
@@ -305,4 +306,45 @@ export function subscribeVideoReadingMemoryChanges(
         invalidateVideoReadingMemoryMissCache();
         unsubscribe();
     };
+}
+
+export interface VideoSubtitleCacheTranslatorPorts extends Omit<VideoSubtitleMemoryTranslatorPorts, 'translate' | 'translateBatch'> {
+    getSourceLanguage(): string | undefined;
+    translate(text: string, signal: AbortSignal, sourceLanguage?: string, contextOptions?: VideoTranslateContextOptions): Promise<string>;
+    translateBatch?(texts: string[], signal: AbortSignal, sourceLanguage?: string, contextOptions?: VideoTranslateContextOptions): Promise<string[]>;
+}
+
+/** 封装带阅读记忆、相邻上下文与可选批量预取的视频字幕翻译缓存与单句端口。 */
+export function createVideoSubtitleTranslator(ports: VideoSubtitleCacheTranslatorPorts): {
+    translate(text: string, signal: AbortSignal, sourceLanguage?: string, prefetch?: boolean): Promise<string>;
+    cache: VideoTranslationCache;
+} {
+    const memoryPorts: VideoSubtitleMemoryTranslatorPorts = {
+        getHref: ports.getHref,
+        getSourceLanguageFallback: ports.getSourceLanguageFallback,
+        getTargetLanguage: ports.getTargetLanguage,
+        getCues: ports.getCues,
+        config: ports.config,
+        resolveCorrection: ports.resolveCorrection,
+        translate: (source, abort, lang, contextOptions) => (
+            contextOptions
+                ? ports.translate(source, abort!, lang, contextOptions)
+                : lang !== undefined
+                    ? ports.translate(source, abort!, lang)
+                    : ports.translate(source, abort!)
+        ),
+        ...(ports.translateBatch
+            ? {translateBatch: (sources, abort, lang, contextOptions) => ports.translateBatch!(sources, abort!, lang, contextOptions)}
+            : {}),
+    };
+    const translate = (text: string, signal: AbortSignal, sourceLanguage?: string, prefetch?: boolean) => (
+        translateVideoSubtitleWithMemory(text, signal, sourceLanguage, memoryPorts, prefetch === undefined ? undefined : {prefetch})
+    );
+    const cache = new VideoTranslationCache(
+        (text, signal, prefetch) => translate(text, signal, ports.getSourceLanguage(), prefetch),
+        ports.translateBatch
+            ? {translateBatch: (texts, signal, prefetch) => translateVideoSubtitlesBatchWithMemory(texts, signal, ports.getSourceLanguage(), memoryPorts, {prefetch})}
+            : undefined,
+    );
+    return {translate, cache};
 }

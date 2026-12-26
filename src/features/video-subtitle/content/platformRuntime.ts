@@ -18,7 +18,6 @@ import {CourseCaptionSource, type CourseCaptionSourcePorts} from './courseCaptio
 import {getCourseCaptionRequest, hasBilibiliCaptionHint} from './courseCaptionData';
 import {requestBilibiliCaptionManifest} from './bilibiliCaptionBridge';
 import {cuesToSrt} from './youtubeSubtitleData';
-import {VideoTranslationCache} from './translationCache';
 import {computeSeekKeepSources} from './captionClock';
 import {fitVideoSubtitleFontSize} from './subtitleLayout';
 import {setSubtitlePanelScrollable, resetSubtitlePanelLayout} from './subtitleControlLayout';
@@ -36,7 +35,7 @@ import type {BilibiliAiSource} from './bilibiliAiSource';
 import {normalizeVideoSubtitleModeHotkeyAction, resolveNextVideoSubtitleMenuMode, videoSubtitleModeHotkeyDisplayName} from '@/src/core/config/videoSubtitleShortcut';
 import {clearVideoSubtitleModeNotice, handleVideoSubtitleModeShortcutKeydown, notifyVideoSubtitleModeSwitch, videoSubtitleModeLabelKey, type VideoSubtitleModeShortcutPorts} from './modeShortcut';
 import {registerActiveVideoSubtitleModeController} from './activeModeController';
-import {subscribeVideoReadingMemoryChanges, translateVideoSubtitlesBatchWithMemory, translateVideoSubtitleWithMemory} from './readingMemory';
+import {createVideoSubtitleTranslator, subscribeVideoReadingMemoryChanges} from './readingMemory';
 import {filterStabilizedPretranslationCues} from './pretranslationController';
 import type {VideoTranslateContextOptions} from '@/src/services/translation/client';
 
@@ -109,50 +108,12 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     let usingAiCues = false;
     const activeCues = () => timeline.status === 'ready' ? timeline.cues : ai?.cues || [];
     const completeTimeline = () => timeline.status === 'ready' || ai?.status === 'ready';
-    const memoryPorts = () => ({
-        getHref: () => window.location.href,
+    const {translate: translateWithMemory, cache} = createVideoSubtitleTranslator({
+        getHref: () => window.location.href, getTargetLanguage: () => config.to, getCues: activeCues,
         getSourceLanguageFallback: () => (usingAiCues ? config.videoSourceLanguage : timeline.language) || config.from || 'auto',
-        getTargetLanguage: () => config.to,
-        getCues: activeCues,
-        config,
-        translate: (source: string, abort?: AbortSignal, lang?: string, contextOptions?: VideoTranslateContextOptions) => (
-            contextOptions
-                ? ports.translate(source, abort!, lang, contextOptions)
-                : lang !== undefined
-                    ? ports.translate(source, abort!, lang)
-                    : ports.translate(source, abort!)
-        ),
-        ...(ports.translateBatch
-            ? {
-                translateBatch: (sources: string[], abort?: AbortSignal, lang?: string, contextOptions?: VideoTranslateContextOptions) => (
-                    ports.translateBatch!(sources, abort!, lang, contextOptions)
-                ),
-            }
-            : {}),
+        getSourceLanguage: () => (usingAiCues ? config.videoSourceLanguage : undefined),
+        config, translate: ports.translate, translateBatch: ports.translateBatch,
     });
-    const translateWithMemory = (text: string, signal: AbortSignal, sourceLanguage?: string, prefetch?: boolean) => (
-        translateVideoSubtitleWithMemory(
-            text,
-            signal,
-            sourceLanguage,
-            memoryPorts(),
-            prefetch === undefined ? undefined : {prefetch},
-        )
-    );
-    const cache = new VideoTranslationCache(
-        (text, signal, prefetch) => translateWithMemory(text, signal, usingAiCues ? config.videoSourceLanguage : undefined, prefetch),
-        ports.translateBatch
-            ? {
-                translateBatch: (texts, signal, prefetch) => translateVideoSubtitlesBatchWithMemory(
-                    texts,
-                    signal,
-                    usingAiCues ? config.videoSourceLanguage : undefined,
-                    memoryPorts(),
-                    {prefetch},
-                ),
-            }
-            : undefined,
-    );
     const readings = new VideoReadingAnnotationSession(annotateVideoReading);
     const trackModes = new Map<TextTrack, {previous: TextTrackMode; applied: TextTrackMode}>();
     const captionVisibility = new Map<HTMLElement, {value: string; priority: string}>();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cleanSubtitleText,
+  createHtmlHlsSubtitleDiscoverer,
   decodeHtmlEntities,
   createXSubtitleResourcePayload,
   isSubtitleManifestOrSidecarUrl,
@@ -311,5 +312,106 @@ describe('X 视频字幕资源', () => {
     );
     expect(vtt.cues).toEqual([{startMs: 500, durationMs: 1500, text: 'Generalized sidecar.'}]);
     expect(parseHlsSubtitleManifest('#EXTM3U\npart-0.vtt', 'http://other.example.org/master.m3u8')).toEqual({cues: [], resources: []});
+  });
+
+  it('discovers HTML HLS subtitles via master VTT, direct rendition, and segment playlists with abort/dedup guards', async () => {
+    const cues: Array<{url: string; text: string}> = [];
+    let active = true;
+    const responses = new Map<string, string>();
+    const credsSeen: Array<{url: string; credentials: RequestCredentials}> = [];
+    const fetchText = async (url: string, opts: {signal: AbortSignal; credentials: RequestCredentials; maxBytes: number}) => {
+      credsSeen.push({url, credentials: opts.credentials});
+      const body = responses.get(url);
+      if (body === undefined) throw new Error('missing ' + url);
+      return body;
+    };
+    const discoverer = createHtmlHlsSubtitleDiscoverer({
+      pageOrigin: () => 'https://page.example',
+      fetchText,
+      isActive: () => active,
+      onCues: (url, list) => cues.push(...list.map(c => ({url, text: c.text}))),
+    });
+    const makeVideo = (src: string, childSrc = '') => ({
+      currentSrc: src,
+      src: '',
+      querySelector: () => (childSrc ? {src: childSrc} : null),
+    }) as unknown as HTMLMediaElement;
+
+    // Guarded no-ops: null video, inactive, non-m3u8, empty source
+    discoverer.sync(null, 'auto');
+    discoverer.sync(makeVideo('https://page.example/video.mp4'), 'auto');
+    discoverer.sync(makeVideo(''), 'auto');
+    active = false;
+    discoverer.sync(makeVideo('https://page.example/master.m3u8'), 'auto');
+    active = true;
+
+    // 1) Master URL directly returns WEBVTT via <source src="...">
+    const directVttUrl = 'https://cdn.example/direct.m3u8';
+    responses.set(directVttUrl, 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nDirect master.\n');
+    discoverer.sync(makeVideo('', directVttUrl), 'auto');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(cues).toEqual([{url: directVttUrl, text: 'Direct master.'}]);
+    expect(credsSeen[0]).toEqual({url: directVttUrl, credentials: 'omit'});
+    // Duplicate sync with same URL|language is skipped
+    discoverer.sync(makeVideo('', directVttUrl), 'auto');
+    expect(credsSeen).toHaveLength(1);
+
+    // 2) Master with language rendition pointing directly to WEBVTT
+    responses.set('https://page.example/r.m3u8', '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,LANGUAGE="en",URI="en.vtt"\n');
+    responses.set('https://page.example/en.vtt', 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nDirect rendition.\n');
+    discoverer.sync(makeVideo('https://page.example/r.m3u8'), 'en');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(cues.at(-1)).toEqual({url: 'https://page.example/en.vtt', text: 'Direct rendition.'});
+    expect(credsSeen.some(c => c.url === 'https://page.example/r.m3u8' && c.credentials === 'include')).toBe(true);
+
+    // 3) Master without languageCode pointing to media playlist -> segments (including empty segment)
+    responses.set('https://page.example/nolang.m3u8', '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,URI="subs.m3u8"\n');
+    responses.set('https://page.example/subs.m3u8', '#EXTM3U\n#EXTINF:2.0,\nempty.vtt\n#EXTINF:2.0,\nseg0.vtt\n');
+    responses.set('https://page.example/empty.vtt', 'WEBVTT\n');
+    responses.set('https://page.example/seg0.vtt', 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSegment cue.\n');
+    discoverer.sync(makeVideo('https://page.example/nolang.m3u8'), 'auto');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(cues.at(-1)).toEqual({url: 'https://page.example/seg0.vtt', text: 'Segment cue.'});
+
+    // 4) Fetch error is swallowed cleanly and reset aborts stale in-flight fetches
+    discoverer.sync(makeVideo('https://page.example/missing.m3u8'), 'auto');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const resolvers: Array<(value: string) => void> = [];
+    const slowDiscoverer = createHtmlHlsSubtitleDiscoverer({
+      pageOrigin: () => 'https://page.example',
+      fetchText: () => new Promise<string>(resolve => { resolvers.push(resolve); }),
+      isActive: () => active,
+      onCues: (url, list) => cues.push(...list.map(c => ({url, text: c.text}))),
+    });
+    const before = cues.length;
+    slowDiscoverer.sync(makeVideo('https://page.example/s1.m3u8'), 'en');
+    slowDiscoverer.reset();
+    resolvers.shift()!('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nStale master.\n');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(cues).toHaveLength(before);
+
+    slowDiscoverer.sync(makeVideo('https://page.example/s2.m3u8'), 'en');
+    resolvers.shift()!('#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,LANGUAGE="en",URI="s2-sub.m3u8"\n');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    slowDiscoverer.reset();
+    resolvers.shift()!('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nStale rendition.\n');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(cues).toHaveLength(before);
+
+    slowDiscoverer.sync(makeVideo('https://page.example/s3.m3u8'), 'en');
+    resolvers.shift()!('#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,LANGUAGE="en",URI="s3-sub.m3u8"\n');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    resolvers.shift()!('#EXTM3U\n#EXTINF:2.0,\ns3-seg.vtt\n');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    slowDiscoverer.reset();
+    resolvers.shift()!('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nStale segment.\n');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(cues).toHaveLength(before);
+
+    // Replacing an in-flight sync aborts the old controller before completing
+    slowDiscoverer.sync(makeVideo('https://page.example/s4.m3u8'), 'en');
+    slowDiscoverer.sync(makeVideo('https://page.example/s5.m3u8'), 'en');
+    expect(resolvers).toHaveLength(2);
+    slowDiscoverer.reset();
   });
 });

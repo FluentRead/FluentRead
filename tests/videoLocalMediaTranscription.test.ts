@@ -2346,5 +2346,123 @@ describe('本地音视频离线转写与导出会话', () => {
         };
         await runAbortTest('blank');
         await runAbortTest('error');
+
+        // pumpPipeline: mismatched batch length (validBatch === false), non-Error rejection ('翻译失败'), and AbortError scalar/batch rejections.
+        let mismatchSession!: LocalMediaTranscriptionSession;
+        const mismatchScalars: string[] = [];
+        mismatchSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => {
+                mismatchScalars.push(text);
+                if (text === 'NonErr item.') throw 'raw-boom';
+                if (text === 'Abort scalar.') {
+                    const err = new Error('aborted');
+                    err.name = 'AbortError';
+                    throw err;
+                }
+                return `MS:${text}`;
+            },
+            translateBatch: async texts => {
+                if (texts.includes('Abort batch.')) {
+                    const err = new Error('batch aborted');
+                    err.name = 'AbortError';
+                    throw err;
+                }
+                return ['only-one'];
+            },
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            getTranslationService: () => 'openai',
+            directBinary: {
+                transcribePcm16: vi.fn()
+                    .mockResolvedValueOnce({text: 'Warmup mismatch.', segments: [{startMs: 0, endMs: 800, text: 'Warmup mismatch.'}]})
+                    .mockResolvedValueOnce({
+                        text: 'NonErr item. Abort scalar.',
+                        segments: [
+                            {startMs: 0, endMs: 600, text: 'NonErr item.'},
+                            {startMs: 1_600, endMs: 2_200, text: 'Abort scalar.'},
+                        ],
+                    })
+                    .mockResolvedValueOnce({
+                        text: 'Abort batch. Other batch.',
+                        segments: [
+                            {startMs: 0, endMs: 600, text: 'Abort batch.'},
+                            {startMs: 1_600, endMs: 2_200, text: 'Other batch.'},
+                        ],
+                    }),
+                streamBlob: async req => {
+                    await req.onWindow?.({startMs: 0, endMs: 5_000, pcm: pcm5, sequence: 0});
+                    await req.onWindow?.({startMs: 5_000, endMs: 10_000, pcm: pcm5, sequence: 1});
+                    await req.onWindow?.({startMs: 10_000, endMs: 15_000, pcm: pcm5, sequence: 2});
+                    return {handled: true, durationMs: 15_000};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await mismatchSession.transcribe(file, true)).toBe(true);
+        expect(mismatchScalars).toEqual(expect.arrayContaining(['NonErr item.', 'Abort scalar.']));
+        expect(mismatchSession.getSnapshot().cues.some(c => c.translationError === '翻译失败')).toBe(true);
+
+        // runTranslationPass (via streamBlob subtitles): cancel between chunks, while batch pending, on batch reject, and during fallback loop.
+        const makeRunPassCancel = async (scenario: 'between-chunks' | 'pending-resolve' | 'pending-reject' | 'fallback-loop') => {
+            const count = scenario === 'between-chunks' ? 81 : 22;
+            const subtitles = Array.from({length: count}, (_, i) => ({startMs: i * 500, endMs: i * 500 + 400, text: `Cancel ${scenario} ${i}.`}));
+            let session!: LocalMediaTranscriptionSession;
+            let batchCalls = 0;
+            let scalarCalls = 0;
+            session = new LocalMediaTranscriptionSession({
+                send: baseSend,
+                translate: async text => {
+                    scalarCalls += 1;
+                    if (scenario === 'fallback-loop' && scalarCalls === 1) session.cancel();
+                    return `CS:${text}`;
+                },
+                translateBatch: async texts => {
+                    batchCalls += 1;
+                    if (scenario === 'between-chunks' && batchCalls === 1) {
+                        session.cancel();
+                        return texts.map(t => `CB:${t}`);
+                    }
+                    if (scenario === 'pending-resolve') {
+                        session.cancel();
+                        return texts.map(t => `CB:${t}`);
+                    }
+                    if (scenario === 'pending-reject') {
+                        const err = new Error('cancelled batch');
+                        err.name = 'AbortError';
+                        throw err;
+                    }
+                    return ['mismatch'];
+                },
+                getModel: () => 'tiny',
+                getSourceLanguage: () => 'en',
+                getTargetLanguage: () => 'zh-Hans',
+                getProvider: () => 'browser',
+                getNativeBaseUrl: () => '',
+                getTranslationService: () => 'openai',
+                directBinary: {
+                    transcribePcm16: async () => null,
+                    streamBlob: async () => ({handled: true, subtitles, durationMs: 60_000}),
+                    close: vi.fn(),
+                },
+                onUpdate: () => undefined,
+            });
+            const ok = await session.transcribe(blobFile, true);
+            if (scenario === 'pending-reject') {
+                expect(ok).toBe(true);
+                expect(scalarCalls).toBe(0);
+            } else {
+                expect(ok).toBe(false);
+                if (scenario === 'fallback-loop') expect(scalarCalls).toBe(1);
+            }
+        };
+        await makeRunPassCancel('between-chunks');
+        await makeRunPassCancel('pending-resolve');
+        await makeRunPassCancel('pending-reject');
+        await makeRunPassCancel('fallback-loop');
     });
 });

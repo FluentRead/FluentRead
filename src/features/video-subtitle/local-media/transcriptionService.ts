@@ -774,11 +774,20 @@ export class LocalMediaTranscriptionSession {
                         : 1;
                     if (this.ports.translateBatch && pipelineQueue.length >= 2) {
                         const texts = pipelineQueue.splice(0, batchSize);
+                        const translatePipelineScalar = async (text: string) => {
+                            try {
+                                const scalar = await this.ports.translate(text, controller.signal, sourceLanguage);
+                                if (this.isCurrent(revision, controller.signal)) pipelineResults.set(text, scalar);
+                            } catch (error) {
+                                if (this.isCurrent(revision, controller.signal) && !isAbortError(error)) {
+                                    pipelineErrors.set(text, error instanceof Error ? error.message : '翻译失败');
+                                }
+                            }
+                        };
                         pipelineActive += 1;
                         void Promise.resolve()
                             .then(() => this.ports.translateBatch!(texts, controller.signal, sourceLanguage))
                             .then(async (translatedBatch) => {
-                                if (!this.isCurrent(revision, controller.signal)) return;
                                 const validBatch = Array.isArray(translatedBatch) && translatedBatch.length === texts.length;
                                 for (let index = 0; index < texts.length; index += 1) {
                                     if (!this.isCurrent(revision, controller.signal)) break;
@@ -787,28 +796,14 @@ export class LocalMediaTranscriptionSession {
                                     if (typeof candidate === 'string' && candidate.trim()) {
                                         pipelineResults.set(text, candidate);
                                     } else {
-                                        try {
-                                            const scalar = await this.ports.translate(text, controller.signal, sourceLanguage);
-                                            if (this.isCurrent(revision, controller.signal)) pipelineResults.set(text, scalar);
-                                        } catch (error) {
-                                            if (this.isCurrent(revision, controller.signal) && !isAbortError(error)) {
-                                                pipelineErrors.set(text, error instanceof Error ? error.message : '翻译失败');
-                                            }
-                                        }
+                                        await translatePipelineScalar(text);
                                     }
                                 }
                             }, async (error) => {
                                 if (!this.isCurrent(revision, controller.signal) || isAbortError(error)) return;
                                 for (const text of texts) {
                                     if (!this.isCurrent(revision, controller.signal)) break;
-                                    try {
-                                        const scalar = await this.ports.translate(text, controller.signal, sourceLanguage);
-                                        if (this.isCurrent(revision, controller.signal)) pipelineResults.set(text, scalar);
-                                    } catch (scalarError) {
-                                        if (this.isCurrent(revision, controller.signal) && !isAbortError(scalarError)) {
-                                            pipelineErrors.set(text, scalarError instanceof Error ? scalarError.message : '翻译失败');
-                                        }
-                                    }
+                                    await translatePipelineScalar(text);
                                 }
                             })
                             .finally(() => {
@@ -1214,7 +1209,6 @@ export class LocalMediaTranscriptionSession {
                         fallbackGroups = chunk;
                     }
                     for (const group of fallbackGroups) {
-                        if (!this.isCurrent(revision, signal)) return;
                         await translateScalarGroup(group);
                     }
                 }

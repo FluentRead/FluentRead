@@ -119,6 +119,9 @@ function makePassingSourceFixture() {
         'src/app/popup/PopupLanguageSelect.vue': '<script setup lang="ts">import UiSelectLite from "@/src/ui/components/UiSelectLite.vue";</script><template><UiSelectLite /></template>',
         'src/app/sidepanel/index.ts': 'export const ok = true;\n',
         'src/features/translation-center/ui/TranslationCenter.vue': '<script setup lang="ts">import UiSelectLite from "@/src/ui/components/UiSelectLite.vue";</script><template><UiSelectLite /></template>',
+        'src/ui/components/GlossaryLibrarySelect.vue': '<script setup lang="ts">import UiSelectLite from "@/src/ui/components/UiSelectLite.vue";</script><template><UiSelectLite /></template>',
+        'src/app/document-translation/DocumentApp.vue': '<!-- element-plus mentioned in comment only -->\n<script setup lang="ts">export const ok = true;</script>',
+        'src/features/document-translation/ui/PdfReader.vue': '<script setup lang="ts">export const ok = true;</script>',
         'entrypoints/content.ts': 'export default {};\n',
     };
 }
@@ -127,15 +130,26 @@ function makePassingBundleFixture() {
     return {
         'popup.html': '<!doctype html><script type="module" src="/chunks/popup-abc.js"></script>',
         'sidepanel.html': '<!doctype html><script type="module" src="/chunks/sidepanel-abc.js"></script>',
+        'document.html': '<!doctype html><script type="module" src="/chunks/document-abc.js"></script>',
         'options.html': '<!doctype html><script type="module" src="/chunks/options-abc.js"></script>',
         'background.js': 'console.log("bg");',
         'chunks/popup-abc.js': 'import "./shared-123.js";',
         'chunks/sidepanel-abc.js': 'import "./shared-123.js";',
+        'chunks/document-abc.js': 'import "./shared-123.js";',
         'chunks/options-abc.js': 'import "./vendor-element-plus-xyz.js";',
         'chunks/shared-123.js': 'export const s = 1;',
         'chunks/vendor-element-plus-xyz.js': 'export const ep = 1;',
+        'chunks/vendor-jszip-xyz.js': 'export const z = 1;',
+        'chunks/vendor-saxes-xyz.js': 'export const sx = 1;',
+        'chunks/pdfPageClassifier-xyz.js': 'export const pc = 1;',
+        'chunks/pdfParse-xyz.js': 'export const pp = 1;',
+        'chunks/workspaceApi-xyz.js': 'export const wa = 1;',
         'chunks/PopupApp-111.js': 'import "./shared-123.js";',
         'chunks/SidepanelApp-111.js': 'import "./shared-123.js";',
+        'chunks/DocumentLanding-111.js': 'import "./shared-123.js";',
+        'chunks/DocumentWorkspace-111.js': 'import "./shared-123.js";',
+        'chunks/DocumentSegmentEditor-111.js': 'import "./shared-123.js";',
+        'chunks/DocumentConfigPopover-111.js': 'import "./shared-123.js";',
         'chunks/PopupDrawer-222.js': 'export default function Drawer() {}',
         'content-scripts/chunks/content.esm.js': 'import "./gate-helper.js";export function __fluentReadBoot(){}',
         'content-scripts/chunks/gate-helper.js': 'export const g = 1;',
@@ -219,16 +233,22 @@ test('checkNativeShimsAndHygiene catches forbidden packages, JSON.parse, raw hex
         'src/app/popup/PopupLanguageSelect.vue': '<script setup>import "element-plus/es/components/select/style/css";</script>',
         'src/app/sidepanel/index.ts': 'import "element-plus/es/components/base/style/css";',
         'src/features/translation-center/ui/TranslationCenter.vue': '<script setup>import {ElOption} from "element-plus";</script>',
+        'src/ui/components/GlossaryLibrarySelect.vue': '<script setup>import {ElSelect} from "element-plus";</script>',
+        'src/app/document-translation/sub/BadDoc.vue': '<script setup>import {ElButton} from "element-plus";</script>',
+        'src/features/document-translation/ui/BadReader.vue': '<script setup>import "element-plus/es/components/dialog/style/css";</script>',
     });
     const badChecks = checkNativeShimsAndHygiene(root);
     const failed = badChecks.filter(c => !c.passed).map(c => c.id).sort();
     assert.deepEqual(failed, [
         'hygiene:gemini-no-json-parse',
         'hygiene:ui-select-lite-no-raw-hex',
+        'no-element-plus-dir:src/app/document-translation',
+        'no-element-plus-dir:src/features/document-translation/ui',
         'no-element-plus:src/app/popup/PopupDrawer.ts',
         'no-element-plus:src/app/popup/PopupLanguageSelect.vue',
         'no-element-plus:src/app/sidepanel/index.ts',
         'no-element-plus:src/features/translation-center/ui/TranslationCenter.vue',
+        'no-element-plus:src/ui/components/GlossaryLibrarySelect.vue',
         'no-import:@ctrl/tinycolor',
         'no-import:crypto-js',
         'no-import:x-fetch',
@@ -243,6 +263,8 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
     assert.ok(ok.checks.every(c => c.passed), JSON.stringify(ok.checks));
     assert.ok(ok.telemetry.contentEsmClosureBytes < BUNDLE_LIMITS.contentEsmMaxBytes);
     assert.ok(ok.telemetry.popupDrawerBytes < BUNDLE_LIMITS.popupDrawerMaxBytes);
+    assert.ok(ok.telemetry['document.htmlStaticJsBytes'] < BUNDLE_LIMITS.documentHtmlMaxBytes);
+    assert.equal(ok.telemetry['document.htmlStaticChunkCount'], 2);
 
     // Inject every single regression simultaneously.
     await writeFixtureFiles(outDir, {
@@ -251,6 +273,17 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
         'content-scripts/chunks/content.esm.js': 'import "./gate-helper.js";' + 'x'.repeat(BUNDLE_LIMITS.contentEsmMaxBytes + 10),
         'chunks/PopupApp-111.js': 'import "./vendor-element-plus-xyz.js";',
         'chunks/SidepanelApp-111.js': 'import "./vendor-element-plus-xyz.js";',
+        'chunks/DocumentWorkspace-111.js': 'import "./vendor-element-plus-xyz.js";',
+        'chunks/document-abc.js': [
+            'import "./shared-123.js";',
+            'import "./vendor-jszip-xyz.js";',
+            'import "./vendor-saxes-xyz.js";',
+            'import "./pdfPageClassifier-xyz.js";',
+            'import "./pdfParse-xyz.js";',
+            'import "./DocumentWorkspace-111.js";',
+            'import "./workspaceApi-xyz.js";',
+            'x'.repeat(BUNDLE_LIMITS.documentHtmlMaxBytes + 10),
+        ].join(''),
         'chunks/PopupDrawer-222.js': 'x'.repeat(BUNDLE_LIMITS.popupDrawerMaxBytes + 10),
         'content-scripts/chunks/cs-core.js': 'export const pkg = "onnxruntime-web";',
         'content-scripts/chunks/runtime-main.js': 'import "./FloatingBall-aaa.js";export function startContentApp(){}',
@@ -263,13 +296,21 @@ test('checkBuiltBundle passes on clean fixture and catches every bundle regressi
         'bundle:absent:content-scripts/content.css',
         'bundle:absent:content-scripts/neteaseMailFrame.css',
         'bundle:content-esm-closure',
+        'bundle:document-cold-start-leaks',
+        'bundle:document-html-size',
         'bundle:lazy-chunk:FloatingBall',
         'bundle:lazy-chunk:editors',
+        'bundle:no-element-plus:document.html',
         'bundle:no-element-plus:popup.html',
         'bundle:no-element-plus:sidepanel.html',
         'bundle:no-onnx-in-content-scripts',
         'bundle:popup-drawer-size',
     ]);
+    const leakCheck = bad.checks.find(c => c.id === 'bundle:document-cold-start-leaks');
+    assert.deepEqual(
+        leakCheck.hits.map(h => h.label).sort(),
+        ['DocumentWorkspace', 'pdfPageClassifier', 'pdfParse', 'vendor-jszip', 'vendor-saxes', 'workspaceApi'],
+    );
 });
 
 test('checkSharedChunkNamedImports passes when all named imports are exported and catches missing exports or chunks', async (t) => {

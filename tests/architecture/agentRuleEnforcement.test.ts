@@ -68,7 +68,7 @@ function countObjectLiteralKeys(rel: string): number {
     return keys.size;
 }
 
-const UI_STYLE_PATH = /^(?:src\/ui\/|src\/features\/[^/]+\/ui\/|src\/app\/(?:popup|options)\/).*\.(?:vue|css)$/u;
+const UI_STYLE_PATH = /^(?:src\/ui\/|src\/features\/[^/]+\/ui\/|src\/app\/(?:popup|options|document-translation)\/).*\.(?:vue|css)$/u;
 const ALLOWED_TOKEN_FILES = /^src\/ui\/styles\/(?:tokens|skins|shadow-tokens)[^/]*\.css$/u;
 const RAW_HEX_PATTERN = /#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/gu;
 

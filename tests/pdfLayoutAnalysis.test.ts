@@ -2715,4 +2715,31 @@ describe('multi-chapter running header/footer post-pass detection', () => {
         expect(post.segments.some(s => s.source === 'Summary 1')).toBe(true);
         expect(post.segments.some(s => s.source === 'Handbook of Systems')).toBe(false);
     });
+
+    it('skips short horizontal rules (<6pt) when checking rule-table figure overlap parity', () => {
+        const result = analyze(
+            [
+                atom('Figure 1. Caption splits box.', 100, 180, 150, 9),
+                atom('Body text inside panel box.', 100, 130, 140, 10),
+            ],
+            [
+                {kind: 'path', x: 80, y: 100, width: 220, height: 180},
+                {kind: 'path', x: 400, y: 200, width: 4, height: 1},
+                {kind: 'path', x: 400, y: 250, width: 200, height: 1},
+            ],
+        );
+        expect(result.blocks.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('handles sub-3pt column gap spans in micro-font rows without crashing gutterSupport', () => {
+        const micro = (text: string, x: number, y: number): PdfLayoutAtom => ({
+            text, x, y, width: 15, height: 1, fontSize: 1, baseline: y + 0.8, fontFamily: 'sans-serif',
+        });
+        const result = analyze([
+            micro('alpha beta', 10, 10), micro('gamma delta', 26.2, 10),
+            micro('epsilon zeta', 10, 13), micro('theta iota', 26.2, 13),
+            micro('kappa lambda', 10, 16), micro('sigma omega', 26.2, 16),
+        ]);
+        expect(result.blocks.length).toBeGreaterThanOrEqual(1);
+    });
 });

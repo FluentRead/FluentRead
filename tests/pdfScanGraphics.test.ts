@@ -97,4 +97,10 @@ describe('scanned page graphic geometry', () => {
         }
         expect(() => steps.next()).toThrow();
     });
+
+    it('runs scan graphic detection synchronously for worker threads', async () => {
+        const {detectPdfScanGraphicsSync} = await import('@/src/features/document-translation/core/pdfScanGraphics');
+        const image = grid(false);
+        expect(detectPdfScanGraphicsSync(image, 1)).toEqual(detect(image, 1));
+    });
 });

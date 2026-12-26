@@ -37,6 +37,42 @@ export interface PdfContentFormInfo {
 export interface PdfStrippedFormPatch {
     bytes: Uint8Array;
     nestedForms: ReadonlyMap<string, PdfStrippedFormPatch>;
+    usedResources?: PdfContentResourceRefs;
+    deadTfStripped?: boolean;
+}
+
+export interface PdfStripRegionRequest {
+    readonly mode: 'erase-inside' | 'keep-inside';
+    readonly targetRects: readonly PdfStripRect[];
+    readonly preservedRects?: readonly PdfStripRect[];
+    readonly pruneUnusedFonts?: boolean;
+    /** 仅校验流语法、4..7 Tr 裁切冲突与 Form 复用安全，不分配编辑列表或输出字节（跨页拆分预检）。 */
+    readonly validateOnly?: boolean;
+}
+
+export interface PdfStripBatchOptions {
+    readonly toPageMatrix: PdfMat6;
+    readonly fontMetrics: ReadonlyMap<string, PdfContentFontMetrics>;
+    readonly colorSpaceKinds?: ReadonlyMap<string, PdfColorSpaceKind>;
+    readonly resolveForm?: (name: string) => PdfContentFormInfo | null;
+    readonly maxDepth?: number;
+    readonly pruneUnusedFonts?: boolean;
+}
+
+export interface PdfStripBatchItemResult {
+    readonly ok: boolean;
+    readonly contentBytes: Uint8Array;
+    readonly usedResources?: PdfContentResourceRefs;
+    readonly deadTfStripped?: boolean;
+    readonly strippedCount: number;
+    readonly strippedBlockIndexes: ReadonlySet<number>;
+    readonly blockColors: ReadonlyMap<number, PdfRgbColor>;
+    readonly modifiedForms: ReadonlyMap<string, PdfStrippedFormPatch>;
+}
+
+export interface StripPdfContentBatchResult {
+    readonly ok: boolean;
+    readonly results: PdfStripBatchItemResult[];
 }
 
 export interface StripPdfContentOptions {
@@ -49,6 +85,7 @@ export interface StripPdfContentOptions {
     resolveForm?: (name: string) => PdfContentFormInfo | null;
     pretokenizedStatements?: readonly PdfContentStatement[];
     maxDepth?: number;
+    pruneUnusedFonts?: boolean;
 }
 
 export interface StripPdfContentResult {
@@ -58,6 +95,8 @@ export interface StripPdfContentResult {
     strippedBlockIndexes: ReadonlySet<number>;
     blockColors: ReadonlyMap<number, PdfRgbColor>;
     modifiedForms: ReadonlyMap<string, PdfStrippedFormPatch>;
+    usedResources?: PdfContentResourceRefs;
+    deadTfStripped?: boolean;
 }
 
 export interface PdfContentResourceRefs {
@@ -610,13 +649,43 @@ function applyByteEdits(source: Uint8Array, edits: readonly {start: number; end:
     return result;
 }
 
-function needsAdvancePreservation(statements: readonly PdfContentStatement[], currentIndex: number): boolean {
-    for (let next = currentIndex + 1; next < statements.length; next += 1) {
-        const op = statements[next].op;
-        if (REPOSITION_OPS.has(op)) return false;
-        if (TEXT_SHOW_OPS.has(op)) return true;
+type TextEdit = {start: number; end: number; replacement: string};
+type TfStatementRecord = {start: number; end: number; fontName: string};
+
+const EMPTY_BYTES = new Uint8Array(0);
+
+/** O(S) 反向预扫描：判断每条语句之后在下一个重定位算子前是否仍存在文本绘制算子。 */
+function computeNeedsAdvancePreservation(statements: readonly PdfContentStatement[]): Uint8Array {
+    const flags = new Uint8Array(statements.length);
+    let seenTextShow = 0;
+    for (let index = statements.length - 1; index >= 0; index -= 1) {
+        flags[index] = seenTextShow;
+        const op = statements[index].op;
+        if (REPOSITION_OPS.has(op)) seenTextShow = 0;
+        else if (TEXT_SHOW_OPS.has(op)) seenTextShow = 1;
     }
-    return false;
+    return flags;
+}
+
+function mergeDeadTfEdits(
+    edits: readonly TextEdit[],
+    tfStatements: readonly TfStatementRecord[],
+    liveFonts: ReadonlySet<string>,
+): readonly TextEdit[] {
+    if (!tfStatements.length) return edits;
+    let merged: TextEdit[] | undefined;
+    let editIndex = 0;
+    for (const tf of tfStatements) {
+        if (liveFonts.has(tf.fontName)) continue;
+        merged ??= [];
+        while (editIndex < edits.length && edits[editIndex].start < tf.start) {
+            merged.push(edits[editIndex++]);
+        }
+        merged.push({start: tf.start, end: tf.end, replacement: ''});
+    }
+    if (!merged) return edits;
+    while (editIndex < edits.length) merged.push(edits[editIndex++]);
+    return merged;
 }
 
 function numberOperands(operands: readonly Token[], count: number): number[] | null {
@@ -648,35 +717,33 @@ function buildRectYIndex(rects: readonly PdfStripRect[], pad: number): Map<numbe
     return buckets;
 }
 
-export function stripPdfContentText(
-    contentBytes: Uint8Array,
-    options: StripPdfContentOptions,
-    depth = 0,
-    visitedForms = new Set<string>(),
-): StripPdfContentResult {
-    const strippedBlockIndexes = new Set<number>();
-    const blockColors = new Map<number, PdfRgbColor>();
-    const modifiedForms = new Map<string, PdfStrippedFormPatch>();
-    const invokedForms = new Set<string>();
-    const empty = (ok: boolean): StripPdfContentResult => ({
-        ok,
-        bytes: contentBytes,
-        strippedCount: 0,
-        strippedBlockIndexes,
-        blockColors,
-        modifiedForms,
-    });
-    const maxDepth = options.maxDepth ?? 8;
-    if (depth > maxDepth) return empty(false);
-    const statements = options.pretokenizedStatements ?? tokenizePdfContentStream(contentBytes);
-    if (!statements) return empty(false);
+interface RegionContext {
+    readonly req: PdfStripRegionRequest;
+    readonly mode: 'erase-inside' | 'keep-inside';
+    readonly validateOnly: boolean;
+    readonly pruneUnusedFonts: boolean;
+    readonly targetRects: readonly PdfStripRect[];
+    readonly preservedRects: readonly PdfStripRect[];
+    readonly preservedIndex: Map<number, PdfStripRect[]> | null;
+    readonly targetIndex: Map<number, PdfStripRect[]> | null;
+    readonly strippedBlockIndexes: Set<number>;
+    readonly blockColors: Map<number, PdfRgbColor>;
+    readonly modifiedForms: Map<string, PdfStrippedFormPatch>;
+    readonly invokedForms: Set<string>;
+    readonly liveFonts: Set<string>;
+    readonly edits: TextEdit[];
+    ok: boolean;
+    strippedCount: number;
+    matchTextSpan(mx: number, my: number): {strip: boolean; blockIndex?: number};
+}
 
-    const preservedRects = options.preservedRects ?? [];
-    const targetRects = options.targetRects;
-    const preservedIndex = options.mode === 'erase-inside' ? buildRectYIndex(preservedRects, -0.5) : null;
-    const targetIndex = options.mode === 'erase-inside' ? buildRectYIndex(targetRects, 1.5) : null;
+function createRegionContext(req: PdfStripRegionRequest, defaultPruneUnusedFonts: boolean): RegionContext {
+    const preservedRects = req.preservedRects ?? [];
+    const targetRects = req.targetRects;
+    const preservedIndex = req.mode === 'erase-inside' ? buildRectYIndex(preservedRects, -0.5) : null;
+    const targetIndex = req.mode === 'erase-inside' ? buildRectYIndex(targetRects, 1.5) : null;
     const matchTextSpan = (mx: number, my: number): {strip: boolean; blockIndex?: number} => {
-        if (options.mode === 'keep-inside') {
+        if (req.mode === 'keep-inside') {
             const keep = targetRects[0];
             if (!keep) return {strip: true};
             // 与 readingRegionText 保持一致的半开区间，避免跨页切分边界重复或遗漏。
@@ -698,6 +765,169 @@ export function stripPdfContentText(
         }
         return {strip: false};
     };
+    return {
+        req,
+        mode: req.mode,
+        validateOnly: Boolean(req.validateOnly),
+        pruneUnusedFonts: req.pruneUnusedFonts ?? defaultPruneUnusedFonts,
+        targetRects,
+        preservedRects,
+        preservedIndex,
+        targetIndex,
+        strippedBlockIndexes: new Set<number>(),
+        blockColors: new Map<number, PdfRgbColor>(),
+        modifiedForms: new Map<string, PdfStrippedFormPatch>(),
+        invokedForms: new Set<string>(),
+        liveFonts: new Set<string>(),
+        edits: [],
+        ok: true,
+        strippedCount: 0,
+        matchTextSpan,
+    };
+}
+
+function emptyBatchItem(bytes: Uint8Array, ok: boolean): PdfStripBatchItemResult {
+    return {
+        ok,
+        contentBytes: bytes,
+        strippedCount: 0,
+        strippedBlockIndexes: new Set(),
+        blockColors: new Map(),
+        modifiedForms: new Map(),
+    };
+}
+
+function classifyForRegion(
+    ctx: RegionContext,
+    raw: Uint8Array,
+    metrics: PdfContentFontMetrics,
+    state: GraphicsState,
+    combined: PdfMat6,
+    sx: number,
+    sy: number,
+    mx: number,
+    my: number,
+    ex: number,
+    ey: number,
+    dx: number,
+    tjOffset: number,
+): {
+    dx: number;
+    tjOffset: number;
+    kind: 'keep' | 'strip' | 'split' | 'abort';
+    blockIndex?: number;
+    splitParts?: string[];
+    splitBlockIndexes?: number[];
+} {
+    const startMatch = ctx.matchTextSpan(sx, sy);
+    const endMatch = ctx.matchTextSpan(ex, ey);
+    const midMatch = ctx.matchTextSpan(mx, my);
+    const step = metrics.twoByte ? 2 : 1;
+    const codeCount = Math.floor(raw.length / step);
+    if (codeCount >= 2 && (startMatch.strip !== endMatch.strip || startMatch.strip !== midMatch.strip)) {
+        // 跨界长串按字形逐个判定，避免同一行中半段正文半段公式被整体误删或漏删。
+        const splitParts: string[] = [];
+        const splitBlockIndexes: number[] = [];
+        let keptBytes: number[] = [];
+        let pendingOffset = 0;
+        let cursorDx = 0;
+        let anyStripped = false;
+        let anyKept = false;
+        const flushKept = () => {
+            if (keptBytes.length) {
+                splitParts.push(encodePdfHexBytes(keptBytes));
+                keptBytes = [];
+            }
+        };
+        const flushOffset = () => {
+            if (pendingOffset !== 0) {
+                splitParts.push(formatNumber(pendingOffset));
+                pendingOffset = 0;
+            }
+        };
+        for (let index = 0; index + step <= raw.length; index += step) {
+            const code = step === 2 ? (raw[index] << 8) | raw[index + 1] : raw[index];
+            const charAdvance = measureCodeAdvance(code, metrics, state);
+            const cx = sx + combined[0] * (cursorDx + charAdvance.dx / 2);
+            const cy = sy + combined[1] * (cursorDx + charAdvance.dx / 2);
+            const charMatch = ctx.matchTextSpan(cx, cy);
+            cursorDx += charAdvance.dx;
+            if (charMatch.strip) {
+                if (state.textRenderingMode >= 4) return {dx, tjOffset, kind: 'abort'};
+                anyStripped = true;
+                flushKept();
+                pendingOffset += charAdvance.tjOffset;
+                if (charMatch.blockIndex !== undefined) splitBlockIndexes.push(charMatch.blockIndex);
+            } else {
+                anyKept = true;
+                flushOffset();
+                if (step === 2) keptBytes.push(raw[index], raw[index + 1]);
+                else keptBytes.push(raw[index]);
+            }
+        }
+        flushKept();
+        flushOffset();
+        if (anyStripped && anyKept) {
+            return {dx, tjOffset, kind: 'split', splitParts, splitBlockIndexes};
+        }
+        if (anyStripped) {
+            return {dx, tjOffset, kind: 'strip', blockIndex: splitBlockIndexes[0] ?? midMatch.blockIndex};
+        }
+        return {dx, tjOffset, kind: 'keep'};
+    }
+
+    if (midMatch.strip) {
+        if (state.textRenderingMode >= 4) return {dx, tjOffset, kind: 'abort'};
+        return {dx, tjOffset, kind: 'strip', blockIndex: midMatch.blockIndex};
+    }
+    return {dx, tjOffset, kind: 'keep'};
+}
+
+function recordRegionStrip(ctx: RegionContext, state: GraphicsState, blockIndex?: number): void {
+    ctx.strippedCount += 1;
+    // 3 Tr（不可见 OCR 文字层）需清除幽灵文字，但不能标记视觉原文已被擦除，保证扫描页仍执行底色遮罩与取色。
+    if (state.textRenderingMode === 3) return;
+    if (blockIndex !== undefined) {
+        ctx.strippedBlockIndexes.add(blockIndex);
+        if (state.fillColorReliable && !ctx.blockColors.has(blockIndex)) {
+            ctx.blockColors.set(blockIndex, state.fillColor);
+        }
+    }
+}
+
+function runStripBatch(
+    contentBytes: Uint8Array,
+    regions: readonly PdfStripRegionRequest[],
+    options: PdfStripBatchOptions,
+    pretokenizedStatements: readonly PdfContentStatement[] | undefined,
+    depth: number,
+    visitedForms: Set<string>,
+): StripPdfContentBatchResult {
+    if (!regions.length) return {ok: true, results: []};
+    const maxDepth = options.maxDepth ?? 8;
+    if (depth > maxDepth) {
+        return {ok: false, results: regions.map(req => emptyBatchItem(req.validateOnly ? EMPTY_BYTES : contentBytes, false))};
+    }
+    const statements = pretokenizedStatements ?? tokenizePdfContentStream(contentBytes);
+    if (!statements) {
+        return {ok: false, results: regions.map(req => emptyBatchItem(req.validateOnly ? EMPTY_BYTES : contentBytes, false))};
+    }
+
+    const defaultPruneUnusedFonts = options.pruneUnusedFonts ?? false;
+    const contexts = regions.map(req => createRegionContext(req, defaultPruneUnusedFonts));
+    const needsAdvance = computeNeedsAdvancePreservation(statements);
+    const needResourceCollection = contexts.some(ctx => !ctx.validateOnly);
+
+    const sharedXObjects = new Set<string>();
+    const sharedExtGStates = new Set<string>();
+    const sharedColorSpaces = new Set<string>();
+    const sharedPatterns = new Set<string>();
+    const sharedShadings = new Set<string>();
+    const sharedProperties = new Set<string>();
+    const sharedDoFonts = new Set<string>();
+    const tfStatements: TfStatementRecord[] = [];
+    const refFontStack: string[] = [];
+    let refCurrentFont = '';
 
     const stack: GraphicsState[] = [];
     let state: GraphicsState = {
@@ -717,29 +947,8 @@ export function stripPdfContentText(
     let toPageCtm: PdfMat6 = options.toPageMatrix;
     let tm: PdfMat6 = IDENTITY;
     let tlm: PdfMat6 = IDENTITY;
-    let strippedCount = 0;
-    const edits: Array<{start: number; end: number; replacement: string}> = [];
 
-    const recordStrip = (blockIndex?: number) => {
-        strippedCount += 1;
-        // 3 Tr（不可见 OCR 文字层）需清除幽灵文字，但不能标记视觉原文已被擦除，保证扫描页仍执行底色遮罩与取色。
-        if (state.textRenderingMode === 3) return;
-        if (blockIndex !== undefined) {
-            strippedBlockIndexes.add(blockIndex);
-            if (state.fillColorReliable && !blockColors.has(blockIndex)) {
-                blockColors.set(blockIndex, state.fillColor);
-            }
-        }
-    };
-
-    const classifyStringAtCurrentTm = (token: StringToken): {
-        dx: number;
-        tjOffset: number;
-        kind: 'keep' | 'strip' | 'split' | 'abort';
-        blockIndex?: number;
-        splitParts?: string[];
-        splitBlockIndexes?: number[];
-    } => {
+    const decodeAndMeasure = (token: StringToken) => {
         const metrics = options.fontMetrics.get(state.fontName) ?? DEFAULT_FONT;
         const raw = decodeStringToken(token);
         const {dx, tjOffset} = measureStringAdvance(raw, metrics, state);
@@ -751,71 +960,9 @@ export function stripPdfContentText(
         const ey = sy + combined[1] * dx;
         const mx = (sx + ex) / 2;
         const my = (sy + ey) / 2;
-        const startMatch = matchTextSpan(sx, sy);
-        const endMatch = matchTextSpan(ex, ey);
-        const midMatch = matchTextSpan(mx, my);
         // 推进文字矩阵，使同一 TJ 或相邻 Tj 的后续字形起点精确对齐。
         tm = [tm[0], tm[1], tm[2], tm[3], tm[0] * dx + tm[4], tm[1] * dx + tm[5]];
-
-        const step = metrics.twoByte ? 2 : 1;
-        const codeCount = Math.floor(raw.length / step);
-        if (codeCount >= 2 && (startMatch.strip !== endMatch.strip || startMatch.strip !== midMatch.strip)) {
-            // 跨界长串按字形逐个判定，避免同一行中半段正文半段公式被整体误删或漏删。
-            const splitParts: string[] = [];
-            const splitBlockIndexes: number[] = [];
-            let keptBytes: number[] = [];
-            let pendingOffset = 0;
-            let cursorDx = 0;
-            let anyStripped = false;
-            let anyKept = false;
-            const flushKept = () => {
-                if (keptBytes.length) {
-                    splitParts.push(encodePdfHexBytes(keptBytes));
-                    keptBytes = [];
-                }
-            };
-            const flushOffset = () => {
-                if (pendingOffset !== 0) {
-                    splitParts.push(formatNumber(pendingOffset));
-                    pendingOffset = 0;
-                }
-            };
-            for (let index = 0; index + step <= raw.length; index += step) {
-                const code = step === 2 ? (raw[index] << 8) | raw[index + 1] : raw[index];
-                const charAdvance = measureCodeAdvance(code, metrics, state);
-                const cx = sx + combined[0] * (cursorDx + charAdvance.dx / 2);
-                const cy = sy + combined[1] * (cursorDx + charAdvance.dx / 2);
-                const charMatch = matchTextSpan(cx, cy);
-                cursorDx += charAdvance.dx;
-                if (charMatch.strip) {
-                    if (state.textRenderingMode >= 4) return {dx, tjOffset, kind: 'abort'};
-                    anyStripped = true;
-                    flushKept();
-                    pendingOffset += charAdvance.tjOffset;
-                    if (charMatch.blockIndex !== undefined) splitBlockIndexes.push(charMatch.blockIndex);
-                } else {
-                    anyKept = true;
-                    flushOffset();
-                    if (step === 2) keptBytes.push(raw[index], raw[index + 1]);
-                    else keptBytes.push(raw[index]);
-                }
-            }
-            flushKept();
-            flushOffset();
-            if (anyStripped && anyKept) {
-                return {dx, tjOffset, kind: 'split', splitParts, splitBlockIndexes};
-            }
-            if (anyStripped) {
-                return {dx, tjOffset, kind: 'strip', blockIndex: splitBlockIndexes[0] ?? midMatch.blockIndex};
-            }
-            return {dx, tjOffset, kind: 'keep'};
-        }
-
-        if (midMatch.strip) {
-            if (state.textRenderingMode >= 4) return {dx, tjOffset, kind: 'abort'};
-            return {dx, tjOffset, kind: 'strip', blockIndex: midMatch.blockIndex};
-        }
-        return {dx, tjOffset, kind: 'keep'};
+        return {metrics, raw, dx, tjOffset, combined, sx, sy, ex, ey, mx, my};
     };
 
     for (let index = 0; index < statements.length; index += 1) {
@@ -823,12 +970,14 @@ export function stripPdfContentText(
         const {op, operands} = statement;
         if (op === 'q') {
             stack.push({...state});
+            if (needResourceCollection) refFontStack.push(refCurrentFont);
         } else if (op === 'Q') {
             const restored = stack.pop();
             if (restored) {
                 state = restored;
                 toPageCtm = multiplyPdfMatrix(options.toPageMatrix, state.ctm);
             }
+            if (needResourceCollection) refCurrentFont = refFontStack.pop() ?? '';
         } else if (op === 'cm') {
             const nums = numberOperands(operands, 6);
             if (nums) {
@@ -864,9 +1013,21 @@ export function stripPdfContentText(
                     ?? options.colorSpaceKinds?.get(nameToken.text)
                     ?? 'other';
                 state.fillColorReliable = state.fillColorSpace !== 'other';
+                if (needResourceCollection && !(nameToken.text in DEVICE_COLOR_SPACES) && nameToken.text !== 'Pattern') {
+                    sharedColorSpaces.add(nameToken.text);
+                }
+            }
+        } else if (op === 'CS') {
+            const nameToken = operands[0];
+            if (needResourceCollection && nameToken?.kind === 'name' && !(nameToken.text in DEVICE_COLOR_SPACES) && nameToken.text !== 'Pattern') {
+                sharedColorSpaces.add(nameToken.text);
             }
         } else if (op === 'sc' || op === 'scn') {
-            const hasPatternName = operands.at(-1)?.kind === 'name';
+            const lastToken = operands.at(-1);
+            const hasPatternName = lastToken?.kind === 'name';
+            if (op === 'scn' && needResourceCollection && lastToken?.kind === 'name') {
+                sharedPatterns.add(lastToken.text);
+            }
             if (hasPatternName || state.fillColorSpace === 'other') {
                 state.fillColorReliable = false;
             } else {
@@ -885,6 +1046,18 @@ export function stripPdfContentText(
                     state.fillColorReliable = false;
                 }
             }
+        } else if (op === 'SCN') {
+            const last = operands.at(-1);
+            if (needResourceCollection && last?.kind === 'name') sharedPatterns.add(last.text);
+        } else if (op === 'gs') {
+            const first = operands[0];
+            if (needResourceCollection && first?.kind === 'name') sharedExtGStates.add(first.text);
+        } else if (op === 'sh') {
+            const first = operands[0];
+            if (needResourceCollection && first?.kind === 'name') sharedShadings.add(first.text);
+        } else if (op === 'BDC' || op === 'DP') {
+            const second = operands[1];
+            if (needResourceCollection && second?.kind === 'name') sharedProperties.add(second.text);
         } else if (op === 'Tr') {
             const nums = numberOperands(operands, 1);
             if (nums) state.textRenderingMode = nums[0];
@@ -894,9 +1067,15 @@ export function stripPdfContentText(
         } else if (op === 'Tf') {
             const nameToken = operands[0];
             const sizeToken = operands[1];
-            if (nameToken?.kind === 'name' && sizeToken?.kind === 'number') {
-                state.fontName = nameToken.text;
-                state.fontSize = sizeToken.value;
+            if (nameToken?.kind === 'name') {
+                if (needResourceCollection) {
+                    refCurrentFont = nameToken.text;
+                    tfStatements.push({start: statement.start, end: statement.end, fontName: nameToken.text});
+                }
+                if (sizeToken?.kind === 'number') {
+                    state.fontName = nameToken.text;
+                    state.fontSize = sizeToken.value;
+                }
             }
         } else if (op === 'TL' || op === 'Tz' || op === 'Tc' || op === 'Tw' || op === 'Ts') {
             const nums = numberOperands(operands, 1);
@@ -931,35 +1110,54 @@ export function stripPdfContentText(
                 tm = tlm;
             }
             if (stringToken && (stringToken.kind === 'string' || stringToken.kind === 'hex')) {
-                const classified = classifyStringAtCurrentTm(stringToken);
-                if (classified.kind === 'abort') return empty(false);
-                if (classified.kind === 'strip') {
-                    recordStrip(classified.blockIndex);
-                    const prefix = op === '"'
-                        ? `${formatNumber(state.wordSpace)} Tw ${formatNumber(state.charSpace)} Tc T*`
-                        : op === "'" ? 'T*' : '';
-                    const advance = classified.tjOffset !== 0 && needsAdvancePreservation(statements, index)
-                        ? `[${formatNumber(classified.tjOffset)}] TJ` : '';
-                    const replacement = [prefix, advance].filter(Boolean).join(' ');
-                    edits.push({start: statement.start, end: statement.end, replacement});
-                } else if (classified.kind === 'split') {
-                    for (const idx of classified.splitBlockIndexes!) recordStrip(idx);
-                    if (!classified.splitBlockIndexes!.length) recordStrip(undefined);
-                    const prefix = op === '"'
-                        ? `${formatNumber(state.wordSpace)} Tw ${formatNumber(state.charSpace)} Tc T*`
-                        : op === "'" ? 'T*' : '';
-                    const replacement = [prefix, `[${classified.splitParts!.join(' ')}] TJ`].filter(Boolean).join(' ');
-                    edits.push({start: statement.start, end: statement.end, replacement});
+                const span = decodeAndMeasure(stringToken);
+                for (const ctx of contexts) {
+                    if (!ctx.ok) continue;
+                    if (ctx.validateOnly) {
+                        if (state.textRenderingMode >= 4) ctx.ok = false;
+                        continue;
+                    }
+                    const classified = classifyForRegion(ctx, span.raw, span.metrics, state, span.combined, span.sx, span.sy, span.mx, span.my, span.ex, span.ey, span.dx, span.tjOffset);
+                    if (classified.kind === 'abort') {ctx.ok = false; continue;}
+                    if (classified.kind === 'strip') {
+                        recordRegionStrip(ctx, state, classified.blockIndex);
+                        const prefix = op === '"'
+                            ? `${formatNumber(state.wordSpace)} Tw ${formatNumber(state.charSpace)} Tc T*`
+                            : op === "'" ? 'T*' : '';
+                        const advance = classified.tjOffset !== 0 && needsAdvance[index]
+                            ? `[${formatNumber(classified.tjOffset)}] TJ` : '';
+                        const replacement = [prefix, advance].filter(Boolean).join(' ');
+                        ctx.edits.push({start: statement.start, end: statement.end, replacement});
+                        if (advance && refCurrentFont) ctx.liveFonts.add(refCurrentFont);
+                    } else if (classified.kind === 'split') {
+                        for (const idx of classified.splitBlockIndexes!) recordRegionStrip(ctx, state, idx);
+                        if (!classified.splitBlockIndexes!.length) recordRegionStrip(ctx, state, undefined);
+                        const prefix = op === '"'
+                            ? `${formatNumber(state.wordSpace)} Tw ${formatNumber(state.charSpace)} Tc T*`
+                            : op === "'" ? 'T*' : '';
+                        const replacement = [prefix, `[${classified.splitParts!.join(' ')}] TJ`].filter(Boolean).join(' ');
+                        ctx.edits.push({start: statement.start, end: statement.end, replacement});
+                        if (refCurrentFont) ctx.liveFonts.add(refCurrentFont);
+                    } else if (refCurrentFont) {
+                        ctx.liveFonts.add(refCurrentFont);
+                    }
+                }
+            } else if (refCurrentFont) {
+                for (const ctx of contexts) {
+                    if (ctx.ok && !ctx.validateOnly) ctx.liveFonts.add(refCurrentFont);
                 }
             }
         } else if (op === 'TJ') {
             const arrayToken = operands[0];
             if (arrayToken?.kind === 'array') {
                 const items = arrayToken.items;
-                const itemEdits: Array<{start: number; end: number; replacement: string}> = [];
+                const trackers = contexts.map(ctx => ({
+                    ctx,
+                    itemEdits: [] as TextEdit[],
+                    strippedInArray: 0,
+                    partialInArray: 0,
+                }));
                 let stringCount = 0;
-                let strippedInArray = 0;
-                let partialInArray = 0;
                 let totalTjOffset = 0;
                 for (const item of items) {
                     if (item.kind === 'number') {
@@ -968,75 +1166,213 @@ export function stripPdfContentText(
                         totalTjOffset += item.value;
                     } else if (item.kind === 'string' || item.kind === 'hex') {
                         stringCount += 1;
-                        const classified = classifyStringAtCurrentTm(item);
-                        if (classified.kind === 'abort') return empty(false);
-                        totalTjOffset += classified.tjOffset;
-                        if (classified.kind === 'strip') {
-                            strippedInArray += 1;
-                            recordStrip(classified.blockIndex);
-                            itemEdits.push({start: item.start, end: item.end, replacement: formatNumber(classified.tjOffset)});
-                        } else if (classified.kind === 'split') {
-                            partialInArray += 1;
-                            for (const idx of classified.splitBlockIndexes!) recordStrip(idx);
-                            if (!classified.splitBlockIndexes!.length) recordStrip(undefined);
-                            itemEdits.push({start: item.start, end: item.end, replacement: classified.splitParts!.join(' ')});
+                        const span = decodeAndMeasure(item);
+                        totalTjOffset += span.tjOffset;
+                        for (const tracker of trackers) {
+                            const {ctx} = tracker;
+                            if (!ctx.ok) continue;
+                            if (ctx.validateOnly) {
+                                if (state.textRenderingMode >= 4) ctx.ok = false;
+                                continue;
+                            }
+                            const classified = classifyForRegion(ctx, span.raw, span.metrics, state, span.combined, span.sx, span.sy, span.mx, span.my, span.ex, span.ey, span.dx, span.tjOffset);
+                            if (classified.kind === 'abort') {ctx.ok = false; continue;}
+                            if (classified.kind === 'strip') {
+                                tracker.strippedInArray += 1;
+                                recordRegionStrip(ctx, state, classified.blockIndex);
+                                tracker.itemEdits.push({start: item.start, end: item.end, replacement: formatNumber(classified.tjOffset)});
+                            } else if (classified.kind === 'split') {
+                                tracker.partialInArray += 1;
+                                for (const idx of classified.splitBlockIndexes!) recordRegionStrip(ctx, state, idx);
+                                if (!classified.splitBlockIndexes!.length) recordRegionStrip(ctx, state, undefined);
+                                tracker.itemEdits.push({start: item.start, end: item.end, replacement: classified.splitParts!.join(' ')});
+                            }
                         }
                     }
                 }
-                if (strippedInArray > 0 || partialInArray > 0) {
-                    if (strippedInArray === stringCount && partialInArray === 0) {
-                        const replacement = totalTjOffset !== 0 && needsAdvancePreservation(statements, index)
-                            ? `[${formatNumber(totalTjOffset)}] TJ` : '';
-                        edits.push({start: statement.start, end: statement.end, replacement});
-                    } else {
-                        edits.push(...itemEdits);
+                for (const tracker of trackers) {
+                    const {ctx} = tracker;
+                    if (!ctx.ok || ctx.validateOnly) continue;
+                    if (tracker.strippedInArray > 0 || tracker.partialInArray > 0) {
+                        if (tracker.strippedInArray === stringCount && tracker.partialInArray === 0) {
+                            const replacement = totalTjOffset !== 0 && needsAdvance[index]
+                                ? `[${formatNumber(totalTjOffset)}] TJ` : '';
+                            ctx.edits.push({start: statement.start, end: statement.end, replacement});
+                            if (replacement && refCurrentFont) ctx.liveFonts.add(refCurrentFont);
+                        } else {
+                            ctx.edits.push(...tracker.itemEdits);
+                            if (refCurrentFont) ctx.liveFonts.add(refCurrentFont);
+                        }
+                    } else if (refCurrentFont) {
+                        ctx.liveFonts.add(refCurrentFont);
                     }
                 }
+            } else if (refCurrentFont) {
+                for (const ctx of contexts) {
+                    if (ctx.ok && !ctx.validateOnly) ctx.liveFonts.add(refCurrentFont);
+                }
             }
-        } else if (op === 'Do' && options.resolveForm) {
+        } else if (op === 'Do') {
             const nameToken = operands[0];
-            if (nameToken?.kind === 'name') {
+            if (needResourceCollection) {
+                if (nameToken?.kind === 'name') sharedXObjects.add(nameToken.text);
+                // 子 Form XObject 可能继承当前图形状态中的字体。
+                if (refCurrentFont) sharedDoFonts.add(refCurrentFont);
+            }
+            if (options.resolveForm && nameToken?.kind === 'name') {
                 const form = options.resolveForm(nameToken.text);
                 if (form) {
                     const formToPage = multiplyPdfMatrix(options.toPageMatrix, multiplyPdfMatrix(state.ctm, form.matrix));
-                    const intersects = !form.bbox || options.mode === 'keep-inside' || targetRects.some(rect => rectIntersects(transformBBox(formToPage, form.bbox!), rect, 1.5));
-                    if (intersects) {
-                        // 同一表单在同一内容流中被复用两次且需要剔除文字时，不同 CTM 下原地改写会互相污染，直接安全回退。
-                        if (visitedForms.has(nameToken.text) || invokedForms.has(nameToken.text)) return empty(false);
+                    const formBounds = form.bbox ? transformBBox(formToPage, form.bbox) : undefined;
+                    const batchContexts: RegionContext[] = [];
+                    const batchRequests: PdfStripRegionRequest[] = [];
+                    for (const ctx of contexts) {
+                        if (!ctx.ok) continue;
+                        const intersects = !formBounds || ctx.mode === 'keep-inside' || ctx.targetRects.some(rect => rectIntersects(formBounds, rect, 1.5));
+                        if (intersects) {
+                            // 同一表单在同一内容流中被复用两次且需要剔除文字时，不同 CTM 下原地改写会互相污染，直接安全回退。
+                            if (visitedForms.has(nameToken.text) || ctx.invokedForms.has(nameToken.text)) {
+                                ctx.ok = false;
+                                continue;
+                            }
+                            batchContexts.push(ctx);
+                            batchRequests.push({...ctx.req, pruneUnusedFonts: ctx.pruneUnusedFonts});
+                        } else if (ctx.modifiedForms.has(nameToken.text)) {
+                            ctx.ok = false;
+                            continue;
+                        }
+                        ctx.invokedForms.add(nameToken.text);
+                    }
+                    if (batchContexts.length) {
                         visitedForms.add(nameToken.text);
-                        const nested = stripPdfContentText(form.bytes, {
-                            ...options,
+                        const nested = runStripBatch(form.bytes, batchRequests, {
                             toPageMatrix: formToPage,
                             fontMetrics: form.fontMetrics,
                             colorSpaceKinds: form.colorSpaceKinds,
                             resolveForm: form.resolveForm,
-                            pretokenizedStatements: undefined,
-                        }, depth + 1, visitedForms);
+                            maxDepth,
+                            pruneUnusedFonts: defaultPruneUnusedFonts,
+                        }, undefined, depth + 1, visitedForms);
                         visitedForms.delete(nameToken.text);
-                        if (!nested.ok) return empty(false);
-                        if (nested.strippedCount > 0 || nested.modifiedForms.size > 0) {
-                            strippedCount += nested.strippedCount;
-                            for (const idx of nested.strippedBlockIndexes) strippedBlockIndexes.add(idx);
-                            for (const [idx, color] of nested.blockColors) {
-                                if (!blockColors.has(idx)) blockColors.set(idx, color);
+                        for (let i = 0; i < batchContexts.length; i += 1) {
+                            const ctx = batchContexts[i];
+                            const nestedItem = nested.results[i];
+                            if (!nestedItem.ok) {
+                                ctx.ok = false;
+                                continue;
                             }
-                            modifiedForms.set(nameToken.text, {bytes: nested.bytes, nestedForms: nested.modifiedForms});
+                            if (ctx.validateOnly) continue;
+                            if (nestedItem.strippedCount > 0 || nestedItem.modifiedForms.size > 0) {
+                                ctx.strippedCount += nestedItem.strippedCount;
+                                for (const idx of nestedItem.strippedBlockIndexes) ctx.strippedBlockIndexes.add(idx);
+                                for (const [idx, color] of nestedItem.blockColors) {
+                                    if (!ctx.blockColors.has(idx)) ctx.blockColors.set(idx, color);
+                                }
+                                ctx.modifiedForms.set(nameToken.text, {
+                                    bytes: nestedItem.contentBytes,
+                                    nestedForms: nestedItem.modifiedForms,
+                                    usedResources: nestedItem.usedResources!,
+                                    ...(nestedItem.deadTfStripped ? {deadTfStripped: true} : {}),
+                                });
+                            }
                         }
-                    } else if (modifiedForms.has(nameToken.text)) {
-                        return empty(false);
                     }
-                    invokedForms.add(nameToken.text);
                 }
             }
         }
     }
 
+    let allOk = true;
+    const results: PdfStripBatchItemResult[] = contexts.map(ctx => {
+        if (!ctx.ok) {
+            allOk = false;
+            return emptyBatchItem(ctx.validateOnly ? EMPTY_BYTES : contentBytes, false);
+        }
+        if (ctx.validateOnly) {
+            return emptyBatchItem(EMPTY_BYTES, true);
+        }
+        for (const fontName of sharedDoFonts) ctx.liveFonts.add(fontName);
+        const usedResources: PdfContentResourceRefs = contexts.length === 1
+            ? {
+                fonts: ctx.liveFonts,
+                xObjects: sharedXObjects,
+                extGStates: sharedExtGStates,
+                colorSpaces: sharedColorSpaces,
+                patterns: sharedPatterns,
+                shadings: sharedShadings,
+                properties: sharedProperties,
+            }
+            : {
+                fonts: ctx.liveFonts,
+                xObjects: new Set(sharedXObjects),
+                extGStates: new Set(sharedExtGStates),
+                colorSpaces: new Set(sharedColorSpaces),
+                patterns: new Set(sharedPatterns),
+                shadings: new Set(sharedShadings),
+                properties: new Set(sharedProperties),
+            };
+        const finalEdits = ctx.pruneUnusedFonts
+            ? mergeDeadTfEdits(ctx.edits, tfStatements, ctx.liveFonts)
+            : ctx.edits;
+        return {
+            ok: true,
+            contentBytes: applyByteEdits(contentBytes, finalEdits),
+            usedResources,
+            ...(ctx.pruneUnusedFonts ? {deadTfStripped: true} : {}),
+            strippedCount: ctx.strippedCount,
+            strippedBlockIndexes: ctx.strippedBlockIndexes,
+            blockColors: ctx.blockColors,
+            modifiedForms: ctx.modifiedForms,
+        };
+    });
+
+    return {ok: allOk, results};
+}
+
+/** 单次词法扫描与单次图形状态推演即可完成多区域内容流剔除、资源引用收集及可选死 Tf 清理（无 DOM 依赖，可直接供 Worker 调用）。 */
+export function stripPdfContentStreamBatch(
+    rawStreamBytes: Uint8Array,
+    regions: readonly PdfStripRegionRequest[],
+    options: PdfStripBatchOptions,
+): StripPdfContentBatchResult {
+    return runStripBatch(rawStreamBytes, regions, options, undefined, 0, new Set());
+}
+
+export function stripPdfContentText(
+    contentBytes: Uint8Array,
+    options: StripPdfContentOptions,
+    depth = 0,
+    visitedForms = new Set<string>(),
+): StripPdfContentResult {
+    const batch = runStripBatch(
+        contentBytes,
+        [{
+            mode: options.mode,
+            targetRects: options.targetRects,
+            ...(options.preservedRects !== undefined ? {preservedRects: options.preservedRects} : {}),
+            ...(options.pruneUnusedFonts !== undefined ? {pruneUnusedFonts: options.pruneUnusedFonts} : {}),
+        }],
+        {
+            toPageMatrix: options.toPageMatrix,
+            fontMetrics: options.fontMetrics,
+            colorSpaceKinds: options.colorSpaceKinds,
+            resolveForm: options.resolveForm,
+            maxDepth: options.maxDepth,
+            pruneUnusedFonts: options.pruneUnusedFonts,
+        },
+        options.pretokenizedStatements,
+        depth,
+        visitedForms,
+    );
+    const item = batch.results[0];
     return {
-        ok: true,
-        bytes: applyByteEdits(contentBytes, edits),
-        strippedCount,
-        strippedBlockIndexes,
-        blockColors,
-        modifiedForms,
+        ok: item.ok,
+        bytes: item.contentBytes,
+        strippedCount: item.strippedCount,
+        strippedBlockIndexes: item.strippedBlockIndexes,
+        blockColors: item.blockColors,
+        modifiedForms: item.modifiedForms,
+        ...(item.usedResources ? {usedResources: item.usedResources} : {}),
+        ...(item.deadTfStripped ? {deadTfStripped: true} : {}),
     };
 }

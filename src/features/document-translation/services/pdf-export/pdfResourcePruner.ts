@@ -53,6 +53,9 @@ function copyPatchedFormStream(
         patch.bytes,
         patch.nestedForms,
         inheritedSourceResources,
+        patch.usedResources && patch.deadTfStripped
+            ? {usedResources: patch.usedResources, deadTfStripped: true}
+            : undefined,
     );
     const copiedDict = outputPdf.context.obj({});
     for (const [entryKey, rawValue] of original.dict.entries()) {
@@ -76,13 +79,21 @@ export function prunePdfResourcesForStream(
     contentBytes: Uint8Array,
     modifiedForms: ReadonlyMap<string, PdfStrippedFormPatch> = new Map(),
     inheritedSourceResources?: PDFDict,
+    precomputed?: {usedResources: PdfContentResourceRefs; deadTfStripped: true},
 ): PrunedPdfResourcesResult {
     const effectiveSource = sourceResources ?? inheritedSourceResources;
     if (!effectiveSource) return {resources: outputPdf.context.obj({}), bytes: contentBytes};
-    const statements = tokenizePdfContentStream(contentBytes);
-    if (!statements) return {resources: copier.copy(effectiveSource), bytes: contentBytes};
-    const refs = collectPdfContentResourceRefs(statements);
-    const cleanedBytes = stripUnusedFontOperators(contentBytes, statements, refs.fonts);
+    let refs: PdfContentResourceRefs;
+    let cleanedBytes: Uint8Array;
+    if (precomputed) {
+        refs = precomputed.usedResources;
+        cleanedBytes = contentBytes;
+    } else {
+        const statements = tokenizePdfContentStream(contentBytes);
+        if (!statements) return {resources: copier.copy(effectiveSource), bytes: contentBytes};
+        refs = collectPdfContentResourceRefs(statements);
+        cleanedBytes = stripUnusedFontOperators(contentBytes, statements, refs.fonts);
+    }
     const pruned = outputPdf.context.obj({});
     const procSet = effectiveSource.get(name('ProcSet'));
     if (procSet) pruned.set(name('ProcSet'), copier.copy(procSet));

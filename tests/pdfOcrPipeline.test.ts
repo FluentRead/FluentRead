@@ -287,4 +287,87 @@ describe('pdfOcrPipeline', () => {
             [3, 'OCR text on page 3.'],
         ]);
     });
+
+    it('prefetches 1 page ahead for scanned pages, uses recognizePageRegions for hybrid pages, and skips cloning un-OCR trailing pages', async () => {
+        const prefetched: number[] = [];
+        const doc = makePdf([
+            scannedPage(1),
+            scannedPage(2),
+            scannedPage(3),
+            {
+                pageNumber: 4,
+                width: 600,
+                height: 800,
+                segmentIndexes: [0],
+                blocks: [nativeBlock(0, 'Hybrid native text')],
+                classification: 'hybrid',
+                ocrRegions: [
+                    {id: 'r1', x: 40, y: 200, width: 200, height: 100, reason: 'embedded-image'},
+                    {id: 'r2', x: 300, y: 200, width: 200, height: 100, reason: 'embedded-image'},
+                ],
+            },
+            scannedPage(5),
+        ], ['Hybrid native text']);
+
+        const recognizePageRegions = vi.fn(async ({regions}) =>
+            regions.map((r: {x: number; y: number}, i: number) => ({
+                text: `Region text ${i + 1}`,
+                x: r.x + 10,
+                y: r.y + 10,
+                width: 120,
+                height: 14,
+            })));
+        const engine: PdfOcrEngine = {
+            id: 'prefetch-batch-engine',
+            supports: () => true,
+            prefetchPage: input => {prefetched.push(input.pageNumber);},
+            recognizePage: vi.fn(async ({pageNumber}) => [
+                {text: `Scanned ${pageNumber}`, x: 40, y: 100, width: 200, height: 14},
+            ]),
+            recognizePageRegions,
+        };
+        const checkpoints: ParsedDocument[] = [];
+        let targetPriority: number | undefined = 3;
+        const result = await streamRecognizePdfDocument(doc, engine, {
+            includeHybridRegions: true,
+            priorityPage: () => targetPriority,
+            onCheckpoint: next => checkpoints.push(next),
+        });
+        expect(prefetched).toEqual([5, 1]);
+        expect(recognizePageRegions).toHaveBeenCalledOnce();
+        // Un-OCR'd zero-segment trailing scanned page 5 is NOT cloned when earlier pages gain segments
+        const origPage5 = (doc.binary as {pages: PdfDocumentPage[]}).pages[4];
+        const checkpoint1Page5 = (checkpoints[0].binary as {pages: PdfDocumentPage[]}).pages[4];
+        expect(checkpoint1Page5).toBe(origPage5);
+        expect(result.segments.some(s => s.source === 'Region text 1')).toBe(true);
+        expect(result.segments.some(s => s.source === 'Region text 2')).toBe(true);
+        // Also cover explicit pageIndexes + prefetchPage + empty hybrid region lines
+        targetPriority = undefined;
+        const explicitPrefetch: number[] = [];
+        const explicitEngine: PdfOcrEngine = {
+            id: 'explicit-engine',
+            supports: () => true,
+            prefetchPage: input => {explicitPrefetch.push(input.pageNumber);},
+            recognizePage: vi.fn(async () => [{text: 'Again', x: 40, y: 100, width: 100, height: 14}]),
+            recognizePageRegions: vi.fn(async () => []),
+        };
+        await streamRecognizePdfDocument(makePdf([
+            scannedPage(1),
+            scannedPage(2),
+            {
+                pageNumber: 3,
+                width: 600,
+                height: 800,
+                segmentIndexes: [],
+                blocks: [],
+                classification: 'hybrid',
+                ocrRegions: [{id: 'r1', x: 40, y: 200, width: 200, height: 100, reason: 'embedded-image'}],
+            },
+        ]), createPdfOcrEngineRegistry([explicitEngine]), {
+            includeHybridRegions: true,
+            pageIndexes: [0, 1, 2],
+        });
+        expect(explicitPrefetch).toEqual([2]);
+        expect(explicitEngine.recognizePageRegions).toHaveBeenCalledWith(expect.objectContaining({useCache: false}));
+    });
 });

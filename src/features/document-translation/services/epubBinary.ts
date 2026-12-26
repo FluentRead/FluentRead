@@ -9,6 +9,7 @@ import type JSZip from 'jszip';
 import {
     assertArchiveSafetyFromBytes,
     generateDocumentArchive,
+    openArchiveReader,
     preserveStoredDocumentEntries,
     readArchiveEntryTextFromBytes,
     spliceDocumentArchiveAsync,
@@ -24,6 +25,7 @@ import {
     type EpubDocumentChapter,
     type ParsedDocument,
 } from '@/src/features/document-translation/core/document';
+import {renderHtmlTranslation} from '../core/formats/html';
 import {
     assertArchiveSafety,
     awaitDocumentRead,
@@ -37,6 +39,49 @@ import {
 
 const epubParsedChapterCache = new WeakMap<EpubDocumentChapter, ParsedDocument>();
 const HTML_HEADING_TAG_PATTERN = /<h[1-6](?=[\s>/])/iu;
+const HTML_HEADING_TOKEN_PATTERN = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(script|style)\b[\s\S]*?<\/\1\s*>|<(\/?)h([1-6])(?=[\s>/])(?:[^"'<>]|"[^"]*"|'[^']*')*>/giu;
+
+/** 仅从已解析章节 parts 中拼出译文态的 h1-h6 片段供目录匹配，避免双语导出整章二次调用 renderDocument。 */
+function renderLocalizedHeadingsOnly(parsedChapter: ParsedDocument, translations: readonly string[]): string {
+    const out: string[] = [];
+    let inHeading = false;
+    for (const part of parsedChapter.parts) {
+        if (part.kind === 'segment') {
+            if (inHeading) {
+                const translation = translations[part.segmentIndex];
+                const body = hasDistinctTranslation(part.source, translation)
+                    ? renderHtmlTranslation(part, translation!)
+                    : (part.rawSource ?? part.source);
+                out.push(`${part.prefix}${body}${part.suffix}`);
+            }
+            continue;
+        }
+        const literal = part.value;
+        if (!inHeading && !HTML_HEADING_TAG_PATTERN.test(literal)) continue;
+        HTML_HEADING_TOKEN_PATTERN.lastIndex = 0;
+        let cursor = 0;
+        let match = HTML_HEADING_TOKEN_PATTERN.exec(literal);
+        while (match) {
+            if (inHeading && match.index > cursor) out.push(literal.slice(cursor, match.index));
+            const token = match[0];
+            if (match[3]) {
+                if (match[2] === '/' && inHeading) {
+                    out.push(token);
+                    inHeading = false;
+                } else {
+                    if (!/\/>\s*$/u.test(token)) inHeading = true;
+                    out.push(token);
+                }
+            } else if (inHeading) {
+                out.push(token);
+            }
+            cursor = match.index + token.length;
+            match = HTML_HEADING_TOKEN_PATTERN.exec(literal);
+        }
+        if (inHeading && cursor < literal.length) out.push(literal.slice(cursor));
+    }
+    return `<html xmlns="http://www.w3.org/1999/xhtml">${out.join('')}</html>`;
+}
 
 export function chapterTitle(source: string, fallback: string): string {
     const rawTitle = source.match(/<title\b[^>]*>([\s\S]*?)<\/title>/iu)?.[1];
@@ -77,31 +122,16 @@ async function readEpubPackageFromReader(
 }
 
 export async function parseEpub(fileName: string, bytes: Uint8Array, signal?: AbortSignal): Promise<ParsedDocument> {
-    let zip: JSZip;
-    try {
-        const {default: JSZip} = await import('jszip');
-        zip = await awaitDocumentRead(JSZip.loadAsync(bytes), signal);
-    } catch (error) {
-        signal?.throwIfAborted();
-        throw new Error(`ePub 解析失败：${String(error)}`);
-    }
-    signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'ePub', bytes.byteLength);
-
-    const mimetypeEntry = zip.file('mimetype');
-    const containerEntry = zip.file('META-INF/container.xml');
-    if (!mimetypeEntry || !containerEntry) {
+    const reader = await openArchiveReader(bytes, 'ePub', signal);
+    if (!reader.has('mimetype') || !reader.has('META-INF/container.xml')) {
         throw new Error('ePub 文件结构无效：缺少 mimetype 或 META-INF/container.xml');
     }
-    const mimetype = (await readArchiveText(mimetypeEntry, signal)).trim();
+    const mimetype = (await reader.readText('mimetype', signal))!.trim();
     if (mimetype !== 'application/epub+zip') {
         throw new Error('ePub 文件签名无效，文件可能已损坏或扩展名不正确');
     }
 
-    const epub = await readEpubPackageFromReader(async path => {
-        const entry = zip.file(path);
-        return entry ? readArchiveText(entry, signal) : null;
-    });
+    const epub = await readEpubPackageFromReader(path => reader.readText(path, signal));
     if (!epub) throw new Error('ePub 文件结构无效：找不到内容清单 OPF');
     const {opfXml, manifest} = epub;
 
@@ -125,9 +155,8 @@ export async function parseEpub(fileName: string, bytes: Uint8Array, signal?: Ab
     const yieldIfNeeded = createTimeSlicer();
     for (const [chapterIndex, {path, mediaType}] of orderedChapters.entries()) {
         signal?.throwIfAborted();
-        const entry = zip.file(path);
-        if (!entry) continue;
-        const source = await readArchiveText(entry, signal);
+        const source = await reader.readText(path, signal);
+        if (source === null) continue;
         const parsed = parseDocument('chapter.html', source);
         if (parsed.segments.length === 0) continue;
         const title = chapterTitle(source, `第 ${chapterIndex + 1} 章`);
@@ -235,7 +264,7 @@ export async function renderEpub(
             && HTML_HEADING_TAG_PATTERN.test(chapter.source)
             && parsedChapter.segments.some(({id, source}) => hasDistinctTranslation(source, chapterTranslations[id]))
         ) {
-            const localized = mode === 'translated' ? rendered : renderDocument(parsedChapter, chapterTranslations, 'translated', Infinity, renderOptions);
+            const localized = mode === 'translated' ? rendered : renderLocalizedHeadingsOnly(parsedChapter, chapterTranslations);
             headings.set(chapter.path, readEpubHeadingTranslations(chapter.source, localized));
         }
         replacements.set(chapter.path, {data: rendered, compression: 'DEFLATE'});

@@ -527,7 +527,7 @@ describe('PDF reader actual PDF.js resource adapter', () => {
         const bilingual = await reader.render(pageModel(1), settings('bilingual', 1.5, 'bilingual'), new AbortController().signal);
         expect(canvases).toHaveLength(2); expect(bilingual.sourceCanvas).toBe(canvases[0]); expect(bilingual.translatedCanvas).toBe(canvases[1]); expect(bilingual.sourceText).toBeTruthy();
         expect(canvases[0].getContext).toHaveBeenNthCalledWith(1, '2d', {alpha: false});
-        expect(canvases[1].getContext).toHaveBeenNthCalledWith(1, '2d', {alpha: false, willReadFrequently: true});
+        expect(canvases[1].getContext).toHaveBeenNthCalledWith(1, '2d', {alpha: false});
         expect(bilingual.sourceCanvas!.getAttribute('data-pdf-resource')).toBe('source'); expect(bilingual.translatedCanvas!.getAttribute('data-pdf-resource')).toBe('translation');
         expect(bilingual.translatedCanvas).toMatchObject({width: bilingual.sourceCanvas!.width, height: bilingual.sourceCanvas!.height});
         expect(bilingual.translatedCanvas!.style.width).toBe('612px'); expect(bilingual.translatedCanvas!.style.height).toBe('792px');
@@ -539,7 +539,7 @@ describe('PDF reader actual PDF.js resource adapter', () => {
         bilingual.dispose();
         const translated = await reader.render(pageModel(1), settings('translated', 1.5, 'translated'), new AbortController().signal);
         expect(canvases).toHaveLength(3); expect(translated.translatedCanvas).toBe(canvases[2]);
-        expect(canvases[2].getContext).toHaveBeenNthCalledWith(1, '2d', {alpha: false, willReadFrequently: true});
+        expect(canvases[2].getContext).toHaveBeenNthCalledWith(1, '2d', {alpha: false});
         expect(translated.sourceCanvas).toBeUndefined(); expect(translated.sourceText).toBeUndefined(); expect(ports.textLayers).toHaveLength(1);
         expect(translated.translatedCanvas!.getAttribute('data-pdf-resource')).toBe('translation'); expect(translated.translatedCanvas!.width).toBeGreaterThan(0);
         expect((translated.translatedCanvas!.getContext('2d') as any).drawImage).not.toHaveBeenCalled(); expect((translated.translatedCanvas!.getContext('2d') as any).fillText).not.toHaveBeenCalled();
@@ -549,6 +549,139 @@ describe('PDF reader actual PDF.js resource adapter', () => {
         expect(source.sourceCanvas!.getAttribute('data-pdf-resource')).toBe('source');
         translated.dispose(); source.dispose(); reader.dispose(); expect(canvases.every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true);
         expect(() => createPdfReaderRenderPort({...doc, binary: undefined})).toThrow('PDF 文档状态无效');
+    });
+
+    it('keeps 1 bitmap for offscreen bilingual pages, samples block colors via a lazy 0.25x software canvas, and handles reclaim/promotion cleanly', async () => {
+        const doc = model(1);
+        const reader = createPdfReaderRenderPort(doc);
+        // Offscreen bilingual page renders 1 bitmap only (no translatedCanvas)
+        const offscreen = await reader.render(pageModel(1), {...settings('layout', 1, 'bilingual'), visible: false}, new AbortController().signal);
+        expect(offscreen.sourceCanvas).toBeTruthy();
+        expect(offscreen.translatedCanvas).toBeUndefined();
+        expect(canvases).toHaveLength(1);
+        // Lazy 0.25x software sampler creates 1 small willReadFrequently canvas and reuses it across calls
+        const firstSample = offscreen.sampleBlockColors!(40, 80, 120, 40);
+        const secondSample = offscreen.sampleBlockColors!(100, 160, 80, 30);
+        expect(firstSample.background).toEqual([255, 255, 255]);
+        expect(secondSample.foreground).toBe('#111827');
+        expect(canvases).toHaveLength(2);
+        const sampleCanvas = canvases[1];
+        expect(sampleCanvas.width).toBe(Math.round(offscreen.sourceCanvas!.width * 0.25));
+        expect(sampleCanvas.height).toBe(Math.round(offscreen.sourceCanvas!.height * 0.25));
+        expect(sampleCanvas.getContext).toHaveBeenNthCalledWith(1, '2d', {alpha: false, willReadFrequently: true});
+        // Zero-sized source returns white/dark default safely
+        offscreen.sourceCanvas!.width = 0;
+        expect(offscreen.sampleBlockColors!(0, 0, 10, 10)).toEqual({background: [255, 255, 255], foreground: '#111827'});
+        // Null 2D context on sample canvas returns white/dark default safely
+        offscreen.sourceCanvas!.width = 400;
+        const origCreate = vi.mocked(document.createElement).getMockImplementation()!;
+        vi.mocked(document.createElement).mockImplementationOnce(tag => {
+            const el = origCreate(tag);
+            if (tag === 'canvas') Object.assign(el, {getContext: () => null});
+            return el;
+        });
+        expect(offscreen.sampleBlockColors!(0, 0, 10, 10)).toEqual({background: [255, 255, 255], foreground: '#111827'});
+        offscreen.dispose();
+        expect(sampleCanvas.width).toBe(0);
+        reader.dispose();
+
+        // Scheduler: offscreen bilingual retention, visibility promotion/demotion, budget/clone failure, and onReclaim skip until visible
+        const pages = Array.from({length: 6}, (_, index) => pageModel(index + 1, 1000, 1000));
+        const madeCanvases: HTMLCanvasElement[] = [];
+        const makeCanvas = (w: number, h: number) => {
+            const c = document.createElement('canvas');
+            c.width = w;
+            c.height = h;
+            madeCanvases.push(c);
+            return c;
+        };
+        const states = new Map<number, PdfReaderPageState | undefined>();
+        const render = vi.fn(async (_page: PdfDocumentPage, s: PdfReaderSettings) => ({
+            sourceCanvas: makeCanvas(200, 200),
+            sourceText: {element: document.createElement('div'), dispose: vi.fn()},
+            translatedCanvas: s.mode === 'bilingual' && s.visible === false ? undefined : makeCanvas(200, 200),
+            dispose: vi.fn(),
+        }));
+        const scheduler = new PdfReaderScheduler(pages, {render, dispose: vi.fn()}, (p, st) => states.set(p, st));
+        const layoutKey = () => ({scale: 1, mode: 'bilingual' as const, presentation: 'layout' as const, key: 'layout'});
+        // Visible [0], resident [0, 1]: page 1 renders offscreen with visible:false (1 bitmap)
+        scheduler.update([0, 1], layoutKey, pages, 5, [0]);
+        await settle(); await settle();
+        expect(render.mock.calls[1][1].visible).toBe(false);
+        const st2a = states.get(2);
+        expect(st2a?.status === 'ready' && st2a.output.translatedCanvas).toBeUndefined();
+        // Scroll to [1]: page 1 promotes to 2 bitmaps, page 0 demotes back to 1 bitmap without re-rendering
+        const rendersBeforeScroll = render.mock.calls.length;
+        scheduler.update([0, 1], layoutKey, pages, 5, [1]);
+        expect(render).toHaveBeenCalledTimes(rendersBeforeScroll);
+        const st1 = states.get(1);
+        const st2b = states.get(2);
+        expect(st1?.status === 'ready' && st1.output.translatedCanvas).toBeUndefined();
+        expect(st2b?.status === 'ready' && st2b.output.translatedCanvas).toBeTruthy();
+        // Trigger clone failure when promoting page 0 back to visible -> evicts cleanly and re-renders
+        vi.mocked(document.createElement).mockImplementationOnce(tag => {
+            const el = origCreate(tag);
+            if (tag === 'canvas') Object.assign(el, {getContext: () => null});
+            return el;
+        });
+        scheduler.update([0, 1], layoutKey, pages, 5, [0]);
+        await settle();
+        expect(render.mock.calls.length).toBeGreaterThan(rendersBeforeScroll);
+
+        // Oversized canvas on promotion evicts cleanly
+        const bigRender = vi.fn(async () => ({
+            sourceCanvas: makeCanvas(3000, 2000), // 6M px -> 2x = 12M > 8M max page pixels
+            sourceText: {element: document.createElement('div'), dispose: vi.fn()},
+            dispose: vi.fn(),
+        }));
+        const bigScheduler = new PdfReaderScheduler(pages, {render: bigRender, dispose: vi.fn()}, () => undefined);
+        bigScheduler.update([0, 1], layoutKey, pages, 5, [0]);
+        await settle(); await settle();
+        bigScheduler.update([0, 1], layoutKey, pages, 5, [1]);
+        await settle();
+        expect(bigRender.mock.calls.length).toBeGreaterThanOrEqual(2);
+        bigScheduler.dispose();
+
+        // Viewport-buffer reclaim transitions offscreen ready page out of ready and skips re-render until it becomes visible
+        const bufferStates = new Map<number, PdfReaderPageState | undefined>();
+        const bufRender = vi.fn(async () => ({
+            sourceCanvas: makeCanvas(100, 100),
+            dispose: vi.fn(),
+        }));
+        const bufScheduler = new PdfReaderScheduler(pages, {render: bufRender, dispose: vi.fn()}, (p, st) => bufferStates.set(p, st));
+        const srcKey = () => ({scale: 1, mode: 'source' as const, presentation: 'layout' as const, key: 'layout'});
+        bufScheduler.update([0, 4], srcKey, pages, 5, [0, 4]);
+        await settle(); await settle();
+        expect(bufferStates.get(5)?.status).toBe('ready');
+        const callsBeforeReclaim = bufRender.mock.calls.length;
+        // Now visible is only [0] while resident still contains [0, 4]; page 4 is outside buffer=2 -> reclaimed and NOT re-rendered offscreen
+        bufScheduler.update([0, 4], srcKey, pages, 5, [0]);
+        await settle();
+        expect(bufferStates.get(5)).toBeUndefined();
+        expect(bufScheduler.needsPageRerender(4)).toBe(true);
+        expect(bufRender).toHaveBeenCalledTimes(callsBeforeReclaim);
+        // Scrolling back so page 4 is visible re-renders it cleanly
+        bufScheduler.update([0, 4], srcKey, pages, 5, [4]);
+        await settle();
+        expect(bufferStates.get(5)?.status).toBe('ready');
+        expect(bufScheduler.needsPageRerender(4)).toBe(false);
+        // Translated-mode refine under tight pixel budget releases dormant sourceCanvas before computing budget
+        const dormantPages = Array.from({length: 5}, (_, index) => pageModel(index + 1, 2000, 2000));
+        const dormantRender = vi.fn(async () => ({
+            sourceCanvas: makeCanvas(2000, 2000), // 4M px
+            translatedCanvas: makeCanvas(2000, 2000), // 4M px (5 * 8M = 40M -> budget = 0)
+            sourceText: {element: document.createElement('div'), dispose: vi.fn()},
+            dispose: vi.fn(),
+        }));
+        const dormantScheduler = new PdfReaderScheduler(dormantPages, {render: dormantRender, dispose: vi.fn()}, () => undefined);
+        const bilKey = () => ({scale: 1, mode: 'bilingual' as const, presentation: 'layout' as const, key: 'layout'});
+        dormantScheduler.update([0, 1, 2, 3, 4], bilKey, dormantPages, 5, [0, 1, 2, 3, 4]);
+        await settle(); await settle(); await settle();
+        dormantScheduler.update([0, 1, 2, 3, 4], index => ({scale: 2, mode: 'translated' as const, presentation: 'layout' as const, key: 'layout', refine: index === 0}), dormantPages, 5, [0, 1, 2, 3, 4]);
+        await settle();
+        dormantScheduler.dispose();
+        bufScheduler.dispose();
+        scheduler.dispose();
     });
 
     it('rejects preaborted and synchronous page cancellation, then reacquires an externally released file on retry', async () => {

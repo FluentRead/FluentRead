@@ -155,4 +155,72 @@ describe('document archive stream lifecycle', () => {
         callbacks.end();
         await expect(allocation).rejects.toBeInstanceOf(RangeError);
     });
+
+    it('caches ParsedZipIndex in WeakMap, supports openArchiveReader native & JSZip fallbacks, and splices zero-copy Blob with bounded concurrency', async () => {
+        const {
+            canReadZipIndexDirectly,
+            getParsedZipIndex,
+            openArchiveReader,
+            spliceDocumentArchiveBlobAsync,
+        } = await import('@/src/features/document-translation/services/archive');
+        const zip = new JSZip();
+        zip.file('a.xml', '<root>A</root>', {compression: 'STORE'});
+        zip.file('b.xml', '<root>B deflated</root>', {compression: 'DEFLATE'});
+        zip.file('c.xml', '<root>C deflated</root>', {compression: 'DEFLATE'});
+        const source = await generateDocumentArchive(zip);
+
+        const idx1 = getParsedZipIndex(source);
+        const idx2 = getParsedZipIndex(source);
+        expect(idx1).not.toBeNull();
+        expect(idx2).toBe(idx1);
+        expect(canReadZipIndexDirectly(idx1)).toBe(true);
+
+        const reader = await openArchiveReader(source, 'DOCX');
+        expect(reader.has('a.xml')).toBe(true);
+        expect(reader.has('missing.xml')).toBe(false);
+        expect(await reader.readText('a.xml')).toBe('<root>A</root>');
+        expect(await reader.readText('b.xml')).toBe('<root>B deflated</root>');
+        expect(await reader.readText('missing.xml')).toBeNull();
+
+        // Data-descriptor flag (bit 3) cleanly forces JSZip fallback inside openArchiveReader.
+        const withDescriptor = source.slice();
+        const cdStart = new DataView(withDescriptor.buffer).getUint32(withDescriptor.length - 6, true);
+        new DataView(withDescriptor.buffer).setUint16(cdStart + 8, 0x808, true);
+        expect(canReadZipIndexDirectly(getParsedZipIndex(withDescriptor))).toBe(false);
+        const fallbackReader = await openArchiveReader(withDescriptor, 'DOCX');
+        expect(await fallbackReader.readText('a.xml')).toBe('<root>A</root>');
+        expect(await fallbackReader.readText('missing.xml')).toBeNull();
+
+        // Bounded-concurrency Blob splice returns valid zero-copy Blob matching replacements.
+        const replacements = new Map([
+            ['b.xml', {data: '<root>B replaced</root>', compression: 'DEFLATE' as const}],
+            ['c.xml', {data: '<root>C replaced</root>', compression: 'STORE' as const}],
+            ['d.xml', {data: '<root>D added</root>', compression: 'DEFLATE' as const}],
+        ]);
+        const blob = await spliceDocumentArchiveBlobAsync(source, replacements, {
+            mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            concurrency: 2,
+        });
+        expect(blob).toBeInstanceOf(Blob);
+        expect(blob!.type).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        const reopened = await JSZip.loadAsync(new Uint8Array(await blob!.arrayBuffer()));
+        expect(await reopened.file('a.xml')!.async('string')).toBe('<root>A</root>');
+        expect(await reopened.file('b.xml')!.async('string')).toBe('<root>B replaced</root>');
+        expect(await reopened.file('c.xml')!.async('string')).toBe('<root>C replaced</root>');
+        expect(await reopened.file('d.xml')!.async('string')).toBe('<root>D added</root>');
+        expect(await spliceDocumentArchiveBlobAsync(new Uint8Array([1, 2, 3]), replacements)).toBeNull();
+        const defaultMimeBlob = await spliceDocumentArchiveBlobAsync(source, new Map());
+        expect(defaultMimeBlob!.type).toBe('application/zip');
+
+        const {readArchiveEntryTextFromBytes} = await import('@/src/features/document-translation/services/archive');
+        const dupRaw = await generateDocumentArchive(new JSZip()
+            .file('one.bin', 'First', {compression: 'STORE'})
+            .file('two.bin', 'Final', {compression: 'STORE'}));
+        const dupBytes = dupRaw.slice();
+        for (let offset = 0; offset < dupBytes.length - 7; offset += 1) {
+            const name = new TextDecoder().decode(dupBytes.subarray(offset, offset + 7));
+            if (name === 'one.bin' || name === 'two.bin') dupBytes.set(new TextEncoder().encode('dup.bin'), offset);
+        }
+        expect(await readArchiveEntryTextFromBytes(dupBytes, 'dup.bin')).toBeNull();
+    });
 });

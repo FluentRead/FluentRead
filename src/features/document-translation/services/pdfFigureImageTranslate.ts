@@ -66,8 +66,21 @@ export interface PdfFigureRerenderInput {
     signal?: AbortSignal;
 }
 
+export interface PdfFigurePageCropInput {
+    bytes: Uint8Array;
+    pageNumber: number;
+    pageWidth: number;
+    pageHeight: number;
+    rotation?: 0 | 90 | 180 | 270;
+    sourceRotation?: 90 | 180 | 270;
+    rects: readonly Rectangle[];
+    signal?: AbortSignal;
+}
+
 export interface PdfFigureImageWorkflowPorts {
     cropFigure: (input: PdfFigureCropInput) => Promise<PdfFigureCropResult>;
+    /** 可选同页批量裁剪端口：单次 pdf.getPage 渲染同页全部待翻译插图。 */
+    cropPageFigures?: (input: PdfFigurePageCropInput) => Promise<PdfFigureCropResult[]>;
     recognizeAndRender: (input: PdfFigureRenderInput) => Promise<PdfFigureRenderResult>;
     rerenderLines?: (input: PdfFigureRerenderInput) => Promise<PdfFigureRenderResult>;
     cache?: PdfFigureCacheStore;
@@ -198,7 +211,7 @@ export async function rerenderCorrectedPdfFigure(
     });
     input.signal?.throwIfAborted();
     if (input.ports.cache) {
-        const cacheKey = buildPdfFigureCacheKey({
+        const cacheKey = await buildPdfFigureCacheKey({
             imageData: cropped.image,
             sourceLanguage: input.sourceLanguage ?? 'auto',
             targetLanguage: input.targetLanguage,
@@ -260,6 +273,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
             useCache?: boolean;
             translateTexts: PdfFigureTranslateTexts;
             signal: AbortSignal;
+            preCropped?: PdfFigureCropResult;
         },
     ): Promise<PdfTranslatedFigureImage> {
         if (document.binary?.kind !== 'pdf') {
@@ -269,7 +283,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
         if (!page) {
             throw new Error(`找不到 PDF 第 ${target.pageNumber} 页`);
         }
-        const cropped = await ports.cropFigure({
+        const cropped = options.preCropped ?? await ports.cropFigure({
             bytes: document.binary.bytes,
             pageNumber: page.pageNumber,
             pageWidth: page.width,
@@ -281,7 +295,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
         });
         options.signal.throwIfAborted();
         const cacheKey = ports.cache
-            ? buildPdfFigureCacheKey({
+            ? await buildPdfFigureCacheKey({
                 imageData: cropped.image,
                 sourceLanguage: options.sourceLanguage,
                 targetLanguage: options.targetLanguage,
@@ -377,6 +391,46 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
             options.signal?.addEventListener('abort', forwardAbort, {once: true});
 
             const completedFigures: PdfTranslatedFigureImage[] = [];
+            const pageTargets = new Map<number, PdfFigureImageTarget[]>();
+            if (ports.cropPageFigures && document.binary?.kind === 'pdf') {
+                for (const target of pending) {
+                    let group = pageTargets.get(target.pageNumber);
+                    if (!group) {
+                        group = [];
+                        pageTargets.set(target.pageNumber, group);
+                    }
+                    group.push(target);
+                }
+            }
+            const preCroppedByKey = new Map<string, PdfFigureCropResult>();
+
+            const ensurePageBatchCropped = async (pageNumber: number): Promise<void> => {
+                if (!ports.cropPageFigures || document.binary?.kind !== 'pdf') return;
+                const group = pageTargets.get(pageNumber);
+                if (!group || group.length < 2) return;
+                pageTargets.delete(pageNumber);
+                const page = document.binary.pages.find(entry => entry.pageNumber === pageNumber)!;
+                try {
+                    const results = await ports.cropPageFigures({
+                        bytes: document.binary.bytes,
+                        pageNumber: page.pageNumber,
+                        pageWidth: page.width,
+                        pageHeight: page.height,
+                        rotation: page.rotation,
+                        ...(page.sourceRotation ? {sourceRotation: page.sourceRotation} : {}),
+                        rects: group.map(item => item.rect),
+                        signal: controller.signal,
+                    });
+                    for (let idx = 0; idx < group.length; idx += 1) {
+                        const result = results[idx];
+                        if (result) preCroppedByKey.set(group[idx].key, result);
+                    }
+                } catch (error) {
+                    if (controller.signal.aborted || !current()) throw error;
+                    // 批量裁剪失败时自动回退单图裁剪，不影响后续单图容错。
+                }
+            };
+
             try {
                 for (let index = 0; index < pending.length; index += 1) {
                     if (!current()) break;
@@ -384,6 +438,10 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                     options.onProgress?.({completed: index, total: pending.length, pageNumber: target.pageNumber, regionId: target.regionId});
                     options.onFigureStart?.(target);
                     try {
+                        await ensurePageBatchCropped(target.pageNumber);
+                        if (!current()) break;
+                        const preCropped = preCroppedByKey.get(target.key);
+                        preCroppedByKey.delete(target.key);
                         const figure = await runOne(document, target, {
                             sourceLanguage: options.sourceLanguage,
                             targetLanguage: options.targetLanguage,
@@ -393,6 +451,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                             useCache: options.useCache,
                             translateTexts: options.translateTexts,
                             signal: controller.signal,
+                            preCropped,
                         });
                         if (!current()) break;
                         completedFigures.push(figure);
@@ -406,6 +465,7 @@ export function createPdfFigureImageWorkflow(ports: PdfFigureImageWorkflowPorts)
                     }
                 }
             } finally {
+                preCroppedByKey.clear();
                 options.signal?.removeEventListener('abort', forwardAbort);
                 if (active === controller) {
                     active = null;

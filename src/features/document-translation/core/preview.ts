@@ -623,7 +623,18 @@ function clampPreviewRange(total: number, range?: DocumentPreviewSegmentRange): 
     return {start, end};
 }
 
-/** 按片段下标范围截取连续文档 parts，Markdown 保持整行分组完整，保留全局 segmentIndex 供原位补丁匹配。 */
+function countPartLineBreaks(parts: readonly ParsedDocument['parts'][number][], start: number, end: number): number {
+    let count = 0;
+    for (let index = start; index < end; index += 1) {
+        const part = parts[index];
+        const text = part.kind === 'literal' ? part.value : `${part.prefix}${part.rawSource ?? part.source}${part.suffix}`;
+        const matches = text.match(/\r\n?|\n/gu);
+        if (matches) count += matches.length;
+    }
+    return count;
+}
+
+/** 按片段下标范围截取连续文档 parts，Markdown 保持整行分组完整并保留平移后的代码块与表格范围，保留全局 segmentIndex 供原位补丁匹配。 */
 function sliceParsedDocumentForRange(document: ParsedDocument, range: DocumentPreviewSegmentRange): ParsedDocument {
     const parts = document.parts;
     let firstPart = -1;
@@ -635,7 +646,14 @@ function sliceParsedDocumentForRange(document: ParsedDocument, range: DocumentPr
             lastPart = index;
         }
     }
-    if (firstPart < 0) return {...document, parts: [], markdownCodeBlocks: undefined, markdownTables: undefined};
+    if (firstPart < 0) {
+        return {
+            ...document,
+            parts: [],
+            markdownCodeBlocks: document.format === 'markdown' ? [] : undefined,
+            markdownTables: document.format === 'markdown' ? [] : undefined,
+        };
+    }
     if (document.format === 'markdown') {
         const startGroup = parts[firstPart].bilingualGroup;
         if (startGroup !== undefined) {
@@ -645,6 +663,26 @@ function sliceParsedDocumentForRange(document: ParsedDocument, range: DocumentPr
         if (endGroup !== undefined) {
             while (lastPart + 1 < parts.length && parts[lastPart + 1].bilingualGroup === endGroup) lastPart += 1;
         }
+        const startLineOffset = countPartLineBreaks(parts, 0, firstPart);
+        const endLineBound = startLineOffset + countPartLineBreaks(parts, firstPart, lastPart + 1) + 1;
+        const slicedParts = parts.slice(firstPart, lastPart + 1).map(part => (
+            part.bilingualGroup !== undefined && startLineOffset > 0
+                ? {...part, bilingualGroup: part.bilingualGroup - startLineOffset}
+                : part
+        ));
+        const shiftRange = <T extends {startLine: number; endLine: number}>(items: readonly T[] | undefined): T[] | undefined => (
+            items
+                ? items
+                    .filter(item => item.startLine >= startLineOffset && item.endLine <= endLineBound)
+                    .map(item => ({...item, startLine: item.startLine - startLineOffset, endLine: item.endLine - startLineOffset}))
+                : undefined
+        );
+        return {
+            ...document,
+            parts: slicedParts,
+            markdownCodeBlocks: shiftRange(document.markdownCodeBlocks),
+            markdownTables: shiftRange(document.markdownTables),
+        };
     }
     return {
         ...document,

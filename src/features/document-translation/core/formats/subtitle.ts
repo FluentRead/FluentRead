@@ -137,6 +137,19 @@ export function parseLrcDocument(content: string): Pick<ParsedDocument, 'parts' 
     return {parts, segments};
 }
 
+let cachedWordSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedWordSegmenter: Intl.Segmenter | undefined;
+
+function getWordSegmenter(): Intl.Segmenter | undefined {
+    const Segmenter = Intl.Segmenter;
+    if (typeof Segmenter !== 'function') return undefined;
+    if (cachedWordSegmenterCtor !== Segmenter) {
+        cachedWordSegmenterCtor = Segmenter;
+        cachedWordSegmenter = new Segmenter(undefined, {granularity: 'word'});
+    }
+    return cachedWordSegmenter;
+}
+
 /**
  * 原文用 \N 硬换行分成几行、而翻译服务把换行丢掉时，按同样的行数把译文重新断开：优先断在标点或空格之后，
  * 中日韩文字之间在词的边界也可以断；不在样式代码 {…} 里面断，也不拆开一个拉丁单词。找不到合适的位置就保持一行。
@@ -146,7 +159,8 @@ function restoreSubtitleBreaks(source: string, translation: string): string {
     if (!breaks || /\\[Nn]/u.test(translation)) return translation;
     const wide = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
     // 中日韩文字之间只在词的边界断开；环境不提供分词时退回任意两个字之间。
-    const words = typeof Intl.Segmenter === 'function' ? new Set(Array.from(new Intl.Segmenter(undefined, {granularity: 'word'}).segment(translation), entry => entry.index)) : undefined;
+    const segmenter = getWordSegmenter();
+    const words = segmenter ? new Set(Array.from(segmenter.segment(translation), entry => entry.index)) : undefined;
     // 候选断点：断在这个下标之前；值越小越好（标点后 0，空格处 1，中日韩文字之间 2）。
     const candidates: Array<{index: number; cost: number}> = [];
     let depth = 0;

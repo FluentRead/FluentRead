@@ -82,38 +82,45 @@ const ARCHIVE_SUFFIX_BYTES = sharedUtf8Encoder.encode(ARCHIVE_SUFFIX_HTML);
 function assembleArchiveOutput(
     prefixHtml: string,
     draftManifestJson: string,
-): {readonly html: string; readonly bytes: Uint8Array} {
+    includeHtml: boolean,
+): {readonly html: string; readonly bytes: Uint8Array; readonly totalBytes: number} {
     const prefixBytes = sharedUtf8Encoder.encode(prefixHtml);
     const draftManifestBytes = sharedUtf8Encoder.encode(draftManifestJson);
-    const draftBytes = prefixBytes.byteLength + draftManifestBytes.byteLength + ARCHIVE_SUFFIX_BYTES.byteLength;
     const totalBytesToken = '"totalBytes":0';
     const tokenIndex = draftManifestJson.lastIndexOf(totalBytesToken);
     const tokenPrefixLen = '"totalBytes":'.length;
-    const draftBytesText = String(draftBytes);
-    const finalManifestJson = `${draftManifestJson.slice(0, tokenIndex + tokenPrefixLen)}${draftBytesText}${draftManifestJson.slice(tokenIndex + totalBytesToken.length)}`;
-    const html = `${prefixHtml}${finalManifestJson}${ARCHIVE_SUFFIX_HTML}`;
+    // "totalBytes":0 占用 1 字节的 '0'；通过不动点计算回填实际位数后的精确总字节数。
+    const baseBytes = prefixBytes.byteLength + draftManifestBytes.byteLength + ARCHIVE_SUFFIX_BYTES.byteLength - 1;
+    let totalBytes = baseBytes + String(baseBytes).length;
+    while (baseBytes + String(totalBytes).length !== totalBytes) {
+        totalBytes = baseBytes + String(totalBytes).length;
+    }
+    const totalBytesText = String(totalBytes);
+    const html = includeHtml
+        ? `${prefixHtml}${draftManifestJson.slice(0, tokenIndex + tokenPrefixLen)}${totalBytesText}${draftManifestJson.slice(tokenIndex + totalBytesToken.length)}${ARCHIVE_SUFFIX_HTML}`
+        : '';
 
     // stats 尾部（"totalBytes":0,"truncated":bool}}）全为 7-bit ASCII，字节偏移与字符偏移严格一致。
     const tailLength = draftManifestJson.length - tokenIndex;
     const tokenByteOffset = draftManifestBytes.byteLength - tailLength;
     const manifestHead = draftManifestBytes.subarray(0, tokenByteOffset + tokenPrefixLen);
     const manifestTail = draftManifestBytes.subarray(tokenByteOffset + totalBytesToken.length);
-    const draftBytesAscii = sharedUtf8Encoder.encode(draftBytesText);
+    const totalBytesAscii = sharedUtf8Encoder.encode(totalBytesText);
 
     const bytes = new Uint8Array(
-        prefixBytes.byteLength + manifestHead.byteLength + draftBytesAscii.byteLength + manifestTail.byteLength + ARCHIVE_SUFFIX_BYTES.byteLength,
+        prefixBytes.byteLength + manifestHead.byteLength + totalBytesAscii.byteLength + manifestTail.byteLength + ARCHIVE_SUFFIX_BYTES.byteLength,
     );
     let offset = 0;
     bytes.set(prefixBytes, offset);
     offset += prefixBytes.byteLength;
     bytes.set(manifestHead, offset);
     offset += manifestHead.byteLength;
-    bytes.set(draftBytesAscii, offset);
-    offset += draftBytesAscii.byteLength;
+    bytes.set(totalBytesAscii, offset);
+    offset += totalBytesAscii.byteLength;
     bytes.set(manifestTail, offset);
     offset += manifestTail.byteLength;
     bytes.set(ARCHIVE_SUFFIX_BYTES, offset);
-    return {html, bytes};
+    return {html, bytes, totalBytes};
 }
 function escapeMultilineHtml(value: string): string {
     return escapeHtml(value).replace(/\r\n?|\n/gu, '<br>');
@@ -477,11 +484,7 @@ function renderArchivePrefixHtml(options: {
     ].join('\n');
 }
 
-/**
- * 构建自包含、零脚本、纯 CSS 三态切换的双语单文件 HTML 归档快照，
- * 并内嵌经严格 `<`/`>`/`\u2028`/`\u2029` 转义的 `application/vnd.fluentread.archive+json` 清单。
- */
-export function buildBilingualArchiveHtml(input: BuildBilingualArchiveInput): BuildBilingualArchiveResult {
+function buildBilingualArchiveInternal(input: BuildBilingualArchiveInput, includeHtml: boolean): BuildBilingualArchiveResult {
     const defaultView: ArchiveViewMode = input.defaultView ?? 'bilingual';
     const capturedAt = input.capturedAt ?? new Date().toISOString();
     const safeSourceUrl = sanitizeArchiveSourceUrl(input.sourceUrl);
@@ -533,7 +536,7 @@ export function buildBilingualArchiveHtml(input: BuildBilingualArchiveInput): Bu
     });
     // 单遍序列化清单与单遍原生 UTF-8 编码，避免大归档二次渲染与编码。
     const draftManifestJson = serializeArchiveManifestJson(baseManifest);
-    const {html, bytes} = assembleArchiveOutput(prefixHtml, draftManifestJson);
+    const {html, bytes, totalBytes} = assembleArchiveOutput(prefixHtml, draftManifestJson, includeHtml);
 
     return {
         html,
@@ -542,11 +545,25 @@ export function buildBilingualArchiveHtml(input: BuildBilingualArchiveInput): Bu
             ...baseManifest,
             stats: {
                 ...baseManifest.stats,
-                totalBytes: bytes.byteLength,
+                totalBytes,
             },
         },
         fileName: buildArchiveFileName(title),
     };
+}
+
+/**
+ * 构建自包含、零脚本、纯 CSS 三态切换的双语单文件 HTML 归档快照，
+ * 并内嵌经严格 `<`/`>`/`\u2028`/`\u2029` 转义的 `application/vnd.fluentread.archive+json` 清单。
+ */
+export function buildBilingualArchiveHtml(input: BuildBilingualArchiveInput): BuildBilingualArchiveResult {
+    return buildBilingualArchiveInternal(input, true);
+}
+
+/** 仅生成归档 UTF-8 字节与清单，跳过未使用的完整 HTML 字符串拼接以降低大文档内存峰值。 */
+export function buildBilingualArchiveBytes(input: BuildBilingualArchiveInput): Omit<BuildBilingualArchiveResult, 'html'> {
+    const {html: _unused, ...result} = buildBilingualArchiveInternal(input, false);
+    return result;
 }
 
 const MANIFEST_TAG_RE = /<script\b[^>]*type=["']application\/vnd\.fluentread\.archive\+json["'][^>]*>([\s\S]*?)<\/script>/iu;

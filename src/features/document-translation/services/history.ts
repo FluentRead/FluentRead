@@ -2,7 +2,7 @@
  * @file src/features/document-translation/services/history.ts
  * PDF 批注：高亮、下划线及备注与原文件同记录保存，恢复时校验页号、归一矩形和容量；删除或淘汰文档时一并清除。
  * 文件职责：在浏览器本地保存最近翻译过的文档及其译文，使文档翻译首页可以列出记录并一键恢复阅读。
- * 主要内容：以文件内容摘要为稳定标识（无拷贝摘要视图），在 IndexedDB v3 拆表结构中将轻量元数据与译文（documents）同原始字节与解析快照（payloads）分离存储：首页列表与容量淘汰只扫 documents 不反序列化大文件，同文件译文续存复用既有 payloads 零重写，单文件超过 100 MiB 时跳过原文件持久化并返回 payloadSkipped 标志、保留轻量译文记录而不触发存储报错；保存载荷时剥离与原文件一致的 parsed.binary.bytes 占位，读取时重新挂载 record.bytes 且不改写调用方对象；兼容直接读取或升级旧版 v1/v2 内联记录；字节校验采用按 32 位字宽比较的 bytesEqual，同快照恢复直接短路跳过位置扫描；解析规则变化后按原文与双向唯一的原生位置或邻文恢复未变化片段的独立校订，歧义校订独立保留，复用同文件中页号、展示尺寸与旋转一致的已识别扫描页；普通查询在数据库不可用时降级为默认值，受检读取则明确报告不可用；其他标签页需要升级或删除时让出连接，不影响打开和翻译文档。
+ * 主要内容：以文件内容摘要为稳定标识（无拷贝摘要视图），在 IndexedDB v4 四表拆分结构中将轻量元数据（documents）、不可变原始字节（rawBytes）、按需更新的解析快照（parsedSnapshots）与 256 片段分块译文（translationChunks）分离存储（metadata 保存世代、序与阅读进度）：首页列表与容量淘汰只扫 documents 不反序列化大文件，rawBytes 仅首次写入一次后续进度/批注/重开零重写，parsedSnapshots 仅在解析结构变化时重写并剥离与原文件一致的 parsed.binary.bytes 与可由原 ZIP 重建的 XML 字符串，translationChunks 仅写脏块；无损自动升级 v1/v2/v3 记录（保留全部译文、OCR 快照与批注）；单文件超过 100 MiB 时跳过原文件持久化并返回 payloadSkipped 标志、保留轻量分块译文记录而不触发存储报错；字节校验采用按 32 位字宽比较的 bytesEqual，同快照恢复直接短路跳过位置扫描；解析规则变化后按原文与双向唯一的原生位置或邻文恢复未变化片段的独立校订，歧义校订独立保留，复用同文件中页号、展示尺寸与旋转一致的已识别扫描页；普通查询在数据库不可用时降级为默认值，受检读取则明确报告不可用；其他标签页需要升级或删除时让出连接，不影响打开和翻译文档。
  * 保存生命周期：提供可区分读取失败与确实没有记录的检查接口；大载荷首次写入按字节动态放宽超时预算，超时撤销后续写入资格并取消活跃写事务，只有真实事务提交后才确认保存成功；放弃的数据库打开请求迟到成功时关闭旧连接，旧连接事件不能重置已恢复连接；重译跳过缓存只接受并保存显式 true，刷新后继续当前重译不会恢复旧缓存。
  * 模块边界：只负责本地存取与已有译文匹配，不解析文档、不发起翻译、不读取配置，也不把任何内容发送到网络；页面状态、解析版本与何时保存由文档页面组合根决定。
  */
@@ -11,15 +11,20 @@ import {documentSourceLocators, matchDocumentSourceLocators} from '../core/mater
 import {normalizePdfAnnotations, type PdfAnnotation} from '../core/pdfAnnotations';
 import {normalizeWebArticleProgress} from '../core/webArticle';
 import type {DocumentSegment, ParsedDocument, PdfDocumentBlock, PdfDocumentLine, PdfDocumentPage, PdfDocumentRun} from '../core/document';
+import {getParsedZipIndex, openArchiveReader} from './archive';
 
 export const DOCUMENT_HISTORY_MAX_ENTRIES = 20;
 export const DOCUMENT_HISTORY_MAX_BYTES = 300 * 1024 * 1024;
 export const DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES = 100 * 1024 * 1024;
 const DATABASE = 'FluentReadDocumentHistory';
-const DATABASE_VERSION = 3;
+const DATABASE_VERSION = 4;
 const STORE = 'documents';
 const META = 'metadata';
-const PAYLOADS = 'payloads';
+const LEGACY_PAYLOADS = 'payloads';
+const RAW_BYTES = 'rawBytes';
+const PARSED_SNAPSHOTS = 'parsedSnapshots';
+const TRANSLATION_CHUNKS = 'translationChunks';
+const TRANSLATION_CHUNK_SIZE = 256;
 const GENERATION = 'generation';
 const SEQUENCE = 'sequence';
 const ARTICLE_PROGRESS_PREFIX = 'article-position:';
@@ -374,48 +379,282 @@ function summary(record: StoredDocumentHistoryRecord): DocumentHistorySummary {
         ...(record.hasPayload === false ? {hasPayload: false} : {})};
 }
 
-type StoredDocumentHistoryRecord = Omit<DocumentHistoryRecord, 'bytes'> & {
+type StoredDocumentHistoryRecord = Omit<DocumentHistoryRecord, 'bytes' | 'translations'> & {
     bytes?: Uint8Array;
+    translations?: string[];
     parsedBinaryShared?: boolean;
     payloadBytes?: number;
+    chunkCount?: number;
+    translationLength?: number;
 };
 
-interface StoredDocumentHistoryPayload {
+interface StoredRawBytesRecord {
     id: string;
     bytes: Uint8Array;
+}
+
+interface StoredParsedSnapshotRecord {
+    id: string;
     parsed?: unknown;
     parsedVersion?: number;
     parsedBinaryShared?: boolean;
+    parsedXmlStripped?: boolean;
 }
 
-/** 与 record.bytes 一致的解析二进制字节只在主字段存一份，写入快照时用空视图占位，不改写调用方内存对象。 */
+interface StoredTranslationChunkRecord {
+    docId: string;
+    chunkIndex: number;
+    items: string[];
+}
+
+interface CachedHistoryEntry {
+    bytes: Uint8Array;
+    parsed: unknown;
+    parsedVersion: number | undefined;
+    version: string;
+    hasPayload: boolean;
+    payloadBytes: number;
+    chunks: string[][];
+    translationLength: number;
+}
+
+function hasIdbKeyRange(): boolean {
+    return typeof IDBKeyRange === 'function';
+}
+
+function readDocChunks(
+    chunksStore: IDBObjectStore,
+    docId: string,
+): IDBRequest<StoredTranslationChunkRecord[]> {
+    if (hasIdbKeyRange()) {
+        return chunksStore.getAll(IDBKeyRange.bound([docId, 0], [docId, Number.MAX_SAFE_INTEGER])) as IDBRequest<StoredTranslationChunkRecord[]>;
+    }
+    const synthetic = {result: [] as StoredTranslationChunkRecord[], onsuccess: null as (() => void) | null, onerror: null as (() => void) | null, error: null as DOMException | null};
+    const cursorRequest = chunksStore.openCursor();
+    cursorRequest.onerror = () => {
+        synthetic.error = cursorRequest.error;
+        synthetic.onerror?.();
+    };
+    cursorRequest.onsuccess = () => {
+        const cursor = cursorRequest.result;
+        if (!cursor) {
+            synthetic.onsuccess?.();
+            return;
+        }
+        const entry = cursor.value as StoredTranslationChunkRecord;
+        if (entry?.docId === docId) synthetic.result.push(entry);
+        cursor.continue();
+    };
+    return synthetic as unknown as IDBRequest<StoredTranslationChunkRecord[]>;
+}
+
+function deleteDocChunks(chunksStore: IDBObjectStore, docId: string, startChunk = 0): void {
+    if (hasIdbKeyRange()) {
+        chunksStore.delete(IDBKeyRange.bound([docId, startChunk], [docId, Number.MAX_SAFE_INTEGER]));
+        return;
+    }
+    const cursorRequest = chunksStore.openKeyCursor();
+    cursorRequest.onsuccess = () => {
+        const cursor = cursorRequest.result;
+        if (!cursor) return;
+        const key = cursor.key;
+        if (Array.isArray(key) && key[0] === docId && typeof key[1] === 'number' && key[1] >= startChunk) {
+            chunksStore.delete(key);
+        }
+        cursor.continue();
+    };
+}
+
+function splitTranslationsIntoChunks(translations: readonly string[]): string[][] {
+    if (translations.length === 0) return [];
+    const chunks: string[][] = [];
+    for (let offset = 0; offset < translations.length; offset += TRANSLATION_CHUNK_SIZE) {
+        chunks.push(translations.slice(offset, offset + TRANSLATION_CHUNK_SIZE));
+    }
+    return chunks;
+}
+
+function chunksEqual(left: readonly string[] | undefined, right: readonly string[]): boolean {
+    if (!left || left.length !== right.length) return false;
+    for (let index = 0; index < right.length; index += 1) {
+        if (left[index] !== right[index]) return false;
+    }
+    return true;
+}
+
+function diffTranslationChunks(
+    translations: readonly string[],
+    previousChunks: readonly string[][] | null,
+): {nextChunks: string[][]; dirty: Array<{chunkIndex: number; items: string[]}>; deletedIndices: number[]} {
+    const nextChunks = splitTranslationsIntoChunks(translations);
+    const dirty: Array<{chunkIndex: number; items: string[]}> = [];
+    for (let chunkIndex = 0; chunkIndex < nextChunks.length; chunkIndex += 1) {
+        const items = nextChunks[chunkIndex]!;
+        if (!previousChunks || !chunksEqual(previousChunks[chunkIndex], items)) {
+            dirty.push({chunkIndex, items});
+        }
+    }
+    const deletedIndices: number[] = [];
+    if (previousChunks) {
+        for (let chunkIndex = nextChunks.length; chunkIndex < previousChunks.length; chunkIndex += 1) {
+            deletedIndices.push(chunkIndex);
+        }
+    }
+    return {nextChunks, dirty, deletedIndices};
+}
+
+function reassembleTranslationChunks(
+    chunks: readonly StoredTranslationChunkRecord[],
+    translationLength?: number,
+): string[] {
+    const sorted = [...chunks].sort((left, right) => left.chunkIndex - right.chunkIndex);
+    const computedLength = sorted.reduce(
+        (max, chunk) => Math.max(max, chunk.chunkIndex * TRANSLATION_CHUNK_SIZE + chunk.items.length),
+        0,
+    );
+    const targetLength = Math.max(typeof translationLength === 'number' ? translationLength : 0, computedLength);
+    const output = new Array<string>(targetLength).fill('');
+    for (const chunk of sorted) {
+        const base = chunk.chunkIndex * TRANSLATION_CHUNK_SIZE;
+        for (let offset = 0; offset < chunk.items.length; offset += 1) {
+            output[base + offset] = chunk.items[offset]!;
+        }
+    }
+    return output;
+}
+
+/** 与 record.bytes 一致的解析二进制字节只在 rawBytes 存一份，写入快照时用空视图占位，不改写调用方内存对象。 */
 function stripStoredParsedBinaryBytes(parsed: unknown, bytes: Uint8Array): {parsed: unknown; shared: boolean} {
-    if (!parsed || typeof parsed !== 'object') return {parsed, shared: false};
-    const snapshot = parsed as {binary?: unknown};
-    const binary = snapshot.binary;
+    const binary = (parsed as {binary?: unknown} | null)?.binary;
     if (!binary || typeof binary !== 'object') return {parsed, shared: false};
     const binaryRecord = binary as {bytes?: unknown};
     if (!(binaryRecord.bytes instanceof Uint8Array) || !bytesEqual(binaryRecord.bytes, bytes)) {
         return {parsed, shared: false};
     }
-    return {parsed: {...snapshot, binary: {...binaryRecord, bytes: EMPTY_BYTES}}, shared: true};
+    return {parsed: {...(parsed as Record<string, unknown>), binary: {...binaryRecord, bytes: EMPTY_BYTES}}, shared: true};
+}
+
+/** 对于可直接从原始 ZIP bytes 重建 XML 的 Office/ePub 文档，持久化快照不再重复保存完整未压缩 XML 字符串。 */
+function stripZipBackedXmlSources(parsed: unknown, bytes: Uint8Array): {parsed: unknown; xmlStripped: boolean} {
+    const binary = (parsed as Partial<ParsedDocument> | null)?.binary;
+    if (!binary || (binary.kind !== 'docx' && binary.kind !== 'epub' && binary.kind !== 'pptx' && binary.kind !== 'xlsx')) {
+        return {parsed, xmlStripped: false};
+    }
+    const index = getParsedZipIndex(bytes);
+    if (!index || !index.canSplice) return {parsed, xmlStripped: false};
+    const hasAll = (paths: readonly string[]) => paths.every(path => index.filePathSet.has(path));
+    const snapshot = parsed as Partial<ParsedDocument>;
+    if (binary.kind === 'docx' || binary.kind === 'pptx') {
+        if (!hasAll(binary.parts.map(part => part.path))) return {parsed, xmlStripped: false};
+        return {
+            parsed: {...snapshot, binary: {...binary, parts: binary.parts.map(part => ({...part, source: ''}))}},
+            xmlStripped: true,
+        };
+    }
+    if (binary.kind === 'epub') {
+        if (!hasAll(binary.chapters.map(chapter => chapter.path))) return {parsed, xmlStripped: false};
+        return {
+            parsed: {...snapshot, binary: {...binary, chapters: binary.chapters.map(chapter => ({...chapter, source: ''}))}},
+            xmlStripped: true,
+        };
+    }
+    if ((binary.sharedStringsPath && !index.filePathSet.has(binary.sharedStringsPath))
+        || !hasAll(binary.sheets.map(sheet => sheet.path))) {
+        return {parsed, xmlStripped: false};
+    }
+    const {sharedStringsSource: _dropped, ...restBinary} = binary;
+    return {
+        parsed: {
+            ...snapshot,
+            binary: {
+                ...restBinary,
+                sheets: binary.sheets.map(sheet => ({...sheet, source: ''})),
+            },
+        },
+        xmlStripped: true,
+    };
+}
+
+async function rehydrateZipBackedXmlSources(record: DocumentHistoryRecord): Promise<DocumentHistoryRecord> {
+    const parsed = record.parsed as Partial<ParsedDocument>;
+    const binary = parsed.binary as Extract<NonNullable<ParsedDocument['binary']>, {kind: 'docx' | 'epub' | 'pptx' | 'xlsx'}>;
+    const label = binary.kind === 'docx' ? 'DOCX' : binary.kind === 'epub' ? 'ePub' : binary.kind === 'pptx' ? 'PPTX' : 'XLSX';
+    const reader = await openArchiveReader(record.bytes, label);
+    if (binary.kind === 'docx' || binary.kind === 'pptx') {
+        const parts = await Promise.all(binary.parts.map(async part => ({
+            ...part,
+            source: (await reader.readText(part.path))!,
+        })));
+        return {...record, parsed: {...parsed, binary: {...binary, parts}}};
+    }
+    if (binary.kind === 'epub') {
+        const chapters = await Promise.all(binary.chapters.map(async chapter => ({
+            ...chapter,
+            source: (await reader.readText(chapter.path))!,
+        })));
+        return {...record, parsed: {...parsed, binary: {...binary, chapters}}};
+    }
+    const sheets = await Promise.all(binary.sheets.map(async sheet => ({
+        ...sheet,
+        source: (await reader.readText(sheet.path))!,
+    })));
+    const sharedStringsSource = binary.sharedStringsPath
+        ? (await reader.readText(binary.sharedStringsPath))!
+        : undefined;
+    return {
+        ...record,
+        parsed: {
+            ...parsed,
+            binary: {
+                ...binary,
+                sheets,
+                ...(sharedStringsSource !== undefined ? {sharedStringsSource} : {}),
+            },
+        },
+    };
+}
+
+function buildParsedSnapshotRecord(
+    id: string,
+    rawParsed: unknown,
+    bytes: Uint8Array,
+    parsedVersion: number | undefined,
+): StoredParsedSnapshotRecord | null {
+    if (rawParsed === undefined && parsedVersion === undefined) return null;
+    const {parsed: strippedBinary, shared} = stripStoredParsedBinaryBytes(rawParsed, bytes);
+    const {parsed, xmlStripped} = stripZipBackedXmlSources(strippedBinary, bytes);
+    return {
+        id,
+        ...(parsed !== undefined ? {parsed} : {}),
+        ...(parsedVersion !== undefined ? {parsedVersion} : {}),
+        ...(shared ? {parsedBinaryShared: true} : {}),
+        ...(xmlStripped ? {parsedXmlStripped: true} : {}),
+    };
 }
 
 function prepareMetaForStorage(
     record: DocumentHistoryRecord,
     storageVersion: string,
     payloadSkipped: boolean,
+    chunkCount: number,
 ): {meta: StoredDocumentHistoryRecord; payloadBytes: number} {
     const {
         bypassCache,
         bytes,
         parsed: rawParsed,
         parsedVersion,
+        translations,
         pendingOcrPages: _ignoredPendingOcr,
         hasPayload: _ignoredHasPayload,
         ...rest
     } = record;
-    const {parsedBinaryShared: _ignoredShared, payloadBytes: _ignoredPayloadBytes, ...metaFields} = rest as StoredDocumentHistoryRecord;
+    const {
+        parsedBinaryShared: _ignoredShared,
+        payloadBytes: _ignoredPayloadBytes,
+        chunkCount: _ignoredChunkCount,
+        translationLength: _ignoredTranslationLength,
+        ...metaFields
+    } = rest as StoredDocumentHistoryRecord;
     const pendingOcrPages = countPendingOcrPages(rawParsed);
     const payloadBytes = payloadSkipped ? 0 : bytes.byteLength;
     const meta: StoredDocumentHistoryRecord = {
@@ -426,28 +665,11 @@ function prepareMetaForStorage(
         storageVersion,
         payloadBytes,
         hasPayload: !payloadSkipped,
-        translations: [...record.translations],
+        chunkCount,
+        translationLength: translations.length,
         retainedRevisions: normalizeDocumentRetainedRevisions(Array.isArray(record.retainedRevisions) ? record.retainedRevisions : []),
     };
     return {meta, payloadBytes};
-}
-
-function prepareSplitRecordForStorage(
-    record: DocumentHistoryRecord,
-    storageVersion: string,
-    payloadSkipped: boolean,
-): {meta: StoredDocumentHistoryRecord; payload: StoredDocumentHistoryPayload | null; payloadBytes: number} {
-    const {meta, payloadBytes} = prepareMetaForStorage(record, storageVersion, payloadSkipped);
-    if (payloadSkipped) return {meta, payload: null, payloadBytes: 0};
-    const {parsed, shared} = stripStoredParsedBinaryBytes(record.parsed, record.bytes);
-    const payload: StoredDocumentHistoryPayload = {
-        id: record.id,
-        bytes: record.bytes,
-        ...(parsed !== undefined ? {parsed} : {}),
-        ...(record.parsedVersion !== undefined ? {parsedVersion: record.parsedVersion} : {}),
-        ...(shared ? {parsedBinaryShared: true} : {}),
-    };
-    return {meta, payload, payloadBytes};
 }
 
 function storedPayloadBytes(record: StoredDocumentHistoryRecord): number {
@@ -459,19 +681,35 @@ function storedPayloadBytes(record: StoredDocumentHistoryRecord): number {
     return record.bytes!.byteLength;
 }
 
-/** 兼容旧版内联记录与 v3 拆表载荷；不把字符串、数字或其它 truthy 值当作用户确认的重译策略，并恢复共享的解析二进制视图。 */
+/** 兼容旧版内联记录与 v4 四表载荷；不把字符串、数字或其它 truthy 值当作用户确认的重译策略，并恢复共享的解析二进制视图。 */
 function hydrateDocumentHistoryRecord(
     record: StoredDocumentHistoryRecord,
-    payload?: StoredDocumentHistoryPayload | null,
-): DocumentHistoryRecord {
-    const {bypassCache, parsedBinaryShared: inlineShared, payloadBytes: _ignoredPayloadBytes, hasPayload, ...snapshot} = record;
-    const bytes = payload?.bytes ?? snapshot.bytes ?? EMPTY_BYTES;
-    const parsed = payload ? payload.parsed : snapshot.parsed;
-    const parsedVersion = payload?.parsedVersion ?? snapshot.parsedVersion;
-    const shared = payload ? payload.parsedBinaryShared === true : inlineShared === true;
+    rawBytes: StoredRawBytesRecord | null,
+    parsedSnapshot: StoredParsedSnapshotRecord | null,
+    chunks: readonly StoredTranslationChunkRecord[],
+): {record: DocumentHistoryRecord; xmlStripped: boolean} {
+    const {
+        bypassCache,
+        parsedBinaryShared: inlineShared,
+        payloadBytes: _ignoredPayloadBytes,
+        chunkCount: _ignoredChunkCount,
+        translationLength,
+        translations: inlineTranslations,
+        hasPayload,
+        ...snapshot
+    } = record;
+    const bytes = rawBytes?.bytes ?? snapshot.bytes ?? EMPTY_BYTES;
+    const parsed = parsedSnapshot ? parsedSnapshot.parsed : snapshot.parsed;
+    const parsedVersion = parsedSnapshot?.parsedVersion ?? snapshot.parsedVersion;
+    const shared = parsedSnapshot ? parsedSnapshot.parsedBinaryShared === true : inlineShared === true;
+    const xmlStripped = parsedSnapshot?.parsedXmlStripped === true;
+    const translations = chunks.length > 0
+        ? reassembleTranslationChunks(chunks, translationLength)
+        : (Array.isArray(inlineTranslations) ? inlineTranslations : []);
     const hydrated: DocumentHistoryRecord = {
         ...snapshot,
         bytes,
+        translations,
         ...(parsed !== undefined ? {parsed} : {}),
         ...(parsedVersion !== undefined ? {parsedVersion} : {}),
         ...(hasPayload === false ? {hasPayload: false} : {}),
@@ -482,7 +720,90 @@ function hydrateDocumentHistoryRecord(
             hydrated.parsed = {...parsedRecord, binary: {...parsedRecord.binary, bytes: hydrated.bytes}};
         }
     }
-    return bypassCache === true ? {...hydrated, bypassCache: true} : hydrated;
+    return {
+        record: bypassCache === true ? {...hydrated, bypassCache: true} : hydrated,
+        xmlStripped,
+    };
+}
+
+/** 将 v1/v2 内联记录或 v3 payloads 拆表记录无损迁移至 v4 四表结构（保留译文、OCR 快照与批注）。 */
+function migrateLegacyDatabaseToV4(db: IDBDatabase, transaction: IDBTransaction, oldVersion: number): void {
+    const rawBytesStore = transaction.objectStore(RAW_BYTES);
+    const parsedStore = transaction.objectStore(PARSED_SNAPSHOTS);
+    const chunkStore = transaction.objectStore(TRANSLATION_CHUNKS);
+    const docsStore = transaction.objectStore(STORE);
+
+    if (db.objectStoreNames.contains(LEGACY_PAYLOADS)) {
+        const legacyCursor = transaction.objectStore(LEGACY_PAYLOADS).openCursor();
+        legacyCursor.onsuccess = () => {
+            const current = legacyCursor.result;
+            if (!current) {
+                db.deleteObjectStore(LEGACY_PAYLOADS);
+                return;
+            }
+            const payload = current.value as {id: string; bytes?: unknown; parsed?: unknown; parsedVersion?: number; parsedBinaryShared?: boolean};
+            if (payload.bytes instanceof Uint8Array) {
+                rawBytesStore.put({id: payload.id, bytes: payload.bytes});
+            }
+            if (payload.parsed !== undefined || payload.parsedVersion !== undefined) {
+                parsedStore.put({
+                    id: payload.id,
+                    ...(payload.parsed !== undefined ? {parsed: payload.parsed} : {}),
+                    ...(payload.parsedVersion !== undefined ? {parsedVersion: payload.parsedVersion} : {}),
+                    ...(payload.parsedBinaryShared === true ? {parsedBinaryShared: true} : {}),
+                });
+            }
+            current.continue();
+        };
+    }
+
+    if (oldVersion > 0 && oldVersion < DATABASE_VERSION) {
+        const docCursor = docsStore.openCursor();
+        docCursor.onsuccess = () => {
+            const current = docCursor.result;
+            if (!current) return;
+            const value = current.value as StoredDocumentHistoryRecord;
+            const {translations, bytes, parsed, parsedBinaryShared, ...rest} = value;
+            if (Array.isArray(translations) || bytes !== undefined || parsed !== undefined || parsedBinaryShared !== undefined) {
+                let chunkCount = rest.chunkCount ?? 0;
+                let translationLength = rest.translationLength ?? 0;
+                if (Array.isArray(translations)) {
+                    const chunks = splitTranslationsIntoChunks(translations);
+                    chunkCount = chunks.length;
+                    translationLength = translations.length;
+                    chunks.forEach((items, chunkIndex) => {
+                        chunkStore.put({docId: value.id, chunkIndex, items});
+                    });
+                }
+                let payloadBytes = rest.payloadBytes;
+                if (bytes instanceof Uint8Array) {
+                    if (rest.hasPayload !== false) {
+                        rawBytesStore.put({id: value.id, bytes});
+                        payloadBytes ??= bytes.byteLength;
+                        if (parsed !== undefined) {
+                            parsedStore.put(buildParsedSnapshotRecord(value.id, parsed, bytes, rest.parsedVersion)!);
+                        }
+                    } else {
+                        payloadBytes = 0;
+                    }
+                } else if (parsed !== undefined && rest.hasPayload !== false) {
+                    parsedStore.put({
+                        id: value.id,
+                        parsed,
+                        ...(rest.parsedVersion !== undefined ? {parsedVersion: rest.parsedVersion} : {}),
+                        ...(parsedBinaryShared === true ? {parsedBinaryShared: true} : {}),
+                    });
+                }
+                current.update({
+                    ...rest,
+                    chunkCount,
+                    translationLength,
+                    ...(payloadBytes !== undefined ? {payloadBytes} : {}),
+                } satisfies StoredDocumentHistoryRecord);
+            }
+            current.continue();
+        };
+    }
 }
 
 export function createDocumentHistory(
@@ -497,7 +818,7 @@ export function createDocumentHistory(
     let connection: IDBDatabase | undefined;
     let openingGeneration = 0;
     const openingOwners = new WeakMap<AbortSignal, number>();
-    const cachedPayloads = new Map<string, {bytes: Uint8Array; parsed: unknown; parsedVersion: number | undefined; version: string}>();
+    const cachedEntries = new Map<string, CachedHistoryEntry>();
     const releaseOpening = () => {
         openingGeneration++;
         opening = undefined;
@@ -511,8 +832,8 @@ export function createDocumentHistory(
         openingOwners.set(signal, generation);
         return opening = new Promise<IDBDatabase>((resolve, reject) => {
             const opened = factory!.open(DATABASE, DATABASE_VERSION);
-            opened.onupgradeneeded = () => {
-                if (generation !== openingGeneration || signal.aborted) {opened.transaction!.abort();return;}
+            opened.onupgradeneeded = (event) => {
+                if (generation !== openingGeneration || signal.aborted) {opened.transaction!.abort(); return;}
                 const db = opened.result;
                 if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, {keyPath: 'id'});
                 if (!db.objectStoreNames.contains(META)) {
@@ -520,7 +841,10 @@ export function createDocumentHistory(
                     meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});
                     meta.put({key: SEQUENCE, value: 0});
                 }
-                if (!db.objectStoreNames.contains(PAYLOADS)) db.createObjectStore(PAYLOADS, {keyPath: 'id'});
+                if (!db.objectStoreNames.contains(RAW_BYTES)) db.createObjectStore(RAW_BYTES, {keyPath: 'id'});
+                if (!db.objectStoreNames.contains(PARSED_SNAPSHOTS)) db.createObjectStore(PARSED_SNAPSHOTS, {keyPath: 'id'});
+                if (!db.objectStoreNames.contains(TRANSLATION_CHUNKS)) db.createObjectStore(TRANSLATION_CHUNKS, {keyPath: ['docId', 'chunkIndex']});
+                migrateLegacyDatabaseToV4(db, opened.transaction!, event?.oldVersion ?? 0);
             };
             opened.onsuccess = () => {
                 const database = opened.result;
@@ -561,8 +885,23 @@ export function createDocumentHistory(
             await settled;
         } finally {signal.removeEventListener('abort', abort);}
     };
-    const write = (signal: AbortSignal, enqueue: (target: IDBObjectStore, meta: IDBObjectStore, payloads: IDBObjectStore) => void): Promise<void> =>
-        writeTransaction(signal, [STORE, META, PAYLOADS], transaction => enqueue(transaction.objectStore(STORE), transaction.objectStore(META), transaction.objectStore(PAYLOADS)));
+    const writeAll = (
+        signal: AbortSignal,
+        enqueue: (
+            target: IDBObjectStore,
+            meta: IDBObjectStore,
+            rawBytes: IDBObjectStore,
+            parsedSnapshots: IDBObjectStore,
+            chunks: IDBObjectStore,
+        ) => void,
+    ): Promise<void> =>
+        writeTransaction(signal, [STORE, META, RAW_BYTES, PARSED_SNAPSHOTS, TRANSLATION_CHUNKS], transaction => enqueue(
+            transaction.objectStore(STORE),
+            transaction.objectStore(META),
+            transaction.objectStore(RAW_BYTES),
+            transaction.objectStore(PARSED_SNAPSHOTS),
+            transaction.objectStore(TRANSLATION_CHUNKS),
+        ));
     const writeMeta = (signal: AbortSignal, enqueue: (target: IDBObjectStore, meta: IDBObjectStore) => void): Promise<void> =>
         writeTransaction(signal, [STORE, META], transaction => enqueue(transaction.objectStore(STORE), transaction.objectStore(META)));
     const readTransaction = async <T>(signal: AbortSignal, stores: string[], run: (transaction: IDBTransaction, fail: (error: unknown) => void) => () => T): Promise<T> => {
@@ -618,7 +957,7 @@ export function createDocumentHistory(
                 try {
                     signal.throwIfAborted();
                     const current = cursor.result;
-                    if (!current) {finished = true;return;}
+                    if (!current) {finished = true; return;}
                     const value = current.value as StoredDocumentHistoryRecord;
                     entries.push({summary: summary(value), bytes: storedPayloadBytes(value), order: historyOrder(value as DocumentHistoryRecord), version: documentHistoryVersion(value as DocumentHistoryRecord)});
                     current.continue();
@@ -627,13 +966,30 @@ export function createDocumentHistory(
         });
     };
     // 保存、限额计算、淘汰及删除世代推进必须在同一事务完成。
-    const deleteEntry = (target: IDBObjectStore, meta: IDBObjectStore, payloads: IDBObjectStore, id: string) => {
+    const deleteEntry = (
+        target: IDBObjectStore,
+        meta: IDBObjectStore,
+        rawBytes: IDBObjectStore,
+        parsedSnapshots: IDBObjectStore,
+        chunks: IDBObjectStore,
+        id: string,
+    ) => {
         target.delete(id);
-        payloads.delete(id);
+        rawBytes.delete(id);
+        parsedSnapshots.delete(id);
+        deleteDocChunks(chunks, id);
         meta.delete(ARTICLE_PROGRESS_PREFIX + id);
-        cachedPayloads.delete(id);
+        cachedEntries.delete(id);
     };
-    const enforceLimit = (target: IDBObjectStore, meta: IDBObjectStore, payloads: IDBObjectStore, protectedId: string, signal: AbortSignal) => {
+    const enforceLimit = (
+        target: IDBObjectStore,
+        meta: IDBObjectStore,
+        rawBytes: IDBObjectStore,
+        parsedSnapshots: IDBObjectStore,
+        chunks: IDBObjectStore,
+        protectedId: string,
+        signal: AbortSignal,
+    ) => {
         const entries: Array<{id: string; updatedAt: number; order: number; bytes: number}> = [];
         const cursor = target.openCursor();
         cursor.onsuccess = () => {
@@ -643,13 +999,16 @@ export function createDocumentHistory(
                 if (current) {
                     const value = current.value as StoredDocumentHistoryRecord;
                     entries.push({id: value.id, updatedAt: value.updatedAt, order: historyOrder(value as DocumentHistoryRecord), bytes: storedPayloadBytes(value)});
-                    current.continue();return;
+                    current.continue(); return;
                 }
                 entries.sort((a, b) => Number(b.id === protectedId) - Number(a.id === protectedId) || b.order - a.order || b.updatedAt - a.updatedAt);
                 let bytes = 0, removed = false;
                 for (const [index, entry] of entries.entries()) {
                     bytes += entry.bytes;
-                    if (index >= maxEntries || bytes > maxBytes) {deleteEntry(target, meta, payloads, entry.id);removed = true;}
+                    if (index >= maxEntries || bytes > maxBytes) {
+                        deleteEntry(target, meta, rawBytes, parsedSnapshots, chunks, entry.id);
+                        removed = true;
+                    }
                 }
                 if (removed) meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});
             } catch {target.transaction.abort();}
@@ -687,17 +1046,52 @@ export function createDocumentHistory(
         recordRequest.onsuccess = complete;
         generationRequest.onsuccess = complete;
     };
+    const cacheEntryFromRecord = (record: DocumentHistoryRecord, version: string, hasPayload: boolean, chunks: string[][]) => {
+        cachedEntries.set(record.id, {
+            bytes: record.bytes,
+            parsed: record.parsed,
+            parsedVersion: record.parsedVersion,
+            version,
+            hasPayload,
+            payloadBytes: hasPayload ? record.bytes.byteLength : 0,
+            chunks,
+            translationLength: record.translations.length,
+        });
+    };
+    const applyChunkDiff = (
+        chunksStore: IDBObjectStore,
+        docId: string,
+        dirty: readonly {chunkIndex: number; items: string[]}[],
+        deletedIndices: readonly number[],
+    ) => {
+        for (const chunk of dirty) {
+            chunksStore.put({docId, chunkIndex: chunk.chunkIndex, items: chunk.items});
+        }
+        for (const chunkIndex of deletedIndices) {
+            chunksStore.delete([docId, chunkIndex]);
+        }
+    };
     const loadChecked: DocumentHistory['loadChecked'] = id => guarded<Awaited<ReturnType<DocumentHistory['loadChecked']>>>({status: 'unavailable'}, async signal => {
-        const snapshot = await readTransaction<{record: StoredDocumentHistoryRecord | null; payload: StoredDocumentHistoryPayload | null; generation: string}>(
+        const snapshot = await readTransaction<{
+            record: StoredDocumentHistoryRecord | null;
+            rawBytes: StoredRawBytesRecord | null;
+            parsedSnapshot: StoredParsedSnapshotRecord | null;
+            chunks: StoredTranslationChunkRecord[];
+            generation: string;
+        }>(
             signal,
-            [STORE, META, PAYLOADS],
+            [STORE, META, RAW_BYTES, PARSED_SNAPSHOTS, TRANSLATION_CHUNKS],
             (transaction, fail) => {
                 const recordRequest = transaction.objectStore(STORE).get(id);
                 const generationRequest = transaction.objectStore(META).get(GENERATION);
-                const payloadRequest = transaction.objectStore(PAYLOADS).get(id);
+                const rawBytesRequest = transaction.objectStore(RAW_BYTES).get(id);
+                const parsedRequest = transaction.objectStore(PARSED_SNAPSHOTS).get(id);
+                const chunksRequest = readDocChunks(transaction.objectStore(TRANSLATION_CHUNKS), id);
                 recordRequest.onerror = () => fail(recordRequest.error);
                 generationRequest.onerror = () => fail(generationRequest.error);
-                payloadRequest.onerror = () => fail(payloadRequest.error);
+                rawBytesRequest.onerror = () => fail(rawBytesRequest.error);
+                parsedRequest.onerror = () => fail(parsedRequest.error);
+                chunksRequest.onerror = () => fail(chunksRequest.error);
                 return () => {
                     const generation = generationRequest.result?.value;
                     if (typeof generation !== 'string' || !generation.startsWith('g:')) {
@@ -705,7 +1099,9 @@ export function createDocumentHistory(
                     }
                     return {
                         record: (recordRequest.result as StoredDocumentHistoryRecord | undefined) ?? null,
-                        payload: (payloadRequest.result as StoredDocumentHistoryPayload | undefined) ?? null,
+                        rawBytes: (rawBytesRequest.result as StoredRawBytesRecord | undefined) ?? null,
+                        parsedSnapshot: (parsedRequest.result as StoredParsedSnapshotRecord | undefined) ?? null,
+                        chunks: chunksRequest.result as StoredTranslationChunkRecord[],
                         generation,
                     };
                 };
@@ -713,132 +1109,222 @@ export function createDocumentHistory(
         );
         if (!snapshot.record || documentHistoryVersion(snapshot.record as DocumentHistoryRecord) !== 'legacy') {
             if (!snapshot.record) return {status: 'ok', record: null, version: snapshot.generation};
-            const record = hydrateDocumentHistoryRecord(snapshot.record, snapshot.payload);
+            const hydrated = hydrateDocumentHistoryRecord(snapshot.record, snapshot.rawBytes, snapshot.parsedSnapshot, snapshot.chunks);
+            const record = hydrated.xmlStripped && hydrated.record.bytes.byteLength > 0
+                ? await rehydrateZipBackedXmlSources(hydrated.record)
+                : hydrated.record;
             const version = snapshot.record.storageVersion!;
-            if (snapshot.record.hasPayload !== false && snapshot.payload !== null) {
-                cachedPayloads.set(id, {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version});
+            if (snapshot.record.hasPayload !== false && snapshot.rawBytes !== null) {
+                cacheEntryFromRecord(record, version, true, splitTranslationsIntoChunks(record.translations));
+            } else if (snapshot.record.hasPayload === false) {
+                cacheEntryFromRecord(record, version, false, splitTranslationsIntoChunks(record.translations));
             } else {
-                cachedPayloads.delete(id);
+                cachedEntries.delete(id);
             }
             return {status: 'ok', record, version};
         }
         let result: Awaited<ReturnType<DocumentHistory['loadChecked']>> = {status: 'unavailable'};
-        let cacheEntry: {bytes: Uint8Array; parsed: unknown; parsedVersion: number | undefined; version: string} | undefined;
-        await write(signal, (target, meta, payloads) => {
-            const payloadRequest = payloads.get(id);
-            let pending = 2;
+        let loadedXmlStripped = false;
+        let cacheCandidate: {record: DocumentHistoryRecord; version: string; hasPayload: boolean} | undefined;
+        await writeAll(signal, (target, meta, rawBytesStore, parsedStore, chunksStore) => {
+            const rawRequest = rawBytesStore.get(id);
+            const parsedRequest = parsedStore.get(id);
+            const chunksRequest = readDocChunks(chunksStore, id);
+            let pending = 4;
             let loadedRecord: StoredDocumentHistoryRecord | null = null;
             let loadedVersion = '';
             const finish = () => {
                 if (--pending) return;
-                const payload = (payloadRequest.result as StoredDocumentHistoryPayload | undefined) ?? null;
-                const record = loadedRecord ? hydrateDocumentHistoryRecord(loadedRecord, payload) : null;
-                result = {status: 'ok', record, version: loadedVersion};
-                cacheEntry = loadedRecord && record && loadedRecord.hasPayload !== false && payload !== null
-                    ? {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version: loadedVersion}
-                    : undefined;
+                const rawBytes = (rawRequest.result as StoredRawBytesRecord | undefined) ?? null;
+                const parsedSnapshot = (parsedRequest.result as StoredParsedSnapshotRecord | undefined) ?? null;
+                const chunks = chunksRequest.result as StoredTranslationChunkRecord[];
+                if (!loadedRecord) {
+                    result = {status: 'ok', record: null, version: loadedVersion};
+                    return;
+                }
+                const hydrated = hydrateDocumentHistoryRecord(loadedRecord, rawBytes, parsedSnapshot, chunks);
+                loadedXmlStripped = hydrated.xmlStripped;
+                result = {status: 'ok', record: hydrated.record, version: loadedVersion};
+                if (loadedRecord.hasPayload !== false && rawBytes !== null) {
+                    cacheCandidate = {record: hydrated.record, version: loadedVersion, hasPayload: true};
+                }
             };
-            payloadRequest.onsuccess = finish;
+            rawRequest.onsuccess = finish;
+            parsedRequest.onsuccess = finish;
+            chunksRequest.onsuccess = finish;
             readVersion(target, meta, id, (record, version) => {
                 loadedRecord = record;
                 loadedVersion = version;
                 finish();
             });
         });
-        if (cacheEntry) cachedPayloads.set(id, cacheEntry);
-        else cachedPayloads.delete(id);
+        const loaded = result as Awaited<ReturnType<DocumentHistory['loadChecked']>>;
+        if (loadedXmlStripped && loaded.status === 'ok' && loaded.record && loaded.record.bytes.byteLength > 0) {
+            const restored = await rehydrateZipBackedXmlSources(loaded.record);
+            result = {...loaded, record: restored};
+            cacheCandidate = {...cacheCandidate!, record: restored};
+        }
+        if (cacheCandidate) {
+            cacheEntryFromRecord(cacheCandidate.record, cacheCandidate.version, cacheCandidate.hasPayload, splitTranslationsIntoChunks(cacheCandidate.record.translations));
+        } else {
+            cachedEntries.delete(id);
+        }
         return result;
     });
+
+    const tryFastIncrementalWrite = async (
+        record: DocumentHistoryRecord,
+        version: string,
+        payloadSkipped: boolean,
+        payloadBytes: number,
+        cached: CachedHistoryEntry,
+        expected: DocumentHistoryVersion | null,
+    ): Promise<CheckedSave | 'miss'> => {
+        const needsParsedSnapshot = !payloadSkipped && (cached.parsed !== record.parsed || cached.parsedVersion !== record.parsedVersion);
+        const {nextChunks, dirty, deletedIndices} = diffTranslationChunks(record.translations, cached.chunks);
+        const needsChunks = dirty.length > 0 || deletedIndices.length > 0;
+        const stores = [STORE, META];
+        if (needsParsedSnapshot) stores.push(PARSED_SNAPSHOTS);
+        if (needsChunks) stores.push(TRANSLATION_CHUNKS);
+        return guarded<CheckedSave | 'miss'>(
+            {status: 'unavailable'},
+            async signal => {
+                const {meta} = prepareMetaForStorage(record, version, payloadSkipped, nextChunks.length);
+                const parsedSnapshot = needsParsedSnapshot
+                    ? buildParsedSnapshotRecord(record.id, record.parsed, record.bytes, record.parsedVersion)
+                    : undefined;
+                let conflict = false;
+                let miss = false;
+                await writeTransaction(signal, stores, transaction => {
+                    const target = transaction.objectStore(STORE);
+                    const metaStore = transaction.objectStore(META);
+                    readVersion(target, metaStore, record.id, (current, actual) => {
+                        if (expected !== null && actual !== expected) {conflict = true; return;}
+                        if (!current
+                            || current.hasPayload !== !payloadSkipped
+                            || current.payloadBytes !== payloadBytes
+                            || current.storageVersion !== cached.version
+                            || current.chunkCount !== cached.chunks.length) {
+                            miss = true;
+                            return;
+                        }
+                        nextOrder(target, metaStore, order => {
+                            if (needsParsedSnapshot) {
+                                const parsedStore = transaction.objectStore(PARSED_SNAPSHOTS);
+                                if (parsedSnapshot) parsedStore.put(parsedSnapshot);
+                                else parsedStore.delete(record.id);
+                            }
+                            if (needsChunks) {
+                                applyChunkDiff(transaction.objectStore(TRANSLATION_CHUNKS), record.id, dirty, deletedIndices);
+                            }
+                            target.put({...meta, storageOrder: order});
+                        });
+                    });
+                });
+                if (conflict) return {status: 'conflict'};
+                if (miss) return 'miss';
+                cacheEntryFromRecord(record, version, !payloadSkipped, nextChunks);
+                return payloadSkipped ? {status: 'saved', version, payloadSkipped: true} : {status: 'saved', version};
+            },
+            timeoutMs,
+        );
+    };
+
+    const canReuseRawBytes = (cached: CachedHistoryEntry | undefined, record: DocumentHistoryRecord, payloadSkipped: boolean, payloadBytes: number): cached is CachedHistoryEntry =>
+        Boolean(
+            cached
+            && cached.hasPayload === !payloadSkipped
+            && (payloadSkipped || (cached.bytes === record.bytes && cached.payloadBytes === payloadBytes)),
+        );
+
     type CheckedSave = Awaited<ReturnType<DocumentHistory['saveChecked']>>;
     const saveChecked: DocumentHistory['saveChecked'] = async (record, expected) => {
         if (!record.id) return {status: 'unavailable'};
         const payloadSkipped = record.hasPayload === false || record.bytes.byteLength > maxSingleFileBytes;
         const payloadBytes = payloadSkipped ? 0 : record.bytes.byteLength;
-        const cached = cachedPayloads.get(record.id);
-        const likelyReusePayload = Boolean(!payloadSkipped && cached && cached.version === expected
-            && cached.bytes === record.bytes && cached.parsed === record.parsed && cached.parsedVersion === record.parsedVersion);
+        const cached = cachedEntries.get(record.id);
         const version = `v:${globalThis.crypto.randomUUID()}`;
-        if (likelyReusePayload) {
-            const fastResult = await guarded<CheckedSave | 'miss'>({status: 'unavailable'}, async signal => {
-                const {meta} = prepareMetaForStorage(record, version, false);
-                let conflict = false;
-                let miss = false;
-                await writeMeta(signal, (target, metaStore) => readVersion(target, metaStore, record.id, (current, actual) => {
-                    if (actual !== expected) {conflict = true; return;}
-                    if (!current || current.hasPayload !== true || current.payloadBytes !== payloadBytes || cached!.version !== current.storageVersion) {
-                        miss = true;
-                        return;
-                    }
-                    nextOrder(target, metaStore, order => {
-                        target.put({...meta, storageOrder: order});
-                    });
-                }));
-                if (conflict) return {status: 'conflict'};
-                if (miss) return 'miss';
-                cachedPayloads.set(record.id, {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version});
-                return {status: 'saved', version};
-            }, timeoutMs);
+        if (canReuseRawBytes(cached, record, payloadSkipped, payloadBytes) && cached.version === expected) {
+            const fastResult = await tryFastIncrementalWrite(record, version, payloadSkipped, payloadBytes, cached, expected);
             if (fastResult !== 'miss') return fastResult;
-            cachedPayloads.delete(record.id);
+            cachedEntries.delete(record.id);
         }
         return guarded<CheckedSave>({status: 'unavailable'}, async signal => {
-            const prepared = prepareSplitRecordForStorage(record, version, payloadSkipped);
+            const {nextChunks, dirty} = diffTranslationChunks(record.translations, null);
+            const {meta} = prepareMetaForStorage(record, version, payloadSkipped, nextChunks.length);
+            const parsedSnapshot = payloadSkipped ? null : buildParsedSnapshotRecord(record.id, record.parsed, record.bytes, record.parsedVersion);
             let conflict = false;
-            await write(signal, (target, metaStore, payloads) => readVersion(target, metaStore, record.id, (current, actual) => {
+            await writeAll(signal, (target, metaStore, rawBytesStore, parsedStore, chunksStore) => readVersion(target, metaStore, record.id, (current, actual) => {
                 if (actual !== expected) {conflict = true; return;}
                 nextOrder(target, metaStore, order => {
                     if (payloadSkipped) {
-                        payloads.delete(record.id);
+                        rawBytesStore.delete(record.id);
+                        parsedStore.delete(record.id);
                     } else {
-                        payloads.put(prepared.payload!);
+                        rawBytesStore.put({id: record.id, bytes: record.bytes});
+                        if (parsedSnapshot) parsedStore.put(parsedSnapshot);
+                        else parsedStore.delete(record.id);
                     }
-                    target.put({...prepared.meta, storageOrder: order});
+                    deleteDocChunks(chunksStore, record.id, nextChunks.length);
+                    applyChunkDiff(chunksStore, record.id, dirty, []);
+                    target.put({...meta, storageOrder: order});
                     let previousBytes: number | undefined;
                     if (current) {
                         try {previousBytes = storedPayloadBytes(current);} catch {previousBytes = undefined;}
                     }
-                    if (!current || previousBytes === undefined || prepared.payloadBytes > previousBytes) {
-                        enforceLimit(target, metaStore, payloads, record.id, signal);
+                    if (!current || previousBytes === undefined || payloadBytes > previousBytes) {
+                        enforceLimit(target, metaStore, rawBytesStore, parsedStore, chunksStore, record.id, signal);
                     }
                 });
             }));
             if (conflict) return {status: 'conflict'};
-            if (payloadSkipped) {
-                cachedPayloads.delete(record.id);
-                return {status: 'saved', version, payloadSkipped: true};
-            }
-            cachedPayloads.set(record.id, {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version});
-            return {status: 'saved', version};
+            cacheEntryFromRecord(record, version, !payloadSkipped, nextChunks);
+            return payloadSkipped ? {status: 'saved', version, payloadSkipped: true} : {status: 'saved', version};
         }, payloadWriteTimeout(payloadBytes));
     };
 
     return {
         list: () => guarded<DocumentHistorySummary[]>([], async signal => (await all(signal)).map(entry => entry.summary)),
         listChecked: () => guarded<{status: 'ok'; entries: DocumentHistorySummary[]} | {status: 'unavailable'}>({status: 'unavailable'}, async signal => ({status: 'ok', entries: (await all(signal)).map(entry => ({...entry.summary, historyVersion: entry.version!}))})),
-        load: async id => {const result = await loadChecked(id);return result.status === 'ok' ? result.record : null;},
+        load: async id => {const result = await loadChecked(id); return result.status === 'ok' ? result.record : null;},
         loadChecked,
         saveChecked,
-        save: record => {
-            if (!record.id) return Promise.resolve(false);
+        save: async record => {
+            if (!record.id) return false;
             const payloadSkipped = record.hasPayload === false || record.bytes.byteLength > maxSingleFileBytes;
             const payloadBytes = payloadSkipped ? 0 : record.bytes.byteLength;
+            const cached = cachedEntries.get(record.id);
+            const version = `v:${globalThis.crypto.randomUUID()}`;
+            if (canReuseRawBytes(cached, record, payloadSkipped, payloadBytes)) {
+                const fastResult = await tryFastIncrementalWrite(record, version, payloadSkipped, payloadBytes, cached, null);
+                if (fastResult !== 'miss') return fastResult.status === 'saved';
+                cachedEntries.delete(record.id);
+            }
             return guarded(false, async signal => {
-                const version = `v:${globalThis.crypto.randomUUID()}`;
-                const prepared = prepareSplitRecordForStorage(record, version, payloadSkipped);
-                await write(signal, (target, meta, payloads) => nextOrder(target, meta, order => {
-                    if (payloadSkipped) payloads.delete(record.id);
-                    else payloads.put(prepared.payload!);
-                    target.put({...prepared.meta, storageOrder: order});
-                    enforceLimit(target, meta, payloads, record.id, signal);
+                const {nextChunks, dirty} = diffTranslationChunks(record.translations, null);
+                const {meta} = prepareMetaForStorage(record, version, payloadSkipped, nextChunks.length);
+                const parsedSnapshot = payloadSkipped ? null : buildParsedSnapshotRecord(record.id, record.parsed, record.bytes, record.parsedVersion);
+                await writeAll(signal, (target, metaStore, rawBytesStore, parsedStore, chunksStore) => nextOrder(target, metaStore, order => {
+                    if (payloadSkipped) {
+                        rawBytesStore.delete(record.id);
+                        parsedStore.delete(record.id);
+                    } else {
+                        rawBytesStore.put({id: record.id, bytes: record.bytes});
+                        if (parsedSnapshot) parsedStore.put(parsedSnapshot);
+                        else parsedStore.delete(record.id);
+                    }
+                    deleteDocChunks(chunksStore, record.id, nextChunks.length);
+                    applyChunkDiff(chunksStore, record.id, dirty, []);
+                    target.put({...meta, storageOrder: order});
+                    enforceLimit(target, metaStore, rawBytesStore, parsedStore, chunksStore, record.id, signal);
                 }));
-                if (payloadSkipped) cachedPayloads.delete(record.id);
-                else cachedPayloads.set(record.id, {bytes: record.bytes, parsed: record.parsed, parsedVersion: record.parsedVersion, version});
+                cacheEntryFromRecord(record, version, !payloadSkipped, nextChunks);
                 return true;
             }, payloadWriteTimeout(payloadBytes));
         },
         removeChecked: (id, expected) => guarded<{status: 'removed' | 'conflict' | 'unavailable'}>({status: 'unavailable'}, async signal => {
             let conflict = false;
-            await write(signal, (target, meta, payloads) => {
+            await writeAll(signal, (target, meta, rawBytesStore, parsedStore, chunksStore) => {
                 const read = target.get(id), generation = meta.get(GENERATION);
                 let pending = 2;
                 const complete = () => {
@@ -847,16 +1333,22 @@ export function createDocumentHistory(
                         const value = generation.result?.value;
                         if (typeof value !== 'string' || !value.startsWith('g:')) throw new Error('Invalid history generation');
                         const record = (read.result as StoredDocumentHistoryRecord | undefined) ?? null;
-                        if (!record || documentHistoryVersion(record as DocumentHistoryRecord) !== expected) {conflict = true;return;}
-                        deleteEntry(target, meta, payloads, id);
+                        if (!record || documentHistoryVersion(record as DocumentHistoryRecord) !== expected) {conflict = true; return;}
+                        deleteEntry(target, meta, rawBytesStore, parsedStore, chunksStore, id);
                         meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});
                     } catch {target.transaction.abort();}
                 };
-                read.onsuccess = complete;generation.onsuccess = complete;
+                read.onsuccess = complete; generation.onsuccess = complete;
             });
             return {status: conflict ? 'conflict' : 'removed'};
         }),
-        remove: id => guarded(false, async signal => {await write(signal, (target, meta, payloads) => {deleteEntry(target, meta, payloads, id);meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});});return true;}),
+        remove: id => guarded(false, async signal => {
+            await writeAll(signal, (target, meta, rawBytesStore, parsedStore, chunksStore) => {
+                deleteEntry(target, meta, rawBytesStore, parsedStore, chunksStore, id);
+                meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});
+            });
+            return true;
+        }),
         // 位置与文档属于同一历史生命周期，单独写入以避免滚动引发译文校订的跨标签冲突。
         loadArticleProgress: id => guarded<number | undefined>(undefined, signal => readTransaction(signal, [META], (transaction, fail) => {
             const read = transaction.objectStore(META).get(ARTICLE_PROGRESS_PREFIX + id);
@@ -879,10 +1371,12 @@ export function createDocumentHistory(
             return saved;
         }),
         clear: () => guarded(false, async signal => {
-            await write(signal, (target, meta, payloads) => {
+            await writeAll(signal, (target, meta, rawBytesStore, parsedStore, chunksStore) => {
                 target.clear();
-                payloads.clear();
-                cachedPayloads.clear();
+                rawBytesStore.clear();
+                parsedStore.clear();
+                chunksStore.clear();
+                cachedEntries.clear();
                 meta.put({key: GENERATION, value: `g:${globalThis.crypto.randomUUID()}`});
                 const entries = meta.openKeyCursor();
                 entries.onsuccess = () => {

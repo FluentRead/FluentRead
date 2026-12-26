@@ -25,6 +25,7 @@ import {
 } from 'pdf-lib';
 import type {PdfDocumentPage} from '@/src/features/document-translation/core/document';
 import {
+    stripPdfContentStreamBatch,
     stripPdfContentText,
     tokenizePdfContentStream,
     type PdfColorSpaceKind,
@@ -33,6 +34,7 @@ import {
     type PdfContentStatement,
     type PdfMat6,
     type PdfStripRect,
+    type PdfStripRegionRequest,
     type StripPdfContentResult,
 } from '../core/pdfContentStrip';
 import {prunePdfResourcesForStream} from './pdf-export/pdfResourcePruner';
@@ -75,6 +77,11 @@ export interface CroppedRegionForm {
     ref?: PDFRef;
     width: number;
     height: number;
+}
+
+export interface CroppedRegionBatchRequest {
+    readonly sourceRect: {x: number; y: number; width: number; height: number};
+    readonly validateOnly?: boolean;
 }
 
 export interface PreparedCroppedRegion {
@@ -389,7 +396,7 @@ export function createPdfSourceEmbedder(
     const originalCache = new Map<number, EmbeddedSourceForm | null>();
     const fontMetricsCache = new WeakMap<PDFDict, ReadonlyMap<string, PdfContentFontMetrics>>();
     const colorSpaceCache = new WeakMap<PDFDict, ReadonlyMap<string, PdfColorSpaceKind>>();
-    const decodedPageCache = new Map<number, {bytes: Uint8Array; statements: PdfContentStatement[] | null} | null>();
+    const decodedPageCache = new Map<number, {bytes: Uint8Array; statements?: PdfContentStatement[] | null} | null>();
 
     const getSourcePageEntry = (pageNumber: number) => {
         const page = sourcePages[pageNumber - 1];
@@ -413,15 +420,24 @@ export function createPdfSourceEmbedder(
         return {page, streams, resources, group, box: effectivePageBoundingBox(page)};
     };
 
-    const getDecodedPageContent = (pageNumber: number, streams: readonly PDFStream[]) => {
+    const getDecodedPageBytes = (pageNumber: number, streams: readonly PDFStream[]) => {
         if (decodedPageCache.has(pageNumber)) return decodedPageCache.get(pageNumber)!;
         const bytes = decodePageContents(streams);
         if (!bytes) {
             decodedPageCache.set(pageNumber, null);
             return null;
         }
-        const entry = {bytes, statements: tokenizePdfContentStream(bytes)};
+        const entry: {bytes: Uint8Array; statements?: PdfContentStatement[] | null} = {bytes};
         decodedPageCache.set(pageNumber, entry);
+        return entry;
+    };
+
+    const getDecodedPageContent = (pageNumber: number, streams: readonly PDFStream[]) => {
+        const entry = getDecodedPageBytes(pageNumber, streams);
+        if (!entry) return null;
+        if (entry.statements === undefined) {
+            entry.statements = tokenizePdfContentStream(entry.bytes);
+        }
         return entry;
     };
 
@@ -503,7 +519,13 @@ export function createPdfSourceEmbedder(
         fontMetrics: getFontMetrics(resources),
         colorSpaceKinds: getColorSpaceKinds(resources),
         pretokenizedStatements: decoded.statements,
+        pruneUnusedFonts: true,
     });
+
+    const precomputedFor = (result: StripPdfContentResult) =>
+        result.usedResources && result.deadTfStripped
+            ? {usedResources: result.usedResources, deadTfStripped: true as const}
+            : undefined;
 
     const stripPageContentAsync = async (
         decoded: {bytes: Uint8Array; statements: PdfContentStatement[]},
@@ -627,6 +649,8 @@ export function createPdfSourceEmbedder(
                 prepared.resources,
                 prepared.result.bytes,
                 prepared.result.modifiedForms,
+                undefined,
+                precomputedFor(prepared.result),
             );
             const formRef = outputPdf.context.register(outputPdf.context.flateStream(
                 pruned.bytes,
@@ -645,27 +669,81 @@ export function createPdfSourceEmbedder(
             return prepared ? embedder.commitStrippedPage(prepared) : undefined;
         },
 
+        /** 单次词法扫描与图形状态推演批量准备多个裁切区域（支持跨页拆分区域 validateOnly 零分配预检）。 */
+        prepareCroppedRegionsBatch(
+            pageNumber: number,
+            pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
+            requests: readonly CroppedRegionBatchRequest[],
+        ): PreparedCroppedRegion[] {
+            if (!requests.length) return [];
+            const entry = getSourcePageEntry(pageNumber);
+            if (!entry) return requests.map(() => ({ok: false, pageNumber, width: 0, height: 0}));
+            const {streams, resources, group, box} = entry;
+            const decoded = getDecodedPageBytes(pageNumber, streams);
+            if (!decoded) return requests.map(() => ({ok: false, pageNumber, width: 0, height: 0}));
+
+            const results: PreparedCroppedRegion[] = requests.map(() => ({ok: false, pageNumber, width: 0, height: 0}));
+            const activeIndices: number[] = [];
+            const batchReqs: PdfStripRegionRequest[] = [];
+            const geometry: Array<{rawCrop: PdfBoundingBox; width: number; height: number}> = [];
+            for (let i = 0; i < requests.length; i += 1) {
+                const req = requests[i];
+                const rawCrop = displayRectToRawBBox(box, pageData, req.sourceRect);
+                const width = rawCrop.right - rawCrop.left;
+                const height = rawCrop.top - rawCrop.bottom;
+                if (!(width > 0) || !(height > 0)) continue;
+                activeIndices.push(i);
+                geometry.push({rawCrop, width, height});
+                batchReqs.push({
+                    mode: 'keep-inside',
+                    targetRects: [req.sourceRect],
+                    pruneUnusedFonts: true,
+                    ...(req.validateOnly ? {validateOnly: true} : {}),
+                });
+            }
+            if (!batchReqs.length) return results;
+
+            const batch = stripPdfContentStreamBatch(decoded.bytes, batchReqs, {
+                toPageMatrix: buildRawToPageMatrix(box, pageData),
+                fontMetrics: getFontMetrics(resources),
+                colorSpaceKinds: getColorSpaceKinds(resources),
+                resolveForm: buildFormResolver(resources),
+                pruneUnusedFonts: true,
+            });
+            for (let i = 0; i < activeIndices.length; i += 1) {
+                const item = batch.results[i];
+                if (!item.ok) continue;
+                const {rawCrop, width, height} = geometry[i];
+                results[activeIndices[i]] = {
+                    ok: true,
+                    pageNumber,
+                    rawCrop,
+                    width,
+                    height,
+                    result: {
+                        ok: true,
+                        bytes: item.contentBytes,
+                        strippedCount: item.strippedCount,
+                        strippedBlockIndexes: item.strippedBlockIndexes,
+                        blockColors: item.blockColors,
+                        modifiedForms: item.modifiedForms,
+                        ...(item.usedResources ? {usedResources: item.usedResources} : {}),
+                        ...(item.deadTfStripped ? {deadTfStripped: true} : {}),
+                    },
+                    resources,
+                    group,
+                };
+            }
+            return results;
+        },
+
         /** 仅在内存中验证并构建裁切后的区域流，不向 outputPdf 注册任何对象，防止回退时留下孤儿流。 */
         prepareCroppedRegion(
             pageNumber: number,
             pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
             sourceRect: {x: number; y: number; width: number; height: number},
         ): PreparedCroppedRegion {
-            const entry = getSourcePageEntry(pageNumber);
-            if (!entry) return {ok: false, pageNumber, width: 0, height: 0};
-            const {streams, resources, group, box} = entry;
-            const decoded = getDecodedPageContent(pageNumber, streams);
-            if (!decoded || !decoded.statements) return {ok: false, pageNumber, width: 0, height: 0};
-            const result = stripPdfContentText(decoded.bytes, {
-                ...buildStripOptions(resources, pageData, box, {bytes: decoded.bytes, statements: decoded.statements}, 'keep-inside', [sourceRect]),
-                resolveForm: buildFormResolver(resources),
-            });
-            if (!result.ok) return {ok: false, pageNumber, width: 0, height: 0};
-            const rawCrop = displayRectToRawBBox(box, pageData, sourceRect);
-            const width = rawCrop.right - rawCrop.left;
-            const height = rawCrop.top - rawCrop.bottom;
-            if (!(width > 0) || !(height > 0)) return {ok: false, pageNumber, width: 0, height: 0};
-            return {ok: true, pageNumber, rawCrop, width, height, result, resources, group};
+            return embedder.prepareCroppedRegionsBatch(pageNumber, pageData, [{sourceRect}])[0];
         },
 
         /** 异步版本：无 Form XObject 引用时通过注入的 Worker 池卸载区域裁切，否则在主线程执行 resolveForm。 */
@@ -709,6 +787,8 @@ export function createPdfSourceEmbedder(
                 prepared.resources,
                 prepared.result.bytes,
                 prepared.result.modifiedForms,
+                undefined,
+                precomputedFor(prepared.result),
             );
             const formRef = outputPdf.context.register(outputPdf.context.flateStream(
                 pruned.bytes,

@@ -5,8 +5,6 @@
  * 模块边界：纯领域与轻量存储适配模块，不访问 DOM、Canvas、PDF.js、OCR 运行时或翻译网络服务；IndexedDB 工厂支持依赖注入，无浏览器环境时自动降级为内存 LRU。
  */
 
-import {sha256} from '@noble/hashes/sha2';
-import {bytesToHex} from '@noble/hashes/utils';
 import {
     cleanGlossaryText,
     GLOSSARY_LIMITS,
@@ -19,11 +17,13 @@ import {
 } from '@/src/core/personal-corrections/public';
 import type {PdfTranslatedFigureImage, PdfTranslatedFigureLine} from './pdfFigureImages';
 
-export const PDF_FIGURE_CACHE_VERSION = 2;
+export const PDF_FIGURE_CACHE_VERSION = 3;
 export const PDF_FIGURE_CACHE_DEFAULT_MAX_ENTRIES = 64;
 export const PDF_FIGURE_CACHE_DEFAULT_MAX_BYTES = 24 * 1024 * 1024;
 export const PDF_FIGURE_CACHE_DB_NAME = 'fluentread-pdf-figure-cache';
 export const PDF_FIGURE_CACHE_STORE_NAME = 'figures';
+export const PDF_FIGURE_CACHE_META_STORE_NAME = 'figureMeta';
+export const PDF_FIGURE_CACHE_BLOB_STORE_NAME = 'figureBlobs';
 
 export interface PdfFigureCacheKeyInput {
     imageData: string | Uint8Array;
@@ -60,6 +60,8 @@ export interface PdfFigureMemoryCacheOptions {
 export interface PdfFigureIndexedDbCacheOptions extends PdfFigureMemoryCacheOptions {
     dbName?: string;
     storeName?: string;
+    metaStoreName?: string;
+    blobStoreName?: string;
     indexedDB?: IDBFactory | null;
 }
 
@@ -83,11 +85,23 @@ export interface PdfFigureGlossaryCandidate {
     caseSensitive: boolean;
 }
 
-interface StoredIndexedDbRecord {
+interface StoredFigureMetaRecord {
     key: string;
-    value: PdfFigureCacheValue;
+    format: 'png' | 'jpeg';
+    width: number;
+    height: number;
+    lines: PdfTranslatedFigureLine[];
+    unchanged?: boolean;
+    byteLength: number;
     updatedAt: number;
 }
+
+interface StoredFigureBlobRecord {
+    key: string;
+    bytes: Uint8Array;
+}
+
+const textEncoder = new TextEncoder();
 
 function normalizePositiveLimit(value: number | undefined, fallback: number): number {
     return typeof value === 'number' && Number.isFinite(value) && value >= 1
@@ -121,25 +135,59 @@ function cloneCacheValue(value: PdfFigureCacheValue): PdfFigureCacheValue {
     };
 }
 
-function isValidCacheValue(value: unknown): value is PdfFigureCacheValue {
+function isValidMetaRecord(value: unknown): value is StoredFigureMetaRecord {
     if (!value || typeof value !== 'object') return false;
     const candidate = value as Record<string, unknown>;
-    return candidate.bytes instanceof Uint8Array
-        && (candidate.format === 'png' || candidate.format === 'jpeg')
+    return (candidate.format === 'png' || candidate.format === 'jpeg')
         && typeof candidate.width === 'number'
         && typeof candidate.height === 'number'
         && Array.isArray(candidate.lines)
+        && typeof candidate.byteLength === 'number'
         && typeof candidate.updatedAt === 'number';
 }
 
-/** 计算裁剪后插图内容的 SHA-256 十六进制摘要（兼容 Data URL 字符串与原始二进制字节）。 */
-export function hashPdfFigureContent(imageData: string | Uint8Array): string {
-    return bytesToHex(sha256(imageData));
+function bytesToHexLower(buffer: ArrayBuffer): string {
+    const view = new Uint8Array(buffer);
+    let hex = '';
+    for (let index = 0; index < view.length; index += 1) {
+        hex += view[index].toString(16).padStart(2, '0');
+    }
+    return hex;
 }
 
-/** 根据裁剪图内容哈希、源/目标语言、翻译服务、模型与术语库版本构造唯一且抗分隔符注入的缓存键。 */
-export function buildPdfFigureCacheKey(input: PdfFigureCacheKeyInput): string {
-    const contentHash = hashPdfFigureContent(input.imageData);
+function decodeImageDataBytes(imageData: string | Uint8Array): Uint8Array {
+    if (imageData instanceof Uint8Array) return imageData;
+    const commaIndex = imageData.indexOf(',');
+    if (imageData.startsWith('data:') && commaIndex > 0) {
+        const header = imageData.slice(0, commaIndex);
+        if (header.includes(';base64')) {
+            const binary = atob(imageData.slice(commaIndex + 1));
+            const out = new Uint8Array(binary.length);
+            for (let index = 0; index < binary.length; index += 1) {
+                out[index] = binary.charCodeAt(index);
+            }
+            return out;
+        }
+    }
+    return textEncoder.encode(imageData);
+}
+
+async function sha256HexAsync(bytes: Uint8Array): Promise<string> {
+    const input = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? bytes.buffer as ArrayBuffer
+        : bytes.slice().buffer as ArrayBuffer;
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', input);
+    return bytesToHexLower(digest);
+}
+
+/** 使用异步 WebCrypto SHA-256 计算裁剪后插图原始字节摘要（Base64 Data URL 会先还原为原始 PNG/图像字节）。 */
+export async function hashPdfFigureContent(imageData: string | Uint8Array): Promise<string> {
+    return sha256HexAsync(decodeImageDataBytes(imageData));
+}
+
+/** 根据裁剪图原始字节哈希、源/目标语言、翻译服务、模型与术语库版本构造唯一且抗分隔符注入的缓存键。 */
+export async function buildPdfFigureCacheKey(input: PdfFigureCacheKeyInput): Promise<string> {
+    const contentHash = await hashPdfFigureContent(input.imageData);
     const sourceLanguage = input.sourceLanguage.trim().toLowerCase() || 'auto';
     const targetLanguage = input.targetLanguage.trim().toLowerCase();
     const serviceId = (input.serviceId ?? '').trim().toLowerCase() || 'default';
@@ -154,7 +202,8 @@ export function buildPdfFigureCacheKey(input: PdfFigureCacheKeyInput): string {
         modelId,
         glossaryRevision,
     ]);
-    return `pdf-fig-v${PDF_FIGURE_CACHE_VERSION}:${bytesToHex(sha256(composite))}`;
+    const compositeHash = await sha256HexAsync(textEncoder.encode(composite));
+    return `pdf-fig-v${PDF_FIGURE_CACHE_VERSION}:${compositeHash}`;
 }
 
 /** 创建带条数与字节数双重有界淘汰策略的内存 LRU 插图译图缓存。 */
@@ -224,12 +273,13 @@ function idbTransactionComplete(transaction: IDBTransaction): Promise<void> {
     });
 }
 
-/** 创建带 L1 内存 LRU 与 L2 IndexedDB 持久化的有界插图缓存；浏览器无 IndexedDB 或读写失败时自动降级为内存缓存。 */
+/** 创建带 L1 内存 LRU 与 L2 拆分存储（figureMeta + figureBlobs）IndexedDB 的有界插图缓存；淘汰仅扫描轻量元数据，避免读取 24 MB 二进制图像。 */
 export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOptions = {}): PdfFigureCacheStore {
     const maxEntries = normalizePositiveLimit(options.maxEntries, PDF_FIGURE_CACHE_DEFAULT_MAX_ENTRIES);
     const maxBytes = normalizePositiveLimit(options.maxBytes, PDF_FIGURE_CACHE_DEFAULT_MAX_BYTES);
     const dbName = options.dbName ?? PDF_FIGURE_CACHE_DB_NAME;
-    const storeName = options.storeName ?? PDF_FIGURE_CACHE_STORE_NAME;
+    const metaStoreName = options.metaStoreName ?? PDF_FIGURE_CACHE_META_STORE_NAME;
+    const blobStoreName = options.blobStoreName ?? PDF_FIGURE_CACHE_BLOB_STORE_NAME;
     const factory = options.indexedDB !== undefined
         ? options.indexedDB
         : (typeof globalThis.indexedDB !== 'undefined' ? globalThis.indexedDB : null);
@@ -245,8 +295,11 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
                 const request = factory.open(dbName, PDF_FIGURE_CACHE_VERSION);
                 request.onupgradeneeded = () => {
                     const db = request.result;
-                    if (!db.objectStoreNames.contains(storeName)) {
-                        db.createObjectStore(storeName, {keyPath: 'key'});
+                    if (!db.objectStoreNames.contains(metaStoreName)) {
+                        db.createObjectStore(metaStoreName, {keyPath: 'key'});
+                    }
+                    if (!db.objectStoreNames.contains(blobStoreName)) {
+                        db.createObjectStore(blobStoreName, {keyPath: 'key'});
                     }
                 };
                 request.onsuccess = () => resolve(request.result);
@@ -259,16 +312,18 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
     }
 
     async function pruneDb(db: IDBDatabase): Promise<void> {
-        const tx = db.transaction(storeName, 'readwrite');
-        const store = tx.objectStore(storeName);
-        const all = await idbRequestPromise(store.getAll()) as StoredIndexedDbRecord[];
-        all.sort((a, b) => b.updatedAt - a.updatedAt);
+        const tx = db.transaction([metaStoreName, blobStoreName], 'readwrite');
+        const metaStore = tx.objectStore(metaStoreName);
+        const blobStore = tx.objectStore(blobStoreName);
+        const allMeta = await idbRequestPromise(metaStore.getAll()) as StoredFigureMetaRecord[];
+        allMeta.sort((a, b) => (b.updatedAt ?? -Infinity) - (a.updatedAt ?? -Infinity));
         let keptBytes = 0;
-        for (let index = 0; index < all.length; index += 1) {
-            const record = all[index];
-            const byteLength = record.value?.bytes instanceof Uint8Array ? record.value.bytes.byteLength : 0;
+        for (let index = 0; index < allMeta.length; index += 1) {
+            const meta = allMeta[index];
+            const byteLength = Number.isFinite(meta.byteLength) && meta.byteLength >= 0 ? meta.byteLength : 0;
             if (index >= maxEntries || keptBytes + byteLength > maxBytes) {
-                store.delete(record.key);
+                metaStore.delete(meta.key);
+                blobStore.delete(meta.key);
             } else {
                 keptBytes += byteLength;
             }
@@ -283,12 +338,23 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
             const db = await openDb();
             if (!db) return undefined;
             try {
-                const tx = db.transaction(storeName, 'readonly');
-                const record = await idbRequestPromise(tx.objectStore(storeName).get(key)) as StoredIndexedDbRecord | undefined;
-                if (!record || !isValidCacheValue(record.value)) return undefined;
-                const cloned = cloneCacheValue(record.value);
-                await memory.set(key, cloned);
-                return cloned;
+                const tx = db.transaction([metaStoreName, blobStoreName], 'readonly');
+                const [meta, blob] = await Promise.all([
+                    idbRequestPromise(tx.objectStore(metaStoreName).get(key)) as Promise<StoredFigureMetaRecord | undefined>,
+                    idbRequestPromise(tx.objectStore(blobStoreName).get(key)) as Promise<StoredFigureBlobRecord | undefined>,
+                ]);
+                if (!meta || !isValidMetaRecord(meta) || !blob || !(blob.bytes instanceof Uint8Array)) return undefined;
+                const value = cloneCacheValue({
+                    bytes: blob.bytes,
+                    format: meta.format,
+                    width: meta.width,
+                    height: meta.height,
+                    lines: meta.lines,
+                    ...(meta.unchanged ? {unchanged: true} : {}),
+                    updatedAt: meta.updatedAt,
+                });
+                await memory.set(key, value);
+                return value;
             } catch {
                 return undefined;
             }
@@ -301,12 +367,23 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
             if (!db) return;
             try {
                 const cloned = cloneCacheValue(value);
-                const tx = db.transaction(storeName, 'readwrite');
-                tx.objectStore(storeName).put({
+                const tx = db.transaction([metaStoreName, blobStoreName], 'readwrite');
+                const metaRecord: StoredFigureMetaRecord = {
                     key,
-                    value: cloned,
+                    format: cloned.format,
+                    width: cloned.width,
+                    height: cloned.height,
+                    lines: cloned.lines,
+                    ...(cloned.unchanged ? {unchanged: true} : {}),
+                    byteLength: cloned.bytes.byteLength,
                     updatedAt: cloned.updatedAt,
-                } satisfies StoredIndexedDbRecord);
+                };
+                const blobRecord: StoredFigureBlobRecord = {
+                    key,
+                    bytes: cloned.bytes,
+                };
+                tx.objectStore(metaStoreName).put(metaRecord);
+                tx.objectStore(blobStoreName).put(blobRecord);
                 await idbTransactionComplete(tx);
                 await pruneDb(db);
             } catch {
@@ -319,8 +396,9 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
             const db = await openDb();
             if (!db) return;
             try {
-                const tx = db.transaction(storeName, 'readwrite');
-                tx.objectStore(storeName).delete(key);
+                const tx = db.transaction([metaStoreName, blobStoreName], 'readwrite');
+                tx.objectStore(metaStoreName).delete(key);
+                tx.objectStore(blobStoreName).delete(key);
                 await idbTransactionComplete(tx);
             } catch {
                 // 静默忽略持久化删除异常。
@@ -332,8 +410,9 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
             const db = await openDb();
             if (!db) return;
             try {
-                const tx = db.transaction(storeName, 'readwrite');
-                tx.objectStore(storeName).clear();
+                const tx = db.transaction([metaStoreName, blobStoreName], 'readwrite');
+                tx.objectStore(metaStoreName).clear();
+                tx.objectStore(blobStoreName).clear();
                 await idbTransactionComplete(tx);
             } catch {
                 // 静默忽略持久化清空异常。
@@ -344,8 +423,8 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
             const db = await openDb();
             if (!db) return memory.size();
             try {
-                const tx = db.transaction(storeName, 'readonly');
-                return await idbRequestPromise(tx.objectStore(storeName).count());
+                const tx = db.transaction(metaStoreName, 'readonly');
+                return await idbRequestPromise(tx.objectStore(metaStoreName).count());
             } catch {
                 return memory.size();
             }

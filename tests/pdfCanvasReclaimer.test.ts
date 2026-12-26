@@ -1,5 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 import {
+    DEFAULT_MAX_RETAINED_BYTES,
     DEFAULT_MAX_RETAINED_CANVASES,
     DEFAULT_VIEWPORT_BUFFER_PAGES,
     PdfCanvasReclaimer,
@@ -267,5 +268,26 @@ describe('PdfCanvasReclaimer', () => {
         scheduler.dispose();
         expect(renderedCanvases.get(0)?.width).toBe(0);
         expect(port.dispose).toHaveBeenCalledOnce();
+    });
+
+    it('enforces the 128 MB default byte cap and dynamic setMaxRetainedBytes limits while protecting visible pages', () => {
+        expect(DEFAULT_MAX_RETAINED_BYTES).toBe(128 * 1024 * 1024);
+        const reclaimer = new PdfCanvasReclaimer({maxRetainedCanvases: 20, viewportBufferPages: 10});
+        const c0 = createMockCanvas(1000, 1000); // 4 MB
+        const c1 = createMockCanvas(1000, 1000); // 4 MB
+        const c2 = createMockCanvas(1000, 1000); // 4 MB
+        const onReclaim0 = vi.fn();
+        reclaimer.registerRendered({pageIndex: 0, canvases: [c0], onReclaim: onReclaim0});
+        reclaimer.registerRendered({pageIndex: 1, canvases: [c1]});
+        reclaimer.registerRendered({pageIndex: 2, canvases: [c2]});
+        expect(reclaimer.getRetainedBytes()).toBe(12 * 1000 * 1000);
+
+        reclaimer.updateVisiblePages([2]);
+        const evicted = reclaimer.setMaxRetainedBytes(8 * 1000 * 1000);
+        expect(evicted).toEqual([0]);
+        expect(onReclaim0).toHaveBeenCalledOnce();
+        expect(c0.width).toBe(0);
+        expect(reclaimer.getRetainedBytes()).toBe(8 * 1000 * 1000);
+        expect(reclaimer.needsRerender(0)).toBe(true);
     });
 });

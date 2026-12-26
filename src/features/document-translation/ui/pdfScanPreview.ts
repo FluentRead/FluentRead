@@ -64,8 +64,38 @@ function sampleRuleBackgroundCss(
     };
 }
 
+async function encodeCanvasPngDataUrl(canvas: HTMLCanvasElement, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    let bytes: Uint8Array;
+    const offscreen = canvas as unknown as {convertToBlob?: (options?: {type?: string}) => Promise<Blob>};
+    if (typeof offscreen.convertToBlob === 'function') {
+        const blob = await offscreen.convertToBlob({type: 'image/png'});
+        signal?.throwIfAborted();
+        bytes = new Uint8Array(await blob.arrayBuffer());
+    } else if (typeof canvas.toBlob === 'function') {
+        const blob = await new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob(value => {
+                if (value) resolve(value);
+                else reject(new Error('浏览器无法编码扫描区域 PNG'));
+            }, 'image/png');
+        });
+        signal?.throwIfAborted();
+        bytes = new Uint8Array(await blob.arrayBuffer());
+    } else {
+        const url = canvas.toDataURL('image/png');
+        signal?.throwIfAborted();
+        return url;
+    }
+    signal?.throwIfAborted();
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    return `data:image/png;base64,${btoa(binary)}`;
+}
+
 /** 表线只从临时识别裁剪中按局部背景色擦除；原页像素不变，裁剪总像素不超过一页，超出预算的区域留给核对。 */
-export function cropPdfScanRegions(source: HTMLCanvasElement, graphics: readonly PdfScanGraphic[], pageWidth: number, signal?: AbortSignal): PdfScanRegionImage[] {
+export async function cropPdfScanRegions(source: HTMLCanvasElement, graphics: readonly PdfScanGraphic[], pageWidth: number, signal?: AbortSignal): Promise<PdfScanRegionImage[]> {
     const regions: PdfScanRegionImage[] = [];
     let canvas: HTMLCanvasElement | undefined;
     let remaining = source.width * source.height;
@@ -109,7 +139,7 @@ export function cropPdfScanRegions(source: HTMLCanvasElement, graphics: readonly
                     context.fillRect(localX, localY, halfStroke, rule.height);
                 }
             }
-            regions.push({graphicIndex, x, y, image: canvas.toDataURL('image/png')});
+            regions.push({graphicIndex, x, y, image: await encodeCanvasPngDataUrl(canvas, signal)});
         }
         signal?.throwIfAborted();
         return regions;

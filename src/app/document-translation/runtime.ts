@@ -28,6 +28,7 @@ import {
     rasterizePdfReadingPages,
     rasterizePdfTranslationPage,
     renderPdfFigureImage,
+    renderPdfFigureImages,
     renderPdfPageBlob,
     renderPdfReadingPages,
     renderPdfSourceCanvas,
@@ -42,6 +43,7 @@ import type {PdfOcrLine, PdfPageRecognition, PdfPageRecognitionInput, PdfRegionR
 import {
     streamRecognizePdfDocument,
     type PdfOcrEngine,
+    type PdfPageRegionsOcrInput,
     type PdfRegionOcrInput,
     type StreamRecognizePdfOptions,
 } from '@/src/features/document-translation/services/pdfOcrPipeline';
@@ -502,6 +504,15 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
                 rect,
                 signal,
             }),
+        cropPageFigures: ({bytes, pageNumber, sourceRotation, rotation, rects, signal}) =>
+            renderPdfFigureImages({
+                bytes,
+                pageNumber,
+                ...(sourceRotation ? {sourceRotation} : {}),
+                ...(rotation !== undefined ? {rotation} : {}),
+                rects,
+                signal,
+            }),
         recognizeAndRender: async ({image, width, height, sourceLanguage, targetLanguage, translateTexts, signal}) => {
             if (config.imageTranslationInferenceBackend === 'cpu' || config.imageTranslationInferenceBackend === 'auto') {
                 const {mangaInferenceClient} = await import('@/src/features/image-translation/services/mangaInferenceClient');
@@ -536,53 +547,70 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
 /** 构造支持整页扫描识别与混合页内嵌图像区域补识的可插拔 OCR 引擎。 */
 export function createPdfHybridOcrEngine(sourceLanguage: string): PdfOcrEngine {
     const pageRecognizer = createPdfPageRecognizer(sourceLanguage);
+    const recognizePageRegions = async (input: PdfPageRegionsOcrInput): Promise<readonly PdfOcrLine[]> => {
+        if (typeof globalThis.document === 'undefined' || !input.regions.length) return [];
+        input.signal?.throwIfAborted();
+        const lease = acquirePdfDocument(input.bytes);
+        void lease.promise.catch(() => undefined);
+        try {
+            const canvas = await renderPdfSourceCanvas(input.bytes, input.pageNumber, input.pageWidth, input.signal, true);
+            try {
+                const scaleX = canvas.width / Math.max(1, input.pageWidth);
+                const scaleY = canvas.height / Math.max(1, input.pageHeight);
+                const invScaleX = input.pageWidth / canvas.width;
+                const invScaleY = input.pageHeight / canvas.height;
+                const cropCanvas = globalThis.document.createElement('canvas');
+                const collected: PdfOcrLine[] = [];
+                try {
+                    const {recognizeDocumentImage} = await import('@/src/features/image-translation/ocr');
+                    for (const region of input.regions) {
+                        input.signal?.throwIfAborted();
+                        const cropX = Math.max(0, Math.floor(region.x * scaleX));
+                        const cropY = Math.max(0, Math.floor(region.y * scaleY));
+                        const cropW = Math.max(1, Math.min(canvas.width - cropX, Math.ceil(region.width * scaleX)));
+                        const cropH = Math.max(1, Math.min(canvas.height - cropY, Math.ceil(region.height * scaleY)));
+                        cropCanvas.width = cropW;
+                        cropCanvas.height = cropH;
+                        const cropCtx = cropCanvas.getContext('2d');
+                        if (!cropCtx) return collected;
+                        cropCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+                        const cropBytes = await canvasToImageBytes(cropCanvas, input.signal, 'png');
+                        input.signal?.throwIfAborted();
+                        const lines = await withTransientImageUrl(cropBytes, 'png', cropUrl =>
+                            recognizeDocumentImage(cropUrl, sourceLanguage, input.signal, {
+                                documentLayout: 'sparse',
+                                ...(input.useCache === false ? {useCache: false} : {}),
+                            }),
+                        );
+                        input.signal?.throwIfAborted();
+                        collected.push(...mapRecognizedDocumentLines(lines, invScaleX, invScaleY, cropX, cropY));
+                    }
+                    return collected;
+                } finally {
+                    cropCanvas.width = cropCanvas.height = 0;
+                }
+            } finally {
+                canvas.width = canvas.height = 0;
+            }
+        } finally {
+            lease.release();
+        }
+    };
     return {
         id: 'document-hybrid-ocr',
         supports: () => true,
         recognizePage: input => pageRecognizer(input),
-        async recognizeRegion(input: PdfRegionOcrInput): Promise<readonly PdfOcrLine[]> {
-            if (typeof globalThis.document === 'undefined') return [];
-            input.signal?.throwIfAborted();
-            const lease = acquirePdfDocument(input.bytes);
-            void lease.promise.catch(() => undefined);
-            try {
-                const canvas = await renderPdfSourceCanvas(input.bytes, input.pageNumber, input.pageWidth, input.signal, true);
-                try {
-                    input.signal?.throwIfAborted();
-                    const scaleX = canvas.width / Math.max(1, input.pageWidth);
-                    const scaleY = canvas.height / Math.max(1, input.pageHeight);
-                    const cropX = Math.max(0, Math.floor(input.region.x * scaleX));
-                    const cropY = Math.max(0, Math.floor(input.region.y * scaleY));
-                    const cropW = Math.max(1, Math.min(canvas.width - cropX, Math.ceil(input.region.width * scaleX)));
-                    const cropH = Math.max(1, Math.min(canvas.height - cropY, Math.ceil(input.region.height * scaleY)));
-                    const cropCanvas = globalThis.document.createElement('canvas');
-                    cropCanvas.width = cropW;
-                    cropCanvas.height = cropH;
-                    let cropBytes: Uint8Array;
-                    try {
-                        const cropCtx = cropCanvas.getContext('2d');
-                        if (!cropCtx) return [];
-                        cropCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-                        cropBytes = await canvasToImageBytes(cropCanvas, input.signal, 'png');
-                    } finally {
-                        cropCanvas.width = cropCanvas.height = 0;
-                    }
-                    const {recognizeDocumentImage} = await import('@/src/features/image-translation/ocr');
-                    input.signal?.throwIfAborted();
-                    const lines = await withTransientImageUrl(cropBytes, 'png', cropUrl =>
-                        recognizeDocumentImage(cropUrl, sourceLanguage, input.signal, {
-                            documentLayout: 'sparse',
-                            ...(input.useCache === false ? {useCache: false} : {}),
-                        }),
-                    );
-                    input.signal?.throwIfAborted();
-                    return mapRecognizedDocumentLines(lines, input.pageWidth / canvas.width, input.pageHeight / canvas.height, cropX, cropY);
-                } finally {
-                    canvas.width = canvas.height = 0;
-                }
-            } finally {
-                lease.release();
-            }
+        recognizePageRegions,
+        recognizeRegion(input: PdfRegionOcrInput): Promise<readonly PdfOcrLine[]> {
+            return recognizePageRegions({
+                bytes: input.bytes,
+                pageNumber: input.pageNumber,
+                pageWidth: input.pageWidth,
+                pageHeight: input.pageHeight,
+                regions: [input.region],
+                signal: input.signal,
+                ...(input.useCache === undefined ? {} : {useCache: input.useCache}),
+            });
         },
     };
 }

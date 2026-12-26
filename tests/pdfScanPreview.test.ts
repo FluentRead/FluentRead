@@ -53,32 +53,69 @@ describe('PDF scan graphics canvas lifecycle', () => {
         expect(document.createElement).toHaveBeenCalledTimes(before ? 0 : 1);
     });
 
-    it('crops only grid candidates, removes rules on a disposable copy and bounds total crop pixels', () => {
+    it('crops only grid candidates, removes rules on a disposable copy and bounds total crop pixels', async () => {
         const source={width:300,height:200} as HTMLCanvasElement;
         const candidate={x:10,y:20,width:200,height:100,rules:[{kind:'path' as const,x:10,y:20,width:200,height:0},{kind:'path' as const,x:10,y:20,width:0,height:100}]};
-        const regions=cropPdfScanRegions(source,[{...candidate,rules:[]},candidate,candidate,candidate],300);
+        const regions=await cropPdfScanRegions(source,[{...candidate,rules:[]},candidate,candidate,candidate],300);
         expect(regions).toEqual([{graphicIndex:1,x:8,y:18,image:'data:image/png;base64,AQID'},{graphicIndex:2,x:8,y:18,image:'data:image/png;base64,AQID'},{graphicIndex:3,x:8,y:18}]);
         expect(context.drawImage).toHaveBeenCalledWith(source,8,18,204,104,0,0,204,104);
         expect(context.fillRect).toHaveBeenCalledWith(2,1,200,2);expect(context.fillRect).toHaveBeenCalledWith(1,2,2,100);
         expect(source).toEqual({width:300,height:200});expect(canvas).toMatchObject({width:0,height:0});
     });
 
-    it.each(['context','encoding','cancel'] as const)('releases temporary crop canvas after %s failure',stage=>{
+    it('encodes scan region crops asynchronously via convertToBlob and toBlob and rejects null blobs', async () => {
+        const source = {width: 300, height: 200} as HTMLCanvasElement;
+        const candidate = {x: 10, y: 20, width: 100, height: 80, rules: [{kind: 'path' as const, x: 10, y: 20, width: 100, height: 0}]};
+        const pngBytes = Uint8Array.from([1, 2, 3]);
+        const convertCanvas = {
+            width: 0,
+            height: 0,
+            getContext: vi.fn(() => context),
+            convertToBlob: vi.fn(async () => new Blob([pngBytes], {type: 'image/png'})),
+        } as unknown as HTMLCanvasElement;
+        vi.stubGlobal('document', {createElement: vi.fn(() => convertCanvas)});
+        const fromConvert = await cropPdfScanRegions(source, [candidate], 300);
+        expect(fromConvert).toEqual([{graphicIndex: 0, x: 8, y: 18, image: 'data:image/png;base64,AQID'}]);
+        expect(convertCanvas.width).toBe(0);
+
+        const toBlobCanvas = {
+            width: 0,
+            height: 0,
+            getContext: vi.fn(() => context),
+            toBlob: vi.fn((cb: (blob: Blob | null) => void) => cb(new Blob([pngBytes], {type: 'image/png'}))),
+        } as unknown as HTMLCanvasElement;
+        vi.stubGlobal('document', {createElement: vi.fn(() => toBlobCanvas)});
+        const fromToBlob = await cropPdfScanRegions(source, [candidate], 300);
+        expect(fromToBlob).toEqual([{graphicIndex: 0, x: 8, y: 18, image: 'data:image/png;base64,AQID'}]);
+        expect(toBlobCanvas.width).toBe(0);
+
+        const nullBlobCanvas = {
+            width: 0,
+            height: 0,
+            getContext: vi.fn(() => context),
+            toBlob: vi.fn((cb: (blob: Blob | null) => void) => cb(null)),
+        } as unknown as HTMLCanvasElement;
+        vi.stubGlobal('document', {createElement: vi.fn(() => nullBlobCanvas)});
+        await expect(cropPdfScanRegions(source, [candidate], 300)).rejects.toThrow('无法编码扫描区域 PNG');
+        expect(nullBlobCanvas.width).toBe(0);
+    });
+
+    it.each(['context','encoding','cancel'] as const)('releases temporary crop canvas after %s failure', async stage=>{
         const controller=new AbortController();
         if(stage==='context')(canvas.getContext as any).mockReturnValue(null);
         if(stage==='encoding')(canvas.toDataURL as any).mockImplementation(()=>{throw new Error('encoding failed');});
         if(stage==='cancel')(canvas.toDataURL as any).mockImplementation(()=>{controller.abort();return 'data:';});
-        expect(()=>cropPdfScanRegions({width:300,height:200} as HTMLCanvasElement,[{x:10,y:20,width:100,height:80,rules:[{kind:'path',x:10,y:20,width:100,height:0}]}],300,controller.signal)).toThrow();
+        await expect(cropPdfScanRegions({width:300,height:200} as HTMLCanvasElement,[{x:10,y:20,width:100,height:80,rules:[{kind:'path',x:10,y:20,width:100,height:0}]}],300,controller.signal)).rejects.toThrow();
         expect(canvas).toMatchObject({width:0,height:0});
     });
-    it('returns no crop for an ordinary figure and rejects pre-cancelled work before allocation',()=>{
+    it('returns no crop for an ordinary figure and rejects pre-cancelled work before allocation', async ()=>{
         const source={width:300,height:200} as HTMLCanvasElement;
-        expect(cropPdfScanRegions(source,[{x:10,y:20,width:100,height:80,rules:[]}],300)).toEqual([]);
+        expect(await cropPdfScanRegions(source,[{x:10,y:20,width:100,height:80,rules:[]}],300)).toEqual([]);
         const controller=new AbortController();controller.abort();
-        expect(()=>cropPdfScanRegions(source,[],300,controller.signal)).toThrow();expect(document.createElement).not.toHaveBeenCalled();
+        await expect(cropPdfScanRegions(source,[],300,controller.signal)).rejects.toThrow();expect(document.createElement).not.toHaveBeenCalled();
     });
 
-    it('splits rule background fills per side across dark header/white body boundaries, handles single-sided edges, and caps high-DPI stroke', () => {
+    it('splits rule background fills per side across dark header/white body boundaries, handles single-sided edges, and caps high-DPI stroke', async () => {
         const fills: Array<{style: string; args: number[]}> = [];
         context.fillRect.mockImplementation((...args: number[]) => {
             fills.push({style: context.fillStyle, args});
@@ -101,7 +138,7 @@ describe('PDF scan graphics canvas lifecycle', () => {
         });
         // 300 DPI source (2480 / 595 ≈ 4.17x) -> stroke capped at 4 (halfStroke = 2), padding = 9
         const hiDpiSource = {width: 2480, height: 3508} as HTMLCanvasElement;
-        cropPdfScanRegions(hiDpiSource, [{
+        await cropPdfScanRegions(hiDpiSource, [{
             x: 100,
             y: 100,
             width: 120,

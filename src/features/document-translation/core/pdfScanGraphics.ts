@@ -84,6 +84,14 @@ export function* detectPdfScanGraphics(image: PdfScanPixels, pointsPerPixel: num
     return graphics;
 }
 
+/** 供专用 Worker 线程一次性同步执行扫描图 BFS，复用同一纯像素检测逻辑。 */
+export function detectPdfScanGraphicsSync(image: PdfScanPixels, pointsPerPixel: number): PdfScanGraphic[] {
+    const steps = detectPdfScanGraphics(image, pointsPerPixel);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+}
+
 /** 有文字单元格证据的网格提供原始线段；其它连通区域沿用插图判断，不把坐标网格当成表格。 */
 export function pdfScanLayoutGraphics(graphics: readonly PdfScanGraphic[], atoms: readonly PdfLayoutAtom[]): PdfGraphicsShape[] {
     return graphics.flatMap(({rules, ...box}) => {

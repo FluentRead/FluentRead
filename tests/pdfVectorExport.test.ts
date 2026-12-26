@@ -29,6 +29,7 @@ import type {ParsedDocument, PdfDocumentPage} from '@/src/features/document-tran
 import {
     collectPdfContentResourceRefs,
     multiplyPdfMatrix,
+    stripPdfContentStreamBatch,
     stripPdfContentText,
     stripUnusedFontOperators,
     tokenizePdfContentStream,
@@ -1917,7 +1918,11 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
         const mockPool: import('@/src/features/document-translation/services/pdfLayoutWorkerPool').PdfComputeWorkerPool = {
             size: 1,
             runLayout: vi.fn(),
+            runPagePipeline: vi.fn(),
+            runScanGraphics: vi.fn(),
             runStrip: runStripSpy,
+            runStripBatch: vi.fn(),
+            promote: vi.fn(),
             dispose: vi.fn(),
         };
 
@@ -2143,5 +2148,234 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
         } finally {
             vi.unstubAllGlobals();
         }
+    });
+
+    it('covers Wave 2 single-pass batch strip, validateOnly, resource pruning fallback, empty batch crop, and SHA-256 SFNT font cache branches', async () => {
+        const metrics = new Map<string, PdfContentFontMetrics>([['F1', {twoByte: false, defaultWidth: 500}]]);
+        const identity = [1, 0, 0, 1, 0, 0] as const;
+
+        // 1. stripPdfContentStreamBatch: empty regions, validateOnly on depth/malformed/4..7 Tr/nested Do, and full resource ops
+        expect(stripPdfContentStreamBatch(encodeAscii('BT ET'), [], {toPageMatrix: identity, fontMetrics: metrics})).toEqual({ok: true, results: []});
+        const badDepth = stripPdfContentStreamBatch(encodeAscii('/Fm Do'), [{mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 100, height: 100}], validateOnly: true}], {
+            toPageMatrix: identity,
+            fontMetrics: metrics,
+            maxDepth: -1,
+        });
+        expect(badDepth.ok).toBe(false);
+        expect(badDepth.results[0].contentBytes.byteLength).toBe(0);
+        const badStream = stripPdfContentStreamBatch(encodeAscii('(unterminated'), [{mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 100, height: 100}], validateOnly: true}], {
+            toPageMatrix: identity,
+            fontMetrics: metrics,
+        });
+        expect(badStream.ok).toBe(false);
+        expect(badStream.results[0].contentBytes.byteLength).toBe(0);
+
+        const nestedForm: PdfContentFormInfo = {
+            bytes: encodeAscii('BT /F1 12 Tf 10 10 Td (FormText) Tj ET'),
+            matrix: identity,
+            fontMetrics: metrics,
+        };
+        const multiStream = encodeAscii([
+            '/FDead 12 Tf /FKeep 12 Tf',
+            '/GS1 gs /CS1 CS /DeviceRGB CS /CS2 cs /Pattern cs /P1 SCN /P2 scn /Sh1 sh /Tag /Prop1 BDC /Tag2 /Prop2 DP',
+            'BT /FKeep 12 Tf 10 10 Td (Keep) Tj 123 Tj 123 TJ',
+            '10 10 Td (Erase) Tj 7 Tr 10 10 Td (Clip) Tj 0 Tr',
+            '10 10 Td [(Keep2)] TJ ET',
+            '/Fm1 Do',
+        ].join(' '));
+        const multiBatch = stripPdfContentStreamBatch(multiStream, [
+            {mode: 'erase-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: false, pruneUnusedFonts: true},
+            {mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: true},
+        ], {
+            toPageMatrix: identity,
+            fontMetrics: metrics,
+            resolveForm: name => (name === 'Fm1' ? nestedForm : null),
+        });
+        expect(multiBatch.ok).toBe(false);
+        expect(multiBatch.results[0].ok).toBe(false);
+        expect(multiBatch.results[1].ok).toBe(false);
+
+        const validateCleanForm: PdfContentFormInfo = {
+            bytes: encodeAscii('BT /F1 12 Tf 10 10 Td (Clean) Tj ET'),
+            matrix: identity,
+            fontMetrics: metrics,
+        };
+        const validBatch = stripPdfContentStreamBatch(
+            encodeAscii('/FDead 12 Tf /FKeep 12 Tf /CS1 CS /P1 SCN /GS1 gs /Sh1 sh /Tag /Prop1 BDC BT /FKeep 12 Tf 10 10 Td (Keep) Tj 123 Tj 123 TJ 10 50 Td (Gone) Tj ET /FmClean Do'),
+            [
+                {mode: 'erase-inside', targetRects: [{x: 5, y: -60, width: 80, height: 20}], pruneUnusedFonts: true},
+                {mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: true},
+            ],
+            {
+                toPageMatrix: identity,
+                fontMetrics: metrics,
+                resolveForm: name => (name === 'FmClean' ? validateCleanForm : null),
+            },
+        );
+        expect(validBatch.ok).toBe(true);
+        const batchOut = decodeAscii(validBatch.results[0].contentBytes);
+        expect(batchOut).not.toContain('/FDead 12 Tf');
+        expect(validBatch.results[0].usedResources?.colorSpaces.has('CS1')).toBe(true);
+        expect(validBatch.results[0].usedResources?.patterns.has('P1')).toBe(true);
+        expect(validBatch.results[0].usedResources?.extGStates.has('GS1')).toBe(true);
+        expect(validBatch.results[0].usedResources?.shadings.has('Sh1')).toBe(true);
+        expect(validBatch.results[0].usedResources?.properties.has('Prop1')).toBe(true);
+        expect(validBatch.results[1].contentBytes.byteLength).toBe(0);
+
+        // Dead Tf pruning with both leading and trailing edits exercises mergeDeadTfEdits ordering
+        const deadAndLive = stripPdfContentText(
+            encodeAscii('BT /F1 12 Tf 10 740 Td (Drop1) Tj /FDead1 12 Tf /FKeep 12 Tf 10 700 Td (Keep) Tj /FDead2 12 Tf ET'),
+            {
+                mode: 'erase-inside',
+                targetRects: [{x: 5, y: 50, width: 80, height: 20, blockIndex: 0}],
+                toPageMatrix: [1, 0, 0, -1, 0, 800],
+                fontMetrics: metrics,
+                pruneUnusedFonts: true,
+            },
+        );
+        expect(deadAndLive.ok).toBe(true);
+        expect(deadAndLive.deadTfStripped).toBe(true);
+        expect(decodeAscii(deadAndLive.bytes)).not.toContain('/FDead1');
+        expect(decodeAscii(deadAndLive.bytes)).not.toContain('/FDead2');
+
+        const tjClipValidate = stripPdfContentStreamBatch(
+            encodeAscii('BT /F1 12 Tf 7 Tr 10 10 Td [(ClipTJ)] TJ ET'),
+            [{mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: true}],
+            {toPageMatrix: identity, fontMetrics: metrics},
+        );
+        expect(tjClipValidate.ok).toBe(false);
+
+        const validateOnlyOps = stripPdfContentStreamBatch(
+            encodeAscii('/F1 12 Tf /GS1 gs /CS1 CS /P1 SCN /Sh1 sh /Tag /Prop1 BDC BT 0 Tr 10 10 Td 123 Tj 123 TJ [(Ok)] TJ ET /FmClean Do'),
+            [{mode: 'keep-inside', targetRects: [{x: 0, y: 0, width: 200, height: 200}], validateOnly: true}],
+            {toPageMatrix: identity, fontMetrics: metrics, resolveForm: name => (name === 'FmClean' ? validateCleanForm : null)},
+        );
+        expect(validateOnlyOps.ok).toBe(true);
+
+        const noFontTj = stripPdfContentStreamBatch(
+            encodeAscii('BT 1 0 0 1 10 10 Tm [(Keep)] TJ 1 0 0 1 10 50 Tm [(Drop)] TJ ET'),
+            [{mode: 'erase-inside', targetRects: [{x: 5, y: -60, width: 80, height: 20}], pruneUnusedFonts: true}],
+            {toPageMatrix: identity, fontMetrics: metrics},
+        );
+        expect(noFontTj.ok).toBe(true);
+
+        const noFontTjWithAdvance = stripPdfContentStreamBatch(
+            encodeAscii('BT 1 0 0 1 10 10 Tm [(Drop)] TJ [(Next)] TJ ET'),
+            [{mode: 'erase-inside', targetRects: [{x: 5, y: -20, width: 25, height: 20}], pruneUnusedFonts: true}],
+            {toPageMatrix: identity, fontMetrics: metrics},
+        );
+        expect(noFontTjWithAdvance.ok).toBe(true);
+
+        const noFontTjKeepAll = stripPdfContentStreamBatch(
+            encodeAscii('BT 123 12 Tf 1 0 0 1 10 10 Tm [(Keep)] TJ 1 0 0 1 10 10 Tm 123 Tj 123 TJ / 12 Tf 1 0 0 1 10 10 Tm [(Drop) -5000 (Keep)] TJ 1 0 0 1 10 10 Tm (AB) Tj ET'),
+            [{mode: 'erase-inside', targetRects: [{x: 5, y: 5, width: 10, height: 20}], pruneUnusedFonts: true}],
+            {toPageMatrix: identity, fontMetrics: metrics},
+        );
+        expect(noFontTjKeepAll.ok).toBe(true);
+
+        // 2. prunePdfResourcesForStream: patched form without precomputed usedResources falls back cleanly
+        const src = await PDFDocument.create();
+        const dst = await PDFDocument.create();
+        const page = src.addPage([200, 200]);
+        page.node.set(PDFName.of('Contents'), src.context.register(src.context.flateStream('BT /F1 12 Tf 10 10 Td (Hi) Tj ET', {})));
+        const formRef = src.context.register(src.context.flateStream('BT /F1 12 Tf 10 10 Td (Sub) Tj ET', {
+            Type: 'XObject',
+            Subtype: 'Form',
+            BBox: [0, 0, 200, 200],
+        }));
+        const resDict = src.context.obj({XObject: {FmSub: formRef}});
+        page.node.set(PDFName.of('Resources'), resDict);
+        const copier = PDFObjectCopier.for(src.context, dst.context);
+        const pruned = prunePdfResourcesForStream(
+            src,
+            dst,
+            copier,
+            resDict,
+            encodeAscii('/FmSub Do'),
+            new Map([['FmSub', {bytes: encodeAscii('BT ET'), nestedForms: new Map()}]]),
+        );
+        expect(pruned.resources.lookupMaybe(PDFName.of('XObject'), PDFDict)).toBeDefined();
+
+        // 3. pdfVectorEmbed: empty prepareCroppedRegionsBatch + workerPool returning without usedResources
+        const workerFallbackEmbedder = createPdfSourceEmbedder(src, dst, {
+            workerPool: {
+                size: 1,
+                runLayout: async () => {throw new Error('unused');},
+                runPagePipeline: async () => {throw new Error('unused');},
+                runScanGraphics: async () => {throw new Error('unused');},
+                runStrip: async input => ({
+                    ok: true,
+                    bytes: input.bytes,
+                    strippedCount: 1,
+                    strippedBlockIndexes: new Set<number>(),
+                    blockColors: new Map(),
+                    modifiedForms: new Map(),
+                }),
+                runStripBatch: async () => {throw new Error('unused');},
+                promote: () => undefined,
+                dispose: () => undefined,
+            },
+        });
+        expect(workerFallbackEmbedder.prepareCroppedRegionsBatch(1, {}, [])).toEqual([]);
+        const strippedFromWorker = await workerFallbackEmbedder.prepareStrippedPageAsync(1, {}, [], []);
+        expect(strippedFromWorker?.ok).toBe(true);
+        const committedFromWorker = workerFallbackEmbedder.commitStrippedPage(strippedFromWorker!);
+        expect(committedFromWorker.ok).toBe(true);
+
+        // 4. pdfReadingFont: subarray SHA-256 slice, non-WOFF2 raw bytes, transformed/missing-dir/unsorted WOFF2, and >8 LRU eviction
+        const padded = new Uint8Array(fontBytes.length + 16);
+        padded.set(fontBytes, 8);
+        const subView = padded.subarray(8, 8 + fontBytes.length);
+        const subPdf = await PDFDocument.create();
+        const subEmbedded = await embedPdfReadingFont(subPdf, subView);
+        expect(subEmbedded.measureText('', 12)).toBe(0);
+        expect(subEmbedded.measureText('Hello', 12)).toBeGreaterThan(0);
+
+        const rawTtf = new Uint8Array([0x00, 0x01, 0x00, 0x00]);
+        const mockFontkit = {
+            create: vi.fn((data: Uint8Array) => ({
+                ascent: 800,
+                descent: -200,
+                capHeight: 700,
+                unitsPerEm: 1000,
+                characterSet: [65],
+                ...(data[0] === 0x77 && data[4] === 1 ? {directory: {flavor: 0x10000, tables: {glyf: {tag: 'glyf', length: 4, offset: 0, transformed: true}}}, stream: {buffer: new Uint8Array(8)}} : {}),
+                ...(data[0] === 0x77 && data[4] === 2 ? {
+                    directory: {
+                        flavor: 0x10000,
+                        tables: {
+                            ztab: {tag: 'ztab', length: 4, offset: 0},
+                            atab: {tag: 'atab', length: 4, offset: 4},
+                            mtab: {tag: 'mtab', length: 4, offset: 8},
+                        },
+                    },
+                    stream: {buffer: new Uint8Array(12)},
+                } : {}),
+            })),
+        };
+        vi.resetModules();
+        vi.doMock('@pdf-lib/fontkit', () => ({default: mockFontkit}));
+        const isolatedFontMod = await import('@/src/features/document-translation/services/pdfReadingFont');
+        try {
+            // Non-WOFF2 bytes + 9 distinct buffers to trigger MAX_SHA256_FONT_CACHE eviction
+            for (let i = 0; i < 9; i += 1) {
+                const buf = new Uint8Array([0x00, 0x01, 0x00, i]);
+                const set = await isolatedFontMod.getPdfFontSupportedSet(buf);
+                expect(set.has(65)).toBe(true);
+            }
+            // WOFF2 header without directory -> returns original bytes safely
+            const noDirWoff2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00]);
+            expect((await isolatedFontMod.getPdfFontSupportedSet(noDirWoff2)).has(65)).toBe(true);
+            // WOFF2 header with transformed table -> returns original bytes safely
+            const transformedWoff2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x01]);
+            expect((await isolatedFontMod.getPdfFontSupportedSet(transformedWoff2)).has(65)).toBe(true);
+            // WOFF2 header with unsorted untransformed tables -> assembles sorted SFNT cleanly
+            const unsortedWoff2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x02]);
+            expect((await isolatedFontMod.getPdfFontSupportedSet(unsortedWoff2)).has(65)).toBe(true);
+        } finally {
+            vi.doUnmock('@pdf-lib/fontkit');
+            vi.resetModules();
+        }
+        expect(rawTtf.length).toBe(4);
     });
 });

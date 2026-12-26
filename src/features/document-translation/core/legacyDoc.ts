@@ -53,19 +53,45 @@ const WORD6_MAGIC = 0xa5dc;
 export function stripWordFieldCodes(raw: string): string {
     if (!raw.includes('\u0013') && !raw.includes('\u0014') && !raw.includes('\u0015')) return raw;
     const output: string[] = [];
-    const stack: Array<'instruction' | 'result'> = [];
+    let depth = 0;
+    let instructionDepth = 0;
+    let instructionMask = 0n;
+    let sliceStart = 0;
+    const flushVisible = (end: number) => {
+        if (instructionDepth === 0 && end > sliceStart) output.push(raw.slice(sliceStart, end));
+    };
     for (let index = 0; index < raw.length; index += 1) {
         const code = raw.charCodeAt(index);
         if (code === 0x13) {
-            stack.push('instruction');
+            flushVisible(index);
+            instructionMask |= 1n << BigInt(depth);
+            depth += 1;
+            instructionDepth += 1;
+            sliceStart = index + 1;
         } else if (code === 0x14) {
-            if (stack.length > 0) stack[stack.length - 1] = 'result';
+            flushVisible(index);
+            if (depth > 0) {
+                const bit = 1n << BigInt(depth - 1);
+                if ((instructionMask & bit) !== 0n) {
+                    instructionMask &= ~bit;
+                    instructionDepth -= 1;
+                }
+            }
+            sliceStart = index + 1;
         } else if (code === 0x15) {
-            if (stack.length > 0) stack.pop();
-        } else if (!stack.includes('instruction')) {
-            output.push(raw[index]);
+            flushVisible(index);
+            if (depth > 0) {
+                depth -= 1;
+                const bit = 1n << BigInt(depth);
+                if ((instructionMask & bit) !== 0n) {
+                    instructionMask &= ~bit;
+                    instructionDepth -= 1;
+                }
+            }
+            sliceStart = index + 1;
         }
     }
+    flushVisible(raw.length);
     return output.join('');
 }
 

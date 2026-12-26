@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createPdfPagePreview, paintPdfTranslation, rasterizePdfBlockPatch, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfFigureImage, renderPdfPageBlob, renderPdfReadingPages, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
+import {createPdfPagePreview, paintPdfTranslation, rasterizePdfBlockPatch, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfFigureImage, renderPdfFigureImages, renderPdfPageBlob, renderPdfReadingPages, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
 import type {ParsedDocument} from '@/src/features/document-translation/core/document';
 
 const pdf = vi.hoisted(() => ({width: 600, height: 800, render: vi.fn(), cleanup: vi.fn(), viewports: [] as Array<{scale: number; rotation?: number}>}));
@@ -566,6 +566,36 @@ describe('PDF searchable raster metadata', () => {
         expect(rotatedFallback.height).toBe(480);
         expect(pdf.viewports.at(-1)).toMatchObject({scale: 6, rotation: 180});
         expect(canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
+    });
+
+    it('batches same-page rects under one getPage and supports convertToBlob and toBlob in renderPdfFigureImages', async () => {
+        expect(await renderPdfFigureImages({bytes: new Uint8Array([1]), pageNumber: 1, rects: []})).toEqual([]);
+        const cleanupBefore = pdf.cleanup.mock.calls.length;
+        const origCreate = document.createElement.bind(document);
+        const pngBytes = Uint8Array.from([1, 2, 3]);
+        const spy = vi.spyOn(document, 'createElement').mockImplementationOnce(((tag: string) => {
+            const el = origCreate(tag);
+            if (tag === 'canvas') {
+                Object.assign(el, {
+                    convertToBlob: vi.fn(async () => new Blob([pngBytes], {type: 'image/png'})),
+                });
+            }
+            return el;
+        }) as typeof document.createElement);
+        try {
+            const converted = await renderPdfFigureImages({
+                bytes: new Uint8Array([1]),
+                pageNumber: 1,
+                rects: [{x: 0, y: 0, width: 50, height: 50}, {x: 60, y: 10, width: 80, height: 40}],
+            });
+            expect(converted).toHaveLength(2);
+            expect(converted[0].image).toBe('data:image/png;base64,AQID');
+            expect(converted[1].image).toBe('data:image/png;base64,AQID');
+            expect(pdf.cleanup).toHaveBeenCalledTimes(cleanupBefore + 1);
+            expect(canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it('overlays translated figures onto renderPdfReadingPages source canvas and encodes figure crops as lossless PNG', async () => {

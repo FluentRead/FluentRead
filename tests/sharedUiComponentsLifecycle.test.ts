@@ -253,17 +253,28 @@ describe('shared UI actual client SFC lifecycle', () => {
     mounted = await mount(SegmentedControl, shareduiAuditSegmentProps(), {listeners: {'onUpdate:modelValue': update}});
     const buttons = () => [...mounted.root.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
     expect(mounted.root.querySelector('[role="radiogroup"]')!.getAttribute('aria-label')).toBe('Display');expect(buttons()[1].disabled).toBe(true);
+    const track = mounted.root.querySelector<HTMLElement>('[role="radiogroup"]')!;
+    expect(track.classList.contains('has-active')).toBe(true);
+    expect(track.children).toHaveLength(3);
+    expect(track.style.getPropertyValue('--seg-count')).toBe('3');
+    expect(track.style.getPropertyValue('--seg-index')).toBe('0');
     for (const [from, name, value] of [[0, 'ArrowRight', 3], [2, 'ArrowDown', 'a'], [0, 'ArrowLeft', 3], [2, 'ArrowUp', 'a'], [0, 'End', 3], [2, 'Home', 'a']] as const) {
       buttons()[from].focus();const pressed = key(buttons()[from], name);await settle();dom.flush();
       expect(pressed.defaultPrevented).toBe(true);expect(update).toHaveBeenLastCalledWith(value);expect(mounted.props.modelValue).toBe(value);
+      expect(track.style.getPropertyValue('--seg-index')).toBe(value === 3 ? '2' : '0');
       expect(dom.document.activeElement!.textContent).toBe(value === 3 ? 'Three' : 'Alpha');
       expect(buttons().filter(button => button.getAttribute('tabindex') === '0')).toHaveLength(1);
     }
     update.mockClear();expect(key(buttons()[0], 'Tab').defaultPrevented).toBe(false);expect(update).not.toHaveBeenCalled();expect(dom.frames.size).toBe(0);
-    mounted.props.disabled = true;await settle();expect(key(buttons()[0], 'ArrowRight').defaultPrevented).toBe(false);expect(update).not.toHaveBeenCalled();
+    mounted.props.disabled = true;await settle();expect(track.classList.contains('disabled')).toBe(true);expect(key(buttons()[0], 'ArrowRight').defaultPrevented).toBe(false);expect(update).not.toHaveBeenCalled();
     mounted.props.disabled = false;mounted.props.options.forEach((option: any) => {option.disabled = true;});await settle();
     expect(key(buttons()[0], 'End').defaultPrevented).toBe(false);expect(update).not.toHaveBeenCalled();expect(dom.frames.size).toBe(0);
+    mounted.props.modelValue = 'unmatched';await settle();
+    expect(track.classList.contains('has-active')).toBe(false);
+    expect(track.style.getPropertyValue('--seg-index')).toBe('0');
     mounted.props.options = [];await settle();expect(buttons()).toHaveLength(0);
+    expect(track.classList.contains('has-active')).toBe(false);
+    expect(track.style.getPropertyValue('--seg-count')).toBe('1');
   });
   it('coalesces 100 segmented key events into one focus frame with identical emitted selection', async () => {
     let mounted: Awaited<ReturnType<typeof mount>>;

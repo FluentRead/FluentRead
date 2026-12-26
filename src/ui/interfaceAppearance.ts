@@ -289,6 +289,13 @@ export function applyInterfaceTheme(dark: boolean, root?: HTMLElement | null): v
   target?.classList.toggle('dark', dark)
 }
 
+export function applyInterfaceReducedMotion(reduced: boolean, root?: HTMLElement | null): void {
+  const target = root || resolveInterfaceAppearanceRoot()
+  if (!target) return
+  if (reduced) target.setAttribute('data-reduced-motion', 'true')
+  else target.removeAttribute('data-reduced-motion')
+}
+
 /** 仅缓存 Popup 首帧外观提示（皮肤、模式、日期键、宽度、明暗模式与画布色），不包含任何业务配置或敏感数据。 */
 export function persistPopupStartupAppearance(
   skinValue: unknown,

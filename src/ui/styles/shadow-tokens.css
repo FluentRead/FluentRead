@@ -14,6 +14,7 @@
   --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #eb4677, #d6265c);
   --fr-color-brand-strong: #d4235a;
   --fr-color-brand-soft: #fff0f5;
+  --fr-on-brand: #ffffff;
   --fr-color-brand-border: color-mix(in srgb, var(--fr-color-brand) 32%, var(--fr-color-line));
 
   /* 中性阅读表面与文字阶梯 */
@@ -21,6 +22,10 @@
   --fr-color-surface: #ffffff;
   --fr-color-surface-soft: #f7f8fb;
   --fr-color-surface-hover: #eff1f6;
+  --fr-nav-picked: rgba(15, 23, 42, 0.075);
+  --fr-nav-hover: rgba(15, 23, 42, 0.045);
+  --fr-field-bg: rgba(15, 23, 42, 0.045);
+  --fr-field-hover: rgba(15, 23, 42, 0.075);
   --fr-color-ink: #172033;
   --fr-color-muted: #5d6678;
   --fr-color-line: #e7eaf1;
@@ -35,11 +40,12 @@
   --fr-space-6: 24px;
   --fr-space-8: 32px;
 
-  /* 同心圆角阶梯（5 级：6/8/10/12/9999px） */
+  /* 同心圆角阶梯（含桌面悬浮工作区纸面圆角） */
   --fr-radius-xs: 6px;
   --fr-radius-sm: 8px;
   --fr-radius-md: 10px;
   --fr-radius-lg: 12px;
+  --fr-radius-sheet: 14px;
   --fr-radius-full: 9999px;
 
   /* 排版阶梯（7 级整数像素，禁止 <11px 或小数像素） */
@@ -71,6 +77,9 @@
 
   /* 层级阴影 */
   --fr-shadow-xs: 0 1px 3px rgba(23, 32, 51, .04);
+  --fr-shadow-ring: 0 0 0 0.5px rgba(23, 32, 51, 0.09), 0 1px 2px rgba(23, 32, 51, 0.03);
+  --fr-shadow-sheet: 0 1px 4px rgba(23, 32, 51, 0.045), 0 0 0 0.5px rgba(23, 32, 51, 0.075);
+  --fr-shadow-thumb: 0 1px 2px rgba(23, 32, 51, 0.08), 0 0 0 0.5px rgba(23, 32, 51, 0.06);
   --fr-shadow-brand-action: 0 4px 12px rgba(233, 50, 103, .20);
   --fr-shadow-brand-action-hover: 0 5px 14px rgba(220, 45, 99, .26);
   --fr-shadow-md: 0 8px 24px rgba(22, 27, 38, .10), 0 1px 3px rgba(22, 27, 38, .05);
@@ -79,6 +88,7 @@
   /* 动效物理（Emil Design Engineering，与 tokens.css 1:1 对齐） */
   --fr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --fr-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --fr-duration-micro: 90ms;
   --fr-duration-instant: 120ms;
   --fr-duration-fast: 160ms;
   --fr-duration-normal: 220ms;
@@ -117,11 +127,18 @@
   --fr-color-surface: #1c2028;
   --fr-color-surface-soft: #232833;
   --fr-color-surface-hover: #2b313e;
+  --fr-nav-picked: rgba(255, 255, 255, 0.11);
+  --fr-nav-hover: rgba(255, 255, 255, 0.06);
+  --fr-field-bg: rgba(10, 12, 16, 0.44);
+  --fr-field-hover: rgba(255, 255, 255, 0.07);
   --fr-color-ink: #f1f3f7;
   --fr-color-muted: #b0b9ca;
   --fr-color-line: #2f3542;
   --fr-color-line-strong: #434b5c;
   --fr-shadow-xs: 0 1px 3px rgba(0, 0, 0, .24);
+  --fr-shadow-ring: 0 0 0 0.5px rgba(255, 255, 255, 0.11), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --fr-shadow-sheet: 0 2px 12px rgba(0, 0, 0, 0.34), 0 0 0 0.5px rgba(255, 255, 255, 0.10);
+  --fr-shadow-thumb: 0 1px 3px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
   --fr-shadow-brand-action: 0 4px 14px rgba(239, 71, 118, .24);
   --fr-shadow-brand-action-hover: 0 5px 16px rgba(239, 71, 118, .32);
   --fr-shadow-md: 0 10px 30px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .18);
@@ -154,11 +171,18 @@
     --fr-color-surface: #1c2028;
     --fr-color-surface-soft: #232833;
     --fr-color-surface-hover: #2b313e;
+    --fr-nav-picked: rgba(255, 255, 255, 0.11);
+    --fr-nav-hover: rgba(255, 255, 255, 0.06);
+    --fr-field-bg: rgba(10, 12, 16, 0.44);
+    --fr-field-hover: rgba(255, 255, 255, 0.07);
     --fr-color-ink: #f1f3f7;
     --fr-color-muted: #b0b9ca;
     --fr-color-line: #2f3542;
     --fr-color-line-strong: #434b5c;
     --fr-shadow-xs: 0 1px 3px rgba(0, 0, 0, .24);
+    --fr-shadow-ring: 0 0 0 0.5px rgba(255, 255, 255, 0.11), 0 1px 2px rgba(0, 0, 0, 0.28);
+    --fr-shadow-sheet: 0 2px 12px rgba(0, 0, 0, 0.34), 0 0 0 0.5px rgba(255, 255, 255, 0.10);
+    --fr-shadow-thumb: 0 1px 3px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
     --fr-shadow-brand-action: 0 4px 14px rgba(239, 71, 118, .24);
     --fr-shadow-brand-action-hover: 0 5px 16px rgba(239, 71, 118, .32);
     --fr-shadow-md: 0 10px 30px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .18);
@@ -178,11 +202,41 @@
   }
 }
 
+/* 全局双重减少动效守卫（Shadow DOM 宿主隔离版本） */
 @media (prefers-reduced-motion: reduce) {
   :host,
   .fr-shadow-tokens {
+    --fr-duration-micro: 0ms;
     --fr-duration-instant: 0ms;
     --fr-duration-fast: 0ms;
     --fr-duration-normal: 0ms;
   }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:host([data-reduced-motion="true"]),
+.fr-shadow-tokens[data-reduced-motion="true"] {
+  --fr-duration-micro: 0ms;
+  --fr-duration-instant: 0ms;
+  --fr-duration-fast: 0ms;
+  --fr-duration-normal: 0ms;
+}
+
+:host([data-reduced-motion="true"]) *,
+:host([data-reduced-motion="true"]) *::before,
+:host([data-reduced-motion="true"]) *::after,
+.fr-shadow-tokens[data-reduced-motion="true"] *,
+.fr-shadow-tokens[data-reduced-motion="true"] *::before,
+.fr-shadow-tokens[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }

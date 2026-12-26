@@ -131,6 +131,38 @@ describe('界面根节点和字体异步归属', () => {
     expect(doc.documentElement.dataset.interfaceFont).toBeUndefined()
   })
 
+  it('减少动效属性按目标根节点切换 data-reduced-motion，兼容默认根、已注册根、自定义根与无 DOM', () => {
+    // 默认回退到 document.documentElement
+    appearance.applyInterfaceReducedMotion(true)
+    expect(doc.documentElement.getAttribute('data-reduced-motion')).toBe('true')
+    appearance.applyInterfaceReducedMotion(false, null)
+    expect(doc.documentElement.hasAttribute('data-reduced-motion')).toBe(false)
+
+    // 存在已注册根时作用于已注册根，不污染 documentElement
+    const registered = root()
+    const release = register(registered)
+    appearance.applyInterfaceReducedMotion(true)
+    expect(registered.getAttribute('data-reduced-motion')).toBe('true')
+    expect(doc.documentElement.hasAttribute('data-reduced-motion')).toBe(false)
+
+    // 显式传入自定义根时只作用于自定义根
+    const custom = root()
+    appearance.applyInterfaceReducedMotion(true, custom)
+    expect(custom.getAttribute('data-reduced-motion')).toBe('true')
+    appearance.applyInterfaceReducedMotion(false, custom)
+    expect(custom.hasAttribute('data-reduced-motion')).toBe(false)
+    expect(registered.getAttribute('data-reduced-motion')).toBe('true')
+
+    appearance.applyInterfaceReducedMotion(false)
+    expect(registered.hasAttribute('data-reduced-motion')).toBe(false)
+    release()
+
+    // 无 DOM 时安全空返回
+    vi.stubGlobal('document', undefined)
+    expect(() => appearance.applyInterfaceReducedMotion(true)).not.toThrow()
+    expect(() => appearance.applyInterfaceReducedMotion(false, null)).not.toThrow()
+  })
+
   it('持久化非敏感 Popup 启动外观提示并在存储不可用或受限时安全跳过', () => {
     const store = new Map<string, string>()
     const localStorageStub = {

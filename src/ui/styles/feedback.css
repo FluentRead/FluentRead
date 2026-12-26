@@ -5,7 +5,7 @@
  * 模块边界：仅由 Popup、Options、文档页的样式入口引入，不注入宿主网页，不改变消息内容、持续时间或交互。
  */
 @import "./tokens.css";
-:root .el-message { border-radius: var(--fr-radius-md, 10px); box-shadow: var(--fr-shadow-md); font-size: var(--fr-text-base, 13px); line-height: var(--fr-leading-ui, 1.45); font-variant-numeric: tabular-nums; text-autospace: normal; }
+:root .el-message { border-radius: var(--fr-radius-md, 10px); box-shadow: var(--fr-shadow-ring), var(--fr-shadow-md); font-size: var(--fr-text-base, 13px); line-height: var(--fr-leading-ui, 1.45); font-variant-numeric: tabular-nums; text-autospace: normal; }
 :root .el-message .el-message__content { line-height: var(--fr-leading-ui, 1.45); text-wrap: pretty; }
 :root:lang(zh) .el-message .el-message__content { text-wrap: wrap; }
 :root .el-message code { font-family: var(--fr-font-mono); font-size: 0.85em; }
@@ -15,3 +15,7 @@
 :root .el-message--warning { --el-message-bg-color: var(--fr-warning-soft); --el-message-border-color: color-mix(in srgb, var(--fr-warning) 26%, var(--line)); --el-message-text-color: var(--fr-warning); }
 :root .el-message--error { --el-message-bg-color: var(--fr-danger-soft); --el-message-border-color: color-mix(in srgb, var(--fr-danger) 26%, var(--line)); --el-message-text-color: var(--fr-danger); }
 :root .el-message--info { --el-message-bg-color: var(--surface); --el-message-border-color: var(--line); --el-message-text-color: var(--ink); }
+@media (prefers-reduced-motion: reduce) {
+  :root .el-message { transition: none; animation: none; }
+}
+:root[data-reduced-motion="true"] .el-message { transition: none; animation: none; }

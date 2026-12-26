@@ -376,6 +376,180 @@ function findMacAppBundle(browserPath) {
   return null;
 }
 
+function parseMajorVersion(version) {
+  const match = String(version || '').match(/\b(\d+)(?:\.\d+){1,3}\b|\b(\d+)\b/);
+  if (!match) return null;
+  const major = Number.parseInt(match[1] || match[2], 10);
+  return Number.isInteger(major) && major > 0 ? major : null;
+}
+
+function readRequiredExtensionMajorVersion(browserArgs = []) {
+  let required = 0;
+  for (const arg of browserArgs) {
+    if (typeof arg !== 'string' || !arg.startsWith('--load-extension=')) continue;
+    const dirs = arg.slice('--load-extension='.length).split(',').map(item => item.trim()).filter(Boolean);
+    for (const dir of dirs) {
+      try {
+        const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+        const major = parseMajorVersion(manifest?.minimum_chrome_version);
+        if (major && major > required) required = major;
+      } catch {
+        // 忽略无法读取的合成目录；调用方各自负责扩展清单校验。
+      }
+    }
+  }
+  return required;
+}
+
+function readMacAppBundleVersion(browserPath) {
+  if (typeof browserPath !== 'string' || !browserPath.trim()) return null;
+  const appBundle = findMacAppBundle(browserPath);
+  if (!appBundle) return null;
+  try {
+    const raw = fs.readFileSync(path.join(appBundle, 'Contents', 'Info.plist'), 'utf8');
+    const match = raw.match(/<key>CFBundleShortVersionString<\/key>\s*<string>\s*([^<\s]+)\s*<\/string>/u);
+    if (match) {
+      const version = match[1].trim();
+      const major = parseMajorVersion(version);
+      if (major) return { version, major };
+    }
+  } catch {
+    // 非 XML Info.plist 或不存在时交由后续回退探测。
+  }
+  return null;
+}
+
+async function readBrowserVersion(browserPath) {
+  if (typeof browserPath !== 'string' || !browserPath.trim() || !fs.existsSync(browserPath)) return null;
+  const plistVersion = readMacAppBundleVersion(browserPath);
+  if (plistVersion) return plistVersion;
+  if (process.platform === 'darwin') {
+    const appBundle = findMacAppBundle(browserPath);
+    const plistPath = appBundle ? path.join(appBundle, 'Contents', 'Info.plist') : null;
+    if (plistPath && fs.existsSync(plistPath)) {
+      try {
+        const { stdout } = await execFileAsync('/usr/bin/plutil', [
+          '-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', plistPath,
+        ], { timeout: 3000 });
+        const version = stdout.trim();
+        const major = parseMajorVersion(version);
+        if (major) return { version, major };
+      } catch {
+        // 回退到 --version 探测。
+      }
+    }
+  }
+  try {
+    const { stdout } = await execFileAsync(browserPath, ['--version'], { timeout: 3000 });
+    const version = stdout.trim();
+    const major = parseMajorVersion(version);
+    if (major) return { version, major };
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function describeBrowserName(browserPath) {
+  const lower = String(browserPath || '').toLowerCase();
+  if (lower.includes('chrome for testing')) return 'Google Chrome for Testing';
+  if (lower.includes('google chrome')) return 'Google Chrome';
+  if (lower.includes('microsoft edge')) return 'Microsoft Edge';
+  if (lower.includes('chromium')) return 'Chromium';
+  return path.basename(String(browserPath || 'Chromium'));
+}
+
+async function resolveCompatibleBrowserPath({ browserPath, browserArgs = [], chromium } = {}) {
+  const requiredMajor = readRequiredExtensionMajorVersion(browserArgs);
+  const requested = typeof browserPath === 'string' ? browserPath.trim() : '';
+
+  if (requested && requiredMajor === 0) {
+    const info = readMacAppBundleVersion(requested);
+    return {
+      browserPath: requested,
+      browserName: describeBrowserName(requested),
+      version: info?.version || null,
+      major: info?.major || null,
+      requiredMajor: 0,
+      fallbackUsed: false,
+      rejected: [],
+    };
+  }
+
+  const envBrowser = typeof process.env?.FLUENTREAD_BROWSER_PATH === 'string'
+    ? process.env.FLUENTREAD_BROWSER_PATH.trim()
+    : '';
+  let playwrightExecutable = '';
+  try {
+    const candidate = typeof chromium?.executablePath === 'function' ? chromium.executablePath() : '';
+    if (typeof candidate === 'string' && candidate.trim()) playwrightExecutable = candidate.trim();
+  } catch {
+    // 替身 chromium 端口可能不提供 executablePath。
+  }
+
+  const platformDefaults = process.platform === 'darwin'
+    ? [
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      ]
+    : [];
+
+  const ordered = [];
+  const addCandidate = candidate => {
+    if (!candidate) return;
+    const normalized = path.resolve(candidate);
+    if (!ordered.includes(normalized)) ordered.push(normalized);
+  };
+  if (requested) addCandidate(requested);
+  addCandidate(envBrowser);
+  addCandidate(playwrightExecutable);
+  for (const item of platformDefaults) addCandidate(item);
+
+  const rejected = [];
+  for (const candidate of ordered) {
+    if (!fs.existsSync(candidate)) {
+      rejected.push({ browserPath: candidate, reason: 'not-found' });
+      continue;
+    }
+    const info = await readBrowserVersion(candidate);
+    if (requiredMajor > 0) {
+      if (!info?.major) {
+        rejected.push({ browserPath: candidate, reason: 'unknown-version' });
+        continue;
+      }
+      if (info.major < requiredMajor) {
+        rejected.push({
+          browserPath: candidate,
+          version: info.version,
+          major: info.major,
+          reason: `below-minimum-${requiredMajor}`,
+        });
+        continue;
+      }
+    }
+    const resolvedRequested = requested ? path.resolve(requested) : '';
+    return {
+      browserPath: candidate,
+      browserName: describeBrowserName(candidate),
+      version: info?.version || null,
+      major: info?.major || null,
+      requiredMajor,
+      fallbackUsed: Boolean(resolvedRequested && candidate !== resolvedRequested),
+      rejected,
+    };
+  }
+
+  const detail = rejected
+    .map(item => `${item.browserPath} (${item.version ? `v${item.version}` : item.reason})`)
+    .join('; ');
+  throw new Error(
+    requiredMajor > 0
+      ? `未找到满足扩展 minimum_chrome_version >= ${requiredMajor} 的 Chromium 浏览器（已拒绝启动不兼容版本以避免系统弹窗）：${detail || '无可用候选'}`
+      : `未找到可用的 Chromium 浏览器可执行文件：${detail || '无可用候选'}`,
+  );
+}
+
 async function waitForDevToolsPort(profileDir, timeout) {
   const portFile = path.join(profileDir, 'DevToolsActivePort');
   const deadline = Date.now() + timeout;
@@ -500,6 +674,20 @@ async function launchFocusSafePersistentContext({
   if (background && !headless && process.platform !== 'darwin') {
     throw new Error('不抢焦点的可见后台窗口目前只支持 macOS；请显式使用 --headed 或 --headless');
   }
+  const hasExplicitBrowserPath = typeof browserPath === 'string' && browserPath.trim().length > 0;
+  const requiredMajor = readRequiredExtensionMajorVersion(browserArgs);
+  const resolvedBrowser = (!hasExplicitBrowserPath && !background && requiredMajor === 0)
+    ? {
+        browserPath,
+        browserName: describeBrowserName(browserPath),
+        version: null,
+        major: null,
+        requiredMajor: 0,
+        fallbackUsed: false,
+        rejected: [],
+      }
+    : await resolveCompatibleBrowserPath({ browserPath, browserArgs, chromium });
+  browserPath = resolvedBrowser.browserPath;
   if (!background || headless) {
     const context = await chromium.launchPersistentContext(profileDir, {
       executablePath: browserPath,
@@ -537,6 +725,9 @@ async function launchFocusSafePersistentContext({
       launchMode: headless ? 'playwright-headless' : 'playwright-headed',
       focusPolicy: headless ? 'headless' : 'foreground-authorized',
       windowPlacement,
+      resolvedBrowserPath: resolvedBrowser.browserPath,
+      browserName: resolvedBrowser.browserName,
+      browserVersion: resolvedBrowser.version,
       close: () => context.close(),
     };
   }
@@ -602,6 +793,9 @@ async function launchFocusSafePersistentContext({
       bounds: null,
     };
     guardedSession = createMacBackgroundSession(browser, context, windowPlacement);
+    guardedSession.resolvedBrowserPath = resolvedBrowser.browserPath;
+    guardedSession.browserName = resolvedBrowser.browserName;
+    guardedSession.browserVersion = resolvedBrowser.version;
     guardBrowserClose(guardedSession, profileDir);
     // Reuse the guard's CDP+OS-verified PID for focus metadata. Await its
     // complete capture: any ownership or detach error must fail launch, while
@@ -801,6 +995,7 @@ module.exports = {
   activateExtensionTabWithoutForeground,
   captureBackgroundDisplay,
   resolveBackgroundDisplayTarget,
+  resolveCompatibleBrowserPath,
   launchFocusSafePersistentContext,
   newPageWithoutForeground,
 };

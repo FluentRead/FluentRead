@@ -33,10 +33,10 @@ defineProps<{
   width: min(100%, 1080px);
   min-width: 0;
   margin: 0 auto var(--fr-card-gap, 20px);
-  border: var(--fr-card-outline, 1px solid var(--line));
-  border-radius: var(--fr-card-radius, 14px);
-  background: var(--fr-card-background, var(--surface));
-  box-shadow: var(--fr-card-shadow, none);
+  border: 0;
+  border-radius: var(--fr-radius-lg, 12px);
+  background: var(--fr-color-surface-soft, var(--surface-soft));
+  box-shadow: var(--fr-shadow-ring, 0 0 0 0.5px var(--line));
 }
 
 .settings-group + .settings-group {
@@ -44,15 +44,28 @@ defineProps<{
 }
 
 .settings-group-heading {
+  position: relative;
   margin: 0;
   padding: calc(var(--fr-card-heading-padding-block, 16px) + 4px) var(--fr-card-padding-inline, 20px) calc(var(--fr-card-heading-padding-block, 16px) - 4px);
-  border-bottom: 1px solid var(--fr-card-border, var(--line));
-  border-radius: calc(var(--fr-card-radius, 14px) - 1px) calc(var(--fr-card-radius, 14px) - 1px) 0 0;
+  border-bottom: 0;
+  border-radius: var(--fr-radius-lg, 12px) var(--fr-radius-lg, 12px) 0 0;
+  background: transparent;
+}
+
+.settings-group-heading::after {
+  content: '';
+  position: absolute;
+  right: var(--fr-card-padding-inline, 20px);
+  bottom: 0;
+  left: var(--fr-card-padding-inline, 20px);
+  height: 1px;
+  background: var(--fr-border-subtle, var(--line));
+  pointer-events: none;
 }
 
 .settings-group-body {
   overflow: clip;
-  border-radius: calc(var(--fr-card-radius, 14px) - 1px);
+  border-radius: var(--fr-radius-lg, 12px);
   background: transparent;
 }
 
@@ -79,9 +92,34 @@ defineProps<{
   padding-bottom: calc(var(--fr-settings-row-padding-block, 14px) + 4px);
 }
 
+.settings-group-body :deep(:is(.settings-item, .el-row) + :is(.settings-item, .el-row)) {
+  position: relative;
+  border-top: 0 !important;
+}
+
+.settings-group-body :deep(:is(.settings-item, .el-row) + :is(.settings-item, .el-row))::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: var(--fr-card-padding-inline, 20px);
+  left: var(--fr-card-padding-inline, 20px);
+  height: 1px;
+  background: var(--fr-border-subtle, var(--line));
+  pointer-events: none;
+}
+
 .settings-group-body :deep(.el-row:hover) {
   background: transparent !important;
   transform: none !important;
 }
 
+@media (forced-colors: active) {
+  .settings-group {
+    border: 1px solid CanvasText;
+  }
+  .settings-group-heading::after,
+  .settings-group-body :deep(:is(.settings-item, .el-row) + :is(.settings-item, .el-row))::before {
+    background: CanvasText;
+  }
+}
 </style>

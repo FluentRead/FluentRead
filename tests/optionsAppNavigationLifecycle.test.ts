@@ -39,7 +39,7 @@ function configureOptionsPorts(data: Record<string, any>) {
     ({t: (key: string) => key === 'informationHighlight.title' ? 'Smart Highlighting' : key, translateLegacy: (text: string) => text})}));
   vi.doMock('@/src/services/config/store', () => ({getConfigRevision: () => 0, requestConfigPatch: vi.fn(), ...data}));
   vi.doMock('@/src/ui/interfaceAppearance', () => ({applyInterfaceTheme: data.theme, applyInterfaceSkin: data.skin,
-    applyInterfaceFont: data.font, configureInterfaceFontRuntime: vi.fn(), registerInterfaceAppearanceRoot: data.registerAppearance}));
+    applyInterfaceFont: data.font, applyInterfaceReducedMotion: data.reducedMotion ?? vi.fn(), configureInterfaceFontRuntime: vi.fn(), registerInterfaceAppearanceRoot: data.registerAppearance}));
   vi.doMock('@/src/platform/browser/capabilities', () => ({browserCapabilities: data.browserCapabilities}));
   vi.doMock('@/src/app/options/assets/wechat-contact.jpg', () => ({default: 'synthetic-contact-image'}));
   vi.doUnmock('@/src/app/options/aboutImages');
@@ -60,7 +60,7 @@ async function mountOptions(hash = '#settings-selection', ready = Promise.resolv
   const scrollTo = vi.fn();
   const windowScrollTo = vi.fn();
   const unsubscribeConfig = vi.fn();
-  const theme = vi.fn(), skin = vi.fn(), font = vi.fn();
+  const theme = vi.fn(), skin = vi.fn(), font = vi.fn(), reducedMotion = vi.fn();
   const releaseAppearance = vi.fn(), registerAppearance = vi.fn(() => releaseAppearance);
   const navigationState: {value: unknown} = {value: recovery?.historyState ?? null};
   const replaceState = vi.fn((nextState: unknown, _unused: string, target: string | URL) => {
@@ -85,7 +85,7 @@ async function mountOptions(hash = '#settings-selection', ready = Promise.resolv
     config: {interfaceSkin: 'default'},
     configReady: ready,
     subscribeConfig: () => unsubscribeConfig,
-    theme, skin, font, registerAppearance,
+    theme, skin, font, reducedMotion, registerAppearance,
     browserCapabilities: {browser},
   };
   configureOptionsPorts((globalThis as any)[TEST_KEY]);

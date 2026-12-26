@@ -35,7 +35,7 @@ const catalogs:Record<string,Readonly<Record<string,string>>>={'zh-CN':zhCNMessa
 function permissionEvent(kind:'added'|'removed'){for(const listener of permissionEvents)listener(kind)}
 function permissionText(key:string,params:Record<string,unknown>={}){void bundleRevision.value;if(!localized)return key;const id=locale.value==='en-US'&&englishLoaded?'en-US':'zh-CN';let text=catalogs[id][key]||key;for(const[k,v]of Object.entries(params))text=text.replaceAll('{'+k+'}',String(v));return text}
 const close=vi.fn(),noticeFocus=vi.fn(),patches=vi.fn(),handoff=vi.fn(),getTab=vi.fn(),getSourceTab=vi.fn(),send=vi.fn(),createTab=vi.fn(),openOptions=vi.fn(),runtimeSend=vi.fn(),reloadTab=vi.fn(),openSidepanel=vi.fn()
-const applyInterfaceSkinMock=vi.fn(),persistPopupStartupAppearanceMock=vi.fn(),resolveRuntimeInterfaceSkinMock=vi.fn((skin:unknown,_mode?:unknown,_options?:{forceReroll?:boolean})=>skin||'default')
+const applyInterfaceSkinMock=vi.fn(),applyInterfaceReducedMotionMock=vi.fn(),persistPopupStartupAppearanceMock=vi.fn(),resolveRuntimeInterfaceSkinMock=vi.fn((skin:unknown,_mode?:unknown,_options?:{forceReroll?:boolean})=>skin||'default')
 let config:Config,subscribe:(value:Config)=>void,tabEvents:Record<string,Set<(...args:any[])=>void>>,runtimeEvents:Set<(...args:any[])=>void>
 type ConfigStore = typeof import('@/src/services/config/store')
 type ConfigSender = NonNullable<Parameters<ConfigStore['requestConfigPatch']>[1]>
@@ -73,7 +73,7 @@ function button(name:string){return document.querySelector(`[data-testid="${name
 function commands(){return send.mock.calls.filter(call=>call[1].type==='contextMenuTranslate')}
 beforeEach(async()=>{
   permissionEvents=new Set();locale=runtime.ref('zh-CN');bundleRevision=runtime.ref(0);localized=false;englishLoaded=false;
-  vi.clearAllMocks();executeServicePicker=false;for(const mock of [getTab,getSourceTab,send,createTab,openOptions,runtimeSend,patches,handoff,reloadTab,readAccess,requestAccess,hasOriginAccess,requestOriginAccess,applyInterfaceSkinMock,persistPopupStartupAppearanceMock])mock.mockReset();resolveRuntimeInterfaceSkinMock.mockReset().mockImplementation((skin:unknown)=>skin||'default');events=new Map();runtimeEvents=new Set();tabEvents={onUpdated:new Set(),onActivated:new Set(),onRemoved:new Set()};const parsed=parseHTML('<html><body><div id="app"></div></body></html>');win=parsed.window;document=win.document;focused=document.body
+  vi.clearAllMocks();executeServicePicker=false;for(const mock of [getTab,getSourceTab,send,createTab,openOptions,runtimeSend,patches,handoff,reloadTab,readAccess,requestAccess,hasOriginAccess,requestOriginAccess,applyInterfaceSkinMock,applyInterfaceReducedMotionMock,persistPopupStartupAppearanceMock])mock.mockReset();resolveRuntimeInterfaceSkinMock.mockReset().mockImplementation((skin:unknown)=>skin||'default');events=new Map();runtimeEvents=new Set();tabEvents={onUpdated:new Set(),onActivated:new Set(),onRemoved:new Set()};const parsed=parseHTML('<html><body><div id="app"></div></body></html>');win=parsed.window;document=win.document;focused=document.body
   vi.stubGlobal('location',{search:''})
   Object.defineProperty(document,'activeElement',{configurable:true,get:()=>focused});win.close=close;win.matchMedia=()=>fixture.darkMode
   viewport=Object.assign(document.createElement('div'),{width:320,height:600,offsetLeft:0,offsetTop:0});win.visualViewport=viewport;win.innerWidth=320;win.innerHeight=600;viewportFrames=new Map();let frame=0
@@ -94,7 +94,7 @@ beforeEach(async()=>{
   vi.doMock('@/src/platform/storage/configStorageRuntime',()=>({get configStorage(){return persistencePort}}))
   vi.doMock('@/src/platform/storage/credentialContext',()=>({isTrustedCredentialStorageContext:()=>true}))
   vi.doMock('@/src/ui/i18n',()=>({useUiI18n:()=>({language:locale,bundleRevision,t:permissionText,translateLegacy:(text:string)=>text})}))
-  vi.doMock('@/src/ui/interfaceAppearance',()=>({applyInterfaceFont(){},applyInterfaceSkin:applyInterfaceSkinMock,persistPopupStartupAppearance:persistPopupStartupAppearanceMock,resolveRuntimeInterfaceSkin:resolveRuntimeInterfaceSkinMock}))
+  vi.doMock('@/src/ui/interfaceAppearance',()=>({applyInterfaceFont(){},applyInterfaceSkin:applyInterfaceSkinMock,applyInterfaceReducedMotion:applyInterfaceReducedMotionMock,persistPopupStartupAppearance:persistPopupStartupAppearanceMock,resolveRuntimeInterfaceSkin:resolveRuntimeInterfaceSkinMock}))
   vi.doMock('@/src/platform/browser/freeProviderPermissions',()=>({readFreePoolAccess:readAccess,requestFreeProviderAccess:requestAccess,subscribeFreeProviderAccessChanges:(fn:any)=>{permissionEvents.add(fn);return()=>permissionEvents.delete(fn)}}))
   vi.doMock('@/src/platform/browser/safariSitePermissions',async importOriginal=>{
     const actual=await importOriginal<typeof import('@/src/platform/browser/safariSitePermissions')>()

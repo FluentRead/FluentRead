@@ -245,4 +245,54 @@ describe('缓存清理后的页面失效宽限', () => {
         await vi.advanceTimersByTimeAsync(10_000);
         expect(settled).toHaveBeenCalledTimes(1);
     });
+
+    it('bulkLookupTranslationCache enforces extension sender guard, validates payload, and returns aligned hits', async () => {
+        const {
+            BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE,
+            TRANSLATION_CACHE_BULK_LOOKUP_MAX_ORIGINS,
+            createTranslationCacheBulkLookupHandler,
+        } = await import('@/src/app/background/handlers/translationCache');
+        const bulkLookup = vi.fn(async (request: {origins: readonly string[]}) => request.origins.map(item => item === 'hit' ? '命中' : null));
+        const router = createBackgroundMessageRouter<{sender?: {id?: string; url?: string; tab?: {id?: number}}}>(createTranslationCacheHandlers(
+            async () => undefined,
+            async () => ({bytes: 0, entries: 0, maxBytes: 100, maxEntries: 10}),
+            async () => undefined,
+            createTranslationCacheSenderGuards('ext', 'chrome-extension://ext/'),
+            bulkLookup,
+        ));
+        const extSender = {sender: {id: 'ext', url: 'chrome-extension://ext/document-translation.html'}};
+        const webSender = {sender: {id: 'ext', url: 'https://example.com/article', tab: {id: 1}}};
+        await expect(router.dispatch({type: BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE, request: {origins: ['hit']}}, webSender))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权批量读取翻译缓存'}});
+        for (const request of [
+            undefined,
+            {origins: 'bad'},
+            {origins: [123]},
+            {origins: Array.from({length: TRANSLATION_CACHE_BULK_LOOKUP_MAX_ORIGINS + 1}, () => 'x')},
+        ]) {
+            await expect(router.dispatch({type: BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE, request}, extSender))
+                .resolves.toEqual({handled: true, response: {success: false, error: '批量缓存查询参数无效'}});
+        }
+        await expect(router.dispatch({type: BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE, request: {origins: []}}, extSender))
+            .resolves.toEqual({handled: true, response: {success: true, translations: []}});
+        expect(bulkLookup).not.toHaveBeenCalled();
+
+        await expect(router.dispatch({type: BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE, request: {origins: ['hit', 'miss']}}, extSender))
+            .resolves.toEqual({handled: true, response: {success: true, translations: ['命中', null]}});
+        expect(bulkLookup).toHaveBeenCalledOnce();
+
+        // Fallback to isStatsSender when isBulkLookupSender is omitted, and direct handler without guards
+        const guarded = createBackgroundMessageRouter<{sender?: {id?: string; url?: string; tab?: {id?: number}}}>(createTranslationCacheHandlers(
+            async () => undefined,
+            async () => ({bytes: 0, entries: 0, maxBytes: 100, maxEntries: 10}),
+            async () => undefined,
+            {isStatsSender: sender => sender?.id === 'ok'},
+            bulkLookup,
+        ));
+        await expect(guarded.dispatch({type: BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE, request: {origins: ['hit']}}, {sender: {id: 'no'}}))
+            .resolves.toEqual({handled: true, response: {success: false, error: '当前上下文无权批量读取翻译缓存'}});
+        const unguarded = createTranslationCacheBulkLookupHandler(bulkLookup);
+        await expect(unguarded.handle({type: BULK_LOOKUP_TRANSLATION_CACHE_MESSAGE, request: {origins: ['hit']}}, undefined))
+            .resolves.toEqual({success: true, translations: ['命中']});
+    });
 });

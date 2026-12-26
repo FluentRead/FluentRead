@@ -22,6 +22,18 @@ vi.mock('@/src/services/translation/client', async original => ({
     ...await original<typeof import('@/src/services/translation/client')>(),
     translateText: mocks.translateText,
     translateTextBatch: mocks.translateTextBatch,
+    translateTextBatchStreaming: async (
+        origins: string[],
+        context: string,
+        options: Record<string, unknown>,
+        onSegment?: (index: number, translation: string) => void,
+    ) => {
+        const result = await mocks.translateTextBatch(origins, context, options);
+        if (Array.isArray(result) && onSegment) {
+            result.forEach((text, index) => onSegment(index, text));
+        }
+        return result;
+    },
 }));
 
 import {getDocumentFormat, parseDocument, renderDocument} from '@/src/features/document-translation/core/document';

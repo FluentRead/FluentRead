@@ -120,6 +120,14 @@ describe('background translation fallback handler', () => {
         }
     });
 
+    it('maxRetries 只接受 0..10 的整数覆写并透传给 broker', () => {
+        expect(parseTranslationRequest({origin: 'a', maxRetries: 0})).toEqual({origin: 'a', maxRetries: 0});
+        expect(parseTranslationRequest({origin: 'a', maxRetries: 10})).toEqual({origin: 'a', maxRetries: 10});
+        for (const value of [-1, 11, 1.5, '0', null, true]) {
+            expect(() => parseTranslationRequest({origin: 'a', maxRetries: value})).toThrow('maxRetries');
+        }
+    });
+
     it('保留字符串数组并忽略未提供的可选字段', () => {
         expect(parseTranslationRequest({origin: ['a', 'b']})).toEqual({origin: ['a', 'b']});
         expect(parseTranslationRequest({origin: '', context: undefined})).toEqual({origin: ''});

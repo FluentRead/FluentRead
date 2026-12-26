@@ -522,13 +522,24 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
         } catch (error) {
             // 网络、鉴权与限流沿现有失败链路返回；只有响应结构损坏才允许拆批，按既有契约（translationBroker.test.ts:5922/5945）逐段恢复避免首槽超时或取消时放大上游请求。
             if (!nativeBatch || !isNativeBatchResponseError(error)) throw error;
-            const recovered: string[] = [];
-            for (const origin of nativeOrigins) {
+            const recoverOrigin = (origin: string) => {
                 // 恢复必须是真正的单项请求，不能被 Google 的 scalar 收集窗重新合成坏批次。
                 const single = {...message, origin, enableNativeBatch: false};
-                recovered.push(startWithoutPageContext
-                    ? await callSingleProviderWithoutPageContext(execution, single, requestDeadline, pageContext)
-                    : await callSingleProviderWithContextRecovery(execution, single, context, pageContext, requestDeadline));
+                return startWithoutPageContext
+                    ? callSingleProviderWithoutPageContext(execution, single, requestDeadline, pageContext)
+                    : callSingleProviderWithContextRecovery(execution, single, context, pageContext, requestDeadline);
+            };
+            if (message.documentBatch === true) {
+                return mapWithBoundedConcurrency(
+                    nativeOrigins,
+                    Math.min(4, getRecoveryConcurrency(execution)),
+                    execution.abortSignal,
+                    recoverOrigin,
+                );
+            }
+            const recovered: string[] = [];
+            for (const origin of nativeOrigins) {
+                recovered.push(await recoverOrigin(origin));
             }
             return recovered;
         }

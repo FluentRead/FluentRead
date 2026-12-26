@@ -176,6 +176,8 @@ export interface TranslationRequestMessageBase {
     sourceLanguageDetectionText?: string;
     /** provider deadline；用于避免可选摘要耗尽整次请求。 */
     requestTimeoutMs?: number;
+    /** 上游 transport 最大重试次数覆写（例如文档编排层设为 0，避免与外层退避叠加）。 */
+    maxRetries?: number;
 }
 
 export type TranslationSingleRequestMessage = TranslationRequestMessageBase & {origin: string};

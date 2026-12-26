@@ -63,7 +63,14 @@ import {
     isImageTextBatch,
 } from '@/src/services/translation/requestSnapshot';
 import type {TranslationProviderConfigSnapshot, TranslationProviderRequest} from '@/src/services/translation/types';
-import {documentFreeAttemptCharacters, runDocumentFreeNativeCandidate, serializeDocumentFreeFirstSlot, translateDocumentFreeGroups} from './documentFreeBatch';
+import {
+    documentFreeAttemptCharacters,
+    runDocumentFreeNativeCandidate,
+    serializeDocumentFreeFirstSlot,
+    translateDocumentFreeGroups,
+    translateDocumentFreeNativeGroups,
+    translateDocumentFreeScalarSlots,
+} from './documentFreeBatch';
 import {
     getFreeImagePackLimits,
     groupFreeImageBackupIndices,
@@ -90,6 +97,7 @@ type FreeProviderId = typeof FREE_TRANSLATION_PROVIDERS[number]['id'];
 export const FREE_TRANSLATION_BATCH_CONCURRENCY = 6;
 const FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS = 8;
 const FREE_TRANSLATION_GROUP_MAX_SLOTS = 16;
+const FREE_TRANSLATION_DOCUMENT_GROUP_MAX_SLOTS = 24;
 const FREE_TRANSLATION_GROUP_MAX_CHARACTERS = 4_000;
 const FREE_TRANSLATION_GOOGLE_LABEL_SLOTS = 32;
 const FREE_TRANSLATION_GOOGLE_LABEL_CHARACTERS = 8_000;
@@ -524,11 +532,22 @@ function isKnownUnsupportedFreeDirection(id: string, sourceLanguage: string, tar
     return false;
 }
 
+function resolveEligibleFreeProviders(message: PreparedRequest): string[] {
+    const current = requireTranslationProviderConfig(message);
+    const enabled = enabledFreeProviders(current);
+    const allowed = import.meta.env.BROWSER === 'safari'
+        ? enabled.filter(id => isFreeProviderAllowed(message[FREE_TRANSLATION_ACCESS]!, id as FreeProviderId)) : enabled;
+    // 多线路时预过滤已知不支持的语言方向；若全部允许线路都被排除则保留 allowed，让 provider 返回准确的语言方向错误。
+    const supported = allowed.filter(id => !isKnownUnsupportedFreeDirection(id, message.sourceLanguage!, message.targetLanguage!));
+    return supported.length > 0 ? supported : allowed;
+}
+
 function candidatesFor(
     text: string, message: PreparedRequest, attemptTimeoutMs: number, groupSources?: readonly string[],
     scalarProviders?: Set<string>, coherentImageBatch = false, salvaged?: Map<number, string>,
     mixedGroupBatch = false, imageLabelSlots?: readonly number[],
     nativeResults?: Map<string, string[]>,
+    documentNativeOnly = false,
 ): {
     candidates: FreeFallbackCandidate[];
     routeByIdentity: Map<string, string>;
@@ -536,12 +555,10 @@ function candidatesFor(
 } {
     const current = requireTranslationProviderConfig(message);
     const routeByIdentity = new Map<string, string>();
-    const enabled = enabledFreeProviders(current);
-    const allowed = import.meta.env.BROWSER === 'safari'
-        ? enabled.filter(id => isFreeProviderAllowed(message[FREE_TRANSLATION_ACCESS]!, id as FreeProviderId)) : enabled;
-    // 多线路时预过滤已知不支持的语言方向；若全部允许线路都被排除则保留 allowed，让 provider 返回准确的语言方向错误。
-    const supported = allowed.filter(id => !isKnownUnsupportedFreeDirection(id, message.sourceLanguage!, message.targetLanguage!));
-    const baseProviders = supported.length > 0 ? supported : allowed;
+    const eligibleProviders = resolveEligibleFreeProviders(message);
+    const baseProviders = import.meta.env.BROWSER !== 'userscript' && documentNativeOnly
+        ? eligibleProviders.filter(id => isNativeFreeBatchProvider(id) && !scalarProviders?.has(id))
+        : eligibleProviders;
     // 带界面标签槽的同图批次优先路由支持 HTML 邻文协议的 google，避免落入无上下文的孤立词直译；google 不可用或冷却时仍按原池回退。
     const preferGoogleContext = import.meta.env.BROWSER !== 'userscript'
         && coherentImageBatch
@@ -591,7 +608,7 @@ function candidatesFor(
                     && !(mixedGroupBatch && scalarProviders?.has(provider.id))) {
                     const nativeId = provider.id as NativeFreeBatchProviderId;
                     if (nativeResults) {
-                        return translateNativeProviderTexts(nativeId, request, groupSources, lease).then(values => {
+                        const translate = () => translateNativeProviderTexts(nativeId, request, groupSources, lease).then(values => {
                             if (values.some((value, idx) => hasInjectedSlotMarker(groupSources[idx]!, value))) {
                                 throw new InvalidFreeGroupResultError();
                             }
@@ -599,6 +616,9 @@ function candidatesFor(
                             nativeResults.set(token, values);
                             return token;
                         });
+                        return scalarProviders
+                            ? runDocumentFreeNativeCandidate(nativeId, signal, scalarProviders, translate)
+                            : translate();
                     }
                     const translate = () => translateNativeProviderGroup(nativeId, request, groupSources, lease);
                     return runDocumentFreeNativeCandidate(nativeId, signal, scalarProviders!, translate);
@@ -621,6 +641,7 @@ async function translatePreparedText(
     scalarProviders?: Set<string>, coherentImageBatch = false, salvaged?: Map<number, string>,
     mixedGroupBatch = false, imageLabelSlots?: readonly number[],
     nativeResults?: Map<string, string[]>,
+    documentNativeOnly = false,
 ): Promise<string> {
     const current = requireTranslationProviderConfig(message);
     const scalarBeforeAttempt = mixedGroupBatch ? new Set(scalarProviders) : undefined;
@@ -631,7 +652,7 @@ async function translatePreparedText(
         : baseTimeoutMs;
     const {candidates, routeByIdentity, preferGoogleContext} = candidatesFor(
         text, message, timeoutMs, groupSources, scalarProviders, coherentImageBatch, salvaged, mixedGroupBatch, imageLabelSlots,
-        nativeResults,
+        nativeResults, documentNativeOnly,
     );
     return runFallback(candidates, {
         signal: message.abortSignal,
@@ -830,13 +851,57 @@ async function translateFreeSlotGroupWithFallback(
     }
 }
 
+async function translateDocumentGroupWithFallback(
+    message: PreparedRequest,
+    sources: readonly string[],
+    signal: AbortSignal,
+    scalarProviders: Set<string>,
+): Promise<string[]> {
+    const eligibleProviders = resolveEligibleFreeProviders(message);
+    const hasNative = eligibleProviders.some(id => isNativeFreeBatchProvider(id) && !scalarProviders.has(id));
+    const hasScalar = eligibleProviders.some(id => !isNativeFreeBatchProvider(id));
+    const previousFailures = scalarProviders.size;
+    if (hasNative) {
+        const nativeResults = new Map<string, string[]>();
+        try {
+            const winnerToken = await translatePreparedText(
+                '', {...message, abortSignal: signal}, sources, scalarProviders,
+                false, undefined, false, undefined, nativeResults, true,
+            );
+            return nativeResults.get(winnerToken)!;
+        } catch (error) {
+            // 纯原生池未发现新的协议异常标记（如 HTTP 503 / 超时）时直接传播，避免无效重放。
+            if (signal.aborted || Date.now() >= message[FREE_TRANSLATION_DEADLINE]
+                || (!hasScalar && scalarProviders.size <= previousFailures)) {
+                throw error;
+            }
+        }
+    }
+    // 标量溢出/回退阶段在共同截止时间与各线路并发上限内并行执行，并关闭收集窗避免二次合批。
+    return translateDocumentFreeScalarSlots(
+        sources,
+        FREE_TRANSLATION_BATCH_CONCURRENCY,
+        signal,
+        (source, slotSignal) => translatePreparedText(
+            source,
+            {...message, abortSignal: slotSignal, enableNativeBatch: false},
+            undefined, scalarProviders,
+        ),
+    );
+}
+
 async function translateFreeBatch(
     texts: string[], message: PreparedRequest, imageBatch: boolean, imageLabelSlots?: readonly number[],
 ): Promise<string[]> {
     if (message.abortSignal?.aborted) throw abortErrorFromSignal(message.abortSignal);
     if (import.meta.env.BROWSER !== 'userscript' && message.documentBatch === true) {
-        return translateDocumentFreeGroups(texts, groupFreeSlots(texts, FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS, 2_000, FREE_TRANSLATION_FIRST_GROUP_MAX_SLOTS), FREE_TRANSLATION_BATCH_CONCURRENCY, message.abortSignal,
-            (sources, signal, scalarProviders) => translateFreeSlotGroupWithFallback(message, sources, signal, scalarProviders));
+        return translateDocumentFreeNativeGroups(
+            texts,
+            groupFreeSlots(texts, FREE_TRANSLATION_DOCUMENT_GROUP_MAX_SLOTS, FREE_TRANSLATION_GROUP_MAX_CHARACTERS, FREE_TRANSLATION_DOCUMENT_GROUP_MAX_SLOTS),
+            FREE_TRANSLATION_BATCH_CONCURRENCY,
+            message.abortSignal,
+            (sources, signal, scalarProviders) => translateDocumentGroupWithFallback(message, sources, signal, scalarProviders),
+        );
     }
     if (import.meta.env.BROWSER !== 'userscript' && imageBatch && texts.length > 1) {
         await getStrategyMemory().ensureLoaded(message.abortSignal);

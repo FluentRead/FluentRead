@@ -39,6 +39,8 @@ export interface ResolveReadingMemoryOptions {
     client?: Pick<typeof personalCorrections, 'lookup' | 'lookupBatch'>;
     signal?: AbortSignal;
     isUserscript?: boolean;
+    /** 仅执行精确匹配并跳过倒排索引近似推荐与冲突列表序列化（供文档翻译热路径使用）。 */
+    exactOnly?: boolean;
 }
 
 export interface GlossaryPromotionInput {
@@ -128,7 +130,9 @@ export async function resolvePersonalCorrection(
     return result;
 }
 
-/** 批量阅读记忆查询；自动按 64 条上限分片请求，供文档与字幕批处理在调 provider 前集中命中个人校订。 */
+const PERSONAL_CORRECTION_LOOKUP_MAX_CONCURRENCY = 4;
+
+/** 批量阅读记忆查询；按 512 条上限分片并最多 4 路并发请求，供文档与字幕批处理在调 provider 前集中命中个人校订。 */
 export async function resolvePersonalCorrectionBatch(
     queries: readonly CorrectionQuery[],
     options: ResolveReadingMemoryOptions = {},
@@ -137,31 +141,52 @@ export async function resolvePersonalCorrectionBatch(
     if (queries.length === 0) return [];
     if (!canUseReadingMemory(options)) return queries.map(() => undefined);
     const client = options.client ?? personalCorrections;
-    const results: Array<PersonalCorrectionLookup | undefined> = [];
+    const lookupOptions = options.exactOnly ? {exactOnly: true} : undefined;
+    const results: Array<PersonalCorrectionLookup | undefined> = new Array(queries.length).fill(undefined);
+    const chunks: Array<{offset: number; slice: readonly CorrectionQuery[]}> = [];
     for (let offset = 0; offset < queries.length; offset += PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT) {
-        if (options.signal?.aborted) throw createAbortError();
-        if (!canUseReadingMemory(options)) {
-            while (results.length < queries.length) results.push(undefined);
-            return results;
-        }
-        const slice = queries.slice(offset, offset + PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT);
-        try {
-            const batch = await client.lookupBatch(slice);
-            if (options.signal?.aborted) throw createAbortError();
-            if (!canUseReadingMemory(options)) {
-                while (results.length < queries.length) results.push(undefined);
-                return results;
-            }
-            for (let index = 0; index < slice.length; index += 1) {
-                results.push(batch[index]);
-            }
-        } catch {
-            if (options.signal?.aborted) throw createAbortError();
-            for (let index = 0; index < slice.length; index += 1) {
-                results.push(undefined);
-            }
-        }
+        chunks.push({offset, slice: queries.slice(offset, offset + PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT)});
     }
+    let nextChunk = 0;
+    let disabledMidFlight = false;
+    let abortedMidFlight = false;
+    const worker = async () => {
+        while (!disabledMidFlight && !abortedMidFlight) {
+            if (options.signal?.aborted) {
+                abortedMidFlight = true;
+                throw createAbortError();
+            }
+            if (!canUseReadingMemory(options)) {
+                disabledMidFlight = true;
+                return;
+            }
+            const chunk = chunks[nextChunk++];
+            if (!chunk) return;
+            try {
+                const batch = lookupOptions
+                    ? await client.lookupBatch(chunk.slice, lookupOptions)
+                    : await client.lookupBatch(chunk.slice);
+                if (options.signal?.aborted) {
+                    abortedMidFlight = true;
+                    throw createAbortError();
+                }
+                if (!canUseReadingMemory(options)) {
+                    disabledMidFlight = true;
+                    return;
+                }
+                for (let index = 0; index < chunk.slice.length; index += 1) {
+                    results[chunk.offset + index] = batch[index];
+                }
+            } catch {
+                if (options.signal?.aborted) {
+                    abortedMidFlight = true;
+                    throw createAbortError();
+                }
+            }
+        }
+    };
+    await Promise.all(Array.from({length: Math.min(PERSONAL_CORRECTION_LOOKUP_MAX_CONCURRENCY, chunks.length)}, worker));
+    if (disabledMidFlight) return queries.map(() => undefined);
     return results;
 }
 

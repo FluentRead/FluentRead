@@ -782,7 +782,8 @@
       "tests/fullPageContentEdges.test.ts",
       "tests/fullPageCoreCoverageEdges.test.ts",
       "tests/fullPageMutationAndRendererEdges.test.ts",
-      "tests/fullPageStateEdges.test.ts"
+      "tests/fullPageStateEdges.test.ts",
+      "tests/wave1StreamingEngine.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

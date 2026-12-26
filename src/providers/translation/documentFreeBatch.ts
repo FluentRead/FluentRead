@@ -96,3 +96,97 @@ export async function translateDocumentFreeGroups(
         signal?.removeEventListener('abort', onAbort);
     }
 }
+
+/** 在有界并发与共同取消边界内并行执行标量回退槽，失败或取消立即中止并停止领取后续槽。 */
+export async function translateDocumentFreeScalarSlots(
+    sources: readonly string[],
+    concurrency: number,
+    signal: AbortSignal | undefined,
+    translate: (source: string, signal: AbortSignal) => Promise<string>,
+): Promise<string[]> {
+    if (signal?.aborted) throw abortErrorFromSignal(signal);
+    if (sources.length === 0) return [];
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(signal?.reason);
+    signal?.addEventListener('abort', onAbort, {once: true});
+    const results = new Array<string>(sources.length);
+    let cursor = 0;
+    let stopped = false;
+    const throwIfAborted = () => {
+        if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
+    };
+    const worker = async () => {
+        while (!stopped) {
+            throwIfAborted();
+            const index = cursor++;
+            if (index >= sources.length) return;
+            try {
+                const value = await translate(sources[index]!, controller.signal);
+                throwIfAborted();
+                if (typeof value !== 'string' || !value.trim()) {
+                    throw Object.assign(new Error('免费翻译返回的文档槽位不完整'), {freeFailure: 'request'});
+                }
+                results[index] = value;
+            } catch (error) {
+                stopped = true;
+                controller.abort(error);
+                throw error;
+            }
+        }
+    };
+    try {
+        await Promise.all(Array.from({length: Math.min(Math.max(1, concurrency), sources.length)}, worker));
+        throwIfAborted();
+        return results;
+    } finally {
+        signal?.removeEventListener('abort', onAbort);
+    }
+}
+
+/** 直接按原生数组消费文档分组结果，避免内部免费池路径的槽协议往返序列化。 */
+export async function translateDocumentFreeNativeGroups(
+    texts: readonly string[],
+    groups: readonly DocumentFreeGroup[],
+    concurrency: number,
+    signal: AbortSignal | undefined,
+    translate: (sources: readonly string[], signal: AbortSignal, scalarProviders: Set<string>) => Promise<string[]>,
+): Promise<string[]> {
+    if (signal?.aborted) throw abortErrorFromSignal(signal);
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(signal?.reason);
+    signal?.addEventListener('abort', onAbort, {once: true});
+    const translations = [...texts];
+    let cursor = 0;
+    let stopped = false;
+    const throwIfAborted = () => {
+        if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
+    };
+    const worker = async () => {
+        while (!stopped) {
+            throwIfAborted();
+            const group = groups[cursor++];
+            if (!group) return;
+            try {
+                const scalarProviders = new Set<string>();
+                const values = await translate(group.sources, controller.signal, scalarProviders);
+                throwIfAborted();
+                if (!Array.isArray(values) || values.length !== group.sources.length || values.some(value => typeof value !== 'string' || !value.trim())) {
+                    throw Object.assign(new Error('免费翻译返回的文档槽位不完整'), {freeFailure: 'request'});
+                }
+                values.forEach((value, ordinal) => {translations[group.indexes[ordinal]!] = value;});
+            } catch (error) {
+                stopped = true;
+                controller.abort(error);
+                throw error;
+            }
+        }
+    };
+    try {
+        await Promise.all(Array.from({length: Math.min(concurrency, groups.length)}, worker));
+        throwIfAborted();
+        return translations;
+    } finally {
+        signal?.removeEventListener('abort', onAbort);
+    }
+}
+

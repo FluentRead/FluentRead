@@ -12,7 +12,7 @@ import {lookupSelectionDictionary, createDictionaryRuntimeHandler} from './dicti
 import {createSelectionPageZoomBrowserPort, createSelectionPageZoomHandler} from '@/src/features/selection-translation/background/pageZoomHandler';
 import {createSelectionTtsRuntimeHandlers} from './selectionTtsRuntime';
 import {vocabularyBook} from '@/src/features/vocabulary/repository';
-import {clearTranslationCache, getTranslationCacheStats, translateWithCache} from '@/src/app/translation/runtime';
+import {bulkLookupTranslationCache, clearTranslationCache, getTranslationCacheStats, translateWithCache} from '@/src/app/translation/runtime';
 import {serializeTranslationError} from '@/src/services/translation/errors';
 import {createBackgroundMessageRouter, createBackgroundRuntimeMessageListener, type BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {createAreaTranslationRuntime} from './areaRuntime';
@@ -102,7 +102,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         createTranslationPageContextRegisterHandler(pageContextRegistry),
         ...(harnessHandler ? [harnessHandler] : []),
         ...createQqMailFrameBackgroundHandlers({sendTabMessage}), ...createEmbeddedFrameBackgroundHandlers({sendTabMessage}), ...createIframeCoordinationBackgroundHandlers({sendTabMessage}), ...createNeteaseMailFrameBackgroundHandlers({sendTabMessage}),
-        ...createTranslationCacheHandlers(clearTranslationCache, getTranslationCacheStats, createTranslationCacheInvalidationBroadcaster({...tabBroadcast, warn: (message, error) => console.warn(message, error)}), createTranslationCacheSenderGuards(browser.runtime.id, browser.runtime.getURL('/'))),
+        ...createTranslationCacheHandlers(clearTranslationCache, getTranslationCacheStats, createTranslationCacheInvalidationBroadcaster({...tabBroadcast, warn: (message, error) => console.warn(message, error)}), createTranslationCacheSenderGuards(browser.runtime.id, browser.runtime.getURL('/')), bulkLookupTranslationCache),
         ...createLazyBackgroundHandlers<BackgroundRuntimeContext>([MODEL_USAGE_MESSAGE_TYPE, TRANSLATION_STATS_MESSAGE_TYPE], () => createLocalInsightsHandlers<BackgroundRuntimeContext>(isOptionsUrl)),
         createLazySingleBackgroundHandler<BackgroundRuntimeContext>(PRIVACY_ACTIVITY_MESSAGE_TYPE, () => createPrivacyActivityHandler(getPrivacyActivityRepository(), isOptionsUrl)),
         createFreeTranslationWeightsHandler({ready: configReady, getSnapshot: getFreeTranslationWeightSnapshot, isOptionsUrl}),

@@ -215,7 +215,7 @@ export function useDocumentReadingMemory(options: UseDocumentReadingMemoryOption
       context: (segment.contextLabel || '').trim().slice(0, 512),
       materialId,
     }));
-    const matches = await resolvePersonalCorrectionBatch(queries);
+    const matches = await resolvePersonalCorrectionBatch(queries, {exactOnly: true});
     if (options.isDisposed() || epoch !== readingMemoryRefreshEpoch || options.isTranslating() || options.parsedDocument.value !== doc || options.activeTask.value !== task) return;
     const updates: Array<{id: number; translation: string}> = [];
     candidates.forEach((segment, position) => {

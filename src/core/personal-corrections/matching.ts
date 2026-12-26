@@ -14,7 +14,7 @@ import {
     type PersonalCorrectionState,
 } from './model';
 
-export const PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT = 64;
+export const PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT = 512;
 
 export interface PersonalCorrectionLookupOptions {
     /** 仅执行精确匹配与冲突隔离，跳过倒排词元索引构建与 Dice 近似推荐扫描（供全文翻译热路径使用）。 */

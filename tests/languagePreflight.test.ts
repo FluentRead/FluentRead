@@ -196,6 +196,7 @@ describe('预检资源与调用契约', () => {
     it('本地明确命中、外语目标、混合和短歧义不调用平台', async () => {
         const detector = vi.fn().mockResolvedValue(reliable());
         const preflight = createLanguagePreflight(detector);
+        expect(await preflight('   ', 'en')).toBe(true);
         expect(await preflight('请阅读这段文字。', 'zh-Hans')).toBe(true);
         expect(await preflight('请阅读这段文字。', 'en')).toBe(false);
         expect(await preflight(english, 'fr')).toBe(false);

@@ -25,20 +25,42 @@ export function boundedBatchLimit(value: number | undefined, fallback: number): 
     return Number.isFinite(value) && value! >= 1 ? Math.min(fallback, Math.floor(value!)) : fallback;
 }
 
-/** 从队首取出一批：至少一个片段，其后在数量与字符预算内尽量多取。 */
+/** 从队首取出一批：至少一个片段，其后在数量、字符预算与可选同章约束内尽量多取。 */
 export function takeTranslationBatch(
     queue: readonly DocumentSegment[],
     start: number,
     itemLimit: number,
     characterLimit: number,
+    getSection?: (segment: DocumentSegment) => string,
 ): DocumentSegment[] {
     let end = start;
     let characters = 0;
-    while (end < queue.length && (end === start || (end - start < itemLimit && characters + queue[end].source.length <= characterLimit))) {
+    const section = getSection ? getSection(queue[start]!) : undefined;
+    while (end < queue.length && (end === start || (
+        end - start < itemLimit
+        && characters + queue[end].source.length <= characterLimit
+        && (!getSection || getSection(queue[end]) === section)
+    ))) {
         characters += queue[end].source.length;
         end += 1;
     }
     return queue.slice(start, end);
+}
+
+/** 判断当前批次是否命中阅读器当前激活页/视口范围，以赋予交互优先级。 */
+export function isPriorityViewportBatch(
+    batch: readonly DocumentSegment[],
+    priorityKeyValue: unknown,
+): boolean {
+    if (!priorityKeyValue || typeof priorityKeyValue !== 'object') return false;
+    const key = priorityKeyValue as {pages?: {map?: unknown} | null; start?: unknown};
+    if (typeof key.start !== 'number' || !Number.isFinite(key.start)) return false;
+    const start = key.start;
+    if (key.pages?.map instanceof Map) {
+        const pageMap = key.pages.map;
+        return batch.some(segment => pageMap.get(segment.id) === start);
+    }
+    return batch.some(segment => segment.id >= start && segment.id < start + 16);
 }
 
 /** 重排结果只有在与待译片段一一对应时才采用，调用方的失误不能丢失或重复片段。 */

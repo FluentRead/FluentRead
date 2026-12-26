@@ -50,7 +50,7 @@ export interface VideoAiTranscriptionSegment {
 
 export interface VideoAiTranscriptionResult extends VideoAiRecognitionMetadata {
   provider?: 'browser' | 'native-qwen';
-  timingSource?: 'audio-window';
+  timingSource?: 'audio-window' | 'model';
   text?: string;
   segments?: VideoAiTranscriptionSegment[];
   /** 当 offscreen 正在处理另一条流时，旧请求被丢弃；这不是识别错误。 */

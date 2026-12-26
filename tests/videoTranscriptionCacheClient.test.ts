@@ -214,19 +214,39 @@ describe('内容页完整识别缓存', () => {
   });
 });
 
-it('keys ordinary media by the complete source without storing signed URLs or confusing a shared poster', () => {
-  const source = {currentSrc: 'https://podcast.example/play?id=first&signature=fixture-private', poster: 'https://podcast.example/cover.jpg'} as unknown as HTMLMediaElement;
+it('keys ordinary media by normalized URL without signed query params or caching ephemeral sources', async () => {
+  const source = {currentSrc: 'https://podcast.example/play?id=first&signature=fixture-private&Expires=100&X-Amz-Signature=sig1', poster: 'https://podcast.example/cover.jpg'} as unknown as HTMLMediaElement;
   const first = getVideoTranscriptionCacheRequest(source, 'tiny', 'auto', 'https://podcast.example/episode')!;
   expect(first.source).toEqual({mediaId: expect.stringMatching(/^html:[a-f0-9]{64}$/)});
   expect(JSON.stringify(first)).not.toContain('fixture-private');
+  Object.defineProperty(source, 'currentSrc', {value: 'https://podcast.example/play?id=first&signature=rotated&Expires=200&X-Amz-Signature=sig2'});
+  expect(getVideoTranscriptionCacheRequest(source, 'tiny', 'auto', 'https://podcast.example/episode')!.source.mediaId).toBe(first.source.mediaId);
   Object.defineProperty(source, 'currentSrc', {value: 'https://podcast.example/play?id=second&signature=fixture-private'});
   const second = getVideoTranscriptionCacheRequest(source, 'tiny', 'auto', 'https://podcast.example/episode')!;
   expect(second.source.mediaId).not.toBe(first.source.mediaId);
+
+  Object.defineProperty(source, 'currentSrc', {value: 'ftp://podcast.example/invalid.mp4'});
+  expect(getVideoTranscriptionCacheRequest(source, 'tiny', 'auto', 'https://podcast.example/episode')).toBeNull();
+
+  const send = vi.fn();
+  const cache = new VideoTranscriptionCacheClient(send);
+  const blobReq = getVideoTranscriptionCacheRequest({currentSrc: 'blob:https://podcast.example/abc'} as unknown as HTMLMediaElement, 'tiny', 'auto', 'https://podcast.example/episode')!;
+  expect(blobReq.source).toEqual({directSource: 'blob:https://podcast.example/abc'});
+  expect(await cache.get(blobReq)).toBeNull();
+  await cache.set(blobReq, [{startMs: 0, durationMs: 1000, text: 'hello'}]);
+
+  const dataReq = getVideoTranscriptionCacheRequest({currentSrc: 'data:audio/wav;base64,AAAA'} as unknown as HTMLMediaElement, 'tiny', 'auto', 'https://podcast.example/episode')!;
+  expect(await cache.get(dataReq)).toBeNull();
+  await cache.set(dataReq, [{startMs: 0, durationMs: 1000, text: 'hello'}]);
+
   const media = {srcObject: {}} as unknown as HTMLMediaElement;
   const stream = getVideoTranscriptionCacheRequest(media, 'tiny', 'auto', 'https://podcast.example/stream')!;
   expect(getVideoTranscriptionCacheRequest(media, 'tiny', 'auto', 'https://podcast.example/stream')!.source).toEqual(stream.source);
+  expect(await cache.get(stream)).toBeNull();
+  await cache.set(stream, [{startMs: 0, durationMs: 1000, text: 'hello'}]);
   Object.defineProperty(media, 'srcObject', {value: {}});
   expect(getVideoTranscriptionCacheRequest(media, 'tiny', 'auto', 'https://podcast.example/stream')!.source).not.toEqual(stream.source);
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('waits for a real source and supports source-child audio before metadata loads', () => {

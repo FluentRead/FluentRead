@@ -110,4 +110,92 @@ describe('B 站 AI 字幕会话', () => {
         expect(f.send.mock.calls[1][0]).toMatchObject({type: 'fluentReadCancelLocalVideoTranscription', model: 'Qwen/Qwen3-ASR-1.7B', provider: 'native-qwen', reason: 'cancel'});
         f.source.sync('one'); expect(f.source.status).toBe('running');
     });
+    it('命中 B 站持久化缓存时直接恢复字幕并跳过模型检查与采集', async () => {
+        const f = fixture();
+        const cachedCues = [{startMs: 0, durationMs: 1200, spokenEndMs: 1200, text: 'Cached sentence.'}];
+        f.ports.getCid = vi.fn(async () => 456);
+        f.send.mockImplementationOnce(async message => {
+            expect(message).toEqual({
+                type: 'fluentReadGetVideoAiSubtitleCache',
+                source: {mediaId: 'bilibili:one:456'},
+                model: 'small',
+                videoSourceLanguage: 'en',
+                provider: 'browser',
+            });
+            return {success: true, hit: true, cues: cachedCues};
+        });
+        await f.source.start(true);
+        expect(f.source.status).toBe('ready');
+        expect(f.source.progress).toBe(1);
+        expect(f.source.cues).toEqual(cachedCues);
+        expect(harness.start).not.toHaveBeenCalled();
+    });
+    it('缓存未命中时在完整识别结束后写入 bilibili:part:cid，并在 native-qwen 下隔离 endpoint', async () => {
+        const f = fixture();
+        f.ports.getProvider = () => 'native-qwen';
+        f.ports.getCid = vi.fn(async () => 789);
+        f.send.mockImplementationOnce(async () => ({success: true, hit: false, cues: []}));
+        await f.source.start();
+        expect(f.source.status).toBe('running');
+        expect(harness.start).toHaveBeenCalledOnce();
+        const completed = [{startMs: 0, durationMs: 1000, text: 'Completed line.', availableAtMs: 0, spokenEndMs: 1000}];
+        f.send.mockResolvedValueOnce({success: true, cached: true});
+        await f.options.onTranscriptionComplete(completed, 1);
+        expect(f.send.mock.calls.at(-1)![0]).toEqual({
+            type: 'fluentReadSetVideoAiSubtitleCache',
+            source: {mediaId: 'bilibili:one:789'},
+            model: 'Qwen/Qwen3-ASR-1.7B',
+            videoSourceLanguage: 'en',
+            provider: 'native-qwen',
+            nativeBaseUrl: 'http://127.0.0.1:8000',
+            cues: completed,
+        });
+        // Stale sessionId must not overwrite cache
+        const writes = f.send.mock.calls.length;
+        await f.options.onTranscriptionComplete(completed, 999);
+        expect(f.send).toHaveBeenCalledTimes(writes);
+    });
+    it('getCid 失败或返回无效 CID 时回退正常识别且不阻塞；取消隔离迟到缓存/CID 结果', async () => {
+        const badCid = fixture();
+        badCid.ports.getCid = vi.fn(async () => 0);
+        await badCid.source.start();
+        expect(badCid.source.status).toBe('running');
+        expect(harness.start).toHaveBeenCalledOnce();
+
+        const failCid = fixture();
+        failCid.ports.getCid = vi.fn(async () => { throw new Error('bridge timeout'); });
+        await failCid.source.start();
+        expect(failCid.source.status).toBe('running');
+
+        for (const action of ['stop', 'destroy'] as const) {
+            const raceCid = fixture();
+            let resolveCid!: (cid: number) => void;
+            raceCid.ports.getCid = vi.fn(() => new Promise<number>(resolve => { resolveCid = resolve; }));
+            const pending = raceCid.source.start();
+            if (action === 'stop') raceCid.source.stop(); else raceCid.source.destroy();
+            resolveCid(321);
+            await pending;
+            expect(harness.start).toHaveBeenCalledTimes(2);
+
+            const raceCidErr = fixture();
+            let rejectCid!: (error: Error) => void;
+            raceCidErr.ports.getCid = vi.fn(() => new Promise<number>((_resolve, reject) => { rejectCid = reject; }));
+            const pendingErr = raceCidErr.source.start();
+            if (action === 'stop') raceCidErr.source.stop(); else raceCidErr.source.destroy();
+            rejectCid(new Error('late cid error'));
+            await pendingErr;
+            expect(raceCidErr.source.error).toBe('');
+
+            const raceCache = fixture();
+            raceCache.ports.getCid = vi.fn(async () => 654);
+            let resolveCache!: (value: unknown) => void;
+            raceCache.send.mockImplementationOnce(() => new Promise(resolve => { resolveCache = resolve; }));
+            const pendingCache = raceCache.source.start();
+            await vi.waitFor(() => expect(resolveCache).toBeTypeOf('function'));
+            if (action === 'stop') raceCache.source.stop(); else raceCache.source.destroy();
+            resolveCache({success: true, hit: true, cues: [{startMs: 0, durationMs: 1000, text: 'Stale.'}]});
+            await pendingCache;
+            expect(raceCache.source.cues).toEqual([]);
+        }
+    });
 });

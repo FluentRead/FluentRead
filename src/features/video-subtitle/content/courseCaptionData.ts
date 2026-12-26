@@ -7,6 +7,7 @@
 import type {VideoCoursePlatform} from '@/src/core/config/videoCourse';
 import {finalizeVideoSubtitleCues, type VideoSubtitleCue} from './youtubeSubtitleData';
 import {captionLanguageMatch, getCourseraLectureId} from './platforms';
+import {querySelectorAllDeep} from '@/src/shared/dom/shadowQuery';
 
 export type CourseCaptionPlatform = VideoCoursePlatform | 'coursera';
 
@@ -70,7 +71,13 @@ export function getCourseCaptionRequest(platform: CourseCaptionPlatform, url: UR
     if (import.meta.env.BROWSER !== 'userscript' && platform === 'coursera') {
         const id = getCourseraLectureId(url.pathname);
         if (!id) return null;
-        const tracks = Array.from(video.querySelectorAll('track[src]')).flatMap(track => {
+        let trackElements: Element[];
+        try {
+            trackElements = querySelectorAllDeep(video, 'track[src]');
+        } catch {
+            trackElements = Array.from(video.querySelectorAll('track[src]'));
+        }
+        const tracks = trackElements.flatMap(track => {
             if (!['subtitles', 'captions'].includes(track.getAttribute('kind') || 'subtitles')) return [];
             const language = track.getAttribute('srclang') || '';
             const source = resolveCourseCaptionUrl(track.getAttribute('src'), url, platform);

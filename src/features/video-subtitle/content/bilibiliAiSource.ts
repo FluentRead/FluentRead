@@ -11,6 +11,8 @@ import {VideoAiRequestSession} from './video-ai/requestSession';
 import {encodeVideoAiPcm16Base64} from './video-ai/audioWindow';
 import {requestDownloadedLocalVideoModels} from './localModelReadiness';
 import {sendVideoSubtitleRequest} from './backgroundClient';
+import {VideoTranscriptionCacheClient} from './transcriptionCacheClient';
+import type {VideoAiSubtitleCacheRequest} from '../transcriptionCache';
 import type {VideoLocalTranscriptionModel} from '../transcription';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
 
@@ -23,6 +25,7 @@ export interface BilibiliAiPorts {
     getProvider(): VideoTranscriptionProvider;
     getNativeBaseUrl(): string;
     changed(): void;
+    getCid?(part: string, signal: AbortSignal): Promise<number>;
 }
 
 export class BilibiliAiSource {
@@ -35,9 +38,13 @@ export class BilibiliAiSource {
     private disposed = false;
     private attempted = false;
     private automatic = false;
+    private cidAbort: AbortController | null = null;
+    private activeCacheRequest: VideoAiSubtitleCacheRequest | null = null;
+    private readonly cache: VideoTranscriptionCacheClient;
     private readonly requests = new VideoAiRequestSession(`bilibili:${crypto.randomUUID()}`);
     private readonly capture: VideoAiFullCaptureController;
     constructor(private readonly ports: BilibiliAiPorts) {
+        this.cache = new VideoTranscriptionCacheClient(ports.send);
         const cancel = (session: number, reason: string) => {
             const identity = this.requests.read(session);
             if (identity) void sendVideoSubtitleRequest(ports.send, {type: 'fluentReadCancelLocalVideoTranscription', ...identity, reason})
@@ -62,8 +69,14 @@ export class BilibiliAiSource {
                 return response;
             },
             onCuesProgress: cues => { this.cues = cues; ports.changed(); },
-            onTranscriptionComplete: async cues => { this.cues = cues; },
-            onError: error => { this.cues = []; this.status = 'error'; this.error = error.message; ports.changed(); },
+            onTranscriptionComplete: async (cues, sessionId) => {
+                this.cues = cues;
+                const cacheRequest = this.activeCacheRequest;
+                if (!this.disposed && cacheRequest && cues.length > 0 && sessionId === this.capture.getSessionId()) {
+                    await this.cache.set(cacheRequest, cues);
+                }
+            },
+            onError: error => { this.activeCacheRequest = null; this.cues = []; this.status = 'error'; this.error = error.message; ports.changed(); },
             onStateChange: () => ports.changed(),
             onProgress: progress => {
                 this.progress = progress.progress;
@@ -71,6 +84,17 @@ export class BilibiliAiSource {
                 ports.changed();
             },
         });
+    }
+    private buildCacheRequest(cid: number): VideoAiSubtitleCacheRequest {
+        const provider = this.ports.getProvider();
+        const model = provider === 'native-qwen' ? NATIVE_QWEN_ASR_MODEL : this.ports.getModel();
+        return {
+            source: {mediaId: `bilibili:${this.key}:${cid}`},
+            model,
+            videoSourceLanguage: this.ports.getLanguage(),
+            provider,
+            ...(provider === 'native-qwen' ? {nativeBaseUrl: this.ports.getNativeBaseUrl()} : {}),
+        };
     }
     sync(key: string): void {
         if (this.disposed || key === this.key) return;
@@ -82,11 +106,38 @@ export class BilibiliAiSource {
         this.attempted = true; this.automatic = automatic; this.error = ''; this.status = 'checking';
         const revision = ++this.revision;
         const model = this.ports.getModel();
+        let pendingCacheRequest: VideoAiSubtitleCacheRequest | null = null;
         this.ports.changed();
         try {
+            if (this.ports.getCid) {
+                const controller = new AbortController();
+                this.cidAbort = controller;
+                try {
+                    const cid = await this.ports.getCid(this.key, controller.signal);
+                    if (revision !== this.revision || this.disposed) return;
+                    if (Number.isSafeInteger(cid) && cid > 0) {
+                        pendingCacheRequest = this.buildCacheRequest(cid);
+                        const cached = await this.cache.get(pendingCacheRequest);
+                        if (revision !== this.revision || this.disposed) return;
+                        if (cached && cached.length > 0) {
+                            this.activeCacheRequest = pendingCacheRequest;
+                            this.cues = cached;
+                            this.progress = 1;
+                            this.status = 'ready';
+                            this.ports.changed();
+                            return;
+                        }
+                    }
+                } catch {
+                    if (revision !== this.revision || this.disposed) return;
+                } finally {
+                    if (this.cidAbort === controller) this.cidAbort = null;
+                }
+            }
             const models = this.ports.getProvider() === 'native-qwen' ? [model] : await requestDownloadedLocalVideoModels(this.ports.send);
             if (revision !== this.revision || this.disposed) return;
             if (!models.includes(model)) throw new Error('请先在视频设置中下载所选本地 AI 模型，再点击生成 AI 字幕');
+            this.activeCacheRequest = pendingCacheRequest;
             this.status = 'running';
             this.capture.start();
         } catch (error) {
@@ -102,9 +153,28 @@ export class BilibiliAiSource {
         if (this.automatic) this.stop();
     }
     private reset(): void {
-        ++this.revision; this.capture.cancel(); this.cues = []; this.status = 'idle'; this.error = ''; this.progress = 0; this.attempted = false; this.automatic = false;
+        ++this.revision;
+        this.cidAbort?.abort();
+        this.cidAbort = null;
+        this.activeCacheRequest = null;
+        this.cache.dispose();
+        this.capture.cancel();
+        this.cues = [];
+        this.status = 'idle';
+        this.error = '';
+        this.progress = 0;
+        this.attempted = false;
+        this.automatic = false;
     }
     destroy(): void {
-        this.disposed = true; ++this.revision; this.capture.destroy(); this.requests.dispose(); this.cues = [];
+        this.disposed = true;
+        ++this.revision;
+        this.cidAbort?.abort();
+        this.cidAbort = null;
+        this.activeCacheRequest = null;
+        this.cache.dispose();
+        this.capture.destroy();
+        this.requests.dispose();
+        this.cues = [];
     }
 }

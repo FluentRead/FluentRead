@@ -91,4 +91,38 @@ describe('VideoPretranslationController', () => {
     expect(prime).toHaveBeenCalledOnce();
     controller.destroy();
   });
+
+  it('过滤 partial 流式字幕并在尾句未定稿时防抖延迟预取，定稿后立即触发', async () => {
+    const {filterStabilizedPretranslationCues, DEFAULT_PARTIAL_SETTLE_DEBOUNCE_MS} = await import('@/src/features/video-subtitle/content/pretranslationController');
+    const finalized = [
+      {startMs: 0, durationMs: 1000, text: 'A'},
+      {startMs: 1000, durationMs: 1000, text: 'B', partial: false},
+    ];
+    expect(filterStabilizedPretranslationCues(finalized)).toBe(finalized);
+    const mixed = [
+      {startMs: 0, durationMs: 1000, text: 'A'},
+      {startMs: 1000, durationMs: 1000, text: 'B', partial: true},
+    ];
+    expect(filterStabilizedPretranslationCues(mixed)).toEqual([{startMs: 0, durationMs: 1000, text: 'A'}]);
+
+    vi.useFakeTimers();
+    const prime = vi.fn();
+    const controller = new VideoPretranslationController(prime, vi.fn());
+    controller.scheduleStabilized(mixed, true);
+    expect(prime).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(DEFAULT_PARTIAL_SETTLE_DEBOUNCE_MS - 100);
+    // Repeated in-place streaming revisions reset the settle debounce timer.
+    controller.scheduleStabilized(mixed, true);
+    vi.advanceTimersByTime(DEFAULT_PARTIAL_SETTLE_DEBOUNCE_MS - 1);
+    expect(prime).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(prime).toHaveBeenCalledOnce();
+
+    controller.scheduleStabilized(finalized, true);
+    expect(prime).toHaveBeenCalledTimes(2);
+    controller.scheduleStabilized(finalized, false);
+    vi.advanceTimersByTime(120);
+    expect(prime).toHaveBeenCalledTimes(3);
+    controller.destroy();
+  });
 });

@@ -6,7 +6,14 @@
  */
 import {sha256Hex} from '@/src/shared/function/sha256';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
-import {buildVideoAiSubtitleVideoKey, normalizeCompletedVideoAiSubtitleCues, type VideoAiSubtitleCacheRequest, type VideoAiSubtitleCacheSource} from '../transcriptionCache';
+import {
+  buildVideoAiSubtitleCacheIdentity,
+  buildVideoAiSubtitleVideoKey,
+  normalizeCacheMediaUrl,
+  normalizeCompletedVideoAiSubtitleCues,
+  type VideoAiSubtitleCacheRequest,
+  type VideoAiSubtitleCacheSource,
+} from '../transcriptionCache';
 
 /** 元数据补全或暂时缺失不代表换视频；两边都有媒体 ID 时优先拒绝真正的媒体冲突。 */
 export function isSameVideoTranscriptionMedia(previous: VideoAiSubtitleCacheSource, next: VideoAiSubtitleCacheSource): boolean {
@@ -83,12 +90,24 @@ export function getVideoTranscriptionCacheRequest(
   const page = new URL(href);
   if (!/(^|\.)(x|twitter)\.com$/i.test(page.hostname)) {
     const stream = video.srcObject;
-    if (stream && !streamIds.has(stream)) streamIds.set(stream, `stream:${++streamSequence}`);
-    const source = stream ? streamIds.get(stream) : video.currentSrc || video.src || video.querySelector<HTMLSourceElement>('source[src]')?.src;
-    if (!source) return null;
-    // 完整地址只参与摘要，查询参数中的媒体 ID 不丢失，签名和凭据也不写入缓存身份。
+    if (stream) {
+      if (!streamIds.has(stream)) streamIds.set(stream, `stream:${++streamSequence}`);
+      return {source: {mediaId: streamIds.get(stream)!}, model, videoSourceLanguage: language};
+    }
+    const rawSource = video.currentSrc || video.src || video.querySelector<HTMLSourceElement>('source[src]')?.src;
+    if (!rawSource) return null;
+    const trimmedSource = rawSource.trim();
+    if (/^(?:blob|data):/iu.test(trimmedSource)) {
+      return {source: {directSource: trimmedSource}, model, videoSourceLanguage: language};
+    }
+    const normalizedSource = normalizeCacheMediaUrl(trimmedSource);
+    if (!normalizedSource) return null;
+    // 归一化后的地址只参与摘要，去除易变签名/过期参数并保留业务媒体 ID。
     let identity = htmlIdentities.get(video);
-    if (!identity || identity.source !== source) {identity = {source, mediaId: `html:${sha256Hex(source)}`}; htmlIdentities.set(video, identity);}
+    if (!identity || identity.source !== normalizedSource) {
+      identity = {source: normalizedSource, mediaId: `html:${sha256Hex(normalizedSource)}`};
+      htmlIdentities.set(video, identity);
+    }
     return {source: {mediaId: identity.mediaId}, model, videoSourceLanguage: language};
   }
   const post = video.closest('article');
@@ -228,6 +247,7 @@ export class VideoTranscriptionCacheClient {
     this.pendingCancels.clear();
   }
   async get(request: VideoAiSubtitleCacheRequest): Promise<VideoSubtitleCue[] | null> {
+    if (!buildVideoAiSubtitleCacheIdentity(request)) return null;
     let timer!: ReturnType<typeof setTimeout>;
     let cancel!: () => void;
     const timeout = new Promise<undefined>(resolve => {
@@ -255,6 +275,7 @@ export class VideoTranscriptionCacheClient {
     }
   }
   async set(request: VideoAiSubtitleCacheRequest, cues: readonly VideoSubtitleCue[]): Promise<void> {
+    if (!buildVideoAiSubtitleCacheIdentity(request)) return;
     try { await this.send({type: 'fluentReadSetVideoAiSubtitleCache', ...request, cues}); }
     catch { /* 缓存失败不影响本次已完成字幕。 */ }
   }

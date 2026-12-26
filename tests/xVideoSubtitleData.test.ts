@@ -3,7 +3,9 @@ import {
   cleanSubtitleText,
   decodeHtmlEntities,
   createXSubtitleResourcePayload,
+  isSubtitleManifestOrSidecarUrl,
   isXSubtitleResourceUrl,
+  parseHlsSubtitleManifest,
   parseWebVttSubtitleResponse,
   parseXSubtitleResource,
   parseTimestamp,
@@ -270,5 +272,44 @@ describe('X 视频字幕资源', () => {
         {url: mp4B},
       ],
     });
+  });
+
+  it('generalizes HLS #EXT-X-MEDIA:TYPE=SUBTITLES and WebVTT discovery beyond twimg.com while blocking credentials and cross-origin HTTP', () => {
+    expect(isSubtitleManifestOrSidecarUrl('https://cdn.example.org/course/subtitles/en.m3u8')).toBe(true);
+    expect(isSubtitleManifestOrSidecarUrl('https://cdn.example.org/course/en.vtt')).toBe(true);
+    expect(isSubtitleManifestOrSidecarUrl('http://localhost:8080/media/en.vtt', 'http://localhost:8080')).toBe(true);
+    expect(isSubtitleManifestOrSidecarUrl('http://evil.example.org/media/en.vtt', 'http://localhost:8080')).toBe(false);
+    expect(isSubtitleManifestOrSidecarUrl('https://user:pass@cdn.example.org/en.vtt')).toBe(false);
+    expect(isSubtitleManifestOrSidecarUrl('https://cdn.example.org/video.mp4')).toBe(false);
+    expect(isSubtitleManifestOrSidecarUrl('not a url')).toBe(false);
+    expect(isSubtitleManifestOrSidecarUrl('')).toBe(false);
+
+    const master = parseHlsSubtitleManifest(
+      '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="en",URI="subs/en.m3u8"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="ja",URI="http://evil.example.org/ja.m3u8"\n',
+      'https://cdn.example.org/video/master.m3u8',
+    );
+    expect(master.resources).toEqual([{
+      url: 'https://cdn.example.org/video/subs/en.m3u8',
+      offsetMs: 0,
+      languageCode: 'en',
+    }]);
+
+    const sameOriginHttp = parseHlsSubtitleManifest(
+      '#EXTM3U\n#EXTINF:4.0,\npart-0.vtt\n',
+      'http://localhost:8080/hls/en.m3u8',
+      {pageOrigin: 'http://localhost:8080'},
+    );
+    expect(sameOriginHttp.resources).toEqual([{
+      url: 'http://localhost:8080/hls/part-0.vtt',
+      offsetMs: 0,
+      languageCode: undefined,
+    }]);
+
+    const vtt = parseHlsSubtitleManifest(
+      'WEBVTT\n\n00:00:00.500 --> 00:00:02.000\nGeneralized sidecar.\n',
+      'https://cdn.example.org/hls/en.vtt',
+    );
+    expect(vtt.cues).toEqual([{startMs: 500, durationMs: 1500, text: 'Generalized sidecar.'}]);
+    expect(parseHlsSubtitleManifest('#EXTM3U\npart-0.vtt', 'http://other.example.org/master.m3u8')).toEqual({cues: [], resources: []});
   });
 });

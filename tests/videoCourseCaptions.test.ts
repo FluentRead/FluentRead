@@ -66,6 +66,23 @@ describe('课程字幕配置与身份', () => {
         expect(getCourseCaptionRequest('coursera', new URL('/learn/python/', coursera), element)).toBeNull();
         expect(getCourseCaptionRequest('coursera', coursera, video())).toBeNull();
         expect(resolveCourseCaptionUrl('https://captions.coursera.org.evil.test/test.vtt', coursera, 'coursera')).toBe('');
+
+        // Shadow DOM <track[src]> discovery alongside light DOM and safe closed-shadow/error fallback
+        const shadowDoc = parseHTML('<video></video>').document;
+        const shadowVideo = shadowDoc.querySelector('video') as unknown as HTMLVideoElement;
+        const shadowRoot = shadowDoc.createElement('div');
+        shadowRoot.innerHTML = '<track kind="subtitles" srclang="en" src="https://captions.coursera.org/shadow.en.vtt">';
+        Object.defineProperty(shadowVideo, 'shadowRoot', {configurable: true, value: shadowRoot});
+        expect(getCourseCaptionRequest('coursera', coursera, shadowVideo, 'auto', 'zh-Hans')).toMatchObject({
+            id: 'Ab12', language: 'en', url: 'https://captions.coursera.org/shadow.en.vtt',
+        });
+        Object.defineProperty(shadowVideo, 'shadowRoot', {configurable: true, value: null});
+        expect(getCourseCaptionRequest('coursera', coursera, shadowVideo, 'auto', 'zh-Hans')).toBeNull();
+        const throwingVideo = parseHTML('<video><track kind="captions" srclang="es" src="/light.es.vtt"></video>').document.querySelector('video') as unknown as HTMLVideoElement;
+        Object.defineProperty(throwingVideo, 'shadowRoot', {configurable: true, get() { throw new Error('blocked'); }});
+        expect(getCourseCaptionRequest('coursera', coursera, throwingVideo, 'auto', 'zh-Hans')).toMatchObject({
+            language: 'es', url: 'https://www.coursera.org/light.es.vtt',
+        });
     });
     it.each([
         ['/video/BV1xx411c7mD/?p=2', 'BV1xx411c7mD:2'], ['/zh-Hans/video/av123?p=3', 'av123:3'],

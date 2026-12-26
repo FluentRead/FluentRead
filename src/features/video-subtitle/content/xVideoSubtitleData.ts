@@ -285,28 +285,53 @@ export function languageCodeFromUrl(url: string): string | undefined {
   return match[1];
 }
 
+export function isSubtitleManifestOrSidecarUrl(value: string, pageOrigin?: string): boolean {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_RESOURCE_URL_LENGTH) return false;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) return false;
+    const allowedScheme = url.protocol === 'https:'
+      || (Boolean(pageOrigin) && url.origin === pageOrigin && url.protocol === 'http:');
+    return allowedScheme && /(?:\.m3u8|\.vtt|\.webvtt|\/captions\/|\/subtitles?\/)/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export interface HlsSubtitleManifestOptions {
+  segmentStartMs?: number;
+  allowUrl?: (url: string) => boolean;
+  pageOrigin?: string;
+}
+
 /**
- * 解析 X 的字幕 master/media playlist。master playlist 通常通过
- * #EXT-X-MEDIA:TYPE=SUBTITLES 指向语言 playlist，media playlist 再列出
- * 带时间偏移的 WebVTT 分片。
+ * 通用 HLS 字幕 master/media playlist 与 WebVTT sidecar 解析器。
+ * 默认允许 HTTPS 或同源 HTTP 字幕 rendition；站点桥接可传入更严格的 allowUrl（如 X 的 *.twimg.com）。
  */
-export function parseXSubtitleResource(source: string, baseUrl: string, segmentStartMs = 0): ParsedXSubtitleResource {
+export function parseHlsSubtitleManifest(
+  source: string,
+  baseUrl: string,
+  options?: HlsSubtitleManifestOptions,
+): ParsedXSubtitleResource {
   if (typeof source !== 'string' || source.length > MAX_SUBTITLE_SOURCE_LENGTH) return {cues: [], resources: []};
   try {
     const parsedBase = new URL(baseUrl);
-    if (parsedBase.protocol !== 'https:') return {cues: [], resources: []};
+    const allowedBase = parsedBase.protocol === 'https:'
+      || (Boolean(options?.pageOrigin) && parsedBase.origin === options!.pageOrigin && parsedBase.protocol === 'http:');
+    if (!allowedBase) return {cues: [], resources: []};
   } catch {
     return {cues: [], resources: []};
   }
   const trimmed = source.trim();
   if (/^WEBVTT(?:\s|$)/i.test(trimmed)) {
-    return { cues: parseWebVttSubtitleResponse(trimmed, segmentStartMs), resources: [] };
+    return { cues: parseWebVttSubtitleResponse(trimmed, options?.segmentStartMs ?? 0), resources: [] };
   }
   // 完整 HLS 列表有 EXTM3U 头；桥接也允许单独捕获的字幕 MEDIA 标签。
   // 不能把 200 错误页或普通正文当作相对资源。
   if (!/^#EXTM3U(?:\s|$)/i.test(trimmed)
     && !/^\s*#EXT-X-MEDIA:[^\n]*TYPE=SUBTITLES/im.test(trimmed)) return {cues: [], resources: []};
 
+  const allowUrl = options?.allowUrl ?? ((url: string) => isSubtitleManifestOrSidecarUrl(url, options?.pageOrigin));
   const resources: XSubtitleResource[] = [];
   const lines = trimmed.replace(/\r/g, '').split('\n');
   const hasSubtitleMediaTag = lines.some((line) => /#EXT-X-MEDIA:/i.test(line) && /TYPE=SUBTITLES/i.test(line));
@@ -320,7 +345,7 @@ export function parseXSubtitleResource(source: string, baseUrl: string, segmentS
     if (normalized.startsWith('#EXT-X-MEDIA:') && /TYPE=SUBTITLES/i.test(normalized)) {
       const resourceUrl = readAttribute(normalized, 'URI');
       const resolvedUrl = resourceUrl ? resolveResourceUrl(resourceUrl, baseUrl) : null;
-      if (resolvedUrl && isXSubtitleResourceUrl(resolvedUrl)) {
+      if (resolvedUrl && allowUrl(resolvedUrl)) {
         resources.push({
           url: resolvedUrl,
           offsetMs: 0,
@@ -338,7 +363,7 @@ export function parseXSubtitleResource(source: string, baseUrl: string, segmentS
 
     if (normalized.startsWith('#') || hasSubtitleMediaTag) continue;
     const resolvedUrl = resolveResourceUrl(normalized, baseUrl);
-    if (!resolvedUrl || !isXSubtitleResourceUrl(resolvedUrl)) continue;
+    if (!resolvedUrl || !allowUrl(resolvedUrl)) continue;
 
     resources.push({
       url: resolvedUrl,
@@ -350,6 +375,15 @@ export function parseXSubtitleResource(source: string, baseUrl: string, segmentS
   }
 
   return { cues: [], resources };
+}
+
+/**
+ * 解析 X 的字幕 master/media playlist。master playlist 通常通过
+ * #EXT-X-MEDIA:TYPE=SUBTITLES 指向语言 playlist，media playlist 再列出
+ * 带时间偏移的 WebVTT 分片。
+ */
+export function parseXSubtitleResource(source: string, baseUrl: string, segmentStartMs = 0): ParsedXSubtitleResource {
+  return parseHlsSubtitleManifest(source, baseUrl, {segmentStartMs, allowUrl: isXSubtitleResourceUrl});
 }
 
 export function isXSubtitleResourceUrl(value: string): boolean {

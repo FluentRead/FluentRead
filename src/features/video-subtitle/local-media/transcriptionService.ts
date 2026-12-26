@@ -5,9 +5,16 @@
  * 模块边界：不直接操作 DOM 或持有 Object URL，后台消息、解码与翻译能力均通过端口注入，销毁或取消时主动通知后台释放推理流。
  */
 import {isAbortError} from '@/src/shared/function/abort';
+import {services} from '@/src/core/config/catalog';
 import type {VideoTranscriptionProvider} from '@/src/core/config/model';
 import {NATIVE_QWEN_ASR_MODEL} from '@/src/core/messaging/video';
+import {localModelResidencyLimit} from '@/src/shared/onnx/modelResidency';
 import {normalizeVideoLocalTranscriptionModel, type VideoLocalTranscriptionModel} from '../transcription';
+import {
+    computeLocalMediaCacheFingerprint,
+    VIDEO_AI_SUBTITLE_CACHE_GET_MESSAGE,
+    VIDEO_AI_SUBTITLE_CACHE_SET_MESSAGE,
+} from '../transcriptionCache';
 import {sendVideoSubtitleRequest} from '../content/backgroundClient';
 import {requestDownloadedLocalVideoModels} from '../content/localModelReadiness';
 import {encodeVideoAiPcm16Base64} from '../content/video-ai/audioWindow';
@@ -190,6 +197,7 @@ export interface LocalMediaTranscriptionPorts {
     getTargetLanguage(): string;
     getProvider(): VideoTranscriptionProvider;
     getNativeBaseUrl(): string;
+    getTranslationService?: () => string;
     decode?: LocalMediaDecodePorts;
     directBinary?: LocalMediaDirectBinaryTransport | null;
     onUpdate(snapshot: LocalMediaSessionSnapshot): void;
@@ -197,6 +205,65 @@ export interface LocalMediaTranscriptionPorts {
 
 const TRANSLATION_CONCURRENCY = 3;
 const TRANSLATION_PROGRESS_THROTTLE_MS = 150;
+
+function shouldPhaseSeparateTranslation(
+    provider: VideoTranscriptionProvider,
+    translationService: string | undefined,
+): boolean {
+    const isLocalMt = translationService === services.localTranslation || translationService === services.chromeTranslator;
+    return isLocalMt && (provider !== 'native-qwen' || localModelResidencyLimit() === 1);
+}
+
+async function buildLocalMediaCacheRequest(
+    source: LocalMediaAudioSource,
+    provider: VideoTranscriptionProvider,
+    model: VideoLocalTranscriptionModel,
+    sourceLanguage: string,
+    nativeBaseUrl: string,
+): Promise<Record<string, unknown> | null> {
+    if (typeof Blob === 'undefined' || !(source instanceof Blob)) return null;
+    try {
+        const fingerprint = await computeLocalMediaCacheFingerprint(source);
+        return {
+            source: {mediaId: fingerprint},
+            model: provider === 'native-qwen' ? NATIVE_QWEN_ASR_MODEL : model,
+            sourceLanguage,
+            provider,
+            ...(provider === 'native-qwen' ? {nativeBaseUrl} : {}),
+        };
+    } catch {
+        return null;
+    }
+}
+
+async function readLocalMediaCachedCues(
+    send: LocalMediaTranscriptionPorts['send'],
+    cacheRequest: Record<string, unknown>,
+): Promise<VideoSubtitleCue[] | null> {
+    try {
+        const response = await send({
+            type: VIDEO_AI_SUBTITLE_CACHE_GET_MESSAGE,
+            ...cacheRequest,
+        }) as {success?: unknown; hit?: unknown; cues?: unknown} | null;
+        if (!response || response.success !== true || response.hit !== true || !Array.isArray(response.cues) || response.cues.length === 0) {
+            return null;
+        }
+        const cues: VideoSubtitleCue[] = [];
+        for (const item of response.cues) {
+            if (!item || typeof item !== 'object') return null;
+            const cue = item as {startMs?: unknown; durationMs?: unknown; text?: unknown};
+            if (typeof cue.startMs !== 'number' || !Number.isFinite(cue.startMs)
+                || typeof cue.durationMs !== 'number' || !Number.isFinite(cue.durationMs)
+                || typeof cue.text !== 'string' || !cue.text.trim()) {
+                return null;
+            }
+            cues.push({startMs: cue.startMs, durationMs: cue.durationMs, text: cue.text});
+        }
+        return cues;
+    } catch {
+        return null;
+    }
+}
 
 function normalizeTranslationKey(text: string): string {
     return text.trim().replace(/\s+/gu, ' ');
@@ -302,6 +369,29 @@ export class LocalMediaTranscriptionSession {
         try {
             const provider = this.ports.getProvider();
             const model = normalizeVideoLocalTranscriptionModel(this.ports.getModel());
+            const sourceLanguage = this.ports.getSourceLanguage();
+            const nativeBaseUrl = this.ports.getNativeBaseUrl();
+            const cacheRequest = await buildLocalMediaCacheRequest(source, provider, model, sourceLanguage, nativeBaseUrl);
+            if (!this.isCurrent(revision, controller.signal)) return false;
+            if (cacheRequest) {
+                const cachedCues = await readLocalMediaCachedCues(this.ports.send, cacheRequest);
+                if (!this.isCurrent(revision, controller.signal)) return false;
+                if (cachedCues) {
+                    this.cues = cachedCues;
+                    const lastCue = cachedCues[cachedCues.length - 1]!;
+                    this.durationMs = Math.max(0, lastCue.startMs + lastCue.durationMs);
+                    const shouldTranslateCached = typeof translateAfter === 'function' ? translateAfter() : translateAfter;
+                    if (shouldTranslateCached) {
+                        await this.runTranslationPass(revision, controller.signal);
+                        if (!this.isCurrent(revision, controller.signal)) return false;
+                    }
+                    this.phase = 'ready';
+                    this.progress = 1;
+                    this.controller = null;
+                    this.emit();
+                    return true;
+                }
+            }
             if (provider !== 'native-qwen') {
                 const downloaded = await requestDownloadedLocalVideoModels(this.ports.send);
                 if (!this.isCurrent(revision, controller.signal)) return false;
@@ -313,8 +403,8 @@ export class LocalMediaTranscriptionSession {
             const identity = this.requests.start(
                 revision,
                 provider === 'native-qwen' ? NATIVE_QWEN_ASR_MODEL : model,
-                this.ports.getSourceLanguage(),
-                {provider, nativeBaseUrl: this.ports.getNativeBaseUrl()},
+                sourceLanguage,
+                {provider, nativeBaseUrl},
             )!;
             const preparePromise = sendVideoSubtitleRequest(this.ports.send, {
                 type: 'fluentReadPrepareLocalVideoModel',
@@ -351,6 +441,69 @@ export class LocalMediaTranscriptionSession {
             });
             let dirtyFromMs = Infinity;
             let attributedEndMs = 0;
+
+            const phaseSeparate = shouldPhaseSeparateTranslation(provider, this.ports.getTranslationService?.());
+            const targetLanguage = this.ports.getTargetLanguage();
+            const pipelineResults = new Map<string, string>();
+            const pipelineErrors = new Map<string, string>();
+            const pipelineQueued = new Set<string>();
+            const pipelineQueue: string[] = [];
+            let pipelineActive = 0;
+            let pipelineWaiters: Array<() => void> = [];
+            const notifyPipelineIdle = () => {
+                if (pipelineActive === 0 && pipelineQueue.length === 0) {
+                    const waiters = pipelineWaiters;
+                    pipelineWaiters = [];
+                    waiters.forEach(resolve => resolve());
+                }
+            };
+            const pumpPipeline = () => {
+                while (pipelineActive < TRANSLATION_CONCURRENCY && pipelineQueue.length > 0) {
+                    if (!this.isCurrent(revision, controller.signal)) {
+                        pipelineQueue.length = 0;
+                        notifyPipelineIdle();
+                        return;
+                    }
+                    const text = pipelineQueue.shift()!;
+                    pipelineActive += 1;
+                    void Promise.resolve()
+                        .then(() => this.ports.translate(text, controller.signal, sourceLanguage))
+                        .then(
+                            translated => {
+                                if (this.isCurrent(revision, controller.signal)) {
+                                    pipelineResults.set(text, translated);
+                                }
+                            },
+                            error => {
+                                if (this.isCurrent(revision, controller.signal) && !isAbortError(error)) {
+                                    pipelineErrors.set(text, error instanceof Error ? error.message : '翻译失败');
+                                }
+                            },
+                        )
+                        .finally(() => {
+                            pipelineActive -= 1;
+                            pumpPipeline();
+                            notifyPipelineIdle();
+                        });
+                }
+            };
+            const enqueuePipelineCues = (cues: readonly VideoSubtitleCue[]) => {
+                if (windows.length <= 1 || phaseSeparate) return;
+                const allowNow = typeof translateAfter === 'function' ? translateAfter() : translateAfter;
+                if (!allowNow) return;
+                for (const cue of cues) {
+                    const key = normalizeTranslationKey(cue.text);
+                    if (!key || pipelineQueued.has(key) || isVideoSubtitleInTargetLanguage(key, targetLanguage)) continue;
+                    pipelineQueued.add(key);
+                    pipelineQueue.push(key);
+                }
+                pumpPipeline();
+            };
+            const waitForPipelineDrain = (): Promise<void> => (
+                pipelineActive === 0 && pipelineQueue.length === 0
+                    ? Promise.resolve()
+                    : new Promise<void>(resolve => { pipelineWaiters.push(resolve); })
+            );
 
             const absorb = (incoming: VideoAiStabilizedCue[]) => {
                 for (const cue of incoming) {
@@ -429,7 +582,10 @@ export class LocalMediaTranscriptionSession {
                 const stable = stableMerger.merge(nonPartial, dirtyFromMs)
                     .map(({startMs, durationMs, text}) => ({startMs, durationMs, text}));
                 dirtyFromMs = Infinity;
-                if (stable.length > 0) this.cues = stable;
+                if (stable.length > 0) {
+                    this.cues = stable;
+                    enqueuePipelineCues(stable);
+                }
                 this.emit();
             }
             } finally {
@@ -437,16 +593,30 @@ export class LocalMediaTranscriptionSession {
             }
 
             absorb(stabilizer.flush(0, true));
-            const finalCues = finalizeTranscriptCues([...cueMap.values()]);
+            const finalCues: LocalMediaCue[] = finalizeTranscriptCues([...cueMap.values()]);
             this.cancelBackendStream(revision, 'complete');
             if (finalCues.length === 0) {
                 throw new Error('未识别出可读字幕，请确认媒体包含清晰人声或切换更大的本地模型后重试');
+            }
+            if (cacheRequest) {
+                void Promise.resolve(this.ports.send({
+                    type: VIDEO_AI_SUBTITLE_CACHE_SET_MESSAGE,
+                    ...cacheRequest,
+                    cues: finalCues,
+                })).catch(() => undefined);
             }
             this.cues = finalCues;
 
             const shouldTranslate = typeof translateAfter === 'function' ? translateAfter() : translateAfter;
             if (shouldTranslate) {
-                await this.runTranslationPass(revision, controller.signal);
+                await waitForPipelineDrain();
+                if (!this.isCurrent(revision, controller.signal)) return false;
+                for (const cue of this.cues) {
+                    const key = normalizeTranslationKey(cue.text);
+                    if (pipelineResults.has(key)) cue.translation = pipelineResults.get(key)!;
+                    else if (pipelineErrors.has(key)) cue.translationError = pipelineErrors.get(key)!;
+                }
+                await this.runTranslationPass(revision, controller.signal, true);
                 if (!this.isCurrent(revision, controller.signal)) return false;
             }
 
@@ -540,9 +710,9 @@ export class LocalMediaTranscriptionSession {
         this.cancelBackendStream(activeRevision, reason);
     }
 
-    private async runTranslationPass(revision: number, signal: AbortSignal): Promise<void> {
+    private async runTranslationPass(revision: number, signal: AbortSignal, skipErrored = false): Promise<void> {
         const pendingIndices = this.cues
-            .map((cue, index) => (!cue.translation ? index : -1))
+            .map((cue, index) => (!cue.translation && (!skipErrored || !cue.translationError) ? index : -1))
             .filter(index => index >= 0);
         if (pendingIndices.length === 0) return;
 

@@ -36,7 +36,8 @@ import type {BilibiliAiSource} from './bilibiliAiSource';
 import {normalizeVideoSubtitleModeHotkeyAction, resolveNextVideoSubtitleMenuMode, videoSubtitleModeHotkeyDisplayName} from '@/src/core/config/videoSubtitleShortcut';
 import {clearVideoSubtitleModeNotice, handleVideoSubtitleModeShortcutKeydown, notifyVideoSubtitleModeSwitch, videoSubtitleModeLabelKey, type VideoSubtitleModeShortcutPorts} from './modeShortcut';
 import {registerActiveVideoSubtitleModeController} from './activeModeController';
-import {subscribeVideoReadingMemoryChanges, translateVideoSubtitleWithMemory} from './readingMemory';
+import {subscribeVideoReadingMemoryChanges, translateVideoSubtitlesBatchWithMemory, translateVideoSubtitleWithMemory} from './readingMemory';
+import {filterStabilizedPretranslationCues} from './pretranslationController';
 import type {VideoTranslateContextOptions} from '@/src/services/translation/client';
 
 interface PlatformCaptionPorts {
@@ -45,6 +46,7 @@ interface PlatformCaptionPorts {
     config: Config;
     subscribe(listener: (config: Config) => void): () => void;
     translate(text: string, signal: AbortSignal, sourceLanguage?: string, contextOptions?: VideoTranslateContextOptions): Promise<string>;
+    translateBatch?(texts: string[], signal: AbortSignal, sourceLanguage?: string, contextOptions?: VideoTranslateContextOptions): Promise<string[]>;
     patch(patch: Partial<Config>): void;
     label(text: string): string;
     download?(srt: string, language: string, cues?: readonly VideoSubtitleCue[], format?: SubtitleExportFormat): void;
@@ -107,21 +109,50 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     let usingAiCues = false;
     const activeCues = () => timeline.status === 'ready' ? timeline.cues : ai?.cues || [];
     const completeTimeline = () => timeline.status === 'ready' || ai?.status === 'ready';
-    const translateWithMemory = (text: string, signal: AbortSignal, sourceLanguage?: string) => translateVideoSubtitleWithMemory(text, signal, sourceLanguage, {
+    const memoryPorts = () => ({
         getHref: () => window.location.href,
         getSourceLanguageFallback: () => (usingAiCues ? config.videoSourceLanguage : timeline.language) || config.from || 'auto',
         getTargetLanguage: () => config.to,
         getCues: activeCues,
         config,
-        translate: (source, abort, lang, contextOptions) => (
+        translate: (source: string, abort?: AbortSignal, lang?: string, contextOptions?: VideoTranslateContextOptions) => (
             contextOptions
                 ? ports.translate(source, abort!, lang, contextOptions)
                 : lang !== undefined
                     ? ports.translate(source, abort!, lang)
                     : ports.translate(source, abort!)
         ),
+        ...(ports.translateBatch
+            ? {
+                translateBatch: (sources: string[], abort?: AbortSignal, lang?: string, contextOptions?: VideoTranslateContextOptions) => (
+                    ports.translateBatch!(sources, abort!, lang, contextOptions)
+                ),
+            }
+            : {}),
     });
-    const cache = new VideoTranslationCache((text, signal) => translateWithMemory(text, signal, usingAiCues ? config.videoSourceLanguage : undefined));
+    const translateWithMemory = (text: string, signal: AbortSignal, sourceLanguage?: string, prefetch?: boolean) => (
+        translateVideoSubtitleWithMemory(
+            text,
+            signal,
+            sourceLanguage,
+            memoryPorts(),
+            prefetch === undefined ? undefined : {prefetch},
+        )
+    );
+    const cache = new VideoTranslationCache(
+        (text, signal, prefetch) => translateWithMemory(text, signal, usingAiCues ? config.videoSourceLanguage : undefined, prefetch),
+        ports.translateBatch
+            ? {
+                translateBatch: (texts, signal, prefetch) => translateVideoSubtitlesBatchWithMemory(
+                    texts,
+                    signal,
+                    usingAiCues ? config.videoSourceLanguage : undefined,
+                    memoryPorts(),
+                    {prefetch},
+                ),
+            }
+            : undefined,
+    );
     const readings = new VideoReadingAnnotationSession(annotateVideoReading);
     const trackModes = new Map<TextTrack, {previous: TextTrackMode; applied: TextTrackMode}>();
     const captionVisibility = new Map<HTMLElement, {value: string; priority: string}>();
@@ -651,8 +682,9 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         }
     };
     const primeUpcomingCues = (cues: readonly VideoSubtitleCue[], time: number) => {
-        if (!cues.length || !video || video.paused || config.videoSubtitleDisplayMode === 'original-only') return;
-        cache.primeUpcoming(cues, time * 1000, getPretranslationWindowMs(), video.playbackRate, (text, prefetch) => cache.request(text, prefetch));
+        const stableCues = filterStabilizedPretranslationCues(cues);
+        if (!stableCues.length || !video || video.paused || config.videoSubtitleDisplayMode === 'original-only') return;
+        cache.primeUpcoming(stableCues, time * 1000, getPretranslationWindowMs(), video.playbackRate, (text, prefetch) => cache.request(text, prefetch));
     };
 
     const restoreCaptionVisibility = () => {

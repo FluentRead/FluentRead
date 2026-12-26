@@ -5,7 +5,7 @@
  * 模块边界：只执行传输；不启动服务或加载模型，不持有字幕会话，不推断字级时间戳或推理设备。
  */
 import {normalizeNativeAsrBaseUrl} from '@/src/core/config/nativeAsr';
-import {NATIVE_QWEN_ASR_MODEL, type VideoTranscriptionResult} from '@/src/core/messaging/video';
+import {NATIVE_QWEN_ASR_MODEL, type VideoTranscriptionResult, type VideoTranscriptionSegment} from '@/src/core/messaging/video';
 import {abortErrorFromSignal, cancelResponseReader, cancelUnreadResponseBody, createRuntimeAbortContext} from '@/src/platform/http/runtime';
 
 const SAMPLE_RATE = 16_000;
@@ -140,6 +140,26 @@ function waitForRetry(delayMs: number, signal: AbortSignal): Promise<void> {
     });
 }
 
+function parseTimestampItems(items: unknown, textField: 'text' | 'word'): VideoTranscriptionSegment[] {
+    if (!Array.isArray(items)) return [];
+    const parsed: VideoTranscriptionSegment[] = [];
+    for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const record = item as Record<string, unknown>;
+        const start = record.start;
+        const end = record.end;
+        const rawText = record[textField];
+        if (typeof start !== 'number' || !Number.isFinite(start) || start < 0) continue;
+        if (typeof end !== 'number' || !Number.isFinite(end) || end < start) continue;
+        if (typeof rawText !== 'string') continue;
+        const text = rawText.trim();
+        if (!text) continue;
+        const startMs = Math.round(start * 1_000);
+        parsed.push({startMs, endMs: Math.max(startMs, Math.round(end * 1_000)), text});
+    }
+    return parsed;
+}
+
 async function responseText(response: Response): Promise<string> {
     if (!response.body) throw new Error('原生转写响应为空');
     const reader = response.body.getReader();
@@ -176,11 +196,11 @@ export async function transcribeNativeQwenPcm16(
         throw new Error('原生转写源语言必须是ISO 639-1代码或auto');
     }
     const {blob, durationMs} = pcmWav(encoded);
-    const buildForm = () => {
+    const buildForm = (responseFormat: 'verbose_json' | 'json') => {
         const form = new FormData();
         form.append('file', blob, 'audio.wav');
         form.append('model', NATIVE_QWEN_ASR_MODEL);
-        form.append('response_format', 'json');
+        form.append('response_format', responseFormat);
         form.append('stream', 'false');
         if (language && language !== 'auto') form.append('language', language);
         return form;
@@ -190,23 +210,31 @@ export async function transcribeNativeQwenPcm16(
     let transcription: VideoTranscriptionResult;
     try {
         let response!: Response;
-        for (let attempt = 0; ; attempt += 1) {
+        let responseFormat: 'verbose_json' | 'json' = 'verbose_json';
+        let transientAttempt = 0;
+        for (;;) {
             try {
                 // Local audio requires native Fetch redirect/credential semantics, not a userscript transport.
                 response = await globalThis.fetch(url, {
-                    method: 'POST', body: buildForm(), signal: abort.signal,
+                    method: 'POST', body: buildForm(responseFormat), signal: abort.signal,
                     credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
                 });
             } catch (error) {
-                if (abort.signal.aborted || attempt >= MAX_TRANSIENT_RETRIES) throw error;
-                await waitForRetry(retryDelayMs(attempt, null), abort.signal);
+                if (abort.signal.aborted || transientAttempt >= MAX_TRANSIENT_RETRIES) throw error;
+                await waitForRetry(retryDelayMs(transientAttempt, null), abort.signal);
+                transientAttempt += 1;
                 continue;
             }
             if (response.ok) break;
             const retryAfter = response.headers.get('retry-after');
             cancelUnreadResponseBody(response);
-            if (TRANSIENT_HTTP_STATUSES.has(response.status) && attempt < MAX_TRANSIENT_RETRIES) {
-                await waitForRetry(retryDelayMs(attempt, retryAfter), abort.signal);
+            if (responseFormat === 'verbose_json' && (response.status === 400 || response.status === 422)) {
+                responseFormat = 'json';
+                continue;
+            }
+            if (TRANSIENT_HTTP_STATUSES.has(response.status) && transientAttempt < MAX_TRANSIENT_RETRIES) {
+                await waitForRetry(retryDelayMs(transientAttempt, retryAfter), abort.signal);
+                transientAttempt += 1;
                 continue;
             }
             throw new Error(`原生转写服务返回HTTP ${response.status}`);
@@ -216,8 +244,18 @@ export async function transcribeNativeQwenPcm16(
         if (!result || typeof result !== 'object' || !('text' in result) || typeof result.text !== 'string') {
             throw new Error('原生转写响应缺少text字符串');
         }
-        // Standard Qwen ASR JSON supplies text only, not word timing or device evidence.
-        transcription = {text: result.text, model: NATIVE_QWEN_ASR_MODEL, audioDurationMs: durationMs};
+        const rawRecord = result as Record<string, unknown>;
+        const parsedSegments = parseTimestampItems(rawRecord.segments, 'text');
+        const resolvedSegments = parsedSegments.length > 0 ? parsedSegments : parseTimestampItems(rawRecord.words, 'word');
+        transcription = resolvedSegments.length > 0
+            ? {
+                text: result.text,
+                model: NATIVE_QWEN_ASR_MODEL,
+                audioDurationMs: durationMs,
+                segments: resolvedSegments,
+                timingSource: 'model',
+            }
+            : {text: result.text, model: NATIVE_QWEN_ASR_MODEL, audioDurationMs: durationMs};
     } catch (error) {
         if (abort.didTimeout()) throw new Error('原生转写超时');
         if (abort.signal.aborted) throw abortErrorFromSignal(abort.signal);

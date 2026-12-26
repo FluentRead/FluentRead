@@ -22,6 +22,8 @@ import {
   VIDEO_AI_MODEL_REVISION,
   VIDEO_AI_Q4_MODEL_FILES,
   VIDEO_AI_Q8_MODEL_FILES,
+  VIDEO_AI_SENSEVOICE_MODEL_FILES,
+  VIDEO_AI_SENSEVOICE_MODEL_REVISION,
   VIDEO_AI_SMALL_MODEL_FILES,
   type VideoAiModelFile,
 } from './modelFiles';
@@ -48,6 +50,7 @@ const ALLOWED_FILES = new Set<string>([
   ...VIDEO_AI_FP16_MODEL_FILES,
   ...VIDEO_AI_SMALL_MODEL_FILES,
 ]);
+const ALLOWED_SENSEVOICE_FILES = new Set<string>(VIDEO_AI_SENSEVOICE_MODEL_FILES);
 
 export const supportsSharedVideoAiDirectory = supportsSharedModelDirectory;
 export const getSharedVideoAiDirectoryStatus = getSharedModelDirectoryStatus;
@@ -71,7 +74,29 @@ function parseModelFileIdentity(request: RequestInfo | URL): SharedModelEntryIde
   } catch {
     return undefined;
   }
-  if (url.origin !== 'https://modelscope.cn' || url.search || url.hash || url.username || url.password) return undefined;
+  if (url.search || url.hash || url.username || url.password) return undefined;
+  if (url.origin === 'https://huggingface.co') {
+    const match = url.pathname.match(/^\/csukuangfj\/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17\/resolve\/([^/]+)\/(.+)$/u);
+    if (!match) return undefined;
+    let revision: string;
+    let file: string;
+    try {
+      revision = decodeURIComponent(match[1]!);
+      file = decodeURIComponent(match[2]!);
+    } catch {
+      return undefined;
+    }
+    if (revision !== VIDEO_AI_SENSEVOICE_MODEL_REVISION || !ALLOWED_SENSEVOICE_FILES.has(file)) return undefined;
+    return {
+      namespace: 'whisper',
+      modelId: getVideoLocalTranscriptionModelId('sensevoice-small'),
+      revision,
+      file: file as VideoAiModelFile,
+      folder: 'sensevoice-small',
+      maxBytes: DEFAULT_MAX_SHARED_MODEL_FILE_BYTES,
+    };
+  }
+  if (url.origin !== 'https://modelscope.cn') return undefined;
   const match = url.pathname.match(/^\/models\/onnx-community\/whisper-(tiny|base|small)\/resolve\/([^/]+)\/(.+)$/u);
   if (!match) return undefined;
   const model = match[1] as VideoLocalTranscriptionModel;
@@ -172,7 +197,7 @@ export async function createSharedVideoAiModelCache(): Promise<SharedVideoAiMode
 export async function readSharedVideoAiModels(cache: VideoAiModelCache | undefined): Promise<VideoLocalTranscriptionModel[]> {
   if (!cache) return [];
   const available: VideoLocalTranscriptionModel[] = [];
-  for (const model of ['tiny', 'base', 'small'] as const) {
+  for (const model of ['tiny', 'base', 'small', 'sensevoice-small'] as const) {
     for (const files of getVideoAiModelFileSets(model)) {
       const complete = await Promise.all(files.map(async file => {
         const response = await cache.match(sharedModelFileUrl(model, file));
@@ -190,5 +215,8 @@ export async function readSharedVideoAiModels(cache: VideoAiModelCache | undefin
 }
 
 export function sharedModelFileUrl(model: VideoLocalTranscriptionModel, file: string): string {
+  if (model === 'sensevoice-small') {
+    return `https://huggingface.co/${getVideoLocalTranscriptionModelId(model)}/resolve/${VIDEO_AI_SENSEVOICE_MODEL_REVISION}/${file}`;
+  }
   return `https://modelscope.cn/models/${getVideoLocalTranscriptionModelId(model)}/resolve/${VIDEO_AI_MODEL_REVISION}/${file}`;
 }

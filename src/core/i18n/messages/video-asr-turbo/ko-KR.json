@@ -1,0 +1,11 @@
+{
+  "messages": {
+    "video.modelSenseVoiceName": "초고속 (SenseVoice)",
+    "video.modelSenseVoiceHint": "한/중/영/일/광둥어 초고속 인식(60 ms 단어 타임스탬프), 기타 언어는 Whisper Small 자동 전환",
+    "video.modelSenseVoiceLicense": "라이선스: FunASR Model License v1.1"
+  },
+  "legacy": {
+    "SenseVoice Small（极速模型）": "SenseVoice Small(초고속 모델)",
+    "中英日韩粤极速识别，提供 60 ms 词级时间戳；其他语言自动回退 Whisper Small。": "한/중/영/일/광둥어를 초고속으로 인식하며 60 ms 단어 타임스탬프를 제공합니다. 기타 언어는 Whisper Small로 자동 전환됩니다."
+  }
+}

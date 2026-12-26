@@ -13,6 +13,7 @@ import {
   toWorkerError,
 } from '@/src/shared/onnx/workerHelpers';
 import {
+  isSenseVoiceSupportedLanguage,
   normalizeVideoLocalTranscriptionModel,
   getVideoLocalTranscriptionWorkerTimeoutMs,
   VIDEO_LOCAL_TRANSCRIPTION_MODELS,
@@ -506,7 +507,10 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
   const workerAudio = boundedAudio.byteOffset === 0 && boundedAudio.byteLength === boundedAudio.buffer.byteLength
     ? boundedAudio
     : boundedAudio.slice();
-  const normalizedModel = normalizeVideoLocalTranscriptionModel(request.model);
+  const requestedModel = normalizeVideoLocalTranscriptionModel(request.model);
+  const normalizedModel = requestedModel === 'sensevoice-small' && !isSenseVoiceSupportedLanguage(request.sourceLanguage)
+    ? 'small'
+    : requestedModel;
   const canRecreateRetryFromSource = Boolean(request.audioPcm16 || request.audioPcm16Base64);
   const eagerRetryAudio = preferredDevice === 'wasm' || canRecreateRetryFromSource ? undefined : boundedAudio.slice();
   const buildRetryPayload = preferredDevice === 'wasm'
@@ -540,8 +544,8 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
     sourceLanguage: request.sourceLanguage,
     languageSessionKey: request.streamId,
     audio: workerAudio,
-  }, buildRetryPayload, [workerAudio.buffer], eagerRetryAudio ? [eagerRetryAudio.buffer] : [], getVideoLocalTranscriptionWorkerTimeoutMs(request.model));
-  if (response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
+  }, buildRetryPayload, [workerAudio.buffer], eagerRetryAudio ? [eagerRetryAudio.buffer] : [], getVideoLocalTranscriptionWorkerTimeoutMs(normalizedModel));
+  if (normalizedModel !== 'sensevoice-small' && response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
   if (activeStreamId === request.streamId) {
     firstAudioWarmLease = {streamId: request.streamId!, deadlineAt: 0};
     ensureStreamResidencyLease(request.streamId!);
@@ -551,7 +555,7 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
     segments: Array.isArray(response.segments) ? response.segments : [],
     model: typeof response.model === 'string'
       ? response.model
-      : normalizeVideoLocalTranscriptionModel(request.model),
+      : normalizedModel,
     backend: response.backend === 'webgpu' || response.backend === 'wasm' ? response.backend : undefined,
     gpuInfo: typeof response.gpuInfo === 'string' ? response.gpuInfo : undefined,
     decodeMs,
@@ -580,7 +584,7 @@ async function prepareLocalVideoTranscriptionModelNow(
   customMirrorUrl?: string,
 ): Promise<LocalVideoTranscriptionPreparation> {
   if (!keepWarm) {
-    const targetDtype = await resolvePreferredDownloadDtype();
+    const targetDtype = model === 'sensevoice-small' ? 'q8' : await resolvePreferredDownloadDtype();
     await cacheVideoAiModelFiles(model, targetDtype, onProgress, {
       preference,
       signal,
@@ -589,7 +593,7 @@ async function prepareLocalVideoTranscriptionModelNow(
     return { model, dtype: targetDtype };
   }
   const response = await requestWorkerWithCpuFallback({ type: 'prepare', model }, { type: 'prepare', model }, [], [], model === 'small' ? 600_000 : MODEL_PREPARE_TIMEOUT_MS);
-  if (response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
+  if (model !== 'sensevoice-small' && response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
   const result = {
     model,
     backend: response.backend === 'webgpu' || response.backend === 'wasm' ? response.backend : undefined,

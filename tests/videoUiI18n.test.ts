@@ -1180,12 +1180,15 @@ describe('video player menu composition', () => {
     expect(prompt.hidden).toBe(false);
     expect(prompt.dataset.selectedModel).toBe('base');
     const options = [...prompt.querySelectorAll<HTMLElement>('[data-model-choice]')];
-    expect(options.map(option => [option.dataset.modelChoice, option.getAttribute('aria-checked')])).toEqual([['tiny', 'false'], ['base', 'true'], ['small', 'false']]);
+    expect(options.map(option => [option.dataset.modelChoice, option.getAttribute('aria-checked')])).toEqual([['tiny', 'false'], ['base', 'true'], ['small', 'false'], ['sensevoice-small', 'false']]);
     expect(options[0].textContent).toContain('约 100 MB');
     expect(options[1].textContent).toContain('推荐');
     expect(options[1].textContent).toContain('约 150 MB');
     expect(options[2].textContent).toContain('约 590 MB');
     expect(options[2].textContent).toContain('多语种');
+    expect(options[3].textContent).toContain('约 230 MB');
+    expect(options[3].textContent).toContain('FunASR Model License v1.1');
+    expect(options[3].title).toContain('FunASR Model License v1.1');
     expect(prompt.querySelector('[data-action="model-prompt-confirm"]')?.textContent).toBe('下载并生成');
 
     const focusedOption = prompt.querySelector<HTMLElement>('[data-model-choice="tiny"]');

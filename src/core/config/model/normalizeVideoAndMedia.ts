@@ -43,8 +43,8 @@ export function normalizeVideoAndMediaConfig(normalized: Config, source: Partial
         normalized.videoSemanticSegmentationModel = typeof source.videoSemanticSegmentationModel === 'string' ? source.videoSemanticSegmentationModel.trim().slice(0, 200) : '';
     }
     normalized.videoPreferHumanSubtitles = typeof source.videoPreferHumanSubtitles === 'boolean' ? source.videoPreferHumanSubtitles : true;
-    // 缺失或非法选择统一使用质量默认；明确保存的 Tiny/Base/Small 继续保留。
-    if (normalized.videoLocalModel !== 'tiny' && normalized.videoLocalModel !== 'base' && normalized.videoLocalModel !== 'small') {
+    // 缺失或非法选择统一使用质量默认；明确保存的 Tiny/Base/Small/SenseVoice Small 继续保留。
+    if (normalized.videoLocalModel !== 'tiny' && normalized.videoLocalModel !== 'base' && normalized.videoLocalModel !== 'small' && normalized.videoLocalModel !== 'sensevoice-small') {
         normalized.videoLocalModel = 'small';
     }
     normalized.videoTranscriptionProvider = source.videoTranscriptionProvider === 'native-qwen' ? 'native-qwen' : 'browser';

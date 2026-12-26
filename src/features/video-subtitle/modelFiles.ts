@@ -47,12 +47,20 @@ export const VIDEO_AI_SMALL_MODEL_FILES = [
   'onnx/decoder_model_merged_q4.onnx',
 ] as const;
 
+export const VIDEO_AI_SENSEVOICE_MODEL_REVISION = 'main';
+export const VIDEO_AI_SENSEVOICE_MODEL_FILES = [
+  'model.int8.onnx',
+  'tokens.txt',
+] as const;
+
 export type VideoAiModelFile = typeof VIDEO_AI_Q4_MODEL_FILES[number]
   | typeof VIDEO_AI_Q8_MODEL_FILES[number]
   | typeof VIDEO_AI_FP16_MODEL_FILES[number]
-  | typeof VIDEO_AI_SMALL_MODEL_FILES[number];
+  | typeof VIDEO_AI_SMALL_MODEL_FILES[number]
+  | typeof VIDEO_AI_SENSEVOICE_MODEL_FILES[number];
 
 export function getVideoAiModelFileSets(model: VideoLocalTranscriptionModel): readonly (readonly VideoAiModelFile[])[] {
+  if (model === 'sensevoice-small') return [VIDEO_AI_SENSEVOICE_MODEL_FILES];
   if (model === 'small') return [VIDEO_AI_Q8_MODEL_FILES, VIDEO_AI_FP16_MODEL_FILES, VIDEO_AI_SMALL_MODEL_FILES];
   return [VIDEO_AI_Q8_MODEL_FILES, VIDEO_AI_FP16_MODEL_FILES, VIDEO_AI_Q4_MODEL_FILES];
 }

@@ -30,7 +30,7 @@ const stagedExtension = path.join(temporary, 'extension');
 const versions = [{name: arg('version-label', 'baseline'), source: path.resolve(arg('extension-dir', '.output/chrome-mv3')), sourceCommit: arg('source-commit')}];
 if (arg('next-extension-dir')) versions.push({name: 'fixed', source: path.resolve(arg('next-extension-dir')), sourceCommit: arg('next-source-commit')});
 const models = arg('models', 'tiny,base').split(',');
-assert.ok(models.length > 0 && models.every(model => ['tiny', 'base', 'small'].includes(model)), 'Supported models are tiny, base and explicit small');
+assert.ok(models.length > 0 && models.every(model => ['tiny', 'base', 'small', 'sensevoice-small'].includes(model)), 'Supported models are tiny, base, small and sensevoice-small');
 const corpusManifest = arg('corpus-manifest');
 const languages = arg('languages', corpusManifest ? 'explicit,auto' : 'zh-Hans,auto').split(',');
 assert.ok(languages.length > 0 && languages.every(language => ['explicit', 'auto'].includes(language) || /^[a-z]{2,3}(?:[-_][a-z0-9]+)*$/i.test(language)), 'Invalid language modes');
@@ -83,7 +83,7 @@ let launchAttempted = false;
 let cacheManifest = {entries: []};
 async function importModelCache(control, context) {
   if (!cacheDir) return;
-  await context.route(/^https:\/\/(?:modelscope\.cn\/models|huggingface\.co|hf-mirror\.com)\/.*whisper-(?:tiny|base|small)\//, route => {
+  await context.route(/^https:\/\/(?:modelscope\.cn\/models|huggingface\.co|hf-mirror\.com)\/.*(?:whisper-(?:tiny|base|small)|sherpa-onnx-sense-voice[^/]*)\//, route => {
     (report.unexpectedModelNetwork ||= []).push(route.request().url()); return route.abort('blockedbyclient');
   });
   return seedModelCache(control, {directory: cacheDir, models, preflightOnly: cachePreflightOnly, onFile: entry => phase('cache-file-imported', {url: entry.url, bytes: entry.bytes, sha256: entry.sha256, wallMs: entry.wallMs})});

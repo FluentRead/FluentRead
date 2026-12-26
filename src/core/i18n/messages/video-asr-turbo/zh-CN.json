@@ -1,0 +1,8 @@
+{
+  "messages": {
+    "video.modelSenseVoiceName": "极速（SenseVoice）",
+    "video.modelSenseVoiceHint": "中英日韩粤极速识别，60 ms 词级时间戳；其他语言自动回退 Whisper Small",
+    "video.modelSenseVoiceLicense": "许可证：FunASR Model License v1.1"
+  },
+  "legacy": {}
+}

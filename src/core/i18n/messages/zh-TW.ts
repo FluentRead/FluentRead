@@ -19,6 +19,7 @@ import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
+import {videoAsrTurboMessages, videoAsrTurboLegacyText} from './videoAsrTurbo';
 import {selectionDictionaryMessages} from './selectionDictionary';
 import {sectionTranslationRulesTraditionalChineseMessages} from './sectionTranslationRules';
 import {mimoRetirementLegacyText} from './mimoRetirement';
@@ -523,6 +524,7 @@ export const zhTWMessages: MessageCatalog = {
     ...readingMemoryMessages['zh-TW'],
     ...modelThinkingMessages['zh-TW'],
     ...videoSubtitleShortcutMessages['zh-TW'],
+    ...videoAsrTurboMessages['zh-TW'],
     ...sectionTranslationRulesTraditionalChineseMessages,
     "settings.requestLimits.retryIntervals": "重試間隔",
     "settings.requestLimits.apiKeyRecovery": "失敗 Key 冷卻時間",
@@ -1802,6 +1804,7 @@ export const zhTWLegacyText: Readonly<Record<string, string>> = {
     ...task7LegacyText['zh-TW'],
     ...interfaceSkinRandomLegacyText['zh-TW'],
     ...sharedVideoModelLegacyText['zh-TW'],
+    ...videoAsrTurboLegacyText['zh-TW'],
     ...settingsCopyText.legacy,
     ...googleDriveText.legacy,
     ...cloudBackupText.legacy,

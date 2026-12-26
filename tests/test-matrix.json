@@ -793,7 +793,8 @@
       "tests/videoDirectMediaSource.test.ts",
       "tests/videoStreamingAudioDecoder.test.ts",
       "tests/videoSileroVadAndPacker.test.ts",
-      "tests/videoStreamingPipeline.test.ts"
+      "tests/videoStreamingPipeline.test.ts",
+      "tests/videoSenseVoiceRunner.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

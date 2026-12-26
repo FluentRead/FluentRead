@@ -66,6 +66,10 @@ vi.mock('@/src/shared/onnx/webgpu', () => webGpuMocks);
 const modelCacheMocks = vi.hoisted(() => ({
     createVideoAiModelCache: vi.fn(async (): Promise<any> => ({cache: {}, localCache: {}})),
 }));
+const senseVoiceMocks = vi.hoisted(() => ({
+    createSenseVoiceSession: vi.fn(),
+}));
+vi.mock('@/src/features/video-subtitle/offscreen/senseVoiceRunner', () => senseVoiceMocks);
 vi.mock('@/src/features/video-subtitle/offscreen/modelCache', () => ({
     VIDEO_AI_MODEL_REMOTE_HOST: 'https://modelscope.cn',
     VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE: 'models/{model}/resolve/{revision}/',
@@ -1480,5 +1484,109 @@ describe('视频 AI Worker timestamp parser', () => {
         expect(lock.resolve('s')).toEqual({language: 'ja', confidence: 0.96});
         lock.reset('s');
         expect(lock.resolve('s')).toBeNull();
+    });
+
+    it('dispatches sensevoice-small to senseVoiceRunner, shifts word timings, handles switch/dispose, and falls back to Whisper small for unsupported languages', async () => {
+        const disposeSv = vi.fn(async () => undefined);
+        const transcribeSv = vi.fn<() => Promise<{
+            text: string;
+            detectedLanguage: string;
+            words: Array<{text: string; startMs: number; endMs: number}>;
+            segments: Array<{startMs: number; endMs: number; text: string; words?: Array<{text: string; startMs: number; endMs: number}>}>;
+            audioDurationMs: number;
+            inferenceMs: number;
+            threads: number;
+        }>>(async () => ({
+            text: '你好',
+            detectedLanguage: 'zh',
+            words: [{text: '你', startMs: 0, endMs: 60}, {text: '好', startMs: 60, endMs: 120}],
+            segments: [{startMs: 0, endMs: 120, text: '你好', words: [{text: '你', startMs: 0, endMs: 60}, {text: '好', startMs: 60, endMs: 120}]}],
+            audioDurationMs: 500,
+            inferenceMs: 12,
+            threads: 1,
+        }));
+        const svSession = {metadata: {} as any, vocabSize: 10, threads: 1, transcribe: transcribeSv, dispose: disposeSv};
+        senseVoiceMocks.createSenseVoiceSession.mockReset().mockResolvedValue(svSession);
+        const whisperDispose = vi.fn(async () => undefined);
+        const whisperTranscriber = Object.assign(
+            vi.fn(async () => ({text: 'Bonjour', chunks: []})),
+            {dispose: whisperDispose},
+        );
+        const scope = await loadProtocolWorker(whisperTranscriber, 'wasm');
+        try {
+            // 1. prepare sensevoice-small + reuse cache session
+            scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'sensevoice-small'}});
+            await waitForWorkerMessages(scope, 1);
+            expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+                requestId: 1, success: true, model: 'sensevoice-small', backend: 'wasm', dtype: 'q8', encoderDtype: 'q8', decoderDtype: 'q8',
+            }));
+            expect(workerMocks.pipeline).not.toHaveBeenCalled();
+
+            // 2. transcribe with leading silence (> 600 ms -> offsetMs > 0) shifts both segment & word timestamps
+            const audioWithSilence = new Float32Array(16_000 * 2);
+            audioWithSilence.fill(0.2, 16_000, 16_000 + 8_000);
+            scope.onmessage({data: {requestId: 2, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'zh', audio: audioWithSilence}});
+            await waitForWorkerMessages(scope, 2);
+            const reply2 = scope.postMessage.mock.calls[1]![0];
+            expect(reply2).toMatchObject({requestId: 2, success: true, model: 'sensevoice-small', text: '你好', detectedLanguage: 'zh'});
+            expect(reply2.segments[0].startMs).toBeGreaterThan(0);
+            expect(reply2.segments[0].words[0].startMs).toBe(reply2.segments[0].startMs);
+            expect(senseVoiceMocks.createSenseVoiceSession).toHaveBeenCalledOnce();
+            expect(senseVoiceMocks.createSenseVoiceSession.mock.calls[0]![0].resolveWasmPaths()).toMatchObject({
+                mjs: expect.stringContaining('ort-wasm-simd-threaded'),
+                wasm: expect.stringContaining('ort-wasm-simd-threaded'),
+            });
+
+            // 3. segment-less short text after silence trim gets synthetic span + word-less segment path
+            transcribeSv.mockResolvedValueOnce({text: 'Hi', detectedLanguage: 'en', words: [], segments: [], audioDurationMs: 500, inferenceMs: 4, threads: 1});
+            scope.onmessage({data: {requestId: 3, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'en', audio: audioWithSilence}});
+            await waitForWorkerMessages(scope, 3);
+            expect(scope.postMessage.mock.calls[2]![0].segments).toHaveLength(1);
+
+            transcribeSv.mockResolvedValueOnce({text: 'NoWords', detectedLanguage: 'en', words: [], segments: [{startMs: 0, endMs: 100, text: 'NoWords'}], audioDurationMs: 500, inferenceMs: 4, threads: 1});
+            scope.onmessage({data: {requestId: 4, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'en', audio: audioWithSilence}});
+            await waitForWorkerMessages(scope, 4);
+            expect(scope.postMessage.mock.calls[3]![0].segments[0].words).toBeUndefined();
+
+            // 4. unsupported explicit language ('fr') automatically disposes SenseVoice and falls back to Whisper small
+            scope.onmessage({data: {requestId: 5, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'fr', audio: new Float32Array(1600).fill(0.2)}});
+            await waitForWorkerMessages(scope, 5);
+            expect(disposeSv).toHaveBeenCalledOnce();
+            expect(workerMocks.pipeline).toHaveBeenCalledOnce();
+            expect(scope.postMessage.mock.calls[4]![0]).toMatchObject({requestId: 5, success: true, model: 'small', text: 'Bonjour'});
+
+            // 5. switching back from Whisper to SenseVoice disposes Whisper session cleanly
+            scope.onmessage({data: {requestId: 6, type: 'prepare', model: 'sensevoice-small'}});
+            await waitForWorkerMessages(scope, 6);
+            expect(whisperDispose).toHaveBeenCalledOnce();
+
+            // 6. init failure surfaces WasmThreadFallbackError when multi-thread WASM is active, else raw error
+            const disposeListener = scope.addEventListener.mock.calls.find(([event]: [string]) => event === 'message')?.[1];
+            disposeListener({data: {type: 'dispose'}});
+            await Promise.resolve();
+            senseVoiceMocks.createSenseVoiceSession.mockRejectedValueOnce(new Error('sv init fail'));
+            scope.onmessage({data: {requestId: 7, type: 'prepare', model: 'sensevoice-small'}});
+            await waitForWorkerMessages(scope, 7);
+            expect(scope.postMessage.mock.calls[6]![0]).toMatchObject({requestId: 7, success: false, error: 'sv init fail'});
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('marks retryWithCpu with singleThreadWasm when multi-thread SenseVoice initialization fails', async () => {
+        senseVoiceMocks.createSenseVoiceSession.mockReset().mockRejectedValueOnce(new Error('pthread sv fail'));
+        const scope = await loadProtocolWorker(vi.fn(), 'wasm');
+        try {
+            vi.stubGlobal('crossOriginIsolated', true);
+            vi.stubGlobal('SharedArrayBuffer', ArrayBuffer);
+            vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
+            scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'sensevoice-small'}});
+            await waitForWorkerMessages(scope, 1);
+            expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+                requestId: 1, success: false, retryWithCpu: true, singleThreadWasm: true,
+            }));
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });

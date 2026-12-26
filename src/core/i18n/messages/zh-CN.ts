@@ -20,6 +20,7 @@ import {smartRoutingChineseMessages} from './smartRouting';
 import {readingMemoryChineseMessages} from './readingMemory';
 import {modelThinkingChineseMessages} from './modelThinking';
 import {videoSubtitleShortcutChineseMessages} from './videoSubtitleShortcut';
+import {videoAsrTurboChineseMessages} from './videoAsrTurbo';
 import {selectionDictionaryChineseMessages} from './selectionDictionary';
 import {sectionTranslationRulesChineseMessages} from './sectionTranslationRules';
 import {pdfReadingChineseMessages} from './pdfReading';
@@ -509,6 +510,7 @@ export const zhCNMessages = {
     ...readingMemoryChineseMessages,
     ...modelThinkingChineseMessages,
     ...videoSubtitleShortcutChineseMessages,
+    ...videoAsrTurboChineseMessages,
     ...sectionTranslationRulesChineseMessages,
     ...translationFontAlignmentChineseMessages,
     "settings.requestLimits.retryIntervals": "重试间隔",

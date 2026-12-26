@@ -1656,6 +1656,8 @@ export default defineConfig({
                 'src/features/video-subtitle/offscreen/sileroVad.ts',
                 'src/features/video-subtitle/offscreen/speechPacker.ts',
                 'src/features/video-subtitle/offscreen/streamingPipeline.ts',
+                'src/core/i18n/messages/videoAsrTurbo.ts',
+                'src/features/video-subtitle/offscreen/senseVoiceRunner.ts',
                 'src/shared/image/areaRect.ts',
             ],
             exclude: ['**/*.d.ts'],

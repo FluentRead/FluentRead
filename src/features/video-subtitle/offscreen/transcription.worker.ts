@@ -10,11 +10,13 @@ import { env, InterruptableStoppingCriteria, pipeline, Tensor } from '@huggingfa
 import {
   getVideoLocalTranscriptionModelId,
   getVideoLocalTranscriptionInferenceTimeoutMs,
+  isSenseVoiceSupportedLanguage,
   normalizeVideoLocalTranscriptionModel,
   isDegenerateVideoTranscript,
   prepareWhisperAudioWindow,
   type VideoAiModelDtype,
 } from '@/src/features/video-subtitle/transcription';
+import type {SenseVoiceSession} from './senseVoiceRunner';
 import {
   VIDEO_AI_MODEL_REMOTE_HOST,
   VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE,
@@ -72,6 +74,7 @@ class WasmThreadFallbackError extends Error {
 }
 
 let transcriberPromise: Promise<LocalTranscriber> | null = null;
+let senseVoicePromise: Promise<SenseVoiceSession> | null = null;
 let transcriberModelId = '';
 let transcriberBackend: LocalTranscriptionBackend | undefined;
 let transcriberGpuInfo = '';
@@ -249,10 +252,63 @@ async function createLocalTranscriber(
   return transcriber;
 }
 
+function resolveEffectiveWorkerModel(
+  request: Pick<WorkerRequest, 'model' | 'sourceLanguage'>,
+): ReturnType<typeof normalizeVideoLocalTranscriptionModel> {
+  const requested = normalizeVideoLocalTranscriptionModel(request.model);
+  return requested === 'sensevoice-small' && !isSenseVoiceSupportedLanguage(request.sourceLanguage)
+    ? 'small'
+    : requested;
+}
+
+async function getLocalSenseVoiceSession(): Promise<SenseVoiceSession> {
+  const modelId = getVideoLocalTranscriptionModelId('sensevoice-small');
+  if (senseVoicePromise && transcriberModelId === modelId) return senseVoicePromise;
+  if (transcriberPromise) {
+    await disposeTranscriber();
+  }
+  transcriberModelId = modelId;
+  senseVoicePromise = (async () => {
+    assertOnnxWasmRuntimeSupported();
+    const configured = await createVideoAiModelCache();
+    const threads = configureWasmThreads('sensevoice-small');
+    const {createSenseVoiceSession} = await import('./senseVoiceRunner');
+    try {
+      const session = await initializeOnnxPipeline(() => createSenseVoiceSession({
+        cache: configured.cache,
+        numThreads: threads,
+        resolveWasmPaths: () => resolveOnnxWasmAssetPaths(extensionUrl),
+      }));
+      transcriberBackend = 'wasm';
+      transcriberGpuInfo = '';
+      transcriberDtype = 'q8';
+      transcriberEncoderDtype = 'q8';
+      transcriberThreads = session.threads;
+      return session;
+    } catch (error) {
+      if (transcriberThreads > 1) throw new WasmThreadFallbackError(error);
+      throw error;
+    }
+  })().catch((error) => {
+    senseVoicePromise = null;
+    transcriberModelId = '';
+    transcriberBackend = undefined;
+    transcriberGpuInfo = '';
+    transcriberDtype = undefined;
+    transcriberEncoderDtype = undefined;
+    throw error;
+  });
+  return senseVoicePromise;
+}
+
 async function getLocalTranscriber(model: unknown): Promise<LocalTranscriber> {
   const normalizedModel = normalizeVideoLocalTranscriptionModel(model);
   const modelId = getVideoLocalTranscriptionModelId(normalizedModel);
   if (transcriberPromise && transcriberModelId === modelId) return transcriberPromise;
+
+  if (senseVoicePromise) {
+    await disposeTranscriber();
+  }
 
   if (transcriberPromise && transcriberModelId !== modelId) {
     autoLanguageLock.reset();
@@ -637,7 +693,7 @@ async function transcribeAudioOnce(
 }
 
 async function transcribeAudio(request: WorkerRequest): Promise<WorkerTranscriptionResult> {
-  const model = normalizeVideoLocalTranscriptionModel(request.model);
+  const model = resolveEffectiveWorkerModel(request);
   const audio = request.audio || new Float32Array();
   const maxSamples = MAX_WHISPER_AUDIO_SECONDS * 16_000;
   const boundedAudio = audio.length > maxSamples ? audio.subarray(0, maxSamples) : audio;
@@ -652,6 +708,43 @@ async function transcribeAudio(request: WorkerRequest): Promise<WorkerTranscript
       dtype: transcriberDtype,
       inferenceMs: 0,
       audioDurationMs: prepared.sourceDurationMs,
+    };
+  }
+
+  if (model === 'sensevoice-small') {
+    const session = await getLocalSenseVoiceSession();
+    const decoded = await paceLocalInference(
+      () => runModelInference(() => session.transcribe(prepared.audio, request.sourceLanguage)),
+      localCooperativePacerOptions(false),
+    );
+    const text = cleanTranscriptText(decoded.text);
+    const segments: LocalVideoTranscriptionSegment[] = decoded.segments.map(segment => ({
+      ...segment,
+      startMs: segment.startMs + prepared.offsetMs,
+      endMs: segment.endMs + prepared.offsetMs,
+      ...(segment.words ? {
+        words: segment.words.map(word => ({
+          ...word,
+          startMs: word.startMs + prepared.offsetMs,
+          endMs: word.endMs + prepared.offsetMs,
+        })),
+      } : {}),
+    }));
+    if (segments.length === 0 && text && prepared.audio.length !== boundedAudio.length) {
+      segments.push({startMs: prepared.offsetMs, endMs: prepared.offsetMs + prepared.audio.length / 16, text});
+    }
+    return {
+      text,
+      segments,
+      model,
+      backend: 'wasm',
+      inferenceMs: decoded.inferenceMs,
+      audioDurationMs: prepared.sourceDurationMs,
+      threads: session.threads,
+      dtype: 'q8',
+      encoderDtype: 'q8',
+      decoderDtype: 'q8',
+      detectedLanguage: decoded.detectedLanguage,
     };
   }
 
@@ -682,7 +775,9 @@ async function disposeTranscriber(): Promise<void> {
   autoLanguageLock.reset();
   activeLanguageSessionKey = '';
   const current = transcriberPromise;
+  const currentSenseVoice = senseVoicePromise;
   transcriberPromise = null;
+  senseVoicePromise = null;
   transcriberModelId = '';
   transcriberBackend = undefined;
   transcriberGpuInfo = '';
@@ -690,8 +785,14 @@ async function disposeTranscriber(): Promise<void> {
   transcriberEncoderDtype = undefined;
   transcriberThreads = wasmRuntimeThreads ?? 1;
   try {
-    const transcriber = current ? await current : null;
-    await transcriber?.dispose?.();
+    const [transcriber, senseVoice] = await Promise.all([
+      current ? current : null,
+      currentSenseVoice ? currentSenseVoice : null,
+    ]);
+    await Promise.all([
+      transcriber?.dispose?.(),
+      senseVoice?.dispose(),
+    ]);
   } catch (error) {
     console.warn('[FluentRead] Worker 释放本地视频模型失败', error);
   }
@@ -730,12 +831,14 @@ workerScope.onmessage = (event) => {
         if (hadGpuSession) await disposeTranscriber();
       }
       if (request.type === 'prepare') {
-        await getLocalTranscriber(request.model);
+        const effectiveModel = resolveEffectiveWorkerModel(request);
+        if (effectiveModel === 'sensevoice-small') await getLocalSenseVoiceSession();
+        else await getLocalTranscriber(effectiveModel);
         // 与转写相同的单消费者归属：成功初始化设置诊断值，后续 dispose 必须排队。
         post({
           requestId: request.requestId,
           success: true,
-          model: normalizeVideoLocalTranscriptionModel(request.model),
+          model: effectiveModel,
           backend: transcriberBackend,
           gpuInfo: transcriberGpuInfo || undefined,
           threads: transcriberBackend === 'wasm' ? transcriberThreads : undefined,

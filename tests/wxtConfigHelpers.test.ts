@@ -478,7 +478,7 @@ describe('wxt.config extracted helpers', () => {
         expect(stdFontSlim.load(stdFontId!)).toContain('FontNames["Helvetica"] = "Helvetica"');
 
         const sharedBridge = viteHelpers.extensionSharedContentBridgePlugin('/repo');
-        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS).toHaveLength(13);
+        expect(viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS).toHaveLength(14);
         expect(sharedBridge.resolveId('vue')).toEqual({id: '/content-scripts/chunks/shared-vue.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('defuddle')).toEqual({id: '/content-scripts/chunks/shared-defuddle.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('franc-min')).toEqual({id: '/content-scripts/chunks/shared-lang-detect.esm.js', external: 'absolute'});
@@ -501,7 +501,12 @@ describe('wxt.config extracted helpers', () => {
         expect(sharedBridge.resolveId('@/src/features/information-highlight/domain/keywords')).toEqual({id: '/content-scripts/chunks/shared-highlight.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/features/selection-translation/ui/SelectionTranslator.vue')).toBeNull();
         expect(sharedBridge.resolveId('@/src/ui/i18n/legacyDom')).toEqual({id: '/content-scripts/chunks/shared-vue.esm.js', external: 'absolute'});
-        expect(sharedBridge.resolveId('@/src/services/config/application')).toEqual({id: '/content-scripts/chunks/shared-services-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/services/config/application')).toEqual({id: '/content-scripts/chunks/shared-config-runtime.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/services/translation/capabilities')).toEqual({id: '/content-scripts/chunks/shared-config-runtime.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/services/translation/requestScheduler')).toEqual({id: '/content-scripts/chunks/shared-services-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/features/full-page-translation/toolbarStatus')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/ui/translationLoadingIndicator')).toEqual({id: '/content-scripts/chunks/shared-translation-dom.esm.js', external: 'absolute'});
+        expect(sharedBridge.resolveId('@/src/core/config/mangaSiteCatalog')).toEqual({id: '/content-scripts/chunks/shared-feature-domains.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/i18n/remoteLanguagePacks')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/config/model')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
         expect(sharedBridge.resolveId('@/src/core/config/sensitiveKeys')).toEqual({id: '/content-scripts/chunks/shared-core.esm.js', external: 'absolute'});
@@ -671,7 +676,7 @@ describe('wxt.config extracted helpers', () => {
         expect((viteCfg.build!.rolldownOptions as {output: Record<string, unknown>}).output.chunkFileNames)
             .toBe('content-scripts/chunks/[name]-[hash].js');
         const csGroups = ((viteCfg.build!.rolldownOptions as {output: {codeSplitting: {groups: {name: string; includeDependenciesRecursively?: boolean; test: RegExp}[]}}}).output.codeSplitting.groups);
-        for (const domainName of ['cs-site-adaptation', 'cs-translation-dom', 'cs-lang-detect', 'cs-highlight', 'cs-feature-domains', 'cs-services-core', 'cs-text-processing', 'cs-shared-core']) {
+        for (const domainName of ['cs-site-adaptation', 'cs-translation-dom', 'cs-lang-detect', 'cs-highlight', 'cs-feature-domains', 'cs-services-core', 'cs-config-runtime', 'cs-text-processing', 'cs-shared-core']) {
             expect(csGroups.find(group => group.name === domainName)?.includeDependenciesRecursively).toBe(false);
         }
         const chooseCs = (id: string) => csGroups.find(group => group.test.test(id))?.name;

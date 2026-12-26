@@ -432,10 +432,11 @@ describe('Wave 0/1A pageLifecycle zero-timer invalidation', () => {
 });
 
 describe('Wave 2 cs-shared-core decomposition & craft skin CSS slicer', () => {
-    it('decomposes cs-shared-core into acyclic cs-feature-domains, cs-services-core, and cs-shared-core bridges', () => {
+    it('decomposes cs-shared-core into acyclic cs-feature-domains, cs-services-core, cs-config-runtime, and cs-shared-core bridges', () => {
         const names = viteHelpers.SHARED_CONTENT_BRIDGE_TARGETS.map(t => t.entryName);
         expect(names).toContain('shared-feature-domains');
         expect(names).toContain('shared-services-core');
+        expect(names).toContain('shared-config-runtime');
         expect(names).toContain('shared-core');
 
         const seenFiles = new Set<string>();
@@ -455,7 +456,14 @@ describe('Wave 2 cs-shared-core decomposition & craft skin CSS slicer', () => {
         const choose = (id: string) => groups.find(g => g.test.test(id))?.name;
         expect(choose('/repo/src/features/image-translation/core.ts')).toBe('cs-feature-domains');
         expect(choose('/repo/src/features/document-translation/core/arxivPaperUrl.ts')).toBe('cs-feature-domains');
-        expect(choose('/repo/src/services/config/authorityState.ts')).toBe('cs-services-core');
+        expect(choose('/repo/src/core/config/mangaSiteCatalog.ts')).toBe('cs-feature-domains');
+        expect(choose('/repo/src/core/config/mangaReaderProfiles.ts')).toBe('cs-feature-domains');
+        expect(choose('/repo/src/core/config/manga.ts')).toBe('cs-feature-domains');
+        expect(choose('/repo/src/ui/translationLoadingIndicator.ts')).toBe('cs-translation-dom');
+        expect(choose('/repo/src/features/full-page-translation/toolbarStatus.ts')).toBe('cs-shared-core');
+        expect(choose('/repo/src/services/config/authorityState.ts')).toBe('cs-config-runtime');
+        expect(choose('/repo/src/services/translation/capabilities.ts')).toBe('cs-config-runtime');
+        expect(choose('/repo/src/services/translation/errors.ts')).toBe('cs-config-runtime');
         expect(choose('/repo/src/services/translation/requestScheduler.ts')).toBe('cs-services-core');
         expect(choose('/repo/src/core/config/validation.ts')).toBe('cs-shared-core');
     });
@@ -480,10 +488,14 @@ describe('Wave 2 cs-shared-core decomposition & craft skin CSS slicer', () => {
             expect(slice!.length).toBeLessThan(8000);
         }
 
-        // configureExtensionUiChunks attaches popupCraftSkinSplitBuildPlugin to UI pages
-        const uiCfg: {plugins?: unknown[]; build?: Record<string, unknown>} = {};
+        // configureExtensionUiChunks attaches popupCraftSkinSplitBuildPlugin to UI pages (and prod HTML comment stripper)
+        const uiCfg: {mode?: string; plugins?: unknown[]; build?: Record<string, unknown>} = {mode: 'production'};
         viteHelpers.configureExtensionUiChunks([{type: 'popup'}], uiCfg as never);
         expect((uiCfg.plugins as Array<{name: string}>).some(p => p.name === 'fluentread-popup-craft-skin-split')).toBe(true);
+        const htmlStripper = (uiCfg.plugins as Array<{name: string; transformIndexHtml?: {handler: (html: string) => string}}>)
+            .find(p => p.name === 'fluentread-strip-extension-html-comments');
+        expect(htmlStripper?.transformIndexHtml?.handler('<!doctype html>\n<!-- header -->\n<html><body>ok</body></html>'))
+            .toBe('<!doctype html>\n<html><body>ok</body></html>');
 
         // ensureInterfaceSkinStyles: default returns immediately without loading craft CSS; craft skins load & deduplicate
         await expect(ensureInterfaceSkinStyles('default')).resolves.toBeUndefined();

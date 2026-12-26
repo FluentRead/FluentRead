@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/offscreen/directMediaSource.ts
  * 文件职责：在 Offscreen 文档中统一编排直连 URL / HLS / B 站 DASH 与零拷贝本地 File/Blob 的流式解封装与内嵌软字幕探测。
- * 主要内容：复用 streamingAudioDecoder 的 probeEmbeddedSubtitleTracks 与 streamDecodedAudioWindows，以 credentials: 'omit' 匿名直连绕过页面 CORS，在 401/403/blob/DNR 不可用时返回明确的 fallback 信号供内容脚本或播放采集无缝回退，并通过 BroadcastChannel/MessagePort 接收零拷贝 File/Blob 引用。
+ * 主要内容：复用 streamingAudioDecoder 的 probeEmbeddedSubtitleTracks 与 streamDecodedAudioWindows，以 credentials: 'omit' 匿名直连绕过页面 CORS，在 401/403/blob/DNR 不可用时返回明确的 fallback 信号供内容脚本或播放采集无缝回退，并通过 BroadcastChannel/MessagePort 接收零拷贝 File/Blob 引用；另导出可选的 streamDirectMediaPipelined 包装器衔接有界重叠流水线。
  * 模块边界：不直接导入 mediabunny（仅依赖 ./streamingAudioDecoder），不持有页面 Cookie 或执行 Whisper 推理；DNR Referer 规则与网络依赖均由调用方注入。
  */
 import {
@@ -15,6 +15,14 @@ import {
     type StreamingAudioWindow,
     type StreamingDecodeTier,
 } from './streamingAudioDecoder';
+import {
+    runStreamingPipeline,
+    type StreamingPipelineController,
+    type StreamingPipelineResult,
+    type StreamingPipelineStageContext,
+    type StreamingPipelineTelemetry,
+    type StreamingPipelineTransformResult,
+} from './streamingPipeline';
 
 export const DIRECT_MEDIA_STREAM_CHANNEL_NAME = 'fluentread-direct-media-stream-v1' as const;
 
@@ -361,6 +369,71 @@ export async function streamDirectMediaSource(
         fallback: 'content-script-range',
         reason: lastReason,
         ...(lastAuthStatus !== undefined ? {httpStatus: lastAuthStatus} : {}),
+    };
+}
+
+export interface DirectMediaPipelinedStreamOptions<TItem = StreamingAudioWindow> {
+    readonly signal?: AbortSignal;
+    readonly userAgent?: string;
+    readonly maxBufferedWindows?: number;
+    readonly transformWindow?: (
+        window: StreamingAudioWindow,
+        ctx: StreamingPipelineStageContext,
+    ) => Promise<StreamingPipelineTransformResult<TItem> | readonly TItem[]> | StreamingPipelineTransformResult<TItem> | readonly TItem[];
+    readonly consume: (
+        item: TItem,
+        ctx: StreamingPipelineStageContext,
+    ) => Promise<void> | void;
+    readonly onTelemetry?: (snapshot: StreamingPipelineTelemetry) => void;
+    readonly onController?: (controller: StreamingPipelineController) => void;
+}
+
+export interface DirectMediaPipelinedResult {
+    readonly media: DirectMediaResult;
+    readonly pipeline: StreamingPipelineResult;
+}
+
+const ABORTED_FALLBACK_BY_KIND: Record<DirectMediaRequest['kind'], DirectMediaFallback> = {
+    url: 'playback',
+    hls: 'playback',
+    'bilibili-dash': 'content-script-range',
+    blob: 'whole-file',
+};
+
+/** 使用有界生产者/消费者环形缓冲区重叠直连流式解封装与下游 transform/consume（如 Silero VAD + ASR）。 */
+export async function streamDirectMediaPipelined<TItem = StreamingAudioWindow>(
+    request: DirectMediaRequest,
+    options: DirectMediaPipelinedStreamOptions<TItem>,
+    deps: DirectMediaDependencies = {},
+): Promise<DirectMediaPipelinedResult> {
+    let mediaResult: DirectMediaResult | undefined;
+    const pipeline = await runStreamingPipeline<StreamingAudioWindow, TItem>({
+        ...(options.maxBufferedWindows !== undefined ? {maxBufferedWindows: options.maxBufferedWindows} : {}),
+        ...(options.signal ? {signal: options.signal} : {}),
+        ...(options.transformWindow ? {transformWindow: options.transformWindow} : {}),
+        ...(options.onTelemetry ? {onTelemetry: options.onTelemetry} : {}),
+        ...(options.onController ? {onController: options.onController} : {}),
+        produce: async ({push, signal}) => {
+            mediaResult = await streamDirectMediaSource(
+                request,
+                {
+                    signal,
+                    ...(options.userAgent !== undefined ? {userAgent: options.userAgent} : {}),
+                    onWindow: push,
+                },
+                deps,
+            );
+        },
+        consume: options.consume,
+    });
+    return {
+        media: mediaResult ?? {
+            status: 'fallback',
+            sourceKind: request.kind,
+            fallback: ABORTED_FALLBACK_BY_KIND[request.kind],
+            reason: 'aborted',
+        },
+        pipeline,
     };
 }
 

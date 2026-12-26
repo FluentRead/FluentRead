@@ -18,6 +18,7 @@ import {
     DIRECT_MEDIA_STREAM_CHANNEL_NAME,
     disposeDirectMediaStreamChannel,
     installDirectMediaStreamChannel,
+    streamDirectMediaPipelined,
     streamDirectMediaSource,
     type DirectMediaDependencies,
 } from '@/src/features/video-subtitle/offscreen/directMediaSource';
@@ -413,5 +414,175 @@ describe('Offscreen directMediaSource 协调器', () => {
         expect(fakePort.close).toHaveBeenCalledOnce();
         client.close();
         disposeDirectMediaStreamChannel();
+    });
+
+    it('streamDirectMediaPipelined 支持 enableVad 链式 transform 与 finally 自动 dispose，端点支持 backpressure/ack、cancel 与 close 清理', async () => {
+        const file = new Blob([new Uint8Array([1, 2, 3])]);
+        const dispose = vi.fn(async () => undefined);
+        const transform = vi.fn(async (window: {startMs: number; endMs: number; pcm: Float32Array; sequence: number}) => ({
+            items: [{...window, strippedSilenceMs: 250}],
+            strippedMs: 250,
+        }));
+        const createVadTransform = vi.fn(() => ({
+            transform,
+            getStats: () => ({
+                inputWindows: 1,
+                outputWindows: 1,
+                droppedSilenceWindows: 0,
+                strippedSilenceMs: 250,
+                fallbackActive: false,
+            }),
+            dispose,
+        }));
+        const probeSubtitles = vi.fn(async () => null);
+        const streamAudio = vi.fn(async (_source: StreamingAudioSource, opts: {onWindow: (w: {startMs: number; endMs: number; pcm: Float32Array; sequence: number}) => void; signal?: AbortSignal}) => {
+            await opts.onWindow({startMs: 0, endMs: 1_000, pcm: new Float32Array([0.1]), sequence: 0});
+            await opts.onWindow({startMs: 1_000, endMs: 2_000, pcm: new Float32Array([0.2]), sequence: 1});
+            return streamedOk({durationMs: 2_000, windowCount: 2});
+        });
+
+        // 1. enableVad + 数组与对象两种 caller transformWindow 链式调用（含缺失 strippedMs 的默认 0 分支）
+        const consumed: number[] = [];
+        const res = await streamDirectMediaPipelined(
+            {kind: 'blob', file},
+            {
+                enableVad: true,
+                transformWindow: async (w) => (w.sequence === 0 ? [w] : {items: [w]}),
+                consume: (item) => { consumed.push(item.sequence); },
+            },
+            {probeSubtitles, streamAudio, createVadTransform},
+        );
+        expect(res.media.status).toBe('streamed');
+        expect(consumed).toEqual([0, 1]);
+        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(res.pipeline.telemetry.vadStrippedMs).toBe(500);
+
+        // 1b. vadTransform 未返回 strippedMs 时默认按 0 计算，且默认 createVadTransform 工厂可正常构造并 dispose
+        const noStripTransform = vi.fn(async (w: {startMs: number; endMs: number; pcm: Float32Array; sequence: number}) => ({items: [w]}));
+        await streamDirectMediaPipelined(
+            {kind: 'blob', file},
+            {
+                enableVad: true,
+                transformWindow: async (w) => [w],
+                consume: () => undefined,
+            },
+            {
+                probeSubtitles,
+                streamAudio,
+                createVadTransform: () => ({
+                    transform: noStripTransform,
+                    getStats: () => ({inputWindows: 0, outputWindows: 0, droppedSilenceWindows: 0, strippedSilenceMs: 0, fallbackActive: false}),
+                    dispose: async () => undefined,
+                }),
+            },
+        );
+        await streamDirectMediaPipelined(
+            {kind: 'blob', file: new Blob([new Uint8Array(0)])},
+            {enableVad: true, consume: () => undefined},
+            {probeSubtitles, streamAudio: async () => streamedOk({durationMs: 0, windowCount: 0})},
+        );
+
+        // 2. enableVad 仅使用 VAD transform（无 caller transform）
+        const consumed2: number[] = [];
+        await streamDirectMediaPipelined(
+            {kind: 'blob', file},
+            {
+                enableVad: true,
+                consume: (item) => { consumed2.push(item.sequence); },
+            },
+            {probeSubtitles, streamAudio, createVadTransform},
+        );
+        expect(consumed2).toEqual([0, 1]);
+        expect(dispose).toHaveBeenCalledTimes(2);
+
+        // 3. 端点 backpressure + stream-blob-ack + enableVad
+        const sent: Array<Record<string, unknown>> = [];
+        const port = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => sent.push(data as Record<string, unknown>),
+            close: vi.fn(),
+        };
+        const detach = attachDirectMediaMessagePort(port as unknown as MessagePort, {
+            probeSubtitles,
+            streamAudio,
+            createVadTransform,
+        });
+        port.onmessage?.({
+            data: {kind: 'stream-blob', requestId: 'bp1', file, enableVad: true, backpressure: true},
+        } as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.some(m => m.kind === 'stream-blob-window' && m.requestId === 'bp1')).toBe(true));
+        expect(sent.filter(m => m.kind === 'stream-blob-window' && m.requestId === 'bp1')).toHaveLength(1);
+        // 发送孤立 ack 不应报错
+        port.onmessage?.({data: {kind: 'stream-blob-ack', requestId: 'unknown'}} as MessageEvent<unknown>);
+        // ack 第一窗后才放行第二窗
+        port.onmessage?.({data: {kind: 'stream-blob-ack', requestId: 'bp1', sequence: 0}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.filter(m => m.kind === 'stream-blob-window' && m.requestId === 'bp1')).toHaveLength(2));
+        port.onmessage?.({data: {kind: 'stream-blob-ack', requestId: 'bp1', sequence: 1}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'bp1')).toBe(true));
+
+        // 4. stream-blob-cancel 立即中止并释放 pending ack，不发送 result（含未知 requestId 与 reject 收尾）
+        port.onmessage?.({data: {kind: 'stream-blob-cancel', requestId: 'unknown-cancel'}} as MessageEvent<unknown>);
+        let cancelSignal: AbortSignal | undefined;
+        streamAudio.mockImplementationOnce(async (_source, opts) => {
+            cancelSignal = opts.signal;
+            await opts.onWindow({startMs: 0, endMs: 1_000, pcm: new Float32Array([0.1]), sequence: 0});
+            await new Promise<void>((resolve) => { opts.signal?.addEventListener('abort', () => resolve(), {once: true}); });
+            return streamedOk({tier: 'fallback-whole-file', fallbackReason: 'aborted'});
+        });
+        port.onmessage?.({
+            data: {kind: 'stream-blob', requestId: 'c1', file, backpressure: true},
+        } as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.some(m => m.kind === 'stream-blob-window' && m.requestId === 'c1')).toBe(true));
+        port.onmessage?.({data: {kind: 'stream-blob-cancel', requestId: 'c1'}} as MessageEvent<unknown>);
+        expect(cancelSignal?.aborted).toBe(true);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'c1')).toBe(false);
+
+        streamAudio.mockImplementationOnce(async (_source, opts) => {
+            await opts.onWindow({startMs: 0, endMs: 1_000, pcm: new Float32Array([0.1]), sequence: 0});
+            await new Promise<void>((resolve) => { opts.signal?.addEventListener('abort', () => resolve(), {once: true}); });
+            throw new Error('aborted crash');
+        });
+        port.onmessage?.({
+            data: {kind: 'stream-blob', requestId: 'c2', file, backpressure: true},
+        } as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.some(m => m.kind === 'stream-blob-window' && m.requestId === 'c2')).toBe(true));
+        port.onmessage?.({data: {kind: 'stream-blob-cancel', requestId: 'c2'}} as MessageEvent<unknown>);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'c2')).toBe(false);
+
+        // 5. detach / close 清理活跃请求与等待中的 ack
+        streamAudio.mockImplementationOnce(async (_source, opts) => {
+            await opts.onWindow({startMs: 0, endMs: 1_000, pcm: new Float32Array([0.1]), sequence: 0});
+            await new Promise<void>(() => undefined);
+            return streamedOk();
+        });
+        port.onmessage?.({
+            data: {kind: 'stream-blob', requestId: 'close1', file, backpressure: true},
+        } as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.some(m => m.kind === 'stream-blob-window' && m.requestId === 'close1')).toBe(true));
+        detach();
+        expect(port.close).toHaveBeenCalledOnce();
+
+        // 6. postMessage 发送 window 时同步触发 cancel（覆盖 waitForAckOrAbort 的 signal.aborted 短路）
+        const syncAbortPort = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => {
+                const msg = data as {kind?: string; requestId?: string};
+                if (msg.kind === 'stream-blob-window' && msg.requestId === 'sync-abort') {
+                    syncAbortPort.onmessage?.({data: {kind: 'stream-blob-cancel', requestId: 'sync-abort'}} as MessageEvent<unknown>);
+                }
+            },
+            close: vi.fn(),
+        };
+        const detachSync = attachDirectMediaMessagePort(syncAbortPort as unknown as MessagePort, {
+            probeSubtitles,
+            streamAudio,
+        });
+        syncAbortPort.onmessage?.({
+            data: {kind: 'stream-blob', requestId: 'sync-abort', file, backpressure: true},
+        } as MessageEvent<unknown>);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        detachSync();
     });
 });

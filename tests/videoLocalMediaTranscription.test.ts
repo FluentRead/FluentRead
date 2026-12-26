@@ -2011,4 +2011,161 @@ describe('本地音视频离线转写与导出会话', () => {
         expect(await noSegSession.transcribe(file, false)).toBe(true);
         expect(noSegSession.getSnapshot().cues.some(c => c.text.includes('Plain text only.'))).toBe(true);
     });
+
+    it('createBlobStreamClient 支持滑动空闲超时、stream-blob-ack、stream-blob-cancel 与 spliceMap 段/词时间轴回映', async () => {
+        const {createBlobStreamClient} = await import('@/src/features/video-subtitle/local-media/transcriptionService');
+        const file = new Blob([new Uint8Array([1, 2, 3])]);
+        const posted: Array<Record<string, unknown>> = [];
+        let endpointRef!: {onmessage: ((event: MessageEvent<unknown>) => void) | null};
+        const endpoint = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => {
+                const msg = data as Record<string, unknown>;
+                posted.push(msg);
+                if (msg.kind === 'stream-blob-ping') {
+                    queueMicrotask(() => {
+                        endpointRef.onmessage?.({data: {kind: 'stream-blob-pong', requestId: msg.requestId}} as MessageEvent<unknown>);
+                    });
+                }
+            },
+            close: vi.fn(),
+        };
+        endpointRef = endpoint;
+
+        // 1. 滑动空闲超时：每收到一个 stream-blob-window 都会重置空闲计时器
+        vi.useFakeTimers();
+        const client = createBlobStreamClient(endpoint, 20, 50);
+        const acked: number[] = [];
+        const streamPromise = client.streamBlob({
+            streamId: 's-idle',
+            file,
+            model: 'tiny',
+            sourceLanguage: 'en',
+            signal: new AbortController().signal,
+            onWindow: async (w) => { acked.push(w.sequence); },
+        });
+        await vi.advanceTimersByTimeAsync(1);
+        const streamMsg = posted.find(m => m.kind === 'stream-blob')!;
+        expect(streamMsg.enableVad).toBe(true);
+        expect(streamMsg.backpressure).toBe(true);
+        const requestId = streamMsg.requestId as string;
+
+        // 在 30ms、60ms、90ms 依次到达窗口，总耗时超过 50ms 但未超空闲上限
+        for (let seq = 0; seq < 3; seq += 1) {
+            await vi.advanceTimersByTimeAsync(30);
+            endpoint.onmessage?.({
+                data: {
+                    kind: 'stream-blob-window',
+                    requestId,
+                    window: {startMs: seq * 1_000, endMs: (seq + 1) * 1_000, pcm: new Float32Array([0.1]), sequence: seq},
+                },
+            } as MessageEvent<unknown>);
+            await vi.advanceTimersByTimeAsync(0);
+        }
+        expect(acked).toEqual([0, 1, 2]);
+        expect(posted.filter(m => m.kind === 'stream-blob-ack').map(m => m.sequence)).toEqual([0, 1, 2]);
+        endpoint.onmessage?.({
+            data: {kind: 'stream-blob-result', requestId, result: {handled: true, durationMs: 3_000}},
+        } as MessageEvent<unknown>);
+        expect(await streamPromise).toEqual({handled: true, durationMs: 3_000});
+
+        // 2. abort 时主动发送 stream-blob-cancel
+        const abortController = new AbortController();
+        const cancelPromise = client.streamBlob({
+            streamId: 's-cancel',
+            file,
+            model: 'tiny',
+            sourceLanguage: 'en',
+            signal: abortController.signal,
+        });
+        await vi.advanceTimersByTimeAsync(1);
+        const cancelReqId = posted.filter(m => m.kind === 'stream-blob')[1]!.requestId as string;
+        abortController.abort();
+        expect(await cancelPromise).toBeNull();
+        expect(posted.some(m => m.kind === 'stream-blob-cancel' && m.requestId === cancelReqId)).toBe(true);
+        client.close();
+        vi.useRealTimers();
+
+        // 3. 会话级：携带 spliceMap 的窗口回映段落与逐词时间戳，跳过 alignVideoAiSegmentsToSpeech
+        const spliceMap = {
+            pieces: [
+                {packedStartMs: 0, packedEndMs: 1_000, sourceStartMs: 10_000, sourceEndMs: 11_000},
+                {packedStartMs: 1_000, packedEndMs: 2_000, sourceStartMs: 15_000, sourceEndMs: 16_000},
+            ],
+            packedDurationMs: 2_000,
+            sourceStartMs: 10_000,
+            sourceEndMs: 16_000,
+        };
+        const pcm2 = makeSpeechPcm(2);
+        const spliceSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['tiny'], available: {tiny: true, base: false, small: false}};
+                }
+                if (msg.type === 'fluentReadPrepareLocalVideoModel') return {success: true, model: 'tiny'};
+                return {success: true};
+            },
+            translate: async text => text,
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: {
+                transcribePcm16: vi.fn()
+                    .mockResolvedValueOnce({
+                        text: 'First clause. Second clause.',
+                        segments: [
+                            {
+                                startMs: 100,
+                                endMs: 900,
+                                text: 'First clause.',
+                                words: [
+                                    {text: 'First', startMs: 100, endMs: 450},
+                                    {text: 'clause.', startMs: 500, endMs: 900},
+                                ],
+                            },
+                            {
+                                startMs: 1_200,
+                                endMs: 1_800,
+                                text: 'Second clause.',
+                            },
+                        ],
+                    })
+                    .mockResolvedValueOnce({text: 'Plain fallback cue.'}),
+                streamBlob: async (req) => {
+                    await req.onWindow?.({
+                        startMs: 10_000,
+                        endMs: 16_000,
+                        pcm: pcm2,
+                        sequence: 0,
+                        spliceMap,
+                        strippedSilenceMs: 4_000,
+                    });
+                    await req.onWindow?.({
+                        startMs: 20_000,
+                        endMs: 26_000,
+                        pcm: pcm2,
+                        sequence: 1,
+                        spliceMap: {
+                            pieces: [{packedStartMs: 0, packedEndMs: 2_000, sourceStartMs: 20_000, sourceEndMs: 22_000}],
+                            packedDurationMs: 2_000,
+                            sourceStartMs: 20_000,
+                            sourceEndMs: 22_000,
+                        },
+                        strippedSilenceMs: 4_000,
+                    });
+                    return {handled: true, durationMs: 26_000};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await spliceSession.transcribe(file, false)).toBe(true);
+        const cues = spliceSession.getSnapshot().cues;
+        expect(cues.some(c => c.text.includes('First clause.') && c.startMs >= 10_000)).toBe(true);
+        expect(cues.some(c => c.text.includes('Second clause.') && c.startMs >= 15_000)).toBe(true);
+        expect(cues.some(c => c.text.includes('Plain fallback cue.') && c.startMs >= 20_000)).toBe(true);
+    });
 });

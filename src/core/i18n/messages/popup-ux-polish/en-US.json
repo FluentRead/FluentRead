@@ -6,5 +6,9 @@
   "popup.services.configureAction": "Configure",
   "popup.commandPalette.title": "Command palette",
   "popup.commandPalette.openWithShortcut": "Open command palette ({shortcut})",
-  "popup.onboarding.shortcutHint": "Command palette · Hold Ctrl on hover to translate"
+  "popup.onboarding.shortcutHint": "Command palette · Hold Ctrl on hover to translate",
+  "popup.cacheClear.cleared": "Cleared",
+  "popup.cacheClear.unconfirmed": "Unconfirmed",
+  "popup.cacheClear.failed": "Clear failed",
+  "popup.cacheClear.failedHint": "Could not clear the translation cache. Click to try again."
 }

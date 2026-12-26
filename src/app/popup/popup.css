@@ -319,6 +319,79 @@ footer button {
   transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 footer button:hover:not(:disabled) { color: var(--ink); }
+.cache-clear-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  max-width: 100%; min-height: 24px; padding: 2px 7px;
+  border: 1px solid transparent; border-radius: var(--fr-radius-full, 9999px);
+  color: var(--muted); background: transparent;
+  font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: 1.35; white-space: nowrap; cursor: pointer;
+  transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.cache-clear-button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--fr-nav-hover, var(--fr-color-surface-hover, var(--surface-soft)));
+}
+.cache-clear-button:active:not(:disabled) { transform: scale(.97); }
+.cache-clear-button.is-clearing {
+  color: var(--ink);
+  background: var(--fr-field-bg, var(--surface-soft));
+  cursor: progress;
+}
+.cache-clear-button:is(.is-cleared, .is-cleared-pending) {
+  color: var(--fr-success);
+  background: var(--fr-success-soft);
+}
+.cache-clear-button:is(.is-cleared, .is-cleared-pending):hover:not(:disabled) {
+  color: var(--fr-success);
+  background: color-mix(in srgb, var(--fr-success) 14%, var(--fr-success-soft));
+}
+.cache-clear-button.is-unconfirmed {
+  color: var(--fr-warning);
+  background: var(--fr-warning-soft);
+}
+.cache-clear-button.is-unconfirmed:hover:not(:disabled) {
+  color: var(--fr-warning);
+  background: color-mix(in srgb, var(--fr-warning) 14%, var(--fr-warning-soft));
+}
+.cache-clear-button.is-error {
+  color: var(--fr-danger);
+  background: var(--fr-danger-soft);
+}
+.cache-clear-button.is-error:hover:not(:disabled) {
+  color: var(--fr-danger);
+  background: color-mix(in srgb, var(--fr-danger) 14%, var(--fr-danger-soft));
+}
+.cache-clear-icon { width: 12px; height: 12px; flex: none; }
+.cache-clear-icon.is-check { animation: cache-clear-check-in var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
+.cache-clear-spinner {
+  width: 12px; height: 12px; flex: none;
+  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor; border-radius: 50%;
+  animation: spin .75s linear infinite;
+}
+.cache-clear-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes cache-clear-check-in {
+  from { opacity: 0; transform: scale(.72); }
+  to { opacity: 1; transform: scale(1); }
+}
+.popup-sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cache-clear-button { transition: none; }
+  .cache-clear-button:active:not(:disabled) { transform: none; }
+  .cache-clear-spinner, .cache-clear-icon.is-check { animation: none; }
+}
+:root[data-reduced-motion="true"] .cache-clear-button { transition: none; }
+:root[data-reduced-motion="true"] .cache-clear-button:active:not(:disabled) { transform: none; }
+:root[data-reduced-motion="true"] :is(.cache-clear-spinner, .cache-clear-icon.is-check) { animation: none; }
+@media (forced-colors: active) {
+  .cache-clear-button:is(.is-clearing, .is-cleared, .is-cleared-pending, .is-unconfirmed, .is-error) {
+    border: 1px solid ButtonText;
+  }
+  .cache-clear-button:focus-visible { outline: 2px solid Highlight; }
+}
 .feature-grid { --fluentread-popup-feature-gap: 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--fluentread-popup-feature-gap); }
 .feature-grid > .feature-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .feature-card {
@@ -1120,7 +1193,7 @@ footer > button { justify-self: end; }
 :root[data-reduced-motion="true"] .popup-shell[data-interface-skin="default"] :is(.translate-button, .section-translate-button, .donation-button):active:not(:disabled) { transform: none; }
 .default-skin footer { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .default-skin footer > :is(span, button) { line-height: 1.35; }
-.default-skin footer > button { width: 100%; text-align: end; }
+.default-skin footer > button { width: auto; max-width: 100%; }
 .default-skin .opensource-link { min-width: 0; padding-inline: 3px; }
 .default-skin .opensource-link > :is(svg, .external-mark) { flex: none; }
 
@@ -1128,7 +1201,7 @@ footer > button { justify-self: end; }
   .brand-copy > *, .donation-button > span, .settings-button > span, .language-pair label > span, .provider-summary-heading > *,
   .provider-summary-model, .credential-warning button > span, .translate-action .translate-label,
   .section-translate-button > span, .site-rule-button > span, .feature-copy > *,
-  .popup-translation-count, .opensource-link > span:not(.external-mark), footer > button
+  .popup-translation-count, .opensource-link > span:not(.external-mark), footer > button .cache-clear-label
 ) { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 :root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell.default-skin .site-rule-button {
   min-height: 26px;

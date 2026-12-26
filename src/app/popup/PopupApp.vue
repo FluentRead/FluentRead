@@ -5,7 +5,7 @@
  文件职责：实现浏览器 Popup 的主交互界面，连接当前标签页状态、翻译配置、可插拔皮肤、功能抽屉和高频操作，让现场开关与显示操作保持简短，将长期偏好引导到对应设置页，并为从划词抽屉打开的设置保留明确返回原网页的入口。
  主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的智能高亮、译文字体与双语/仅译文图标组成紧凑三图标工具栏与网站规则同行，共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域，内部图标在悬停和键盘聚焦时缓慢单次摇摆并遵循动画偏好，停留后显示可用 Escape 关闭的官网提示；全文翻译进度与完成状态由主按钮反馈，失败时在主操作内的预留区域呈现自助诊断入口，不挤动网站开关，配置修复定位当前服务，本地报告由用户预览并手动导出；翻译卡片底部不展示额外 `.notice` 提示行以避免撑动弹窗布局，仅抽屉内保留错误提示并在抽屉关闭时清理；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并通过开关自身状态反馈保存忙碌与结果；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
  信息层级：服务摘要左侧保留网页默认服务与配置模型，右侧叠放所有已分配的去重服务图标（最多 4 个槽位，超出以 +N 表示），悬停提示同步列出全部已分配服务；悬停和划词的快捷开关与标题同排，独立快捷方案的作用范围仍明确说明，圈选快捷键只在操作示意中展示。
- 缓存清理：每次清理拥有独立的可取消等待，失活或卸载释放旧等待，超时恢复按钮，后台完成或失败后恢复按钮状态，不在翻译卡片增加提示行；全局暂停不取消清理，旧回复不能覆盖新请求。
+ 缓存清理：每次清理拥有独立的可取消等待，失活或卸载释放旧等待与反馈定时器；clearingCache 严格跟踪真实后台请求，独立 cacheClearPhase 驱动最小旋转节拍（减少动效下为 0ms）、成功/部分同步/未确认/失败原位图标与文案停留并经外部 live region 播报，全局暂停不取消清理，旧回复不能覆盖新请求，不在翻译卡片增加提示行。
  顶部入口：支持的浏览器提供带悬停和键盘提示的侧边栏图标，按配置从当前标签页或窗口打开 Chromium 面板，Firefox 直接使用原生侧栏；保留打开所需的用户手势，成功后关闭弹窗，失败保留重试入口；赞助按钮位于设置按钮左侧，以咖啡图标配“赞助”文字与完整支持提示呈现。插件关闭时顶栏版本槽位直接展示“插件已关闭”以避免窄栏截断，翻译操作区在悬停或键盘聚焦时弹出带箭头与“去设置”快捷入口的定制提示卡片并支持 Escape 收起，同时为其余禁用控件提供统一的开启提示、抑制功能本身冗余 tooltip；站点禁用或抽屉/赞赏覆盖层打开时继续抑制冗余悬停提示，并保留无障碍名称与站点级仅译文原因说明。
  模块边界：组件编排 UI、浏览器导航事件与生命周期；页内面板通过授权来源固定发起网页，页面消息归属由 pageActions 管理，不实现翻译 provider、缓存存储或 content 挂载；公共配置由 services/config 管理；配置草稿复用共享编辑会话，保留 post 合并和关闭补丁交接。
 -->
@@ -427,9 +427,35 @@
         <span>{{ t('popup.openSourceProject') }}</span>
         <span class="external-mark" aria-hidden="true">↗</span>
       </a>
-      <button type="button" :disabled="clearingCache" :title="clearingCache ? translateLegacy('清理中…') : t('popup.clearCache')" :onClick="popupActions.cache">{{ clearingCache ? translateLegacy('清理中…') : t('popup.clearCache') }}</button>
+      <button
+        type="button"
+        class="cache-clear-button"
+        :class="`is-${cacheClearPhase}`"
+        data-testid="popup-clear-cache"
+        :data-cache-state="cacheClearPhase"
+        data-i18n-ignore
+        :disabled="cacheClearBusy"
+        :aria-busy="cacheClearBusy"
+        :aria-label="cacheClearAriaLabel"
+        :title="cacheClearTooltip"
+        :onClick="popupActions.cache"
+      >
+        <span v-if="cacheClearPhase === 'clearing'" class="cache-clear-spinner" aria-hidden="true" />
+        <svg v-else-if="cacheClearPhase === 'cleared' || cacheClearPhase === 'cleared-pending'" class="cache-clear-icon is-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.5 8.5 6.5 11.5 12.5 4.8" />
+        </svg>
+        <svg v-else-if="cacheClearPhase === 'unconfirmed' || cacheClearPhase === 'error'" class="cache-clear-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" />
+          <path d="M8 5v3.2M8 10.9h.01" />
+        </svg>
+        <svg v-else class="cache-clear-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.8 4.5h10.4M6 4.5V3.3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2M4.3 4.5l.6 8a1 1 0 0 0 1 .9h4.2a1 1 0 0 0 1-.9l.6-8" />
+        </svg>
+        <span class="cache-clear-label">{{ cacheClearLabel }}</span>
+      </button>
     </footer>
     </template>
+    <span class="popup-sr-only" role="status" aria-live="polite" data-testid="popup-cache-status" data-i18n-ignore>{{ cacheClearLiveStatus }}</span>
 
     <el-drawer
       v-if="drawerMounted"
@@ -563,7 +589,14 @@ import {useSafariFreePool} from './useSafariFreePool';
 import {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
 import {applyInterfaceFont, applyInterfaceReducedMotion, applyInterfaceSkin, persistPopupStartupAppearance, resolveRuntimeInterfaceSkin} from '@/src/ui/interfaceAppearance';
 import {ensureInterfaceSkinStyles} from '@/src/ui/interfaceSkinStyles';
-import { requestTranslationCacheClear } from './cache';
+import {
+  requestTranslationCacheClear,
+  resolvePopupCacheClearFinishDelayMs,
+  resolvePopupCacheClearHoldMs,
+  resolvePopupCacheClearPresentation,
+  type PopupCacheClearOutcomePhase,
+  type PopupCacheClearPhase,
+} from './cache';
 import {TranslationCacheRequestTimeoutError} from '@/src/services/translation/cacheRequest';
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import {popupQuickFeatureIconPaths, popupQuickFeatureIconTones, type PopupQuickFeatureIconTone} from '@/src/ui/popupQuickFeatureIcons';
@@ -682,6 +715,19 @@ const currentSiteTranslationOnly = computed(() => Boolean(pageState.domain && co
 const currentPageDisplay = computed(() => resolveSiteTranslationDisplay(config.value, pageState.url));
 const pageTranslationLabel = computed(() => t(currentPdfSource.value ? 'document.pdfReading.openReader' : pageTranslated.value ? 'popup.restoreCurrentPage' : 'popup.translateCurrentPage'));
 const clearingCache = ref(false);
+const cacheClearPhase = ref<PopupCacheClearPhase>('idle');
+let cacheFeedbackTimer: ReturnType<typeof setTimeout> | undefined;
+let cacheFeedbackGeneration = 0;
+const cacheClearPresentation = computed(() => resolvePopupCacheClearPresentation(cacheClearPhase.value));
+const cacheClearBusy = computed(() => clearingCache.value || cacheClearPresentation.value.busy);
+const cacheClearLabel = computed(() => t(cacheClearPresentation.value.labelKey));
+const cacheClearTooltip = computed(() => t(cacheClearPresentation.value.detailKey));
+const cacheClearAriaLabel = computed(() => cacheClearPhase.value === 'idle' || cacheClearPhase.value === 'clearing'
+  ? cacheClearLabel.value
+  : `${cacheClearLabel.value} · ${cacheClearTooltip.value}`);
+const cacheClearLiveStatus = computed(() => cacheClearPhase.value === 'idle' || cacheClearPhase.value === 'clearing'
+  ? ''
+  : cacheClearTooltip.value);
 const donationVisible = ref(false);
 const donationQrEnlarged = ref(false);
 const donationCard = shallowRef<HTMLElement | null>(null);
@@ -1294,6 +1340,7 @@ watch(cacheContext.active, enabled => {
     cacheController = undefined;
     controller?.abort();
     clearingCache.value = false;
+    resetCacheFeedback();
   }
 }, {flush: 'sync'});
 
@@ -1530,6 +1577,7 @@ onUnmounted(() => {
   if (typeof darkMode.removeEventListener === 'function') darkMode.removeEventListener('change', handleSystemThemeChange);
   else darkMode.onchange = null;
   delete document.documentElement.dataset.popupHeight;
+  resetCacheFeedback();
   clearNotice();
 });
 
@@ -1627,17 +1675,77 @@ async function openDocumentTranslation() {
   } catch { /* 文档入口失败时保持弹窗打开以便重试，不在翻译卡片新增提示行。 */ }
 }
 
+function clearCacheFeedbackTimer() {
+  if (cacheFeedbackTimer !== undefined) {
+    clearTimeout(cacheFeedbackTimer);
+    cacheFeedbackTimer = undefined;
+  }
+}
+
+function resetCacheFeedback() {
+  cacheFeedbackGeneration += 1;
+  clearCacheFeedbackTimer();
+  cacheClearPhase.value = 'idle';
+}
+
+function prefersReducedMotion(): boolean {
+  return config.value.animations === false
+    || (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)')?.matches === true);
+}
+
+function scheduleCacheClearOutcome(
+  outcome: PopupCacheClearOutcomePhase,
+  startedAt: number,
+  current: () => boolean,
+  generation: number,
+) {
+  const applyOutcome = () => {
+    if (!current() || generation !== cacheFeedbackGeneration) return;
+    cacheClearPhase.value = outcome;
+    clearCacheFeedbackTimer();
+    cacheFeedbackTimer = setTimeout(() => {
+      cacheFeedbackTimer = undefined;
+      if (current() && generation === cacheFeedbackGeneration) cacheClearPhase.value = 'idle';
+    }, resolvePopupCacheClearHoldMs(outcome));
+  };
+  const finishDelay = outcome === 'cleared' || outcome === 'cleared-pending'
+    ? resolvePopupCacheClearFinishDelayMs(startedAt, performance.now(), prefersReducedMotion())
+    : 0;
+  clearCacheFeedbackTimer();
+  if (finishDelay > 0) {
+    cacheFeedbackTimer = setTimeout(() => {
+      cacheFeedbackTimer = undefined;
+      applyOutcome();
+    }, finishDelay);
+  } else {
+    applyOutcome();
+  }
+}
+
 async function clearCache() {
-  if (!popupContext.active.value || clearingCache.value) return;
+  if (!popupContext.active.value || cacheClearBusy.value) return;
   const current = cacheContext.capture();
   const controller = new AbortController();
+  const generation = ++cacheFeedbackGeneration;
+  const startedAt = performance.now();
+  clearCacheFeedbackTimer();
   cacheController = controller;
   clearingCache.value = true;
+  cacheClearPhase.value = 'clearing';
   try {
-    await requestTranslationCacheClear((message) => browser.runtime.sendMessage(message), {signal: controller.signal});
+    const result = await requestTranslationCacheClear((message) => browser.runtime.sendMessage(message), {signal: controller.signal});
+    if (current() && cacheController === controller) {
+      scheduleCacheClearOutcome(result.invalidationPending ? 'cleared-pending' : 'cleared', startedAt, current, generation);
+    }
   } catch (error) {
-    if (current() && cacheController === controller && !(error instanceof TranslationCacheRequestTimeoutError)) {
-      console.error(error);
+    if (current() && cacheController === controller) {
+      if (error instanceof TranslationCacheRequestTimeoutError) {
+        scheduleCacheClearOutcome('unconfirmed', startedAt, current, generation);
+      } else {
+        console.error(error);
+        scheduleCacheClearOutcome('error', startedAt, current, generation);
+      }
     }
   } finally {
     if (cacheController === controller) {

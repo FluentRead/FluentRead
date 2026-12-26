@@ -6,5 +6,9 @@
   "popup.services.configureAction": "去配置",
   "popup.commandPalette.title": "命令面板",
   "popup.commandPalette.openWithShortcut": "打开命令面板 ({shortcut})",
-  "popup.onboarding.shortcutHint": "打开命令面板 · 悬停按 Ctrl 即时译"
+  "popup.onboarding.shortcutHint": "打开命令面板 · 悬停按 Ctrl 即时译",
+  "popup.cacheClear.cleared": "已清除",
+  "popup.cacheClear.unconfirmed": "未确认",
+  "popup.cacheClear.failed": "清理失败",
+  "popup.cacheClear.failedHint": "缓存清理失败，请点击“清除缓存”重试"
 }

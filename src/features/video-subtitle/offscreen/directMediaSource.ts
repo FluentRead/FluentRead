@@ -23,6 +23,10 @@ import {
     type StreamingPipelineTelemetry,
     type StreamingPipelineTransformResult,
 } from './streamingPipeline';
+import {
+    createVadWindowTransform,
+    type PackedStreamingAudioWindow,
+} from './vadPackedStreaming';
 
 export const DIRECT_MEDIA_STREAM_CHANNEL_NAME = 'fluentread-direct-media-stream-v1' as const;
 
@@ -93,14 +97,25 @@ export interface DirectMediaDependencies {
     readonly probeSubtitles?: (source: StreamingAudioSource, options?: {signal?: AbortSignal}) => Promise<EmbeddedSubtitleTrackResult | null>;
     readonly streamAudio?: (source: StreamingAudioSource, options: StreamingAudioDecodeOptions) => Promise<StreamingAudioDecodeResult>;
     readonly withBilibiliReferrer?: <T>(url: string, operation: () => Promise<T>) => Promise<T>;
+    readonly createVadTransform?: typeof createVadWindowTransform;
 }
 
 interface DirectBlobChannelMessage {
-    readonly kind: 'stream-blob-ping' | 'stream-blob-pong' | 'stream-blob' | 'stream-blob-window' | 'stream-blob-result';
+    readonly kind:
+        | 'stream-blob-ping'
+        | 'stream-blob-pong'
+        | 'stream-blob'
+        | 'stream-blob-window'
+        | 'stream-blob-ack'
+        | 'stream-blob-cancel'
+        | 'stream-blob-result';
     readonly requestId: string;
     readonly file?: Blob;
     readonly seekToMs?: number;
-    readonly window?: StreamingAudioWindow;
+    readonly enableVad?: boolean;
+    readonly backpressure?: boolean;
+    readonly sequence?: number;
+    readonly window?: PackedStreamingAudioWindow;
     readonly result?: {
         readonly handled: boolean;
         readonly subtitles?: readonly EmbeddedSubtitleCue[];
@@ -372,12 +387,13 @@ export async function streamDirectMediaSource(
     };
 }
 
-export interface DirectMediaPipelinedStreamOptions<TItem = StreamingAudioWindow> {
+export interface DirectMediaPipelinedStreamOptions<TItem = PackedStreamingAudioWindow> {
     readonly signal?: AbortSignal;
     readonly userAgent?: string;
     readonly maxBufferedWindows?: number;
+    readonly enableVad?: boolean;
     readonly transformWindow?: (
-        window: StreamingAudioWindow,
+        window: PackedStreamingAudioWindow,
         ctx: StreamingPipelineStageContext,
     ) => Promise<StreamingPipelineTransformResult<TItem> | readonly TItem[]> | StreamingPipelineTransformResult<TItem> | readonly TItem[];
     readonly consume: (
@@ -401,31 +417,65 @@ const ABORTED_FALLBACK_BY_KIND: Record<DirectMediaRequest['kind'], DirectMediaFa
 };
 
 /** 使用有界生产者/消费者环形缓冲区重叠直连流式解封装与下游 transform/consume（如 Silero VAD + ASR）。 */
-export async function streamDirectMediaPipelined<TItem = StreamingAudioWindow>(
+export async function streamDirectMediaPipelined<TItem = PackedStreamingAudioWindow>(
     request: DirectMediaRequest,
     options: DirectMediaPipelinedStreamOptions<TItem>,
     deps: DirectMediaDependencies = {},
 ): Promise<DirectMediaPipelinedResult> {
+    const vadTransform = options.enableVad
+        ? (deps.createVadTransform ?? createVadWindowTransform)({signal: options.signal})
+        : undefined;
+    const callerTransform = options.transformWindow;
+    const effectiveTransform = vadTransform
+        ? async (
+            window: StreamingAudioWindow,
+            ctx: StreamingPipelineStageContext,
+        ): Promise<StreamingPipelineTransformResult<TItem>> => {
+            const vadResult = await vadTransform.transform(window, ctx);
+            if (!callerTransform) {
+                return vadResult as unknown as StreamingPipelineTransformResult<TItem>;
+            }
+            const nextItems: TItem[] = [];
+            let strippedMs = vadResult.strippedMs ?? 0;
+            for (const packedWindow of vadResult.items) {
+                const chained = await callerTransform(packedWindow, ctx);
+                if (Array.isArray(chained)) {
+                    nextItems.push(...chained);
+                } else {
+                    const chainedResult = chained as StreamingPipelineTransformResult<TItem>;
+                    nextItems.push(...chainedResult.items);
+                    strippedMs += Math.max(0, chainedResult.strippedMs ?? 0);
+                }
+            }
+            return {items: nextItems, strippedMs};
+        }
+        : callerTransform;
+
     let mediaResult: DirectMediaResult | undefined;
-    const pipeline = await runStreamingPipeline<StreamingAudioWindow, TItem>({
-        ...(options.maxBufferedWindows !== undefined ? {maxBufferedWindows: options.maxBufferedWindows} : {}),
-        ...(options.signal ? {signal: options.signal} : {}),
-        ...(options.transformWindow ? {transformWindow: options.transformWindow} : {}),
-        ...(options.onTelemetry ? {onTelemetry: options.onTelemetry} : {}),
-        ...(options.onController ? {onController: options.onController} : {}),
-        produce: async ({push, signal}) => {
-            mediaResult = await streamDirectMediaSource(
-                request,
-                {
-                    signal,
-                    ...(options.userAgent !== undefined ? {userAgent: options.userAgent} : {}),
-                    onWindow: push,
-                },
-                deps,
-            );
-        },
-        consume: options.consume,
-    });
+    let pipeline: StreamingPipelineResult;
+    try {
+        pipeline = await runStreamingPipeline<StreamingAudioWindow, TItem>({
+            ...(options.maxBufferedWindows !== undefined ? {maxBufferedWindows: options.maxBufferedWindows} : {}),
+            ...(options.signal ? {signal: options.signal} : {}),
+            ...(effectiveTransform ? {transformWindow: effectiveTransform} : {}),
+            ...(options.onTelemetry ? {onTelemetry: options.onTelemetry} : {}),
+            ...(options.onController ? {onController: options.onController} : {}),
+            produce: async ({push, signal}) => {
+                mediaResult = await streamDirectMediaSource(
+                    request,
+                    {
+                        signal,
+                        ...(options.userAgent !== undefined ? {userAgent: options.userAgent} : {}),
+                        onWindow: push,
+                    },
+                    deps,
+                );
+            },
+            consume: options.consume,
+        });
+    } finally {
+        await vadTransform?.dispose();
+    }
     return {
         media: mediaResult ?? {
             status: 'fallback',
@@ -438,6 +488,31 @@ export async function streamDirectMediaPipelined<TItem = StreamingAudioWindow>(
 }
 
 function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaDependencies = {}): () => void {
+    const activeControllers = new Map<string, AbortController>();
+    const pendingAcks = new Map<string, () => void>();
+
+    const resolveAck = (requestId: string): void => {
+        const waiter = pendingAcks.get(requestId);
+        if (!waiter) return;
+        pendingAcks.delete(requestId);
+        waiter();
+    };
+
+    const waitForAckOrAbort = (requestId: string, signal: AbortSignal): Promise<void> => {
+        if (signal.aborted) return Promise.resolve();
+        return new Promise<void>((resolve) => {
+            const done = () => {
+                signal.removeEventListener('abort', done);
+                if (pendingAcks.get(requestId) === done) {
+                    pendingAcks.delete(requestId);
+                }
+                resolve();
+            };
+            pendingAcks.set(requestId, done);
+            signal.addEventListener('abort', done, {once: true});
+        });
+    };
+
     endpoint.onmessage = (event: MessageEvent<unknown>) => {
         const data = event.data as Partial<DirectBlobChannelMessage> | null;
         if (!data || typeof data !== 'object' || typeof data.requestId !== 'string') return;
@@ -446,21 +521,49 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
             endpoint.postMessage({kind: 'stream-blob-pong', requestId} satisfies DirectBlobChannelMessage);
             return;
         }
+        if (data.kind === 'stream-blob-ack') {
+            resolveAck(requestId);
+            return;
+        }
+        if (data.kind === 'stream-blob-cancel') {
+            resolveAck(requestId);
+            const controller = activeControllers.get(requestId);
+            if (controller) {
+                activeControllers.delete(requestId);
+                controller.abort();
+            }
+            return;
+        }
         if (data.kind !== 'stream-blob' || typeof Blob === 'undefined' || !(data.file instanceof Blob)) return;
-        void streamDirectMediaSource(
+        const controller = new AbortController();
+        activeControllers.set(requestId, controller);
+        const requireAck = data.backpressure === true;
+
+        void streamDirectMediaPipelined<PackedStreamingAudioWindow>(
             {
                 kind: 'blob',
                 file: data.file,
                 ...(data.seekToMs !== undefined ? {seekToMs: data.seekToMs} : {}),
             },
             {
-                onWindow: (window) => {
+                maxBufferedWindows: 2,
+                signal: controller.signal,
+                enableVad: data.enableVad === true,
+                consume: async (window, ctx) => {
                     endpoint.postMessage({kind: 'stream-blob-window', requestId, window} satisfies DirectBlobChannelMessage);
+                    if (requireAck) {
+                        await waitForAckOrAbort(requestId, ctx.signal);
+                    }
                 },
             },
             deps,
         ).then(
-            (outcome) => {
+            ({media: outcome}) => {
+                if (activeControllers.get(requestId) === controller) {
+                    activeControllers.delete(requestId);
+                }
+                resolveAck(requestId);
+                if (controller.signal.aborted) return;
                 if (outcome.status === 'subtitles') {
                     endpoint.postMessage({
                         kind: 'stream-blob-result',
@@ -488,6 +591,8 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
                 } satisfies DirectBlobChannelMessage);
             },
             (error) => {
+                activeControllers.delete(requestId);
+                resolveAck(requestId);
                 endpoint.postMessage({
                     kind: 'stream-blob-result',
                     requestId,
@@ -502,6 +607,11 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
     };
     return () => {
         endpoint.onmessage = null;
+        for (const controller of activeControllers.values()) {
+            controller.abort();
+        }
+        activeControllers.clear();
+        pendingAcks.clear();
         endpoint.close();
     };
 }

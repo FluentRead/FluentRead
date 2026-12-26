@@ -20,6 +20,7 @@ import {requestDownloadedLocalVideoModels} from '../content/localModelReadiness'
 import {encodeVideoAiPcm16Base64} from '../content/video-ai/audioWindow';
 import {VideoAiRequestSession} from '../content/video-ai/requestSession';
 import {alignVideoAiSegmentsToSpeech} from '../content/video-ai/speechAlignment';
+import {remapPackedCues, type PackCueInput, type SpeechSpliceMap} from '../offscreen/speechPacker';
 import {VideoAiTranscriptStabilizer, type VideoAiStabilizedCue} from '../content/video-ai/streamingTranscript';
 import {createIncrementalCueMerger, mergeVideoAiSubtitleCues, normalizeVideoAiSubtitleTimeline} from '../content/video-ai/cueTimeline';
 import {consolidateVideoAiFullCues} from '../content/video-ai/fullCapture';
@@ -40,6 +41,8 @@ export interface LocalMediaBlobStreamWindow {
     readonly endMs: number;
     readonly pcm: Float32Array;
     readonly sequence: number;
+    readonly spliceMap?: SpeechSpliceMap;
+    readonly strippedSilenceMs?: number;
 }
 
 export interface LocalMediaBlobStreamRequest {
@@ -72,11 +75,22 @@ export type LocalMediaDirectBlobChannelMessage =
         readonly model: string;
         readonly sourceLanguage: string;
         readonly seekToMs?: number;
+        readonly enableVad?: boolean;
+        readonly backpressure?: boolean;
     }
     | {
         readonly kind: 'stream-blob-window';
         readonly requestId: string;
         readonly window: LocalMediaBlobStreamWindow;
+    }
+    | {
+        readonly kind: 'stream-blob-ack';
+        readonly requestId: string;
+        readonly sequence: number;
+    }
+    | {
+        readonly kind: 'stream-blob-cancel';
+        readonly requestId: string;
     }
     | {
         readonly kind: 'stream-blob-result';
@@ -114,11 +128,17 @@ export function createBlobStreamClient(
     const pending = new Map<string, {
         resolve: (value: LocalMediaBlobStreamResult | null) => void;
         onWindow?: (window: LocalMediaBlobStreamWindow) => Promise<void> | void;
+        onTimeout: () => void;
         windowChain: Promise<void>;
         timer: ReturnType<typeof setTimeout>;
     }>();
     let readyPromise: Promise<boolean> | null = null;
     let closed = false;
+
+    const resetIdleTimer = (entry: {timer: ReturnType<typeof setTimeout>; onTimeout: () => void}) => {
+        clearTimeout(entry.timer);
+        entry.timer = setTimeout(entry.onTimeout, requestTimeoutMs);
+    };
 
     endpoint.onmessage = (event: MessageEvent<unknown>) => {
         const data = event.data as LocalMediaDirectBlobChannelMessage | null;
@@ -132,9 +152,23 @@ export function createBlobStreamClient(
             return;
         }
         if (data.kind === 'stream-blob-window') {
-            if (entry.onWindow) {
-                entry.windowChain = entry.windowChain.then(() => entry.onWindow!(data.window)).catch(() => undefined);
-            }
+            resetIdleTimer(entry);
+            const requestId = data.requestId;
+            const window = data.window;
+            entry.windowChain = entry.windowChain
+                .then(async () => {
+                    await entry.onWindow?.(window);
+                })
+                .catch(() => undefined)
+                .then(() => {
+                    if (!closed && pending.get(requestId) === entry) {
+                        endpoint.postMessage({
+                            kind: 'stream-blob-ack',
+                            requestId,
+                            sequence: window.sequence,
+                        } satisfies LocalMediaDirectBlobChannelMessage);
+                    }
+                });
             return;
         }
         if (data.kind !== 'stream-blob-result') return;
@@ -147,12 +181,14 @@ export function createBlobStreamClient(
         if (readyPromise) return readyPromise;
         const pendingHandshake = new Promise<boolean>((resolve) => {
             const requestId = `blob-ping:${crypto.randomUUID()}`;
-            const timer = setTimeout(() => {
+            const onTimeout = () => {
                 pending.delete(requestId);
                 resolve(false);
-            }, handshakeTimeoutMs);
+            };
+            const timer = setTimeout(onTimeout, handshakeTimeoutMs);
             pending.set(requestId, {
                 resolve: () => resolve(true),
+                onTimeout,
                 windowChain: Promise.resolve(),
                 timer,
             });
@@ -172,21 +208,26 @@ export function createBlobStreamClient(
             if (!available || closed || request.signal.aborted) return null;
             const requestId = `blob:${crypto.randomUUID()}`;
             return new Promise<LocalMediaBlobStreamResult | null>((resolve) => {
+                const entry = {
+                    resolve: (value: LocalMediaBlobStreamResult | null) => finish(value),
+                    onWindow: request.onWindow,
+                    onTimeout: () => finish(null),
+                    windowChain: Promise.resolve(),
+                    timer: undefined as unknown as ReturnType<typeof setTimeout>,
+                };
                 const finish = (value: LocalMediaBlobStreamResult | null) => {
-                    clearTimeout(timer);
+                    clearTimeout(entry.timer);
                     request.signal.removeEventListener('abort', onAbort);
                     pending.delete(requestId);
                     resolve(value);
                 };
-                const onAbort = () => finish(null);
-                const timer = setTimeout(() => finish(null), requestTimeoutMs);
+                const onAbort = () => {
+                    endpoint.postMessage({kind: 'stream-blob-cancel', requestId} satisfies LocalMediaDirectBlobChannelMessage);
+                    finish(null);
+                };
+                entry.timer = setTimeout(entry.onTimeout, requestTimeoutMs);
                 request.signal.addEventListener('abort', onAbort, {once: true});
-                pending.set(requestId, {
-                    resolve: finish,
-                    onWindow: request.onWindow,
-                    windowChain: Promise.resolve(),
-                    timer,
-                });
+                pending.set(requestId, entry);
                 endpoint.postMessage({
                     kind: 'stream-blob',
                     requestId,
@@ -194,6 +235,8 @@ export function createBlobStreamClient(
                     file: request.file,
                     model: request.model,
                     sourceLanguage: request.sourceLanguage,
+                    enableVad: true,
+                    backpressure: true,
                     ...(request.seekToMs !== undefined ? {seekToMs: request.seekToMs} : {}),
                 } satisfies LocalMediaDirectBlobChannelMessage);
             });
@@ -768,19 +811,44 @@ export class LocalMediaTranscriptionSession {
             };
 
             const ingestWindowResponse = (
-                item: {readonly startMs: number; readonly endMs: number; readonly pcm: Float32Array},
-                response: {text: string; segments?: {startMs: number; endMs: number; text: string}[]},
+                item: {readonly startMs: number; readonly endMs: number; readonly pcm: Float32Array; readonly spliceMap?: SpeechSpliceMap},
+                response: {text: string; segments?: {startMs: number; endMs: number; text: string; words?: {text: string; startMs: number; endMs: number}[]}[]},
                 windowNum: number,
                 progressValue: number,
             ): void => {
                 const durationMs = item.endMs - item.startMs;
-                const segments = alignVideoAiSegmentsToSpeech(
-                    item.pcm,
-                    response.segments?.length
-                        ? response.segments
-                        : [{startMs: 0, endMs: durationMs, text: response.text}],
-                    attributedEndMs - item.startMs,
-                );
+                const segments = item.spliceMap
+                    ? (() => {
+                        const rawCues: PackCueInput[] = response.segments?.length
+                            ? response.segments.map(segment => ({
+                                startMs: segment.startMs,
+                                endMs: segment.endMs,
+                                text: segment.text,
+                                ...(segment.words ? {words: segment.words.map(word => ({...word}))} : {}),
+                            }))
+                            : [{startMs: 0, endMs: item.spliceMap.packedDurationMs, text: response.text}];
+                        return remapPackedCues(rawCues, item.spliceMap).map(cue => ({
+                            startMs: Math.max(0, cue.startMs - item.startMs),
+                            endMs: Math.max(0, cue.endMs - item.startMs),
+                            text: cue.text,
+                            ...(cue.words
+                                ? {
+                                    words: cue.words.map(word => ({
+                                        text: word.text,
+                                        startMs: Math.max(0, word.startMs - item.startMs),
+                                        endMs: Math.max(0, word.endMs - item.startMs),
+                                    })),
+                                }
+                                : {}),
+                        }));
+                    })()
+                    : alignVideoAiSegmentsToSpeech(
+                        item.pcm,
+                        response.segments?.length
+                            ? response.segments
+                            : [{startMs: 0, endMs: durationMs, text: response.text}],
+                        attributedEndMs - item.startMs,
+                    );
                 attributedEndMs = item.startMs + Math.max(0, ...segments.map(segment => segment.endMs!));
                 absorb(stabilizer.ingest({
                     startMs: item.startMs,

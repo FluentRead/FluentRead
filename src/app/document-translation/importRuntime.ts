@@ -10,5 +10,7 @@ export {
     normalizeReaderArticlePayload,
     parseDocumentFile,
     readPdfSourceFragment,
+    releasePdfDocument,
 } from '@/src/features/document-translation/public';
+export {classifyPdfImportError} from '@/src/features/document-translation/ui/pdfWorkspaceModel';
 export {materialGet} from '@/src/features/vocabulary/material/public';

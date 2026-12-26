@@ -4378,4 +4378,194 @@ describe('Group E 性能与运行时卫生回归', () => {
             else delete (globalThis.navigator as {clipboard?: unknown}).clipboard;
         }
     });
+
+    it('单图半成功保留译图与左下角微提示，切换原图/译图经缓存保留失败标记，重新翻译清缓存后恢复正常', async () => {
+        const env = setup();
+        const partialResult = {
+            image: 'data:image/png;base64,partial',
+            lines: [
+                {text: '已翻译内容', sourceText: 'Translated', bbox: {x0: 0, y0: 0, x1: 80, y1: 20}, backgroundColor: '#fff'},
+                {text: 'Failed segment', sourceText: 'Failed segment', bbox: {x0: 0, y0: 24, x1: 80, y1: 44}, backgroundColor: '#fff', translationFailed: true as const},
+            ],
+        };
+        client.translate.mockResolvedValueOnce(partialResult).mockResolvedValueOnce(result);
+        env.dispatch(env.image, 'contextmenu');
+        expect(toggleContextMenuImage(env.image.src)).toBe(true);
+        await flush(); env.runFrames(); await flush();
+
+        const controls = env.roots[0].querySelector<HTMLElement>('.fr-image-controls')!;
+        const reader = env.roots[0].querySelector<HTMLElement>('.fr-image-reader')!;
+        // 悬停再离开后仍保留左下角微提示，且译图正常显示
+        env.dispatch(env.image, 'pointerover', true, {clientX: 40, clientY: 220});
+        env.dispatch(env.image, 'pointerout', true);
+        expect(env.bitmap()).not.toBeNull();
+        expect(env.image.style.opacity).toBe('0');
+        expect(controls.hidden).toBe(false);
+        expect(controls.dataset.partialFailure).toBe('true');
+        expect(controls.dataset.expanded).toBe('false');
+        const badge = controls.querySelector<HTMLButtonElement>('.fr-image-partial-failure')!;
+        expect(badge.textContent).toBe('部分未译');
+
+        // 点击微提示打开文字面板，显示失败段落说明
+        env.dispatch(badge, 'click');
+        expect(reader.hidden).toBe(false);
+        expect(reader.textContent).toContain('此段翻译失败，已保留原文');
+        expect(reader.querySelector('article.is-failed')?.textContent).toContain('Failed segment');
+
+        // 恢复原图后再切回译图，命中缓存零请求且保留 translationFailed 与左下角微提示
+        env.dispatch(env.button(), 'click');
+        expect(controls.dataset.partialFailure).toBe('false');
+        env.dispatch(env.button(), 'click');
+        await flush(); env.runFrames(); await flush();
+        expect(client.translate).toHaveBeenCalledOnce();
+        expect(controls.dataset.partialFailure).toBe('true');
+        expect(controls.querySelector('.fr-image-partial-failure')).not.toBeNull();
+
+        // 点击重新翻译清除缓存并重译，全部成功后撤下部分未译微提示
+        const retranslate = controls.querySelector<HTMLButtonElement>('.fr-image-retranslate')!;
+        env.dispatch(retranslate, 'click');
+        await flush(); env.runFrames(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(2);
+        expect(controls.dataset.partialFailure).toBe('false');
+        expect(controls.querySelector('.fr-image-partial-failure')).toBeNull();
+    });
+
+    it('漫画半成功保留译图与左下角微提示，点击优先打开漫画阅读器并在缺失阅读器时回退重译', async () => {
+        const env = setup();
+        vi.stubGlobal('Element', env.image.ownerDocument.defaultView!.Element);
+        Object.assign(env.windowObject, {location: {href: 'https://mangaplus.shueisha.co.jp/viewer/1024050'}});
+        env.image.className = 'zao-image';
+        env.parent.className = 'zao-image-container';
+        const partialManga = {
+            image: 'data:image/png;base64,manga-partial',
+            lines: [
+                {text: '已译对白', sourceText: 'Ok', bbox: {x0: 0, y0: 0, x1: 80, y1: 20}, backgroundColor: '#fff'},
+                {text: 'Keep original', sourceText: 'Keep original', bbox: {x0: 0, y0: 24, x1: 80, y1: 44}, backgroundColor: '#fff', translationFailed: true as const},
+            ],
+        };
+        client.translate.mockResolvedValueOnce(partialManga).mockResolvedValueOnce(result);
+        toggleMangaTranslation(); await flush(); env.runFrames(); await flush();
+
+        const controls = env.roots[0].querySelector<HTMLElement>('.fr-image-controls')!;
+        expect(env.bitmap()).not.toBeNull();
+        expect(controls.hidden).toBe(false);
+        expect(controls.dataset.mangaActions).toBe('true');
+        expect(controls.dataset.partialFailure).toBe('true');
+        expect(controls.dataset.expanded).toBe('false');
+        const badge = controls.querySelector<HTMLButtonElement>('.fr-image-partial-failure')!;
+
+        // 注册漫画阅读器时点击微提示打开阅读器而不触发重译
+        const openReading = vi.fn(() => true);
+        const unregister = registerMangaReadingOpener(openReading);
+        env.dispatch(badge, 'click');
+        expect(openReading).toHaveBeenCalledOnce();
+        expect(client.translate).toHaveBeenCalledOnce();
+        unregister();
+
+        // 切原图/译图保留 partialFailure 标记
+        env.dispatch(env.button(), 'click');
+        expect(controls.dataset.partialFailure).toBe('true');
+        env.dispatch(env.button(), 'click');
+        expect(controls.dataset.partialFailure).toBe('true');
+
+        // 未注册漫画阅读器时点击微提示回退触发单页重译，重译成功后清除 partialFailure
+        env.dispatch(badge, 'click');
+        await flush(); env.runFrames(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(2);
+        expect(controls.dataset.partialFailure).toBe('false');
+        expect(controls.querySelector('.fr-image-partial-failure')).toBeNull();
+    });
+
+    it('Hybrid vector-overlay 半成功保留微提示与 L1 缓存，跳过 L3 IndexedDB 持久化，重译成功后写入 L3', async () => {
+        const src = 'https://example.test/hybrid-partial.png';
+        const plan: ImageRenderPlan = {
+            width: 400,
+            height: 200,
+            isOpaquePage: true,
+            mode: 'vector-overlay',
+            vectorErases: [{x: 0, y: 0, width: 120, height: 28, fill: [255, 255, 255]}],
+            highlightErases: [],
+            texturePatches: [],
+            textBlocks: [{
+                id: 1,
+                text: '已译矢量段',
+                bbox: {x0: 0, y0: 0, x1: 120, y1: 28},
+                align: 'left',
+                fontSize: 14,
+                lineHeight: 18,
+                fontWeight: 400,
+                fontStyle: 'sans',
+                color: 'rgb(0, 0, 0)',
+            }],
+        };
+        const partialHybrid = {
+            image: '',
+            lines: [
+                {text: '已译矢量段', sourceText: 'Translated vector', bbox: {x0: 0, y0: 0, x1: 120, y1: 28}, backgroundColor: '#fff'},
+                {text: 'Failed vector', sourceText: 'Failed vector', bbox: {x0: 0, y0: 32, x1: 120, y1: 60}, backgroundColor: '#fff', translationFailed: true as const},
+            ],
+            renderPlan: plan,
+        };
+        const cleanHybrid = {
+            image: '',
+            lines: [
+                {text: '已译矢量段', sourceText: 'Translated vector', bbox: {x0: 0, y0: 0, x1: 120, y1: 28}, backgroundColor: '#fff'},
+            ],
+            renderPlan: plan,
+        };
+        const l3Get = vi.spyOn(persistentRenderCache, 'get').mockResolvedValue(undefined);
+        const l3Put = vi.spyOn(persistentRenderCache, 'put').mockResolvedValue(true);
+        const env = setup();
+        const createSpy = vi.mocked(document.createElement);
+        const prevImpl = createSpy.getMockImplementation()!;
+        createSpy.mockImplementation(((tag: string) => {
+            const el = prevImpl.call(document, tag);
+            if (tag === 'canvas') {
+                const ctx2d = {
+                    setTransform: vi.fn(), clearRect: vi.fn(), save: vi.fn(), restore: vi.fn(),
+                    beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillRect: vi.fn(),
+                    drawImage: vi.fn(), measureText: (t: string) => ({width: t.length * 8}),
+                    strokeText: vi.fn(), fillText: vi.fn(),
+                    getImageData: vi.fn(() => ({data: new Uint8ClampedArray(8 * 8 * 4).fill(255)})),
+                };
+                (el as HTMLCanvasElement).getContext = vi.fn(() => ctx2d) as never;
+            }
+            return el;
+        }) as never);
+        env.image.src = src;
+        env.image.setAttribute('srcset', `${src} 1x`);
+        client.translate.mockResolvedValueOnce(partialHybrid).mockResolvedValueOnce(cleanHybrid);
+        try {
+            env.hover(); env.click(); await flush();
+            const controls = env.roots[0].querySelector<HTMLElement>('.fr-image-controls')!;
+            expect(env.bitmap()).toBeNull();
+            expect(controls.dataset.partialFailure).toBe('true');
+            expect(controls.querySelector('.fr-image-partial-failure')?.textContent).toBe('部分未译');
+            expect(controls.querySelector('.fr-image-export')?.textContent).toBe('保存译图');
+            expect(controls.querySelector('.fr-image-copy')?.textContent).toBe('复制译图');
+            expect(l3Get).toHaveBeenCalledTimes(1);
+            expect(l3Put).not.toHaveBeenCalled();
+
+            // 切回原图再切回译图命中 L1 缓存（无额外请求）且保留 partialFailure 标记
+            const toggleBtn = controls.querySelector<HTMLButtonElement>('.fluent-read-image-translation-button')!;
+            env.dispatch(toggleBtn, 'click');
+            expect(controls.dataset.partialFailure).toBe('false');
+            env.dispatch(toggleBtn, 'click');
+            await flush();
+            expect(client.translate).toHaveBeenCalledTimes(1);
+            expect(controls.dataset.partialFailure).toBe('true');
+            expect(l3Put).not.toHaveBeenCalled();
+
+            // 重新翻译成功后清除 partialFailure 并持久化到 L3
+            const retranslateBtn = controls.querySelector<HTMLButtonElement>('.fr-image-retranslate')!;
+            env.dispatch(retranslateBtn, 'click');
+            await flush();
+            expect(client.translate).toHaveBeenCalledTimes(2);
+            expect(controls.dataset.partialFailure).toBe('false');
+            expect(controls.querySelector('.fr-image-partial-failure')).toBeNull();
+            expect(l3Put).toHaveBeenCalledTimes(1);
+        } finally {
+            deleteCachedRenderPlan(src);
+        }
+    });
 });

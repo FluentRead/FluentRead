@@ -20,7 +20,7 @@ export interface ImageControlsActions {
     onInspect?(): void;
     onSettings?(section: ImageSettingsSection): void;
     translate?(source: string): string;
-    onWarning?(event: MouseEvent): void;
+    onWarning?(event: MouseEvent): boolean | void;
 }
 
 export interface ImageControlsUpdateOptions {
@@ -31,6 +31,7 @@ export interface ImageControlsUpdateOptions {
     quiet?: boolean;
     warning?: boolean;
     warningAction?: boolean;
+    partialFailure?: boolean;
     queued?: boolean;
     modelSettings?: boolean;
     serviceSettings?: boolean;
@@ -67,6 +68,7 @@ export interface ControlsDomRefs {
     inspect: HTMLButtonElement;
     dismiss: HTMLButtonElement;
     retranslate: HTMLButtonElement;
+    partialFailure: HTMLButtonElement;
     exportImage: HTMLButtonElement;
     copyImage: HTMLButtonElement;
     actionButtons: HTMLButtonElement[];
@@ -172,6 +174,8 @@ export function createControlsDom(): ControlsDomRefs {
     const dismiss = createControlButton('fr-image-dismiss', '关闭');
     const retranslate = createControlButton('fr-image-retranslate');
     retranslate.hidden = true;
+    const partialFailure = createControlButton('fr-image-partial-failure');
+    partialFailure.hidden = true;
     const exportImage = createControlButton('fr-image-export', '保存译图');
     exportImage.hidden = true;
     const copyImage = createControlButton('fr-image-copy', '复制译图');
@@ -181,7 +185,7 @@ export function createControlsDom(): ControlsDomRefs {
         element, feedback, heading, status, spinner, statusText, warningButton,
         progressBar, progressFill, row, more, moreSummary, moreActions, button,
         prepare, modelSettings, serviceSettings, errorDetails, errorSummary,
-        errorText, inspect, dismiss, retranslate, exportImage, copyImage, actionButtons,
+        errorText, inspect, dismiss, retranslate, partialFailure, exportImage, copyImage, actionButtons,
     };
 }
 
@@ -221,6 +225,9 @@ export function refreshControlsLanguage(
     dom.retranslate.textContent = localize('重新翻译');
     dom.retranslate.title = `${brand} · ${localize('重新翻译')}`;
     dom.retranslate.setAttribute('aria-label', dom.retranslate.title);
+    dom.partialFailure.textContent = localize('部分未译');
+    dom.partialFailure.title = localize('部分文字翻译失败，已保留原文，可查看文字或重新翻译');
+    dom.partialFailure.setAttribute('aria-label', dom.partialFailure.title);
     dom.exportImage.textContent = localize('保存译图');
     dom.exportImage.title = `${brand} · ${localize('保存译图')}`;
     dom.exportImage.setAttribute('aria-label', dom.exportImage.title);
@@ -268,6 +275,8 @@ function layoutControlsActions(
     const showExport = next === 'translated' && options.exportable === true;
     dom.exportImage.hidden = !showExport;
     dom.copyImage.hidden = !showExport;
+    if (dom.retranslate.hidden) dom.retranslate.remove();
+    if (dom.partialFailure.hidden) dom.partialFailure.remove();
     if (next === 'error') {
         dom.exportImage.remove();
         dom.copyImage.remove();
@@ -281,8 +290,15 @@ function layoutControlsActions(
         dom.row.insertBefore(primary, dom.more);
         if (readable) dom.row.insertBefore(dom.inspect, dom.more);
     } else {
-        if (dom.moreActions.querySelector('button') !== dom.exportImage || dom.row.firstElementChild !== dom.button) {
+        const expectedFirst = dom.partialFailure.hidden ? dom.button : dom.partialFailure;
+        if (dom.moreActions.querySelector('button') !== dom.exportImage || dom.row.firstElementChild !== expectedFirst) {
             for (const control of dom.actionButtons) dom.row.insertBefore(control, dom.more);
+        }
+        if (!dom.retranslate.hidden && dom.retranslate.nextElementSibling !== dom.more) {
+            dom.row.insertBefore(dom.retranslate, dom.more);
+        }
+        if (!dom.partialFailure.hidden && dom.row.firstElementChild !== dom.partialFailure) {
+            dom.row.prepend(dom.partialFailure);
         }
         if (showExport) {
             if (dom.exportImage.parentElement !== dom.moreActions) dom.moreActions.append(dom.exportImage);
@@ -317,11 +333,14 @@ export function applyControlsUpdate(
     state.retainedReading = options.retainedReading === true && (next === 'loading' || next === 'error');
     const mangaActions = options.quiet === true && next === 'translated' && options.mangaActions === true;
     const mangaOriginalShown = mangaActions && options.mangaOriginalShown === true;
+    const partialFailure = next === 'translated' && options.partialFailure === true;
     state.peekable = next === 'translated' && options.quiet !== true && options.peekable === true;
     if (!state.peekable) cancelPeek(false);
     dom.element.dataset.phase = next;
+    dom.element.dataset.manga = String(options.quiet === true);
     dom.element.dataset.mangaActions = String(mangaActions);
     dom.element.dataset.mangaOriginal = String(mangaOriginalShown);
+    dom.element.dataset.partialFailure = String(partialFailure);
     dom.element.dataset.peeking = String(state.peeking);
     dom.button.dataset.phase = next;
     dom.feedback.dataset.phase = next;
@@ -344,8 +363,7 @@ export function applyControlsUpdate(
     else if (dom.warningButton.parentElement !== dom.feedback) dom.feedback.append(dom.warningButton);
     const showRetranslate = mangaActions || (next === 'translated' && options.quiet !== true && options.retranslate === true);
     dom.retranslate.hidden = !showRetranslate;
-    if (dom.retranslate.hidden) dom.retranslate.remove();
-    else if (dom.retranslate.parentElement !== dom.row) dom.row.insertBefore(dom.retranslate, dom.more);
+    dom.partialFailure.hidden = !partialFailure;
     dom.status.hidden = next === 'idle' || (next === 'translated' && (dom.feedback.dataset.warning !== 'true' || !dom.warningButton.hidden));
     dom.feedback.hidden = dom.feedback.dataset.warning === 'true' ? false : options.quiet === true ? next !== 'loading' && next !== 'error' : dom.status.hidden;
     dom.progressBar.hidden = next !== 'loading' || state.progress === undefined;

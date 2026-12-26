@@ -33,6 +33,7 @@ export interface PersistentRenderPlanLine extends OcrLine {
     readonly sourceText?: string;
     readonly renderSkipped?: true;
     readonly numericUncertain?: true;
+    readonly translationFailed?: true;
 }
 
 export interface PersistentRenderPlanPayload {

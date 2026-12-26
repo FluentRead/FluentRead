@@ -606,6 +606,44 @@ export function checkImageTranslationRatchets(root, cache = new Map()) {
         {hits: reverseHits},
     ));
 
+    const renderPlanRel = 'src/features/image-translation/rendering/renderPlan.ts';
+    const renderPlanAbs = path.join(root, renderPlanRel);
+    if (existsSync(renderPlanAbs)) {
+        const rpCode = getCode(renderPlanAbs);
+        const concurrencyMatch = rpCode.match(/\bconst\s+PATCH_ENCODE_CONCURRENCY\s*=\s*(\d+)\s*;/u);
+        const concurrency = concurrencyMatch ? Number(concurrencyMatch[1]) : Number.NaN;
+        const hasParallelHelper = Number.isInteger(concurrency) && concurrency >= 2 && concurrency <= 8
+            && /\bencodeTexturePatches\s*\(/u.test(rpCode)
+            && /\bencodeDirtyRectPatchPng\s*\(/u.test(rpCode)
+            && /\bPromise\.all\s*\(\s*workers\s*\)/u.test(rpCode);
+        checks.push(makeCheck(
+            'image:parallel-patch-encoding',
+            'image-translation',
+            hasParallelHelper,
+            hasParallelHelper ? concurrency : 'missing-or-serial',
+            'bounded PATCH_ENCODE_CONCURRENCY (2..8) with encodeTexturePatches + Promise.all(workers)',
+            {file: renderPlanRel},
+        ));
+    } else {
+        checks.push(makeCheck('image:parallel-patch-encoding', 'image-translation', false, 'missing', 'file exists', {file: renderPlanRel}));
+    }
+
+    const mangaOcrRel = 'src/features/image-translation/ocr/mangaOcr.ts';
+    const mangaDetectionRel = 'src/features/image-translation/ocr/mangaOcrDetection.ts';
+    const mangaOcrAbs = path.join(root, mangaOcrRel);
+    const mangaDetectionAbs = path.join(root, mangaDetectionRel);
+    const hasDetectionSplit = existsSync(mangaDetectionAbs)
+        && existsSync(mangaOcrAbs)
+        && /from\s+["']\.\/mangaOcrDetection["']/u.test(getCode(mangaOcrAbs));
+    checks.push(makeCheck(
+        'image:manga-ocr-detection-split',
+        'image-translation',
+        hasDetectionSplit,
+        hasDetectionSplit ? 'split' : (!existsSync(mangaDetectionAbs) ? 'detection-module-missing' : 'import-missing'),
+        'mangaOcrDetection.ts exists and mangaOcr.ts imports ./mangaOcrDetection',
+        {file: mangaOcrRel, splitFile: mangaDetectionRel},
+    ));
+
     return checks;
 }
 

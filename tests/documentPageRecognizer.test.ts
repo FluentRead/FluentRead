@@ -45,9 +45,26 @@ vi.mock('@/src/features/document-translation/ui/pdfPreview', () => ({
 vi.mock('@/src/features/image-translation/ocr', () => ({
     recognizeDocumentImage: mocks.recognize,
 }));
-vi.mock('@/src/features/image-translation/inpainting/pipeline', () => ({
-    runUnifiedBackgroundRepairSync: mocks.repair,
+const offscreenMocks = vi.hoisted(() => ({
+    setBackend: vi.fn(),
+    renderFigure: vi.fn(),
+    rerenderLines: vi.fn(),
 }));
+
+vi.mock('@/src/features/image-translation/offscreen', async () => {
+    const {routeImageTranslationTier} = await import('@/src/features/image-translation/cloud/hybridRouter');
+    const {scaleNormalizedBox} = await import('@/src/features/image-translation/cloud/visionParser');
+    const {getUnsupportedLocalOcrLanguageLabel} = await import('@/src/features/image-translation/ocrLanguages');
+    return {
+        runUnifiedBackgroundRepairSync: mocks.repair,
+        mangaInferenceClient: {setBackend: offscreenMocks.setBackend},
+        renderTranslatedDocumentFigure: offscreenMocks.renderFigure,
+        rerenderDocumentFigureLines: offscreenMocks.rerenderLines,
+        routeImageTranslationTier,
+        scaleNormalizedBox,
+        getUnsupportedLocalOcrLanguageLabel,
+    };
+});
 
 import {
     createDocumentDownload,
@@ -490,5 +507,147 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
             revokeObjectURL.mockRestore();
             vi.unstubAllGlobals();
         }
+    });
+
+    it('supports optional Vision routing for PDF figures while keeping default PaddleOCR unchanged', async () => {
+        offscreenMocks.renderFigure.mockReset().mockResolvedValue({
+            bytes: new Uint8Array([1]), format: 'png', width: 200, height: 100, lines: [],
+        });
+        offscreenMocks.rerenderLines.mockReset().mockResolvedValue({
+            bytes: new Uint8Array([2]), format: 'png', width: 200, height: 100,
+            lines: [{sourceText: '안', translatedText: '你', bbox: {x0: 20, y0: 10, x1: 180, y1: 50}}],
+        });
+        offscreenMocks.setBackend.mockReset();
+
+        const translateTexts = vi.fn(async () => ['local']);
+        // 1. Default ports keep local PaddleOCR unchanged
+        const defaultPorts = createPdfFigureImagePorts();
+        await defaultPorts.recognizeAndRender({
+            image: 'data:image/png;base64,fig', width: 200, height: 100,
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,
+        });
+        expect(offscreenMocks.renderFigure).toHaveBeenCalledTimes(1);
+        expect(offscreenMocks.rerenderLines).not.toHaveBeenCalled();
+        await defaultPorts.rerenderLines!({
+            image: 'data:image/png;base64,fig', width: 200, height: 100,
+            targetLanguage: 'zh-Hans', lines: [],
+        });
+        expect(offscreenMocks.rerenderLines).toHaveBeenCalledTimes(1);
+        offscreenMocks.rerenderLines.mockClear();
+
+        // 2. Hybrid + unsupported script (ko) routes to Vision with scaledRegions & skipRender
+        const bridge = {
+            isVisionAvailable: vi.fn(() => true),
+            translateStructured: vi.fn(async () => ({
+                regions: [{bbox: [100, 100, 900, 500] as const, source: '안', translation: '你', skipRender: true}],
+                scaledRegions: [{
+                    bbox: [100, 100, 900, 500] as const,
+                    pixelBbox: {x0: 20, y0: 10, x1: 180, y1: 50},
+                    source: '안',
+                    translation: '你',
+                    skipRender: true,
+                }],
+            })),
+        };
+        const hybridPorts = createPdfFigureImagePorts({
+            ocrEngine: 'hybrid',
+            visionOcrBridge: bridge,
+            isPrivacyImageAllowed: () => true,
+            getWasmThreads: () => 4,
+            isCrossOriginIsolated: () => true,
+            requestIdPrefix: 'doc-fig',
+        });
+        const koResult = await hybridPorts.recognizeAndRender({
+            image: 'data:image/png;base64,ko', width: 200, height: 100,
+            sourceLanguage: 'ko', targetLanguage: 'zh-Hans', translateTexts,
+        });
+        expect(bridge.translateStructured).toHaveBeenCalledWith('data:image/png;base64,ko', expect.objectContaining({
+            profile: 'document', mode: 'translate', width: 200, height: 100, allowPrivacyImageInput: true, requestId: 'doc-fig-1',
+        }));
+        expect(offscreenMocks.rerenderLines).toHaveBeenCalledWith(expect.objectContaining({
+            lines: [{sourceText: '안', translatedText: '你', bbox: {x0: 20, y0: 10, x1: 180, y1: 50}, skipped: true}],
+        }));
+        expect(koResult.bytes).toEqual(new Uint8Array([2]));
+
+        // 3. Explicit vision mode without scaledRegions scales normalized boxes via scaleNormalizedBox
+        bridge.translateStructured.mockResolvedValueOnce({
+            regions: [{bbox: [0, 0, 500, 500] as const, source: 'Hi', translation: '嗨'}],
+        } as never);
+        const visionPorts = createPdfFigureImagePorts({
+            ocrEngine: 'vision',
+            visionOcrBridge: bridge,
+            isCrossOriginIsolated: () => false,
+        });
+        await visionPorts.recognizeAndRender({
+            image: 'data:image/png;base64,en', width: 200, height: 100,
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,
+        });
+        expect(offscreenMocks.rerenderLines).toHaveBeenLastCalledWith(expect.objectContaining({
+            lines: [{sourceText: 'Hi', translatedText: '嗨', bbox: {x0: 0, y0: 0, x1: 100, y1: 50}}],
+        }));
+
+        // 4. Empty vision result for unsupported script throws; for English falls back to local PaddleOCR
+        bridge.translateStructured.mockResolvedValueOnce({regions: []});
+        await expect(hybridPorts.recognizeAndRender({
+            image: 'data:image/png;base64,ko-empty', width: 200, height: 100,
+            sourceLanguage: 'ko', targetLanguage: 'zh-Hans', translateTexts,
+        })).rejects.toThrow('本地 PaddleOCR 暂不支持韩语文字识别');
+
+        offscreenMocks.renderFigure.mockClear();
+        bridge.translateStructured.mockResolvedValueOnce({regions: []});
+        await visionPorts.recognizeAndRender({
+            image: 'data:image/png;base64,en-empty', width: 200, height: 100,
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,
+        });
+        expect(offscreenMocks.renderFigure).toHaveBeenCalledTimes(1);
+
+        // 5. Vision error for English falls back to local; aborted signal rethrows
+        offscreenMocks.renderFigure.mockClear();
+        bridge.translateStructured.mockRejectedValueOnce(new Error('temporary outage'));
+        await visionPorts.recognizeAndRender({
+            image: 'data:image/png;base64,en-err', width: 200, height: 100,
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,
+        });
+        expect(offscreenMocks.renderFigure).toHaveBeenCalledTimes(1);
+
+        const controller = new AbortController();
+        bridge.translateStructured.mockImplementationOnce(async () => {
+            controller.abort();
+            throw Object.assign(new Error('aborted'), {name: 'AbortError'});
+        });
+        await expect(visionPorts.recognizeAndRender({
+            image: 'data:image/png;base64,en-abort', width: 200, height: 100,
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts, signal: controller.signal,
+        })).rejects.toMatchObject({name: 'AbortError'});
+
+        // 6. Hybrid + English on capable host stays local; config.imageTranslationOcrEngine fallback works
+        offscreenMocks.renderFigure.mockClear();
+        bridge.translateStructured.mockClear();
+        await hybridPorts.recognizeAndRender({
+            image: 'data:image/png;base64,en-local', width: 200, height: 100,
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,
+        });
+        expect(bridge.translateStructured).not.toHaveBeenCalled();
+        expect(offscreenMocks.renderFigure).toHaveBeenCalledTimes(1);
+
+        // 7. Config-driven engine detection (vision / hybrid) when options.ocrEngine omitted
+        const {config: mockedConfig} = await import('@/src/services/config/store') as unknown as {config: {imageTranslationOcrEngine?: string}};
+        mockedConfig.imageTranslationOcrEngine = 'vision';
+        offscreenMocks.renderFigure.mockClear();
+        const configVisionPorts = createPdfFigureImagePorts({visionOcrBridge: bridge});
+        bridge.translateStructured.mockResolvedValueOnce({regions: []});
+        await configVisionPorts.recognizeAndRender({
+            image: 'data:image/png;base64,cfg-vision', width: 200, height: 100,
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,
+        });
+        expect(bridge.translateStructured).toHaveBeenCalledTimes(1);
+        mockedConfig.imageTranslationOcrEngine = 'hybrid';
+        bridge.translateStructured.mockResolvedValueOnce({regions: []});
+        await configVisionPorts.recognizeAndRender({
+            image: 'data:image/png;base64,cfg-hybrid', width: 200, height: 100,
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', translateTexts,
+        });
+        expect(bridge.translateStructured).toHaveBeenCalledTimes(2);
+        mockedConfig.imageTranslationOcrEngine = undefined;
     });
 });

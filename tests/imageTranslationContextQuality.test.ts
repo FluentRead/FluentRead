@@ -852,7 +852,8 @@ describe('3b. imageTranslationRuntime 依赖装配（supportsNativeBatch / suppo
         vi.doMock('@/src/app/background/handlers/imageTranslation', () => ({
             createImageTranslationBackgroundHandlers: (deps: ImageTranslationBackgroundDependencies) => { captured.push(deps); return []; },
         }));
-        vi.doMock('@/src/features/image-translation/background/offscreenAdapter', () => ({
+        vi.doMock('@/src/features/image-translation/background', async importOriginal => ({
+            ...await importOriginal<typeof import('@/src/features/image-translation/background')>(),
             imageTranslationOffscreenAdapter: {translateImage: vi.fn(), fetchImage: vi.fn()},
             imageTranslationSourceTransport: {fetchImage: vi.fn(), assertImageSource: vi.fn()},
             imageTranslationProgressTransport: {sendProgress: vi.fn()},
@@ -893,7 +894,7 @@ describe('3b. imageTranslationRuntime 依赖装配（supportsNativeBatch / suppo
         vi.doUnmock('@/src/services/config/store');
         vi.doUnmock('@/src/app/translation/runtime');
         vi.doUnmock('@/src/app/background/handlers/imageTranslation');
-        vi.doUnmock('@/src/features/image-translation/background/offscreenAdapter');
+        vi.doUnmock('@/src/features/image-translation/background');
     });
 });
 

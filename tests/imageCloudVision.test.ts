@@ -11,6 +11,7 @@ import {
     type TranslationRequestMessage,
 } from '@/src/services/translation/types';
 import {
+    DEFAULT_HYBRID_B_REGION_THRESHOLD,
     DEFAULT_LOW_CONFIDENCE_THRESHOLD,
     routeImageTranslationTier,
 } from '@/src/features/image-translation/cloud/hybridRouter';
@@ -636,5 +637,159 @@ describe('cloud/hybridRouter', () => {
             tier: 'local',
             reason: 'local-default',
         });
+    });
+
+    it('routes hybrid-b when local anchor boxes exist with low-confidence, dense, diagram, or >=40 region signals', () => {
+        expect(DEFAULT_HYBRID_B_REGION_THRESHOLD).toBe(40);
+        expect(routeImageTranslationTier({
+            ...base,
+            complexity: {hasAnchorBoxes: true, lowConfidenceOcr: true},
+        })).toEqual({tier: 'hybrid-b', reason: 'low-confidence-fallback'});
+        expect(routeImageTranslationTier({
+            ...base,
+            complexity: {regionCount: 5, ocrConfidence: 0.4},
+        })).toEqual({tier: 'hybrid-b', reason: 'low-confidence-fallback'});
+        expect(routeImageTranslationTier({
+            ...base,
+            complexity: {hasAnchorBoxes: true, denseDocument: true},
+        })).toEqual({tier: 'hybrid-b', reason: 'dense-document'});
+        expect(routeImageTranslationTier({
+            ...base,
+            complexity: {hasAnchorBoxes: true, isDiagram: true},
+        })).toEqual({tier: 'hybrid-b', reason: 'diagram'});
+        expect(routeImageTranslationTier({
+            ...base,
+            complexity: {regionCount: 40},
+        })).toEqual({tier: 'hybrid-b', reason: 'dense-regions'});
+        // Few anchors with no complexity hints stay local
+        expect(routeImageTranslationTier({
+            ...base,
+            complexity: {regionCount: 3},
+        })).toEqual({tier: 'local', reason: 'local-default'});
+        // Non-finite regionCount is ignored
+        expect(routeImageTranslationTier({
+            ...base,
+            complexity: {regionCount: Number.NaN, denseDocument: true},
+        })).toEqual({tier: 'vision', reason: 'dense-document'});
+        // Unsupported scripts still route to end-to-end vision even when anchors are flagged
+        expect(routeImageTranslationTier({
+            ...base,
+            sourceLanguage: 'ko',
+            complexity: {hasAnchorBoxes: true, denseDocument: true},
+        })).toEqual({tier: 'vision', reason: 'unsupported-local-script'});
+    });
+});
+
+describe('Hybrid-B anchored SoM prompts and visionEngine grounding', () => {
+    it('builds normalized and pixel anchored SoM prompts with anchorIndex rules', () => {
+        const normalized = buildVisionTranslatePrompt({
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            anchorBoxes: [
+                {x0: 100, y0: 200, x1: 500, y1: 400},
+                {x0: 600, y0: 200, x1: 900, y1: 300},
+            ],
+            imageWidth: 1000,
+            imageHeight: 1000,
+        });
+        expect(normalized.systemPrompt).toContain('"anchorIndex":0');
+        expect(normalized.systemPrompt).toContain('Ground every translation to the provided numbered anchor boxes');
+        expect(normalized.userPrompt).toContain('each numbered anchor box');
+        expect(normalized.origin).toContain('Anchor boxes (normalized [0..1000] [x0,y0,x1,y1]):');
+        expect(normalized.origin).toContain('#0: [100,200,500,400]');
+        expect(normalized.origin).toContain('#1: [600,200,900,300]');
+
+        const pixel = buildVisionTranslatePrompt({
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            anchorBoxes: [{x0: 12.4, y0: 24.6, x1: 120.2, y1: 60.8}],
+        });
+        expect(pixel.origin).toContain('Anchor boxes (pixel [x0,y0,x1,y1]):');
+        expect(pixel.origin).toContain('#0: [12,25,120,61]');
+    });
+
+    it('isolates cache keys by anchorHash and snaps anchorIndex responses onto exact pixel boxes', async () => {
+        const store = new Map<string, VisionCacheEntry>();
+        const cache: VisionCachePort = {
+            get: key => store.get(key),
+            set: (key, entry) => { store.set(key, entry); },
+        };
+        const anchors = [
+            {x0: 100, y0: 200, x1: 500, y1: 300},
+            {x0: 100, y0: 400, x1: 100.1, y1: 400.1},
+        ];
+        const kNoAnchor = buildVisionCacheKey({imageHash: 'h', targetLang: 'zh-Hans', service: 'openai', model: 'gpt-4.1-mini'});
+        const kAnchor = buildVisionCacheKey({imageHash: 'h', targetLang: 'zh-Hans', service: 'openai', model: 'gpt-4.1-mini', anchorHash: 'a1'});
+        expect(kAnchor).toBe(`${kNoAnchor}:a1`);
+
+        let response = JSON.stringify({
+            regions: [
+                {anchorIndex: 0, source: 'Hello', translation: '你好', role: 'body', align: 'left'},
+                {anchorIndex: 0, text: 'Hello fallback', translation: '你好2', role: 'body', align: 'left'},
+                {anchorIndex: 1, source: 'Tiny', translation: '小', role: 'label', align: 'center'},
+                {anchorIndex: 99, bbox: [10, 10, 200, 100], source: 'Extra', translation: '额外', role: 'body', align: 'left'},
+                {anchorIndex: 0, source: '   ', translation: '空'},
+                null,
+                'invalid',
+            ],
+        });
+        const translateWithImage = vi.fn(async () => response);
+        const engine = createUnifiedVisionEngine({
+            getConfig: () => createTestConfig(),
+            translateWithImage,
+            cache,
+        });
+
+        const first = await engine.translate(SAMPLE_IMAGE, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            width: 1000,
+            height: 1000,
+            anchorBoxes: anchors,
+            requestId: 'hb-1',
+        });
+        expect(first.cacheKey).toContain(kNoAnchor.split(':').slice(-1)[0]);
+        expect(first.cacheKey).not.toBe(kNoAnchor);
+        expect(first.scaledRegions?.[0]?.pixelBbox).toEqual({x0: 100, y0: 200, x1: 500, y1: 300});
+        expect(first.scaledRegions?.some(r => r.pixelBbox.x0 === 100 && r.pixelBbox.x1 === 100.1)).toBe(true);
+        expect(first.scaledRegions?.some(r => r.source === 'Extra')).toBe(true);
+
+        // No dimensions: falls back to max anchor coords for normalization while preserving exact pixelBbox
+        response = JSON.stringify([{anchorIndex: 0, source: 'Solo', translation: '单', role: 'body', align: 'left'}]);
+        const noDims = await engine.translate(SAMPLE_IMAGE, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            anchorBoxes: [{x0: 20, y0: 30, x1: 200, y1: 120}],
+            bypassCache: true,
+            requestId: 'hb-nodims',
+        });
+        expect(noDims.scaledRegions?.[0]?.pixelBbox).toEqual({x0: 20, y0: 30, x1: 200, y1: 120});
+
+        // Malformed / non-JSON / missing regions responses delegate to canonical parseVisionResponse errors
+        for (const [badRaw, errMsg] of [
+            ['no json', 'AI 视觉响应不是有效的 JSON'],
+            ['{bad}', 'AI 视觉响应 JSON 解析失败'],
+            ['{"other":1}', 'AI 视觉响应缺少有效的 regions 数组'],
+        ] as const) {
+            response = badRaw;
+            await expect(engine.translate(SAMPLE_IMAGE, {
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                anchorBoxes: anchors,
+                bypassCache: true,
+                requestId: 'hb-bad',
+            })).rejects.toThrow(errMsg);
+        }
+
+        // mode='transcribe' ignores anchorBoxes
+        response = JSON.stringify({regions: [{bbox: [0, 0, 100, 100], source: 'Raw'}]});
+        const transcribe = await engine.translate(SAMPLE_IMAGE, {
+            sourceLanguage: 'en',
+            mode: 'transcribe',
+            anchorBoxes: anchors,
+            requestId: 'hb-transcribe',
+        });
+        expect(transcribe.mode).toBe('transcribe');
+        expect(transcribe.cacheKey.split(':')).toHaveLength(10);
     });
 });

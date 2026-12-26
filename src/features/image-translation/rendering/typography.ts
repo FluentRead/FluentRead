@@ -23,6 +23,21 @@ const REFERENCE_FONT_SIZE = 32;
 const HARD_MIN_FONT_SIZE = 4;
 const MAX_BALANCE_TOKENS = 80;
 const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const CJK_CHAR_CLASS = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]';
+const CJK_TO_LATIN_RE = new RegExp(`(${CJK_CHAR_CLASS})(?=[A-Za-z0-9])`, 'gu');
+const LATIN_TO_CJK_RE = new RegExp(`([A-Za-z0-9])(?=${CJK_CHAR_CLASS})`, 'gu');
+const CJK_LATIN_MULTI_SPACE_RE = new RegExp(`(${CJK_CHAR_CLASS})[ \\t]{2,}([A-Za-z0-9])|([A-Za-z0-9])[ \\t]{2,}(${CJK_CHAR_CLASS})`, 'gu');
+
+/** 统一中日韩文字与拉丁字母/数字之间的光学间距，消除粘连与多余水平空白。 */
+export function normalizeCjkLatinOpticalSpacing(text: string): string {
+    if (!text || !CJK_SCRIPT_RE.test(text)) return text;
+    return text
+        .replace(CJK_LATIN_MULTI_SPACE_RE, (_, c1?: string, l1?: string, l2?: string, c2?: string) => (
+            c1 ? `${c1} ${l1}` : `${l2} ${c2}`
+        ))
+        .replace(CJK_TO_LATIN_RE, '$1 ')
+        .replace(LATIN_TO_CJK_RE, '$1 ');
+}
 const PURE_HAN_RE = /^[\u4e00-\u9fff]+$/u;
 const WHITESPACE_RE = /^\s+$/u;
 const FALLBACK_TOKENS_RE = /\s+|[\uFF66-\uFF9D][\uFF9E\uFF9F](?:\p{Mark}|[\u200c\u200d])*|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\uff66-\uff9d\u2e80-\u9fff\u3040-\u30ff\uac00-\ud7af](?:\p{Mark}|[\u200c\u200d])*|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\uff66-\uff9d\u2e80-\u9fff\u3040-\u30ff\uac00-\ud7af]+/gu;
@@ -196,7 +211,7 @@ export function layoutImageTextSecant(
     ) {
         return {lines: [], fontSize: 0, lineHeight: 0, secantSteps: 0, totalHeight: 0};
     }
-    const normalized = options.text.replace(/\r\n?/g, '\n').trim();
+    const normalized = normalizeCjkLatinOpticalSpacing(options.text.replace(/\r\n?/g, '\n').trim());
     if (!normalized) {
         return {lines: [], fontSize: 0, lineHeight: 0, secantSteps: 0, totalHeight: 0};
     }

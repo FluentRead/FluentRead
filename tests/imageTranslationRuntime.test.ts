@@ -4323,4 +4323,59 @@ describe('Group E 性能与运行时卫生回归', () => {
             for (const url of urls) deleteCachedRenderPlan(url);
         }
     });
+
+    it('复制译图按钮复用合成/位图导出并覆盖不支持、成功写入 ClipboardItem 与拒绝回退', async () => {
+        const env = setup();
+        env.hover();
+        env.click();
+        await flush();
+        const copyBtn = env.roots[0].querySelector<HTMLButtonElement>('.fr-image-copy')!;
+        expect(copyBtn).not.toBeNull();
+        expect(copyBtn.hidden).toBe(false);
+
+        const clickCopy = () => env.dispatch(copyBtn, 'click', true);
+
+        const origFetch = globalThis.fetch;
+        const origClipboardItem = globalThis.ClipboardItem;
+        const origClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, 'clipboard');
+        const pngBlob = new Blob([new Uint8Array([137, 80, 78, 71])], {type: 'image/png'});
+        globalThis.fetch = vi.fn(async () => ({ok: true, blob: async () => pngBlob})) as unknown as typeof fetch;
+        try {
+            // Unsupported ClipboardItem -> flashes failed cleanly without throwing.
+            vi.stubGlobal('ClipboardItem', undefined);
+            clickCopy();
+            await flush();
+            expect(copyBtn.dataset.copyState).toBe('failed');
+            expect(copyBtn.textContent).toBe('复制失败');
+
+            // Supported ClipboardItem -> writes image/png blob and flashes copied.
+            const createdItems: Record<string, Blob>[] = [];
+            class FakeClipboardItem {
+                constructor(public readonly data: Record<string, Blob>) {
+                    createdItems.push(data);
+                }
+            }
+            const write = vi.fn(async () => undefined);
+            vi.stubGlobal('ClipboardItem', FakeClipboardItem);
+            Object.defineProperty(globalThis.navigator, 'clipboard', {value: {write}, configurable: true});
+            clickCopy();
+            await flush();
+            expect(write).toHaveBeenCalledOnce();
+            expect(createdItems[0]['image/png']).toBe(pngBlob);
+            expect(copyBtn.dataset.copyState).toBe('copied');
+            expect(copyBtn.textContent).toBe('已复制');
+
+            // Rejected clipboard.write -> flashes failed cleanly.
+            write.mockRejectedValueOnce(new Error('permission denied'));
+            clickCopy();
+            await flush();
+            expect(copyBtn.dataset.copyState).toBe('failed');
+            expect(copyBtn.textContent).toBe('复制失败');
+        } finally {
+            globalThis.fetch = origFetch;
+            vi.stubGlobal('ClipboardItem', origClipboardItem);
+            if (origClipboard) Object.defineProperty(globalThis.navigator, 'clipboard', origClipboard);
+            else delete (globalThis.navigator as {clipboard?: unknown}).clipboard;
+        }
+    });
 });

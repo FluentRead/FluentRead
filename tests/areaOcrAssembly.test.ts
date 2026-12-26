@@ -1,4 +1,6 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
+import {normalizeConfig} from '@/src/core/config/model';
+import {prepareAreaVisionRecognition, prepareAreaVisionRecognitionWithEngine} from '@/src/features/area-translation/services/textTranslation';
 import {areaRectToImageCrop, assembleAreaOcrLines, type AreaOcrLine} from '@/src/features/image-translation/core/areaContract';
 import {groupImageParagraphs} from '@/src/features/image-translation/paragraphs';
 
@@ -337,5 +339,96 @@ describe('圈选本地 OCR 文本组装（去重、同行拼接与段落重组�
             width: 1,
             height: 1,
         });
+    });
+});
+
+describe('圈选视觉识别统一 visionEngine 端口', () => {
+    const selection = {left: 0, top: 0, width: 20, height: 10, viewportWidth: 40, viewportHeight: 20};
+    const makeConfig = () => normalizeConfig({
+        service: 'openai',
+        areaTranslationService: 'openai',
+        areaTranslationMode: 'standard',
+        areaRecognitionMode: 'prefer-vision',
+        model: {openai: 'gpt-4o'},
+        to: 'zh-Hans',
+    });
+
+    it('delegates to injected visionEngine with profile=area, transcribe mode, privacy opt-in, and remaining budget', async () => {
+        let now = 0;
+        const crop = vi.fn(async () => {
+            now = 300;
+            return {image: 'data:image/png;base64,CROP', lines: []};
+        });
+        const visionEngine = {
+            translate: vi.fn(async () => ({
+                regions: [
+                    {source: '  Line 1 \r\n Line 2 ', translation: ''},
+                    {source: '   ', translation: ''},
+                    {source: 'Line 3', translation: ''},
+                ],
+            })),
+        };
+        const run = prepareAreaVisionRecognition(
+            makeConfig(),
+            'en',
+            'Title',
+            crop,
+            vi.fn(),
+            () => now,
+            {},
+            visionEngine,
+        );
+        const signal = new AbortController().signal;
+        const result = await run('data:image/png;base64,FULL', selection, {requestId: 'req-1', signal, timeoutMs: 5_000});
+        expect(visionEngine.translate).toHaveBeenCalledWith('data:image/png;base64,CROP', {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            profile: 'area',
+            mode: 'transcribe',
+            allowPrivacyImageInput: true,
+            signal,
+            timeoutMs: 4_700,
+            requestId: 'area:req-1:vision',
+        });
+        expect(result).toEqual({
+            image: 'data:image/png;base64,CROP',
+            lines: [],
+            sourceText: 'Line 1 \n Line 2\nLine 3',
+            recognitionMethod: 'vision',
+        });
+    });
+
+    it('validates budget exhaustion, empty/placeholder/oversized text, and default clock', async () => {
+        let now = 0;
+        const crop = vi.fn(async () => ({image: 'data:image/png;base64,CROP', lines: []}));
+        const visionEngine = {translate: vi.fn(async () => ({regions: [{source: '[无可识别文字]', translation: ''}]}))};
+        const run = prepareAreaVisionRecognitionWithEngine(makeConfig(), 'en', crop, visionEngine, () => now);
+
+        await expect(run('img', selection, {requestId: 'r1', signal: new AbortController().signal, timeoutMs: 5_000}))
+            .rejects.toThrow('未返回有效文字');
+        visionEngine.translate.mockResolvedValueOnce({regions: [{source: 'x'.repeat(12_001), translation: ''}]});
+        await expect(run('img', selection, {requestId: 'r2', signal: new AbortController().signal, timeoutMs: 5_000}))
+            .rejects.toThrow('文字过多');
+
+        // Timeout after crop
+        const slowCrop = vi.fn(async () => {
+            now = 2_000;
+            return {image: 'data:image/png;base64,CROP', lines: []};
+        });
+        const slowRun = prepareAreaVisionRecognitionWithEngine(makeConfig(), 'en', slowCrop, visionEngine, () => now);
+        await expect(slowRun('img', selection, {requestId: 'r3', signal: new AbortController().signal, timeoutMs: 1_000}))
+            .rejects.toThrow('总时间已耗尽');
+
+        // Timeout before crop
+        now = 5_000;
+        await expect(slowRun('img', selection, {requestId: 'r4', signal: new AbortController().signal, timeoutMs: 1_000}))
+            .rejects.toThrow('总时间已耗尽');
+
+        // Default clock path
+        const defaultClockRun = prepareAreaVisionRecognitionWithEngine(makeConfig(), 'en', crop, {
+            translate: async () => ({regions: [{source: 'OK', translation: ''}]}),
+        });
+        await expect(defaultClockRun('img', selection, {requestId: 'r5', signal: new AbortController().signal, timeoutMs: 5_000}))
+            .resolves.toMatchObject({sourceText: 'OK', recognitionMethod: 'vision'});
     });
 });

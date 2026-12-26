@@ -31,14 +31,16 @@ const IMAGE_EXPORT_MENU_CSS = `
 .fr-image-controls[data-phase=translated] .fr-image-more > summary:hover {background:var(--fr-nav-hover);color:var(--fr-color-ink);}
 .fr-image-controls[data-phase=translated] .fr-image-more > summary:focus-visible {outline:var(--fr-focus-width) solid var(--fr-focus-color);outline-offset:1px;}
 .fr-image-controls[data-phase=translated] .fr-image-more > div {position:absolute;left:0;bottom:calc(100% + var(--fr-space-1));display:flex;flex-direction:column;min-width:max-content;padding:var(--fr-space-1);border:1px solid var(--fr-color-line);border-radius:var(--fr-radius-md);background:var(--fr-color-surface);box-shadow:var(--fr-shadow-md);z-index:4;}
-.fr-image-controls .fr-image-export {width:auto;min-height:26px;padding:0 var(--fr-space-2);border-radius:var(--fr-radius-xs);color:var(--fr-color-ink);font-size:var(--fr-text-xs);font-weight:500;white-space:nowrap;transition:background-color var(--fr-duration-instant) var(--fr-ease-out),color var(--fr-duration-instant) var(--fr-ease-out);}
-.fr-image-controls .fr-image-export:hover {background:var(--fr-color-surface-hover);color:var(--fr-color-ink);}
-.fr-image-controls .fr-image-export:focus-visible {outline:var(--fr-focus-width) solid var(--fr-focus-color);outline-offset:1px;}
+.fr-image-controls .fr-image-export,.fr-image-controls .fr-image-copy {width:auto;min-height:26px;padding:0 var(--fr-space-2);border-radius:var(--fr-radius-xs);color:var(--fr-color-ink);font-size:var(--fr-text-xs);font-weight:500;white-space:nowrap;transition:background-color var(--fr-duration-instant) var(--fr-ease-out),color var(--fr-duration-instant) var(--fr-ease-out);}
+.fr-image-controls .fr-image-export:hover,.fr-image-controls .fr-image-copy:hover {background:var(--fr-color-surface-hover);color:var(--fr-color-ink);}
+.fr-image-controls .fr-image-export:focus-visible,.fr-image-controls .fr-image-copy:focus-visible {outline:var(--fr-focus-width) solid var(--fr-focus-color);outline-offset:1px;}
+.fr-image-controls .fr-image-copy[data-copy-state=copied] {color:var(--fr-success);}
+.fr-image-controls .fr-image-copy[data-copy-state=failed] {color:var(--fr-danger);}
 .fr-image-controls[data-manga-actions=true] .fr-image-more > summary {min-height:22px;padding:0 var(--fr-space-2);border-radius:var(--fr-radius-full);color:var(--fr-on-brand);}
 .fr-image-controls[data-theme=dark] .fr-image-more > div {background:var(--fr-color-surface);border-color:var(--fr-color-line);}
-@media (prefers-reduced-motion: reduce) {.fr-image-controls[data-phase=translated] .fr-image-more > summary,.fr-image-controls .fr-image-export {transition:none;}}
-@media (forced-colors: active) {.fr-image-controls[data-phase=translated] .fr-image-more > div {border-color:CanvasText;background:Canvas;color:CanvasText;}.fr-image-controls .fr-image-export:focus-visible,.fr-image-controls[data-phase=translated] .fr-image-more > summary:focus-visible {outline-color:Highlight;}}
-@media (any-pointer: coarse) {.fr-image-controls[data-phase=translated] .fr-image-more > summary,.fr-image-controls .fr-image-export {min-height:32px;padding:0 var(--fr-space-3);}}
+@media (prefers-reduced-motion: reduce) {.fr-image-controls[data-phase=translated] .fr-image-more > summary,.fr-image-controls .fr-image-export,.fr-image-controls .fr-image-copy {transition:none;}}
+@media (forced-colors: active) {.fr-image-controls[data-phase=translated] .fr-image-more > div {border-color:CanvasText;background:Canvas;color:CanvasText;}.fr-image-controls .fr-image-export:focus-visible,.fr-image-controls .fr-image-copy:focus-visible,.fr-image-controls[data-phase=translated] .fr-image-more > summary:focus-visible {outline-color:Highlight;}}
+@media (any-pointer: coarse) {.fr-image-controls[data-phase=translated] .fr-image-more > summary,.fr-image-controls .fr-image-export,.fr-image-controls .fr-image-copy {min-height:32px;padding:0 var(--fr-space-3);}}
 `;
 
 // 基础颜色和字体由 shadow-tokens.css 与 reader CSS 在所属 Shadow UI 内统一声明，避免重复打包及宿主变量串入。
@@ -84,6 +86,7 @@ function createControlsEventHandlers(
         if (target === dom.dismiss) actions.onDismiss?.();
         if (target === dom.retranslate) actions.onRetranslate?.();
         if (target === dom.exportImage) {dom.more.open = false; actions.onExportImage?.();}
+        if (target === dom.copyImage) {actions.onCopyImage?.();}
         if (target === dom.inspect) {
             if (details.hidden) handlers.openReader(dom.inspect);
             else {reader.close(); actions.onInspect?.(); handlers.refreshVisibility();}
@@ -158,6 +161,7 @@ function createInitialControlsState(): ControlsRuntimeState {
         hasLines: false, phase: 'idle', retainedReading: false, sourceMessage: '翻译图片',
         progress: undefined, showPercent: true, disposed: false, peekable: false,
         peeking: false, suppressClick: false, peekTimer: null,
+        copyFeedback: 'idle', copyTimer: null,
     };
 }
 
@@ -219,17 +223,35 @@ export function createImageControls(actions: ImageControlsActions) {
             if (suppress) state.suppressClick = true;
         }
     };
+    const clearCopyFeedback = () => {
+        if (state.copyTimer !== null) {clearTimeout(state.copyTimer); state.copyTimer = null;}
+        state.copyFeedback = 'idle';
+    };
     const refreshLanguage = () => refreshControlsLanguage(dom, state, localize, () => reader.refreshLanguage());
+    const flashCopyResult = (copied: boolean) => {
+        if (state.disposed) return;
+        if (state.copyTimer !== null) {clearTimeout(state.copyTimer); state.copyTimer = null;}
+        state.copyFeedback = copied ? 'copied' : 'failed';
+        refreshLanguage();
+        state.copyTimer = setTimeout(() => {
+            state.copyTimer = null;
+            state.copyFeedback = 'idle';
+            refreshLanguage();
+        }, 1800);
+    };
     const unbindEvents = bindControlsEvents(dom, state, details, reader, actions, {cancelPeek, openReader, refreshVisibility});
     dom.row.append(...dom.actionButtons, dom.more);
     dom.feedback.append(dom.heading, dom.status, dom.progressBar, dom.errorDetails);
     dom.element.append(details, dom.row);
-    const update = (next: ImageControlPhase, message: string, options: ImageControlsUpdateOptions = {}) =>
+    const update = (next: ImageControlPhase, message: string, options: ImageControlsUpdateOptions = {}) => {
+        if (next !== 'translated' || options.exportable !== true) clearCopyFeedback();
         applyControlsUpdate(dom, state, details, next, message, options, cancelPeek, refreshLanguage, refreshVisibility);
+    };
     update('idle', '翻译图片');
     return {
         element: dom.element, feedback: dom.feedback, button: dom.button, status: dom.status,
         spinner: dom.spinner, dismiss: dom.dismiss, update, refreshLanguage, reader: details,
+        flashCopyResult,
         setHovered(value: boolean) {state.hovered = value; refreshVisibility();},
         hideReader() {details.hidden = true; state.readerTrigger = null; dom.inspect.setAttribute('aria-expanded', 'false'); refreshVisibility();},
         setLines(lines: ImageReaderLine[], languages?: ImageReaderLanguages) {
@@ -240,6 +262,7 @@ export function createImageControls(actions: ImageControlsActions) {
         dispose() {
             state.disposed = true;
             cancelPeek(false);
+            clearCopyFeedback();
             reader.dispose();
             unbindEvents();
             dom.element.remove();

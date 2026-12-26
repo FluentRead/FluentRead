@@ -2,7 +2,7 @@
  * @file src/app/document-translation/runtime.ts
  * 字幕能力：通用提示词模型及含已启用 AI 成员的组合可消费相邻 cue；专用 MT 模型沿用原协议。
  * 文件职责：把通用翻译客户端、配置 store、图片翻译公开 OCR/背景修复契约与文档 feature 的纯服务连接起来，为页面提供可直接调用的分段翻译、扫描/混合 PDF 识别和文件下载适配器。
- * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；通过 image-translation 公开端口 recognizeDocumentImage 与异步 renderPdfPageBlob/canvasToImageBytes 临时 ObjectURL（在 finally 中即时释放）组装“非阻塞渲染页面 → 文档保真文字识别 → 换算坐标”的扫描与混合区域识别器，输出真实的 baseline、fontSize 与复核框；默认原版与重排导出优先启用矢量 PDF 管线，接入 rasterizePdfBlockPatch 单块缺字微图回退与基于 runUnifiedBackgroundRepairSync 的扫描页纹理背景修复（复用单张补丁画布与原位脏矩形写入），仅在实际触发时按需借用并释放 PDF.js 租约。
+ * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；通过 image-translation 公开端口 recognizeDocumentImage 与异步 renderPdfPageBlob/canvasToImageBytes 临时 ObjectURL（在 finally 中即时释放）组装“非阻塞渲染页面 → 文档保真文字识别 → 换算坐标”的扫描与混合区域识别器，输出真实的 baseline、fontSize 与复核框；默认原版与重排导出优先启用矢量 PDF 管线，接入 rasterizePdfBlockPatch 单块缺字微图回退与基于 image-translation/offscreen 的扫描页纹理背景修复（复用单张补丁画布与原位脏矩形写入），PDF 内嵌插图支持按需注入 Vision 桥接器回退（默认保持本地 PaddleOCR 不变），仅在实际触发时按需借用并释放 PDF.js 租约。
  * 模块边界：本文件是 app adapter，不解析源文件、不维护页面进度，也不直接引入 image-translation 内部 Worker 实现；业务算法归 document-translation 与 image-translation 各自 feature，网络请求归 translation client。
  */
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
@@ -161,7 +161,7 @@ export function createPdfBackgroundRepairer(ensureLease: () => void): PdfBackgro
             input.signal?.throwIfAborted();
             const context = canvas.getContext('2d', {willReadFrequently: true});
             if (!context || canvas.width <= 0 || canvas.height <= 0) return [];
-            const {runUnifiedBackgroundRepairSync} = await import('@/src/features/image-translation/inpainting/pipeline');
+            const {runUnifiedBackgroundRepairSync} = await import('@/src/features/image-translation/offscreen');
             input.signal?.throwIfAborted();
             const scaleX = canvas.width / Math.max(1, input.width);
             const scaleY = canvas.height / Math.max(1, input.height);
@@ -488,12 +488,55 @@ export async function translatePdfFigureLabels(
     return results;
 }
 
+export interface PdfFigureVisionBridgePort {
+    isVisionAvailable(): boolean;
+    translateStructured(
+        image: string,
+        options: {
+            sourceLanguage: string;
+            targetLanguage?: string;
+            profile?: 'document' | 'document-sparse' | 'image';
+            mode?: 'translate' | 'transcribe';
+            width?: number;
+            height?: number;
+            allowPrivacyImageInput?: boolean;
+            signal?: AbortSignal;
+            timeoutMs?: number;
+            requestId: string;
+        },
+    ): Promise<{
+        regions: readonly {
+            bbox: readonly [number, number, number, number];
+            source: string;
+            translation: string;
+            skipRender?: boolean;
+        }[];
+        scaledRegions?: readonly {
+            bbox: readonly [number, number, number, number];
+            pixelBbox: {x0: number; y0: number; x1: number; y1: number};
+            source: string;
+            translation: string;
+            skipRender?: boolean;
+        }[];
+    }>;
+}
+
+export interface CreatePdfFigureImagePortsOptions {
+    readonly ocrEngine?: 'paddle' | 'hybrid' | 'vision';
+    readonly visionOcrBridge?: PdfFigureVisionBridgePort;
+    readonly isPrivacyImageAllowed?: () => boolean;
+    readonly getWasmThreads?: () => number;
+    readonly isCrossOriginIsolated?: () => boolean;
+    readonly requestIdPrefix?: string;
+}
+
 /**
- * PDF 内嵌光栅插图翻译适配器：高分辨率裁切 PDF 局部插图，按当前图片推理后端调用本地 PaddleOCR 与原位保边重绘管线。
- * OCR 与重绘模块体积较大，仅在实际开始翻译插图时按需动态载入。
+ * PDF 内嵌光栅插图翻译适配器：高分辨率裁切 PDF 局部插图，默认沿用本地 PaddleOCR 与原位保边重绘管线；
+ * 仅在显式传入 visionOcrBridge 且策略路由至 vision（如 ocrEngine='vision' 或 hybrid 遇到 KO/RU/AR/HE 等不支持脚本）时启用云端视觉识别重绘。
  */
-export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
+export function createPdfFigureImagePorts(options?: CreatePdfFigureImagePortsOptions): PdfFigureImageWorkflowPorts {
     const cache = createPdfFigureIndexedDbCache();
+    let figureRequestSeq = 0;
     return {
         cache,
         cropFigure: ({bytes, pageNumber, sourceRotation, rect, signal}) =>
@@ -514,11 +557,81 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
                 signal,
             }),
         recognizeAndRender: async ({image, width, height, sourceLanguage, targetLanguage, translateTexts, signal}) => {
+            const effectiveEngine = options?.ocrEngine
+                ?? (config.imageTranslationOcrEngine === 'vision'
+                    ? 'vision'
+                    : config.imageTranslationOcrEngine === 'hybrid'
+                        ? 'hybrid'
+                        : 'paddle');
+            const bridge = options?.visionOcrBridge;
+            if (bridge && effectiveEngine !== 'paddle') {
+                const {
+                    getUnsupportedLocalOcrLanguageLabel,
+                    rerenderDocumentFigureLines,
+                    routeImageTranslationTier,
+                    scaleNormalizedBox,
+                } = await import('@/src/features/image-translation/offscreen');
+                const privacyAllowed = options.isPrivacyImageAllowed?.() ?? config.privacyProtection?.enabled !== true;
+                const crossOriginIsolated = options.isCrossOriginIsolated
+                    ? options.isCrossOriginIsolated()
+                    : globalThis.crossOriginIsolated === true;
+                const decision = routeImageTranslationTier({
+                    mode: effectiveEngine,
+                    visionReady: bridge.isVisionAvailable(),
+                    privacyAllowed,
+                    sourceLanguage,
+                    targetLanguage,
+                    ...(options.getWasmThreads ? {wasmThreads: options.getWasmThreads()} : {}),
+                    crossOriginIsolated,
+                });
+                if (decision.tier === 'vision') {
+                    const unsupportedLocal = getUnsupportedLocalOcrLanguageLabel(sourceLanguage);
+                    try {
+                        figureRequestSeq += 1;
+                        const visionResult = await bridge.translateStructured(image, {
+                            sourceLanguage,
+                            targetLanguage,
+                            profile: 'document',
+                            mode: 'translate',
+                            width,
+                            height,
+                            allowPrivacyImageInput: privacyAllowed,
+                            signal,
+                            requestId: `${options.requestIdPrefix ?? 'pdf-figure'}-${figureRequestSeq}`,
+                        });
+                        const scaled = visionResult.scaledRegions ?? visionResult.regions.map(region => ({
+                            ...region,
+                            pixelBbox: scaleNormalizedBox(region.bbox, width, height),
+                        }));
+                        if (scaled.length > 0) {
+                            const lines = scaled.map(region => ({
+                                sourceText: region.source,
+                                translatedText: region.translation,
+                                bbox: {...region.pixelBbox},
+                                ...(region.skipRender ? {skipped: true} : {}),
+                            }));
+                            return rerenderDocumentFigureLines({
+                                image,
+                                width,
+                                height,
+                                targetLanguage,
+                                lines,
+                                signal,
+                            });
+                        }
+                        if (unsupportedLocal) {
+                            throw new Error(`AI 视觉识图未返回可用区域，且本地 PaddleOCR 暂不支持${unsupportedLocal}文字识别`);
+                        }
+                    } catch (error) {
+                        if (signal?.aborted || unsupportedLocal) throw error;
+                    }
+                }
+            }
             if (config.imageTranslationInferenceBackend === 'cpu' || config.imageTranslationInferenceBackend === 'auto') {
-                const {mangaInferenceClient} = await import('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient');
+                const {mangaInferenceClient} = await import('@/src/features/image-translation/offscreen');
                 mangaInferenceClient.setBackend(config.imageTranslationInferenceBackend);
             }
-            const {renderTranslatedDocumentFigure} = await import('@/src/features/image-translation/runtime/offscreen/documentFigureRender');
+            const {renderTranslatedDocumentFigure} = await import('@/src/features/image-translation/offscreen');
             return renderTranslatedDocumentFigure({
                 image,
                 width,
@@ -531,7 +644,7 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
             });
         },
         rerenderLines: async ({image, width, height, targetLanguage, lines, signal}) => {
-            const {rerenderDocumentFigureLines} = await import('@/src/features/image-translation/runtime/offscreen/documentFigureRender');
+            const {rerenderDocumentFigureLines} = await import('@/src/features/image-translation/offscreen');
             return rerenderDocumentFigureLines({
                 image,
                 width,

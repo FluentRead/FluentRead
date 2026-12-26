@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/cloud/visionEngine.ts
- * 文件职责：实现统一的单往返云端 AI 视觉识别与翻译引擎，复用 FluentRead 共享翻译 broker 请求快照与隐私授权机制。
- * 主要内容：提供内容摘要 computeVisionImageHash、复合缓存键 buildVisionCacheKey 与 createUnifiedVisionEngine；按显式授权附加 allowPrivacyImageInput、覆盖专属 system_role/user_role、冻结 thinkingOverride: false、接入可选图片缩放编码端口（默认 maxSide=1536, JPEG q=0.85）与缓存端口、支持 AbortSignal 与空响应/异常结构校验。
+ * 文件职责：实现统一的单往返云端 AI 视觉识别与翻译引擎（含 Hybrid-B 本地锚定框接地重译），复用 FluentRead 共享翻译 broker 请求快照与隐私授权机制。
+ * 主要内容：提供内容摘要 computeVisionImageHash、复合缓存键 buildVisionCacheKey 与 createUnifiedVisionEngine；按显式授权附加 allowPrivacyImageInput、覆盖专属 system_role/user_role、冻结 thinkingOverride: false、接入可选图片缩放编码端口（默认 maxSide=1536, JPEG q=0.85）与缓存端口、支持 Hybrid-B 编号锚定框（anchorBoxes）精确坐标回贴、AbortSignal 与空响应/异常结构校验。
  * 模块边界：仅通过注入的 translateWithImage、encodeImage 与 cache 端口协作，不直接发起 HTTP 请求、不读取 browser.storage、不导入 app 或 area-translation，也不在内部吞掉取消或结构错误。
  */
 import {resolveConfiguredModel} from '@/src/core/config/catalog';
@@ -20,7 +20,9 @@ import type {
     TranslationProviderConfigSnapshot,
     TranslationRequestMessage,
 } from '@/src/services/translation/types';
+import type {ImageBox} from '../core/sceneIr';
 import {
+    extractVisionJsonPayload,
     parseVisionResponse,
     scaleNormalizedBox,
     type ParsedVisionRegion,
@@ -75,6 +77,7 @@ export interface VisionCacheKeyInput {
     readonly profile?: VisionPromptProfile;
     readonly sourceLanguage?: string;
     readonly glossaryHash?: string;
+    readonly anchorHash?: string;
 }
 
 export interface ScaledVisionRegion extends ParsedVisionRegion {
@@ -101,6 +104,7 @@ export interface VisionEngineRequest {
     readonly mode?: 'translate' | 'transcribe';
     readonly width?: number;
     readonly height?: number;
+    readonly anchorBoxes?: readonly ImageBox[];
     readonly pageTitle?: string;
     readonly imgAlt?: string;
     readonly figcaption?: string;
@@ -155,13 +159,22 @@ function computeGlossaryHash(glossary: readonly VisionGlossaryHint[] | undefined
     return normalized ? computeVisionImageHash(normalized) : '';
 }
 
-/** 按图片摘要、目标语言、服务、模型、模式、场景、源语言与术语摘要生成稳定视觉缓存键。 */
+function computeAnchorBoxesHash(anchorBoxes: readonly ImageBox[] | undefined): string {
+    if (!anchorBoxes?.length) return '';
+    const serialized = anchorBoxes
+        .map(box => `${Math.round(box.x0)},${Math.round(box.y0)},${Math.round(box.x1)},${Math.round(box.y1)}`)
+        .join(';');
+    return computeVisionImageHash(serialized);
+}
+
+/** 按图片摘要、目标语言、服务、模型、模式、场景、源语言、术语摘要与可选锚定框摘要生成稳定视觉缓存键。 */
 export function buildVisionCacheKey(input: VisionCacheKeyInput): string {
     const mode = input.mode ?? 'translate';
     const profile = input.profile ?? 'image';
     const sourceLanguage = (input.sourceLanguage ?? 'auto').trim().toLowerCase() || 'auto';
     const glossaryHash = (input.glossaryHash ?? '').trim();
-    return [
+    const anchorHash = (input.anchorHash ?? '').trim();
+    const parts = [
         'fr-vision:v1',
         encodeURIComponent(mode),
         encodeURIComponent(input.service.trim()),
@@ -171,7 +184,11 @@ export function buildVisionCacheKey(input: VisionCacheKeyInput): string {
         encodeURIComponent(profile),
         encodeURIComponent(sourceLanguage),
         encodeURIComponent(glossaryHash),
-    ].join(':');
+    ];
+    if (anchorHash) {
+        parts.push(encodeURIComponent(anchorHash));
+    }
+    return parts.join(':');
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -206,12 +223,78 @@ function resolveTargetDimensions(
 function attachScaledRegions(
     regions: readonly ParsedVisionRegion[],
     dimensions: {width: number; height: number} | undefined,
+    exactPixelBoxes?: ReadonlyMap<string, ScaledPixelBox>,
 ): readonly ScaledVisionRegion[] | undefined {
-    if (!dimensions) return undefined;
-    return regions.map(region => ({
-        ...region,
-        pixelBbox: scaleNormalizedBox(region.bbox, dimensions.width, dimensions.height),
-    }));
+    if (!dimensions && !exactPixelBoxes?.size) return undefined;
+    return regions.map(region => {
+        const exact = exactPixelBoxes?.get(region.bbox.join(','));
+        return {
+            ...region,
+            pixelBbox: exact ?? scaleNormalizedBox(region.bbox, dimensions!.width, dimensions!.height),
+        };
+    });
+}
+
+function normalizeAnchorBoxTo1000(box: ImageBox, width: number, height: number): [number, number, number, number] {
+    const clamp = (value: number) => Math.round(Math.max(0, Math.min(1000, value)));
+    let x0 = clamp((box.x0 / width) * 1000);
+    let y0 = clamp((box.y0 / height) * 1000);
+    let x1 = clamp((box.x1 / width) * 1000);
+    let y1 = clamp((box.y1 / height) * 1000);
+    if (x1 <= x0) x1 = Math.min(1000, x0 + 1);
+    if (y1 <= y0) y1 = Math.min(1000, y0 + 1);
+    return [x0, y0, x1, y1];
+}
+
+function parseAnchoredVisionResponse(
+    raw: string,
+    anchorBoxes: readonly ImageBox[],
+    dimensions: {width: number; height: number} | undefined,
+): {regions: readonly ParsedVisionRegion[]; droppedCount: number; exactPixelBoxes: Map<string, ScaledPixelBox>} {
+    const payload = extractVisionJsonPayload(raw);
+    if (!payload) {
+        const parsed = parseVisionResponse(raw, {mode: 'translate'});
+        return {...parsed, exactPixelBoxes: new Map()};
+    }
+    let decoded: unknown;
+    try {
+        decoded = JSON.parse(payload);
+    } catch {
+        const parsed = parseVisionResponse(raw, {mode: 'translate'});
+        return {...parsed, exactPixelBoxes: new Map()};
+    }
+    const items = Array.isArray(decoded)
+        ? decoded
+        : Array.isArray((decoded as {regions?: unknown}).regions)
+            ? (decoded as {regions: unknown[]}).regions
+            : undefined;
+    if (!items) {
+        const parsed = parseVisionResponse(raw, {mode: 'translate'});
+        return {...parsed, exactPixelBoxes: new Map()};
+    }
+
+    const normWidth = dimensions?.width ?? Math.max(1, ...anchorBoxes.map(box => box.x1));
+    const normHeight = dimensions?.height ?? Math.max(1, ...anchorBoxes.map(box => box.y1));
+    const exactPixelBoxes = new Map<string, ScaledPixelBox>();
+    const rewritten = items.map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+        const record = item as Record<string, unknown>;
+        const rawIndex = record.anchorIndex;
+        if (typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < anchorBoxes.length) {
+            const anchor = anchorBoxes[rawIndex];
+            const normalizedBbox = normalizeAnchorBoxTo1000(anchor, normWidth, normHeight);
+            const hasText = (typeof record.source === 'string' && record.source.trim().length > 0)
+                || (typeof record.text === 'string' && record.text.trim().length > 0);
+            const key = normalizedBbox.join(',');
+            if (hasText && !exactPixelBoxes.has(key)) {
+                exactPixelBoxes.set(key, {x0: anchor.x0, y0: anchor.y0, x1: anchor.x1, y1: anchor.y1});
+            }
+            return {...record, bbox: normalizedBbox};
+        }
+        return item;
+    });
+    const parsed = parseVisionResponse(JSON.stringify({regions: rewritten}), {mode: 'translate'});
+    return {...parsed, exactPixelBoxes};
 }
 
 /** 创建统一 1-RTT 云端 AI 视觉引擎，完整修复隐私标记、系统提示词冲突、缓存与取消问题。 */
@@ -238,6 +321,7 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
             throw new Error('当前图片翻译服务模型不支持 AI 视觉识图，请先配置支持识图的 AI 模型或切回本地识别');
         }
         const mode = options.mode ?? 'translate';
+        const anchorBoxes = mode === 'translate' && options.anchorBoxes?.length ? options.anchorBoxes : undefined;
         const targetLanguage = (options.targetLanguage ?? snapshot.to).trim() || 'zh-Hans';
         const imageHash = options.imageHash?.trim() || computeVisionImageHash(image);
         const cacheKey = buildVisionCacheKey({
@@ -249,6 +333,7 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
             profile: options.profile,
             sourceLanguage: options.sourceLanguage,
             glossaryHash: computeGlossaryHash(options.glossary),
+            anchorHash: computeAnchorBoxesHash(anchorBoxes),
         });
 
         if (deps.cache && !options.bypassCache) {
@@ -285,6 +370,7 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
             : {dataUrl: image};
         throwIfAborted(options.signal);
 
+        const targetDimensions = resolveTargetDimensions(options.width, options.height, encoded.width, encoded.height);
         const promptPair = mode === 'transcribe'
             ? buildVisionTranscribePrompt({
                 sourceLanguage: options.sourceLanguage,
@@ -301,6 +387,9 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
                 figcaption: options.figcaption,
                 surroundingContext: options.surroundingContext,
                 glossary: options.glossary,
+                anchorBoxes,
+                imageWidth: targetDimensions?.width,
+                imageHeight: targetDimensions?.height,
             });
 
         const visionSnapshot = createTranslationProviderConfigSnapshot({
@@ -345,14 +434,18 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
             throw new Error('AI 视觉模型未返回有效文本');
         }
 
-        const parsed = parseVisionResponse(raw, {mode});
+        const anchoredParsed = anchorBoxes
+            ? parseAnchoredVisionResponse(raw, anchorBoxes, targetDimensions)
+            : undefined;
+        const parsed = anchoredParsed ?? parseVisionResponse(raw, {mode});
         if (deps.cache) {
             await deps.cache.set(cacheKey, {regions: parsed.regions, droppedCount: parsed.droppedCount});
             throwIfAborted(options.signal);
         }
         const scaledRegions = attachScaledRegions(
             parsed.regions,
-            resolveTargetDimensions(options.width, options.height, encoded.width, encoded.height),
+            targetDimensions,
+            anchoredParsed?.exactPixelBoxes,
         );
         return {
             mode,

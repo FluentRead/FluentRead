@@ -1473,4 +1473,68 @@ describe('漫画单页悬停微胶囊与深色样式', () => {
             vi.useRealTimers();
         }
     });
+
+    it('译后菜单提供复制译图按钮，支持成功/失败反馈、重复点击重置与卸载清理计时器', () => {
+        vi.useFakeTimers();
+        try {
+            const {document, window} = parseHTML('<html><body></body></html>');
+            vi.stubGlobal('document', document);
+            const onCopyImage = vi.fn();
+            const ui = createImageControls({onAction() {}, onPrepare() {}, onCopyImage});
+            document.body.append(ui.element, ui.feedback);
+            const more = ui.element.querySelector<HTMLDetailsElement>('.fr-image-more')!;
+            const fireClick = (target: Element) => {
+                const event = new window.Event('click', {bubbles: true});
+                Object.defineProperty(event, 'isTrusted', {value: true});
+                target.dispatchEvent(event);
+            };
+
+            ui.update('translated', '已翻译', {exportable: false});
+            expect(ui.element.querySelector('.fr-image-copy')).toBeNull();
+
+            ui.update('translated', '已翻译', {exportable: true});
+            const exportBtn = ui.element.querySelector<HTMLButtonElement>('.fr-image-export')!;
+            const copyBtn = ui.element.querySelector<HTMLButtonElement>('.fr-image-copy')!;
+            expect(more.hidden).toBe(false);
+            expect(more.querySelector('button')).toBe(exportBtn);
+            expect(copyBtn.hidden).toBe(false);
+            expect(copyBtn.textContent).toBe('复制译图');
+            expect(copyBtn.dataset.copyState).toBe('idle');
+
+            more.open = true;
+            fireClick(copyBtn);
+            expect(onCopyImage).toHaveBeenCalledOnce();
+            expect(more.open).toBe(true);
+
+            // 成功反馈 1800ms 后自动复原；再次触发会先清除旧计时器
+            ui.flashCopyResult(true);
+            expect(copyBtn.textContent).toBe('已复制');
+            expect(copyBtn.dataset.copyState).toBe('copied');
+            vi.advanceTimersByTime(1000);
+            ui.flashCopyResult(false);
+            expect(copyBtn.textContent).toBe('复制失败');
+            expect(copyBtn.dataset.copyState).toBe('failed');
+            expect(copyBtn.title).toContain('复制译图失败，请保存后重试');
+            vi.advanceTimersByTime(1800);
+            expect(copyBtn.textContent).toBe('复制译图');
+            expect(copyBtn.dataset.copyState).toBe('idle');
+
+            // 切换到不可导出态或错误态会清除计时器并移除按钮
+            ui.flashCopyResult(true);
+            ui.update('error', '失败');
+            expect(ui.feedback.querySelector('.fr-image-copy')).toBeNull();
+            expect(vi.getTimerCount()).toBe(0);
+
+            // dispose 清理在途计时器并忽略迟到回调
+            ui.update('translated', '已翻译', {exportable: true});
+            ui.flashCopyResult(true);
+            expect(vi.getTimerCount()).toBe(1);
+            ui.dispose();
+            expect(vi.getTimerCount()).toBe(0);
+            ui.flashCopyResult(false);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

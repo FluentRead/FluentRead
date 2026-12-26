@@ -270,6 +270,27 @@ function syncImageSource(state: ImageTranslationState): void {
     invalidateSource(state);
 }
 
+function exportTranslatedImageBlob(state: ImageTranslationState): Promise<Blob> | null {
+    const compositor = getHybridCompositor(state);
+    const surface = state.translatedImage;
+    if (!compositor && !surface) return null;
+    if (compositor) return compositor.exportCompositeBlob();
+    if (surface!.tagName === 'CANVAS') {
+        return new Promise<Blob>((resolve, reject) => {
+            const canvas = surface as HTMLCanvasElement;
+            if (typeof canvas.toBlob !== 'function') {reject(new Error('浏览器不支持图片导出')); return;}
+            canvas.toBlob((blob) => {
+                if (blob) resolve(blob);
+                else reject(new Error('译图编码失败'));
+            }, 'image/png');
+        });
+    }
+    return fetch((surface as HTMLImageElement).src).then((response) => {
+        if (!response.ok) throw new Error('译图读取失败');
+        return response.blob();
+    });
+}
+
 function createStateControls(image: HTMLImageElement) {
     return createImageControls({
         translate: (source) => translateLegacyText(source, normalizeUiLanguage(config.uiLanguage)),
@@ -350,26 +371,9 @@ function createStateControls(image: HTMLImageElement) {
         onExportImage: () => {
             const state = runtimeStore.states.get(image);
             if (!state || state.phase !== 'translated') return;
-            const compositor = getHybridCompositor(state);
-            const surface = state.translatedImage;
-            if (!compositor && !surface) return;
-            const exportBlob = async (): Promise<Blob> => {
-                if (compositor) return compositor.exportCompositeBlob();
-                if (surface!.tagName === 'CANVAS') {
-                    return new Promise<Blob>((resolve, reject) => {
-                        const canvas = surface as HTMLCanvasElement;
-                        if (typeof canvas.toBlob !== 'function') {reject(new Error('浏览器不支持图片导出')); return;}
-                        canvas.toBlob((blob) => {
-                            if (blob) resolve(blob);
-                            else reject(new Error('译图编码失败'));
-                        }, 'image/png');
-                    });
-                }
-                const response = await fetch((surface as HTMLImageElement).src);
-                if (!response.ok) throw new Error('译图读取失败');
-                return response.blob();
-            };
-            void exportBlob().then((blob) => {
+            const blobPromise = exportTranslatedImageBlob(state);
+            if (!blobPromise) return;
+            void blobPromise.then((blob) => {
                 const rawUrl = state.image.currentSrc || state.image.src || '';
                 const base = rawUrl.split(/[?#]/u)[0]?.split('/').pop()?.replace(/\.[a-z0-9]{1,8}$/iu, '').replace(/[^a-z0-9_-]+/giu, '-').slice(0, 48) || '';
                 const filename = base ? `fluentread-${base}-translated.png` : 'fluentread-translated.png';
@@ -387,6 +391,28 @@ function createStateControls(image: HTMLImageElement) {
                     setButtonState(state, 'translated', '导出译图失败，请重试');
                 }
             });
+        },
+        onCopyImage: () => {
+            const state = runtimeStore.states.get(image);
+            if (!state || state.phase !== 'translated') return;
+            const blobPromise = exportTranslatedImageBlob(state);
+            if (!blobPromise) return;
+            if (typeof ClipboardItem !== 'function' || typeof navigator.clipboard?.write !== 'function') {
+                state.controls.flashCopyResult(false);
+                return;
+            }
+            void blobPromise
+                .then((blob) => navigator.clipboard.write([new ClipboardItem({'image/png': blob})]))
+                .then(() => {
+                    if (runtimeStore.states.get(image) === state && state.phase === 'translated') {
+                        state.controls.flashCopyResult(true);
+                    }
+                })
+                .catch(() => {
+                    if (runtimeStore.states.get(image) === state && state.phase === 'translated') {
+                        state.controls.flashCopyResult(false);
+                    }
+                });
         },
         onPrepare: () => {const state = runtimeStore.states.get(image); if (state) requestImageTranslation(state);},
     });

@@ -99,10 +99,19 @@ function makePassingSourceFixture() {
             'export const DEFAULT_REC_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;',
             'export function computeSafeRecBatchSize() { return 1; }',
         ].join('\n'),
+        'src/features/image-translation/rendering/renderPlan.ts': [
+            'const PATCH_ENCODE_CONCURRENCY = 4;',
+            'async function encodeTexturePatches(boxes, src) {',
+            '  const workers = Array.from({length: Math.min(PATCH_ENCODE_CONCURRENCY, boxes.length)}, async () => encodeDirtyRectPatchPng(src, boxes[0]));',
+            '  await Promise.all(workers);',
+            '}',
+        ].join('\n'),
+        'src/features/image-translation/ocr/mangaOcrDetection.ts': 'export const ok = true;\n',
         'src/features/image-translation/ocr/mangaOcr.ts': [
             'import {computeSafeRecBatchSize} from "./modelRouter";',
+            'import {ok} from "./mangaOcrDetection";',
             '// import type {X} from "../area-translation/protocol";',
-            'export const batch = computeSafeRecBatchSize();',
+            'export const batch = computeSafeRecBatchSize() + (ok ? 0 : 1);',
         ].join('\n'),
         'src/providers/translation/gemini.ts': '// JSON.parse( ignored in comment\nexport function parse(s) { return s; }\n',
         'src/ui/components/UiSelectLite.vue': '<template><div class="s">ok</div></template><style>.s{color:var(--fr-text);background:url(#grad);}</style>',
@@ -365,6 +374,7 @@ test('checkImageTranslationRatchets enforces services/retired-file removal, rend
             `export const DEFAULT_REC_MAX_OUTPUT_BYTES = ${MAX_REC_OUTPUT_BYTES + 1};`,
             'export function computeSafeRecBatchSize() { return 1; }',
         ].join('\n'),
+        'src/features/image-translation/rendering/renderPlan.ts': 'export async function buildImageRenderPlan() { return []; }\n',
         'src/features/image-translation/ocr/mangaOcr.ts': 'import type {AreaRect} from "../../area-translation/protocol";\nexport type T = AreaRect;\n',
     });
     const badChecks = checkImageTranslationRatchets(root);
@@ -372,10 +382,12 @@ test('checkImageTranslationRatchets enforces services/retired-file removal, rend
     assert.deepEqual(failed, [
         'image:cancel-operation-forwarding',
         'image:compute-safe-rec-batch-caller',
+        'image:manga-ocr-detection-split',
         'image:mirror-sync-epoch',
         'image:mirror-sync-guard',
         'image:no-render-skipped-dead-end',
         'image:no-reverse-area-translation-import',
+        'image:parallel-patch-encoding',
         'image:rec-batch-budget',
         ...RETIRED_IMAGE_FILES.map(rel => `image:retired-file-absent:${rel}`),
         'image:services-dir-absent',

@@ -586,8 +586,18 @@ describe('竖排漫画小注音的像素门控复识别',()=>{
 
         const noContext=await runRuby([main],undefined,undefined,true);
         expect(noContext.page.results.map(item=>item.text)).toEqual(['風の音']);
-        const spent=await runRuby([main],undefined,service=>{service.remainingRubyRescues=0;expect(service.tryReserveMangaRubyRescue(0)).toBe(false);});
+        const spent=await runRuby([main],undefined,service=>{
+            expect(service.remainingRetries).toBe(4);
+            service.remainingRubyRescues=0;
+            expect(service.remainingRubyRescues).toBe(0);
+            expect(service.tryReserveMangaRubyRescue(0)).toBe(false);
+        });
         expect(spent.calls).toBe(1);expect(spent.page.results.map(item=>item.text)).toEqual(['風の音']);
+        const outOfPixels=await runRuby([main],undefined,service=>{
+            service.remainingPreprocessingPixels=1;
+            expect(service.remainingPreprocessingPixels).toBe(1);
+        });
+        expect(outOfPixels.calls).toBe(1);expect(outOfPixels.page.results.map(item=>item.text)).toEqual(['風の音']);
     });
 });
 

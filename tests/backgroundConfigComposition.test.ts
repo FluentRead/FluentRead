@@ -38,6 +38,7 @@ vi.mock('@/src/app/background/fluentReadCloudRuntime', () => ({createFluentReadC
 }}));
 import {createConfigBackgroundHandlers} from '@/src/app/background/configMessageHandlers';
 import {TabTranslationStateStore} from '@/src/app/background/tabTranslationState';
+import {Config} from '@/src/core/config/model';
 
 const extension = {id: 'extension-id', url: 'chrome-extension://extension-id/options.html'};
 const web = {id: 'extension-id', url: 'https://example.test/article', tab: {id: 4}, frameId: 0};
@@ -263,5 +264,36 @@ describe('background config message composition', () => {
         });
         createConfigBackgroundHandlers(undefined, new TabTranslationStateStore());
         expect(addListener).toHaveBeenCalledOnce();
+    });
+
+    it('serves popupBootstrap with empty manifest version fallback and warns when session mirror write fails', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const sessionSet = vi.fn(async () => {throw new Error('session quota');});
+        vi.stubGlobal('browser', {
+            runtime: {
+                id: 'extension-id',
+                getURL: (path: string) => `chrome-extension://extension-id/${path.replace(/^\/+/u, '')}`,
+                getManifest: () => ({version: ''}),
+            },
+            storage: {session: {set: sessionSet}},
+        });
+        const snapshot = {...ports.config};
+        const fullConfig = new Config();
+        fullConfig.uiLanguageSetupCompleted = true;
+        Object.assign(ports.config, fullConfig);
+        try {
+            const h = harness();
+            const response = await h.send({type: 'popupBootstrap'}, extension) as {success: boolean; vm: {extVersion: string; configRev: number}};
+            expect(response.success).toBe(true);
+            expect(response.vm.extVersion).toBe('');
+            expect(response.vm.configRev).toBe(7);
+            expect(sessionSet).toHaveBeenCalled();
+            expect(warn).toHaveBeenCalled();
+        } finally {
+            for (const key of Object.keys(ports.config)) {
+                delete (ports.config as Record<string, unknown>)[key];
+            }
+            Object.assign(ports.config, snapshot);
+        }
     });
 });

@@ -691,7 +691,7 @@ describe('Multi-label TLD read/write parity without eager tldts on Popup open', 
         expect(state.domain).toBe('bbc.co.uk');
         expect(persisted).toEqual([{disabledExtensionDomains: ['bbc.co.uk']}]);
 
-        // Bare public suffix github.io is rejected on write without persisting
+        // Bare public suffix github.io is rejected on write without persisting (both setAlways and setDisabled)
         tab = {id: 3, url: 'https://github.io/'};
         await actions.hydrate();
         expect(state.domain).toBe('github.io');
@@ -699,14 +699,29 @@ describe('Multi-label TLD read/write parity without eager tldts on Popup open', 
         expect(state.domain).toBe('');
         expect(persisted).toHaveLength(1);
 
+        await actions.hydrate();
+        expect(state.domain).toBe('github.io');
+        await actions.setDisabled(true);
+        expect(state.domain).toBe('');
+        expect(persisted).toHaveLength(1);
+
+        // Missing translationOnlyDomains and malformed http URL degrade safely to empty domain on read
+        const prevTranslationOnly = cfg.translationOnlyDomains;
+        (cfg as {translationOnlyDomains?: string[]}).translationOnlyDomains = undefined;
+        tab = {id: 31, url: 'https://[invalid'};
+        await actions.hydrate();
+        expect(state.domain).toBe('');
+        cfg.translationOnlyDomains = prevTranslationOnly;
+
         // Invalidation during lazy resolveCanonicalDomain aborts cleanly without persisting
-        let activeFlag = true;
+        let failAfterChecks: number | null = null;
+        let checks = 0;
         const cancelState = {tabId: null as number | null, url: '', domain: '', translated: false, busy: false, savingRule: false};
         const cancelPersist = vi.fn(async () => undefined);
         const cancelActions = createPopupPageActions({
             state: cancelState,
             config: () => cfg,
-            active: () => activeFlag,
+            active: () => failAfterChecks === null ? true : ++checks <= failAfterChecks,
             warning: () => '',
             getTab: async () => ({id: 4, url: 'https://sub.example.org/x'}),
             send: async () => ({status: 'success', isTranslated: false}),
@@ -717,9 +732,10 @@ describe('Multi-label TLD read/write parity without eager tldts on Popup open', 
             thunderbird: false,
         });
         await cancelActions.hydrate();
-        const pendingWrite = cancelActions.setAlways(true);
-        queueMicrotask(() => {activeFlag = false;});
-        await pendingWrite;
+        // Allow beginRule (1), target() validation (2), and post-target check (3), then invalidate inside resolveCanonicalDomain (4)
+        failAfterChecks = 3;
+        await cancelActions.setAlways(true);
+        expect(checks).toBeGreaterThanOrEqual(4);
         expect(cancelPersist).not.toHaveBeenCalled();
     });
 });

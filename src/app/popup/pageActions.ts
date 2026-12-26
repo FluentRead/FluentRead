@@ -132,12 +132,10 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (!ports.active()) {ruleOperation = null;state.savingRule = false}
   }
   function capture() {const captured = revision;return () => ports.active() && captured === revision}
-  async function bindTab(tab: PopupActiveTab & {id: number}, isStillCurrent: () => boolean): Promise<boolean> {
+  function bindTab(tab: PopupActiveTab & {id: number}): void {
     const url = tab.pendingUrl || tab.url || ''
     const domain = resolveReadSiteDomain(url)
-    if (!isStillCurrent()) return false
     state.tabId = tab.id;state.windowId = tab.windowId;state.url = url;state.domain = domain
-    return true
   }
   async function hydrate() {
     if (!ports.active()) return
@@ -151,7 +149,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
       const tab = await ports.getTab()
       if (!stillHydrating()) return
       if (!isBrowserTabId(tab?.id)) {ports.onFailure?.(diagnoseFailure(undefined, {reason: 'source-closed'}));return}
-      if (!await bindTab(tab as PopupActiveTab & {id: number}, stillHydrating)) return
+      bindTab(tab as PopupActiveTab & {id: number})
       if (ports.openPdf && getPdfSourceUrl(state.url)) return
       try {
         const response = await ports.send(tab.id, {type: 'getFullPageTranslationState'}) as {
@@ -184,7 +182,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
       await hydrate();return
     }
     if (state.tabId === tab.id && state.url === nextUrl) {state.windowId = tab.windowId;return tab.id}
-    if (!await bindTab(tab as PopupActiveTab & {id: number}, current)) return
+    bindTab(tab as PopupActiveTab & {id: number})
     return tab.id
   }
   async function translate(action: 'fullPage' | 'restore' | 'section', success: (response: {isTranslated?: unknown}) => void, failure: string, allowPdf = false) {
